@@ -9,7 +9,9 @@ Layout, build, and upstream-merge cheat sheet.
   can live outside the engine goes in `web/` or `tools/`.
 - `web/` — embedding page + JS API (the consumer contract).
 - `harness/` — event ledger, replay, equivalence checks.
-- `docs/` — plan.md, harness.md, architecture.md. Read plan first.
+- `docs/` — plan.md, harness.md, architecture.md, behavior-tree.md.
+  Read plan first; behavior-tree.md is the steering contract for
+  the Rust rewrite (behavior-by-behavior, no 1:1 port).
 
 ## Build (Phase 0)
 
