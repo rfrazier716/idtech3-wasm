@@ -8,15 +8,22 @@
  * name-hash, entry counter, counter count and highest counter per
  * function. Parsing .profraw instead
  * hits a raw-profile version mismatch (runtime v10 vs tool v11),
- * so we dump the structs directly. Record layout (wasm32, 48 B):
- *   u64 NameRef (MD5 of name, first 8 bytes), u64 FuncHash,
- *   i32 CounterPtrDelta (from record address), *BitmapPtr,
- *   *FunctionPointer, *Values, u32 pad, u32 NumCounters@36,
- *   u16 NumValueSites[]
+ * so we dump the structs directly. Record layout as emitted by the
+ * clang in emsdk 6.0.12 (wasm32, 56 B; the InstrProfData.inc bundled
+ * with emscripten describes an older, shorter record):
+ *   u64 NameRef@0 (MD5 of name, first 8 bytes), u64 FuncHash@8,
+ *   i32 CounterPtrDelta@16 (from record address), four more
+ *   pointer-sized fields, u32 NumCounters@36, value-site and bitmap
+ *   counts, padding.
+ * The stride depends on the compiler. A wrong one still gives
+ * repeatable output, but for the wrong functions, so the dump reports
+ * the section remainder and tools/profile.py checks the result.
  */
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+
+#define RECORD_SIZE 56
 
 extern char __start___llvm_prf_data[];
 extern char __stop___llvm_prf_data[];
@@ -25,8 +32,8 @@ void harness_profile_dump(int frame) {
     int printed = 0;
     char *p;
     printf("HARNESS_COUNTS_BEGIN frame=%d\n", frame);
-    for (p = __start___llvm_prf_data; p + 48 <= __stop___llvm_prf_data;
-         p += 48) {
+    for (p = __start___llvm_prf_data; p + RECORD_SIZE <= __stop___llvm_prf_data;
+         p += RECORD_SIZE) {
         uint64_t name_ref, entry = 0;
         uint32_t counter_delta, num_counters;
         memcpy(&name_ref, p, 8);
@@ -54,6 +61,7 @@ void harness_profile_dump(int frame) {
             printed++;
         }
     }
-    printf("HARNESS_COUNTS_END frame=%d functions=%d\n", frame, printed);
+    printf("HARNESS_COUNTS_END frame=%d functions=%d remainder=%d\n",
+           frame, printed, (int)(__stop___llvm_prf_data - p));
     fflush(stdout);
 }

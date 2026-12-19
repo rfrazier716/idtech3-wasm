@@ -1,85 +1,466 @@
 # Fix plan
 
-**Incomplete.** This plan is meant to hold every actionable suggestion
-from an external architecture review. The session that wrote it had no
-permission to read that review, so it contains only what the task
-description stated plus gaps found in this repository while doing
-Phase 1. Nothing here is a guess at the review's other contents.
-Before Phase 2 is scheduled, someone with access has to add the rest.
+Every actionable suggestion in
+[architecture-proposal-claude-opus.md](architecture-proposal-claude-opus.md)
+("the proposal"), as phased work with acceptance criteria. "P1"
+to "P9" refer to the proposal's sections. The reasoning is there; this
+file says what has to be true for an item to be done.
 
-Status values: `open`, `code written, not run`, `done`,
-`pending-decision`.
+These phases are work packages. They are not the product phases 0 to 3
+in [plan.md](plan.md): fix-plan phases 1 and 2 harden the harness, and
+phases 4 to 9 carry out plan.md's Phase 2. The order of slices is set by
+[behavior-tree.md](behavior-tree.md).
+
+A box is ticked only when the check was actually run and passed.
+
+## Decisions (Ryan, 2026-12-19)
+
+| Item | Decision |
+|---|---|
+| `OP_CVFI` | **Keep the Wasm behavior.** `Q_ftol` is `lrintf` on this target (`q_shared.h:466`), which rounds; x86 builds truncate. This is an accepted, documented divergence. No desktop matching, because there is no legacy interop to preserve. The C reference is not changed. |
+| Renderer | **Single cutover approved**, as the sole exception to incremental substitution. Built in slices, switched once. |
+| "Done" | **Unlinked equals done** for replaced C. Deleting it is later cleanup. |
+| VoIP, Mumble, AVI capture | **Port in a later phase** (phase 8). Not dropped. |
+| Order | **Reorder approved**: snapshot codec second, collision before sound, botlib after the server host, platform split into clock first and Emscripten removal last. |
+
+The proposal recommended correcting `OP_CVFI` and dropping
+VoIP/Mumble/AVI. The decisions above override it.
+
+Not individually ruled on. This plan follows the proposal as the working
+default, and Ryan can overrule any of them:
+
+| Item | Working default | Earlier position |
+|---|---|---|
+| GPU API | WebGL2 through explicit host imports | plan.md: `wgpu` |
+| Wire protocol | No fork during the rewrite; it would discard the demo corpus | plan.md: may fork |
+| How Rust is joined to C | Static library linked into the same Wasm module | plan.md: separate Wasm module |
+| Shared entity storage | Guest memory is authoritative | Tree: free-form |
 
 ## Phase 1: make the gate and the metric trustworthy
 
-### 1.1 Loop gate integrity (code written, not run)
+### 1.1 Loop gate integrity
 
 A candidate must not be able to loosen the gate that judges it, and
-small within-tolerance errors must not add up across merges.
+small within-tolerance errors must not add up across merges. (P1, P9.1)
 
-Acceptance criteria:
-
-- [ ] Harness code, tolerances, and asset guard run from the baseline
+- [x] Harness code, tolerances, and asset guard run from the baseline
       commit, not from the candidate's copies.
-- [ ] Every candidate is compared with a frozen all-C reference as well
+- [x] Every candidate is compared with a frozen all-C reference as well
       as with the previous main.
-- [ ] A test proves that a behavior-changing candidate that loosens
+- [x] A test proves that a behavior-changing candidate that loosens
       tolerances still fails.
-- [ ] A test proves that two merges, each within tolerance of main,
+- [x] A test proves that two merges, each within tolerance of main,
       fail once their sum leaves tolerance of the reference.
-- [ ] The full gate passes on an unchanged engine.
+- [x] The loop test suite passes.
+- [x] The full gate passes on an unchanged engine.
 
-### 1.2 Progress metric blind spots (code written, not run)
+Evidence, 2026-12-19: `python3 -m unittest discover loop/tests`, 26
+tests, all pass, against a stub engine and stub harness. It includes
+`test_loosened_tolerance_still_fails`: a candidate that changes
+behavior and loosens the tolerance is rejected by gate-integrity, and
+with `--allow-gate-changes` it is still rejected by seeded-compare.
+`test_drift_fails_against_reference` covers the two-merge case.
 
-Acceptance criteria:
+Full gate on commit `3c36780` (engine unchanged), run with
+`python3 -m loop evaluate --allow-gate-changes --skip-measure` in a
+separate clone: every step passed. Against both main and the frozen all-C
+reference: 2,392 ledger events each, 0 differences.
 
-- [ ] Legacy weights come from the committed baseline, not from the
+### 1.2 Progress metric blind spots
+
+(P1)
+
+- [x] Legacy weights come from the committed baseline, not from the
       build being measured.
-- [ ] Rust and shim execution is measured, not hard-coded to 0.
-- [ ] Interpreter work is counted per dispatched instruction, so
+- [x] Rust and shim execution is measured, not hard-coded to 0.
+- [x] Interpreter work is counted per dispatched instruction, so
       replacing the VM registers as progress.
-- [ ] `loop/profile-baseline.json` re-frozen on the all-C engine with
-      interpreter accounting. **Until then the interpreter stays out of
-      the metric** and `tools/profile.py` prints a warning.
-- [ ] After re-freezing: two seeded runs give identical counts, and the
-      baseline engine measures 0% progress.
+- [x] `loop/profile-baseline.json` re-frozen on the all-C engine with
+      interpreter accounting.
+- [x] After re-freezing: two seeded runs give identical counts, and the
+      baseline engine measures 0.000% progress.
+- [x] A dump read with the wrong record layout is rejected.
 
-Operator steps, on the all-C engine:
+Evidence, 2026-12-19, `demo088-test1`, seed 1337, 10 samples:
 
-```bash
-source ~/workspace/emsdk/emsdk_env.sh && ./tools/build-profile.sh
-.venv/bin/python tools/profile.py run --repeat 2 --samples 10 --freeze-baseline
-.venv/bin/python tools/profile.py run --repeat 2 --samples 10   # expect 0.000%
-```
+| Measurement | Result |
+|---|---|
+| Freeze, two runs | Identical: 108,697,048 calls, 39,744,828,076 legacy instructions |
+| Verify, two more runs | Identical, same totals, progress 0.000%, ours 0, shim 0 |
+| Interpreter loop | 136,068,614 dispatches x 52 = 17.8% of the baseline |
+| Scratch build with a probe named `idt3_rs_probe` | ours = 10,836 = 301 frames x 36 instructions |
 
-### 1.3 Slice-oracle rule (done, documentation only)
+The earlier baseline (445,505,836) was invalid: the dump used a 48-byte
+record stride where this compiler writes 56 bytes, so about five in six
+functions were missing. Cost rankings quoted before this fix, including
+those in the proposal, are void.
 
-Acceptance criteria:
+Limits: shim counting is covered by a unit test only, because the
+compiler inlined the shim probe. The probe run counted one extra legacy
+call (122 instructions in 39.7 billion); the cause is not known, and
+wall-clock reads (2.1) are one candidate.
+
+### 1.3 Slice-oracle rule
+
+(P1, P3)
 
 - [x] The loop prompt, `docs/harness.md`, and `docs/behavior-tree.md`
       require each slice to bring an oracle for paths the seeded demo
       does not exercise.
 - [x] The silent-mixer class of false pass is named explicitly.
 
-## Pending decisions
+### 1.4 One consistent set of instructions
 
-Not to be implemented until Ryan decides.
+Two conflicting orders would send agents in different directions. (P9)
 
-| Item | Question | Status |
+- [x] The proposal is in the repository and this plan covers all of it.
+- [x] The decisions above are applied to `behavior-tree.md`, `plan.md`,
+      and the loop prompt.
+
+## Phase 2: enabling work before the first Rust slice
+
+Proposal step 0 and P9.2 to P9.5. No behavior is substituted.
+
+### 2.1 Virtual clock
+
+`CG_MILLISECONDS` and `G_MILLISECONDS` return `Sys_Milliseconds()`, and
+`GAME_INIT` gets `Com_Milliseconds()` as its seed argument.
+
+- [ ] One virtual clock under `Sys_Milliseconds` serves all three when
+      the harness asks for it. Normal play keeps the real clock.
+- [ ] Guests seeded from these values produce the same random stream in
+      two runs, including client-side effects.
+- [ ] Seeded self-check still reports 0 differences.
+- [ ] `docs/harness.md` no longer lists guest RNG and
+      `trap_Milliseconds` as unpinned.
+
+### 2.2 Toolchain spike
+
+Whether rustc and emsdk 6.0.12 can be linked together is the first risk
+to retire.
+
+- [ ] A trivial Rust function, built as a static library for
+      `wasm32-unknown-emscripten`, is linked into `ioquake3.wasm` and
+      called from C.
+- [ ] It builds in CI with a pinned rustc version.
+- [ ] Size added to the Wasm is recorded.
+- [ ] In the profile build, the function appears as "ours" with a
+      nonzero count.
+
+### 2.3 Trap signature table and transcripts
+
+- [ ] One table gives each trap's number and argument kinds (`i32`,
+      `f32`, string, input buffer, output buffer) for game, cgame, and
+      ui. Traps that do not fit, such as entity linking and
+      `LOCATE_GAME_DATA`, are explicit exceptions.
+- [ ] A transcript records calls, arguments, returns, **and every guest
+      memory write**, including entity writes by the C server between
+      calls.
+- [ ] A debug mode hashes all guest memory around each trap and reports
+      writes the table does not predict. It reports none on the
+      scenarios below.
+- [ ] Transcripts exist for all three QVMs. The game QVM needs a short
+      live-server scenario with bots; the ui QVM needs a scripted menu.
+- [ ] Recording twice gives identical transcripts.
+
+### 2.4 Opcode semantics
+
+- [ ] An opcode test run on the C Wasm build records what `OP_CVFI` does
+      for positive, negative, halfway, and out-of-range inputs. The
+      result is documented as the accepted divergence from desktop.
+- [ ] Integer division by zero, `i32::MIN / -1`, oversized shifts, and
+      out-of-range float conversion each have a defined result and a
+      test. C leaves these undefined.
+
+### 2.5 Harness coverage gaps
+
+| Gap | Acceptance criterion |
+|---|---|
+| Gate ignores `harness/oracles/` | The gate runs the merged oracles from the baseline commit and fails on any failure |
+| CI does not run `loop/tests` | The build workflow runs them on every push |
+| Profile flags come from the candidate | Measurement fails if a function instrumented in the baseline loses its counters while still linked |
+| Harness screenshots count as engine cost | JPEG encoding for the harness is excluded from, or labelled in, the baseline |
+| Harness and engine changes in one attempt | Rejected by the gate (done in 1.1, operator override only) |
+| Tolerance changes | Need human review, enforced by the same rule |
+
+- [ ] All rows above hold.
+
+## Phase 3: Rust structure and guardrails
+
+Lands with the first crate, not before it: no empty scaffolding. Applies
+to every later phase. (P2, P4, P5)
+
+### 3.1 Crate layout
+
+- [ ] Day one is `rust/abi`, `rust/qvm`, and `binder/`. Other crates
+      (`formats`, `vfs`, `collision`, `netcode`, `audio`, `render`,
+      `server`, `client`, `bots`, `runtime`, `host-web`, `host-native`)
+      appear only with their first slice. `tools/oracle` is never shipped.
+- [ ] `abi` depends on nothing and contains no behavior.
+- [ ] The only system-to-system edges are `server -> collision`,
+      `server -> netcode`, and `client -> netcode`. Everything else goes
+      through `runtime`.
+- [ ] Systems are `#![no_std]` plus `alloc`. Exempt: `runtime`, the
+      hosts, `binder`, `tools/oracle`.
+
+### 3.2 Interface rules
+
+Checked in review of each slice:
+
+- [ ] Plain structs and methods; data in, data out.
+- [ ] Time and randomness are inputs. The harness step API is the same
+      `Engine::step(FrameInput) -> FrameOutput` the browser calls.
+- [ ] Errors are `Result`. Only `runtime` decides whether one drops the
+      connection or is fatal.
+- [ ] No trait with a single implementation. No event bus; frame order is
+      written out in `runtime::step`.
+- [ ] Shared entities stay in guest memory behind typed accessors that
+      copy by offset. Engine-private entity data is a dense array indexed
+      by `EntityNum`. Capacity is a runtime value, default 1024.
+- [ ] Extensions use one query trap that maps a capability name to a trap
+      number, outside the stock ranges; unknown names return
+      "unsupported". Quake3e's `trap_GetValue` convention is checked
+      before inventing one. Nothing ships before plan.md's Phase 3.
+
+### 3.3 Binder rules
+
+- [ ] All FFI is in `binder/` (and `host-web`). C calls Rust; unavoidable
+      calls the other way are listed in the manifest.
+- [ ] `longjmp` never crosses a Rust frame. Rust returns a status and a C
+      shim raises the error afterwards. Panics abort.
+- [ ] Pointers are valid only during the call, except for listed cases
+      with a stated owner and lifetime.
+- [ ] Layouts are asserted on both sides (`offset_of!`, `_Static_assert`).
+- [ ] No runtime switch between C and Rust in the product.
+- [ ] Where practical the binder exports the existing C symbol and the C
+      file leaves the CMake source list, so callers stay untouched.
+- [ ] `binder/seams.toml` lists every crossing and the slice that removes
+      it. A slice is not done while a seam it should remove exists.
+
+### 3.4 CI checks
+
+Each check must be shown to fail on a deliberate violation.
+
+| Rule | Check | Done |
 |---|---|---|
-| `OP_CVFI` rounding correction | Correct the rounding, or keep today's behavior as a contract quirk? | pending-decision |
-| Single renderer cutover | Allow the renderer to be replaced in one cutover, as an exception to slice-by-slice substitution? | pending-decision |
-| Unlinked equals done | Does a C implementation count as replaced once it is no longer linked, or only once it is deleted? | pending-decision |
-| VoIP, Mumble, AVI | Drop these features instead of porting them? | pending-decision |
+| Dependency direction | `cargo metadata` against an allowlist of edges | [ ] |
+| No clock, I/O, threads in systems | `no_std`; build for `wasm32-unknown-unknown` | [ ] |
+| No unsafe outside boundaries | `forbid(unsafe_code)` except `binder`, `host-web` | [ ] |
+| No globals | Reject `static mut` and interior-mutable statics | [ ] |
+| FFI stays in place | Reject `extern "C"` and `no_mangle` elsewhere | [ ] |
+| Seams are declared | Exported and imported symbols match `seams.toml` | [ ] |
+| C is really gone | Retired C symbols absent from the product, present in the reference build | [ ] |
+| Dependencies approved | `Cargo.lock` matches `rust/DEPENDENCIES.md` | [ ] |
+| Size does not creep | Product size against a committed budget | [ ] |
+| Host imports explicit | Final Wasm import list matches an allowlist | [ ] |
+| Oracle has teeth | Each slice ships a seeded fault its test catches | [ ] |
 
-## Later phases
+### 3.5 Review triggers
 
-Phases 2 and up from the review: **not transcribed** (see top).
+Symptoms of a 1:1 port, or of needless machinery. They start a review;
+they prove nothing by themselves.
 
-Gaps found in this repository during Phase 1, not yet scheduled:
+- [ ] A script flags a slice when more than 10% of its normalized Rust
+      function names match its C reference files, when a Rust file is
+      named after a C file, and when integer status returns, output
+      parameters, or `MAX_*` arrays appear outside `abi` and `binder`.
+- [ ] Every attempt summary answers: what can a player, guest, or peer
+      observe; which C structures were not carried over and what replaced
+      them; which quirks were kept and which test covers each; which C
+      files left the product build. No real answer to the second question
+      means the slice goes back.
+- [ ] No ECS, generational arena, or slotmap crate. Protocol-numbered
+      things are indexed by that number; assets are append-only vectors
+      cleared on map change. A generic container needs two existing users.
 
-| Gap | Acceptance criterion | Status |
+### 3.6 Dependencies
+
+- [ ] Each dependency is recorded in `rust/DEPENDENCIES.md` as: hard to
+      write correctly rather than tedious, works on
+      `wasm32-unknown-unknown` without generated JS, measured size,
+      transitive dependencies, GPL-compatible license.
+- [ ] Likely accepted: `libm`, `miniz_oxide`, `itertools` if useful.
+      Decided by measurement: image and Vorbis decoders. Not in the
+      product: `wgpu`, `winit`, `bevy*`, ECS crates, `slotmap`, `tokio`,
+      `wasm-bindgen`/`web-sys`, general `image`.
+
+## Phases 4 to 9: the slices
+
+Every slice also has to meet "What done means" in
+[behavior-tree.md](behavior-tree.md). Its oracle exists first, with
+expected results recorded from C, and fails on a do-nothing stub.
+
+### Phase 4: VM and snapshot codec
+
+**4.1 QVM runtime** (order 1)
+
+- [ ] Transcripts from 2.3 replay exactly for game, cgame, and ui,
+      including guest memory writes.
+- [ ] The interpreter **suspends on each trap** and is resumed with the
+      result. No Rust frame is live while a C trap handler runs.
+- [ ] Nested entry works (`BOTLIB_USER_COMMAND` reaches
+      `GAME_CLIENT_THINK` in the same VM).
+- [ ] An error raised during a trap abandons the activation cleanly, and
+      a surviving VM's activation depth is reset. Tested directly.
+- [ ] Bytecode is verified at load; runtime faults are values, not
+      undefined behavior.
+- [ ] `OP_CVFI` rounds, as recorded in 2.4.
+- [ ] `qvm` starts with no `unsafe`. If bounds checks prove costly,
+      `unsafe` is allowed in its memory module only, with the benchmark
+      in the commit.
+- [ ] The metric shows the interpreter's share moving from legacy to
+      ours, and the dispatch count for the Rust loop is checked.
+
+**4.2 Snapshot codec, read and write** (order 2)
+
+- [ ] A demo corpus decodes to the same entity and player states as C.
+- [ ] Encode and decode are cross-checked in both directions against C.
+- [ ] The stock protocol stays bit-compatible.
+- [ ] Truncated and corrupt messages return errors.
+
+### Phase 5: filesystem, collision, sound
+
+**5.1 pk3 lookup and reads** (order 3)
+
+- [ ] A corpus of path resolutions, listings, and content hashes matches
+      C, including pure-server accept and reject.
+- [ ] Lookup semantics only. Lazy fetching is a separate, later change
+      that surfaces missing content as "needs fetch" before a map or VM
+      starts; guest file traps stay synchronous.
+
+**5.2 Collision and visibility** (order 4)
+
+- [ ] A recorded and generated query corpus matches C: fraction and end
+      position within tolerance, contents and flags exact.
+- [ ] The corpus covers patches, bevels, capsules, transformed submodels,
+      zero-length traces, and starts in solid.
+
+**5.3 Sound** (order 5)
+
+- [ ] A tap below the sound API records resolved channel, gain, and
+      sample position.
+- [ ] Mixed PCM is compared with C. A silent mixer fails.
+- [ ] Mixing happens in Rust and the host gets one output call, so the
+      same code runs natively in tests.
+
+### Phase 6: renderer, single cutover
+
+Order 6. The approved exception to incremental substitution. May proceed
+alongside 5.2 and 5.3 once `vfs` is in.
+
+- [ ] Built in slices inside `render` (materials, 2D, world, models,
+      effects), each merged to main. No long-lived branch.
+- [ ] CI builds a second, non-shipped artifact with the Rust renderer and
+      gates each slice on scenes that contain only finished features.
+- [ ] No other unshipped implementation exists at the same time.
+- [ ] Map and shader corpus with fixed cameras passes perceptually.
+- [ ] `LerpTag`, `ModelBounds`, `MarkFragments`, `LightForPoint`, and
+      `inPVS` return values to guests and are checked numerically.
+- [ ] One cutover at the `refexport_t` seam, after the full corpus
+      passes; `renderergl2` then leaves the product build.
+- [ ] AVI frame capture still works after the cutover, through C until
+      8.4.
+
+### Phase 7: server and client hosts
+
+**7.1 Server host** (order 7)
+
+- [ ] A deterministic bot match gives matching state on every tick,
+      including tick order and reentrancy.
+- [ ] Covers entity linking, area queries, and snapshot selection
+      (visibility and rate).
+
+**7.2 Client host and network channel** (order 8)
+
+- [ ] Recorded usercmds give matching predicted state.
+- [ ] Loopback with loss and latency converges: sequencing, fragments,
+      and reliable commands.
+- [ ] `runtime` owns the frame and calls the remaining C; the binder
+      shrinks from here on.
+
+### Phase 8: remaining services
+
+**8.1 Cvars, commands, console, UI host, cinematics** (order 9)
+
+- [ ] Scripted menus and a config round trip match C.
+- [ ] Cinematic traps are covered.
+- [ ] The `PC_*` script parser is split out of botlib, because cgame and
+      ui call it.
+- [ ] Until then Rust systems receive settings as plain values, never
+      `cvar_t *`.
+
+**8.2 Bots** (order 10)
+
+- [ ] Multi-seed bot-match statistics can tell competent bots from
+      deliberately broken ones, and the Rust bots fall inside the C range.
+- [ ] Existing `.aas` data is consumed unchanged.
+
+**8.3 VoIP and Mumble** (order 11)
+
+Ported, not dropped. After sound and the client host, because both
+depend on them; before Emscripten removal, because C cannot outlive it.
+
+- [ ] Voice packets survive a capture, encode, channel, decode, mix round
+      trip, and mute, target, and gain controls match C.
+- [ ] The position and identity data Mumble receives matches C. A browser
+      has no shared memory, so there it is offered to the embedder and
+      off by default; the native runner can test it.
+- [ ] The codec dependency passes 3.6.
+
+**8.4 AVI capture** (order 11)
+
+- [ ] Recording a seeded demo gives a valid file whose frame count,
+      frame contents, and audio length match C.
+
+### Phase 9: platform, Emscripten removal
+
+Order 12, last.
+
+- [ ] All C has left the product, including SDL and libc. The product
+      target is `wasm32-unknown-unknown`.
+- [ ] Every oracle above passes on the final artifact.
+- [ ] `seams.toml` is empty and `binder/` is deleted.
+- [ ] Later cleanup, not required for "done": delete replaced C once
+      upstream merges stop and the corpus stands on its own.
+
+## Performance rules
+
+Apply from phase 4 on. Match the ledger, measure, then optimize behind an
+unchanged interface. (P6)
+
+- [ ] Choices that are costly to reverse are made in the first version:
+      predecoded QVM words with jumps resolved at load; reusable geometry
+      buffers batched by material; materials compiled at load; draws
+      sorted by packed key and uniforms grouped by update rate; static
+      world buffers; flat collision arrays with caller-owned scratch;
+      reused snapshot buffers.
+- [ ] No allocation in steady state for VM, trace, scene, mixing, and
+      codec paths, tested natively with a counting allocator.
+- [ ] Host calls per frame are counted and budgeted.
+- [ ] Names resolve to typed indices at registration.
+- [ ] One `libm` for `sin`, `cos`, and `atan2` on native and Wasm. No
+      relaxed SIMD or fused multiply-add where results reach a guest.
+- [ ] Accept or reject on the Wasm build; native numbers are a hint.
+
+Proposed budgets, to be confirmed by the first measurements: a slice at
+most 10% slower than C on its own benchmark (VM 25% at first); final Wasm
+no larger than today's ~2.3MB, with transitional increases recorded;
+95th-percentile frame time in a bot match as well as the mean.
+
+## Deliberately not decided
+
+Do not write abstraction layers in anticipation of any of these. (P7)
+
+| Question | Default until then | Evidence that decides it |
 |---|---|---|
-| Oracles under `harness/oracles/` are not run by the gate | The gate runs the merged oracles from the baseline commit and fails on any failure | open |
-| CI does not run `loop/tests` | The build workflow runs them on every push | open |
-| The profile build's flags come from the candidate, so it could leave legacy code uninstrumented | The measurement fails if functions instrumented in the baseline lose their counters while still linked | open |
+| AOT-compile QVMs to Wasm? | Interpret | Guest execution above ~25% of frame time in a bot match on target hardware |
+| WebGPU? | WebGL2 | Corpus passes, and host-call or driver cost still dominates |
+| Threads? | Single thread | Frame budget missed after batching, and the embedder can serve isolation headers |
+| SIMD? | Scalar | A profile naming a kernel, with identical corpus results |
+| New collision structure? | BSP-based | Query-corpus timing plus bot-match trace counts |
+| Image/audio decoding in Rust or the browser? | Rust | Decoder size versus load time and cross-browser differences |
+| Lazy-fetch granularity? | Whole pk3 | Recorded share of each pack used per map |
+| Entity cap above 1024? | 1024 | A real pack that needs it, plus snapshot size under loss |
+| Bot redesign? | Same AAS data and semantics | Statistics that reliably tell good bots from broken ones |
+| Physics engine? | None | A plan.md Phase 3 pack with a concrete trap design |
+| Per-field state tolerances? | Exact on the same target | Measured C-versus-Rust differences |

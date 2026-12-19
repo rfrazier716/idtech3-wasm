@@ -172,20 +172,29 @@ never conflated (full rationale in `loop/progress.py`):
   executed instructions estimated as
   sum(entry_count x static instruction count) with frozen
   per-function weights from the profile wasm. Baseline frozen
-  2026-12-19: 445,505,836 estimated legacy executed instructions,
-  19,019,162 calls, seeded demo `demo088-test1` seed 1337,
-  10 samples; two runs produced identical entry counts
-  (repeatability proven), progress vs baseline 0.000%, ours 0%.
-  Top legacy cost is renderer submission (RB_AddQuadStampExt
-  17.8%, ComputeTexMods 14.7%, GLSL_SetUniformInt 10.4%).
+  2026-12-19: 39,744,828,076 estimated legacy executed instructions,
+  108,697,048 calls, seeded demo `demo088-test1` seed 1337,
+  10 samples, interpreter included. Two runs gave identical counts; two
+  further runs against the frozen file were identical again and
+  measured 0.000% progress. Largest entries: `huffman.c:increment`
+  28.8%, `COM_ParseExt` 24.2%, the QVM interpreter loop 17.8%,
+  `CL_CgameSystemCalls` 6.8%.
   Inlined functions have no standalone body and are excluded from
   the sum (their instructions are inside callers' weights;
   excluding avoids double counting), so call counts include
-  ~17M inlined-helper calls the executed sum does not itemize.
+  ~56M inlined-helper calls the executed sum does not itemize.
+  **The first baseline (445,505,836) was wrong.** The dump stepped
+  through LLVM's records at 48 bytes, but this compiler writes 56, so
+  it saw about one function in six. The counts were repeatable, which
+  is why the repeat check did not notice. `tools/profile.py` now
+  rejects a dump with leftover bytes, unknown function names, or no
+  `Com_Frame`. Numbers and cost rankings from before this fix are void.
   Honest limits: this is not a basic-block counter; loop trip
   counts inside a function are weighted by static size, so a
   function with a hot inner loop is underweighted relative to
-  true executed instructions. It is deterministic, repeatable,
+  true executed instructions, and one that usually returns early is
+  overweighted (likely for `increment` and `COM_ParseExt`). Startup and
+  map loading are included. It is deterministic, repeatable,
   and monotone in the right direction; treat the third decimal
   as noise. Per-function call counts are recorded as diagnostics
   and feed task prioritization (below). Scope is engine-side
@@ -219,11 +228,6 @@ never conflated (full rationale in `loop/progress.py`):
   dispatch, so check that number when the first Rust VM lands. The
   guest's own logic is still excluded; only the engine's work of
   interpreting it counts.
-
-  **Not active yet:** the committed baseline predates interpreter
-  accounting, so the interpreter is left out and `tools/profile.py`
-  warns. The numbers above are from that older baseline. Re-freezing
-  steps: `docs/fix-plan.md`, 1.2.
 - **Proxy** (today): static LOC share over the same scope,
   `engine/code/**/*.{c,h}` legacy vs `rust/**/*.rs` ours plus
   shim (`binder/**/*.rs` + `idtech3-wasm:`-marked patch lines).

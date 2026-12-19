@@ -124,6 +124,8 @@ def write_summary(attempt_id, branch, baseline_sha, agent, task,
                      else f"| {r['step']} | {r['status']} | | |")
     lines.append("")
     path = LOOP_DIR / "attempts" / f"{attempt_id}.md"
+    # Git drops the directory on checkout when main has no summaries yet.
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines))
     return path
 
