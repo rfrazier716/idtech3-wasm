@@ -1,0 +1,4 @@
+{
+  "commit": "3dc8c9bf75aeb454255520851594981061374d54",
+  "note": "Frozen all-C engine. Every candidate is compared with this build as well as with main. Moving it is an operator decision; say why in the commit message."
+}

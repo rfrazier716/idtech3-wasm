@@ -5,7 +5,8 @@
  * harness_profile_dump() called from ledger state sample (weak stub
  * there; normal build has no dependency) at deterministic demo
  * frame. Walks __start___llvm_prf_data records in memory and prints
- * name-hash + entry counter per function. Parsing .profraw instead
+ * name-hash, entry counter, counter count and highest counter per
+ * function. Parsing .profraw instead
  * hits a raw-profile version mismatch (runtime v10 vs tool v11),
  * so we dump the structs directly. Record layout (wasm32, 48 B):
  *   u64 NameRef (MD5 of name, first 8 bytes), u64 FuncHash,
@@ -31,12 +32,25 @@ void harness_profile_dump(int frame) {
         memcpy(&name_ref, p, 8);
         memcpy(&counter_delta, p + 16, 4);
         memcpy(&num_counters, p + 36, 4);
-        if (counter_delta && num_counters)
-            memcpy(&entry, p + (int32_t)counter_delta, 8);
+        uint64_t peak = 0;
+        if (counter_delta && num_counters) {
+            const char *c = p + (int32_t)counter_delta;
+            uint32_t i;
+            memcpy(&entry, c, 8);
+            /* Hottest region in the function. For an interpreter loop
+             * this is the dispatch count (tools/profile.py). */
+            for (i = 0; i < num_counters; i++) {
+                uint64_t v;
+                memcpy(&v, c + 8 * i, 8);
+                if (v > peak)
+                    peak = v;
+            }
+        }
         if (entry) {
-            printf("HARNESS_COUNTS %016llx %llu %u\n",
+            printf("HARNESS_COUNTS %016llx %llu %u %llu\n",
                    (unsigned long long)name_ref,
-                   (unsigned long long)entry, num_counters);
+                   (unsigned long long)entry, num_counters,
+                   (unsigned long long)peak);
             printed++;
         }
     }

@@ -12,6 +12,8 @@ loop/loop.db
 loop/logs/
 loop/.lock
 loop/.baseline-dist/
+loop/.reference-dist/
+loop/.gate/
 loop/progress.csv
 loop/progress.svg
 

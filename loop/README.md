@@ -26,7 +26,9 @@ python3 -m unittest discover loop/tests -v
 ```
 
 `run-once` flags: `--no-push`, `--skip-build`, `--skip-smoke`,
-`--skip-seeded`, `--samples N`. Defaults in `loop/config.json`
+`--skip-seeded`, `--skip-measure`, `--allow-gate-changes`,
+`--samples N` (progress is only measured at the baseline's sample
+count, 10). Defaults in `loop/config.json`
 (agent commands, timeouts, demo/seed/samples, merge push). Custom
 agent: set `agents.custom.command` in config; `{prompt}`,
 `{prompt_file}`, `{home}` placeholders are substituted.
@@ -69,16 +71,45 @@ In order, stop at first failure, every step recorded in the DB:
    DBs, nothing under `dist/`, `harness/out/`, `.venv/`, `build/`,
    no images outside `docs/images/`, nothing over 1MB outside
    `engine/`.
-2. **check-no-assets** — the repo's own guard.
-3. **build** — `tools/build.sh` (emsdk sourced if present).
-4. **smoke** — `harness/smoke.py` menu boot.
-5. **seeded-compare** — `harness/playback.py compare`, baseline dist
-   vs candidate dist, same demo+seed. Before branching, the loop
-   snapshots main's engine artifacts (`ioquake3.html/js/wasm/config`
-   + symlink to the harness pack) into gitignored
-   `loop/.baseline-dist/`; the pack is identical content for both
-   sides, the engine binary is what differs. If `dist/` has no build
-   yet, the loop builds main first.
+2. **gate-integrity** — the candidate did not edit the gate (below).
+3. **check-no-assets** — the baseline's guard, on the candidate tree.
+4. **build** — `tools/build.sh` (emsdk sourced if present).
+5. **smoke** — `harness/smoke.py` menu boot.
+6. **seeded-compare** — `harness/playback.py compare`, main's build vs
+   the candidate build, same demo+seed. The loop builds main before
+   every attempt (`dist/` may hold the last rejected candidate) and
+   snapshots the engine artifacts and harness pack into gitignored
+   `loop/.baseline-dist/`.
+7. **reference-compare** — the same comparison against the frozen all-C
+   engine pinned in `loop/reference.json`. Errors that are each within
+   tolerance of the previous main cannot add up unnoticed. The build is
+   kept in gitignored `loop/.reference-dist/` and rebuilt from the
+   pinned commit if missing.
+
+After a pass, **measure-progress** runs the profile build and records
+the result. It never decides the outcome; if it fails, measured
+progress is recorded as missing. `--skip-measure` turns it off.
+
+### Gate integrity (loop/gate.py)
+
+- Harness scripts, tolerances, and the asset guard are extracted from
+  the baseline commit into `loop/.gate/trusted/` and run from there.
+- A diff touching `harness/`, `loop/`, `tools/profile.py`, or
+  `tools/check-no-assets.sh` fails. Otherwise a looser gate could merge
+  and judge the next candidate. Exceptions: `harness/oracles/`,
+  `loop/attempts/`, and the two READMEs.
+- `--allow-gate-changes` (on `run-once` and `evaluate`) lets an
+  operator run an attempt that is supposed to change the gate. The
+  baseline's harness still judges it. Review such a diff by hand.
+- The baseline and reference builds are hashed before the agent starts
+  and checked again before comparing.
+
+Limits: this catches mistakes and shortcuts, it is not a sandbox. The
+agent runs as the same user, so it could alter `.venv/`, `build/`, or
+the loop's database. `tools/build.sh` and `tools/build-profile.sh` are
+the candidate's own, because Rust slices have to change them.
+`python3 -m loop evaluate` runs the branch's loop code (with the
+baseline's config and harness) and is a pre-check, not the merge gate.
 
 Merge additionally requires a **substantive change** (diff vs
 baseline excluding the loop's own summary). A dry-run/no-op attempt
@@ -163,6 +194,36 @@ never conflated (full rationale in `loop/progress.py`):
   excluded too. Baseline (`loop/profile-baseline.json`, committed)
   is frozen once from the all-legacy engine; rebaselining is a
   deliberate documented event, never silent.
+
+  How each kind of code is charged (`account()` in
+  `tools/profile.py`):
+  - *Legacy C*: entry count x the weight frozen in the baseline, so
+    unrelated codegen changes do not move progress. C functions the
+    baseline does not know (new or renamed) count as legacy at their
+    current size and are listed in the report.
+  - *Ours and shim*: entry count x current size. Rust is recognized by
+    its mangled symbol names, unmangled exports by the prefixes
+    `idt3_rs_` (ours) and `idt3_shim_` (shim). A build that contains
+    Rust without counters is an error, not 0.
+  - *Interpreter loops*: one entry runs thousands of guest
+    instructions, so they are charged per dispatch: the highest region
+    counter in `VM_CallInterpreted` (the dispatch label) x the mean
+    opcode handler size, `VM_Call` weight / 60 opcodes. The C loop is
+    inlined into `VM_Call`, which is why the entry-based metric missed
+    it. A Rust interpreter is counted the same way if its loop is in
+    `idt3_rs_vm_run`.
+
+  Limits of the interpreter figure: it is an average, not weighted by
+  which opcodes run, and slightly high because `VM_Call` contains more
+  than the loop. Rust's coverage counters may not include one per
+  dispatch, so check that number when the first Rust VM lands. The
+  guest's own logic is still excluded; only the engine's work of
+  interpreting it counts.
+
+  **Not active yet:** the committed baseline predates interpreter
+  accounting, so the interpreter is left out and `tools/profile.py`
+  warns. The numbers above are from that older baseline. Re-freezing
+  steps: `docs/fix-plan.md`, 1.2.
 - **Proxy** (today): static LOC share over the same scope,
   `engine/code/**/*.{c,h}` legacy vs `rust/**/*.rs` ours plus
   shim (`binder/**/*.rs` + `idtech3-wasm:`-marked patch lines).

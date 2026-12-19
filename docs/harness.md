@@ -55,6 +55,41 @@ failure. Equivalence is defined per layer, over meaning:
 - **Performance budget**: frame time with a bot match on
   Deck-class hardware; Wasm size budget.
 
+## Slice oracles
+
+The seeded demo exercises only part of the engine. A green comparison
+says nothing about code it never reaches, or whose output it never
+looks at:
+
+| Path | Why the seeded demo misses it |
+|---|---|
+| Server and game QVM | Demo playback runs no server; snapshots are read from the file |
+| Bots | No server, so botlib never thinks |
+| Client prediction | The demo supplies player states; no usercmds are predicted |
+| Sound implementation | Events are recorded at the cgame trap, before the mixer |
+
+**The silent mixer.** Replace the sound mixer with a function that does
+nothing, and the gate passes: the cgame still issues the same sound
+traps, so the ledger matches exactly, while the player hears nothing.
+Any slice whose output is tapped upstream of the code being replaced
+has this problem.
+
+So every behavior slice brings its own oracle for what the demo does
+not exercise:
+
+- It observes the output of the replaced code, not its input. For
+  sound that means mixed samples, not trap calls.
+- Expected results come from the C implementation, recorded before it
+  is removed.
+- It is shown to fail on a stub that does nothing.
+- It lives in `harness/oracles/<slice>/` and includes the command to
+  run it. No game assets.
+
+Name the oracle in the `oracle` field of `task.json`, or say why the
+demo is enough. The gate does not run these oracles yet
+(`docs/fix-plan.md`), so the attempt has to run them and report the
+result.
+
 ## Running
 
 Headless in CI. Native build for fast harness runs; Wasm build is

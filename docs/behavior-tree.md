@@ -455,7 +455,9 @@ behaviors last. This matches plan.md Phase 2.
    (or reduced to a shim that calls the binder).
 2. Ledger replay green: trap traces exact where applicable,
    semantic state within tolerance, screenshots perceptually
-   matching, at the 30-frame sample cadence.
+   matching, at the 30-frame sample cadence. Paths the seeded demo
+   does not exercise are covered by the slice's own oracle
+   (harness.md, "Slice oracles").
 3. Demo goldens + map corpus + smoke tests green in CI, headless.
 4. Playable: a human can open the page and play a bot match.
 5. No assets committed; asset guard passes.

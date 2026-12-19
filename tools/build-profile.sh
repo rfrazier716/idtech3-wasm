@@ -6,7 +6,9 @@
 # attribute to their callers; -fno-inline hangs the VM interpreter
 # (stack), so we accept caller attribution and document it.
 # --profiling-funcs: keep function names in the wasm name section
-# so table indices map back to source names (tools/profile.py).
+# so counters map back to source names (tools/profile.py).
+# --no-demangle: the name section must match the mangled names in the
+# counter records, or Rust functions would be counted as size 0.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,7 +21,7 @@ emcc -O2 -c harness/profile_hook.c -o build-profile-hook.o
 FLAGS="-fprofile-instr-generate"
 emcmake cmake -S engine -B build-profile -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" \
-    -DCMAKE_EXE_LINKER_FLAGS="$PWD/build-profile-hook.o --profiling-funcs"
+    -DCMAKE_EXE_LINKER_FLAGS="$PWD/build-profile-hook.o --profiling-funcs -Wl,--no-demangle"
 rm -f build-profile/Release/ioquake3.wasm build-profile/Release/ioquake3.js
 cmake --build build-profile -j"$(nproc)"
 

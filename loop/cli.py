@@ -4,7 +4,7 @@ import json
 import sys
 
 from .db import DB
-from .evaluate import evaluate
+from .evaluate import evaluate, prepare_manual
 from .gitutil import current_branch, git, head_sha
 from .runner import LOOP_DIR, ROOT, load_config, run_once
 from .state import State
@@ -36,6 +36,12 @@ def main(argv=None) -> int:
     e.add_argument("--skip-smoke", action="store_true")
     e.add_argument("--skip-seeded", action="store_true")
     e.add_argument("--samples", type=int, default=None)
+    for p in (r, e):
+        p.add_argument("--skip-measure", action="store_true",
+                       help="do not run the profile build after a pass")
+        p.add_argument("--allow-gate-changes", action="store_true",
+                       help="operator only: let this candidate edit the "
+                            "gate (it is still judged by the baseline's)")
     args = ap.parse_args(argv)
 
     if args.cmd == "init":
@@ -92,12 +98,14 @@ def main(argv=None) -> int:
                       f"task={row['task_title'] or '-'}")
             return 0
         if args.cmd == "evaluate":
-            cfg = load_config()
-            _apply_eval_flags(cfg, args)
-            main_branch = cfg["merge"]["main_branch"]
+            # Settings come from the baseline commit, not this branch.
+            main_branch = load_config()["merge"]["main_branch"]
             branch = current_branch(ROOT)
             baseline = git(ROOT, "merge-base", main_branch,
                            "HEAD").stdout.strip()
+            cfg = json.loads(git(ROOT, "show",
+                                 f"{baseline}:loop/config.json").stdout)
+            _apply_eval_flags(cfg, args)
             attempt_id = f"manual-{branch.replace('/', '-')}"
             run_id = db.start_run("manual-evaluate", baseline)
             if db.attempt_detail(attempt_id) is None:
@@ -108,8 +116,11 @@ def main(argv=None) -> int:
                 db.transition(attempt_id, State.AGENT_DONE)
                 db.transition(attempt_id, State.COMMITTING)
                 db.transition(attempt_id, State.EVALUATING)
+            pins = (prepare_manual(ROOT, baseline, cfg)
+                    if cfg["evaluation"].get("seeded_compare", True)
+                    else None)
             passed = evaluate(ROOT, db, attempt_id, baseline, cfg,
-                              LOOP_DIR / "logs")
+                              LOOP_DIR / "logs", pins)
             db.finish_run(run_id, "eval_passed" if passed else "eval_failed")
             print("evaluate:", "PASS" if passed else "FAIL")
             return 0 if passed else 1
@@ -126,6 +137,10 @@ def _apply_eval_flags(cfg, args):
         ev["smoke"] = False
     if getattr(args, "skip_seeded", False):
         ev["seeded_compare"] = False
+    if getattr(args, "skip_measure", False):
+        ev["measure_progress"] = False
+    if getattr(args, "allow_gate_changes", False):
+        ev["allow_gate_changes"] = True
     if getattr(args, "samples", None):
         ev["samples"] = args.samples
 
