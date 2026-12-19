@@ -47,6 +47,9 @@ validation harness. Verified 2026-12-19, locally and in CI:
   snapshots, 4,208 sound events), **0 ledger differences**, all 20
   screenshot pairs identical (mean|diff| 0.000).
 
+- Rust toolchain: a Rust static library links into the C engine's
+  Wasm module and is called from it. It replaces no behavior yet.
+
 Next: ledger streams from real matches (usercmds/network), then
 Rust substitution starting with the QVM interpreter. See
 [docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
@@ -108,7 +111,7 @@ see [harness/README.md](harness/README.md).
 ## Quickstart
 
 ```bash
-./tools/setup.sh                     # emsdk 6.0.12 + venv + Firefox
+./tools/setup.sh                     # emsdk 6.0.12 + Rust + venv + Firefox
 source ~/workspace/emsdk/emsdk_env.sh # or your emsdk checkout
 ./tools/build.sh                     # engine -> dist/ (ioquake3.wasm ~2.3MB)
 ./tools/fetch-assets.sh              # OpenArena 0.8.8 -> dist/baseoa/
@@ -124,6 +127,7 @@ it pulls it in later through the JS embedding API.
 
 - `engine/` — ioquake3, squashed git subtree (our patches marked
   `idtech3-wasm:` so upstream merges stay clean)
+- `binder/` — Rust static library linked into the engine
 - `web/` — embedding page and JS API
 - `harness/` — event ledger, seeded playback, equivalence checks
 - `docs/` — plan, architecture, behavior tree, harness design

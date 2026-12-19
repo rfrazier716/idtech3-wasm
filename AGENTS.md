@@ -23,6 +23,10 @@ or fetched separately, never bundled. Principle and status:
   marked `idtech3-wasm:` so subtree pulls merge cleanly. Anything
   that can live outside the engine goes in `web/`, `tools/`, or
   `harness/`.
+- `binder/` — Rust static library linked into the C engine
+  (transition-only FFI). `binder/build.sh` builds it and is called by
+  the engine build scripts; rustc is pinned in
+  `binder/rust-toolchain.toml`. Findings: `docs/fix-plan.md` 2.2.
 - `web/` — embedding page + JS API (the consumer contract).
 - `harness/` — event ledger, seeded playback, equivalence checks.
   `smoke.py` = smoke + seeded self-check; `playback.py` =
@@ -42,14 +46,15 @@ or fetched separately, never bundled. Principle and status:
 
 ## Commands
 
-Pinned emsdk: 6.0.12 (matches upstream ioquake3 CI). Harness
+Pinned emsdk: 6.0.12 (matches upstream ioquake3 CI). Pinned rustc:
+1.100.1, through rustup. Harness
 browser is Firefox/llvmpipe (Chromium SwiftShader segfaults on this
 engine; see harness/README.md); smoke/playback re-exec under
 `xvfb-run` when no DISPLAY. System deps: `xvfb`, `libgl1-mesa-dri`.
 
 | Task | Command |
 |---|---|
-| One-time setup (emsdk, venv, Firefox) | `./tools/setup.sh` |
+| One-time setup (emsdk, Rust, venv, Firefox) | `./tools/setup.sh` |
 | Build engine to Wasm -> `dist/` | `source ~/workspace/emsdk/emsdk_env.sh && ./tools/build.sh` |
 | Fetch OpenArena assets -> `dist/baseoa/` | `./tools/fetch-assets.sh` |
 | Build minimal harness pack (~26MB) | `python3 tools/make-harness-pack.py` |
