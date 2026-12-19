@@ -25,7 +25,7 @@ python3 -m http.server -d dist 8000
 ## Upstream merges
 
 ```bash
-git subtree pull --prefix engine ioq3 master --squash
+git subtree pull --prefix engine ioq3 main --squash
 ```
 
 ## Rules
