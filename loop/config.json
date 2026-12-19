@@ -25,6 +25,7 @@
       "command": [
         "{home}/workspace/tools/claude-code/node_modules/.bin/claude",
         "-p",
+        "{prompt}",
         "--model",
         "opus",
         "--permission-mode",
@@ -32,12 +33,12 @@
         "--allowedTools",
         "Bash,Edit,Write,Read,Glob,Grep",
         "--add-dir",
-        "{home}/workspace/tools/architecture-proposals",
-        "{prompt}"
+        "{home}/workspace/tools/architecture-proposals"
       ],
       "fallback_command": [
         "claude",
         "-p",
+        "{prompt}",
         "--model",
         "opus",
         "--permission-mode",
@@ -45,8 +46,7 @@
         "--allowedTools",
         "Bash,Edit,Write,Read,Glob,Grep",
         "--add-dir",
-        "{home}/workspace/tools/architecture-proposals",
-        "{prompt}"
+        "{home}/workspace/tools/architecture-proposals"
       ]
     },
     "custom": {
