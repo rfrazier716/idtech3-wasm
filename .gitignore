@@ -7,3 +7,8 @@ harness/out/
 .venv/
 .cache/
 __pycache__/
+
+loop/loop.db
+loop/logs/
+loop/.lock
+loop/.baseline-dist/

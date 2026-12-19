@@ -1,0 +1,173 @@
+"""SQLite attempt ledger. Local only, gitignored (loop/loop.db).
+
+The DB is the machine-readable history; the human-readable record
+that travels with the code is the summary markdown committed on each
+attempt branch (loop/attempts/<attempt-id>.md). A localhost monitor
+can read this DB later; nothing here is deployed.
+"""
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .state import State, check_transition
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    agent TEXT NOT NULL,
+    baseline_sha TEXT,
+    outcome TEXT
+);
+CREATE TABLE IF NOT EXISTS attempts (
+    id TEXT PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES runs(id),
+    branch TEXT NOT NULL,
+    state TEXT NOT NULL,
+    baseline_sha TEXT,
+    head_sha TEXT,
+    agent TEXT NOT NULL,
+    agent_exit INTEGER,
+    task_title TEXT,
+    behavior TEXT,
+    substantive INTEGER,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY,
+    attempt_id TEXT NOT NULL REFERENCES attempts(id),
+    title TEXT,
+    behavior TEXT,
+    rationale TEXT,
+    status TEXT NOT NULL DEFAULT 'picked'
+);
+CREATE TABLE IF NOT EXISTS evaluations (
+    id INTEGER PRIMARY KEY,
+    attempt_id TEXT NOT NULL REFERENCES attempts(id),
+    step TEXT NOT NULL,
+    status TEXT NOT NULL,          -- pass | fail | skipped
+    exit_code INTEGER,
+    duration_s REAL,
+    output_tail TEXT,
+    started_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    attempt_id TEXT NOT NULL REFERENCES attempts(id),
+    from_state TEXT,
+    to_state TEXT NOT NULL,
+    detail TEXT,
+    at TEXT NOT NULL
+);
+"""
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class DB:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(path))
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.executescript(SCHEMA)
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+    # -- runs / attempts -------------------------------------------------
+    def start_run(self, agent: str, baseline_sha: str) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO runs(started_at, agent, baseline_sha) VALUES (?,?,?)",
+            (now(), agent, baseline_sha))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def finish_run(self, run_id: int, outcome: str):
+        self.conn.execute(
+            "UPDATE runs SET finished_at=?, outcome=? WHERE id=?",
+            (now(), outcome, run_id))
+        self.conn.commit()
+
+    def create_attempt(self, attempt_id, run_id, branch, baseline_sha, agent):
+        self.conn.execute(
+            "INSERT INTO attempts(id, run_id, branch, state, baseline_sha,"
+            " agent, created_at) VALUES (?,?,?,?,?,?,?)",
+            (attempt_id, run_id, branch, State.CREATED.value,
+             baseline_sha, agent, now()))
+        self.conn.execute(
+            "INSERT INTO events(attempt_id, from_state, to_state, at)"
+            " VALUES (?,?,?,?)", (attempt_id, None, State.CREATED.value, now()))
+        self.conn.commit()
+
+    def transition(self, attempt_id: str, new: State, detail: str = ""):
+        row = self.conn.execute(
+            "SELECT state FROM attempts WHERE id=?", (attempt_id,)).fetchone()
+        old = State(row["state"])
+        check_transition(old, new)
+        self.conn.execute("UPDATE attempts SET state=? WHERE id=?",
+                          (new.value, attempt_id))
+        self.conn.execute(
+            "INSERT INTO events(attempt_id, from_state, to_state, detail, at)"
+            " VALUES (?,?,?,?,?)",
+            (attempt_id, old.value, new.value, detail, now()))
+        self.conn.commit()
+
+    def update_attempt(self, attempt_id: str, **fields):
+        if not fields:
+            return
+        cols = ", ".join(f"{k}=?" for k in fields)
+        self.conn.execute(f"UPDATE attempts SET {cols} WHERE id=?",
+                          (*fields.values(), attempt_id))
+        self.conn.commit()
+
+    # -- tasks / evaluations ---------------------------------------------
+    def record_task(self, attempt_id, title, behavior, rationale):
+        self.conn.execute(
+            "INSERT INTO tasks(attempt_id, title, behavior, rationale)"
+            " VALUES (?,?,?,?)", (attempt_id, title, behavior, rationale))
+        self.update_attempt(attempt_id, task_title=title, behavior=behavior)
+        self.conn.commit()
+
+    def record_evaluation(self, attempt_id, step, status, exit_code,
+                          duration_s, output_tail):
+        self.conn.execute(
+            "INSERT INTO evaluations(attempt_id, step, status, exit_code,"
+            " duration_s, output_tail, started_at) VALUES (?,?,?,?,?,?,?)",
+            (attempt_id, step, status, exit_code, duration_s,
+             (output_tail or "")[-4000:], now()))
+        self.conn.commit()
+
+    # -- queries -----------------------------------------------------------
+    def history(self, limit=20):
+        return self.conn.execute(
+            "SELECT a.id, a.branch, a.state, a.agent, a.task_title,"
+            " a.behavior, a.created_at, a.finished_at, r.outcome"
+            " FROM attempts a JOIN runs r ON r.id=a.run_id"
+            " ORDER BY a.created_at DESC LIMIT ?", (limit,)).fetchall()
+
+    def attempt_detail(self, attempt_id):
+        a = self.conn.execute("SELECT * FROM attempts WHERE id=?",
+                              (attempt_id,)).fetchone()
+        if a is None:
+            return None
+        ev = self.conn.execute(
+            "SELECT step, status, exit_code, duration_s FROM evaluations"
+            " WHERE attempt_id=? ORDER BY id", (attempt_id,)).fetchall()
+        events = self.conn.execute(
+            "SELECT from_state, to_state, detail, at FROM events"
+            " WHERE attempt_id=? ORDER BY id", (attempt_id,)).fetchall()
+        return {"attempt": dict(a),
+                "evaluations": [dict(r) for r in ev],
+                "events": [dict(r) for r in events]}
+
+    def counts(self):
+        rows = self.conn.execute(
+            "SELECT state, COUNT(*) n FROM attempts GROUP BY state").fetchall()
+        return {r["state"]: r["n"] for r in rows}

@@ -1,0 +1,65 @@
+# Eval-loop attempt {attempt_id}
+
+You are one iteration of a deterministic improvement loop for
+idtech3-wasm. The loop created branch `{branch}` from main at
+`{baseline_sha}` and launched you. When you exit, the loop commits
+whatever exists, then independently evaluates it (build, asset guard,
+smoke, seeded playback compare against the main baseline). Your own
+claim of success does not count; the harness gate decides whether
+this merges to main. A failed attempt is kept as a branch with its
+history, so honest partial work beats a fake green.
+
+## Read first
+
+- `AGENTS.md` (commands, rules, steering summary)
+- `docs/behavior-tree.md` (the steering contract)
+- `docs/harness.md` (what equivalence means)
+{architecture_proposals}
+- Recent attempt summaries in `loop/attempts/` if present: do not
+  redo a task that already merged; if a prior attempt at your task
+  failed, read why before retrying it.
+
+## Pick ONE task
+
+{task_hint}
+
+Pick the single next best task, sized to one behavior slice from the
+behavior tree: completable and harness-verifiable in this one
+session. Prefer the earliest unsubstituted behavior in the
+substitution order unless a smaller enabling step clearly unblocks
+it. Do not start a second behavior.
+
+Before coding, write `loop/attempts/task.json` (uncommitted; the
+loop reads and removes it) with:
+
+```json
+{"title": "...", "behavior": "...", "rationale": "why this, why now, why this size"}
+```
+
+## Steering rules (non-negotiable)
+
+- Behavior-by-behavior strangler fig, never function-by-function.
+  C code is the spec, not the template; no 1:1 port.
+- Behavior tree is the observable contract, not an internal design
+  blueprint. Internal Rust design is yours if the ledger passes.
+- QVM ABI stays stable; extensions only via capability negotiation.
+- Zero external dependencies in the final Wasm: no Emscripten runtime
+  or bloaty libraries for one/two functions; small idiomatic Rust
+  crates are fine, each dependency must earn its size/complexity.
+- No game assets, pk3s, zips, demos, or large files in the repo.
+  Ever. `tools/check-no-assets.sh` must pass.
+- Engine changes stay small and marked `idtech3-wasm:`.
+- Quirks players can observe are behavior until renegotiated.
+- Every phase ends playable.
+
+## Verify yourself, then commit
+
+Run the relevant harness checks yourself before finishing (see the
+AGENTS.md command table; at minimum the asset guard, a build if you
+touched engine/Rust code, and seeded playback if behavior could
+change). Fix what you break. Then commit your work on this branch
+with a message naming the behavior slice. Do not merge to main, do
+not push, do not switch branches: the loop owns that.
+
+If you cannot finish, commit the partial work anyway and say plainly
+in the commit message what is incomplete and what the harness said.
