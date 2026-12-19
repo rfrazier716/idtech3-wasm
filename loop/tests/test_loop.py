@@ -466,6 +466,10 @@ class RegistryTest(unittest.TestCase):
             "/workspace/tools/architecture-proposals"))
         cmd = self.command("neon-high")
         self.assertEqual(cmd[cmd.index("--mode") + 1], "accept-edits")
+        # Headless agy auto-denies shell without an allow-rule; the
+        # first Neon run nooped on denied Bash (2026-12-19).
+        self.assertIn("command(*)",
+                      cmd[cmd.index("--settings") + 1])
         self.assertIn("--print-timeout", cmd)
 
     def test_aliases(self):

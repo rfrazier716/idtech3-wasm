@@ -7,6 +7,8 @@
         "{home}/workspace/tools/antigravity/bin/agy",
         "--mode",
         "accept-edits",
+        "--settings",
+        "{\"permissions\":{\"allow\":[\"command(*)\"]}}",
         "--print-timeout",
         "29m",
         "--output-format",
