@@ -1,6 +1,9 @@
 """Stdlib unittest: python3 -m unittest discover loop/tests -v"""
+import contextlib
 import importlib.util
+import io
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -11,10 +14,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from loop import runner, usage
+from loop import cli, runner, usage
 from loop.db import DB
 from loop.evaluate import forbidden_paths
-from loop.gitutil import git, slugify
+from loop.gitutil import current_branch, git, head_sha, is_dirty, merge_in_progress, slugify
 from loop.state import InvalidTransition, State, check_transition
 
 REAL_LOOP = Path(__file__).resolve().parents[1]
@@ -297,6 +300,39 @@ class GateIntegrityTest(TempRepo):
         rows = db.progress_rows()
         db.close()
         self.assertIsNone(rows[-1]["measured_pct"])
+
+    def test_resume_evaluating_rebuilds_baseline_and_catches_tampering(self):
+        # Create an attempt branch with bad engine value and tampered baseline-dist.
+        baseline = head_sha(self.tmp)
+        aid = "2026-12-19-tampered-resume"
+        branch = f"attempt/{aid}"
+        git(self.tmp, "checkout", "-b", branch)
+        (self.tmp / "engine" / "value").write_text("5.0")
+        git(self.tmp, "add", "engine/value")
+        git(self.tmp, "commit", "-m", "bad engine")
+        # Plant a tampered baseline-dist claiming baseline is 5.0!
+        bdist = self.tmp / "loop" / ".baseline-dist"
+        bdist.mkdir(parents=True, exist_ok=True)
+        (bdist / "ioquake3.wasm").write_text("5.0")
+        (bdist / "baseline-commit").write_text(baseline)
+
+        db = DB(self.tmp / "loop" / "loop.db")
+        run_id = db.start_run("custom", baseline)
+        db.create_attempt(aid, run_id, branch, baseline, "custom")
+        for st in (State.BRANCHED, State.AGENT_RUNNING, State.AGENT_DONE,
+                   State.COMMITTING, State.EVALUATING):
+            db.transition(aid, st)
+        db.close()
+
+        cfg = self.cfg()
+        cfg["evaluation"].update(build=True, seeded_compare=True)
+        res = runner.resume(attempt_id=aid, cfg=cfg)
+        self.assertEqual(res["outcome"], "eval_failed")
+        db = DB(self.tmp / "loop" / "loop.db")
+        steps = {e["step"]: e["status"]
+                 for e in db.attempt_detail(aid)["evaluations"]}
+        db.close()
+        self.assertEqual(steps["seeded-compare"], "fail")
 
 
 class AccountingTest(unittest.TestCase):
@@ -634,12 +670,13 @@ class RecordingTest(TempRepo):
         result, row, _ = self.run_stub("claude", json.dumps(CLAUDE_JSON))
         self.assertEqual(
             [row[k] for k in ("agent", "harness", "provider", "model",
-                              "effort", "cost_usd", "cost_source")],
-            ["stub", "claude", "p", "m-high", "high", 1.25, "provider"])
+                              "effort", "cost_usd", "cost_source",
+                              "session_id")],
+            ["stub", "claude", "p", "m-high", "high", 1.25, "provider", "s"])
         self.assertGreater(row["agent_duration_s"], 0)
         text = self.summary(result)
         for part in ("model: m-high; effort: high", "$1.2500",
-                     "reported by CLI", "not billed"):
+                     "reported by CLI", "not billed", "Session: `s`"):
             self.assertIn(part, text)
         log = (self.tmp / "loop" / "logs" /
                f"{result['attempt_id']}-agent.log").read_text()
@@ -649,9 +686,12 @@ class RecordingTest(TempRepo):
     def test_agy_run_with_override_is_estimated(self):
         result, row, _ = self.run_stub("agy", json.dumps(AGY_JSON),
                                        model="m-low")
-        self.assertEqual((row["model"], row["effort"]), ("m-low", "low"))
+        self.assertEqual((row["model"], row["effort"], row["session_id"]),
+                         ("m-low", "low", "c"))
         self.assertEqual(row["cost_source"], "estimated")
-        self.assertIn("ESTIMATED", self.summary(result))
+        text = self.summary(result)
+        self.assertIn("ESTIMATED", text)
+        self.assertIn("Session: `c`", text)
 
     def test_garbage_output_does_not_break_the_attempt(self):
         result, row, _ = self.run_stub("claude", "boom", code=3)
@@ -659,6 +699,7 @@ class RecordingTest(TempRepo):
         self.assertEqual(row["agent_exit"], 3)
         self.assertIsNone(row["cost_usd"])
         self.assertIsNone(row["usage_json"])
+        self.assertIsNone(row["session_id"])
         self.assertIn("cost unknown", self.summary(result))
         self.assertIn("boom", (self.tmp / "loop" / "logs" / (
             result["attempt_id"] + "-agent.log")).read_text())
@@ -704,11 +745,681 @@ class MigrationTest(unittest.TestCase):
             row = db.history()[0]
             self.assertEqual(row["task_title"], "title")
             self.assertIsNone(row["model"])
+            self.assertIsNone(row["session_id"])
             self.assertEqual(usage.describe_model(row), "model not recorded")
             self.assertEqual(usage.describe_cost(row), "cost unknown")
             self.assertIn("no attempts", usage.rollup_lines(
                 db.cost_rollup())[-1])
             db.close()
+
+    def test_pre_session_id_db_migrates_preserving_rows(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        conn = sqlite3.connect(tmp / "loop.db")
+        conn.executescript("""
+            CREATE TABLE runs (id INTEGER PRIMARY KEY,
+                started_at TEXT NOT NULL, finished_at TEXT,
+                agent TEXT NOT NULL, baseline_sha TEXT, outcome TEXT);
+            CREATE TABLE attempts (id TEXT PRIMARY KEY,
+                run_id INTEGER NOT NULL REFERENCES runs(id),
+                branch TEXT NOT NULL, state TEXT NOT NULL,
+                baseline_sha TEXT, head_sha TEXT, agent TEXT NOT NULL,
+                agent_exit INTEGER, task_title TEXT, behavior TEXT,
+                substantive INTEGER, created_at TEXT NOT NULL,
+                finished_at TEXT, harness TEXT, provider TEXT,
+                model TEXT, effort TEXT, agent_duration_s REAL,
+                input_tokens INTEGER, output_tokens INTEGER,
+                cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+                cost_usd REAL, cost_source TEXT, usage_json TEXT);
+            INSERT INTO runs VALUES (1, 't', 't', 'neon-xhigh', 's', 'merged');
+            INSERT INTO attempts VALUES ('prev', 1, 'attempt/prev', 'merged',
+                's', 's', 'neon-xhigh', 0, 'kept-title', 'vm', 1, 't', 't',
+                'agy', 'google', 'gemini-4-neon-xhigh', 'xhigh', 10.0,
+                100, 50, 0, NULL, 0.01, 'estimated',
+                '{"conversation_id":"old-conv"}');""")
+        conn.close()
+        for _ in range(2):
+            db = DB(tmp / "loop.db")
+            row = db.attempt_detail("prev")["attempt"]
+            self.assertEqual(row["task_title"], "kept-title")
+            self.assertEqual(row["model"], "gemini-4-neon-xhigh")
+            self.assertIsNone(row["session_id"])
+            db.close()
+
+
+class SessionIdTest(unittest.TestCase):
+    def test_claude_session_id_parsing(self):
+        p = usage.parse("claude", json.dumps(CLAUDE_JSON))
+        self.assertEqual(p["session_id"], "s")
+        self.assertEqual(usage.attempt_fields(p, "opus", PRICES)["session_id"],
+                         "s")
+        # Partial init-only JSON object (e.g. killed mid-stream).
+        partial = json.dumps({"type": "system", "subtype": "init",
+                              "session_id": "sess-mid-42"})
+        self.assertEqual(usage.parse("claude", partial)["session_id"],
+                         "sess-mid-42")
+        # Verbose list without final result message.
+        vlist = json.dumps([{"type": "system", "session_id": "sess-list-7"}])
+        self.assertEqual(usage.parse("claude", vlist)["session_id"],
+                         "sess-list-7")
+        # Invalid types ignored.
+        for bad in (None, "", "   ", 123, True, ["s"]):
+            p = usage.parse("claude", json.dumps(
+                {"result": "ok", "session_id": bad}))
+            self.assertIsNone(p["session_id"])
+
+    def test_agy_conversation_id_parsing(self):
+        p = usage.parse("agy", json.dumps(AGY_JSON))
+        self.assertEqual(p["session_id"], "c")
+        self.assertEqual(usage.attempt_fields(p, "m-xhigh", PRICES)
+                         ["session_id"], "c")
+        # Timeout / error envelope as emitted by agy on print_timeout.
+        timeout_doc = {
+            "conversation_id": "87d7f02b-7e19-49fb-86bc-2c51e9f58665",
+            "status": "ERROR",
+            "finished_reason": "print_timeout",
+        }
+        p = usage.parse("agy", json.dumps(timeout_doc))
+        self.assertEqual(p["session_id"],
+                         "87d7f02b-7e19-49fb-86bc-2c51e9f58665")
+        # Claude's key is not used for agy.
+        p = usage.parse("agy", json.dumps(
+            {"response": "ok", "session_id": "wrong-harness-key"}))
+        self.assertIsNone(p["session_id"])
+
+    def test_resume_command_formatting(self):
+        self.assertEqual(usage.resume_command("claude", "sess-123"),
+                         "claude --resume sess-123")
+        self.assertEqual(
+            usage.resume_command("agy", "87d7f02b-7e19-49fb-86bc-2c51e9f58665"),
+            "agy --conversation 87d7f02b-7e19-49fb-86bc-2c51e9f58665")
+        self.assertIsNone(usage.resume_command("claude", None))
+        self.assertIsNone(usage.resume_command("agy", "   "))
+        self.assertIsNone(usage.resume_command("custom", "abc"))
+
+
+class ResumeCrashFixture(TempRepo):
+    """Helpers to construct crashed attempts at any state-machine node."""
+
+    PATH_TO = {
+        State.CREATED: [],
+        State.BRANCHED: [State.BRANCHED],
+        State.AGENT_RUNNING: [State.BRANCHED, State.AGENT_RUNNING],
+        State.AGENT_DONE: [State.BRANCHED, State.AGENT_RUNNING,
+                           State.AGENT_DONE],
+        State.AGENT_FAILED: [State.BRANCHED, State.AGENT_RUNNING,
+                             State.AGENT_FAILED],
+        State.COMMITTING: [State.BRANCHED, State.AGENT_RUNNING,
+                           State.AGENT_DONE, State.COMMITTING],
+        State.EVALUATING: [State.BRANCHED, State.AGENT_RUNNING,
+                           State.AGENT_DONE, State.COMMITTING,
+                           State.EVALUATING],
+        State.EVAL_PASSED: [State.BRANCHED, State.AGENT_RUNNING,
+                            State.AGENT_DONE, State.COMMITTING,
+                            State.EVALUATING, State.EVAL_PASSED],
+        State.EVAL_FAILED: [State.BRANCHED, State.AGENT_RUNNING,
+                            State.AGENT_DONE, State.COMMITTING,
+                            State.EVALUATING, State.EVAL_FAILED],
+        State.MERGING: [State.BRANCHED, State.AGENT_RUNNING,
+                        State.AGENT_DONE, State.COMMITTING,
+                        State.EVALUATING, State.EVAL_PASSED, State.MERGING],
+        State.MERGED: [State.BRANCHED, State.AGENT_RUNNING,
+                       State.AGENT_DONE, State.COMMITTING,
+                       State.EVALUATING, State.EVAL_PASSED, State.MERGING,
+                       State.MERGED],
+        State.KEPT_BRANCH: [State.BRANCHED, State.AGENT_RUNNING,
+                            State.AGENT_DONE, State.COMMITTING,
+                            State.EVALUATING, State.EVAL_FAILED,
+                            State.KEPT_BRANCH],
+        State.NOOP: [State.BRANCHED, State.AGENT_RUNNING, State.AGENT_DONE,
+                     State.COMMITTING, State.EVALUATING, State.EVAL_PASSED,
+                     State.NOOP],
+        State.ABORTED: [State.ABORTED],
+    }
+
+    def dead_pid(self) -> int:
+        p = subprocess.Popen([sys.executable, "-c", "pass"])
+        p.wait()
+        return p.pid
+
+    def spawn_live_process(self):
+        p = subprocess.Popen([sys.executable, "-c",
+                              "import time; time.sleep(60)"])
+        def _stop():
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        self.addCleanup(_stop)
+        return p
+
+    def seed_attempt(self, target_state: State, *,
+                     attempt_id="2026-12-19-crash-test",
+                     agent="custom", harness=None, model=None,
+                     session_id=None, create_branch=True,
+                     checkout_branch=True, commit_files=None,
+                     dirty_files_map=None, task=None,
+                     lock_content=None):
+        baseline = head_sha(self.tmp)
+        branch = f"attempt/{attempt_id}"
+        if create_branch:
+            git(self.tmp, "checkout", "-b", branch)
+            if commit_files:
+                for rel, content in commit_files.items():
+                    p = self.tmp / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(content)
+                git(self.tmp, "add", "-A")
+                git(self.tmp, "commit", "-m", "agent commit")
+            if dirty_files_map:
+                for rel, content in dirty_files_map.items():
+                    p = self.tmp / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(content)
+            if not checkout_branch:
+                git(self.tmp, "checkout", "main")
+        db = DB(self.tmp / "loop" / "loop.db")
+        run_id = db.start_run(agent, baseline)
+        db.create_attempt(attempt_id, run_id, branch, baseline, agent)
+        updates = {}
+        if harness is not None:
+            updates["harness"] = harness
+        if model is not None:
+            updates["model"] = model
+        if session_id is not None:
+            updates["session_id"] = session_id
+        if create_branch:
+            updates["head_sha"] = git(self.tmp, "rev-parse",
+                                      branch).stdout.strip()
+        if updates:
+            db.update_attempt(attempt_id, **updates)
+        if task:
+            db.record_task(attempt_id, task.get("title"),
+                           task.get("behavior"), task.get("rationale"))
+        for st in self.PATH_TO[target_state]:
+            db.transition(attempt_id, st)
+        db.close()
+        if lock_content is not None:
+            (self.tmp / "loop" / ".lock").write_text(lock_content)
+        return attempt_id, branch, baseline
+
+    def assert_valid_event_history(self, attempt_id: str):
+        db = DB(self.tmp / "loop" / "loop.db")
+        detail = db.attempt_detail(attempt_id)
+        db.close()
+        events = detail["events"]
+        self.assertGreaterEqual(len(events), 1)
+        self.assertIsNone(events[0]["from_state"])
+        self.assertEqual(events[0]["to_state"], State.CREATED.value)
+        for prev, cur in zip(events, events[1:]):
+            self.assertEqual(cur["from_state"], prev["to_state"])
+            check_transition(State(cur["from_state"]), State(cur["to_state"]))
+        self.assertEqual(events[-1]["to_state"], detail["attempt"]["state"])
+
+
+class LockTest(ResumeCrashFixture):
+    def test_pid_alive_edge_cases(self):
+        self.assertTrue(runner.pid_alive(os.getpid()))
+        self.assertFalse(runner.pid_alive(self.dead_pid()))
+        for bad in (0, -1, -999, 10 ** 30, True, False, "123", None):
+            self.assertFalse(runner.pid_alive(bad), bad)
+
+    def test_stale_dead_pid_lock_cleared_on_resume(self):
+        dead = self.dead_pid()
+        aid, _, _ = self.seed_attempt(
+            State.AGENT_DONE,
+            commit_files={"feature.txt": "ok\n"},
+            lock_content=f"{dead}\n")
+        lock = self.tmp / "loop" / ".lock"
+        self.assertEqual(runner.inspect_lock(lock)["state"], "stale")
+        # run_once refuses stale lock and hints resume.
+        git(self.tmp, "checkout", "main")
+        with self.assertRaises(SystemExit) as cm:
+            runner.run_once(agent="dry-run", cfg=self.cfg())
+        self.assertIn("resume", str(cm.exception))
+        self.assertTrue(lock.exists())
+
+        res = runner.resume(attempt_id=aid, cfg=self.cfg())
+        self.assertEqual(res["outcome"], "merged")
+        self.assertTrue(res["stale_lock_cleared"])
+        self.assertFalse(lock.exists())
+        self.assertTrue((self.tmp / "feature.txt").exists())
+
+    def test_live_lock_never_cleared(self):
+        proc = self.spawn_live_process()
+        aid, _, _ = self.seed_attempt(
+            State.AGENT_DONE,
+            commit_files={"feature.txt": "ok\n"},
+            lock_content=f"{proc.pid}\n")
+        lock = self.tmp / "loop" / ".lock"
+        self.assertEqual(runner.inspect_lock(lock)["state"], "live")
+        with self.assertRaises(SystemExit) as cm:
+            runner.resume(attempt_id=aid, cfg=self.cfg())
+        self.assertIn(str(proc.pid), str(cm.exception))
+        # Live lock MUST remain intact.
+        self.assertTrue(lock.exists())
+        self.assertEqual(lock.read_text().strip(), str(proc.pid))
+
+    def test_empty_and_garbage_pid_lock_handled_cleanly(self):
+        for idx, content in enumerate(("", "   \n", "not-a-pid", "-5", "0")):
+            aid, _, _ = self.seed_attempt(
+                State.CREATED,
+                attempt_id=f"2026-12-19-corrupt-{idx}",
+                create_branch=False,
+                lock_content=content)
+            lock = self.tmp / "loop" / ".lock"
+            info = runner.inspect_lock(lock)
+            self.assertEqual(info["state"], "corrupt", content)
+            self.assertFalse(info["alive"], content)
+            res = runner.resume(attempt_id=aid, cfg=self.cfg())
+            self.assertEqual(res["outcome"], "aborted")
+            self.assertTrue(res["stale_lock_cleared"])
+            self.assertFalse(lock.exists())
+
+
+class ResumeStateMachineTest(ResumeCrashFixture):
+    def test_resume_from_created_aborts_cleanly_by_default(self):
+        aid, _, _ = self.seed_attempt(
+            State.CREATED, create_branch=False,
+            lock_content=f"{self.dead_pid()}\n")
+        res = runner.resume(cfg=self.cfg())
+        self.assertEqual(res["attempt_id"], aid)
+        self.assertEqual(res["outcome"], "aborted")
+        self.assertEqual(current_branch(self.tmp), "main")
+        self.assertFalse(is_dirty(self.tmp))
+        self.assert_valid_event_history(aid)
+
+    def test_resume_from_created_rerun_agent_idempotent_branch(self):
+        # Simulate crash AFTER git checkout -b but BEFORE db.transition(BRANCHED).
+        aid, branch, _ = self.seed_attempt(
+            State.CREATED, create_branch=True, checkout_branch=True)
+        script = ("import pathlib;"
+                  "pathlib.Path('from_rerun.txt').write_text('yes\\n')")
+        cfg = self.cfg(command=[sys.executable, "-c", script])
+        res = runner.resume(attempt_id=aid, cfg=cfg, rerun_agent=True)
+        self.assertEqual(res["outcome"], "merged")
+        self.assertTrue((self.tmp / "from_rerun.txt").exists())
+        self.assertEqual(current_branch(self.tmp), "main")
+        self.assert_valid_event_history(aid)
+
+    def test_resume_from_branched_aborts_and_rerun_works(self):
+        aid1, _, _ = self.seed_attempt(
+            State.BRANCHED, attempt_id="2026-12-19-br-abort")
+        res1 = runner.resume(attempt_id=aid1, cfg=self.cfg())
+        self.assertEqual(res1["outcome"], "aborted")
+        self.assertEqual(current_branch(self.tmp), "main")
+        self.assert_valid_event_history(aid1)
+
+        aid2, _, _ = self.seed_attempt(
+            State.BRANCHED, attempt_id="2026-12-19-br-rerun")
+        script = ("import pathlib;"
+                  "pathlib.Path('br_work.txt').write_text('ok\\n')")
+        cfg = self.cfg(command=[sys.executable, "-c", script])
+        res2 = runner.resume(attempt_id=aid2, cfg=cfg, rerun_agent=True)
+        self.assertEqual(res2["outcome"], "merged")
+        self.assertTrue((self.tmp / "br_work.txt").exists())
+        self.assert_valid_event_history(aid2)
+
+    def test_resume_from_agent_running_with_commit_never_reruns_agent(self):
+        marker = self.tmp / "loop" / "logs" / "agent-was-rerun.txt"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        bad_script = f"import pathlib; pathlib.Path({str(marker)!r}).write_text('X')"
+        cfg = self.cfg(command=[sys.executable, "-c", bad_script])
+        aid, _, _ = self.seed_attempt(
+            State.AGENT_RUNNING,
+            commit_files={"work.txt": "committed before crash\n"},
+            checkout_branch=False)
+        # Even with rerun_agent=True, an existing commit MUST prevent re-run.
+        res = runner.resume(attempt_id=aid, cfg=cfg, rerun_agent=True)
+        self.assertEqual(res["outcome"], "merged")
+        self.assertFalse(marker.exists(), "agent must never be re-run when commit exists")
+        self.assertTrue((self.tmp / "work.txt").exists())
+        self.assertEqual(current_branch(self.tmp), "main")
+        self.assert_valid_event_history(aid)
+
+    def test_resume_from_agent_running_with_dirty_work_treats_as_failed_and_evaluates(self):
+        aid, _, _ = self.seed_attempt(
+            State.AGENT_RUNNING,
+            dirty_files_map={
+                "partial.txt": "uncommitted agent work\n",
+                "loop/attempts/task.json": json.dumps({
+                    "title": "partial task", "behavior": "test",
+                    "rationale": "r"})})
+        res = runner.resume(attempt_id=aid, cfg=self.cfg())
+        self.assertEqual(res["outcome"], "merged")
+        self.assertTrue((self.tmp / "partial.txt").exists())
+        self.assertFalse((self.tmp / "loop/attempts/task.json").exists())
+        db = DB(self.tmp / "loop" / "loop.db")
+        detail = db.attempt_detail(aid)
+        db.close()
+        states = [e["to_state"] for e in detail["events"]]
+        self.assertIn(State.AGENT_FAILED.value, states)
+        self.assertEqual(detail["attempt"]["task_title"], "partial task")
+        self.assert_valid_event_history(aid)
+
+    def test_resume_from_agent_running_no_work_reports_claude_session(self):
+        marker = self.tmp / "loop" / "logs" / "should-not-run.txt"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        cfg = self.cfg(command=[sys.executable, "-c",
+                                f"import pathlib; pathlib.Path({str(marker)!r}).write_text('X')"])
+        aid, _, _ = self.seed_attempt(
+            State.AGENT_RUNNING, agent="claude-opus", harness="claude",
+            session_id="sess-claude-999")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            res = runner.resume(attempt_id=aid, cfg=cfg)
+        out = buf.getvalue()
+        self.assertEqual(res["outcome"], "needs_agent_resume")
+        self.assertEqual(res["session_id"], "sess-claude-999")
+        self.assertEqual(res["resume_command"], "claude --resume sess-claude-999")
+        self.assertIn("sess-claude-999", out)
+        self.assertIn("claude --resume sess-claude-999", out)
+        self.assertFalse(marker.exists())
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.assertEqual(db.attempt_detail(aid)["attempt"]["state"],
+                         State.AGENT_RUNNING.value)
+        db.close()
+
+    def test_resume_from_agent_running_no_work_harvests_agy_stdout_json(self):
+        aid, _, _ = self.seed_attempt(
+            State.AGENT_RUNNING, agent="neon-xhigh", harness="agy",
+            session_id=None)
+        raw = self.tmp / "loop" / "logs" / f"{aid}-agent.stdout.json"
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        raw.write_text(json.dumps({
+            "conversation_id": "conv-agy-777",
+            "status": "ERROR",
+            "finished_reason": "print_timeout",
+        }))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            res = runner.resume(attempt_id=aid, cfg=self.cfg())
+        out = buf.getvalue()
+        self.assertEqual(res["outcome"], "needs_agent_resume")
+        self.assertEqual(res["session_id"], "conv-agy-777")
+        self.assertEqual(res["resume_command"],
+                         "agy --conversation conv-agy-777")
+        self.assertIn("conv-agy-777", out)
+        self.assertIn("agy --conversation conv-agy-777", out)
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.assertEqual(db.attempt_detail(aid)["attempt"]["session_id"],
+                         "conv-agy-777")
+        db.close()
+
+    def test_resume_from_agent_running_no_work_with_rerun_and_abort(self):
+        aid1, _, _ = self.seed_attempt(
+            State.AGENT_RUNNING, attempt_id="2026-12-19-ar-abort",
+            dirty_files_map={"loop/attempts/task.json": '{"title":"t"}'})
+        res1 = runner.resume(attempt_id=aid1, cfg=self.cfg(), abort=True)
+        self.assertEqual(res1["outcome"], "aborted")
+        self.assertEqual(current_branch(self.tmp), "main")
+        self.assertFalse(is_dirty(self.tmp))
+        self.assert_valid_event_history(aid1)
+
+        aid2, _, _ = self.seed_attempt(
+            State.AGENT_RUNNING, attempt_id="2026-12-19-ar-rerun")
+        script = ("import pathlib;"
+                  "pathlib.Path('rerun_ok.txt').write_text('ok\\n')")
+        cfg = self.cfg(command=[sys.executable, "-c", script])
+        res2 = runner.resume(attempt_id=aid2, cfg=cfg, rerun_agent=True)
+        self.assertEqual(res2["outcome"], "merged")
+        self.assertTrue((self.tmp / "rerun_ok.txt").exists())
+        self.assert_valid_event_history(aid2)
+
+    def test_resume_from_agent_done_idempotent_no_empty_commits(self):
+        aid, branch, baseline = self.seed_attempt(
+            State.AGENT_DONE,
+            commit_files={"done.txt": "already committed\n"})
+        before_count = int(git(self.tmp, "rev-list", "--count",
+                               f"{baseline}..{branch}").stdout.strip())
+        self.assertEqual(before_count, 1)
+        res = runner.resume(attempt_id=aid, cfg=self.cfg())
+        self.assertEqual(res["outcome"], "merged")
+        # Exactly 2 commits on branch: original agent commit + summary commit.
+        after_count = int(git(self.tmp, "rev-list", "--count",
+                              f"{baseline}..{branch}").stdout.strip())
+        self.assertEqual(after_count, 2)
+        self.assertTrue((self.tmp / "done.txt").exists())
+        self.assert_valid_event_history(aid)
+
+    def test_resume_from_agent_failed_and_committing(self):
+        aid1, _, _ = self.seed_attempt(
+            State.AGENT_FAILED, attempt_id="2026-12-19-af",
+            dirty_files_map={"af.txt": "partial\n"})
+        res1 = runner.resume(attempt_id=aid1, cfg=self.cfg())
+        self.assertEqual(res1["outcome"], "merged")
+        self.assertTrue((self.tmp / "af.txt").exists())
+        self.assert_valid_event_history(aid1)
+
+        aid2, branch2, base2 = self.seed_attempt(
+            State.COMMITTING, attempt_id="2026-12-19-com",
+            commit_files={"com.txt": "already committed\n"})
+        res2 = runner.resume(attempt_id=aid2, cfg=self.cfg())
+        self.assertEqual(res2["outcome"], "merged")
+        # No empty duplicate agent commit.
+        cnt = int(git(self.tmp, "rev-list", "--count",
+                      f"{base2}..{branch2}").stdout.strip())
+        self.assertEqual(cnt, 2)
+        self.assert_valid_event_history(aid2)
+
+    def test_resume_from_evaluating_replaces_evals_and_dedups_progress(self):
+        aid, _, _ = self.seed_attempt(
+            State.EVALUATING,
+            commit_files={"eval_work.txt": "good\n"},
+            task={"title": "eval crash", "behavior": "b", "rationale": "r"})
+        # Inject partial/stale evaluation rows and a prior progress row.
+        db = DB(self.tmp / "loop" / "loop.db")
+        db.record_evaluation(aid, "forbidden-paths", "pass", 0, 0.1, "old")
+        db.record_evaluation(aid, "gate-integrity", "fail", 1, 0.2, "stale")
+        db.record_progress(aid, {
+            "measured_pct": None, "ours_share_pct": None, "perf_ratio": None,
+            "proxy_pct": 0.0, "legacy_loc": 10, "ours_loc": 0, "shim_loc": 0,
+            "method": "proxy-only"})
+        db.close()
+
+        res = runner.resume(attempt_id=aid, cfg=self.cfg())
+        self.assertEqual(res["outcome"], "merged")
+        self.assertTrue((self.tmp / "eval_work.txt").exists())
+
+        db = DB(self.tmp / "loop" / "loop.db")
+        detail = db.attempt_detail(aid)
+        prog_count = db.conn.execute(
+            "SELECT COUNT(*) FROM progress WHERE attempt_id=?",
+            (aid,)).fetchone()[0]
+        db.close()
+        steps = [e["step"] for e in detail["evaluations"]]
+        self.assertEqual(steps,
+                         ["forbidden-paths", "gate-integrity",
+                          "check-no-assets"])
+        self.assertTrue(all(e["status"] == "pass"
+                            for e in detail["evaluations"]))
+        self.assertEqual(prog_count, 1)
+        self.assert_valid_event_history(aid)
+
+    def test_resume_from_eval_failed_keeps_branch_idempotently(self):
+        aid, branch, base = self.seed_attempt(
+            State.EVAL_FAILED,
+            commit_files={"evil.pk3": "bad\n"})
+        res = runner.resume(attempt_id=aid, cfg=self.cfg())
+        self.assertEqual(res["outcome"], "eval_failed")
+        self.assertEqual(current_branch(self.tmp), "main")
+        self.assertFalse((self.tmp / "evil.pk3").exists())
+        show = git(self.tmp, "show",
+                   f"{branch}:loop/attempts/{aid}.md").stdout
+        self.assertIn("eval_failed", show)
+        self.assert_valid_event_history(aid)
+
+    def test_resume_from_eval_passed_rederives_merge_vs_noop(self):
+        # Case A: substantive change present, even with DB substantive=NULL.
+        aid1, _, _ = self.seed_attempt(
+            State.EVAL_PASSED, attempt_id="2026-12-19-ep-merge",
+            commit_files={"real.txt": "substantive\n"})
+        res1 = runner.resume(attempt_id=aid1, cfg=self.cfg())
+        self.assertEqual(res1["outcome"], "merged")
+        self.assertTrue((self.tmp / "real.txt").exists())
+        self.assert_valid_event_history(aid1)
+
+        # Case B: no substantive change -> noop (even if DB had stale substantive=1).
+        aid2, _, _ = self.seed_attempt(
+            State.EVAL_PASSED, attempt_id="2026-12-19-ep-noop")
+        db = DB(self.tmp / "loop" / "loop.db")
+        db.update_attempt(aid2, substantive=1)
+        db.close()
+        res2 = runner.resume(attempt_id=aid2, cfg=self.cfg())
+        self.assertEqual(res2["outcome"], "noop")
+        self.assertEqual(current_branch(self.tmp), "main")
+        self.assert_valid_event_history(aid2)
+
+    def test_resume_from_merging_already_merged_never_double_merges(self):
+        aid, branch, _ = self.seed_attempt(
+            State.MERGING,
+            commit_files={"landed.txt": "hello\n"})
+        # Simulate git merge already having completed before crash.
+        git(self.tmp, "checkout", "main")
+        git(self.tmp, "merge", "--no-ff", branch, "-m", "prior merge")
+        main_sha_before = head_sha(self.tmp)
+        commit_count_before = int(
+            git(self.tmp, "rev-list", "--count", "main").stdout.strip())
+
+        res = runner.resume(attempt_id=aid, cfg=self.cfg())
+        self.assertEqual(res["outcome"], "merged")
+        self.assertEqual(head_sha(self.tmp), main_sha_before)
+        self.assertEqual(
+            int(git(self.tmp, "rev-list", "--count", "main").stdout.strip()),
+            commit_count_before)
+        db = DB(self.tmp / "loop" / "loop.db")
+        detail = db.attempt_detail(aid)
+        db.close()
+        self.assertEqual(detail["attempt"]["state"], State.MERGED.value)
+        self.assertIn("already merged", detail["events"][-1]["detail"])
+        self.assert_valid_event_history(aid)
+
+    def test_resume_from_merging_not_yet_merged_completes_merge(self):
+        aid, branch, _ = self.seed_attempt(
+            State.MERGING,
+            commit_files={"pending_merge.txt": "hi\n"},
+            checkout_branch=True)
+        res = runner.resume(attempt_id=aid, cfg=self.cfg())
+        self.assertEqual(res["outcome"], "merged")
+        self.assertEqual(current_branch(self.tmp), "main")
+        self.assertTrue((self.tmp / "pending_merge.txt").exists())
+        self.assert_valid_event_history(aid)
+
+    def test_resume_from_merging_in_progress_conflict_aborts_cleanly(self):
+        aid, branch, _ = self.seed_attempt(
+            State.MERGING,
+            commit_files={"README.md": "branch edit\n"},
+            checkout_branch=False)
+        # Create conflicting commit on main and start merge leaving MERGE_HEAD.
+        (self.tmp / "README.md").write_text("main edit\n")
+        git(self.tmp, "add", "README.md")
+        git(self.tmp, "commit", "-m", "conflicting main edit")
+        m = git(self.tmp, "merge", "--no-ff", branch, check=False)
+        self.assertNotEqual(m.returncode, 0)
+        self.assertTrue(merge_in_progress(self.tmp))
+
+        res = runner.resume(attempt_id=aid, cfg=self.cfg())
+        self.assertEqual(res["outcome"], "merge_conflict")
+        self.assertFalse(merge_in_progress(self.tmp))
+        self.assertFalse(is_dirty(self.tmp))
+        self.assertEqual(current_branch(self.tmp), "main")
+        self.assertEqual((self.tmp / "README.md").read_text(), "main edit\n")
+        self.assert_valid_event_history(aid)
+
+    def test_resume_from_merging_in_progress_clean_completes_merge(self):
+        aid, branch, _ = self.seed_attempt(
+            State.MERGING,
+            commit_files={"clean_merge.txt": "ok\n"},
+            checkout_branch=False)
+        # Simulate SIGKILL mid-merge: MERGE_HEAD present with staged changes.
+        git(self.tmp, "merge", "--no-ff", "--no-commit", branch)
+        self.assertTrue(merge_in_progress(self.tmp))
+
+        res = runner.resume(attempt_id=aid, cfg=self.cfg())
+        self.assertEqual(res["outcome"], "merged")
+        self.assertFalse(merge_in_progress(self.tmp))
+        self.assertFalse(is_dirty(self.tmp))
+        self.assertTrue((self.tmp / "clean_merge.txt").exists())
+        self.assert_valid_event_history(aid)
+
+    def test_resume_terminal_states_are_noop(self):
+        for st in (State.MERGED, State.KEPT_BRANCH, State.NOOP, State.ABORTED):
+            aid, _, _ = self.seed_attempt(
+                st, attempt_id=f"2026-12-19-term-{st.value}",
+                create_branch=(st != State.ABORTED),
+                checkout_branch=False)
+            db = DB(self.tmp / "loop" / "loop.db")
+            events_before = len(db.attempt_detail(aid)["events"])
+            db.close()
+            sha_before = head_sha(self.tmp)
+
+            res = runner.resume(attempt_id=aid, cfg=self.cfg())
+            self.assertEqual(res["outcome"], "already_terminal")
+            self.assertEqual(res["state"], st.value)
+            self.assertEqual(head_sha(self.tmp), sha_before)
+            db = DB(self.tmp / "loop" / "loop.db")
+            self.assertEqual(len(db.attempt_detail(aid)["events"]),
+                             events_before)
+            db.close()
+
+        # Calling resume without --attempt when all attempts are terminal.
+        res = runner.resume(cfg=self.cfg())
+        self.assertEqual(res["outcome"], "nothing_to_do")
+
+    def test_cli_status_hints_and_cli_resume(self):
+        (self.tmp / "loop" / "config.json").write_text(json.dumps(self.cfg()))
+        git(self.tmp, "add", "loop/config.json")
+        git(self.tmp, "commit", "-m", "add loop config")
+        # Seed a manual-evaluate row (must NOT trigger interrupted hint).
+        self.seed_attempt(
+            State.EVALUATING, attempt_id="manual-attempt-x",
+            agent="manual", create_branch=False)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli.main(["status"])
+        self.assertEqual(rc, 0)
+        self.assertNotIn("python3 -m loop resume", buf.getvalue())
+
+        # Now seed an interrupted attempt with a dead lock.
+        aid, _, _ = self.seed_attempt(
+            State.AGENT_DONE, attempt_id="2026-12-19-cli-test",
+            commit_files={"cli_feat.txt": "via cli\n"},
+            lock_content=f"{self.dead_pid()}\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli.main(["status"])
+        self.assertEqual(rc, 0)
+        status_out = buf.getvalue()
+        self.assertIn("interrupted attempt", status_out)
+        self.assertIn(aid, status_out)
+        self.assertIn("python3 -m loop resume", status_out)
+
+        # With a live lock, status reports active run instead of interrupted.
+        proc = self.spawn_live_process()
+        (self.tmp / "loop" / ".lock").write_text(f"{proc.pid}\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli.main(["status"])
+        self.assertEqual(rc, 0)
+        self.assertIn("active run in progress", buf.getvalue())
+        self.assertNotIn("interrupted attempt", buf.getvalue())
+
+        # Put dead PID back and run CLI resume --attempt <aid> --no-push.
+        (self.tmp / "loop" / ".lock").write_text(f"{self.dead_pid()}\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli.main(["resume", "--attempt", aid, "--no-push"])
+        self.assertEqual(rc, 0)
+        self.assertTrue((self.tmp / "cli_feat.txt").exists())
+
+        # Running CLI resume again finds nothing to do and exits 0.
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli.main(["resume"])
+        self.assertEqual(rc, 0)
+        self.assertIn("nothing_to_do", buf.getvalue())
 
 
 if __name__ == "__main__":

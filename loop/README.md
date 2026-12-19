@@ -18,6 +18,7 @@ python3 -m loop run-once --agent dry-run  # prove the loop, no model
 python3 -m loop run-once --agent claude-opus
 python3 -m loop run-once --agent neon-xhigh --task "QVM interpreter slice"
 python3 -m loop run-once --agent agy --model gemini-4-carbon-high
+python3 -m loop resume [--attempt <id>] [--no-push]  # recover crash
 python3 -m loop status                    # + cost per model and total
 python3 -m loop progress                  # ours-vs-legacy trend + chart
 python3 -m loop history [--attempt <id>]
@@ -28,8 +29,10 @@ python3 -m unittest discover loop/tests -v
 `run-once` flags: `--no-push`, `--skip-build`, `--skip-smoke`,
 `--skip-seeded`, `--skip-measure`, `--allow-gate-changes`,
 `--samples N` (progress is only measured at the baseline's sample
-count, 10). Defaults in `loop/config.json`
-(agents, prices, timeouts, demo/seed/samples, merge push).
+count, 10). `resume` accepts the same evaluation/push flags plus
+`--attempt ID`, `--rerun-agent`, and `--abort`. Defaults in
+`loop/config.json` (agents, prices, timeouts, demo/seed/samples,
+merge push).
 
 ## Agents and models
 
@@ -99,6 +102,7 @@ stateDiagram-v2
     branched --> agent_running
     agent_running --> agent_done: exit 0
     agent_running --> agent_failed: nonzero / timeout
+    agent_running --> aborted: resume --abort (no work)
     agent_done --> committing
     agent_failed --> committing: partial work is history
     committing --> evaluating: independent gate
@@ -118,6 +122,67 @@ stateDiagram-v2
 Transitions are validated in `loop/state.py` and persisted (attempt
 row + event log) before the next phase runs. Every exit path returns
 to a clean main; a lock file (`loop/.lock`) prevents concurrent runs.
+
+## Crash recovery and resume
+
+If the runner dies mid-iteration (e.g. runtime restart, host crash,
+or `SIGKILL`), `python3 -m loop status` reports any non-terminal
+attempt alongside lock/branch status and hints `python3 -m loop resume`
+(live runs are shown as active; manual `loop evaluate` pre-checks are
+not flagged as interrupted).
+
+```bash
+python3 -m loop resume                          # latest non-terminal attempt
+python3 -m loop resume --attempt <id> --no-push # specific attempt, skip push
+python3 -m loop resume --attempt <id> --rerun-agent  # only if no commits/work
+python3 -m loop resume --attempt <id> --abort        # abort mid-agent with no work
+```
+
+- **Lock liveness**: `loop/.lock` stores the runner PID. `resume`
+  checks PID liveness (rejecting zombie processes and handling missing,
+  empty, negative, or garbage PIDs). A stale/corrupt lock is cleared;
+  a live lock is **never** cleared. `run-once` refuses any existing
+  lock and points to `resume` when the PID is dead.
+- **State re-entry** (every transition validated by `loop/state.py`):
+  - `created` / `branched`: aborts cleanly (`-> aborted`) by default so
+    `resume` never launches a paid model unprompted; with
+    `--rerun-agent`, creates or reuses the attempt branch idempotently
+    and runs the agent. If commits or dirty work already exist on the
+    branch, preserves them and proceeds to commit/evaluate instead.
+  - `agent_running`: if commits or uncommitted work exist on the
+    attempt branch, treats the run as `agent_failed` and proceeds to
+    commit and evaluate (**never** re-runs the agent if a commit exists
+    on the attempt branch, even with `--rerun-agent`). If no work
+    exists, does not silently re-run from scratch: reports any captured
+    session/conversation ID and the exact manual resume command, or
+    lets the operator pass `--rerun-agent` or `--abort`.
+  - `agent_done` / `agent_failed` / `committing`: commits any remaining
+    dirty work idempotently (no empty duplicate commits) and proceeds
+    to `evaluating`.
+  - `evaluating`: rebuilds the baseline snapshot from `baseline_sha`
+    git objects when `seeded_compare` is enabled (so post-crash
+    tampering cannot stand), clears any partial `evaluations` rows for
+    that attempt, re-runs the gate, and upserts the single `progress`
+    row (no duplicates).
+  - `eval_failed`: writes/commits the summary idempotently and
+    transitions to `kept_branch`.
+  - `eval_passed`: re-derives the merge-vs-noop decision from
+    `substantive_files(baseline_sha)` in git, commits the summary
+    idempotently, and proceeds to `merging` or `noop`.
+  - `merging`: verifies actual git state before merging — aborts any
+    leftover `MERGE_HEAD`, checks whether the attempt branch (or
+    recorded `head_sha`) is already an ancestor of `main` (marking
+    `merged` without double-merging), and otherwise performs the
+    `--no-ff` merge cleanly.
+  - Terminal (`merged`, `kept_branch`, `noop`, `aborted`): reports
+    nothing to do and exits 0.
+- **Agent session / conversation IDs**: `run-once` captures Claude
+  Code's `session_id` and Antigravity's `conversation_id` from JSON
+  output into `attempts.session_id` (added via idempotent migration
+  preserving older rows); `resume` also harvests `*-agent.stdout.json`
+  or `usage_json` if the runner died before writing the column. When an
+  agent died mid-run with no work, `resume` prints the ID and exact
+  command (`claude --resume <id>` or `agy --conversation <id>`).
 
 ## The gate (loop/evaluate.py)
 
@@ -154,7 +219,7 @@ progress is recorded as missing. `--skip-measure` turns it off.
   `tools/check-no-assets.sh` fails. Otherwise a looser gate could merge
   and judge the next candidate. Exceptions: `harness/oracles/`,
   `loop/attempts/`, and the two READMEs.
-- `--allow-gate-changes` (on `run-once` and `evaluate`) lets an
+- `--allow-gate-changes` (on `run-once`, `resume`, and `evaluate`) lets an
   operator run an attempt that is supposed to change the gate. The
   baseline's harness still judges it. Review such a diff by hand.
 - The baseline and reference builds are hashed before the agent starts

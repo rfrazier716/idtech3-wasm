@@ -30,7 +30,7 @@ TERMINAL = {State.MERGED, State.KEPT_BRANCH, State.NOOP, State.ABORTED}
 TRANSITIONS = {
     State.CREATED: {State.BRANCHED, State.ABORTED},
     State.BRANCHED: {State.AGENT_RUNNING, State.ABORTED},
-    State.AGENT_RUNNING: {State.AGENT_DONE, State.AGENT_FAILED},
+    State.AGENT_RUNNING: {State.AGENT_DONE, State.AGENT_FAILED, State.ABORTED},
     # Even a failed/timed-out agent gets its work committed and
     # evaluated: partial work is history, and the gate, not the
     # agent's exit code, decides mergeability.

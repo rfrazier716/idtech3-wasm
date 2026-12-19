@@ -20,6 +20,7 @@ After a pass, measure-progress runs the profile build. It is recorded
 but never decides the outcome.
 """
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -122,25 +123,41 @@ def prepare(root: Path, baseline_sha: str, cfg: dict) -> dict:
             raise SystemExit(f"baseline build failed:\n{out[-2000:]}")
     snapshot = gate.copy_artifacts(dist, root / "loop" / ".baseline-dist",
                                    dist / gate.PACK)
+    (snapshot / "baseline-commit").write_text(baseline_sha)
     return _pin(root, snapshot, baseline_sha, cfg)
 
 
-def prepare_manual(root: Path, baseline_sha: str, cfg: dict) -> dict:
-    """`loop evaluate` runs on the branch, after the fact: main can no
+def prepare_manual(root: Path, baseline_sha: str, cfg: dict,
+                   force_rebuild: bool = False) -> dict:
+    """`loop evaluate` / `loop resume` run after the fact: main can no
     longer be built in place, so export it and build it separately."""
     ev = cfg["evaluation"]
     snapshot = root / "loop" / ".baseline-dist"
     stamp = snapshot / "baseline-commit"
-    if not (stamp.exists() and stamp.read_text() == baseline_sha
-            and (snapshot / "ioquake3.wasm").exists()):
+    need_build = (
+        not (stamp.exists() and stamp.read_text() == baseline_sha
+             and (snapshot / "ioquake3.wasm").exists())
+        or (force_rebuild and ev.get("build", True))
+    )
+    if need_build:
         print("building the baseline commit in a separate tree")
         tree = gate.export(root, baseline_sha, root / "loop" / ".gate" /
                            "baseline-src", gate.BUILD_INPUTS)
         code, out = build_engine(tree, ev.get("step_timeout_s", 900))
         if code != 0:
             raise SystemExit(f"baseline build failed:\n{out[-2000:]}")
-        gate.copy_artifacts(tree / "dist", snapshot,
-                            root / "dist" / gate.PACK)
+        pack = root / "dist" / gate.PACK
+        saved_pack = None
+        if not pack.exists() and (snapshot / gate.PACK).exists():
+            saved_pack = root / "loop" / ".gate" / "saved-harness.pk3"
+            saved_pack.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(snapshot / gate.PACK, saved_pack)
+            pack = saved_pack
+        try:
+            gate.copy_artifacts(tree / "dist", snapshot, pack)
+        finally:
+            if saved_pack is not None:
+                saved_pack.unlink(missing_ok=True)
         stamp.write_text(baseline_sha)
     return _pin(root, snapshot, baseline_sha, cfg)
 
