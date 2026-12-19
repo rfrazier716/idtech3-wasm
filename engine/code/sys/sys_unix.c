@@ -527,9 +527,18 @@ unsigned long sys_timeBase = 0;
    although timeval:tv_usec is an int, I'm not sure wether it is actually used as an unsigned int
      (which would affect the wrap period) */
 int curtime;
+// idtech3-wasm: deterministic transcript virtual clock (off by default)
+extern int VM_Transcript_VClockActive( void );
+extern int VM_Transcript_VClockMs( void );
 int Sys_Milliseconds (void)
 {
 	struct timeval tp;
+
+	if ( VM_Transcript_VClockActive() )
+	{
+		curtime = VM_Transcript_VClockMs();
+		return curtime;
+	}
 
 	gettimeofday(&tp, NULL);
 

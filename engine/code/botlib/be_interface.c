@@ -74,8 +74,13 @@ int botlibsetup = qfalse;
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
+// idtech3-wasm: deterministic transcript virtual clock (off by default)
+extern int VM_Transcript_VClockActive( void );
+extern int VM_Transcript_VClockMs( void );
 int Sys_MilliSeconds(void)
 {
+	if ( VM_Transcript_VClockActive() )
+		return VM_Transcript_VClockMs();
 	return clock() * 1000 / CLOCKS_PER_SEC;
 } //end of the function Sys_MilliSeconds
 //===========================================================================

@@ -1,0 +1,7381 @@
+{
+  "schema_version": 1,
+  "description": "Canonical QVM trap signature table for game, cgame, and ui. Single source of truth for trap numbers, argument kinds (i32, f32, string, in_buf, out_buf), guest memory write prediction, and explicit exceptions.",
+  "arg_kinds": [
+    "i32",
+    "f32",
+    "string",
+    "in_buf",
+    "out_buf"
+  ],
+  "modules": {
+    "game": {
+      "vm_name": "qagame",
+      "exports": [
+        {
+          "id": 0,
+          "name": "GAME_INIT",
+          "args": [
+            "i32",
+            "i32",
+            "i32"
+          ]
+        },
+        {
+          "id": 1,
+          "name": "GAME_SHUTDOWN",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 2,
+          "name": "GAME_CLIENT_CONNECT",
+          "args": [
+            "i32",
+            "i32",
+            "i32"
+          ]
+        },
+        {
+          "id": 3,
+          "name": "GAME_CLIENT_BEGIN",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 4,
+          "name": "GAME_CLIENT_USERINFO_CHANGED",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 5,
+          "name": "GAME_CLIENT_DISCONNECT",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 6,
+          "name": "GAME_CLIENT_COMMAND",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 7,
+          "name": "GAME_CLIENT_THINK",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 8,
+          "name": "GAME_RUN_FRAME",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 9,
+          "name": "GAME_CONSOLE_COMMAND",
+          "args": []
+        },
+        {
+          "id": 10,
+          "name": "BOTAI_START_FRAME",
+          "args": [
+            "i32"
+          ]
+        }
+      ],
+      "traps": [
+        {
+          "id": 0,
+          "name": "G_PRINT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "string",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 1,
+          "name": "G_ERROR",
+          "ret": "void",
+          "args": [
+            {
+              "name": "string",
+              "kind": "string"
+            }
+          ],
+          "exception": {
+            "kind": "non_returning_longjmp",
+            "detail": "Raises Com_Error(ERR_DROP) via longjmp; does not return normally."
+          }
+        },
+        {
+          "id": 2,
+          "name": "G_MILLISECONDS",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 3,
+          "name": "G_CVAR_REGISTER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "vmCvar",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vmCvar_t)"
+              },
+              "nullable": true,
+              "inout": true
+            },
+            {
+              "name": "varName",
+              "kind": "string"
+            },
+            {
+              "name": "defaultValue",
+              "kind": "string"
+            },
+            {
+              "name": "flags",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "name": "G_CVAR_UPDATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "vmCvar",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vmCvar_t)"
+              },
+              "inout": true
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "name": "G_CVAR_SET",
+          "ret": "void",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            },
+            {
+              "name": "value",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "name": "G_CVAR_VARIABLE_INTEGER_VALUE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "name": "G_CVAR_VARIABLE_STRING_BUFFER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            },
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "bufsize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "name": "G_ARGC",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 9,
+          "name": "G_ARGV",
+          "ret": "void",
+          "args": [
+            {
+              "name": "n",
+              "kind": "i32"
+            },
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "bufferLength",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "name": "G_FS_FOPEN_FILE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "qpath",
+              "kind": "string"
+            },
+            {
+              "name": "file",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(fileHandle_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "mode",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "name": "G_FS_READ",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "len",
+              "kind": "i32"
+            },
+            {
+              "name": "f",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "name": "G_FS_WRITE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buffer",
+              "kind": "in_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "len",
+              "kind": "i32"
+            },
+            {
+              "name": "f",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 13,
+          "name": "G_FS_FCLOSE_FILE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "f",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "name": "G_SEND_CONSOLE_COMMAND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "exec_when",
+              "kind": "i32"
+            },
+            {
+              "name": "text",
+              "kind": "string"
+            }
+          ],
+          "exception": {
+            "kind": "reentrant_console",
+            "detail": "EXEC_NOW executes commands synchronously and can re-enter VM_Call (e.g. GAME_CONSOLE_COMMAND)."
+          }
+        },
+        {
+          "id": 15,
+          "name": "G_LOCATE_GAME_DATA",
+          "ret": "void",
+          "args": [
+            {
+              "name": "gEnts",
+              "kind": "i32"
+            },
+            {
+              "name": "numGEntities",
+              "kind": "i32"
+            },
+            {
+              "name": "sizeofGEntity_t",
+              "kind": "i32"
+            },
+            {
+              "name": "clients",
+              "kind": "i32"
+            },
+            {
+              "name": "sizeofGameClient",
+              "kind": "i32"
+            }
+          ],
+          "exception": {
+            "kind": "shared_memory_registration",
+            "detail": "Registers persistent guest-memory arrays (gentities and gameClients) that the C server reads and writes directly between VM_Call invocations. Writes nothing during the trap itself."
+          }
+        },
+        {
+          "id": 16,
+          "name": "G_DROP_CLIENT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "clientNum",
+              "kind": "i32"
+            },
+            {
+              "name": "reason",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "name": "G_SEND_SERVER_COMMAND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "clientNum",
+              "kind": "i32"
+            },
+            {
+              "name": "text",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 18,
+          "name": "G_SET_CONFIGSTRING",
+          "ret": "void",
+          "args": [
+            {
+              "name": "num",
+              "kind": "i32"
+            },
+            {
+              "name": "string",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 19,
+          "name": "G_GET_CONFIGSTRING",
+          "ret": "void",
+          "args": [
+            {
+              "name": "num",
+              "kind": "i32"
+            },
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "bufferSize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 20,
+          "name": "G_GET_USERINFO",
+          "ret": "void",
+          "args": [
+            {
+              "name": "num",
+              "kind": "i32"
+            },
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "bufferSize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "name": "G_SET_USERINFO",
+          "ret": "void",
+          "args": [
+            {
+              "name": "num",
+              "kind": "i32"
+            },
+            {
+              "name": "buffer",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 22,
+          "name": "G_GET_SERVERINFO",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "bufferSize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 23,
+          "name": "G_SET_BRUSH_MODEL",
+          "ret": "void",
+          "args": [
+            {
+              "name": "ent",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(sharedEntity_t)"
+              },
+              "inout": true
+            },
+            {
+              "name": "name",
+              "kind": "string"
+            }
+          ],
+          "exception": {
+            "kind": "entity_linking",
+            "detail": "Mutates sharedEntity_t (s.modelindex, r.mins, r.maxs, r.bmodel, r.contents) and internally calls SV_LinkEntity, mutating s.solid, r.absmin, r.absmax, r.linked, r.linkcount."
+          }
+        },
+        {
+          "id": 24,
+          "name": "G_TRACE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "results",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(trace_t)"
+              }
+            },
+            {
+              "name": "start",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "end",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "passEntityNum",
+              "kind": "i32"
+            },
+            {
+              "name": "contentmask",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 25,
+          "name": "G_POINT_CONTENTS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "point",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "passEntityNum",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 26,
+          "name": "G_IN_PVS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "p1",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "p2",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 27,
+          "name": "G_IN_PVS_IGNORE_PORTALS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "p1",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "p2",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 28,
+          "name": "G_ADJUST_AREA_PORTAL_STATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "ent",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(sharedEntity_t)"
+              }
+            },
+            {
+              "name": "open",
+              "kind": "i32"
+            }
+          ],
+          "exception": {
+            "kind": "entity_portal",
+            "detail": "Reads sharedEntity_t.s.number to locate server svEntity_t and toggles BSP area portal connectivity."
+          }
+        },
+        {
+          "id": 29,
+          "name": "G_AREAS_CONNECTED",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "area1",
+              "kind": "i32"
+            },
+            {
+              "name": "area2",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 30,
+          "name": "G_LINKENTITY",
+          "ret": "void",
+          "args": [
+            {
+              "name": "ent",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(sharedEntity_t)"
+              },
+              "inout": true
+            }
+          ],
+          "exception": {
+            "kind": "entity_linking",
+            "detail": "Mutates server-managed sharedEntity_t fields (s.solid, r.absmin, r.absmax, r.linked, r.linkcount) in guest memory and links into server world sectors."
+          }
+        },
+        {
+          "id": 31,
+          "name": "G_UNLINKENTITY",
+          "ret": "void",
+          "args": [
+            {
+              "name": "ent",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(sharedEntity_t)"
+              },
+              "inout": true
+            }
+          ],
+          "exception": {
+            "kind": "entity_linking",
+            "detail": "Clears sharedEntity_t.r.linked in guest memory and removes from server world sectors."
+          }
+        },
+        {
+          "id": 32,
+          "name": "G_ENTITIES_IN_BOX",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "list",
+              "kind": "out_buf",
+              "size": {
+                "arg_elem": [
+                  4,
+                  "sizeof(int)"
+                ]
+              }
+            },
+            {
+              "name": "maxcount",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 33,
+          "name": "G_ENTITY_CONTACT",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "ent",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(sharedEntity_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 34,
+          "name": "G_BOT_ALLOCATE_CLIENT",
+          "ret": "i32",
+          "args": [],
+          "exception": {
+            "kind": "bot_client_alloc_entity_write",
+            "detail": "Writes gentities[ret].s.number = ret directly into guest memory via the G_LOCATE_GAME_DATA base pointer despite taking no pointer arguments."
+          }
+        },
+        {
+          "id": 35,
+          "name": "G_BOT_FREE_CLIENT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "clientNum",
+              "kind": "i32"
+            }
+          ],
+          "exception": {
+            "kind": "bot_client_free_entity_write",
+            "detail": "Clears SVF_BOT in gentities[clientNum].r.svFlags directly in guest memory via the G_LOCATE_GAME_DATA base pointer despite taking no pointer arguments."
+          }
+        },
+        {
+          "id": 36,
+          "name": "G_GET_USERCMD",
+          "ret": "void",
+          "args": [
+            {
+              "name": "clientNum",
+              "kind": "i32"
+            },
+            {
+              "name": "cmd",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(usercmd_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 37,
+          "name": "G_GET_ENTITY_TOKEN",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "bufferSize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 38,
+          "name": "G_FS_GETFILELIST",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "path",
+              "kind": "string"
+            },
+            {
+              "name": "extension",
+              "kind": "string"
+            },
+            {
+              "name": "listbuf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 4
+              }
+            },
+            {
+              "name": "bufsize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 39,
+          "name": "G_DEBUG_POLYGON_CREATE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "color",
+              "kind": "i32"
+            },
+            {
+              "name": "numPoints",
+              "kind": "i32"
+            },
+            {
+              "name": "points",
+              "kind": "in_buf",
+              "size": {
+                "arg_elem": [
+                  2,
+                  "sizeof(vec3_t)"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": 40,
+          "name": "G_DEBUG_POLYGON_DELETE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "id",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 41,
+          "name": "G_REAL_TIME",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "qtime",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(qtime_t)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 42,
+          "name": "G_SNAPVECTOR",
+          "ret": "void",
+          "args": [
+            {
+              "name": "v",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "inout": true
+            }
+          ]
+        },
+        {
+          "id": 43,
+          "name": "G_TRACECAPSULE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "results",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(trace_t)"
+              }
+            },
+            {
+              "name": "start",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "end",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "passEntityNum",
+              "kind": "i32"
+            },
+            {
+              "name": "contentmask",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 44,
+          "name": "G_ENTITY_CONTACTCAPSULE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "ent",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(sharedEntity_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 45,
+          "name": "G_FS_SEEK",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "f",
+              "kind": "i32"
+            },
+            {
+              "name": "offset",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 100,
+          "name": "TRAP_MEMSET",
+          "ret": "void",
+          "args": [
+            {
+              "name": "dest",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "c",
+              "kind": "i32"
+            },
+            {
+              "name": "count",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 101,
+          "name": "TRAP_MEMCPY",
+          "ret": "void",
+          "args": [
+            {
+              "name": "dest",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "src",
+              "kind": "in_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "count",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 102,
+          "name": "TRAP_STRNCPY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "dest",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "src",
+              "kind": "string"
+            },
+            {
+              "name": "count",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 103,
+          "name": "TRAP_SIN",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 104,
+          "name": "TRAP_COS",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 105,
+          "name": "TRAP_ATAN2",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "y",
+              "kind": "f32"
+            },
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 106,
+          "name": "TRAP_SQRT",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 107,
+          "name": "TRAP_MATRIXMULTIPLY",
+          "ret": "void",
+          "args": [
+            {
+              "name": "in1",
+              "kind": "in_buf",
+              "size": {
+                "const": "9 * sizeof(float)"
+              }
+            },
+            {
+              "name": "in2",
+              "kind": "in_buf",
+              "size": {
+                "const": "9 * sizeof(float)"
+              }
+            },
+            {
+              "name": "out",
+              "kind": "out_buf",
+              "size": {
+                "const": "9 * sizeof(float)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 108,
+          "name": "TRAP_ANGLEVECTORS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "angles",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "forward",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "right",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "up",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 109,
+          "name": "TRAP_PERPENDICULARVECTOR",
+          "ret": "void",
+          "args": [
+            {
+              "name": "dst",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "src",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 110,
+          "name": "TRAP_FLOOR",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 111,
+          "name": "TRAP_CEIL",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 200,
+          "name": "BOTLIB_SETUP",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 201,
+          "name": "BOTLIB_SHUTDOWN",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 202,
+          "name": "BOTLIB_LIBVAR_SET",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            },
+            {
+              "name": "value",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 203,
+          "name": "BOTLIB_LIBVAR_GET",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            },
+            {
+              "name": "value",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "size",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 204,
+          "name": "BOTLIB_PC_ADD_GLOBAL_DEFINE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "string",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 205,
+          "name": "BOTLIB_START_FRAME",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "time",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 206,
+          "name": "BOTLIB_LOAD_MAP",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "mapname",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 207,
+          "name": "BOTLIB_UPDATENTITY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "ent",
+              "kind": "i32"
+            },
+            {
+              "name": "bue",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(bot_entitystate_t)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 208,
+          "name": "BOTLIB_TEST",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "parm0",
+              "kind": "i32"
+            },
+            {
+              "name": "parm1",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "parm2",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "parm3",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 209,
+          "name": "BOTLIB_GET_SNAPSHOT_ENTITY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "clientNum",
+              "kind": "i32"
+            },
+            {
+              "name": "sequence",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 210,
+          "name": "BOTLIB_GET_CONSOLE_MESSAGE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "clientNum",
+              "kind": "i32"
+            },
+            {
+              "name": "message",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "size",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 211,
+          "name": "BOTLIB_USER_COMMAND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "clientNum",
+              "kind": "i32"
+            },
+            {
+              "name": "ucmd",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(usercmd_t)"
+              }
+            }
+          ],
+          "exception": {
+            "kind": "reentrant_vm_call",
+            "detail": "Calls SV_ClientThink which synchronously re-enters VM_Call(gvm, GAME_CLIENT_THINK, clientNum) on the same VM."
+          }
+        },
+        {
+          "id": 300,
+          "name": "BOTLIB_AAS_ENABLE_ROUTING_AREA",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "areanum",
+              "kind": "i32"
+            },
+            {
+              "name": "enable",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 301,
+          "name": "BOTLIB_AAS_BBOX_AREAS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "absmins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "absmaxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "areas",
+              "kind": "out_buf",
+              "size": {
+                "arg_elem": [
+                  4,
+                  "sizeof(int)"
+                ]
+              }
+            },
+            {
+              "name": "maxareas",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 302,
+          "name": "BOTLIB_AAS_AREA_INFO",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "areanum",
+              "kind": "i32"
+            },
+            {
+              "name": "info",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(aas_areainfo_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 303,
+          "name": "BOTLIB_AAS_ENTITY_INFO",
+          "ret": "void",
+          "args": [
+            {
+              "name": "entnum",
+              "kind": "i32"
+            },
+            {
+              "name": "info",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(aas_entityinfo_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 304,
+          "name": "BOTLIB_AAS_INITIALIZED",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 305,
+          "name": "BOTLIB_AAS_PRESENCE_TYPE_BOUNDING_BOX",
+          "ret": "void",
+          "args": [
+            {
+              "name": "presencetype",
+              "kind": "i32"
+            },
+            {
+              "name": "mins",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "maxs",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 306,
+          "name": "BOTLIB_AAS_TIME",
+          "ret": "f32",
+          "args": []
+        },
+        {
+          "id": 307,
+          "name": "BOTLIB_AAS_POINT_AREA_NUM",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "point",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 308,
+          "name": "BOTLIB_AAS_TRACE_AREAS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "start",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "end",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "areas",
+              "kind": "out_buf",
+              "size": {
+                "arg_elem": [
+                  5,
+                  "sizeof(int)"
+                ]
+              },
+              "nullable": true
+            },
+            {
+              "name": "points",
+              "kind": "out_buf",
+              "size": {
+                "arg_elem": [
+                  5,
+                  "sizeof(vec3_t)"
+                ]
+              },
+              "nullable": true
+            },
+            {
+              "name": "maxareas",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 309,
+          "name": "BOTLIB_AAS_POINT_CONTENTS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "point",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 310,
+          "name": "BOTLIB_AAS_NEXT_BSP_ENTITY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "ent",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 311,
+          "name": "BOTLIB_AAS_VALUE_FOR_BSP_EPAIR_KEY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "ent",
+              "kind": "i32"
+            },
+            {
+              "name": "key",
+              "kind": "string"
+            },
+            {
+              "name": "value",
+              "kind": "out_buf",
+              "size": {
+                "arg": 4
+              }
+            },
+            {
+              "name": "size",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 312,
+          "name": "BOTLIB_AAS_VECTOR_FOR_BSP_EPAIR_KEY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "ent",
+              "kind": "i32"
+            },
+            {
+              "name": "key",
+              "kind": "string"
+            },
+            {
+              "name": "v",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 313,
+          "name": "BOTLIB_AAS_FLOAT_FOR_BSP_EPAIR_KEY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "ent",
+              "kind": "i32"
+            },
+            {
+              "name": "key",
+              "kind": "string"
+            },
+            {
+              "name": "value",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(float)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 314,
+          "name": "BOTLIB_AAS_INT_FOR_BSP_EPAIR_KEY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "ent",
+              "kind": "i32"
+            },
+            {
+              "name": "key",
+              "kind": "string"
+            },
+            {
+              "name": "value",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(int)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 315,
+          "name": "BOTLIB_AAS_AREA_REACHABILITY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "areanum",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 316,
+          "name": "BOTLIB_AAS_AREA_TRAVEL_TIME_TO_GOAL_AREA",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "areanum",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "goalareanum",
+              "kind": "i32"
+            },
+            {
+              "name": "travelflags",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 317,
+          "name": "BOTLIB_AAS_SWIMMING",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 318,
+          "name": "BOTLIB_AAS_PREDICT_CLIENT_MOVEMENT",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "move",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(aas_clientmove_t)"
+              }
+            },
+            {
+              "name": "entnum",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "presencetype",
+              "kind": "i32"
+            },
+            {
+              "name": "onground",
+              "kind": "i32"
+            },
+            {
+              "name": "velocity",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "cmdmove",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "cmdframes",
+              "kind": "i32"
+            },
+            {
+              "name": "maxframes",
+              "kind": "i32"
+            },
+            {
+              "name": "frametime",
+              "kind": "f32"
+            },
+            {
+              "name": "stopevent",
+              "kind": "i32"
+            },
+            {
+              "name": "stopareanum",
+              "kind": "i32"
+            },
+            {
+              "name": "visualize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 400,
+          "name": "BOTLIB_EA_SAY",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            },
+            {
+              "name": "str",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 401,
+          "name": "BOTLIB_EA_SAY_TEAM",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            },
+            {
+              "name": "str",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 402,
+          "name": "BOTLIB_EA_COMMAND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            },
+            {
+              "name": "command",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 403,
+          "name": "BOTLIB_EA_ACTION",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            },
+            {
+              "name": "action",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 404,
+          "name": "BOTLIB_EA_GESTURE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 405,
+          "name": "BOTLIB_EA_TALK",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 406,
+          "name": "BOTLIB_EA_ATTACK",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 407,
+          "name": "BOTLIB_EA_USE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 408,
+          "name": "BOTLIB_EA_RESPAWN",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 409,
+          "name": "BOTLIB_EA_CROUCH",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 410,
+          "name": "BOTLIB_EA_MOVE_UP",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 411,
+          "name": "BOTLIB_EA_MOVE_DOWN",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 412,
+          "name": "BOTLIB_EA_MOVE_FORWARD",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 413,
+          "name": "BOTLIB_EA_MOVE_BACK",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 414,
+          "name": "BOTLIB_EA_MOVE_LEFT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 415,
+          "name": "BOTLIB_EA_MOVE_RIGHT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 416,
+          "name": "BOTLIB_EA_SELECT_WEAPON",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            },
+            {
+              "name": "weapon",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 417,
+          "name": "BOTLIB_EA_JUMP",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 418,
+          "name": "BOTLIB_EA_DELAYED_JUMP",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 419,
+          "name": "BOTLIB_EA_MOVE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            },
+            {
+              "name": "dir",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "speed",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 420,
+          "name": "BOTLIB_EA_VIEW",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            },
+            {
+              "name": "viewangles",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 421,
+          "name": "BOTLIB_EA_END_REGULAR",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            },
+            {
+              "name": "thinktime",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 422,
+          "name": "BOTLIB_EA_GET_INPUT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            },
+            {
+              "name": "thinktime",
+              "kind": "f32"
+            },
+            {
+              "name": "input",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(bot_input_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 423,
+          "name": "BOTLIB_EA_RESET_INPUT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 500,
+          "name": "BOTLIB_AI_LOAD_CHARACTER",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "charfile",
+              "kind": "string"
+            },
+            {
+              "name": "skill",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 501,
+          "name": "BOTLIB_AI_FREE_CHARACTER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "character",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 502,
+          "name": "BOTLIB_AI_CHARACTERISTIC_FLOAT",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "character",
+              "kind": "i32"
+            },
+            {
+              "name": "index",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 503,
+          "name": "BOTLIB_AI_CHARACTERISTIC_BFLOAT",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "character",
+              "kind": "i32"
+            },
+            {
+              "name": "index",
+              "kind": "i32"
+            },
+            {
+              "name": "min",
+              "kind": "f32"
+            },
+            {
+              "name": "max",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 504,
+          "name": "BOTLIB_AI_CHARACTERISTIC_INTEGER",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "character",
+              "kind": "i32"
+            },
+            {
+              "name": "index",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 505,
+          "name": "BOTLIB_AI_CHARACTERISTIC_BINTEGER",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "character",
+              "kind": "i32"
+            },
+            {
+              "name": "index",
+              "kind": "i32"
+            },
+            {
+              "name": "min",
+              "kind": "i32"
+            },
+            {
+              "name": "max",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 506,
+          "name": "BOTLIB_AI_CHARACTERISTIC_STRING",
+          "ret": "void",
+          "args": [
+            {
+              "name": "character",
+              "kind": "i32"
+            },
+            {
+              "name": "index",
+              "kind": "i32"
+            },
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 4
+              }
+            },
+            {
+              "name": "size",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 507,
+          "name": "BOTLIB_AI_ALLOC_CHAT_STATE",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 508,
+          "name": "BOTLIB_AI_FREE_CHAT_STATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 509,
+          "name": "BOTLIB_AI_QUEUE_CONSOLE_MESSAGE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "type",
+              "kind": "i32"
+            },
+            {
+              "name": "message",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 510,
+          "name": "BOTLIB_AI_REMOVE_CONSOLE_MESSAGE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 511,
+          "name": "BOTLIB_AI_NEXT_CONSOLE_MESSAGE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "cm",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(bot_consolemessage_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 512,
+          "name": "BOTLIB_AI_NUM_CONSOLE_MESSAGE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 513,
+          "name": "BOTLIB_AI_INITIAL_CHAT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "type",
+              "kind": "string"
+            },
+            {
+              "name": "mcontext",
+              "kind": "i32"
+            },
+            {
+              "name": "var0",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var1",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var2",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var3",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var4",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var5",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var6",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var7",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 514,
+          "name": "BOTLIB_AI_REPLY_CHAT",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "message",
+              "kind": "string"
+            },
+            {
+              "name": "mcontext",
+              "kind": "i32"
+            },
+            {
+              "name": "vcontext",
+              "kind": "i32"
+            },
+            {
+              "name": "var0",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var1",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var2",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var3",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var4",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var5",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var6",
+              "kind": "string",
+              "nullable": true
+            },
+            {
+              "name": "var7",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 515,
+          "name": "BOTLIB_AI_CHAT_LENGTH",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 516,
+          "name": "BOTLIB_AI_ENTER_CHAT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "client",
+              "kind": "i32"
+            },
+            {
+              "name": "sendto",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 517,
+          "name": "BOTLIB_AI_STRING_CONTAINS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "str1",
+              "kind": "string"
+            },
+            {
+              "name": "str2",
+              "kind": "string"
+            },
+            {
+              "name": "casesensitive",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 518,
+          "name": "BOTLIB_AI_FIND_MATCH",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "str",
+              "kind": "string"
+            },
+            {
+              "name": "match",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(bot_match_t)"
+              }
+            },
+            {
+              "name": "context",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 519,
+          "name": "BOTLIB_AI_MATCH_VARIABLE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "match",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(bot_match_t)"
+              }
+            },
+            {
+              "name": "variable",
+              "kind": "i32"
+            },
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 4
+              }
+            },
+            {
+              "name": "size",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 520,
+          "name": "BOTLIB_AI_UNIFY_WHITE_SPACES",
+          "ret": "void",
+          "args": [
+            {
+              "name": "string",
+              "kind": "out_buf",
+              "size": {
+                "cstr_max": "MAX_MESSAGE_SIZE"
+              },
+              "inout": true
+            }
+          ],
+          "exception": {
+            "kind": "inplace_cstr_mutation",
+            "detail": "Mutates NUL-terminated string in place without a length parameter (shrinks/compacts whitespace)."
+          }
+        },
+        {
+          "id": 521,
+          "name": "BOTLIB_AI_REPLACE_SYNONYMS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "string",
+              "kind": "out_buf",
+              "size": {
+                "cstr_max": "MAX_MESSAGE_SIZE"
+              },
+              "inout": true
+            },
+            {
+              "name": "context",
+              "kind": "i32"
+            }
+          ],
+          "exception": {
+            "kind": "inplace_cstr_mutation",
+            "detail": "Mutates NUL-terminated string in place without a length parameter (bounded by MAX_MESSAGE_SIZE)."
+          }
+        },
+        {
+          "id": 522,
+          "name": "BOTLIB_AI_LOAD_CHAT_FILE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "chatfile",
+              "kind": "string"
+            },
+            {
+              "name": "chatname",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 523,
+          "name": "BOTLIB_AI_SET_CHAT_GENDER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "gender",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 524,
+          "name": "BOTLIB_AI_SET_CHAT_NAME",
+          "ret": "void",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "name",
+              "kind": "string"
+            },
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 525,
+          "name": "BOTLIB_AI_RESET_GOAL_STATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 526,
+          "name": "BOTLIB_AI_RESET_AVOID_GOALS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 527,
+          "name": "BOTLIB_AI_PUSH_GOAL",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "goal",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 528,
+          "name": "BOTLIB_AI_POP_GOAL",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 529,
+          "name": "BOTLIB_AI_EMPTY_GOAL_STACK",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 530,
+          "name": "BOTLIB_AI_DUMP_AVOID_GOALS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 531,
+          "name": "BOTLIB_AI_DUMP_GOAL_STACK",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 532,
+          "name": "BOTLIB_AI_GOAL_NAME",
+          "ret": "void",
+          "args": [
+            {
+              "name": "number",
+              "kind": "i32"
+            },
+            {
+              "name": "name",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "size",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 533,
+          "name": "BOTLIB_AI_GET_TOP_GOAL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "goal",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 534,
+          "name": "BOTLIB_AI_GET_SECOND_GOAL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "goal",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 535,
+          "name": "BOTLIB_AI_CHOOSE_LTG_ITEM",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "inventory",
+              "kind": "in_buf",
+              "size": {
+                "const": "MAX_ITEMS * sizeof(int)"
+              }
+            },
+            {
+              "name": "travelflags",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 536,
+          "name": "BOTLIB_AI_CHOOSE_NBG_ITEM",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "inventory",
+              "kind": "in_buf",
+              "size": {
+                "const": "MAX_ITEMS * sizeof(int)"
+              }
+            },
+            {
+              "name": "travelflags",
+              "kind": "i32"
+            },
+            {
+              "name": "ltg",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "maxtime",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 537,
+          "name": "BOTLIB_AI_TOUCHING_GOAL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "goal",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 538,
+          "name": "BOTLIB_AI_ITEM_GOAL_IN_VIS_BUT_NOT_VISIBLE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "viewer",
+              "kind": "i32"
+            },
+            {
+              "name": "eye",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "viewangles",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "goal",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 539,
+          "name": "BOTLIB_AI_GET_LEVEL_ITEM_GOAL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "index",
+              "kind": "i32"
+            },
+            {
+              "name": "classname",
+              "kind": "string"
+            },
+            {
+              "name": "goal",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 540,
+          "name": "BOTLIB_AI_AVOID_GOAL_TIME",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "number",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 541,
+          "name": "BOTLIB_AI_INIT_LEVEL_ITEMS",
+          "ret": "void",
+          "args": []
+        },
+        {
+          "id": 542,
+          "name": "BOTLIB_AI_UPDATE_ENTITY_ITEMS",
+          "ret": "void",
+          "args": []
+        },
+        {
+          "id": 543,
+          "name": "BOTLIB_AI_LOAD_ITEM_WEIGHTS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "filename",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 544,
+          "name": "BOTLIB_AI_FREE_ITEM_WEIGHTS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 545,
+          "name": "BOTLIB_AI_SAVE_GOAL_FUZZY_LOGIC",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "filename",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 546,
+          "name": "BOTLIB_AI_ALLOC_GOAL_STATE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "client",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 547,
+          "name": "BOTLIB_AI_FREE_GOAL_STATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 548,
+          "name": "BOTLIB_AI_RESET_MOVE_STATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "movestate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 549,
+          "name": "BOTLIB_AI_MOVE_TO_GOAL",
+          "ret": "void",
+          "args": [
+            {
+              "name": "result",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(bot_moveresult_t)"
+              }
+            },
+            {
+              "name": "movestate",
+              "kind": "i32"
+            },
+            {
+              "name": "goal",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            },
+            {
+              "name": "travelflags",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 550,
+          "name": "BOTLIB_AI_MOVE_IN_DIRECTION",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "movestate",
+              "kind": "i32"
+            },
+            {
+              "name": "dir",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "speed",
+              "kind": "f32"
+            },
+            {
+              "name": "type",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 551,
+          "name": "BOTLIB_AI_RESET_AVOID_REACH",
+          "ret": "void",
+          "args": [
+            {
+              "name": "movestate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 552,
+          "name": "BOTLIB_AI_RESET_LAST_AVOID_REACH",
+          "ret": "void",
+          "args": [
+            {
+              "name": "movestate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 553,
+          "name": "BOTLIB_AI_REACHABILITY_AREA",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "testground",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 554,
+          "name": "BOTLIB_AI_MOVEMENT_VIEW_TARGET",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "movestate",
+              "kind": "i32"
+            },
+            {
+              "name": "goal",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            },
+            {
+              "name": "travelflags",
+              "kind": "i32"
+            },
+            {
+              "name": "lookahead",
+              "kind": "f32"
+            },
+            {
+              "name": "target",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 555,
+          "name": "BOTLIB_AI_ALLOC_MOVE_STATE",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 556,
+          "name": "BOTLIB_AI_FREE_MOVE_STATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 557,
+          "name": "BOTLIB_AI_INIT_MOVE_STATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            },
+            {
+              "name": "initmove",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(bot_initmove_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 558,
+          "name": "BOTLIB_AI_CHOOSE_BEST_FIGHT_WEAPON",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "weaponstate",
+              "kind": "i32"
+            },
+            {
+              "name": "inventory",
+              "kind": "in_buf",
+              "size": {
+                "const": "MAX_ITEMS * sizeof(int)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 559,
+          "name": "BOTLIB_AI_GET_WEAPON_INFO",
+          "ret": "void",
+          "args": [
+            {
+              "name": "weaponstate",
+              "kind": "i32"
+            },
+            {
+              "name": "weapon",
+              "kind": "i32"
+            },
+            {
+              "name": "weaponinfo",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(weaponinfo_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 560,
+          "name": "BOTLIB_AI_LOAD_WEAPON_WEIGHTS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "weaponstate",
+              "kind": "i32"
+            },
+            {
+              "name": "filename",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 561,
+          "name": "BOTLIB_AI_ALLOC_WEAPON_STATE",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 562,
+          "name": "BOTLIB_AI_FREE_WEAPON_STATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 563,
+          "name": "BOTLIB_AI_RESET_WEAPON_STATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "weaponstate",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 564,
+          "name": "BOTLIB_AI_GENETIC_PARENTS_AND_CHILD_SELECTION",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "numranks",
+              "kind": "i32"
+            },
+            {
+              "name": "ranks",
+              "kind": "in_buf",
+              "size": {
+                "arg_elem": [
+                  1,
+                  "sizeof(float)"
+                ]
+              }
+            },
+            {
+              "name": "parent1",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(int)"
+              }
+            },
+            {
+              "name": "parent2",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(int)"
+              }
+            },
+            {
+              "name": "child",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(int)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 565,
+          "name": "BOTLIB_AI_INTERBREED_GOAL_FUZZY_LOGIC",
+          "ret": "void",
+          "args": [
+            {
+              "name": "parent1",
+              "kind": "i32"
+            },
+            {
+              "name": "parent2",
+              "kind": "i32"
+            },
+            {
+              "name": "child",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 566,
+          "name": "BOTLIB_AI_MUTATE_GOAL_FUZZY_LOGIC",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "range",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 567,
+          "name": "BOTLIB_AI_GET_NEXT_CAMP_SPOT_GOAL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "num",
+              "kind": "i32"
+            },
+            {
+              "name": "goal",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 568,
+          "name": "BOTLIB_AI_GET_MAP_LOCATION_GOAL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "name",
+              "kind": "string"
+            },
+            {
+              "name": "goal",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 569,
+          "name": "BOTLIB_AI_NUM_INITIAL_CHATS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "type",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 570,
+          "name": "BOTLIB_AI_GET_CHAT_MESSAGE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "chatstate",
+              "kind": "i32"
+            },
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "size",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 571,
+          "name": "BOTLIB_AI_REMOVE_FROM_AVOID_GOALS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "number",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 572,
+          "name": "BOTLIB_AI_PREDICT_VISIBLE_POSITION",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "areanum",
+              "kind": "i32"
+            },
+            {
+              "name": "goal",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(bot_goal_t)"
+              }
+            },
+            {
+              "name": "travelflags",
+              "kind": "i32"
+            },
+            {
+              "name": "target",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 573,
+          "name": "BOTLIB_AI_SET_AVOID_GOAL_TIME",
+          "ret": "void",
+          "args": [
+            {
+              "name": "goalstate",
+              "kind": "i32"
+            },
+            {
+              "name": "number",
+              "kind": "i32"
+            },
+            {
+              "name": "avoidtime",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 574,
+          "name": "BOTLIB_AI_ADD_AVOID_SPOT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "movestate",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "radius",
+              "kind": "f32"
+            },
+            {
+              "name": "type",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 575,
+          "name": "BOTLIB_AAS_ALTERNATIVE_ROUTE_GOAL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "start",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "startareanum",
+              "kind": "i32"
+            },
+            {
+              "name": "goal",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "goalareanum",
+              "kind": "i32"
+            },
+            {
+              "name": "travelflags",
+              "kind": "i32"
+            },
+            {
+              "name": "altroutegoals",
+              "kind": "out_buf",
+              "size": {
+                "arg_elem": [
+                  7,
+                  "sizeof(aas_altroutegoal_t)"
+                ]
+              }
+            },
+            {
+              "name": "maxaltroutegoals",
+              "kind": "i32"
+            },
+            {
+              "name": "type",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 576,
+          "name": "BOTLIB_AAS_PREDICT_ROUTE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "route",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(aas_predictroute_t)"
+              }
+            },
+            {
+              "name": "areanum",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "goalareanum",
+              "kind": "i32"
+            },
+            {
+              "name": "travelflags",
+              "kind": "i32"
+            },
+            {
+              "name": "maxareas",
+              "kind": "i32"
+            },
+            {
+              "name": "maxtime",
+              "kind": "i32"
+            },
+            {
+              "name": "stopevent",
+              "kind": "i32"
+            },
+            {
+              "name": "stopcontents",
+              "kind": "i32"
+            },
+            {
+              "name": "stoptfl",
+              "kind": "i32"
+            },
+            {
+              "name": "stopareanum",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 577,
+          "name": "BOTLIB_AAS_POINT_REACHABILITY_AREA_INDEX",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "point",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 578,
+          "name": "BOTLIB_PC_LOAD_SOURCE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "filename",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 579,
+          "name": "BOTLIB_PC_FREE_SOURCE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 580,
+          "name": "BOTLIB_PC_READ_TOKEN",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            },
+            {
+              "name": "pc_token",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(pc_token_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 581,
+          "name": "BOTLIB_PC_SOURCE_FILE_AND_LINE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            },
+            {
+              "name": "filename",
+              "kind": "out_buf",
+              "size": {
+                "cstr_max": "MAX_TOKEN_CHARS"
+              }
+            },
+            {
+              "name": "line",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(int)"
+              }
+            }
+          ],
+          "exception": {
+            "kind": "unbounded_cstr_output",
+            "detail": "Uses strcpy(filename, ...) without an explicit buffer-length argument (bounded by strlen+1, up to MAX_QPATH)."
+          }
+        }
+      ]
+    },
+    "cgame": {
+      "vm_name": "cgame",
+      "exports": [
+        {
+          "id": 0,
+          "name": "CG_INIT",
+          "args": [
+            "i32",
+            "i32",
+            "i32"
+          ]
+        },
+        {
+          "id": 1,
+          "name": "CG_SHUTDOWN",
+          "args": []
+        },
+        {
+          "id": 2,
+          "name": "CG_CONSOLE_COMMAND",
+          "args": []
+        },
+        {
+          "id": 3,
+          "name": "CG_DRAW_ACTIVE_FRAME",
+          "args": [
+            "i32",
+            "i32",
+            "i32"
+          ]
+        },
+        {
+          "id": 4,
+          "name": "CG_CROSSHAIR_PLAYER",
+          "args": []
+        },
+        {
+          "id": 5,
+          "name": "CG_LAST_ATTACKER",
+          "args": []
+        },
+        {
+          "id": 6,
+          "name": "CG_KEY_EVENT",
+          "args": [
+            "i32",
+            "i32"
+          ]
+        },
+        {
+          "id": 7,
+          "name": "CG_MOUSE_EVENT",
+          "args": [
+            "i32",
+            "i32"
+          ]
+        },
+        {
+          "id": 8,
+          "name": "CG_EVENT_HANDLING",
+          "args": [
+            "i32"
+          ]
+        }
+      ],
+      "traps": [
+        {
+          "id": 0,
+          "name": "CG_PRINT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "string",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 1,
+          "name": "CG_ERROR",
+          "ret": "void",
+          "args": [
+            {
+              "name": "string",
+              "kind": "string"
+            }
+          ],
+          "exception": {
+            "kind": "non_returning_longjmp",
+            "detail": "Raises Com_Error(ERR_DROP) via longjmp; does not return normally."
+          }
+        },
+        {
+          "id": 2,
+          "name": "CG_MILLISECONDS",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 3,
+          "name": "CG_CVAR_REGISTER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "vmCvar",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vmCvar_t)"
+              },
+              "nullable": true,
+              "inout": true
+            },
+            {
+              "name": "varName",
+              "kind": "string"
+            },
+            {
+              "name": "defaultValue",
+              "kind": "string"
+            },
+            {
+              "name": "flags",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "name": "CG_CVAR_UPDATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "vmCvar",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vmCvar_t)"
+              },
+              "inout": true
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "name": "CG_CVAR_SET",
+          "ret": "void",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            },
+            {
+              "name": "value",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "name": "CG_CVAR_VARIABLESTRINGBUFFER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            },
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "bufsize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "name": "CG_ARGC",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 8,
+          "name": "CG_ARGV",
+          "ret": "void",
+          "args": [
+            {
+              "name": "n",
+              "kind": "i32"
+            },
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "bufferLength",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "name": "CG_ARGS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "bufferLength",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "name": "CG_FS_FOPENFILE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "qpath",
+              "kind": "string"
+            },
+            {
+              "name": "file",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(fileHandle_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "mode",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "name": "CG_FS_READ",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "len",
+              "kind": "i32"
+            },
+            {
+              "name": "f",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "name": "CG_FS_WRITE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buffer",
+              "kind": "in_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "len",
+              "kind": "i32"
+            },
+            {
+              "name": "f",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 13,
+          "name": "CG_FS_FCLOSEFILE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "f",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "name": "CG_SENDCONSOLECOMMAND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "text",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 15,
+          "name": "CG_ADDCOMMAND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "cmdName",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 16,
+          "name": "CG_SENDCLIENTCOMMAND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "s",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "name": "CG_UPDATESCREEN",
+          "ret": "void",
+          "args": [],
+          "exception": {
+            "kind": "reentrant_vm_call",
+            "detail": "Calls SCR_UpdateScreen which re-enters CG_DRAW_ACTIVE_FRAME during CA_LOADING/CA_PRIMED and may also call uivm."
+          }
+        },
+        {
+          "id": 18,
+          "name": "CG_CM_LOADMAP",
+          "ret": "void",
+          "args": [
+            {
+              "name": "mapname",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 19,
+          "name": "CG_CM_NUMINLINEMODELS",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 20,
+          "name": "CG_CM_INLINEMODEL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "index",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 22,
+          "name": "CG_CM_TEMPBOXMODEL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 23,
+          "name": "CG_CM_POINTCONTENTS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "p",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "model",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 24,
+          "name": "CG_CM_TRANSFORMEDPOINTCONTENTS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "p",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "model",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "angles",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 25,
+          "name": "CG_CM_BOXTRACE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "results",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(trace_t)"
+              }
+            },
+            {
+              "name": "start",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "end",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "model",
+              "kind": "i32"
+            },
+            {
+              "name": "brushmask",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 26,
+          "name": "CG_CM_TRANSFORMEDBOXTRACE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "results",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(trace_t)"
+              }
+            },
+            {
+              "name": "start",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "end",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "model",
+              "kind": "i32"
+            },
+            {
+              "name": "brushmask",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "angles",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 27,
+          "name": "CG_CM_MARKFRAGMENTS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "numPoints",
+              "kind": "i32"
+            },
+            {
+              "name": "points",
+              "kind": "in_buf",
+              "size": {
+                "arg_elem": [
+                  1,
+                  "sizeof(vec3_t)"
+                ]
+              }
+            },
+            {
+              "name": "projection",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "maxPoints",
+              "kind": "i32"
+            },
+            {
+              "name": "pointBuffer",
+              "kind": "out_buf",
+              "size": {
+                "arg_elem": [
+                  4,
+                  "sizeof(vec3_t)"
+                ]
+              }
+            },
+            {
+              "name": "maxFragments",
+              "kind": "i32"
+            },
+            {
+              "name": "fragmentBuffer",
+              "kind": "out_buf",
+              "size": {
+                "arg_elem": [
+                  6,
+                  "sizeof(markFragment_t)"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": 28,
+          "name": "CG_S_STARTSOUND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "entityNum",
+              "kind": "i32"
+            },
+            {
+              "name": "entchannel",
+              "kind": "i32"
+            },
+            {
+              "name": "sfx",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 29,
+          "name": "CG_S_STARTLOCALSOUND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "sfx",
+              "kind": "i32"
+            },
+            {
+              "name": "channelNum",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 30,
+          "name": "CG_S_CLEARLOOPINGSOUNDS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "killall",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 31,
+          "name": "CG_S_ADDLOOPINGSOUND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "entityNum",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "velocity",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "sfx",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 32,
+          "name": "CG_S_UPDATEENTITYPOSITION",
+          "ret": "void",
+          "args": [
+            {
+              "name": "entityNum",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 33,
+          "name": "CG_S_RESPATIALIZE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "entityNum",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "axis",
+              "kind": "in_buf",
+              "size": {
+                "const": "3 * sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "inwater",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 34,
+          "name": "CG_S_REGISTERSOUND",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "sample",
+              "kind": "string"
+            },
+            {
+              "name": "compressed",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 35,
+          "name": "CG_S_STARTBACKGROUNDTRACK",
+          "ret": "void",
+          "args": [
+            {
+              "name": "intro",
+              "kind": "string"
+            },
+            {
+              "name": "loop",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 36,
+          "name": "CG_R_LOADWORLDMAP",
+          "ret": "void",
+          "args": [
+            {
+              "name": "mapname",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 37,
+          "name": "CG_R_REGISTERMODEL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "name",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 38,
+          "name": "CG_R_REGISTERSKIN",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "name",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 39,
+          "name": "CG_R_REGISTERSHADER",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "name",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 40,
+          "name": "CG_R_CLEARSCENE",
+          "ret": "void",
+          "args": []
+        },
+        {
+          "id": 41,
+          "name": "CG_R_ADDREFENTITYTOSCENE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "re",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(refEntity_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 42,
+          "name": "CG_R_ADDPOLYTOSCENE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "hShader",
+              "kind": "i32"
+            },
+            {
+              "name": "numVerts",
+              "kind": "i32"
+            },
+            {
+              "name": "verts",
+              "kind": "in_buf",
+              "size": {
+                "arg_elem": [
+                  2,
+                  "sizeof(polyVert_t)"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": 43,
+          "name": "CG_R_ADDLIGHTTOSCENE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "org",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "intensity",
+              "kind": "f32"
+            },
+            {
+              "name": "r",
+              "kind": "f32"
+            },
+            {
+              "name": "g",
+              "kind": "f32"
+            },
+            {
+              "name": "b",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 44,
+          "name": "CG_R_RENDERSCENE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "fd",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(refdef_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 45,
+          "name": "CG_R_SETCOLOR",
+          "ret": "void",
+          "args": [
+            {
+              "name": "rgba",
+              "kind": "in_buf",
+              "size": {
+                "const": "4 * sizeof(float)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 46,
+          "name": "CG_R_DRAWSTRETCHPIC",
+          "ret": "void",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            },
+            {
+              "name": "y",
+              "kind": "f32"
+            },
+            {
+              "name": "w",
+              "kind": "f32"
+            },
+            {
+              "name": "h",
+              "kind": "f32"
+            },
+            {
+              "name": "s1",
+              "kind": "f32"
+            },
+            {
+              "name": "t1",
+              "kind": "f32"
+            },
+            {
+              "name": "s2",
+              "kind": "f32"
+            },
+            {
+              "name": "t2",
+              "kind": "f32"
+            },
+            {
+              "name": "hShader",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 47,
+          "name": "CG_R_MODELBOUNDS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "model",
+              "kind": "i32"
+            },
+            {
+              "name": "mins",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "maxs",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 48,
+          "name": "CG_R_LERPTAG",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "tag",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(orientation_t)"
+              }
+            },
+            {
+              "name": "mod",
+              "kind": "i32"
+            },
+            {
+              "name": "startFrame",
+              "kind": "i32"
+            },
+            {
+              "name": "endFrame",
+              "kind": "i32"
+            },
+            {
+              "name": "frac",
+              "kind": "f32"
+            },
+            {
+              "name": "tagName",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 49,
+          "name": "CG_GETGLCONFIG",
+          "ret": "void",
+          "args": [
+            {
+              "name": "glconfig",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(glconfig_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 50,
+          "name": "CG_GETGAMESTATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "gamestate",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(gameState_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 51,
+          "name": "CG_GETCURRENTSNAPSHOTNUMBER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "snapshotNumber",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(int)"
+              }
+            },
+            {
+              "name": "serverTime",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(int)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 52,
+          "name": "CG_GETSNAPSHOT",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "snapshotNumber",
+              "kind": "i32"
+            },
+            {
+              "name": "snapshot",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(snapshot_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 53,
+          "name": "CG_GETSERVERCOMMAND",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "serverCommandNumber",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 54,
+          "name": "CG_GETCURRENTCMDNUMBER",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 55,
+          "name": "CG_GETUSERCMD",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "cmdNumber",
+              "kind": "i32"
+            },
+            {
+              "name": "ucmd",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(usercmd_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 56,
+          "name": "CG_SETUSERCMDVALUE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "stateValue",
+              "kind": "i32"
+            },
+            {
+              "name": "sensitivityScale",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 57,
+          "name": "CG_R_REGISTERSHADERNOMIP",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "name",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 58,
+          "name": "CG_MEMORY_REMAINING",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 59,
+          "name": "CG_R_REGISTERFONT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "fontName",
+              "kind": "string"
+            },
+            {
+              "name": "pointSize",
+              "kind": "i32"
+            },
+            {
+              "name": "font",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(fontInfo_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 60,
+          "name": "CG_KEY_ISDOWN",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "keynum",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 61,
+          "name": "CG_KEY_GETCATCHER",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 62,
+          "name": "CG_KEY_SETCATCHER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "catcher",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 63,
+          "name": "CG_KEY_GETKEY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "binding",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 64,
+          "name": "CG_PC_ADD_GLOBAL_DEFINE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "define",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 65,
+          "name": "CG_PC_LOAD_SOURCE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "filename",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 66,
+          "name": "CG_PC_FREE_SOURCE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 67,
+          "name": "CG_PC_READ_TOKEN",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            },
+            {
+              "name": "pc_token",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(pc_token_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 68,
+          "name": "CG_PC_SOURCE_FILE_AND_LINE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            },
+            {
+              "name": "filename",
+              "kind": "out_buf",
+              "size": {
+                "cstr_max": "MAX_TOKEN_CHARS"
+              }
+            },
+            {
+              "name": "line",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(int)"
+              }
+            }
+          ],
+          "exception": {
+            "kind": "unbounded_cstr_output",
+            "detail": "Uses strcpy(filename, ...) without an explicit buffer-length argument (bounded by strlen+1, up to MAX_QPATH)."
+          }
+        },
+        {
+          "id": 69,
+          "name": "CG_S_STOPBACKGROUNDTRACK",
+          "ret": "void",
+          "args": []
+        },
+        {
+          "id": 70,
+          "name": "CG_REAL_TIME",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "qtime",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(qtime_t)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 71,
+          "name": "CG_SNAPVECTOR",
+          "ret": "void",
+          "args": [
+            {
+              "name": "v",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "inout": true
+            }
+          ]
+        },
+        {
+          "id": 72,
+          "name": "CG_REMOVECOMMAND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "cmdName",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 73,
+          "name": "CG_R_LIGHTFORPOINT",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "point",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "ambientLight",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "directedLight",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "lightDir",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 74,
+          "name": "CG_CIN_PLAYCINEMATIC",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "arg0",
+              "kind": "string"
+            },
+            {
+              "name": "xpos",
+              "kind": "i32"
+            },
+            {
+              "name": "ypos",
+              "kind": "i32"
+            },
+            {
+              "name": "width",
+              "kind": "i32"
+            },
+            {
+              "name": "height",
+              "kind": "i32"
+            },
+            {
+              "name": "bits",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 75,
+          "name": "CG_CIN_STOPCINEMATIC",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 76,
+          "name": "CG_CIN_RUNCINEMATIC",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 77,
+          "name": "CG_CIN_DRAWCINEMATIC",
+          "ret": "void",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 78,
+          "name": "CG_CIN_SETEXTENTS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            },
+            {
+              "name": "x",
+              "kind": "i32"
+            },
+            {
+              "name": "y",
+              "kind": "i32"
+            },
+            {
+              "name": "w",
+              "kind": "i32"
+            },
+            {
+              "name": "h",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 79,
+          "name": "CG_R_REMAP_SHADER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "oldShader",
+              "kind": "string"
+            },
+            {
+              "name": "newShader",
+              "kind": "string"
+            },
+            {
+              "name": "timeOffset",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 80,
+          "name": "CG_S_ADDREALLOOPINGSOUND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "entityNum",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "velocity",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "sfx",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 81,
+          "name": "CG_S_STOPLOOPINGSOUND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "entityNum",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 82,
+          "name": "CG_CM_TEMPCAPSULEMODEL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 83,
+          "name": "CG_CM_CAPSULETRACE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "results",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(trace_t)"
+              }
+            },
+            {
+              "name": "start",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "end",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "model",
+              "kind": "i32"
+            },
+            {
+              "name": "brushmask",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 84,
+          "name": "CG_CM_TRANSFORMEDCAPSULETRACE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "results",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(trace_t)"
+              }
+            },
+            {
+              "name": "start",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "end",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "mins",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "maxs",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "model",
+              "kind": "i32"
+            },
+            {
+              "name": "brushmask",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "angles",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 85,
+          "name": "CG_R_ADDADDITIVELIGHTTOSCENE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "org",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "intensity",
+              "kind": "f32"
+            },
+            {
+              "name": "r",
+              "kind": "f32"
+            },
+            {
+              "name": "g",
+              "kind": "f32"
+            },
+            {
+              "name": "b",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 86,
+          "name": "CG_GET_ENTITY_TOKEN",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "bufferSize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 87,
+          "name": "CG_R_ADDPOLYSTOSCENE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "hShader",
+              "kind": "i32"
+            },
+            {
+              "name": "numVerts",
+              "kind": "i32"
+            },
+            {
+              "name": "verts",
+              "kind": "in_buf",
+              "size": {
+                "arg_mul_elem": [
+                  2,
+                  4,
+                  "sizeof(polyVert_t)"
+                ]
+              }
+            },
+            {
+              "name": "numPolys",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 88,
+          "name": "CG_R_INPVS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "p1",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "p2",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 89,
+          "name": "CG_FS_SEEK",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "f",
+              "kind": "i32"
+            },
+            {
+              "name": "offset",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 100,
+          "name": "CG_MEMSET",
+          "ret": "void",
+          "args": [
+            {
+              "name": "dest",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "c",
+              "kind": "i32"
+            },
+            {
+              "name": "count",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 101,
+          "name": "CG_MEMCPY",
+          "ret": "void",
+          "args": [
+            {
+              "name": "dest",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "src",
+              "kind": "in_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "count",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 102,
+          "name": "CG_STRNCPY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "dest",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "src",
+              "kind": "string"
+            },
+            {
+              "name": "count",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 103,
+          "name": "CG_SIN",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 104,
+          "name": "CG_COS",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 105,
+          "name": "CG_ATAN2",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "y",
+              "kind": "f32"
+            },
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 106,
+          "name": "CG_SQRT",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 107,
+          "name": "CG_FLOOR",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 108,
+          "name": "CG_CEIL",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 111,
+          "name": "CG_ACOS",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        }
+      ]
+    },
+    "ui": {
+      "vm_name": "ui",
+      "exports": [
+        {
+          "id": 0,
+          "name": "UI_GETAPIVERSION",
+          "args": []
+        },
+        {
+          "id": 1,
+          "name": "UI_INIT",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 2,
+          "name": "UI_SHUTDOWN",
+          "args": []
+        },
+        {
+          "id": 3,
+          "name": "UI_KEY_EVENT",
+          "args": [
+            "i32",
+            "i32"
+          ]
+        },
+        {
+          "id": 4,
+          "name": "UI_MOUSE_EVENT",
+          "args": [
+            "i32",
+            "i32"
+          ]
+        },
+        {
+          "id": 5,
+          "name": "UI_REFRESH",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 6,
+          "name": "UI_IS_FULLSCREEN",
+          "args": []
+        },
+        {
+          "id": 7,
+          "name": "UI_SET_ACTIVE_MENU",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 8,
+          "name": "UI_CONSOLE_COMMAND",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 9,
+          "name": "UI_DRAW_CONNECT_SCREEN",
+          "args": [
+            "i32"
+          ]
+        },
+        {
+          "id": 10,
+          "name": "UI_HASUNIQUECDKEY",
+          "args": []
+        }
+      ],
+      "traps": [
+        {
+          "id": 0,
+          "name": "UI_ERROR",
+          "ret": "void",
+          "args": [
+            {
+              "name": "string",
+              "kind": "string"
+            }
+          ],
+          "exception": {
+            "kind": "non_returning_longjmp",
+            "detail": "Raises Com_Error(ERR_DROP) via longjmp; does not return normally."
+          }
+        },
+        {
+          "id": 1,
+          "name": "UI_PRINT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "string",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "name": "UI_MILLISECONDS",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 3,
+          "name": "UI_CVAR_SET",
+          "ret": "void",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            },
+            {
+              "name": "value",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "name": "UI_CVAR_VARIABLEVALUE",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "name": "UI_CVAR_VARIABLESTRINGBUFFER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            },
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "bufsize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "name": "UI_CVAR_SETVALUE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            },
+            {
+              "name": "value",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "name": "UI_CVAR_RESET",
+          "ret": "void",
+          "args": [
+            {
+              "name": "name",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "name": "UI_CVAR_CREATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "var_name",
+              "kind": "string"
+            },
+            {
+              "name": "var_value",
+              "kind": "string"
+            },
+            {
+              "name": "flags",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "name": "UI_CVAR_INFOSTRINGBUFFER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "bit",
+              "kind": "i32"
+            },
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "bufsize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "name": "UI_ARGC",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 11,
+          "name": "UI_ARGV",
+          "ret": "void",
+          "args": [
+            {
+              "name": "n",
+              "kind": "i32"
+            },
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "bufferLength",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "name": "UI_CMD_EXECUTETEXT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "exec_when",
+              "kind": "i32"
+            },
+            {
+              "name": "text",
+              "kind": "string"
+            }
+          ],
+          "exception": {
+            "kind": "reentrant_console_and_arg_rewrite",
+            "detail": "EXEC_NOW can synchronously execute commands (re-entering VMs), and in 32-bit Wasm cl_ui.c rewrites args[1]=EXEC_INSERT in-place on guest stack for snd_restart/vid_restart/quit."
+          }
+        },
+        {
+          "id": 13,
+          "name": "UI_FS_FOPENFILE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "qpath",
+              "kind": "string"
+            },
+            {
+              "name": "file",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(fileHandle_t)"
+              },
+              "nullable": true
+            },
+            {
+              "name": "mode",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "name": "UI_FS_READ",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buffer",
+              "kind": "out_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "len",
+              "kind": "i32"
+            },
+            {
+              "name": "f",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 15,
+          "name": "UI_FS_WRITE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buffer",
+              "kind": "in_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "len",
+              "kind": "i32"
+            },
+            {
+              "name": "f",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 16,
+          "name": "UI_FS_FCLOSEFILE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "f",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "name": "UI_FS_GETFILELIST",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "path",
+              "kind": "string"
+            },
+            {
+              "name": "extension",
+              "kind": "string"
+            },
+            {
+              "name": "listbuf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 4
+              }
+            },
+            {
+              "name": "bufsize",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 18,
+          "name": "UI_R_REGISTERMODEL",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "name",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 19,
+          "name": "UI_R_REGISTERSKIN",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "name",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 20,
+          "name": "UI_R_REGISTERSHADERNOMIP",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "name",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "name": "UI_R_CLEARSCENE",
+          "ret": "void",
+          "args": []
+        },
+        {
+          "id": 22,
+          "name": "UI_R_ADDREFENTITYTOSCENE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "re",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(refEntity_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 23,
+          "name": "UI_R_ADDPOLYTOSCENE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "hShader",
+              "kind": "i32"
+            },
+            {
+              "name": "numVerts",
+              "kind": "i32"
+            },
+            {
+              "name": "verts",
+              "kind": "in_buf",
+              "size": {
+                "arg_elem": [
+                  2,
+                  "sizeof(polyVert_t)"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": 24,
+          "name": "UI_R_ADDLIGHTTOSCENE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "org",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "intensity",
+              "kind": "f32"
+            },
+            {
+              "name": "r",
+              "kind": "f32"
+            },
+            {
+              "name": "g",
+              "kind": "f32"
+            },
+            {
+              "name": "b",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 25,
+          "name": "UI_R_RENDERSCENE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "fd",
+              "kind": "in_buf",
+              "size": {
+                "const": "sizeof(refdef_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 26,
+          "name": "UI_R_SETCOLOR",
+          "ret": "void",
+          "args": [
+            {
+              "name": "rgba",
+              "kind": "in_buf",
+              "size": {
+                "const": "4 * sizeof(float)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 27,
+          "name": "UI_R_DRAWSTRETCHPIC",
+          "ret": "void",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            },
+            {
+              "name": "y",
+              "kind": "f32"
+            },
+            {
+              "name": "w",
+              "kind": "f32"
+            },
+            {
+              "name": "h",
+              "kind": "f32"
+            },
+            {
+              "name": "s1",
+              "kind": "f32"
+            },
+            {
+              "name": "t1",
+              "kind": "f32"
+            },
+            {
+              "name": "s2",
+              "kind": "f32"
+            },
+            {
+              "name": "t2",
+              "kind": "f32"
+            },
+            {
+              "name": "hShader",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 28,
+          "name": "UI_UPDATESCREEN",
+          "ret": "void",
+          "args": [],
+          "exception": {
+            "kind": "reentrant_vm_call",
+            "detail": "Calls SCR_UpdateScreen which can re-enter UI_REFRESH / UI_IS_FULLSCREEN on uivm."
+          }
+        },
+        {
+          "id": 29,
+          "name": "UI_CM_LERPTAG",
+          "ret": "void",
+          "args": [
+            {
+              "name": "tag",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(orientation_t)"
+              }
+            },
+            {
+              "name": "mod",
+              "kind": "i32"
+            },
+            {
+              "name": "startFrame",
+              "kind": "i32"
+            },
+            {
+              "name": "endFrame",
+              "kind": "i32"
+            },
+            {
+              "name": "frac",
+              "kind": "f32"
+            },
+            {
+              "name": "tagName",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 31,
+          "name": "UI_S_REGISTERSOUND",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "sample",
+              "kind": "string"
+            },
+            {
+              "name": "compressed",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 32,
+          "name": "UI_S_STARTLOCALSOUND",
+          "ret": "void",
+          "args": [
+            {
+              "name": "sfx",
+              "kind": "i32"
+            },
+            {
+              "name": "channelNum",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 33,
+          "name": "UI_KEY_KEYNUMTOSTRINGBUF",
+          "ret": "void",
+          "args": [
+            {
+              "name": "keynum",
+              "kind": "i32"
+            },
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "buflen",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 34,
+          "name": "UI_KEY_GETBINDINGBUF",
+          "ret": "void",
+          "args": [
+            {
+              "name": "keynum",
+              "kind": "i32"
+            },
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "buflen",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 35,
+          "name": "UI_KEY_SETBINDING",
+          "ret": "void",
+          "args": [
+            {
+              "name": "keynum",
+              "kind": "i32"
+            },
+            {
+              "name": "binding",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 36,
+          "name": "UI_KEY_ISDOWN",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "keynum",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 37,
+          "name": "UI_KEY_GETOVERSTRIKEMODE",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 38,
+          "name": "UI_KEY_SETOVERSTRIKEMODE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "state",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 39,
+          "name": "UI_KEY_CLEARSTATES",
+          "ret": "void",
+          "args": []
+        },
+        {
+          "id": 40,
+          "name": "UI_KEY_GETCATCHER",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 41,
+          "name": "UI_KEY_SETCATCHER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "catcher",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 42,
+          "name": "UI_GETCLIPBOARDDATA",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "buflen",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 43,
+          "name": "UI_GETGLCONFIG",
+          "ret": "void",
+          "args": [
+            {
+              "name": "glconfig",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(glconfig_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 44,
+          "name": "UI_GETCLIENTSTATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "state",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(uiClientState_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 45,
+          "name": "UI_GETCONFIGSTRING",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "index",
+              "kind": "i32"
+            },
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "size",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 46,
+          "name": "UI_LAN_GETPINGQUEUECOUNT",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 47,
+          "name": "UI_LAN_CLEARPING",
+          "ret": "void",
+          "args": [
+            {
+              "name": "n",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 48,
+          "name": "UI_LAN_GETPING",
+          "ret": "void",
+          "args": [
+            {
+              "name": "n",
+              "kind": "i32"
+            },
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "buflen",
+              "kind": "i32"
+            },
+            {
+              "name": "pingtime",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(int)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 49,
+          "name": "UI_LAN_GETPINGINFO",
+          "ret": "void",
+          "args": [
+            {
+              "name": "n",
+              "kind": "i32"
+            },
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "buflen",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 50,
+          "name": "UI_CVAR_REGISTER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "vmCvar",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vmCvar_t)"
+              },
+              "nullable": true,
+              "inout": true
+            },
+            {
+              "name": "varName",
+              "kind": "string"
+            },
+            {
+              "name": "defaultValue",
+              "kind": "string"
+            },
+            {
+              "name": "flags",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 51,
+          "name": "UI_CVAR_UPDATE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "vmCvar",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vmCvar_t)"
+              },
+              "inout": true
+            }
+          ]
+        },
+        {
+          "id": 52,
+          "name": "UI_MEMORY_REMAINING",
+          "ret": "i32",
+          "args": []
+        },
+        {
+          "id": 53,
+          "name": "UI_GET_CDKEY",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 2
+              }
+            },
+            {
+              "name": "buflen",
+              "kind": "i32"
+            }
+          ],
+          "exception": {
+            "kind": "fixed_17_byte_write",
+            "detail": "CLUI_GetCDKey writes 17 bytes when !STANDALONE ignoring buflen, or 1 byte (*buf = 0) when STANDALONE."
+          }
+        },
+        {
+          "id": 54,
+          "name": "UI_SET_CDKEY",
+          "ret": "void",
+          "args": [
+            {
+              "name": "buf",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 55,
+          "name": "UI_R_REGISTERFONT",
+          "ret": "void",
+          "args": [
+            {
+              "name": "fontName",
+              "kind": "string"
+            },
+            {
+              "name": "pointSize",
+              "kind": "i32"
+            },
+            {
+              "name": "font",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(fontInfo_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 56,
+          "name": "UI_R_MODELBOUNDS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "model",
+              "kind": "i32"
+            },
+            {
+              "name": "mins",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            },
+            {
+              "name": "maxs",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(vec3_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 57,
+          "name": "UI_PC_ADD_GLOBAL_DEFINE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "define",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 58,
+          "name": "UI_PC_LOAD_SOURCE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "filename",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 59,
+          "name": "UI_PC_FREE_SOURCE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 60,
+          "name": "UI_PC_READ_TOKEN",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            },
+            {
+              "name": "pc_token",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(pc_token_t)"
+              }
+            }
+          ]
+        },
+        {
+          "id": 61,
+          "name": "UI_PC_SOURCE_FILE_AND_LINE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            },
+            {
+              "name": "filename",
+              "kind": "out_buf",
+              "size": {
+                "cstr_max": "MAX_TOKEN_CHARS"
+              }
+            },
+            {
+              "name": "line",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(int)"
+              }
+            }
+          ],
+          "exception": {
+            "kind": "unbounded_cstr_output",
+            "detail": "Uses strcpy(filename, ...) without an explicit buffer-length argument (bounded by strlen+1, up to MAX_QPATH)."
+          }
+        },
+        {
+          "id": 62,
+          "name": "UI_S_STOPBACKGROUNDTRACK",
+          "ret": "void",
+          "args": []
+        },
+        {
+          "id": 63,
+          "name": "UI_S_STARTBACKGROUNDTRACK",
+          "ret": "void",
+          "args": [
+            {
+              "name": "intro",
+              "kind": "string"
+            },
+            {
+              "name": "loop",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 64,
+          "name": "UI_REAL_TIME",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "qtime",
+              "kind": "out_buf",
+              "size": {
+                "const": "sizeof(qtime_t)"
+              },
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 65,
+          "name": "UI_LAN_GETSERVERCOUNT",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 66,
+          "name": "UI_LAN_GETSERVERADDRESSSTRING",
+          "ret": "void",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            },
+            {
+              "name": "n",
+              "kind": "i32"
+            },
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 4
+              }
+            },
+            {
+              "name": "buflen",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 67,
+          "name": "UI_LAN_GETSERVERINFO",
+          "ret": "void",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            },
+            {
+              "name": "n",
+              "kind": "i32"
+            },
+            {
+              "name": "buf",
+              "kind": "out_buf",
+              "size": {
+                "arg": 4
+              }
+            },
+            {
+              "name": "buflen",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 68,
+          "name": "UI_LAN_MARKSERVERVISIBLE",
+          "ret": "void",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            },
+            {
+              "name": "n",
+              "kind": "i32"
+            },
+            {
+              "name": "visible",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 69,
+          "name": "UI_LAN_UPDATEVISIBLEPINGS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 70,
+          "name": "UI_LAN_RESETPINGS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 71,
+          "name": "UI_LAN_LOADCACHEDSERVERS",
+          "ret": "void",
+          "args": []
+        },
+        {
+          "id": 72,
+          "name": "UI_LAN_SAVECACHEDSERVERS",
+          "ret": "void",
+          "args": []
+        },
+        {
+          "id": 73,
+          "name": "UI_LAN_ADDSERVER",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            },
+            {
+              "name": "name",
+              "kind": "string"
+            },
+            {
+              "name": "addr",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 74,
+          "name": "UI_LAN_REMOVESERVER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            },
+            {
+              "name": "addr",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 75,
+          "name": "UI_CIN_PLAYCINEMATIC",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "arg0",
+              "kind": "string"
+            },
+            {
+              "name": "xpos",
+              "kind": "i32"
+            },
+            {
+              "name": "ypos",
+              "kind": "i32"
+            },
+            {
+              "name": "width",
+              "kind": "i32"
+            },
+            {
+              "name": "height",
+              "kind": "i32"
+            },
+            {
+              "name": "bits",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 76,
+          "name": "UI_CIN_STOPCINEMATIC",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 77,
+          "name": "UI_CIN_RUNCINEMATIC",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 78,
+          "name": "UI_CIN_DRAWCINEMATIC",
+          "ret": "void",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 79,
+          "name": "UI_CIN_SETEXTENTS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "handle",
+              "kind": "i32"
+            },
+            {
+              "name": "x",
+              "kind": "i32"
+            },
+            {
+              "name": "y",
+              "kind": "i32"
+            },
+            {
+              "name": "w",
+              "kind": "i32"
+            },
+            {
+              "name": "h",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 80,
+          "name": "UI_R_REMAP_SHADER",
+          "ret": "void",
+          "args": [
+            {
+              "name": "oldShader",
+              "kind": "string"
+            },
+            {
+              "name": "newShader",
+              "kind": "string"
+            },
+            {
+              "name": "timeOffset",
+              "kind": "string"
+            }
+          ]
+        },
+        {
+          "id": 81,
+          "name": "UI_VERIFY_CDKEY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "key",
+              "kind": "string"
+            },
+            {
+              "name": "chksum",
+              "kind": "string",
+              "nullable": true
+            }
+          ]
+        },
+        {
+          "id": 82,
+          "name": "UI_LAN_SERVERSTATUS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "serverAddress",
+              "kind": "string"
+            },
+            {
+              "name": "serverStatus",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "maxLen",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 83,
+          "name": "UI_LAN_GETSERVERPING",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            },
+            {
+              "name": "n",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 84,
+          "name": "UI_LAN_SERVERISVISIBLE",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            },
+            {
+              "name": "n",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 85,
+          "name": "UI_LAN_COMPARESERVERS",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "source",
+              "kind": "i32"
+            },
+            {
+              "name": "sortKey",
+              "kind": "i32"
+            },
+            {
+              "name": "sortDir",
+              "kind": "i32"
+            },
+            {
+              "name": "s1",
+              "kind": "i32"
+            },
+            {
+              "name": "s2",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 86,
+          "name": "UI_FS_SEEK",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "f",
+              "kind": "i32"
+            },
+            {
+              "name": "offset",
+              "kind": "i32"
+            },
+            {
+              "name": "origin",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 87,
+          "name": "UI_SET_PBCLSTATUS",
+          "ret": "void",
+          "args": [
+            {
+              "name": "status",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 100,
+          "name": "UI_MEMSET",
+          "ret": "void",
+          "args": [
+            {
+              "name": "dest",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "c",
+              "kind": "i32"
+            },
+            {
+              "name": "count",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 101,
+          "name": "UI_MEMCPY",
+          "ret": "void",
+          "args": [
+            {
+              "name": "dest",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "src",
+              "kind": "in_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "count",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 102,
+          "name": "UI_STRNCPY",
+          "ret": "i32",
+          "args": [
+            {
+              "name": "dest",
+              "kind": "out_buf",
+              "size": {
+                "arg": 3
+              }
+            },
+            {
+              "name": "src",
+              "kind": "string"
+            },
+            {
+              "name": "count",
+              "kind": "i32"
+            }
+          ]
+        },
+        {
+          "id": 103,
+          "name": "UI_SIN",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 104,
+          "name": "UI_COS",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 105,
+          "name": "UI_ATAN2",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "y",
+              "kind": "f32"
+            },
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 106,
+          "name": "UI_SQRT",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 107,
+          "name": "UI_FLOOR",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        },
+        {
+          "id": 108,
+          "name": "UI_CEIL",
+          "ret": "f32",
+          "args": [
+            {
+              "name": "x",
+              "kind": "f32"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
