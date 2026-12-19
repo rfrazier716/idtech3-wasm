@@ -122,6 +122,57 @@ a host service those guests consume through traps. That split is
 why a new shooter is a new pk3, and why the Rust rewrite only has
 to preserve the trap ABI, not the gameplay code.
 
+Same tree as a diagram (renders on GitHub):
+
+```mermaid
+flowchart TD
+    E["idtech3-wasm engine<br/>host process, Wasm today, Rust target"]
+    subgraph HOST["Host services, substitution units"]
+        P["1. Platform / input / event pump"]
+        F["2. Filesystem / pk3 virtual FS"]
+        Q["3. QVM runtime, interpreter"]
+        S["4. Server simulation host"]
+        C["5. Client prediction + interpolation host"]
+        N["6. Snapshot netcode"]
+        B["7. BSP collision / trace"]
+        R["8. Renderer, scene submission"]
+        SO["9. Sound"]
+        BOT["10. Botlib / AAS"]
+        UIH["11. UI / menu host services"]
+        D["12. Demo / ledger, the validator"]
+    end
+    subgraph GUESTS["QVM guests, content packs, never rewritten"]
+        G["game QVM<br/>authoritative rules + entities"]
+        CG["cgame QVM<br/>prediction, HUD, effects"]
+        UI["ui QVM<br/>menus, settings"]
+    end
+    E --> HOST
+    Q --> G
+    Q --> CG
+    Q --> UI
+    G -. "traps" .-> S
+    G -. "traps" .-> B
+    G -. "bot traps" .-> BOT
+    CG -. "traps" .-> C
+    CG -. "scene submission" .-> R
+    CG -. "sound traps" .-> SO
+    UI -. "traps" .-> UIH
+    S <--> N
+    N <--> C
+    D -. "records / replays / diffs" .-> E
+    classDef validator fill:#1f6f43,color:#fff
+    class D validator
+```
+
+Substitution order, narrow boundaries first, entangled last:
+
+```mermaid
+flowchart LR
+    A["1 QVM interpreter"] --> B2["2 Filesystem / pk3"] --> C2["3 Sound"] --> D2["4 BSP collision"] --> E2["5 Platform / input"] --> F2["6 Renderer slices"] --> G2["7 Botlib / AAS"] --> H2["8 Server host"] --> I2["9 Prediction host"] --> J2["10 Snapshot netcode"]
+    UI2["UI host rides with renderer + filesystem"]
+    F2 -.-> UI2
+```
+
 Shared movement code (`bg_pmove` and friends) is compiled into
 both `game` and `cgame` QVMs; it is guest code, not engine code.
 The engine's job is to make prediction *possible* (usercmds,
