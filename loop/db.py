@@ -10,7 +10,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .state import State, check_transition
+from .state import State, TERMINAL, check_transition
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -91,6 +91,7 @@ ATTEMPT_COLUMNS = {
     "cost_usd": "REAL",            # imputed API-equivalent, not billed
     "cost_source": "TEXT",         # provider | estimated[-placeholder]
     "usage_json": "TEXT",          # raw CLI result minus the answer text
+    "session_id": "TEXT",          # claude session_id / agy conversation_id
 }
 
 
@@ -180,6 +181,22 @@ class DB:
         self.update_attempt(attempt_id, task_title=title, behavior=behavior)
         self.conn.commit()
 
+    def get_task(self, attempt_id: str):
+        row = self.conn.execute(
+            "SELECT title, behavior, rationale, predicted_delta_pct, status"
+            " FROM tasks WHERE attempt_id=? ORDER BY id DESC LIMIT 1",
+            (attempt_id,)).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        d["predicted_progress_delta_pct"] = d.pop("predicted_delta_pct")
+        return d
+
+    def clear_evaluations(self, attempt_id: str):
+        self.conn.execute(
+            "DELETE FROM evaluations WHERE attempt_id=?", (attempt_id,))
+        self.conn.commit()
+
     def record_evaluation(self, attempt_id, step, status, exit_code,
                           duration_s, output_tail):
         self.conn.execute(
@@ -190,14 +207,38 @@ class DB:
         self.conn.commit()
 
     def record_progress(self, attempt_id, m: dict):
-        self.conn.execute(
-            "INSERT INTO progress(attempt_id, measured_pct, ours_share_pct,"
-            " perf_ratio, proxy_pct, legacy_loc, ours_loc, shim_loc,"
-            " method, recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (attempt_id, m["measured_pct"], m.get("ours_share_pct"),
-             m.get("perf_ratio"), m["proxy_pct"], m["legacy_loc"],
-             m["ours_loc"], m["shim_loc"], m["method"], now()))
+        existing = self.conn.execute(
+            "SELECT id FROM progress WHERE attempt_id=? ORDER BY id",
+            (attempt_id,)).fetchall()
+        vals = (m["measured_pct"], m.get("ours_share_pct"),
+                m.get("perf_ratio"), m["proxy_pct"], m["legacy_loc"],
+                m["ours_loc"], m["shim_loc"], m["method"], now())
+        if existing:
+            keep_id = existing[0]["id"]
+            if len(existing) > 1:
+                self.conn.execute(
+                    "DELETE FROM progress WHERE attempt_id=? AND id!=?",
+                    (attempt_id, keep_id))
+            self.conn.execute(
+                "UPDATE progress SET measured_pct=?, ours_share_pct=?,"
+                " perf_ratio=?, proxy_pct=?, legacy_loc=?, ours_loc=?,"
+                " shim_loc=?, method=?, recorded_at=? WHERE id=?",
+                (*vals, keep_id))
+        else:
+            self.conn.execute(
+                "INSERT INTO progress(attempt_id, measured_pct, ours_share_pct,"
+                " perf_ratio, proxy_pct, legacy_loc, ours_loc, shim_loc,"
+                " method, recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (attempt_id, *vals))
         self.conn.commit()
+
+    def get_progress(self, attempt_id: str):
+        row = self.conn.execute(
+            "SELECT measured_pct, ours_share_pct, perf_ratio, proxy_pct,"
+            " legacy_loc, ours_loc, shim_loc, method, recorded_at"
+            " FROM progress WHERE attempt_id=? ORDER BY id DESC LIMIT 1",
+            (attempt_id,)).fetchone()
+        return dict(row) if row is not None else None
 
     def progress_rows(self):
         return [dict(r) for r in self.conn.execute(
@@ -211,7 +252,18 @@ class DB:
         return self.conn.execute(
             "SELECT a.*, r.outcome"
             " FROM attempts a JOIN runs r ON r.id=a.run_id"
-            " ORDER BY a.created_at DESC LIMIT ?", (limit,)).fetchall()
+            " ORDER BY a.created_at DESC, a.rowid DESC LIMIT ?",
+            (limit,)).fetchall()
+
+    def non_terminal_attempts(self, include_manual: bool = False):
+        placeholders = ",".join("?" for _ in TERMINAL)
+        manual_filter = "" if include_manual else " AND a.agent != 'manual'"
+        return [dict(r) for r in self.conn.execute(
+            f"SELECT a.*, r.outcome FROM attempts a"
+            f" JOIN runs r ON r.id=a.run_id"
+            f" WHERE a.state NOT IN ({placeholders}){manual_filter}"
+            f" ORDER BY a.created_at DESC, a.rowid DESC",
+            tuple(s.value for s in TERMINAL))]
 
     def attempt_detail(self, attempt_id):
         a = self.conn.execute("SELECT * FROM attempts WHERE id=?",

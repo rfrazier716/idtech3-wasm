@@ -1,12 +1,12 @@
-"""CLI: python3 -m loop init|run-once|status|history|evaluate"""
+"""CLI: python3 -m loop init|run-once|resume|status|progress|history|evaluate"""
 import argparse
 import json
 import sys
 
+from . import runner
 from .db import DB
 from .evaluate import evaluate, prepare_manual
-from .gitutil import current_branch, git, head_sha
-from .runner import LOOP_DIR, ROOT, load_config, run_once
+from .gitutil import current_branch, git
 from .state import State
 from .usage import describe_cost, describe_model, rollup_lines
 
@@ -29,6 +29,20 @@ def main(argv=None) -> int:
     r.add_argument("--skip-smoke", action="store_true")
     r.add_argument("--skip-seeded", action="store_true")
     r.add_argument("--samples", type=int, default=None)
+    rs = sub.add_parser("resume", help="resume an interrupted attempt")
+    rs.add_argument("--attempt", default=None,
+                    help="attempt ID to resume (default: latest non-terminal)")
+    rs.add_argument("--no-push", action="store_true")
+    rs.add_argument("--skip-build", action="store_true")
+    rs.add_argument("--skip-smoke", action="store_true")
+    rs.add_argument("--skip-seeded", action="store_true")
+    rs.add_argument("--samples", type=int, default=None)
+    rs.add_argument("--rerun-agent", action="store_true",
+                    help="re-run agent from scratch if no agent commit/work "
+                         "exists on the attempt branch")
+    rs.add_argument("--abort", action="store_true",
+                    help="abort an interrupted attempt that died mid-agent "
+                         "with no work")
     sub.add_parser("status", help="attempt counts + latest")
     sub.add_parser("progress",
                    help="ours-vs-legacy trend; writes progress.csv/.svg")
@@ -41,7 +55,7 @@ def main(argv=None) -> int:
     e.add_argument("--skip-smoke", action="store_true")
     e.add_argument("--skip-seeded", action="store_true")
     e.add_argument("--samples", type=int, default=None)
-    for p in (r, e):
+    for p in (r, e, rs):
         p.add_argument("--skip-measure", action="store_true",
                        help="do not run the profile build after a pass")
         p.add_argument("--allow-gate-changes", action="store_true",
@@ -49,23 +63,39 @@ def main(argv=None) -> int:
                             "gate (it is still judged by the baseline's)")
     args = ap.parse_args(argv)
 
+    loop_dir = runner.LOOP_DIR
+    root = runner.ROOT
+
     if args.cmd == "init":
-        (LOOP_DIR / "logs").mkdir(exist_ok=True)
-        (LOOP_DIR / "attempts").mkdir(exist_ok=True)
-        DB(LOOP_DIR / "loop.db").close()
-        print(f"initialized {LOOP_DIR / 'loop.db'}")
+        (loop_dir / "logs").mkdir(exist_ok=True)
+        (loop_dir / "attempts").mkdir(exist_ok=True)
+        DB(loop_dir / "loop.db").close()
+        print(f"initialized {loop_dir / 'loop.db'}")
         return 0
 
     if args.cmd == "run-once":
-        cfg = load_config()
+        cfg = runner.load_config()
         _apply_eval_flags(cfg, args)
-        result = run_once(agent=args.agent, task_hint=args.task, cfg=cfg,
-                          push=False if args.no_push else None,
-                          model=args.model)
+        result = runner.run_once(agent=args.agent, task_hint=args.task,
+                                 cfg=cfg,
+                                 push=False if args.no_push else None,
+                                 model=args.model)
         print(json.dumps(result))
         return 0 if result["outcome"] in ("merged", "noop") else 1
 
-    db = DB(LOOP_DIR / "loop.db")
+    if args.cmd == "resume":
+        cfg = runner.load_config()
+        _apply_eval_flags(cfg, args)
+        result = runner.resume(attempt_id=args.attempt, cfg=cfg,
+                               push=False if args.no_push else None,
+                               rerun_agent=args.rerun_agent,
+                               abort=args.abort)
+        print(json.dumps(result))
+        return 0 if result["outcome"] in (
+            "merged", "noop", "already_terminal", "nothing_to_do",
+            "aborted") else 1
+
+    db = DB(loop_dir / "loop.db")
     try:
         if args.cmd == "status":
             print("attempts by state:", db.counts() or "(none yet)")
@@ -74,13 +104,15 @@ def main(argv=None) -> int:
                       f"({describe_model(row)}; {describe_cost(row)}) "
                       f"{row['task_title'] or ''}")
             print("\n".join(rollup_lines(db.cost_rollup())))
+            for line in runner.status_hints(db):
+                print(line)
             return 0
         if args.cmd == "progress":
             from .progress import measure, write_chart
             rows = db.progress_rows()
-            write_chart(rows, LOOP_DIR / "progress.csv",
-                        LOOP_DIR / "progress.svg")
-            cur = measure(ROOT)
+            write_chart(rows, loop_dir / "progress.csv",
+                        loop_dir / "progress.svg")
+            cur = measure(root)
             print(f"current: proxy {cur['proxy_pct']}% ours "
                   f"(ours {cur['ours_loc']} + shim {cur['shim_loc']} vs "
                   f"legacy {cur['legacy_loc']} LOC); measured "
@@ -89,8 +121,8 @@ def main(argv=None) -> int:
                 print(f"  {r['recorded_at']} {r['attempt_id']} "
                       f"[{r['state']}] proxy={r['proxy_pct']}% "
                       f"measured={r['measured_pct']}")
-            print(f"wrote {LOOP_DIR/'progress.csv'} and "
-                  f"{LOOP_DIR/'progress.svg'}")
+            print(f"wrote {loop_dir/'progress.csv'} and "
+                  f"{loop_dir/'progress.svg'}")
             return 0
         if args.cmd == "history":
             if args.attempt:
@@ -109,11 +141,11 @@ def main(argv=None) -> int:
             return 0
         if args.cmd == "evaluate":
             # Settings come from the baseline commit, not this branch.
-            main_branch = load_config()["merge"]["main_branch"]
-            branch = current_branch(ROOT)
-            baseline = git(ROOT, "merge-base", main_branch,
+            main_branch = runner.load_config()["merge"]["main_branch"]
+            branch = current_branch(root)
+            baseline = git(root, "merge-base", main_branch,
                            "HEAD").stdout.strip()
-            cfg = json.loads(git(ROOT, "show",
+            cfg = json.loads(git(root, "show",
                                  f"{baseline}:loop/config.json").stdout)
             _apply_eval_flags(cfg, args)
             attempt_id = f"manual-{branch.replace('/', '-')}"
@@ -126,11 +158,11 @@ def main(argv=None) -> int:
                 db.transition(attempt_id, State.AGENT_DONE)
                 db.transition(attempt_id, State.COMMITTING)
                 db.transition(attempt_id, State.EVALUATING)
-            pins = (prepare_manual(ROOT, baseline, cfg)
+            pins = (prepare_manual(root, baseline, cfg)
                     if cfg["evaluation"].get("seeded_compare", True)
                     else None)
-            passed = evaluate(ROOT, db, attempt_id, baseline, cfg,
-                              LOOP_DIR / "logs", pins)
+            passed = evaluate(root, db, attempt_id, baseline, cfg,
+                              loop_dir / "logs", pins)
             db.finish_run(run_id, "eval_passed" if passed else "eval_failed")
             print("evaluate:", "PASS" if passed else "FAIL")
             return 0 if passed else 1

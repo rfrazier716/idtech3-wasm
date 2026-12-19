@@ -25,6 +25,7 @@ plans, so nothing here is an amount billed.
 import json
 import math
 import re
+import shlex
 
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens",
                 "cache_write_tokens")
@@ -58,23 +59,65 @@ def _loads(text):
 
 def _envelope(stdout):
     """The result object, tolerating log lines around it."""
+    fallback = None
     for text in (stdout, *reversed(stdout.splitlines())):
         if not text.lstrip().startswith(("{", "[")):
             continue
         doc = _loads(text)
         if isinstance(doc, list):  # claude --verbose: list of messages
-            doc = next((m for m in reversed(doc) if isinstance(m, dict)
+            res = next((m for m in reversed(doc) if isinstance(m, dict)
                         and m.get("type") == "result"), None)
-        if isinstance(doc, dict) and (
-                {"result", "response", "usage"} & doc.keys()):
-            return doc
+            if res is None:
+                res = next((m for m in reversed(doc) if isinstance(m, dict)
+                            and ({"session_id", "conversation_id"}
+                                 & m.keys())), None)
+            doc = res
+        if isinstance(doc, dict):
+            if {"result", "response", "usage"} & doc.keys():
+                return doc
+            if fallback is None and (
+                    {"session_id", "conversation_id"} & doc.keys()):
+                fallback = doc
     for m in re.finditer(r"^\{", stdout, re.M):  # pretty-printed in noise
         try:
             doc, _ = json.JSONDecoder().raw_decode(stdout, m.start())
         except (ValueError, RecursionError):
             continue
-        if {"result", "response", "usage"} & doc.keys():
-            return doc
+        if isinstance(doc, dict):
+            if {"result", "response", "usage"} & doc.keys():
+                return doc
+            if fallback is None and (
+                    {"session_id", "conversation_id"} & doc.keys()):
+                fallback = doc
+    return fallback
+
+
+def extract_session_id(harness: str | None, doc) -> str | None:
+    """Extract session/conversation ID from a parsed CLI JSON object."""
+    if not isinstance(doc, dict):
+        return None
+    if harness == "claude":
+        keys = ("session_id",)
+    elif harness == "agy":
+        keys = ("conversation_id",)
+    else:
+        keys = ("session_id", "conversation_id")
+    for key in keys:
+        val = doc.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def resume_command(harness: str | None, session_id: str | None) -> str | None:
+    """Exact CLI command to resume a harness session, or None."""
+    if not isinstance(session_id, str) or not session_id.strip():
+        return None
+    sid = shlex.quote(session_id.strip())
+    if harness == "claude":
+        return f"claude --resume {sid}"
+    if harness == "agy":
+        return f"agy --conversation {sid}"
     return None
 
 
@@ -109,8 +152,8 @@ def _agy_tokens(u):
 
 
 def parse(harness: str, stdout: str) -> dict:
-    """-> {text, raw, cost_usd, <TOKEN_FIELDS>}, each None if absent."""
-    out = dict.fromkeys(("text", "raw", "cost_usd", *TOKEN_FIELDS))
+    """-> {text, raw, cost_usd, session_id, <TOKEN_FIELDS>}, each None if absent."""
+    out = dict.fromkeys(("text", "raw", "cost_usd", "session_id", *TOKEN_FIELDS))
     doc = _envelope(stdout or "")
     if doc is None:
         return out
@@ -119,6 +162,7 @@ def parse(harness: str, stdout: str) -> dict:
         out["text"] = doc[text_key]
         doc = {k: v for k, v in doc.items() if k != text_key}
     out["raw"] = doc
+    out["session_id"] = extract_session_id(harness, doc)
     out["cost_usd"] = _number(doc.get("total_cost_usd"))
     u = doc.get("usage")
     if isinstance(u, dict):
@@ -155,7 +199,8 @@ def attempt_fields(parsed: dict, model, prices: dict) -> dict:
     raw = parsed["raw"]
     return {**{k: parsed[k] for k in TOKEN_FIELDS},
             "usage_json": None if raw is None else json.dumps(raw),
-            "cost_usd": cost, "cost_source": source}
+            "cost_usd": cost, "cost_source": source,
+            "session_id": parsed.get("session_id")}
 
 
 # -- display -------------------------------------------------------------
