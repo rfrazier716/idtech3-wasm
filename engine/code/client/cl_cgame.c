@@ -31,6 +31,74 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 extern	botlib_export_t	*botlib_export;
 
+// idtech3-wasm: seeded-playback ledger. With +set harness_ledger 1
+// (and timedemo + fixedtime + harness_seed), emit one JSON object
+// per line prefixed HARNESS_LEDGER: sound trap events as they happen
+// and a semantic state snapshot + screenshot every 30 rendered demo
+// frames. The harness (harness/smoke.py --seeded-playback) parses
+// these from the console and diffs two runs. State is projected
+// from the client snapshot (cl.snap), not raw structs: entities by
+// stable number, player health/team/score from ps stats/persistant
+// (STAT_HEALTH=0, STAT_ARMOR=3, PERS_SCORE=0, PERS_TEAM=3).
+static int harnessFrame;
+#define HARNESS_MAX_SFX 2048
+static char harnessSfxNames[HARNESS_MAX_SFX][MAX_QPATH];
+
+static qboolean Harness_LedgerOn( void ) {
+	return Cvar_VariableIntegerValue( "harness_ledger" ) != 0;
+}
+
+static const char *Harness_SfxName( int handle ) {
+	if ( handle < 0 || handle >= HARNESS_MAX_SFX
+		|| !harnessSfxNames[handle][0] ) {
+		return "";
+	}
+	return harnessSfxNames[handle];
+}
+
+static void Harness_SoundEvent( const char *kind, int ent, int channel,
+		const char *file ) {
+	if ( !Harness_LedgerOn() ) {
+		return;
+	}
+	Com_Printf( "HARNESS_LEDGER {\"type\":\"sound\",\"kind\":\"%s\","
+		"\"frame\":%i,\"serverTime\":%i,\"ent\":%i,\"channel\":%i,"
+		"\"file\":\"%s\"}\n",
+		kind, harnessFrame, cl.serverTime, ent, channel, file );
+}
+
+static void Harness_StateSample( void ) {
+	playerState_t *ps = &cl.snap.ps;
+	int i;
+	Com_Printf( "HARNESS_LEDGER {\"type\":\"state\",\"frame\":%i,"
+		"\"serverTime\":%i,\"snapServerTime\":%i,\"player\":{"
+		"\"clientNum\":%i,\"origin\":[%.3f,%.3f,%.3f],"
+		"\"velocity\":[%.3f,%.3f,%.3f],\"viewangles\":[%.3f,%.3f,%.3f],"
+		"\"health\":%i,\"armor\":%i,\"weapon\":%i,\"team\":%i,"
+		"\"score\":%i,\"pm_type\":%i},\"entities\":[",
+		harnessFrame, cl.serverTime, cl.snap.serverTime,
+		ps->clientNum,
+		ps->origin[0], ps->origin[1], ps->origin[2],
+		ps->velocity[0], ps->velocity[1], ps->velocity[2],
+		ps->viewangles[0], ps->viewangles[1], ps->viewangles[2],
+		ps->stats[0], ps->stats[3], ps->weapon,
+		ps->persistant[3], ps->persistant[0], ps->pm_type );
+	for ( i = 0; i < cl.snap.numEntities; i++ ) {
+		entityState_t *es = &cl.parseEntities[
+			( cl.snap.parseEntitiesNum + i ) & ( MAX_PARSE_ENTITIES - 1 ) ];
+		Com_Printf( "%s{\"id\":%i,\"eType\":%i,\"clientNum\":%i,"
+			"\"origin\":[%.3f,%.3f,%.3f],\"trajBase\":[%.3f,%.3f,%.3f],"
+			"\"trajDelta\":[%.3f,%.3f,%.3f],\"trType\":%i,"
+			"\"weapon\":%i,\"modelindex\":%i,\"event\":%i}",
+			i ? "," : "", es->number, es->eType, es->clientNum,
+			es->origin[0], es->origin[1], es->origin[2],
+			es->pos.trBase[0], es->pos.trBase[1], es->pos.trBase[2],
+			es->pos.trDelta[0], es->pos.trDelta[1], es->pos.trDelta[2],
+			(int)es->pos.trType, es->weapon, es->modelindex, es->event );
+	}
+	Com_Printf( "]}\n" );
+}
+
 extern qboolean loadCamera(const char *name);
 extern void startCamera(int time);
 extern qboolean getCameraInfo(int time, vec3_t *origin, vec3_t *angles);
@@ -500,15 +568,22 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_CM_MARKFRAGMENTS:
 		return re.MarkFragments( args[1], VMA(2), VMA(3), args[4], VMA(5), args[6], VMA(7) );
 	case CG_S_STARTSOUND:
+		// idtech3-wasm: ledger tap at trap layer (resolved filename)
+		Harness_SoundEvent( "start", args[2], args[3],
+			Harness_SfxName( args[4] ) );
 		S_StartSound( VMA(1), args[2], args[3], args[4] );
 		return 0;
 	case CG_S_STARTLOCALSOUND:
+		Harness_SoundEvent( "local", -1, args[2],
+			Harness_SfxName( args[1] ) );
 		S_StartLocalSound( args[1], args[2] );
 		return 0;
 	case CG_S_CLEARLOOPINGSOUNDS:
 		S_ClearLoopingSounds(args[1]);
 		return 0;
 	case CG_S_ADDLOOPINGSOUND:
+		Harness_SoundEvent( "looping", args[1], 0,
+			Harness_SfxName( args[4] ) );
 		S_AddLoopingSound( args[1], VMA(2), VMA(3), args[4] );
 		return 0;
 	case CG_S_ADDREALLOOPINGSOUND:
@@ -523,9 +598,15 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_S_RESPATIALIZE:
 		S_Respatialize( args[1], VMA(2), VMA(3), args[4] );
 		return 0;
-	case CG_S_REGISTERSOUND:
-		return S_RegisterSound( VMA(1), args[2] );
+	case CG_S_REGISTERSOUND: {
+		int handle = S_RegisterSound( VMA(1), args[2] );
+		if ( handle >= 0 && handle < HARNESS_MAX_SFX ) {
+			Q_strncpyz( harnessSfxNames[handle], VMA(1), MAX_QPATH );
+		}
+		return handle;
+	}
 	case CG_S_STARTBACKGROUNDTRACK:
+		Harness_SoundEvent( "background", -1, 0, VMA(2) );
 		S_StartBackgroundTrack( VMA(1), VMA(2) );
 		return 0;
 	case CG_R_LOADWORLDMAP:
@@ -795,6 +876,18 @@ CL_CGameRendering
 void CL_CGameRendering( stereoFrame_t stereo ) {
 	VM_Call( cgvm, CG_DRAW_ACTIVE_FRAME, cl.serverTime, stereo, clc.demoplaying );
 	VM_Debug( 0 );
+	// idtech3-wasm: sample every 30 rendered demo frames. Timedemo
+	// pins cl.serverTime = base + frames*50 (CL_SetCGameTime), so
+	// frame N is the same simulation instant on every run.
+	if ( Harness_LedgerOn() && clc.demoplaying
+		&& clc.state == CA_ACTIVE && cl.snap.valid ) {
+		harnessFrame++;
+		if ( harnessFrame % 30 == 0 ) {
+			Harness_StateSample();
+			Cmd_ExecuteString( va( "screenshotJPEG seeded-%05i",
+				harnessFrame ) );
+		}
+	}
 }
 
 
@@ -887,6 +980,12 @@ void CL_FirstSnapshot( void ) {
 	cl.oldServerTime = cl.snap.serverTime;
 
 	clc.timeDemoBaseTime = cl.snap.serverTime;
+
+	// idtech3-wasm: pin RNG stream + sample counter at playback start
+	harnessFrame = 0;
+	if ( Cvar_VariableIntegerValue( "harness_seed" ) ) {
+		srand( (unsigned)Cvar_VariableIntegerValue( "harness_seed" ) );
+	}
 
 	// if this is the first frame of active play,
 	// execute the contents of activeAction now

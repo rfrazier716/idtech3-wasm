@@ -2696,6 +2696,16 @@ void Com_Init( char *commandLine ) {
 	// override anything from the config files with command line args
 	Com_StartupVariable( NULL );
 
+	// idtech3-wasm: seeded harness playback. +set harness_seed N pins
+	// the engine rand() stream (Com_InitRand above used OS entropy).
+	// Reseeded again at first demo snapshot (cl_cgame.c) so the stream
+	// from playback start is identical regardless of boot path.
+	if ( Cvar_VariableIntegerValue( "harness_seed" ) ) {
+		srand( (unsigned)Cvar_VariableIntegerValue( "harness_seed" ) );
+		Com_Printf( "harness: engine RNG seeded %i\n",
+			Cvar_VariableIntegerValue( "harness_seed" ) );
+	}
+
 	Com_InitZoneMemory();
 	Cmd_Init ();
 

@@ -25,6 +25,7 @@ jobs:
           .venv/bin/python harness/smoke.py
           .venv/bin/python harness/smoke.py --map aggressor --wait-frames 1200
           .venv/bin/python harness/smoke.py --timedemo --wait-frames 600
+          .venv/bin/python harness/smoke.py --seeded-playback --seed 1337 --samples 10
       - uses: actions/upload-artifact@v4
         with:
           name: dist

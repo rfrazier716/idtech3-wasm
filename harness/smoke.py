@@ -76,6 +76,138 @@ def nonblack_fraction(path: Path) -> float:
     return sum(1 for v in px if v > 16) / len(px)
 
 
+def run_engine(args, cmds, dist, stop_when=None, extra_files=None):
+    """Boot engine in browser host, return (console_lines, {shot_name: bytes}).
+    stop_when(console, shot_names) -> bool ends polling early."""
+    url_args = "%20".join(c.replace("+", "%2b").replace(" ", "%20") for c in cmds)
+    files = [{"src": "baseoa/harness.pk3", "dst": "/baseoa"}]
+    for src, dst, _local in (extra_files or []):
+        files.append({"src": src, "dst": dst})
+    harness_config = json.dumps({"baseoa": {"files": files}})
+    server = subprocess.Popen(
+        [sys.executable, "-m", "http.server", str(PORT), "-d", str(dist)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(1)
+        console: list[str] = []
+        shots: list = []
+        shot_bytes: dict[str, bytes] = {}
+        with sync_playwright() as p:
+            if args.browser == "firefox":
+                browser = p.firefox.launch(
+                    headless=False,
+                    env={**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1"},
+                    firefox_user_prefs={
+                        "webgl.force-enabled": True,
+                        "webgl.disabled": False,
+                        "gfx.webrender.software": True,
+                        "layers.acceleration.disabled": True})
+            else:
+                browser = p.chromium.launch(
+                    executable_path=os.environ.get("CHROME_HEADLESS_SHELL"),
+                    args=["--use-gl=angle", "--use-angle=swiftshader",
+                          "--enable-unsafe-swiftshader", "--no-sandbox",
+                          "--autoplay-policy=no-user-gesture-required",
+                          "--disable-gpu-watchdog",
+                          "--gpu-watchdog-timeout-seconds=120"])
+            page = browser.new_page(viewport={"width": 800, "height": 600})
+            page.on("console", lambda m: console.append(m.text))
+            page.on("pageerror", lambda e: console.append(f"PAGEERROR: {e}"))
+
+            def route(r):
+                url = r.request.url
+                if "ioquake3.html" in url:
+                    resp = r.fetch()
+                    body = resp.text().replace(
+                        "ioquake3({", "window.__q3ready = ioquake3({")
+                    r.fulfill(response=resp, body=body)
+                elif extra_files and any(url.endswith("/" + src)
+                                         for src, _d, _l in extra_files):
+                    src, _dst, local = next(
+                        e for e in extra_files if url.endswith("/" + e[0]))
+                    r.fulfill(body=Path(local).read_bytes(),
+                              content_type="application/octet-stream")
+                elif url.endswith("ioquake3-config.json") and not args.full:
+                    r.fulfill(content_type="application/json",
+                              body=harness_config)
+                else:
+                    r.continue_()
+            page.route("**/*", route)
+            page.goto(f"http://localhost:{PORT}/ioquake3.html"
+                      f"?com_basegame=baseoa&args={url_args}")
+            deadline = time.time() + args.timeout
+            while time.time() < deadline:
+                page.wait_for_timeout(1000)
+                try:
+                    shots = page.evaluate(FIND_SHOTS_JS)
+                except Exception:
+                    shots = []
+                names = [Path(x[0]).name for x in shots]
+                if stop_when is not None:
+                    if stop_when(console, names):
+                        break
+                elif shots:
+                    break
+                if any("ERROR:" in line or "CONTEXT_LOST" in line
+                       for line in console):
+                    break
+            for memfs_path, _size in shots:
+                try:
+                    b64 = page.evaluate(READ_FILE_JS, memfs_path)
+                    shot_bytes[Path(memfs_path).name] = base64.b64decode(b64)
+                except Exception:
+                    pass
+            browser.close()
+        return console, shot_bytes
+    finally:
+        server.terminate()
+
+
+def parse_ledger(console):
+    out = []
+    for line in console:
+        i = line.find("HARNESS_LEDGER ")
+        if i >= 0:
+            try:
+                out.append(json.loads(line[i + 15:]))
+            except json.JSONDecodeError:
+                pass
+    return out
+
+
+def ledger_diff(a, b, path=""):
+    """Semantic diff: discrete exact, floats within 1e-3. Returns list."""
+    diffs = []
+    if isinstance(a, float) or isinstance(b, float):
+        if abs(float(a) - float(b)) > 1e-3:
+            diffs.append(f"{path}: {a} != {b}")
+    elif isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b)):
+            if k not in a or k not in b:
+                diffs.append(f"{path}.{k}: missing in one run")
+            else:
+                diffs += ledger_diff(a[k], b[k], f"{path}.{k}")
+    elif isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            diffs.append(f"{path}: len {len(a)} != {len(b)}")
+        for i, (x, y) in enumerate(zip(a, b)):
+            diffs += ledger_diff(x, y, f"{path}[{i}]")
+    elif a != b:
+        diffs.append(f"{path}: {a!r} != {b!r}")
+    return diffs
+
+
+def screenshot_diff(pa: Path, pb: Path):
+    from PIL import Image
+    ia = Image.open(pa).convert("L"); ib = Image.open(pb).convert("L")
+    if ia.size != ib.size:
+        return None
+    a, b = ia.tobytes(), ib.tobytes()
+    mad = sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+    frac = sum(1 for x, y in zip(a, b) if abs(x - y) > 16) / len(a)
+    return mad, frac
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dist", default=str(ROOT / "dist"))
@@ -87,6 +219,11 @@ def main() -> int:
     ap.add_argument("--wait-frames", type=int, default=240,
                     help="engine frames to wait before screenshot")
     ap.add_argument("--timeout", type=int, default=180)
+    ap.add_argument("--seeded-playback", action="store_true",
+                    help="seeded deterministic demo playback, run twice, diff ledgers+screenshots")
+    ap.add_argument("--seed", type=int, default=1337)
+    ap.add_argument("--samples", type=int, default=20,
+                    help="state+screenshot samples (every 30 frames) for seeded playback")
     ap.add_argument("--browser", choices=["firefox", "chromium"],
                     default=os.environ.get("HARNESS_BROWSER", "firefox"))
     args = ap.parse_args()
@@ -114,101 +251,85 @@ def main() -> int:
             "+set r_postProcess 0", "+set r_hdr 0", "+set r_normalMapping 0",
             "+set r_specularMapping 0", "+set r_deluxeMapping 0", "+set r_shadows 0",
             "+set r_picmip 2"]
+
+    if args.seeded_playback:
+        # Pin everything: fixedtime 50 matches timedemo's deterministic
+        # 50ms/frame serverTime steps; harness_seed pins engine rand();
+        # harness_ledger turns on state/sound sampling in-engine.
+        cmds += ["+set fixedtime 50", "+set timedemo 1",
+                 f"+set harness_seed {args.seed}", "+set harness_ledger 1",
+                 "+demo demo088-test1"]
+        ledgers, shot_sets = [], []
+        for run in (1, 2):
+            def done(console, names, want=args.samples):
+                states = sum(1 for l in console
+                             if "HARNESS_LEDGER" in l and '"type":"state"' in l)
+                return states >= want and len(names) >= want
+            console, shots = run_engine(args, cmds, dist, stop_when=done)
+            (OUT / f"seeded-console-run{run}.log").write_text("\n".join(console))
+            ledger = parse_ledger(console)
+            # Trim to the sampled window: keep events up to last state sample
+            states = [e for e in ledger if e["type"] == "state"][:args.samples]
+            last_frame = states[-1]["frame"] if states else 0
+            ledger = [e for e in ledger if e["frame"] <= last_frame]
+            ledgers.append(ledger); shot_sets.append(shots)
+            with open(OUT / f"ledger-run{run}.jsonl", "w") as f:
+                for e in ledger:
+                    f.write(json.dumps(e) + "\n")
+            for name, data in sorted(shots.items()):
+                (OUT / f"seeded-run{run}-{name}").write_bytes(data)
+            sounds = sum(1 for e in ledger if e["type"] == "sound")
+            print(f"run{run}: {len(states)} state samples, {sounds} sound events, "
+                  f"{len(shots)} screenshots, last frame {last_frame}")
+        diffs = ledger_diff(ledgers[0], ledgers[1], "ledger")
+        print(f"ledger diff: {len(diffs)} differences")
+        for d in diffs[:20]:
+            print(" ", d)
+        ok = not diffs and len([e for e in ledgers[0] if e["type"] == "state"]) >= args.samples
+        names = sorted(set(shot_sets[0]) & set(shot_sets[1]))[:args.samples]
+        print(f"screenshot pairs: {len(names)}")
+        for name in names:
+            d = screenshot_diff(OUT / f"seeded-run1-{name}",
+                                OUT / f"seeded-run2-{name}")
+            if d is None:
+                print(f"  {name}: size mismatch"); ok = False; continue
+            mad, frac = d
+            print(f"  {name}: mean|diff| {mad:.3f}, pixels>16 {frac:.4f}")
+            if mad > 2.0 or frac > 0.02:
+                ok = False
+        if len(names) < args.samples:
+            ok = False
+        print("SEEDED PLAYBACK:", "pass" if ok else "FAIL")
+        return 0 if ok else 1
+
     if args.timedemo:
         cmds += ["+set timedemo 1", "+demo demo088-test1"]
     elif args.map:
         cmds += [f"+map {args.map}"]
     cmds += [f"+wait {args.wait_frames}", "+screenshotJPEG harness-smoke"]
-    url_args = "%20".join(c.replace("+", "%2b").replace(" ", "%20") for c in cmds)
-
-    harness_config = json.dumps({"baseoa": {"files": [
-        {"src": "baseoa/harness.pk3", "dst": "/baseoa"}]}})
-
-    server = subprocess.Popen(
-        [sys.executable, "-m", "http.server", str(PORT), "-d", str(dist)],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        time.sleep(1)
-        console: list[str] = []
-        shots: list = []
-        with sync_playwright() as p:
-            if args.browser == "firefox":
-                browser = p.firefox.launch(
-                    headless=False,
-                    env={**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1"},
-                    firefox_user_prefs={
-                        "webgl.force-enabled": True,
-                        "webgl.disabled": False,
-                        "gfx.webrender.software": True,
-                        "layers.acceleration.disabled": True})
-            else:
-                browser = p.chromium.launch(
-                    executable_path=os.environ.get("CHROME_HEADLESS_SHELL"),
-                    args=["--use-gl=angle", "--use-angle=swiftshader",
-                          "--enable-unsafe-swiftshader", "--no-sandbox",
-                          "--autoplay-policy=no-user-gesture-required",
-                          "--disable-gpu-watchdog",
-                          "--gpu-watchdog-timeout-seconds=120"])
-            page = browser.new_page(viewport={"width": 800, "height": 600})
-            page.on("console", lambda m: console.append(m.text))
-            page.on("pageerror", lambda e: console.append(f"PAGEERROR: {e}"))
-
-            def route(r):
-                url = r.request.url
-                if "ioquake3.html" in url:
-                    resp = r.fetch()
-                    # Expose the Emscripten module so the harness can
-                    # read screenshots out of MEMFS via exported FS.
-                    body = resp.text().replace(
-                        "ioquake3({", "window.__q3ready = ioquake3({")
-                    r.fulfill(response=resp, body=body)
-                elif url.endswith("ioquake3-config.json") and not args.full:
-                    r.fulfill(content_type="application/json",
-                              body=harness_config)
-                else:
-                    r.continue_()
-            page.route("**/*", route)
-            page.goto(f"http://localhost:{PORT}/ioquake3.html"
-                      f"?com_basegame=baseoa&args={url_args}")
-            deadline = time.time() + args.timeout
-            while time.time() < deadline:
-                page.wait_for_timeout(2000)
-                try:
-                    shots = page.evaluate(FIND_SHOTS_JS)
-                except Exception:
-                    shots = []
-                if shots:
-                    break
-                if any("ERROR:" in line or "CONTEXT_LOST" in line
-                       for line in console):
-                    break
-            shot_path = None
-            if shots:
-                memfs_path = shots[0][0]
-                b64 = page.evaluate(READ_FILE_JS, memfs_path)
-                shot_path = OUT / "smoke.jpg"
-                shot_path.write_bytes(base64.b64decode(b64))
-            browser.close()
-
-        text = "\n".join(console)
-        (OUT / "smoke-console.log").write_text(text)
-        booted = "Common Initialization Complete" in text
-        print("booted:", booted)
-        for line in console:
-            if "ERROR" in line or "Wrote screenshots" in line:
-                print(line)
-        if shot_path and shot_path.exists():
-            frac = nonblack_fraction(shot_path)
-            print(f"screenshot: {shot_path} {shot_path.stat().st_size} bytes, "
-                  f"non-black fraction {frac:.3f}")
-            ok = booted and frac > 0.01  # OA menu is mostly black (~4% lit)
-        else:
-            print("screenshot: none captured")
-            ok = False
-        print("SMOKE:", "pass" if ok else "FAIL")
-        return 0 if ok else 1
-    finally:
-        server.terminate()
+    console, shots = run_engine(args, cmds, dist)
+    text = "\n".join(console)
+    (OUT / "smoke-console.log").write_text(text)
+    booted = "Common Initialization Complete" in text
+    print("booted:", booted)
+    for line in console:
+        if "ERROR" in line or "Wrote screenshots" in line:
+            print(line)
+    shot_path = None
+    if shots:
+        name = sorted(shots)[0]
+        shot_path = OUT / "smoke.jpg"
+        shot_path.write_bytes(shots[name])
+    if shot_path and shot_path.exists():
+        frac = nonblack_fraction(shot_path)
+        print(f"screenshot: {shot_path} {shot_path.stat().st_size} bytes, "
+              f"non-black fraction {frac:.3f}")
+        ok = booted and frac > 0.01  # OA menu is mostly black (~4% lit)
+    else:
+        print("screenshot: none captured")
+        ok = False
+    print("SMOKE:", "pass" if ok else "FAIL")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

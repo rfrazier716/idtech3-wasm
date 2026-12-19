@@ -6,3 +6,4 @@ node_modules/
 harness/out/
 .venv/
 .cache/
+__pycache__/

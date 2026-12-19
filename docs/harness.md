@@ -77,12 +77,75 @@ state frame by frame:
   with per-field tolerance, both at the sample cadence. Divergence
   localizes to a 30-frame window, then bisect by stepping.
 
-Implemented now: `harness/smoke.py` injects `+wait N` +
-`screenshotJPEG` via URL args and reads the shot out of MEMFS;
-`--map`/`--timedemo` select the stream. TODO: periodic sampling
-during timedemo (config-driven screenshot every N frames), state
-snapshot projection, diff tooling. Blocked on the SwiftShader
-context-loss issue documented in harness/README.md.
+Implemented now: seeded deterministic playback (below), plus
+`harness/smoke.py` menu/map/timedemo smoke with in-engine
+screenshots read out of MEMFS.
+
+## Seeded deterministic playback
+
+`harness/playback.py` record/compare/compare-ledgers, and
+`harness/smoke.py --seeded-playback` (same dist twice, self-check).
+The demo is pluggable: a name in the loaded pack (default
+`demo088-test1`, bundled OpenArena demo) or a path to a
+`.dm_68`/`.dm_71` file injected into MEMFS at `baseoa/demos/`.
+Record writes a ledger dir (`ledger.jsonl`, `screenshots/`,
+`meta.json`); compare runs baseline vs candidate dists (main vs
+branch) with the same demo+seed and diffs; compare-ledgers diffs
+two recorded dirs/files. Exit 0 = equivalent, 1 = divergence.
+Tournament/OpenArena published demos can be sourced later as
+additional goldens; demo files are never committed to the repo,
+and external demos need their map/assets in the loaded pack
+(`--full` for the complete OA set).
+
+What is pinned:
+
+- **Frame stepping**: `timedemo 1` makes the client advance
+  `cl.serverTime = base + frames*50` (deterministic time samples,
+  `CL_SetCGameTime`); `fixedtime 50` makes every engine frame
+  exactly 50ms of virtual time, so `cls.realtime`/`frametime`
+  advance in lockstep instead of wall-clock.
+- **RNG**: `+set harness_seed N` reseeds engine `rand()` after
+  startup-variable parsing and again at first demo snapshot
+  (`CL_FirstSnapshot`), so the stream from playback start is
+  identical regardless of boot path. Marked `idtech3-wasm:` in
+  `common.c`/`cl_cgame.c`.
+- **Sampling**: `+set harness_ledger 1` turns on in-engine
+  sampling every 30 rendered demo frames: semantic state snapshot
+  projected from the client snapshot (player origin/velocity/
+  viewangles/health/armor/weapon/team/score; entities by stable
+  number with origin/trajectory/weapon/model/event) plus an
+  in-engine `screenshotJPEG`, both keyed by frame number.
+- **Sound events**: tapped at the cgame trap layer
+  (`CG_S_STARTSOUND`/`STARTLOCALSOUND`/`ADDLOOPINGSOUND`/
+  `STARTBACKGROUNDTRACK`), filename resolved via the
+  `CG_S_REGISTERSOUND` handle map, with frame/serverTime/entity/
+  channel. No audio output needed; a muted/dummy context is fine.
+- **Compare**: ledger semantic diff (discrete exact, floats
+  1e-3), screenshot perceptual diff (mean|diff| <= 2,
+  pixels differing by >16 <= 2%).
+
+Verified 2026-12-19: two seeded runs of demo088-test1, seed 1337,
+20 samples (600 frames): 4,228 ledger events each (20 state,
+4,208 sound), 0 ledger differences, all 20 screenshot pairs
+mean|diff| 0.000. Pluggable path verified with a renamed demo
+file not in the pack; compare mode verified baseline=candidate.
+
+Remaining nondeterminism (not yet pinned):
+
+- QVM-internal RNG: cgame/game `rand()` inside the VM is seeded
+  by the mod (often from `trap_Milliseconds`), not by
+  `harness_seed`. In demo playback this affects client-side
+  effects only; snapshots are recorded. Pinning it needs a trap
+  intercept or mod cooperation.
+- `trap_Milliseconds`/`Sys_Milliseconds` wall-clock reads outside
+  the fixedtime path (loading, menu frames before first snapshot)
+  still vary; they do not enter the ledger.
+- Float ordering across compilers/architectures, hash iteration
+  order, and uninitialized reads: same-build runs are identical;
+  cross-build equivalence relies on the tolerance diff, by design.
+- Live input/network playback: seeded playback currently covers
+  demo streams. Recorded usercmd/network ledgers from a real
+  match are the next stream to add.
 
 ## Content packs for tests
 

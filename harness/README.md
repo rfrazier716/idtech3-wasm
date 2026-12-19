@@ -68,3 +68,30 @@ Verified 2026-12-19 (harness pack 25.6MB, includes aggressor +
 oa_shouse, the demo088-test1 map): menu screenshot 62KB, 4.0%
 non-black (menu is mostly black); `--map aggressor` 94KB, 82%
 non-black; `--timedemo` 113KB, 75% non-black. All pass.
+
+## Seeded deterministic playback
+
+```bash
+# Self-check: same dist twice, diff ledgers + screenshots
+.venv/bin/python harness/smoke.py --seeded-playback --seed 1337 --samples 20
+
+# Record a golden (demo name in pack, or path to .dm_68/.dm_71 file)
+.venv/bin/python harness/playback.py record --demo demo088-test1 \
+    --seed 1337 --samples 20 --out harness/out/golden
+.venv/bin/python harness/playback.py record --demo ~/demos/match.dm_71 \
+    --seed 42 --full --out harness/out/match-golden
+
+# Compare two builds (e.g. main vs branch dist), same demo+seed
+.venv/bin/python harness/playback.py compare --demo demo088-test1 \
+    --seed 1337 --baseline-dist dist-main --candidate-dist dist \
+    --out harness/out/compare
+
+# Diff two recorded ledgers (dirs or .jsonl files)
+.venv/bin/python harness/playback.py compare-ledgers \
+    harness/out/golden harness/out/compare/candidate
+```
+
+Exit 0 = equivalent within tolerance, 1 = divergence. External demo
+files are injected into MEMFS at `baseoa/demos/`; their map/assets
+must be in the loaded pack (`--full` for the complete OA set).
+Demos are never committed. See docs/harness.md for what is pinned.
