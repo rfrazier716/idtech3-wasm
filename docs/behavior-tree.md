@@ -35,7 +35,9 @@ same globals, now in Rust, with none of the design benefit.
    required to be ECS (Quake 3 itself is a fixed entity array with
    game logic walking it, not an ECS), and it is not required to
    match any other layout. Internal storage is invisible to the
-   harness by design.
+   harness by design. The limit is guest memory: entities shared
+   with the game QVM live there, and their layout and numbering
+   are ABI (section 4).
 5. **The ledger is the contract.** Equivalence is semantic, per
    harness.md: exact trap traces at the VM boundary, semantic
    state snapshots with tolerance for simulation, perceptual
@@ -51,8 +53,11 @@ same globals, now in Rust, with none of the design benefit.
 7. **Validate each substitution before the next.** Every phase
    ends playable and harness-green. A substitution is done when
    the ledger replay, demo goldens, and smoke tests pass with the
-   new implementation *and* the old one is deleted, not when the
-   new code compiles.
+   new implementation *and* the old one is no longer linked into the
+   product, not when the new code compiles. The C stays in the tree
+   as the oracle; deleting it is later cleanup.
+   **One exception:** the renderer is built in slices but switched
+   in a single cutover (section 8). No other behavior may do this.
 8. **Quirks are behavior.** Strafe-jumping, pmove rounding, trace
    epsilon behavior, snapshot delta quirks: if players or content
    packs can observe it, it is in the contract until explicitly
@@ -110,6 +115,15 @@ idtech3-wasm engine (host process; browser/Wasm today, Rust native target)
 |-- UI / menu host services              [client/cl_ui, q3_ui via traps]
 |     cvars, server list, config, 2D drawing for the ui QVM
 |
+|-- Cvars / commands / console           [qcommon/cvar, cmd, client/cl_console]
+|     used by every system and all three guests
+|
+|-- Cinematics                           [client/cl_cin]
+|     RoQ playback behind cgame and ui traps
+|
+|-- Voice + capture                      [client/cl_avi, libmumblelink, VoIP]
+|     VoIP, Mumble positional link, AVI recording
+|
 `-- Demo / ledger                        [client/cl_main demo, harness/]
       demo record/playback, event ledger record/replay/step
 ```
@@ -140,6 +154,9 @@ flowchart TD
         BOT["10. Botlib / AAS"]
         UIH["11. UI / menu host services"]
         D["12. Demo / ledger, the validator"]
+        CV["13. Cvars / commands / console"]
+        CIN["14. Cinematics"]
+        VC["15. Voice + capture"]
     end
     subgraph GUESTS["QVM guests, content packs, never rewritten"]
         G["game QVM<br/>authoritative rules + entities"]
@@ -168,9 +185,7 @@ Substitution order, narrow boundaries first, entangled last:
 
 ```mermaid
 flowchart LR
-    A["1 QVM interpreter"] --> B2["2 Filesystem / pk3"] --> C2["3 Sound"] --> D2["4 BSP collision"] --> E2["5 Platform / input"] --> F2["6 Renderer slices"] --> G2["7 Botlib / AAS"] --> H2["8 Server host"] --> I2["9 Prediction host"] --> J2["10 Snapshot netcode"]
-    UI2["UI host rides with renderer + filesystem"]
-    F2 -.-> UI2
+    Z["0 Virtual clock"] --> A["1 QVM interpreter"] --> B2["2 Snapshot codec"] --> C2["3 Filesystem / pk3"] --> D2["4 BSP collision"] --> E2["5 Sound"] --> F2["6 Renderer, one cutover"] --> G2["7 Server host"] --> H2["8 Client host + net channel"] --> I2["9 Cvars, console, UI host, cinematics"] --> J2["10 Botlib / AAS"] --> K2["11 Voice + capture"] --> L2["12 Platform, Emscripten removal"]
 ```
 
 Shared movement code (`bg_pmove` and friends) is compiled into
@@ -180,24 +195,34 @@ snapshots, collision traces), not to implement movement itself.
 
 ## Substitution order and risk
 
-Order follows boundary cleanliness: narrow, well-specified,
-easily ledgered behaviors first; entangled, observable-everywhere
-behaviors last. This matches plan.md Phase 2.
+Order follows boundary cleanliness and testability: narrow,
+well-specified behaviors that existing recordings already test come
+first; behaviors whose only real test needs another one come after
+it. Accepted by Ryan on 2026-12-19; reasoning in
+[architecture-proposal-claude-opus.md](architecture-proposal-claude-opus.md),
+acceptance criteria in [fix-plan.md](fix-plan.md). This matches
+plan.md Phase 2. Renderer work may run alongside 4 and 5 once the
+filesystem is in; take the others in order.
+
+The numbers here are the order of work. The section numbers under
+"Behaviors" are only labels.
 
 | # | Behavior | Risk | Why here |
 |---|----------|------|----------|
-| 1 | QVM interpreter | Low | Pure function of bytecode + trap returns; exact-trace equivalence; standalone testable |
-| 2 | Filesystem / pk3 | Low | Deterministic lookup semantics; no timing; unblocks lazy loading |
-| 3 | Sound | Low | Output-only; ledger checks event sequence, not audio rendering |
-| 4 | BSP collision / trace | Medium | Pure queries, but float/epsilon quirks are gameplay-visible |
-| 5 | Platform / input / event pump | Medium | Small surface, but timing/clock virtualization must be right |
-| 6 | Renderer, in slices | High | Largest surface; perceptual equivalence only; shader-stage semantics are content-visible |
-| 7 | Botlib / AAS | High | Big, stateful, fuzzy behavior; equivalence is statistical, not exact |
-| 8 | Server simulation host | High | Owns tick order and entity lifecycle glue around the game QVM |
-| 9 | Client prediction host | High | Timing-sensitive; errors are feel-visible |
-| 10 | Snapshot netcode | Highest | Wire-visible; fork only when we control both ends |
+| 0 | Virtual clock (part of platform) | Medium | The harness needs it: guests read the wall clock today |
+| 1 | QVM interpreter | Low | Bytecode, trap returns and trap memory writes in, traps out; exact-trace equivalence; standalone testable |
+| 2 | Snapshot codec, read and write | Low | Pure function; a demo is a recorded stream of its input, so it is the best-tested behavior we have |
+| 3 | Filesystem / pk3 | Low | Deterministic lookup semantics; no timing; unblocks lazy loading |
+| 4 | BSP collision / trace | Medium | Pure queries, testable offline; server, prediction, and bots depend on it. Float/epsilon quirks are gameplay-visible |
+| 5 | Sound | Medium | Output-only and blocks nothing, but the ledger sees requests, not sound; needs its own oracle |
+| 6 | Renderer, built in slices, one cutover | High | Largest surface; perceptual equivalence only; shader-stage semantics are content-visible |
+| 7 | Server simulation host | High | Owns tick order and entity lifecycle glue around the game QVM; includes snapshot selection |
+| 8 | Client host, prediction, net channel | Highest | Timing-sensitive; errors are feel-visible; needs loss and latency tests |
+| 9 | Cvars, commands, console, UI host, cinematics, script parser | Medium | C holds raw `cvar_t *` everywhere, so this waits until most C is gone |
+| 10 | Botlib / AAS | High | Big, stateful, fuzzy; only testable as a match on the server. Nothing waits for it |
+| 11 | Voice + capture (VoIP, Mumble, AVI) | Medium | Depends on sound, renderer, and net channel. Ported, not dropped |
+| 12 | Platform / input, Emscripten removal | Medium | Cannot go while any C remains |
 | — | Demo / ledger | n/a | The validator itself; built first, never substituted away |
-| — | UI / menu host services | Medium | Rides along with renderer 2D + filesystem; substitute with those |
 
 ## Behaviors
 
@@ -216,8 +241,9 @@ behaviors last. This matches plan.md Phase 2.
   nothing above this layer touches the DOM or SDL.
 - **C reference:** `engine/code/sys/`, `engine/code/sdl/`,
   `engine/code/web/`, event queue in `engine/code/qcommon/`.
-- **Order/risk:** #5, medium. Small, but get clock virtualization
-  wrong and every replay above it drifts.
+- **Order/risk:** Split. The virtual clock is #0: get it wrong and
+  every replay above it drifts. Removing SDL, libc, and Emscripten is
+  #12, last, because remaining C needs them.
 
 ### 2. Filesystem / pk3 virtual FS
 
@@ -238,8 +264,9 @@ behaviors last. This matches plan.md Phase 2.
   of mounted content.
 - **C reference:** `engine/code/qcommon/files.c`, `unzip.c`,
   `ioapi.c`.
-- **Order/risk:** #2, low. Pure lookup semantics; the lazy-loading
-  redesign is the actual prize, not the port.
+- **Order/risk:** #3, low. Port lookup semantics only. Lazy loading
+  is the actual prize, but it is a separate change after equivalence
+  passes; otherwise a failure could have two causes.
 
 ### 3. QVM runtime (interpreter)
 
@@ -250,12 +277,22 @@ behaviors last. This matches plan.md Phase 2.
   Interpretation only in Wasm (no JIT); performance is adequate
   because guest code is game logic, not rendering.
 - **Observable state:** Exact trap trace: call sequence, arguments,
-  returns, given identical bytecode and trap return values. This
-  is the strictest equivalence layer in the harness.
-- **Thin binder:** `load(bytes, trap_handler) -> Module`,
-  `call(command, args) -> i32`, trap handler is a single
-  `fn(trap_id, args) -> i32` per module. Memory masking is
-  internal; the binder never exposes raw guest pointers.
+  returns, given identical bytecode, trap return values, and guest
+  memory writes made by traps and, between calls, by the C server.
+  This is the strictest equivalence layer in the harness.
+- **Accepted divergence, `OP_CVFI`:** float-to-int conversion uses
+  `Q_ftol`, which is `lrintf` in the Wasm build
+  (`engine/code/qcommon/q_shared.h`) and rounds. x86 builds of
+  Quake 3 truncate. The Wasm behavior is our contract (Ryan,
+  2026-12-19): match it, do not match desktop, and do not change the
+  C reference. There is no legacy interop to preserve.
+- **Thin binder:** `enter(command, args) -> Exit` and
+  `resume(trap_result) -> Exit`, where `Exit` is a trap request, a
+  return value, or a fault. The VM suspends on every trap instead of
+  calling back, because a C trap can `longjmp` through
+  `Com_Error`, free VMs, or re-enter the same VM. Until the server
+  is replaced, C keeps direct access to VM data memory; that is the
+  one listed pointer exception.
 - **C reference:** `engine/code/qcommon/vm.c`,
   `vm_interpreted.c`, `vm_local.h`; guest-side trap wrappers in
   `engine/code/game/g_syscalls.c`, `cgame/cg_syscalls.c`,
@@ -276,11 +313,13 @@ behaviors last. This matches plan.md Phase 2.
   Discrete fields exact, continuous within tolerance.
 - **Thin binder:** `step(usercmds, dt) -> SnapshotDelta`,
   `add_client/remove_client`, `set_configstring`, entity state
-  projection query for the ledger. Internal entity storage is
-  free-form (see steering rule 4); only the projection is fixed.
+  projection query for the ledger. Shared entities stay in guest
+  memory: `SV_LocateGameData` gives the engine a base and stride
+  there, so layout and numbering are ABI. Only engine-private data
+  (baselines, linked clusters, area membership) is free-form.
 - **C reference:** `engine/code/server/` (host), `engine/code/game/`
   (guest rules, reference only).
-- **Order/risk:** #8, high. Tick-order and lifecycle glue is where
+- **Order/risk:** #7, high. Tick-order and lifecycle glue is where
   subtle behavioral drift hides; do it after collision and VM are
   already trusted.
 
@@ -299,7 +338,8 @@ behaviors last. This matches plan.md Phase 2.
   commands and states, not physics.
 - **C reference:** `engine/code/client/` (host),
   `engine/code/cgame/` (guest prediction/HUD, reference only).
-- **Order/risk:** #9, high. Errors here are feel: rubber-banding,
+- **Order/risk:** #8, highest, together with the net channel
+  (section 6). Errors here are feel: rubber-banding,
   input lag. Ledger must include latency/loss scenarios, not just
   clean loopback.
 
@@ -311,19 +351,22 @@ behaviors last. This matches plan.md Phase 2.
   never stall the game. Transport is a callback: UDP natively,
   unordered/unreliable WebRTC DataChannel in the portal.
 - **Observable state:** Decoded snapshot stream (entity states,
-  player state, server time, reliable commands) — semantic
-  comparison, so the wire format may fork once both ends are
-  ours. Packet-level traces are recorded for isolated tests.
+  player state, server time, reliable commands), compared
+  semantically. The stock wire format stays bit-compatible during
+  the rewrite: existing demos are the test corpus, and a fork would
+  discard them. Packet-level traces are recorded for isolated tests.
 - **Thin binder:** `send_datagram(bytes)`, `on_datagram(bytes)`,
   `encode_snapshot(baseline, current)`, `decode_snapshot(...)`.
   The engine core must not know whether bytes ride UDP or WebRTC.
 - **C reference:** `engine/code/qcommon/net_chan.c`, `msg.c`,
   `huffman.c`, `net_ip.c`; snapshot build/parse in
   `engine/code/server/` and `engine/code/client/`.
-- **Order/risk:** #10, highest, last. Wire-visible and
-  interoperability-bound until the Rust engine owns both ends;
-  mock it in the harness by replaying recorded packet streams
-  rather than carving it out of the C engine early.
+- **Order/risk:** Three parts with different risk. The *codec*
+  (`msg.c`, `huffman.c`) is #2, low: a pure function that demo
+  playback already tests. *Snapshot selection* (visibility, rate)
+  belongs to the server host, #7. The *channel* (sequencing,
+  fragments, reliable commands) needs loopback tests and moves with
+  the client host, #8.
 
 ### 7. BSP collision / trace
 
@@ -359,13 +402,20 @@ behaviors last. This matches plan.md Phase 2.
   Pixel equality is explicitly not required.
 - **Thin binder:** `register_shader/model/skin(name) -> Handle`,
   `begin_scene(view)`, `add_entity/add_poly/add_light(...)`,
-  `render_scene()`, `draw_2d(...)`. Backend (WebGL2 now, wgpu/
-  WebGPU target) hides behind this; guests never see GPU API.
+  `render_scene()`, `draw_2d(...)`. The cutover happens at the
+  existing `refexport_t` seam. The GPU backend (WebGL2) hides behind
+  this; guests never see GPU API. Queries that return values to
+  guests (`LerpTag`, `ModelBounds`, `MarkFragments`,
+  `LightForPoint`, `inPVS`) are checked numerically.
 - **C reference:** `engine/code/renderergl2/`,
   `engine/code/renderercommon/`; guest submission in
   `engine/code/cgame/`.
-- **Order/risk:** #6, high, in slices (2D first, then BSP world,
-  then models, then shader stages). Largest surface in the
+- **Order/risk:** #6, high. Built in slices (materials, 2D, world,
+  models, effects), each merged to main and gated in a second,
+  non-shipped build; then **one cutover** when the full corpus
+  passes. This is the approved sole exception to incremental
+  substitution: C and Rust sharing one GL context would cost more
+  than the slices. Largest surface in the
   engine; perceptual equivalence means the map/shader corpus is
   the real spec, so grow it before substituting.
 
@@ -376,16 +426,18 @@ behaviors last. This matches plan.md Phase 2.
   background music streaming. Browsers require a user gesture
   before audio output; the harness never needs audible output.
 - **Observable state:** Sound event sequence from trap calls:
-  timestamp, entity, channel, resolved filename, volume. Whether
-  SDL/WebAudio renders it is a separate thin test. A muted or
-  dummy audio context in the harness is correct, not a gap.
+  timestamp, entity, channel, resolved filename, volume. That is
+  what cgame *asked for*. What we did with it needs its own tap
+  below the sound API (channel, gain, sample position) and a
+  comparison of mixed samples; otherwise a silent mixer passes. No
+  audible output is needed.
 - **Thin binder:** `register(name) -> Handle`,
   `start(entity, channel, handle, volume)`, `start_local(...)`,
   `start_background(track)`, listener position/orientation update.
 - **C reference:** `engine/code/client/snd_*.c`; guest calls via
   `trap_S_*` in `engine/code/cgame/cg_syscalls.c`.
-- **Order/risk:** #3, low. Output-only, event-ledgered, no state
-  feeds back into simulation.
+- **Order/risk:** #5, medium. Output-only, no state feeds back into
+  simulation, but the demo gate does not observe it.
 
 ### 10. Botlib / AAS
 
@@ -407,7 +459,8 @@ behaviors last. This matches plan.md Phase 2.
 - **C reference:** `engine/code/botlib/` (AAS in `be_aas_*.c`,
   AI in `be_ai_*.c`, interface in `be_interface.c`); guest driver
   in `engine/code/game/ai_*.c`.
-- **Order/risk:** #7, high. Large and fuzzy; substitute only
+- **Order/risk:** #10, high, after the server host, since bots can
+  only be tested in a match. Large and fuzzy; substitute only
   with a bot-match harness scenario that can tell "different but
   competent" from "broken". A navmesh-style redesign is allowed
   if it consumes existing `.aas` data or regenerates equivalent
@@ -425,8 +478,9 @@ behaviors last. This matches plan.md Phase 2.
   renderer), `server_list() -> [ServerInfo]`, key event delivery.
 - **C reference:** `engine/code/client/cl_ui.c`,
   `engine/code/q3_ui/` and `engine/code/ui/` (guest, reference).
-- **Order/risk:** Medium, no separate slot: substitute alongside
-  renderer 2D and filesystem, which it is mostly a client of.
+- **Order/risk:** #9, medium, with cvars and commands. The `PC_*`
+  script parser lives in botlib but cgame and ui call it; split it
+  out here.
 
 ### 12. Demo / ledger
 
@@ -449,10 +503,55 @@ behaviors last. This matches plan.md Phase 2.
   ~10-minute multiplayer match to catch edge cases synthetic
   scenarios miss.
 
+### 13. Cvars, commands, console
+
+- **Contract:** Typed-by-use string variables with flags, defaults,
+  latching and change counts; command registration, tokenizing, and
+  the buffered execution order (`wait`, `exec`); the console itself.
+- **Observable state:** Cvar values and flags as guests see them,
+  command effects and order, config file round trip.
+- **Thin binder:** `get/set/register`, `execute(text)`. Until this
+  lands, Rust systems receive settings as plain values, never
+  `cvar_t *`.
+- **C reference:** `engine/code/qcommon/cvar.c`, `cmd.c`,
+  `engine/code/client/cl_console.c`.
+- **Order/risk:** #9, medium. Late, because C holds raw pointers to
+  cvars everywhere.
+
+### 14. Cinematics
+
+- **Contract:** RoQ video playback through the cgame and ui
+  `CIN_*` traps: play, stop, run, draw, set extents.
+- **Observable state:** Returned status per call, decoded frames at
+  fixed times, audio handed to the mixer.
+- **Thin binder:** `play(name, rect, flags) -> Handle`,
+  `run(handle, time) -> Status`, frame and audio out.
+- **C reference:** `engine/code/client/cl_cin.c`.
+- **Order/risk:** #9, medium.
+
+### 15. Voice and capture
+
+- **Contract:** VoIP (capture, encode, send, decode, mix, with mute,
+  target, and gain), the Mumble positional link, and AVI recording.
+  Not QVM ABI, but players use them: they are ported in a later
+  phase, **not dropped** (Ryan, 2026-12-19).
+- **Observable state:** Voice packets and mixed output; the position
+  and identity data given to Mumble; recorded file contents.
+- **Thin binder:** voice frames in and out; `capture_frame(image,
+  audio)`. Browsers have no shared memory for Mumble, so there the
+  data is offered to the embedder.
+- **C reference:** `USE_VOIP` code in `engine/code/client/`,
+  `server/`, and `qcommon/`; `libmumblelink.c`; `cl_avi.c`.
+- **Order/risk:** #11, medium. Needs sound, renderer, and the net
+  channel; must be done before Emscripten is removed. Until then the
+  C versions keep working.
+
 ## What "done" means for a substitution
 
-1. Binder interface implemented in Rust; C implementation deleted
-   (or reduced to a shim that calls the binder).
+1. Binder interface implemented in Rust; the C implementation is **no
+   longer linked into the product**. It stays in the tree and in the
+   reference build as the oracle. Deleting it is later cleanup, not
+   part of "done".
 2. Ledger replay green: trap traces exact where applicable,
    semantic state within tolerance, screenshots perceptually
    matching, at the 30-frame sample cadence. Paths the seeded demo

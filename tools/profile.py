@@ -48,6 +48,10 @@ DISPATCH_LOOPS = {"VM_CallInterpreted": "VM_Call",
                   "idt3_rs_vm_run": "idt3_rs_vm_run"}
 QVM_OPCODES = 60  # opcode_t in engine/code/qcommon/vm_local.h
 
+# Runs every frame in any build of the engine, C or Rust host alike,
+# until the client host is replaced.
+ALWAYS_CALLED = ("Com_Frame",)
+
 
 # --- wasm parsing: table index -> function index -> name -------------
 def _leb(data, i):
@@ -150,10 +154,25 @@ def static_instruction_counts(wasm: Path):
 
 
 # --- run ---------------------------------------------------------------
+def check_dump(counts, remainder, instrumented, weights):
+    """Reject a dump read with the wrong record layout.
+
+    Such a dump is perfectly repeatable, so --repeat cannot catch it."""
+    names = {name_hash(n) for n in [*instrumented, *weights]}
+    unknown = sum(1 for h in counts if h not in names)
+    missing = [n for n in ALWAYS_CALLED if name_hash(n) not in counts]
+    if remainder != 0 or unknown or missing:
+        raise SystemExit(
+            "counter dump is not trustworthy: section remainder "
+            f"{remainder}, {unknown} records with unknown names, never "
+            f"called: {missing}. Does RECORD_SIZE in "
+            "harness/profile_hook.c match this compiler?")
+
+
 def run_once(dist: Path, samples=10, seed=1337, demo="demo088-test1"):
     """Seeded demo on profile build; return {name_hash: (entry count,
     highest region count)} dumped at the final ledger sample frame
-    (deterministic point)."""
+    (deterministic point), and the dump's section remainder."""
     from smoke import run_engine
     from playback import RENDER_CMDS, resolve_demo
     name, extra = resolve_demo(demo)
@@ -178,7 +197,8 @@ def run_once(dist: Path, samples=10, seed=1337, demo="demo088-test1"):
             _, h, entry, _nc, peak = line.split()
             current[h] = (int(entry), int(peak))
         elif "HARNESS_COUNTS_END" in line and current is not None:
-            dumps.append(current)
+            m = re.search(r"remainder=(\d+)", line)
+            dumps.append((current, int(m[1]) if m else None))
             current = None
     if len(dumps) < samples:
         tail = "\n".join(console[-10:])
@@ -188,20 +208,47 @@ def run_once(dist: Path, samples=10, seed=1337, demo="demo088-test1"):
 
 
 def instrumented_names(wasm: Path):
-    """All PGO-instrumented function names from the compressed
-    __llvm_prf_names blobs embedded in the wasm (per-object zlib
-    streams of \x01-separated names; statics are 'file.c:name')."""
+    """All PGO-instrumented function names in the wasm (statics are
+    'file.c:name'), from the linked __llvm_prf_names section.
+
+    The section is a run of chunks, one per object file: uleb size,
+    uleb compressed size (0 = stored as is), then the names joined by
+    \\x01. Small objects are stored uncompressed, so scanning for zlib
+    headers alone would miss them."""
     import zlib
     data = wasm.read_bytes()
-    names = []
-    for m in re.finditer(rb"\x78\xda", data):
+
+    def chunk(i):
+        """-> (names, next offset), or None if no chunk starts at i."""
         try:
-            raw = zlib.decompress(data[m.start():m.start() + 60000])
-        except Exception:
-            continue
-        if b"\x01" in raw and all(32 <= c < 127 or c == 1
-                                  for c in raw[:200]):
-            names += [n.decode() for n in raw.split(b"\x01") if n]
+            size, i = _leb(data, i)
+            packed, i = _leb(data, i)
+            end = i + (packed or size)
+            raw = data[i:end]
+            if packed:
+                raw = zlib.decompress(raw)
+        except (IndexError, zlib.error):
+            return None
+        if not size or len(raw) != size or not all(
+                32 <= c < 127 or c == 1 for c in raw):
+            return None
+        return [n.decode() for n in raw.split(b"\x01")], end
+
+    # A zlib stream whose preceding sizes fit it is a chunk for certain.
+    start = next((i for m in re.finditer(rb"\x78[\x01\x5e\x9c\xda]", data)
+                  for i in range(m.start() - 6, m.start() - 1)
+                  if i >= 0 and _leb(data, _leb(data, i)[1])[1] == m.start()
+                  and chunk(i)), None)
+    names = []
+    while start is not None and start < len(data):
+        found = chunk(start)
+        if found:
+            names += found[0]
+            start = found[1]
+        elif data[start] == 0:  # alignment between chunks
+            start += 1
+        else:
+            break
     return names
 
 
@@ -331,8 +378,15 @@ def main():
             raise SystemExit("baseline was frozen with demo/seed/samples "
                              f"{want}; totals are not comparable")
 
-    runs = [run_once(args.dist, args.samples, args.seed, args.demo)
-            for _ in range(args.repeat)]
+    wasm = args.dist / "ioquake3.wasm"
+    weights = static_instruction_counts(wasm)
+    instrumented = instrumented_names(wasm)
+    runs = []
+    for _ in range(args.repeat):
+        counts, remainder = run_once(args.dist, args.samples, args.seed,
+                                     args.demo)
+        check_dump(counts, remainder, instrumented, weights)
+        runs.append(counts)
     if args.repeat > 1:
         identical = all(r == runs[0] for r in runs[1:])
         print(f"repeatability: {args.repeat} runs, entry counts "
@@ -344,9 +398,6 @@ def main():
                     if runs[0].get(k) != r.get(k)]
             print("differing functions:", diff[:20])
             return 1
-    wasm = args.dist / "ioquake3.wasm"
-    weights = static_instruction_counts(wasm)
-    instrumented = instrumented_names(wasm)
     rep = account(runs[0], instrumented, weights, baseline)
     if args.freeze_baseline and rep["ours_executed_instructions"]:
         raise SystemExit("refusing to freeze: this build already runs "

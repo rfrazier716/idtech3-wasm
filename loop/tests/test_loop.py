@@ -58,7 +58,8 @@ class TempRepo(unittest.TestCase):
         guard.write_text("#!/bin/sh\necho ok\n")
         guard.chmod(0o755)
         (self.tmp / ".gitignore").write_text(
-            "loop/loop.db\nloop/logs/\nloop/.lock\nloop/.baseline-dist/\n")
+            "loop/loop.db\nloop/logs/\nloop/.lock\nloop/.baseline-dist/\n"
+            "loop/progress.csv\nloop/progress.svg\n")
         (self.tmp / "README.md").write_text("x\n")
         git(self.tmp, "init", "-b", "main")
         git(self.tmp, "config", "user.name", "rfrazier716")
@@ -367,6 +368,20 @@ class AccountingTest(unittest.TestCase):
         rep = self.account(baseline={"weights": self.WEIGHTS})
         self.assertEqual(rep["legacy_executed_instructions"], 4000)
         self.assertFalse(rep["interpreter_counted"])
+
+    def test_misread_dump_is_rejected(self):
+        # A wrong record stride gives repeatable counts for the wrong
+        # functions: that is how the first frozen baseline went bad.
+        h = self.prof.name_hash
+        good = {h("Com_Frame"): (9, 9), h("R_Draw"): (1, 1)}
+        names = ["Com_Frame", "R_Draw"]
+        self.prof.check_dump(good, 0, names, {})
+        for counts, remainder in (
+                ({h("R_Draw"): (1, 1)}, 0),            # frame loop missing
+                ({**good, "00000000deadbeef": (1, 1)}, 0),
+                (good, 8), (good, None)):              # None: old hook
+            with self.assertRaises(SystemExit):
+                self.prof.check_dump(counts, remainder, names, {})
 
     def test_origin(self):
         for name, want in (

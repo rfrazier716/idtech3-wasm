@@ -113,6 +113,11 @@ nondeterminism: `docs/harness.md`.
   negotiation. Architecture before performance, but design must
   extend to efficient performance without bloat (avoid ECS/enum
   traps where plain structs are better).
+- Replaced C is done when the product no longer links it; the source
+  stays as oracle. Renderer: built in slices, one cutover, sole
+  exception to incremental substitution.
+- The C Wasm build is the reference, not desktop Q3 (`OP_CVFI` rounds;
+  keep it). VoIP/Mumble/AVI are ported later, not dropped.
 - Thin binder only; no reaching into C globals. Validate each
   substitution (ledger + goldens + playable) before the next.
   Quirks are behavior. Every phase ends playable.

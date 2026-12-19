@@ -14,6 +14,7 @@ history, so honest partial work beats a fake green.
 - `AGENTS.md` (commands, rules, steering summary)
 - `docs/behavior-tree.md` (the steering contract)
 - `docs/harness.md` (what equivalence means)
+- `docs/fix-plan.md` (decisions, phases, acceptance criteria)
 {architecture_proposals}
 - Recent attempt summaries in `loop/attempts/` if present: do not
   redo a task that already merged; if a prior attempt at your task
@@ -99,6 +100,15 @@ say so in your commit message; an operator has to allow that change.
   Ever. `tools/check-no-assets.sh` must pass.
 - Engine changes stay small and marked `idtech3-wasm:`.
 - Quirks players can observe are behavior until renegotiated.
+- The reference is the C Wasm build, not desktop Quake 3. `OP_CVFI`
+  rounds here; match that and do not "fix" it.
+- Replaced C is done when the product no longer links it. Leave the
+  source in place as the oracle.
+- Only the renderer may be built unlinked and switched in one cutover.
+- VoIP, Mumble, and AVI capture are ported later, not dropped. Do not
+  remove them.
+- Where an architecture proposal and `docs/behavior-tree.md` or
+  `docs/fix-plan.md` differ, the latter two win.
 - Every phase ends playable.
 
 ## Verify yourself, then commit

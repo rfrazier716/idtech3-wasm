@@ -49,9 +49,9 @@ validation harness. Verified 2026-12-19, locally and in CI:
 
 Next: ledger streams from real matches (usercmds/network), then
 Rust substitution starting with the QVM interpreter. See
-[docs/plan.md](docs/plan.md). Open work on the harness and the eval
-loop, including decisions still pending:
-[docs/fix-plan.md](docs/fix-plan.md).
+[docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
+the decisions behind it: [docs/fix-plan.md](docs/fix-plan.md), based on
+[an architecture proposal](docs/architecture-proposal-claude-opus.md).
 
 ## Harness design
 
