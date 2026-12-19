@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time dev setup: pinned Emscripten + harness Python venv.
+# One-time dev setup: pinned Emscripten, pinned Rust, harness Python venv.
 # Works on a plain Linux/macOS checkout; the devcontainer calls this too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,6 +12,14 @@ if [ ! -d "$EMSDK_DIR" ]; then
 fi
 "$EMSDK_DIR/emsdk" install "$EMSDK_VERSION"
 "$EMSDK_DIR/emsdk" activate "$EMSDK_VERSION"
+
+# Rust for binder/. The version is pinned in binder/rust-toolchain.toml.
+command -v rustup >/dev/null || PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v rustup >/dev/null; then
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+        sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+fi
+(cd binder && rustup toolchain install)
 
 python3 -m venv .venv
 .venv/bin/pip install -q playwright pillow

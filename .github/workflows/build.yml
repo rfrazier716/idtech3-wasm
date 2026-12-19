@@ -8,6 +8,9 @@ jobs:
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: 6.0.12
+      - name: Install pinned Rust (binder/rust-toolchain.toml)
+        working-directory: binder
+        run: rustup toolchain install
       - name: Build engine to Wasm
         run: ./tools/build.sh
       - name: Check no assets committed

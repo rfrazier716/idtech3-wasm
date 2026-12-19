@@ -139,13 +139,49 @@ Proposal step 0 and P9.2 to P9.5. No behavior is substituted.
 Whether rustc and emsdk 6.0.12 can be linked together is the first risk
 to retire.
 
-- [ ] A trivial Rust function, built as a static library for
+- [x] A trivial Rust function, built as a static library for
       `wasm32-unknown-emscripten`, is linked into `ioquake3.wasm` and
       called from C.
-- [ ] It builds in CI with a pinned rustc version.
-- [ ] Size added to the Wasm is recorded.
-- [ ] In the profile build, the function appears as "ours" with a
+- [ ] It builds in CI with a pinned rustc version. (The workflow step is
+      written but has not run in CI yet; see below.)
+- [x] Size added to the Wasm is recorded.
+- [x] In the profile build, the function appears as "ours" with a
       nonzero count.
+
+Evidence, 2026-12-19, rustc 1.100.1 (LLVM 23.1.5), emsdk 6.0.12 (LLVM 24):
+
+| Check | Result |
+|---|---|
+| Link and call | `Com_Init` calls `idt3_rs_link_probe`, checks the value, and prints `rust: link probe ok`, seen in the menu, map, and timedemo smoke runs |
+| Size | 2,316,579 to 2,316,860 bytes: +281, including the C call site and its strings |
+| Profile, two runs | Identical; ours = 15 = 1 call x 15 instructions |
+| Seeded compare, 10 samples | Pass against main and against the frozen all-C reference |
+| CI | Not run: attempts do not push. The same install and build steps pass locally in a fresh clone. Tick the box after the first green workflow run |
+
+The extra console line costs 53 legacy calls (4,627 instructions), so
+measured progress is -0.00001%.
+
+Linking works, so a static library in the same module stays the plan.
+What later slices need to know:
+
+- **rustc's archive must be filtered.** It bundles `compiler_builtins`,
+  and the linker used those for the C engine as well: `memcpy`, `memset`,
+  `fmodf`, `rintf`, `sqrtf`, and about 30 others (+1,701 bytes instead of
+  +281). That
+  silently changes the C reference. `binder/build.sh` removes them and
+  fails on any other unexpected object.
+- **rustc cannot instrument this target.** It ships no profiler runtime
+  for it, so emsdk's clang instruments rustc's LLVM IR. The LLVM of rustc
+  must therefore not be newer than that of emsdk.
+- **Private Rust functions need external linkage in the profile build.**
+  Otherwise LLVM records them as `unit;name`, `tools/profile.py` does not
+  recognize them, and their cost reads as 0. `binder/build.sh` handles
+  this; checked with a private function in a scratch copy.
+- Instrumentation runs after rustc's optimizer, so inlined Rust functions
+  count toward their callers, as in C. The highest counter of a loop may
+  not be its dispatch count; check that when the Rust VM lands (4.1).
+- The toolchain pin is in `binder/`, not the repository root, because the
+  gate exports only the paths in `BUILD_INPUTS` (`loop/gate.py`).
 
 ### 2.3 Trap signature table and transcripts
 
