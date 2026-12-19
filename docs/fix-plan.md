@@ -185,19 +185,31 @@ What later slices need to know:
 
 ### 2.3 Trap signature table and transcripts
 
-- [ ] One table gives each trap's number and argument kinds (`i32`,
+Done 2026-12-19 (Neon attempt, merged `f57552c`; agent hit its time
+limit at exit 3 after committing, gate passed, oracle re-verified
+independently by the operator). `harness/oracles/qvm-traps/`:
+`trap_signatures.json` (game 195, cgame 99, ui 96 traps + 31 vmMain
+exports, explicit exceptions), generated `vm_trap_table.h`,
+`record.py` scenario oracle. Verified: `test_table.py` 5/5;
+`record.py --all --debug --repeat 2 --negative-test` PASS — ui
+7,158 traps, cgame 36,398, game (live server + bots) 25,947 traps /
+98 unique / 2 host-write events, 0 unpredicted writes everywhere,
+byte-identical transcripts across repeats (sha256 match per QVM),
+fault injection caught (14 unpredicted events).
+
+- [x] One table gives each trap's number and argument kinds (`i32`,
       `f32`, string, input buffer, output buffer) for game, cgame, and
       ui. Traps that do not fit, such as entity linking and
       `LOCATE_GAME_DATA`, are explicit exceptions.
-- [ ] A transcript records calls, arguments, returns, **and every guest
+- [x] A transcript records calls, arguments, returns, **and every guest
       memory write**, including entity writes by the C server between
       calls.
-- [ ] A debug mode hashes all guest memory around each trap and reports
+- [x] A debug mode hashes all guest memory around each trap and reports
       writes the table does not predict. It reports none on the
       scenarios below.
-- [ ] Transcripts exist for all three QVMs. The game QVM needs a short
+- [x] Transcripts exist for all three QVMs. The game QVM needs a short
       live-server scenario with bots; the ui QVM needs a scripted menu.
-- [ ] Recording twice gives identical transcripts.
+- [x] Recording twice gives identical transcripts.
 
 ### 2.4 Opcode semantics
 
