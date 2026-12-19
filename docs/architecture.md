@@ -41,3 +41,12 @@ what exists; the engine decides how pixels get made.
 - Transport: datagram send/receive callback (WebRTC DataChannel
   in the portal; WebSocket relay as fallback)
 - Lifecycle: start/stop, resize, console command injection
+
+## Rust port note
+
+The Rust reimplementation rebuilds the needed function calls
+directly (renderer, filesystem, netcode, VM) rather than relying on
+the Emscripten bindings/POSIX emulation layer long-term. Emscripten
+is Phase 0 scaffolding for the C engine; the Rust runtime targets
+Wasm natively with explicit host imports (canvas/WebGPU, fetch,
+datagram transport) behind the embedding API.

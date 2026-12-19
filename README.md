@@ -31,3 +31,26 @@ validation harness. See [docs/plan.md](docs/plan.md).
 
 Engine is GPL (ioquake3). Game data is not in this repo; OpenArena's
 free assets are the default content pack.
+
+## Assets (never committed)
+
+This repository is code only: no pk3s, zips, bundles, or large asset
+files. A pre-commit hook enforces it (`tools/check-no-assets.sh`):
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Game data is fetched at build/serve time into gitignored `dist/`:
+
+```bash
+./tools/fetch-assets.sh          # OpenArena 0.8.8 (free assets,
+                                 # sha256-verified) -> dist/baseoa/
+python3 tools/make-harness-pack.py   # minimal ~23MB harness pack
+```
+
+The full OpenArena set is ~366MB; the harness pack extracts only
+QVMs, one map plus its shader/texture dependency closure, menu/gfx
+basics, and the demo file (~23MB). For gameplay the direction is
+lazy loading (IDBFS cache + fetch-on-demand per map/pack, like the
+Generals portal port), not a half-gig preload before boot.

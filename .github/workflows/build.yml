@@ -10,16 +10,24 @@ jobs:
           version: 6.0.12
       - name: Build engine to Wasm
         run: ./tools/build.sh
+      - name: Check no assets committed
+        run: ./tools/check-no-assets.sh
       - name: Fetch OpenArena assets
         run: ./tools/fetch-assets.sh
+      - name: Build minimal harness pack
+        run: python3 tools/make-harness-pack.py
       - name: Harness smoke test
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -q playwright
+          .venv/bin/pip install -q playwright pillow
           .venv/bin/playwright install --with-deps chromium-headless-shell
           .venv/bin/python harness/smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: dist
-          path: dist/
+          path: |
+            dist/ioquake3.html
+            dist/ioquake3.js
+            dist/ioquake3.wasm
+            dist/ioquake3-config.json
           if-no-files-found: error

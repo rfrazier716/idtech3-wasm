@@ -59,3 +59,35 @@ failure. Equivalence is defined per layer, over meaning:
 
 Headless in CI. Native build for fast harness runs; Wasm build is
 the product and gets its own smoke tests in a headless browser.
+
+## Ledger playback stepping
+
+Replay is stepped, not free-running. The harness controls playback
+state frame by frame:
+
+- **Step**: advance one input event / one engine frame at a time
+  from the ledger. In the stock engine the primitive is the console
+  command buffer (`+wait N` between injected commands, timedemo for
+  demo streams); the Rust runtime exposes an explicit step API.
+- **Sample**: every N frames (default 30) capture an in-engine
+  screenshot plus a semantic state snapshot (layer 2 projection).
+  Screenshots are heuristic perceptual checks, not per-frame truth;
+  state snapshots carry the strict equivalence.
+- **Compare**: screenshot diff with perceptual tolerance, state diff
+  with per-field tolerance, both at the sample cadence. Divergence
+  localizes to a 30-frame window, then bisect by stepping.
+
+Implemented now: `harness/smoke.py` injects `+wait N` +
+`screenshotJPEG` via URL args and reads the shot out of MEMFS;
+`--map`/`--timedemo` select the stream. TODO: periodic sampling
+during timedemo (config-driven screenshot every N frames), state
+snapshot projection, diff tooling. Blocked on the SwiftShader
+context-loss issue documented in harness/README.md.
+
+## Content packs for tests
+
+Tests load a minimal harness pack (~23MB: QVMs, one map + dependency
+closure, menu/gfx, demo), built by `tools/make-harness-pack.py`
+from fetched OpenArena assets into gitignored `dist/`. Assets are
+never committed. Gameplay loading direction: IDBFS cache with
+fetch-on-demand per map/pack, not whole-set preload.

@@ -14,7 +14,7 @@ fi
 "$EMSDK_DIR/emsdk" activate "$EMSDK_VERSION"
 
 python3 -m venv .venv
-.venv/bin/pip install -q playwright
+.venv/bin/pip install -q playwright pillow
 # Headless Chromium for the harness. If the download dies mid-way,
 # re-run; or fetch the zip with curl -C - and point
 # CHROME_HEADLESS_SHELL at the extracted binary.
@@ -24,4 +24,4 @@ python3 -m venv .venv
 echo
 echo "Setup done. In each new shell:"
 echo "  source \"$EMSDK_DIR/emsdk_env.sh\""
-echo "Then: ./tools/build.sh"
+echo "Then: ./tools/build.sh && ./tools/fetch-assets.sh && python3 tools/make-harness-pack.py"

@@ -34,3 +34,8 @@ git subtree pull --prefix engine ioq3 main --squash
   are fetched at build/serve time, not committed.
 - Equivalence is semantic, not structural. See docs/harness.md.
 - Every phase ends playable.
+- Enable the asset guard hook once per clone:
+  `git config core.hooksPath .githooks` (refuses pk3/zip/data/media
+  and >1MB files outside `engine/`). CI runs the same check.
+- Harness uses the minimal pack (`tools/make-harness-pack.py`,
+  ~23MB) by default, not the full OpenArena set.

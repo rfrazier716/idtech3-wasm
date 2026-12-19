@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Build a minimal harness content pack from fetched OpenArena pk3s.
+
+Extracts only what the harness needs (QVMs, one map + dependency
+closure of shaders/textures, menu/gfx basics, demo file) into a
+single small pk3 under dist/baseoa/. The pack is a build artifact:
+gitignored, never committed. Source assets come from
+tools/fetch-assets.sh (OpenArena 0.8.8, checksum-verified).
+
+Usage: tools/make-harness-pack.py [--map aggressor] [--out dist/baseoa/harness.pk3]
+"""
+import argparse
+import re
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+# Load order: later pk3s override earlier ones (patch088 wins).
+PK3_ORDER = [
+    "pak0.pk3", "pak1-maps.pk3", "pak2-players.pk3", "pak4-textures.pk3",
+    "pak5-TA.pk3", "pak6-misc.pk3", "pak6-patch085.pk3", "pak6-patch088.pk3",
+]
+IMG_EXTS = (".jpg", ".tga", ".png")
+
+
+def index_pk3s(baseoa: Path) -> dict[str, tuple[Path, zipfile.ZipInfo]]:
+    idx: dict[str, tuple[Path, zipfile.ZipInfo]] = {}
+    for name in PK3_ORDER:
+        path = baseoa / name
+        if not path.exists():
+            sys.exit(f"missing {path}; run ./tools/fetch-assets.sh first")
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                if not info.is_dir():
+                    idx[info.filename.lower()] = (path, info)
+    return idx
+
+
+def read(idx, name: str) -> bytes | None:
+    hit = idx.get(name.lower())
+    if not hit:
+        return None
+    path, info = hit
+    with zipfile.ZipFile(path) as z:
+        return z.read(info.filename)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--map", default="aggressor")
+    ap.add_argument("--baseoa", default=str(ROOT / "dist" / "baseoa"))
+    ap.add_argument("--out", default=str(ROOT / "dist" / "baseoa" / "harness.pk3"))
+    args = ap.parse_args()
+    baseoa = Path(args.baseoa)
+    idx = index_pk3s(baseoa)
+    keep: set[str] = set()
+
+    def add(name: str) -> bool:
+        name = name.lower().strip()
+        if name in idx:
+            keep.add(name)
+            return True
+        # texture references omit or mismatch the extension (.tga ref,
+        # .jpg file); the engine tries both, so do we
+        stem = name
+        for ext in IMG_EXTS:
+            if stem.endswith(ext):
+                stem = stem[: -len(ext)]
+        for ext in IMG_EXTS:
+            if stem + ext in idx:
+                keep.add(stem + ext)
+                return True
+        return False
+
+    def add_prefix(prefix: str) -> None:
+        for name in idx:
+            if name.startswith(prefix):
+                keep.add(name)
+
+    # Core: game modules, demo, map, scripts, botfiles, menu/gfx basics.
+    for name in list(idx):
+        if name.startswith(("vm/", "scripts/", "botfiles/", "gfx/", "icons/",
+                            "ui/", "menu/")) and not name.startswith("menu/art/"):
+            keep.add(name)
+        if "/" not in name and name.endswith(".cfg"):
+            keep.add(name)
+    add("demos/demo088-test1.dm_71")
+    add(f"maps/{args.map}.bsp")
+    add(f"maps/{args.map}.aas")
+    add(f"levelshots/{args.map}.jpg")
+    add_prefix("menu/art/")
+    add_prefix("sound/feedback/")
+    add_prefix("sound/misc/")
+    # One player model + weapons view models keep map loads quiet.
+    add_prefix("models/players/sarge/")
+    add_prefix("models/weapons2/")
+    add_prefix("models/powerups/")
+    add_prefix("models/flags/")
+    add_prefix("sprites/")
+    add_prefix("textures/sfx/")
+    add("sound/weapons/change.wav")
+
+    # Dependency closure: shader names referenced by the BSP, then
+    # texture paths referenced by those shaders.
+    bsp = read(idx, f"maps/{args.map}.bsp") or b""
+    bsp_strings = set(re.findall(rb"[a-z0-9_/.-]{3,}", bsp.lower()))
+    shader_text = ""
+    for name in list(keep):
+        if name.startswith("scripts/") and name.endswith(".shader"):
+            data = read(idx, name)
+            if data:
+                shader_text += data.decode("latin-1").lower() + "\n"
+    # Shader definitions: name -> block; keep textures of shaders the
+    # BSP (or menu/gfx conventions) references, plus all map/clampmap
+    # refs in kept shader files is too much, so scope by BSP strings.
+    blocks = re.split(r"\n(?=[a-z0-9_/.-]+\s*\{)", shader_text)
+    wanted_textures: set[str] = set()
+    for block in blocks:
+        m = re.match(r"([a-z0-9_/.-]+)\s*\{", block)
+        if not m:
+            continue
+        if m.group(1).encode() not in bsp_strings:
+            continue
+        for ref in re.findall(r"(?:map|clampmap|animmap\s+\d+)\s+([a-z0-9_/.-]+)", block):
+            wanted_textures.add(ref)
+    # Direct texture/model/sound paths embedded in the BSP entities.
+    for s in bsp_strings:
+        text = s.decode("latin-1")
+        if text.startswith(("textures/", "models/", "sound/", "env/")):
+            wanted_textures.add(text)
+    missing = [t for t in sorted(wanted_textures) if not add(t)]
+
+    out = Path(args.out)
+    total = 0
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in sorted(keep):
+            data = read(idx, name)
+            if data is None:
+                continue
+            z.writestr(name, data)
+            total += len(data)
+    print(f"harness pack: {out} {out.stat().st_size/1048576:.1f}MB "
+          f"({len(keep)} files, {total/1048576:.1f}MB uncompressed)")
+    if missing:
+        print(f"unresolved refs ({len(missing)}): " + ", ".join(missing[:10]))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
