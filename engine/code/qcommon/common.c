@@ -2657,6 +2657,11 @@ static void Com_InitRand(void)
 		srand(time(NULL));
 }
 
+#ifdef __EMSCRIPTEN__
+// idtech3-wasm: defined in binder/src/lib.rs.
+unsigned int idt3_rs_link_probe( unsigned int x );
+#endif
+
 /*
 =================
 Com_Init
@@ -2671,6 +2676,13 @@ void Com_Init( char *commandLine ) {
 	if ( setjmp (abortframe) ) {
 		Sys_Error ("Error during initialization");
 	}
+
+#ifdef __EMSCRIPTEN__
+	// idtech3-wasm: prove that the linked Rust code runs.
+	if ( idt3_rs_link_probe( 0x01020304 ) != 0x50500400 )
+		Sys_Error( "Rust link probe returned a wrong value" );
+	Com_Printf( "rust: link probe ok\n" );
+#endif
 
 	// Clear queues
 	Com_Memset( &eventQueue[ 0 ], 0, MAX_QUEUED_EVENTS * sizeof( sysEvent_t ) );

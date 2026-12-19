@@ -1,0 +1,8 @@
+# Pinned: the Rust object code is linked by emsdk 6.0.12 (LLVM 24), and
+# the profile build feeds this compiler's LLVM IR to emsdk's clang. The
+# LLVM of rustc must not be newer than that of emsdk. Change both
+# pins together and re-run the checks in docs/fix-plan.md 2.2.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+targets = ["wasm32-unknown-emscripten"]

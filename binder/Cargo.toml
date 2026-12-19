@@ -1,0 +1,17 @@
+[package]
+name = "idt3-binder"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "Transition-only FFI between the C engine and Rust"
+
+[lib]
+crate-type = ["staticlib"]
+
+# Fat LTO and one codegen unit leave a single module for all Rust code,
+# which is what build.sh instruments in the profile build.
+[profile.release]
+panic = "abort"
+lto = "fat"
+codegen-units = 1

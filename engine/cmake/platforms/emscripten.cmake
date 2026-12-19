@@ -29,6 +29,12 @@ list(APPEND CLIENT_LINK_OPTIONS
     -sEXPORT_NAME=${CLIENT_NAME}
 )
 
+# idtech3-wasm: Rust static library, built by binder/build.sh.
+if(NOT EXISTS "${IDT3_RUST_LIB}")
+    message(FATAL_ERROR "IDT3_RUST_LIB not found; build with tools/build.sh")
+endif()
+list(APPEND CLIENT_LIBRARIES "${IDT3_RUST_LIB}")
+
 option(EMSCRIPTEN_PRELOAD_FILE "Preload game files into .data file" OFF)
 
 if(EMSCRIPTEN_PRELOAD_FILE)

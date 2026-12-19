@@ -8,7 +8,9 @@ if ! command -v emcmake >/dev/null; then
     exit 1
 fi
 
-emcmake cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release
+binder/build.sh build/rust
+emcmake cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
+    -DIDT3_RUST_LIB="$PWD/build/rust/libidt3_binder.a"
 cmake --build build -j"$(nproc)"
 
 mkdir -p dist
