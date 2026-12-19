@@ -8,6 +8,7 @@ from .evaluate import evaluate, prepare_manual
 from .gitutil import current_branch, git, head_sha
 from .runner import LOOP_DIR, ROOT, load_config, run_once
 from .state import State
+from .usage import describe_cost, describe_model, rollup_lines
 
 
 def main(argv=None) -> int:
@@ -16,7 +17,11 @@ def main(argv=None) -> int:
     sub.add_parser("init", help="create DB + dirs")
     r = sub.add_parser("run-once", help="one full iteration")
     r.add_argument("--agent", default="dry-run",
-                   help="agy | claude | dry-run | custom (config.json)")
+                   help="name from the agents registry in config.json, "
+                        "e.g. claude-opus, neon-xhigh, dry-run")
+    r.add_argument("--model", default=None,
+                   help="override the agent's model ({model} in its "
+                        "command)")
     r.add_argument("--task", default=None,
                    help="assign a task instead of agent picking")
     r.add_argument("--no-push", action="store_true")
@@ -55,7 +60,8 @@ def main(argv=None) -> int:
         cfg = load_config()
         _apply_eval_flags(cfg, args)
         result = run_once(agent=args.agent, task_hint=args.task, cfg=cfg,
-                          push=False if args.no_push else None)
+                          push=False if args.no_push else None,
+                          model=args.model)
         print(json.dumps(result))
         return 0 if result["outcome"] in ("merged", "noop") else 1
 
@@ -65,7 +71,9 @@ def main(argv=None) -> int:
             print("attempts by state:", db.counts() or "(none yet)")
             for row in db.history(5):
                 print(f"  {row['id']} [{row['state']}] {row['agent']} "
+                      f"({describe_model(row)}; {describe_cost(row)}) "
                       f"{row['task_title'] or ''}")
+            print("\n".join(rollup_lines(db.cost_rollup())))
             return 0
         if args.cmd == "progress":
             from .progress import measure, write_chart
@@ -94,8 +102,10 @@ def main(argv=None) -> int:
                 return 0
             for row in db.history(args.limit):
                 print(f"{row['created_at']} {row['id']} [{row['state']}] "
-                      f"{row['agent']} branch={row['branch']} "
+                      f"{row['agent']} ({describe_model(row)}; "
+                      f"{describe_cost(row)}) branch={row['branch']} "
                       f"task={row['task_title'] or '-'}")
+            print("\n".join(rollup_lines(db.cost_rollup())))
             return 0
         if args.cmd == "evaluate":
             # Settings come from the baseline commit, not this branch.

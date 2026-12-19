@@ -15,10 +15,10 @@ contract (see `docs/harness.md`).
 ```bash
 python3 -m loop init                      # DB + dirs (idempotent)
 python3 -m loop run-once --agent dry-run  # prove the loop, no model
-python3 -m loop run-once --agent agy      # Antigravity/Neon headless
-python3 -m loop run-once --agent claude   # Claude Code, Opus
-python3 -m loop run-once --agent claude --task "QVM interpreter slice"
-python3 -m loop status
+python3 -m loop run-once --agent claude-opus
+python3 -m loop run-once --agent neon-xhigh --task "QVM interpreter slice"
+python3 -m loop run-once --agent agy --model gemini-4-carbon-high
+python3 -m loop status                    # + cost per model and total
 python3 -m loop progress                  # ours-vs-legacy trend + chart
 python3 -m loop history [--attempt <id>]
 python3 -m loop evaluate                  # gate current branch vs main
@@ -29,9 +29,63 @@ python3 -m unittest discover loop/tests -v
 `--skip-seeded`, `--skip-measure`, `--allow-gate-changes`,
 `--samples N` (progress is only measured at the baseline's sample
 count, 10). Defaults in `loop/config.json`
-(agent commands, timeouts, demo/seed/samples, merge push). Custom
-agent: set `agents.custom.command` in config; `{prompt}`,
-`{prompt_file}`, `{home}` placeholders are substituted.
+(agents, prices, timeouts, demo/seed/samples, merge push).
+
+## Agents and models
+
+Every agent gets the same prompt and the same gate. `agents` in
+`loop/config.json` is the registry:
+
+| `--agent` | Harness (CLI) | Model passed to the CLI | Effort |
+|---|---|---|---|
+| `claude-opus` (alias `claude`) | Claude Code | `opus` | CLI default |
+| `neon-xhigh` (alias `agy`) | Antigravity | `gemini-4-neon-xhigh` | xhigh |
+| `neon-high` | Antigravity | `gemini-4-neon-high` | high |
+| `helium-xhigh` | Antigravity | `gemini-helium-xhigh` | xhigh |
+| `helium-high` | Antigravity | `gemini-helium-high` | high |
+| `dry-run` | none | none | |
+| `custom` | your command | optional | |
+
+- `harnesses` holds one command template per CLI. Placeholders:
+  `{model}`, `{prompt}`, `{prompt_file}`, `{home}`.
+- `--model NAME` replaces `{model}` for one run. The recorded effort
+  then comes from the name's suffix (`-low` ... `-max`), else `default`.
+  `agy models` lists the Antigravity names.
+- To add an agent, add an entry with `harness`, `provider`, `model`, and
+  `effort`. For `custom`, set `agents.custom.command`.
+- Running the same task twice in a day appends `-<agent>-<id>` to the
+  attempt id, so models can be compared on one task.
+
+## Usage and cost
+
+**All costs are imputed API-equivalent values, not money billed.** The
+agents run on subscription plans.
+
+Each attempt records harness, provider, model, effort, agent wall time,
+tokens, cost, and the CLI's raw usage JSON in the DB. The summary and
+`status`/`history` show them, with totals per model and for the project.
+Attempts from before this was added have no values and are left out of
+the totals.
+
+| Cost source | Meaning |
+|---|---|
+| `provider` | The CLI reported it (Claude Code's `total_cost_usd`) |
+| `estimated` | Tokens x `prices` in `loop/config.json` (Antigravity reports tokens but no cost) |
+| `estimated-placeholder` | Same, but the price is a stand-in |
+
+**The prices in the config are placeholders** (`"source": "TODO
+verify"`), so estimated dollar amounts mean nothing yet; the token
+counts are real. After looking up a price, set `source` and `date` and
+remove `placeholder`. Recorded costs are not recalculated, but the
+tokens are in the DB.
+
+Tokens are normalized: input excludes cached tokens, output includes
+thinking. Antigravity does not document which of its counts overlap, so
+`loop/usage.py` infers it from `total_tokens`. If usage is missing or
+unreadable, the cost is "unknown" and the attempt continues. That
+includes runs killed by the timeout, because the CLIs print usage only at
+the end. Antigravity's own limit is therefore 29 minutes, just under the
+loop's 30.
 
 ## State machine
 
@@ -120,7 +174,8 @@ passes the gate and correctly merges nothing.
 - `loop/loop.db` (SQLite, gitignored): `runs`, `attempts`, `tasks`,
   `evaluations`, `events`. Machine-readable history; a future
   localhost monitor reads this. Not deployed, ever, by design.
-- `loop/logs/` (gitignored): agent prompt/log, seeded-compare output.
+- `loop/logs/` (gitignored): agent prompt/log, the CLI's raw JSON
+  (`*-agent.stdout.json`), seeded-compare output.
 - `loop/attempts/<attempt-id>.md` (**committed on the attempt
   branch**): task, behavior, rationale, gate results, outcome.
   Merges to main with successful work; stays on kept branches for

@@ -71,8 +71,10 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Diff two recorded ledgers | `.venv/bin/python harness/playback.py compare-ledgers harness/out/golden harness/out/compare/candidate` |
 | Asset guard (also CI + pre-commit) | `./tools/check-no-assets.sh` (`--staged` for staged files) |
 | Enable pre-commit hook (once per clone) | `git config core.hooksPath .githooks` |
-| Eval loop: one iteration (dry-run / agy / claude) | `python3 -m loop run-once --agent dry-run` |
-| Eval loop: status / history | `python3 -m loop status` / `python3 -m loop history` |
+| Eval loop: one iteration, no model | `python3 -m loop run-once --agent dry-run` |
+| Eval loop: one iteration with a model (`claude-opus`, `neon-xhigh`, `neon-high`, `helium-xhigh`, `helium-high`; aliases `claude`, `agy`) | `python3 -m loop run-once --agent neon-high` |
+| Eval loop: same harness, other model | `python3 -m loop run-once --agent agy --model gemini-4-carbon-high` |
+| Eval loop: status / history, with imputed (not billed) cost per model | `python3 -m loop status` / `python3 -m loop history` |
 | Eval loop: gate current branch vs main | `python3 -m loop evaluate` |
 | Eval loop: attempt that must edit the gate (operator only) | `python3 -m loop run-once --allow-gate-changes --task "..."` |
 | Eval loop: ours-vs-legacy progress trend/chart | `python3 -m loop progress` |

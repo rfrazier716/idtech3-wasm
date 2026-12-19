@@ -1,33 +1,33 @@
 {
   "agent_timeout_s": 1800,
-  "agents": {
+  "harnesses": {
     "agy": {
+      "output_format": "json",
       "command": [
         "{home}/workspace/tools/antigravity/bin/agy",
         "--mode",
         "accept-edits",
         "--print-timeout",
-        "30m",
+        "29m",
+        "--output-format",
+        "json",
+        "--model",
+        "{model}",
         "-p",
         "{prompt}"
       ],
-      "fallback_command": [
-        "agy",
-        "--mode",
-        "accept-edits",
-        "--print-timeout",
-        "30m",
-        "-p",
-        "{prompt}"
-      ]
+      "fallback_bin": "agy"
     },
     "claude": {
+      "output_format": "json",
       "command": [
         "{home}/workspace/tools/claude-code/node_modules/.bin/claude",
         "-p",
         "{prompt}",
         "--model",
-        "opus",
+        "{model}",
+        "--output-format",
+        "json",
         "--permission-mode",
         "acceptEdits",
         "--allowedTools",
@@ -35,25 +35,81 @@
         "--add-dir",
         "{home}/workspace/tools/architecture-proposals"
       ],
-      "fallback_command": [
-        "claude",
-        "-p",
-        "{prompt}",
-        "--model",
-        "opus",
-        "--permission-mode",
-        "acceptEdits",
-        "--allowedTools",
-        "Bash,Edit,Write,Read,Glob,Grep",
-        "--add-dir",
-        "{home}/workspace/tools/architecture-proposals"
-      ]
+      "fallback_bin": "claude"
+    }
+  },
+  "agents": {
+    "claude-opus": {
+      "harness": "claude",
+      "provider": "anthropic",
+      "model": "opus",
+      "effort": "default"
+    },
+    "neon-xhigh": {
+      "harness": "agy",
+      "provider": "google",
+      "model": "gemini-4-neon-xhigh",
+      "effort": "xhigh"
+    },
+    "neon-high": {
+      "harness": "agy",
+      "provider": "google",
+      "model": "gemini-4-neon-high",
+      "effort": "high"
+    },
+    "helium-xhigh": {
+      "harness": "agy",
+      "provider": "google",
+      "model": "gemini-helium-xhigh",
+      "effort": "xhigh"
+    },
+    "helium-high": {
+      "harness": "agy",
+      "provider": "google",
+      "model": "gemini-helium-high",
+      "effort": "high"
+    },
+    "agy": {
+      "alias": "neon-xhigh"
+    },
+    "claude": {
+      "alias": "claude-opus"
     },
     "custom": {
       "command": null
     },
     "dry-run": {
       "command": null
+    }
+  },
+  "prices": {
+    "note": "Only used when the CLI reports no cost. USD per 1M tokens, keyed by model without effort suffix. Entries with placeholder=true are round stand-in numbers, NOT real prices: replace them, set source and date, and drop the flag.",
+    "models": {
+      "gemini-4-neon": {
+        "input": 1.0,
+        "output": 10.0,
+        "cache_read": 0.1,
+        "source": "TODO verify",
+        "date": null,
+        "placeholder": true
+      },
+      "gemini-helium": {
+        "input": 1.0,
+        "output": 10.0,
+        "cache_read": 0.1,
+        "source": "TODO verify",
+        "date": null,
+        "placeholder": true
+      },
+      "opus": {
+        "input": 10.0,
+        "output": 50.0,
+        "cache_read": 1.0,
+        "cache_write": 10.0,
+        "source": "TODO verify",
+        "date": null,
+        "placeholder": true
+      }
     }
   },
   "evaluation": {

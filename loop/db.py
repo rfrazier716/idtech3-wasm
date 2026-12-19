@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     substantive INTEGER,
     created_at TEXT NOT NULL,
     finished_at TEXT
+    -- plus ATTEMPT_COLUMNS, added by the migration below
 );
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY,
@@ -76,6 +77,22 @@ CREATE TABLE IF NOT EXISTS events (
 );
 """
 
+# Added after the first attempts ran; NULL in rows older than that.
+ATTEMPT_COLUMNS = {
+    "harness": "TEXT",             # CLI: claude | agy | dry-run | custom
+    "provider": "TEXT",            # model vendor
+    "model": "TEXT",               # as passed to the CLI
+    "effort": "TEXT",
+    "agent_duration_s": "REAL",
+    "input_tokens": "INTEGER",     # uncached
+    "output_tokens": "INTEGER",    # including thinking
+    "cache_read_tokens": "INTEGER",
+    "cache_write_tokens": "INTEGER",
+    "cost_usd": "REAL",            # imputed API-equivalent, not billed
+    "cost_source": "TEXT",         # provider | estimated[-placeholder]
+    "usage_json": "TEXT",          # raw CLI result minus the answer text
+}
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -96,6 +113,12 @@ class DB:
         if "predicted_delta_pct" not in tcols:
             self.conn.execute(
                 "ALTER TABLE tasks ADD COLUMN predicted_delta_pct REAL")
+        acols = {r[1] for r in self.conn.execute(
+            "PRAGMA table_info(attempts)")}
+        for col, kind in ATTEMPT_COLUMNS.items():
+            if col not in acols:
+                self.conn.execute(
+                    f"ALTER TABLE attempts ADD COLUMN {col} {kind}")
         self.conn.commit()
 
     def close(self):
@@ -186,8 +209,7 @@ class DB:
     # -- queries -----------------------------------------------------------
     def history(self, limit=20):
         return self.conn.execute(
-            "SELECT a.id, a.branch, a.state, a.agent, a.task_title,"
-            " a.behavior, a.created_at, a.finished_at, r.outcome"
+            "SELECT a.*, r.outcome"
             " FROM attempts a JOIN runs r ON r.id=a.run_id"
             " ORDER BY a.created_at DESC LIMIT ?", (limit,)).fetchall()
 
@@ -205,6 +227,21 @@ class DB:
         return {"attempt": dict(a),
                 "evaluations": [dict(r) for r in ev],
                 "events": [dict(r) for r in events]}
+
+    def cost_rollup(self):
+        """Sums per harness + model + cost source (NULL = cost unknown).
+        Attempts without a recorded model are left out."""
+        return [dict(r) for r in self.conn.execute(
+            "SELECT harness, provider, model, cost_source,"
+            " COUNT(*) attempts, SUM(cost_usd) cost_usd,"
+            " SUM(agent_duration_s) agent_duration_s,"
+            " SUM(input_tokens) input_tokens,"
+            " SUM(output_tokens) output_tokens,"
+            " SUM(cache_read_tokens) cache_read_tokens,"
+            " SUM(cache_write_tokens) cache_write_tokens"
+            " FROM attempts WHERE model IS NOT NULL"
+            " GROUP BY harness, provider, model, cost_source"
+            " ORDER BY harness, provider, model, cost_source")]
 
     def counts(self):
         rows = self.conn.execute(
