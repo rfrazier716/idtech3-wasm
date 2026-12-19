@@ -11,10 +11,16 @@ new content packs. One engine build, many shooters.
 **End goal: runs in WebAssembly with zero external dependencies.**
 A self-contained Wasm module plus a small JS embedding API (canvas,
 input, pk3 loading, datagram transport callback) — no external
-runtime dependencies, no server required. Game assets are never
-bundled: they are user-supplied or fetched separately (OpenArena's
-free assets are the default pack), loaded lazily on demand rather
-than preloaded.
+runtime dependencies, no server required. That includes the final
+Wasm itself: no Emscripten runtime and no big bloaty libraries
+pulled in for one or two functions (Emscripten is Phase 0
+scaffolding for the C engine, not part of the end state).
+Idiomatic small Rust crates (itertools and the like) are fine —
+don't reinvent what a tight crate already does well — but every
+dependency has to earn its size and complexity. Game assets are
+never bundled: they are user-supplied or fetched separately
+(OpenArena's free assets are the default pack), loaded lazily on
+demand rather than preloaded.
 
 The rewrite is a strangler fig, behavior by behavior, not a
 function-by-function port: the C engine is the spec, and each Rust
