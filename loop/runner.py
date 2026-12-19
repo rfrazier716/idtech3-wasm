@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 
 from .db import DB, now
-from .evaluate import evaluate, snapshot_baseline_dist, substantive_files
+from .evaluate import evaluate, prepare, substantive_files
 from .gitutil import current_branch, git, head_sha, is_dirty, slugify
 from .progress import measure, write_chart
 from .state import State
@@ -105,7 +105,9 @@ def write_summary(attempt_id, branch, baseline_sha, agent, task,
     if task:
         lines += [f"## Task: {task.get('title', '(untitled)')}", "",
                   f"Behavior: {task.get('behavior', '?')}", "",
-                  task.get("rationale", ""), ""]
+                  task.get("rationale", ""), "",
+                  "Oracle for paths the seeded demo does not exercise: "
+                  + str(task.get("oracle") or "**none declared**"), ""]
         pred = task.get("predicted_progress_delta_pct")
         if pred is not None:
             actual = (progress or {}).get("measured_pct")
@@ -151,20 +153,11 @@ def run_once(agent="dry-run", task_hint=None, cfg=None, push=None) -> dict:
     db.create_attempt(attempt_id, run_id, branch, baseline_sha, agent)
     outcome = "aborted"
     try:
-        # Baseline engine artifacts from main, before any agent edits.
+        # Main's build and the frozen reference, hashed before any agent
+        # edits. The hashes stay in this process.
+        pins = None
         if cfg["evaluation"].get("seeded_compare", True):
-            if not (ROOT / "dist" / "ioquake3.wasm").exists():
-                print("no dist build; building main for baseline snapshot")
-                from .evaluate import _run
-                emsdk = Path.home() / "workspace" / "emsdk" / "emsdk_env.sh"
-                cmd = (["bash", "-c",
-                        f"source {emsdk} >/dev/null 2>&1 && ./tools/build.sh"]
-                       if emsdk.exists() else ["./tools/build.sh"])
-                code, out, _ = _run(cmd, ROOT,
-                                    cfg["evaluation"]["step_timeout_s"])
-                if code != 0:
-                    raise SystemExit(f"baseline build failed:\n{out[-2000:]}")
-            snapshot_baseline_dist(ROOT)
+            pins = prepare(ROOT, baseline_sha, cfg)
 
         git(ROOT, "checkout", "-b", branch)
         db.transition(attempt_id, State.BRANCHED, branch)
@@ -226,7 +219,8 @@ def run_once(agent="dry-run", task_hint=None, cfg=None, push=None) -> dict:
 
         # Independent gate.
         db.transition(attempt_id, State.EVALUATING)
-        passed = evaluate(ROOT, db, attempt_id, baseline_sha, cfg, log_dir)
+        passed = evaluate(ROOT, db, attempt_id, baseline_sha, cfg, log_dir,
+                          pins)
         progress = measure(ROOT)
         db.record_progress(attempt_id, progress)
         print(f"  progress: proxy {progress['proxy_pct']}% ours "

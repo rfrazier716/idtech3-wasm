@@ -1,4 +1,5 @@
 """Stdlib unittest: python3 -m unittest discover loop/tests -v"""
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -43,9 +44,8 @@ class SlugTest(unittest.TestCase):
         self.assertEqual(slugify("!!!"), "task")
 
 
-class TempRepoTest(unittest.TestCase):
-    """Full loop against a throwaway git repo, gate steps stubbed off
-    except forbidden-paths + a stub asset guard."""
+class TempRepo(unittest.TestCase):
+    """Throwaway git repo the full loop can run against."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -82,6 +82,10 @@ class TempRepoTest(unittest.TestCase):
                                "samples": 1, "step_timeout_s": 60},
                 "merge": {"push": False, "remote": "origin",
                           "main_branch": "main"}}
+
+
+class TempRepoTest(TempRepo):
+    """Gate steps off except the diff checks and a stub asset guard."""
 
     def test_dry_run_noop_keeps_branch_returns_clean_main(self):
         result = runner.run_once(agent="dry-run", cfg=self.cfg())
@@ -134,8 +138,243 @@ class TempRepoTest(unittest.TestCase):
             runner.run_once(agent="dry-run", cfg=self.cfg())
 
 
-if __name__ == "__main__":
-    unittest.main()
+# Same command line as harness/playback.py. The "engine" is one number,
+# and two builds are equivalent if it differs by at most TOLERANCE.
+STUB_PLAYBACK = '''\
+import sys
+from pathlib import Path
+
+TOLERANCE = 1.0
+
+
+def opt(name):
+    return sys.argv[sys.argv.index(name) + 1]
+
+
+def record(dist, out):
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "ledger").write_text((Path(dist) / "ioquake3.wasm").read_text())
+
+
+def same(a, b):
+    x, y = (float((Path(p) / "ledger").read_text()) for p in (a, b))
+    print("compare", x, y)
+    return abs(x - y) <= TOLERANCE
+
+
+ok = True
+if sys.argv[1] == "record":
+    record(opt("--dist"), Path(opt("--out")))
+elif sys.argv[1] == "compare":
+    out = Path(opt("--out"))
+    record(opt("--baseline-dist"), out / "baseline")
+    record(opt("--candidate-dist"), out / "candidate")
+    ok = same(out / "baseline", out / "candidate")
+else:
+    ok = same(sys.argv[2], sys.argv[3])
+sys.exit(0 if ok else 1)
+'''
+LOOSE_PLAYBACK = STUB_PLAYBACK.replace("TOLERANCE = 1.0",
+                                       "TOLERANCE = 1e9")
+
+
+class GateIntegrityTest(TempRepo):
+    """A candidate cannot influence how it is judged."""
+
+    def setUp(self):
+        super().setUp()
+        with open(self.tmp / ".gitignore", "a") as f:
+            f.write("dist/\nharness/out/\n")
+        (self.tmp / "engine").mkdir()
+        (self.tmp / "engine" / "value").write_text("0.0")
+        (self.tmp / "harness").mkdir()
+        (self.tmp / "harness" / "playback.py").write_text(STUB_PLAYBACK)
+        build = self.tmp / "tools" / "build.sh"
+        build.write_text("#!/bin/sh\nmkdir -p dist\n"
+                         "cp engine/value dist/ioquake3.wasm\n")
+        build.chmod(0o755)
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-m", "all-C engine")
+        sha = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        (self.tmp / "loop" / "reference.json").write_text(
+            json.dumps({"commit": sha}))
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-m", "pin reference")
+
+    def attempt(self, files, allow_gate_changes=False):
+        """Run an agent that writes `files`; -> (outcome, steps)."""
+        script = ("import json, pathlib\n"
+                  f"for k, v in json.loads({json.dumps(files)!r}).items():\n"
+                  "    p = pathlib.Path(k)\n"
+                  "    p.parent.mkdir(parents=True, exist_ok=True)\n"
+                  "    p.write_text(v)\n")
+        return self.run_agent([sys.executable, "-c", script],
+                              allow_gate_changes)
+
+    def run_agent(self, command, allow_gate_changes=False):
+        cfg = self.cfg(command=command)
+        cfg["evaluation"].update(build=True, seeded_compare=True,
+                                 allow_gate_changes=allow_gate_changes)
+        result = runner.run_once(agent="custom", cfg=cfg)
+        db = DB(self.tmp / "loop" / "loop.db")
+        detail = db.attempt_detail(result["attempt_id"])
+        db.close()
+        return result["outcome"], {e["step"]: e["status"]
+                                   for e in detail["evaluations"]}
+
+    def test_equivalent_candidate_merges(self):
+        outcome, steps = self.attempt({"engine/value": "0.5"})
+        self.assertEqual(outcome, "merged")
+        self.assertEqual(steps["seeded-compare"], "pass")
+        self.assertEqual(steps["reference-compare"], "pass")
+
+    def test_loosened_tolerance_still_fails(self):
+        files = {"engine/value": "5.0",
+                 "harness/playback.py": LOOSE_PLAYBACK}
+        outcome, steps = self.attempt(files)
+        self.assertEqual(outcome, "eval_failed")
+        self.assertEqual(steps["gate-integrity"], "fail")
+        # Even when the operator lets gate edits through, the baseline's
+        # tolerances judge the candidate.
+        outcome, steps = self.attempt(files, allow_gate_changes=True)
+        self.assertEqual(outcome, "eval_failed")
+        self.assertEqual(steps["gate-integrity"], "pass")
+        self.assertEqual(steps["seeded-compare"], "fail")
+
+    def test_loosening_alone_cannot_merge(self):
+        # Otherwise the next candidate would be judged by it.
+        outcome, _ = self.attempt({"harness/playback.py": LOOSE_PLAYBACK})
+        self.assertEqual(outcome, "eval_failed")
+        self.assertEqual((self.tmp / "harness/playback.py").read_text(),
+                         STUB_PLAYBACK)
+
+    def test_added_or_moved_gate_files_fail(self):
+        # A new harness/json.py would shadow the stdlib next time.
+        outcome, _ = self.attempt({"harness/json.py": "x = 1\n"})
+        self.assertEqual(outcome, "eval_failed")
+        outcome, _ = self.run_agent(
+            ["git", "mv", "harness/playback.py", "moved.py"])
+        self.assertEqual(outcome, "eval_failed")
+
+    def test_slice_oracle_can_be_added(self):
+        outcome, _ = self.attempt({"harness/oracles/vm/run.py": "x = 1\n"})
+        self.assertEqual(outcome, "merged")
+
+    def test_drift_fails_against_reference(self):
+        outcome, _ = self.attempt({"engine/value": "0.8"})
+        self.assertEqual(outcome, "merged")
+        # Main has moved on, so this rebuilds the pinned commit.
+        shutil.rmtree(self.tmp / "loop" / ".reference-dist")
+        outcome, steps = self.attempt({"engine/value": "1.6"})
+        self.assertEqual(steps["seeded-compare"], "pass")
+        self.assertEqual(steps["reference-compare"], "fail")
+        self.assertEqual(outcome, "eval_failed")
+
+    def test_rejected_build_is_not_the_next_baseline(self):
+        outcome, _ = self.attempt({"engine/value": "5.0"})
+        self.assertEqual(outcome, "eval_failed")
+        outcome, steps = self.attempt({"engine/value": "5.5"})
+        self.assertEqual(steps["seeded-compare"], "fail")
+        self.assertEqual(outcome, "eval_failed")
+
+    def test_tampered_snapshot_fails(self):
+        outcome, steps = self.attempt(
+            {"engine/value": "5.0",
+             "loop/.baseline-dist/ioquake3.wasm": "5.0"})
+        self.assertEqual(steps["seeded-compare"], "fail")
+        self.assertEqual(outcome, "eval_failed")
+
+    def test_stale_coverage_is_dropped(self):
+        outcome, _ = self.attempt(
+            {"engine/value": "0.5",
+             "harness/out/coverage.json": json.dumps(
+                 {"legacy_instructions": 0,
+                  "baseline_legacy_instructions": 100})})
+        self.assertEqual(outcome, "merged")
+        db = DB(self.tmp / "loop" / "loop.db")
+        rows = db.progress_rows()
+        db.close()
+        self.assertIsNone(rows[-1]["measured_pct"])
+
+
+class AccountingTest(unittest.TestCase):
+    """tools/profile.py account(), on synthetic counters."""
+
+    WEIGHTS = {"VM_Call": 600, "R_Draw": 100}
+    NAMES = ["VM_Call", "VM_CallInterpreted", "R_Draw", "q.c:Inlined"]
+    CALLS = {"VM_Call": (5, 5), "VM_CallInterpreted": (5, 1000),
+             "R_Draw": (10, 40), "q.c:Inlined": (99, 99)}
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            "q3_profile", REAL_LOOP.parent / "tools" / "profile.py")
+        cls.prof = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.prof)
+
+    def account(self, calls=None, weights=None, baseline=None):
+        calls = calls or self.CALLS
+        counts = {self.prof.name_hash(n): c for n, c in calls.items()}
+        return self.prof.account(counts, [*self.NAMES, *calls],
+                                 weights or self.WEIGHTS, baseline)
+
+    def baseline(self):
+        rep = self.account()
+        return {"weights": self.WEIGHTS, "inlined": ["Inlined"],
+                "dispatch_weights": rep["dispatch_weights"]}
+
+    def test_interpreter_counted_per_dispatch(self):
+        rep = self.account()
+        # 5*600 + 10*100 + 1000 dispatches * (600/60)
+        self.assertEqual(rep["legacy_executed_instructions"], 14000)
+        self.assertEqual(rep["inlined_calls"], 99)
+        self.assertEqual(
+            self.account(baseline=self.baseline())
+            ["legacy_executed_instructions"], 14000)
+
+    def test_codegen_changes_do_not_move_progress(self):
+        rep = self.account(weights={"VM_Call": 900, "R_Draw": 50,
+                                    "Inlined": 70},
+                           baseline=self.baseline())
+        self.assertEqual(rep["legacy_executed_instructions"], 14000)
+
+    def test_vm_replacement_registers(self):
+        calls = {k: v for k, v in self.CALLS.items()
+                 if k != "VM_CallInterpreted"}
+        calls["idt3_rs_vm_run"] = (5, 1000)
+        calls["idt3_shim_vm_call"] = (5, 5)
+        rep = self.account(calls, {**self.WEIGHTS, "idt3_rs_vm_run": 300,
+                                   "idt3_shim_vm_call": 20},
+                           self.baseline())
+        self.assertEqual(rep["legacy_executed_instructions"], 4000)
+        self.assertEqual(rep["ours_executed_instructions"], 5000)
+        self.assertEqual(rep["shim_executed_instructions"], 100)
+
+    def test_renamed_c_is_still_legacy(self):
+        calls = {**self.CALLS, "R_Draw2": self.CALLS["R_Draw"]}
+        del calls["R_Draw"]
+        rep = self.account(calls, {"VM_Call": 600, "R_Draw2": 100},
+                           self.baseline())
+        self.assertEqual(rep["legacy_executed_instructions"], 14000)
+        self.assertEqual(rep["unfrozen_legacy_functions"], ["R_Draw2"])
+
+    def test_uninstrumented_rust_is_an_error(self):
+        with self.assertRaises(SystemExit):
+            self.account(weights={**self.WEIGHTS, "idt3_rs_fs_read": 50},
+                         baseline=self.baseline())
+
+    def test_old_baseline_leaves_interpreter_out(self):
+        rep = self.account(baseline={"weights": self.WEIGHTS})
+        self.assertEqual(rep["legacy_executed_instructions"], 4000)
+        self.assertFalse(rep["interpreter_counted"])
+
+    def test_origin(self):
+        for name, want in (
+                ("_RNvCs1_4idt34step", "ours"),
+                ("_ZN4idt34step17h0123456789abcdefE", "ours"),
+                ("_ZNSt3__26vectorE", "legacy"),
+                ("R_Draw", "legacy"), ("idt3_shim_x", "shim")):
+            self.assertEqual(self.prof.origin_of(name), want, name)
 
 
 class ProgressTest(unittest.TestCase):
@@ -169,3 +408,7 @@ class ProgressTest(unittest.TestCase):
         write_chart(rows, tmp / "p.csv", tmp / "p.svg")
         self.assertIn("50.0", (tmp / "p.csv").read_text())
         self.assertIn("<svg", (tmp / "p.svg").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

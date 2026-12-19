@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
 """Deterministic executed-instruction measurement (frozen weights).
 
-  run             seeded demo on dist-profile/, dump call counts at
-                  the final ledger sample, write harness/out/
-                  coverage.json + profile-report.json, print top
-                  legacy functions by executed-instruction estimate
+  run             seeded demo on dist-profile/, dump counters at the
+                  final ledger sample, write coverage.json +
+                  profile-report.json, print top legacy functions by
+                  executed-instruction estimate
   run --repeat 2  run twice, verify counts identical (repeatability)
-  freeze-baseline save weights + baseline legacy total + top list to
+  run --freeze-baseline
+                  save weights + legacy total + top list to
                   loop/profile-baseline.json (committed; rebaseline
                   is a deliberate documented event)
 
-Estimate = sum(entry_count[f] x static_instructions[f]). Static
-counts from wasm-dis on the profile wasm; entry counts from LLVM
-PGO counters (-fprofile-instr-generate) dumped at a deterministic
-demo frame. (-finstrument-functions was tried first: engine
-idled after init under it.)
-Not a basic-block counter: loop trip counts inside a function are
-weighted by static size. Deterministic and repeatable, unlike
-walltime. See loop/README.md 'Progress metric'.
+Estimate = sum(entry_count[f] x static_instructions[f]). Entry counts
+come from LLVM PGO counters (-fprofile-instr-generate) dumped at a
+deterministic demo frame. (-finstrument-functions was tried first:
+engine idled after init under it.) Static counts come from wasm-dis:
+for legacy functions, the values frozen in the baseline; for ours, the
+current build. Interpreter loops are the exception: they count
+dispatched guest instructions, not entries.
+
+Otherwise not a basic-block counter: loop trip counts inside a
+function are weighted by static size. Deterministic and repeatable,
+unlike walltime. See loop/README.md 'Progress metric'.
 """
 import argparse
 import json
@@ -30,6 +34,19 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "harness"))
 sys.path.insert(0, str(ROOT))
+
+# Rust symbols (v0 and legacy mangling) and our unmangled exports.
+# C++ also mangles to _ZN, so legacy Rust needs its hash suffix.
+OURS = re.compile(r"_R[CMXYNI]|_ZN.*17h[0-9a-f]{16}E|idt3_rs_")
+SHIM = re.compile(r"idt3_shim_")
+
+# Interpreter loops: entry count says nothing about the work done, so
+# they are charged per dispatched guest instruction, at the mean size
+# of an opcode handler. Value = the function whose body holds the loop
+# (the C one is inlined into VM_Call).
+DISPATCH_LOOPS = {"VM_CallInterpreted": "VM_Call",
+                  "idt3_rs_vm_run": "idt3_rs_vm_run"}
+QVM_OPCODES = 60  # opcode_t in engine/code/qcommon/vm_local.h
 
 
 # --- wasm parsing: table index -> function index -> name -------------
@@ -133,9 +150,10 @@ def static_instruction_counts(wasm: Path):
 
 
 # --- run ---------------------------------------------------------------
-def run_once(samples=10, seed=1337, demo="demo088-test1"):
-    """Seeded demo on profile build; return {name_hash: entry_count}
-    dumped at the final ledger sample frame (deterministic point)."""
+def run_once(dist: Path, samples=10, seed=1337, demo="demo088-test1"):
+    """Seeded demo on profile build; return {name_hash: (entry count,
+    highest region count)} dumped at the final ledger sample frame
+    (deterministic point)."""
     from smoke import run_engine
     from playback import RENDER_CMDS, resolve_demo
     name, extra = resolve_demo(demo)
@@ -150,15 +168,15 @@ def run_once(samples=10, seed=1337, demo="demo088-test1"):
         dumps = sum(1 for l in console if "HARNESS_COUNTS_END" in l)
         return states >= samples and dumps >= samples
 
-    console, _ = run_engine(args, cmds, ROOT / "dist-profile",
-                            stop_when=done, extra_files=extra)
+    console, _ = run_engine(args, cmds, dist, stop_when=done,
+                            extra_files=extra)
     dumps, current = [], None
     for line in console:
         if "HARNESS_COUNTS_BEGIN" in line:
             current = {}
         elif line.startswith("HARNESS_COUNTS ") and current is not None:
-            _, h, count, _nc = line.split()
-            current[h] = int(count)
+            _, h, entry, _nc, peak = line.split()
+            current[h] = (int(entry), int(peak))
         elif "HARNESS_COUNTS_END" in line and current is not None:
             dumps.append(current)
             current = None
@@ -187,48 +205,108 @@ def instrumented_names(wasm: Path):
     return names
 
 
-def hash_to_name(weights, wasm: Path):
+def name_hash(name: str) -> str:
+    """The NameRef LLVM stores in a counter record."""
     import hashlib, struct
-    out = {}
-    for name in instrumented_names(wasm) + list(weights):
-        h = struct.unpack("<Q", hashlib.md5(name.encode()).digest()[:8])[0]
-        out[f"{h:016x}"] = name
-    return out
+    return "%016x" % struct.unpack(
+        "<Q", hashlib.md5(name.encode()).digest()[:8])[0]
 
 
-def report(counts, top_n=20):
-    wasm = ROOT / "dist-profile" / "ioquake3.wasm"
-    weights = static_instruction_counts(wasm)
-    names = hash_to_name(weights, wasm)
-    per_func = {}
-    unmapped = 0
-    for h, calls in counts.items():
-        if calls == 0:
-            continue
+def bare(name: str) -> str:
+    """Statics are recorded as 'file.c:name'."""
+    return name.split(":")[-1]
+
+
+def origin_of(name: str) -> str:
+    if OURS.match(name):
+        return "ours"
+    return "shim" if SHIM.match(name) else "legacy"
+
+
+def dispatch_weights(weights) -> dict:
+    """Instructions charged per dispatch, for loops in this build."""
+    return {loop: max(1, round(weights[holder] / QVM_OPCODES))
+            for loop, holder in DISPATCH_LOOPS.items()
+            if weights.get(holder)}
+
+
+def account(counts, instrumented, weights, baseline=None, top_n=20):
+    """Executed-instruction estimate split by origin.
+
+    counts        {name hash: (entry count, highest region count)}
+    instrumented  names of all instrumented functions in the build
+    weights       {function: static instructions} of the build
+    baseline      profile-baseline.json, or None when freezing one
+
+    Legacy functions use the baseline's weights, so unrelated codegen
+    changes do not move progress. A legacy function the baseline does
+    not know is charged its current size and listed as unfrozen: new or
+    renamed C is still C.
+    """
+    names = {name_hash(n): n for n in [*instrumented, *weights]}
+    frozen = baseline["weights"] if baseline else {}
+    inlined_at_baseline = set((baseline or {}).get("inlined", ()))
+    dispatch = dispatch_weights(weights)
+    if baseline is not None:
+        # An older baseline has no interpreter total; counting it on one
+        # side only would be a fake regression.
+        base_dispatch = baseline.get("dispatch_weights")
+        dispatch = ({} if base_dispatch is None
+                    else {**dispatch, **base_dispatch})
+
+    if (any(origin_of(n) == "ours" and w for n, w in weights.items())
+            and not any(origin_of(bare(n)) == "ours"
+                        for n in instrumented)):
+        raise SystemExit("build contains Rust functions but none are "
+                         "instrumented; ours would be reported as 0")
+
+    executed = {"legacy": 0, "ours": 0, "shim": 0}
+    per_func, unfrozen = {}, []
+    unknown = inlined = 0
+    for h, (calls, peak) in counts.items():
         name = names.get(h)
         if name is None:
-            unmapped += calls
+            unknown += calls
             continue
-        # statics are 'file.c:name'; inlined functions have no
-        # standalone body in wasm-dis (their instructions are
-        # already inside callers' static weights, so excluding
-        # them here avoids double counting; calls still reported)
-        w = weights.get(name.split(":")[-1], 0)
-        if w == 0:
-            unmapped += calls
+        fn = bare(name)
+        origin = origin_of(fn)
+        units = calls
+        if fn in dispatch:
+            units, w = peak, dispatch[fn]
+        elif origin == "legacy" and fn in frozen:
+            w = frozen[fn]
+        elif fn in inlined_at_baseline:
+            w = 0
+        else:
+            w = weights.get(fn, 0)
+            if w and baseline and origin == "legacy":
+                unfrozen.append(name)
+        if not w:
+            # No standalone body: its instructions are already inside
+            # its callers' weights.
+            inlined += calls
             continue
-        per_func[name] = {"calls": calls, "weight": w,
-                          "executed": calls * w}
-    total = sum(e["executed"] for e in per_func.values())
-    top = sorted(per_func.items(), key=lambda kv: -kv[1]["executed"])
-    return {"legacy_executed_instructions": total,
-            "total_calls": sum(counts.values()),
-            "unmapped_calls": unmapped,
+        executed[origin] += units * w
+        per_func[name] = {"calls": units, "weight": w,
+                          "executed": units * w, "origin": origin}
+    legacy = executed["legacy"]
+    top = sorted(((n, e) for n, e in per_func.items()
+                  if e["origin"] == "legacy"),
+                 key=lambda kv: -kv[1]["executed"])[:top_n]
+    return {"legacy_executed_instructions": legacy,
+            "ours_executed_instructions": executed["ours"],
+            "shim_executed_instructions": executed["shim"],
+            "total_calls": sum(c for c, _ in counts.values()),
+            "inlined_calls": inlined,
+            "unknown_calls": unknown,
             "functions_called": len(per_func),
-            "top": [{"name": n, **e,
-                     "share_pct": round(100 * e["executed"] / total, 3)
-                     if total else 0} for n, e in top[:top_n]],
-            "weights": weights, "per_func": per_func}
+            "unfrozen_legacy_functions": sorted(unfrozen),
+            "interpreter_counted": bool(dispatch),
+            "dispatch_weights": dispatch,
+            "top": [{"name": n, "calls": e["calls"], "weight": e["weight"],
+                     "executed": e["executed"],
+                     "share_pct": round(100 * e["executed"] / legacy, 3)
+                     if legacy else 0} for n, e in top]}
 
 
 def main():
@@ -240,45 +318,70 @@ def main():
     r.add_argument("--demo", default="demo088-test1")
     r.add_argument("--repeat", type=int, default=1)
     r.add_argument("--freeze-baseline", action="store_true")
+    r.add_argument("--dist", type=Path, default=ROOT / "dist-profile")
+    r.add_argument("--out-dir", type=Path, default=ROOT / "harness" / "out")
     args = ap.parse_args()
 
-    runs = [run_once(args.samples, args.seed, args.demo)
+    baseline_file = ROOT / "loop" / "profile-baseline.json"
+    baseline = None
+    if baseline_file.exists() and not args.freeze_baseline:
+        baseline = json.loads(baseline_file.read_text())
+        want = (baseline["demo"], baseline["seed"], baseline["samples"])
+        if want != (args.demo, args.seed, args.samples):
+            raise SystemExit("baseline was frozen with demo/seed/samples "
+                             f"{want}; totals are not comparable")
+
+    runs = [run_once(args.dist, args.samples, args.seed, args.demo)
             for _ in range(args.repeat)]
     if args.repeat > 1:
         identical = all(r == runs[0] for r in runs[1:])
         print(f"repeatability: {args.repeat} runs, entry counts "
               f"{'IDENTICAL' if identical else 'DIFFER'} "
-              f"(total_calls={[sum(r.values()) for r in runs]})")
+              f"(total_calls="
+              f"{[sum(c for c, _ in r.values()) for r in runs]})")
         if not identical:
-            diff = [k for k in runs[0] if runs[0][k] != runs[1].get(k)]
+            diff = [k for r in runs[1:] for k in {*runs[0], *r}
+                    if runs[0].get(k) != r.get(k)]
             print("differing functions:", diff[:20])
             return 1
-    rep = report(runs[0])
-    baseline_file = ROOT / "loop" / "profile-baseline.json"
-    baseline = (json.loads(baseline_file.read_text())
-                if baseline_file.exists() else None)
-    base_legacy = (rep["legacy_executed_instructions"]
-                   if args.freeze_baseline or not baseline
-                   else baseline["legacy_executed_instructions"])
+    wasm = args.dist / "ioquake3.wasm"
+    weights = static_instruction_counts(wasm)
+    instrumented = instrumented_names(wasm)
+    rep = account(runs[0], instrumented, weights, baseline)
+    if args.freeze_baseline and rep["ours_executed_instructions"]:
+        raise SystemExit("refusing to freeze: this build already runs "
+                         "Rust; the baseline must be all-legacy")
+    base_legacy = (baseline["legacy_executed_instructions"] if baseline
+                   else rep["legacy_executed_instructions"])
     progress = 100 * (1 - rep["legacy_executed_instructions"] / base_legacy)
     coverage = {
         "legacy_instructions": rep["legacy_executed_instructions"],
-        "ours_instructions": 0, "shim_instructions": 0,
+        "ours_instructions": rep["ours_executed_instructions"],
+        "shim_instructions": rep["shim_executed_instructions"],
         "baseline_legacy_instructions": base_legacy,
         "baseline_total_instructions": base_legacy,
+        "interpreter_counted": rep["interpreter_counted"],
         "method": "frozen-weight call counters, seeded demo, "
                   f"samples={args.samples} seed={args.seed}"}
-    out = ROOT / "harness" / "out"
+    out = args.out_dir
     out.mkdir(parents=True, exist_ok=True)
     (out / "coverage.json").write_text(json.dumps(coverage, indent=2))
-    (out / "profile-report.json").write_text(json.dumps(
-        {k: v for k, v in rep.items() if k not in ("weights", "per_func")},
-        indent=2))
+    (out / "profile-report.json").write_text(json.dumps(rep, indent=2))
     print(f"legacy executed instructions (est): "
           f"{rep['legacy_executed_instructions']:,} "
+          f"ours={rep['ours_executed_instructions']:,} "
+          f"shim={rep['shim_executed_instructions']:,} "
           f"calls={rep['total_calls']:,} "
           f"functions={rep['functions_called']} "
-          f"unmapped_calls={rep['unmapped_calls']}")
+          f"inlined_calls={rep['inlined_calls']:,} "
+          f"unknown_calls={rep['unknown_calls']:,}")
+    if not rep["interpreter_counted"]:
+        print("WARNING: baseline predates interpreter accounting; the QVM "
+              "loop is NOT counted. Re-freeze with --freeze-baseline on "
+              "the all-C engine.")
+    if rep["unfrozen_legacy_functions"]:
+        print("legacy functions without a frozen weight (new, renamed or "
+              f"no longer inlined): {rep['unfrozen_legacy_functions']}")
     print(f"progress vs baseline: {progress:.3f}% legacy eliminated")
     print("top legacy functions by executed-instruction estimate:")
     for t in rep["top"]:
@@ -291,7 +394,11 @@ def main():
                 rep["legacy_executed_instructions"],
             "total_calls": rep["total_calls"],
             "top": rep["top"],
-            "weights": rep["weights"],
+            "dispatch_weights": rep["dispatch_weights"],
+            "weights": weights,
+            "inlined": sorted({bare(n) for n in instrumented
+                               if not weights.get(bare(n))}
+                              - set(DISPATCH_LOOPS)),
             "note": "Frozen baseline. Rebaseline only deliberately, "
                     "documented in commit message."}, indent=2))
         print(f"froze baseline -> {baseline_file}")

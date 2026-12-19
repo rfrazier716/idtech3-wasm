@@ -53,6 +53,7 @@ loop reads and removes it) with:
 ```json
 {"title": "...", "behavior": "...",
  "rationale": "justify the pick citing executed-instruction cost, complexity/validation risk, and boundary cleanliness",
+ "oracle": "what checks the paths the seeded demo does not exercise",
  "predicted_progress_delta_pct": 0.0}
 ```
 
@@ -61,6 +62,28 @@ executed instructions this attempt eliminates, as a percentage of
 the baseline total. The loop records it and compares predicted vs
 actual after evaluation; calibration over attempts is itself a
 signal, so do not sandbag or inflate.
+
+## Bring your own oracle
+
+The seeded demo does not exercise the server or game QVM, bots, client
+prediction, or the sound implementation. A green gate is not evidence
+for those. The standard example is the silent mixer: replace the mixer
+with a function that does nothing and the gate still passes, because
+sound events are recorded at the trap, before the mixer runs.
+
+If your slice touches code the demo does not reach, or whose output it
+does not observe, add an oracle in `harness/oracles/<slice>/` that
+checks the replaced code's output against results recorded from the C
+implementation, and show that it fails on a do-nothing stub. Run it
+and report the result. Details: `docs/harness.md`, "Slice oracles".
+
+## Do not edit the gate
+
+The gate runs the baseline commit's harness and tolerances, and fails
+any diff under `harness/` or `loop/`, or to `tools/profile.py` or
+`tools/check-no-assets.sh`. Exceptions: `harness/oracles/`,
+`loop/attempts/`, and the two READMEs. If the gate itself is wrong,
+say so in your commit message; an operator has to allow that change.
 
 ## Steering rules (non-negotiable)
 

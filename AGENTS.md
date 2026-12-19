@@ -28,7 +28,8 @@ or fetched separately, never bundled. Principle and status:
   `smoke.py` = smoke + seeded self-check; `playback.py` =
   record/compare CLI. Design: `docs/harness.md`, usage:
   `harness/README.md`.
-- `docs/` — plan.md, architecture.md, behavior-tree.md, harness.md.
+- `docs/` — plan.md, fix-plan.md, architecture.md, behavior-tree.md,
+  harness.md.
 - `tools/` — setup/build/fetch/pack/guard scripts (below).
 - `loop/` — eval iteration loop: branch -> agent picks one task ->
   commit -> independent harness gate -> merge or keep branch.
@@ -67,6 +68,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Eval loop: one iteration (dry-run / agy / claude) | `python3 -m loop run-once --agent dry-run` |
 | Eval loop: status / history | `python3 -m loop status` / `python3 -m loop history` |
 | Eval loop: gate current branch vs main | `python3 -m loop evaluate` |
+| Eval loop: attempt that must edit the gate (operator only) | `python3 -m loop run-once --allow-gate-changes --task "..."` |
 | Eval loop: ours-vs-legacy progress trend/chart | `python3 -m loop progress` |
 | Eval loop tests | `python3 -m unittest discover loop/tests -v` |
 | Profile build (PGO counters) -> `dist-profile/` | `source ~/workspace/emsdk/emsdk_env.sh && ./tools/build-profile.sh` |
@@ -113,8 +115,15 @@ nondeterminism: `docs/harness.md`.
 - Thin binder only; no reaching into C globals. Validate each
   substitution (ledger + goldens + playable) before the next.
   Quirks are behavior. Every phase ends playable.
+- Each slice brings its own oracle for paths the seeded demo does not
+  exercise (server/game QVM, bots, prediction, sound implementation),
+  in `harness/oracles/<slice>/`. See `docs/harness.md`.
 
 ## Rules
+
+- Attempts do not edit the gate (`harness/`, `loop/`,
+  `tools/profile.py`, `tools/check-no-assets.sh`); the loop rejects
+  such diffs. See `loop/README.md`, "Gate integrity".
 
 - No game data in the repo: no pk3s/zips/bundles/large files.
   Assets and demo files are fetched/sourced externally into
