@@ -62,6 +62,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Record golden ledger | `.venv/bin/python harness/playback.py record --demo demo088-test1 --seed 1337 --samples 20 --out harness/out/golden` |
 | Record from demo file (pluggable) | `.venv/bin/python harness/playback.py record --demo ~/demos/match.dm_71 --seed 42 --full --out harness/out/match-golden` |
 | Compare two builds, same demo+seed | `.venv/bin/python harness/playback.py compare --demo demo088-test1 --seed 1337 --baseline-dist dist-main --candidate-dist dist --out harness/out/compare` |
+| Harness UI: baseline vs candidate frame-by-frame | `python3 harness/ui_server.py` then open http://localhost:8940/ (step 1/10/30, auto-run+speed, state diff; `--baseline-dist`/`--candidate-dist` to choose builds) |
 | Diff two recorded ledgers | `.venv/bin/python harness/playback.py compare-ledgers harness/out/golden harness/out/compare/candidate` |
 | Asset guard (also CI + pre-commit) | `./tools/check-no-assets.sh` (`--staged` for staged files) |
 | Enable pre-commit hook (once per clone) | `git config core.hooksPath .githooks` |

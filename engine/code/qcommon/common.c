@@ -3086,12 +3086,39 @@ int Com_TimeVal(int minMsec)
 	return timeVal;
 }
 
+// idtech3-wasm: harness UI frame stepping. Budget -1 = unlimited
+// (normal behavior, default); 0 = paused; N>0 = run exactly N more
+// Com_Frames then pause. Set from JS via the keepalive export;
+// harness/ui pane pages drive baseline/candidate in lockstep.
+static int harnessStepBudget = -1;
+int Harness_StepBudget( void ) { return harnessStepBudget; }
+void Harness_ConsumeStep( void ) {
+	if ( harnessStepBudget > 0 ) harnessStepBudget--;
+}
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+EMSCRIPTEN_KEEPALIVE void harness_set_step_budget( int n ) {
+	harnessStepBudget = n;
+}
+EMSCRIPTEN_KEEPALIVE int harness_get_step_budget( void ) {
+	return harnessStepBudget;
+}
+#endif
+
 /*
 =================
 Com_Frame
 =================
 */
 void Com_Frame( void ) {
+
+	// idtech3-wasm: harness UI stepping gate (see above).
+	if ( harnessStepBudget == 0 ) {
+		return;
+	}
+	// Budget is consumed per rendered demo frame in
+	// CL_CGameRendering, not per Com_Frame: a Com_Frame that does
+	// not render the demo must not eat a step.
 
 	int		msec, minMsec;
 	int		timeVal, timeValSV;

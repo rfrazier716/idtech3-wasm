@@ -87,6 +87,8 @@ non-black; `--timedemo` 113KB, 75% non-black. All pass.
     --out harness/out/compare
 
 # Diff two recorded ledgers (dirs or .jsonl files)
+python3 harness/ui_server.py   # visual: baseline vs candidate,
+                               # step/auto-run, http://localhost:8940/
 .venv/bin/python harness/playback.py compare-ledgers \
     harness/out/golden harness/out/compare/candidate
 ```

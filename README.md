@@ -91,6 +91,8 @@ a name in the loaded pack or a path to a `.dm_68`/`.dm_71` file:
     --out harness/out/compare
 
 # Diff two recorded ledgers
+python3 harness/ui_server.py   # visual: baseline vs candidate,
+                               # step/auto-run, http://localhost:8940/
 .venv/bin/python harness/playback.py compare-ledgers \
     harness/out/golden harness/out/compare/candidate
 ```

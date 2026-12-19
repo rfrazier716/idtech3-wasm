@@ -41,6 +41,13 @@ extern	botlib_export_t	*botlib_export;
 // stable number, player health/team/score from ps stats/persistant
 // (STAT_HEALTH=0, STAT_ARMOR=3, PERS_SCORE=0, PERS_TEAM=3).
 static int harnessFrame;
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+// idtech3-wasm: harness UI reads rendered demo frame count.
+EMSCRIPTEN_KEEPALIVE int harness_demo_frame( void ) {
+	return harnessFrame;
+}
+#endif
 #define HARNESS_MAX_SFX 2048
 static char harnessSfxNames[HARNESS_MAX_SFX][MAX_QPATH];
 
@@ -887,10 +894,18 @@ void CL_CGameRendering( stereoFrame_t stereo ) {
 	// idtech3-wasm: sample every 30 rendered demo frames. Timedemo
 	// pins cl.serverTime = base + frames*50 (CL_SetCGameTime), so
 	// frame N is the same simulation instant on every run.
-	if ( Harness_LedgerOn() && clc.demoplaying
-		&& clc.state == CA_ACTIVE && cl.snap.valid ) {
+	if ( clc.demoplaying && clc.state == CA_ACTIVE && cl.snap.valid ) {
+		extern int Harness_StepBudget( void );
+		extern void Harness_ConsumeStep( void );
 		harnessFrame++;
-		if ( harnessFrame % 30 == 0 ) {
+		Harness_ConsumeStep();
+		// idtech3-wasm: harness UI still frame. Budget 0 here means
+		// this was the last budgeted frame (or pause landed mid-frame);
+		// capture it in-engine, paused WebGL canvas presents black.
+		if ( Harness_StepBudget() == 0 ) {
+			Cmd_ExecuteString( "screenshotJPEG ui-still" );
+		}
+		if ( Harness_LedgerOn() && harnessFrame % 30 == 0 ) {
 			Harness_StateSample();
 			Cmd_ExecuteString( va( "screenshotJPEG seeded-%05i",
 				harnessFrame ) );

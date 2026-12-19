@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>idtech3-wasm harness UI</title>
+<style>
+  body{font:14px system-ui,sans-serif;background:#111;color:#ddd;margin:12px}
+  h1{font-size:16px;margin:0 0 8px}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+  button,input,select{background:#222;color:#ddd;border:1px solid #444;
+    border-radius:4px;padding:5px 10px}
+  button:disabled{opacity:.4}
+  .panes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .pane h2{font-size:13px;margin:0 0 4px}
+  iframe{width:100%;aspect-ratio:4/3;border:1px solid #444;background:#000}
+  .meta{font-family:monospace;font-size:12px;color:#9c9}
+  #status{font-family:monospace;margin:8px 0}
+  #diverge{color:#f88;font-weight:bold}
+  table{border-collapse:collapse;font-family:monospace;font-size:12px}
+  td,th{border:1px solid #333;padding:2px 8px;text-align:left}
+  tr.diff td{background:#522;color:#fdd}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+</style>
+<h1>idtech3-wasm harness — baseline vs candidate, seeded demo lockstep</h1>
+<div class="controls">
+  <label>demo <input id="demo" value="demo088-test1" size="16"></label>
+  <label>seed <input id="seed" value="1337" size="6"></label>
+  <button id="reset">⟲ Reset both</button>
+  <button data-step="1">Step 1</button>
+  <button data-step="10">Step 10</button>
+  <button data-step="30">Step 30 (next sample)</button>
+  <button id="play">▶ Auto-run</button>
+  <label>speed
+    <select id="speed">
+      <option value="5">5 fps</option><option value="10">10 fps</option>
+      <option value="20" selected>20 fps (realtime)</option>
+      <option value="60">60 fps</option><option value="240">240 fps</option>
+    </select></label>
+  <span id="status">booting both engines…</span>
+  <span id="diverge"></span>
+</div>
+<div class="panes">
+  <div class="pane"><h2>Baseline <span class="meta" id="meta-baseline"></span></h2>
+    <iframe id="f-baseline"></iframe></div>
+  <div class="pane"><h2>Candidate <span class="meta" id="meta-candidate"></span></h2>
+    <iframe id="f-candidate"></iframe></div>
+</div>
+<div class="cols">
+  <div><h3>Latest state sample</h3><div id="state"></div></div>
+  <div><h3>Sound events</h3><div id="sound" class="meta"></div></div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const sides = ['baseline', 'candidate'];
+const S = {};   // per-side: frame, budget, sounds, states[], ready
+let playing = false, playTimer = null, firstDivergence = null;
+
+function reset() {
+  firstDivergence = null; $('diverge').textContent = '';
+  stopPlay();
+  for (const s of sides) {
+    S[s] = {frame: 0, budget: -1, sounds: 0, states: [], ready: false,
+            lastSound: null};
+    $('f-' + s).src = `pane.html?side=${s}&demo=${encodeURIComponent($('demo').value)}&seed=${encodeURIComponent($('seed').value)}`;
+  }
+  $('status').textContent = 'booting both engines…';
+  render();
+}
+function send(cmd, extra = {}) {
+  for (const s of sides)
+    $('f-' + s).contentWindow.postMessage({cmd, ...extra}, location.origin);
+}
+function step(n) { send('step', {n}); }
+function stopPlay() {
+  playing = false; clearInterval(playTimer);
+  $('play').textContent = '▶ Auto-run';
+}
+$('play').onclick = () => {
+  if (playing) { stopPlay(); send('pause'); return; }
+  playing = true; $('play').textContent = '⏸ Pause';
+  // Refill step budget at chosen rate: exact frames, bounded drift.
+  let acc = 0;
+  playTimer = setInterval(() => {
+    acc += Number($('speed').value) / 10;
+    const n = Math.floor(acc); acc -= n;
+    if (n > 0) step(n);
+  }, 100);
+};
+document.querySelectorAll('[data-step]').forEach(b =>
+  b.onclick = () => { stopPlay(); step(Number(b.dataset.step)); });
+$('reset').onclick = reset;
+
+function diffPaths(a, b, path = '', out = []) {
+  if (typeof a === 'number' && typeof b === 'number') {
+    if (Math.abs(a - b) > 1e-3) out.push(path);
+  } else if (a && b && typeof a === 'object' && typeof b === 'object') {
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)]))
+      diffPaths(a[k], b[k], path ? `${path}.${k}` : k, out);
+  } else if (a !== b) out.push(path);
+  return out;
+}
+function fmt(v) {
+  return Array.isArray(v) ? v.map(x => (+x).toFixed(1)).join(', ')
+                          : String(v);
+}
+function render() {
+  for (const s of sides) {
+    const st = S[s].states[S[s].states.length - 1];
+    $('meta-' + s).textContent =
+      `frame ${S[s].frame}` +
+      (st ? ` · sample #${S[s].states.length} @frame ${st.frame}` +
+            ` · serverTime ${st.serverTime}` : ' · no sample yet') +
+      ` · sounds ${S[s].sounds}` +
+      (S[s].ready ? '' : ' · booting');
+  }
+  const [a, b] = sides.map(s => S[s].states[S[s].states.length - 1]);
+  if (a && b) {
+    const diffs = new Set(diffPaths(a.player, b.player, 'player'));
+    const rows = Object.keys(a.player).map(k =>
+      `<tr class="${diffs.has('player.' + k) ||
+        [...diffs].some(d => d.startsWith('player.' + k + '.')) ? 'diff' : ''}">
+       <td>${k}</td><td>${fmt(a.player[k])}</td><td>${fmt(b.player[k])}</td></tr>`);
+    const entDiff = diffPaths(a.entities, b.entities, 'entities').length;
+    $('state').innerHTML =
+      `<table><tr><th>player</th><th>baseline</th><th>candidate</th></tr>
+       ${rows.join('')}
+       <tr class="${entDiff ? 'diff' : ''}"><td>entities</td>
+       <td>${a.entities.length}</td><td>${b.entities.length}` +
+       (entDiff ? ` (${entDiff} field diffs)` : '') + `</td></tr></table>`;
+  }
+  $('sound').innerHTML = sides.map(s =>
+    `${s}: ${S[s].sounds} events` +
+    (S[s].lastSound ? `, latest ${S[s].lastSound.file || S[s].lastSound.kind}` +
+      ` @frame ${S[s].lastSound.frame}` : '')).join('<br>');
+  const bothReady = sides.every(s => S[s].ready);
+  $('status').textContent = bothReady
+    ? (S.baseline.frame === S.candidate.frame
+        ? `in sync at frame ${S.baseline.frame}`
+        : `frame skew: baseline ${S.baseline.frame} vs candidate ${S.candidate.frame}`)
+    : 'booting both engines…';
+}
+addEventListener('message', (e) => {
+  if (e.origin !== location.origin) return;
+  const m = e.data, s = S[m.side];
+  if (!s) return;
+  if (m.kind === 'ready') { s.ready = true; s.frame = m.frame; }
+  if (m.kind === 'frame') {
+    s.frame = m.frame; s.budget = m.budget;
+    s.sounds = m.sounds; s.lastSound = m.lastSound;
+  }
+  if (m.kind === 'ledger' && m.ev.type === 'state') {
+    s.states.push(m.ev);
+    const i = s.states.length - 1;
+    const other = S[m.side === 'baseline' ? 'candidate' : 'baseline'];
+    if (other.states[i] && firstDivergence === null &&
+        diffPaths(m.ev, other.states[i]).length) {
+      firstDivergence = {sample: i + 1, frame: m.ev.frame};
+      $('diverge').textContent =
+        `⚠ first divergence: sample #${i + 1} @frame ${m.ev.frame}`;
+    }
+  }
+  if (m.kind === 'error') $('status').textContent = `${m.side}: ${m.msg}`;
+  render();
+});
+reset();
+</script>
