@@ -1,43 +1,117 @@
 # AGENTS.md
 
-Layout, build, and upstream-merge cheat sheet.
+Cheat sheet for agents working in this repo. Read this first, then
+`docs/plan.md`; `docs/behavior-tree.md` is the steering contract
+for the Rust rewrite.
+
+## What this is
+
+A Rust-compatible QVM engine: Rust rewrite of id Tech 3 (from
+ioquake3) respecting the QVM ABI, so existing QVM modules and pk3
+content packs run unmodified. End goal: self-contained WebAssembly
+with zero external dependencies — no Emscripten runtime or big
+bloaty libraries for one/two functions in the final Wasm
+(Emscripten is Phase 0 scaffolding only); idiomatic small Rust
+crates (itertools etc.) are fine, don't reinvent, but every
+dependency must earn its size/complexity. Assets are user-supplied
+or fetched separately, never bundled. Principle and status:
+`README.md` (keep it up to date, screenshots in `docs/images/`).
 
 ## Layout
 
 - `engine/` — ioquake3 squashed subtree. Keep our changes small and
-  marked `idtech3-wasm:` so subtree pulls merge cleanly. Anything that
-  can live outside the engine goes in `web/` or `tools/`.
+  marked `idtech3-wasm:` so subtree pulls merge cleanly. Anything
+  that can live outside the engine goes in `web/`, `tools/`, or
+  `harness/`.
 - `web/` — embedding page + JS API (the consumer contract).
-- `harness/` — event ledger, replay, equivalence checks.
-- `docs/` — plan.md, harness.md, architecture.md, behavior-tree.md.
-  Read plan first; behavior-tree.md is the steering contract for
-  the Rust rewrite (behavior-by-behavior, no 1:1 port).
+- `harness/` — event ledger, seeded playback, equivalence checks.
+  `smoke.py` = smoke + seeded self-check; `playback.py` =
+  record/compare CLI. Design: `docs/harness.md`, usage:
+  `harness/README.md`.
+- `docs/` — plan.md, architecture.md, behavior-tree.md, harness.md.
+- `tools/` — setup/build/fetch/pack/guard scripts (below).
+- `dist/` — build output + fetched assets (gitignored).
+- `harness/out/` — ledgers, goldens, screenshots, console logs
+  (gitignored). Recorded ledger dirs live wherever `--out` points;
+  by convention `harness/out/<name>/` containing `ledger.jsonl`,
+  `screenshots/`, `meta.json`, `console.log`.
 
-## Build (Phase 0)
+## Commands
 
-Pinned emsdk: 6.0.12 (matches upstream ioquake3 CI).
+Pinned emsdk: 6.0.12 (matches upstream ioquake3 CI). Harness
+browser is Firefox/llvmpipe (Chromium SwiftShader segfaults on this
+engine; see harness/README.md); smoke/playback re-exec under
+`xvfb-run` when no DISPLAY. System deps: `xvfb`, `libgl1-mesa-dri`.
 
-```bash
-source ~/workspace/emsdk/emsdk_env.sh   # or your emsdk checkout
-./tools/build.sh
-python3 -m http.server -d dist 8000
-# open http://localhost:8000/
-```
+| Task | Command |
+|---|---|
+| One-time setup (emsdk, venv, Firefox) | `./tools/setup.sh` |
+| Build engine to Wasm -> `dist/` | `source ~/workspace/emsdk/emsdk_env.sh && ./tools/build.sh` |
+| Fetch OpenArena assets -> `dist/baseoa/` | `./tools/fetch-assets.sh` |
+| Build minimal harness pack (~26MB) | `python3 tools/make-harness-pack.py` |
+| Serve / play in browser | `python3 -m http.server -d dist 8000` |
+| Smoke: menu boot + screenshot | `.venv/bin/python harness/smoke.py` |
+| Smoke: map load | `.venv/bin/python harness/smoke.py --map aggressor --wait-frames 1200` |
+| Smoke: demo timedemo | `.venv/bin/python harness/smoke.py --timedemo --wait-frames 600` |
+| Smoke: full 366MB asset set | `.venv/bin/python harness/smoke.py --full` |
+| Seeded playback self-check (same build twice, diff) | `.venv/bin/python harness/smoke.py --seeded-playback --seed 1337 --samples 20` |
+| Record golden ledger | `.venv/bin/python harness/playback.py record --demo demo088-test1 --seed 1337 --samples 20 --out harness/out/golden` |
+| Record from demo file (pluggable) | `.venv/bin/python harness/playback.py record --demo ~/demos/match.dm_71 --seed 42 --full --out harness/out/match-golden` |
+| Compare two builds, same demo+seed | `.venv/bin/python harness/playback.py compare --demo demo088-test1 --seed 1337 --baseline-dist dist-main --candidate-dist dist --out harness/out/compare` |
+| Diff two recorded ledgers | `.venv/bin/python harness/playback.py compare-ledgers harness/out/golden harness/out/compare/candidate` |
+| Asset guard (also CI + pre-commit) | `./tools/check-no-assets.sh` (`--staged` for staged files) |
+| Enable pre-commit hook (once per clone) | `git config core.hooksPath .githooks` |
+| Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 
-## Upstream merges
+`--demo` takes a demo name in the loaded pack (default
+`demo088-test1`, bundled OpenArena demo) or a path to a
+`.dm_68`/`.dm_71` file (injected into MEMFS at `baseoa/demos/`;
+map/assets must be in the pack, `--full` for complete OA set).
+`--samples N` = state+screenshot samples, one every 30 frames.
+Record/compare exit 0 = equivalent within tolerance, 1 =
+divergence. CI (`.github/workflows/build.yml`) runs build, asset
+guard, fetch, pack, menu/map/timedemo smoke, and seeded playback
+(`--samples 10`) on every push/PR.
 
-```bash
-git subtree pull --prefix engine ioq3 main --squash
-```
+## How determinism is pinned
+
+`timedemo 1` + `fixedtime 50` (frame stepping, virtualized clock),
+`+set harness_seed N` (engine `rand()` pinned, reseeded at first
+demo snapshot), `+set harness_ledger 1` (state snapshot +
+screenshot every 30 frames; sound events tapped at cgame trap
+layer with resolved filenames). Engine hooks marked
+`idtech3-wasm:` in `engine/code/qcommon/common.c` and
+`engine/code/client/cl_cgame.c`. Details + remaining
+nondeterminism: `docs/harness.md`.
+
+## Steering rules (summary; full contract in docs/behavior-tree.md)
+
+- Behavior-by-behavior strangler fig, never function-by-function.
+  C code is the spec, not the template; no 1:1 port (a diff mapping
+  Rust functions to C functions one-to-one goes back).
+- Behavior tree is an observable-behavior contract, not an internal
+  design blueprint. Rust design freedom (ECS or other; Q3 itself
+  isn't ECS) as long as ledger/semantic equivalence passes.
+- Equivalence is semantic, not structural: VM trap trace exact,
+  simulation state with tolerance, rendering perceptual, protocol
+  decoded-state. No checksums of legacy layouts.
+- QVM ABI stays stable; extensions opt-in via capability
+  negotiation. Architecture before performance, but design must
+  extend to efficient performance without bloat (avoid ECS/enum
+  traps where plain structs are better).
+- Thin binder only; no reaching into C globals. Validate each
+  substitution (ledger + goldens + playable) before the next.
+  Quirks are behavior. Every phase ends playable.
 
 ## Rules
 
-- No game data in the repo (pk3s are gitignored). OpenArena assets
-  are fetched at build/serve time, not committed.
-- Equivalence is semantic, not structural. See docs/harness.md.
-- Every phase ends playable.
-- Enable the asset guard hook once per clone:
-  `git config core.hooksPath .githooks` (refuses pk3/zip/data/media
-  and >1MB files outside `engine/`). CI runs the same check.
-- Harness browser is Firefox/llvmpipe (Chromium SwiftShader segfaults; see harness/README.md). Harness uses the minimal pack (`tools/make-harness-pack.py`,
-  ~26MB) by default, not the full OpenArena set.
+- No game data in the repo: no pk3s/zips/bundles/large files.
+  Assets and demo files are fetched/sourced externally into
+  gitignored `dist/` / `harness/out/`, never committed. Sole
+  exception: documentation screenshots `docs/images/*.jpg|png`
+  ≤256KB. Guard: `tools/check-no-assets.sh` (pre-commit + CI).
+- Harness uses the minimal pack (~26MB) by default, not the full
+  OpenArena set. Gameplay asset loading direction: IDBFS cache +
+  fetch-on-demand, not preload.
+- Keep `README.md` current (status, screenshots, harness design,
+  principle) when behavior/status changes.
