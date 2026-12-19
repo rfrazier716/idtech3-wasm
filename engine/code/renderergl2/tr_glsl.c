@@ -268,7 +268,13 @@ static void GLSL_GetShaderHeader( GLenum shaderType, const GLchar *extra, char *
 		if (qglesMajorVersion >= 2)
 		{
 			Q_strcat(dest, size, "precision mediump float;\n");
-			Q_strcat(dest, size, "precision mediump sampler2DShadow;\n");
+			// idtech3-wasm: sampler precision is fragment-only in
+			// GLSL ES 3.00; emitting it in vertex shaders fails
+			// compilation under WebGL2.
+			if (shaderType == GL_FRAGMENT_SHADER)
+			{
+				Q_strcat(dest, size, "precision mediump sampler2DShadow;\n");
+			}
 		}
 
 		if(shaderType == GL_VERTEX_SHADER)
