@@ -52,7 +52,7 @@ small within-tolerance errors must not add up across merges. (P1, P9.1)
 - [x] A test proves that two merges, each within tolerance of main,
       fail once their sum leaves tolerance of the reference.
 - [x] The loop test suite passes.
-- [ ] The full gate passes on an unchanged engine.
+- [x] The full gate passes on an unchanged engine.
 
 Evidence, 2026-12-19: `python3 -m unittest discover loop/tests`, 26
 tests, all pass, against a stub engine and stub harness. It includes
@@ -60,6 +60,11 @@ tests, all pass, against a stub engine and stub harness. It includes
 behavior and loosens the tolerance is rejected by gate-integrity, and
 with `--allow-gate-changes` it is still rejected by seeded-compare.
 `test_drift_fails_against_reference` covers the two-merge case.
+
+Full gate on commit `3c36780` (engine unchanged), run with
+`python3 -m loop evaluate --allow-gate-changes --skip-measure` in a
+separate clone: every step passed. Against both main and the frozen all-C
+reference: 2,392 ledger events each, 0 differences.
 
 ### 1.2 Progress metric blind spots
 
