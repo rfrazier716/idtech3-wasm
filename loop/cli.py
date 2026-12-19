@@ -25,6 +25,8 @@ def main(argv=None) -> int:
     r.add_argument("--skip-seeded", action="store_true")
     r.add_argument("--samples", type=int, default=None)
     sub.add_parser("status", help="attempt counts + latest")
+    sub.add_parser("progress",
+                   help="ours-vs-legacy trend; writes progress.csv/.svg")
     h = sub.add_parser("history", help="recent attempts")
     h.add_argument("--limit", type=int, default=20)
     h.add_argument("--attempt", default=None, help="detail for one attempt")
@@ -58,6 +60,23 @@ def main(argv=None) -> int:
             for row in db.history(5):
                 print(f"  {row['id']} [{row['state']}] {row['agent']} "
                       f"{row['task_title'] or ''}")
+            return 0
+        if args.cmd == "progress":
+            from .progress import measure, write_chart
+            rows = db.progress_rows()
+            write_chart(rows, LOOP_DIR / "progress.csv",
+                        LOOP_DIR / "progress.svg")
+            cur = measure(ROOT)
+            print(f"current: proxy {cur['proxy_pct']}% ours "
+                  f"(ours {cur['ours_loc']} + shim {cur['shim_loc']} vs "
+                  f"legacy {cur['legacy_loc']} LOC); measured "
+                  f"{cur['measured_pct']} (null = not instrumented yet)")
+            for r in rows:
+                print(f"  {r['recorded_at']} {r['attempt_id']} "
+                      f"[{r['state']}] proxy={r['proxy_pct']}% "
+                      f"measured={r['measured_pct']}")
+            print(f"wrote {LOOP_DIR/'progress.csv'} and "
+                  f"{LOOP_DIR/'progress.svg'}")
             return 0
         if args.cmd == "history":
             if args.attempt:

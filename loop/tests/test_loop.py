@@ -136,3 +136,36 @@ class TempRepoTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProgressTest(unittest.TestCase):
+    def test_proxy_and_measured(self):
+        from loop.progress import measure, write_chart
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / "engine" / "code").mkdir(parents=True)
+        (tmp / "engine" / "code" / "a.c").write_text(
+            "int a;\n// idtech3-wasm: patch\nint b;\nint c;\n")
+        (tmp / "rust").mkdir()
+        (tmp / "rust" / "lib.rs").write_text("fn x() {}\n")
+        m = measure(tmp)
+        self.assertIsNone(m["measured_pct"])  # not instrumented, no fake
+        self.assertEqual(m["method"], "proxy-only")
+        self.assertGreater(m["proxy_pct"], 0)
+        # Instrumented build emits coverage: QVM excluded from denom.
+        (tmp / "harness" / "out").mkdir(parents=True)
+        # Legacy CPU halved vs fixed baseline = 50% progress, even
+        # though ours is slow (total 130 vs baseline 100).
+        (tmp / "harness" / "out" / "coverage.json").write_text(json.dumps(
+            {"legacy_cpu_ms": 50, "ours_cpu_ms": 70, "shim_cpu_ms": 10,
+             "baseline_legacy_cpu_ms": 100, "baseline_total_cpu_ms": 100,
+             "qvm_cpu_ms_excluded": 9999}))
+        m = measure(tmp)
+        self.assertEqual(m["measured_pct"], 50.0)
+        self.assertEqual(m["perf_ratio"], 1.3)  # slowness visible here
+        self.assertAlmostEqual(m["ours_share_pct"], 61.538, places=2)
+        rows = [{"attempt_id": "a1", "recorded_at": "t",
+                 "proxy_pct": m["proxy_pct"], "measured_pct": 50.0}]
+        write_chart(rows, tmp / "p.csv", tmp / "p.svg")
+        self.assertIn("50.0", (tmp / "p.csv").read_text())
+        self.assertIn("<svg", (tmp / "p.svg").read_text())

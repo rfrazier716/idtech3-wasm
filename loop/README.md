@@ -19,6 +19,7 @@ python3 -m loop run-once --agent agy      # Antigravity/Neon headless
 python3 -m loop run-once --agent claude   # Claude Code, Opus
 python3 -m loop run-once --agent claude --task "QVM interpreter slice"
 python3 -m loop status
+python3 -m loop progress                  # ours-vs-legacy trend + chart
 python3 -m loop history [--attempt <id>]
 python3 -m loop evaluate                  # gate current branch vs main
 python3 -m unittest discover loop/tests -v
@@ -110,3 +111,39 @@ and says so; the gate still runs.
 
 Agent timeout 1800s, per-eval-step timeout 900s (config). Python
 stdlib only; no new dependencies.
+
+## Progress metric: percentage of the engine that is ours
+
+Headline: legacy engine execution eliminated vs the fixed
+all-legacy baseline, climbing per merged attempt. Two numbers,
+never conflated (full rationale in `loop/progress.py`):
+
+- **Measured** (the real metric, once instrumented): legacy
+  elimination against a **fixed baseline**,
+  `progress% = 100 * (1 - legacy_cpu_now / legacy_cpu_baseline)`,
+  same seeded demo both sides. Deliberately NOT share of current
+  CPU time: a moving denominator rewards inefficient new code
+  (slower Rust inflates its own share). Fixed-baseline progress
+  only rises when legacy code actually stops executing. Slowness
+  is reported separately as secondary diagnostics, never the
+  headline: ours/shim share of current CPU, and perf ratio
+  `total_time / baseline_total_time` (>1 means we made it slower).
+  Instruction counters follow the same logic (legacy instructions
+  now vs at baseline). Scope is engine-side execution only: QVM
+  guest bytecode (game/cgame/ui) excluded, it is content and stays
+  QVM by design; harness/web host code excluded too. Baseline is
+  recorded once from the all-legacy engine; rebaselining is a
+  deliberate documented event, never silent. An instrumented build
+  writes `harness/out/coverage.json`; until one does, measured is
+  null in the DB. Not estimated, not faked.
+- **Proxy** (today): static LOC share over the same scope,
+  `engine/code/**/*.{c,h}` legacy vs `rust/**/*.rs` ours plus
+  shim (`binder/**/*.rs` + `idtech3-wasm:`-marked patch lines).
+  LOC is a weak stand-in for execution (hot loops vs cold init),
+  always labeled proxy. Baseline: ~0% ours.
+
+Every attempt records both in the DB `progress` table and in its
+committed summary; `python3 -m loop progress` prints the trend and
+regenerates gitignored `loop/progress.csv` + `loop/progress.svg`
+(dashed = proxy, solid = measured). Chart files are generated, not
+committed, so they never make a no-op attempt look substantive.

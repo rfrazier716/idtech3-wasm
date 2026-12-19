@@ -54,6 +54,17 @@ CREATE TABLE IF NOT EXISTS evaluations (
     output_tail TEXT,
     started_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS progress (
+    id INTEGER PRIMARY KEY,
+    attempt_id TEXT NOT NULL REFERENCES attempts(id),
+    measured_pct REAL,  -- legacy elimination vs fixed baseline; null until instrumented
+    ours_share_pct REAL,           -- secondary diagnostic, gameable, never headline
+    perf_ratio REAL,               -- total/baseline total; >1 = slower
+    proxy_pct REAL NOT NULL,       -- static LOC share, always labeled proxy
+    legacy_loc INTEGER, ours_loc INTEGER, shim_loc INTEGER,
+    method TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     attempt_id TEXT NOT NULL REFERENCES attempts(id),
@@ -76,6 +87,10 @@ class DB:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(progress)")}
+        for col in ("ours_share_pct", "perf_ratio"):
+            if col not in cols:
+                self.conn.execute(f"ALTER TABLE progress ADD COLUMN {col} REAL")
         self.conn.commit()
 
     def close(self):
@@ -143,6 +158,23 @@ class DB:
             (attempt_id, step, status, exit_code, duration_s,
              (output_tail or "")[-4000:], now()))
         self.conn.commit()
+
+    def record_progress(self, attempt_id, m: dict):
+        self.conn.execute(
+            "INSERT INTO progress(attempt_id, measured_pct, ours_share_pct,"
+            " perf_ratio, proxy_pct, legacy_loc, ours_loc, shim_loc,"
+            " method, recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (attempt_id, m["measured_pct"], m.get("ours_share_pct"),
+             m.get("perf_ratio"), m["proxy_pct"], m["legacy_loc"],
+             m["ours_loc"], m["shim_loc"], m["method"], now()))
+        self.conn.commit()
+
+    def progress_rows(self):
+        return [dict(r) for r in self.conn.execute(
+            "SELECT p.attempt_id, p.recorded_at, p.measured_pct,"
+            " p.ours_share_pct, p.perf_ratio,"
+            " p.proxy_pct, p.method, a.state FROM progress p"
+            " JOIN attempts a ON a.id=p.attempt_id ORDER BY p.id")]
 
     # -- queries -----------------------------------------------------------
     def history(self, limit=20):

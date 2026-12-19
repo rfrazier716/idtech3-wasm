@@ -67,6 +67,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Eval loop: one iteration (dry-run / agy / claude) | `python3 -m loop run-once --agent dry-run` |
 | Eval loop: status / history | `python3 -m loop status` / `python3 -m loop history` |
 | Eval loop: gate current branch vs main | `python3 -m loop evaluate` |
+| Eval loop: ours-vs-legacy progress trend/chart | `python3 -m loop progress` |
 | Eval loop tests | `python3 -m unittest discover loop/tests -v` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 

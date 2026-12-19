@@ -18,6 +18,7 @@ from pathlib import Path
 from .db import DB, now
 from .evaluate import evaluate, snapshot_baseline_dist, substantive_files
 from .gitutil import current_branch, git, head_sha, is_dirty, slugify
+from .progress import measure, write_chart
 from .state import State
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,13 +70,26 @@ def render_prompt(attempt_id, branch, baseline_sha, task_hint):
 
 
 def write_summary(attempt_id, branch, baseline_sha, agent, task,
-                  agent_exit, eval_rows, outcome):
+                  agent_exit, eval_rows, outcome, progress=None):
     lines = [f"# Attempt {attempt_id}", "",
              f"- Branch: `{branch}`",
              f"- Baseline: `{baseline_sha[:12]}`",
              f"- Agent: {agent} (exit {agent_exit})",
              f"- Outcome: {outcome}",
              f"- Finished: {now()}", ""]
+    if progress:
+        measured = (f"{progress['measured_pct']}% legacy execution "
+                    f"eliminated vs fixed baseline (ours share "
+                    f"{progress.get('ours_share_pct')}%, perf ratio "
+                    f"{progress.get('perf_ratio')})"
+                    if progress["measured_pct"] is not None
+                    else "legacy elimination: not instrumented yet")
+        lines += [f"Progress (ours vs legacy C): {measured}; "
+                  f"{progress['proxy_pct']}% static LOC proxy "
+                  f"(ours {progress['ours_loc']} + shim "
+                  f"{progress['shim_loc']} vs legacy "
+                  f"{progress['legacy_loc']} LOC; QVM guest excluded). "
+                  "See loop/README.md 'Progress metric'.", ""]
     if task:
         lines += [f"## Task: {task.get('title', '(untitled)')}", "",
                   f"Behavior: {task.get('behavior', '?')}", "",
@@ -192,13 +206,17 @@ def run_once(agent="dry-run", task_hint=None, cfg=None, push=None) -> dict:
         # Independent gate.
         db.transition(attempt_id, State.EVALUATING)
         passed = evaluate(ROOT, db, attempt_id, baseline_sha, cfg, log_dir)
+        progress = measure(ROOT)
+        db.record_progress(attempt_id, progress)
+        print(f"  progress: proxy {progress['proxy_pct']}% ours "
+              f"(measured: {progress['measured_pct']})")
         detail = db.attempt_detail(attempt_id)
 
         if not passed:
             outcome = "eval_failed"
             db.transition(attempt_id, State.EVAL_FAILED)
             write_summary(attempt_id, branch, baseline_sha, agent, task,
-                          agent_exit, detail["evaluations"], outcome)
+                          agent_exit, detail["evaluations"], outcome, progress)
             _commit_summary(attempt_id)
             db.transition(attempt_id, State.KEPT_BRANCH, outcome)
         elif not substantive:
@@ -207,13 +225,14 @@ def run_once(agent="dry-run", task_hint=None, cfg=None, push=None) -> dict:
             write_summary(attempt_id, branch, baseline_sha, agent, task,
                           agent_exit, detail["evaluations"],
                           "noop (gate passed, no substantive change, "
-                          "nothing to merge)")
+                          "nothing to merge)", progress)
             _commit_summary(attempt_id)
             db.transition(attempt_id, State.NOOP, outcome)
         else:
             db.transition(attempt_id, State.EVAL_PASSED)
             write_summary(attempt_id, branch, baseline_sha, agent, task,
-                          agent_exit, detail["evaluations"], "merged")
+                          agent_exit, detail["evaluations"], "merged",
+                          progress)
             _commit_summary(attempt_id)
             db.transition(attempt_id, State.MERGING)
             git(ROOT, "checkout", main)
@@ -234,6 +253,8 @@ def run_once(agent="dry-run", task_hint=None, cfg=None, push=None) -> dict:
                     print(f"  merged to {main} and pushed")
                 else:
                     print(f"  merged to {main} (push disabled)")
+        write_chart(db.progress_rows(), LOOP_DIR / "progress.csv",
+                    LOOP_DIR / "progress.svg")
         db.update_attempt(attempt_id, finished_at=now(),
                           head_sha=head_sha(ROOT))
         return {"attempt_id": attempt_id, "branch": branch,
