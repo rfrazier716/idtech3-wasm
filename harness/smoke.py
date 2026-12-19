@@ -76,7 +76,8 @@ def nonblack_fraction(path: Path) -> float:
     return sum(1 for v in px if v > 16) / len(px)
 
 
-def run_engine(args, cmds, dist, stop_when=None, extra_files=None):
+def run_engine(args, cmds, dist, stop_when=None, extra_files=None,
+               memfs_out=None):
     """Boot engine in browser host, return (console_lines, {shot_name: bytes}).
     stop_when(console, shot_names) -> bool ends polling early."""
     url_args = "%20".join(c.replace("+", "%2b").replace(" ", "%20") for c in cmds)
@@ -151,6 +152,12 @@ def run_engine(args, cmds, dist, stop_when=None, extra_files=None):
                 if any("ERROR:" in line or "CONTEXT_LOST" in line
                        for line in console):
                     break
+            for memfs_path in (memfs_out or {}):
+                try:
+                    b64 = page.evaluate(READ_FILE_JS, memfs_path)
+                    memfs_out[memfs_path] = base64.b64decode(b64)
+                except Exception:
+                    pass
             for memfs_path, _size in shots:
                 try:
                     b64 = page.evaluate(READ_FILE_JS, memfs_path)

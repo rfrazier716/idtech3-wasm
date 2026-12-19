@@ -67,6 +67,13 @@ static void Harness_SoundEvent( const char *kind, int ent, int channel,
 		kind, harnessFrame, cl.serverTime, ent, channel, file );
 }
 
+// idtech3-wasm: profile build only. Weak so normal build links
+// without harness/profile_hook.c; profile build dumps deterministic
+// per-function call counts at each ledger sample frame.
+// Weak stub, overridden by harness/profile_hook.c in profile build.
+// (Address-of-weak check is unreliable in wasm: table index can be 0.)
+__attribute__((weak)) void harness_profile_dump( int frame ) { (void)frame; }
+
 static void Harness_StateSample( void ) {
 	playerState_t *ps = &cl.snap.ps;
 	int i;
@@ -97,6 +104,7 @@ static void Harness_StateSample( void ) {
 			(int)es->pos.trType, es->weapon, es->modelindex, es->event );
 	}
 	Com_Printf( "]}\n" );
+	harness_profile_dump( harnessFrame );
 }
 
 extern qboolean loadCamera(const char *name);

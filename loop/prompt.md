@@ -29,12 +29,38 @@ session. Prefer the earliest unsubstituted behavior in the
 substitution order unless a smaller enabling step clearly unblocks
 it. Do not start a second behavior.
 
+## Prioritization: cost and complexity, with a guardrail
+
+Progress is measured as legacy executed instructions eliminated vs
+the fixed baseline (loop/README.md). The most expensive legacy
+functions right now:
+
+{top_legacy_functions}
+
+Use cost to prioritize, and complexity/validation risk from the
+behavior tree's substitution order: a behavior that is both
+expensive and hard to validate deserves earlier attention than its
+boundary cleanliness alone suggests, and vice versa. But
+expensive-first does NOT override behavior-by-behavior,
+narrow-boundary-first steering: a hot function inside an entangled
+behavior is not automatically first. If the top-cost function sits
+inside a behavior whose binder seam is not ready, pick the
+enabling slice that makes it substitutable, and say so.
+
 Before coding, write `loop/attempts/task.json` (uncommitted; the
 loop reads and removes it) with:
 
 ```json
-{"title": "...", "behavior": "...", "rationale": "why this, why now, why this size"}
+{"title": "...", "behavior": "...",
+ "rationale": "justify the pick citing executed-instruction cost, complexity/validation risk, and boundary cleanliness",
+ "predicted_progress_delta_pct": 0.0}
 ```
+
+`predicted_progress_delta_pct` is your honest estimate of legacy
+executed instructions this attempt eliminates, as a percentage of
+the baseline total. The loop records it and compares predicted vs
+actual after evaluation; calibration over attempts is itself a
+signal, so do not sandbag or inflate.
 
 ## Steering rules (non-negotiable)
 

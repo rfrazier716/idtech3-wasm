@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     title TEXT,
     behavior TEXT,
     rationale TEXT,
+    predicted_delta_pct REAL,
     status TEXT NOT NULL DEFAULT 'picked'
 );
 CREATE TABLE IF NOT EXISTS evaluations (
@@ -91,6 +92,10 @@ class DB:
         for col in ("ours_share_pct", "perf_ratio"):
             if col not in cols:
                 self.conn.execute(f"ALTER TABLE progress ADD COLUMN {col} REAL")
+        tcols = {r[1] for r in self.conn.execute("PRAGMA table_info(tasks)")}
+        if "predicted_delta_pct" not in tcols:
+            self.conn.execute(
+                "ALTER TABLE tasks ADD COLUMN predicted_delta_pct REAL")
         self.conn.commit()
 
     def close(self):
@@ -143,10 +148,12 @@ class DB:
         self.conn.commit()
 
     # -- tasks / evaluations ---------------------------------------------
-    def record_task(self, attempt_id, title, behavior, rationale):
+    def record_task(self, attempt_id, title, behavior, rationale,
+                    predicted_delta_pct=None):
         self.conn.execute(
-            "INSERT INTO tasks(attempt_id, title, behavior, rationale)"
-            " VALUES (?,?,?,?)", (attempt_id, title, behavior, rationale))
+            "INSERT INTO tasks(attempt_id, title, behavior, rationale,"
+            " predicted_delta_pct) VALUES (?,?,?,?,?)",
+            (attempt_id, title, behavior, rationale, predicted_delta_pct))
         self.update_attempt(attempt_id, task_title=title, behavior=behavior)
         self.conn.commit()
 

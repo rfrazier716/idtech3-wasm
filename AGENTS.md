@@ -69,6 +69,9 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Eval loop: gate current branch vs main | `python3 -m loop evaluate` |
 | Eval loop: ours-vs-legacy progress trend/chart | `python3 -m loop progress` |
 | Eval loop tests | `python3 -m unittest discover loop/tests -v` |
+| Profile build (PGO counters) -> `dist-profile/` | `source ~/workspace/emsdk/emsdk_env.sh && ./tools/build-profile.sh` |
+| Measure executed-instruction progress | `.venv/bin/python tools/profile.py run --repeat 2 --samples 10` |
+| Freeze/rebaseline progress baseline (deliberate) | `.venv/bin/python tools/profile.py run --samples 10 --freeze-baseline` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 
 `--demo` takes a demo name in the loaded pack (default

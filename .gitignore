@@ -14,3 +14,7 @@ loop/.lock
 loop/.baseline-dist/
 loop/progress.csv
 loop/progress.svg
+
+build-profile/
+dist-profile/
+build-profile-hook.o

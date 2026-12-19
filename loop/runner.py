@@ -57,6 +57,17 @@ def render_prompt(attempt_id, branch, baseline_sha, task_hint):
     proposals = sorted((ROOT / "docs").glob("architecture-proposal*.md"))
     prop = "\n".join(f"- `{p.relative_to(ROOT)}` (architecture proposal)"
                      for p in proposals)
+    baseline_file = LOOP_DIR / "profile-baseline.json"
+    if baseline_file.exists():
+        top = json.loads(baseline_file.read_text()).get("top", [])[:15]
+        top_text = "\n".join(
+            f"- {t['share_pct']:.2f}% of legacy executed instructions: "
+            f"`{t['name']}` (calls={t['calls']:,}, "
+            f"static weight={t['weight']})" for t in top)
+    else:
+        top_text = ("- (no profile baseline yet; run "
+                    "tools/build-profile.sh + tools/profile.py run "
+                    "--freeze-baseline)")
     hint = (f"The task for this iteration is: {task_hint}"
             if task_hint else
             "No task was assigned; choosing it is part of your job.")
@@ -66,7 +77,8 @@ def render_prompt(attempt_id, branch, baseline_sha, task_hint):
                 .replace("{baseline_sha}", baseline_sha[:12])
                 .replace("{architecture_proposals}",
                          prop or "- (no architecture proposal yet)")
-                .replace("{task_hint}", hint))
+                .replace("{task_hint}", hint)
+                .replace("{top_legacy_functions}", top_text))
 
 
 def write_summary(attempt_id, branch, baseline_sha, agent, task,
@@ -94,6 +106,14 @@ def write_summary(attempt_id, branch, baseline_sha, agent, task,
         lines += [f"## Task: {task.get('title', '(untitled)')}", "",
                   f"Behavior: {task.get('behavior', '?')}", "",
                   task.get("rationale", ""), ""]
+        pred = task.get("predicted_progress_delta_pct")
+        if pred is not None:
+            actual = (progress or {}).get("measured_pct")
+            lines += [f"Predicted progress delta: {pred}% legacy "
+                      f"eliminated. Actual measured: "
+                      f"{actual if actual is not None else 'not instrumented this run'}"
+                      + (f" (error {actual - pred:+.3f} pts)"
+                         if actual is not None else ""), ""]
     lines += ["## Evaluation (independent gate)", "",
               "| Step | Status | Exit | Seconds |", "|---|---|---|---|"]
     for r in eval_rows:
@@ -184,7 +204,8 @@ def run_once(agent="dry-run", task_hint=None, cfg=None, push=None) -> dict:
             try:
                 task = json.loads(task_file.read_text())
                 db.record_task(attempt_id, task.get("title"),
-                               task.get("behavior"), task.get("rationale"))
+                               task.get("behavior"), task.get("rationale"),
+                               task.get("predicted_progress_delta_pct"))
             except (ValueError, AttributeError):
                 task = None
             task_file.unlink()

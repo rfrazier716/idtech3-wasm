@@ -118,24 +118,51 @@ Headline: legacy engine execution eliminated vs the fixed
 all-legacy baseline, climbing per merged attempt. Two numbers,
 never conflated (full rationale in `loop/progress.py`):
 
-- **Measured** (the real metric, once instrumented): legacy
-  elimination against a **fixed baseline**,
-  `progress% = 100 * (1 - legacy_cpu_now / legacy_cpu_baseline)`,
-  same seeded demo both sides. Deliberately NOT share of current
-  CPU time: a moving denominator rewards inefficient new code
-  (slower Rust inflates its own share). Fixed-baseline progress
-  only rises when legacy code actually stops executing. Slowness
-  is reported separately as secondary diagnostics, never the
-  headline: ours/shim share of current CPU, and perf ratio
-  `total_time / baseline_total_time` (>1 means we made it slower).
-  Instruction counters follow the same logic (legacy instructions
-  now vs at baseline). Scope is engine-side execution only: QVM
-  guest bytecode (game/cgame/ui) excluded, it is content and stays
-  QVM by design; harness/web host code excluded too. Baseline is
-  recorded once from the all-legacy engine; rebaselining is a
-  deliberate documented event, never silent. An instrumented build
-  writes `harness/out/coverage.json`; until one does, measured is
-  null in the DB. Not estimated, not faked.
+- **Measured** (the real metric): legacy elimination against a
+  **fixed baseline**, in **deterministic executed instructions**,
+  not walltime:
+  `progress% = 100 * (1 - legacy_executed_now / legacy_executed_baseline)`,
+  same seeded demo both sides. Two reasons. (1) Incentives: share
+  of current CPU time has a moving denominator and rewards
+  inefficient new code (slower Rust inflates its own share);
+  fixed-baseline progress only rises when legacy code actually
+  stops executing. (2) Repeatability: walltime varies run to run
+  with machine load; instruction/call counters on a seeded demo
+  are identical across runs. Walltime survives only as a secondary
+  perf ratio (`total_time / baseline_total_time`, median of
+  repeats, >1 = slower), alongside ours/shim share of current
+  execution. Neither is ever the headline.
+  Measurement path (implemented and proven,
+  `tools/build-profile.sh` + `tools/profile.py`): profile build
+  with LLVM PGO counters (`-fprofile-instr-generate`; the first
+  attempt, `-finstrument-functions`, made the engine idle after
+  init), per-function entry counters dumped in-engine at a
+  deterministic ledger sample frame (`harness/profile_hook.c`),
+  executed instructions estimated as
+  sum(entry_count x static instruction count) with frozen
+  per-function weights from the profile wasm. Baseline frozen
+  2026-12-19: 445,505,836 estimated legacy executed instructions,
+  19,019,162 calls, seeded demo `demo088-test1` seed 1337,
+  10 samples; two runs produced identical entry counts
+  (repeatability proven), progress vs baseline 0.000%, ours 0%.
+  Top legacy cost is renderer submission (RB_AddQuadStampExt
+  17.8%, ComputeTexMods 14.7%, GLSL_SetUniformInt 10.4%).
+  Inlined functions have no standalone body and are excluded from
+  the sum (their instructions are inside callers' weights;
+  excluding avoids double counting), so call counts include
+  ~17M inlined-helper calls the executed sum does not itemize.
+  Honest limits: this is not a basic-block counter; loop trip
+  counts inside a function are weighted by static size, so a
+  function with a hot inner loop is underweighted relative to
+  true executed instructions. It is deterministic, repeatable,
+  and monotone in the right direction; treat the third decimal
+  as noise. Per-function call counts are recorded as diagnostics
+  and feed task prioritization (below). Scope is engine-side
+  execution only: QVM guest bytecode (game/cgame/ui) excluded, it
+  is content and stays QVM by design; harness/web host code
+  excluded too. Baseline (`loop/profile-baseline.json`, committed)
+  is frozen once from the all-legacy engine; rebaselining is a
+  deliberate documented event, never silent.
 - **Proxy** (today): static LOC share over the same scope,
   `engine/code/**/*.{c,h}` legacy vs `rust/**/*.rs` ours plus
   shim (`binder/**/*.rs` + `idtech3-wasm:`-marked patch lines).
@@ -147,3 +174,17 @@ committed summary; `python3 -m loop progress` prints the trend and
 regenerates gitignored `loop/progress.csv` + `loop/progress.svg`
 (dashed = proxy, solid = measured). Chart files are generated, not
 committed, so they never make a no-op attempt look substantive.
+
+## Prioritization and predicted vs actual
+
+The agent prompt injects the top legacy functions by
+executed-instruction cost from `loop/profile-baseline.json`.
+Cost plus complexity/validation risk (behavior-tree substitution
+order) guides the pick, under a guardrail: expensive-first does
+not override behavior-by-behavior, narrow-boundary-first steering.
+A hot function inside an entangled behavior is not automatically
+first; the enabling slice that makes it substitutable may be.
+The agent must justify its pick citing cost, complexity, and
+boundary cleanliness, and record `predicted_progress_delta_pct`
+in task.json. The loop stores the prediction and the summary
+compares predicted vs actual measured delta after evaluation.
