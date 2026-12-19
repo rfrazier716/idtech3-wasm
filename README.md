@@ -1,56 +1,144 @@
 # idtech3-wasm
 
-A tight WebAssembly port of the idTech3 engine (ioquake3), built as a
-standalone runtime that content packs load into: QVM game modules plus
-pk3 assets. One engine build, many shooters.
+**Building a Rust-compatible QVM engine**: a Rust rewrite of the
+id Tech 3 engine (starting from [ioquake3](https://ioquake3.org/))
+that respects the QVM ABI, so existing QVM game modules (game /
+cgame / ui) and pk3 content packs run unmodified on the new engine.
+Backwards-compatible core, opt-in extensions (higher entity caps,
+swappable physics, extra syscalls via capability negotiation) for
+new content packs. One engine build, many shooters.
 
-Long term, the engine is reimplemented piece by piece in Rust behind the
-same QVM trap interface (strangler fig), validated continuously against
-the original engine with an event-ledger harness. Backwards compatible
-core, opt-in extensions (higher entity caps, swappable physics) for new
-content packs.
+**End goal: runs in WebAssembly with zero external dependencies.**
+A self-contained Wasm module plus a small JS embedding API (canvas,
+input, pk3 loading, datagram transport callback) — no external
+runtime dependencies, no server required. Game assets are never
+bundled: they are user-supplied or fetched separately (OpenArena's
+free assets are the default pack), loaded lazily on demand rather
+than preloaded.
 
-This repo is developed separately from the LAN portal that will consume
-it. The contract is a small JS embedding API: canvas, input, pk3
-loading, and a datagram transport callback.
+The rewrite is a strangler fig, behavior by behavior, not a
+function-by-function port: the C engine is the spec, and each Rust
+subsystem must prove semantic equivalence against it in the
+validation harness before it replaces the original. See
+[docs/behavior-tree.md](docs/behavior-tree.md) for the steering
+contract and substitution order.
+
+![Seeded demo playback, in-engine screenshot from the harness](docs/images/seeded-playback.jpg)
+
+*OpenArena demo playback in the Wasm engine, captured in-engine by
+the seeded-playback harness (frame 300 of demo088-test1).*
 
 ## Status
 
-Phase 0: original engine in Wasm, playable, with a repeatable
-validation harness. See [docs/plan.md](docs/plan.md).
+Phase 0: original ioquake3 engine in Wasm (Emscripten, WebGL2),
+booting OpenArena headless and in browser, with a repeatable
+validation harness. Verified 2026-12-19, locally and in CI:
+
+- Menu / map / timedemo smoke: boot, load map, play demo, capture
+  in-engine screenshot, verify non-black.
+- Seeded deterministic playback: two runs of the bundled demo,
+  seed 1337, 600 frames — 4,228 ledger events each (20 state
+  snapshots, 4,208 sound events), **0 ledger differences**, all 20
+  screenshot pairs identical (mean|diff| 0.000).
+
+Next: ledger streams from real matches (usercmds/network), then
+Rust substitution starting with the QVM interpreter. See
+[docs/plan.md](docs/plan.md).
+
+## Harness design
+
+Q3 funnels everything through narrow streams — sysEvents, usercmds,
+snapshots, trap calls — so the harness generalizes demos into an
+**event ledger**: record events at boundaries on the reference
+engine, replay into any implementation, compare observable
+behavior. Equivalence is semantic, never structural checksums
+(those would lock in legacy data models):
+
+1. **VM execution: exact** — same trap calls, order, arguments.
+2. **Simulation state: semantic with tolerance** — entities by
+   stable ID, position/velocity/health/team/weapon/score/time;
+   discrete exact, continuous within tolerance. Storage layout
+   (ECS or anything else) is free.
+3. **Rendering: perceptual** — screenshot diffs with tolerance.
+4. **Protocol: semantic** — decoded snapshot state, not wire bytes.
+
+Seeded playback pins determinism: `timedemo` + `fixedtime 50`
+(frame stepping, virtualized clock), `harness_seed` (engine RNG
+pinned and reseeded at playback start), `harness_ledger` (state
+snapshot + screenshot every 30 frames, sound events tapped at the
+cgame trap layer with resolved filenames). The demo is pluggable —
+a name in the loaded pack or a path to a `.dm_68`/`.dm_71` file:
+
+```bash
+# Self-check: same build twice, diff ledgers + screenshots
+.venv/bin/python harness/smoke.py --seeded-playback --seed 1337 --samples 20
+
+# Record a golden ledger
+.venv/bin/python harness/playback.py record --demo demo088-test1 \
+    --seed 1337 --samples 20 --out harness/out/golden
+
+# Compare two builds (e.g. main vs branch), same demo + seed
+.venv/bin/python harness/playback.py compare --demo demo088-test1 \
+    --seed 1337 --baseline-dist dist-main --candidate-dist dist \
+    --out harness/out/compare
+
+# Diff two recorded ledgers
+.venv/bin/python harness/playback.py compare-ledgers \
+    harness/out/golden harness/out/compare/candidate
+```
+
+Full design, what is pinned, and remaining nondeterminism:
+[docs/harness.md](docs/harness.md). Harness browser is
+Firefox/llvmpipe (Chromium's SwiftShader segfaults on this engine;
+Playwright is only the browser host, screenshots are in-engine) —
+see [harness/README.md](harness/README.md).
+
+![Demo playback, frame 600](docs/images/demo-playback.jpg)
+
+## Quickstart
+
+```bash
+./tools/setup.sh                     # emsdk 6.0.12 + venv + Firefox
+source ~/workspace/emsdk/emsdk_env.sh # or your emsdk checkout
+./tools/build.sh                     # engine -> dist/ (ioquake3.wasm ~2.3MB)
+./tools/fetch-assets.sh              # OpenArena 0.8.8 -> dist/baseoa/
+python3 tools/make-harness-pack.py   # minimal ~26MB harness pack
+python3 -m http.server -d dist 8000  # open http://localhost:8000/
+.venv/bin/python harness/smoke.py    # headless smoke test
+```
+
+This repo is developed standalone; the LAN portal that will consume
+it pulls it in later through the JS embedding API.
 
 ## Layout
 
-- `engine/` — ioquake3, squashed git subtree (upstream patches marked)
+- `engine/` — ioquake3, squashed git subtree (our patches marked
+  `idtech3-wasm:` so upstream merges stay clean)
 - `web/` — embedding page and JS API
-- `harness/` — event ledger, replay, equivalence checks
-- `docs/` — plan, architecture, harness design
-- `tools/` — build and test scripts
-
-## Licensing
-
-Engine is GPL (ioquake3). Game data is not in this repo; OpenArena's
-free assets are the default content pack.
+- `harness/` — event ledger, seeded playback, equivalence checks
+- `docs/` — plan, architecture, behavior tree, harness design
+- `tools/` — build, asset fetch, harness pack, asset guard
 
 ## Assets (never committed)
 
-This repository is code only: no pk3s, zips, bundles, or large asset
-files. A pre-commit hook enforces it (`tools/check-no-assets.sh`):
+This repository is code only: no pk3s, zips, bundles, or large
+files (small documentation screenshots under `docs/images/`,
+≤256KB, are the one exception). A pre-commit hook plus CI enforce
+it (`tools/check-no-assets.sh`):
 
 ```bash
 git config core.hooksPath .githooks
 ```
 
-Game data is fetched at build/serve time into gitignored `dist/`:
-
-```bash
-./tools/fetch-assets.sh          # OpenArena 0.8.8 (free assets,
-                                 # sha256-verified) -> dist/baseoa/
-python3 tools/make-harness-pack.py   # minimal ~23MB harness pack
-```
-
+Game data is fetched at build/serve time into gitignored `dist/`.
 The full OpenArena set is ~366MB; the harness pack extracts only
-QVMs, one map plus its shader/texture dependency closure, menu/gfx
-basics, and the demo file (~23MB). For gameplay the direction is
-lazy loading (IDBFS cache + fetch-on-demand per map/pack, like the
-Generals portal port), not a half-gig preload before boot.
+QVMs, maps plus their shader/texture dependency closure, menu/gfx
+basics, and the demo file (~26MB). For gameplay the direction is
+lazy loading (IDBFS cache + fetch-on-demand per map/pack), not a
+half-gig preload before boot. Demo files for goldens are likewise
+sourced externally, never committed.
+
+## Licensing
+
+Engine is GPL (ioquake3 / id Tech 3). Game data is not in this
+repo; OpenArena assets are free and fetched separately.
