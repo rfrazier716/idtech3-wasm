@@ -20,6 +20,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 #include "vm_local.h"
+// idtech3-wasm: Phase 2.3 QVM trap transcript recorder
+#include "vm_transcript.h"
 
 //#define	DEBUG_VM
 #ifdef DEBUG_VM
@@ -508,10 +510,24 @@ nextInstruction2:
 						for (i = 0; i < ARRAY_LEN(argarr); ++i) {
 							argarr[i] = *(++imagePtr);
 						}
-						r = vm->systemCall( argarr );
+						// idtech3-wasm: trap transcript hook
+						if ( vmTranscriptActive ) {
+							VM_Transcript_BeforeTrap( vm, argarr );
+							r = vm->systemCall( argarr );
+							VM_Transcript_AfterTrap( vm, argarr, r );
+						} else {
+							r = vm->systemCall( argarr );
+						}
 					} else {
 						intptr_t* argptr = (intptr_t *)&image[ programStack + 4 ];
-						r = vm->systemCall( argptr );
+						// idtech3-wasm: trap transcript hook
+						if ( vmTranscriptActive ) {
+							VM_Transcript_BeforeTrap( vm, argptr );
+							r = vm->systemCall( argptr );
+							VM_Transcript_AfterTrap( vm, argptr, r );
+						} else {
+							r = vm->systemCall( argptr );
+						}
 					}
 				}
 

@@ -34,6 +34,8 @@ and one exported function: Perform
 */
 
 #include "vm_local.h"
+// idtech3-wasm: Phase 2.3 QVM trap transcript recorder
+#include "vm_transcript.h"
 
 
 vm_t	*currentVM = NULL;
@@ -562,6 +564,11 @@ vm_t *VM_Restart(vm_t *vm, qboolean unpure)
 	// free the original file
 	FS_FreeFile(header);
 
+	// idtech3-wasm: record VM restart
+	if ( vmTranscriptActive ) {
+		VM_Transcript_OnLoad( vm, qtrue );
+	}
+
 	return vm;
 }
 
@@ -683,6 +690,11 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 
 	Com_Printf("%s loaded in %d bytes on the hunk\n", module, remaining - Hunk_MemoryRemaining());
 
+	// idtech3-wasm: record VM load
+	if ( vmTranscriptActive ) {
+		VM_Transcript_OnLoad( vm, qfalse );
+	}
+
 	return vm;
 }
 
@@ -708,6 +720,11 @@ void VM_Free( vm_t *vm ) {
 
 	if(vm->destroy)
 		vm->destroy(vm);
+
+	// idtech3-wasm: record VM unload
+	if ( vmTranscriptActive ) {
+		VM_Transcript_OnFree( vm );
+	}
 
 	if ( vm->dllHandle ) {
 		Sys_UnloadDll( vm->dllHandle );
@@ -857,12 +874,23 @@ intptr_t QDECL VM_Call( vm_t *vm, int callnum, ... )
 			a.args[i] = va_arg(ap, int);
 		}
 		va_end(ap);
+		// idtech3-wasm: trap transcript enter/between-calls hook
+		if ( vmTranscriptActive ) {
+			int arity = VM_Transcript_ExportArity( vm, callnum );
+			for ( i = arity; i < (int)ARRAY_LEN( a.args ); i++ ) {
+				a.args[i] = 0;
+			}
+			VM_Transcript_BeforeCall( vm, callnum, a.args, arity );
+		}
 #ifdef HAVE_VM_COMPILED
 		if ( vm->compiled )
 			r = VM_CallCompiled( vm, &a.callnum );
 		else
 #endif
 			r = VM_CallInterpreted( vm, &a.callnum );
+		if ( vmTranscriptActive ) {
+			VM_Transcript_AfterCall( vm, callnum, r );
+		}
 #endif
 	}
 	--vm->callLevel;

@@ -1236,9 +1236,21 @@ static void IN_ProcessEvents( void )
 IN_Frame
 ===============
 */
+// idtech3-wasm: deterministic transcript virtual clock (off by default)
+extern int VM_Transcript_VClockActive( void );
 void IN_Frame( void )
 {
 	qboolean loading;
+
+	// idtech3-wasm: during deterministic transcript recording, drain browser
+	// SDL events without injecting asynchronous mouse/focus timing jitter.
+	if ( VM_Transcript_VClockActive() )
+	{
+		SDL_Event ev;
+		while ( SDL_PollEvent( &ev ) ) {}
+		in_eventTime = Sys_Milliseconds( );
+		return;
+	}
 
 	IN_JoyMove( );
 

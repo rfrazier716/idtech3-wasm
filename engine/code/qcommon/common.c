@@ -23,6 +23,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+// idtech3-wasm: Phase 2.3 QVM trap transcript & virtual clock
+#include "vm_transcript.h"
 #include <setjmp.h>
 #ifndef _WIN32
 #include <netinet/in.h>
@@ -732,10 +734,18 @@ int Com_RealTime(qtime_t *qtime) {
 	time_t t;
 	struct tm *tms;
 
-	t = time(NULL);
-	if (!qtime)
-		return t;
-	tms = localtime(&t);
+	// idtech3-wasm: deterministic wall-time during transcript recording
+	if ( VM_Transcript_VClockActive() ) {
+		t = (time_t)1700000000 + (time_t)( VM_Transcript_VClockMs() / 1000 );
+		if ( !qtime )
+			return (int)t;
+		tms = gmtime( &t );
+	} else {
+		t = time(NULL);
+		if (!qtime)
+			return t;
+		tms = localtime(&t);
+	}
 	if (tms) {
 		qtime->tm_sec = tms->tm_sec;
 		qtime->tm_min = tms->tm_min;
@@ -2718,8 +2728,13 @@ void Com_Init( char *commandLine ) {
 			Cvar_VariableIntegerValue( "harness_seed" ) );
 	}
 
+	// idtech3-wasm: Phase 2.3 QVM trap transcript & virtual clock
+	VM_Transcript_Init();
+
 	Com_InitZoneMemory();
 	Cmd_Init ();
+	// idtech3-wasm: register transcript/scripted-input cmds only if active
+	VM_Transcript_InitCommands();
 
 	// get the developer cvar set as early as possible
 	com_developer = Cvar_Get("developer", "0", CVAR_TEMP);
@@ -3127,6 +3142,10 @@ void Com_Frame( void ) {
 	// idtech3-wasm: harness UI stepping gate (see above).
 	if ( harnessStepBudget == 0 ) {
 		return;
+	}
+	// idtech3-wasm: advance deterministic transcript virtual clock once per frame.
+	if ( VM_Transcript_VClockActive() ) {
+		VM_Transcript_VClockTick();
 	}
 	// Budget is consumed per rendered demo frame in
 	// CL_CGameRendering, not per Com_Frame: a Com_Frame that does
@@ -3635,6 +3654,13 @@ fills string array with len random bytes, preferably from the OS randomizer
 void Com_RandomBytes( byte *string, int len )
 {
 	int i;
+
+	// idtech3-wasm: deterministic random bytes during transcript recording
+	if ( VM_Transcript_VClockActive() ) {
+		for ( i = 0; i < len; i++ )
+			string[i] = (unsigned char)( rand() % 256 );
+		return;
+	}
 
 	if( Sys_RandomBytes( string, len ) )
 		return;
