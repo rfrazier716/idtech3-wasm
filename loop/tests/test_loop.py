@@ -598,7 +598,9 @@ class UsageTest(unittest.TestCase):
                              p.get("placeholder", False), name)
         _, source = usage.estimate({"input_tokens": 1, "output_tokens": 1},
                                    "gemini-4-neon-xhigh", cfg["prices"])
-        self.assertEqual(source, "estimated-placeholder")
+        neon = cfg["prices"]["models"]["gemini-4-neon"]
+        self.assertEqual(source, "estimated-placeholder"
+                         if neon.get("placeholder") else "estimated")
 
 
 class RecordingTest(TempRepo):

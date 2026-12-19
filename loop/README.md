@@ -73,11 +73,13 @@ the totals.
 | `estimated` | Tokens x `prices` in `loop/config.json` (Antigravity reports tokens but no cost) |
 | `estimated-placeholder` | Same, but the price is a stand-in |
 
-**The prices in the config are placeholders** (`"source": "TODO
-verify"`), so estimated dollar amounts mean nothing yet; the token
-counts are real. After looking up a price, set `source` and `date` and
-remove `placeholder`. Recorded costs are not recalculated, but the
-tokens are in the DB.
+Prices in the config are standard-tier API list rates per 1M tokens,
+verified 2026-12-19, each with its source in `loop/config.json`:
+Gemini 4 Neon $3/$15 (cached input $0.15), Gemini Helium $1.50/$7.50
+(cached $0.075), Claude Opus 5.5 $4/$20 (cache read $0.20, 5-minute
+cache write $5). When a rate changes, update the entry's `source` and
+`date`. Recorded costs are not recalculated, but the tokens are in the
+DB.
 
 Tokens are normalized: input excludes cached tokens, output includes
 thinking. Antigravity does not document which of its counts overlap, so
