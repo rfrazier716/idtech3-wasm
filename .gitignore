@@ -1,0 +1,6 @@
+build/
+dist/
+*.pk3
+*.data
+node_modules/
+harness/out/
