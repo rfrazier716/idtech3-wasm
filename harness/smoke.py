@@ -15,11 +15,22 @@ a map before screenshotting, --timedemo for demo playback.
 
 Usage: .venv/bin/python harness/smoke.py [--full] [--map aggressor]
 Env: CHROME_HEADLESS_SHELL=/path/to/chrome-headless-shell
+
+Browser: Firefox on Mesa llvmpipe by default. Chromium's SwiftShader
+Vulkan segfaults (libvk_swiftshader, null deref) ~0.5s after menu
+init on this engine, in headless-shell and full Chrome, versions
+138-161, every ANGLE backend (all fall back to SwiftShader here);
+context is lost before any queued screenshot/map load completes.
+Firefox + llvmpipe renders correctly, including the second R_Init
+on map/demo load. Firefox needs a display for llvmpipe WebGL, so
+with no DISPLAY we re-exec under xvfb-run when available.
+--browser chromium keeps the old path for comparison.
 """
 import argparse
 import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -61,7 +72,7 @@ READ_FILE_JS = """async (path) => {
 def nonblack_fraction(path: Path) -> float:
     from PIL import Image
     img = Image.open(path).convert("L")
-    px = list(img.getdata())
+    px = img.tobytes()
     return sum(1 for v in px if v > 16) / len(px)
 
 
@@ -75,8 +86,18 @@ def main() -> int:
                     help="play demo088-test1 timedemo instead of menu/map")
     ap.add_argument("--wait-frames", type=int, default=240,
                     help="engine frames to wait before screenshot")
-    ap.add_argument("--timeout", type=int, default=90)
+    ap.add_argument("--timeout", type=int, default=180)
+    ap.add_argument("--browser", choices=["firefox", "chromium"],
+                    default=os.environ.get("HARNESS_BROWSER", "firefox"))
     args = ap.parse_args()
+    if (args.browser == "firefox" and not os.environ.get("DISPLAY")
+            and not os.environ.get("HARNESS_XVFB")
+            and shutil.which("xvfb-run")):
+        env = {**os.environ, "HARNESS_XVFB": "1"}
+        return subprocess.call(
+            ["xvfb-run", "-a", "-s", "-screen 0 1024x768x24",
+             sys.executable, str(Path(__file__).resolve())] + sys.argv[1:],
+            env=env)
     dist = Path(args.dist)
     OUT.mkdir(parents=True, exist_ok=True)
     if not (dist / "ioquake3.html").exists():
@@ -111,13 +132,23 @@ def main() -> int:
         console: list[str] = []
         shots: list = []
         with sync_playwright() as p:
-            browser = p.chromium.launch(
-                executable_path=os.environ.get("CHROME_HEADLESS_SHELL"),
-                args=["--use-gl=angle", "--use-angle=swiftshader",
-                      "--enable-unsafe-swiftshader", "--no-sandbox",
-                      "--autoplay-policy=no-user-gesture-required",
-                      "--disable-gpu-watchdog",
-                      "--disable-gpu-process-crash-limit"])
+            if args.browser == "firefox":
+                browser = p.firefox.launch(
+                    headless=False,
+                    env={**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1"},
+                    firefox_user_prefs={
+                        "webgl.force-enabled": True,
+                        "webgl.disabled": False,
+                        "gfx.webrender.software": True,
+                        "layers.acceleration.disabled": True})
+            else:
+                browser = p.chromium.launch(
+                    executable_path=os.environ.get("CHROME_HEADLESS_SHELL"),
+                    args=["--use-gl=angle", "--use-angle=swiftshader",
+                          "--enable-unsafe-swiftshader", "--no-sandbox",
+                          "--autoplay-policy=no-user-gesture-required",
+                          "--disable-gpu-watchdog",
+                          "--gpu-watchdog-timeout-seconds=120"])
             page = browser.new_page(viewport={"width": 800, "height": 600})
             page.on("console", lambda m: console.append(m.text))
             page.on("pageerror", lambda e: console.append(f"PAGEERROR: {e}"))
@@ -148,7 +179,8 @@ def main() -> int:
                     shots = []
                 if shots:
                     break
-                if any("ERROR:" in line for line in console):
+                if any("ERROR:" in line or "CONTEXT_LOST" in line
+                       for line in console):
                     break
             shot_path = None
             if shots:
@@ -169,7 +201,7 @@ def main() -> int:
             frac = nonblack_fraction(shot_path)
             print(f"screenshot: {shot_path} {shot_path.stat().st_size} bytes, "
                   f"non-black fraction {frac:.3f}")
-            ok = booted and frac > 0.05
+            ok = booted and frac > 0.01  # OA menu is mostly black (~4% lit)
         else:
             print("screenshot: none captured")
             ok = False

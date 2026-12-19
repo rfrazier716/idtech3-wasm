@@ -48,7 +48,8 @@ def read(idx, name: str) -> bytes | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--map", default="aggressor")
+    ap.add_argument("--map", action="append", dest="maps",
+                    help="map to include (repeatable); default aggressor + oa_shouse (demo088-test1 map)")
     ap.add_argument("--baseoa", default=str(ROOT / "dist" / "baseoa"))
     ap.add_argument("--out", default=str(ROOT / "dist" / "baseoa" / "harness.pk3"))
     args = ap.parse_args()
@@ -85,10 +86,12 @@ def main() -> int:
             keep.add(name)
         if "/" not in name and name.endswith(".cfg"):
             keep.add(name)
+    maps = args.maps or ["aggressor", "oa_shouse"]
     add("demos/demo088-test1.dm_71")
-    add(f"maps/{args.map}.bsp")
-    add(f"maps/{args.map}.aas")
-    add(f"levelshots/{args.map}.jpg")
+    for m in maps:
+        add(f"maps/{m}.bsp")
+        add(f"maps/{m}.aas")
+        add(f"levelshots/{m}.jpg")
     add_prefix("menu/art/")
     add_prefix("sound/feedback/")
     add_prefix("sound/misc/")
@@ -103,8 +106,10 @@ def main() -> int:
 
     # Dependency closure: shader names referenced by the BSP, then
     # texture paths referenced by those shaders.
-    bsp = read(idx, f"maps/{args.map}.bsp") or b""
-    bsp_strings = set(re.findall(rb"[a-z0-9_/.-]{3,}", bsp.lower()))
+    bsp_strings = set()
+    for m in maps:
+        bsp = read(idx, f"maps/{m}.bsp") or b""
+        bsp_strings |= set(re.findall(rb"[a-z0-9_/.-]{3,}", bsp.lower()))
     shader_text = ""
     for name in list(keep):
         if name.startswith("scripts/") and name.endswith(".shader"):

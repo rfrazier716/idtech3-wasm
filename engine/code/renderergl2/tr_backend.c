@@ -1825,6 +1825,11 @@ RB_ExecuteRenderCommands
 */
 void RB_ExecuteRenderCommands( const void *data ) {
 	int		t1, t2;
+	// idtech3-wasm: screenshot commands are queued from the console
+	// before the frame draws; on WebGL the drawing buffer is cleared
+	// after compositing, so executing in queue order reads black.
+	// Defer to just before swap buffers, after this frame's draws.
+	const void *pendingScreenshot = NULL;
 
 	t1 = ri.Milliseconds ();
 
@@ -1845,10 +1850,15 @@ void RB_ExecuteRenderCommands( const void *data ) {
 			data = RB_DrawBuffer( data );
 			break;
 		case RC_SWAP_BUFFERS:
+			if ( pendingScreenshot ) {
+				RB_TakeScreenshotCmd( pendingScreenshot );
+				pendingScreenshot = NULL;
+			}
 			data = RB_SwapBuffers( data );
 			break;
 		case RC_SCREENSHOT:
-			data = RB_TakeScreenshotCmd( data );
+			pendingScreenshot = data;
+			data = (const void *)( (const screenshotCommand_t *)data + 1 );
 			break;
 		case RC_VIDEOFRAME:
 			data = RB_TakeVideoFrameCmd( data );
@@ -1870,6 +1880,10 @@ void RB_ExecuteRenderCommands( const void *data ) {
 			break;
 		case RC_END_OF_LIST:
 		default:
+			if ( pendingScreenshot ) {
+				RB_TakeScreenshotCmd( pendingScreenshot );
+				pendingScreenshot = NULL;
+			}
 			// finish any 2D drawing if needed
 			if(tess.numIndexes)
 				RB_EndSurface();

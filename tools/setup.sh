@@ -15,10 +15,10 @@ fi
 
 python3 -m venv .venv
 .venv/bin/pip install -q playwright pillow
-# Headless Chromium for the harness. If the download dies mid-way,
-# re-run; or fetch the zip with curl -C - and point
-# CHROME_HEADLESS_SHELL at the extracted binary.
-.venv/bin/playwright install chromium-headless-shell || \
+# Firefox for the harness (Mesa llvmpipe WebGL; Chromium SwiftShader
+# segfaults on this engine, see harness/README.md). Needs xvfb +
+# mesa llvmpipe on the system: apt install xvfb libgl1-mesa-dri
+.venv/bin/playwright install firefox || \
     echo "playwright browser download failed; see harness/README.md" >&2
 
 echo
