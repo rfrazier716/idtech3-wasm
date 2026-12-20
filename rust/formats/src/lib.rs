@@ -1,0 +1,6 @@
+//! Readers for the file formats of content packs. They check sizes and
+//! borrow the file; what the records mean is up to their users.
+#![no_std]
+#![forbid(unsafe_code)]
+
+pub mod bsp;

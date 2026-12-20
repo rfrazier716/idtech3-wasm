@@ -1,0 +1,12 @@
+[package]
+name = "idt3-formats"
+version = "0.0.0"
+description = "Readers for the file formats of content packs"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "formats"
+
+[dependencies]

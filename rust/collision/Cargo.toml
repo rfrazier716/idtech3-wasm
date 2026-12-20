@@ -1,0 +1,13 @@
+[package]
+name = "idt3-collision"
+version = "0.0.0"
+description = "What is solid in a map, and what can be seen from where"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "collision"
+
+[dependencies]
+formats = { package = "idt3-formats", path = "../formats" }
