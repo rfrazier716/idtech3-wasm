@@ -65,10 +65,11 @@ playback compare in the gate (`demo088-test1`).
 |---|---|---|---|
 | Snapshot and usercmd coding | COMPARED | `snapshot-codec`, demo, `bot-match` | |
 | Scripted input to usercmd to server | COMPARED | `bot-match` (key commands) | Mouse, joystick, touch, key bindings |
-| Client prediction | PARTIAL, REPEATED | `bot-match`: view of every frame, cgame memory every second | A prediction miss; the predicted state by field |
+| Client prediction | PARTIAL, REPEATED | `bot-match`: view of every frame, cgame memory every second; `network-schedule`: prediction misses during impairment (`cg_showmiss 1`) and zero after queue drain | The predicted state by field |
 | Loopback without loss | REPEATED | `bot-match` | |
-| Loss, latency, reordering, duplicates, rate limits | UNKNOWN | | One lost packet is a negative test in `bot-match`, not a convergence test |
-| Fragments, reliable command overflow, timeouts | UNKNOWN | | |
+| Loss, latency, reordering, duplicates (loopback) | COMPARED (vs server at `snapTime` and lossless ref), REPEATED | `network-schedule`: seeded schedule in both directions, post-settle convergence, 6 hook faults | Other seeds/schedules, UDP/WebRTC transport |
+| Rate limits | UNKNOWN | | `rate`, `sv_maxRate` not exercised |
+| Fragments, reliable command overflow, timeouts | UNKNOWN | | `network-schedule` sees 2 server fragments during connect (before impairment starts) and 0 during impairment; overflow and timeouts are not triggered |
 | Demo recording, seeking, other protocol versions | UNKNOWN | | Playback: demo |
 | Pure servers | PARTIAL | `pk3-files` (the file rules) | A client refused by a pure server |
 | VoIP, Mumble, AVI capture | UNKNOWN | | Ported in phase 8.3, not dropped |
@@ -135,16 +136,16 @@ driver has not been tried.
 | Bot goals, travel type, weapon choice | Each choice, at the trap where the game receives it | Botlib's own memory (fuzzy weights, avoid lists, routing caches) is C heap with no stable layout; it is only seen through its choices |
 | AAS routes | Travel type and goal area | The chosen reachability is internal to `be_ai_move.c` |
 | Trap calls | Count and hash per tick, game and cgame | A match makes about 4.6 million calls, too many to write out. `qvm-traps` writes full transcripts of short runs |
-| Packets | Count, bytes and hash per tick, both directions | Loopback delivers at once: there is no schedule to record until a check can delay or drop packets |
-| Client prediction | The view the cgame renders, each frame | The predicted player state is inside the cgame at no known address |
+| Packets | Count, bytes and hash per tick, both directions; with `harness_net` (`sv_net_harness.c`), per-packet fate (`pkt`) and per-tick `net` state/sequence/reliable/queue totals under a seeded loopback schedule | Only loopback is scheduled; fragments during impairment, reliable overflow, timeouts, and rate limits are not exercised |
+| Client prediction | The view the cgame renders each frame; with `cg_showmiss 1` and `harness_net`, prediction-miss count and worst magnitude from `CG_PRINT` | The predicted player state itself is inside the cgame at no known address |
 | Sounds and scenes | Sound starts by name; number and hash of submitted models; view | Pixels are the demo's job |
 
 ## Next corpus slices, in order
 
-1. **Network schedule.** Delay, drop, reorder and duplicate loopback packets by
-   a seeded schedule, and require that the client converges. The engine's
-   `cl_packetdelay`, `sv_packetdelay` and `net_dropsim` do not touch loopback;
-   the hook in `NET_SendPacket` is the place. Before 7.2, with prediction misses.
+1. ~~**Network schedule.**~~ Done for loopback loss, delay, reorder, duplicate,
+   and prediction misses (`harness/oracles/network-schedule/`, using
+   `sv_net_harness.c`). Fragments during impairment, reliable command overflow,
+   timeouts, and rate limits stay `UNKNOWN` until 7.2.
 2. **More matches.** `oa_shouse` (lava, bobbing platforms), more seeds and
    skills, then a CTF map in the pack for team modes. Before 7.1.
 3. **Server lifecycle.** Map change, restart, kick, vote, intermission,

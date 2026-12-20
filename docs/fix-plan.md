@@ -868,7 +868,10 @@ corpus comes before declaring further slices complete.
       (`harness/oracles/renderer-scenes/`): 55 fixed scenes through
       `refexport_t`, on both pack maps and a generated one. IQM and MDR, HDR,
       shadows, and resize are still `UNKNOWN`.
-- [ ] 3. Network schedule: loss, latency, prediction misses. Before 7.2.
+- [x] 3. Network schedule: loss, latency, reorder, duplicates, and prediction
+      misses (`harness/oracles/network-schedule/`), on the `sv_net_harness.c`
+      loopback hook. Fragments during impairment, reliable command overflow,
+      timeouts, and rate limits stay `UNKNOWN`. Before 7.2.
 - [ ] 4. More matches and server lifecycle. Before 7.1.
 
 ### Phase 7: server and client hosts
