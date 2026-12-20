@@ -12,7 +12,7 @@ set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/cmd.c
     ${SOURCE_DIR}/qcommon/common.c
     ${SOURCE_DIR}/qcommon/cvar.c
-    ${SOURCE_DIR}/qcommon/files.c
+    ${SOURCE_DIR}/qcommon/files.c # idtech3-wasm: rust/vfs replaces parts of it, unzip.c and ioapi.c
     ${SOURCE_DIR}/qcommon/md4.c
     ${SOURCE_DIR}/qcommon/md5.c
     ${SOURCE_DIR}/qcommon/msg_rust.c # idtech3-wasm: replaces msg.c and huffman.c
@@ -20,8 +20,6 @@ set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/net_ip.c
     ${SOURCE_DIR}/qcommon/q_math.c
     ${SOURCE_DIR}/qcommon/q_shared.c
-    ${SOURCE_DIR}/qcommon/unzip.c
-    ${SOURCE_DIR}/qcommon/ioapi.c
     ${SOURCE_DIR}/qcommon/vm.c
     ${SOURCE_DIR}/qcommon/vm_armv7l.c
     ${SOURCE_DIR}/qcommon/vm_rust.c # idtech3-wasm: replaces vm_interpreted.c
@@ -29,11 +27,6 @@ set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/vm_sparc.c
     ${SOURCE_DIR}/qcommon/vm_transcript.c # idtech3-wasm: Phase 2.3 QVM trap transcript
     ${SOURCE_DIR}/qcommon/vm_x86.c
-)
-
-disable_warnings(
-    ${SOURCE_DIR}/qcommon/unzip.c
-    ${SOURCE_DIR}/qcommon/ioapi.c
 )
 
 add_git_dependency(${SOURCE_DIR}/qcommon/common.c)

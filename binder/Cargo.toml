@@ -13,6 +13,7 @@ crate-type = ["staticlib"]
 abi = { package = "idt3-abi", path = "../rust/abi" }
 netcode = { package = "idt3-netcode", path = "../rust/netcode" }
 qvm = { package = "idt3-qvm", path = "../rust/qvm" }
+vfs = { package = "idt3-vfs", path = "../rust/vfs" }
 
 [profile.dev]
 panic = "abort"
