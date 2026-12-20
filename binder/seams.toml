@@ -52,11 +52,176 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
-# Rust allocates from the C heap while both share one linear memory. Neither
-# function can raise an error or call back.
+# The message codec. C owns every msg_t until the hosts are Rust; the server
+# host (7.1) goes first, the client host and channel last.
+
+[[seam]]
+symbol = "idt3_rs_msg_write_bits"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteBits, WriteByte, WriteShort, WriteLong)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_read_bits"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadBits, ReadByte, ReadShort, ReadLong)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_write_data"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteData)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+    { name = "data", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_read_data"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadData)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+    { name = "data", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_write_text"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteString, WriteBigString)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+    { name = "text", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_read_text"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadString, ReadBigString, ReadStringLine)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+    { name = "text", owner = "C, the function's static buffer", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_text_key"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_HashKey)"]
+pointers = [
+    { name = "text", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_write_command"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteDeltaUsercmdKey)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+    { name = "from", owner = "C caller", lifetime = "call" },
+    { name = "to", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_read_command"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadDeltaUsercmdKey)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+    { name = "from", owner = "C caller", lifetime = "call" },
+    { name = "to", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_write_entity"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteDeltaEntity)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+    { name = "from", owner = "C caller", lifetime = "call" },
+    { name = "to", owner = "C caller, may be null", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_read_entity"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadDeltaEntity)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+    { name = "from", owner = "C caller", lifetime = "call" },
+    { name = "to", owner = "C caller", lifetime = "call" },
+    { name = "update", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_write_player"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteDeltaPlayerstate)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+    { name = "from", owner = "C caller, may be null", lifetime = "call" },
+    { name = "to", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_read_player"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadDeltaPlayerstate)"]
+pointers = [
+    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
+    { name = "from", owner = "C caller, may be null", lifetime = "call" },
+    { name = "to", owner = "C caller", lifetime = "call" },
+    { name = "update", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_msg_field"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (PrintFields, for cl_shownet)"]
+pointers = [
+    { name = "info", owner = "C caller's frame", lifetime = "call" },
+    { name = "info.name", owner = "Rust, constant text", lifetime = "the program" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_packet_recode"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/msg_rust.c (Huff_Compress, Huff_Decompress)"]
+pointers = [
+    { name = "data", owner = "C caller, the packet buffer", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# Rust allocates from the C heap while both share one linear memory. No
+# function here can raise an error or call back.
 
 [[seam]]
 symbol = "malloc"
+direction = "rust-to-c"
+callers = ["binder/src/heap.rs"]
+pointers = [{ name = "returned block", owner = "Rust", lifetime = "free" }]
+removed_by = "9 Emscripten removal"
+
+# Not called in the source: the optimizer joins malloc and clearing into it.
+[[seam]]
+symbol = "calloc"
 direction = "rust-to-c"
 callers = ["binder/src/heap.rs"]
 pointers = [{ name = "returned block", owner = "Rust", lifetime = "free" }]

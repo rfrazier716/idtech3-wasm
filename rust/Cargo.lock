@@ -7,6 +7,13 @@ name = "idt3-abi"
 version = "0.0.0"
 
 [[package]]
+name = "idt3-netcode"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+]
+
+[[package]]
 name = "idt3-qvm"
 version = "0.0.0"
 dependencies = [

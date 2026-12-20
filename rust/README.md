@@ -36,6 +36,7 @@ the binder included. State belongs to a value that the caller owns.
 |---|---|---|
 | `abi` | Types and constants shared with guest modules. No behavior, no dependencies | Linked into the engine through `binder` |
 | `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap | Runs all three guests in the product, through `binder` |
+| `netcode` | The stock wire format: messages, state deltas, connect packet compression. The channel follows with its slice | Reads and writes every message in the product, through `binder` |
 
 The binder is a separate package in `binder/`, outside this workspace,
 because it has its own target and build profile.
@@ -47,7 +48,6 @@ A crate is created **with its first slice, not before**. Planned:
 | `formats` | BSP, MD3, shader script, image and sound parsing |
 | `vfs` | pk3 mounting, search order, pure checks |
 | `collision` | Traces, contents, visibility, area portals |
-| `netcode` | Bit codec, delta, Huffman, channel; no sockets |
 | `audio` | Channel allocation, spatialization, mixing to PCM |
 | `render` | Scene, materials, batching, GPU backend |
 | `server` | Client slots, linking, tick, snapshot selection |

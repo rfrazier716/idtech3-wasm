@@ -542,10 +542,32 @@ profile build (alias scopes, see `binder/build.sh`).
 
 **4.2 Snapshot codec, read and write** (order 2)
 
-- [ ] A demo corpus decodes to the same entity and player states as C.
-- [ ] Encode and decode are cross-checked in both directions against C.
-- [ ] The stock protocol stays bit-compatible.
-- [ ] Truncated and corrupt messages return errors.
+- [x] A demo corpus decodes to the same entity and player states as C.
+- [x] Encode and decode are cross-checked in both directions against C.
+- [x] The stock protocol stays bit-compatible.
+- [x] Truncated and corrupt messages return errors.
+
+Evidence, 2026-12-20. Code: `rust/netcode`, `binder/src/message.rs`,
+`engine/code/qcommon/msg_rust.c`. Oracle:
+[harness/oracles/snapshot-codec/](../harness/oracles/snapshot-codec/README.md),
+which compiles `msg.c` and `huffman.c` and compares them with the Rust codec.
+
+| Check | Result |
+|---|---|
+| All messages of the 10 OpenArena demos, decoded and encoded again | 11,748 snapshots, 159,714 entity updates, 0 differences in states, text, read position, `cl_shownet` output, or encoded bytes. The gate's pack has one of the demos |
+| 38,500 generated cases: overflow, damaged and cut-off messages, garbage, edge values, connect packets | 0 differences, error texts included |
+| Codec that does nothing; one flipped bit in each of 179 places | All caught |
+| Seeded compare with main, 10 samples; smoke on a live map | 0 differences, screenshots identical; pass |
+| Progress metric | 51.067% of legacy eliminated, from 18.334% |
+| Wasm size | 2,356,115 to 2,349,475 bytes |
+| The constant code table against id's training data | `cargo test` repeats the training and gets the same 257 code words |
+
+As in C, a message that ends early is not refused at once: the reader yields
+zeros and reports that it is exhausted, and the C parsers act on that. Only an
+impossible field count or entity number is an error by itself.
+
+Limits: the `MSG_*` names and `msg_t` remain as a C shim until the hosts are
+replaced (7.1, 7.2). Voice packets use the same functions but were not tested.
 
 ### Phase 5: filesystem, collision, sound
 

@@ -52,6 +52,12 @@ validation harness. Verified 2026-12-19, locally and in CI:
   Transcripts recorded from the C build replay exactly, down to guest
   memory. It eliminates 18.3% of the legacy engine's executed instructions
   on the seeded demo (`harness/oracles/qvm-runtime/`).
+- **Second: the snapshot codec.** `rust/netcode` reads and writes every
+  message; `msg.c` and `huffman.c` are no longer linked. It gives the same
+  bytes and states as the C code on ten demos and on generated and damaged
+  messages (`harness/oracles/snapshot-codec/`). The Huffman tree that C
+  trained at every start is now a constant table. With both behaviors, 51%
+  of the legacy engine's executed instructions are gone on the seeded demo.
 - Rust is a static library linked into the C engine's Wasm module, behind a
   thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no
@@ -60,7 +66,7 @@ validation harness. Verified 2026-12-19, locally and in CI:
   (`tools/check-rust-guardrails.py`). `tools/check-review-triggers.py`
   flags symptoms of a 1:1 port for review.
 
-Next: the snapshot codec (Phase 4.2 of the fix plan). See
+Next: pk3 lookup and reads (Phase 5.1 of the fix plan). See
 [docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
 the decisions behind it: [docs/fix-plan.md](docs/fix-plan.md), based on
 [an architecture proposal](docs/architecture-proposal-claude-opus.md).

@@ -41,9 +41,15 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   that jumps past the frame needs no cleanup, and nested calls are separate.
   C still allocates guest memory and keeps direct access to it, until the
   server host is replaced (7.1). Rust borrows it only while the guest runs.
+- **Message codec** (`src/message.rs`, called by
+  `engine/code/qcommon/msg_rust.c`). C keeps `msg_t` and the buffer and lends
+  them for one call. The shim keeps the `MSG_*` and `Huff_*` names, raises
+  errors, and prints `cl_shownet` output from what Rust reports. It goes when
+  the server and client hosts no longer use `msg_t` (7.1, 7.2).
 - **Heap** (`src/heap.rs`). Rust allocates with C's `malloc` and `free`, the
   only calls from Rust to C. Decoded guest code lives there, owned by Rust,
-  and is freed through `vm_t.destroy`.
+  and is freed through `vm_t.destroy`. The codec allocates only for the
+  `connect` packet.
 
 CI compares `seams.toml` with the library's symbols. After
 `tools/build.sh`, with emsdk on `PATH`:
