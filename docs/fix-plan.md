@@ -811,6 +811,49 @@ PCX freeing the file buffer, short PCX avoiding `end[-769]` underflow, PNG
 bounding `PLTE` and short `IDAT` payloads) are documented in
 [harness/oracles/image-files/README.md](../harness/oracles/image-files/README.md).
 
+**6.6 Material definitions** (first slice of the cutover, **not linked**)
+
+What a definition means (`ParseShader`, and `FinishShader` up to its choice of
+GLSL programs): stages, blending, color and alpha sources, texture motion,
+deforms, sky, fog, surface properties, draw order, messages. `Definition::read`
+takes text, settings, and surroundings, and returns a value. It loads nothing:
+pictures and videos come out as numbered requests, and reading again with the
+list of missing ones gives what C does when a picture is not there.
+
+- [x] Material, requests, changes to sun and exposure, and every message equal
+      C on the packs and on generated definitions with mistakes.
+- [ ] In the product. Only with the renderer cutover; until then
+      `tr_shader.c` parses, and nothing has left the build.
+
+Evidence, 2026-12-20. The attempt merged as `7a5ce79` under this title added
+only two token helpers and a number reader; the parser, its oracle, and these
+docs are from the rescue attempt. Code: `rust/render/src/definition.rs`,
+`rust/render/src/material.rs`, `rust/formats/src/script.rs`. Oracle:
+[harness/oracles/material-parse/](../harness/oracles/material-parse/README.md).
+
+| Check | Result |
+|---|---|
+| Definitions of all OpenArena packs with 3 configurations, 2,079 generated forms with 6, 30,000 random ones | 59,667 cases, 1,334,651 lines, 0 differences. All 62 kinds of message occur |
+| Parser that does nothing; 69 faults, one at a time | All caught |
+| Product | 2,403,181 bytes, the same as before. 13 bytes differ: a line number in a panic message and two neighboring instructions in another order, because `script.rs` is shared. No code of this slice is linked |
+| Progress metric | Unchanged by construction. It counts instructions of C that the demo no longer runs, and this slice removes none |
+
+Limits, all `UNKNOWN` in [coverage.md](coverage.md): merging stages for
+`lightall` and the search for `_n`, `_nh`, `_s` pictures; `r_vertexLight`,
+`r_mergeLightmaps`, `r_sunlightMode`; vertex attributes and the fog pass;
+materials for pictures without a definition; remapping. The formulas for gloss
+and the direction of the sun need `libm`, so they are kept as written
+(`Shine`, `Sun::angles`) and only the oracle evaluates them. One difference on
+purpose: a `tcMod` with a mistake does nothing, where C shows what an earlier
+material left in that slot.
+
+Also fixed here: CI on `7a5ce79` was red because
+`steady_state_audio_performs_zero_heap_allocations` counted the allocations of
+the whole process. libtest's main thread allocates 2 to 4 times (its channel and
+waker) when it starts to wait for the test, sometimes in the middle of the
+measurement. The audio code allocated nothing. The three `zero_alloc` tests now
+count the test's own thread and check first that it is counted at all.
+
 ### Corpus expansion (Ryan, 2026-12-20)
 
 The progress metric in every table above is measured **on the seeded demo**. It

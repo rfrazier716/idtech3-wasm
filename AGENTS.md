@@ -107,6 +107,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Light sampling: Rust against tr_light.c (fix-plan 6.3) | `.venv/bin/python harness/oracles/light-grid/check.py --negative-test` |
 | Model tags and bounds: Rust against tr_model.c (fix-plan 6.4) | `.venv/bin/python harness/oracles/model-tags/check.py --negative-test` |
 | Picture files: Rust against tr_image_*.c and puff.c (fix-plan 6.5) | `.venv/bin/python harness/oracles/image-files/check.py --negative-test` |
+| Material definitions: Rust (not in the product yet) against ParseShader in tr_shader.c (fix-plan 6.6) | `.venv/bin/python harness/oracles/material-parse/check.py --negative-test` |
 | Live bot match: same seed twice, golden match, four faults | `.venv/bin/python harness/oracles/bot-match/check.py --negative-test` |
 | Renderer scenes: fixed cameras twice, golden pictures, 18 faults (`--baseline-dist DIR` compares in full size) | `.venv/bin/python harness/oracles/renderer-scenes/check.py --negative-test` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |

@@ -153,76 +153,87 @@ impl<'a> Iterator for Tokens<'a> {
     }
 }
 
-/// Drops the extension after the last `/` (if any).
-pub fn without_extension(path: &[u8]) -> &[u8] {
-    let Some(dot) = path.iter().rposition(|&b| b == b'.') else {
-        return path;
+/// The number at the start of a word, as C's `atof` reads it: 0 if there is
+/// none, and whatever follows is ignored. Hexadecimal, `inf` and `nan` count.
+pub fn number(word: &[u8]) -> f64 {
+    let blank = word.iter().take_while(|byte| matches!(byte, b' ' | b'\t'..=b'\r')).count();
+    let word = &word[blank..];
+    let (negative, digits) = match word {
+        [b'-', rest @ ..] => (true, rest),
+        [b'+', rest @ ..] => (false, rest),
+        _ => (false, word),
     };
-    let slash = path.iter().rposition(|&b| b == b'/');
-    if slash.is_none_or(|s| s < dot) { &path[..dot] } else { path }
+    let starts = |with: &[u8]| digits.get(..with.len()).is_some_and(|start| start.eq_ignore_ascii_case(with));
+    let size = if starts(b"nan") {
+        f64::NAN
+    } else if starts(b"inf") {
+        f64::INFINITY
+    } else if starts(b"0x") {
+        hexadecimal(&digits[2..])
+    } else {
+        let Some(length) = decimal_length(digits) else { return 0.0 };
+        core::str::from_utf8(&digits[..length]).ok().and_then(|text| text.parse().ok()).unwrap_or(0.0)
+    };
+    if negative { -size } else { size }
 }
 
-/// Parses a C-style floating-point prefix (like `atof`), returning `0.0` when
-/// no valid number begins the slice.
-pub fn parse_number(bytes: &[u8]) -> f64 {
-    let start = bytes
-        .iter()
-        .position(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
-        .unwrap_or(bytes.len());
-    let rest = &bytes[start..];
-    if rest.is_empty() {
-        return 0.0;
+/// How much of the text is a decimal number. `None` without any digit.
+fn decimal_length(text: &[u8]) -> Option<usize> {
+    let digits = |from: usize| text[from..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+    let whole = digits(0);
+    let mut end = whole;
+    if text.get(end) == Some(&b'.') {
+        let fraction = digits(end + 1);
+        if whole + fraction == 0 {
+            return None;
+        }
+        end += 1 + fraction;
+    } else if whole == 0 {
+        return None;
     }
-
-    let (neg, body) = match rest[0] {
-        b'-' => (true, &rest[1..]),
-        b'+' => (false, &rest[1..]),
-        _ => (false, rest),
-    };
-    if body.len() >= 3 && body[..3].eq_ignore_ascii_case(b"inf") {
-        return if neg { f64::NEG_INFINITY } else { f64::INFINITY };
-    }
-    if body.len() >= 3 && body[..3].eq_ignore_ascii_case(b"nan") {
-        return f64::NAN;
-    }
-
-    let mut i = 0;
-    let mut digits = 0usize;
-    while i < body.len() && body[i].is_ascii_digit() {
-        i += 1;
-        digits += 1;
-    }
-    if i < body.len() && body[i] == b'.' {
-        i += 1;
-        while i < body.len() && body[i].is_ascii_digit() {
-            i += 1;
-            digits += 1;
+    if matches!(text.get(end), Some(b'e' | b'E')) {
+        let first = end + 1 + usize::from(matches!(text.get(end + 1), Some(b'+' | b'-')));
+        if text.get(first).is_some_and(u8::is_ascii_digit) {
+            end = first + digits(first);
         }
     }
-    if digits == 0 {
-        return 0.0;
-    }
+    Some(end)
+}
 
-    let mut end = i;
-    if i < body.len() && matches!(body[i], b'e' | b'E') {
-        let mut e = i + 1;
-        if e < body.len() && matches!(body[e], b'+' | b'-') {
-            e += 1;
+/// The part behind `0x`. Digits beyond 60 bits are dropped, which can only
+/// change the last bit of the result.
+fn hexadecimal(text: &[u8]) -> f64 {
+    let (mut value, mut power, mut seen, mut point) = (0_u64, 0_i32, false, false);
+    let mut at = 0;
+    while let Some(&byte) = text.get(at) {
+        if byte == b'.' && !point {
+            point = true;
+        } else if let Some(digit) = char::from(byte).to_digit(16) {
+            seen = true;
+            if value >> 56 == 0 {
+                value = value << 4 | u64::from(digit);
+                power -= 4 * i32::from(point);
+            } else {
+                power += 4 * i32::from(!point);
+            }
+        } else {
+            break;
         }
-        let exp_start = e;
-        while e < body.len() && body[e].is_ascii_digit() {
-            e += 1;
-        }
-        if e > exp_start {
-            end = e;
-        }
+        at += 1;
     }
-
-    let signed_len = end + usize::from(matches!(rest[0], b'+' | b'-'));
-    let Ok(slice) = core::str::from_utf8(&rest[..signed_len]) else {
-        return 0.0;
-    };
-    slice.parse::<f64>().unwrap_or(0.0)
+    if seen && matches!(text.get(at), Some(b'p' | b'P')) {
+        let (down, digits) = match &text[at + 1..] {
+            [b'-', rest @ ..] => (true, rest),
+            [b'+', rest @ ..] => (false, rest),
+            rest => (false, rest),
+        };
+        let exponent = digits.iter().map_while(|byte| char::from(*byte).to_digit(10))
+            .fold(0, |sum: i32, digit| (sum * 10 + digit as i32).min(100_000));
+        power += if down { -exponent } else { exponent };
+    }
+    let step = if power < 0 { 0.5 } else { 2.0 };
+    // Every step is exact until the result is 0, infinite or tiny
+    (0..power.unsigned_abs().min(2_200)).fold(value as f64, |value, _| value * step)
 }
 
 /// Removes comments, and reduces each gap to one line break, or else one

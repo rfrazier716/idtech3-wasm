@@ -1,19 +1,25 @@
 //! Verifies zero heap allocations in steady-state collision queries.
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use collision::{BOX, Bounds, CONTENTS_BODY, Pose, Rules, Scratch, Space, Sweep, Vec3};
 
 struct CountingAlloc;
 
-static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Allocations of each thread on its own. The harness's main thread allocates
+    /// (its channel and waker) at the moment it starts to wait for the test, which
+    /// can be in the middle of the measurement; a count of the whole process then
+    /// fails at random. The code under test is `no_std` and starts no threads.
+    static ALLOCS: Cell<usize> = const { Cell::new(0) };
+}
 
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        ALLOCS.set(ALLOCS.get() + 1);
         unsafe { System.alloc(layout) }
     }
 
@@ -166,7 +172,8 @@ fn steady_state_queries_do_zero_allocations() {
     let player_box = Bounds { mins: Vec3([-15.0, -15.0, -24.0]), maxs: Vec3([15.0, 15.0, 32.0]) };
     let mut leaves = [0usize; 32];
 
-    let before = ALLOCS.load(Ordering::Relaxed);
+    let before = ALLOCS.get();
+    assert!(before > 0, "the setup allocates; is this thread counted?");
     for _ in 0..50 {
         let out = space
             .sweep(
@@ -268,6 +275,6 @@ fn steady_state_queries_do_zero_allocations() {
         let _ = space.point_leaf(Vec3([10.0, 0.0, 0.0]));
         let _ = space.leaves_in_box(player_box, &mut leaves);
     }
-    let after = ALLOCS.load(Ordering::Relaxed);
+    let after = ALLOCS.get();
     assert_eq!(after - before, 0, "steady-state collision queries must not allocate");
 }
