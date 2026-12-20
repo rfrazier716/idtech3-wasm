@@ -126,13 +126,24 @@ Proposal step 0 and P9.2 to P9.5. No behavior is substituted.
 `CG_MILLISECONDS` and `G_MILLISECONDS` return `Sys_Milliseconds()`, and
 `GAME_INIT` gets `Com_Milliseconds()` as its seed argument.
 
-- [ ] One virtual clock under `Sys_Milliseconds` serves all three when
+- [x] One virtual clock under `Sys_Milliseconds` serves all three when
       the harness asks for it. Normal play keeps the real clock.
-- [ ] Guests seeded from these values produce the same random stream in
+- [x] Guests seeded from these values produce the same random stream in
       two runs, including client-side effects.
-- [ ] Seeded self-check still reports 0 differences.
-- [ ] `docs/harness.md` no longer lists guest RNG and
+- [x] Seeded self-check still reports 0 differences.
+- [x] `docs/harness.md` no longer lists guest RNG and
       `trap_Milliseconds` as unpinned.
+
+Done 2026-12-20 (Neon attempt, merged `01ed123`; agent hit its time
+limit at exit 3 after committing, gate passed). Evidence: gate
+`oracles` step passed in 749.5s including the new
+`harness/oracles/virtual-clock/` oracle (synthetic qagame/cgame/ui
+probes: `CG_`/`G_`/`UI_MILLISECONDS` and the `GAME_INIT` seed from one
+virtual clock, identical guest PRNG streams across two runs under an
+injected 180ms wall-clock stall including client-side sound effects,
+distinct streams per seed, real clock in normal play, negative
+unpinned-clock test fails as expected); seeded-compare and
+reference-compare passed in the same gate.
 
 ### 2.2 Toolchain spike
 
@@ -213,12 +224,21 @@ fault injection caught (14 unpredicted events).
 
 ### 2.4 Opcode semantics
 
-- [ ] An opcode test run on the C Wasm build records what `OP_CVFI` does
+- [x] An opcode test run on the C Wasm build records what `OP_CVFI` does
       for positive, negative, halfway, and out-of-range inputs. The
       result is documented as the accepted divergence from desktop.
-- [ ] Integer division by zero, `i32::MIN / -1`, oversized shifts, and
+- [x] Integer division by zero, `i32::MIN / -1`, oversized shifts, and
       out-of-range float conversion each have a defined result and a
       test. C leaves these undefined.
+
+Done 2026-12-20 (same Neon attempt, merged `01ed123`).
+`docs/qvm-opcodes.md` records the contract: `OP_CVFI` rounds ties to
+even, saturates out-of-range, `NaN -> 0` (49 recorded cases vs desktop
+x86 truncation); div/mod by zero is a clean `ERR_DROP` VM fault,
+`i32::MIN / -1 == i32::MIN`, `i32::MIN % -1 == 0`, shift counts mask to
+5 bits. Verified by `harness/oracles/qvm-opcodes/` (100 cases + 6
+negative fault-injection checks) in the same passing gate `oracles`
+step.
 
 ### 2.5 Harness coverage gaps
 
