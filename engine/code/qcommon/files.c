@@ -31,7 +31,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+// idtech3-wasm: lookup, pk3 files and pure servers are in rust/vfs. The C code
+// for them is still here as the reference; IDT3_C_VFS selects it. Only
+// harness/oracles/pk3-files defines that.
+#ifdef IDT3_C_VFS
 #include "unzip.h"
+#else
+#include "files_rust.h"
+#endif
 
 /*
 =============================================================================
@@ -209,6 +216,7 @@ static const unsigned int missionpak_checksums[] =
 #define	MAX_SEARCH_PATHS	4096
 #define MAX_FILEHASH_SIZE	1024
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 typedef struct fileInPack_s {
 	char					*name;		// name of the file
 	unsigned long			pos;		// file info position in zip
@@ -243,6 +251,7 @@ typedef struct searchpath_s {
 	pack_t		*pack;		// only one of pack / dir will be non NULL
 	directory_t	*dir;
 } searchpath_t;
+#endif
 
 static	char		fs_gamedir[MAX_OSPATH];	// this will be a single file name with no separators
 static	cvar_t		*fs_debug;
@@ -258,7 +267,11 @@ static	cvar_t		*fs_microsoftstorepath;
 static	cvar_t		*fs_basepath;
 static	cvar_t		*fs_basegame;
 static	cvar_t		*fs_gamedirvar;
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 static	searchpath_t	*fs_searchpaths;
+#else
+static	idt3_fs_t	*fs_searchpaths;		// NULL until something is mounted
+#endif
 static	int			fs_readCount;			// total bytes read
 static	int			fs_loadCount;			// total files read
 static	int			fs_loadStack;			// total files in memory
@@ -270,7 +283,11 @@ static int fs_checksumFeed;
 
 typedef union qfile_gus {
 	FILE*		o;
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 	unzFile		z;
+#else
+	idt3_file_t	*z;
+#endif
 } qfile_gut;
 
 typedef struct qfile_us {
@@ -285,6 +302,7 @@ typedef struct {
 	int			zipFilePos;
 	int			zipFileLen;
 	qboolean	zipFile;
+	FILE		*pak;			// idtech3-wasm: what a zipFile is read from
 	char		name[MAX_ZPATH];
 } fileHandleData_t;
 
@@ -296,6 +314,7 @@ static qboolean fs_reordered;
 
 // never load anything from pk3 files that are not present at the server when pure
 static int			fs_numServerPaks = 0;
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 static unsigned int	fs_serverPaks[MAX_SEARCH_PATHS];				// checksums
 static char			*fs_serverPakNames[MAX_SEARCH_PATHS];			// pk3 names
 
@@ -304,6 +323,7 @@ static char			*fs_serverPakNames[MAX_SEARCH_PATHS];			// pk3 names
 static int			fs_numServerReferencedPaks;
 static unsigned int	fs_serverReferencedPaks[MAX_SEARCH_PATHS];			// checksums
 static char			*fs_serverReferencedPakNames[MAX_SEARCH_PATHS];		// pk3 names
+#endif
 
 // last valid game folder used
 char lastValidBase[MAX_OSPATH];
@@ -334,6 +354,7 @@ qboolean FS_Initialized( void ) {
 	return (fs_searchpaths != NULL);
 }
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 /*
 =================
 FS_PakIsPure
@@ -355,6 +376,7 @@ qboolean FS_PakIsPure( pack_t *pack ) {
 	}
 	return qtrue;
 }
+#endif
 
 
 /*
@@ -368,6 +390,7 @@ int FS_LoadStack( void )
 	return fs_loadStack;
 }
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 /*
 ================
 return a hash value for the filename
@@ -392,6 +415,7 @@ static long FS_HashFileName( const char *fname, int hashSize ) {
 	hash &= (hashSize-1);
 	return hash;
 }
+#endif
 
 static fileHandle_t	FS_HandleForFile(void) {
 	int		i;
@@ -841,10 +865,17 @@ void FS_FCloseFile( fileHandle_t f ) {
 	}
 
 	if (fsh[f].zipFile == qtrue) {
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 		unzCloseCurrentFile( fsh[f].handleFiles.file.z );
 		if ( fsh[f].handleFiles.unique ) {
 			unzClose( fsh[f].handleFiles.file.z );
 		}
+#else
+		idt3_rs_file_close( fsh[f].handleFiles.file.z );
+		if ( fsh[f].handleFiles.unique ) {
+			fclose( fsh[f].pak );
+		}
+#endif
 		Com_Memset( &fsh[f], 0, sizeof( fsh[f] ) );
 		return;
 	}
@@ -1068,6 +1099,8 @@ qboolean FS_IsDemoExt(const char *filename, int namelen)
 	return qfalse;
 }
 
+extern qboolean		com_fullyInitialized; // idtech3-wasm: moved up
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 /*
 ===========
 FS_FOpenFileReadDir
@@ -1076,7 +1109,6 @@ Tries opening file "filename" in searchpath "search"
 Returns filesize and an open FILE pointer.
 ===========
 */
-extern qboolean		com_fullyInitialized;
 
 long FS_FOpenFileReadDir(const char *filename, searchpath_t *search, fileHandle_t *file, qboolean uniqueFILE, qboolean unpure)
 {
@@ -1482,6 +1514,9 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, i
 
 	return -1;
 }
+#else
+#include "files_rust.c"
+#endif
 
 /*
 =================
@@ -1532,7 +1567,11 @@ int FS_Read( void *buffer, int len, fileHandle_t f ) {
 		}
 		return len;
 	} else {
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 		return unzReadCurrentFile(fsh[f].handleFiles.file.z, buffer, len);
+#else
+		return FS_ReadPacked( buffer, len, f );
+#endif
 	}
 }
 
@@ -1615,6 +1654,7 @@ int FS_Seek( fileHandle_t f, long offset, int origin ) {
 	}
 
 	if (fsh[f].zipFile == qtrue) {
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 		//FIXME: this is really, really crappy
 		//(but better than what was here before)
 		byte	buffer[PK3_SEEK_BUFFER_SIZE];
@@ -1673,6 +1713,9 @@ int FS_Seek( fileHandle_t f, long offset, int origin ) {
 				Com_Error( ERR_FATAL, "Bad origin in FS_Seek" );
 				return -1;
 		}
+#else
+		return FS_SeekPacked( f, offset, origin );
+#endif
 	} else {
 		FILE *file;
 		file = FS_FileForHandle(f);
@@ -1705,6 +1748,7 @@ CONVENIENCE FUNCTIONS FOR ENTIRE FILES
 ======================================================================================
 */
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 int	FS_FileIsInPAK(const char *filename, int *pChecksum ) {
 	searchpath_t	*search;
 	pack_t			*pak;
@@ -1764,6 +1808,7 @@ int	FS_FileIsInPAK(const char *filename, int *pChecksum ) {
 	}
 	return -1;
 }
+#endif
 
 /*
 ============
@@ -1777,7 +1822,11 @@ If searchPath is non-NULL search only in that specific search path
 long FS_ReadFileDir(const char *qpath, void *searchPath, qboolean unpure, void **buffer)
 {
 	fileHandle_t	h;
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 	searchpath_t	*search;
+#else
+	void			*search;
+#endif
 	byte*			buf;
 	qboolean		isConfig;
 	long				len;
@@ -1962,6 +2011,7 @@ void FS_WriteFile( const char *qpath, const void *buffer, int size ) {
 
 
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 /*
 ==========================================================================
 
@@ -2320,6 +2370,7 @@ char **FS_ListFilteredFiles( const char *path, const char *extension,
 
 	return listCopy;
 }
+#endif
 
 /*
 =================
@@ -2746,6 +2797,7 @@ void FS_NewDir_f( void ) {
 	FS_FreeFileList( dirnames );
 }
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 /*
 ============
 FS_Path_f
@@ -2780,6 +2832,7 @@ void FS_Path_f( void ) {
 		}
 	}
 }
+#endif
 
 /*
 ============
@@ -2800,6 +2853,7 @@ void FS_TouchFile_f( void ) {
 	}
 }
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 /*
 ============
 FS_Which
@@ -2857,8 +2911,10 @@ void FS_Which_f( void ) {
 
 	Com_Printf("File not found: \"%s\"\n", filename);
 }
+#endif
 
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 //===========================================================================
 
 
@@ -3013,6 +3069,7 @@ static void FS_AddGameDirectory( const char *path, const char *dir ) {
 	search->next = fs_searchpaths;
 	fs_searchpaths = search;
 }
+#endif
 
 /*
 ================
@@ -3087,6 +3144,7 @@ qboolean FS_InvalidGameDir( const char *gamedir ) {
 	return qfalse;
 }
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 /*
 ================
 FS_ComparePaks
@@ -3214,6 +3272,7 @@ qboolean FS_ComparePaks( char *neededpaks, int len, qboolean dlstring ) {
 
 	return qfalse; // We have them all
 }
+#endif
 
 /*
 ================
@@ -3223,7 +3282,9 @@ Frees all resources.
 ================
 */
 void FS_Shutdown( qboolean closemfp ) {
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 	searchpath_t	*p, *next;
+#endif
 	int	i;
 
 	for(i = 0; i < MAX_FILE_HANDLES; i++) {
@@ -3232,6 +3293,7 @@ void FS_Shutdown( qboolean closemfp ) {
 		}
 	}
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 	// free everything
 	for(p = fs_searchpaths; p; p = next)
 	{
@@ -3244,6 +3306,9 @@ void FS_Shutdown( qboolean closemfp ) {
 
 		Z_Free(p);
 	}
+#else
+	FS_Unmount();
+#endif
 
 	// any FS_ calls will now be an error until reinitialized
 	fs_searchpaths = NULL;
@@ -3266,6 +3331,7 @@ void Com_AppendCDKey( const char *filename );
 void Com_ReadCDKey( const char *filename );
 #endif
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 /*
 ================
 FS_ReorderPurePaks
@@ -3305,6 +3371,7 @@ static void FS_ReorderPurePaks( void )
 		}
 	}
 }
+#endif
 
 /*
 ================
@@ -3538,20 +3605,30 @@ STANDALONE in q_shared.h
 */
 static void FS_CheckPak0( void )
 {
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 	searchpath_t	*path;
 	pack_t		*curpack;
+#else
+	const fsMount_t	*curpack;
+	uint32_t		position = 0;
+#endif
 	const char	*pakBasename;
 	qboolean founddemo = qfalse;
 	unsigned int foundPak = 0, foundTA = 0;
 	qboolean installHome = qfalse;
 	char *installPath;
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 	for( path = fs_searchpaths; path; path = path->next )
 	{
 		if(!path->pack)
 			continue;
 
 		curpack = path->pack;
+#else
+	while( ( curpack = FS_NextPack( &position ) ) )
+	{
+#endif
 		pakBasename = curpack->pakBasename;
 
 		if(!Q_stricmpn( curpack->pakGamename, "demoq3", MAX_OSPATH )
@@ -3779,6 +3856,7 @@ static void FS_CheckPak0( void )
 }
 #endif
 
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 /*
 =====================
 FS_LoadedPakChecksums
@@ -4099,6 +4177,7 @@ void FS_PureServerSetReferencedPaks( const char *pakSums, const char *pakNames )
 
 	fs_numServerReferencedPaks = c;	
 }
+#endif
 
 /*
 ================
@@ -4295,7 +4374,11 @@ int		FS_FOpenFileByMode( const char *qpath, fileHandle_t *f, fsMode_t mode ) {
 int		FS_FTell( fileHandle_t f ) {
 	int pos;
 	if (fsh[f].zipFile == qtrue) {
+#ifdef IDT3_C_VFS // idtech3-wasm: replaced by files_rust.c
 		pos = unztell(fsh[f].handleFiles.file.z);
+#else
+		pos = idt3_rs_file_position( fsh[f].handleFiles.file.z );
+#endif
 	} else {
 		pos = ftell(fsh[f].handleFiles.file.o);
 	}

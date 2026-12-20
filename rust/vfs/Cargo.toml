@@ -1,0 +1,13 @@
+[package]
+name = "idt3-vfs"
+version = "0.0.0"
+description = "Game files: pk3 packs, search order, pure server rules"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vfs"
+
+[dependencies]
+miniz_oxide = { version = "=0.9.1", default-features = false }

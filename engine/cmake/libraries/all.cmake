@@ -15,4 +15,4 @@ include(libraries/opus)
 include(libraries/openal)
 include(libraries/sdl)
 include(libraries/vorbis)
-include(libraries/zlib)
+# idtech3-wasm: zlib was only used for pk3 files, which rust/vfs reads now

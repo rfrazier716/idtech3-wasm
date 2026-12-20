@@ -209,6 +209,318 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# Game files. C opens files and keeps the handle table until the hosts are
+# Rust. The callers are in engine/code/qcommon/files_rust.c, which files.c
+# includes.
+
+[[seam]]
+symbol = "idt3_rs_fs_new"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_Rust)"]
+pointers = [
+    { name = "returned fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_clear"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_AddGameDirectory, FS_Unmount)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_pack_locate"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_LoadPack)"]
+pointers = [
+    { name = "tail", owner = "C caller", lifetime = "call" },
+    { name = "directory", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_pack_load"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_LoadPack)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "directory", owner = "C caller", lifetime = "call" },
+    { name = "records", owner = "C caller", lifetime = "call" },
+    { name = "returned pack", owner = "Rust; C passes it on", lifetime = "idt3_rs_fs_mount_pack or idt3_rs_fs_expects_pack" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_expects_pack"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_CompareZipChecksum)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "pack", owner = "Rust", lifetime = "ends with this call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_mount_pack"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_AddGameDirectory)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "game", owner = "C caller", lifetime = "call" },
+    { name = "file", owner = "C caller", lifetime = "call" },
+    { name = "pack", owner = "Rust", lifetime = "ends with this call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_mount_directory"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_AddGameDirectory)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "name", owner = "C caller, may be null", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_mount_at"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_NextPack, FS_Path_f, FS_Which_f)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "info", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_find"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_FOpenFileRead)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "found", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_find_in"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_FOpenFileReadDir)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "found", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_next_module"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_FindVM)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "failed", owner = "C caller, may be null", lifetime = "call" },
+    { name = "found", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_pure_checksum_of"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_FileIsInPAK)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "checksum", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_open"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_OpenFound)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "found", owner = "C caller", lifetime = "call" },
+    { name = "returned file", owner = "Rust; C keeps it opaque in its handle table", lifetime = "idt3_rs_file_close" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_file_read"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ReadPacked)"]
+pointers = [
+    { name = "file", owner = "Rust; C keeps it opaque in its handle table", lifetime = "idt3_rs_file_close" },
+    { name = "out", owner = "C caller", lifetime = "call" },
+    { name = "needs", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_file_supply"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ReadPacked)"]
+pointers = [
+    { name = "file", owner = "Rust; C keeps it opaque in its handle table", lifetime = "idt3_rs_file_close" },
+    { name = "data", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_file_seek"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_SeekPacked)"]
+pointers = [
+    { name = "file", owner = "Rust; C keeps it opaque in its handle table", lifetime = "idt3_rs_file_close" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_file_position"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_SeekPacked, FS_FTell)"]
+pointers = [
+    { name = "file", owner = "Rust; C keeps it opaque in its handle table", lifetime = "idt3_rs_file_close" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_file_close"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_FCloseFile)"]
+pointers = [
+    { name = "file", owner = "Rust", lifetime = "ends with this call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_list_new"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
+pointers = [
+    { name = "directory", owner = "C caller", lifetime = "call" },
+    { name = "text", owner = "C caller", lifetime = "call" },
+    { name = "returned list", owner = "Rust; C keeps it opaque", lifetime = "idt3_rs_list_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_list"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "list", owner = "Rust; C keeps it opaque", lifetime = "idt3_rs_list_free" },
+    { name = "mount", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_list_add"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
+pointers = [
+    { name = "list", owner = "Rust; C keeps it opaque", lifetime = "idt3_rs_list_free" },
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_list_count"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
+pointers = [
+    { name = "list", owner = "Rust; C keeps it opaque", lifetime = "idt3_rs_list_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_list_name"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
+pointers = [
+    { name = "list", owner = "Rust; C keeps it opaque", lifetime = "idt3_rs_list_free" },
+    { name = "out", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_list_free"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
+pointers = [
+    { name = "list", owner = "Rust", lifetime = "ends with this call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_describe"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_Describe)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "baseGame", owner = "C caller", lifetime = "call" },
+    { name = "out", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_forget_references"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ClearPakReferences)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_set_allowed"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_PureServerSetLoadedPaks)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "checksums", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_follow_server_order"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ReorderPurePaks)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_set_server_packs"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_PureServerSetReferencedPaks)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "checksums", owner = "C caller", lifetime = "call" },
+    { name = "names", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_fs_server_pack"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/files.c (FS_ComparePaks)"]
+pointers = [
+    { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "checksum", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
 # Rust allocates from the C heap while both share one linear memory. No
 # function here can raise an error or call back.
 
