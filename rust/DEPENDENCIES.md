@@ -8,7 +8,7 @@ for the review of the commit that adds it.
 
 | Crate | Version | Why it is hard to write | Wasm without JS | Measured size | Transitive dependencies | License |
 |---|---|---|---|---|---|---|
-| `miniz_oxide` | `0.9.1` | Hardened DEFLATE inflate for `.pk3` zip entries (`rust/vfs`) | `no_std`; builds for `wasm32-unknown-unknown`, 0 new host imports | +18,008 bytes on `dist/ioquake3.wasm` (`2,349,475` -> `2,367,483` with `rust/vfs` replacing `unzip.c`/`ioapi.c`/zlib in Phase 5.1) | `adler2` 2.0.1 | MIT OR Zlib OR Apache-2.0 |
+| `miniz_oxide` | `0.9.1` | Hardened DEFLATE inflate for `.pk3` zip entries (`rust/vfs`) and PNG `IDAT` streams (`rust/formats`) | `no_std`; builds for `wasm32-unknown-unknown`, 0 new host imports | +18,008 bytes on `dist/ioquake3.wasm` (`2,349,475` -> `2,367,483` with `rust/vfs` replacing `unzip.c`/`ioapi.c`/zlib in Phase 5.1); already in the product when `rust/formats` added PNG inflate in Phase 6.5 (replaces `puff.c`, no new crate or transitive dependency) | `adler2` 2.0.1 | MIT OR Zlib OR Apache-2.0 |
 | `adler2` | `2.0.1` | Adler-32 checksum required by `miniz_oxide` | `no_std`; builds for `wasm32-unknown-unknown`, 0 new host imports | Included in `miniz_oxide` measurement above | none | 0BSD OR MIT OR Apache-2.0 |
 
 ## Accepting a crate
@@ -35,12 +35,15 @@ its row. After changing dependencies of a crate the binder uses, update
 
 ## Candidates
 
-None is approved. Each still needs its measurements and its row.
+None of the remaining candidates is approved yet. Each still needs its
+measurements and its row (`miniz_oxide` moved to the approved table above in
+Phase 5.1, and is also reused by `rust/formats` for PNG inflate in Phase 6.5).
 
-- Likely accepted: `libm` (float functions in `no_std`), `miniz_oxide`
-  (inflate for pk3), and `itertools` if it turns out useful.
-- Decided by measurement, when their slice comes: decoders for images and
-  for Vorbis.
+- Likely accepted: `libm` (float functions in `no_std`) and `itertools` if it
+  turns out useful.
+- Decided by measurement, when their slice comes: decoders for JPEG (PNG, TGA,
+  PCX, and BMP are decoded in `rust/formats` using `miniz_oxide`) and for
+  Vorbis / Opus.
 
 ## Not in the product
 

@@ -71,6 +71,12 @@ validation harness. Verified 2026-12-19, locally and in CI:
 - **Phase 6, values for guests:** impact marks, the light at a point, and the
   tags and size of models (`rust/render`). These draw nothing, so they replace C
   now. Drawing follows in one cutover.
+- **Phase 6, picture files** (`rust/formats`). PNG, TGA, PCX, and BMP decoding
+  replace `tr_image_png.c`, `tr_image_tga.c`, `tr_image_pcx.c`,
+  `tr_image_bmp.c`, and `puff.c` (JPEG and PVR stay C), checked pixel for pixel
+  against the C readers (`harness/oracles/image-files/`). With Phases 4–6.5,
+  79.216% of the legacy engine's executed instructions are eliminated on the
+  seeded demo (measured at `a7f72c1`).
 - Rust is a static library linked into the C engine's Wasm module, behind a
   thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no
