@@ -1,12 +1,11 @@
 /*
- * idtech3-wasm: QVM trap transcript recorder, debug guest-memory hash verifier,
- * and deterministic transcript virtual clock.
+ * idtech3-wasm: QVM trap transcript recorder and debug guest-memory hash verifier.
  *
  * Driven by engine/code/qcommon/vm_trap_table.h (generated from the canonical
  * table harness/oracles/qvm-traps/trap_signatures.json).
  *
  * Completely inactive unless +set harness_transcript <qagame|cgame|ui|all>
- * or +set harness_transcript_vclock <ms> is passed on the command line.
+ * is passed on the command line.
  */
 #ifndef VM_TRANSCRIPT_H
 #define VM_TRANSCRIPT_H
@@ -15,12 +14,9 @@
 
 extern int vmTranscriptActive;
 
-/* Init & virtual clock (called from common.c / sys_unix.c / be_interface.c / sdl_input.c) */
+/* Init (called from common.c) */
 void VM_Transcript_Init( void );
 void VM_Transcript_InitCommands( void );
-int  VM_Transcript_VClockActive( void );
-int  VM_Transcript_VClockMs( void );
-void VM_Transcript_VClockTick( void );
 
 /* VM lifecycle & call hooks (called from vm.c / vm_interpreted.c when vmTranscriptActive) */
 void VM_Transcript_OnLoad( vm_t *vm, qboolean isRestart );

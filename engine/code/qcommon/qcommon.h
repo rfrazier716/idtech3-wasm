@@ -1095,6 +1095,13 @@ void	Sys_Print( const char *msg );
 // any game related timing information should come from event timestamps
 int		Sys_Milliseconds (void);
 
+// idtech3-wasm: Phase 2.1 virtual clock under Sys_Milliseconds (off in normal play)
+void		Sys_VClockEnable( int startMs, int stepMs );
+void		Sys_VClockTick( void );
+qboolean	Sys_VClockActive( void );
+int		Sys_VClockMs( void );
+int		Sys_VClockStepMs( void );
+
 qboolean Sys_RandomBytes( byte *string, int len );
 
 // the system console is shown when a dedicated server is running

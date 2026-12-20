@@ -815,20 +815,56 @@ nextInstruction2:
 			opStackOfs--;
 			opStack[opStackOfs] = r1 - r0;
 			goto nextInstruction;
+		// idtech3-wasm: Phase 2.4 defined opcode edge-case semantics
+		// (see docs/qvm-opcodes.md). Division/modulo by zero raises a
+		// clean VM fault (ERR_DROP) rather than an uncaught Wasm trap;
+		// i32::MIN / -1 wraps to i32::MIN and i32::MIN % -1 is 0.
 		case OP_DIVI:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 / r0;
+			if ( r0 == 0 ) {
+				vm->currentlyInterpreting = qfalse;
+				vm->programStack = stackOnEntry;
+				Com_Error( ERR_DROP, "VM division by zero in OP_DIVI" );
+				return 0;
+			}
+			if ( r1 == INT32_MIN && r0 == -1 ) {
+				opStack[opStackOfs] = INT32_MIN;
+			} else {
+				opStack[opStackOfs] = r1 / r0;
+			}
 			goto nextInstruction;
 		case OP_DIVU:
 			opStackOfs--;
+			if ( r0 == 0 ) {
+				vm->currentlyInterpreting = qfalse;
+				vm->programStack = stackOnEntry;
+				Com_Error( ERR_DROP, "VM division by zero in OP_DIVU" );
+				return 0;
+			}
 			opStack[opStackOfs] = ((unsigned) r1) / ((unsigned) r0);
 			goto nextInstruction;
 		case OP_MODI:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 % r0;
+			if ( r0 == 0 ) {
+				vm->currentlyInterpreting = qfalse;
+				vm->programStack = stackOnEntry;
+				Com_Error( ERR_DROP, "VM division by zero in OP_MODI" );
+				return 0;
+			}
+			if ( r1 == INT32_MIN && r0 == -1 ) {
+				opStack[opStackOfs] = 0;
+			} else {
+				opStack[opStackOfs] = r1 % r0;
+			}
 			goto nextInstruction;
 		case OP_MODU:
 			opStackOfs--;
+			if ( r0 == 0 ) {
+				vm->currentlyInterpreting = qfalse;
+				vm->programStack = stackOnEntry;
+				Com_Error( ERR_DROP, "VM division by zero in OP_MODU" );
+				return 0;
+			}
 			opStack[opStackOfs] = ((unsigned) r1) % ((unsigned) r0);
 			goto nextInstruction;
 		case OP_MULI:
@@ -856,17 +892,19 @@ nextInstruction2:
 			opStack[opStackOfs] = ~((unsigned) r0);
 			goto nextInstruction;
 
+		// idtech3-wasm: Phase 2.4 shift counts masked to 5 bits (& 31),
+		// matching Wasm i32.shl/shr_s/shr_u and avoiding C shift UB.
 		case OP_LSH:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 << r0;
+			opStack[opStackOfs] = (int)((unsigned)r1 << (r0 & 31));
 			goto nextInstruction;
 		case OP_RSHI:
 			opStackOfs--;
-			opStack[opStackOfs] = r1 >> r0;
+			opStack[opStackOfs] = r1 >> (r0 & 31);
 			goto nextInstruction;
 		case OP_RSHU:
 			opStackOfs--;
-			opStack[opStackOfs] = ((unsigned) r1) >> r0;
+			opStack[opStackOfs] = ((unsigned) r1) >> (r0 & 31);
 			goto nextInstruction;
 
 		case OP_NEGF:

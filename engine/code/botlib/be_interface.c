@@ -74,13 +74,13 @@ int botlibsetup = qfalse;
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-// idtech3-wasm: deterministic transcript virtual clock (off by default)
-extern int VM_Transcript_VClockActive( void );
-extern int VM_Transcript_VClockMs( void );
+// idtech3-wasm: Phase 2.1 virtual clock under Sys_Milliseconds (off in normal play)
+extern qboolean Sys_VClockActive( void );
+extern int Sys_VClockMs( void );
 int Sys_MilliSeconds(void)
 {
-	if ( VM_Transcript_VClockActive() )
-		return VM_Transcript_VClockMs();
+	if ( Sys_VClockActive() )
+		return Sys_VClockMs();
 	return clock() * 1000 / CLOCKS_PER_SEC;
 } //end of the function Sys_MilliSeconds
 //===========================================================================

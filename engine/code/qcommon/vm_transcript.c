@@ -37,10 +37,6 @@
 
 int vmTranscriptActive = 0;
 
-/* Virtual clock state (only active when +set harness_transcript_vclock > 0). */
-static int vclockStepMs = 0;
-static int vclockMs = 1000;
-
 /* Recorder configuration. */
 static char     targetVmName[32];
 static char     outputPath[256];
@@ -349,7 +345,7 @@ static void EnsureTranscriptOpen( void ) {
 	setvbuf( transcriptFp, transcriptIoBuf, _IOFBF, sizeof( transcriptIoBuf ) );
 	fprintf( transcriptFp,
 		"{\"t\":\"meta\",\"vm\":\"%s\",\"debug\":%d,\"vclock\":%d,\"faultTrap\":%d}\n",
-		targetVmName, debugMode, vclockStepMs, faultTrapId );
+		targetVmName, debugMode, Sys_VClockStepMs(), faultTrapId );
 }
 
 static void WriteHexBytes( FILE *fp, const byte *data, uint32_t len ) {
@@ -1080,18 +1076,12 @@ static void Harness_Char_f( void ) {
 #endif
 
 /* -------------------------------------------------------------------------
- * Initialization & virtual clock accessors
+ * Initialization
  * ------------------------------------------------------------------------- */
 
 void VM_Transcript_Init( void ) {
 	const char *vmOpt = Cvar_VariableString( "harness_transcript" );
 	const char *outOpt = Cvar_VariableString( "harness_transcript_out" );
-	int vc = Cvar_VariableIntegerValue( "harness_transcript_vclock" );
-
-	if ( vc > 0 ) {
-		vclockStepMs = vc;
-		vclockMs = 1000;
-	}
 
 	if ( !vmOpt || !vmOpt[0] ) {
 		vmTranscriptActive = 0;
@@ -1113,7 +1103,7 @@ void VM_Transcript_Init( void ) {
 	transcriptClosed = qfalse;
 	vmTranscriptActive = 1;
 	Com_Printf( "harness: transcript enabled vm=%s debug=%d vclock=%d out=%s\n",
-		targetVmName, debugMode, vclockStepMs, outputPath );
+		targetVmName, debugMode, Sys_VClockStepMs(), outputPath );
 }
 
 void VM_Transcript_InitCommands( void ) {
@@ -1126,18 +1116,4 @@ void VM_Transcript_InitCommands( void ) {
 	Cmd_AddCommand( "harness_mouse", Harness_Mouse_f );
 	Cmd_AddCommand( "harness_char", Harness_Char_f );
 #endif
-}
-
-int VM_Transcript_VClockActive( void ) {
-	return vclockStepMs > 0;
-}
-
-int VM_Transcript_VClockMs( void ) {
-	return vclockMs;
-}
-
-void VM_Transcript_VClockTick( void ) {
-	if ( vclockStepMs > 0 ) {
-		vclockMs += vclockStepMs;
-	}
 }
