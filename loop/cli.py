@@ -56,6 +56,8 @@ def main(argv=None) -> int:
     e.add_argument("--skip-seeded", action="store_true")
     e.add_argument("--samples", type=int, default=None)
     for p in (r, e, rs):
+        p.add_argument("--skip-oracles", action="store_true",
+                       help="do not run the slice oracles")
         p.add_argument("--skip-measure", action="store_true",
                        help="do not run the profile build after a pass")
         p.add_argument("--allow-gate-changes", action="store_true",
@@ -179,6 +181,8 @@ def _apply_eval_flags(cfg, args):
         ev["smoke"] = False
     if getattr(args, "skip_seeded", False):
         ev["seeded_compare"] = False
+    if getattr(args, "skip_oracles", False):
+        ev["oracles"] = False
     if getattr(args, "skip_measure", False):
         ev["measure_progress"] = False
     if getattr(args, "allow_gate_changes", False):

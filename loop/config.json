@@ -115,6 +115,7 @@
     "build": true,
     "demo": "demo088-test1",
     "measure_progress": true,
+    "oracles": true,
     "samples": 10,
     "seed": 1337,
     "seeded_compare": true,

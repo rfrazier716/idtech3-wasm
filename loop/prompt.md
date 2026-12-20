@@ -82,7 +82,9 @@ and report the result. Details: `docs/harness.md`, "Slice oracles".
 
 The gate runs the baseline commit's harness and tolerances, and fails
 any diff under `harness/` or `loop/`, or to `tools/profile.py` or
-`tools/check-no-assets.sh`. Exceptions: `harness/oracles/`,
+`tools/check-no-assets.sh`. Exceptions: new `harness/oracles/<slice>/`
+directories (merged oracles are gate code; a new one needs an
+`oracle.json`, see `docs/harness.md`),
 `loop/attempts/`, and the two READMEs. If the gate itself is wrong,
 say so in your commit message; an operator has to allow that change.
 

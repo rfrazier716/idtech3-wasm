@@ -38,9 +38,13 @@ BUILD_INPUTS = ("engine", "web", "rust", "binder", "Cargo.toml",
 
 PROTECTED_PREFIXES = ("harness/", "loop/")
 PROTECTED_FILES = ("tools/check-no-assets.sh", "tools/profile.py")
-# Slices add their oracles here; attempts and docs are not gate code.
-UNPROTECTED_PREFIXES = ("harness/oracles/", "loop/attempts/")
+# Attempts and docs are not gate code.
+UNPROTECTED_PREFIXES = ("loop/attempts/",)
 UNPROTECTED_FILES = ("harness/README.md", "loop/README.md")
+# A candidate may add harness/oracles/<new slice>/. Once merged, an
+# oracle judges later candidates, so from then on it is gate code.
+ORACLES = "harness/oracles/"
+ORACLE_SPEC = "oracle.json"
 
 
 def protected_changes(root: Path, baseline_sha: str):
@@ -48,10 +52,69 @@ def protected_changes(root: Path, baseline_sha: str):
     # --no-renames: otherwise a moved file is listed only at its new path.
     out = git(root, "diff", "--name-only", "--no-renames",
               f"{baseline_sha}...HEAD").stdout
+    merged = oracle_names(root, baseline_sha)
+
+    def new_oracle(f):
+        name, slash, _ = f.removeprefix(ORACLES).partition("/")
+        return f.startswith(ORACLES) and slash and name not in merged
+
     return [f for f in out.splitlines()
             if (f.startswith(PROTECTED_PREFIXES) or f in PROTECTED_FILES)
             and not f.startswith(UNPROTECTED_PREFIXES)
-            and f not in UNPROTECTED_FILES]
+            and f not in UNPROTECTED_FILES and not new_oracle(f)]
+
+
+def oracle_names(root: Path, sha: str) -> list[str]:
+    """Slices with an oracle in commit `sha`."""
+    out = git(root, "ls-tree", "-d", "--name-only", sha, "--",
+              ORACLES).stdout
+    return sorted(Path(line).name for line in out.splitlines())
+
+
+def oracle_commands(text: str) -> list[list[str]]:
+    """Commands of an oracle.json. Raises ValueError if it has none: an
+    oracle that checks nothing must not count as passed."""
+    spec = json.loads(text)
+    commands = spec.get("commands") if isinstance(spec, dict) else None
+    if not isinstance(commands, list) or not commands or not all(
+            isinstance(c, list) and c and all(isinstance(a, str) for a in c)
+            for c in commands):
+        raise ValueError('needs "commands": a non-empty list of argument '
+                         "lists")
+    return commands
+
+
+def load_oracles(root: Path, baseline_sha: str, trusted: Path,
+                 allow_candidate_spec=False):
+    """[(slice, commands)], merged slices first.
+
+    Merged oracles come from the baseline commit, in `trusted`. Slices
+    the candidate adds are copied there from HEAD, so that a broken
+    oracle fails now and not after it is merged.
+
+    allow_candidate_spec covers introducing oracle.json: only with
+    --allow-gate-changes, and only for a merged oracle that has none."""
+    merged = oracle_names(root, baseline_sha)
+    added = [n for n in oracle_names(root, "HEAD") if n not in merged]
+    if added:
+        extract(root, "HEAD", trusted, [ORACLES + n for n in added])
+    oracles = []
+    for name in merged + added:
+        spec = trusted / ORACLES / name / ORACLE_SPEC
+        if spec.is_file():
+            text = spec.read_text()
+        else:
+            r = git(root, "show", f"HEAD:{ORACLES}{name}/{ORACLE_SPEC}",
+                    check=False)
+            if not allow_candidate_spec or r.returncode != 0:
+                raise ValueError(f"{name}: no {ORACLE_SPEC}, so the gate "
+                                 "cannot run it")
+            text = r.stdout
+        try:
+            oracles.append((name, oracle_commands(text)))
+        except ValueError as e:
+            raise ValueError(f"{name}/{ORACLE_SPEC}: {e}") from e
+    return oracles
 
 
 def private_dir(path: Path) -> Path:
@@ -64,8 +127,12 @@ def private_dir(path: Path) -> Path:
 
 
 def export(root: Path, sha: str, dest: Path, paths) -> Path:
-    """Extract `paths` (those that exist) of commit `sha` into dest."""
-    private_dir(dest)
+    """Extract `paths` (those that exist) of commit `sha` into a fresh
+    dest."""
+    return extract(root, sha, private_dir(dest), paths)
+
+
+def extract(root: Path, sha: str, dest: Path, paths) -> Path:
     present = git(root, "ls-tree", "--name-only", sha, "--",
                   *paths).stdout.split()
     if present:

@@ -12,12 +12,14 @@ Usage:
 """
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent.parent.parent
+# The loop runs a trusted copy of this oracle against another source tree.
+ROOT = Path(os.environ.get("ORACLE_TREE") or HERE.parent.parent.parent)
 TABLE_JSON = HERE / "trap_signatures.json"
 OUT_HEADER = ROOT / "engine" / "code" / "qcommon" / "vm_trap_table.h"
 
