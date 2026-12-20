@@ -44,7 +44,7 @@ FILES = {
     ".gitignore": "target/\n",
     "rust/Cargo.toml": '[workspace]\nresolver = "3"\nmembers = ["abi", "qvm"]\n',
     "rust/Cargo.lock": LOCK.format("idt3-qvm"),
-    "rust/DEPENDENCIES.md": "| Crate | Version | Why |\n|---|---|---|\n",
+    "rust/DEPENDENCIES.md": "| Crate | Version |\n|---|---|\n",
     "rust/abi/Cargo.toml": PACKAGE.format("idt3-abi"),
     "rust/abi/src/lib.rs": SYSTEM,
     "rust/qvm/Cargo.toml": PACKAGE.format("idt3-qvm")
@@ -124,6 +124,7 @@ class RealTree(unittest.TestCase):
         repo = g.Repo(ROOT)
         for check in (g.check_dependency_direction, g.check_no_std, g.check_forbid_unsafe,
                       g.check_no_globals, g.check_ffi_in_place, g.check_dependencies_approved,
+                      g.check_no_banned_crates,
                       g.check_oracles_have_teeth, g.check_manifests):
             with self.subTest(check.__name__):
                 self.assertEqual(check(repo)[0], [])
@@ -347,7 +348,8 @@ class DependenciesApproved(Fixture):
                     + (f'source = "{source}"\n' if source else ""))
 
     def approve(self, version="0.2.11"):
-        self.append("rust/DEPENDENCIES.md", f"| `libm` | {version} | test |\n")
+        self.append("rust/DEPENDENCIES.md", f"| `libm` | {version} | correct rounding "
+                    "| yes | 4 KB | none | MIT |\n")
 
     def test_unmodified(self):
         self.ok(self.CHECK)
@@ -369,6 +371,30 @@ class DependenciesApproved(Fixture):
     def test_stale_approval(self):
         self.approve()
         self.rejected("libm 0.2.11 is in rust/DEPENDENCIES.md but not locked", self.CHECK)
+
+    def test_incomplete_approval(self):
+        self.add("rust/Cargo.lock")
+        for row in ("| `libm` | 0.2.11 | hard |",
+                    "| `libm` | 0.2.11 | hard | yes | | none | MIT |"):
+            with self.subTest(row):
+                self.write("rust/DEPENDENCIES.md", row + "\n")
+                self.rejected("(?s)libm needs all of.*libm 0.2.11 is locked but not in",
+                              self.CHECK)
+
+    def test_banned_even_if_approved(self):
+        check = g.check_no_banned_crates
+        self.add("rust/Cargo.lock")
+        self.ok(check)
+        for name in ("wgpu-core", "winit", "bevy_ecs", "hecs", "slotmap", "tokio",
+                     "wasm-bindgen", "wasm_bindgen_futures", "web-sys", "image"):
+            for lock in ("rust/Cargo.lock", "binder/Cargo.lock"):
+                with self.subTest(name, lock=lock):
+                    before = (self.root / lock).read_text()
+                    self.add(lock, name=name)
+                    self.append("rust/DEPENDENCIES.md",
+                                f"| `{name}` | 0.2.11 | a | b | c | d | e |\n")
+                    self.rejected(f"{lock}: {name} is banned", check)
+                    self.write(lock, before)
 
     def test_other_sources(self):
         self.approve()

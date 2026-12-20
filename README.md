@@ -53,7 +53,9 @@ validation harness. Verified 2026-12-19, locally and in CI:
   (the instruction set; no interpreter yet).
 - CI checks the architecture rules for Rust code: dependency direction, no
   globals or unsafe code outside the boundary, declared C/Rust crossings,
-  size budget, host imports (`tools/check-rust-guardrails.py`).
+  approved and banned crates, size budget, host imports
+  (`tools/check-rust-guardrails.py`). `tools/check-review-triggers.py`
+  flags symptoms of a 1:1 port for review.
 
 Next: ledger streams from real matches (usercmds/network), then
 Rust substitution starting with the QVM interpreter. See

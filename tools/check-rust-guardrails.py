@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guardrails for the Rust engine (docs/fix-plan.md 3.4). Stdlib only.
+"""Guardrails for the Rust engine (docs/fix-plan.md 3.4, 3.6). Stdlib only.
 
   check-rust-guardrails.py source            needs cargo, no engine build
   check-rust-guardrails.py artifact          needs tools/build.sh output, emsdk
@@ -18,6 +18,7 @@ count. They do not expand macros.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -391,11 +392,21 @@ def check_ffi_in_place(repo: Repo):
     return errors, f"{len(files)} files"
 
 
+DEPENDENCY_COLUMNS = ("crate", "version", "why it is hard to write", "Wasm without JS",
+                      "measured size", "transitive dependencies", "license")
+
+
 def check_dependencies_approved(repo: Repo):
     text = (repo.root / "rust/DEPENDENCIES.md").read_text()
-    approved = set(re.findall(r"^\|\s*`([^`]+)`\s*\|\s*`?([^|`\s]+)`?\s*\|", text, re.M))
+    errors, approved, locked = [], set(), set()
+    for row in re.findall(r"^\|(\s*`.*)\|\s*$", text, re.M):
+        cells = [c.strip().strip("`") for c in row.split("|")]
+        if len(cells) != len(DEPENDENCY_COLUMNS) or not all(cells):
+            errors.append(f"rust/DEPENDENCIES.md: {cells[0]} needs all of: "
+                          + ", ".join(DEPENDENCY_COLUMNS))
+        else:
+            approved.add((cells[0], cells[1]))
     local = {p["name"] for p in repo.packages().values()}
-    errors, locked = [], set()
     locks = git_files(repo.root, "Cargo.lock", "*/Cargo.lock")
     for lock in locks:
         with open(repo.root / lock, "rb") as f:
@@ -411,6 +422,20 @@ def check_dependencies_approved(repo: Repo):
     errors += [f"{n} {v} is in rust/DEPENDENCIES.md but not locked"
                for n, v in sorted(approved - locked)]
     return errors, f"{len(locked)} third-party packages in {len(locks)} lock files"
+
+
+def check_no_banned_crates(repo: Repo):
+    banned = repo.policy["dependencies"]["banned"]
+    errors, locks = [], git_files(repo.root, "Cargo.lock", "*/Cargo.lock")
+    for lock in locks:
+        with open(repo.root / lock, "rb") as f:
+            names = {p["name"] for p in tomllib.load(f).get("package", [])}
+        for name in sorted(names):
+            hit = next((b for b in banned if fnmatch.fnmatchcase(
+                name.lower().replace("_", "-"), b.replace("_", "-"))), None)
+            if hit:
+                errors.append(f"{lock}: {name} is banned by {hit!r} in rust/guardrails.toml")
+    return errors, f"{len(banned)} patterns, {len(locks)} lock files"
 
 
 def check_oracles_have_teeth(repo: Repo):
@@ -720,6 +745,7 @@ def main(argv=None) -> int:
             ("no globals", check_no_globals, repo),
             ("FFI stays in place", check_ffi_in_place, repo),
             ("dependencies approved", check_dependencies_approved, repo),
+            ("no banned crates", check_no_banned_crates, repo),
             ("oracles have teeth", check_oracles_have_teeth, repo),
             ("binder manifests", check_manifests, repo),
         ])

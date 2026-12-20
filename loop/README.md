@@ -307,6 +307,13 @@ itself, commit on the branch. Never merge/push/switch branches;
 the loop owns that. If it cannot finish, it commits partial work
 and says so; the gate still runs.
 
+Before finishing, the agent adds `review` to task.json, with answers to
+the four questions of fix-plan 3.5: `observable`, `c_structures`,
+`quirks`, `retired_c`. The summary prints them, or `NOT ANSWERED`. The
+gate does not judge them. A slice with no real answer to `c_structures`
+(which C structures were not carried over, and what replaced them) goes
+back, whatever the gate said.
+
 Agent timeout 1800s, per-eval-step timeout 900s (config). Python
 stdlib only; no new dependencies.
 
