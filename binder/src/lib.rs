@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod audio;
 mod collision;
+mod decal;
 mod guest;
 mod heap;
 mod material;

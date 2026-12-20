@@ -154,3 +154,8 @@ source = "engine/code/renderergl2/tr_shader.c"
 symbol = "s_shaderText"
 slice = "6.1 Material scripts"
 oracle = "material-scripts"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_marks.c"
+slice = "6.2 Impact marks"
+oracle = "impact-marks"
