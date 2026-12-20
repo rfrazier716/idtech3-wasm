@@ -11,7 +11,15 @@ name = "idt3-binder"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
+ "idt3-netcode",
  "idt3-qvm",
+]
+
+[[package]]
+name = "idt3-netcode"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
 ]
 
 [[package]]

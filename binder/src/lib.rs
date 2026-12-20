@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod guest;
 mod heap;
+mod message;
 
 // Unwinding would run through C frames.
 #[cfg(not(panic = "abort"))]

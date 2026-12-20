@@ -15,10 +15,9 @@ set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/files.c
     ${SOURCE_DIR}/qcommon/md4.c
     ${SOURCE_DIR}/qcommon/md5.c
-    ${SOURCE_DIR}/qcommon/msg.c
+    ${SOURCE_DIR}/qcommon/msg_rust.c # idtech3-wasm: replaces msg.c and huffman.c
     ${SOURCE_DIR}/qcommon/net_chan.c
     ${SOURCE_DIR}/qcommon/net_ip.c
-    ${SOURCE_DIR}/qcommon/huffman.c
     ${SOURCE_DIR}/qcommon/q_math.c
     ${SOURCE_DIR}/qcommon/q_shared.c
     ${SOURCE_DIR}/qcommon/unzip.c

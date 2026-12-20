@@ -1,0 +1,13 @@
+[package]
+name = "idt3-netcode"
+version = "0.0.0"
+description = "Wire formats: messages, state deltas, packet compression"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "netcode"
+
+[dependencies]
+abi = { package = "idt3-abi", path = "../abi" }

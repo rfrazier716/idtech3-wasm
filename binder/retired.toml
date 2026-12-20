@@ -20,3 +20,13 @@ source = "engine/code/qcommon/vm.c"
 symbol = "VM_BlockCopy"
 slice = "4.1 QVM runtime"
 oracle = "qvm-runtime"
+
+[[retired]]
+source = "engine/code/qcommon/msg.c"
+slice = "4.2 Snapshot codec, read and write"
+oracle = "snapshot-codec"
+
+[[retired]]
+source = "engine/code/qcommon/huffman.c"
+slice = "4.2 Snapshot codec, read and write"
+oracle = "snapshot-codec"
