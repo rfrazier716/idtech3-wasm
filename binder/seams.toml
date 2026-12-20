@@ -1028,6 +1028,59 @@ pointers = [
 ]
 removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
+# Material scripts. Goes when materials are parsed in Rust; the C renderer
+# until then reads each definition in place.
+
+[[seam]]
+symbol = "idt3_rs_materials_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shader_rust.c (ScanAndLoadShaderFiles)"]
+pointers = [
+    { name = "returned materials", owner = "Rust; C keeps it opaque in tr_shader_rust.c", lifetime = "idt3_rs_materials_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_materials_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shader_rust.c (ScanAndLoadShaderFiles)"]
+pointers = [
+    { name = "materials", owner = "Rust", lifetime = "ends with this call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_materials_add"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shader_rust.c (ScanAndLoadShaderFiles)"]
+pointers = [
+    { name = "materials", owner = "Rust; C keeps it opaque in tr_shader_rust.c", lifetime = "idt3_rs_materials_free" },
+    { name = "script", owner = "C caller, the FS_ReadFile buffer", lifetime = "call" },
+    { name = "fault", owner = "C caller's frame", lifetime = "call" },
+    { name = "fault.name, fault.found", owner = "C caller, inside script", lifetime = "until C frees script" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_materials_finish"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shader_rust.c (ScanAndLoadShaderFiles)"]
+pointers = [
+    { name = "materials", owner = "Rust; C keeps it opaque in tr_shader_rust.c", lifetime = "idt3_rs_materials_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_materials_find"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shader_rust.c (FindShaderInShaderText)"]
+pointers = [
+    { name = "materials", owner = "Rust; C keeps it opaque in tr_shader_rust.c", lifetime = "idt3_rs_materials_free" },
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "returned text", owner = "Rust, owned by materials", lifetime = "idt3_rs_materials_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
 # Rust allocates from the C heap while both share one linear memory. No
 # function here can raise an error or call back.
 

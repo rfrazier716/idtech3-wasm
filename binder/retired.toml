@@ -142,3 +142,15 @@ oracle = "sound"
 source = "engine/code/client/qal.c"
 slice = "5.3 Sound"
 oracle = "sound"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_shader.c"
+symbol = "shaderTextHashTable"
+slice = "6.1 Material scripts"
+oracle = "material-scripts"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_shader.c"
+symbol = "s_shaderText"
+slice = "6.1 Material scripts"
+oracle = "material-scripts"

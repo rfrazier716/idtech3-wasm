@@ -23,7 +23,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 // tr_shader.c -- this file deals with the parsing and definition of shaders
 
+#ifdef IDT3_C_SHADER_TEXT // idtech3-wasm: replaced by tr_shader_rust.c
 static char *s_shaderText;
+#endif
 
 // the shader is parsed into these global variables, then copied into
 // dynamically allocated memory if it is valid.
@@ -36,7 +38,9 @@ static	int				shader_realLightmapIndex;
 static	shader_t*		hashTable[FILE_HASH_SIZE];
 
 #define MAX_SHADERTEXT_HASH		2048
+#ifdef IDT3_C_SHADER_TEXT // idtech3-wasm: replaced by tr_shader_rust.c
 static char **shaderTextHashTable[MAX_SHADERTEXT_HASH];
+#endif
 
 /*
 ================
@@ -3240,6 +3244,9 @@ static shader_t *FinishShader( void ) {
 
 //========================================================================================
 
+#ifndef IDT3_C_SHADER_TEXT // idtech3-wasm: which definition a name means is in rust/render
+#include "tr_shader_rust.c"
+#else
 /*
 ====================
 FindShaderInShaderText
@@ -3296,6 +3303,7 @@ static char *FindShaderInShaderText( const char *shadername ) {
 
 	return NULL;
 }
+#endif
 
 
 /*
@@ -3774,6 +3782,7 @@ void	R_ShaderList_f (void) {
 	ri.Printf (PRINT_ALL, "------------------\n");
 }
 
+#ifdef IDT3_C_SHADER_TEXT // idtech3-wasm: replaced by tr_shader_rust.c
 /*
 ====================
 ScanAndLoadShaderFiles
@@ -3946,6 +3955,7 @@ static void ScanAndLoadShaderFiles( void )
 	return;
 
 }
+#endif
 
 
 /*

@@ -1,0 +1,13 @@
+[package]
+name = "idt3-render"
+version = "0.0.0"
+description = "Materials, scenes and drawing"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "render"
+
+[dependencies]
+formats = { package = "idt3-formats", path = "../formats" }

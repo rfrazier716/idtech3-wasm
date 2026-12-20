@@ -641,6 +641,36 @@ alongside 5.2 and 5.3 once `vfs` is in.
 - [ ] AVI frame capture still works after the cutover, through C until
       8.4.
 
+**6.1 Material scripts** (linked now, not part of the cutover)
+
+Which definition a material name means: checking the `.shader` files, their
+order, and the lookup. This touches no GL state and has a narrow boundary,
+text in and text out, so it replaces C in the product like any other slice
+instead of waiting unlinked. The cutover rule stays as it is for everything
+that draws. Parsing a definition into a material comes next; it belongs to the
+unlinked renderer, because C stages hold image and GL state.
+
+- [x] Definitions found, and warnings about refused scripts, match C on
+      generated scripts and on those of the packs.
+- [x] The C index and the linear search behind it have left the product.
+
+Evidence, 2026-12-20. Code: `rust/render/src/library.rs`,
+`rust/formats/src/script.rs`, `binder/src/material.rs`,
+`engine/code/renderergl2/tr_shader_rust.c`. Oracle:
+[harness/oracles/material-scripts/](../harness/oracles/material-scripts/README.md).
+
+| Check | Result |
+|---|---|
+| 1,500 generated sets and the scripts of the packs, against `tr_shader.c` | 67,536 lines, 0 differences |
+| Library that does nothing; 15 faults, one at a time | All caught |
+| Seeded compare with main, 10 samples; smoke on the menu and a live map | 0 differences, screenshots identical; pass |
+| Progress metric | 77.997% of legacy eliminated, from 52.686%. Most of it was one search through all scripts for every name that has no definition |
+| Wasm size | 2,391,966 to 2,395,270 bytes, budget 2,400,000 |
+
+Limits: C still parses the definition it is given, in place, so the library
+keeps its text with a NUL at the end. The texts moved from the hunk to the C
+heap, so `CG_MEMORY_REMAINING` reports more free memory.
+
 ### Phase 7: server and client hosts
 
 **7.1 Server host** (order 7)
