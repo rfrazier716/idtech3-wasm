@@ -68,6 +68,9 @@ validation harness. Verified 2026-12-19, locally and in CI:
   drawing are still C. C searched every script again for each name without a
   definition. Now 78% of the legacy engine's executed instructions are gone on
   the seeded demo.
+- **Phase 6, values for guests:** impact marks, the light at a point, and the
+  tags and size of models (`rust/render`). These draw nothing, so they replace C
+  now. Drawing follows in one cutover.
 - Rust is a static library linked into the C engine's Wasm module, behind a
   thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no

@@ -1165,6 +1165,50 @@ callers = ["engine/code/renderergl2/tr_light_rust.c (R_SetupEntityLighting)"]
 pointers = [{ name = "light, point and lamps", owner = "C caller", lifetime = "call" }]
 removed_by = "6 Renderer, single cutover"
 
+[[seam]]
+symbol = "idt3_rs_rigs_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_rust.c (ClearRigs)"]
+pointers = [{ name = "returned rigs", owner = "Rust; C keeps it opaque in tr_model_rust.c", lifetime = "idt3_rs_rigs_free" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rigs_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_rust.c (ClearRigs)"]
+pointers = [{ name = "rigs", owner = "Rust", lifetime = "ends with this call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rigs_add"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_rust.c (AddRig)"]
+pointers = [
+    { name = "rigs", owner = "Rust; C keeps it opaque in tr_model_rust.c", lifetime = "idt3_rs_rigs_free" },
+    { name = "file", owner = "C, the buffer of the file system", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rig_bounds"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_rust.c (R_SizeOfModel)"]
+pointers = [
+    { name = "rigs", owner = "Rust; C keeps it opaque in tr_model_rust.c", lifetime = "idt3_rs_rigs_free" },
+    { name = "mins and maxs", owner = "C caller, or the guest", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rig_place"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_rust.c (R_PlaceOfTag)"]
+pointers = [
+    { name = "rigs", owner = "Rust; C keeps it opaque in tr_model_rust.c", lifetime = "idt3_rs_rigs_free" },
+    { name = "tag and place", owner = "the guest", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
 # Rust allocates from the C heap while both share one linear memory. No
 # function here can raise an error or call back.
 

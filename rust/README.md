@@ -37,7 +37,7 @@ the binder included. State belongs to a value that the caller owns.
 | `abi` | Types and constants shared with guest modules. No behavior, no dependencies | Linked into the engine through `binder` |
 | `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap | Runs all three guests in the product, through `binder` |
 | `netcode` | The stock wire format: messages, state deltas, connect packet compression. The channel follows with its slice | Reads and writes every message in the product, through `binder` |
-| `render` | The renderer. So far only which definition a material name means | Finds every material in the product, through `binder`; parsing and drawing are C |
+| `render` | The renderer. So far which definition a material name means, and what guests ask for: impact marks, the light at a point, tags and size of models | In the product, through `binder`; parsing and drawing are C |
 
 The binder is a separate package in `binder/`, outside this workspace,
 because it has its own target and build profile.

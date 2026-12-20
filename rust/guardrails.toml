@@ -97,7 +97,8 @@ banned = [
 # (vfs + miniz_oxide); 2,391,620 and 268,758 after Phase 5.2 (collision +
 # formats while transitional C shims remain); 2,395,270 and 224,500 after 6.1;
 # 2,399,180 after 6.2 and 2,400,452 after 6.3 (light sampling: 1.3 KB more than
-# the C it replaces, shims included, with 820 bytes left before). The all-C reference has
+# the C it replaces, shims included, with 820 bytes left before); 2,404,383
+# after 6.4 (model tags and bounds). The all-C reference has
 # 2,316,556 and 267,909. Raise a limit only in the commit that needs it, with
 # the reason.
 [size]

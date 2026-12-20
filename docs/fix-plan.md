@@ -671,6 +671,34 @@ Limits: C still parses the definition it is given, in place, so the library
 keeps its text with a NUL at the end. The texts moved from the hunk to the C
 heap, so `CG_MEMORY_REMAINING` reports more free memory.
 
+**6.4 Model tags and bounds** (linked now, not part of the cutover)
+
+`LerpTag` and `ModelBounds`: where one model is attached to another, and how
+large a model is. A model file goes in when it is loaded; after that a name and
+two frames go in, and a place comes out. No GL state is involved.
+
+- [x] Answers match C exactly for the models of the packs and for generated
+      MD3 and MDR files.
+- [x] `R_LerpTag` and `R_ModelBounds` have left the product.
+
+Evidence, 2026-12-20. Code: `rust/render/src/rig.rs`,
+`rust/formats/src/model.rs`, `binder/src/rig.rs`,
+`engine/code/renderergl2/tr_model_rust.c`. Oracle:
+[harness/oracles/model-tags/](../harness/oracles/model-tags/README.md).
+
+| Check | Result |
+|---|---|
+| 93 models of the harness pack and 480 generated ones, against `tr_model.c` | 100,280 lines, 0 differences; 206 models of all packs, 123,215 lines, 0 differences |
+| Library that does nothing; 17 faults, one at a time | All caught |
+| Seeded compare with main, 10 samples; smoke on the menu and a live map | 0 differences, screenshots identical; pass |
+| Wasm size | 2,400,452 to 2,404,383 bytes, budget 2,405,000 |
+
+Limits: IQM tags stay in C, behind the same calls, because drawing computes the
+same joints. The packs have no MDR or IQM models, so MDR was tested with
+generated files only. C still keeps the bones and tags of MDR for drawing. Tags
+moved from the hunk to the C heap, so `CG_MEMORY_REMAINING` reports slightly
+more. The size budget has 617 bytes left.
+
 ### Phase 7: server and client hosts
 
 **7.1 Server host** (order 7)

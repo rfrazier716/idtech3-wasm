@@ -50,6 +50,10 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   `engine/code/renderergl2/tr_shader_rust.c`). C reads the `.shader` files and
   prints warnings; Rust checks them and finds definitions. C then parses a
   definition in place, in memory Rust owns until the next scan.
+- **Model tags and bounds** (`src/rig.rs`, called by
+  `engine/code/renderergl2/tr_model_rust.c`). C reads a model file and lends it
+  for one call; Rust keeps the tags and the size under a number. All are freed
+  when the renderer starts again. C still answers for IQM and parts of maps.
 - **Heap** (`src/heap.rs`). Rust allocates with C's `malloc` and `free`, the
   only calls from Rust to C. Decoded guest code lives there, owned by Rust,
   and is freed through `vm_t.destroy`. The codec allocates only for the

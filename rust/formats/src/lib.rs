@@ -6,5 +6,7 @@
 extern crate alloc;
 
 pub mod bsp;
+mod fields;
+pub mod model;
 pub mod script;
 pub mod wav;
