@@ -1689,8 +1689,8 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
 	re.EndFrame = RE_EndFrame;
 
 	re.MarkFragments = R_MarkFragments;
-	re.LerpTag = R_LerpTag;
-	re.ModelBounds = R_ModelBounds;
+	re.LerpTag = R_PlaceOfTag; // idtech3-wasm: tr_model_rust.c
+	re.ModelBounds = R_SizeOfModel; // idtech3-wasm: tr_model_rust.c
 
 	re.ClearScene = RE_ClearScene;
 	re.AddRefEntityToScene = RE_AddRefEntityToScene;

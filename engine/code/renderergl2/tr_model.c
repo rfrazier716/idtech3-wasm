@@ -28,6 +28,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 static qboolean R_LoadMD3(model_t *mod, int lod, void *buffer, int bufferSize, const char *modName);
 static qboolean R_LoadMDR(model_t *mod, void *buffer, int filesize, const char *name );
 
+#ifndef IDT3_C_TAGS // idtech3-wasm: size and tags of models are in rust/render
+#include "tr_model_rust.c"
+#endif
+
 /*
 ====================
 R_RegisterMD3
@@ -381,8 +385,6 @@ static qboolean R_LoadMD3(model_t * mod, int lod, void *buffer, int bufferSize, 
 	md3Triangle_t  *md3Tri;
 	md3St_t        *md3st;
 	md3XyzNormal_t *md3xyz;
-	md3Tag_t       *md3Tag;
-
 	mdvModel_t     *mdvModel;
 	mdvFrame_t     *frame;
 	mdvSurface_t   *surf;//, *surface;
@@ -390,8 +392,11 @@ static qboolean R_LoadMD3(model_t * mod, int lod, void *buffer, int bufferSize, 
 	glIndex_t	   *tri;
 	mdvVertex_t    *v;
 	mdvSt_t        *st;
+#ifdef IDT3_C_TAGS
+	md3Tag_t       *md3Tag;
 	mdvTag_t       *tag;
 	mdvTagName_t   *tagName;
+#endif
 
 	int             version;
 	int             size;
@@ -444,6 +449,9 @@ static qboolean R_LoadMD3(model_t * mod, int lod, void *buffer, int bufferSize, 
 		}
 	}
 
+#ifndef IDT3_C_TAGS // idtech3-wasm
+	mdvModel->rig = AddRig( buffer, bufferSize, modName );
+#else
 	// swap all the tags
 	mdvModel->numTags = md3Model->numTags;
 	mdvModel->tags = tag = ri.Hunk_Alloc(sizeof(*tag) * (md3Model->numTags * md3Model->numFrames), h_low);
@@ -468,6 +476,7 @@ static qboolean R_LoadMD3(model_t * mod, int lod, void *buffer, int bufferSize, 
 	{
 		Q_strncpyz(tagName->name, md3Tag->name, sizeof(tagName->name));
 	}
+#endif
 
 	// swap all the surfaces
 	mdvModel->numSurfaces = md3Model->numSurfaces;
@@ -1157,6 +1166,10 @@ static qboolean R_LoadMDR( model_t *mod, void *buffer, int filesize, const char 
 	// And finally we know the real offset to the end.
 	mdr->ofsEnd = (int)((byte *) tag - (byte *) mdr);
 
+#ifndef IDT3_C_TAGS // idtech3-wasm
+	mod->rig = AddRig( buffer, filesize, mod_name );
+#endif
+
 	// phew! we're done.
 	
 	return qtrue;
@@ -1205,6 +1218,9 @@ void R_ModelInit( void ) {
 
 	mod = R_AllocModel();
 	mod->type = MOD_BAD;
+#ifndef IDT3_C_TAGS // idtech3-wasm
+	ClearRigs();
+#endif
 }
 
 
@@ -1244,6 +1260,7 @@ void R_Modellist_f( void ) {
 //=============================================================================
 
 
+#ifdef IDT3_C_TAGS // idtech3-wasm: replaced by tr_model_rust.c
 /*
 ================
 R_GetTag
@@ -1422,3 +1439,4 @@ void R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs ) {
 	VectorClear( mins );
 	VectorClear( maxs );
 }
+#endif

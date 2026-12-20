@@ -1263,6 +1263,7 @@ typedef struct mdvModel_s
 	int             numTags;
 	mdvTag_t       *tags;
 	mdvTagName_t   *tagNames;
+	int             rig; // idtech3-wasm: instead of the tags, see tr_model_rust.c
 
 	int             numSurfaces;
 	mdvSurface_t   *surfaces;
@@ -1293,6 +1294,7 @@ typedef struct model_s {
 	bmodel_t	*bmodel;		// only if type == MOD_BRUSH
 	mdvModel_t	*mdv[MD3_MAX_LODS];	// only if type == MOD_MESH
 	void	*modelData;			// only if type == (MOD_MDR | MOD_IQM)
+	int			rig;			// idtech3-wasm: only if type == MOD_MDR, see tr_model_rust.c
 
 	int			 numLods;
 } model_t;
@@ -1305,6 +1307,10 @@ model_t		*R_GetModelByHandle( qhandle_t hModel );
 int			R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame, 
 					 float frac, const char *tagName );
 void		R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs );
+// idtech3-wasm: these two replace the two above, see tr_model_rust.c
+int			R_PlaceOfTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame,
+					 float frac, const char *tagName );
+void		R_SizeOfModel( qhandle_t handle, vec3_t mins, vec3_t maxs );
 
 void		R_Modellist_f (void);
 

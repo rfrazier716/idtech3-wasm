@@ -1,6 +1,8 @@
 //! Maps: `.bsp` files, version 46.
 use core::marker::PhantomData;
 
+use crate::fields::Fields;
+
 pub const VERSION: i32 = 46;
 
 const HEADER: usize = 8 + LUMPS * 8;
@@ -98,30 +100,6 @@ impl<'a, T: Record> Records<'a, T> {
 
     pub fn iter(&self) -> impl Iterator<Item = T> + use<'a, T> {
         self.bytes.chunks_exact(T::SIZE).map(|record| T::read(Fields(record)))
-    }
-}
-
-/// Little-endian values, one after the other. Records are whole when they get
-/// here, so there is always a next one.
-pub struct Fields<'a>(&'a [u8]);
-
-impl Fields<'_> {
-    fn skip(&mut self, bytes: usize) {
-        self.0 = &self.0[bytes..];
-    }
-
-    fn int(&mut self) -> i32 {
-        let (value, rest) = self.0.split_first_chunk().expect("a whole record");
-        self.0 = rest;
-        i32::from_le_bytes(*value)
-    }
-
-    fn float(&mut self) -> f32 {
-        f32::from_bits(self.int() as u32)
-    }
-
-    fn vector(&mut self) -> [f32; 3] {
-        [self.float(), self.float(), self.float()]
     }
 }
 
