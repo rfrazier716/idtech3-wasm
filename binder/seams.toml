@@ -1121,6 +1121,50 @@ pointers = [
 ]
 removed_by = "6 Renderer, single cutover"
 
+[[seam]]
+symbol = "idt3_rs_light_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (LightGridOf)"]
+pointers = [
+    { name = "layout, and what it points to", owner = "C caller", lifetime = "call" },
+    { name = "returned grid", owner = "Rust; C keeps it opaque in world_t and tr_light_rust.c", lifetime = "idt3_rs_light_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_light_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (LightGridOf)"]
+pointers = [{ name = "grid", owner = "Rust", lifetime = "ends with this call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_light_at"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (SampleLight)"]
+pointers = [
+    { name = "grid", owner = "Rust; C keeps it opaque in world_t and tr_light_rust.c", lifetime = "idt3_rs_light_free" },
+    { name = "point and light", owner = "C caller", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_light_toward"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (R_LightDirForPoint)"]
+pointers = [
+    { name = "grid", owner = "Rust; C keeps it opaque in world_t and tr_light_rust.c", lifetime = "idt3_rs_light_free" },
+    { name = "point, normal and toward", owner = "C caller", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_light_add_lamps"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (R_SetupEntityLighting)"]
+pointers = [{ name = "light, point and lamps", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
 # Rust allocates from the C heap while both share one linear memory. No
 # function here can raise an error or call back.
 

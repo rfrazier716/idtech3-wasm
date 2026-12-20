@@ -159,3 +159,9 @@ oracle = "material-scripts"
 source = "engine/code/renderergl2/tr_marks.c"
 slice = "6.2 Impact marks"
 oracle = "impact-marks"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_light.c"
+symbol = "R_SetupEntityLightingGrid"
+slice = "6.3 Light sampling"
+oracle = "light-grid"

@@ -121,6 +121,7 @@ extern	cvar_t	*r_ambientScale;
 extern	cvar_t	*r_directedScale;
 extern	cvar_t	*r_debugLight;
 
+#ifdef IDT3_C_LIGHTING // idtech3-wasm: replaced by tr_light_rust.c
 /*
 =================
 R_SetupEntityLightingGrid
@@ -277,6 +278,7 @@ static void R_SetupEntityLightingGrid( trRefEntity_t *ent, world_t *world ) {
 
 	VectorNormalize2( direction, ent->lightDir );
 }
+#endif
 
 
 /*
@@ -307,6 +309,10 @@ static void LogLight( trRefEntity_t *ent ) {
 
 	ri.Printf( PRINT_ALL, "amb:%i  dir:%i\n", max1, max2 );
 }
+
+#ifndef IDT3_C_LIGHTING // idtech3-wasm: the light at a point is in rust/render
+#include "tr_light_rust.c"
+#else
 
 /*
 =================
@@ -481,6 +487,7 @@ int R_LightDirForPoint( vec3_t point, vec3_t lightDir, vec3_t normal, world_t *w
 	return qtrue;
 }
 
+#endif
 
 int R_CubemapForPoint( vec3_t point )
 {
