@@ -3,6 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+for cmd in cmake cc; do
+    if ! command -v "$cmd" >/dev/null; then
+        echo "$cmd not found. Debian/Ubuntu/WSL: sudo apt install cmake build-essential" >&2
+        exit 1
+    fi
+done
 if ! command -v emcmake >/dev/null; then
     echo "emcmake not found. Install emsdk 6.0.12 and source emsdk_env.sh" >&2
     exit 1
@@ -11,7 +17,11 @@ fi
 binder/build.sh build/rust
 # The linker map names every linked function and the object it came from;
 # the product itself has no names. tools/check-rust-guardrails.py reads it.
+# Scoped emcc/em++: cmake 4.2.3 fails compiler detection via emcmake alone,
+# and a global CC=emcc would poison host tools (lburg). After a failed
+# configure, rm -rf build before retrying.
 emcmake cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_COMPILER=emcc -DCMAKE_CXX_COMPILER=em++ \
     -DIDT3_RUST_LIB="$PWD/build/rust/libidt3_binder.a" \
     -DCMAKE_EXE_LINKER_FLAGS="-Wl,-Map=$PWD/build/ioquake3.map"
 cmake --build build -j"$(nproc)"

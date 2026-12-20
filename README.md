@@ -180,13 +180,22 @@ see [harness/README.md](harness/README.md).
 
 ## Quickstart
 
+Prerequisites (Debian/Ubuntu/WSL):
+
+```bash
+sudo apt install git curl cmake build-essential xz-utils python3 python3-venv unzip xvfb libgl1-mesa-dri
+```
+
 ```bash
 ./tools/setup.sh                     # emsdk 6.0.12 + Rust + venv + Firefox
-source ~/workspace/emsdk/emsdk_env.sh # or your emsdk checkout
+source ~/.emsdk/emsdk_env.sh         # setup.sh installs emsdk there
 ./tools/build.sh                     # engine -> dist/ (ioquake3.wasm ~2.3MB)
 ./tools/fetch-assets.sh              # OpenArena 0.8.8 -> dist/baseoa/
 python3 tools/make-harness-pack.py   # minimal ~26MB harness pack
 python3 -m http.server -d dist 8000  # open http://localhost:8000/
+# After a failed CMake configure: rm -rf build, then rerun ./tools/build.sh
+# (a poisoned cache keeps failing). Do not export CC=emcc globally: host
+# tools need the host compiler; build.sh scopes emcc/em++ to the engine.
 .venv/bin/python harness/smoke.py    # headless smoke test
 ```
 

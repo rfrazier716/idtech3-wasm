@@ -14,7 +14,12 @@ bloaty libraries for one/two functions in the final Wasm
 (Emscripten is Phase 0 scaffolding only); idiomatic small Rust
 crates (itertools etc.) are fine, don't reinvent, but every
 dependency must earn its size/complexity. Assets are user-supplied
-or fetched separately, never bundled. Principle and status:
+or fetched separately, never bundled. Wasm size budget
+(`rust/guardrails.toml`) is a loose ceiling until Phase 9, not a
+per-attempt constraint: harness hooks ship in the build the oracles
+play, so growth from corpus expansion is not bloat signal. Do not
+spend attempt effort shrinking code to fit it or bump it per hook;
+flag in the summary if you approach the ceiling. Principle and status:
 `README.md` (keep it up to date, screenshots in `docs/images/`).
 
 ## Layout
@@ -59,12 +64,17 @@ Pinned emsdk: 6.0.12 (matches upstream ioquake3 CI). Pinned rustc:
 1.100.1, through rustup. Harness
 browser is Firefox/llvmpipe (Chromium SwiftShader segfaults on this
 engine; see harness/README.md); smoke/playback re-exec under
-`xvfb-run` when no DISPLAY. System deps: `xvfb`, `libgl1-mesa-dri`.
+`xvfb-run` when no DISPLAY. System deps (Debian/Ubuntu/WSL):
+`sudo apt install git curl cmake build-essential xz-utils python3 python3-venv unzip xvfb libgl1-mesa-dri`.
+After a failed CMake configure, `rm -rf build` before retrying
+(a poisoned cache keeps failing). Never export `CC=emcc` globally:
+host tools (lburg) need the host compiler; `tools/build.sh` passes
+emcc/em++ scoped to the engine configure.
 
 | Task | Command |
 |---|---|
 | One-time setup (emsdk, Rust, venv, Firefox) | `./tools/setup.sh` |
-| Build engine to Wasm -> `dist/` | `source ~/workspace/emsdk/emsdk_env.sh && ./tools/build.sh` |
+| Build engine to Wasm -> `dist/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build.sh` |
 | Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
 | Rust guardrails: source checks (fix-plan 3.4) | `python3 tools/check-rust-guardrails.py source` |
 | Rust guardrails: built product (after `build.sh`, emsdk sourced) | `python3 tools/check-rust-guardrails.py artifact` (`--write-imports` accepts new host imports) |
@@ -96,7 +106,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Eval loop: attempt that must edit the gate (operator only) | `python3 -m loop run-once --allow-gate-changes --task "..."` |
 | Eval loop: ours-vs-legacy progress trend/chart | `python3 -m loop progress` |
 | Eval loop tests | `python3 -m unittest discover loop/tests -v` |
-| Profile build (PGO counters) -> `dist-profile/` | `source ~/workspace/emsdk/emsdk_env.sh && ./tools/build-profile.sh` |
+| Profile build (PGO counters) -> `dist-profile/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build-profile.sh` |
 | Measure executed-instruction progress | `.venv/bin/python tools/profile.py run --repeat 2 --samples 10` |
 | Freeze/rebaseline progress baseline (deliberate) | `.venv/bin/python tools/profile.py run --samples 10 --freeze-baseline` |
 | QVM runtime: Rust against the C interpreter (fix-plan 4.1) | `.venv/bin/python harness/oracles/qvm-runtime/check.py --negative-test` |

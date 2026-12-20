@@ -12,6 +12,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+for cmd in cmake cc; do
+    if ! command -v "$cmd" >/dev/null; then
+        echo "$cmd not found. Debian/Ubuntu/WSL: sudo apt install cmake build-essential" >&2
+        exit 1
+    fi
+done
 if ! command -v emcmake >/dev/null; then
     echo "emcmake not found. Install emsdk 6.0.12 and source emsdk_env.sh" >&2
     exit 1
@@ -20,7 +26,11 @@ fi
 emcc -O2 -c harness/profile_hook.c -o build-profile-hook.o
 FLAGS="-fprofile-instr-generate"
 binder/build.sh build-profile/rust --profile
+# Scoped emcc/em++: cmake 4.2.3 fails compiler detection via emcmake alone,
+# and a global CC=emcc would poison host tools (lburg). After a failed
+# configure, rm -rf build-profile before retrying.
 emcmake cmake -S engine -B build-profile -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_COMPILER=emcc -DCMAKE_CXX_COMPILER=em++ \
     -DIDT3_RUST_LIB="$PWD/build-profile/rust/libidt3_binder.a" \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" \
     -DCMAKE_EXE_LINKER_FLAGS="$PWD/build-profile-hook.o --profiling-funcs -Wl,--no-demangle"
