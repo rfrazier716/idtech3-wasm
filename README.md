@@ -96,6 +96,13 @@ validation harness. Verified 2026-12-19, locally and in CI:
   deaths, moving platforms) and `aggressor` with another seed, bot skills 1 to
   5, one minute each, each with its own golden. Team modes stay `UNKNOWN`: the
   harness pack has no CTF map.
+- **Server lifecycle oracle** (`harness/oracles/server-lifecycle/`): a 900-tick
+  single-session match exercising spectator follow/rejoin, mid-match
+  `map_restart 0`, `fraglimit` intermission -> automatic map change
+  (`aggressor` -> `oa_shouse`), direct `kick`, and `callvote kick`, plus a
+  440-tick `sv_fps 30` / `fixedtime 50` multi-tick scenario, each byte-identical
+  across runs, golden-compared, and checked with 16 injected faults (~2m52s).
+  `reconnect` stays `UNKNOWN` (needs a separate server process).
 - **Network schedule oracle** (`harness/oracles/network-schedule/`): a 23 s live
   bot match under seeded loopback drop, delay, reorder, and duplicate in both
   directions (`sv_net_harness.c`), checking prediction misses during impairment,

@@ -36,14 +36,19 @@ playback compare in the gate (`demo088-test1`).
 | Bot match, free for all, `aggressor`, seed 4242, skills 1 and 5 (two each) | COMPARED with `golden-aggressor-4242.json` | `bot-match-maps` (1,200 ticks) | More bots, skills above 5, many seeds (corpus slice 7) |
 | Bot match on other maps | COMPARED with `golden-shouse.json` | `bot-match-maps`: `oa_shouse`, seed 1337, skills 1, 2, 4, 5, 1,200 ticks | Maps not in the harness pack |
 | Team modes, CTF, flags, tournament, OpenArena's own modes | UNKNOWN | | The pack has no CTF map. OpenArena has one with bot data (`oa_ctf2.bsp` in `pak1-maps.pk3`, `.aas` in `pak6-misc.pk3`), but the gate copies the `harness.pk3` already in `dist/` rather than building it, so a new map needs an operator to rebuild the pack everywhere first; see `harness/oracles/bot-match-maps/README.md` |
-| Server tick and order: bots, usercmds, `GAME_RUN_FRAME`, snapshots | COMPARED | `bot-match` (one tick per frame), `qvm-traps` game | Several ticks per frame, `sv_fps` other than 20, time wrap, dedicated server |
+| Server tick and order: bots, usercmds, `GAME_RUN_FRAME`, snapshots | COMPARED | `bot-match` (one tick per frame), `server-lifecycle` `tick30` (`sv_fps 30`, `dt=33` ms, 135 one-tick and 142 two-tick frames, `sv.timeResidual` carry), `qvm-traps` game | Time wrap, dedicated server, 3+ ticks per frame |
 | Reentrancy: `BOTLIB_USER_COMMAND` calls the game inside a trap | COMPARED | `bot-match`, `qvm-traps` game | `EXEC_NOW` console commands from the game |
 | Entity linking, area queries, traces against entities | PARTIAL | `bot-match`, only through their effect on the match | No query corpus as `collision` has for the world |
 | Snapshot selection: visibility, rate, delta base | PARTIAL | `bot-match`: hash of every packet to the one local client | Several remote clients, `rate`, `sv_maxRate`, portals |
 | Botlib goals, AAS travel, weapon choice | COMPARED (through the match), REPEATED (each choice) | `bot-match`, `bot-match-maps` (two maps, skills 1 to 5) | Swimming, ladders, jump pads, rocket jumps, elevators, team goals |
 | Botlib chat | PARTIAL | `bot-match`: bots comment on kills, seen only through trap hashes and guest memory | Replies, synonyms, matching |
-| Map restart | REPEATED | `qvm-traps` game | Restart in the middle of a fight |
-| Map change, intermission, vote, kick, reconnect, spectator follow | UNKNOWN | | |
+| Map restart | COMPARED with `golden-lifecycle.json` | `server-lifecycle` (mid-match `map_restart 0` at tick 347 after combat: `+450` ms jump, scores/deaths `2/4 -> 0/0`, all 5 clients stay `CS_ACTIVE`, combat resumes), `qvm-traps` game | Delayed `map_restart <seconds>` (`sv.restartTime` countdown) |
+| Map change (mid-session) | COMPARED with `golden-lifecycle.json` | `server-lifecycle`: `aggressor` -> `oa_shouse` via `ExitLevel`/`nextmap` at tick 667 (`sv.time` resets to `450` ms, all 5 clients carry over, 5 moving platforms appear, scores/deaths reset, combat resumes) | `devmap`/`spmap` (`killBots`), maps not in the harness pack |
+| Intermission | COMPARED with `golden-lifecycle.json` | `server-lifecycle`: `fraglimit 2` -> `PM_INTERMISSION` (`pmType == 5`) on all 5 players across snaps 580..660, `+attack` latches `readyToExit` -> `ExitLevel()` | Timelimit exit, sudden death tiebreaker, unready 10 s timeout |
+| Kick | COMPARED with `golden-lifecycle.json` | `server-lifecycle`: direct `kick Angelyss` (`c=1` leaves snapshots and stops usercmds at tick 770) and vote-executed `clientkick 2` | `kick all`, `kick allbots`, kicking a remote human client |
+| Vote | PARTIAL, COMPARED with `golden-lifecycle.json` | `server-lifecycle`: `callvote kick Beret` -> `Vote passed.` -> 3 s delay -> `EXEC_APPEND` `clientkick 2` drops `c=2` at tick 862 | Rejected/timed-out votes, multi-human vote tallies (`vote yes`/`vote no` with >1 human), `callvote map` / `g_gametype` / team votes |
+| Spectator follow | COMPARED with `golden-lifecycle.json` | `server-lifecycle`: `team spectator` + `follow 4` (`PMF_FOLLOW` set and origin matches moving bot 4 across snaps 220..320), `team free` rejoin after 5 s cooldown at snap 340 | Free-flying spectator movement, `follownext`/`followprev`, target disconnect while following |
+| Reconnect | UNKNOWN | | Blocked on a single-process listen server: `CL_Disconnect_f` raises `ERR_DISCONNECT` -> `SV_Shutdown`, and `CL_Connect_f` sets `sv_killserver 1`, shutting down the server itself; requires a separate server process and remote client |
 | Server browser replies, challenges, downloads, bans, rcon | UNKNOWN | | |
 
 ## Items, weapons, movement
@@ -151,8 +156,12 @@ driver has not been tried.
    (`harness/oracles/bot-match-maps/`). Open: a CTF map in the pack for team
    modes (blocked on rebuilding the shared pack, see above), and bots on
    platforms or in lava. Before 7.1.
-3. **Server lifecycle.** Map change, restart, kick, vote, intermission,
-   several clients, several ticks per frame. Before 7.1.
+3. **Server lifecycle.** ~~Map change, mid-match restart, kick, vote,
+   intermission, spectator follow, `sv_fps 30` multi-tick frames~~ done
+   (`harness/oracles/server-lifecycle/`). Open: `reconnect` (blocked on
+   single-process listen server, needs a separate server process and remote
+   client), multi-human/failed votes, several remote clients, time wrap,
+   dedicated server. Before 7.1.
 4. **Weapons, items, movement.** Scripted: each weapon, powerup and holdable
    with cheats on, and maps with pads, water, ladders and doors.
 5. **Menus and settings.** All menus with keyboard and mouse, and a

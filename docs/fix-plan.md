@@ -875,8 +875,17 @@ corpus comes before declaring further slices complete.
 - [x] 4a. More matches: `oa_shouse` (lava deaths, moving platforms), seed
       4242 on `aggressor`, skills 1 and 5 (`harness/oracles/bot-match-maps/`).
       Team modes stay `UNKNOWN`: no CTF map in the harness pack.
-- [ ] 4b. CTF map in the harness pack and a team match; server lifecycle.
-      Before 7.1.
+- [x] 4b. Server lifecycle (`harness/oracles/server-lifecycle/`): mid-match
+      `map_restart 0`, `fraglimit` intermission -> automatic `nextmap` map
+      change (`aggressor` -> `oa_shouse`), spectator follow and rejoin, direct
+      `kick`, `callvote kick` execution, and `sv_fps 30` / `fixedtime 50`
+      multi-tick frames (`dt = 33` ms, 135 one-tick and 142 two-tick frames),
+      with semantic goldens and 16 negative tests (~2m52s). `reconnect`
+      (blocked on single-process listen server), failed/multi-human votes,
+      several remote clients, time wrap, and dedicated server stay `UNKNOWN` in
+      [coverage.md](coverage.md). Before 7.1.
+- [ ] 4c. CTF map in the harness pack and a team match (blocked on operator
+      rebuilding shared `harness.pk3`). Before 7.1.
 
 ### Phase 7: server and client hosts
 
