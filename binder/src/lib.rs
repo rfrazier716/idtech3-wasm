@@ -11,6 +11,7 @@ mod collision;
 mod decal;
 mod guest;
 mod heap;
+mod light;
 mod material;
 mod message;
 mod vfs;

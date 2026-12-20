@@ -1189,6 +1189,7 @@ typedef struct {
 	int			lightGridBounds[3];
 	byte		*lightGridData;
 	uint16_t	*lightGrid16;
+	struct idt3_light_grid_s *lightGrid; // idtech3-wasm: made of these by tr_light_rust.c
 
 
 	int			numClusters;

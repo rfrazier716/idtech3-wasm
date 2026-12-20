@@ -27,6 +27,7 @@ pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
 }
 
 /// Length one. Zero stays zero.
+#[inline(never)] // for size
 pub fn unit(a: Vec3) -> Vec3 {
     let squared = dot(a, a);
     if squared == 0.0 { [0.0; 3] } else { times(a, 1.0 / square_root(squared)) }
@@ -42,7 +43,8 @@ pub fn roughly_unit(a: Vec3) -> Vec3 {
 }
 
 /// Correctly rounded. `core` has none yet.
-fn square_root(value: f32) -> f32 {
+#[inline(never)] // for size
+pub fn square_root(value: f32) -> f32 {
     if value.is_nan() || value <= 0.0 || value.is_infinite() {
         return value;
     }
