@@ -124,8 +124,8 @@
   },
   "limits": {
     "max_consecutive_failures": 3,
-    "per_attempt_cost_usd": 10.0,
-    "per_day_cost_usd": 40.0
+    "per_attempt_cost_usd": null,
+    "per_day_cost_usd": null
   },
   "merge": {
     "main_branch": "main",
