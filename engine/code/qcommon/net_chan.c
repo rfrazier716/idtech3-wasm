@@ -542,6 +542,11 @@ void NET_SendPacket( netsrc_t sock, int length, const void *data, netadr_t to ) 
 	}
 
 	if ( to.type == NA_LOOPBACK ) {
+		// idtech3-wasm: bot-match ledger, off in normal play
+		extern qboolean Harness_MatchPacket( int sock, int length, const void *data );
+		if ( !Harness_MatchPacket( sock, length, data ) ) {
+			return;
+		}
 		NET_SendLoopPacket (sock, length, data, to);
 		return;
 	}

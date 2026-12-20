@@ -41,7 +41,8 @@ or fetched separately, never bundled. Principle and status:
   record/compare CLI. Design: `docs/harness.md`, usage:
   `harness/README.md`.
 - `docs/` — plan.md, fix-plan.md, architecture.md, behavior-tree.md,
-  harness.md.
+  harness.md, coverage.md (which behavior is checked by what; UNKNOWN
+  there means unchecked, not dead code).
 - `tools/` — setup/build/fetch/pack/guard scripts (below).
 - `loop/` — eval iteration loop: branch -> agent picks one task ->
   commit -> independent harness gate -> merge or keep branch.
@@ -106,6 +107,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Light sampling: Rust against tr_light.c (fix-plan 6.3) | `.venv/bin/python harness/oracles/light-grid/check.py --negative-test` |
 | Model tags and bounds: Rust against tr_model.c (fix-plan 6.4) | `.venv/bin/python harness/oracles/model-tags/check.py --negative-test` |
 | Picture files: Rust against tr_image_*.c and puff.c (fix-plan 6.5) | `.venv/bin/python harness/oracles/image-files/check.py --negative-test` |
+| Live bot match: same seed twice, golden match, four faults | `.venv/bin/python harness/oracles/bot-match/check.py --negative-test` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 
 `--demo` takes a demo name in the loaded pack (default

@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // sv_client.c -- server code for dealing with clients
 
 #include "server.h"
+#include "sv_harness.h" // idtech3-wasm
 
 static void SV_CloseDownload( client_t *cl );
 
@@ -1663,6 +1664,7 @@ Also called by bot code
 ==================
 */
 void SV_ClientThink (client_t *cl, usercmd_t *cmd) {
+	Harness_MatchUsercmd( cl - svs.clients, cmd ); // idtech3-wasm: bot-match ledger, off in normal play
 	cl->lastUsercmd = *cmd;
 
 	if ( cl->state != CS_ACTIVE ) {

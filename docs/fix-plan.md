@@ -809,6 +809,20 @@ PCX freeing the file buffer, short PCX avoiding `end[-769]` underflow, PNG
 bounding `PLTE` and short `IDAT` payloads) are documented in
 [harness/oracles/image-files/README.md](../harness/oracles/image-files/README.md).
 
+### Corpus expansion (Ryan, 2026-12-20)
+
+The progress metric in every table above is measured **on the seeded demo**. It
+is not the share of the game that is done: the demo runs no server, bots, or
+prediction. [coverage.md](coverage.md) lists what is checked, what is `UNKNOWN`
+(unexercised, not dead), and the next corpus slices in order. Widening the
+corpus comes before declaring further slices complete.
+
+- [x] 1. Live bot match with a deterministic ledger and fault detection
+      (`harness/oracles/bot-match/`), and the coverage inventory.
+- [ ] 2. Renderer scenes, before the renderer cutover.
+- [ ] 3. Network schedule: loss, latency, prediction misses. Before 7.2.
+- [ ] 4. More matches and server lifecycle. Before 7.1.
+
 ### Phase 7: server and client hosts
 
 **7.1 Server host** (order 7)

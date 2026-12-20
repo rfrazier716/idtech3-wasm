@@ -39,12 +39,16 @@ set(SERVER_SOURCES
     ${SOURCE_DIR}/server/sv_client.c
     ${SOURCE_DIR}/server/sv_ccmds.c
     ${SOURCE_DIR}/server/sv_game.c
+    ${SOURCE_DIR}/server/sv_harness.c # idtech3-wasm: live-match ledger for harness/oracles/bot-match
     ${SOURCE_DIR}/server/sv_init.c
     ${SOURCE_DIR}/server/sv_main.c
     ${SOURCE_DIR}/server/sv_net_chan.c
     ${SOURCE_DIR}/server/sv_snapshot.c
     ${SOURCE_DIR}/server/sv_world.c
 )
+
+# idtech3-wasm: off in normal play, so small matters more than fast
+set_source_files_properties(${SOURCE_DIR}/server/sv_harness.c PROPERTIES COMPILE_OPTIONS "-Oz")
 
 set(BOTLIB_SOURCES
     ${SOURCE_DIR}/botlib/be_aas_bspq3.c

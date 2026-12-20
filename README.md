@@ -77,6 +77,14 @@ validation harness. Verified 2026-12-19, locally and in CI:
   against the C readers (`harness/oracles/image-files/`). With Phases 4–6.5,
   79.216% of the legacy engine's executed instructions are eliminated on the
   seeded demo (measured at `a7f72c1`).
+- **What that number is not:** 79% of the game. It counts the instructions that
+  one demo playback executes, and a demo runs no server, bots, or prediction.
+  What is checked at all, and what is still unknown, is listed by behavior in
+  [docs/coverage.md](docs/coverage.md).
+- **Live bot match in the gate** (`harness/oracles/bot-match/`): four bots and a
+  scripted player for two minutes of game time. The same seed gives the same
+  ledger twice, byte for byte: usercmds, bot goals, entities, guest memory,
+  packets. One lost packet or one bot command turned by a degree is noticed.
 - Rust is a static library linked into the C engine's Wasm module, behind a
   thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no
