@@ -32,8 +32,9 @@ or fetched separately, never bundled. Principle and status:
   the engine build scripts; rustc is pinned in
   `binder/rust-toolchain.toml`. Findings: `docs/fix-plan.md` 2.2. Rules:
   `binder/README.md`; every C/Rust crossing is listed in
-  `binder/seams.toml`. After changing dependencies of `rust/` crates the
-  binder uses, update `binder/Cargo.lock` too (the build is `--locked`).
+  `binder/seams.toml`, replaced C in `binder/retired.toml`. After
+  changing dependencies of `rust/` crates the binder uses, update
+  `binder/Cargo.lock` too (the build is `--locked`).
 - `web/` — embedding page + JS API (the consumer contract).
 - `harness/` — event ledger, seeded playback, equivalence checks.
   `smoke.py` = smoke + seeded self-check; `playback.py` =
@@ -64,6 +65,10 @@ engine; see harness/README.md); smoke/playback re-exec under
 | One-time setup (emsdk, Rust, venv, Firefox) | `./tools/setup.sh` |
 | Build engine to Wasm -> `dist/` | `source ~/workspace/emsdk/emsdk_env.sh && ./tools/build.sh` |
 | Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
+| Rust guardrails: source checks (fix-plan 3.4) | `python3 tools/check-rust-guardrails.py source` |
+| Rust guardrails: built product (after `build.sh`, emsdk sourced) | `python3 tools/check-rust-guardrails.py artifact` (`--write-imports` accepts new host imports) |
+| Rust guardrails: tests with seeded violations | `python3 -m unittest discover tools/tests -v` |
+| Linker map of the all-C reference (only once `binder/retired.toml` has entries) | `./tools/build-reference-map.sh` |
 | Fetch OpenArena assets -> `dist/baseoa/` | `./tools/fetch-assets.sh` |
 | Build minimal harness pack (~26MB) | `python3 tools/make-harness-pack.py` |
 | Serve / play in browser | `python3 -m http.server -d dist 8000` |
@@ -101,8 +106,8 @@ map/assets must be in the pack, `--full` for complete OA set).
 `--samples N` = state+screenshot samples, one every 30 frames.
 Record/compare exit 0 = equivalent within tolerance, 1 =
 divergence. CI (`.github/workflows/build.yml`) runs build, asset
-guard, fetch, pack, menu/map/timedemo smoke, and seeded playback
-(`--samples 10`) on every push/PR.
+guard, fetch, pack, menu/map/timedemo smoke, seeded playback
+(`--samples 10`), Rust tests, and Rust guardrails on every push/PR.
 
 ## How determinism is pinned
 

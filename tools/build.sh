@@ -9,8 +9,11 @@ if ! command -v emcmake >/dev/null; then
 fi
 
 binder/build.sh build/rust
+# The linker map names every linked function and the object it came from;
+# the product itself has no names. tools/check-rust-guardrails.py reads it.
 emcmake cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
-    -DIDT3_RUST_LIB="$PWD/build/rust/libidt3_binder.a"
+    -DIDT3_RUST_LIB="$PWD/build/rust/libidt3_binder.a" \
+    -DCMAKE_EXE_LINKER_FLAGS="-Wl,-Map=$PWD/build/ioquake3.map"
 cmake --build build -j"$(nproc)"
 
 mkdir -p dist

@@ -1,0 +1,13 @@
+# C code that Rust has replaced and the product no longer links. The source
+# stays in engine/ as the reference.
+#
+# tools/check-rust-guardrails.py shows, from the linker maps, that each entry
+# is absent from the product and present in the all-C reference build.
+#
+# One [[retired]] per function, or per file if all of it is gone:
+#   source   the C file, e.g. "engine/code/qcommon/vm_interpreted.c"
+#   symbol   C function or variable. Omit it to retire the whole file
+#   slice    the fix-plan slice that replaced it
+#   oracle   the directory in harness/oracles/ that covers the replacement
+#
+# Empty: no C has been replaced yet.

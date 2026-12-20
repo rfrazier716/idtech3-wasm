@@ -51,6 +51,9 @@ validation harness. Verified 2026-12-19, locally and in CI:
   Wasm module and is called from it. It replaces no behavior yet.
 - First Rust crates: `rust/abi` (QVM ABI types) and `rust/qvm`
   (the instruction set; no interpreter yet).
+- CI checks the architecture rules for Rust code: dependency direction, no
+  globals or unsafe code outside the boundary, declared C/Rust crossings,
+  size budget, host imports (`tools/check-rust-guardrails.py`).
 
 Next: ledger streams from real matches (usercmds/network), then
 Rust substitution starting with the QVM interpreter. See

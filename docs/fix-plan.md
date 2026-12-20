@@ -308,7 +308,7 @@ Evidence, 2026-12-20. The rules are written down in
 Not ticked: the system-to-system edges. They are documented, but no two
 systems exist yet, so nothing has tested the rule. `no_std` holds for
 `qvm`, the only system so far. The checks that keep all of this true are
-3.4.
+3.4; there the edge rule is tested on fixture crates.
 
 ### 3.2 Interface rules
 
@@ -370,17 +370,53 @@ Each check must be shown to fail on a deliberate violation.
 
 | Rule | Check | Done |
 |---|---|---|
-| Dependency direction | `cargo metadata` against an allowlist of edges | [ ] |
-| No clock, I/O, threads in systems | `no_std`; build for `wasm32-unknown-unknown` | [ ] |
-| No unsafe outside boundaries | `forbid(unsafe_code)` except `binder`, `host-web` | [ ] |
-| No globals | Reject `static mut` and interior-mutable statics | [ ] |
-| FFI stays in place | Reject `extern "C"` and `no_mangle` elsewhere | [ ] |
-| Seams are declared | Exported and imported symbols match `seams.toml` | [ ] |
-| C is really gone | Retired C symbols absent from the product, present in the reference build | [ ] |
-| Dependencies approved | `Cargo.lock` matches `rust/DEPENDENCIES.md` | [ ] |
-| Size does not creep | Product size against a committed budget | [ ] |
-| Host imports explicit | Final Wasm import list matches an allowlist | [ ] |
-| Oracle has teeth | Each slice ships a seeded fault its test catches | [ ] |
+| Dependency direction | `cargo metadata` against an allowlist of edges | [x] |
+| No clock, I/O, threads in systems | `no_std`; build for `wasm32-unknown-unknown` | [x] |
+| No unsafe outside boundaries | `forbid(unsafe_code)` except `binder`, `host-web` | [x] |
+| No globals | Reject `static mut` and interior-mutable statics | [x] |
+| FFI stays in place | Reject `extern "C"` and `no_mangle` elsewhere | [x] |
+| Seams are declared | Exported and imported symbols match `seams.toml` | [x] |
+| C is really gone | Retired C symbols absent from the product, present in the reference build | [x] |
+| Dependencies approved | `Cargo.lock` matches `rust/DEPENDENCIES.md` | [x] |
+| Size does not creep | Product size against a committed budget | [x] |
+| Host imports explicit | Final Wasm import list matches an allowlist | [x] |
+| Oracle has teeth | Each slice ships a seeded fault its test catches | [x] |
+
+Evidence, 2026-12-20. The checker is
+[tools/check-rust-guardrails.py](../tools/check-rust-guardrails.py).
+`source` runs in its own CI job with `cargo test`; `artifact` runs in the
+`wasm` job after the build. A tick means: passes on this repository, and
+rejects the violations seeded by `tools/tests/`, which CI also runs. With any
+one check replaced by a stub that always passes, those tests fail.
+
+| Check | On this repository | Violations shown to fail |
+|---|---|---|
+| Dependency direction | 3 crates, 2 edges | `collision -> vfs`; renamed, dev, build and target-specific dependencies; unlisted crate; crate outside the workspace |
+| `no_std` | `abi` and `qvm` build for `wasm32-unknown-unknown` | `std::time::Instant` (does not build); missing or conditional attribute; `extern crate std` |
+| `forbid(unsafe_code)` | 2 crate roots | Missing, `deny`, commented out, conditional; a `build.rs` without it |
+| No globals | No statics | `static mut`; atomics, locks and cells, also inside a struct or behind an alias; `thread_local!`; a type that cannot be judged |
+| FFI in place | 8 files | `extern` blocks and functions, `no_mangle`, `export_name`, in sources, tests and `tools/` |
+| Seams | Library exports only the probe, imports nothing | Undeclared export or import; declared but absent; incomplete entry |
+| Retired C | **Vacuous: no C has been retired.** | Against the real product and reference maps: `Com_Init` and `common.c` declared retired but still linked; a symbol the reference never had. Synthetic maps: symbol moved to another C file |
+| Dependencies | **Zero third-party crates**, in both lock files | Synthetic lock entries: unapproved, other version, not from crates.io; stale approval |
+| Size | 2,351,265 of 2,360,000 bytes; JS 268,758 of 270,000 | One byte over, for each file |
+| Host imports | 424, all listed | Import not listed; listed but not imported; import the JS does not explain |
+| Oracle has teeth | 3 oracles | No `oracle.json`; no `--negative-test` command; script that does not implement it; not documented |
+
+Limits:
+
+- The checks read source tokens and do not expand macros. `include!` and
+  `#[path]` are rejected in product code because they would hide files.
+- `no_std` covers our crates. A third-party crate may still use `std`; that
+  is for its review under 3.6.
+- "Oracle has teeth" checks that a fault-injection run exists and is part of
+  what the gate runs. Whether the fault is a good one is for review.
+- The product has no symbol names, so retired C is looked up in the linker
+  map, which `tools/build.sh` now writes. The product is byte-identical with
+  and without it. The first slice that retires C lists it in
+  `binder/retired.toml`; CI then also builds the reference. That CI step has
+  not run yet, only its script, locally.
+- The workflow itself has not run on GitHub. Its commands were run locally.
 
 ### 3.5 Review triggers
 

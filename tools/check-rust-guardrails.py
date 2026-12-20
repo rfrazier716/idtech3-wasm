@@ -1,0 +1,742 @@
+#!/usr/bin/env python3
+"""Guardrails for the Rust engine (docs/fix-plan.md 3.4). Stdlib only.
+
+  check-rust-guardrails.py source            needs cargo, no engine build
+  check-rust-guardrails.py artifact          needs tools/build.sh output, emsdk
+  check-rust-guardrails.py artifact --write-imports
+                                             accept the current host imports
+  check-rust-guardrails.py needs-reference   exit 0 if `artifact` needs
+                                             tools/build-reference-map.sh
+
+Policy: rust/guardrails.toml, rust/DEPENDENCIES.md, rust/wasm-imports.txt,
+binder/seams.toml, binder/retired.toml. Exit 1 if any check fails.
+Tests, one seeded violation or more per rule: tools/tests/.
+
+The source checks read tokens, not text, so comments and strings do not
+count. They do not expand macros.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+WASM_TARGET = "wasm32-unknown-unknown"
+TEST_DIRS = {"tests", "benches", "examples"}
+TEST_KINDS = {"test", "bench", "example"}
+
+
+class CheckError(Exception):
+    """A check could not run. Counts as a failure."""
+
+
+# ---------------------------------------------------------------- Rust lexer
+
+TOKEN = re.compile(r"""
+    (?P<space>\s+ | //[^\n]*)
+  | (?P<comment>/\*)
+  | (?P<raw>(?:br|cr|r)(?P<hash>\#*)")
+  | (?P<str>[bc]?"(?:[^"\\]|\\.)*")
+  | (?P<char>b?'(?:\\(?:u\{[^}]*\}|x..|.)|[^\\'])')
+  | (?P<life>'\w+)
+  | (?P<ident>(?:r\#)?[^\W\d]\w*)
+  | (?P<num>\d\w*)
+  | (?P<punct>.)
+""", re.X | re.S)
+
+
+def lex(text: str) -> list[tuple[str, str, int]]:
+    """(kind, text, line) for every token; whitespace and comments dropped."""
+    out, pos = [], 0
+    while pos < len(text):
+        m = TOKEN.match(text, pos)
+        kind, end = m.lastgroup, m.end()
+        if m["raw"]:
+            close = text.find('"' + m["hash"], end)
+            if close < 0:
+                raise CheckError("unterminated raw string")
+            kind, end = "str", close + 1 + len(m["hash"])
+        elif kind == "comment":
+            depth = 1
+            while depth:
+                n = re.compile(r"/\*|\*/").search(text, end)
+                if not n:
+                    raise CheckError("unterminated comment")
+                depth += 1 if n[0] == "/*" else -1
+                end = n.end()
+        if kind not in ("space", "comment"):
+            out.append((kind, text[pos:end], text.count("\n", 0, pos) + 1))
+        pos = end
+    return out
+
+
+def is_word(tok, word: str) -> bool:
+    return tok[0] == "ident" and tok[1] == word
+
+
+def crate_attributes(toks) -> list[list[str]]:
+    """The inner attributes (#![...]) at the top of a file."""
+    attrs, i = [], 0
+    while [t[1] for t in toks[i:i + 3]] == ["#", "!", "["]:
+        depth, j = 1, i + 3
+        while j < len(toks) and depth:
+            depth += {"[": 1, "]": -1}.get(toks[j][1], 0)
+            j += 1
+        attrs.append([t[1] for t in toks[i + 3:j - 1]])
+        i = j
+    return attrs
+
+
+# ---------------------------------------------------------------- repository
+
+def git_files(root: Path, *patterns: str) -> list[str]:
+    """Tracked files plus untracked ones that are not ignored."""
+    out = subprocess.run(
+        ["git", "ls-files", "-z", "-co", "--exclude-standard", "--", *patterns],
+        cwd=root, check=True, capture_output=True, text=True).stdout
+    return sorted(f for f in set(out.split("\0")) if f and (root / f).is_file())
+
+
+def cargo(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    """Run cargo in `cwd`, where rustup finds the pinned toolchain."""
+    exe = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
+    env = dict(os.environ)
+    env["PATH"] = f"{Path(exe).parent}{os.pathsep}{env.get('PATH', '')}"
+    return subprocess.run([exe, *args], cwd=cwd, env=env,
+                          capture_output=True, text=True)
+
+
+class Repo:
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        with open(self.root / "rust/guardrails.toml", "rb") as f:
+            self.policy = tomllib.load(f)
+        self.crates = self.policy["crate"]
+        self.by_path = {c["path"]: name for name, c in self.crates.items()}
+        self._packages = None
+        self._tokens = {}
+
+    def rel(self, path) -> str:
+        return os.path.relpath(os.path.realpath(path), self.root)
+
+    def packages(self) -> dict[str, dict]:
+        """Every local Cargo package by directory, whatever workspace it is in."""
+        if self._packages is None:
+            found, seen = {}, set()
+            for manifest in git_files(self.root, "Cargo.toml", "*/Cargo.toml"):
+                if manifest in seen:
+                    continue
+                r = cargo(["metadata", "--format-version", "1", "--locked"],
+                          (self.root / manifest).parent)
+                if r.returncode:
+                    raise CheckError(f"cargo metadata for {manifest}: {r.stderr.strip()}")
+                meta = json.loads(r.stdout)
+                seen |= {manifest, self.rel(Path(meta["workspace_root"]) / "Cargo.toml")}
+                for pkg in meta["packages"]:
+                    if pkg["source"] is None:
+                        path = self.rel(pkg["manifest_path"])
+                        seen.add(path)
+                        found[os.path.dirname(path)] = pkg
+            if not found:
+                raise CheckError("no Rust packages found")
+            self._packages = found
+        return self._packages
+
+    def flag(self, crate_dir: str, name: str) -> bool:
+        """A policy flag; false for a crate the policy does not list."""
+        return bool(self.crates.get(self.by_path.get(crate_dir), {}).get(name))
+
+    def rust_files(self, product_only=False) -> list[str]:
+        files = git_files(self.root, "*.rs")
+        if product_only:
+            files = [f for f in files if not self.is_test_file(f)]
+        return files
+
+    def is_test_file(self, file: str) -> bool:
+        """In tests/, benches/ or examples/ directly below a crate."""
+        for crate_dir in self.packages():
+            if file.startswith(crate_dir + "/"):
+                return file[len(crate_dir) + 1:].split("/")[0] in TEST_DIRS
+        return False
+
+    def tokens(self, file: str):
+        if file not in self._tokens:
+            try:
+                self._tokens[file] = lex((self.root / file).read_text())
+            except CheckError as e:
+                raise CheckError(f"{file}: {e}") from None
+        return self._tokens[file]
+
+    def roots(self, pkg):
+        """Root source files of a package's non-test targets."""
+        return [self.rel(t["src_path"]) for t in pkg["targets"]
+                if not TEST_KINDS & set(t["kind"])]
+
+    def toml_list(self, file: str, key: str) -> list[dict]:
+        path = self.root / file
+        if not path.exists():
+            raise CheckError(f"{file} is missing")
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+        if set(data) - {key}:
+            raise CheckError(f"{file}: unknown keys {sorted(set(data) - {key})}")
+        return data.get(key, [])
+
+
+# ------------------------------------------------------------- source checks
+# Each returns (errors, note).
+
+def check_dependency_direction(repo: Repo):
+    errors, edges = [], 0
+    for crate_dir, pkg in repo.packages().items():
+        name = repo.by_path.get(crate_dir)
+        if name is None:
+            errors.append(f"{crate_dir}: crate is not listed in rust/guardrails.toml")
+            continue
+        for dep in pkg["dependencies"]:
+            if dep["source"] is not None:
+                continue  # third-party: check_dependencies_approved
+            edges += 1
+            target = repo.rel(dep["path"])
+            if repo.by_path.get(target) not in repo.crates[name]["deps"]:
+                kind = f" ({dep['kind']} dependency)" if dep["kind"] else ""
+                errors.append(f"{name} -> {repo.by_path.get(target, target)} "
+                              f"is not an allowed edge{kind}")
+    return errors, f"{len(repo.packages())} crates, {edges} edges"
+
+
+def check_no_std(repo: Repo, build=True):
+    errors, names = [], []
+    for crate_dir, pkg in repo.packages().items():
+        if repo.flag(crate_dir, "std"):
+            continue
+        names.append(pkg["name"])
+        for root in repo.roots(pkg):
+            if ["no_std"] not in crate_attributes(repo.tokens(root)):
+                errors.append(f"{root}: needs an unconditional #![no_std]")
+        for file in repo.rust_files(product_only=True):
+            if not file.startswith(crate_dir + "/"):
+                continue
+            toks = repo.tokens(file)
+            for a, b, c in zip(toks, toks[1:], toks[2:]):
+                # This target has a std, so the build below would accept it.
+                if (is_word(a, "extern") and is_word(b, "crate")
+                        and c[1] not in ("alloc", "core", "self")):
+                    errors.append(f"{file}:{c[2]}: extern crate {c[1]}")
+        if build:
+            r = cargo(["build", "--locked", "--target", WASM_TARGET,
+                       "-p", pkg["name"]], repo.root / crate_dir)
+            if r.returncode:
+                errors.append(f"{pkg['name']} does not build for {WASM_TARGET}:\n"
+                              + r.stderr.strip())
+    return errors, f"{', '.join(names)} built for {WASM_TARGET}" if build else ""
+
+
+def check_forbid_unsafe(repo: Repo):
+    errors, n = [], 0
+    for crate_dir, pkg in repo.packages().items():
+        if repo.flag(crate_dir, "unsafe"):
+            continue
+        for root in repo.roots(pkg):
+            n += 1
+            if not any(a[0] == "forbid" and "unsafe_code" in a
+                       for a in crate_attributes(repo.tokens(root)) if a):
+                errors.append(f"{root}: needs an unconditional #![forbid(unsafe_code)]")
+    return errors, f"{n} crate roots"
+
+
+INTERIOR_MUTABLE = {
+    "Cell", "RefCell", "UnsafeCell", "SyncUnsafeCell", "OnceCell", "LazyCell",
+    "OnceLock", "LazyLock", "Once", "Lazy", "Mutex", "RwLock", "ReentrantLock",
+    "Condvar", "Barrier",
+}
+PLAIN_TYPES = {
+    "bool", "char", "str", "f32", "f64", "fn", "Option", "Result",
+    *(s + w for s in "iu" for w in ("8", "16", "32", "64", "128", "size")),
+}
+NOT_ALLOWED_IN_STATIC = {"*": "raw pointer", "$": "macro variable"}
+
+
+def use_aliases(toks) -> dict[str, set[str]]:
+    """`use path::Name as Alias` -> {Alias: {Name}}."""
+    aliases: dict[str, set[str]] = {}
+    in_use = False
+    for a, b, c in zip(toks, toks[1:], toks[2:]):
+        in_use = is_word(a, "use") or in_use and a[1] != ";"
+        if in_use and is_word(b, "as"):
+            aliases.setdefault(c[1], set()).add(a[1])
+    return aliases
+
+
+def type_definitions(toks) -> dict[str, set[str]]:
+    """struct, enum, union and type names -> identifiers in the definition."""
+    defs: dict[str, set[str]] = {}
+    for i, tok in enumerate(toks[:-1]):
+        if tok[0] != "ident" or toks[i + 1][0] != "ident":
+            continue
+        if tok[1] not in ("struct", "enum", "union", "type"):
+            continue
+        used, depth = defs.setdefault(toks[i + 1][1], set()), 0
+        for kind, text, _ in toks[i + 2:]:
+            if kind == "ident":
+                used.add(text)
+            depth += {"{": 1, "(": 1, "[": 1, "}": -1, ")": -1, "]": -1}.get(text, 0)
+            if depth < 0 or depth == 0 and text in (";", "}"):
+                break
+    return defs
+
+
+def static_type(toks, i):
+    """Tokens of the type that starts at i, up to `=` or `;`."""
+    out, depth = [], 0
+    for tok in toks[i:]:
+        depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(tok[1], 0)
+        if depth < 0 or depth == 0 and tok[1] in ("=", ";"):
+            break
+        out.append(tok)
+    return out
+
+
+def check_no_globals(repo: Repo):
+    files = repo.rust_files(product_only=True)
+    defs: dict[str, set[str]] = {}
+    aliases: dict[str, set[str]] = {}
+    consts = set()
+    for file in files:
+        toks = repo.tokens(file)
+        for name, used in type_definitions(toks).items():
+            defs.setdefault(name, set()).update(used)
+        for name, originals in use_aliases(toks).items():
+            aliases.setdefault(name, set()).update(originals)
+        consts |= {b[1] for a, b, c in zip(toks, toks[1:], toks[2:])
+                   if is_word(a, "const") and b[0] == "ident" and c[1] == ":"}
+
+    def mutable(name):
+        return name in INTERIOR_MUTABLE or name.startswith("Atomic")
+
+    def known(name):
+        return (name in PLAIN_TYPES or name in defs or name in consts
+                or name.startswith("NonZero")
+                or name in aliases and all(o != name and known(o) for o in aliases[name]))
+    tainted: set[str] = set()
+    while True:  # a type that contains a mutable type is mutable
+        more = {n for n, used in [*defs.items(), *aliases.items()] if n not in tainted
+                and any(mutable(u) or u in tainted for u in used)}
+        if not more:
+            break
+        tainted |= more
+
+    errors, count = [], 0
+    for file in files:
+        toks = repo.tokens(file)
+        for i, tok in enumerate(toks):
+            where = f"{file}:{tok[2]}"
+            after = [t[1] for t in toks[i + 1:i + 3]]
+            if tok[0] == "ident" and tok[1] in ("thread_local", "lazy_static") \
+                    and after[:1] == ["!"]:
+                errors.append(f"{where}: {tok[1]}!")
+            # The scan has to see every product source file.
+            if is_word(tok, "include") and after[:1] == ["!"]:
+                errors.append(f"{where}: include! hides code from these checks")
+            if (is_word(tok, "path") and after[:1] == ["="]
+                    and toks[i - 1][1] in ("[", ",")):
+                errors.append(f"{where}: #[path] hides code from these checks")
+            if not is_word(tok, "static"):
+                continue
+            count += 1
+            if after[:1] == ["mut"]:
+                errors.append(f"{where}: static mut")
+                continue
+            if after[1:] != [":"]:
+                errors.append(f"{where}: cannot read this static's type")
+                continue
+            ty = static_type(toks, i + 3)
+            for j, (kind, text, _) in enumerate(ty):
+                if text in NOT_ALLOWED_IN_STATIC:
+                    problem = NOT_ALLOWED_IN_STATIC[text]
+                elif kind != "ident" or [t[1] for t in ty[j + 1:j + 3]] == [":", ":"]:
+                    continue
+                elif mutable(text) or text in tainted:
+                    problem = f"{text} is interior-mutable"
+                elif known(text):
+                    continue
+                else:
+                    problem = f"cannot tell whether {text} is immutable; use a const"
+                errors.append(f"{where}: static {after[0]}: {problem}")
+    return errors, f"{len(files)} files, {count} statics"
+
+
+FFI_WORDS = {"no_mangle", "export_name", "link_name", "link_section",
+             "global_asm", "naked"}
+
+
+def check_ffi_in_place(repo: Repo):
+    errors, files = [], repo.rust_files()
+    allowed = tuple(c["path"] + "/" for c in repo.crates.values() if c.get("unsafe"))
+    for file in files:
+        if file.startswith(allowed):
+            continue
+        toks = repo.tokens(file)
+        for tok, after in zip(toks, toks[1:] + [("", "", 0)]):
+            if is_word(tok, "extern") and not is_word(after, "crate"):
+                errors.append(f"{file}:{tok[2]}: extern {after[1]}")
+            elif tok[0] == "ident" and tok[1] in FFI_WORDS:
+                errors.append(f"{file}:{tok[2]}: {tok[1]}")
+    return errors, f"{len(files)} files"
+
+
+def check_dependencies_approved(repo: Repo):
+    text = (repo.root / "rust/DEPENDENCIES.md").read_text()
+    approved = set(re.findall(r"^\|\s*`([^`]+)`\s*\|\s*`?([^|`\s]+)`?\s*\|", text, re.M))
+    local = {p["name"] for p in repo.packages().values()}
+    errors, locked = [], set()
+    locks = git_files(repo.root, "Cargo.lock", "*/Cargo.lock")
+    for lock in locks:
+        with open(repo.root / lock, "rb") as f:
+            for pkg in tomllib.load(f).get("package", []):
+                source = pkg.get("source")
+                if source is None and pkg["name"] in local:
+                    continue
+                locked.add((pkg["name"], pkg["version"]))
+                if source != "registry+https://github.com/rust-lang/crates.io-index":
+                    errors.append(f"{lock}: {pkg['name']} does not come from crates.io")
+    errors += [f"{n} {v} is locked but not in rust/DEPENDENCIES.md"
+               for n, v in sorted(locked - approved)]
+    errors += [f"{n} {v} is in rust/DEPENDENCIES.md but not locked"
+               for n, v in sorted(approved - locked)]
+    return errors, f"{len(locked)} third-party packages in {len(locks)} lock files"
+
+
+def check_oracles_have_teeth(repo: Repo):
+    """By convention an oracle proves itself under --negative-test, where it
+    injects a fault and fails unless the fault is caught. The gate runs the
+    commands in oracle.json; this checks that they include that run."""
+    base, errors = repo.root / "harness/oracles", []
+    dirs = [d for d in sorted(base.glob("*")) if d.is_dir() and d.name != "__pycache__"]
+    if not dirs:
+        errors.append("harness/oracles has no oracles")
+    for d in dirs:
+        try:
+            commands = json.loads((d / "oracle.json").read_text())["commands"]
+            negative = [c for c in commands if "--negative-test" in c]
+            scripts = [a for c in negative for a in c if a.endswith(".py")]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            errors.append(f"{d.name}: no usable oracle.json ({type(e).__name__}: {e})")
+            continue
+        if not scripts:
+            errors.append(f"{d.name}: no command in oracle.json runs a script "
+                          "with --negative-test")
+        for s in scripts:
+            if not (d / s).is_file() or "--negative-test" not in (d / s).read_text():
+                errors.append(f"{d.name}: {s} does not implement --negative-test")
+        readme = d / "README.md"
+        if not readme.is_file() or not re.search("negative[ -]test", readme.read_text(), re.I):
+            errors.append(f"{d.name}: README.md does not document the negative test")
+    return errors, ", ".join(d.name for d in dirs)
+
+
+def check_manifests(repo: Repo):
+    """Form of seams.toml and retired.toml; `artifact` checks they are true."""
+    errors, seen = [], set()
+    seams = repo.toml_list("binder/seams.toml", "seam")
+    for s in seams:
+        name = s.get("symbol", "?")
+        if set(s) != {"symbol", "direction", "callers", "pointers", "removed_by"}:
+            errors.append(f"seam {name}: wrong set of fields")
+            continue
+        if name in seen:
+            errors.append(f"seam {name}: listed twice")
+        seen.add(name)
+        if s["direction"] not in ("c-to-rust", "rust-to-c"):
+            errors.append(f"seam {name}: direction {s['direction']!r}")
+        if not s["callers"] or not s["removed_by"]:
+            errors.append(f"seam {name}: callers and removed_by must not be empty")
+        if any(set(p) != {"name", "owner", "lifetime"} for p in s["pointers"]):
+            errors.append(f"seam {name}: a pointer needs name, owner, lifetime")
+    retired = repo.toml_list("binder/retired.toml", "retired")
+    for r in retired:
+        name = r.get("symbol", r.get("source", "?"))
+        if set(r) | {"symbol"} != {"symbol", "source", "slice", "oracle"}:
+            errors.append(f"retired {name}: wrong set of fields")
+            continue
+        if not re.fullmatch(r"engine/.+\.c", r["source"]):
+            errors.append(f"retired {name}: source must be a C file in engine/")
+        if not r["slice"]:
+            errors.append(f"retired {name}: slice must not be empty")
+        if not r["oracle"] or not (repo.root / "harness/oracles" / r["oracle"]
+                                   / "oracle.json").is_file():
+            errors.append(f"retired {name}: no oracle {r['oracle']!r}")
+    return errors, f"{len(seams)} seams, {len(retired)} retired"
+
+
+# ----------------------------------------------------------- artifact checks
+
+RUST_ARCHIVE = "libidt3_binder.a("
+LINKER_SYMBOLS = {"__indirect_function_table", "__stack_pointer",
+                  "__linear_memory", "__memory_base", "__table_base"}
+
+
+def library_symbols(lib: Path, nm: str) -> tuple[set[str], set[str]]:
+    """(exported, imported) symbols of a static library."""
+    r = subprocess.run([nm, "--extern-only", str(lib)], capture_output=True, text=True)
+    if r.returncode:
+        raise CheckError(f"{nm} {lib}: {r.stderr.strip()}")
+    exported, imported = set(), set()
+    for line in r.stdout.splitlines():
+        m = re.fullmatch(r"\s*(?:[0-9a-f]+\s+)?([A-Za-z])\s+(\S+)", line)
+        if m:
+            (imported if m[1] in "Uwv" else exported).add(m[2])
+    return exported, imported - exported - LINKER_SYMBOLS
+
+
+def check_seams_declared(repo: Repo, lib: Path, nm: str):
+    declared = {"c-to-rust": set(), "rust-to-c": set()}
+    for s in repo.toml_list("binder/seams.toml", "seam"):
+        declared.setdefault(s["direction"], set()).add(s["symbol"])
+    exported, imported = library_symbols(lib, nm)
+    errors = []
+    for have, direction, word in ((exported, "c-to-rust", "exported"),
+                                  (imported, "rust-to-c", "imported")):
+        errors += [f"{s} is {word} but not a {direction} seam in seams.toml"
+                   for s in sorted(have - declared[direction])]
+        errors += [f"{s} is a {direction} seam in seams.toml but not {word}"
+                   for s in sorted(declared[direction] - have)]
+    return errors, f"{len(exported)} exported, {len(imported)} imported"
+
+
+def read_link_map(path: Path) -> dict[str, set[str]]:
+    """Symbol -> objects that define it, from a wasm-ld map. The map is
+    written before wasm-opt inlines, so it lists all that was linked."""
+    if not path.is_file():
+        raise CheckError(f"{path} is missing")
+    symbols: dict[str, set[str]] = {}
+    for line in path.read_text().splitlines():
+        m = re.fullmatch(r"\s*\S+\s+[0-9a-f]+\s+[0-9a-f]+\s+(\S.*):\((.+)\)", line)
+        if m:
+            name = re.sub(r"^\.(bss|data|rodata|tdata|tbss)\.", "", m[2])
+            # LLVM appends .123 or .llvm.123 to copies of private symbols.
+            symbols.setdefault(name.split(".")[0], set()).add(m[1])
+    if not symbols:
+        raise CheckError(f"{path} is not a wasm-ld map")
+    return symbols
+
+
+def check_retired(repo: Repo, map_path: Path, reference_path: Path):
+    product, errors = read_link_map(map_path), []
+    # Also shows that this is the map of a product that links our library.
+    for s in repo.toml_list("binder/seams.toml", "seam"):
+        if s["direction"] == "c-to-rust" and not any(
+                RUST_ARCHIVE in o for o in product.get(s["symbol"], ())):
+            errors.append(f"seam {s['symbol']} is not linked into the product")
+    retired = repo.toml_list("binder/retired.toml", "retired")
+    if not retired:
+        return errors, "VACUOUS: binder/retired.toml is empty, no C replaced yet"
+    if not reference_path.is_file():
+        raise CheckError(f"{reference_path} is missing; run tools/build-reference-map.sh")
+    reference = read_link_map(reference_path)
+
+    for r in retired:
+        source = "/" + r["source"].removeprefix("engine/") + ".o"
+
+        def from_source(objects):
+            return {o for o in objects if o.endswith((source, source + ")"))}
+        symbol = r.get("symbol")
+        if symbol is None:
+            if not any(from_source(o) for o in reference.values()):
+                errors.append(f"{r['source']} is not in the reference build")
+            left = sorted(s for s, o in product.items() if from_source(o))
+            if left:
+                errors.append(f"{r['source']} is still linked: {', '.join(left[:5])}")
+            continue
+        before = reference.get(symbol, set())
+        if not from_source(before):
+            errors.append(f"{symbol} ({r['source']}) is not in the reference build")
+        # Rust may export the same name, and an unrelated C file may have a
+        # static of that name, but only if the reference has it too.
+        unrelated = before - from_source(before)
+        left = {o for o in product.get(symbol, ()) if RUST_ARCHIVE not in o} - unrelated
+        if left:
+            errors.append(f"{symbol} is still linked from {', '.join(sorted(left))}")
+    return errors, f"{len(retired)} entries"
+
+
+def check_size(repo: Repo, wasm: Path):
+    errors, notes = [], []
+    for name, budget in repo.policy["size"].items():
+        size = wasm.with_suffix(Path(name).suffix).stat().st_size
+        notes.append(f"{name} {size:,} of {budget:,}")
+        if size > budget:
+            errors.append(f"{name} is {size:,} bytes, {size - budget:,} over the "
+                          "budget in rust/guardrails.toml")
+    return errors, "; ".join(notes)
+
+
+def wasm_imports(path: Path) -> list[tuple[str, str, str]]:
+    """(kind, module, name) for every import of a Wasm module."""
+    data, pos = path.read_bytes(), 8
+    if data[:8] != b"\0asm\1\0\0\0":
+        raise CheckError(f"{path} is not a Wasm module")
+
+    def leb():
+        nonlocal pos
+        value = shift = 0
+        while True:
+            byte = data[pos]
+            pos += 1
+            value |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                return value
+
+    def name():
+        nonlocal pos
+        n = leb()
+        pos += n
+        return data[pos - n:pos].decode()
+
+    def limits():
+        flags = leb()
+        leb()
+        if flags & 1:
+            leb()
+        if flags & 8:
+            leb()  # custom page size
+
+    imports = []
+    try:
+        while pos < len(data):
+            section, size = leb(), leb()
+            if section != 2:
+                pos += size
+                continue
+            for _ in range(leb()):
+                module, field, kind = name(), name(), leb()
+                if kind == 0:
+                    leb()
+                elif kind == 1:
+                    pos += 1
+                    limits()
+                elif kind == 2:
+                    limits()
+                elif kind == 3:
+                    pos += 2
+                elif kind == 4:
+                    pos += 1
+                    leb()
+                else:
+                    raise CheckError(f"{path}: unknown import kind {kind}")
+                imports.append((("func", "table", "memory", "global", "tag")[kind],
+                                module, field))
+    except (IndexError, UnicodeDecodeError) as e:
+        raise CheckError(f"{path}: malformed ({e})") from None
+    return imports
+
+
+def host_imports(wasm: Path) -> set[str]:
+    """Readable names of the imports. Emscripten shortens them to `a.ib`;
+    its JS file says which host function each one is."""
+    names, js = {}, wasm.with_suffix(".js")
+    if js.is_file():
+        tables = re.findall(r"\bwasmImports\s*=\s*\{([^{}]*)\}", js.read_text())
+        if len(tables) != 1:
+            raise CheckError(f"{js}: expected one plain wasmImports table, "
+                             f"found {len(tables)}")
+        for entry in filter(None, (e.strip() for e in tables[0].split(","))):
+            m = re.fullmatch(r"""(["']?)([\w$]+)\1(?:\s*:\s*([\w$]+))?""", entry)
+            if not m:
+                raise CheckError(f"{js}: cannot read wasmImports entry {entry!r}")
+            names[m[2]] = m[3] or m[2]
+    return {names.get(field, f"{module}.{field}") if kind == "func"
+            else f"{kind} {module}.{field}"
+            for kind, module, field in wasm_imports(wasm)}
+
+
+IMPORTS_HEADER = """\
+# Host functions the product imports, one per line. Must match the build
+# exactly. The goal is to shorten this list; a new entry needs a reason in
+# the commit message.
+# Regenerate: python3 tools/check-rust-guardrails.py artifact --write-imports
+"""
+
+
+def check_imports(repo: Repo, wasm: Path):
+    text = (repo.root / "rust/wasm-imports.txt").read_text()
+    allowed = {s for s in (line.split("#")[0].strip() for line in text.splitlines()) if s}
+    actual = host_imports(wasm)
+    errors = [f"{s} is imported but not in rust/wasm-imports.txt"
+              for s in sorted(actual - allowed)]
+    errors += [f"{s} is in rust/wasm-imports.txt but not imported"
+               for s in sorted(allowed - actual)]
+    return errors, f"{len(actual)} imports"
+
+
+# ---------------------------------------------------------------------- main
+
+def run(checks) -> int:
+    failed = 0
+    for title, check, *args in checks:
+        try:
+            errors, note = check(*args)
+        except (CheckError, OSError, tomllib.TOMLDecodeError) as e:
+            errors, note = [str(e)], ""
+        failed += bool(errors)
+        print(f"{'FAIL' if errors else 'ok  '} {title}" + (f": {note}" if note else ""))
+        for e in errors:
+            print("       " + e.replace("\n", "\n       "))
+    print(f"check-rust-guardrails: {f'{failed} FAILED' if failed else 'ok'}")
+    return 1 if failed else 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("mode", choices=("source", "artifact", "needs-reference"))
+    ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    ap.add_argument("--wasm", type=Path, help="default: dist/ioquake3.wasm; "
+                    "the .js file is expected next to it")
+    ap.add_argument("--map", type=Path, help="default: build/ioquake3.map")
+    ap.add_argument("--reference-map", type=Path, help="default: build/reference.map")
+    ap.add_argument("--binder-lib", type=Path,
+                    help="default: build/rust/libidt3_binder.a")
+    ap.add_argument("--nm", default="emnm")
+    ap.add_argument("--write-imports", action="store_true")
+    args = ap.parse_args(argv)
+    repo = Repo(args.root)
+    root = repo.root
+
+    if args.mode == "needs-reference":
+        return 0 if repo.toml_list("binder/retired.toml", "retired") else 1
+    if args.mode == "source":
+        return run([
+            ("dependency direction", check_dependency_direction, repo),
+            ("systems are no_std", check_no_std, repo),
+            ("unsafe code forbidden", check_forbid_unsafe, repo),
+            ("no globals", check_no_globals, repo),
+            ("FFI stays in place", check_ffi_in_place, repo),
+            ("dependencies approved", check_dependencies_approved, repo),
+            ("oracles have teeth", check_oracles_have_teeth, repo),
+            ("binder manifests", check_manifests, repo),
+        ])
+    wasm = args.wasm or root / "dist/ioquake3.wasm"
+    if args.write_imports:
+        (root / "rust/wasm-imports.txt").write_text(
+            IMPORTS_HEADER + "".join(s + "\n" for s in sorted(host_imports(wasm))))
+    return run([
+        ("seams declared", check_seams_declared, repo,
+         args.binder_lib or root / "build/rust/libidt3_binder.a", args.nm),
+        ("retired C is gone", check_retired, repo,
+         args.map or root / "build/ioquake3.map",
+         args.reference_map or root / "build/reference.map"),
+        ("size budget", check_size, repo, wasm),
+        ("host imports", check_imports, repo, wasm),
+    ])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

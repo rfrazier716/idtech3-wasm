@@ -39,12 +39,16 @@ One crossing, the link probe. It takes and returns an integer, so rules 3,
 shared struct and therefore **no layout assertion** exists. The first slice
 that needs one brings it.
 
-To compare the manifest with the library (CI does this from fix-plan 3.4
-on):
+CI compares `seams.toml` with the library's symbols. After
+`tools/build.sh`, with emsdk on `PATH`:
 
 ```bash
-llvm-nm --extern-only build/rust/libidt3_binder.a
+python3 tools/check-rust-guardrails.py artifact
 ```
 
-`T` is an export. `U` is an import. `__indirect_function_table` is
-supplied by the linker and is not a C symbol.
+## Retiring C
+
+A slice that replaces C lists it in `retired.toml`. The same command then
+shows, from the linker maps, that the C code is absent from the product and
+was present in the all-C reference (`tools/build-reference-map.sh`). Rust
+may export the same symbol name.
