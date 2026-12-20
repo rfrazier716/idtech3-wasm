@@ -23,7 +23,7 @@ from .gitutil import (branch_exists, commits_ahead, current_branch,
                       slugify)
 from .progress import measure, write_chart
 from .state import State, TERMINAL
-from . import usage
+from . import limits, usage
 
 ROOT = Path(__file__).resolve().parent.parent
 LOOP_DIR = ROOT / "loop"
@@ -170,6 +170,12 @@ def write_summary(attempt, task, eval_rows, outcome, progress=None):
              + ("-" if seconds is None else f"{seconds:.0f}s"),
              f"- Tokens: {usage.describe_tokens(attempt)}",
              f"- Cost, {usage.COST_NOTE}: {usage.describe_cost(attempt)}",
+             *([] if attempt["breached_cap_usd"] is None
+               else ["- LIMIT BREACH: " + limits.describe_breach(
+                   attempt["cost_usd"], attempt["breached_cap_usd"])]),
+             *([] if not attempt["limits_override"]
+               else ["- Limits overridden by operator (--override-limits): "
+                     + attempt["limits_override"]]),
              f"- Outcome: {outcome}",
              f"- Finished: {now()}", ""]
     if progress:
@@ -188,7 +194,7 @@ def write_summary(attempt, task, eval_rows, outcome, progress=None):
     if task:
         lines += [f"## Task: {task.get('title', '(untitled)')}", "",
                   f"Behavior: {task.get('behavior', '?')}", "",
-                  task.get("rationale", ""), "",
+                  task.get("rationale") or "", "",
                   "Oracle for paths the seeded demo does not exercise: "
                   + str(task.get("oracle") or "**none declared**"), ""]
         pred = task.get("predicted_progress_delta_pct")
@@ -392,6 +398,7 @@ def _harvest_agent_output(db: DB, attempt: dict, log_dir: Path,
                         updates[k] = v
     if updates:
         db.update_attempt(attempt_id, **updates)
+        limits.record_breach(db, attempt_id, cfg)
         attempt = db.attempt_detail(attempt_id)["attempt"]
     return attempt
 
@@ -498,7 +505,15 @@ def _execute_agent(db: DB, attempt_id: str, branch: str, baseline_sha: str,
         agent_exit, fields = run_agent(
             spec, cmd, log_dir / f"{attempt_id}-agent.log",
             cfg["agent_timeout_s"], cfg.get("prices"))
+        # resume --rerun-agent: the first run's usage still counts.
+        before = db.attempt_detail(attempt_id)["attempt"]
+        for k in (*usage.TOKEN_FIELDS, "cost_usd", "agent_duration_s"):
+            if before[k] is not None:
+                fields[k] = before[k] + (fields.get(k) or 0)
+        if fields.get("cost_source") is None and before["cost_source"]:
+            fields["cost_source"] = before["cost_source"]
         db.update_attempt(attempt_id, **fields)
+        limits.record_breach(db, attempt_id, cfg)
         row = db.attempt_detail(attempt_id)["attempt"]
         print(f"  agent exit {agent_exit} "
               f"({row['agent_duration_s']:.0f}s), "
@@ -689,9 +704,32 @@ def _drive_from_state(db: DB, attempt_id: str, cfg: dict, log_dir: Path, *,
     raise RuntimeError(f"unexpected state in _drive_from_state: {state.value}")
 
 
+def _check_limits(db: DB, cfg: dict, spec: dict, task_hint: str | None,
+                  override: bool) -> str | None:
+    """Refuse to launch if a limit blocks it.
+
+    Returns what the operator's override bypassed, None without one."""
+    if spec["command"] is None:  # dry-run costs nothing
+        return None
+    blocks = limits.active_blocks(db, cfg, task_hint)
+    if override:
+        for b in blocks:
+            print(f"  --override-limits: ignoring {b}")
+        return "; ".join(blocks) or "nothing was blocking"
+    if blocks:
+        raise SystemExit(
+            "loop limits: not launching an agent (no attempt created)\n"
+            + "\n".join(f"  {b}" for b in blocks)
+            + "\n  --override-limits bypasses this for one run")
+    if warning := limits.headroom_warning(db, cfg):
+        print(f"  {warning}")
+    return None
+
+
 def run_once(agent="dry-run", task_hint=None, cfg=None, push=None,
-             model=None) -> dict:
+             model=None, override_limits=False) -> dict:
     cfg = cfg or load_config()
+    limits.resolve(cfg)  # reject a bad config before anything starts
     spec = resolve_agent(cfg, agent, model)
     agent = spec["name"]
     main = cfg["merge"]["main_branch"]
@@ -705,6 +743,12 @@ def run_once(agent="dry-run", task_hint=None, cfg=None, push=None,
     acquire_lock(lock, allow_clear_stale=False)
 
     db = DB(LOOP_DIR / "loop.db")
+    try:
+        override = _check_limits(db, cfg, spec, task_hint, override_limits)
+    except BaseException:
+        db.close()
+        lock.unlink(missing_ok=True)
+        raise
     log_dir = LOOP_DIR / "logs"
     log_dir.mkdir(exist_ok=True)
     baseline_sha = head_sha(ROOT)
@@ -718,7 +762,8 @@ def run_once(agent="dry-run", task_hint=None, cfg=None, push=None,
     run_id = db.start_run(agent, baseline_sha)
     db.create_attempt(attempt_id, run_id, branch, baseline_sha, agent)
     db.update_attempt(attempt_id, **{k: spec[k] for k in (
-        "harness", "provider", "model", "effort")})
+        "harness", "provider", "model", "effort")},
+        task_key=limits.task_key(task_hint), limits_override=override)
     outcome = "aborted"
     try:
         # Main's build and the frozen reference, hashed before any agent
@@ -732,6 +777,8 @@ def run_once(agent="dry-run", task_hint=None, cfg=None, push=None,
         print(f"attempt {attempt_id} on {branch} (agent={agent}, "
               f"model={spec['model']}, effort={spec['effort']})")
 
+        if override:
+            db.clear_breaches(attempt_id)
         _execute_agent(db, attempt_id, branch, baseline_sha, spec,
                        task_hint, cfg, log_dir)
         result = _drive_from_state(db, attempt_id, cfg, log_dir, push=push,
@@ -763,7 +810,9 @@ def resume(attempt_id: str | None = None, cfg=None, push=None,
     """Resume an interrupted attempt from its last completed state."""
     if rerun_agent and abort:
         raise SystemExit("cannot combine --rerun-agent and --abort")
+    # Limits never block a resume; they only gate new launches in run_once.
     cfg = cfg or load_config()
+    limits.resolve(cfg)
     main = cfg["merge"]["main_branch"]
     lock = LOOP_DIR / ".lock"
     log_dir = LOOP_DIR / "logs"

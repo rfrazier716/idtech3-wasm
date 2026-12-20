@@ -92,6 +92,10 @@ ATTEMPT_COLUMNS = {
     "cost_source": "TEXT",         # provider | estimated[-placeholder]
     "usage_json": "TEXT",          # raw CLI result minus the answer text
     "session_id": "TEXT",          # claude session_id / agy conversation_id
+    "task_key": "TEXT",            # assigned task, normalized (loop/limits.py)
+    "breached_cap_usd": "REAL",    # per-attempt cap this attempt's cost passed
+    "breach_cleared_by": "TEXT",   # attempt launched with --override-limits
+    "limits_override": "TEXT",     # what --override-limits bypassed
 }
 
 
@@ -294,6 +298,36 @@ class DB:
             " FROM attempts WHERE model IS NOT NULL"
             " GROUP BY harness, provider, model, cost_source"
             " ORDER BY harness, provider, model, cost_source")]
+
+    # -- limits (loop/limits.py) -------------------------------------------
+    def day_spend(self, day: str):
+        """-> (imputed cost, attempts with unknown cost) of agent attempts
+        started on this UTC day."""
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(cost_usd), 0), COUNT(*) - COUNT(cost_usd)"
+            " FROM attempts WHERE substr(created_at, 1, 10) = ?"
+            " AND agent NOT IN ('manual', 'dry-run')", (day,)).fetchone()
+        return row[0], row[1]
+
+    def task_outcomes(self):
+        """Agent attempts, newest first."""
+        return self.conn.execute(
+            "SELECT id, state, task_key, task_title FROM attempts"
+            " WHERE agent NOT IN ('manual', 'dry-run')"
+            " ORDER BY rowid DESC").fetchall()
+
+    def open_breaches(self):
+        return self.conn.execute(
+            "SELECT id, cost_usd, breached_cap_usd FROM attempts"
+            " WHERE breached_cap_usd IS NOT NULL"
+            " AND breach_cleared_by IS NULL ORDER BY rowid").fetchall()
+
+    def clear_breaches(self, override_id: str):
+        self.conn.execute(
+            "UPDATE attempts SET breach_cleared_by=?"
+            " WHERE breached_cap_usd IS NOT NULL"
+            " AND breach_cleared_by IS NULL", (override_id,))
+        self.conn.commit()
 
     def counts(self):
         rows = self.conn.execute(
