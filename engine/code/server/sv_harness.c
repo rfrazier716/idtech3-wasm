@@ -11,6 +11,8 @@
  *  - harness_match_fault <goal|entity|usercmd|packet> spoils one thing once at
  *    tick harness_match_fault_tick, to show that the ledger notices.
  *
+ * With harness_net, sv_net_harness.c adds its own lines (pkt, net).
+ *
  * Line types: meta, bot (handle -> client), cmd, goal, move, weapon, sound,
  * tick, snap, summary. See harness/oracles/bot-match/README.md.
  */
@@ -60,7 +62,7 @@ static struct {
 
 enum { TOTAL_CMD, TOTAL_GOAL, TOTAL_MOVE, TOTAL_WEAPON, TOTAL_SOUND };
 
-static uint64_t Hash( uint64_t h, const void *data, size_t len ) {
+uint64_t Harness_Hash( uint64_t h, const void *data, size_t len ) {
 	const byte *p = data;
 
 	while ( len-- ) {
@@ -71,7 +73,7 @@ static uint64_t Hash( uint64_t h, const void *data, size_t len ) {
 
 static void StreamAdd( stream_t *s, const void *data, size_t len ) {
 	s->count++;
-	s->hash = Hash( s->hash, data, len );
+	s->hash = Harness_Hash( s->hash, data, len );
 }
 
 // Guest memory is megabytes, so by word.
@@ -152,6 +154,7 @@ void Harness_MatchUsercmd( int client, usercmd_t *cmd ) {
 	if ( hm.fault == FAULT_USERCMD && BotInPlay( client ) && TakeFault( FAULT_USERCMD ) ) {
 		cmd->angles[YAW] += 182;	// one degree
 	}
+	Harness_NetUsercmd( client, cmd );
 	hm.totals[TOTAL_CMD]++;
 	fprintf( hm.out, "{\"t\":\"cmd\",\"c\":%i,\"time\":%i,\"angles\":[%i,%i,%i],"
 		"\"move\":[%i,%i,%i],\"buttons\":%i,\"weapon\":%i}\n",
@@ -165,7 +168,7 @@ qboolean Harness_MatchPacket( int sock, int length, const void *data ) {
 		return qtrue;
 	}
 	StreamAdd( &hm.packets, &sock, sizeof( sock ) );
-	hm.packets.hash = Hash( hm.packets.hash, data, length );
+	hm.packets.hash = Harness_Hash( hm.packets.hash, data, length );
 	hm.packetBytes += length;
 	return !( sock == NS_SERVER && TakeFault( FAULT_PACKET ) );
 }
@@ -246,7 +249,7 @@ static void SpoilGoal( int handle ) {
 
 static void TrapAdd( stream_t *s, const intptr_t *args, intptr_t ret ) {
 	StreamAdd( s, args, TRAP_HASH_ARGS * sizeof( args[0] ) );
-	s->hash = Hash( s->hash, &ret, sizeof( ret ) );
+	s->hash = Harness_Hash( s->hash, &ret, sizeof( ret ) );
 }
 
 intptr_t Harness_MatchGameTrap( intptr_t *args ) {
@@ -282,6 +285,9 @@ intptr_t Harness_MatchCgameTrap( intptr_t *args ) {
 	}
 	TrapAdd( &hm.cgameTraps, args, ret );
 	switch ( args[0] ) {
+	case CG_PRINT:
+		Harness_NetPrint( VMA( 1 ) );
+		break;
 	case CG_S_REGISTERSOUND:
 		// 0 stands for every sound that is not in the pack
 		if ( ret > 0 && ret < MAX_SFX_NAMES ) {
@@ -398,6 +404,7 @@ void Harness_MatchTick( void ) {
 		return;
 	}
 	hm.tick++;
+	Harness_NetTick( hm.out, hm.tick );
 	if ( hm.fault == FAULT_ENTITY ) {
 		for ( i = 0; i < sv_maxclients->integer; i++ ) {
 			if ( BotInPlay( i ) && TakeFault( FAULT_ENTITY ) ) {
@@ -408,14 +415,14 @@ void Harness_MatchTick( void ) {
 
 	for ( i = 0; i < sv_maxclients->integer; i++ ) {
 		if ( svs.clients[i].state >= CS_CONNECTED ) {
-			players = Hash( players, SV_GameClientNum( i ), sizeof( playerState_t ) );
+			players = Harness_Hash( players, SV_GameClientNum( i ), sizeof( playerState_t ) );
 		}
 	}
 	for ( i = 0; i < sv.num_entities; i++ ) {
 		const sharedEntity_t *e = SV_GentityNum( i );
 		if ( e->r.linked ) {
-			entities = Hash( entities, &e->s, sizeof( e->s ) );
-			entities = Hash( entities, &e->r, sizeof( e->r ) );
+			entities = Harness_Hash( entities, &e->s, sizeof( e->s ) );
+			entities = Harness_Hash( entities, &e->r, sizeof( e->r ) );
 		}
 	}
 	fprintf( hm.out, "{\"t\":\"tick\",\"tick\":%i,\"time\":%i,\"players\":\"%016llx\",\"entities\":\"%016llx\",",
@@ -441,6 +448,7 @@ void Harness_MatchTick( void ) {
 		fclose( hm.out );
 		hm.out = NULL;
 		hm.on = qfalse;
+		Harness_NetTick( NULL, hm.tick );
 		Com_Printf( "HARNESS_MATCH_DONE ticks=%i\n", hm.tick );
 	}
 }

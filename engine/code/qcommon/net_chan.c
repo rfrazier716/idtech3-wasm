@@ -436,10 +436,18 @@ typedef struct {
 loopback_t	loopbacks[2];
 
 
+// idtech3-wasm: seeded loopback impairment in sv_net_harness.c, off in normal play
+extern qboolean Harness_NetSend( netsrc_t from, int length, const void *data );
+extern qboolean Harness_NetReceive( netsrc_t reader, netadr_t *from, msg_t *msg );
+
 qboolean	NET_GetLoopPacket (netsrc_t sock, netadr_t *net_from, msg_t *net_message)
 {
 	int		i;
 	loopback_t	*loop;
+
+	if ( Harness_NetReceive( sock, net_from, net_message ) ) { // idtech3-wasm
+		return qtrue;
+	}
 
 	loop = &loopbacks[sock];
 
@@ -545,6 +553,10 @@ void NET_SendPacket( netsrc_t sock, int length, const void *data, netadr_t to ) 
 		// idtech3-wasm: bot-match ledger, off in normal play
 		extern qboolean Harness_MatchPacket( int sock, int length, const void *data );
 		if ( !Harness_MatchPacket( sock, length, data ) ) {
+			return;
+		}
+		// idtech3-wasm: seeded loopback impairment, off in normal play
+		if ( Harness_NetSend( sock, length, data ) ) {
 			return;
 		}
 		NET_SendLoopPacket (sock, length, data, to);
