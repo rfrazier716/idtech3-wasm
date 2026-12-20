@@ -95,7 +95,7 @@ banned = [
 # Upper limits in bytes for the files the product ships. Measured
 # 2026-12-20: 2,351,265 and 268,758 before Phase 4; 2,367,483 after Phase 5.1
 # (vfs + miniz_oxide); 2,391,620 and 268,758 after Phase 5.2 (collision +
-# formats while transitional C shims remain). The all-C reference has
+# formats while transitional C shims remain); 2,395,270 and 224,500 after 6.1. The all-C reference has
 # 2,316,556 and 267,909. Raise a limit only in the commit that needs it, with
 # the reason.
 [size]

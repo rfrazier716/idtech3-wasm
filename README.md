@@ -63,6 +63,11 @@ validation harness. Verified 2026-12-19, locally and in CI:
   `harness/oracles/`. Sound is now mixed in software by Rust, checked sample by
   sample against id's software mixer. The C build played through OpenAL
   by default, so positional sound is not identical to it.
+- **Phase 6, first part: material scripts** (`rust/render`). Rust checks the
+  `.shader` files and finds the definition of a material; parsing it and all
+  drawing are still C. C searched every script again for each name without a
+  definition. Now 78% of the legacy engine's executed instructions are gone on
+  the seeded demo.
 - Rust is a static library linked into the C engine's Wasm module, behind a
   thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no
@@ -71,7 +76,7 @@ validation harness. Verified 2026-12-19, locally and in CI:
   (`tools/check-rust-guardrails.py`). `tools/check-review-triggers.py`
   flags symptoms of a 1:1 port for review.
 
-Next: the renderer (Phase 6 of the fix plan). See
+Next: the rest of the renderer (Phase 6 of the fix plan). See
 [docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
 the decisions behind it: [docs/fix-plan.md](docs/fix-plan.md), based on
 [an architecture proposal](docs/architecture-proposal-claude-opus.md).

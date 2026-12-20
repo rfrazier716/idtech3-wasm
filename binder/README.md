@@ -46,6 +46,10 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   them for one call. The shim keeps the `MSG_*` and `Huff_*` names, raises
   errors, and prints `cl_shownet` output from what Rust reports. It goes when
   the server and client hosts no longer use `msg_t` (7.1, 7.2).
+- **Material scripts** (`src/material.rs`, called by
+  `engine/code/renderergl2/tr_shader_rust.c`). C reads the `.shader` files and
+  prints warnings; Rust checks them and finds definitions. C then parses a
+  definition in place, in memory Rust owns until the next scan.
 - **Heap** (`src/heap.rs`). Rust allocates with C's `malloc` and `free`, the
   only calls from Rust to C. Decoded guest code lives there, owned by Rust,
   and is freed through `vm_t.destroy`. The codec allocates only for the

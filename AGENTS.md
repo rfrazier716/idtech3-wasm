@@ -101,6 +101,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 | QVM runtime: Rust against the C interpreter (fix-plan 4.1) | `.venv/bin/python harness/oracles/qvm-runtime/check.py --negative-test` |
 | Snapshot codec: Rust against msg.c and huffman.c (fix-plan 4.2) | `.venv/bin/python harness/oracles/snapshot-codec/check.py --negative-test` |
 | Sound: Rust against the C software mixer (fix-plan 5.3) | `.venv/bin/python harness/oracles/sound/check.py --negative-test` |
+| Material scripts: Rust against tr_shader.c (fix-plan 6.1) | `.venv/bin/python harness/oracles/material-scripts/check.py --negative-test` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 
 `--demo` takes a demo name in the loaded pack (default

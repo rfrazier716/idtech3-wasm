@@ -10,6 +10,7 @@ mod audio;
 mod collision;
 mod guest;
 mod heap;
+mod material;
 mod message;
 mod vfs;
 

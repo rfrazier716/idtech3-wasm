@@ -3,5 +3,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 pub mod bsp;
+pub mod script;
 pub mod wav;

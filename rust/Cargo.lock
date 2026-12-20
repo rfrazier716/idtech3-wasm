@@ -46,6 +46,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "idt3-render"
+version = "0.0.0"
+dependencies = [
+ "idt3-formats",
+]
+
+[[package]]
 name = "idt3-vfs"
 version = "0.0.0"
 dependencies = [

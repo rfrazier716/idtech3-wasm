@@ -30,6 +30,7 @@ dependencies = [
  "idt3-formats",
  "idt3-netcode",
  "idt3-qvm",
+ "idt3-render",
  "idt3-vfs",
 ]
 
@@ -56,6 +57,13 @@ name = "idt3-qvm"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
+]
+
+[[package]]
+name = "idt3-render"
+version = "0.0.0"
+dependencies = [
+ "idt3-formats",
 ]
 
 [[package]]
