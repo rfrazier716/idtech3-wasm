@@ -231,7 +231,29 @@ fault injection caught (14 unpredicted events).
 | Harness and engine changes in one attempt | Rejected by the gate (done in 1.1, operator override only) |
 | Tolerance changes | Need human review, enforced by the same rule |
 
-- [ ] All rows above hold.
+- [x] Merged oracles run in the gate, from the baseline commit.
+- [ ] CI runs `loop/tests`. (The workflow job is written but has not run
+      in CI yet: attempts do not push. Tick after the first green run.)
+- [x] Lost counters fail the measurement.
+- [x] Harness JPEG encoding is excluded from the baseline.
+- [x] Gate and tolerance changes are rejected without the operator.
+
+Evidence, 2026-12-20:
+
+| Check | Result |
+|---|---|
+| Oracle step of the real gate, `qvm-traps` from baseline `68e8fe5` on this build | Pass in 566s: ui, cgame, game, 0 unpredicted writes, repeats identical, fault injection caught. The slowest command took 378s of its 900s limit |
+| Candidate breaks, weakens, shadows, or deletes a merged oracle | Rejected by gate-integrity; with `--allow-gate-changes`, the baseline's copy still fails it (`loop/tests`, "silent mixer" stub) |
+| `loop/tests` | 79 pass, also in a fresh clone with an empty environment, using the CI command |
+| `huffman.c` built without counters (scratch build) | Measurement refused, naming all 5 of its functions still linked |
+| Re-freeze on the all-C engine (`3c36780`), two runs | Identical: 108,697,048 calls, 38,594,667,505 legacy, 1,150,160,571 harness JPEG. The sum is the old baseline, 39,744,828,076 |
+| This branch against the new baseline, two runs | Identical; same JPEG cost; ours 15; progress -0.0004% (startup code added in 2.2 and 2.3) |
+
+Limits: the gate checks that an oracle passes, not that it is strong.
+`qvm-traps` checks the trap table, unpredicted writes, and repeatability;
+it does not compare against transcripts recorded from the C reference.
+Its spec (`oracle.json`) is new here, so until this merges the gate can
+run it only with `--allow-gate-changes`.
 
 ## Phase 3: Rust structure and guardrails
 
