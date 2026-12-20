@@ -282,7 +282,7 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
             for command in commands:
                 argv = [values.get(a, a) for a in command]
                 code, out, dur = _run(argv, trusted / gate.ORACLES / name,
-                                      timeout, {"ORACLE_TREE": str(root)})
+                                      timeout)
                 log.append(f"== {name}: {' '.join(command)} -> exit {code} "
                            f"({dur:.0f}s)\n{out}")
                 if code != 0:

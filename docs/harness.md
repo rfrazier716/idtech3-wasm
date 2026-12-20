@@ -91,10 +91,10 @@ not exercise:
   ```
 
   `{python}` is the harness Python, `{dist}` the candidate's build with
-  the harness pack, `{out}` a scratch directory. `ORACLE_TREE` in the
-  environment is the candidate's source tree; an oracle that reads engine
-  sources must use it, because the gate runs a copy of the oracle from
-  the baseline commit.
+  the harness pack, `{out}` a scratch directory. The gate runs a copy of
+  the oracle from the baseline commit, with the candidate's `engine/`,
+  `web/`, `rust/`, and `binder/` linked beside it, so paths relative to
+  the oracle's own file reach the candidate's sources.
 
 Name the oracle in the `oracle` field of `task.json`, or say why the
 demo is enough. The gate runs every merged oracle against every

@@ -189,7 +189,8 @@ import os
 import sys
 from pathlib import Path
 
-sound = (Path(os.environ["ORACLE_TREE"]) / "engine" / "sound").read_text()
+root = Path(os.path.abspath(__file__)).parents[3]
+sound = (root / "engine" / "sound").read_text()
 built = (Path(sys.argv[1]) / "ioquake3.wasm").exists()
 sys.exit(0 if sound == "boom" and built else 1)
 '''

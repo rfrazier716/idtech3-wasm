@@ -98,6 +98,12 @@ def load_oracles(root: Path, baseline_sha: str, trusted: Path,
     added = [n for n in oracle_names(root, "HEAD") if n not in merged]
     if added:
         extract(root, "HEAD", trusted, [ORACLES + n for n in added])
+    # An oracle that reads engine sources finds the candidate's at the
+    # usual place relative to itself.
+    for name in ("engine", "web", "rust", "binder"):
+        link = trusted / name
+        if (root / name).is_dir() and not link.is_symlink():
+            link.symlink_to(root / name, target_is_directory=True)
     oracles = []
     for name in merged + added:
         spec = trusted / ORACLES / name / ORACLE_SPEC
