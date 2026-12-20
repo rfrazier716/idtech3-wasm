@@ -671,6 +671,77 @@ Limits: C still parses the definition it is given, in place, so the library
 keeps its text with a NUL at the end. The texts moved from the hunk to the C
 heap, so `CG_MEMORY_REMAINING` reports more free memory.
 
+**6.2 Impact marks** (linked now, not part of the cutover)
+
+`MarkFragments` (`CG_CM_MARKFRAGMENTS`): projecting a polygon onto world
+geometry (faces, patches, triangle meshes) to return clipped surface fragments
+to guests. No GL state is involved, so it replaces C in the product now instead
+of waiting for the cutover.
+
+- [x] Fragment counts and guest output buffers match C exactly on the maps of
+      the pack (and altered map variants).
+- [x] `tr_marks.c` has left the product.
+
+Evidence, 2026-12-20 (attempt `2026-12-20-claude-opus-e58a20`, merged
+`55c5dcf`; agent timed out at exit 124 before recording review answers,
+independent gate passed). Code: `rust/render/src/decal.rs`,
+`rust/render/src/vector.rs`, `binder/src/decal.rs`,
+`engine/code/renderergl2/tr_marks_rust.c`. Oracle:
+[harness/oracles/impact-marks/](../harness/oracles/impact-marks/README.md).
+
+| Check | Result |
+|---|---|
+| Maps of the harness pack (and two altered versions per map), against `tr_marks.c` | Pass in independent gate (`oracles` step 857.0s total); exact line/fragment counts and `--all-maps` run: not recorded |
+| Library that does nothing; 19 faults, one at a time | All caught (via `--negative-test` in the gate) |
+| Seeded compare with main and the all-C reference; smoke | Pass (`smoke` 13.3s, `seeded-compare` 74.2s, `reference-compare` 39.8s) |
+| Progress metric | 79.119% of legacy eliminated, from 77.997% |
+| Wasm size | 2,395,270 to 2,399,180 bytes (recorded in `rust/guardrails.toml`; budget 2,400,000 at merge) |
+
+Limits: C (`tr_bsp.c` and `tr_marks_rust.c`) still decides which surfaces take
+marks and hands over subdivided/stitched triangles on map load until the
+renderer cutover. Intentional differences from C (writing nothing when
+`maxFragments` is 0 instead of overflowing the guest buffer, returning 0 before
+a map is loaded instead of dereferencing null, normalizing minus zero) are
+documented in
+[harness/oracles/impact-marks/README.md](../harness/oracles/impact-marks/README.md)
+and tested in `rust/render/tests/decal.rs`.
+
+**6.3 Light sampling** (linked now, not part of the cutover)
+
+`LightForPoint` (`CG_R_LIGHTFORPOINT`), entity lighting from the light grid
+plus dynamic lights (`R_SetupEntityLighting`, `R_SetupEntityLightingGrid`), and
+map-vertex light directions on load (`R_LightDirForPoint`). No GL state is
+involved, so it replaces C in the product now instead of waiting for the
+cutover.
+
+- [x] Light-grid samples, entity lighting with dynamic lights, and map-vertex
+      light directions match C exactly on the pack's maps and generated grids.
+- [x] `R_SetupEntityLightingGrid` (and the C bodies of `R_SetupEntityLighting`,
+      `R_LightForPoint`, and `R_LightDirForPoint`) have left the product.
+
+Evidence, 2026-12-20 (attempt `2026-12-20-claude-opus-3c3217`, merged
+`7467b53`; agent exited before recording review answers, independent gate
+passed). Code: `rust/render/src/light.rs`, `binder/src/light.rs`,
+`engine/code/renderergl2/tr_light_rust.c`. Oracle:
+[harness/oracles/light-grid/](../harness/oracles/light-grid/README.md).
+
+| Check | Result |
+|---|---|
+| Maps of the harness pack and 60 generated grids, against `tr_light.c` | Pass in independent gate (`oracles` step 898.5s total); exact line counts and `--all-maps` run: not recorded |
+| Library that does nothing; 18 faults, one at a time | All caught (via `--negative-test` in the gate) |
+| Seeded compare with main and the all-C reference; smoke | Pass (`smoke` 15.6s, `seeded-compare` 73.4s, `reference-compare` 38.0s) |
+| Progress metric | 79.196% of legacy eliminated, from 79.119% |
+| Wasm size | 2,399,180 to 2,400,452 bytes, budget raised to 2,405,000 (recorded in `rust/guardrails.toml`) |
+
+Limits: dynamic-light transforms and cubemap lookup stay in `tr_light.c` for
+drawing; the C lighting functions stay under `IDT3_C_LIGHTING` as the
+reference. Intentional differences from C (normalizing minus zero on entity
+light directions, dropping unused `ambientLightInt`, treating an empty light
+lump on a tiny world as no grid instead of reading past the end) are documented
+in
+[harness/oracles/light-grid/README.md](../harness/oracles/light-grid/README.md)
+and tested in `rust/render/tests/light.rs`.
+
 **6.4 Model tags and bounds** (linked now, not part of the cutover)
 
 `LerpTag` and `ModelBounds`: where one model is attached to another, and how
@@ -698,6 +769,45 @@ same joints. The packs have no MDR or IQM models, so MDR was tested with
 generated files only. C still keeps the bones and tags of MDR for drawing. Tags
 moved from the hunk to the C heap, so `CG_MEMORY_REMAINING` reports slightly
 more. The size budget has 617 bytes left.
+
+**6.5 Picture files** (linked now, not part of the cutover)
+
+PNG, TGA, PCX, and BMP decoding to 32-bit RGBA (`R_LoadPNG`, `R_LoadTGA`,
+`R_LoadPCX`, `R_LoadBMP`) in `rust/formats`, reusing `miniz_oxide` (already in
+the product from 5.1) for PNG DEFLATE inflate. No GL state is involved (decoded
+RGBA buffers are handed to C for texture upload), so it replaces C in the
+product now instead of waiting for the cutover.
+
+- [x] Decoded dimensions, RGBA pixel hashes, warnings, and errors match C
+      exactly on the pack's pictures and generated whole and damaged files.
+- [x] `tr_image_png.c`, `tr_image_tga.c`, `tr_image_pcx.c`, `tr_image_bmp.c`,
+      and `puff.c` have left the product.
+
+Evidence, 2026-12-20 (attempt `2026-12-20-claude-opus-5ca6de`, merged
+`a7f72c1`; agent stopped at exit 1 before writing docs and review answers,
+independent gate passed; oracle README and status docs completed in the rescue
+attempt). Code: `rust/formats/src/image.rs`,
+`rust/formats/src/image/{png,tga,pcx,bmp}.rs`, `binder/src/image.rs`,
+`engine/code/renderercommon/tr_image_rust.c`. Oracle:
+[harness/oracles/image-files/](../harness/oracles/image-files/README.md).
+
+| Check | Result |
+|---|---|
+| Pictures of the harness pack and generated whole/damaged PNG, TGA, PCX, and BMP files, against `tr_image_*.c` and `puff.c` | Pass in independent gate (`oracles` step 1081.2s total); exact picture/line counts and `--all-packs` run: not recorded |
+| Library that does nothing; 21 faults, one at a time | All caught (via `--negative-test` in the gate) |
+| Seeded compare with main and the all-C reference; smoke | Pass (`smoke` 14.8s, `seeded-compare` 71.6s, `reference-compare` 37.2s) |
+| Progress metric | 79.216% of legacy eliminated (vs 79.218% in 6.4; image decoding runs only at load time) |
+| Wasm size | Not recorded in the 6.5 attempt summary or `rust/guardrails.toml` (budget 2,405,000) |
+
+Limits: JPEG (`tr_image_jpg.c`, libjpeg) and PVR (`tr_image_pvr.c`) stay in C.
+`miniz_oxide` was already linked for pk3 inflate (5.1), so adding it to
+`rust/formats` introduced no new crate or transitive dependency
+([rust/DEPENDENCIES.md](../rust/DEPENDENCIES.md)). Intentional safety
+differences from C (16-bit BMP reading input instead of overflowing `pixbuf`,
+truncated PCX stopping cleanly instead of continuing on freed memory, refused
+PCX freeing the file buffer, short PCX avoiding `end[-769]` underflow, PNG
+bounding `PLTE` and short `IDAT` payloads) are documented in
+[harness/oracles/image-files/README.md](../harness/oracles/image-files/README.md).
 
 ### Phase 7: server and client hosts
 
