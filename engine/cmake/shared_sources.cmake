@@ -47,6 +47,9 @@ set(SERVER_SOURCES
     ${SOURCE_DIR}/server/sv_world.c
 )
 
+# idtech3-wasm: off in normal play, so small matters more than fast
+set_source_files_properties(${SOURCE_DIR}/server/sv_harness.c PROPERTIES COMPILE_OPTIONS "-Oz")
+
 set(BOTLIB_SOURCES
     ${SOURCE_DIR}/botlib/be_aas_bspq3.c
     ${SOURCE_DIR}/botlib/be_aas_cluster.c

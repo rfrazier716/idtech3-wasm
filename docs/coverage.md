@@ -40,7 +40,7 @@ playback compare in the gate (`demo088-test1`).
 | Entity linking, area queries, traces against entities | PARTIAL | `bot-match`, only through their effect on the match | No query corpus as `collision` has for the world |
 | Snapshot selection: visibility, rate, delta base | PARTIAL | `bot-match`: hash of every packet to the one local client | Several remote clients, `rate`, `sv_maxRate`, portals |
 | Botlib goals, AAS travel, weapon choice | COMPARED (through the match), REPEATED (each choice) | `bot-match` | Swimming, ladders, jump pads, rocket jumps, elevators, team goals |
-| Botlib chat | PARTIAL | `bot-match`, if a bot talks | Replies, synonyms, matching |
+| Botlib chat | PARTIAL | `bot-match`: bots comment on kills, seen only through trap hashes and guest memory | Replies, synonyms, matching |
 | Map restart | REPEATED | `qvm-traps` game | Restart in the middle of a fight |
 | Map change, intermission, vote, kick, reconnect, spectator follow | UNKNOWN | | |
 | Server browser replies, challenges, downloads, bans, rcon | UNKNOWN | | |

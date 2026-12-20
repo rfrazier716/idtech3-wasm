@@ -43,6 +43,15 @@ already. It limits how long reachability is calculated per frame, so on the
 real clock it would decide what bots know when. `time()` appears only in the
 script macros `__DATE__` and `__TIME__`, `clock()` only in a debug function.
 
+Two things that look harmless change guest memory, and with it the hashes:
+one cvar more or less (guests hold cvar numbers), so every run sets the same
+ones, and the graphics driver's name, which the cgame keeps. `golden.json`
+depends on neither.
+
+Two runs on one machine were compared. That the golden match is the same on
+another machine is expected, because all arithmetic is Wasm's and the maths
+library is linked in, but it has not been tried.
+
 In normal play all of this is off and botlib uses `rand()` as before.
 
 ## The ledger
