@@ -35,3 +35,15 @@ Predicted progress delta: 0.0% legacy eliminated. Actual measured: not instrumen
 | seeded-compare | skipped | None | 0.0 |
 | reference-compare | skipped | None | 0.0 |
 | oracles | skipped | None | 0.0 |
+
+## Operator note (2026-12-20)
+
+The runner was killed by a runtime restart during `evaluating`.
+`loop resume` without `--allow-gate-changes` then failed
+gate-integrity (this attempt legitimately edits the gate) and the
+attempt was recorded `kept_branch`. The operator re-ran the full gate
+with `python3 -m loop evaluate --allow-gate-changes`: PASS (build,
+smoke, seeded-compare, reference-compare, oracles 539.0s,
+measure-progress ok), loop tests 91/91, and merged this branch
+manually. The DB row remains `kept_branch`; that is a record of the
+interrupted resume, not of the gate result.
