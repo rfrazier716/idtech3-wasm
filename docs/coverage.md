@@ -32,14 +32,15 @@ playback compare in the gate (`demo088-test1`).
 
 | Behavior | Status | Exercised by | Not exercised |
 |---|---|---|---|
-| Bot match, free for all, `aggressor`, 4 bots of skill 2 to 5, one seed | COMPARED with `golden.json` | `bot-match` | Other seeds, skills 1 and 5+, more bots |
-| Bot match on other maps | UNKNOWN | | `oa_shouse` is in the pack with its `.aas`, but no match is played on it |
-| Team modes, CTF, flags, tournament, OpenArena's own modes | UNKNOWN | | The pack has no CTF map |
+| Bot match, free for all, `aggressor`, 4 bots of skill 2 to 5, seed 1337 | COMPARED with `golden.json` | `bot-match` | |
+| Bot match, free for all, `aggressor`, seed 4242, skills 1 and 5 (two each) | COMPARED with `golden-aggressor-4242.json` | `bot-match-maps` (1,200 ticks) | More bots, skills above 5, many seeds (corpus slice 7) |
+| Bot match on other maps | COMPARED with `golden-shouse.json` | `bot-match-maps`: `oa_shouse`, seed 1337, skills 1, 2, 4, 5, 1,200 ticks | Maps not in the harness pack |
+| Team modes, CTF, flags, tournament, OpenArena's own modes | UNKNOWN | | The pack has no CTF map. OpenArena has one with bot data (`oa_ctf2.bsp` in `pak1-maps.pk3`, `.aas` in `pak6-misc.pk3`), but the gate copies the `harness.pk3` already in `dist/` rather than building it, so a new map needs an operator to rebuild the pack everywhere first; see `harness/oracles/bot-match-maps/README.md` |
 | Server tick and order: bots, usercmds, `GAME_RUN_FRAME`, snapshots | COMPARED | `bot-match` (one tick per frame), `qvm-traps` game | Several ticks per frame, `sv_fps` other than 20, time wrap, dedicated server |
 | Reentrancy: `BOTLIB_USER_COMMAND` calls the game inside a trap | COMPARED | `bot-match`, `qvm-traps` game | `EXEC_NOW` console commands from the game |
 | Entity linking, area queries, traces against entities | PARTIAL | `bot-match`, only through their effect on the match | No query corpus as `collision` has for the world |
 | Snapshot selection: visibility, rate, delta base | PARTIAL | `bot-match`: hash of every packet to the one local client | Several remote clients, `rate`, `sv_maxRate`, portals |
-| Botlib goals, AAS travel, weapon choice | COMPARED (through the match), REPEATED (each choice) | `bot-match` | Swimming, ladders, jump pads, rocket jumps, elevators, team goals |
+| Botlib goals, AAS travel, weapon choice | COMPARED (through the match), REPEATED (each choice) | `bot-match`, `bot-match-maps` (two maps, skills 1 to 5) | Swimming, ladders, jump pads, rocket jumps, elevators, team goals |
 | Botlib chat | PARTIAL | `bot-match`: bots comment on kills, seen only through trap hashes and guest memory | Replies, synonyms, matching |
 | Map restart | REPEATED | `qvm-traps` game | Restart in the middle of a fight |
 | Map change, intermission, vote, kick, reconnect, spectator follow | UNKNOWN | | |
@@ -53,10 +54,10 @@ playback compare in the gate (`demo088-test1`).
 | Gauntlet, BFG, grapple, the Team Arena weapons | UNKNOWN | | |
 | Health, armor, ammo, weapon pickup and respawn | PARTIAL | `bot-match` | |
 | Powerups, holdable items | UNKNOWN | | No player carried one in the recorded match |
-| Walking, falling off ledges, death, respawn | COMPARED | `bot-match` | |
+| Walking, falling off ledges, death, respawn | COMPARED | `bot-match`, `bot-match-maps` | |
 | Teleporters | PARTIAL | `aggressor` has four; use is not asserted | Projectiles and bots in them |
 | Jump pads, doors, platforms, trains | UNKNOWN | | Not on `aggressor` |
-| Bobbing platforms, lava | PARTIAL | Demo (what the demo's player saw) | Server side: `oa_shouse` has both |
+| Bobbing platforms, lava | PARTIAL | Demo (what the demo's player saw); `bot-match-maps` `shouse`: 5 platforms move (entity origins), 4 lava deaths (obituaries) | All lava deaths are the scripted local player, no bot; nobody is seen standing on a platform in the once-a-second snapshots; bots never choose jump pad or `func_bobbing` travel |
 | Water, slime, ladders, drowning | UNKNOWN | | Not on either map |
 
 ## Client and network
@@ -146,8 +147,10 @@ driver has not been tried.
    and prediction misses (`harness/oracles/network-schedule/`, using
    `sv_net_harness.c`). Fragments during impairment, reliable command overflow,
    timeouts, and rate limits stay `UNKNOWN` until 7.2.
-2. **More matches.** `oa_shouse` (lava, bobbing platforms), more seeds and
-   skills, then a CTF map in the pack for team modes. Before 7.1.
+2. **More matches.** ~~`oa_shouse`, another seed, skills 1 and 5~~ done
+   (`harness/oracles/bot-match-maps/`). Open: a CTF map in the pack for team
+   modes (blocked on rebuilding the shared pack, see above), and bots on
+   platforms or in lava. Before 7.1.
 3. **Server lifecycle.** Map change, restart, kick, vote, intermission,
    several clients, several ticks per frame. Before 7.1.
 4. **Weapons, items, movement.** Scripted: each weapon, powerup and holdable

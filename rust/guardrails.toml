@@ -98,9 +98,17 @@ banned = [
 # formats while transitional C shims remain); 2,395,270 and 224,500 after 6.1;
 # 2,399,180 after 6.2 and 2,400,452 after 6.3 (light sampling: 1.3 KB more than
 # the C it replaces, shims included, with 820 bytes left before); 2,404,383
-# after 6.4 (model tags and bounds). The all-C reference has
+# after 6.4 (model tags and bounds); 2,408,081 here and 2,408,461 in CI after
+# the network-schedule loopback hook (fdb9bfc). That hook is harness-only but
+# must ship in the build the gate's oracles play, and is already -Oz: in the
+# linker map sv_net_harness.c is 4,047 bytes of code (Harness_NetSend 1,202,
+# Harness_NetTick 1,079, Harness_NetReceive 533, Player 403, the rest 830) plus
+# its format strings, and Harness_NetClientState in cl_harness.c 363, so it
+# cannot shed 3.5 KB without changing the ledger the oracle compares. Raised
+# to 2,410,000: 2,409,000 would leave 539 bytes against the CI build, less
+# than the 380-byte spread between builds. The all-C reference has
 # 2,316,556 and 267,909. Raise a limit only in the commit that needs it, with
 # the reason.
 [size]
-"ioquake3.wasm" = 2405000
+"ioquake3.wasm" = 2410000
 "ioquake3.js" = 270000
