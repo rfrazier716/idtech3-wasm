@@ -44,6 +44,9 @@ dependencies = [
 [[package]]
 name = "idt3-formats"
 version = "0.0.0"
+dependencies = [
+ "miniz_oxide",
+]
 
 [[package]]
 name = "idt3-netcode"

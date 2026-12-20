@@ -177,3 +177,28 @@ source = "engine/code/renderergl2/tr_model.c"
 symbol = "R_ModelBounds"
 slice = "6.4 Model tags and bounds"
 oracle = "model-tags"
+
+[[retired]]
+source = "engine/code/renderercommon/tr_image_png.c"
+slice = "6.5 Picture files"
+oracle = "image-files"
+
+[[retired]]
+source = "engine/code/renderercommon/tr_image_tga.c"
+slice = "6.5 Picture files"
+oracle = "image-files"
+
+[[retired]]
+source = "engine/code/renderercommon/tr_image_pcx.c"
+slice = "6.5 Picture files"
+oracle = "image-files"
+
+[[retired]]
+source = "engine/code/renderercommon/tr_image_bmp.c"
+slice = "6.5 Picture files"
+oracle = "image-files"
+
+[[retired]]
+source = "engine/code/renderercommon/puff.c"
+slice = "6.5 Picture files"
+oracle = "image-files"
