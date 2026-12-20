@@ -12,6 +12,7 @@
  * check.py writes the files; the structures are those of tr_types.h.
  */
 #include "client.h"
+#include "../server/sv_harness.h"
 
 #define MAX_SCENE_MEDIA	128
 #define MAX_MARK_POINTS	384
@@ -119,4 +120,32 @@ qboolean Harness_DrawScene( void ) {
 	}
 	FS_FreeFile( file.v );
 	return qtrue;
+}
+
+// idtech3-wasm: client snapshot/netchan/configstring view for sv_net_harness.c
+void Harness_NetClientState( harnessClientNet_t *out ) {
+	int i;
+
+	Com_Memset( out, 0, sizeof( *out ) );
+	out->state = clc.state;
+	out->incomingSeq = clc.netchan.incomingSequence;
+	out->serverCmdSeq = clc.serverCommandSequence;
+	out->reliableSeq = clc.reliableSequence;
+	out->reliableAck = clc.reliableAcknowledge;
+	if ( clc.state == CA_ACTIVE && cl.snap.valid ) {
+		out->snapValid = qtrue;
+		out->snapTime = cl.snap.serverTime;
+		out->snapNumber = cl.snap.messageNum;
+		out->numEntities = cl.snap.numEntities;
+		out->ps = cl.snap.ps;
+		for ( i = 0; i < cl.snap.numEntities; i++ ) {
+			out->entitiesHash = Harness_Hash( out->entitiesHash,
+				&cl.parseEntities[( cl.snap.parseEntitiesNum + i ) & ( MAX_PARSE_ENTITIES - 1 )],
+				sizeof( entityState_t ) );
+		}
+		for ( i = 0; i < MAX_CONFIGSTRINGS; i++ ) {
+			const char *s = cl.gameState.stringData + cl.gameState.stringOffsets[i];
+			out->stringsHash = Harness_Hash( out->stringsHash, s, strlen( s ) + 1 );
+		}
+	}
 }
