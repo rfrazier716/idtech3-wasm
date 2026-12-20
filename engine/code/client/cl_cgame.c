@@ -890,6 +890,11 @@ CL_CGameRendering
 =====================
 */
 void CL_CGameRendering( stereoFrame_t stereo ) {
+	extern qboolean Harness_DrawScene( void );
+	// idtech3-wasm: renderer-scenes oracle, off in normal play
+	if ( clc.state == CA_ACTIVE && Harness_DrawScene() ) {
+		return;
+	}
 	VM_Call( cgvm, CG_DRAW_ACTIVE_FRAME, cl.serverTime, stereo, clc.demoplaying );
 	VM_Debug( 0 );
 	// idtech3-wasm: sample every 30 rendered demo frames. Timedemo

@@ -218,6 +218,13 @@ injected faults show, is in its README. Hashes in that ledger are for finding
 the first difference between runs, not a definition of equivalence: the golden
 match it is compared with has only values, within tolerance.
 
+## Renderer scenes
+
+`harness/oracles/renderer-scenes/` draws fixed scenes through `refexport_t`, the
+interface at which the renderer will be replaced (`+set harness_scene <file>`,
+read by `engine/code/client/cl_harness.c`, off in normal play). The scenes, and
+a map with fog, portals, sky, deforms and terrain, are computed at run time.
+
 ## Content packs for tests
 
 Tests load a minimal harness pack (~23MB: QVMs, one map + dependency

@@ -85,6 +85,10 @@ validation harness. Verified 2026-12-19, locally and in CI:
   scripted player for two minutes of game time. The same seed gives the same
   ledger twice, byte for byte: usercmds, bot goals, entities, guest memory,
   packets. One lost packet or one bot command turned by a degree is noticed.
+- **Renderer scenes in the gate** (`harness/oracles/renderer-scenes/`): 55 fixed
+  scenes on both test maps and a generated one (fog, portals, mirrors, sky,
+  deforms, terrain, models, effects), compared with pictures of the C renderer.
+  This is what the renderer cutover will be judged by.
 - Rust is a static library linked into the C engine's Wasm module, behind a
   thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no
