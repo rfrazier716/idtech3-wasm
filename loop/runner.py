@@ -152,6 +152,32 @@ def render_prompt(attempt_id, branch, baseline_sha, task_hint):
                 .replace("{top_legacy_functions}", top_text))
 
 
+# Questions every attempt answers, in "review" in task.json (fix-plan 3.5).
+REVIEW = {
+    "observable": "What can a player, guest, or peer observe?",
+    "c_structures": "Which C structures were not carried over, and what "
+                    "replaced them?",
+    "quirks": "Which quirks were kept, and which test covers each?",
+    "retired_c": "Which C files left the product build?",
+}
+
+
+def review_lines(task) -> list[str]:
+    """A missing answer is shown, not hidden. It does not fail the gate:
+    whether an answer is a real one is for the reviewer."""
+    answers = (task or {}).get("review")
+    if not isinstance(answers, dict):
+        answers = {}
+    lines = ["## Review questions", ""]
+    for key, question in REVIEW.items():
+        answer = str(answers.get(key) or "").strip()
+        lines += [f"**{question}** {answer or 'NOT ANSWERED'}", ""]
+    if not str(answers.get("c_structures") or "").strip():
+        lines += ["A slice without a real answer to the second question "
+                  "goes back.", ""]
+    return lines
+
+
 def write_summary(attempt, task, eval_rows, outcome, progress=None):
     """attempt: the attempts row."""
     attempt_id = attempt["id"]
@@ -205,6 +231,7 @@ def write_summary(attempt, task, eval_rows, outcome, progress=None):
                       f"{actual if actual is not None else 'not instrumented this run'}"
                       + (f" (error {actual - pred:+.3f} pts)"
                          if actual is not None else ""), ""]
+    lines += review_lines(task)
     lines += ["## Evaluation (independent gate)", "",
               "| Step | Status | Exit | Seconds |", "|---|---|---|---|"]
     for r in eval_rows:
@@ -415,7 +442,8 @@ def _collect_task(db: DB, attempt_id: str, task_hint: str | None = None):
                 if db.get_task(attempt_id) is None:
                     db.record_task(attempt_id, task.get("title"),
                                    task.get("behavior"), task.get("rationale"),
-                                   task.get("predicted_progress_delta_pct"))
+                                   task.get("predicted_progress_delta_pct"),
+                                   task.get("review"))
         except (ValueError, AttributeError, TypeError):
             task = None
         task_file.unlink(missing_ok=True)

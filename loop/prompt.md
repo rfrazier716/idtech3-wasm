@@ -64,6 +64,29 @@ the baseline total. The loop records it and compares predicted vs
 actual after evaluation; calibration over attempts is itself a
 signal, so do not sandbag or inflate.
 
+## Answer the review questions
+
+Before you finish, add `"review"` to `loop/attempts/task.json`. The loop
+copies the answers into the attempt summary and marks missing ones:
+
+```json
+"review": {
+  "observable": "what can a player, guest, or peer observe",
+  "c_structures": "which C structures were not carried over, and what replaced them",
+  "quirks": "which quirks were kept, and which test covers each",
+  "retired_c": "which C files left the product build"
+}
+```
+
+A slice with no real answer to the second question is a 1:1 port and goes
+back, even if the gate is green. "None" is a real answer only if the
+attempt replaces no C; then say that.
+
+If you changed Rust code, also run `python3 tools/check-review-triggers.py
+--range main`, with `--c-ref` for each C file the slice replaces. It flags
+symptoms of a 1:1 port. They prove nothing: fix each, or say in the commit
+message why it is right.
+
 ## Bring your own oracle
 
 The seeded demo does not exercise the server or game QVM, bots, client

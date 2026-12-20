@@ -67,7 +67,8 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
 | Rust guardrails: source checks (fix-plan 3.4) | `python3 tools/check-rust-guardrails.py source` |
 | Rust guardrails: built product (after `build.sh`, emsdk sourced) | `python3 tools/check-rust-guardrails.py artifact` (`--write-imports` accepts new host imports) |
-| Rust guardrails: tests with seeded violations | `python3 -m unittest discover tools/tests -v` |
+| Review triggers: symptoms of a 1:1 port (fix-plan 3.5) | `python3 tools/check-review-triggers.py --range main --c-ref engine/code/qcommon/huffman.c` (no arguments: all Rust code; exit 1 = flagged, not proof) |
+| Rust guardrails and review triggers: tests with seeded violations | `python3 -m unittest discover tools/tests -v` |
 | Linker map of the all-C reference (only once `binder/retired.toml` has entries) | `./tools/build-reference-map.sh` |
 | Fetch OpenArena assets -> `dist/baseoa/` | `./tools/fetch-assets.sh` |
 | Build minimal harness pack (~26MB) | `python3 tools/make-harness-pack.py` |

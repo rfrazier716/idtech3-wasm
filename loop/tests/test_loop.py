@@ -126,6 +126,31 @@ class TempRepoTest(TempRepo):
         self.assertTrue((self.tmp / "loop" / "attempts" /
                          f"{result['attempt_id']}.md").exists())
 
+    def test_summary_answers_the_review_questions(self):
+        review = {"observable": "the hiss is gone",
+                  "c_structures": "portable_samplepair_t; a Vec of frames",
+                  "quirks": "clipping, test_clip", "retired_c": "snd_mix.c"}
+        for answers in (review, {**review, "c_structures": " "}, None, "x"):
+            with self.subTest(answers):
+                task = {"title": "t", "review": answers}
+                script = ("import pathlib; d = pathlib.Path('loop/attempts'); "
+                          "d.mkdir(exist_ok=True); (d / 'task.json')"
+                          f".write_text({json.dumps(task)!r})")
+                result = runner.run_once(agent="custom", cfg=self.cfg(
+                    command=[sys.executable, "-c", script]))
+                text = git(self.tmp, "show", f"{result['branch']}:loop/"
+                           f"attempts/{result['attempt_id']}.md").stdout
+                given = answers if isinstance(answers, dict) else {}
+                for key, question in runner.REVIEW.items():
+                    answer = given.get(key, "").strip() or "NOT ANSWERED"
+                    self.assertIn(f"**{question}** {answer}\n", text)
+                self.assertEqual("goes back" in text, answers != review)
+                # A resumed attempt has only the DB; task.json is gone.
+                db = DB(self.tmp / "loop" / "loop.db")
+                self.addCleanup(db.close)
+                stored = db.get_task(result["attempt_id"])
+                self.assertEqual(stored["review"], answers)
+
     def test_forbidden_asset_blocks_merge(self):
         script = ("import pathlib;"
                   "pathlib.Path('evil.pk3').write_bytes(b'x')")

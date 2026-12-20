@@ -423,29 +423,66 @@ Limits:
 Symptoms of a 1:1 port, or of needless machinery. They start a review;
 they prove nothing by themselves.
 
-- [ ] A script flags a slice when more than 10% of its normalized Rust
+- [x] A script flags a slice when more than 10% of its normalized Rust
       function names match its C reference files, when a Rust file is
       named after a C file, and when integer status returns, output
       parameters, or `MAX_*` arrays appear outside `abi` and `binder`.
-- [ ] Every attempt summary answers: what can a player, guest, or peer
+- [x] Every attempt summary answers: what can a player, guest, or peer
       observe; which C structures were not carried over and what replaced
       them; which quirks were kept and which test covers each; which C
       files left the product build. No real answer to the second question
       means the slice goes back.
-- [ ] No ECS, generational arena, or slotmap crate. Protocol-numbered
+- [x] No ECS, generational arena, or slotmap crate. Protocol-numbered
       things are indexed by that number; assets are append-only vectors
       cleared on map change. A generic container needs two existing users.
 
+Evidence, 2026-12-20:
+
+- The script is
+  [tools/check-review-triggers.py](../tools/check-review-triggers.py), for
+  the whole tree, a git range, or a list of files. Each trigger has seeded
+  cases and idiomatic counterexamples in `tools/tests/`. On the current tree
+  it flags nothing: of 11 function names in `abi`, `qvm` and `binder`, none
+  is a C name.
+- `loop/prompt.md` asks for the four answers, and the loop prints them in
+  the summary. A missing answer shows as `NOT ANSWERED`.
+- The storage rules are in [rust/README.md](../rust/README.md), "Storage".
+  The guardrail check rejects known ECS, arena and slotmap crates.
+
+Limits:
+
+- Names such as `new`, `get` and `len`, which Rust convention dictates, are
+  left out of the 10% count on both sides.
+- The script has no type information. Integer statuses and output parameters
+  are recognized by shape, so it misses some and flags some good code.
+- It is not a CI step, because a finding is not a failure. The agent runs it
+  (`loop/prompt.md`), and so can the reviewer.
+- The gate does not reject an empty answer. Sending a slice back is the
+  reviewer's decision.
+- The summary of the attempt that added the questions does not contain them:
+  the loop process that writes it started before the change. Its answers are
+  in its commit message.
+- Indexing by protocol number, append-only assets and the two-user rule are
+  checked in review only. No code exists yet to which they apply.
+
 ### 3.6 Dependencies
 
-- [ ] Each dependency is recorded in `rust/DEPENDENCIES.md` as: hard to
+- [x] Each dependency is recorded in `rust/DEPENDENCIES.md` as: hard to
       write correctly rather than tedious, works on
       `wasm32-unknown-unknown` without generated JS, measured size,
       transitive dependencies, GPL-compatible license.
-- [ ] Likely accepted: `libm`, `miniz_oxide`, `itertools` if useful.
+- [x] Likely accepted: `libm`, `miniz_oxide`, `itertools` if useful.
       Decided by measurement: image and Vorbis decoders. Not in the
       product: `wgpu`, `winit`, `bevy*`, ECS crates, `slotmap`, `tokio`,
       `wasm-bindgen`/`web-sys`, general `image`.
+
+Evidence, 2026-12-20: the policy is
+[rust/DEPENDENCIES.md](../rust/DEPENDENCIES.md). There are still **no
+third-party crates**, so no row has been filled in and no size measured; the
+image and Vorbis decoders are decided when their slice comes. The guardrail
+check rejects a row with an empty cell, and any crate of the last list in a
+`Cargo.lock`, even with a row. Both are tested with seeded violations.
+Whether a row is true is for review.
 
 ## Phases 4 to 9: the slices
 

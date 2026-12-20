@@ -18,9 +18,14 @@ pin. The tests compare constants and tables with the C sources under
 `tools/check-rust-guardrails.py source` checks the rules below that can be
 checked mechanically ([fix-plan 3.4](../docs/fix-plan.md)). Policy:
 
-- `guardrails.toml`: crates, allowed dependencies, exemptions, size budget.
-- `DEPENDENCIES.md`: approved third-party crates.
+- `guardrails.toml`: crates, allowed dependencies, banned crates, exemptions,
+  size budget.
+- `DEPENDENCIES.md`: approved third-party crates and how one is accepted.
 - `wasm-imports.txt`: host functions the product may import.
+
+`tools/check-review-triggers.py` flags symptoms of a 1:1 port: C function
+and file names, integer status returns, output parameters, `MAX_*` arrays.
+A finding starts a review and proves nothing.
 
 There are no globals: no `static mut`, no `static` with interior mutability,
 the binder included. State belongs to a value that the caller owns.
@@ -103,3 +108,18 @@ Checked in review of each slice.
   those it returns, are outside the stock ranges. Before defining it, check
   Quake3e's `trap_GetValue` convention and share that if it fits. No
   extension ships before Phase 3 of [plan.md](../docs/plan.md).
+
+## Storage
+
+- **No ECS, generational arena, or slotmap crate.** The guest and the
+  protocol already number entities, clients, models and sounds, and reuse
+  of a number is observable. A second identity on top has to be kept in
+  step with the first and gains nothing. `guardrails.toml` bans the known
+  crates; writing one by hand is for review to catch.
+- **What the protocol numbers is indexed by that number**: a dense array
+  and a checked index type, such as `abi::EntityNum`.
+- **Assets are append-only vectors, cleared on map change.** A handle is a
+  position in the vector. Nothing is freed on its own, so no handle goes
+  stale within a map.
+- **A generic container needs two existing users.** Until the second one
+  exists, use `Vec` or write the concrete type.

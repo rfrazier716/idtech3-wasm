@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     behavior TEXT,
     rationale TEXT,
     predicted_delta_pct REAL,
+    review TEXT,                   -- JSON, answers to loop/runner.py REVIEW
     status TEXT NOT NULL DEFAULT 'picked'
 );
 CREATE TABLE IF NOT EXISTS evaluations (
@@ -118,6 +119,8 @@ class DB:
         if "predicted_delta_pct" not in tcols:
             self.conn.execute(
                 "ALTER TABLE tasks ADD COLUMN predicted_delta_pct REAL")
+        if "review" not in tcols:
+            self.conn.execute("ALTER TABLE tasks ADD COLUMN review TEXT")
         acols = {r[1] for r in self.conn.execute(
             "PRAGMA table_info(attempts)")}
         for col, kind in ATTEMPT_COLUMNS.items():
@@ -177,23 +180,26 @@ class DB:
 
     # -- tasks / evaluations ---------------------------------------------
     def record_task(self, attempt_id, title, behavior, rationale,
-                    predicted_delta_pct=None):
+                    predicted_delta_pct=None, review=None):
         self.conn.execute(
             "INSERT INTO tasks(attempt_id, title, behavior, rationale,"
-            " predicted_delta_pct) VALUES (?,?,?,?,?)",
-            (attempt_id, title, behavior, rationale, predicted_delta_pct))
+            " predicted_delta_pct, review) VALUES (?,?,?,?,?,?)",
+            (attempt_id, title, behavior, rationale, predicted_delta_pct,
+             None if review is None else json.dumps(review)))
         self.update_attempt(attempt_id, task_title=title, behavior=behavior)
         self.conn.commit()
 
     def get_task(self, attempt_id: str):
         row = self.conn.execute(
-            "SELECT title, behavior, rationale, predicted_delta_pct, status"
+            "SELECT title, behavior, rationale, predicted_delta_pct, review,"
+            " status"
             " FROM tasks WHERE attempt_id=? ORDER BY id DESC LIMIT 1",
             (attempt_id,)).fetchone()
         if row is None:
             return None
         d = dict(row)
         d["predicted_progress_delta_pct"] = d.pop("predicted_delta_pct")
+        d["review"] = json.loads(d["review"]) if d["review"] else None
         return d
 
     def clear_evaluations(self, attempt_id: str):

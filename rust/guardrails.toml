@@ -81,6 +81,17 @@ path = "tools/oracle"
 deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "runtime"]
 std = true
 
+# Crates that must not appear in any Cargo.lock, not even through another
+# crate or with a row in DEPENDENCIES.md, which has the reasons. `*` matches
+# anything; `_` and `-` are the same.
+[dependencies]
+banned = [
+    "wgpu", "wgpu-*", "winit", "winit-*", "image", "tokio", "tokio-*",
+    "wasm-bindgen", "wasm-bindgen-*", "web-sys", "js-sys",
+    "bevy", "bevy_*", "hecs", "legion", "specs", "shipyard", "flecs_ecs", "apecs", "sparsey",
+    "slotmap", "generational-arena", "thunderdome",
+]
+
 # Upper limits in bytes for the files the product ships. Measured
 # 2026-12-20: 2,351,265 and 268,758. The all-C reference has 2,316,556 and
 # 267,909. Raise a limit only in the commit that needs it, with the reason.
