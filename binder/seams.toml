@@ -1,0 +1,20 @@
+# Every symbol that crosses between C and Rust. Rules: binder/README.md.
+#
+# One [[seam]] per symbol:
+#   symbol      linker name
+#   direction   "c-to-rust" (exported here) or "rust-to-c" (imported here)
+#   callers     where it is called from
+#   pointers    [] if none cross. Otherwise one entry per pointer:
+#               { name, owner, lifetime }, where lifetime is "call" or the
+#               event that ends it
+#   removed_by  the fix-plan slice that deletes it. That slice is not done
+#               while the entry exists.
+#
+# There are no rust-to-c entries: libidt3_binder.a imports no C function.
+
+[[seam]]
+symbol = "idt3_rs_link_probe"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/common.c (Com_Init)"]
+pointers = []
+removed_by = "4.1 QVM runtime"

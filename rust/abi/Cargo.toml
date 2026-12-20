@@ -1,0 +1,10 @@
+[package]
+name = "idt3-abi"
+version = "0.0.0"
+description = "QVM ABI types and constants; no behavior, no dependencies"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "abi"

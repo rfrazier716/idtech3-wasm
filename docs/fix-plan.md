@@ -282,20 +282,40 @@ to every later phase. (P2, P4, P5)
 
 ### 3.1 Crate layout
 
-- [ ] Day one is `rust/abi`, `rust/qvm`, and `binder/`. Other crates
+- [x] Day one is `rust/abi`, `rust/qvm`, and `binder/`. Other crates
       (`formats`, `vfs`, `collision`, `netcode`, `audio`, `render`,
       `server`, `client`, `bots`, `runtime`, `host-web`, `host-native`)
       appear only with their first slice. `tools/oracle` is never shipped.
-- [ ] `abi` depends on nothing and contains no behavior.
+- [x] `abi` depends on nothing and contains no behavior.
 - [ ] The only system-to-system edges are `server -> collision`,
       `server -> netcode`, and `client -> netcode`. Everything else goes
       through `runtime`.
-- [ ] Systems are `#![no_std]` plus `alloc`. Exempt: `runtime`, the
+- [x] Systems are `#![no_std]` plus `alloc`. Exempt: `runtime`, the
       hosts, `binder`, `tools/oracle`.
+
+Evidence, 2026-12-20. The rules are written down in
+[rust/README.md](../rust/README.md).
+
+| Check | Result |
+|---|---|
+| `cargo metadata` | `idt3-abi` has no dependencies, `idt3-qvm` only `idt3-abi`; no other crates in `rust/` |
+| `cargo test` in `rust/` | 12 pass. They compare the ABI constants, the 60 opcode numbers, and the operand encodings with the C sources |
+| Seeded faults in a scratch copy: two opcodes swapped, operand size wrong, branch operand not marked, ABI constants wrong | Each fails a test |
+| `cargo build --release --target wasm32-unknown-unknown` | `abi` and `qvm` build |
+| Engine with the binder using `abi::Word` in the link probe | `ioquake3.wasm` is byte-identical to the baseline `5151c03`, and so is the profile build. The optimizer inlines `abi`, so it is compiled into the product but leaves no symbol of its own |
+| Seeded compare with the baseline, 10 samples; menu smoke | Pass: 2,392 events each, 0 differences |
+
+Not ticked: the system-to-system edges. They are documented, but no two
+systems exist yet, so nothing has tested the rule. `no_std` holds for
+`qvm`, the only system so far. The checks that keep all of this true are
+3.4.
 
 ### 3.2 Interface rules
 
-Checked in review of each slice:
+Checked in review of each slice. Documented in
+[rust/README.md](../rust/README.md) on 2026-12-20, but not ticked: no
+system, `runtime`, entity storage, or extension exists yet to apply them
+to. `abi::EntityNum` already takes its capacity at run time, default 1024.
 
 - [ ] Plain structs and methods; data in, data out.
 - [ ] Time and randomness are inputs. The harness step API is the same
@@ -314,7 +334,7 @@ Checked in review of each slice:
 
 ### 3.3 Binder rules
 
-- [ ] All FFI is in `binder/` (and `host-web`). C calls Rust; unavoidable
+- [x] All FFI is in `binder/` (and `host-web`). C calls Rust; unavoidable
       calls the other way are listed in the manifest.
 - [ ] `longjmp` never crosses a Rust frame. Rust returns a status and a C
       shim raises the error afterwards. Panics abort.
@@ -324,8 +344,25 @@ Checked in review of each slice:
 - [ ] No runtime switch between C and Rust in the product.
 - [ ] Where practical the binder exports the existing C symbol and the C
       file leaves the CMake source list, so callers stay untouched.
-- [ ] `binder/seams.toml` lists every crossing and the slice that removes
+- [x] `binder/seams.toml` lists every crossing and the slice that removes
       it. A slice is not done while a seam it should remove exists.
+
+Evidence, 2026-12-20. The rules are written down in
+[binder/README.md](../binder/README.md).
+
+| Check | Result |
+|---|---|
+| `llvm-nm` on `libidt3_binder.a` | One export, `idt3_rs_link_probe`, which is the one entry in `seams.toml`. No C function is imported |
+| Search for `extern "C"`, `no_mangle`, `unsafe` in `rust/` and `binder/` sources | Only the probe in `binder/`; `abi` and `qvm` forbid unsafe code |
+| Release build of the binder with `panic = "unwind"` | Does not compile |
+
+Not ticked, because the only crossing passes one integer each way:
+
+- `longjmp`: no Rust function reports an error yet, so the status and C
+  shim pattern is untested. The "panics abort" half is verified above.
+- Pointers and layouts: no pointer or struct crosses, so there are no
+  layout assertions on either side.
+- No runtime switch, and reuse of the C symbol: no C has been replaced.
 
 ### 3.4 CI checks
 

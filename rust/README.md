@@ -1,0 +1,95 @@
+# rust
+
+The Rust engine. It replaces the C engine slice by slice, in the order
+given by [behavior-tree.md](../docs/behavior-tree.md). The rules below come
+from [fix-plan 3.1 and 3.2](../docs/fix-plan.md); rules for crossing into C
+are in [binder/README.md](../binder/README.md).
+
+```bash
+cd rust
+cargo test                                             # native
+cargo build --release --target wasm32-unknown-unknown
+```
+
+`rust-toolchain.toml` is a symlink to the binder's, so there is one compiler
+pin. The tests compare constants and tables with the C sources under
+`engine/`.
+
+## Crates
+
+| Crate | Contents | State |
+|---|---|---|
+| `abi` | Types and constants shared with guest modules. No behavior, no dependencies | Linked into the engine through `binder` |
+| `qvm` | The instruction set, as data. Loader and interpreter follow in 4.1 | Tested, not linked |
+
+The binder is a separate package in `binder/`, outside this workspace,
+because it has its own target and build profile.
+
+A crate is created **with its first slice, not before**. Planned:
+
+| Crate | Contents |
+|---|---|
+| `formats` | BSP, MD3, shader script, image and sound parsing |
+| `vfs` | pk3 mounting, search order, pure checks |
+| `collision` | Traces, contents, visibility, area portals |
+| `netcode` | Bit codec, delta, Huffman, channel; no sockets |
+| `audio` | Channel allocation, spatialization, mixing to PCM |
+| `render` | Scene, materials, batching, GPU backend |
+| `server` | Client slots, linking, tick, snapshot selection |
+| `client` | Connection state, usercmds, snapshot history, demos |
+| `bots` | AAS, routing, movement and goal services |
+| `runtime` | Composition root: frame order, trap routing, cvars, console |
+| `host-web` | Wasm imports and exports; the only product target |
+| `host-native` | Headless runner for tests |
+
+`tools/oracle`, the differential test runner, is never shipped and no
+product crate depends on it.
+
+## Dependency direction
+
+```
+host-web, host-native -> runtime -> every system
+collision, render, audio, bots -> formats -> abi
+qvm, netcode -> abi
+```
+
+- `abi` depends on nothing.
+- A system may depend on `abi` and `formats`. Only three edges go from one
+  system to another: `server -> collision`, `server -> netcode`, and
+  `client -> netcode`. A fourth is an architecture change, not a detail of
+  a slice.
+- Everything else goes through `runtime`. For example, `vfs` reads a file
+  and `runtime` passes the bytes to `collision`, which never learns what a
+  filesystem is.
+- Every crate is `#![no_std]` plus `alloc`, except `runtime`, the hosts,
+  `binder`, and `tools/oracle`. Clocks, files, and threads are then
+  unavailable rather than merely discouraged.
+- Every crate is `#![forbid(unsafe_code)]`, except `binder` and `host-web`.
+
+## Interfaces
+
+Checked in review of each slice.
+
+- **Plain structs and methods; data in, data out.** C structures and
+  function boundaries are not the template.
+- **Time and randomness are inputs.** The engine is stepped through
+  `Engine::step(FrameInput) -> FrameOutput`. `FrameInput` carries the
+  clock, events, received datagrams, and completed fetches. The harness
+  and the browser call the same function.
+- **Errors are `Result`.** A system reports what went wrong. Only `runtime`
+  decides whether that drops the connection or is fatal.
+- **No trait with a single implementation.**
+- **No event bus.** Frame order is written out in `runtime::step`, where it
+  can be read and tested.
+- **Shared entities live in guest memory.** The guest owns them, so they
+  are read and written through typed accessors that copy fields by offset.
+  No reference into guest memory is held.
+- **Engine-private entity data is a dense array** indexed by
+  `abi::EntityNum`. Capacity is a runtime value, default 1024; it is never
+  a constant array size. The stock protocol and stock guests stay at 1024
+  unless more is negotiated.
+- **Extensions go through one query trap** that maps a capability name to a
+  trap number and reports unknown names as unsupported. Its number, and
+  those it returns, are outside the stock ranges. Before defining it, check
+  Quake3e's `trap_GetValue` convention and share that if it fits. No
+  extension ships before Phase 3 of [plan.md](../docs/plan.md).

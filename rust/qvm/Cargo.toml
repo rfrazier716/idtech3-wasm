@@ -1,0 +1,13 @@
+[package]
+name = "idt3-qvm"
+version = "0.0.0"
+description = "QVM bytecode definitions"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "qvm"
+
+[dependencies]
+abi = { package = "idt3-abi", path = "../abi" }

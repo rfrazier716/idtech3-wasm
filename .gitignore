@@ -1,5 +1,6 @@
 build/
 dist/
+target/
 *.pk3
 *.data
 node_modules/

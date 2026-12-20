@@ -9,9 +9,15 @@ description = "Transition-only FFI between the C engine and Rust"
 [lib]
 crate-type = ["staticlib"]
 
+[dependencies]
+abi = { package = "idt3-abi", path = "../rust/abi" }
+
+[profile.dev]
+panic = "abort"
+
 # Fat LTO and one codegen unit leave a single module for all Rust code,
 # which is what build.sh instruments in the profile build.
 [profile.release]
-panic = "abort"
+panic = "abort" # lib.rs refuses to compile otherwise
 lto = "fat"
 codegen-units = 1

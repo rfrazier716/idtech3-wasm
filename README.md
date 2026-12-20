@@ -49,6 +49,8 @@ validation harness. Verified 2026-12-19, locally and in CI:
 
 - Rust toolchain: a Rust static library links into the C engine's
   Wasm module and is called from it. It replaces no behavior yet.
+- First Rust crates: `rust/abi` (QVM ABI types) and `rust/qvm`
+  (the instruction set; no interpreter yet).
 
 Next: ledger streams from real matches (usercmds/network), then
 Rust substitution starting with the QVM interpreter. See
@@ -127,6 +129,7 @@ it pulls it in later through the JS embedding API.
 
 - `engine/` — ioquake3, squashed git subtree (our patches marked
   `idtech3-wasm:` so upstream merges stay clean)
+- `rust/` — the Rust engine's crates and their design rules
 - `binder/` — Rust static library linked into the engine
 - `web/` — embedding page and JS API
 - `harness/` — event ledger, seeded playback, equivalence checks
