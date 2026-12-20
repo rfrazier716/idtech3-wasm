@@ -1740,7 +1740,11 @@ class LimitsTest(ResumeCrashFixture):
             "per_attempt_cost_usd": 10, "per_day_cost_usd": 40,
             "max_consecutive_failures": 3})
         real = json.loads((REAL_LOOP / "config.json").read_text())
-        self.assertEqual(limits.resolve(real), limits.DEFAULTS)
+        # Operator config: cost caps off (subscriptions, imputed cost is
+        # tracking only), failure budget at the default.
+        self.assertEqual(limits.resolve(real), {
+            "per_attempt_cost_usd": None, "per_day_cost_usd": None,
+            "max_consecutive_failures": 3})
         self.assertEqual(
             limits.resolve({"limits": {"per_day_cost_usd": 7}}),
             {**limits.DEFAULTS, "per_day_cost_usd": 7})
