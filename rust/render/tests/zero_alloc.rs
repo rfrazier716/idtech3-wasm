@@ -1,20 +1,26 @@
 //! Projecting marks does not allocate once it has warmed up.
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use formats::bsp::{Bsp, Lump};
 use render::{MarkedWorld, Projection, Room, Shape};
 
 struct Counting;
 
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Allocations of each thread on its own. The harness's main thread allocates
+    /// (its channel and waker) at the moment it starts to wait for the test, which
+    /// can be in the middle of the measurement; a count of the whole process then
+    /// fails at random. The code under test is `no_std` and starts no threads.
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        ALLOCATIONS.set(ALLOCATIONS.get() + 1);
         unsafe { System.alloc(layout) }
     }
 
@@ -44,9 +50,10 @@ fn marks_do_not_allocate() {
         world.project(&projection, true, Room { points: 384, pieces: 128 }).points().len()
     };
     assert_eq!(go(), 36);
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = ALLOCATIONS.get();
+    assert!(before > 0, "the setup allocates; is this thread counted?");
     for _ in 0..100 {
         go();
     }
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), before);
+    assert_eq!(ALLOCATIONS.get(), before);
 }

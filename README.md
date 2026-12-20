@@ -77,6 +77,13 @@ validation harness. Verified 2026-12-19, locally and in CI:
   against the C readers (`harness/oracles/image-files/`). With Phases 4–6.5,
   79.216% of the legacy engine's executed instructions are eliminated on the
   seeded demo (measured at `a7f72c1`).
+- **Phase 6, first slice of the cutover: reading material definitions**
+  (`rust/render`). Rust turns a definition into a material: stages, blending,
+  waves, deforms, sky, fog, draw order, and every warning. It gives the same
+  result as the C parser on all definitions in the OpenArena packs and on
+  42,000 generated ones (`harness/oracles/material-parse/`). **It is not in the
+  product:** the game still parses and draws with C until the cutover, so the
+  number above does not change.
 - **What that number is not:** 79% of the game. It counts the instructions that
   one demo playback executes, and a demo runs no server, bots, or prediction.
   What is checked at all, and what is still unknown, is listed by behavior in

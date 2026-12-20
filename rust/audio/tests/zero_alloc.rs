@@ -2,7 +2,7 @@
 //! respatialization, and raw sample streaming (docs/fix-plan.md performance rule).
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use audio::{
     DEFAULT_SOUND_PATH, MixSettings, Mixer, MixerConfig, OutputSpec, Reservation, SampleFormat,
@@ -11,11 +11,17 @@ use audio::{
 
 struct CountingAlloc;
 
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Allocations of each thread on its own. The harness's main thread allocates
+    /// (its channel and waker) at the moment it starts to wait for the test, which
+    /// can be in the middle of the measurement; a count of the whole process then
+    /// fails at random. The code under test is `no_std` and starts no threads.
+    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
+}
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
+        ALLOC_COUNT.set(ALLOC_COUNT.get() + 1);
         unsafe { System.alloc(layout) }
     }
 
@@ -87,7 +93,8 @@ fn steady_state_audio_performs_zero_heap_allocations() {
     // Warm up stream 0 once (already preallocated, this verifies it).
     mixer.push_raw_samples(0, 128, 22050, 2, 2, &raw_chunk, 0.25, -1, &settings);
 
-    let before = ALLOC_COUNT.load(Ordering::Relaxed);
+    let before = ALLOC_COUNT.get();
+    assert!(before > 0, "the setup allocates; is this thread counted?");
 
     for tick in 0..20 {
         let now = 100 + tick * 60;
@@ -120,7 +127,7 @@ fn steady_state_audio_performs_zero_heap_allocations() {
         mixer.mix_linear(256, &settings, &mut linear, true);
     }
 
-    let after = ALLOC_COUNT.load(Ordering::Relaxed);
+    let after = ALLOC_COUNT.get();
     assert_eq!(
         after - before,
         0,

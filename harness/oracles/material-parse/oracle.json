@@ -1,0 +1,5 @@
+{
+  "commands": [
+    ["{python}", "check.py", "--dist", "{dist}", "--out", "{out}", "--negative-test"]
+  ]
+}
