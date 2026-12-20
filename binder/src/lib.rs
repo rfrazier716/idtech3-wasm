@@ -6,6 +6,7 @@
 
 extern crate alloc;
 
+mod audio;
 mod collision;
 mod guest;
 mod heap;

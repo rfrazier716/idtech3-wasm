@@ -100,6 +100,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Freeze/rebaseline progress baseline (deliberate) | `.venv/bin/python tools/profile.py run --samples 10 --freeze-baseline` |
 | QVM runtime: Rust against the C interpreter (fix-plan 4.1) | `.venv/bin/python harness/oracles/qvm-runtime/check.py --negative-test` |
 | Snapshot codec: Rust against msg.c and huffman.c (fix-plan 4.2) | `.venv/bin/python harness/oracles/snapshot-codec/check.py --negative-test` |
+| Sound: Rust against the C software mixer (fix-plan 5.3) | `.venv/bin/python harness/oracles/sound/check.py --negative-test` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 
 `--demo` takes a demo name in the loaded pack (default

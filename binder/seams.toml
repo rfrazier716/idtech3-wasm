@@ -736,6 +736,298 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# Sound mixer and WAV decoder. C owns the opaque AudioEngine handle in
+# snd_rust.c until the client host and cvars move to Rust (7.2, 8.1).
+
+[[seam]]
+symbol = "idt3_rs_snd_new"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_Init)"]
+pointers = [
+    { name = "spec", owner = "C caller", lifetime = "call" },
+    { name = "returned engine", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_free"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_Init, S_Shutdown)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "ends with this call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_enable_session"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_BeginRegistration)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_suspend"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_DisableSounds)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_flush"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_ClearSoundBuffer)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_reserve"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_RegisterSound)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "out_handle", owner = "C caller", lifetime = "call" },
+    { name = "needs_load", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_probe_count"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot, OpenBackgroundStream)"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_probe_entry"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot, OpenBackgroundStream)"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "codec_out", owner = "C caller", lifetime = "call" },
+    { name = "fallback_out", owner = "C caller", lifetime = "call" },
+    { name = "path_buf", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_parse_wav_header"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (OpenWavStream)"]
+pointers = [
+    { name = "data", owner = "C caller", lifetime = "call" },
+    { name = "info_out", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_install_wav"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "data", owner = "C caller (FS_ReadFile buffer)", lifetime = "call" },
+    { name = "info_out", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_install_pcm"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "data", owner = "C caller (Ogg/Opus decode buffer)", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_mark_missing"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_play_spatial"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_StartSound, S_StartLocalSound)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "origin_opt", owner = "C caller, may be null", lifetime = "call" },
+    { name = "out_slot", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_attach_loop"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_AddLoopingSound, S_AddRealLoopingSound)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "origin", owner = "C caller", lifetime = "call" },
+    { name = "velocity", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_halt_loop"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_StopLoopingSound)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_prune_loops"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_ClearLoopingSounds)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_move_entity"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_UpdateEntityPosition)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "origin", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_update_listener"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_Respatialize)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "origin", owner = "C caller", lifetime = "call" },
+    { name = "axes9", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_push_raw"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_RawSamples)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "data", owner = "C caller", lifetime = "call" },
+    { name = "settings", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_reset_raw"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_StopBackgroundTrack)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_raw_end"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_UpdateBackgroundTrack)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_music_pull_frames"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_UpdateBackgroundTrack)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_step_dma"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_Update)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "settings", owner = "C caller", lifetime = "call" },
+    { name = "ring_buf", owner = "C (dma.buffer, locked via SNDDMA_BeginPainting)", lifetime = "call" },
+    { name = "report_out", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_avi_pcm"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_Update)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "len_out", owner = "C caller", lifetime = "call" },
+    { name = "returned buffer", owner = "Rust (AudioEngine::avi_pcm)", lifetime = "until next idt3_rs_snd_step_dma or idt3_rs_snd_free" },
+]
+removed_by = "8.4 AVI capture"
+
+[[seam]]
+symbol = "idt3_rs_snd_tap_entries"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_Update)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "count_out", owner = "C caller", lifetime = "call" },
+    { name = "returned array", owner = "Rust (AudioEngine::tap_buf)", lifetime = "until next idt3_rs_snd_step_dma or idt3_rs_snd_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_snd_info"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_DisplayFreeMemory, S_SoundList, S_StartSound, S_Update)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "sound_time", owner = "C caller, may be null", lifetime = "call" },
+    { name = "painted_time", owner = "C caller, may be null", lifetime = "call" },
+    { name = "num_sfx", owner = "C caller, may be null", lifetime = "call" },
+    { name = "total_frames", owner = "C caller, may be null", lifetime = "call" },
+]
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
+
+[[seam]]
+symbol = "idt3_rs_snd_asset_info"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_SoundList, S_StartSound, S_AddLoopingSound, S_AddRealLoopingSound, S_Update)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "frames_out", owner = "C caller, may be null", lifetime = "call" },
+    { name = "loaded_out", owner = "C caller, may be null", lifetime = "call" },
+    { name = "name_buf", owner = "C caller, may be null", lifetime = "call" },
+]
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
+
+[[seam]]
+symbol = "idt3_rs_snd_active_voice"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_Update)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "left_out", owner = "C caller", lifetime = "call" },
+    { name = "right_out", owner = "C caller", lifetime = "call" },
+    { name = "handle_out", owner = "C caller", lifetime = "call" },
+]
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
+
 # Rust allocates from the C heap while both share one linear memory. No
 # function here can raise an error or call back.
 
@@ -752,6 +1044,21 @@ symbol = "calloc"
 direction = "rust-to-c"
 callers = ["binder/src/heap.rs"]
 pointers = [{ name = "returned block", owner = "Rust", lifetime = "free" }]
+removed_by = "9 Emscripten removal"
+
+# Not called by name either: comparing sound names, and CStr in audio.rs.
+[[seam]]
+symbol = "memcmp"
+direction = "rust-to-c"
+callers = ["rust/audio/src/bank.rs (names in SoundBank)"]
+pointers = [{ name = "both blocks", owner = "Rust", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "strlen"
+direction = "rust-to-c"
+callers = ["binder/src/audio.rs (CStr::from_ptr)"]
+pointers = [{ name = "string", owner = "C caller", lifetime = "call" }]
 removed_by = "9 Emscripten removal"
 
 [[seam]]

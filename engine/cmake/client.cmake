@@ -21,19 +21,9 @@ set(CLIENT_SOURCES
     ${SOURCE_DIR}/client/cl_ui.c
     ${SOURCE_DIR}/client/cl_avi.c
     ${SOURCE_DIR}/client/libmumblelink.c
-    ${SOURCE_DIR}/client/snd_altivec.c
-    ${SOURCE_DIR}/client/snd_adpcm.c
-    ${SOURCE_DIR}/client/snd_dma.c
-    ${SOURCE_DIR}/client/snd_mem.c
-    ${SOURCE_DIR}/client/snd_mix.c
-    ${SOURCE_DIR}/client/snd_wavelet.c
-    ${SOURCE_DIR}/client/snd_main.c
-    ${SOURCE_DIR}/client/snd_codec.c
-    ${SOURCE_DIR}/client/snd_codec_wav.c
+    ${SOURCE_DIR}/client/snd_rust.c # idtech3-wasm: replaces snd_main, snd_dma, snd_mix, snd_mem, snd_adpcm, snd_wavelet, snd_altivec, snd_codec, snd_codec_wav, snd_openal, qal
     ${SOURCE_DIR}/client/snd_codec_ogg.c
     ${SOURCE_DIR}/client/snd_codec_opus.c
-    ${SOURCE_DIR}/client/qal.c
-    ${SOURCE_DIR}/client/snd_openal.c
     ${SOURCE_DIR}/sdl/sdl_input.c
     ${SOURCE_DIR}/sdl/sdl_snd.c
     ${CLIENT_PLATFORM_SOURCES}

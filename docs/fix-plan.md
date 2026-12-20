@@ -573,26 +573,55 @@ replaced (7.1, 7.2). Voice packets use the same functions but were not tested.
 
 **5.1 pk3 lookup and reads** (order 3)
 
-- [ ] A corpus of path resolutions, listings, and content hashes matches
+- [x] A corpus of path resolutions, listings, and content hashes matches
       C, including pure-server accept and reject.
-- [ ] Lookup semantics only. Lazy fetching is a separate, later change
+- [x] Lookup semantics only. Lazy fetching is a separate, later change
       that surfaces missing content as "needs fetch" before a map or VM
       starts; guest file traps stay synchronous.
+
+Evidence: [harness/oracles/pk3-files/](../harness/oracles/pk3-files/README.md),
+sections `lookup`, `list`, `build`, and `pure`. No fetching was added.
 
 **5.2 Collision and visibility** (order 4)
 
 - [ ] A recorded and generated query corpus matches C: fraction and end
       position within tolerance, contents and flags exact.
-- [ ] The corpus covers patches, bevels, capsules, transformed submodels,
+- [x] The corpus covers patches, bevels, capsules, transformed submodels,
       zero-length traces, and starts in solid.
+
+Evidence: [harness/oracles/collision/](../harness/oracles/collision/README.md),
+sections `world`, `synth`, and `capsule`. The comparison is of printed values,
+equal without a tolerance. Open: the queries are generated, on real and
+synthetic maps; none were recorded from a game.
 
 **5.3 Sound** (order 5)
 
-- [ ] A tap below the sound API records resolved channel, gain, and
+- [x] A tap below the sound API records resolved channel, gain, and
       sample position.
-- [ ] Mixed PCM is compared with C. A silent mixer fails.
-- [ ] Mixing happens in Rust and the host gets one output call, so the
+- [x] Mixed PCM is compared with C. A silent mixer fails.
+- [x] Mixing happens in Rust and the host gets one output call, so the
       same code runs natively in tests.
+
+Evidence, 2026-12-20. Code: `rust/audio`, `rust/formats/src/wav.rs`,
+`binder/src/audio.rs`, `engine/code/client/snd_rust.c`. Oracle:
+[harness/oracles/sound/](../harness/oracles/sound/README.md).
+
+| Check | Result |
+|---|---|
+| Tap and mixed PCM against the C software mixer, synthetic sounds and the OpenArena sounds (54 in the gate's pack) | 180 lines, 0 differences |
+| Silent mixer; 20 faults, one at a time | Caught in all 10 sections; all caught |
+| Native tests mix without a device (`Mixer::mix_linear`) and without allocating | `cargo test` |
+| Seeded compare with main and with the all-C reference, 10 samples; smoke on the menu and a live map | 0 differences, screenshots identical; pass. They say nothing about the mixer |
+| Wasm size | 2,391,620 to 2,391,966 bytes, budget 2,400,000 |
+
+What changed for players: the C Wasm build played through OpenAL. The product
+now mixes in software, as C did with `s_useOpenAL 0`, so panning, attenuation,
+and Doppler are those of id's mixer and not OpenAL's. 35 host imports went away.
+Music the mixer cannot play (24-bit samples, more than two channels, less than
+one frame) is stopped; the C software mixer never returned from it.
+
+Limits: Ogg and Opus decoding, reading files, and the SDL device are still C.
+Nobody has listened to the result in a browser; the harness has no audio output.
 
 ### Phase 6: renderer, single cutover
 

@@ -58,6 +58,11 @@ validation harness. Verified 2026-12-19, locally and in CI:
   messages (`harness/oracles/snapshot-codec/`). The Huffman tree that C
   trained at every start is now a constant table. With both behaviors, 51%
   of the legacy engine's executed instructions are gone on the seeded demo.
+- **Phase 5: pk3 files, collision, and sound** (`rust/vfs`, `rust/collision`,
+  `rust/audio`), each compared with the C code by its own oracle in
+  `harness/oracles/`. Sound is now mixed in software by Rust, checked sample by
+  sample against id's software mixer. The C build played through OpenAL
+  by default, so positional sound is not identical to it.
 - Rust is a static library linked into the C engine's Wasm module, behind a
   thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no
@@ -66,7 +71,7 @@ validation harness. Verified 2026-12-19, locally and in CI:
   (`tools/check-rust-guardrails.py`). `tools/check-review-triggers.py`
   flags symptoms of a 1:1 port for review.
 
-Next: pk3 lookup and reads (Phase 5.1 of the fix plan). See
+Next: the renderer (Phase 6 of the fix plan). See
 [docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
 the decisions behind it: [docs/fix-plan.md](docs/fix-plan.md), based on
 [an architecture proposal](docs/architecture-proposal-claude-opus.md).

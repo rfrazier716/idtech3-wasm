@@ -12,7 +12,7 @@ include(libraries/freetype)
 include(libraries/jpeg)
 include(libraries/ogg)
 include(libraries/opus)
-include(libraries/openal)
+# idtech3-wasm: OpenAL is replaced by rust/audio software mixing via SDL2 audio output
 include(libraries/sdl)
 include(libraries/vorbis)
 # idtech3-wasm: zlib was only used for pk3 files, which rust/vfs reads now
