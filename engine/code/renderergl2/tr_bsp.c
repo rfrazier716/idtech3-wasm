@@ -2707,6 +2707,7 @@ void RE_LoadWorldMap( const char *name ) {
 		void *v;
 	} buffer;
 	byte		*startMarker;
+	long		length; // idtech3-wasm
 
 	if ( tr.worldMapLoaded ) {
 		ri.Error( ERR_DROP, "ERROR: attempted to redundantly load world map" );
@@ -2738,7 +2739,7 @@ void RE_LoadWorldMap( const char *name ) {
 	tr.worldMapLoaded = qtrue;
 
 	// load it
-    ri.FS_ReadFile( name, &buffer.v );
+    length = ri.FS_ReadFile( name, &buffer.v ); // idtech3-wasm: length
 	if ( !buffer.b ) {
 		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s not found", name);
 	}
@@ -3000,6 +3001,8 @@ void RE_LoadWorldMap( const char *name ) {
 
 	// only set tr.world now that we know the entire level has loaded properly
 	tr.world = &s_worldData;
+
+	R_LoadMarkSurfaces( buffer.v, length ); // idtech3-wasm: tr_marks_rust.c
 
 	// make sure the VAO glState entry is safe
 	R_BindNullVao();

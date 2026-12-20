@@ -1081,6 +1081,46 @@ pointers = [
 ]
 removed_by = "6 Renderer, single cutover"
 
+[[seam]]
+symbol = "idt3_rs_marks_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_marks_rust.c (R_LoadMarkSurfaces)"]
+pointers = [
+    { name = "map", owner = "C caller", lifetime = "call" },
+    { name = "returned marks", owner = "Rust; C keeps it opaque in tr_marks_rust.c", lifetime = "idt3_rs_marks_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_marks_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_marks_rust.c (R_LoadMarkSurfaces)"]
+pointers = [
+    { name = "marks", owner = "Rust; C keeps it opaque in tr_marks_rust.c", lifetime = "idt3_rs_marks_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_marks_add"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_marks_rust.c (R_LoadMarkSurfaces)"]
+pointers = [
+    { name = "marks", owner = "Rust; C keeps it opaque in tr_marks_rust.c", lifetime = "idt3_rs_marks_free" },
+    { name = "surface, and what it points to", owner = "C caller", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_marks_project"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_marks_rust.c (R_MarkFragments)"]
+pointers = [
+    { name = "marks", owner = "Rust; C keeps it opaque in tr_marks_rust.c", lifetime = "idt3_rs_marks_free" },
+    { name = "query, and the polygon it points to", owner = "C caller; the polygon is guest memory", lifetime = "call" },
+    { name = "points and fragments", owner = "guest memory", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
 # Rust allocates from the C heap while both share one linear memory. No
 # function here can raise an error or call back.
 
