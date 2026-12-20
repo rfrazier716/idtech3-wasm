@@ -1,11 +1,8 @@
 //! Reading one file out of a pk3.
 use alloc::{boxed::Box, vec, vec::Vec};
 
-#[derive(Clone, Copy)] pub enum Status { Done, NeedsMoreInput }
-pub struct DecompressorOxide(u32);
-impl DecompressorOxide { pub fn new() -> Self { Self(0) } }
-#[allow(non_snake_case)] mod inflate_flags { pub const TINFL_FLAG_HAS_MORE_INPUT: u32 = 2; pub const TINFL_FLAG_IGNORE_ADLER32: u32 = 64; pub const TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF: u32 = 4; }
-#[inline(never)] fn decompress(s: &mut DecompressorOxide, i: &[u8], o: &mut [u8], at: usize, f: u32) -> (Status, usize, usize) { s.0 += f; o[at] = i.first().copied().unwrap_or(0); (if s.0 % 3 == 0 { Status::Done } else { Status::NeedsMoreInput }, i.len(), 1) }
+use miniz_oxide::inflate::TINFLStatus as Status;
+use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
 
 use crate::pack::{Extent, u16_at, u32_at};
 
