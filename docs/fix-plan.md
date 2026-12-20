@@ -872,7 +872,11 @@ corpus comes before declaring further slices complete.
       misses (`harness/oracles/network-schedule/`), on the `sv_net_harness.c`
       loopback hook. Fragments during impairment, reliable command overflow,
       timeouts, and rate limits stay `UNKNOWN`. Before 7.2.
-- [ ] 4. More matches and server lifecycle. Before 7.1.
+- [x] 4a. More matches: `oa_shouse` (lava deaths, moving platforms), seed
+      4242 on `aggressor`, skills 1 and 5 (`harness/oracles/bot-match-maps/`).
+      Team modes stay `UNKNOWN`: no CTF map in the harness pack.
+- [ ] 4b. CTF map in the harness pack and a team match; server lifecycle.
+      Before 7.1.
 
 ### Phase 7: server and client hosts
 

@@ -92,6 +92,10 @@ validation harness. Verified 2026-12-19, locally and in CI:
   scripted player for two minutes of game time. The same seed gives the same
   ledger twice, byte for byte: usercmds, bot goals, entities, guest memory,
   packets. One lost packet or one bot command turned by a degree is noticed.
+- **More bot matches** (`harness/oracles/bot-match-maps/`): `oa_shouse` (lava
+  deaths, moving platforms) and `aggressor` with another seed, bot skills 1 to
+  5, one minute each, each with its own golden. Team modes stay `UNKNOWN`: the
+  harness pack has no CTF map.
 - **Network schedule oracle** (`harness/oracles/network-schedule/`): a 23 s live
   bot match under seeded loopback drop, delay, reorder, and duplicate in both
   directions (`sv_net_harness.c`), checking prediction misses during impairment,
