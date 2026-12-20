@@ -23,10 +23,17 @@ or fetched separately, never bundled. Principle and status:
   marked `idtech3-wasm:` so subtree pulls merge cleanly. Anything
   that can live outside the engine goes in `web/`, `tools/`, or
   `harness/`.
+- `rust/` — Cargo workspace of the Rust engine. Crates appear only with
+  their first slice; layout, dependency and interface rules:
+  `rust/README.md`. `rust/rust-toolchain.toml` is a symlink to the
+  binder's.
 - `binder/` — Rust static library linked into the C engine
   (transition-only FFI). `binder/build.sh` builds it and is called by
   the engine build scripts; rustc is pinned in
-  `binder/rust-toolchain.toml`. Findings: `docs/fix-plan.md` 2.2.
+  `binder/rust-toolchain.toml`. Findings: `docs/fix-plan.md` 2.2. Rules:
+  `binder/README.md`; every C/Rust crossing is listed in
+  `binder/seams.toml`. After changing dependencies of `rust/` crates the
+  binder uses, update `binder/Cargo.lock` too (the build is `--locked`).
 - `web/` — embedding page + JS API (the consumer contract).
 - `harness/` — event ledger, seeded playback, equivalence checks.
   `smoke.py` = smoke + seeded self-check; `playback.py` =
@@ -56,6 +63,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 |---|---|
 | One-time setup (emsdk, Rust, venv, Firefox) | `./tools/setup.sh` |
 | Build engine to Wasm -> `dist/` | `source ~/workspace/emsdk/emsdk_env.sh && ./tools/build.sh` |
+| Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
 | Fetch OpenArena assets -> `dist/baseoa/` | `./tools/fetch-assets.sh` |
 | Build minimal harness pack (~26MB) | `python3 tools/make-harness-pack.py` |
 | Serve / play in browser | `python3 -m http.server -d dist 8000` |

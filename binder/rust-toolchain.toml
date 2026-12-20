@@ -2,7 +2,9 @@
 # the profile build feeds this compiler's LLVM IR to emsdk's clang. The
 # LLVM of rustc must not be newer than that of emsdk. Change both
 # pins together and re-run the checks in docs/fix-plan.md 2.2.
+# rust/rust-toolchain.toml is a symlink to this file; the tests there use
+# wasm32-unknown-unknown, the eventual product target.
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"
-targets = ["wasm32-unknown-emscripten"]
+targets = ["wasm32-unknown-emscripten", "wasm32-unknown-unknown"]
