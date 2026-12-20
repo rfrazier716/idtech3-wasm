@@ -98,6 +98,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Profile build (PGO counters) -> `dist-profile/` | `source ~/workspace/emsdk/emsdk_env.sh && ./tools/build-profile.sh` |
 | Measure executed-instruction progress | `.venv/bin/python tools/profile.py run --repeat 2 --samples 10` |
 | Freeze/rebaseline progress baseline (deliberate) | `.venv/bin/python tools/profile.py run --samples 10 --freeze-baseline` |
+| QVM runtime: Rust against the C interpreter (fix-plan 4.1) | `.venv/bin/python harness/oracles/qvm-runtime/check.py --negative-test` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 
 `--demo` takes a demo name in the loaded pack (default

@@ -36,6 +36,8 @@ and one exported function: Perform
 #include "vm_local.h"
 // idtech3-wasm: Phase 2.3 QVM trap transcript recorder
 #include "vm_transcript.h"
+// idtech3-wasm: guests run on the Rust runtime
+#include "vm_rust.h"
 
 
 vm_t	*currentVM = NULL;
@@ -231,7 +233,6 @@ void VM_LoadSymbols( vm_t *vm ) {
 	int		value;
 	int		chars;
 	int		segment;
-	int		numInstructions;
 
 	// don't load symbols if not developer
 	if ( !com_developer->integer ) {
@@ -245,8 +246,6 @@ void VM_LoadSymbols( vm_t *vm ) {
 		Com_Printf( "Couldn't load symbol file: %s\n", symbols );
 		return;
 	}
-
-	numInstructions = vm->instructionCount;
 
 	// parse the symbols
 	text_p = mapfile.c;
@@ -283,10 +282,8 @@ void VM_LoadSymbols( vm_t *vm ) {
 		prev = &sym->next;
 		sym->next = NULL;
 
-		// convert value from an instruction number to a code offset
-		if ( value >= 0 && value < numInstructions ) {
-			value = vm->instructionPointers[value];
-		}
+		// idtech3-wasm: symbol values stay instruction numbers; code
+		// offsets are private to the Rust runtime
 
 		sym->symValue = value;
 		Q_strncpyz( sym->symName, token, chars + 1 );
@@ -379,7 +376,7 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc, qboolean unpure)
 	Com_sprintf( filename, sizeof(filename), "vm/%s.qvm", vm->name );
 	Com_Printf( "Loading vm file %s...\n", filename );
 
-	FS_ReadFileDir(filename, vm->searchPath, unpure, &header.v);
+	vm->fileLength = FS_ReadFileDir(filename, vm->searchPath, unpure, &header.v); // idtech3-wasm: keep the length
 
 	if ( !header.h ) {
 		Com_Printf( "Failed.\n" );
@@ -651,9 +648,7 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 
 	vm->systemCall = systemCalls;
 
-	// allocate space for the jump targets, which will be filled in by the compile/prep functions
 	vm->instructionCount = header->instructionCount;
-	vm->instructionPointers = Hunk_Alloc(vm->instructionCount * sizeof(*vm->instructionPointers), h_high);
 
 	// copy or compile the instructions
 	vm->codeLength = header->codeLength;
@@ -675,7 +670,7 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 	// VM_Compile may have reset vm->compiled if compilation failed
 	if (!vm->compiled)
 	{
-		VM_PrepareInterpreter( vm, header );
+		idt3_shim_vm_load( vm, header );
 	}
 
 	// free the original file
@@ -759,7 +754,19 @@ void VM_Forced_Unload_Start(void) {
 }
 
 void VM_Forced_Unload_Done(void) {
+	int i;
+
 	forced_unload = 0;
+
+	// idtech3-wasm: only error and quit paths get here, and they do not
+	// return to any guest. A VM that survived must not look as if its
+	// abandoned calls were still running.
+	for ( i = 0; i < MAX_VM; i++ ) {
+		if ( vmTable[i].callLevel ) {
+			vmTable[i].callLevel = 0;
+			vmTable[i].programStack = vmTable[i].dataMask + 1;
+		}
+	}
 }
 
 void *VM_ArgPtr( intptr_t intValue ) {
@@ -860,7 +867,7 @@ intptr_t QDECL VM_Call( vm_t *vm, int callnum, ... )
 			r = VM_CallCompiled( vm, (int*)&callnum );
 		else
 #endif
-			r = VM_CallInterpreted( vm, (int*)&callnum );
+			r = idt3_shim_vm_call( vm, (int*)&callnum );
 #else
 		struct {
 			int callnum;
@@ -887,7 +894,7 @@ intptr_t QDECL VM_Call( vm_t *vm, int callnum, ... )
 			r = VM_CallCompiled( vm, &a.callnum );
 		else
 #endif
-			r = VM_CallInterpreted( vm, &a.callnum );
+			r = idt3_shim_vm_call( vm, &a.callnum );
 		if ( vmTranscriptActive ) {
 			VM_Transcript_AfterCall( vm, callnum, r );
 		}

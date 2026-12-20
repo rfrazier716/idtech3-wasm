@@ -2,8 +2,9 @@
 
 Specification of edge-case QVM bytecode semantics for `idtech3-wasm`
 (Phase 2.4 of [fix-plan.md](fix-plan.md)). Both the C Wasm reference
-interpreter (`engine/code/qcommon/vm_interpreted.c`) and the upcoming
-Rust QVM interpreter (`rust/qvm`, Phase 4.1) implement this contract.
+interpreter (`engine/code/qcommon/vm_interpreted.c`, no longer in the
+product) and the Rust runtime that replaced it (`rust/qvm`, Phase 4.1)
+implement this contract; `harness/oracles/qvm-runtime/` compares them.
 
 Verified directly on the C Wasm build (`dist/ioquake3.wasm`) via the
 slice oracle `harness/oracles/qvm-opcodes/check.py`.
@@ -93,3 +94,24 @@ evaluation gate on every candidate) dynamically assembles a synthetic
 `ui.qvm` and executes all 100 test cases (49 `OP_CVFI`, 46 integer
 div/mod/shift, 5 div/mod-by-zero fault + recovery) directly on the
 candidate's `ioquake3.wasm`, plus 6 negative fault-injection checks.
+
+## 4. Rust Runtime: Where C Had No Defined Result
+
+Phase 4.1. Everything the C interpreter defines is the same in Rust,
+including guest memory byte for byte. The cases below ran off a table or
+corrupted memory in C, and now end in an `ERR_DROP`:
+
+| Case | C Wasm | Rust runtime |
+|---|---|---|
+| Opcode byte above 59 | Ignored | Refused at load |
+| Branch to the instruction after the last one | Read past the table | Refused at load |
+| Code segment outside the file, or shorter than the instruction count | Read past the buffer | Refused at load |
+| Running past the last instruction, or into an operand | Read past the code | `VM pc out of range` |
+| Return address beyond the decoded code but below its byte length | Read past the code | `VM program counter out of range in OP_LEAVE` |
+| Program stack outside guest memory at a call or return | Wrote outside it | `VM program stack out of range` |
+| `OP_BLOCK_COPY` whose end overflows 32 bits | Wasm trap | `OP_BLOCK_COPY out of range!` |
+
+Kept on purpose: a block copy that ends exactly at the end of memory is
+refused; the program stack may grow below its 64 KiB reserve without an
+error; return addresses in guest memory have the same values as in C, because
+uninitialized locals can expose them; the operand stack wraps at 256 slots.

@@ -34,10 +34,16 @@ From [fix-plan 3.3](../docs/fix-plan.md).
 
 ## Current state
 
-One crossing, the link probe. It takes and returns an integer, so rules 3,
-5, 6, and 8 have nothing to apply to yet: no status shim, no pointer, no
-shared struct and therefore **no layout assertion** exists. The first slice
-that needs one brings it.
+- **QVM runtime** (`src/guest.rs`, called by `engine/code/qcommon/vm_rust.c`).
+  Rust returns to the C shim for every trap and fault, and the shim calls the
+  trap handler or `Com_Error`, so no Rust frame is live when C may `longjmp`.
+  The state of a call is an opaque struct in the shim's own frame: an error
+  that jumps past the frame needs no cleanup, and nested calls are separate.
+  C still allocates guest memory and keeps direct access to it, until the
+  server host is replaced (7.1). Rust borrows it only while the guest runs.
+- **Heap** (`src/heap.rs`). Rust allocates with C's `malloc` and `free`, the
+  only calls from Rust to C. Decoded guest code lives there, owned by Rust,
+  and is freed through `vm_t.destroy`.
 
 CI compares `seams.toml` with the library's symbols. After
 `tools/build.sh`, with emsdk on `PATH`:

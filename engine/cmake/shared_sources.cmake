@@ -25,7 +25,7 @@ set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/ioapi.c
     ${SOURCE_DIR}/qcommon/vm.c
     ${SOURCE_DIR}/qcommon/vm_armv7l.c
-    ${SOURCE_DIR}/qcommon/vm_interpreted.c
+    ${SOURCE_DIR}/qcommon/vm_rust.c # idtech3-wasm: replaces vm_interpreted.c
     ${SOURCE_DIR}/qcommon/vm_powerpc.c
     ${SOURCE_DIR}/qcommon/vm_sparc.c
     ${SOURCE_DIR}/qcommon/vm_transcript.c # idtech3-wasm: Phase 2.3 QVM trap transcript

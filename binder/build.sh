@@ -50,6 +50,10 @@ fi
 # tools/profile.py does not recognize, so their cost would read as 0.
 # Give them external linkage; mangled names are unique in this module.
 sed -i 's/^define internal /define hidden /' "$out/binder.ll"
+# LLVM 24 rejects the alias scopes that rustc's LLVM 23 prints. They are only
+# optimization hints, so drop them.
+sed -i -E -e 's/, !(alias\.scope|noalias) ![0-9]+//g' \
+    -e '/^ *(tail )?call void @llvm\.experimental\.noalias\.scope\.decl/d' "$out/binder.ll"
 # pgo-instrument-entry: the first counter must be the entry count.
 # disable-vp: no value profiling, which the C side does not use either.
 emcc -O2 -fprofile-generate -mllvm -pgo-instrument-entry=true \

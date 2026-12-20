@@ -35,7 +35,7 @@ the binder included. State belongs to a value that the caller owns.
 | Crate | Contents | State |
 |---|---|---|
 | `abi` | Types and constants shared with guest modules. No behavior, no dependencies | Linked into the engine through `binder` |
-| `qvm` | The instruction set, as data. Loader and interpreter follow in 4.1 | Tested, not linked |
+| `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap | Runs all three guests in the product, through `binder` |
 
 The binder is a separate package in `binder/`, outside this workspace,
 because it has its own target and build profile.
