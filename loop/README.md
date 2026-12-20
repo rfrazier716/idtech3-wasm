@@ -19,7 +19,7 @@ python3 -m loop run-once --agent claude-opus
 python3 -m loop run-once --agent neon-xhigh --task "QVM interpreter slice"
 python3 -m loop run-once --agent agy --model gemini-4-carbon-high
 python3 -m loop resume [--attempt <id>] [--no-push]  # recover crash
-python3 -m loop status                    # + cost per model and total
+python3 -m loop status                    # + costs, limits, active blocks
 python3 -m loop progress                  # ours-vs-legacy trend + chart
 python3 -m loop history [--attempt <id>]
 python3 -m loop evaluate                  # gate current branch vs main
@@ -29,10 +29,10 @@ python3 -m unittest discover loop/tests -v
 `run-once` flags: `--no-push`, `--skip-build`, `--skip-smoke`,
 `--skip-seeded`, `--skip-oracles`, `--skip-measure`, `--allow-gate-changes`,
 `--samples N` (progress is only measured at the baseline's sample
-count, 10). `resume` accepts the same evaluation/push flags plus
+count, 10), `--override-limits` (see "Limits"). `resume` accepts the same evaluation/push flags plus
 `--attempt ID`, `--rerun-agent`, and `--abort`. Defaults in
-`loop/config.json` (agents, prices, timeouts, demo/seed/samples,
-merge push).
+`loop/config.json` (agents, prices, limits, timeouts,
+demo/seed/samples, merge push).
 
 ## Agents and models
 
@@ -91,6 +91,45 @@ unreadable, the cost is "unknown" and the attempt continues. That
 includes runs killed by the timeout, because the CLIs print usage only at
 the end. Antigravity's own limit is therefore 29 minutes, just under the
 loop's 30.
+
+## Limits
+
+`run-once` checks three limits before it starts an agent. If one blocks,
+it prints the reason, exits nonzero, and creates no branch or attempt.
+`status` shows the limits, today's spend, the headroom, and every active
+block. The costs are the imputed values above, not money billed.
+
+| `limits` in `loop/config.json` | Default | Blocks when | Until |
+|---|---|---|---|
+| `per_day_cost_usd` | 40 | today's recorded cost is at or over the cap | the next UTC day |
+| `per_attempt_cost_usd` | 10 | an attempt's recorded cost was over the cap | an operator override |
+| `max_consecutive_failures` | 3 | the assigned task failed this often since it last merged | the task merges |
+
+A missing key or section means the default; `null` turns a limit off.
+Unknown keys and invalid values are errors.
+
+- **No limit stops a running agent.** The CLIs report cost only when they
+  exit. If less than one per-attempt cap is left for the day, `run-once`
+  warns but still launches, so a day can end over its cap.
+- **Unknown costs count as 0**, for example after a timeout. `status` shows
+  how many of today's attempts that affects.
+- **Day**: an attempt counts on the UTC day it was created.
+- **Failure**: an attempt that ended in `kept_branch` (gate failed, merge
+  conflict, branch missing) or stopped in `eval_failed`. `noop` and
+  `aborted` neither count nor reset. Only a merge resets.
+- **Same task**: the full `--task` text matches, ignoring case, spacing,
+  and punctuation. It is also compared with the title the agent recorded,
+  because attempts from before limits existed have only that. Rewording
+  the task starts a new count. Without `--task` the task is not known
+  before launch, so the failure budget does not apply.
+- **`--override-limits`** (operator only) ignores all limits for one run.
+  It also clears earlier per-attempt breaches, but not one the run itself
+  causes. What it bypassed is stored in `attempts.limits_override` and in
+  the attempt summary. Breaches are in the summary, `status`, and
+  `history`.
+- **`resume` is never blocked**, even with `--rerun-agent`. Its cost is
+  recorded and can block later launches.
+- `dry-run` is exempt and is not counted. `evaluate` starts no agent.
 
 ## State machine
 

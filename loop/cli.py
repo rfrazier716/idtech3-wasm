@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 
-from . import runner
+from . import limits, runner
 from .db import DB
 from .evaluate import evaluate, prepare_manual
 from .gitutil import current_branch, git
@@ -24,6 +24,9 @@ def main(argv=None) -> int:
                         "command)")
     r.add_argument("--task", default=None,
                    help="assign a task instead of agent picking")
+    r.add_argument("--override-limits", action="store_true",
+                   help="operator only: ignore the cost caps and failure "
+                        "budget for this run (recorded in the attempt)")
     r.add_argument("--no-push", action="store_true")
     r.add_argument("--skip-build", action="store_true")
     r.add_argument("--skip-smoke", action="store_true")
@@ -81,7 +84,8 @@ def main(argv=None) -> int:
         result = runner.run_once(agent=args.agent, task_hint=args.task,
                                  cfg=cfg,
                                  push=False if args.no_push else None,
-                                 model=args.model)
+                                 model=args.model,
+                                 override_limits=args.override_limits)
         print(json.dumps(result))
         return 0 if result["outcome"] in ("merged", "noop") else 1
 
@@ -104,8 +108,9 @@ def main(argv=None) -> int:
             for row in db.history(5):
                 print(f"  {row['id']} [{row['state']}] {row['agent']} "
                       f"({describe_model(row)}; {describe_cost(row)}) "
-                      f"{row['task_title'] or ''}")
+                      f"{row['task_title'] or ''}{limits.row_flags(row)}")
             print("\n".join(rollup_lines(db.cost_rollup())))
+            print("\n".join(limits.status_lines(db, runner.load_config())))
             for line in runner.status_hints(db):
                 print(line)
             return 0
@@ -138,7 +143,8 @@ def main(argv=None) -> int:
                 print(f"{row['created_at']} {row['id']} [{row['state']}] "
                       f"{row['agent']} ({describe_model(row)}; "
                       f"{describe_cost(row)}) branch={row['branch']} "
-                      f"task={row['task_title'] or '-'}")
+                      f"task={row['task_title'] or '-'}"
+                      f"{limits.row_flags(row)}")
             print("\n".join(rollup_lines(db.cost_rollup())))
             return 0
         if args.cmd == "evaluate":

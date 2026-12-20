@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from loop import cli, runner, usage
+from loop import cli, limits, runner, usage
 from loop.db import DB
 from loop.evaluate import forbidden_paths
 from loop.gitutil import current_branch, git, head_sha, is_dirty, merge_in_progress, slugify
@@ -1543,6 +1543,234 @@ class ResumeStateMachineTest(ResumeCrashFixture):
             rc = cli.main(["resume"])
         self.assertEqual(rc, 0)
         self.assertIn("nothing_to_do", buf.getvalue())
+
+
+class LimitsTest(ResumeCrashFixture):
+    """Cost caps and failure budget in front of run-once."""
+
+    FAIL = "import pathlib; pathlib.Path('evil.pk3').write_bytes(b'x')"
+    PASS = ("import pathlib, uuid; "
+            "pathlib.Path('ok.txt').write_text(uuid.uuid4().hex)")
+
+    def config(self, cost=None, script="pass", **lim):
+        """Stub CLI that runs `script` and reports `cost`."""
+        doc = json.dumps({**CLAUDE_JSON, "total_cost_usd": cost})
+        cfg = self.cfg()
+        cfg["harnesses"] = {"claude": {
+            "output_format": "json",
+            "command": [sys.executable, "-c",
+                        f"{script}\nprint({doc!r})"]}}
+        cfg["agents"]["stub"] = {"harness": "claude"}
+        if lim:
+            cfg["limits"] = lim
+        return cfg
+
+    def run_stub(self, task=None, override=False, agent="stub", **kw):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            result = runner.run_once(agent=agent, task_hint=task,
+                                     cfg=self.config(**kw),
+                                     override_limits=override)
+        self.out = out.getvalue()
+        return result
+
+    def query(self, fn):
+        db = DB(self.tmp / "loop" / "loop.db")
+        try:
+            return fn(db)
+        finally:
+            db.close()
+
+    def row(self, result):
+        return self.query(lambda db: db.attempt_detail(
+            result["attempt_id"])["attempt"])
+
+    def summary(self, result):
+        return git(self.tmp, "show", f"{result['branch']}:loop/attempts/"
+                   f"{result['attempt_id']}.md").stdout
+
+    def assert_blocked(self, why, **kw):
+        """Refused, and nothing was created or left locked."""
+        snapshot = lambda: (git(self.tmp, "branch").stdout, self.query(
+            lambda db: [tuple(r) for r in db.history(99)]))
+        before = snapshot()
+        with self.assertRaises(SystemExit) as caught:
+            self.run_stub(**kw)
+        self.assertIn(why, str(caught.exception.code))
+        self.assertIn("--override-limits", str(caught.exception.code))
+        self.assertEqual(snapshot(), before)
+        self.assertFalse((self.tmp / "loop" / ".lock").exists())
+
+    def set_attempt(self, result, **fields):
+        self.query(lambda db: db.update_attempt(result["attempt_id"],
+                                                **fields))
+
+    def test_daily_cap_blocks_at_the_cap(self):
+        lim = {"per_day_cost_usd": 5}
+        first = self.run_stub(cost=2.5, **lim)
+        self.run_stub(cost=2.5, **lim)
+        self.assert_blocked("daily cap: $5.00", **lim)
+        self.run_stub(agent="dry-run", **lim)  # costs nothing
+        # Yesterday's spend does not count.
+        self.set_attempt(first, created_at="2000-01-01T23:59:59+00:00")
+        self.run_stub(cost=0, **lim)
+
+    def test_low_headroom_warns_but_runs(self):
+        lim = {"per_day_cost_usd": 5, "per_attempt_cost_usd": 4}
+        self.run_stub(cost=2, **lim)
+        self.assertNotIn("headroom", self.out)
+        self.run_stub(cost=2, **lim)
+        self.assertIn("$3.00 headroom", self.out)
+
+    def test_failure_budget_blocks_only_that_task(self):
+        for _ in range(3):
+            result = self.run_stub(task="Port the mixer", script=self.FAIL)
+            self.assertEqual(result["outcome"], "eval_failed")
+        self.assert_blocked("failure budget: 3", task="port the  MIXER!")
+        self.run_stub(task="Port the codec")
+        self.run_stub()  # the agent picks
+        # Same 40-character attempt slug, different task.
+        self.assertIsNotNone(limits.task_key("x" * 50))
+        self.assertNotEqual(limits.task_key("x" * 50),
+                            limits.task_key("x" * 51))
+
+    def test_merge_resets_failures_and_noop_does_not(self):
+        lim = {"max_consecutive_failures": 2}
+        self.run_stub(task="t", script=self.FAIL, **lim)
+        self.assertEqual(self.run_stub(task="t", script=self.PASS, **lim)
+                         ["outcome"], "merged")
+        self.run_stub(task="t", script=self.FAIL, **lim)
+        self.assertEqual(self.run_stub(task="t", **lim)["outcome"], "noop")
+        self.run_stub(task="t", script=self.FAIL, **lim)
+        self.assert_blocked("failure budget: 2", task="t", **lim)
+        # A merge under override reopens the task.
+        self.run_stub(task="t", script=self.PASS, override=True, **lim)
+        self.run_stub(task="t", **lim)
+
+    def test_task_renamed_by_the_agent_still_matches(self):
+        task_json = json.dumps({"title": "Nicer name"})
+        rename = (f"{self.FAIL}; pathlib.Path('loop/attempts/task.json')"
+                  f".write_text({task_json!r})")
+        lim = {"max_consecutive_failures": 1}
+        result = self.run_stub(task="t", script=rename, **lim)
+        self.assertEqual(self.row(result)["task_title"], "Nicer name")
+        self.assert_blocked("failure budget", task="t", **lim)
+        self.assert_blocked("failure budget", task="nicer name", **lim)
+
+    def test_breach_blocks_until_one_override(self):
+        breach = self.run_stub(cost=10.01)
+        self.assertIn("LIMIT BREACH", self.out)
+        self.assertIn("LIMIT BREACH: $10.01", self.summary(breach))
+        self.assert_blocked(breach["attempt_id"])
+        over = self.run_stub(cost=1, override=True)
+        self.assertIn("per-attempt cap", self.row(over)["limits_override"])
+        self.assertIn("overridden by operator", self.summary(over))
+        self.assertEqual(self.row(breach)["breach_cleared_by"],
+                         over["attempt_id"])
+        self.run_stub(cost=10)  # at the cap is not over it
+        # An override does not excuse its own breach.
+        self.run_stub(cost=11, override=True)
+        self.assert_blocked("per-attempt cap")
+
+    def test_override_bypasses_daily_cap_for_one_run(self):
+        lim = {"per_day_cost_usd": 1}
+        self.run_stub(cost=2, **lim)
+        over = self.run_stub(cost=0, override=True, **lim)
+        self.assertIn("daily cap", self.row(over)["limits_override"])
+        self.assert_blocked("daily cap", **lim)
+
+    def test_resume_is_not_blocked(self):
+        lim = {"per_day_cost_usd": 1, "per_attempt_cost_usd": 1,
+               "max_consecutive_failures": 1}
+        self.run_stub(task="t", cost=5, script=self.FAIL, **lim)
+        self.assert_blocked("daily cap", task="t", **lim)
+        resume = lambda aid, **kw: runner.resume(
+            attempt_id=aid, cfg=self.config(cost=3, **lim), **kw)["outcome"]
+        aid, _, _ = self.seed_attempt(
+            State.AGENT_DONE, attempt_id="a", commit_files={"f": "1"},
+            task={"title": "t"})
+        self.assertEqual(resume(aid), "merged")
+        # Also when the agent has to run again; its usage adds up.
+        aid, _, _ = self.seed_attempt(State.AGENT_RUNNING, attempt_id="b",
+                                      agent="stub", harness="claude")
+        self.query(lambda db: db.update_attempt(aid, cost_usd=0.5))
+        self.assertEqual(resume(aid, rerun_agent=True), "noop")
+        row = self.query(lambda db: db.attempt_detail(aid)["attempt"])
+        self.assertEqual((row["cost_usd"], row["breached_cap_usd"]),
+                         (3.5, 1))
+
+    def test_breach_found_while_resuming(self):
+        aid, _, _ = self.seed_attempt(State.AGENT_DONE, agent="stub",
+                                      harness="claude",
+                                      commit_files={"f": "1"})
+        logs = self.tmp / "loop" / "logs"
+        logs.mkdir()
+        (logs / f"{aid}-agent.stdout.json").write_text(
+            json.dumps({**CLAUDE_JSON, "total_cost_usd": 12}))
+        runner.resume(cfg=self.config())
+        self.assert_blocked(f"{aid} cost $12.00")
+
+    def test_defaults_and_validation(self):
+        self.assertEqual(limits.resolve({}), limits.DEFAULTS)
+        self.assertEqual(limits.DEFAULTS, {
+            "per_attempt_cost_usd": 10, "per_day_cost_usd": 40,
+            "max_consecutive_failures": 3})
+        real = json.loads((REAL_LOOP / "config.json").read_text())
+        self.assertEqual(limits.resolve(real), limits.DEFAULTS)
+        self.assertEqual(
+            limits.resolve({"limits": {"per_day_cost_usd": 7}}),
+            {**limits.DEFAULTS, "per_day_cost_usd": 7})
+        for bad in ([], {"per_day": 1}, {"per_day_cost_usd": "40"},
+                    {"per_day_cost_usd": -1}, {"per_day_cost_usd": True},
+                    {"per_day_cost_usd": float("nan")},
+                    {"max_consecutive_failures": 1.5}):
+            with self.subTest(bad), self.assertRaises(SystemExit):
+                limits.resolve({"limits": bad})
+        # Without a limits section the defaults are enforced.
+        self.run_stub(cost=9, override=True)
+        for _ in range(4):
+            self.run_stub(cost=8)
+        self.assert_blocked("daily cap: $41.00")
+        # null turns a limit off.
+        off = dict.fromkeys(limits.DEFAULTS)
+        self.run_stub(cost=99, **off)
+        self.assertIn("no daily cap", "\n".join(self.query(
+            lambda db: limits.status_lines(db, {"limits": off}))))
+
+    def test_cli(self):
+        def call(*argv):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = cli.main(list(argv))
+            return rc, out.getvalue()
+
+        cfg = self.config(cost=3, script=self.FAIL, per_day_cost_usd=5,
+                          per_attempt_cost_usd=2, max_consecutive_failures=1)
+        (self.tmp / "loop" / "config.json").write_text(json.dumps(cfg))
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-m", "config")
+        self.assertIn("no active block", call("status")[1])
+        run = ("run-once", "--agent", "stub", "--task", "Big task")
+        call(*run)
+        status = call("status")[1]
+        for part in ("not billed", "per attempt $2.00; per day $5.00",
+                     "$3.00 spent", "$2.00 headroom", "LIMIT BREACH",
+                     "BLOCKED by per-attempt cap",
+                     "BLOCKED by failure budget", "'big task'"):
+            self.assertIn(part, status)
+        self.assertNotIn("BLOCKED by daily cap", status)
+        with self.assertRaises(SystemExit) as caught:
+            call(*run)
+        self.assertNotIn(caught.exception.code, (0, None))
+        call(*run, "--override-limits")
+        self.assertIn("BLOCKED by daily cap", call("status")[1])
+        history = call("history")[1]
+        self.assertIn("LIMITS OVERRIDDEN", history)
+        self.assertIn("overridden by", history)
+
+    def test_unknown_cost_is_reported(self):
+        self.run_stub()
+        self.assertIn("1 attempt(s) with unknown cost", "\n".join(
+            self.query(lambda db: limits.status_lines(db, {}))))
 
 
 if __name__ == "__main__":
