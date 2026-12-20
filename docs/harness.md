@@ -152,11 +152,20 @@ What is pinned:
   `CL_SetCGameTime`); `fixedtime 50` makes every engine frame
   exactly 50ms of virtual time, so `cls.realtime`/`frametime`
   advance in lockstep instead of wall-clock.
-- **RNG**: `+set harness_seed N` reseeds engine `rand()` after
-  startup-variable parsing and again at first demo snapshot
-  (`CL_FirstSnapshot`), so the stream from playback start is
-  identical regardless of boot path. Marked `idtech3-wasm:` in
-  `common.c`/`cl_cgame.c`.
+- **RNG & virtual clock (`Sys_Milliseconds`)**: `+set harness_seed N`
+  reseeds engine `rand()` after startup-variable parsing and again at
+  first demo snapshot (`CL_FirstSnapshot`), and enables one virtual
+  clock under `Sys_Milliseconds()` (also selectable directly via
+  `+set harness_vclock <ms>` or legacy `+set harness_transcript_vclock <ms>`;
+  off in normal play, which keeps the real `gettimeofday()` clock).
+  The virtual clock ticks deterministically once per `Com_Frame` and
+  serves `CG_MILLISECONDS`, `G_MILLISECONDS`, `UI_MILLISECONDS`,
+  `Com_Milliseconds()` (including `GAME_INIT`'s `randomSeed`
+  argument), botlib `Sys_MilliSeconds`, `Com_RealTime`, and
+  `Com_RandomBytes`. Guests seeded from `trap_Milliseconds` or
+  `GAME_INIT` therefore produce identical random streams across runs,
+  including client-side effects. Marked `idtech3-wasm:` in
+  `sys_unix.c`/`common.c`/`cl_cgame.c`/`be_interface.c`/`sdl_input.c`.
 - **Sampling**: `+set harness_ledger 1` turns on in-engine
   sampling every 30 rendered demo frames: semantic state snapshot
   projected from the client snapshot (player origin/velocity/
@@ -180,14 +189,6 @@ file not in the pack; compare mode verified baseline=candidate.
 
 Remaining nondeterminism (not yet pinned):
 
-- QVM-internal RNG: cgame/game `rand()` inside the VM is seeded
-  by the mod (often from `trap_Milliseconds`), not by
-  `harness_seed`. In demo playback this affects client-side
-  effects only; snapshots are recorded. Pinning it needs a trap
-  intercept or mod cooperation.
-- `trap_Milliseconds`/`Sys_Milliseconds` wall-clock reads outside
-  the fixedtime path (loading, menu frames before first snapshot)
-  still vary; they do not enter the ledger.
 - Float ordering across compilers/architectures, hash iteration
   order, and uninitialized reads: same-build runs are identical;
   cross-build equivalence relies on the tolerance diff, by design.

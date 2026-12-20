@@ -527,16 +527,54 @@ unsigned long sys_timeBase = 0;
    although timeval:tv_usec is an int, I'm not sure wether it is actually used as an unsigned int
      (which would affect the wrap period) */
 int curtime;
-// idtech3-wasm: deterministic transcript virtual clock (off by default)
-extern int VM_Transcript_VClockActive( void );
-extern int VM_Transcript_VClockMs( void );
+// idtech3-wasm: Phase 2.1 virtual clock under Sys_Milliseconds (off by default;
+// normal play keeps the real gettimeofday() clock).
+static int sys_vclockStepMs = 0;
+static int sys_vclockMs = 1000;
+
+void Sys_VClockEnable( int startMs, int stepMs )
+{
+	if ( stepMs > 0 )
+	{
+		sys_vclockMs = startMs > 0 ? startMs : 1000;
+		sys_vclockStepMs = stepMs;
+	}
+	else
+	{
+		sys_vclockStepMs = 0;
+	}
+}
+
+qboolean Sys_VClockActive( void )
+{
+	return sys_vclockStepMs > 0 ? qtrue : qfalse;
+}
+
+int Sys_VClockMs( void )
+{
+	return sys_vclockMs;
+}
+
+int Sys_VClockStepMs( void )
+{
+	return sys_vclockStepMs;
+}
+
+void Sys_VClockTick( void )
+{
+	if ( sys_vclockStepMs > 0 )
+	{
+		sys_vclockMs += sys_vclockStepMs;
+	}
+}
+
 int Sys_Milliseconds (void)
 {
 	struct timeval tp;
 
-	if ( VM_Transcript_VClockActive() )
+	if ( sys_vclockStepMs > 0 )
 	{
-		curtime = VM_Transcript_VClockMs();
+		curtime = sys_vclockMs;
 		return curtime;
 	}
 

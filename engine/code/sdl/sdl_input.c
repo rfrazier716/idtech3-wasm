@@ -1236,15 +1236,14 @@ static void IN_ProcessEvents( void )
 IN_Frame
 ===============
 */
-// idtech3-wasm: deterministic transcript virtual clock (off by default)
-extern int VM_Transcript_VClockActive( void );
+// idtech3-wasm: Phase 2.1 virtual clock under Sys_Milliseconds (off in normal play)
 void IN_Frame( void )
 {
 	qboolean loading;
 
-	// idtech3-wasm: during deterministic transcript recording, drain browser
-	// SDL events without injecting asynchronous mouse/focus timing jitter.
-	if ( VM_Transcript_VClockActive() )
+	// idtech3-wasm: when the deterministic virtual clock is active, drain
+	// browser SDL events without injecting asynchronous mouse/focus jitter.
+	if ( Sys_VClockActive() )
 	{
 		SDL_Event ev;
 		while ( SDL_PollEvent( &ev ) ) {}

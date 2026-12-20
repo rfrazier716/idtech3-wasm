@@ -734,9 +734,9 @@ int Com_RealTime(qtime_t *qtime) {
 	time_t t;
 	struct tm *tms;
 
-	// idtech3-wasm: deterministic wall-time during transcript recording
-	if ( VM_Transcript_VClockActive() ) {
-		t = (time_t)1700000000 + (time_t)( VM_Transcript_VClockMs() / 1000 );
+	// idtech3-wasm: Phase 2.1 deterministic wall-time when virtual clock is active
+	if ( Sys_VClockActive() ) {
+		t = (time_t)1700000000 + (time_t)( Sys_VClockMs() / 1000 );
 		if ( !qtime )
 			return (int)t;
 		tms = gmtime( &t );
@@ -2718,17 +2718,41 @@ void Com_Init( char *commandLine ) {
 	// override anything from the config files with command line args
 	Com_StartupVariable( NULL );
 
-	// idtech3-wasm: seeded harness playback. +set harness_seed N pins
-	// the engine rand() stream (Com_InitRand above used OS entropy).
-	// Reseeded again at first demo snapshot (cl_cgame.c) so the stream
-	// from playback start is identical regardless of boot path.
-	if ( Cvar_VariableIntegerValue( "harness_seed" ) ) {
-		srand( (unsigned)Cvar_VariableIntegerValue( "harness_seed" ) );
-		Com_Printf( "harness: engine RNG seeded %i\n",
-			Cvar_VariableIntegerValue( "harness_seed" ) );
+	// idtech3-wasm: Phase 2.1 deterministic RNG seeding & virtual clock.
+	// One virtual clock under Sys_Milliseconds serves CG_MILLISECONDS,
+	// G_MILLISECONDS, UI_MILLISECONDS, and GAME_INIT's Com_Milliseconds()
+	// seed when the harness asks (+set harness_vclock <ms>, legacy
+	// +set harness_transcript_vclock <ms>, or +set harness_seed <N>).
+	// Normal play leaves all three unset and keeps the real wall clock.
+	{
+		int seed = Cvar_VariableIntegerValue( "harness_seed" );
+		const char *vcStr = Cvar_VariableString( "harness_vclock" );
+		int tvc = Cvar_VariableIntegerValue( "harness_transcript_vclock" );
+		int step = 0;
+
+		if ( seed ) {
+			srand( (unsigned)seed );
+			Com_Printf( "harness: engine RNG seeded %i\n", seed );
+		}
+		if ( vcStr && vcStr[0] ) {
+			step = atoi( vcStr );
+		} else if ( tvc > 0 ) {
+			step = tvc;
+		} else if ( seed ) {
+			step = Cvar_VariableIntegerValue( "fixedtime" );
+			if ( step <= 0 ) {
+				step = 50;
+			}
+		}
+		if ( step > 0 ) {
+			int startMs = 1000 + ( seed ? (int)( (unsigned)seed % 60000u ) : 0 );
+			Sys_VClockEnable( startMs, step );
+			Com_Printf( "harness: virtual clock enabled start=%i step=%i\n",
+				startMs, step );
+		}
 	}
 
-	// idtech3-wasm: Phase 2.3 QVM trap transcript & virtual clock
+	// idtech3-wasm: Phase 2.3 QVM trap transcript recorder
 	VM_Transcript_Init();
 
 	Com_InitZoneMemory();
@@ -3143,9 +3167,9 @@ void Com_Frame( void ) {
 	if ( harnessStepBudget == 0 ) {
 		return;
 	}
-	// idtech3-wasm: advance deterministic transcript virtual clock once per frame.
-	if ( VM_Transcript_VClockActive() ) {
-		VM_Transcript_VClockTick();
+	// idtech3-wasm: Phase 2.1 advance deterministic virtual clock once per frame.
+	if ( Sys_VClockActive() ) {
+		Sys_VClockTick();
 	}
 	// Budget is consumed per rendered demo frame in
 	// CL_CGameRendering, not per Com_Frame: a Com_Frame that does
@@ -3183,7 +3207,9 @@ void Com_Frame( void ) {
 	}
 
 	// Figure out how much time we have
-	if(!com_timedemo->integer)
+	// idtech3-wasm: when virtual clock is active, frame pacing is the virtual
+	// clock step; keep minMsec = 1 so Com_TimeVal never spins indefinitely.
+	if(!com_timedemo->integer && !Sys_VClockActive())
 	{
 		if(com_dedicated->integer)
 			minMsec = SV_FrameMsec();
@@ -3655,8 +3681,8 @@ void Com_RandomBytes( byte *string, int len )
 {
 	int i;
 
-	// idtech3-wasm: deterministic random bytes during transcript recording
-	if ( VM_Transcript_VClockActive() ) {
+	// idtech3-wasm: Phase 2.1 deterministic random bytes when virtual clock is active
+	if ( Sys_VClockActive() ) {
 		for ( i = 0; i < len; i++ )
 			string[i] = (unsigned char)( rand() % 256 );
 		return;

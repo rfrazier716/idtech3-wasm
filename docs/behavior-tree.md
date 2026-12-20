@@ -282,10 +282,15 @@ The numbers here are the order of work. The section numbers under
   This is the strictest equivalence layer in the harness.
 - **Accepted divergence, `OP_CVFI`:** float-to-int conversion uses
   `Q_ftol`, which is `lrintf` in the Wasm build
-  (`engine/code/qcommon/q_shared.h`) and rounds. x86 builds of
-  Quake 3 truncate. The Wasm behavior is our contract (Ryan,
-  2026-12-19): match it, do not match desktop, and do not change the
-  C reference. There is no legacy interop to preserve.
+  (`engine/code/qcommon/q_shared.h`) and rounds (ties to even,
+  saturating out-of-range, `NaN -> 0`). x86 builds of Quake 3
+  truncate. The Wasm behavior is our contract (Ryan, 2026-12-19):
+  match it, do not match desktop, and do not change the C reference.
+  There is no legacy interop to preserve. Recorded results and
+  defined edge-case semantics (`OP_DIVI`/`OP_MODI`/`OP_DIVU`/
+  `OP_MODU`, oversized shifts, `OP_CVFI`) are in
+  [qvm-opcodes.md](qvm-opcodes.md) and verified by
+  `harness/oracles/qvm-opcodes/`.
 - **Thin binder:** `enter(command, args) -> Exit` and
   `resume(trap_result) -> Exit`, where `Exit` is a trap request, a
   return value, or a fault. The VM suspends on every trap instead of
