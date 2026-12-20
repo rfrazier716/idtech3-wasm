@@ -142,8 +142,8 @@ to retire.
 - [x] A trivial Rust function, built as a static library for
       `wasm32-unknown-emscripten`, is linked into `ioquake3.wasm` and
       called from C.
-- [ ] It builds in CI with a pinned rustc version. (The workflow step is
-      written but has not run in CI yet; see below.)
+- [x] It builds in CI with a pinned rustc version. (Green workflow run
+      50542188052.)
 - [x] Size added to the Wasm is recorded.
 - [x] In the profile build, the function appears as "ours" with a
       nonzero count.
@@ -156,7 +156,7 @@ Evidence, 2026-12-19, rustc 1.100.1 (LLVM 23.1.5), emsdk 6.0.12 (LLVM 24):
 | Size | 2,316,579 to 2,316,860 bytes: +281, including the C call site and its strings |
 | Profile, two runs | Identical; ours = 15 = 1 call x 15 instructions |
 | Seeded compare, 10 samples | Pass against main and against the frozen all-C reference |
-| CI | Not run: attempts do not push. The same install and build steps pass locally in a fresh clone. Tick the box after the first green workflow run |
+| CI | Green workflow run 50542188052 |
 
 The extra console line costs 53 legacy calls (4,627 instructions), so
 measured progress is -0.00001%.
@@ -232,8 +232,8 @@ fault injection caught (14 unpredicted events).
 | Tolerance changes | Need human review, enforced by the same rule |
 
 - [x] Merged oracles run in the gate, from the baseline commit.
-- [ ] CI runs `loop/tests`. (The workflow job is written but has not run
-      in CI yet: attempts do not push. Tick after the first green run.)
+- [x] CI runs `loop/tests`. (Green workflow run 50558567069, `loop-tests`
+      job success.)
 - [x] Lost counters fail the measurement.
 - [x] Harness JPEG encoding is excluded from the baseline.
 - [x] Gate and tolerance changes are rejected without the operator.
