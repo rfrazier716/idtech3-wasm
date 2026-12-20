@@ -81,7 +81,11 @@ not exercise:
   sound that means mixed samples, not trap calls.
 - Expected results come from the C implementation, recorded before it
   is removed.
-- It is shown to fail on a stub that does nothing.
+- It is shown to fail on a stub that does nothing. By convention one
+  command in `oracle.json` passes `--negative-test` to the oracle's script,
+  which then injects a fault and fails unless it is caught, and the
+  oracle's `README.md` describes it. `tools/check-rust-guardrails.py`
+  requires this.
 - It lives in `harness/oracles/<slice>/`. No game assets.
 - It has an `oracle.json` with the commands the gate runs, in order, in
   the oracle's directory. All must exit 0:

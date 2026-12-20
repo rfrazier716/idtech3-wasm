@@ -15,6 +15,16 @@ cargo build --release --target wasm32-unknown-unknown
 pin. The tests compare constants and tables with the C sources under
 `engine/`.
 
+`tools/check-rust-guardrails.py source` checks the rules below that can be
+checked mechanically ([fix-plan 3.4](../docs/fix-plan.md)). Policy:
+
+- `guardrails.toml`: crates, allowed dependencies, exemptions, size budget.
+- `DEPENDENCIES.md`: approved third-party crates.
+- `wasm-imports.txt`: host functions the product may import.
+
+There are no globals: no `static mut`, no `static` with interior mutability,
+the binder included. State belongs to a value that the caller owns.
+
 ## Crates
 
 | Crate | Contents | State |

@@ -1,0 +1,89 @@
+# Policy for tools/check-rust-guardrails.py (fix-plan 3.4). Loosening it is
+# an architecture decision: say why in the commit message.
+
+# Every crate that may exist, and the local crates it may depend on (build
+# and dev dependencies included). Source: rust/README.md, "Dependency
+# direction". A listed crate need not exist yet; an unlisted one is rejected.
+#   std = true     may use std. All others are no_std and must build for
+#                  wasm32-unknown-unknown.
+#   unsafe = true  may use unsafe code and FFI.
+
+[crate.abi]
+path = "rust/abi"
+deps = []
+
+[crate.formats]
+path = "rust/formats"
+deps = ["abi"]
+
+[crate.qvm]
+path = "rust/qvm"
+deps = ["abi"]
+
+[crate.vfs]
+path = "rust/vfs"
+deps = ["abi", "formats"]
+
+[crate.collision]
+path = "rust/collision"
+deps = ["abi", "formats"]
+
+[crate.netcode]
+path = "rust/netcode"
+deps = ["abi"]
+
+[crate.audio]
+path = "rust/audio"
+deps = ["abi", "formats"]
+
+[crate.render]
+path = "rust/render"
+deps = ["abi", "formats"]
+
+[crate.bots]
+path = "rust/bots"
+deps = ["abi", "formats"]
+
+[crate.server]
+path = "rust/server"
+deps = ["abi", "formats", "collision", "netcode"]
+
+[crate.client]
+path = "rust/client"
+deps = ["abi", "formats", "netcode"]
+
+[crate.runtime]
+path = "rust/runtime"
+deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client"]
+std = true
+
+[crate.host-web]
+path = "rust/host-web"
+deps = ["runtime"]
+std = true
+unsafe = true
+
+[crate.host-native]
+path = "rust/host-native"
+deps = ["runtime"]
+std = true
+
+# Transition only: hands finished slices to the C engine one by one.
+[crate.binder]
+path = "binder"
+deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "runtime"]
+std = true
+unsafe = true
+
+# Differential test runner, never shipped: nothing may depend on it.
+[crate.oracle]
+path = "tools/oracle"
+deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "runtime"]
+std = true
+
+# Upper limits in bytes for the files the product ships. Measured
+# 2026-12-20: 2,351,265 and 268,758. The all-C reference has 2,316,556 and
+# 267,909. Raise a limit only in the commit that needs it, with the reason.
+[size]
+"ioquake3.wasm" = 2360000
+"ioquake3.js" = 270000

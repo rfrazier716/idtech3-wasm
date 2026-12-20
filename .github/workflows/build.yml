@@ -7,6 +7,20 @@ jobs:
       - uses: actions/checkout@v4
       - name: Eval loop, gate and profile accounting tests
         run: python3 -m unittest discover loop/tests -v
+  rust-guardrails:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust (binder/rust-toolchain.toml)
+        working-directory: binder
+        run: rustup toolchain install
+      - name: Rust crate tests
+        working-directory: rust
+        run: cargo test --locked
+      - name: Guardrails, source checks (docs/fix-plan.md 3.4)
+        run: python3 tools/check-rust-guardrails.py source
+      - name: Guardrails reject seeded violations
+        run: python3 -m unittest discover tools/tests -v
   wasm:
     runs-on: ubuntu-24.04
     steps:
@@ -19,6 +33,15 @@ jobs:
         run: rustup toolchain install
       - name: Build engine to Wasm
         run: ./tools/build.sh
+      - name: Build the all-C reference, once C has been retired
+        run: |
+          if python3 tools/check-rust-guardrails.py needs-reference; then
+            ./tools/build-reference-map.sh
+          fi
+      - name: Guardrails, artifact checks (docs/fix-plan.md 3.4)
+        run: |
+          python3 tools/check-rust-guardrails.py artifact
+          python3 -m unittest discover tools/tests -v -k RealArtifacts
       - name: Check no assets committed
         run: ./tools/check-no-assets.sh
       - name: Fetch OpenArena assets

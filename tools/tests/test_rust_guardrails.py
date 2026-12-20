@@ -1,0 +1,724 @@
+"""Every guardrail must reject a deliberate violation and accept the real tree.
+
+  python3 -m unittest discover tools/tests -v
+
+Violations are seeded into a small repository in a temporary directory, so
+that the tests do not depend on how far the rewrite is; only the policy in
+rust/guardrails.toml is the real one. Needs cargo and the pinned toolchain.
+Artifact checks run on synthetic Wasm, linker maps and nm output. RealTree
+checks this repository. RealArtifacts seeds violations against the real build
+and is skipped without one.
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "guardrails", ROOT / "tools/check-rust-guardrails.py")
+g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
+
+PROBE = "idt3_rs_link_probe"
+SYSTEM = "#![no_std]\n#![forbid(unsafe_code)]\n"
+SEAM = f"""
+[[seam]]
+symbol = "{PROBE}"
+direction = "c-to-rust"
+callers = ["common.c"]
+pointers = []
+removed_by = "4.1"
+"""
+LOCK = 'version = 4\n\n[[package]]\nname = "idt3-abi"\nversion = "0.0.0"\n' \
+       '\n[[package]]\nname = "{}"\nversion = "0.0.0"\n' \
+       'dependencies = [\n "idt3-abi",\n]\n'
+PACKAGE = '[package]\nname = "{}"\nversion = "0.0.0"\nedition = "2024"\n'
+FILES = {
+    ".gitignore": "target/\n",
+    "rust/Cargo.toml": '[workspace]\nresolver = "3"\nmembers = ["abi", "qvm"]\n',
+    "rust/Cargo.lock": LOCK.format("idt3-qvm"),
+    "rust/DEPENDENCIES.md": "| Crate | Version | Why |\n|---|---|---|\n",
+    "rust/abi/Cargo.toml": PACKAGE.format("idt3-abi"),
+    "rust/abi/src/lib.rs": SYSTEM,
+    "rust/qvm/Cargo.toml": PACKAGE.format("idt3-qvm")
+        + '[dependencies]\nabi = { package = "idt3-abi", path = "../abi" }\n',
+    "rust/qvm/src/lib.rs": SYSTEM + "mod opcode;\n",
+    "rust/qvm/src/opcode.rs": "",
+    "binder/Cargo.toml": PACKAGE.format("idt3-binder")
+        + '[dependencies]\nidt3-abi = { path = "../rust/abi" }\n',
+    "binder/Cargo.lock": LOCK.format("idt3-binder"),
+    "binder/src/lib.rs":
+        '#[unsafe(no_mangle)]\npub extern "C" fn probe() {}\n',
+    "binder/seams.toml": SEAM,
+    "binder/retired.toml": "",
+    "harness/oracles/qvm-opcodes/oracle.json":
+        '{"commands": [["{python}", "check.py", "--negative-test"]]}',
+    "harness/oracles/qvm-opcodes/check.py": '"--negative-test"',
+    "harness/oracles/qvm-opcodes/README.md": "Negative test: a stub fails.",
+}
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for file, text in FILES.items():
+            self.write(file, text)
+        self.copy("rust/guardrails.toml")
+        self.copy("binder/rust-toolchain.toml")
+        self.copy("rust/rust-toolchain.toml")
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+
+    def copy(self, file):
+        self.write(file, (ROOT / file).read_text())
+
+    def write(self, file, text):
+        path = self.root / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def append(self, file, text):
+        self.write(file, (self.root / file).read_text() + text)
+
+    def replace(self, file, old, new):
+        text = (self.root / file).read_text()
+        self.assertIn(old, text)
+        self.write(file, text.replace(old, new))
+
+    def add_crate(self, name, deps="", lib=SYSTEM, directory=None):
+        """Create a workspace member and update the lock file."""
+        directory = directory or name
+        self.write(f"rust/{directory}/Cargo.toml",
+                   f'[package]\nname = "idt3-{name}"\nversion = "0.0.0"\n'
+                   f'edition = "2024"\n{deps}')
+        self.write(f"rust/{directory}/src/lib.rs", lib)
+        self.replace("rust/Cargo.toml", '"qvm"', f'"qvm", "{directory}"')
+
+    def lock(self):
+        r = g.cargo(["update", "--workspace", "--offline"], self.root / "rust")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def errors(self, check, *args, **kw):
+        try:
+            return "\n".join(check(g.Repo(self.root), *args, **kw)[0])
+        except g.CheckError as e:
+            return str(e)
+
+    def ok(self, check, *args, **kw):
+        self.assertEqual(self.errors(check, *args, **kw), "")
+
+    def rejected(self, pattern, check, *args, **kw):
+        self.assertRegex(self.errors(check, *args, **kw), pattern)
+
+
+class RealTree(unittest.TestCase):
+    def test_source_checks(self):
+        repo = g.Repo(ROOT)
+        for check in (g.check_dependency_direction, g.check_no_std, g.check_forbid_unsafe,
+                      g.check_no_globals, g.check_ffi_in_place, g.check_dependencies_approved,
+                      g.check_oracles_have_teeth, g.check_manifests):
+            with self.subTest(check.__name__):
+                self.assertEqual(check(repo)[0], [])
+
+
+class Lexer(unittest.TestCase):
+    def words(self, text):
+        return [t[1] for t in g.lex(text) if t[0] == "ident"]
+
+    def test_comments_strings_and_lifetimes_hide_keywords(self):
+        self.assertEqual(self.words(
+            '// static\n/* /* static */ static */ "static \\" static" r#"" static"#\n'
+            "b\"static\" 's' '\\'' '\\u{73}' &'static r#static a"), ["r#static", "a"])
+
+    def test_lines(self):
+        self.assertEqual(g.lex("/*\n\n*/\nx")[0], ("ident", "x", 4))
+
+    def test_unterminated(self):
+        for text in ("/* /* */", 'r#"abc"'):
+            with self.assertRaises(g.CheckError):
+                g.lex(text)
+
+
+class DependencyDirection(Fixture):
+    CHECK = staticmethod(g.check_dependency_direction)
+
+    def test_unmodified(self):
+        self.ok(self.CHECK)
+
+    def test_allowed_system_edge(self):
+        self.add_crate("collision")
+        self.add_crate("server", '[dependencies]\nidt3-collision = { path = "../collision" }\n')
+        self.lock()
+        self.ok(self.CHECK)
+
+    def test_system_to_system(self):
+        self.add_crate("vfs")
+        self.add_crate("collision", '[dependencies]\nidt3-vfs = { path = "../vfs" }\n')
+        self.lock()
+        self.rejected("collision -> vfs is not an allowed edge", self.CHECK)
+
+    def test_renamed_dev_and_target_dependencies(self):
+        for table in ("dependencies", "dev-dependencies", "build-dependencies",
+                      "target.'cfg(unix)'.dependencies"):
+            with self.subTest(table):
+                self.setUp()
+                self.add_crate("vfs")
+                self.add_crate("netcode", f'[{table}]\nabi = {{ package = "idt3-vfs", '
+                               'path = "../vfs", optional = false }\n')
+                self.lock()
+                self.rejected("netcode -> vfs", self.CHECK)
+
+    def test_unplanned_crate(self):
+        self.add_crate("util")
+        self.lock()
+        self.rejected("rust/util: crate is not listed", self.CHECK)
+
+    def test_name_of_an_exempt_crate_does_not_help(self):
+        self.add_crate("host-web", directory="util")
+        self.lock()
+        self.rejected("rust/util: crate is not listed", self.CHECK)
+
+    def test_crate_outside_the_workspace(self):
+        self.write("tools/util/Cargo.toml", '[package]\nname = "util"\n[workspace]\n')
+        self.write("tools/util/src/lib.rs", "")
+        self.write("tools/util/Cargo.lock",
+                   'version = 4\n[[package]]\nname = "util"\nversion = "0.0.0"\n')
+        self.rejected("tools/util: crate is not listed", self.CHECK)
+
+    def test_stale_lock_file(self):
+        self.add_crate("vfs")
+        self.rejected("cargo metadata", self.CHECK)
+
+
+class NoStd(Fixture):
+    CHECK = staticmethod(g.check_no_std)
+
+    def test_unmodified_builds(self):
+        self.ok(self.CHECK)
+
+    def test_missing_or_conditional_attribute(self):
+        for attr in ("", "// #![no_std]\n", "#![cfg_attr(not(test), no_std)]\n"):
+            with self.subTest(attr):
+                self.write("rust/qvm/src/lib.rs", attr)
+                self.rejected(r"qvm/src/lib.rs: needs an unconditional #!\[no_std\]",
+                              self.CHECK, build=False)
+
+    def test_extern_crate_std(self):
+        self.write("rust/qvm/src/opcode.rs", "extern crate std;\n")
+        self.rejected("opcode.rs:1: extern crate std", self.CHECK, build=False)
+
+    def test_clock_does_not_build(self):
+        self.append("rust/qvm/src/lib.rs",
+                    "pub fn now() -> std::time::Instant { std::time::Instant::now() }\n")
+        self.rejected("idt3-qvm does not build for wasm32-unknown-unknown", self.CHECK)
+
+    def test_exempt_crate_may_use_std(self):
+        self.add_crate("runtime", lib="")
+        self.lock()
+        self.ok(self.CHECK, build=False)
+
+
+class ForbidUnsafe(Fixture):
+    CHECK = staticmethod(g.check_forbid_unsafe)
+
+    def test_unmodified(self):
+        self.ok(self.CHECK)
+
+    def test_missing_weaker_or_conditional(self):
+        for attr in ("", "#![deny(unsafe_code)]", "//! #![forbid(unsafe_code)]",
+                     "#![cfg_attr(test, forbid(unsafe_code))]"):
+            with self.subTest(attr):
+                self.write("rust/qvm/src/lib.rs", f"#![no_std]\n{attr}\n")
+                self.rejected("qvm/src/lib.rs: needs", self.CHECK)
+
+    def test_every_root_counts(self):
+        self.write("rust/qvm/build.rs", "fn main() {}\n")
+        self.rejected("qvm/build.rs: needs", self.CHECK)
+
+    def test_only_listed_crates_are_exempt(self):
+        self.add_crate("host-web", lib="")
+        self.lock()
+        self.ok(self.CHECK)
+        self.add_crate("runtime", lib="")
+        self.lock()
+        self.rejected("runtime/src/lib.rs: needs", self.CHECK)
+
+
+class NoGlobals(Fixture):
+    CHECK = staticmethod(g.check_no_globals)
+
+    def test_unmodified(self):
+        self.ok(self.CHECK)
+
+    def test_accepts_immutable(self):
+        self.append("rust/qvm/src/opcode.rs", """
+            const N: usize = 2;
+            struct Pair { a: u8, name: &'static str }
+            static A: [u8; N] = [0; N];
+            static B: &[(Pair, core::num::NonZeroU8)] = &[];
+            static C: Option<fn(u32) -> &'static str> = None;
+            // static mut D: u8 = 0;
+        """)
+        self.ok(self.CHECK)
+
+    def test_rejects(self):
+        cases = {
+            "static mut X: u8 = 0;": "static mut",
+            "fn f() { static mut X: u8 = 0; }": "static mut",
+            "static X: core::sync::atomic::AtomicU32 = todo!();": "AtomicU32 is interior",
+            "static X: [Mutex<u8>; 1] = [];": "Mutex is interior",
+            "struct In(AtomicU8); struct Out { i: In } static X: Out = todo!();":
+                "Out is interior",
+            "type T = OnceLock<u8>; static X: T = T::new();": "T is interior",
+            "use core::sync::atomic::AtomicU8 as Plain; static X: Plain = todo!();":
+                "Plain is interior",
+            "static X: other::Thing = other::NEW;": "cannot tell whether Thing",
+            "use other::Thing as T; static X: T = other::NEW;": "cannot tell whether T ",
+            "fn f(n: u8) { n as Thing; } static X: Thing = 0;": "cannot tell whether Thing",
+            "static X: *const Thing = 0 as _;": "raw pointer",
+            "macro_rules! m { ($t:ty) => { static X: $t = 0; } }": "macro variable",
+            "macro_rules! m { ($n:ident) => { static $n: u8 = 0; } }": "cannot read",
+            "m!(static);": "cannot read",
+            "thread_local! { }": "thread_local!",
+            "lazy_static! { static ref X: u8 = 0; }": "lazy_static!",
+            'include!("x.txt");': "include! hides",
+            '#[path = "x.txt"] mod x;': "#\\[path\\] hides",
+            '#[cfg_attr(all(), path = "x.txt")] mod x;': "#\\[path\\] hides",
+        }
+        for code, pattern in cases.items():
+            with self.subTest(code):
+                self.write("rust/qvm/src/opcode.rs", code)
+                self.rejected("opcode.rs:1: .*" + pattern, self.CHECK)
+
+    def test_applies_to_the_binder_but_not_to_tests(self):
+        self.write("rust/qvm/tests/x.rs", "static mut X: u8 = 0;")
+        self.ok(self.CHECK)
+        self.append("binder/src/lib.rs", "static mut X: u8 = 0;")
+        self.rejected("binder/src/lib.rs:.*static mut", self.CHECK)
+
+
+class FfiInPlace(Fixture):
+    CHECK = staticmethod(g.check_ffi_in_place)
+
+    def test_binder_and_host_web_are_exempt(self):
+        self.write("rust/host-web/src/lib.rs", 'extern "C" fn f() {}')
+        self.ok(self.CHECK)
+
+    def test_rejects(self):
+        for code in ('pub extern "C" fn f() {}', 'unsafe extern "C" { fn f(); }',
+                     "extern fn f() {}", "extern { }", 'extern "system" fn f() {}',
+                     "#[unsafe(no_mangle)] pub fn f() {}", "#[no_mangle] fn f() {}",
+                     '#[unsafe(export_name = "f")] pub fn g() {}',
+                     'macro_rules! m { () => { extern "C" fn f() {} } }'):
+            for file in ("rust/qvm/src/opcode.rs", "rust/qvm/tests/x.rs", "tools/x.rs"):
+                with self.subTest(code, file=file):
+                    self.write(file, code)
+                    self.rejected(f"{file}:1: ", self.CHECK)
+                    self.write(file, "")
+
+    def test_extern_crate_alloc_is_fine(self):
+        self.write("rust/qvm/src/opcode.rs", "extern crate alloc;")
+        self.ok(self.CHECK)
+
+
+class DependenciesApproved(Fixture):
+    CHECK = staticmethod(g.check_dependencies_approved)
+    CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+
+    def setUp(self):
+        super().setUp()
+        # A lock entry without a manifest entry would fail --locked, and a
+        # real dependency would need the network. The packages are not at issue.
+        packages = g.Repo(self.root).packages()
+        patcher = unittest.mock.patch.object(g.Repo, "packages", lambda _: packages)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def add(self, lock, name="libm", version="0.2.11", source=CRATES_IO):
+        self.append(lock, f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n'
+                    + (f'source = "{source}"\n' if source else ""))
+
+    def approve(self, version="0.2.11"):
+        self.append("rust/DEPENDENCIES.md", f"| `libm` | {version} | test |\n")
+
+    def test_unmodified(self):
+        self.ok(self.CHECK)
+
+    def test_unapproved_in_either_lock_file(self):
+        for lock in ("rust/Cargo.lock", "binder/Cargo.lock"):
+            with self.subTest(lock):
+                self.setUp()
+                self.add(lock)
+                self.rejected("libm 0.2.11 is locked but not in", self.CHECK)
+
+    def test_approval_is_for_one_version(self):
+        self.add("rust/Cargo.lock")
+        self.approve()
+        self.ok(self.CHECK)
+        self.add("binder/Cargo.lock", version="0.2.12")
+        self.rejected("libm 0.2.12 is locked but not in", self.CHECK)
+
+    def test_stale_approval(self):
+        self.approve()
+        self.rejected("libm 0.2.11 is in rust/DEPENDENCIES.md but not locked", self.CHECK)
+
+    def test_other_sources(self):
+        self.approve()
+        for source in ("git+https://example.com/libm#abc", None):
+            with self.subTest(source):
+                self.add("rust/Cargo.lock", source=source)
+                self.rejected("libm does not come from crates.io", self.CHECK)
+
+
+class OraclesHaveTeeth(Fixture):
+    CHECK = staticmethod(g.check_oracles_have_teeth)
+    GOOD = {"commands": [["{python}", "check.py", "--negative-test"]]}
+
+    def oracle(self, manifest=GOOD, script='"--negative-test"', readme="Negative test: x"):
+        d = "harness/oracles/new/"
+        self.write(d + "oracle.json", json.dumps(manifest))
+        self.write(d + "check.py", script)
+        self.write(d + "README.md", readme)
+
+    def test_good_oracle(self):
+        self.ok(self.CHECK)
+        self.oracle()
+        self.ok(self.CHECK)
+
+    def test_rejects(self):
+        self.oracle(manifest={})
+        self.rejected("new: no usable oracle.json", self.CHECK)
+        self.oracle(manifest={"commands": [["{python}", "check.py"]]})
+        self.rejected("new: no command in oracle.json runs", self.CHECK)
+        self.oracle(script="pass")
+        self.rejected("new: check.py does not implement", self.CHECK)
+        self.oracle(readme="An oracle.")
+        self.rejected("new: README.md does not document", self.CHECK)
+        (self.root / "harness/oracles/new/oracle.json").unlink()
+        self.rejected("new: no usable oracle.json", self.CHECK)
+
+    def test_no_oracles_at_all(self):
+        shutil.rmtree(self.root / "harness/oracles")
+        self.rejected("has no oracles", self.CHECK)
+
+
+RETIRED = """
+[[retired]]
+symbol = "VM_CallInterpreted"
+source = "engine/code/qcommon/vm_interpreted.c"
+slice = "4.1"
+oracle = "qvm-opcodes"
+"""
+RETIRED_FILE = RETIRED.replace('symbol = "VM_CallInterpreted"\n', "")
+
+
+class Manifests(Fixture):
+    CHECK = staticmethod(g.check_manifests)
+
+    def test_good_entry(self):
+        self.ok(self.CHECK)
+        self.append("binder/retired.toml", RETIRED)
+        self.ok(self.CHECK)
+
+    def test_bad_seams(self):
+        for old, new, pattern in (
+                ("pointers = []", "", "wrong set of fields"),
+                ('"c-to-rust"\n', '"sideways"\n', "direction 'sideways'"),
+                ('removed_by = "4.1"', 'removed_by = ""', "must not be empty"),
+                ("pointers = []", 'pointers = [{name = "p"}]', "needs name, owner")):
+            with self.subTest(pattern):
+                self.setUp()
+                self.replace("binder/seams.toml", old, new)
+                self.rejected(pattern, self.CHECK)
+
+    def test_bad_retired(self):
+        for old, new, pattern in (
+                ('slice = "4.1"\n', "", "wrong set of fields"),
+                ('"qvm-opcodes"', '"nope"', "no oracle 'nope'"),
+                ("engine/code/qcommon/vm_interpreted.c", "vm.c", "must be a C file")):
+            with self.subTest(pattern):
+                self.setUp()
+                self.append("binder/retired.toml", RETIRED.replace(old, new))
+                self.rejected(pattern, self.CHECK)
+
+    def test_unknown_table(self):
+        self.append("binder/retired.toml", RETIRED.replace("[[retired]]", "[[retird]]"))
+        self.rejected("unknown keys", self.CHECK)
+
+
+class SeamsDeclared(Fixture):
+    def check(self, *lines):
+        nm = self.root / "nm"
+        nm.write_text("#!/bin/sh\ncat <<'X'\nlib.o:\n" + "\n".join(lines) + "\nX\n")
+        nm.chmod(0o755)
+        return self.errors(g.check_seams_declared, Path("lib.a"), str(nm))
+
+    EXPORT = f"00000001 T {PROBE}"
+    TABLE = "         U __indirect_function_table"
+
+    def test_match(self):
+        self.assertEqual(self.check(self.TABLE, self.EXPORT), "")
+
+    def test_mismatches(self):
+        self.assertIn("extra is exported but not", self.check(self.EXPORT, "00000002 T extra"))
+        self.assertIn("extra is exported but not", self.check(self.EXPORT, "00000002 W extra"))
+        self.assertIn("Com_Error is imported but not",
+                      self.check(self.EXPORT, "         U Com_Error"))
+        self.assertIn(f"{PROBE} is a c-to-rust seam in seams.toml but not exported",
+                      self.check(self.TABLE))
+
+    def test_unused_import_seam(self):
+        self.append("binder/seams.toml", '[[seam]]\nsymbol = "f"\ndirection = "rust-to-c"\n')
+        self.assertIn("f is a rust-to-c seam in seams.toml but not imported",
+                      self.check(self.EXPORT))
+
+    def test_nm_failure(self):
+        self.rejected("lib.a", g.check_seams_declared, Path("/nonexistent/lib.a"), "false")
+
+
+class Retired(Fixture):
+    RUST = "rust/libidt3_binder.a(x.o)"
+    VM = "CMakeFiles/ioquake3.dir/code/qcommon/vm_interpreted.c.o"
+    OTHER = "CMakeFiles/ioquake3.dir/code/client/other.c.o"
+
+    def link_map(self, name, *entries):
+        lines = ["    Addr      Off     Size Out     In      Symbol",
+                 "       -    540a7      1c4 CODE"]
+        for obj, symbol in [(self.RUST, PROBE), *entries]:
+            lines += [f"       -    540a7      1c4         {obj}:({symbol})",
+                      f"       -    540a7      1c4                 {symbol}"]
+        self.write(name, "\n".join(lines))
+        return self.root / name
+
+    def check(self, product, reference):
+        return self.errors(g.check_retired, self.link_map("p.map", *product),
+                           self.link_map("r.map", *reference))
+
+    def test_empty_manifest_is_reported_as_vacuous(self):
+        errors, note = g.check_retired(g.Repo(self.root), self.link_map("p.map"),
+                                       self.root / "missing")
+        self.assertEqual(errors, [])
+        self.assertIn("VACUOUS", note)
+
+    def test_symbol(self):
+        self.append("binder/retired.toml", RETIRED)
+        sym = "VM_CallInterpreted"
+        self.assertEqual(self.check([], [(self.VM, sym)]), "")
+        self.assertIn("still linked", self.check([(self.VM, sym)], [(self.VM, sym)]))
+        self.assertIn("still linked", self.check([(self.VM, sym + ".12")], [(self.VM, sym)]))
+        self.assertIn("not in the reference", self.check([], []))
+        self.assertIn("not in the reference", self.check([], [(self.OTHER, sym)]))
+
+    def test_symbol_that_moved_or_changed_language(self):
+        self.append("binder/retired.toml", RETIRED)
+        sym = "VM_CallInterpreted"
+        reference = [(self.VM, sym)]
+        self.assertIn("still linked from " + self.OTHER,
+                      self.check([(self.OTHER, sym)], reference))
+        self.assertEqual(self.check([(self.RUST, sym)], reference), "")
+        self.assertEqual(self.check([(self.OTHER, sym)], [*reference, (self.OTHER, sym)]), "")
+
+    def test_variable(self):
+        self.append("binder/retired.toml", RETIRED)
+        entry = (self.VM, ".bss.VM_CallInterpreted")
+        self.assertIn("still linked", self.check([entry], [entry]))
+
+    def test_whole_file(self):
+        self.append("binder/retired.toml", RETIRED_FILE)
+        entry = (self.VM, "anything")
+        self.assertEqual(self.check([(self.OTHER, "x")], [entry]), "")
+        self.assertIn("still linked: anything", self.check([entry], [entry]))
+        self.assertIn("not in the reference", self.check([], []))
+
+    def test_missing_or_foreign_inputs(self):
+        self.write("empty.map", "")
+        self.rejected("not a wasm-ld map", g.check_retired, self.root / "empty.map", Path("x"))
+        self.rejected("is missing", g.check_retired, self.root / "nope.map", Path("x"))
+        self.write("c.map", f"       -    540a7      1c4         {self.VM}:(f)")
+        self.rejected(f"seam {PROBE} is not linked", g.check_retired,
+                      self.root / "c.map", Path("x"))
+        self.append("binder/retired.toml", RETIRED)
+        self.rejected("run tools/build-reference-map.sh", g.check_retired,
+                      self.link_map("p.map"), Path("/nonexistent"))
+
+
+def leb(n):
+    out = b""
+    while True:
+        n, byte = n >> 7, n & 0x7F
+        if not n:
+            return out + bytes([byte])
+        out += bytes([byte | 0x80])
+
+
+def module(*imports):
+    """A Wasm module with the given (module, name, descriptor bytes)."""
+    def s(text):
+        return leb(len(text)) + text.encode()
+    body = leb(len(imports)) + b"".join(s(m) + s(n) + d for m, n, d in imports)
+    return (b"\0asm\1\0\0\0" + b"\x01" + leb(1) + b"\0"
+            + b"\x02" + leb(len(body)) + body)
+
+
+FUNC = b"\0\0"
+
+
+class Artifact(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.wasm = self.root / "ioquake3.wasm"
+        self.js = self.root / "ioquake3.js"
+        self.allow("_exit", "_glClear")
+        self.build(("a", "a", FUNC), ("a", "b", FUNC))
+
+    def allow(self, *names):
+        self.write("rust/wasm-imports.txt", "# comment\n" + "\n".join(names) + "\n")
+
+    def build(self, *imports, js="x;wasmImports={a:_exit,b:_glClear,c:_fetch};y"):
+        self.wasm.write_bytes(module(*imports))
+        self.js.write_text(js)
+
+
+class Imports(Artifact):
+    def check(self):
+        return self.errors(g.check_imports, self.wasm)
+
+    def test_match(self):
+        self.assertEqual(self.check(), "")
+
+    def test_new_import(self):
+        self.build(*(("a", n, FUNC) for n in "abc"))
+        self.assertIn("_fetch is imported but not in", self.check())
+
+    def test_stale_entry(self):
+        self.build(("a", "a", FUNC))
+        self.assertIn("_glClear is in rust/wasm-imports.txt but not imported", self.check())
+
+    def test_import_the_js_does_not_explain(self):
+        self.build(("a", "a", FUNC), ("a", "b", FUNC), ("a", "z", FUNC))
+        self.assertIn("a.z is imported", self.check())
+
+    def test_other_kinds(self):
+        self.build(("a", "a", FUNC), ("a", "b", FUNC), ("env", "t", b"\1\x70\0\1"),
+                   ("env", "m", b"\2\1\1\2"), ("env", "g", b"\3\x7f\0"), ("env", "e", b"\4\0\0"))
+        for name in ("table env.t", "memory env.m", "global env.g", "tag env.e"):
+            self.assertIn(name + " is imported", self.check())
+
+    def test_without_js(self):
+        self.js.unlink()
+        self.assertIn("a.a is imported", self.check())
+        self.allow("a.a", "a.b")
+        self.assertEqual(self.check(), "")
+
+    def test_unreadable(self):
+        self.build(js="no table")
+        self.assertIn("expected one plain wasmImports", self.check())
+        self.build(js="wasmImports={a:()=>1}")
+        self.assertIn("cannot read wasmImports entry", self.check())
+        self.build(js="")
+        self.wasm.write_bytes(b"nope")
+        self.js.unlink()
+        self.assertIn("is not a Wasm module", self.check())
+
+
+class Size(Artifact):
+    def test_budget_is_inclusive_for_both_files(self):
+        for file in (self.wasm, self.js):
+            budget = g.Repo(self.root).policy["size"][file.name]
+            file.write_bytes(bytes(budget))
+            self.ok(g.check_size, self.wasm)
+            file.write_bytes(bytes(budget + 1))
+            self.rejected(f"{file.name} is .* 1 over the budget", g.check_size, self.wasm)
+            file.write_bytes(b"")
+
+
+class CommandLine(Fixture):
+    def main(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            return g.main([*args, "--root", str(self.root)]), out.getvalue()
+
+    def test_exit_status(self):
+        self.assertEqual(self.main("source")[0], 0)
+        self.append("rust/qvm/src/lib.rs", "static mut X: u8 = 0;\n")
+        code, out = self.main("source")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL no globals", out)
+
+    def test_missing_build_fails_every_artifact_check(self):
+        code, out = self.main("artifact", "--nm", "false")
+        self.assertEqual(code, 1)
+        self.assertEqual(out.count("FAIL "), 4)
+
+    def test_needs_reference(self):
+        self.assertEqual(self.main("needs-reference")[0], 1)
+        self.append("binder/retired.toml", RETIRED)
+        self.assertEqual(self.main("needs-reference")[0], 0)
+
+
+BUILD = {"wasm": ROOT / "dist/ioquake3.wasm", "map": ROOT / "build/ioquake3.map",
+         "lib": ROOT / "build/rust/libidt3_binder.a"}
+REFERENCE = ROOT / "build/reference.map"
+
+
+@unittest.skipUnless(shutil.which("emnm") and all(p.exists() for p in BUILD.values()),
+                     "needs emsdk on PATH and the output of tools/build.sh")
+class RealArtifacts(Fixture):
+    """The same violations, against the real library, map and product."""
+
+    def setUp(self):
+        super().setUp()
+        for file in ("binder/seams.toml", "binder/retired.toml", "rust/wasm-imports.txt"):
+            self.copy(file)
+
+    def test_real_build(self):
+        self.ok(g.check_seams_declared, BUILD["lib"], "emnm")
+        self.ok(g.check_retired, BUILD["map"], REFERENCE)
+        self.ok(g.check_size, BUILD["wasm"])
+        self.ok(g.check_imports, BUILD["wasm"])
+
+    def test_undeclared_and_missing_seam(self):
+        exported, _ = g.library_symbols(BUILD["lib"], "emnm")
+        symbol = min(exported)
+        self.replace("binder/seams.toml", f'"{symbol}"', '"something_else"')
+        self.rejected(f"^{symbol} is exported but not(.|\n)*something_else is a c-to-rust",
+                      g.check_seams_declared, BUILD["lib"], "emnm")
+        self.rejected("something_else is not linked", g.check_retired, BUILD["map"], REFERENCE)
+
+    def test_size_over_budget(self):
+        size = BUILD["wasm"].stat().st_size
+        budget = g.Repo(self.root).policy["size"]["ioquake3.wasm"]
+        self.replace("rust/guardrails.toml", str(budget), str(size - 1))
+        self.rejected("ioquake3.wasm is .* 1 over", g.check_size, BUILD["wasm"])
+
+    def test_unlisted_import(self):
+        name = min(g.host_imports(BUILD["wasm"]))
+        self.replace("rust/wasm-imports.txt", f"\n{name}\n", "\n")
+        self.rejected(f"^{name} is imported", g.check_imports, BUILD["wasm"])
+
+    # Com_Init is C until the very end.
+    INIT = RETIRED.replace("VM_CallInterpreted", "Com_Init").replace("vm_interpreted", "common")
+
+    @unittest.skipUnless(REFERENCE.exists(), "needs tools/build-reference-map.sh")
+    def test_retired_but_still_linked(self):
+        for entry in (self.INIT, self.INIT.replace('symbol = "Com_Init"\n', "")):
+            self.append("binder/retired.toml", entry)
+            self.rejected("still linked", g.check_retired, BUILD["map"], REFERENCE)
+            self.copy("binder/retired.toml")
+
+    @unittest.skipUnless(REFERENCE.exists(), "needs tools/build-reference-map.sh")
+    def test_retired_but_never_there(self):
+        self.append("binder/retired.toml", self.INIT.replace("Com_Init", "Com_Nope"))
+        self.rejected("^Com_Nope .* is not in the reference build$",
+                      g.check_retired, BUILD["map"], REFERENCE)
+
+
+if __name__ == "__main__":
+    unittest.main()
