@@ -89,13 +89,26 @@ playback compare in the gate (`demo088-test1`).
 
 | Behavior | Status | Exercised by | Not exercised |
 |---|---|---|---|
-| World, player and weapon models, sky, lightmaps | PARTIAL | Demo screenshots, ten views of one map | Angles and maps the demo does not show |
+| World, curves, sky, lightmaps, vertex light | COMPARED | `renderer-scenes`: ten cameras in each pack map and a generated map; demo screenshots | Other maps; `r_vertexLight`, the sun, `r_fastsky` |
+| Player, weapon and item models (MD3): tags, skins, animation, levels of detail, view weapon, model without a world | COMPARED | `renderer-scenes` | The player's real skin: the pack has no picture of it, and then the body is invisible. Bodies in demo screenshots are not evidence |
 | Material scripts, marks, light grid, tags and bounds, picture files | COMPARED | `material-scripts`, `impact-marks`, `light-grid`, `model-tags`, `image-files` | Values and lookups, not drawing |
-| Fog, portals, mirrors, flares, `deformVertexes`, terrain | UNKNOWN | | Neither map has fog |
-| Effects: explosions, beams, sprites, trails, powerup shells | PARTIAL | Demo screenshots where one is in view; `bot-match` counts and hashes what is submitted | What is drawn for each |
+| Stages: `tcMod`, `tcGen`, `rgbGen`, `alphaGen`, `alphaFunc`, blending, animation, culling | PARTIAL | `renderer-scenes`: 24 materials at two times | Other combinations; `lightingSpecular`, `detail`, `polygonOffset`, `videoMap` |
+| Fog | COMPARED | `renderer-scenes`: from above and from inside, with a model and blended surfaces, in a generated map | Overlapping volumes, a camera that crosses the surface, marks and lights in fog |
+| Mirrors, portals | COMPARED | `renderer-scenes`: mirror; portal still, turned, spinning, out of range | Two in one view, portals on moving models, the bobbing camera |
+| `deformVertexes` | COMPARED | `renderer-scenes`: wave, bulge, move, normal, autosprite, autosprite2, text | `projectionShadow`; deforms on models |
+| Terrain (layers blended by vertex alpha) | COMPARED | `renderer-scenes`, a generated height field | Real terrain maps |
+| Flares | COMPARED: there are none | `renderer-scenes`: WebGL cannot read depth, so the C build turns `r_flares` off again | Flares that are drawn; only a build with another way to read depth would have them |
+| Effects: rail, lightning, 15 sprite materials, polygons, marks, dynamic lights, powerup shells | COMPARED | `renderer-scenes`, one time each, mostly with computed pictures because the pack lacks the real ones; `bot-match` counts and hashes what is submitted | The whole course of an effect, the real pictures, explosion models (not in the pack) |
+| `RT_BEAM` | PARTIAL | `renderer-scenes`: the C build shows nothing, and that is compared | Why, and whether it ever shows |
 | IQM and MDR models, skeletal animation | UNKNOWN | | |
-| HDR, shadows, normal and specular maps, SSAO | UNKNOWN | | Turned off in all checks |
+| HDR, shadows, normal and specular maps, SSAO, cube maps | UNKNOWN | | Turned off in all checks |
+| 2D drawing | PARTIAL | Demo (HUD), smoke (menu) | Stretched and raw pictures, fonts |
 | Resize, `vid_restart`, lost context | UNKNOWN | | |
+
+`renderer-scenes` compares pictures reduced to 64x48 with a recording of the C
+renderer, so faults of a few pixels pass. At the cutover run it with
+`--baseline-dist`, which compares in full size. Another machine or graphics
+driver has not been tried.
 
 ## Engine services
 
@@ -123,23 +136,20 @@ playback compare in the gate (`demo088-test1`).
 
 ## Next corpus slices, in order
 
-1. **Renderer scenes.** Fixed cameras over both maps, plus generated maps for
-   fog, portals, sky, deforms and each effect. Phase 6 ends in one cutover, and
-   ten demo pictures are not enough to judge it. Before 6.6 is called done.
-2. **Network schedule.** Delay, drop, reorder and duplicate loopback packets by
+1. **Network schedule.** Delay, drop, reorder and duplicate loopback packets by
    a seeded schedule, and require that the client converges. The engine's
    `cl_packetdelay`, `sv_packetdelay` and `net_dropsim` do not touch loopback;
    the hook in `NET_SendPacket` is the place. Before 7.2, with prediction misses.
-3. **More matches.** `oa_shouse` (lava, bobbing platforms), more seeds and
+2. **More matches.** `oa_shouse` (lava, bobbing platforms), more seeds and
    skills, then a CTF map in the pack for team modes. Before 7.1.
-4. **Server lifecycle.** Map change, restart, kick, vote, intermission,
+3. **Server lifecycle.** Map change, restart, kick, vote, intermission,
    several clients, several ticks per frame. Before 7.1.
-5. **Weapons, items, movement.** Scripted: each weapon, powerup and holdable
+4. **Weapons, items, movement.** Scripted: each weapon, powerup and holdable
    with cheats on, and maps with pads, water, ladders and doors.
-6. **Menus and settings.** All menus with keyboard and mouse, and a
+5. **Menus and settings.** All menus with keyboard and mouse, and a
    configuration written, read and compared. Before 8.1.
-7. **Cinematics**, from a generated `.roq`. Before 8.1.
-8. **Bot statistics.** Many seeds, so that a redesigned botlib can be judged by
+6. **Cinematics**, from a generated `.roq`. Before 8.1.
+7. **Bot statistics.** Many seeds, so that a redesigned botlib can be judged by
    how well it plays. Needed for 8.2, where no single match can be the same.
 
 An attempt that adds a check updates this file in the same commit.

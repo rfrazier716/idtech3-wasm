@@ -633,7 +633,9 @@ alongside 5.2 and 5.3 once `vfs` is in.
 - [ ] CI builds a second, non-shipped artifact with the Rust renderer and
       gates each slice on scenes that contain only finished features.
 - [ ] No other unshipped implementation exists at the same time.
-- [ ] Map and shader corpus with fixed cameras passes perceptually.
+- [ ] Map and shader corpus with fixed cameras passes perceptually. (The
+      corpus exists, recorded from C: `harness/oracles/renderer-scenes/`. At
+      the cutover run it with `--baseline-dist` too.)
 - [ ] `LerpTag`, `ModelBounds`, `MarkFragments`, `LightForPoint`, and
       `inPVS` return values to guests and are checked numerically.
 - [ ] One cutover at the `refexport_t` seam, after the full corpus
@@ -819,7 +821,10 @@ corpus comes before declaring further slices complete.
 
 - [x] 1. Live bot match with a deterministic ledger and fault detection
       (`harness/oracles/bot-match/`), and the coverage inventory.
-- [ ] 2. Renderer scenes, before the renderer cutover.
+- [x] 2. Renderer scenes, before the renderer cutover
+      (`harness/oracles/renderer-scenes/`): 55 fixed scenes through
+      `refexport_t`, on both pack maps and a generated one. IQM and MDR, HDR,
+      shadows, and resize are still `UNKNOWN`.
 - [ ] 3. Network schedule: loss, latency, prediction misses. Before 7.2.
 - [ ] 4. More matches and server lifecycle. Before 7.1.
 
