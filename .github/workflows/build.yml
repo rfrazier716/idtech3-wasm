@@ -1,6 +1,12 @@
 name: build
 on: [push, pull_request]
 jobs:
+  loop-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Eval loop, gate and profile accounting tests
+        run: python3 -m unittest discover loop/tests -v
   wasm:
     runs-on: ubuntu-24.04
     steps:

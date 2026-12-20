@@ -27,7 +27,7 @@ python3 -m unittest discover loop/tests -v
 ```
 
 `run-once` flags: `--no-push`, `--skip-build`, `--skip-smoke`,
-`--skip-seeded`, `--skip-measure`, `--allow-gate-changes`,
+`--skip-seeded`, `--skip-oracles`, `--skip-measure`, `--allow-gate-changes`,
 `--samples N` (progress is only measured at the baseline's sample
 count, 10). `resume` accepts the same evaluation/push flags plus
 `--attempt ID`, `--rerun-agent`, and `--abort`. Defaults in
@@ -206,6 +206,11 @@ In order, stop at first failure, every step recorded in the DB:
    tolerance of the previous main cannot add up unnoticed. The build is
    kept in gitignored `loop/.reference-dist/` and rebuilt from the
    pinned commit if missing.
+8. **oracles** — every merged slice oracle (`harness/oracles/*/`, commands
+   in its `oracle.json`), run from the baseline commit against the
+   candidate's build and sources. Oracles the candidate adds must pass
+   too. One without a valid `oracle.json` fails. The timeout is per
+   command; `--skip-oracles` turns the step off.
 
 After a pass, **measure-progress** runs the profile build and records
 the result. It never decides the outcome; if it fails, measured
@@ -217,7 +222,8 @@ progress is recorded as missing. `--skip-measure` turns it off.
   the baseline commit into `loop/.gate/trusted/` and run from there.
 - A diff touching `harness/`, `loop/`, `tools/profile.py`, or
   `tools/check-no-assets.sh` fails. Otherwise a looser gate could merge
-  and judge the next candidate. Exceptions: `harness/oracles/`,
+  and judge the next candidate. Exceptions: new slice directories in
+  `harness/oracles/` (a merged oracle may not be changed or deleted),
   `loop/attempts/`, and the two READMEs.
 - `--allow-gate-changes` (on `run-once`, `resume`, and `evaluate`) lets an
   operator run an attempt that is supposed to change the gate. The
@@ -294,13 +300,14 @@ never conflated (full rationale in `loop/progress.py`):
   executed instructions estimated as
   sum(entry_count x static instruction count) with frozen
   per-function weights from the profile wasm. Baseline frozen
-  2026-12-19: 39,744,828,076 estimated legacy executed instructions,
+  2026-12-20: 38,594,667,505 estimated legacy executed instructions,
   108,697,048 calls, seeded demo `demo088-test1` seed 1337,
-  10 samples, interpreter included. Two runs gave identical counts; two
-  further runs against the frozen file were identical again and
-  measured 0.000% progress. Largest entries: `huffman.c:increment`
-  28.8%, `COM_ParseExt` 24.2%, the QVM interpreter loop 17.8%,
-  `CL_CgameSystemCalls` 6.8%.
+  10 samples, interpreter included, harness JPEG encoding excluded. Two
+  runs gave identical counts. Largest entries: `huffman.c:increment`
+  29.7%, `COM_ParseExt` 24.9%, the QVM interpreter loop 18.3%,
+  `CL_CgameSystemCalls` 7.1%. The baseline before this one
+  (39,744,828,076) charged the harness's own screenshots to the engine;
+  the difference is exactly the 1,150,160,571 now listed as harness.
   Inlined functions have no standalone body and are excluded from
   the sum (their instructions are inside callers' weights;
   excluding avoids double counting), so call counts include
@@ -336,6 +343,10 @@ never conflated (full rationale in `loop/progress.py`):
     its mangled symbol names, unmangled exports by the prefixes
     `idt3_rs_` (ours) and `idt3_shim_` (shim). A build that contains
     Rust without counters is an error, not 0.
+  - *Harness*: the JPEG encoder only runs for the harness's screenshots,
+    so it is reported as `harness_jpeg` and left out of legacy and
+    progress. The list is `HARNESS` in `tools/profile.py`. Code shared
+    with the decoder stays charged, because textures use it.
   - *Interpreter loops*: one entry runs thousands of guest
     instructions, so they are charged per dispatch: the highest region
     counter in `VM_CallInterpreted` (the dispatch label) x the mean
@@ -343,6 +354,13 @@ never conflated (full rationale in `loop/progress.py`):
     inlined into `VM_Call`, which is why the entry-based metric missed
     it. A Rust interpreter is counted the same way if its loop is in
     `idt3_rs_vm_run`.
+
+  Measurement fails if a function that had counters in the baseline is
+  still linked but has none now: it would read as eliminated. When
+  several files have a static of the same name, the wasm does not say
+  whose body is left, so the check assumes the worst unless the file has
+  no counters left at all. It cannot see a function that was renamed or
+  fully inlined into its callers while losing its counters.
 
   Limits of the interpreter figure: it is an average, not weighted by
   which opcodes run, and slightly high because `VM_Call` contains more

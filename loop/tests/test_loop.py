@@ -183,6 +183,20 @@ LOOSE_PLAYBACK = STUB_PLAYBACK.replace("TOLERANCE = 1.0",
                                        "TOLERANCE = 1e9")
 
 
+# Checks the candidate's tree and build, as a slice oracle does.
+STUB_ORACLE = '''\
+import os
+import sys
+from pathlib import Path
+
+root = Path(os.path.abspath(__file__)).parents[3]
+sound = (root / "engine" / "sound").read_text()
+built = (Path(sys.argv[1]) / "ioquake3.wasm").exists()
+sys.exit(0 if sound == "boom" and built else 1)
+'''
+ORACLE_SPEC = json.dumps({"commands": [["{python}", "run.py", "{dist}"]]})
+
+
 class GateIntegrityTest(TempRepo):
     """A candidate cannot influence how it is judged."""
 
@@ -261,9 +275,64 @@ class GateIntegrityTest(TempRepo):
             ["git", "mv", "harness/playback.py", "moved.py"])
         self.assertEqual(outcome, "eval_failed")
 
-    def test_slice_oracle_can_be_added(self):
-        outcome, _ = self.attempt({"harness/oracles/vm/run.py": "x = 1\n"})
-        self.assertEqual(outcome, "merged")
+    def add_oracle(self):
+        """Merge an oracle: the engine's 'sound' must be 'boom'."""
+        outcome, steps = self.attempt({
+            "engine/sound": "boom", "harness/oracles/mixer/run.py":
+            STUB_ORACLE, "harness/oracles/mixer/oracle.json": ORACLE_SPEC})
+        self.assertEqual((outcome, steps["oracles"]), ("merged", "pass"))
+
+    def test_merged_oracle_judges_later_candidates(self):
+        self.add_oracle()
+        outcome, steps = self.attempt({"engine/value": "0.1"})
+        self.assertEqual((outcome, steps["oracles"]), ("merged", "pass"))
+        # The demo comparison cannot see this one: the silent mixer.
+        outcome, steps = self.attempt({"engine/sound": ""})
+        self.assertEqual(steps["seeded-compare"], "pass")
+        self.assertEqual(steps["oracles"], "fail")
+        self.assertEqual(outcome, "eval_failed")
+
+    def test_weakened_oracle_still_fails(self):
+        self.add_oracle()
+        run = "harness/oracles/mixer/run.py"
+        spec = "harness/oracles/mixer/oracle.json"
+        always_ok = json.dumps({"commands": [["true"]]})
+        for weakened in ({run: "x = 1\n"}, {spec: always_ok},
+                         # Would shadow the stdlib in the oracle.
+                         {"harness/oracles/mixer/os.py": "x = 1\n"}):
+            files = {"engine/sound": "", **weakened}
+            outcome, steps = self.attempt(files)
+            self.assertEqual(steps["gate-integrity"], "fail")
+            self.assertEqual(outcome, "eval_failed")
+            # With the operator's override the baseline's copy still judges.
+            outcome, steps = self.attempt(files, allow_gate_changes=True)
+            self.assertEqual(steps["gate-integrity"], "pass")
+            self.assertEqual(steps["oracles"], "fail")
+            self.assertEqual(outcome, "eval_failed")
+            # Weakening alone would let the next candidate through.
+            outcome, _ = self.attempt(weakened)
+            self.assertEqual(outcome, "eval_failed")
+
+    def test_deleted_oracle_still_fails(self):
+        self.add_oracle()
+        command = ["sh", "-c", "git rm -rq harness/oracles/mixer; "
+                   "printf '' > engine/sound"]
+        outcome, steps = self.run_agent(command)
+        self.assertEqual(steps["gate-integrity"], "fail")
+        outcome, steps = self.run_agent(command, allow_gate_changes=True)
+        self.assertEqual(steps["oracles"], "fail")
+        self.assertEqual(outcome, "eval_failed")
+
+    def test_new_oracle_must_run_and_pass(self):
+        run = "harness/oracles/vm/run.py"
+        spec = "harness/oracles/vm/oracle.json"
+        for files in ({run: "x = 1\n"},
+                      {run: "x = 1\n", spec: '{"commands": []}'},
+                      {run: "raise SystemExit(1)\n", spec: ORACLE_SPEC}):
+            outcome, steps = self.attempt(files)
+            self.assertEqual(steps["gate-integrity"], "pass")
+            self.assertEqual(steps["oracles"], "fail")
+            self.assertEqual(outcome, "eval_failed")
 
     def test_drift_fails_against_reference(self):
         outcome, _ = self.attempt({"engine/value": "0.8"})
@@ -405,6 +474,60 @@ class AccountingTest(unittest.TestCase):
         rep = self.account(baseline={"weights": self.WEIGHTS})
         self.assertEqual(rep["legacy_executed_instructions"], 4000)
         self.assertFalse(rep["interpreter_counted"])
+
+    def test_lost_counters_are_an_error(self):
+        # A C function that still runs but is no longer counted would
+        # read as eliminated.
+        base = {**self.baseline(), "instrumented": self.NAMES}
+
+        def account(instrumented, weights):
+            h = self.prof.name_hash
+            counts = {h(n): self.CALLS[n] for n in instrumented
+                      if n in self.CALLS}
+            return self.prof.account(counts, instrumented, weights, base)
+
+        account(self.NAMES, self.WEIGHTS)
+        without = [n for n in self.NAMES if n != "R_Draw"]
+        with self.assertRaisesRegex(SystemExit, "R_Draw"):
+            account(without, self.WEIGHTS)
+        # No longer linked: that is real progress.
+        rep = account(without, {"VM_Call": 600})
+        self.assertEqual(rep["legacy_executed_instructions"], 13000)
+
+    def test_lost_counters_with_shared_static_names(self):
+        base = {"instrumented": ["a.c:run", "a.c:init", "b.c:run"]}
+        lost = self.prof.lost_counters
+        both = {"run": 5, "run_12": 5, "init": 5}
+        self.assertEqual(lost(base, base["instrumented"], both), [])
+        self.assertEqual(lost(base, ["a.c:init", "b.c:run"], both),
+                         ["a.c:run"])
+        self.assertEqual(lost(base, ["b.c:run"], both),
+                         ["a.c:init", "a.c:run"])
+        # a.c was replaced; the remaining body is b.c's.
+        self.assertEqual(lost(base, ["b.c:run"], {"run": 5}), [])
+        # One body, but a.c is still built: do not guess.
+        self.assertEqual(lost(base, ["a.c:init", "b.c:run"],
+                              {"run": 5, "init": 5}), ["a.c:run"])
+
+    def test_harness_jpeg_is_not_engine_cost(self):
+        calls = {**self.CALLS, "jchuff.c:emit_bits_s": (50, 50)}
+        weights = {**self.WEIGHTS, "emit_bits_s": 10}
+        rep = self.account(calls, weights)
+        self.assertEqual(rep["legacy_executed_instructions"], 14000)
+        self.assertEqual(rep["harness_executed_instructions"], 500)
+        self.assertEqual(rep["harness_functions"], ["jchuff.c:emit_bits_s"])
+        self.assertNotIn("jchuff.c:emit_bits_s",
+                         [t["name"] for t in rep["top"]])
+        # A baseline that charged it must be compared like for like.
+        old = {**self.baseline(), "weights": weights}
+        self.assertEqual(self.account(calls, weights, old)
+                         ["legacy_executed_instructions"], 14500)
+        # Texture loading is engine work and stays charged.
+        for name in ("jdhuff.c:decode_mcu", "jpeg_idct_islow",
+                     "jpeg_read_header", "jmemmgr.c:alloc_small",
+                     "jpeg_alloc_quant_table", "R_LoadJPG",
+                     "huffman.c:increment", "jpeg_destroy"):
+            self.assertIsNone(self.prof.HARNESS.match(name), name)
 
     def test_misread_dump_is_rejected(self):
         # A wrong record stride gives repeatable counts for the wrong
@@ -1232,7 +1355,7 @@ class ResumeStateMachineTest(ResumeCrashFixture):
         steps = [e["step"] for e in detail["evaluations"]]
         self.assertEqual(steps,
                          ["forbidden-paths", "gate-integrity",
-                          "check-no-assets"])
+                          "check-no-assets", "oracles"])
         self.assertTrue(all(e["status"] == "pass"
                             for e in detail["evaluations"]))
         self.assertEqual(prog_count, 1)

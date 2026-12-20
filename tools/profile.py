@@ -48,6 +48,23 @@ DISPATCH_LOOPS = {"VM_CallInterpreted": "VM_Call",
                   "idt3_rs_vm_run": "idt3_rs_vm_run"}
 QVM_OPCODES = 60  # opcode_t in engine/code/qcommon/vm_local.h
 
+# The harness samples a JPEG screenshot every 30 frames. Encoding it is
+# harness work, so it is reported but not charged to the engine. Only
+# encoder code matches: the decoder (jd*.c) and the parts both share
+# (jcomapi.c, jmemmgr.c, jutils.c) also load textures and stay charged.
+HARNESS = re.compile(
+    r"j(c(?!omapi)\w+|fdct\w+|datadst)\.c:"
+    r"|tr_image_jpg\.c:(init_destination|empty_output_buffer"
+    r"|term_destination|jpegDest)$"
+    r"|(jpeg_(fdct_\w+|CreateCompress|(start|finish|destroy|abort)_compress"
+    r"|suppress_tables|write_\w+|set_(defaults|colorspace|quality"
+    r"|linear_quality)|default_(colorspace|qtables)|quality_scaling"
+    r"|add_quant_table|simple_progression|make_c_derived_tbl"
+    r"|gen_optimal_table|calc_jpeg_dimensions|(mem|stdio)_dest)"
+    r"|jinit_(c_\w+|compress_master|color_converter|downsampler"
+    r"|forward_dct|huff_encoder|arith_encoder|marker_writer)"
+    r"|RE_SaveJPG(ToBuffer)?|R_ScreenShotJPEG_f)$")
+
 # Runs every frame in any build of the engine, C or Rust host alike,
 # until the client host is replaced.
 ALWAYS_CALLED = ("Com_Frame",)
@@ -277,6 +294,44 @@ def dispatch_weights(weights) -> dict:
             if weights.get(holder)}
 
 
+def linked_bodies(weights):
+    """{source name: bodies in this wasm}. The linker renames statics
+    that share a name to 'name_123'."""
+    bodies = {}
+    for fn in weights:
+        base = re.sub(r"_\d+$", "", fn)
+        for name in {fn, base}:
+            bodies[name] = bodies.get(name, 0) + 1
+    return bodies
+
+
+def lost_counters(baseline, instrumented, weights):
+    """Functions instrumented in the baseline that have no counters now
+    although they are still linked. Their cost would silently read as 0,
+    which looks exactly like progress.
+
+    Several files may have a static of the same name, and the wasm does
+    not say which one a body came from. If a file has no counters left at
+    all, such a body is taken to belong to another file."""
+    now = set(instrumented)
+    bodies = linked_bodies(weights)
+    shared = {}
+    for name in {*now, *baseline["instrumented"]}:
+        shared.setdefault(bare(name), set()).add(name)
+    files_left = {n.split(":")[0] for n in now if ":" in n}
+    lost = []
+    for name in baseline["instrumented"]:
+        fn = bare(name)
+        if name in now or not bodies.get(fn):
+            continue
+        others = len(shared[fn] & now)
+        if others and bodies[fn] <= others \
+                and name.split(":")[0] not in files_left:
+            continue
+        lost.append(name)
+    return sorted(lost)
+
+
 def account(counts, instrumented, weights, baseline=None, top_n=20):
     """Executed-instruction estimate split by origin.
 
@@ -301,13 +356,23 @@ def account(counts, instrumented, weights, baseline=None, top_n=20):
         dispatch = ({} if base_dispatch is None
                     else {**dispatch, **base_dispatch})
 
+    # Same for baselines frozen before harness work was split out.
+    split_harness = baseline is None or "harness_functions" in baseline
+
+    if baseline and "instrumented" in baseline:
+        lost = lost_counters(baseline, instrumented, weights)
+        if lost:
+            raise SystemExit(
+                f"{len(lost)} functions are still linked but lost the "
+                "counters they had in the baseline; they would be reported "
+                f"as eliminated: {lost[:20]}")
     if (any(origin_of(n) == "ours" and w for n, w in weights.items())
             and not any(origin_of(bare(n)) == "ours"
                         for n in instrumented)):
         raise SystemExit("build contains Rust functions but none are "
                          "instrumented; ours would be reported as 0")
 
-    executed = {"legacy": 0, "ours": 0, "shim": 0}
+    executed = {"legacy": 0, "ours": 0, "shim": 0, "harness": 0}
     per_func, unfrozen = {}, []
     unknown = inlined = 0
     for h, (calls, peak) in counts.items():
@@ -317,10 +382,12 @@ def account(counts, instrumented, weights, baseline=None, top_n=20):
             continue
         fn = bare(name)
         origin = origin_of(fn)
+        if split_harness and HARNESS.match(name):
+            origin = "harness"
         units = calls
         if fn in dispatch:
             units, w = peak, dispatch[fn]
-        elif origin == "legacy" and fn in frozen:
+        elif origin in ("legacy", "harness") and fn in frozen:
             w = frozen[fn]
         elif fn in inlined_at_baseline:
             w = 0
@@ -343,6 +410,9 @@ def account(counts, instrumented, weights, baseline=None, top_n=20):
     return {"legacy_executed_instructions": legacy,
             "ours_executed_instructions": executed["ours"],
             "shim_executed_instructions": executed["shim"],
+            "harness_executed_instructions": executed["harness"],
+            "harness_functions": sorted(
+                n for n, e in per_func.items() if e["origin"] == "harness"),
             "total_calls": sum(c for c, _ in counts.values()),
             "inlined_calls": inlined,
             "unknown_calls": unknown,
@@ -409,6 +479,7 @@ def main():
         "legacy_instructions": rep["legacy_executed_instructions"],
         "ours_instructions": rep["ours_executed_instructions"],
         "shim_instructions": rep["shim_executed_instructions"],
+        "harness_instructions": rep["harness_executed_instructions"],
         "baseline_legacy_instructions": base_legacy,
         "baseline_total_instructions": base_legacy,
         "interpreter_counted": rep["interpreter_counted"],
@@ -422,6 +493,7 @@ def main():
           f"{rep['legacy_executed_instructions']:,} "
           f"ours={rep['ours_executed_instructions']:,} "
           f"shim={rep['shim_executed_instructions']:,} "
+          f"harness_jpeg={rep['harness_executed_instructions']:,} "
           f"calls={rep['total_calls']:,} "
           f"functions={rep['functions_called']} "
           f"inlined_calls={rep['inlined_calls']:,} "
@@ -443,6 +515,9 @@ def main():
             "demo": args.demo, "seed": args.seed, "samples": args.samples,
             "legacy_executed_instructions":
                 rep["legacy_executed_instructions"],
+            "harness_executed_instructions":
+                rep["harness_executed_instructions"],
+            "harness_functions": rep["harness_functions"],
             "total_calls": rep["total_calls"],
             "top": rep["top"],
             "dispatch_weights": rep["dispatch_weights"],
@@ -450,6 +525,7 @@ def main():
             "inlined": sorted({bare(n) for n in instrumented
                                if not weights.get(bare(n))}
                               - set(DISPATCH_LOOPS)),
+            "instrumented": sorted(set(instrumented)),
             "note": "Frozen baseline. Rebaseline only deliberately, "
                     "documented in commit message."}, indent=2))
         print(f"froze baseline -> {baseline_file}")

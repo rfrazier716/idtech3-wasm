@@ -82,13 +82,26 @@ not exercise:
 - Expected results come from the C implementation, recorded before it
   is removed.
 - It is shown to fail on a stub that does nothing.
-- It lives in `harness/oracles/<slice>/` and includes the command to
-  run it. No game assets.
+- It lives in `harness/oracles/<slice>/`. No game assets.
+- It has an `oracle.json` with the commands the gate runs, in order, in
+  the oracle's directory. All must exit 0:
+
+  ```json
+  {"commands": [["{python}", "check.py", "--dist", "{dist}", "--out", "{out}"]]}
+  ```
+
+  `{python}` is the harness Python, `{dist}` the candidate's build with
+  the harness pack, `{out}` a scratch directory. The gate runs a copy of
+  the oracle from the baseline commit, with the candidate's `engine/`,
+  `web/`, `rust/`, and `binder/` linked beside it, so paths relative to
+  the oracle's own file reach the candidate's sources.
 
 Name the oracle in the `oracle` field of `task.json`, or say why the
-demo is enough. The gate does not run these oracles yet
-(`docs/fix-plan.md`), so the attempt has to run them and report the
-result.
+demo is enough. The gate runs every merged oracle against every
+candidate, and any oracle the candidate adds. A merged oracle is gate
+code: an attempt cannot change it without `--allow-gate-changes`. The
+gate checks that an oracle passes, not that it is a good one, so the
+attempt still has to show that it fails on a stub.
 
 ## Running
 

@@ -11,6 +11,8 @@ Steps, in order, stop at first failure (rest recorded as skipped):
   smoke              harness/smoke.py menu boot
   seeded-compare     main's build vs the candidate build
   reference-compare  frozen all-C build vs the candidate build
+  oracles            merged slice oracles (harness/oracles/) and any the
+                     candidate adds, on the candidate build and tree
 
 Harness code and tolerances always come from the baseline commit, not
 the candidate's working tree. All dists share the pack snapshotted
@@ -264,6 +266,29 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
                              str(seeded_out / "candidate"))
         return code, out + diff
 
+    def s_oracles():
+        try:
+            oracles = gate.load_oracles(root, baseline_sha, trusted,
+                                        ev.get("allow_gate_changes", False))
+        except ValueError as e:
+            return 2, f"cannot run the slice oracles: {e}"
+        if not oracles:
+            return 0, "no slice oracles"
+        stage_candidate()
+        log = []
+        for name, commands in oracles:
+            values = {"{python}": _python(root), "{dist}": str(candidate),
+                      "{out}": str(log_dir / f"oracles-{attempt_id}" / name)}
+            for command in commands:
+                argv = [values.get(a, a) for a in command]
+                code, out, dur = _run(argv, trusted / gate.ORACLES / name,
+                                      timeout)
+                log.append(f"== {name}: {' '.join(command)} -> exit {code} "
+                           f"({dur:.0f}s)\n{out}")
+                if code != 0:
+                    return code, "\n".join(log)
+        return 0, "\n".join(log)
+
     def measure_progress():
         code, out = build_engine(root, timeout, "tools/build-profile.sh")
         if code != 0:
@@ -283,6 +308,8 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
     if ev.get("seeded_compare", True):
         step("seeded-compare", s_seeded)
         step("reference-compare", s_reference)
+    if ev.get("oracles", True):
+        step("oracles", s_oracles)
 
     passed = True
     for name, fn in steps:
