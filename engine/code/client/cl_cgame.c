@@ -41,6 +41,7 @@ extern	botlib_export_t	*botlib_export;
 // stable number, player health/team/score from ps stats/persistant
 // (STAT_HEALTH=0, STAT_ARMOR=3, PERS_SCORE=0, PERS_TEAM=3).
 static int harnessFrame;
+extern intptr_t Harness_MatchCgameTrap( intptr_t *args ); // idtech3-wasm: bot-match ledger
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 // idtech3-wasm: harness UI reads rendered demo frame count.
@@ -829,7 +830,7 @@ void CL_InitCGame( void ) {
 			interpret = VMI_COMPILED;
 	}
 
-	cgvm = VM_Create( "cgame", CL_CgameSystemCalls, interpret );
+	cgvm = VM_Create( "cgame", Harness_MatchCgameTrap /* idtech3-wasm: calls CL_CgameSystemCalls */, interpret );
 	if ( !cgvm ) {
 		Com_Error( ERR_DROP, "VM_Create on cgame failed" );
 	}

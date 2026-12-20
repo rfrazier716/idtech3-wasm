@@ -61,6 +61,15 @@ The seeded demo exercises only part of the engine. A green comparison
 says nothing about code it never reaches, or whose output it never
 looks at:
 
+[coverage.md](coverage.md) lists every behavior with the check that
+exercises it, or `UNKNOWN`.
+
+**Two numbers.** The progress metric ("percent eliminated") is measured on the
+demo: the share of the legacy instructions *of that playback* that no longer
+run in C. Corpus coverage is which behaviors any check observes. Report the
+first always as "on the seeded demo", never as a share of the game, and never
+treat code as dead because the demo does not run it.
+
 | Path | Why the seeded demo misses it |
 |---|---|
 | Server and game QVM | Demo playback runs no server; snapshots are read from the file |
@@ -196,9 +205,18 @@ Remaining nondeterminism (not yet pinned):
 - Float ordering across compilers/architectures, hash iteration
   order, and uninitialized reads: same-build runs are identical;
   cross-build equivalence relies on the tolerance diff, by design.
-- Live input/network playback: seeded playback currently covers
-  demo streams. Recorded usercmd/network ledgers from a real
-  match are the next stream to add.
+- Live play: `harness/oracles/bot-match/` pins a live match with bots and a
+  scripted player, and records every usercmd. Replaying recorded usercmds
+  into a server, and a schedule of late or lost packets, do not exist yet.
+
+## Live bot match
+
+`harness/oracles/bot-match/` plays two minutes with server, bots and client and
+writes the ledger in `engine/code/server/sv_harness.c` (`+set harness_match
+<ticks>`, off in normal play). What is pinned and recorded, and what the four
+injected faults show, is in its README. Hashes in that ledger are for finding
+the first difference between runs, not a definition of equivalence: the golden
+match it is compared with has only values, within tolerance.
 
 ## Content packs for tests
 

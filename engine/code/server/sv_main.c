@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
+#include "sv_harness.h" // idtech3-wasm
 
 #ifdef USE_VOIP
 cvar_t *sv_voip;
@@ -1147,6 +1148,7 @@ void SV_Frame( int msec ) {
 
 		// let everything in the world think and move
 		VM_Call (gvm, GAME_RUN_FRAME, sv.time);
+		Harness_MatchTick(); // idtech3-wasm: bot-match ledger, off in normal play
 	}
 
 	if ( com_speeds->integer ) {

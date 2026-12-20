@@ -55,3 +55,9 @@ extern int botDeveloper;					//true if developer is on
 //
 int Sys_MilliSeconds(void);
 
+// idtech3-wasm: botlib draws random numbers through BotLib_Rand, which is rand()
+// except in a harness match (server/sv_harness.c), where bots have their own stream
+int BotLib_Rand(void);
+#undef random
+#define random()	((BotLib_Rand() & 0x7fff) / ((float)0x7fff))
+
