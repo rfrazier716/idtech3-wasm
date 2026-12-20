@@ -9,12 +9,62 @@
 #               event that ends it
 #   removed_by  the fix-plan slice that deletes it. That slice is not done
 #               while the entry exists.
-#
-# There are no rust-to-c entries: libidt3_binder.a imports no C function.
 
 [[seam]]
-symbol = "idt3_rs_link_probe"
+symbol = "idt3_rs_vm_load"
 direction = "c-to-rust"
-callers = ["engine/code/qcommon/common.c (Com_Init)"]
-pointers = []
-removed_by = "4.1 QVM runtime"
+callers = ["engine/code/qcommon/vm_rust.c (idt3_shim_vm_load)"]
+pointers = [
+    { name = "code", owner = "C, the .qvm file buffer", lifetime = "call" },
+    { name = "error", owner = "C caller's frame", lifetime = "call" },
+    { name = "returned program", owner = "Rust; C keeps it opaque in vm_t.program", lifetime = "idt3_rs_vm_free" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_vm_free"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/vm_rust.c (VM_FreeProgram, from VM_Free)"]
+pointers = [{ name = "program", owner = "Rust", lifetime = "ends with this call" }]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_vm_enter"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/vm_rust.c (idt3_shim_vm_call)"]
+pointers = [
+    { name = "activation", owner = "C caller's frame, opaque to C", lifetime = "call" },
+    { name = "data", owner = "C, guest memory on the hunk (vm_t.dataBase)", lifetime = "call" },
+    { name = "args", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_vm_run"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/vm_rust.c (idt3_shim_vm_call)"]
+pointers = [
+    { name = "program", owner = "Rust", lifetime = "call" },
+    { name = "activation", owner = "C caller's frame, opaque to C", lifetime = "call" },
+    { name = "data", owner = "C, guest memory on the hunk (vm_t.dataBase)", lifetime = "call" },
+    { name = "answer", owner = "C caller's frame, may be null", lifetime = "call" },
+    { name = "exit", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# Rust allocates from the C heap while both share one linear memory. Neither
+# function can raise an error or call back.
+
+[[seam]]
+symbol = "malloc"
+direction = "rust-to-c"
+callers = ["binder/src/heap.rs"]
+pointers = [{ name = "returned block", owner = "Rust", lifetime = "free" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "free"
+direction = "rust-to-c"
+callers = ["binder/src/heap.rs"]
+pointers = [{ name = "block", owner = "Rust", lifetime = "ends with this call" }]
+removed_by = "9 Emscripten removal"

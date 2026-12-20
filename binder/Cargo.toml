@@ -11,6 +11,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../rust/abi" }
+qvm = { package = "idt3-qvm", path = "../rust/qvm" }
 
 [profile.dev]
 panic = "abort"

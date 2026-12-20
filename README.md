@@ -47,19 +47,20 @@ validation harness. Verified 2026-12-19, locally and in CI:
   snapshots, 4,208 sound events), **0 ledger differences**, all 20
   screenshot pairs identical (mean|diff| 0.000).
 
-- Rust toolchain: a Rust static library links into the C engine's
-  Wasm module and is called from it. It replaces no behavior yet.
-- First Rust crates: `rust/abi` (QVM ABI types) and `rust/qvm`
-  (the instruction set; no interpreter yet).
+- **First behavior in Rust: the QVM runtime.** `rust/qvm` verifies and runs
+  the game, cgame, and ui guests; the C interpreter is no longer linked.
+  Transcripts recorded from the C build replay exactly, down to guest
+  memory. It eliminates 18.3% of the legacy engine's executed instructions
+  on the seeded demo (`harness/oracles/qvm-runtime/`).
+- Rust is a static library linked into the C engine's Wasm module, behind a
+  thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no
   globals or unsafe code outside the boundary, declared C/Rust crossings,
   approved and banned crates, size budget, host imports
   (`tools/check-rust-guardrails.py`). `tools/check-review-triggers.py`
   flags symptoms of a 1:1 port for review.
 
-Next: Phase 4 of the fix plan, Rust substitution starting with the
-QVM runtime (interpreter suspending on each trap, replaying the
-recorded trap transcripts), then the snapshot codec. See
+Next: the snapshot codec (Phase 4.2 of the fix plan). See
 [docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
 the decisions behind it: [docs/fix-plan.md](docs/fix-plan.md), based on
 [an architecture proposal](docs/architecture-proposal-claude-opus.md).

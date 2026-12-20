@@ -336,13 +336,13 @@ to. `abi::EntityNum` already takes its capacity at run time, default 1024.
 
 - [x] All FFI is in `binder/` (and `host-web`). C calls Rust; unavoidable
       calls the other way are listed in the manifest.
-- [ ] `longjmp` never crosses a Rust frame. Rust returns a status and a C
+- [x] `longjmp` never crosses a Rust frame. Rust returns a status and a C
       shim raises the error afterwards. Panics abort.
-- [ ] Pointers are valid only during the call, except for listed cases
+- [x] Pointers are valid only during the call, except for listed cases
       with a stated owner and lifetime.
-- [ ] Layouts are asserted on both sides (`offset_of!`, `_Static_assert`).
-- [ ] No runtime switch between C and Rust in the product.
-- [ ] Where practical the binder exports the existing C symbol and the C
+- [x] Layouts are asserted on both sides (`offset_of!`, `_Static_assert`).
+- [x] No runtime switch between C and Rust in the product.
+- [x] Where practical the binder exports the existing C symbol and the C
       file leaves the CMake source list, so callers stay untouched.
 - [x] `binder/seams.toml` lists every crossing and the slice that removes
       it. A slice is not done while a seam it should remove exists.
@@ -356,13 +356,13 @@ Evidence, 2026-12-20. The rules are written down in
 | Search for `extern "C"`, `no_mangle`, `unsafe` in `rust/` and `binder/` sources | Only the probe in `binder/`; `abi` and `qvm` forbid unsafe code |
 | Release build of the binder with `panic = "unwind"` | Does not compile |
 
-Not ticked, because the only crossing passes one integer each way:
-
-- `longjmp`: no Rust function reports an error yet, so the status and C
-  shim pattern is untested. The "panics abort" half is verified above.
-- Pointers and layouts: no pointer or struct crosses, so there are no
-  layout assertions on either side.
-- No runtime switch, and reuse of the C symbol: no C has been replaced.
+The other five were ticked with 4.1 (2026-12-20), the first slice they apply
+to: faults and traps are return values and the C shim raises the error; the
+one pointer that outlives a call, the decoded program, is in `seams.toml`
+with its owner; sizes are asserted in `guest.rs` and `vm_rust.h`; the product
+contains only the Rust runtime. `vm_interpreted.c` left the CMake list. Its
+symbol names were not reused, because C has to own the loop that calls trap
+handlers.
 
 ### 3.4 CI checks
 
@@ -494,22 +494,51 @@ expected results recorded from C, and fails on a do-nothing stub.
 
 **4.1 QVM runtime** (order 1)
 
-- [ ] Transcripts from 2.3 replay exactly for game, cgame, and ui,
+- [x] Transcripts from 2.3 replay exactly for game, cgame, and ui,
       including guest memory writes.
-- [ ] The interpreter **suspends on each trap** and is resumed with the
+- [x] The interpreter **suspends on each trap** and is resumed with the
       result. No Rust frame is live while a C trap handler runs.
-- [ ] Nested entry works (`BOTLIB_USER_COMMAND` reaches
+- [x] Nested entry works (`BOTLIB_USER_COMMAND` reaches
       `GAME_CLIENT_THINK` in the same VM).
-- [ ] An error raised during a trap abandons the activation cleanly, and
+- [x] An error raised during a trap abandons the activation cleanly, and
       a surviving VM's activation depth is reset. Tested directly.
-- [ ] Bytecode is verified at load; runtime faults are values, not
+- [x] Bytecode is verified at load; runtime faults are values, not
       undefined behavior.
-- [ ] `OP_CVFI` rounds, as recorded in 2.4.
-- [ ] `qvm` starts with no `unsafe`. If bounds checks prove costly,
+- [x] `OP_CVFI` rounds, as recorded in 2.4.
+- [x] `qvm` starts with no `unsafe`. If bounds checks prove costly,
       `unsafe` is allowed in its memory module only, with the benchmark
       in the commit.
-- [ ] The metric shows the interpreter's share moving from legacy to
+- [x] The metric shows the interpreter's share moving from legacy to
       ours, and the dispatch count for the Rust loop is checked.
+
+Evidence, 2026-12-20. Code: `rust/qvm`, `binder/src/guest.rs`,
+`engine/code/qcommon/vm_rust.c`. Oracle:
+[harness/oracles/qvm-runtime/](../harness/oracles/qvm-runtime/README.md).
+
+| Check | Result |
+|---|---|
+| Transcripts recorded from the all-C build, replayed into Rust | ui 7,158 traps, cgame 36,398, game 25,922: every number, argument, and return equal, and the hash of final guest memory |
+| Transcripts recorded from the Rust build, compared with those from C | ui and game byte-identical. cgame differs only in the 15 returns of `CG_MEMORY_REMAINING` (below) |
+| Synthetic guests on C and Rust side by side | 18,597 cases, 0 differences in result, traps, error text, or guest memory; each of 56 exchanged opcodes is noticed |
+| Nested entry | 28 in the game transcript (`BOTLIB_USER_COMMAND`), 37 in cgame |
+| Error during a trap, three calls deep | Call depth and program stack are reset by the engine's own `VM_Forced_Unload_Done`, and the guest then runs normally |
+| Seeded compare with main, 10 samples | 0 differences, screenshots identical |
+| Progress metric | 18.334% of legacy eliminated; the Rust loop counts 136,068,614 dispatches, exactly as many as C, at 66 instructions each (C: 52) |
+| Speed, no unsafe code | Guest-only loop 15% slower than C (median of 7). Transcript replays, run once each: cgame 173 ms against 213 ms in C, ui and game about equal. Node, one machine; frame time in the browser was not measured |
+| Wasm size | 2,351,265 to 2,356,115 bytes |
+
+What changed for guests and hosts:
+
+- Decoded code moved from the hunk to the C heap, so `CG_MEMORY_REMAINING`
+  reports about 3.8 MB more free. Stock cgame compares it with 4 MB to decide
+  whether to defer loading player models.
+- Malformed bytecode and stack accesses that were undefined behavior in C are
+  refused or fault ([qvm-opcodes.md](qvm-opcodes.md), section 4).
+
+Limits: reading the file, the header, and the data segment is still C
+(`VM_LoadQVM`), because the guest's memory is allocated on the hunk and C uses
+it directly until 7.1. rustc's LLVM IR needed a second adjustment for the
+profile build (alias scopes, see `binder/build.sh`).
 
 **4.2 Snapshot codec, read and write** (order 2)
 

@@ -181,6 +181,9 @@ struct vm_s {
 	int			breakFunction;		// increment breakCount on function entry to this
 	int			breakCount;
 
+	void		*program;			// idtech3-wasm: Rust qvm::Program, freed by destroy
+	int			fileLength;			// idtech3-wasm: of the .qvm, to check the header against
+
 	byte		*jumpTableTargets;
 	int			numJumpTableTargets;
 };

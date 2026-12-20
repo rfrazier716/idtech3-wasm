@@ -9,5 +9,14 @@
 #   symbol   C function or variable. Omit it to retire the whole file
 #   slice    the fix-plan slice that replaced it
 #   oracle   the directory in harness/oracles/ that covers the replacement
-#
-# Empty: no C has been replaced yet.
+
+[[retired]]
+source = "engine/code/qcommon/vm_interpreted.c"
+slice = "4.1 QVM runtime"
+oracle = "qvm-runtime"
+
+[[retired]]
+source = "engine/code/qcommon/vm.c"
+symbol = "VM_BlockCopy"
+slice = "4.1 QVM runtime"
+oracle = "qvm-runtime"
