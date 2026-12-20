@@ -4,11 +4,7 @@ include(utils/add_git_dependency)
 include(utils/disable_warnings)
 
 set(COMMON_SOURCES
-    ${SOURCE_DIR}/qcommon/cm_load.c
-    ${SOURCE_DIR}/qcommon/cm_patch.c
-    ${SOURCE_DIR}/qcommon/cm_polylib.c
-    ${SOURCE_DIR}/qcommon/cm_test.c
-    ${SOURCE_DIR}/qcommon/cm_trace.c
+    ${SOURCE_DIR}/qcommon/cm_rust.c # idtech3-wasm: replaces cm_load.c, cm_patch.c, cm_polylib.c, cm_test.c, cm_trace.c
     ${SOURCE_DIR}/qcommon/cmd.c
     ${SOURCE_DIR}/qcommon/common.c
     ${SOURCE_DIR}/qcommon/cvar.c

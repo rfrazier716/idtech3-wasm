@@ -521,6 +521,221 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# BSP collision and visibility. C owns the opaque World pointer until server,
+# client, and renderer callers move to Rust.
+
+[[seam]]
+symbol = "idt3_rs_cm_new"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (EnsureWorld)"]
+pointers = [
+    { name = "returned world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_load"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_LoadMap)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "data", owner = "C, FS_ReadFile buffer", lifetime = "call" },
+    { name = "error", owner = "C caller", lifetime = "call" },
+    { name = "oddities", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_clear"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_LoadMap, CM_ClearMap)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_counts"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_NumClusters, CM_NumInlineModels)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "clusters", owner = "C caller, may be null", lifetime = "call" },
+    { name = "submodels", owner = "C caller, may be null", lifetime = "call" },
+    { name = "areas", owner = "C caller, may be null", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_inline_model"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_InlineModel)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "error", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_temp_box"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_TempBoxModel)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "mins", owner = "C caller", lifetime = "call" },
+    { name = "maxs", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_model_bounds"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_ModelBounds)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "mins", owner = "C caller", lifetime = "call" },
+    { name = "maxs", owner = "C caller", lifetime = "call" },
+    { name = "error", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_entity_string"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_EntityString)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "returned text", owner = "Rust, owned by World", lifetime = "until next idt3_rs_cm_load or idt3_rs_cm_clear" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_cluster_pvs"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_ClusterPVS)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "returned row", owner = "Rust, owned by World", lifetime = "until next idt3_rs_cm_load or idt3_rs_cm_clear" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_leaf_info"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_LeafCluster, CM_LeafArea)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "error", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_point_leaf"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_PointLeafnum)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "point", owner = "C caller", lifetime = "call" },
+    { name = "effort", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_box_leafnums"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_BoxLeafnums)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "mins", owner = "C caller", lifetime = "call" },
+    { name = "maxs", owner = "C caller", lifetime = "call" },
+    { name = "list", owner = "C caller", lifetime = "call" },
+    { name = "last_leaf", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_point_contents"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_PointContents, CM_TransformedPointContents)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "point", owner = "C caller", lifetime = "call" },
+    { name = "origin", owner = "C caller, may be null", lifetime = "call" },
+    { name = "axes", owner = "C caller, may be null", lifetime = "call" },
+    { name = "effort", owner = "C caller", lifetime = "call" },
+    { name = "error", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_trace"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_BoxTrace, CM_TransformedBoxTrace)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "start", owner = "C caller", lifetime = "call" },
+    { name = "end", owner = "C caller", lifetime = "call" },
+    { name = "mins", owner = "C caller, may be null", lifetime = "call" },
+    { name = "maxs", owner = "C caller, may be null", lifetime = "call" },
+    { name = "origin", owner = "C caller, may be null", lifetime = "call" },
+    { name = "axes", owner = "C caller, may be null", lifetime = "call" },
+    { name = "rules", owner = "C caller", lifetime = "call" },
+    { name = "out_trace", owner = "C caller", lifetime = "call" },
+    { name = "effort", owner = "C caller", lifetime = "call" },
+    { name = "error", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_adjust_area_portal"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_AdjustAreaPortalState)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "error", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_areas_connected"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_AreasConnected)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "error", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_write_area_bits"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_WriteAreaBits)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "buffer", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_debug_surface_build"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_DrawDebugSurface)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "chopped_warnings", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_cm_debug_surface_poly"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_DrawDebugSurface)"]
+pointers = [
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
+    { name = "poly", owner = "C caller; poly.points borrows World::debug_surface", lifetime = "until next idt3_rs_cm_debug_surface_build, idt3_rs_cm_load, or idt3_rs_cm_clear" },
+]
+removed_by = "7.2 Client host and network channel"
+
 # Rust allocates from the C heap while both share one linear memory. No
 # function here can raise an error or call back.
 

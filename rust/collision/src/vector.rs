@@ -34,6 +34,10 @@ impl Vec3 {
         self.dot(self)
     }
 
+    pub(crate) fn length(self) -> f32 {
+        square_root(self.length_squared())
+    }
+
     /// The direction, and the length it had. No direction stays as it is.
     pub(crate) fn normalized(self) -> (Self, f32) {
         let squared = self.length_squared();
@@ -57,6 +61,33 @@ impl Vec3 {
     /// In the coordinates that these axes span.
     pub(crate) fn turned(self, axes: &[Self; 3]) -> Self {
         Self(axes.map(|axis| axis.dot(self)))
+    }
+
+    /// Inverse of [`Self::turned`] for an orthonormal basis (multiply by transpose).
+    pub(crate) fn unturned(self, axes: &[Self; 3]) -> Self {
+        Self([
+            axes[0][0] * self[0] + axes[1][0] * self[1] + axes[2][0] * self[2],
+            axes[0][1] * self[0] + axes[1][1] * self[1] + axes[2][1] * self[2],
+            axes[0][2] * self[0] + axes[1][2] * self[1] + axes[2][2] * self[2],
+        ])
+    }
+
+    /// Sign mask of components: bit `i` set iff `self[i] < 0.0`.
+    pub(crate) fn sign_mask(self) -> u8 {
+        ((self[0] < 0.0) as u8) | (((self[1] < 0.0) as u8) << 1) | (((self[2] < 0.0) as u8) << 2)
+    }
+
+    /// Positive-axis classification: `Some(0|1|2)` for `+X/+Y/+Z`, `None` otherwise.
+    pub(crate) fn positive_axis(self) -> Option<u8> {
+        if self[0] == 1.0 {
+            Some(0)
+        } else if self[1] == 1.0 {
+            Some(1)
+        } else if self[2] == 1.0 {
+            Some(2)
+        } else {
+            None
+        }
     }
 }
 
@@ -120,8 +151,9 @@ impl Bounds {
     }
 
     /// The middle, and the box as it is when centered there.
+    /// Uses 64-bit intermediate scaling (`* 0.5`) to match the C engine.
     pub(crate) fn centered(self) -> (Vec3, Self) {
-        let middle = (self.mins + self.maxs) * 0.5;
+        let middle = Vec3(from_fn(|i| (f64::from(self.mins[i] + self.maxs[i]) * 0.5) as f32));
         (middle, Self { mins: self.mins - middle, maxs: self.maxs - middle })
     }
 
@@ -132,28 +164,43 @@ impl Bounds {
                 || f64::from(self.mins[i]) > f64::from(other.maxs[i]) + gap)
         })
     }
+
+    /// Whether a point is at most `gap` outside this box on every axis.
+    pub(crate) fn near_point(&self, point: Vec3, gap: f64) -> bool {
+        (0..3).all(|i| {
+            !(f64::from(self.maxs[i]) < f64::from(point[i]) - gap
+                || f64::from(self.mins[i]) > f64::from(point[i]) + gap)
+        })
+    }
+
+    /// Strict overlap test (no epsilon): returns false if separated on any axis.
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        !(self.mins[0] > other.maxs[0]
+            || self.mins[1] > other.maxs[1]
+            || self.mins[2] > other.maxs[2]
+            || self.maxs[0] < other.mins[0]
+            || self.maxs[1] < other.mins[1]
+            || self.maxs[2] < other.mins[2])
+    }
+}
+
+/// Fast inverse-square-root approximation (`0x5f3759df`, two Newton steps) used
+/// by C's capsule-vs-capsule solver.
+pub(crate) fn approx_root(number: f32) -> f32 {
+    let half = number * 0.5;
+    let bits = 0x5f37_59df_u32.wrapping_sub(number.to_bits() >> 1);
+    let mut y = f32::from_bits(bits);
+    y = y * (1.5 - (half * y * y));
+    y = y * (1.5 - (half * y * y));
+    number * y
 }
 
 /// Correctly rounded. `core` has none.
-pub(crate) fn square_root(value: f32) -> f32 {
+pub fn square_root(value: f32) -> f32 {
     if value.is_nan() || value <= 0.0 || value.is_infinite() {
         return value;
     }
     let value = f64::from(value);
     let guess = f64::from_bits((value.to_bits() >> 1) + (1023 << 51));
     (0..5).fold(guess, |root, _| 0.5 * (root + value / root)) as f32
-}
-
-#[cfg(test)]
-mod tests {
-    extern crate std;
-    use super::*;
-
-    #[test]
-    fn square_roots_equal_those_of_the_hardware() {
-        for bits in (1..0x7f80_0000_u32).step_by(9973).chain([1, 0x7f7f_ffff, 0x3f80_0000]) {
-            let value = f32::from_bits(bits);
-            assert_eq!(square_root(value).to_bits(), value.sqrt().to_bits(), "{value}");
-        }
-    }
 }

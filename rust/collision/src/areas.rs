@@ -60,14 +60,17 @@ impl Areas {
         }
     }
 
-    /// Sets the bit of every area in the group of `area`, and leaves the
-    /// others as they are.
-    pub fn mark_group(&self, area: usize, bits: &mut [u8]) {
-        let Some(wanted) = self.groups.get(area) else { return };
-        for (i, _) in self.groups.iter().enumerate().filter(|(_, group)| *group == wanted) {
-            if let Some(byte) = bits.get_mut(i / 8) {
-                *byte |= 1 << (i % 8);
-            }
-        }
+    /// Every area index in the same connected group as `area`.
+    pub fn group_members(&self, area: usize) -> impl Iterator<Item = usize> + '_ {
+        let wanted = self.groups.get(area).copied();
+        self.groups
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, &group)| (Some(group) == wanted).then_some(i))
+    }
+
+    /// Number of bytes needed to hold one bit per area.
+    pub fn bitset_bytes(&self) -> usize {
+        self.groups.len().div_ceil(8)
     }
 }

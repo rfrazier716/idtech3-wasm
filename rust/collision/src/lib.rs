@@ -15,19 +15,21 @@ extern crate alloc;
 
 mod areas;
 mod capsule;
-mod curve;
+mod grid;
 mod load;
 mod map;
-mod mover;
-mod outline;
 mod patch;
 mod polygon;
 mod space;
-mod tree;
+mod sweep;
 mod vector;
 
+pub use grid::GridError;
 pub use load::LoadError;
-pub use outline::Outline;
-pub use patch::Oddity;
-pub use space::{BOX, CAPSULE, Effort, Pose, Rules, Space, Sweep, Touched, Trace, TracePlane};
-pub use vector::{Bounds, Vec3};
+pub use map::{BOX, CAPSULE, CONTENTS_BODY, MapPlane, TempShape};
+pub use patch::{DebugPoly, DebugSurface, Oddity, PatchError};
+pub use space::{AreaError, HandleError, IndexError, LoadReport, Space};
+pub use sweep::{
+    DebugHit, Effort, Pose, Rules, Scratch, Sweep, SweepOutcome, Touched, Trace, TracePlane,
+};
+pub use vector::{Bounds, Vec3, square_root};

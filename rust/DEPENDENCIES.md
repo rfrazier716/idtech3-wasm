@@ -6,10 +6,10 @@ transitive, has a row here with its exact version.
 directions, and rejects a row with an empty cell. Whether a cell is true is
 for the review of the commit that adds it.
 
-**There are none.**
-
 | Crate | Version | Why it is hard to write | Wasm without JS | Measured size | Transitive dependencies | License |
 |---|---|---|---|---|---|---|
+| `miniz_oxide` | `0.9.1` | Hardened DEFLATE inflate for `.pk3` zip entries (`rust/vfs`) | `no_std`; builds for `wasm32-unknown-unknown`, 0 new host imports | +18,008 bytes on `dist/ioquake3.wasm` (`2,349,475` -> `2,367,483` with `rust/vfs` replacing `unzip.c`/`ioapi.c`/zlib in Phase 5.1) | `adler2` 2.0.1 | MIT OR Zlib OR Apache-2.0 |
+| `adler2` | `2.0.1` | Adler-32 checksum required by `miniz_oxide` | `no_std`; builds for `wasm32-unknown-unknown`, 0 new host imports | Included in `miniz_oxide` measurement above | none | 0BSD OR MIT OR Apache-2.0 |
 
 ## Accepting a crate
 
