@@ -17,10 +17,23 @@ name = "idt3-binder"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
+ "idt3-collision",
+ "idt3-formats",
  "idt3-netcode",
  "idt3-qvm",
  "idt3-vfs",
 ]
+
+[[package]]
+name = "idt3-collision"
+version = "0.0.0"
+dependencies = [
+ "idt3-formats",
+]
+
+[[package]]
+name = "idt3-formats"
+version = "0.0.0"
 
 [[package]]
 name = "idt3-netcode"

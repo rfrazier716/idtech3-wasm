@@ -67,3 +67,28 @@ oracle = "pk3-files"
 source = "engine/code/thirdparty/zlib-1.3.1/crc32.c"
 slice = "5.1 pk3 lookup and reads"
 oracle = "pk3-files"
+
+[[retired]]
+source = "engine/code/qcommon/cm_load.c"
+slice = "5.2 Collision and visibility"
+oracle = "collision"
+
+[[retired]]
+source = "engine/code/qcommon/cm_patch.c"
+slice = "5.2 Collision and visibility"
+oracle = "collision"
+
+[[retired]]
+source = "engine/code/qcommon/cm_polylib.c"
+slice = "5.2 Collision and visibility"
+oracle = "collision"
+
+[[retired]]
+source = "engine/code/qcommon/cm_test.c"
+slice = "5.2 Collision and visibility"
+oracle = "collision"
+
+[[retired]]
+source = "engine/code/qcommon/cm_trace.c"
+slice = "5.2 Collision and visibility"
+oracle = "collision"

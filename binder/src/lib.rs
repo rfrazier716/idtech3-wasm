@@ -6,6 +6,7 @@
 
 extern crate alloc;
 
+mod collision;
 mod guest;
 mod heap;
 mod message;
