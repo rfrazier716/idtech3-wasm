@@ -2,14 +2,10 @@ include_guard(GLOBAL)
 
 set(RENDERER_COMMON_SOURCES
     ${SOURCE_DIR}/renderercommon/tr_font.c
-    ${SOURCE_DIR}/renderercommon/tr_image_bmp.c
     ${SOURCE_DIR}/renderercommon/tr_image_jpg.c
-    ${SOURCE_DIR}/renderercommon/tr_image_pcx.c
-    ${SOURCE_DIR}/renderercommon/tr_image_png.c
     ${SOURCE_DIR}/renderercommon/tr_image_pvr.c
-    ${SOURCE_DIR}/renderercommon/tr_image_tga.c
+    ${SOURCE_DIR}/renderercommon/tr_image_rust.c # idtech3-wasm: replaces tr_image_bmp.c, tr_image_pcx.c, tr_image_png.c, tr_image_tga.c, puff.c
     ${SOURCE_DIR}/renderercommon/tr_noise.c
-    ${SOURCE_DIR}/renderercommon/puff.c
 )
 
 set(SDL_RENDERER_SOURCES

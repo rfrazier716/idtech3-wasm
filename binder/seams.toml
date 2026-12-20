@@ -1209,6 +1209,26 @@ pointers = [
 ]
 removed_by = "6 Renderer, single cutover"
 
+[[seam]]
+symbol = "idt3_rs_image_open"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_image_rust.c (LoadPicture)"]
+pointers = [
+    { name = "file", owner = "C, the file buffer", lifetime = "call" },
+    { name = "found", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_image_decode"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_image_rust.c (LoadPicture)"]
+pointers = [
+    { name = "file", owner = "C, the file buffer", lifetime = "call" },
+    { name = "rgba", owner = "C, from ri.Malloc", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
 # Rust allocates from the C heap while both share one linear memory. No
 # function here can raise an error or call back.
 
