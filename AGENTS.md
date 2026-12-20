@@ -110,6 +110,7 @@ engine; see harness/README.md); smoke/playback re-exec under
 | Material definitions: Rust (not in the product yet) against ParseShader in tr_shader.c (fix-plan 6.6) | `.venv/bin/python harness/oracles/material-parse/check.py --negative-test` |
 | Live bot match: same seed twice, golden match, four faults | `.venv/bin/python harness/oracles/bot-match/check.py --negative-test` |
 | More bot matches: `oa_shouse` and seed 4242, skills 1 and 5, goldens, eight faults | `.venv/bin/python harness/oracles/bot-match-maps/check.py --negative-test` |
+| Server lifecycle: mid-match restart, intermission, map change, kick, vote, spectator follow, `sv_fps 30` multi-tick, goldens, 16 faults | `.venv/bin/python harness/oracles/server-lifecycle/check.py --negative-test` |
 | Network schedule: loss, delay, reorder, duplicates, prediction misses, six faults | `.venv/bin/python harness/oracles/network-schedule/check.py --negative-test` |
 | Renderer scenes: fixed cameras twice, golden pictures, 18 faults (`--baseline-dist DIR` compares in full size) | `.venv/bin/python harness/oracles/renderer-scenes/check.py --negative-test` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
