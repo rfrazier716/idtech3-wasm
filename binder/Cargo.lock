@@ -13,10 +13,19 @@ name = "idt3-abi"
 version = "0.0.0"
 
 [[package]]
+name = "idt3-audio"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-formats",
+]
+
+[[package]]
 name = "idt3-binder"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
+ "idt3-audio",
  "idt3-collision",
  "idt3-formats",
  "idt3-netcode",

@@ -92,3 +92,53 @@ oracle = "collision"
 source = "engine/code/qcommon/cm_trace.c"
 slice = "5.2 Collision and visibility"
 oracle = "collision"
+
+[[retired]]
+source = "engine/code/client/snd_main.c"
+slice = "5.3 Sound"
+oracle = "sound"
+
+[[retired]]
+source = "engine/code/client/snd_dma.c"
+slice = "5.3 Sound"
+oracle = "sound"
+
+[[retired]]
+source = "engine/code/client/snd_mix.c"
+slice = "5.3 Sound"
+oracle = "sound"
+
+[[retired]]
+source = "engine/code/client/snd_mem.c"
+slice = "5.3 Sound"
+oracle = "sound"
+
+[[retired]]
+source = "engine/code/client/snd_adpcm.c"
+slice = "5.3 Sound"
+oracle = "sound"
+
+[[retired]]
+source = "engine/code/client/snd_wavelet.c"
+slice = "5.3 Sound"
+oracle = "sound"
+
+[[retired]]
+source = "engine/code/client/snd_codec.c"
+slice = "5.3 Sound"
+oracle = "sound"
+
+[[retired]]
+source = "engine/code/client/snd_codec_wav.c"
+slice = "5.3 Sound"
+oracle = "sound"
+
+[[retired]]
+source = "engine/code/client/snd_openal.c"
+slice = "5.3 Sound"
+oracle = "sound"
+
+[[retired]]
+source = "engine/code/client/qal.c"
+slice = "5.3 Sound"
+oracle = "sound"
