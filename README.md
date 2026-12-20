@@ -57,8 +57,9 @@ validation harness. Verified 2026-12-19, locally and in CI:
   (`tools/check-rust-guardrails.py`). `tools/check-review-triggers.py`
   flags symptoms of a 1:1 port for review.
 
-Next: ledger streams from real matches (usercmds/network), then
-Rust substitution starting with the QVM interpreter. See
+Next: Phase 4 of the fix plan, Rust substitution starting with the
+QVM runtime (interpreter suspending on each trap, replaying the
+recorded trap transcripts), then the snapshot codec. See
 [docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
 the decisions behind it: [docs/fix-plan.md](docs/fix-plan.md), based on
 [an architecture proposal](docs/architecture-proposal-claude-opus.md).
