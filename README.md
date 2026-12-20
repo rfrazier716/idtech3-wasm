@@ -92,6 +92,12 @@ validation harness. Verified 2026-12-19, locally and in CI:
   scripted player for two minutes of game time. The same seed gives the same
   ledger twice, byte for byte: usercmds, bot goals, entities, guest memory,
   packets. One lost packet or one bot command turned by a degree is noticed.
+- **Network schedule oracle** (`harness/oracles/network-schedule/`): a 23 s live
+  bot match under seeded loopback drop, delay, reorder, and duplicate in both
+  directions (`sv_net_harness.c`), checking prediction misses during impairment,
+  queue drain and post-settle convergence, determinism, and six injected faults.
+  Fragments during impairment, reliable overflow, timeouts, and rate limits
+  stay `UNKNOWN` in [docs/coverage.md](docs/coverage.md).
 - **Renderer scenes in the gate** (`harness/oracles/renderer-scenes/`): 55 fixed
   scenes on both test maps and a generated one (fog, portals, mirrors, sky,
   deforms, terrain, models, effects), compared with pictures of the C renderer.
