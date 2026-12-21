@@ -11,13 +11,13 @@ use crate::material::*;
 use crate::vector::{Vec3, dot, times, unit};
 
 const MOST_STAGES: usize = 8;
-const MOST_MOTIONS: usize = 4;
+pub(crate) const MOST_MOTIONS: usize = 4;
 const MOST_DEFORMS: usize = 3;
 const MOST_PICTURES: usize = 8;
 /// Longer words, and longer `tcMod` lines, are cut off.
 const LONGEST_WORD: usize = 1023;
 /// The same for names of pictures that are put together here.
-const LONGEST_PATH: usize = 63;
+pub(crate) const LONGEST_PATH: usize = 63;
 
 /// What the player configured.
 #[derive(Clone, Copy, Debug)]
@@ -117,7 +117,7 @@ impl From<Text> for Trouble {
 }
 
 /// Puts the name of the material for `$`, and a word for `@`.
-fn fill(form: &str, name: &[u8], word: &[u8]) -> Text {
+pub(crate) fn fill(form: &str, name: &[u8], word: &[u8]) -> Text {
     let mut text = Vec::with_capacity(form.len() + name.len() + word.len());
     for byte in form.bytes() {
         match byte {
@@ -414,10 +414,33 @@ impl Draft {
     }
 }
 
-struct Reader<'a> {
+/// One slot produced by parsing a material definition before the final pass
+/// collapses stages. Empty slots stay in place so later passes see the exact
+/// stage positions and counts.
+pub(crate) struct ParsedSlot {
+    pub active: bool,
+    pub stage: Stage,
+}
+
+/// The parsed material before stage collapsing, vertex-light reduction, or
+/// lightmap atlas adjustment.
+pub(crate) struct ParsedMaterial {
+    pub material: Material,
+    pub outcome: Outcome,
+    pub notes: Vec<Note>,
+    pub requests: Vec<Request>,
+    pub changes: WorldChanges,
+    pub slots: Vec<ParsedSlot>,
+    pub had_lightmap: bool,
+    pub has_sky: bool,
+}
+
+struct Reader<'a, F> {
     words: Words<'a>,
     settings: &'a Settings,
-    surroundings: &'a Surroundings<'a>,
+    lightmap: bool,
+    light_directions: bool,
+    accept: F,
     material: Material,
     /// Finished to become the stages of the material.
     drafts: Vec<Draft>,
@@ -431,10 +454,51 @@ impl Definition {
     /// `text` starts behind the name of the material and can go on behind its
     /// end, see [`MaterialLibrary::find`](crate::MaterialLibrary::find).
     pub fn read(text: &[u8], name: &[u8], settings: &Settings, surroundings: &Surroundings) -> Self {
+        let mut parsed = Self::parse_with(
+            text,
+            name,
+            settings,
+            surroundings.lightmap,
+            surroundings.light_directions,
+            |number, _| !surroundings.missing.contains(&number),
+        );
+        if !matches!(parsed.outcome, Outcome::Fatal(_)) {
+            for slot in parsed.slots {
+                if slot.active {
+                    parsed.material.stages.push(slot.stage);
+                }
+            }
+            if parsed.material.stages.is_empty() && !parsed.has_sky {
+                parsed.material.sort = sort::FOG;
+            }
+            if surroundings.lightmap && !parsed.had_lightmap {
+                let text = fill("WARNING: shader '$' has lightmap but no lightmap stage!\n", name, &[]);
+                parsed.notes.push(Note { developer: true, text });
+            }
+        }
+        Self {
+            material: parsed.material,
+            outcome: parsed.outcome,
+            notes: parsed.notes,
+            requests: parsed.requests,
+            changes: parsed.changes,
+        }
+    }
+
+    pub(crate) fn parse_with(
+        text: &[u8],
+        name: &[u8],
+        settings: &Settings,
+        lightmap: bool,
+        light_directions: bool,
+        accept: impl FnMut(usize, &Request) -> bool,
+    ) -> ParsedMaterial {
         let mut reader = Reader {
             words: Words { tokens: Tokens::new(text), name, notes: Vec::new() },
             settings,
-            surroundings,
+            lightmap,
+            light_directions,
+            accept,
             material: Material::default(),
             drafts: Vec::new(),
             sky: Sky::default(),
@@ -455,20 +519,32 @@ impl Definition {
             }
             Err(Trouble::Abort(text)) => Outcome::Fatal(text),
         };
-        if !matches!(outcome, Outcome::Fatal(_)) {
-            reader.finish();
+        let (slots, had_lightmap) = if matches!(outcome, Outcome::Fatal(_)) {
+            (Vec::new(), false)
+        } else {
+            reader.finish_slots()
+        };
+        let Reader { words, material, requests, changes, has_sky, .. } = reader;
+        ParsedMaterial {
+            material,
+            outcome,
+            notes: words.notes,
+            requests,
+            changes,
+            slots,
+            had_lightmap,
+            has_sky,
         }
-        let Reader { words, material, requests, changes, .. } = reader;
-        Self { material, outcome, notes: words.notes, requests, changes }
     }
 }
 
-impl<'a> Reader<'a> {
+impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
     /// The number of a new request, unless it cannot be fulfilled.
     fn request(&mut self, request: Request) -> Option<usize> {
         let number = self.requests.len();
+        let accepted = (self.accept)(number, &request);
         self.requests.push(request);
-        (!self.surroundings.missing.contains(&number)).then_some(number)
+        accepted.then_some(number)
     }
 
     fn request_picture(&mut self, name: &[u8], holds: Content, clamp: bool, derive_normals: bool) -> Option<usize> {
@@ -913,12 +989,12 @@ impl<'a> Reader<'a> {
             b"map" if is(word, "$whiteimage") => draft.set_picture(0, Picture::White),
             b"map" if is(word, "$lightmap") || is(word, "$deluxemap") => {
                 let directions = is(word, "$deluxemap");
-                if directions && !self.surroundings.light_directions {
+                if directions && !self.light_directions {
                     let form = "WARNING: shader '$' wants a deluxe map in a map compiled without them\n";
                     return Err(Trouble::Refuse(self.words.message(form, &[])));
                 }
                 draft.stage.is_light = true;
-                draft.set_picture(0, match self.surroundings.lightmap {
+                draft.set_picture(0, match self.lightmap {
                     false => Picture::White,
                     true if directions => Picture::Deluxemap,
                     true => Picture::Lightmap,
@@ -1043,8 +1119,8 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// What follows from the definition as a whole.
-    fn finish(&mut self) {
+    /// What follows from the definition as a whole, before stage collapsing.
+    fn finish_slots(&mut self) -> (Vec<ParsedSlot>, bool) {
         let Self { words, material, .. } = self;
         if self.has_sky {
             material.sky = Some(self.sky);
@@ -1058,6 +1134,7 @@ impl<'a> Reader<'a> {
         // without a picture are not drawn, but still count as the first.
         let mut first_blends = None;
         let mut lit = false;
+        let mut slots = Vec::with_capacity(self.drafts.len());
         for Draft { mut stage, mapping, .. } in self.drafts.drain(..) {
             let empty = stage.pictures.is_empty();
             if !empty && stage.detail && !self.settings.details {
@@ -1067,6 +1144,7 @@ impl<'a> Reader<'a> {
             let first_blends = *first_blends.get_or_insert(blends);
             if empty {
                 words.note(words.message("Shader $ has a stage with no image\n", &[]));
+                slots.push(ParsedSlot { active: false, stage });
                 continue;
             }
             lit |= stage.is_light;
@@ -1083,18 +1161,12 @@ impl<'a> Reader<'a> {
                     material.sort = if stage.writes_depth { sort::SEE_THROUGH } else { sort::BLENDED };
                 }
             }
-            material.stages.push(stage);
+            slots.push(ParsedSlot { active: true, stage });
         }
         if material.sort == 0.0 {
             material.sort = sort::OPAQUE;
         }
-        if material.stages.is_empty() && !self.has_sky {
-            material.sort = sort::FOG;
-        }
-        if self.surroundings.lightmap && !lit {
-            let text = words.message("WARNING: shader '$' has lightmap but no lightmap stage!\n", &[]);
-            words.notes.push(Note { developer: true, text });
-        }
+        (slots, lit)
     }
 }
 
@@ -1108,7 +1180,7 @@ fn without_color(color: Vec3, share: f32) -> Vec3 {
     }
 }
 
-const CONTENTS_FOG: u32 = 0x40;
+pub(crate) const CONTENTS_FOG: u32 = 0x40;
 
 /// What `surfaceparm` can say: name, surface flags, content flags. Map
 /// compilers have the same list. Other names are ignored.

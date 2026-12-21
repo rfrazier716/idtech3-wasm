@@ -39,6 +39,7 @@ the binder included. State belongs to a value that the caller owns.
 | `netcode` | The stock wire format: messages, state deltas, connect packet compression. The channel follows with its slice | Reads and writes every message in the product, through `binder` |
 | `render` | The renderer. So far which definition a material name means, and what guests ask for: impact marks, the light at a point, tags and size of models | In the product, through `binder`; parsing and drawing are C |
 | `render`, `Definition` | What a definition means: the material, what it requests, its messages | Compared with C, **not in the product** until the renderer cutover |
+| `render`, `material::{compile, catalog}` | Stage collapsing (`lightall`, `_nh`/`_n`/`_s`), vertex lighting, atlas texcoords, vertex attributes, fog pass, implicit raw-image/font materials, built-ins, handle catalog, draw sorting, remapping, `shaderlist` | Compared with C, **not in the product** until the renderer cutover |
 
 The binder is a separate package in `binder/`, outside this workspace,
 because it has its own target and build profile.
