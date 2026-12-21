@@ -98,8 +98,11 @@ class Pipeline:
     def _seed_tree(self, tree: Path):
         """Gitignored runtime bits a fresh worktree lacks."""
         venv = self.root / ".venv"
-        if venv.exists() and not (tree / ".venv").exists():
-            (tree / ".venv").symlink_to(venv, target_is_directory=True)
+        tree_venv = tree / ".venv"
+        if tree_venv.is_symlink() and tree_venv.resolve() != venv.resolve():
+            tree_venv.unlink()
+        if venv.exists() and not tree_venv.exists():
+            tree_venv.symlink_to(venv, target_is_directory=True)
         (tree / "loop" / "attempts").mkdir(parents=True, exist_ok=True)
         pack = self.root / "dist" / "baseoa" / "harness.pk3"
         if pack.exists() and not (tree / "dist" / "baseoa" /
@@ -366,6 +369,11 @@ class Pipeline:
                     self.errors.append(f"eval lane {aid}: {e!r}")
                     print(f"pipeline eval lane error {aid}: {e!r}")
                     a = db.attempt_detail(aid)
+                    if a and State(a["attempt"]["state"]) == \
+                            State.EVAL_QUEUED:
+                        db.transition(aid, State.EVALUATING,
+                                      f"eval lane error: {e!r}")
+                        a = db.attempt_detail(aid)
                     if a and State(a["attempt"]["state"]) == \
                             State.EVALUATING:
                         db.transition(aid, State.EVAL_FAILED,

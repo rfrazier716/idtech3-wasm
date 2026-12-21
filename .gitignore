@@ -5,7 +5,7 @@ target/
 *.data
 node_modules/
 harness/out/
-.venv/
+.venv
 .cache/
 __pycache__/
 
