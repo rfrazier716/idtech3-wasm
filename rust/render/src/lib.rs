@@ -14,6 +14,7 @@ mod light;
 pub mod material;
 mod rig;
 mod vector;
+pub mod world;
 
 pub use decal::{MarkedWorld, Pieces, Plane, Projection, Room, Shape, Unusable};
 pub use definition::{Definition, Note, Outcome, Settings, Surroundings};
