@@ -884,8 +884,16 @@ corpus comes before declaring further slices complete.
       (blocked on single-process listen server), failed/multi-human votes,
       several remote clients, time wrap, and dedicated server stay `UNKNOWN` in
       [coverage.md](coverage.md). Before 7.1.
-- [ ] 4c. CTF map in the harness pack and a team match (blocked on operator
-      rebuilding shared `harness.pk3`). Before 7.1.
+- [x] 4c. CTF map in the default harness pack (`oa_ctf2` in
+      `tools/make-harness-pack.py`) and team-match oracle
+      (`harness/oracles/ctf-match/`): 3,000-tick `g_gametype 4` match on
+      `oa_ctf2` with 5 bots across Red/Blue and a scripted local player on Red,
+      byte-identical across runs (ledger + console up to `HARNESS_MATCH_DONE`),
+      asserting `PERS_TEAM` assignment, flag base/carry/drop/return/capture
+      state, `CS_SCORES1`/`CS_SCORES2` and `CS_FLAGSTATUS` dumps, semantic
+      golden milestones, and 16 negative tests (~4m03s). Other team modes (TDM,
+      tournament, Team Arena / OA modes), Red-team capture, and `capturelimit`
+      stay `UNKNOWN` in [coverage.md](coverage.md). Before 7.1.
 
 ### Phase 7: server and client hosts
 

@@ -94,8 +94,15 @@ validation harness. Verified 2026-12-19, locally and in CI:
   packets. One lost packet or one bot command turned by a degree is noticed.
 - **More bot matches** (`harness/oracles/bot-match-maps/`): `oa_shouse` (lava
   deaths, moving platforms) and `aggressor` with another seed, bot skills 1 to
-  5, one minute each, each with its own golden. Team modes stay `UNKNOWN`: the
-  harness pack has no CTF map.
+  5, one minute each, each with its own golden.
+- **CTF team match** (`harness/oracles/ctf-match/`): `oa_ctf2` is included in
+  the default minimal harness pack (`tools/make-harness-pack.py`), and a
+  3,000-tick `g_gametype 4` match with 5 bots across Red/Blue plus a scripted
+  local player checks team assignment, flag bases, carrying, drops, touch and
+  timeout returns, capture scoring, `CS_SCORES1`/`CS_SCORES2` and
+  `CS_FLAGSTATUS` dumps, determinism across runs, golden milestones, and 16
+  injected faults (~4m03s). Other team modes (TDM, tournament, Team Arena / OA
+  modes) stay `UNKNOWN`.
 - **Server lifecycle oracle** (`harness/oracles/server-lifecycle/`): a 900-tick
   single-session match exercising spectator follow/rejoin, mid-match
   `map_restart 0`, `fraglimit` intermission -> automatic map change
@@ -191,7 +198,7 @@ sudo apt install git curl cmake build-essential xz-utils python3 python3-venv un
 source ~/.emsdk/emsdk_env.sh         # setup.sh installs emsdk there
 ./tools/build.sh                     # engine -> dist/ (ioquake3.wasm ~2.3MB)
 ./tools/fetch-assets.sh              # OpenArena 0.8.8 -> dist/baseoa/
-python3 tools/make-harness-pack.py   # minimal ~26MB harness pack
+python3 tools/make-harness-pack.py   # minimal ~28MB harness pack
 python3 -m http.server -d dist 8000  # open http://localhost:8000/
 # After a failed CMake configure: rm -rf build, then rerun ./tools/build.sh
 # (a poisoned cache keeps failing). Do not export CC=emcc globally: host
@@ -227,7 +234,7 @@ git config core.hooksPath .githooks
 Game data is fetched at build/serve time into gitignored `dist/`.
 The full OpenArena set is ~366MB; the harness pack extracts only
 QVMs, maps plus their shader/texture dependency closure, menu/gfx
-basics, and the demo file (~26MB). For gameplay the direction is
+basics, and the demo file (~28MB). For gameplay the direction is
 lazy loading (IDBFS cache + fetch-on-demand per map/pack), not a
 half-gig preload before boot. Demo files for goldens are likewise
 sourced externally, never committed.
