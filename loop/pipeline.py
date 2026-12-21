@@ -78,7 +78,6 @@ class Pipeline:
         self.launched = 0
         self.stop = threading.Event()
         self.eval_q = queue.Queue()
-        self.rescue_q = queue.Queue()
         self.wake = threading.Event()
         self.lane_state = {}
         self.worktrees = self.loop_dir / ".worktrees"
@@ -222,7 +221,7 @@ class Pipeline:
                   "the gate failure in loop/logs/, then finish or "
                   "re-pick the slice on current main. Do not redo "
                   "work that already merged.")
-        self.rescue_q.put({"hint": hint, "rescue_of": attempt["id"]})
+        db.add_job("rescue", hint, attempt["id"])
         self.wake.set()
 
     # -- agent lane ---------------------------------------------------
@@ -242,18 +241,14 @@ class Pipeline:
             while not self.stop.is_set():
                 if self.max_attempts is not None and \
                         self.launched >= self.max_attempts and \
-                        self.rescue_q.empty() and \
+                        db.queued_jobs() == 0 and \
                         db.non_terminal_count() == 0:
                     return
                 if db.non_terminal_count() >= self.depth:
                     self.wake.wait(5)
                     self.wake.clear()
                     continue
-                job = None
-                try:
-                    job = self.rescue_q.get_nowait()
-                except queue.Empty:
-                    pass
+                job = db.take_job()
                 if self.max_attempts is not None and \
                         self.launched >= self.max_attempts and job is None:
                     # A rescue may still be queued by a failing attempt.
@@ -269,6 +264,8 @@ class Pipeline:
                 try:
                     self._run_attempt_agent(db, agent, job)
                 except BaseException as e:  # lane must survive one bad attempt
+                    if job:
+                        db.requeue_job(job["id"])
                     self.errors.append(f"agent lane: {e!r}")
                     print(f"pipeline agent lane error: {e!r}")
                     time.sleep(5)
@@ -300,6 +297,8 @@ class Pipeline:
             task_key=limits.task_key(hint), limits_override=override,
             worktree=str(wt),
             rescue_of=job["rescue_of"] if job else None)
+        if job:
+            db.start_job(job["id"], attempt_id)
         self.launched += 1
         outcome = "eval_queued"
         try:
@@ -380,7 +379,7 @@ class Pipeline:
                 except queue.Empty:
                     if self.max_attempts is not None and \
                             self.launched >= self.max_attempts and \
-                            self.rescue_q.empty() and \
+                            db.queued_jobs() == 0 and \
                             db.non_terminal_count() == 0:
                         return
                     continue
@@ -454,7 +453,7 @@ class Pipeline:
                 if not pending:
                     if self.max_attempts is not None and \
                             self.launched >= self.max_attempts and \
-                            self.rescue_q.empty():
+                            db.queued_jobs() == 0:
                         return
                     self.wake.wait(5)
                     self.wake.clear()
@@ -590,6 +589,49 @@ class Pipeline:
         if outcome != "merged":
             self._maybe_rescue(db, a, outcome)
 
+    # -- main lane: measure-progress on main, off the eval lane --------
+    def main_lane(self):
+        """After merges, when the eval lane is idle: measure-progress on
+        main HEAD at nice 19, recorded per main commit. Never blocks
+        or decides anything (it failed 24% of the time on infra)."""
+        mcfg = self.cfg.get("main_lane", {})
+        if not mcfg.get("measure_progress", False):
+            return
+        from .evaluate import measure_main
+        db = self.db()
+        wt = self.worktrees / "main-lane"
+        try:
+            while not self.stop.is_set():
+                self.stop.wait(60)
+                if self.stop.is_set():
+                    return
+                sha = self.main_sha()
+                busy = db.attempts_in_states([State.EVALUATING,
+                                              State.EVAL_QUEUED])
+                if busy or sha in db.main_progress_shas():
+                    continue
+                self.lane_state["main"] = f"measure {sha[:12]}"
+                t0 = time.monotonic()
+                try:
+                    if wt.exists():
+                        git(wt, "checkout", "-f", "--detach", sha,
+                            check=False)
+                    if not wt.exists() or head_sha(wt) != sha:
+                        self._add_worktree(wt, "--detach", sha)
+                    self._seed_tree(wt)
+                    code, out, cov = measure_main(
+                        wt, self.cfg, int(mcfg.get("nice", 19)))
+                except Exception as e:  # never takes the pipeline down
+                    code, out, cov = 2, repr(e), None
+                db.record_main_progress(sha, "pass" if code == 0 else
+                                        "fail", time.monotonic() - t0,
+                                        out, cov)
+                print(f"pipeline main lane: measure-progress on "
+                      f"{sha[:12]}: {'ok' if code == 0 else 'FAILED'}")
+                self.lane_state["main"] = "idle"
+        finally:
+            db.close()
+
     # -- run ------------------------------------------------------------
     def run(self):
         main = self.cfg["merge"]["main_branch"]
@@ -605,6 +647,9 @@ class Pipeline:
         runner.acquire_lock(lock, allow_clear_stale=True)
         db = self.db()
         try:
+            n = db.requeue_taken_jobs()
+            if n:
+                print(f"pipeline recover: {n} rescue job(s) requeued")
             self.recover(db)
         finally:
             db.close()
@@ -612,7 +657,8 @@ class Pipeline:
                    for t, n in ((self.agent_lane, "agent"),
                                 (self.eval_lane, "eval"),
                                 (self.merge_lane, "merge"),
-                                (self._heartbeat, "heartbeat"))]
+                                (self._heartbeat, "heartbeat"),
+                                (self.main_lane, "main"))]
         for t in threads:
             t.start()
         try:
@@ -623,7 +669,7 @@ class Pipeline:
                         self.launched >= self.max_attempts:
                     db = self.db()
                     done = db.non_terminal_count() == 0 and \
-                        self.rescue_q.empty()
+                        db.queued_jobs() == 0
                     db.close()
                     if done:
                         break

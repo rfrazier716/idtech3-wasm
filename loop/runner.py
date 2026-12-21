@@ -33,6 +33,12 @@ def load_config() -> dict:
     return json.loads((LOOP_DIR / "config.json").read_text())
 
 
+def agent_timeout(cfg: dict, spec: dict) -> int:
+    """Seconds an agent may run: its own timeout_s (by model tier:
+    haiku 20 min, sonnet 40, opus 60), else agent_timeout_s."""
+    return int(spec.get("timeout_s") or cfg["agent_timeout_s"])
+
+
 def resolve_agent(cfg: dict, name: str, model: str | None = None) -> dict:
     """Registry entry merged over its harness, aliases followed.
 
@@ -125,7 +131,8 @@ def run_agent(spec, cmd, log_path: Path, timeout, prices, cwd=None):
 
 
 def render_prompt(attempt_id, branch, baseline_sha, task_hint,
-                  root=None, loop_dir=None, active_claims=None):
+                  root=None, loop_dir=None, active_claims=None,
+                  time_budget_s=None):
     root = root or ROOT
     loop_dir = loop_dir or LOOP_DIR
     proposals = sorted((root / "docs").glob("architecture-proposal*.md"))
@@ -160,7 +167,10 @@ def render_prompt(attempt_id, branch, baseline_sha, task_hint,
                 .replace("{architecture_proposals}",
                          prop or "- (no architecture proposal yet)")
                 .replace("{task_hint}", hint)
-                .replace("{top_legacy_functions}", top_text))
+                .replace("{top_legacy_functions}", top_text)
+                .replace("{time_budget}",
+                         f"{time_budget_s // 60} minutes" if time_budget_s
+                         else "the loop's agent timeout"))
 
 
 # Questions every attempt answers, in "review" in task.json (fix-plan 3.5).
@@ -538,7 +548,8 @@ def _execute_agent(db: DB, attempt_id: str, branch: str, baseline_sha: str,
     else:
         prompt = render_prompt(attempt_id, branch, baseline_sha, task_hint,
                                root=root, loop_dir=root / "loop",
-                               active_claims=active_claims)
+                               active_claims=active_claims,
+                               time_budget_s=agent_timeout(cfg, spec))
         prompt_file.write_text(prompt)
     cmd = agent_command(spec, prompt, prompt_file)
 
@@ -552,7 +563,7 @@ def _execute_agent(db: DB, attempt_id: str, branch: str, baseline_sha: str,
     else:
         agent_exit, fields = run_agent(
             spec, cmd, log_dir / f"{attempt_id}-agent.log",
-            cfg["agent_timeout_s"], cfg.get("prices"), cwd=root)
+            agent_timeout(cfg, spec), cfg.get("prices"), cwd=root)
         # resume --rerun-agent: the first run's usage still counts.
         before = db.attempt_detail(attempt_id)["attempt"]
         for k in (*usage.TOKEN_FIELDS, "cost_usd", "agent_duration_s"):

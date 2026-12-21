@@ -2016,6 +2016,25 @@ class AdmissionTest(TempRepo):
             {"output_tokens": 900, "usage_json": "{}"}), "noop")
 
 
+class JobsTest(unittest.TestCase):
+    def test_jobs_survive_a_restart(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        db = DB(tmp / "loop.db")
+        db.add_job("rescue", "finish it", "a1")
+        job = db.take_job()
+        self.assertEqual(job["rescue_of"], "a1")
+        self.assertIsNone(db.take_job())
+        db.close()
+        db = DB(tmp / "loop.db")  # the lane died before starting it
+        self.assertEqual(db.requeue_taken_jobs(), 1)
+        job = db.take_job()
+        db.start_job(job["id"], "a2")
+        self.assertEqual(db.requeue_taken_jobs(), 0)
+        self.assertEqual(db.queued_jobs(), 0)
+        db.close()
+
+
 class RegressSetTest(unittest.TestCase):
     def test_set_is_well_formed(self):
         from loop import regress

@@ -93,19 +93,26 @@ If you changed Rust code, also run `python3 tools/check-review-triggers.py
 symptoms of a 1:1 port. They prove nothing: fix each, or say in the commit
 message why it is right.
 
-## Bring your own oracle
+## Bring your own deterministic check
 
-The seeded demo does not exercise the server or game QVM, bots, client
+The gate judges every candidate against a fixed corpus recorded once
+from the frozen all-C reference (`harness/corpus/`; today session S1,
+the seeded demo after a menu boot), then runs the merged deterministic
+checks in `harness/oracles/`. The seeded demo does not exercise the server or game QVM, bots, client
 prediction, or the sound implementation. A green gate is not evidence
 for those. The standard example is the silent mixer: replace the mixer
 with a function that does nothing and the gate still passes, because
 sound events are recorded at the trap, before the mixer runs.
 
 If your slice touches code the demo does not reach, or whose output it
-does not observe, add an oracle in `harness/oracles/<slice>/` that
-checks the replaced code's output against results recorded from the C
-implementation, and show that it fails on a do-nothing stub. Run it
-and report the result. Details: `docs/harness.md`, "Slice oracles".
+does not observe, add a deterministic check in `harness/oracles/<slice>/`
+that checks the replaced code's output against results recorded from
+the C implementation, and show that it fails on a do-nothing stub. Its
+`oracle.json` has `"commands"` (what runs on every later attempt: no
+negative test, no determinism re-run, keep it short) and
+`"sweep_commands"` (the `--negative-test` run). The gate runs both in
+your attempt, then only `"commands"` after the merge. Run it and report
+the result. Details: `docs/harness.md`, "Slice oracles".
 
 ## Do not edit the gate
 
@@ -143,6 +150,10 @@ say so in your commit message; an operator has to allow that change.
 - Every phase ends playable.
 
 ## Verify yourself, then commit
+
+Your time budget is {time_budget}. Commit working partial work well
+before it runs out; at the limit the loop stops you and evaluates
+whatever is committed or left in the tree.
 
 Run the relevant harness checks yourself before finishing (see the
 AGENTS.md command table; at minimum the asset guard, a build if you

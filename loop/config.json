@@ -45,7 +45,8 @@
       "harness": "claude",
       "provider": "anthropic",
       "model": "opus",
-      "effort": "default"
+      "effort": "default",
+      "timeout_s": 3600
     },
     "neon-xhigh": {
       "harness": "agy",
@@ -87,13 +88,15 @@
       "harness": "claude",
       "provider": "anthropic",
       "model": "sonnet",
-      "effort": "default"
+      "effort": "default",
+      "timeout_s": 2400
     },
     "claude-haiku": {
       "harness": "claude",
       "provider": "anthropic",
       "model": "haiku",
-      "effort": "default"
+      "effort": "default",
+      "timeout_s": 1200
     }
   },
   "prices": {

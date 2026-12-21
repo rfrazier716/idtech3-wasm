@@ -103,6 +103,8 @@ emcc/em++ scoped to the engine configure.
 | Eval loop: status / history, with imputed (not billed) cost per model, limits, active blocks | `python3 -m loop status` / `python3 -m loop history` |
 | Eval loop: run despite cost caps / failure budget (operator only, recorded) | `python3 -m loop run-once --override-limits --agent neon-high --task "..."` |
 | Eval loop: gate current branch vs main | `python3 -m loop evaluate` |
+| Eval loop: replay past verdicts + mutants through the gate (operator) | `python3 -m loop gate-regress [--only ID ...]` |
+| Corpus t0 goldens: record once from the reference / verify (operator) | `python3 -m loop corpus record` / `python3 -m loop corpus verify` |
 | Eval loop: attempt that must edit the gate (operator only) | `python3 -m loop run-once --allow-gate-changes --task "..."` |
 | Eval loop: ours-vs-legacy progress trend/chart | `python3 -m loop progress` |
 | Eval loop tests | `python3 -m unittest discover loop/tests -v` |

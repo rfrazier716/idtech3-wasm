@@ -147,13 +147,15 @@ def _python(root: Path) -> str:
     return str(venv) if venv.exists() else "python3"
 
 
-def build_engine(tree: Path, timeout, script="tools/build.sh"):
+def build_engine(tree: Path, timeout, script="tools/build.sh", nice=None):
     """Run a build script of `tree` -> (exit_code, output)."""
     emsdk = next((p for p in (Path.home() / "workspace" / "emsdk",
                               Path.home() / ".emsdk")
                   if (p / "emsdk_env.sh").exists()), None)
     cmd = (["bash", "-c", f"source {emsdk / 'emsdk_env.sh'} >/dev/null 2>&1"
             f" && ./{script}"] if emsdk else [f"./{script}"])
+    if nice is not None:
+        cmd = ["nice", "-n", str(nice), *cmd]
     return _run(cmd, tree, timeout)[:2]
 
 
@@ -487,3 +489,26 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         if code != 0:
             print("    " + "\n    ".join(out.strip().splitlines()[-8:]))
     return passed
+
+
+def measure_main(tree: Path, cfg: dict, nice: int = 19):
+    """Main lane: the profile build and measurement on a checkout of
+    main, at low priority. -> (exit code, output, coverage json or
+    None). Informational; never gates anything."""
+    ev = cfg["evaluation"]
+    timeout = ev.get("step_timeout_s", 900)
+    coverage = tree / "harness" / "out" / "coverage.json"
+    coverage.unlink(missing_ok=True)
+    code, out = build_engine(tree, timeout, "tools/build-profile.sh",
+                             nice=nice)
+    if code != 0:
+        return code, out, None
+    code, out2, _ = _run(["nice", "-n", str(nice), _python(tree),
+                          str(tree / "tools" / "profile.py"), "run",
+                          "--demo", ev["demo"], "--seed", str(ev["seed"]),
+                          "--samples", str(ev["samples"]),
+                          "--dist", str(tree / "dist-profile"),
+                          "--out-dir", str(coverage.parent)],
+                         tree, timeout)
+    cov = coverage.read_text() if code == 0 and coverage.exists() else None
+    return code, out + out2, cov

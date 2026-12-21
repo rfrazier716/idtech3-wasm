@@ -24,6 +24,8 @@ python3 -m loop status                    # + costs, limits, active blocks
 python3 -m loop progress                  # ours-vs-legacy trend + chart
 python3 -m loop history [--attempt <id>]
 python3 -m loop evaluate                  # gate current branch vs main
+python3 -m loop gate-regress [--only ID ...] [--gate-ref REF]  # replay past verdicts
+python3 -m loop corpus record|verify      # operator: t0 goldens (harness/corpus/)
 python3 -m unittest discover loop/tests -v
 ```
 
@@ -41,7 +43,8 @@ demo/seed/samples, merge push).
 (own worktree per attempt, off main) -> eval lane (FIFO, persistent
 detached worktree, unchanged gate) -> merge/finalize lane
 (serialized, creation order). Speculation depth cap 2, slice claims
-in the DB and in the prompt, eval failure spawns a rescue attempt,
+in the DB and in the prompt, eval failure spawns a rescue job (in the
+DB `jobs` table, so a restart cannot strand it),
 main-moved overlap rebases and re-runs the full gate, disjoint
 main-moved merges directly. Design, semantics, and recovery:
 `loop/pipeline-design.md`. Serial `run-once` and `pipeline` refuse
@@ -238,7 +241,19 @@ python3 -m loop resume --attempt <id> --abort        # abort mid-agent with no w
 
 ## The gate (loop/evaluate.py)
 
-In order, stop at first failure, every step recorded in the DB:
+Redesign: `loop/gate-redesign-plan.md`; what is implemented and the
+measured replays: `loop/gate-redesign-report.md`. "Check" below means
+a deterministic check (`harness/oracles/<slice>/`, still called oracles
+in paths and step names).
+
+**Admission** (before the gate): an attempt whose diff is empty (only
+its own summary) is finalized as `noop` and never reaches the gate.
+`failure_class` records `noop`, or `infra-auth` when the agent produced
+nothing (zero output tokens, auth or quota error); the pipeline then
+pauses that agent for `pipeline.auth_pause_s` (circuit breaker), and
+no rescue is spawned.
+
+Then, in order, stop at first failure, every step recorded in the DB:
 
 1. **forbidden-paths** — diff vs baseline: no assets/archives/demos/
    DBs, nothing under `dist/`, `harness/out/`, `.venv/`, `build/`,
@@ -246,27 +261,54 @@ In order, stop at first failure, every step recorded in the DB:
    `engine/`.
 2. **gate-integrity** — the candidate did not edit the gate (below).
 3. **check-no-assets** — the baseline's guard, on the candidate tree.
-4. **build** — `tools/build.sh` (emsdk sourced if present).
-5. **smoke** — `harness/smoke.py` menu boot.
-6. **seeded-compare** — `harness/playback.py compare`, main's build vs
-   the candidate build, same demo+seed. The loop builds main before
-   every attempt (`dist/` may hold the last rejected candidate) and
-   snapshots the engine artifacts and harness pack into gitignored
-   `loop/.baseline-dist/`.
-7. **reference-compare** — the same comparison against the frozen all-C
-   engine pinned in `loop/reference.json`. Errors that are each within
-   tolerance of the previous main cannot add up unnoticed. The build is
-   kept in gitignored `loop/.reference-dist/` and rebuilt from the
-   pinned commit if missing.
-8. **oracles** — every merged slice oracle (`harness/oracles/*/`, commands
-   in its `oracle.json`), run from the baseline commit against the
-   candidate's build and sources. Oracles the candidate adds must pass
-   too. One without a valid `oracle.json` fails. The timeout is per
-   command; `--skip-oracles` turns the step off.
+4. **rust-guardrails** — the baseline's `tools/check-rust-guardrails.py
+   source` on the candidate tree (`evaluation.guardrails`).
+5. **build** — `tools/build.sh` (emsdk sourced if present), in place,
+   so incremental.
+6. **corpus** — the fixed corpus (`harness/corpus/corpus.toml`): today
+   session S1, a menu boot then the seeded demo, compared with the
+   **t0 golden**: recorded once from the frozen all-C engine pinned in
+   `loop/reference.json`, cached in gitignored `loop/.gate-cache/`
+   (shared by all worktrees), sha256 pinned in the committed
+   `harness/corpus/goldens.lock`. Main is never built or replayed for
+   comparison, so drift cannot add up across merges. An empty cache is
+   refilled from the reference and must reproduce the lock; a pack or
+   reference that does not match the lock fails the step as
+   infrastructure. Changing the corpus is an operator decision:
+   bump `corpus_version`, `python3 -m loop corpus record`, commit the
+   lock. Nothing re-records goldens from a Rust build.
+7. **oracles** — every merged check runs the `"commands"` of its
+   `oracle.json` (per attempt: no negative test, no determinism
+   re-run); a check the candidate adds runs `"commands"` and then
+   `"sweep_commands"` (its negative test), once. `evaluation.check_slots`
+   (2) checks at a time, longest first (last wall times in
+   `loop/.gate-cache/check-times.json`), no new one after a failure.
+   Full per-check logs: `loop/logs/oracles-<attempt>/<check>.log`.
+   `--skip-oracles` turns the step off.
 
-After a pass, **measure-progress** runs the profile build and records
-the result. It never decides the outcome; if it fails, measured
-progress is recorded as missing. `--skip-measure` turns it off.
+Legacy steps, used when `evaluation.corpus` is false (and by the loop's
+own tests): **smoke**, **seeded-compare** (main's build, built before
+every attempt into `loop/.baseline-dist/`, vs the candidate) and
+**reference-compare** (the frozen reference recorded again every
+attempt).
+
+`sweep_commands` (negative tests, determinism re-runs, the bot-match
+variants left out per attempt) are meant for the sweep lane, which is
+not built yet: until it is, run them by hand after a batch of merges
+(`--negative-test` per check, AGENTS.md table).
+
+**measure-progress** no longer runs in the eval lane
+(`evaluation.measure_progress: false`); the pipeline's main lane runs
+it on main HEAD after merges, when the eval lane is idle, at
+`main_lane.nice`, recorded in the `main_progress` table. It never
+decides anything.
+
+**Regression set**: `loop/regress/set.json` lists past attempts with
+their verdicts and seeded mutants (patches on a fixed base). `python3
+-m loop gate-regress` replays them through the gate of `--gate-ref`
+(default HEAD) in `loop/.worktrees/regress`, with its own DB and logs in
+`loop/.regress/`, and fails on any verdict that differs. Every gate
+change must keep it green.
 
 ### Gate integrity (loop/gate.py)
 
@@ -280,8 +322,10 @@ progress is recorded as missing. `--skip-measure` turns it off.
 - `--allow-gate-changes` (on `run-once`, `resume`, and `evaluate`) lets an
   operator run an attempt that is supposed to change the gate. The
   baseline's harness still judges it. Review such a diff by hand.
-- The baseline and reference builds are hashed before the agent starts
-  and checked again before comparing.
+- Legacy mode: the baseline and reference builds are hashed before the
+  agent starts and checked again before comparing. Corpus mode: the
+  goldens, the pack and the reference commit are checked against the
+  baseline's `harness/corpus/goldens.lock`.
 
 Limits: this catches mistakes and shortcuts, it is not a sandbox. The
 agent runs as the same user, so it could alter `.venv/`, `build/`, or
@@ -292,7 +336,7 @@ baseline's config and harness) and is a pre-check, not the merge gate.
 
 Merge additionally requires a **substantive change** (diff vs
 baseline excluding the loop's own summary). A dry-run/no-op attempt
-passes the gate and correctly merges nothing.
+is finalized at admission and merges nothing.
 
 ## Records: DB local, summary committed
 
@@ -327,7 +371,7 @@ gate does not judge them. A slice with no real answer to `c_structures`
 (which C structures were not carried over, and what replaced them) goes
 back, whatever the gate said.
 
-Agent timeout 1800s, per-eval-step timeout 900s (config). Python
+Agent timeout: per agent `timeout_s` by model tier (haiku 1200s, sonnet 2400s, opus 3600s; the prompt states it), else `agent_timeout_s` 1800s; per-eval-step timeout 900s (config). Python
 stdlib only; no new dependencies.
 
 ## Progress metric: percentage of the engine that is ours
