@@ -207,3 +207,9 @@ oracle = "image-files"
 source = "engine/code/renderercommon/tr_image_pvr.c"
 slice = "6.5 Picture files (PVR)"
 oracle = "image-pvr"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_world.c"
+symbol = "R_inPVS"
+slice = "6 inPVS (view PVS)"
+oracle = "view-pvs"

@@ -1708,7 +1708,7 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
 	re.RegisterFont = RE_RegisterFont;
 	re.RemapShader = R_RemapShader;
 	re.GetEntityToken = R_GetEntityToken;
-	re.inPVS = R_inPVS;
+	re.inPVS = NULL; // idtech3-wasm: CM_InViewPVS answers cgame (R_inPVS kept under IDT3_C_IN_PVS)
 
 	re.TakeVideoFrame = RE_TakeVideoFrame;
 

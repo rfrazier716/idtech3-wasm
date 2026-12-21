@@ -249,6 +249,17 @@ byte *CM_ClusterPVS( int cluster ) {
 	return (byte *)idt3_rs_cm_cluster_pvs( EnsureWorld(), cluster );
 }
 
+// idtech3-wasm: cgame's trap_R_inPVS, answered here instead of by the renderer
+// (R_inPVS read these rows anyway). Same tree as the renderer's world.
+qboolean CM_InViewPVS( const vec3_t eye, const vec3_t target ) {
+	int sees = idt3_rs_cm_sees( EnsureWorld(), eye, target );
+
+	if ( sees < 0 ) {
+		Com_Error( ERR_DROP, "R_PointInLeaf: bad model" );
+	}
+	return sees ? qtrue : qfalse;
+}
+
 int CM_PointLeafnum( const vec3_t p ) {
 	idt3_cm_effort_t eff;
 	int leaf = idt3_rs_cm_point_leaf( EnsureWorld(), p, &eff );

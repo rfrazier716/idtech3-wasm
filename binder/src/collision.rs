@@ -441,6 +441,18 @@ pub unsafe extern "C" fn idt3_rs_cm_cluster_pvs(world: *const World, cluster: i3
     world.space.pvs_row(cluster).map_or(ptr::null(), |b| b.as_ptr())
 }
 
+/// Whether `target` may be seen from `eye` (cgame's `trap_R_inPVS`): 1 or 0,
+/// and -1 without a map.
+///
+/// # Safety
+/// `world` came from `idt3_rs_cm_new`; `eye` and `target` are readable for 3 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_cm_sees(world: *const World, eye: *const f32, target: *const f32) -> i32 {
+    let world = unsafe { &*world };
+    let (eye, target) = unsafe { (read_vec3(eye), read_vec3(target)) };
+    world.space.sees(eye, target).map_or(-1, i32::from)
+}
+
 /// # Safety
 /// `world` came from `idt3_rs_cm_new`; `error` is writable if non-null.
 #[unsafe(no_mangle)]
