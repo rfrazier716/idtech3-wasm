@@ -13,7 +13,8 @@ typedef enum {
 	IDT3_PNG,
 	IDT3_TGA,
 	IDT3_PCX,
-	IDT3_BMP
+	IDT3_BMP,
+	IDT3_PVR
 } idt3_format_t;
 
 // Why there is no picture. Explained at Refusal in rust/formats/src/image.rs.
@@ -29,7 +30,9 @@ typedef enum {
 	IDT3_OFFSET,
 	IDT3_COMPRESSED,
 	IDT3_NO_PALETTE,
-	IDT3_DAMAGED
+	IDT3_DAMAGED,
+	IDT3_CODING,		// detail: the kind of color
+	IDT3_ARRANGEMENT	// detail: the order of pixels
 } idt3_refusal_t;
 
 typedef struct {

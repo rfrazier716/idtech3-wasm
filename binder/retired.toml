@@ -202,3 +202,8 @@ oracle = "image-files"
 source = "engine/code/renderercommon/puff.c"
 slice = "6.5 Picture files"
 oracle = "image-files"
+
+[[retired]]
+source = "engine/code/renderercommon/tr_image_pvr.c"
+slice = "6.5 Picture files (PVR)"
+oracle = "image-pvr"
