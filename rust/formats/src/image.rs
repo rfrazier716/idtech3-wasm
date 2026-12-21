@@ -7,6 +7,7 @@
 mod bmp;
 mod pcx;
 mod png;
+mod pvr;
 mod tga;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +16,7 @@ pub enum Format {
     Tga,
     Pcx,
     Bmp,
+    Pvr,
 }
 
 /// Why there is no picture.
@@ -41,6 +43,10 @@ pub enum Refusal {
     NoPalette,
     /// Anything else that contradicts the format.
     Damaged,
+    /// This way of storing a color is not supported.
+    Coding(u8),
+    /// This order of pixels is not supported.
+    Arrangement(u8),
 }
 
 /// A file that looks like a picture.
@@ -57,6 +63,7 @@ enum Pixels<'a> {
     Tga(tga::Pixels<'a>),
     Pcx(pcx::Pixels<'a>),
     Bmp(bmp::Pixels<'a>),
+    Pvr(pvr::Pixels<'a>),
 }
 
 impl<'a> Picture<'a> {
@@ -66,6 +73,7 @@ impl<'a> Picture<'a> {
             Format::Tga => tga::open(file),
             Format::Pcx => pcx::open(file),
             Format::Bmp => bmp::open(file),
+            Format::Pvr => pvr::open(file),
         }
     }
 
@@ -79,7 +87,7 @@ impl<'a> Picture<'a> {
     }
 
     /// `rgba` has [`size`](Self::size) bytes. After a refusal its contents
-    /// mean nothing.
+    /// mean nothing. A PVR picture may leave some pixels as they were.
     pub fn decode(&self, rgba: &mut [u8]) -> Result<(), Refusal> {
         assert!(rgba.len() == self.size());
         let width = self.width as usize;
@@ -88,6 +96,7 @@ impl<'a> Picture<'a> {
             Pixels::Tga(pixels) => pixels.decode(width, rgba),
             Pixels::Pcx(pixels) => pixels.decode(rgba),
             Pixels::Bmp(pixels) => pixels.decode(width, rgba),
+            Pixels::Pvr(pixels) => pixels.decode(width, self.height as usize, rgba),
         }
     }
 }

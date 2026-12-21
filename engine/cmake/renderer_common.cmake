@@ -3,8 +3,7 @@ include_guard(GLOBAL)
 set(RENDERER_COMMON_SOURCES
     ${SOURCE_DIR}/renderercommon/tr_font.c
     ${SOURCE_DIR}/renderercommon/tr_image_jpg.c
-    ${SOURCE_DIR}/renderercommon/tr_image_pvr.c
-    ${SOURCE_DIR}/renderercommon/tr_image_rust.c # idtech3-wasm: replaces tr_image_bmp.c, tr_image_pcx.c, tr_image_png.c, tr_image_tga.c, puff.c
+    ${SOURCE_DIR}/renderercommon/tr_image_rust.c # idtech3-wasm: replaces tr_image_bmp.c, tr_image_pcx.c, tr_image_png.c, tr_image_tga.c, tr_image_pvr.c, puff.c
     ${SOURCE_DIR}/renderercommon/tr_noise.c
 )
 

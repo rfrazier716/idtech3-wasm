@@ -25,6 +25,7 @@ unsafe fn open<'a>(format: u32, file: *const u8, length: usize) -> Result<Pictur
         0 => Format::Png,
         1 => Format::Tga,
         2 => Format::Pcx,
+        4 => Format::Pvr,
         _ => Format::Bmp,
     };
     Picture::open(format, unsafe { slice::from_raw_parts(file, length) })
@@ -44,6 +45,8 @@ fn code(refusal: Refusal) -> (u32, u32) {
         Refusal::Compressed => (9, 0),
         Refusal::NoPalette => (10, 0),
         Refusal::Damaged => (11, 0),
+        Refusal::Coding(kind) => (12, kind.into()),
+        Refusal::Arrangement(kind) => (13, kind.into()),
     }
 }
 

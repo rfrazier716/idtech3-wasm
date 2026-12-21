@@ -1,14 +1,15 @@
 /*
- * idtech3-wasm: PNG, TGA, PCX and BMP on top of rust/formats. Replaces
- * tr_image_png.c, tr_image_tga.c, tr_image_pcx.c, tr_image_bmp.c and puff.c.
+ * idtech3-wasm: PNG, TGA, PCX, BMP and PVR on top of rust/formats. Replaces
+ * tr_image_png.c, tr_image_tga.c, tr_image_pcx.c, tr_image_bmp.c, puff.c and
+ * tr_image_pvr.c.
  *
  * C reads the file, provides the memory for the pixels, and reports errors.
  */
 #include "tr_common.h"
 #include "tr_image_rust.h"
 
-// A damaged TGA or BMP ends the game, a PCX is skipped with a message and a
-// PNG silently. Returns if the format only complains.
+// A damaged TGA, BMP or PVR ends the game, a PCX is skipped with a message and
+// a PNG silently, as is a PVR that cannot be laid out. Returns if the format only complains.
 static void Report( idt3_format_t format, idt3_refusal_t refusal, uint32_t detail, int length,
 					const byte *file, const char *name ) {
 	switch ( format ) {
@@ -58,6 +59,14 @@ static void Report( idt3_format_t format, idt3_refusal_t refusal, uint32_t detai
 			}
 			ri.Error( ERR_DROP, "LoadBMP: illegal pixel_size '%u' in file '%s'", detail, name );
 		default:				ri.Error( ERR_DROP, "LoadBMP: only Windows-style BMP files supported (%s)", name );
+		}
+
+	case IDT3_PVR:
+		switch ( refusal ) {
+		case IDT3_CODING:		ri.Error( ERR_DROP, "LoadPVR: unsupported pixel type 0x%02x (%s)", detail, name );
+		case IDT3_ARRANGEMENT:	ri.Error( ERR_DROP, "LoadPVR: unsupported image type 0x%02x (%s)", detail, name );
+		case IDT3_NO_HEADER:	ri.Error( ERR_DROP, "LoadPVR: magic identifier does not match expected (%s)", name );
+		default:				return;
 		}
 	}
 }
@@ -113,4 +122,8 @@ void R_LoadPCX( const char *name, byte **pic, int *width, int *height ) {
 
 void R_LoadBMP( const char *name, byte **pic, int *width, int *height ) {
 	LoadPicture( IDT3_BMP, name, pic, width, height );
+}
+
+void R_LoadPVR( const char *name, byte **pic, int *width, int *height ) {
+	LoadPicture( IDT3_PVR, name, pic, width, height );
 }
