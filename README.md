@@ -199,7 +199,11 @@ source ~/.emsdk/emsdk_env.sh         # setup.sh installs emsdk there
 ./tools/build.sh                     # engine -> dist/ (ioquake3.wasm ~2.3MB)
 ./tools/fetch-assets.sh              # OpenArena 0.8.8 -> dist/baseoa/
 python3 tools/make-harness-pack.py   # minimal ~28MB harness pack
-python3 -m http.server -d dist 8000  # open http://localhost:8000/
+python3 -m http.server -d dist 8000  # open http://localhost:8000/ and pick a game
+# OpenArena: ioquake3.html?com_basegame=baseoa (after ./tools/fetch-assets.sh)
+# Retail Quake III: copy your own baseq3/pak*.pk3 into dist/baseq3/, then
+# ioquake3.html?com_basegame=baseq3. Retail files stay local, gitignored,
+# never committed.
 # After a failed CMake configure: rm -rf build, then rerun ./tools/build.sh
 # (a poisoned cache keeps failing). Do not export CC=emcc globally: host
 # tools need the host compiler; build.sh scopes emcc/em++ to the engine.

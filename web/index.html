@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>idtech3-wasm</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #111; color: #eee;
+         display: flex; flex-direction: column; align-items: center;
+         justify-content: center; min-height: 100vh; margin: 0; gap: 1rem; }
+  a { color: #eee; text-decoration: none; border: 1px solid #555;
+      border-radius: 8px; padding: 1rem 2rem; font-size: 1.25rem; }
+  a:hover { background: #222; }
+  small { color: #999; max-width: 34rem; text-align: center; }
+</style>
+<h1>idtech3-wasm</h1>
+<!-- Explicit com_basegame on both links: the generated shell defaults
+     to baseq3, so a bare ioquake3.html never loads OpenArena. -->
+<a href="ioquake3.html?com_basegame=baseoa">OpenArena</a>
+<a href="ioquake3.html?com_basegame=baseq3">Quake III Arena (your files)</a>
+<small>OpenArena assets come from <code>./tools/fetch-assets.sh</code> into
+<code>dist/baseoa/</code>. For retail Quake III, copy your own
+<code>pak*.pk3</code> files into <code>dist/baseq3/</code> first; they stay
+local and are never committed.</small>
