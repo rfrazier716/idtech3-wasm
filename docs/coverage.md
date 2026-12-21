@@ -35,12 +35,13 @@ playback compare in the gate (`demo088-test1`).
 | Bot match, free for all, `aggressor`, 4 bots of skill 2 to 5, seed 1337 | COMPARED with `golden.json` | `bot-match` | |
 | Bot match, free for all, `aggressor`, seed 4242, skills 1 and 5 (two each) | COMPARED with `golden-aggressor-4242.json` | `bot-match-maps` (1,200 ticks) | More bots, skills above 5, many seeds (corpus slice 7) |
 | Bot match on other maps | COMPARED with `golden-shouse.json` | `bot-match-maps`: `oa_shouse`, seed 1337, skills 1, 2, 4, 5, 1,200 ticks | Maps not in the harness pack |
-| Team modes, CTF, flags, tournament, OpenArena's own modes | UNKNOWN | | The pack has no CTF map. OpenArena has one with bot data (`oa_ctf2.bsp` in `pak1-maps.pk3`, `.aas` in `pak6-misc.pk3`), but the gate copies the `harness.pk3` already in `dist/` rather than building it, so a new map needs an operator to rebuild the pack everywhere first; see `harness/oracles/bot-match-maps/README.md` |
+| Capture the Flag (CTF, `g_gametype 4`) on `oa_ctf2`, 5 bots + scripted player, seed 1337 | COMPARED with `golden-ctf.json` | `ctf-match` (3,000 ticks): team assignment (`PERS_TEAM`), flag bases, carried `PW_REDFLAG`/`PW_BLUEFLAG`, dropped flags, carrier frags, touch and timeout returns, capture scoring (`PERS_CAPTURES`), `CS_SCORES1`/`CS_SCORES2` and `CS_FLAGSTATUS` dumps | Red-team capture (`CS_SCORES1 > 0`), `capturelimit` end, other CTF maps and seeds |
+| Other team modes, tournament, OpenArena's own modes | UNKNOWN | | TDM (`g_gametype 3`), tournament 1v1 (`g_gametype 1`), Team Arena modes (1-Flag CTF, Overload, Harvester), OpenArena modes (Elimination, CTF Elimination, LMS, Domination) |
 | Server tick and order: bots, usercmds, `GAME_RUN_FRAME`, snapshots | COMPARED | `bot-match` (one tick per frame), `server-lifecycle` `tick30` (`sv_fps 30`, `dt=33` ms, 135 one-tick and 142 two-tick frames, `sv.timeResidual` carry), `qvm-traps` game | Time wrap, dedicated server, 3+ ticks per frame |
 | Reentrancy: `BOTLIB_USER_COMMAND` calls the game inside a trap | COMPARED | `bot-match`, `qvm-traps` game | `EXEC_NOW` console commands from the game |
 | Entity linking, area queries, traces against entities | PARTIAL | `bot-match`, only through their effect on the match | No query corpus as `collision` has for the world |
 | Snapshot selection: visibility, rate, delta base | PARTIAL | `bot-match`: hash of every packet to the one local client | Several remote clients, `rate`, `sv_maxRate`, portals |
-| Botlib goals, AAS travel, weapon choice | COMPARED (through the match), REPEATED (each choice) | `bot-match`, `bot-match-maps` (two maps, skills 1 to 5) | Swimming, ladders, jump pads, rocket jumps, elevators, team goals |
+| Botlib goals, AAS travel, weapon choice | COMPARED (through the match), REPEATED (each choice) | `bot-match`, `bot-match-maps` (two maps, skills 1 to 5), `ctf-match` (`oa_ctf2` CTF flag goals) | Swimming, ladders, jump pads, rocket jumps, elevators, non-CTF team goals and human team orders |
 | Botlib chat | PARTIAL | `bot-match`: bots comment on kills, seen only through trap hashes and guest memory | Replies, synonyms, matching |
 | Map restart | COMPARED with `golden-lifecycle.json` | `server-lifecycle` (mid-match `map_restart 0` at tick 347 after combat: `+450` ms jump, scores/deaths `2/4 -> 0/0`, all 5 clients stay `CS_ACTIVE`, combat resumes), `qvm-traps` game | Delayed `map_restart <seconds>` (`sv.restartTime` countdown) |
 | Map change (mid-session) | COMPARED with `golden-lifecycle.json` | `server-lifecycle`: `aggressor` -> `oa_shouse` via `ExitLevel`/`nextmap` at tick 667 (`sv.time` resets to `450` ms, all 5 clients carry over, 5 moving platforms appear, scores/deaths reset, combat resumes) | `devmap`/`spmap` (`killBots`), maps not in the harness pack |
@@ -153,9 +154,10 @@ driver has not been tried.
    `sv_net_harness.c`). Fragments during impairment, reliable command overflow,
    timeouts, and rate limits stay `UNKNOWN` until 7.2.
 2. **More matches.** ~~`oa_shouse`, another seed, skills 1 and 5~~ done
-   (`harness/oracles/bot-match-maps/`). Open: a CTF map in the pack for team
-   modes (blocked on rebuilding the shared pack, see above), and bots on
-   platforms or in lava. Before 7.1.
+   (`harness/oracles/bot-match-maps/`); ~~CTF on `oa_ctf2` in the default
+   harness pack~~ done (`harness/oracles/ctf-match/`). Open: other team modes
+   (TDM, tournament, OpenArena modes), Red-team capture / `capturelimit`, and
+   bots on platforms or in lava. Before 7.1.
 3. **Server lifecycle.** ~~Map change, mid-match restart, kick, vote,
    intermission, spectator follow, `sv_fps 30` multi-tick frames~~ done
    (`harness/oracles/server-lifecycle/`). Open: `reconnect` (blocked on

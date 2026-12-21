@@ -82,7 +82,7 @@ emcc/em++ scoped to the engine configure.
 | Rust guardrails and review triggers: tests with seeded violations | `python3 -m unittest discover tools/tests -v` |
 | Linker map of the all-C reference (only once `binder/retired.toml` has entries) | `./tools/build-reference-map.sh` |
 | Fetch OpenArena assets -> `dist/baseoa/` | `./tools/fetch-assets.sh` |
-| Build minimal harness pack (~26MB) | `python3 tools/make-harness-pack.py` |
+| Build minimal harness pack (~28MB) | `python3 tools/make-harness-pack.py` |
 | Serve / play in browser | `python3 -m http.server -d dist 8000` |
 | Smoke: menu boot + screenshot | `.venv/bin/python harness/smoke.py` |
 | Smoke: map load | `.venv/bin/python harness/smoke.py --map aggressor --wait-frames 1200` |
@@ -121,6 +121,7 @@ emcc/em++ scoped to the engine configure.
 | Live bot match: same seed twice, golden match, four faults | `.venv/bin/python harness/oracles/bot-match/check.py --negative-test` |
 | More bot matches: `oa_shouse` and seed 4242, skills 1 and 5, goldens, eight faults | `.venv/bin/python harness/oracles/bot-match-maps/check.py --negative-test` |
 | Server lifecycle: mid-match restart, intermission, map change, kick, vote, spectator follow, `sv_fps 30` multi-tick, goldens, 16 faults | `.venv/bin/python harness/oracles/server-lifecycle/check.py --negative-test` |
+| CTF team match: `g_gametype 4` on `oa_ctf2`, teams, flag carry/drop/return/capture, `CS_SCORES1/2`, golden, 16 faults | `.venv/bin/python harness/oracles/ctf-match/check.py --negative-test` |
 | Network schedule: loss, delay, reorder, duplicates, prediction misses, six faults | `.venv/bin/python harness/oracles/network-schedule/check.py --negative-test` |
 | Renderer scenes: fixed cameras twice, golden pictures, 18 faults (`--baseline-dist DIR` compares in full size) | `.venv/bin/python harness/oracles/renderer-scenes/check.py --negative-test` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
@@ -184,7 +185,7 @@ nondeterminism: `docs/harness.md`.
   gitignored `dist/` / `harness/out/`, never committed. Sole
   exception: documentation screenshots `docs/images/*.jpg|png`
   ≤256KB. Guard: `tools/check-no-assets.sh` (pre-commit + CI).
-- Harness uses the minimal pack (~26MB) by default, not the full
+- Harness uses the minimal pack (~28MB) by default, not the full
   OpenArena set. Gameplay asset loading direction: IDBFS cache +
   fetch-on-demand, not preload.
 - Keep `README.md` current (status, screenshots, harness design,
