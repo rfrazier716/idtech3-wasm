@@ -2035,6 +2035,38 @@ class JobsTest(unittest.TestCase):
         db.close()
 
 
+class SweepDueTest(TempRepo):
+    def test_due_after_merges_or_hours(self):
+        from loop.pipeline import Pipeline
+        cfg = self.cfg()
+        pipe = Pipeline(["dry-run"], cfg=cfg, root=self.tmp,
+                        loop_dir=self.tmp / "loop")
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.addCleanup(db.close)
+        scfg = {"enabled": True, "max_merges": 2, "max_hours": 12}
+        self.assertFalse(pipe._sweep_due(db, scfg))  # nothing merged
+        run_id = db.start_run("x", "abc")
+        for i in range(2):
+            db.create_attempt(f"a{i}", run_id, f"attempt/a{i}", "abc", "x")
+            db.conn.execute("UPDATE attempts SET state='merged',"
+                            " finished_at='2026-12-20T10:00:0%d+00:00'"
+                            " WHERE id=?" % i, (f"a{i}",))
+        db.conn.commit()
+        self.assertTrue(pipe._sweep_due(db, scfg))  # never swept
+        sid = db.start_sweep("abc")
+        db.finish_sweep(sid, "green", 1.0, "ok")
+        db.conn.execute("UPDATE sweeps SET started_at="
+                        "'2026-12-20T11:00:00+00:00'")
+        db.conn.commit()
+        self.assertFalse(pipe._sweep_due(db, scfg))  # no merge since
+        db.conn.execute("UPDATE attempts SET finished_at="
+                        "'2026-12-20T12:00:00+00:00' WHERE id='a0'")
+        db.conn.commit()
+        # One merge since, the sweep is hours old: due by age.
+        self.assertTrue(pipe._sweep_due(db, scfg))
+        self.assertFalse(pipe._sweep_due(db, {"enabled": False}))
+
+
 class RegressSetTest(unittest.TestCase):
     def test_set_is_well_formed(self):
         from loop import regress

@@ -173,5 +173,12 @@
   "main_lane": {
     "measure_progress": true,
     "nice": 19
+  },
+  "sweep": {
+    "enabled": true,
+    "max_merges": 8,
+    "max_hours": 12,
+    "slots": 1,
+    "nice": 10
   }
 }

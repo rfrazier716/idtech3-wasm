@@ -74,12 +74,18 @@ def main(argv=None) -> int:
     gr.add_argument("--gate-ref", default="HEAD",
                     help="commit whose gate judges (default HEAD)")
     gr.add_argument("--list", action="store_true", help="list entries")
+    sw = sub.add_parser("sweep", help="negative tests, determinism and "
+                                      "variants on main (loop/sweep.py)")
+    sw.add_argument("--ref", default="main")
+    sw.add_argument("--slots", type=int, default=None)
     co = sub.add_parser("corpus", help="operator: t0 goldens of the "
                                        "fixed corpus (harness/corpus/)")
     co.add_argument("action", choices=("record", "verify"))
     for p in (r, e, rs, gr):
         p.add_argument("--skip-oracles", action="store_true",
                        help="do not run the slice oracles")
+        p.add_argument("--skip-guardrails", action="store_true",
+                       help="do not run the rust-guardrails step")
         p.add_argument("--skip-measure", action="store_true",
                        help="do not run the profile build after a pass")
         p.add_argument("--allow-gate-changes", action="store_true",
@@ -99,6 +105,16 @@ def main(argv=None) -> int:
         cfg = runner.load_config()
         _apply_eval_flags(cfg, args)
         return regress.run(root, cfg, args.only, args.gate_ref)
+
+    if args.cmd == "sweep":
+        from . import sweep
+        cfg = runner.load_config()
+        db = DB(loop_dir / "loop.db")
+        try:
+            return 0 if sweep.run(root, cfg, db, loop_dir / "logs",
+                                  args.ref, args.slots) else 1
+        finally:
+            db.close()
 
     if args.cmd == "corpus":
         from . import corpus
@@ -252,6 +268,8 @@ def _apply_eval_flags(cfg, args):
         ev["seeded_compare"] = False
     if getattr(args, "skip_oracles", False):
         ev["oracles"] = False
+    if getattr(args, "skip_guardrails", False):
+        ev["guardrails"] = False
     if getattr(args, "skip_measure", False):
         ev["measure_progress"] = False
     if getattr(args, "allow_gate_changes", False):

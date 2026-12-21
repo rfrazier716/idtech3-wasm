@@ -109,10 +109,11 @@ def _check_order(names, times: dict):
     return sorted(names, key=lambda n: -times.get(n, 1e9))
 
 
-def run_pool(jobs, slots: int):
+def run_pool(jobs, slots: int, stop_on_failure: bool = True):
     """jobs: [(name, fn)], fn() -> (code, text). Runs `slots` at a time;
-    after the first failure no new job starts. -> [(name, code, text,
-    seconds)] in completion order, skipped jobs absent."""
+    after the first failure no new job starts (unless not
+    stop_on_failure). -> [(name, code, text, seconds)] in completion
+    order, skipped jobs absent."""
     results, lock = [], threading.Lock()
     pending = list(jobs)
     failed = threading.Event()
@@ -130,7 +131,7 @@ def run_pool(jobs, slots: int):
                 code, text = 2, f"{type(e).__name__}: {e}"
             with lock:
                 results.append((name, code, text, time.monotonic() - t0))
-            if code != 0:
+            if code != 0 and stop_on_failure:
                 failed.set()
 
     threads = [threading.Thread(target=worker, daemon=True)
@@ -229,6 +230,67 @@ def prepare_manual(root: Path, baseline_sha: str, cfg: dict,
                 saved_pack.unlink(missing_ok=True)
         stamp.write_text(baseline_sha)
     return _pin(root, snapshot, baseline_sha, cfg)
+
+
+def run_checks(root: Path, trusted: Path, checks, dist: Path,
+               out_dir: Path, timeout: int, slots: int,
+               stop_on_failure: bool = True, nice: int | None = None):
+    """Run deterministic checks [(name, commands)] from the trusted
+    checkout on `dist`, `slots` at a time, longest first. -> (exit code
+    of the first failure or 0, summary text with failures last).
+    Full logs: out_dir/<name>.log."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    times_file = corpus_mod.cache_root(root) / "check-times.json"
+    try:
+        times = json.loads(times_file.read_text())
+    except (OSError, ValueError):
+        times = {}
+    specs = dict(checks)
+    prefix = ["nice", "-n", str(nice)] if nice is not None else []
+
+    def job(name):
+        def fn():
+            values = {"{python}": _python(root), "{dist}": str(dist),
+                      "{out}": str(out_dir / name)}
+            log = []
+            code = 0
+            for command in specs[name]:
+                argv = prefix + [values.get(a, a) for a in command]
+                code, out, dur = _run(argv, trusted / gate.ORACLES / name,
+                                      timeout)
+                log.append(f"== {name}: {' '.join(command)} -> exit "
+                           f"{code} ({dur:.0f}s)\n{out}")
+                if code != 0:
+                    break
+            text = "\n".join(log)
+            (out_dir / f"{name}.log").write_text(text)
+            return code, text
+        return name, fn
+
+    order = _check_order(list(specs), times)
+    results = run_pool([job(n) for n in order], slots, stop_on_failure)
+    if stop_on_failure:  # per-attempt times only; sweeps run longer
+        for name, code, _, dur in results:
+            if code == 0:
+                times[name] = round(dur, 1)
+        try:
+            times_file.write_text(json.dumps(times, indent=1,
+                                             sort_keys=True))
+        except OSError:
+            pass
+    failed = [r for r in results if r[1] != 0]
+    ran = {r[0] for r in results}
+    summary = [f"{n}: {'pass' if c == 0 else f'FAIL exit {c}'} "
+               f"({d:.0f}s)" for n, c, _, d in results]
+    summary += [f"{n}: not run (stopped after a failure)"
+                for n in order if n not in ran]
+    head = (f"{len(results)} of {len(order)} checks run, {slots} at a "
+            f"time; logs in {out_dir}\n" + "\n".join(summary))
+    # Failures last: the DB keeps the tail of this text.
+    body = "\n".join(t for _, c, t, _ in results if c == 0)[-4000:]
+    tail = "\n".join(t[-6000:] for _, c, t, _ in failed)
+    return (failed[0][1] if failed else 0), \
+        "\n".join(x for x in (head, body, tail) if x)
 
 
 def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
@@ -379,58 +441,9 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         if not oracles:
             return 0, "no slice oracles"
         stage_candidate()
-        out_dir = log_dir / f"oracles-{attempt_id}"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        times_file = corpus_mod.cache_root(root) / "check-times.json"
-        try:
-            times = json.loads(times_file.read_text())
-        except (OSError, ValueError):
-            times = {}
-        specs = dict(oracles)
-
-        def job(name):
-            def fn():
-                values = {"{python}": _python(root), "{dist}": str(candidate),
-                          "{out}": str(out_dir / name)}
-                log = []
-                for command in specs[name]:
-                    argv = [values.get(a, a) for a in command]
-                    code, out, dur = _run(argv, trusted / gate.ORACLES / name,
-                                          timeout)
-                    log.append(f"== {name}: {' '.join(command)} -> exit "
-                               f"{code} ({dur:.0f}s)\n{out}")
-                    if code != 0:
-                        break
-                text = "\n".join(log)
-                (out_dir / f"{name}.log").write_text(text)
-                return code, text
-            return name, fn
-
-        order = _check_order(list(specs), times)
-        results = run_pool([job(n) for n in order],
-                           int(ev.get("check_slots", 1)))
-        for name, code, _, dur in results:
-            if code == 0:
-                times[name] = round(dur, 1)
-        try:
-            times_file.parent.mkdir(parents=True, exist_ok=True)
-            times_file.write_text(json.dumps(times, indent=1, sort_keys=True))
-        except OSError:
-            pass
-        failed = [r for r in results if r[1] != 0]
-        ran = {r[0] for r in results}
-        summary = [f"{n}: {'pass' if c == 0 else f'FAIL exit {c}'} "
-                   f"({d:.0f}s)" for n, c, _, d in results]
-        summary += [f"{n}: not run (stopped after a failure)"
-                    for n in order if n not in ran]
-        head = (f"{len(results)} of {len(order)} checks run, "
-                f"{ev.get('check_slots', 1)} at a time; logs in {out_dir}\n"
-                + "\n".join(summary))
-        # Failures last: the DB keeps the tail of this text.
-        body = "\n".join(t for _, c, t, _ in results if c == 0)[-4000:]
-        tail = "\n".join(t[-6000:] for _, c, t, _ in failed)
-        return (failed[0][1] if failed else 0), \
-            "\n".join(x for x in (head, body, tail) if x)
+        return run_checks(root, trusted, oracles, candidate,
+                          log_dir / f"oracles-{attempt_id}", timeout,
+                          int(ev.get("check_slots", 1)))
 
     def measure_progress():
         code, out = build_engine(root, timeout, "tools/build-profile.sh")

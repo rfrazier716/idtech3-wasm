@@ -595,7 +595,8 @@ class Pipeline:
         main HEAD at nice 19, recorded per main commit. Never blocks
         or decides anything (it failed 24% of the time on infra)."""
         mcfg = self.cfg.get("main_lane", {})
-        if not mcfg.get("measure_progress", False):
+        scfg = self.cfg.get("sweep", {})
+        if not (mcfg.get("measure_progress") or scfg.get("enabled")):
             return
         from .evaluate import measure_main
         db = self.db()
@@ -608,7 +609,13 @@ class Pipeline:
                 sha = self.main_sha()
                 busy = db.attempts_in_states([State.EVALUATING,
                                               State.EVAL_QUEUED])
-                if busy or sha in db.main_progress_shas():
+                if busy:
+                    continue
+                if self._sweep_due(db, scfg):
+                    self._run_sweep(db)
+                    continue
+                if not mcfg.get("measure_progress") or \
+                        sha in db.main_progress_shas():
                     continue
                 self.lane_state["main"] = f"measure {sha[:12]}"
                 t0 = time.monotonic()
@@ -631,6 +638,36 @@ class Pipeline:
                 self.lane_state["main"] = "idle"
         finally:
             db.close()
+
+    def _sweep_due(self, db, scfg) -> bool:
+        """Idle, and max_merges merges or max_hours since the last sweep
+        (and at least one merge: nothing new to sweep otherwise)."""
+        if not scfg.get("enabled"):
+            return False
+        last = db.last_sweep()
+        merges = db.merges_since(last["started_at"] if last else None)
+        if merges == 0:
+            return False
+        if merges >= int(scfg.get("max_merges", 8)) or last is None:
+            return True
+        from datetime import datetime
+        age_h = (datetime.now(datetime.fromisoformat(
+            last["started_at"]).tzinfo) - datetime.fromisoformat(
+            last["started_at"])).total_seconds() / 3600
+        return age_h >= float(scfg.get("max_hours", 12))
+
+    def _run_sweep(self, db):
+        from . import sweep
+        self.lane_state["main"] = "sweep"
+        try:
+            ok = sweep.run(self.root, self.cfg, db, self.log_dir)
+            if not ok:
+                print("pipeline: SWEEP RED on main; see the sweeps table "
+                      "and loop/logs/sweep-*; operator must look")
+        except Exception as e:  # never takes the pipeline down
+            self.errors.append(f"sweep: {e!r}")
+            print(f"pipeline sweep error: {e!r}")
+        self.lane_state["main"] = "idle"
 
     # -- run ------------------------------------------------------------
     def run(self):

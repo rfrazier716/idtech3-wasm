@@ -99,6 +99,16 @@ CREATE TABLE IF NOT EXISTS main_progress (
     coverage TEXT,                 -- harness/out/coverage.json, if any
     recorded_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sweeps (
+    -- loop/sweep.py: negative tests, determinism, variants, on main.
+    id INTEGER PRIMARY KEY,
+    main_sha TEXT NOT NULL,
+    status TEXT NOT NULL,          -- running | green | red
+    duration_s REAL,
+    output_tail TEXT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     attempt_id TEXT NOT NULL REFERENCES attempts(id),
@@ -456,6 +466,31 @@ class DB:
     def main_progress_shas(self):
         return {r[0] for r in self.conn.execute(
             "SELECT main_sha FROM main_progress")}
+
+    def start_sweep(self, main_sha) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO sweeps(main_sha, status, started_at)"
+            " VALUES (?,'running',?)", (main_sha, now()))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def finish_sweep(self, sweep_id, status, duration_s, output):
+        self.conn.execute(
+            "UPDATE sweeps SET status=?, duration_s=?, output_tail=?,"
+            " finished_at=? WHERE id=?",
+            (status, duration_s, (output or "")[-8000:], now(), sweep_id))
+        self.conn.commit()
+
+    def last_sweep(self):
+        row = self.conn.execute(
+            "SELECT * FROM sweeps WHERE status != 'running'"
+            " ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+    def merges_since(self, when: str | None) -> int:
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM attempts WHERE state='merged'"
+            " AND (? IS NULL OR finished_at > ?)", (when, when)).fetchone()[0]
 
     def attempts_in_states(self, states):
         ph = ",".join("?" for _ in states)
