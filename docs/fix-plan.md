@@ -801,7 +801,10 @@ attempt). Code: `rust/formats/src/image.rs`,
 | Progress metric | 79.216% of legacy eliminated (vs 79.218% in 6.4; image decoding runs only at load time) |
 | Wasm size | Not recorded in the 6.5 attempt summary or `rust/guardrails.toml` (budget 2,405,000) |
 
-Limits: JPEG (`tr_image_jpg.c`, libjpeg) and PVR (`tr_image_pvr.c`) stay in C.
+Limits: JPEG (`tr_image_jpg.c`, libjpeg) stays in C. PVR (`tr_image_pvr.c`)
+left the product on 2026-12-21 (`rust/formats/src/image/pvr.rs`, oracle
+[harness/oracles/image-pvr/](../harness/oracles/image-pvr/README.md): 3,001
+generated files, 0 differences, stub and 11 faults caught).
 `miniz_oxide` was already linked for pk3 inflate (5.1), so adding it to
 `rust/formats` introduced no new crate or transitive dependency
 ([rust/DEPENDENCIES.md](../rust/DEPENDENCIES.md)). Intentional safety
