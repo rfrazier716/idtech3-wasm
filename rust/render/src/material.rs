@@ -7,6 +7,9 @@ use alloc::vec::Vec;
 
 use crate::vector::Vec3;
 
+pub mod catalog;
+pub mod compile;
+
 /// When a material is drawn: the lowest first. Definitions may also give any
 /// number, so fractions occur.
 pub mod sort {
@@ -20,6 +23,8 @@ pub mod sort {
     pub const UNDERWATER: f32 = 8.0;
     pub const BLENDED: f32 = 9.0;
     pub const ADDITIVE: f32 = 10.0;
+    pub const STENCIL_SHADOW: f32 = 14.0;
+    pub const ALMOST_NEAREST: f32 = 15.0;
     pub const NEAREST: f32 = 16.0;
 }
 
