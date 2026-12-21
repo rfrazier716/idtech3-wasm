@@ -82,6 +82,18 @@
     },
     "dry-run": {
       "command": null
+    },
+    "claude-sonnet": {
+      "harness": "claude",
+      "provider": "anthropic",
+      "model": "sonnet",
+      "effort": "default"
+    },
+    "claude-haiku": {
+      "harness": "claude",
+      "provider": "anthropic",
+      "model": "haiku",
+      "effort": "default"
     }
   },
   "prices": {
@@ -108,6 +120,22 @@
         "cache_write": 5.0,
         "source": "Anthropic list prices, Claude Opus 5.5 standard global, 5-minute cache write, https://assets.claude.com/a04aca860a54b7323e33f449706e9b43680e1346.pdf",
         "date": "2026-12-19"
+      },
+      "sonnet": {
+        "input": 3.0,
+        "output": 15.0,
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "source": "Anthropic list prices, Claude Sonnet standard, imputed cost only",
+        "date": "2026-12-21"
+      },
+      "haiku": {
+        "input": 1.0,
+        "output": 5.0,
+        "cache_read": 0.1,
+        "cache_write": 1.25,
+        "source": "Anthropic list prices, Claude Haiku standard, imputed cost only",
+        "date": "2026-12-21"
       }
     }
   },
