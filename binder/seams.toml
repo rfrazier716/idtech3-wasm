@@ -1122,6 +1122,46 @@ pointers = [
 removed_by = "6 Renderer, single cutover"
 
 [[seam]]
+symbol = "idt3_rs_sight_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sight_rust.c (R_LoadSight)"]
+pointers = [
+    { name = "map", owner = "C caller", lifetime = "call" },
+    { name = "returned sight", owner = "Rust; C keeps it opaque in tr_sight_rust.c", lifetime = "idt3_rs_sight_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sight_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sight_rust.c (R_LoadSight)"]
+pointers = [
+    { name = "sight", owner = "Rust; C keeps it opaque in tr_sight_rust.c", lifetime = "idt3_rs_sight_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sight_cluster"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sight_rust.c (R_SightInPVS)"]
+pointers = [
+    { name = "sight", owner = "Rust; C keeps it opaque in tr_sight_rust.c", lifetime = "idt3_rs_sight_free" },
+    { name = "point", owner = "guest memory", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sight_sees"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sight_rust.c (R_SightInPVS)"]
+pointers = [
+    { name = "sight", owner = "Rust; C keeps it opaque in tr_sight_rust.c", lifetime = "idt3_rs_sight_free" },
+    { name = "seen", owner = "Rust, a row of collision's visibility (CM_ClusterPVS)", lifetime = "call" },
+    { name = "to", owner = "guest memory", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
 symbol = "idt3_rs_light_new"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_light_rust.c (LightGridOf)"]

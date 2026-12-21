@@ -1708,7 +1708,7 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
 	re.RegisterFont = RE_RegisterFont;
 	re.RemapShader = R_RemapShader;
 	re.GetEntityToken = R_GetEntityToken;
-	re.inPVS = R_inPVS;
+	re.inPVS = R_SightInPVS; // idtech3-wasm: tr_sight_rust.c
 
 	re.TakeVideoFrame = RE_TakeVideoFrame;
 

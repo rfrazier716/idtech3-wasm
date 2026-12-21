@@ -202,3 +202,9 @@ oracle = "image-files"
 source = "engine/code/renderercommon/puff.c"
 slice = "6.5 Picture files"
 oracle = "image-files"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_world.c"
+symbol = "R_inPVS"
+slice = "6.7 Visibility for guests"
+oracle = "sight"

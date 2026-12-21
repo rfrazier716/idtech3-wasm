@@ -628,6 +628,7 @@ static const byte *R_ClusterPVS (int cluster) {
 	return tr.world->vis + cluster * tr.world->clusterBytes;
 }
 
+#ifdef IDT3_C_SIGHT // idtech3-wasm: replaced by tr_sight_rust.c
 /*
 =================
 R_inPVS
@@ -646,6 +647,7 @@ qboolean R_inPVS( const vec3_t p1, const vec3_t p2 ) {
 	}
 	return qtrue;
 }
+#endif
 
 /*
 ===============

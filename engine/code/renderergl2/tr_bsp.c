@@ -2692,6 +2692,12 @@ void R_CalcVertexLightDirs( void )
 }
 
 
+// idtech3-wasm: overridden by tr_sight_rust.c when linked; keeps standalone
+// tr_bsp.c oracle drivers (impact-marks, light-grid) runnable without it.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((weak)) void R_LoadSight( const void *map, long length ) {}
+#endif
+
 /*
 =================
 RE_LoadWorldMap
@@ -3003,6 +3009,7 @@ void RE_LoadWorldMap( const char *name ) {
 	tr.world = &s_worldData;
 
 	R_LoadMarkSurfaces( buffer.v, length ); // idtech3-wasm: tr_marks_rust.c
+	R_LoadSight( buffer.v, length ); // idtech3-wasm: tr_sight_rust.c
 
 	// make sure the VAO glState entry is safe
 	R_BindNullVao();

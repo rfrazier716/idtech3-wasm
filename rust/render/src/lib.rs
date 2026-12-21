@@ -1,7 +1,8 @@
 //! The renderer. So far: finding material definitions in the scripts of the
-//! loaded packs, the shape of impact marks, the light at a point, and the
-//! size and tags of models. Reading a definition works too, but nothing uses it
-//! yet: in the product that is still C, like all drawing.
+//! loaded packs, the shape of impact marks, the light at a point, the
+//! size and tags of models, and which clusters points lie in for `inPVS`.
+//! Reading a definition works too, but nothing uses it yet: in the product
+//! that is still C, like all drawing.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -13,6 +14,7 @@ mod library;
 mod light;
 pub mod material;
 mod rig;
+mod sight;
 mod vector;
 
 pub use decal::{MarkedWorld, Pieces, Plane, Projection, Room, Shape, Unusable};
@@ -20,4 +22,5 @@ pub use definition::{Definition, Note, Outcome, Settings, Surroundings};
 pub use library::{MaterialLibrary, ScriptFault, ScriptSet};
 pub use light::{Lamp, Light, LightGrid, Sample, Spacing};
 pub use rig::Rig;
+pub use sight::Sight;
 pub use vector::Vec3;

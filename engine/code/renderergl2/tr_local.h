@@ -2127,6 +2127,7 @@ WORLD MAP
 void R_AddBrushModelSurfaces( trRefEntity_t *e );
 void R_AddWorldSurfaces( void );
 qboolean R_inPVS( const vec3_t p1, const vec3_t p2 );
+qboolean R_SightInPVS( const vec3_t p1, const vec3_t p2 ); // idtech3-wasm: tr_sight_rust.c
 
 
 /*
@@ -2209,6 +2210,7 @@ MARKERS, POLYGON PROJECTION ON WORLD POLYGONS
 */
 
 void R_LoadMarkSurfaces( const void *map, long length ); // idtech3-wasm
+void R_LoadSight( const void *map, long length ); // idtech3-wasm: tr_sight_rust.c
 int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projection,
 				   int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer );
 
