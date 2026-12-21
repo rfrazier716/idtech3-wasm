@@ -1,9 +1,9 @@
-"""CLI: python3 -m loop init|run-once|resume|status|progress|history|evaluate"""
+"""CLI: python3 -m loop init|run-once|pipeline|resume|status|progress|history|evaluate"""
 import argparse
 import json
 import sys
 
-from . import limits, runner
+from . import limits, pipeline as pipeline_mod, runner
 from .db import DB
 from .evaluate import evaluate, prepare_manual
 from .gitutil import current_branch, git
@@ -32,6 +32,14 @@ def main(argv=None) -> int:
     r.add_argument("--skip-smoke", action="store_true")
     r.add_argument("--skip-seeded", action="store_true")
     r.add_argument("--samples", type=int, default=None)
+    pl = sub.add_parser("pipeline",
+                        help="pipelined loop: agent overlaps gate "
+                             "(loop/pipeline-design.md)")
+    pl.add_argument("--agents", default="claude-opus,neon-xhigh,helium-xhigh",
+                    help="comma-separated rotation")
+    pl.add_argument("--max-attempts", type=int, default=None,
+                    help="stop launching after N attempts (testing)")
+    pl.add_argument("--no-push", action="store_true")
     rs = sub.add_parser("resume", help="resume an interrupted attempt")
     rs.add_argument("--attempt", default=None,
                     help="attempt ID to resume (default: latest non-terminal)")
@@ -88,6 +96,16 @@ def main(argv=None) -> int:
                                  override_limits=args.override_limits)
         print(json.dumps(result))
         return 0 if result["outcome"] in ("merged", "noop") else 1
+
+    if args.cmd == "pipeline":
+        cfg = runner.load_config()
+        pipe = pipeline_mod.Pipeline(
+            [a.strip() for a in args.agents.split(",") if a.strip()],
+            cfg=cfg, push=False if args.no_push else None,
+            max_attempts=args.max_attempts)
+        result = pipe.run()
+        print(json.dumps(result))
+        return 0 if not result["errors"] else 1
 
     if args.cmd == "resume":
         cfg = runner.load_config()

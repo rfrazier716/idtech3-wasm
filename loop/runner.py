@@ -93,7 +93,7 @@ def agent_command(spec: dict, prompt: str, prompt_file: Path):
     return cmd
 
 
-def run_agent(spec, cmd, log_path: Path, timeout, prices):
+def run_agent(spec, cmd, log_path: Path, timeout, prices, cwd=None):
     """Run the CLI -> (exit code, usage columns for the attempt).
 
     JSON output is kept as <log>.stdout.json; the log itself gets the
@@ -106,7 +106,7 @@ def run_agent(spec, cmd, log_path: Path, timeout, prices):
             open(err_path if as_json else os.devnull, "w") as err:
         try:
             code = subprocess.run(
-                cmd, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=out,
+                cmd, cwd=cwd or ROOT, stdin=subprocess.DEVNULL, stdout=out,
                 stderr=err if as_json else subprocess.STDOUT,
                 timeout=timeout).returncode
         except subprocess.TimeoutExpired:
@@ -124,11 +124,14 @@ def run_agent(spec, cmd, log_path: Path, timeout, prices):
     return code, fields
 
 
-def render_prompt(attempt_id, branch, baseline_sha, task_hint):
-    proposals = sorted((ROOT / "docs").glob("architecture-proposal*.md"))
-    prop = "\n".join(f"- `{p.relative_to(ROOT)}` (architecture proposal)"
+def render_prompt(attempt_id, branch, baseline_sha, task_hint,
+                  root=None, loop_dir=None, active_claims=None):
+    root = root or ROOT
+    loop_dir = loop_dir or LOOP_DIR
+    proposals = sorted((root / "docs").glob("architecture-proposal*.md"))
+    prop = "\n".join(f"- `{p.relative_to(root)}` (architecture proposal)"
                      for p in proposals)
-    baseline_file = LOOP_DIR / "profile-baseline.json"
+    baseline_file = loop_dir / "profile-baseline.json"
     if baseline_file.exists():
         top = json.loads(baseline_file.read_text()).get("top", [])[:15]
         top_text = "\n".join(
@@ -142,8 +145,16 @@ def render_prompt(attempt_id, branch, baseline_sha, task_hint):
     hint = (f"The task for this iteration is: {task_hint}"
             if task_hint else
             "No task was assigned; choosing it is part of your job.")
-    text = (LOOP_DIR / "prompt.md").read_text()
-    return (text.replace("{attempt_id}", attempt_id)
+    text = (loop_dir / "prompt.md").read_text()
+    claims = "\n".join(
+        f"- {c.get('title') or c['attempt_id']}: "
+        f"{c.get('behavior') or ''} (paths: "
+        f"{', '.join(c.get('paths') or []) or 'unknown yet'})"
+        for c in (active_claims or []))
+    return (text.replace("{active_claims}",
+                         claims or "- (none; you are the only attempt "
+                                   "in flight)")
+                .replace("{attempt_id}", attempt_id)
                 .replace("{branch}", branch)
                 .replace("{baseline_sha}", baseline_sha[:12])
                 .replace("{architecture_proposals}",
@@ -178,7 +189,8 @@ def review_lines(task) -> list[str]:
     return lines
 
 
-def write_summary(attempt, task, eval_rows, outcome, progress=None):
+def write_summary(attempt, task, eval_rows, outcome, progress=None,
+                  loop_dir=None):
     """attempt: the attempts row."""
     attempt_id = attempt["id"]
     seconds = attempt["agent_duration_s"]
@@ -239,7 +251,7 @@ def write_summary(attempt, task, eval_rows, outcome, progress=None):
                      f"| {r['duration_s']:.1f} |" if r["duration_s"] is not None
                      else f"| {r['step']} | {r['status']} | | |")
     lines.append("")
-    path = LOOP_DIR / "attempts" / f"{attempt_id}.md"
+    path = (loop_dir or LOOP_DIR) / "attempts" / f"{attempt_id}.md"
     # Git drops the directory on checkout when main has no summaries yet.
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines))
@@ -430,10 +442,11 @@ def _harvest_agent_output(db: DB, attempt: dict, log_dir: Path,
     return attempt
 
 
-def _collect_task(db: DB, attempt_id: str, task_hint: str | None = None):
+def _collect_task(db: DB, attempt_id: str, task_hint: str | None = None,
+                  loop_dir=None):
     """Read uncommitted task.json once (idempotent), else load from DB."""
     task = None
-    task_file = LOOP_DIR / "attempts" / "task.json"
+    task_file = (loop_dir or LOOP_DIR) / "attempts" / "task.json"
     if task_file.exists():
         try:
             parsed = json.loads(task_file.read_text())
@@ -456,35 +469,39 @@ def _collect_task(db: DB, attempt_id: str, task_hint: str | None = None):
     return task
 
 
-def _commit_if_dirty(message: str) -> bool:
-    if not is_dirty(ROOT):
+def _commit_if_dirty(message: str, root=None) -> bool:
+    root = root or ROOT
+    if not is_dirty(root):
         return False
-    git(ROOT, "add", "-A")
-    if has_staged_changes(ROOT):
-        git(ROOT, "commit", "-m", message)
+    git(root, "add", "-A")
+    if has_staged_changes(root):
+        git(root, "commit", "-m", message)
         return True
     return False
 
 
-def _commit_summary(attempt_id: str) -> bool:
-    git(ROOT, "add", f"loop/attempts/{attempt_id}.md")
-    if has_staged_changes(ROOT):
-        git(ROOT, "commit", "-m", f"attempt {attempt_id}: summary")
+def _commit_summary(attempt_id: str, root=None) -> bool:
+    root = root or ROOT
+    git(root, "add", f"loop/attempts/{attempt_id}.md")
+    if has_staged_changes(root):
+        git(root, "commit", "-m", f"attempt {attempt_id}: summary")
         return True
     return False
 
 
 def _ensure_summary_committed(attempt, task, eval_rows, outcome_text: str,
-                              progress) -> bool:
+                              progress, root=None) -> bool:
+    root = root or ROOT
     attempt_id = attempt["id"]
     rel = f"loop/attempts/{attempt_id}.md"
-    committed = git(ROOT, "show", f"HEAD:{rel}", check=False)
+    committed = git(root, "show", f"HEAD:{rel}", check=False)
     if (committed.returncode == 0
             and f"- Outcome: {outcome_text}\n" in committed.stdout
-            and rel not in dirty_files(ROOT)):
+            and rel not in dirty_files(root)):
         return False
-    write_summary(attempt, task, eval_rows, outcome_text, progress)
-    return _commit_summary(attempt_id)
+    write_summary(attempt, task, eval_rows, outcome_text, progress,
+                  loop_dir=root / "loop")
+    return _commit_summary(attempt_id, root=root)
 
 
 def _checkout_branch_safe(branch: str, main: str,
@@ -513,12 +530,15 @@ def _checkout_branch_safe(branch: str, main: str,
 
 def _execute_agent(db: DB, attempt_id: str, branch: str, baseline_sha: str,
                    spec: dict, task_hint: str | None, cfg: dict,
-                   log_dir: Path) -> int:
+                   log_dir: Path, root=None, active_claims=None) -> int:
+    root = root or ROOT
     prompt_file = log_dir / f"{attempt_id}-prompt.md"
     if prompt_file.exists():
         prompt = prompt_file.read_text()
     else:
-        prompt = render_prompt(attempt_id, branch, baseline_sha, task_hint)
+        prompt = render_prompt(attempt_id, branch, baseline_sha, task_hint,
+                               root=root, loop_dir=root / "loop",
+                               active_claims=active_claims)
         prompt_file.write_text(prompt)
     cmd = agent_command(spec, prompt, prompt_file)
 
@@ -532,7 +552,7 @@ def _execute_agent(db: DB, attempt_id: str, branch: str, baseline_sha: str,
     else:
         agent_exit, fields = run_agent(
             spec, cmd, log_dir / f"{attempt_id}-agent.log",
-            cfg["agent_timeout_s"], cfg.get("prices"))
+            cfg["agent_timeout_s"], cfg.get("prices"), cwd=root)
         # resume --rerun-agent: the first run's usage still counts.
         before = db.attempt_detail(attempt_id)["attempt"]
         for k in (*usage.TOKEN_FIELDS, "cost_usd", "agent_duration_s"):
@@ -554,7 +574,11 @@ def _execute_agent(db: DB, attempt_id: str, branch: str, baseline_sha: str,
 
 
 def _complete_merge(db: DB, attempt_id: str, branch: str, baseline_sha: str,
-                    main: str, cfg: dict, task=None, push=None) -> str:
+                    main: str, cfg: dict, task=None, push=None,
+                    root=None) -> str:
+    # root: tree that owns `main` (pipeline merge lane). Local alias
+    # shadows the module global for the body below.
+    ROOT = root or globals()["ROOT"]
     if merge_in_progress(ROOT):
         print("  found git merge in progress; aborting partial merge")
         git(ROOT, "merge", "--abort")
@@ -624,10 +648,12 @@ def _complete_merge(db: DB, attempt_id: str, branch: str, baseline_sha: str,
 
 
 def _finalize_attempt(db: DB, attempt_id: str, branch: str,
-                      outcome: str) -> dict:
-    write_chart(db.progress_rows(), LOOP_DIR / "progress.csv",
-                LOOP_DIR / "progress.svg")
-    db.update_attempt(attempt_id, finished_at=now(), head_sha=head_sha(ROOT))
+                      outcome: str, root=None, loop_dir=None) -> dict:
+    loop_dir = loop_dir or LOOP_DIR
+    write_chart(db.progress_rows(), loop_dir / "progress.csv",
+                loop_dir / "progress.svg")
+    db.update_attempt(attempt_id, finished_at=now(),
+                      head_sha=head_sha(root or ROOT))
     return {"attempt_id": attempt_id, "branch": branch, "outcome": outcome}
 
 
@@ -767,6 +793,9 @@ def run_once(agent="dry-run", task_hint=None, cfg=None, push=None,
     if is_dirty(ROOT):
         raise SystemExit("working tree dirty; loop refuses to start "
                          "(commit or stash first)")
+    pipe_lock = inspect_lock(LOOP_DIR / ".pipeline.lock")
+    if pipe_lock["alive"]:
+        raise SystemExit("pipeline is running; serial run-once refused")
     lock = LOOP_DIR / ".lock"
     acquire_lock(lock, allow_clear_stale=False)
 

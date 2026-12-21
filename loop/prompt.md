@@ -30,6 +30,12 @@ session. Prefer the earliest unsubstituted behavior in the
 substitution order unless a smaller enabling step clearly unblocks
 it. Do not start a second behavior.
 
+Other attempts may be in flight in parallel worktrees (pipelined
+loop). These slices are already claimed; do not pick one of them or
+a slice that edits the same files:
+
+{active_claims}
+
 ## Prioritization: cost and complexity, with a guardrail
 
 Progress is measured as legacy executed instructions eliminated vs

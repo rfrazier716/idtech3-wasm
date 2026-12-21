@@ -35,7 +35,8 @@ FORBIDDEN_SUFFIXES = (".pk3", ".zip", ".data", ".wasm", ".7z", ".tar",
                       ".dm_68", ".dm_71")
 FORBIDDEN_PREFIXES = ("dist/", "harness/out/", ".venv/", "build/",
                       "loop/logs/", "loop/.baseline-dist/",
-                      "loop/.reference-dist/", "loop/.gate/")
+                      "loop/.reference-dist/", "loop/.gate/",
+                      "loop/.worktrees/", "loop/.pipeline.lock")
 MAX_FILE_BYTES = 1_048_576
 
 

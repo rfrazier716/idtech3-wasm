@@ -15,6 +15,7 @@ class State(str, Enum):
     AGENT_DONE = "agent_done"          # agent exited 0
     AGENT_FAILED = "agent_failed"      # agent exited nonzero / timeout
     COMMITTING = "committing"          # loop commits whatever exists
+    EVAL_QUEUED = "eval_queued"        # pipeline: waiting for eval lane
     EVALUATING = "evaluating"          # independent gate running
     EVAL_PASSED = "eval_passed"
     EVAL_FAILED = "eval_failed"
@@ -36,9 +37,15 @@ TRANSITIONS = {
     # agent's exit code, decides mergeability.
     State.AGENT_DONE: {State.COMMITTING},
     State.AGENT_FAILED: {State.COMMITTING},
-    State.COMMITTING: {State.EVALUATING},
-    State.EVALUATING: {State.EVAL_PASSED, State.EVAL_FAILED},
-    State.EVAL_PASSED: {State.MERGING, State.NOOP, State.KEPT_BRANCH},
+    State.COMMITTING: {State.EVALUATING, State.EVAL_QUEUED},
+    State.EVAL_QUEUED: {State.EVALUATING, State.KEPT_BRANCH},
+    # evaluating -> eval_queued: pipeline crash recovery requeues.
+    State.EVALUATING: {State.EVAL_PASSED, State.EVAL_FAILED,
+                       State.EVAL_QUEUED},
+    # eval_passed -> eval_queued: main moved with overlap, rebased,
+    # full gate re-runs against the new main before merging.
+    State.EVAL_PASSED: {State.MERGING, State.NOOP, State.KEPT_BRANCH,
+                        State.EVAL_QUEUED},
     State.EVAL_FAILED: {State.KEPT_BRANCH},
     State.MERGING: {State.MERGED, State.KEPT_BRANCH},
     State.MERGED: set(),

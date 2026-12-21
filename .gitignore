@@ -10,11 +10,14 @@ harness/out/
 __pycache__/
 
 loop/loop.db
+loop/loop.db-*
 loop/logs/
 loop/.lock
 loop/.baseline-dist/
 loop/.reference-dist/
 loop/.gate/
+loop/.worktrees/
+loop/.pipeline.lock
 loop/progress.csv
 loop/progress.svg
 

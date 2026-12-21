@@ -131,5 +131,9 @@
     "main_branch": "main",
     "push": true,
     "remote": "origin"
+  },
+  "pipeline": {
+    "depth": 2,
+    "rescue_chain_max": 3
   }
 }

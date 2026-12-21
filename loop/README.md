@@ -16,6 +16,7 @@ contract (see `docs/harness.md`).
 python3 -m loop init                      # DB + dirs (idempotent)
 python3 -m loop run-once --agent dry-run  # prove the loop, no model
 python3 -m loop run-once --agent claude-opus
+python3 -m loop pipeline --agents claude-opus,neon-xhigh,helium-xhigh
 python3 -m loop run-once --agent neon-xhigh --task "QVM interpreter slice"
 python3 -m loop run-once --agent agy --model gemini-4-carbon-high
 python3 -m loop resume [--attempt <id>] [--no-push]  # recover crash
@@ -33,6 +34,18 @@ count, 10), `--override-limits` (see "Limits"). `resume` accepts the same evalua
 `--attempt ID`, `--rerun-agent`, and `--abort`. Defaults in
 `loop/config.json` (agents, prices, limits, timeouts,
 demo/seed/samples, merge push).
+
+## Pipelined mode
+
+`pipeline` overlaps the next agent with the current gate: agent lane
+(own worktree per attempt, off main) -> eval lane (FIFO, persistent
+detached worktree, unchanged gate) -> merge/finalize lane
+(serialized, creation order). Speculation depth cap 2, slice claims
+in the DB and in the prompt, eval failure spawns a rescue attempt,
+main-moved overlap rebases and re-runs the full gate, disjoint
+main-moved merges directly. Design, semantics, and recovery:
+`loop/pipeline-design.md`. Serial `run-once` and `pipeline` refuse
+to run while the other's lock is live.
 
 ## Agents and models
 

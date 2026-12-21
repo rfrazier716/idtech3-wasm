@@ -62,7 +62,8 @@ class TempRepo(unittest.TestCase):
         guard.write_text("#!/bin/sh\necho ok\n")
         guard.chmod(0o755)
         (self.tmp / ".gitignore").write_text(
-            "loop/loop.db\nloop/logs/\nloop/.lock\nloop/.baseline-dist/\n"
+            "loop/loop.db\nloop/loop.db-*\nloop/logs/\nloop/.lock\nloop/.baseline-dist/\n"
+            "loop/.worktrees/\nloop/.pipeline.lock\ndist/\n.venv\n"
             "loop/progress.csv\nloop/progress.svg\n")
         (self.tmp / "README.md").write_text("x\n")
         git(self.tmp, "init", "-b", "main")
@@ -1804,3 +1805,79 @@ class LimitsTest(ResumeCrashFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PipelineTest(TempRepo):
+    def pipe_cfg(self, command):
+        cfg = self.cfg(command=command)
+        cfg["pipeline"] = {"depth": 2, "rescue_chain_max": 3}
+        return cfg
+
+    def test_merge_decision_and_claim_conflict(self):
+        from loop.pipeline import claim_conflict, merge_decision
+        self.assertEqual(merge_decision(["a.c"], ["b.c"]), "merge")
+        self.assertEqual(merge_decision(["a.c"], ["a.c"]),
+                         "rebase_reeval")
+        self.assertEqual(
+            merge_decision(["binder/seams.toml"], ["rust/x.rs"]),
+            "rebase_reeval")
+        self.assertEqual(merge_decision([], ["rust/x.rs"]), "merge")
+        active = [{"attempt_id": "a1", "task_key": "sound mixer",
+                   "paths": ["rust/sound.rs"]}]
+        self.assertIsNotNone(claim_conflict(
+            {"task_key": "sound mixer", "paths": []}, active))
+        self.assertIsNotNone(claim_conflict(
+            {"task_key": "other", "paths": ["rust/sound.rs"]}, active))
+        self.assertIsNone(claim_conflict(
+            {"task_key": "other", "paths": ["rust/vm.rs"]}, active))
+
+    def test_two_attempts_merge_in_order(self):
+        from loop.pipeline import Pipeline
+        script = ("import pathlib,json,uuid; u=uuid.uuid4().hex[:8];"
+                  "pathlib.Path(f'feature-{u}.txt').write_text(u);"
+                  "pathlib.Path('loop/attempts/task.json').write_text("
+                  "json.dumps({'title':f'feature {u}',"
+                  "'behavior':'test','rationale':'r'}))")
+        pipe = Pipeline(["custom"], cfg=self.pipe_cfg(
+            [sys.executable, "-c", script]), push=False, max_attempts=2,
+            root=self.tmp, loop_dir=self.tmp / "loop")
+        result = pipe.run()
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["launched"], 2)
+        self.assertEqual(len(list(self.tmp.glob("feature-*.txt"))), 2)
+        self.assertEqual(current_branch(self.tmp), "main")
+        self.assertFalse(is_dirty(self.tmp))
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.addCleanup(db.close)
+        self.assertEqual(db.counts(), {"merged": 2})
+        self.assertEqual(db.active_claims(), [])
+        for row in db.history(2):
+            show = git(self.tmp, "show",
+                       f"main:loop/attempts/{row['id']}.md").stdout
+            self.assertIn("merged", show)
+
+    def test_eval_failure_spawns_rescue(self):
+        from loop.pipeline import Pipeline
+        marker = self.tmp / "loop" / "logs" / "tried-once"
+        script = (
+            "import pathlib,json;"
+            f"m=pathlib.Path({str(marker)!r});"
+            "first=not m.exists(); m.write_text('x');"
+            "pathlib.Path('evil.pk3' if first else 'feature.txt')"
+            ".write_text('x');"
+            "pathlib.Path('loop/attempts/task.json').write_text("
+            "json.dumps({'title':'rescuable slice','behavior':'test',"
+            "'rationale':'r'}))")
+        pipe = Pipeline(["custom"], cfg=self.pipe_cfg(
+            [sys.executable, "-c", script]), push=False, max_attempts=1,
+            root=self.tmp, loop_dir=self.tmp / "loop")
+        result = pipe.run()
+        self.assertEqual(result["errors"], [])
+        self.assertTrue((self.tmp / "feature.txt").exists())
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.addCleanup(db.close)
+        rows = db.history(5)
+        self.assertEqual(db.counts().get("merged"), 1)
+        self.assertEqual(db.counts().get("kept_branch"), 1)
+        rescue = [r for r in rows if r["rescue_of"]]
+        self.assertEqual(len(rescue), 1)

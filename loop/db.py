@@ -68,6 +68,15 @@ CREATE TABLE IF NOT EXISTS progress (
     method TEXT NOT NULL,
     recorded_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS claims (
+    attempt_id TEXT PRIMARY KEY REFERENCES attempts(id),
+    task_key TEXT,
+    title TEXT,
+    behavior TEXT,
+    paths TEXT NOT NULL DEFAULT '[]',  -- JSON changed paths
+    claimed_at TEXT NOT NULL,
+    released_at TEXT
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     attempt_id TEXT NOT NULL REFERENCES attempts(id),
@@ -97,6 +106,8 @@ ATTEMPT_COLUMNS = {
     "breached_cap_usd": "REAL",    # per-attempt cap this attempt's cost passed
     "breach_cleared_by": "TEXT",   # attempt launched with --override-limits
     "limits_override": "TEXT",     # what --override-limits bypassed
+    "worktree": "TEXT",            # pipeline agent worktree path
+    "rescue_of": "TEXT",           # attempt this rescue re-picks
 }
 
 
@@ -107,9 +118,13 @@ def now() -> str:
 class DB:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(path))
+        # Pipeline lanes hold one connection each on the same file.
+        self.conn = sqlite3.connect(str(path), timeout=30,
+                                    check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA journal_mode = WAL")
+        self.conn.execute("PRAGMA busy_timeout = 30000")
         self.conn.executescript(SCHEMA)
         cols = {r[1] for r in self.conn.execute("PRAGMA table_info(progress)")}
         for col in ("ours_share_pct", "perf_ratio"):
@@ -158,17 +173,24 @@ class DB:
         self.conn.commit()
 
     def transition(self, attempt_id: str, new: State, detail: str = ""):
-        row = self.conn.execute(
-            "SELECT state FROM attempts WHERE id=?", (attempt_id,)).fetchone()
-        old = State(row["state"])
-        check_transition(old, new)
-        self.conn.execute("UPDATE attempts SET state=? WHERE id=?",
-                          (new.value, attempt_id))
-        self.conn.execute(
-            "INSERT INTO events(attempt_id, from_state, to_state, detail, at)"
-            " VALUES (?,?,?,?,?)",
-            (attempt_id, old.value, new.value, detail, now()))
-        self.conn.commit()
+        # BEGIN IMMEDIATE: pipeline lanes must not race a transition.
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = self.conn.execute(
+                "SELECT state FROM attempts WHERE id=?",
+                (attempt_id,)).fetchone()
+            old = State(row["state"])
+            check_transition(old, new)
+            self.conn.execute("UPDATE attempts SET state=? WHERE id=?",
+                              (new.value, attempt_id))
+            self.conn.execute(
+                "INSERT INTO events(attempt_id, from_state, to_state,"
+                " detail, at) VALUES (?,?,?,?,?)",
+                (attempt_id, old.value, new.value, detail, now()))
+            self.conn.commit()
+        except BaseException:
+            self.conn.rollback()
+            raise
 
     def update_attempt(self, attempt_id: str, **fields):
         if not fields:
@@ -334,6 +356,43 @@ class DB:
             " WHERE breached_cap_usd IS NOT NULL"
             " AND breach_cleared_by IS NULL", (override_id,))
         self.conn.commit()
+
+    # -- pipeline claims / queues --------------------------------------
+    def register_claim(self, attempt_id, task_key, title, behavior, paths):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO claims(attempt_id, task_key, title,"
+            " behavior, paths, claimed_at, released_at)"
+            " VALUES (?,?,?,?,?,?,NULL)",
+            (attempt_id, task_key, title, behavior,
+             json.dumps(sorted(paths)), now()))
+        self.conn.commit()
+
+    def active_claims(self, exclude_attempt=None):
+        rows = self.conn.execute(
+            "SELECT * FROM claims WHERE released_at IS NULL"
+            " ORDER BY claimed_at").fetchall()
+        return [dict(r, paths=json.loads(r["paths"])) for r in rows
+                if r["attempt_id"] != exclude_attempt]
+
+    def release_claim(self, attempt_id):
+        self.conn.execute(
+            "UPDATE claims SET released_at=? WHERE attempt_id=?"
+            " AND released_at IS NULL", (now(), attempt_id))
+        self.conn.commit()
+
+    def attempts_in_states(self, states):
+        ph = ",".join("?" for _ in states)
+        return [dict(r) for r in self.conn.execute(
+            f"SELECT * FROM attempts WHERE state IN ({ph})"
+            " AND agent != 'manual' ORDER BY created_at, rowid",
+            tuple(s.value if isinstance(s, State) else s for s in states))]
+
+    def non_terminal_count(self):
+        ph = ",".join("?" for _ in TERMINAL)
+        return self.conn.execute(
+            f"SELECT COUNT(*) FROM attempts WHERE state NOT IN ({ph})"
+            " AND agent != 'manual'",
+            tuple(s.value for s in TERMINAL)).fetchone()[0]
 
     def counts(self):
         rows = self.conn.execute(
