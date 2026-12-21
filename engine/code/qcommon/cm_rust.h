@@ -107,6 +107,8 @@ int				idt3_rs_cm_model_bounds( const idt3_cm_world_t *world, int handle,
 					vec3_t mins, vec3_t maxs, idt3_cm_error_t *error );
 const byte		*idt3_rs_cm_entity_string( const idt3_cm_world_t *world );
 const byte		*idt3_rs_cm_cluster_pvs( const idt3_cm_world_t *world, int cluster );
+int				idt3_rs_cm_sees( const idt3_cm_world_t *world, const vec3_t eye,
+					const vec3_t target );
 int				idt3_rs_cm_leaf_info( const idt3_cm_world_t *world, int leaf, int want_area,
 					idt3_cm_error_t *error );
 int				idt3_rs_cm_point_leaf( const idt3_cm_world_t *world, const vec3_t point,

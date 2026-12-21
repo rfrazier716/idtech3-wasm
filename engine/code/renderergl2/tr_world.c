@@ -633,6 +633,7 @@ static const byte *R_ClusterPVS (int cluster) {
 R_inPVS
 =================
 */
+#ifdef IDT3_C_IN_PVS // idtech3-wasm: reference only; cgame asks CM_InViewPVS (rust/collision)
 qboolean R_inPVS( const vec3_t p1, const vec3_t p2 ) {
 	mnode_t *leaf;
 	byte	*vis;
@@ -646,6 +647,7 @@ qboolean R_inPVS( const vec3_t p1, const vec3_t p2 ) {
 	}
 	return qtrue;
 }
+#endif
 
 /*
 ===============

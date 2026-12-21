@@ -155,6 +155,37 @@ impl Space {
         self.map.as_ref().map(|m| m.visibility.pvs_row(cluster))
     }
 
+    /// Whether a viewer at `eye` may see `target`, as the renderer answers
+    /// cgame (`trap_R_inPVS`): the clusters recorded by the map compiler, with
+    /// no doors closing areas. `None` without a map.
+    ///
+    /// The renderer walks down the tree with its own rule, which is not the
+    /// one of [`Space::point_leaf`]: a point lying exactly on a split goes to
+    /// the back, and axial splits are measured with the whole dot product.
+    /// Players observe the difference (a sound or effect culled or not), so
+    /// the rule stays. A target outside the map (no cluster) is not seen; C
+    /// read the byte before the row there.
+    pub fn sees(&self, eye: Vec3, target: Vec3) -> Option<bool> {
+        let map = self.map.as_ref()?;
+        let cluster_at = |p: Vec3| -> i32 {
+            let mut node: i32 = 0;
+            while node >= 0 {
+                let Some(split) = map.nodes.get(node as usize) else { return -1 };
+                let plane = &map.planes[split.plane];
+                let n = plane.normal;
+                let side = p[0] * n[0] + p[1] * n[1] + p[2] * n[2] - plane.dist;
+                node = split.children[usize::from(!(side > 0.0))];
+            }
+            map.leaves.get((-1 - node) as usize).map_or(-1, |l| l.cluster)
+        };
+        let row = map.visibility.pvs_row(cluster_at(eye));
+        let to = cluster_at(target);
+        if to < 0 {
+            return Some(false);
+        }
+        Some(row.get(to as usize >> 3).is_some_and(|bits| bits & (1 << (to & 7)) != 0))
+    }
+
     pub fn point_leaf(&self, point: Vec3) -> (usize, Effort) {
         match self.map.as_ref() {
             Some(map) => point_leaf(map, point),

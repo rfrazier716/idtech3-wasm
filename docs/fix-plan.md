@@ -636,7 +636,7 @@ alongside 5.2 and 5.3 once `vfs` is in.
 - [ ] Map and shader corpus with fixed cameras passes perceptually. (The
       corpus exists, recorded from C: `harness/oracles/renderer-scenes/`. At
       the cutover run it with `--baseline-dist` too.)
-- [ ] `LerpTag`, `ModelBounds`, `MarkFragments`, `LightForPoint`, and
+- [x] `LerpTag`, `ModelBounds`, `MarkFragments`, `LightForPoint`, and
       `inPVS` return values to guests and are checked numerically.
 - [ ] One cutover at the `refexport_t` seam, after the full corpus
       passes; `renderergl2` then leaves the product build.
@@ -813,6 +813,19 @@ truncated PCX stopping cleanly instead of continuing on freed memory, refused
 PCX freeing the file buffer, short PCX avoiding `end[-769]` underflow, PNG
 bounding `PLTE` and short `IDAT` payloads) are documented in
 [harness/oracles/image-files/README.md](../harness/oracles/image-files/README.md).
+
+**View PVS** (linked now, not part of the cutover)
+
+cgame's `trap_R_inPVS`: can a point see another, by the clusters the map
+compiler recorded. It always read the collision map's rows, so it is answered
+by `rust/collision` (`Space::sees`, `CM_InViewPVS` in `cm_rust.c`) with the
+renderer's rule for points on a split (ties go to the back). `R_inPVS` has
+left the product (`re.inPVS` is `NULL`). Evidence, 2026-12-21: oracle
+[harness/oracles/view-pvs/](../harness/oracles/view-pvs/README.md), 3 maps of
+the harness pack, 442,368 pairs, 0 differences; stub and 5 faults caught. A
+target outside the map is "not seen" where C read `vis[-1]`. `LerpTag`,
+`ModelBounds`, `MarkFragments`, `LightForPoint`, and `inPVS` are now all
+checked numerically.
 
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 
