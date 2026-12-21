@@ -149,9 +149,11 @@ def _python(root: Path) -> str:
 
 def build_engine(tree: Path, timeout, script="tools/build.sh"):
     """Run a build script of `tree` -> (exit_code, output)."""
-    emsdk = Path.home() / "workspace" / "emsdk" / "emsdk_env.sh"
-    cmd = (["bash", "-c", f"source {emsdk} >/dev/null 2>&1 && ./{script}"]
-           if emsdk.exists() else [f"./{script}"])
+    emsdk = next((p for p in (Path.home() / "workspace" / "emsdk",
+                              Path.home() / ".emsdk")
+                  if (p / "emsdk_env.sh").exists()), None)
+    cmd = (["bash", "-c", f"source {emsdk / 'emsdk_env.sh'} >/dev/null 2>&1"
+            f" && ./{script}"] if emsdk else [f"./{script}"])
     return _run(cmd, tree, timeout)[:2]
 
 
