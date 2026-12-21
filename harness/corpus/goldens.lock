@@ -1,0 +1,21 @@
+{
+  "corpus_version": 1,
+  "reference_commit": "3dc8c9bf75aeb454255520851594981061374d54",
+  "reference_wasm_sha256": "633c10fdee4c3b75775322ae538aae90ec950aa0ee8b3b84267c8338c812d499",
+  "pack_sha256": "7a04b4afe9b8b786cccd829433b4f43d508838cf1b5572329b44f0e07775abdb",
+  "sessions": {
+    "demo": {
+      "ledger.jsonl": "90085ea4fa4084e66186624b5b867b5e13720c527bb90eb0921b8701aecc2c43",
+      "screenshots/seeded-00030.jpg": "4fe496633e6fd99974ae01b22383dcbefcc8dfa803743697a328f1ea15b939e9",
+      "screenshots/seeded-00060.jpg": "34253adf1e8c19695a0cd9e2485bf6f4a05ddf4271f9881ea824b53d7233d4f2",
+      "screenshots/seeded-00090.jpg": "e1e2b33288301e8ade4216f4d2b0d6da88d0fa5bac89d66ee5bba483e285d534",
+      "screenshots/seeded-00120.jpg": "1ae03596287a4ebf70a249f16bab397dea55ce4c944417a3e71ce732027aa5e4",
+      "screenshots/seeded-00150.jpg": "cdc33afefc8cecd6fdb48b55d4a33c37afc49d06bc6989dcfd8568d05b4e0cdb",
+      "screenshots/seeded-00180.jpg": "8bdd2a704204f1582c27d74ddf30a7556fcfb48c5015dc67df2eb38dfd3e64d1",
+      "screenshots/seeded-00210.jpg": "cb956d0dd4c3796828c5fe40251e5644f5ee528dcb7f93fcf1eec721060f00eb",
+      "screenshots/seeded-00240.jpg": "fedc54e15b2fb556603126ed93ada738b196d08369ae020a8f220c22cfa1564e",
+      "screenshots/seeded-00270.jpg": "a9b1ee99c41ccc999b714430624997915f853830d1081f76b2ff6900a1e4c6b3",
+      "screenshots/seeded-00300.jpg": "5c6e296e3fb732f7a655df2f217d3445f3b4b860545bac71a43d52e2c7e892c8"
+    }
+  }
+}

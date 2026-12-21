@@ -108,6 +108,7 @@ ATTEMPT_COLUMNS = {
     "limits_override": "TEXT",     # what --override-limits bypassed
     "worktree": "TEXT",            # pipeline agent worktree path
     "rescue_of": "TEXT",           # attempt this rescue re-picks
+    "failure_class": "TEXT",       # noop | infra-auth | ... (classify)
 }
 
 

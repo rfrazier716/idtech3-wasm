@@ -1,0 +1,30 @@
+# Fixed corpus of the evaluation gate (loop/gate-redesign-plan.md,
+# sections 2 and 4). Every candidate is judged against goldens recorded
+# ONCE from the frozen all-C reference (loop/reference.json), never
+# against main and never re-recorded per attempt. Their hashes are in
+# goldens.lock; the goldens themselves live in the gate cache
+# (loop/.gate-cache/, gitignored), like harness/out/.
+#
+# Changing anything here is an operator decision: bump corpus_version,
+# run `python3 -m loop corpus record`, and commit goldens.lock with it.
+# Nothing ever re-records goldens from a Rust build.
+
+corpus_version = 1
+
+[budgets]
+# Seconds of wall time. Watched (recorded per step), not yet enforced;
+# a step still times out at evaluation.step_timeout_s.
+corpus = 360
+checks = 900
+
+[sessions.demo]
+# S1: replaces the smoke, seeded-compare and reference-compare steps.
+id = "S1"
+menu_boot = true          # boot to the menu first, screenshot not black
+demo = "demo088-test1"
+seed = 1337
+samples = 10              # state + screenshot sample every 30 frames
+# Channels, with the comparison rules of harness/playback.py
+# compare-ledgers: ledger state within tolerance, sound events exact,
+# screenshots perceptual.
+channels = ["state", "sound", "screenshots"]

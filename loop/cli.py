@@ -1,4 +1,4 @@
-"""CLI: python3 -m loop init|run-once|pipeline|resume|status|progress|history|evaluate"""
+"""CLI: python3 -m loop init|run-once|pipeline|resume|status|progress|history|evaluate|gate-regress|corpus"""
 import argparse
 import json
 import sys
@@ -66,7 +66,18 @@ def main(argv=None) -> int:
     e.add_argument("--skip-smoke", action="store_true")
     e.add_argument("--skip-seeded", action="store_true")
     e.add_argument("--samples", type=int, default=None)
-    for p in (r, e, rs):
+    gr = sub.add_parser("gate-regress",
+                        help="replay the gate regression set "
+                             "(loop/regress/set.json) through a gate")
+    gr.add_argument("--only", nargs="+", default=None,
+                    help="entry ids to replay")
+    gr.add_argument("--gate-ref", default="HEAD",
+                    help="commit whose gate judges (default HEAD)")
+    gr.add_argument("--list", action="store_true", help="list entries")
+    co = sub.add_parser("corpus", help="operator: t0 goldens of the "
+                                       "fixed corpus (harness/corpus/)")
+    co.add_argument("action", choices=("record", "verify"))
+    for p in (r, e, rs, gr):
         p.add_argument("--skip-oracles", action="store_true",
                        help="do not run the slice oracles")
         p.add_argument("--skip-measure", action="store_true",
@@ -78,6 +89,40 @@ def main(argv=None) -> int:
 
     loop_dir = runner.LOOP_DIR
     root = runner.ROOT
+
+    if args.cmd == "gate-regress":
+        from . import regress
+        if args.list:
+            for x in regress.load_set():
+                print(f"{x['id']:60} expect {x['expected']:5} {x['cls']}")
+            return 0
+        cfg = runner.load_config()
+        _apply_eval_flags(cfg, args)
+        return regress.run(root, cfg, args.only, args.gate_ref)
+
+    if args.cmd == "corpus":
+        from . import corpus
+        from .evaluate import _python, build_engine
+        cfg = runner.load_config()
+        timeout = cfg["evaluation"].get("step_timeout_s", 900)
+        pack = root / "dist" / "baseoa" / "harness.pk3"
+        build = lambda tree: build_engine(tree, timeout)  # noqa: E731
+        try:
+            if args.action == "record":
+                lock = corpus.record_all(root, pack, _python(root), build,
+                                         timeout)
+                print(json.dumps(lock, indent=2))
+                print("wrote harness/corpus/goldens.lock; commit it")
+            else:
+                from .gitutil import head_sha
+                for s, d in corpus.ensure_goldens(
+                        root, root, head_sha(root), pack, _python(root),
+                        build, timeout, True).items():
+                    print(f"{s}: {d} matches goldens.lock")
+        except corpus.GoldenError as e:
+            print(f"corpus: {e}", file=sys.stderr)
+            return 1
+        return 0
 
     if args.cmd == "init":
         (loop_dir / "logs").mkdir(exist_ok=True)

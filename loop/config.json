@@ -141,13 +141,16 @@
   },
   "evaluation": {
     "build": true,
+    "check_slots": 2,
+    "corpus": true,
     "demo": "demo088-test1",
-    "measure_progress": true,
+    "guardrails": true,
+    "measure_progress": false,
     "oracles": true,
     "samples": 10,
     "seed": 1337,
-    "seeded_compare": true,
-    "smoke": true,
+    "seeded_compare": false,
+    "smoke": false,
     "step_timeout_s": 900
   },
   "limits": {
@@ -163,5 +166,9 @@
   "pipeline": {
     "depth": 2,
     "rescue_chain_max": 3
+  },
+  "main_lane": {
+    "measure_progress": true,
+    "nice": 19
   }
 }

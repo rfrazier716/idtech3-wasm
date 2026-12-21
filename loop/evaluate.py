@@ -7,26 +7,41 @@ Steps, in order, stop at first failure (rest recorded as skipped):
                      nothing under dist/, harness/out/, .venv/, no DBs
   gate-integrity     candidate did not edit the gate (loop/gate.py)
   check-no-assets    the baseline's asset guard, on the candidate tree
+  rust-guardrails    the baseline's tools/check-rust-guardrails.py source
+                     on the candidate tree (evaluation.guardrails)
   build              tools/build.sh (emsdk sourced if present)
-  smoke              harness/smoke.py menu boot
-  seeded-compare     main's build vs the candidate build
-  reference-compare  frozen all-C build vs the candidate build
-  oracles            merged slice oracles (harness/oracles/) and any the
-                     candidate adds, on the candidate build and tree
+  corpus             fixed corpus sessions (harness/corpus/) on the
+                     candidate build, against t0 goldens recorded once
+                     from the frozen all-C reference (evaluation.corpus)
+  oracles            deterministic checks (harness/oracles/<slice>/):
+                     every merged one's per-attempt "commands", plus
+                     the "commands" and "sweep_commands" of any the
+                     candidate adds; evaluation.check_slots at a time
 
-Harness code and tolerances always come from the baseline commit, not
+Legacy steps, off once evaluation.corpus is on (kept for the side-by-
+side period and the loop's own tests): smoke, seeded-compare (main's
+build vs the candidate) and reference-compare (frozen all-C build,
+recorded again every attempt).
+
+Harness code and tolerances always come from the baseline commit (or,
+in `loop gate-regress` replays, from the gate commit under test), not
 the candidate's working tree. All dists share the pack snapshotted
 before the agent ran; only the engine artifacts differ.
 
-After a pass, measure-progress runs the profile build. It is recorded
-but never decides the outcome.
+After a pass, measure-progress (evaluation.measure_progress) runs the
+profile build. It is recorded but never decides the outcome; the
+pipeline runs it on main after merges instead (main lane).
 """
+import json
 import os
 import shutil
+import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 
+from . import corpus as corpus_mod
 from . import gate
 from .gitutil import changed_files
 
@@ -66,18 +81,65 @@ def substantive_files(root: Path, baseline_sha: str):
 
 
 def _run(cmd, root, timeout, env_extra=None):
+    """-> (exit code, stdout+stderr, seconds). On timeout the whole
+    process group goes (browsers, xvfb), exit 124."""
     env = dict(os.environ)
     if env_extra:
         env.update(env_extra)
     t0 = time.monotonic()
+    p = subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, env=env,
+                         start_new_session=True)
     try:
-        r = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
-                           timeout=timeout, env=env)
-        return r.returncode, (r.stdout + r.stderr), time.monotonic() - t0
-    except subprocess.TimeoutExpired as e:
-        out = (e.stdout or b"").decode(errors="replace") if isinstance(
-            e.stdout, bytes) else (e.stdout or "")
-        return 124, out + f"\nTIMEOUT after {timeout}s", time.monotonic() - t0
+        out, _ = p.communicate(timeout=timeout)
+        return p.returncode, out, time.monotonic() - t0
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        out, _ = p.communicate()
+        return 124, (out or "") + f"\nTIMEOUT after {timeout}s", \
+            time.monotonic() - t0
+
+
+def _check_order(names, times: dict):
+    """Longest first (last recorded wall time), so 2 slots finish
+    together; unknown checks (new ones) first of all."""
+    return sorted(names, key=lambda n: -times.get(n, 1e9))
+
+
+def run_pool(jobs, slots: int):
+    """jobs: [(name, fn)], fn() -> (code, text). Runs `slots` at a time;
+    after the first failure no new job starts. -> [(name, code, text,
+    seconds)] in completion order, skipped jobs absent."""
+    results, lock = [], threading.Lock()
+    pending = list(jobs)
+    failed = threading.Event()
+
+    def worker():
+        while True:
+            with lock:
+                if not pending or failed.is_set():
+                    return
+                name, fn = pending.pop(0)
+            t0 = time.monotonic()
+            try:
+                code, text = fn()
+            except Exception as e:  # a crashing job fails, not the gate
+                code, text = 2, f"{type(e).__name__}: {e}"
+            with lock:
+                results.append((name, code, text, time.monotonic() - t0))
+            if code != 0:
+                failed.set()
+
+    threads = [threading.Thread(target=worker, daemon=True)
+               for _ in range(max(1, slots))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results
 
 
 def _python(root: Path) -> str:
@@ -166,10 +228,13 @@ def prepare_manual(root: Path, baseline_sha: str, cfg: dict,
 
 
 def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
-             cfg: dict, log_dir: Path, pins: dict | None = None) -> bool:
+             cfg: dict, log_dir: Path, pins: dict | None = None,
+             gate_sha: str | None = None) -> bool:
     """Run the gate, record every step, return overall pass.
 
-    pins: result of prepare(); required when seeded_compare is on."""
+    pins: result of prepare(); required when seeded_compare is on.
+    gate_sha: judge with the gate code of this commit instead of the
+    baseline's (loop gate-regress replays only)."""
     ev = cfg["evaluation"]
     timeout = ev.get("step_timeout_s", 900)
     steps = []
@@ -179,7 +244,8 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
     candidate = work / "candidate-dist"
     seeded_out = log_dir / f"seeded-{attempt_id}"
     # From git objects, so edits to the working tree cannot reach it.
-    trusted = gate.trusted_checkout(root, baseline_sha)
+    trusted = gate.trusted_checkout(root, gate_sha or baseline_sha)
+    allow_gate = ev.get("allow_gate_changes", False)
     # A leftover report must never be recorded as this attempt's number.
     coverage = root / "harness" / "out" / "coverage.json"
     coverage.unlink(missing_ok=True)
@@ -192,10 +258,7 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
                      *args], trusted, timeout)[:2]
 
     def stage_candidate():
-        pack = baseline / gate.PACK
-        gate.copy_artifacts(root / "dist", candidate,
-                            pack if pack.exists()
-                            else root / "dist" / gate.PACK)
+        gate.copy_artifacts(root / "dist", candidate, pack_path())
 
     def pin_problem(name, dist):
         want = (pins or {}).get(name)
@@ -267,28 +330,103 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
                              str(seeded_out / "candidate"))
         return code, out + diff
 
+    def s_guardrails():
+        return _run([_python(root),
+                     str(trusted / "tools" / "check-rust-guardrails.py"),
+                     "source", "--root", str(root)], root, timeout)[:2]
+
+    def pack_path():
+        # Legacy: the pack snapshotted with main's build. Corpus: the
+        # tree's pack, which goldens.lock pins by hash.
+        pack = baseline / gate.PACK
+        return pack if pack.exists() and not ev.get("corpus", False) \
+            else root / "dist" / gate.PACK
+
+    def s_corpus():
+        try:
+            goldens = corpus_mod.ensure_goldens(
+                root, trusted, baseline_sha, pack_path(), _python(root),
+                lambda tree: build_engine(tree, timeout), timeout,
+                allow_gate)
+        except corpus_mod.GoldenError as e:
+            return 2, f"t0 goldens unavailable (gate infrastructure, not " \
+                      f"the candidate): {e}"
+        stage_candidate()
+        log = []
+        for session, golden in goldens.items():
+            code, out, dur = _run(
+                [_python(root), str(trusted / corpus_mod.CORPUS_DIR /
+                                    "session.py"), "run",
+                 "--session", session, "--dist", str(candidate),
+                 "--golden", str(golden),
+                 "--out", str(log_dir / f"corpus-{attempt_id}" / session)],
+                trusted, timeout)
+            log.append(f"== {session} -> exit {code} ({dur:.0f}s)\n{out}")
+            if code != 0:
+                return code, "\n".join(log)
+        return 0, "\n".join(log)
+
     def s_oracles():
         try:
             oracles = gate.load_oracles(root, baseline_sha, trusted,
-                                        ev.get("allow_gate_changes", False))
+                                        allow_gate, gate_sha)
         except ValueError as e:
             return 2, f"cannot run the slice oracles: {e}"
         if not oracles:
             return 0, "no slice oracles"
         stage_candidate()
-        log = []
-        for name, commands in oracles:
-            values = {"{python}": _python(root), "{dist}": str(candidate),
-                      "{out}": str(log_dir / f"oracles-{attempt_id}" / name)}
-            for command in commands:
-                argv = [values.get(a, a) for a in command]
-                code, out, dur = _run(argv, trusted / gate.ORACLES / name,
-                                      timeout)
-                log.append(f"== {name}: {' '.join(command)} -> exit {code} "
-                           f"({dur:.0f}s)\n{out}")
-                if code != 0:
-                    return code, "\n".join(log)
-        return 0, "\n".join(log)
+        out_dir = log_dir / f"oracles-{attempt_id}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        times_file = corpus_mod.cache_root(root) / "check-times.json"
+        try:
+            times = json.loads(times_file.read_text())
+        except (OSError, ValueError):
+            times = {}
+        specs = dict(oracles)
+
+        def job(name):
+            def fn():
+                values = {"{python}": _python(root), "{dist}": str(candidate),
+                          "{out}": str(out_dir / name)}
+                log = []
+                for command in specs[name]:
+                    argv = [values.get(a, a) for a in command]
+                    code, out, dur = _run(argv, trusted / gate.ORACLES / name,
+                                          timeout)
+                    log.append(f"== {name}: {' '.join(command)} -> exit "
+                               f"{code} ({dur:.0f}s)\n{out}")
+                    if code != 0:
+                        break
+                text = "\n".join(log)
+                (out_dir / f"{name}.log").write_text(text)
+                return code, text
+            return name, fn
+
+        order = _check_order(list(specs), times)
+        results = run_pool([job(n) for n in order],
+                           int(ev.get("check_slots", 1)))
+        for name, code, _, dur in results:
+            if code == 0:
+                times[name] = round(dur, 1)
+        try:
+            times_file.parent.mkdir(parents=True, exist_ok=True)
+            times_file.write_text(json.dumps(times, indent=1, sort_keys=True))
+        except OSError:
+            pass
+        failed = [r for r in results if r[1] != 0]
+        ran = {r[0] for r in results}
+        summary = [f"{n}: {'pass' if c == 0 else f'FAIL exit {c}'} "
+                   f"({d:.0f}s)" for n, c, _, d in results]
+        summary += [f"{n}: not run (stopped after a failure)"
+                    for n in order if n not in ran]
+        head = (f"{len(results)} of {len(order)} checks run, "
+                f"{ev.get('check_slots', 1)} at a time; logs in {out_dir}\n"
+                + "\n".join(summary))
+        # Failures last: the DB keeps the tail of this text.
+        body = "\n".join(t for _, c, t, _ in results if c == 0)[-4000:]
+        tail = "\n".join(t[-6000:] for _, c, t, _ in failed)
+        return (failed[0][1] if failed else 0), \
+            "\n".join(x for x in (head, body, tail) if x)
 
     def measure_progress():
         code, out = build_engine(root, timeout, "tools/build-profile.sh")
@@ -299,16 +437,22 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
                      "--out-dir", str(coverage.parent)],
                     trusted, timeout)[:2]
 
+    use_corpus = ev.get("corpus", False)
     step("forbidden-paths", s_forbidden)
     step("gate-integrity", s_integrity)
     step("check-no-assets", s_guard)
+    if ev.get("guardrails", False):
+        step("rust-guardrails", s_guardrails)
     if ev.get("build", True):
         step("build", s_build)
-    if ev.get("smoke", True):
-        step("smoke", s_smoke)
-    if ev.get("seeded_compare", True):
-        step("seeded-compare", s_seeded)
-        step("reference-compare", s_reference)
+    if use_corpus:
+        step("corpus", s_corpus)
+    else:
+        if ev.get("smoke", True):
+            step("smoke", s_smoke)
+        if ev.get("seeded_compare", True):
+            step("seeded-compare", s_seeded)
+            step("reference-compare", s_reference)
     if ev.get("oracles", True):
         step("oracles", s_oracles)
 

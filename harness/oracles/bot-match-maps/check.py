@@ -119,11 +119,12 @@ def check_match(name: str, dist: Path, out: Path, args) -> tuple[list[str], list
     seed = MATCHES[name][1]
     errors = []
     first = bm.play(f"{name}-run1", dist, out, args, TICKS, seed)
-    second = bm.play(f"{name}-run2", dist, out, args, TICKS, seed)
-    diff = bm.first_difference(first, second)
-    print(f"{name}: same seed twice:", "DIFFERENT" if diff else "identical")
-    if diff:
-        errors.append(f"{name}: not deterministic: {diff}")
+    if not args.single_run:
+        second = bm.play(f"{name}-run2", dist, out, args, TICKS, seed)
+        diff = bm.first_difference(first, second)
+        print(f"{name}: same seed twice:", "DIFFERENT" if diff else "identical")
+        if diff:
+            errors.append(f"{name}: not deterministic: {diff}")
     report, missing = map_coverage(name, first, (out / f"{name}-run1.log").read_text())
     print("\n".join("  " + r for r in report))
     errors += [f"{name}: {m}" for m in missing]
@@ -256,6 +257,8 @@ def main() -> int:
     ap.add_argument("--out", default=str(bm.ROOT / "harness/out/bot-match-maps"))
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--only", choices=sorted(MATCHES))
+    ap.add_argument("--single-run", action="store_true",
+                    help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     ap.add_argument("--write-golden", action="store_true")
     args = ap.parse_args()

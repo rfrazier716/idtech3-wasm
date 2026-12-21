@@ -697,12 +697,13 @@ def run_lifecycle(dist: Path, out: Path, args) -> tuple[list[str], list[str], st
     errors: list[str] = []
     first, log1 = play("lifecycle-run1", dist, out, args, cfgs, "seg1.cfg",
                        LIFECYCLE_TICKS)
-    second, _ = play("lifecycle-run2", dist, out, args, cfgs, "seg1.cfg",
-                     LIFECYCLE_TICKS)
-    diff = bm.first_difference(first, second)
-    print("lifecycle: same seed twice:", "DIFFERENT" if diff else "identical")
-    if diff:
-        errors.append(f"lifecycle: not deterministic: {diff}")
+    if not args.single_run:
+        second, _ = play("lifecycle-run2", dist, out, args, cfgs, "seg1.cfg",
+                         LIFECYCLE_TICKS)
+        diff = bm.first_difference(first, second)
+        print("lifecycle: same seed twice:", "DIFFERENT" if diff else "identical")
+        if diff:
+            errors.append(f"lifecycle: not deterministic: {diff}")
 
     trans, report, tagged = analyze_lifecycle(first, log1)
     print("\n".join("  " + r for r in report))
@@ -727,12 +728,13 @@ def run_tick30(dist: Path, out: Path, args) -> tuple[list[str], list[str], str, 
     errors: list[str] = []
     first, log1 = play("tick30-run1", dist, out, args, cfgs, "tick30.cfg",
                        TICK30_TICKS)
-    second, _ = play("tick30-run2", dist, out, args, cfgs, "tick30.cfg",
-                     TICK30_TICKS)
-    diff = bm.first_difference(first, second)
-    print("tick30: same seed twice:", "DIFFERENT" if diff else "identical")
-    if diff:
-        errors.append(f"tick30: not deterministic: {diff}")
+    if not args.single_run:
+        second, _ = play("tick30-run2", dist, out, args, cfgs, "tick30.cfg",
+                         TICK30_TICKS)
+        diff = bm.first_difference(first, second)
+        print("tick30: same seed twice:", "DIFFERENT" if diff else "identical")
+        if diff:
+            errors.append(f"tick30: not deterministic: {diff}")
 
     meta, report, tagged = analyze_tick30(first, log1)
     print("\n".join("  " + r for r in report))
@@ -972,6 +974,8 @@ def main() -> int:
     ap.add_argument("--out", default=str(bm.ROOT / "harness/out/server-lifecycle"))
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--only", choices=("lifecycle", "tick30"))
+    ap.add_argument("--single-run", action="store_true",
+                    help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     ap.add_argument("--write-golden", action="store_true")
     args = ap.parse_args()

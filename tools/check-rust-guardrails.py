@@ -439,16 +439,19 @@ def check_no_banned_crates(repo: Repo):
 
 
 def check_oracles_have_teeth(repo: Repo):
-    """By convention an oracle proves itself under --negative-test, where it
-    injects a fault and fails unless the fault is caught. The gate runs the
-    commands in oracle.json; this checks that they include that run."""
+    """By convention a deterministic check proves itself under
+    --negative-test, where it injects a fault and fails unless the fault is
+    caught. The gate runs "commands" of oracle.json on every attempt and
+    "sweep_commands" in the sweep and when the check is added or changed;
+    this checks that one of them includes that run."""
     base, errors = repo.root / "harness/oracles", []
     dirs = [d for d in sorted(base.glob("*")) if d.is_dir() and d.name != "__pycache__"]
     if not dirs:
         errors.append("harness/oracles has no oracles")
     for d in dirs:
         try:
-            commands = json.loads((d / "oracle.json").read_text())["commands"]
+            spec = json.loads((d / "oracle.json").read_text())
+            commands = spec["commands"] + spec.get("sweep_commands", [])
             negative = [c for c in commands if "--negative-test" in c]
             scripts = [a for c in negative for a in c if a.endswith(".py")]
         except (OSError, ValueError, KeyError, TypeError) as e:

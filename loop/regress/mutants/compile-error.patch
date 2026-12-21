@@ -1,0 +1,13 @@
+diff --git a/rust/netcode/src/delta.rs b/rust/netcode/src/delta.rs
+index 096a4f8..74e5d06 100644
+--- a/rust/netcode/src/delta.rs
++++ b/rust/netcode/src/delta.rs
+@@ -42,7 +42,7 @@ pub(crate) struct Layout {
+     pub(crate) zero_flag: bool,
+ }
+ 
+-const SMALL_BITS: usize = 13;
++const SMALL_BITS: usize = 13 // MUTANT: missing semicolon
+ const SMALL_BIAS: i32 = 1 << (SMALL_BITS - 1);
+ 
+ impl Layout {

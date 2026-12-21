@@ -657,6 +657,33 @@ def _finalize_attempt(db: DB, attempt_id: str, branch: str,
     return {"attempt_id": attempt_id, "branch": branch, "outcome": outcome}
 
 
+def admission_class(attempt: dict) -> str:
+    """Why an attempt with an empty diff has none: 'infra-auth' when the
+    agent produced nothing at all (auth or quota failure, zero output
+    tokens), else 'noop'."""
+    usage = attempt.get("usage_json") or ""
+    dead = attempt.get("output_tokens") == 0 or any(
+        k in usage.lower() for k in ("authentication", "unauthorized",
+                                     "invalid api key", "quota exceeded",
+                                     "resource_exhausted", "rate limit"))
+    return "infra-auth" if dead else "noop"
+
+
+def _admission_noop(db: DB, attempt_id: str, branch: str, task,
+                    root=None) -> dict:
+    """COMMITTING -> NOOP without a gate run, summary on the branch."""
+    attempt = db.attempt_detail(attempt_id)["attempt"]
+    cls = admission_class(attempt)
+    db.update_attempt(attempt_id, failure_class=cls)
+    _ensure_summary_committed(
+        attempt, task, [], f"noop (admission: no substantive change, "
+        f"no gate run; class {cls})", measure(root or ROOT), root=root)
+    db.transition(attempt_id, State.NOOP, f"admission: {cls}")
+    if root is not None:
+        return {"outcome": "noop", "failure_class": cls}
+    return _finalize_attempt(db, attempt_id, branch, "noop")
+
+
 def _drive_from_state(db: DB, attempt_id: str, cfg: dict, log_dir: Path, *,
                       push=None, pins=None, task=None, task_hint=None,
                       is_resume: bool = False) -> dict:
@@ -684,6 +711,9 @@ def _drive_from_state(db: DB, attempt_id: str, cfg: dict, log_dir: Path, *,
         substantive = substantive_files(ROOT, baseline_sha)
         db.update_attempt(attempt_id, substantive=1 if substantive else 0,
                           head_sha=head_sha(ROOT))
+        if not substantive:
+            # Admission: an empty diff never costs a gate run.
+            return _admission_noop(db, attempt_id, branch, task)
         db.transition(attempt_id, State.EVALUATING)
         state = State.EVALUATING
 

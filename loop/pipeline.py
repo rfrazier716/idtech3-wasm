@@ -86,6 +86,10 @@ class Pipeline:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.worktrees.mkdir(parents=True, exist_ok=True)
         self.errors = []
+        # Circuit breaker: agent spec -> time.time() until which it is
+        # skipped (dead auth / quota seen at admission).
+        self.paused = {}
+        self.auth_pause_s = int(pcfg.get("auth_pause_s", 1800))
 
     # -- helpers ------------------------------------------------------
     def db(self):
@@ -222,6 +226,16 @@ class Pipeline:
         self.wake.set()
 
     # -- agent lane ---------------------------------------------------
+    def _next_agent(self):
+        """Next agent in the rotation that the circuit breaker has not
+        paused; None if all are paused."""
+        for _ in range(len(self.agents)):
+            agent = self.agents[self.agent_i % len(self.agents)]
+            self.agent_i += 1
+            if self.paused.get(agent, 0) <= time.time():
+                return agent
+        return None
+
     def agent_lane(self):
         db = self.db()
         try:
@@ -246,8 +260,11 @@ class Pipeline:
                     self.wake.wait(5)
                     self.wake.clear()
                     continue
-                agent = self.agents[self.agent_i % len(self.agents)]
-                self.agent_i += 1
+                agent = self._next_agent()
+                if agent is None:
+                    self.wake.wait(30)
+                    self.wake.clear()
+                    continue
                 self.lane_state["agent"] = agent
                 try:
                     self._run_attempt_agent(db, agent, job)
@@ -260,6 +277,7 @@ class Pipeline:
             db.close()
 
     def _run_attempt_agent(self, db, agent, job):
+        rotation_name = agent
         spec = runner.resolve_agent(self.cfg, agent)
         agent = spec["name"]
         hint = job["hint"] if job else None
@@ -307,6 +325,20 @@ class Pipeline:
                               task_key=limits.task_key(
                                   (task or {}).get("title")) or
                               limits.task_key(hint))
+            if not paths:
+                # Admission: an empty diff never reaches the eval lane.
+                res = runner._admission_noop(db, attempt_id, branch, task,
+                                             root=wt)
+                runner._finalize_attempt(db, attempt_id, branch, "noop",
+                                         root=wt, loop_dir=self.loop_dir)
+                if res["failure_class"] == "infra-auth":
+                    self.paused[rotation_name] = time.time() + self.auth_pause_s
+                    print(f"pipeline: {agent} looks dead (auth/quota, no "
+                          f"output); paused {self.auth_pause_s}s")
+                print(f"pipeline {attempt_id}: noop at admission "
+                      f"({res['failure_class']}), no gate run")
+                outcome = "noop"
+                return
             claim = {"task_key": limits.task_key(
                          (task or {}).get("title")),
                      "paths": paths}

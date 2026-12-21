@@ -435,6 +435,8 @@ def main() -> int:
     ap.add_argument("--out", default=str(ROOT / "harness/out/network-schedule"))
     ap.add_argument("--seed", type=int, default=4242)
     ap.add_argument("--timeout", type=int, default=180)
+    ap.add_argument("--single-run", action="store_true",
+                    help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     args = ap.parse_args()
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
@@ -450,12 +452,12 @@ def main() -> int:
 
     ref_events, _ = play("ref", dist, out, args, args.seed, net_off=1)
     first, first_con = play("run1", dist, out, args, args.seed)
-    second, _ = play("run2", dist, out, args, args.seed)
-
-    diff = first_stream_diff(first, second)
-    print("same seed twice (pkt/net):", "DIFFERENT" if diff else "identical")
-    if diff:
-        errors.append(f"not deterministic: {diff}")
+    if not args.single_run:
+        second, _ = play("run2", dist, out, args, args.seed)
+        diff = first_stream_diff(first, second)
+        print("same seed twice (pkt/net):", "DIFFERENT" if diff else "identical")
+        if diff:
+            errors.append(f"not deterministic: {diff}")
 
     failures, stats = validate(first, first_con, ref_events)
     print_stats(stats)

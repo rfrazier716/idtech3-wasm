@@ -269,6 +269,8 @@ def main() -> int:
     ap.add_argument("--out", default=str(ROOT / "harness/out/bot-match"))
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--timeout", type=int, default=240)
+    ap.add_argument("--single-run", action="store_true",
+                    help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     ap.add_argument("--write-golden", action="store_true")
     args = ap.parse_args()
@@ -284,11 +286,12 @@ def main() -> int:
     errors = []
 
     first = play("run1", dist, out, args, TICKS, args.seed)
-    second = play("run2", dist, out, args, TICKS, args.seed)
-    diff = first_difference(first, second)
-    print("same seed twice:", "DIFFERENT" if diff else "identical")
-    if diff:
-        errors.append(f"not deterministic: {diff}")
+    if not args.single_run:
+        second = play("run2", dist, out, args, TICKS, args.seed)
+        diff = first_difference(first, second)
+        print("same seed twice:", "DIFFERENT" if diff else "identical")
+        if diff:
+            errors.append(f"not deterministic: {diff}")
 
     report, missing = coverage(first)
     print("\n".join("  " + r for r in report))
