@@ -287,12 +287,16 @@ def main(argv=None):
     ap.add_argument("--quick", action="store_true",
                     help="skip cargo check, clippy and test")
     ap.add_argument("--only", help="comma-separated check names")
+    ap.add_argument("--skip", help="comma-separated check names to skip")
     a = ap.parse_args(argv)
     names = {c[0] for c in CHECKS}
     only = set(a.only.split(",")) if a.only else None
-    if only and only - names:
-        ap.error(f"unknown checks {sorted(only - names)}; known: "
-                 f"{sorted(names)}")
+    skip = set(a.skip.split(",")) if a.skip else set()
+    if ((only or set()) | skip) - names:
+        ap.error(f"unknown checks {sorted(((only or set()) | skip) - names)}"
+                 f"; known: {sorted(names)}")
+    if skip:
+        only = (only or names) - skip
     total, _ = run(a.root.resolve(), a.baseline, a.quick, only=only)
     return 1 if total else 0
 

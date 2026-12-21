@@ -359,8 +359,11 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
                       "the trusted checkout"
         env = {"CARGO_TARGET_DIR": str(Path.home() / ".cache" /
                                        "idtech3-wasm" / "sanity-target")}
+        skip = ev.get("sanity_skip") or []
         return _run([_python(root), str(script), "--root", str(root),
-                     "--baseline", baseline_sha], trusted, timeout,
+                     "--baseline", baseline_sha,
+                     *(["--skip", ",".join(skip)] if skip else [])],
+                    trusted, timeout,
                     env_extra=env)[:2]
 
     def s_integrity():

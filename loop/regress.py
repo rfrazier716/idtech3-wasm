@@ -115,6 +115,12 @@ def replay(root: Path, entry: dict, cfg: dict, gate_sha: str,
 
 def run(root: Path, cfg: dict, only=None, gate_ref="HEAD") -> int:
     gate_sha = git(root, "rev-parse", gate_ref).stdout.strip()
+    # Recorded verdicts predate the lint rules (cargo fmt/clippy): a
+    # merged candidate with findings in its files was legitimately
+    # "pass". Every other sanity rule replays.
+    cfg = {**cfg, "evaluation": {**cfg["evaluation"],
+                                 "sanity_skip": ["cargo-fmt",
+                                                 "cargo-clippy"]}}
     work = root / "loop" / ".regress"
     work.mkdir(parents=True, exist_ok=True)
     entries = [e for e in load_set() if not only or e["id"] in only]
