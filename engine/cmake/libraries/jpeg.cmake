@@ -9,6 +9,10 @@ set(INTERNAL_JPEG_DIR ${SOURCE_DIR}/thirdparty/jpeg-${JPEG_VERSION})
 
 if(USE_INTERNAL_JPEG)
     file(GLOB_RECURSE JPEG_SOURCES ${INTERNAL_JPEG_DIR}/j*.c)
+    # idtech3-wasm: decoding is in rust/formats (tr_image_rust.c); only the
+    # encoder (screenshots, video) is built. harness/oracles/image-jpeg builds
+    # the decoder as the reference.
+    list(FILTER JPEG_SOURCES EXCLUDE REGEX "/(jd(apimin|apistd|arith|atasrc|coefct|color|dctmgr|huff|input|mainct|marker|master|merge|postct|sample|trans)|jidct(flt|fst|int)|jquant[12])\\.c$")
     disable_warnings(${JPEG_SOURCES})
     find_include_dirs(JPEG_INCLUDE_DIRS ${INTERNAL_JPEG_DIR})
     set(JPEG_DEFINITIONS USE_INTERNAL_JPEG)

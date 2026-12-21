@@ -1,7 +1,7 @@
 /*
- * idtech3-wasm: PNG, TGA, PCX, BMP and PVR on top of rust/formats. Replaces
- * tr_image_png.c, tr_image_tga.c, tr_image_pcx.c, tr_image_bmp.c, puff.c and
- * tr_image_pvr.c.
+ * idtech3-wasm: PNG, TGA, PCX, BMP, PVR and JPEG on top of rust/formats.
+ * Replaces tr_image_png.c, tr_image_tga.c, tr_image_pcx.c, tr_image_bmp.c,
+ * puff.c, tr_image_pvr.c, and R_LoadJPG with libjpeg's decoder.
  *
  * C reads the file, provides the memory for the pixels, and reports errors.
  */
@@ -126,4 +126,54 @@ void R_LoadBMP( const char *name, byte **pic, int *width, int *height ) {
 
 void R_LoadPVR( const char *name, byte **pic, int *width, int *height ) {
 	LoadPicture( IDT3_PVR, name, pic, width, height );
+}
+
+// libjpeg prints its first warning, and an error followed by the file name.
+static void ReportJPG( const idt3_jpeg_report_t *report, const char *name ) {
+	if ( report->warning[0] ) {
+		ri.Printf( PRINT_ALL, "%s\n", report->warning );
+	}
+	if ( report->error[0] ) {
+		ri.Printf( PRINT_ALL, "Error: %s", report->error );
+		ri.Printf( PRINT_ALL, ", loading file %s\n", name );
+	}
+}
+
+// As R_LoadJPG in tr_image_jpg.c: nothing is set without a picture, and an
+// error at the very end still gives one.
+void R_LoadJPG( const char *name, byte **pic, int *width, int *height ) {
+	union {
+		byte	*b;
+		void	*v;
+	} file;
+	const int			length = ri.FS_ReadFile( name, &file.v );
+	idt3_jpeg_report_t	report;
+	idt3_jpeg_t			*jpeg;
+	unsigned int		pixelcount;
+	byte				*rgba;
+
+	if ( !file.b || length < 0 ) {
+		return;
+	}
+	jpeg = idt3_rs_jpeg_start( file.b, length, &report );
+	ReportJPG( &report, name );
+	if ( !jpeg ) {
+		ri.FS_FreeFile( file.v );
+		return;
+	}
+	pixelcount = report.width * report.height;
+	if ( !report.width || !report.height || ( ( pixelcount * 4 ) / report.width ) / 4 != report.height
+		|| pixelcount > 0x1FFFFFFF ) {
+		ri.FS_FreeFile( file.v );
+		idt3_rs_jpeg_free( jpeg );
+		ri.Error( ERR_DROP, "LoadJPG: %s has an invalid image format: %dx%d*4=%d, components: %d", name,
+			report.width, report.height, pixelcount * 4, 3 );
+	}
+	rgba = ri.Malloc( pixelcount * 4 );
+	*width = report.width;
+	*height = report.height;
+	idt3_rs_jpeg_finish( jpeg, file.b, length, rgba, &report );
+	*pic = rgba;
+	ReportJPG( &report, name );
+	ri.FS_FreeFile( file.v );
 }

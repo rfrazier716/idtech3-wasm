@@ -49,4 +49,24 @@ _Static_assert( offsetof( idt3_found_t, top_down ) == 12, "mirrored in image.rs"
 uint32_t idt3_rs_image_open( uint32_t format, const byte *file, size_t length, idt3_found_t *found );
 uint32_t idt3_rs_image_decode( uint32_t format, const byte *file, size_t length, byte *rgba );
 
+// JPEG, in two steps because the size is checked in between. Messages are
+// libjpeg's, empty if none.
+typedef struct {
+	uint32_t	width, height;
+	char		warning[200];
+	char		error[200];
+} idt3_jpeg_report_t;
+
+_Static_assert( sizeof( idt3_jpeg_report_t ) == 408, "mirrored in image.rs" );
+_Static_assert( offsetof( idt3_jpeg_report_t, error ) == 208, "mirrored in image.rs" );
+
+typedef struct idt3_jpeg_s idt3_jpeg_t;
+
+// Reads the headers, and the data of a file with several scans. NULL if there
+// is no picture. The other two free the picture; finish leaves four bytes for
+// each pixel in rgba, even when it reports an error.
+idt3_jpeg_t *idt3_rs_jpeg_start( const byte *file, size_t length, idt3_jpeg_report_t *report );
+void idt3_rs_jpeg_finish( idt3_jpeg_t *jpeg, const byte *file, size_t length, byte *rgba, idt3_jpeg_report_t *report );
+void idt3_rs_jpeg_free( idt3_jpeg_t *jpeg );
+
 #endif

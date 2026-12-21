@@ -78,6 +78,9 @@ static void R_JPGOutputMessage(j_common_ptr cinfo)
   ri.Printf(PRINT_ALL, "%s\n", buffer);
 }
 
+// idtech3-wasm: the product decodes in rust/formats (tr_image_rust.c); this
+// one is the reference, built by harness/oracles/image-jpeg.
+#ifdef IDT3_C_JPEG_DECODER
 void R_LoadJPG(const char *filename, unsigned char **pic, int *width, int *height)
 {
   /* This struct contains the JPEG decompression parameters and pointers to
@@ -265,6 +268,7 @@ void R_LoadJPG(const char *filename, unsigned char **pic, int *width, int *heigh
 
   /* And we're done! */
 }
+#endif // IDT3_C_JPEG_DECODER
 
 
 /* Expanded data destination object for stdio output */
