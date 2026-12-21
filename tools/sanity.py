@@ -20,7 +20,6 @@ constants below duplicate loop/evaluate.py's.
 """
 import argparse
 import os
-import re
 import subprocess
 import sys
 import time
@@ -130,55 +129,17 @@ def _cargo(ctx, name, args, hint, tool=None):
     if tool:
         code, out = _run(["cargo", tool, "--version"], rust, 60)
         if code != 0:
+            component = "rustfmt" if tool == "fmt" else tool
             return [f"{name}: {tool} unavailable ({out[-200:]}); "
-                    f"install: rustup component add {tool}"]
+                    f"install: rustup component add {component}"]
     code, out = _run(["cargo", *args], rust)
     return [] if code == 0 else [f"{name}: {out[-1500:]}\n    fix: {hint}"]
 
 
-def _changed_rs(ctx):
-    """Changed Rust files, relative to rust/ (None: cannot tell)."""
-    try:
-        return {f[len("rust/"):] for f in changed_files(ctx.root,
-                ctx.baseline) if f.startswith("rust/") and f.endswith(".rs")}
-    except RuntimeError:
-        return None
-
-
-def _ratchet(ctx, name, args, tool, hint, pattern):
-    """Lint debt predating the change is not the change's problem: run
-    the tool over the workspace, fail only on findings in changed files
-    (or on any output at all when the tool fails without findings)."""
-    rust = ctx.root / "rust"
-    if not (rust / "Cargo.toml").is_file():
-        return []
-    code, out = _run(["cargo", tool, "--version"], rust, 60)
-    if code != 0:
-        return [f"{name}: {tool} unavailable ({out[-200:]}); install: "
-                f"rustup component add {'rustfmt' if tool == 'fmt' else tool}"]
-    code, out = _run(["cargo", *args], rust)
-    if code == 0:
-        return []
-    changed = _changed_rs(ctx)
-    hits = [m for m in pattern.findall(out)]
-    mine = [m for m in hits if changed is None or
-            m.removeprefix(str(rust) + "/") in changed]
-    if hits and not mine:
-        return []  # only findings in files this change did not touch
-    if not hits:
-        return [f"{name}: {out[-1500:]}\n    fix: {hint}"]
-    return [f"{name}: findings in changed file {m}\n    fix: {hint}"
-            for m in sorted(set(mine))]
-
-
-FMT_RE = re.compile(r"^Diff in (\S+?)(?::\d+)?:?$", re.M)
-CLIPPY_RE = re.compile(r"^(?:error|warning).*\n\s+--> (\S+?):\d+:\d+", re.M)
-
-
 def c_fmt(ctx):
-    return _ratchet(ctx, "cargo-fmt", ["fmt", "--all", "--check"], "fmt",
-                    "cd rust && cargo fmt --all (only this file's diff is "
-                    "enforced; older files are not your problem)", FMT_RE)
+    # Tree-wide since the one-time fmt/clippy cleanup commit; no ratchet.
+    return _cargo(ctx, "cargo-fmt", ["fmt", "--all", "--check"],
+                  "cd rust && cargo fmt --all", tool="fmt")
 
 
 def c_check(ctx):
@@ -188,11 +149,13 @@ def c_check(ctx):
 
 
 def c_clippy(ctx):
-    return _ratchet(ctx, "cargo-clippy",
-                    ["clippy", "--workspace", "--all-targets", "--locked",
-                     "--", "-D", "warnings"], "clippy",
-                    "fix the warnings (cd rust && cargo clippy); findings "
-                    "in files you did not change are ignored", CLIPPY_RE)
+    # Tree-wide since the one-time fmt/clippy cleanup commit; no ratchet.
+    return _cargo(ctx, "cargo-clippy",
+                  ["clippy", "--workspace", "--all-targets", "--locked",
+                   "--", "-D", "warnings"],
+                  "fix the warnings (cd rust && cargo clippy "
+                  "--workspace --all-targets -- -D warnings)",
+                  tool="clippy")
 
 
 def c_test(ctx):
