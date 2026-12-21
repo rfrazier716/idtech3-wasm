@@ -14,7 +14,11 @@ impl Vec3 {
     }
 
     pub(crate) fn zip(self, other: Self, f: impl Fn(f32, f32) -> f32) -> Self {
-        Self([f(self[0], other[0]), f(self[1], other[1]), f(self[2], other[2])])
+        Self([
+            f(self[0], other[0]),
+            f(self[1], other[1]),
+            f(self[2], other[2]),
+        ])
     }
 
     pub(crate) fn dot(self, other: Self) -> f32 {
@@ -147,14 +151,25 @@ impl Bounds {
     }
 
     pub(crate) fn grown(self, by: f32) -> Self {
-        Self { mins: Vec3(self.mins.0.map(|v| v - by)), maxs: Vec3(self.maxs.0.map(|v| v + by)) }
+        Self {
+            mins: Vec3(self.mins.0.map(|v| v - by)),
+            maxs: Vec3(self.maxs.0.map(|v| v + by)),
+        }
     }
 
     /// The middle, and the box as it is when centered there.
     /// Uses 64-bit intermediate scaling (`* 0.5`) to match the C engine.
     pub(crate) fn centered(self) -> (Vec3, Self) {
-        let middle = Vec3(from_fn(|i| (f64::from(self.mins[i] + self.maxs[i]) * 0.5) as f32));
-        (middle, Self { mins: self.mins - middle, maxs: self.maxs - middle })
+        let middle = Vec3(from_fn(|i| {
+            (f64::from(self.mins[i] + self.maxs[i]) * 0.5) as f32
+        }));
+        (
+            middle,
+            Self {
+                mins: self.mins - middle,
+                maxs: self.maxs - middle,
+            },
+        )
     }
 
     /// Whether the two are at most `gap` apart on every axis.

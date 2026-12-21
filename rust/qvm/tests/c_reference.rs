@@ -43,12 +43,22 @@ fn numbering_matches_opcode_t() {
 
 #[test]
 fn operands_match_what_the_c_loader_decodes() {
-    let loader = between(INTERPRETER, "void VM_PrepareInterpreter(", "#define\tDEBUGSTR");
-    let (decode, translate) = loader.split_once("int_pc = 0;\n\tinstruction = 0;").unwrap();
+    let loader = between(
+        INTERPRETER,
+        "void VM_PrepareInterpreter(",
+        "#define\tDEBUGSTR",
+    );
+    let (decode, translate) = loader
+        .split_once("int_pc = 0;\n\tinstruction = 0;")
+        .unwrap();
     let decode = between(decode, "switch ( op ) {", "default:");
     let (words, bytes) = decode.split_once("loadWord").unwrap();
     let (words, bytes) = (cases(words), cases(bytes));
-    let targets = cases(between(translate, "switch ( op ) {", "Jump to invalid instruction"));
+    let targets = cases(between(
+        translate,
+        "switch ( op ) {",
+        "Jump to invalid instruction",
+    ));
     assert_eq!((words.len(), bytes.len(), targets.len()), (21, 1, 16));
 
     for op in Opcode::ALL {
@@ -63,7 +73,11 @@ fn operands_match_what_the_c_loader_decodes() {
             OperandKind::None
         };
         assert_eq!(op.operand(), expected, "{op:?}");
-        let len = if words.contains(&name) { 4 } else { usize::from(bytes.contains(&name)) };
+        let len = if words.contains(&name) {
+            4
+        } else {
+            usize::from(bytes.contains(&name))
+        };
         assert_eq!(op.operand().encoded_len(), len, "{op:?}");
     }
 }

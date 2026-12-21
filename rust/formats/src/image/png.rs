@@ -151,7 +151,9 @@ impl Palette<'_> {
 pub(super) fn open(file: &[u8]) -> Result<Picture<'_>, Refusal> {
     let chunks = Chunks(file.strip_prefix(SIGNATURE).ok_or(Refusal::Damaged)?);
     let mut rest = chunks;
-    let Some((13, b"IHDR")) = rest.head() else { return Err(Refusal::Damaged) };
+    let Some((13, b"IHDR")) = rest.head() else {
+        return Err(Refusal::Damaged);
+    };
     let header = rest.body(13).ok_or(Refusal::Damaged)?;
     let mut size = Chunks(header);
     let (width, height) = (size.number().unwrap_or(0), size.number().unwrap_or(0));
@@ -164,7 +166,9 @@ pub(super) fn open(file: &[u8]) -> Result<Picture<'_>, Refusal> {
 
 impl<'a> Pixels<'a> {
     fn open(chunks: Chunks<'a>, mut rest: Chunks<'a>, height: u32, kind: &[u8]) -> Option<Self> {
-        let &[depth, color, 0, 0, interlace @ (0 | 1)] = kind else { return None };
+        let &[depth, color, 0, 0, interlace @ (0 | 1)] = kind else {
+            return None;
+        };
         let color = Color::read(color, depth)?;
         let mut palette = Palette::default();
         if color == Color::Indexed {
@@ -185,7 +189,15 @@ impl<'a> Pixels<'a> {
             }
         }
         let passes = if interlace == 1 { INTERLACED } else { WHOLE };
-        Some(Self { chunks, height: height as usize, color, depth: depth.into(), passes, hole, palette })
+        Some(Self {
+            chunks,
+            height: height as usize,
+            color,
+            depth: depth.into(),
+            passes,
+            hole,
+            palette,
+        })
     }
 
     /// The pixels in each direction of a pass, and the bytes of a row.
@@ -202,10 +214,13 @@ impl<'a> Pixels<'a> {
 
     fn fill(&self, width: usize, rgba: &mut [u8]) -> Option<()> {
         // Each row has a byte for its filter in front, unless it is empty.
-        let size = self.passes.iter().map(|pass| match self.layout(width, pass) {
-            (0, ..) => 0,
-            (_, rows, bytes) => (bytes + 1) * rows as u64,
-        });
+        let size = self
+            .passes
+            .iter()
+            .map(|pass| match self.layout(width, pass) {
+                (0, ..) => 0,
+                (_, rows, bytes) => (bytes + 1) * rows as u64,
+            });
         let deflated = self.chunks.deflated()?;
         let mut data = inflate(&deflated[ZLIB_HEADER..], size.sum())?;
 
@@ -254,14 +269,22 @@ impl<'a> Pixels<'a> {
                 let samples = self.color.samples();
                 for (pixel, stored) in pixels.zip(line.chunks_exact(wide * samples)) {
                     let gray = stored[0];
-                    let alpha = if samples == 2 { stored[wide] } else { self.alpha(stored) };
+                    let alpha = if samples == 2 {
+                        stored[wide]
+                    } else {
+                        self.alpha(stored)
+                    };
                     *pixel = [gray, gray, gray, alpha];
                 }
             }
             Color::Rgb | Color::Rgba => {
                 let samples = self.color.samples();
                 for (pixel, stored) in pixels.zip(line.chunks_exact(wide * samples)) {
-                    let alpha = if samples == 4 { stored[wide * 3] } else { self.alpha(stored) };
+                    let alpha = if samples == 4 {
+                        stored[wide * 3]
+                    } else {
+                        self.alpha(stored)
+                    };
                     *pixel = [stored[0], stored[wide], stored[wide * 2], alpha];
                 }
             }

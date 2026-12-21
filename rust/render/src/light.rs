@@ -2,7 +2,7 @@
 //! grid, and the dynamic lights of a scene on top of it.
 use alloc::boxed::Box;
 
-use crate::vector::{dot, minus, plus, square_root, times, unit, Vec3};
+use crate::vector::{Vec3, dot, minus, plus, square_root, times, unit};
 
 /// What reaches a point. Colors go up to 255, or beyond before
 /// [`Light::with_lamps`].
@@ -55,17 +55,38 @@ impl LightGrid {
     /// `None` if the samples are not as many as the spacing says. `sines` is a
     /// full turn. It comes from outside because the engine's is slightly off,
     /// and guests see that.
-    pub fn new(spacing: Spacing, samples: Box<[Sample]>, color_unit: f32, sines: [f32; 256]) -> Option<Self> {
-        let expected = spacing.count.iter().try_fold(1_usize, |all, &n| all.checked_mul(n as usize));
+    pub fn new(
+        spacing: Spacing,
+        samples: Box<[Sample]>,
+        color_unit: f32,
+        sines: [f32; 256],
+    ) -> Option<Self> {
+        let expected = spacing
+            .count
+            .iter()
+            .try_fold(1_usize, |all, &n| all.checked_mul(n as usize));
         let usable = !samples.is_empty() && expected == Some(samples.len());
-        usable.then_some(Self { spacing, samples, color_unit, sines })
+        usable.then_some(Self {
+            spacing,
+            samples,
+            color_unit,
+            sines,
+        })
     }
 
     /// Light between the samples around a point. Beyond the edge of the grid,
     /// the light at the edge goes on, but still changes within each cell.
     pub fn at(&self, point: Vec3) -> Light {
-        let Spacing { origin, cells_per_unit, count } = self.spacing;
-        let mut light = Light { ambient: [0.0; 3], directed: [0.0; 3], toward: [0.0; 3] };
+        let Spacing {
+            origin,
+            cells_per_unit,
+            count,
+        } = self.spacing;
+        let mut light = Light {
+            ambient: [0.0; 3],
+            directed: [0.0; 3],
+            toward: [0.0; 3],
+        };
         let mut total = 0.0;
 
         // For each axis: how much the near and the far sample count, and how
@@ -84,11 +105,21 @@ impl LightGrid {
         }
 
         for corner in 0..8 {
-            let found = sides.iter().enumerate().try_fold((1.0, near), |(share, index), (axis, side)| {
-                let far = corner >> axis & 1 != 0;
-                Some(if far { (share * side.1, index + side.2?) } else { (share * side.0, index) })
-            });
-            let Some((share, index)) = found else { continue };
+            let found =
+                sides
+                    .iter()
+                    .enumerate()
+                    .try_fold((1.0, near), |(share, index), (axis, side)| {
+                        let far = corner >> axis & 1 != 0;
+                        Some(if far {
+                            (share * side.1, index + side.2?)
+                        } else {
+                            (share * side.0, index)
+                        })
+                    });
+            let Some((share, index)) = found else {
+                continue;
+            };
             let sample = &self.samples[index];
             if (sample.ambient, sample.directed) == ([0; 3], [0; 3]) {
                 continue;
@@ -113,13 +144,21 @@ impl LightGrid {
     /// from the front if the grid's light comes from the side or from behind.
     pub fn toward(&self, point: Vec3, normal: Vec3) -> Vec3 {
         let toward = self.at(point).toward;
-        if dot(toward, normal) > 0.2 { toward } else { normal }
+        if dot(toward, normal) > 0.2 {
+            toward
+        } else {
+            normal
+        }
     }
 
     fn direction(&self, [down, around]: [u8; 2]) -> Vec3 {
         let sine = |angle: u8| self.sines[usize::from(angle)];
         let cosine = |angle: u8| sine(angle.wrapping_add(64));
-        [cosine(around) * sine(down), sine(around) * sine(down), cosine(down)]
+        [
+            cosine(around) * sine(down),
+            sine(around) * sine(down),
+            cosine(down),
+        ]
     }
 }
 
@@ -133,7 +172,11 @@ impl Light {
         for lamp in lamps {
             let way = minus(lamp.at, point);
             let squared = dot(way, way);
-            let inverse = if squared == 0.0 { 0.0 } else { 1.0 / square_root(squared) };
+            let inverse = if squared == 0.0 {
+                0.0
+            } else {
+                1.0 / square_root(squared)
+            };
             // Can differ from the root in the last bit; C has it like this
             let distance = squared * inverse;
             let distance = if distance < 16.0 { 16.0 } else { distance };
@@ -141,18 +184,33 @@ impl Light {
             directed = plus(directed, times(lamp.color, strength));
             pull = plus(pull, times(times(way, inverse), strength));
         }
-        Light { ambient: dimmed(self.ambient.map(|c| c + least)), directed: dimmed(directed), toward: unit(pull) }
+        Light {
+            ambient: dimmed(self.ambient.map(|c| c + least)),
+            directed: dimmed(directed),
+            toward: unit(pull),
+        }
     }
 }
 
 /// No part above 255, in the same hue.
 fn dimmed(color: Vec3) -> Vec3 {
-    let most = color.into_iter().reduce(|a, b| if a > b { a } else { b }).unwrap_or(0.0);
-    if most > 255.0 { times(color, 255.0 / most) } else { color }
+    let most = color
+        .into_iter()
+        .reduce(|a, b| if a > b { a } else { b })
+        .unwrap_or(0.0);
+    if most > 255.0 {
+        times(color, 255.0 / most)
+    } else {
+        color
+    }
 }
 
 /// To the next integer below. `core` has no `floor` yet.
 fn round_down(value: f32) -> i32 {
     let toward_zero = value as i32;
-    if toward_zero as f32 > value { toward_zero.saturating_sub(1) } else { toward_zero }
+    if toward_zero as f32 > value {
+        toward_zero.saturating_sub(1)
+    } else {
+        toward_zero
+    }
 }

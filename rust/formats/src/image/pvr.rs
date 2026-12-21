@@ -37,9 +37,19 @@ impl Color {
     fn rgba(self, c: u16) -> [u8; 4] {
         let bits = |shift: u16, mask: u16| (c >> shift) & mask;
         let [r, g, b, a] = match self {
-            Color::Argb1555 => [bits(10, 31) << 4, bits(5, 31) << 4, bits(0, 31) << 4, bits(15, 1) * 255],
+            Color::Argb1555 => [
+                bits(10, 31) << 4,
+                bits(5, 31) << 4,
+                bits(0, 31) << 4,
+                bits(15, 1) * 255,
+            ],
             Color::Rgb565 => [bits(11, 31) << 3, bits(5, 63) << 2, bits(0, 31) << 3, 255],
-            Color::Argb4444 => [bits(8, 15) << 4, bits(4, 15) << 4, bits(0, 15) << 4, bits(12, 15) | 15],
+            Color::Argb4444 => [
+                bits(8, 15) << 4,
+                bits(4, 15) << 4,
+                bits(0, 15) << 4,
+                bits(12, 15) | 15,
+            ],
         };
         [r as u8, g as u8, b as u8, a as u8]
     }
@@ -63,7 +73,11 @@ pub(super) struct Pixels<'a> {
 }
 
 fn byte(file: &[u8], at: i64) -> u8 {
-    usize::try_from(at).ok().and_then(|at| file.get(at)).copied().unwrap_or(0)
+    usize::try_from(at)
+        .ok()
+        .and_then(|at| file.get(at))
+        .copied()
+        .unwrap_or(0)
 }
 
 fn word(file: &[u8], at: i64) -> u16 {
@@ -71,11 +85,20 @@ fn word(file: &[u8], at: i64) -> u16 {
 }
 
 fn long(file: &[u8], at: i64) -> u32 {
-    u32::from_le_bytes([byte(file, at), byte(file, at + 1), byte(file, at + 2), byte(file, at + 3)])
+    u32::from_le_bytes([
+        byte(file, at),
+        byte(file, at + 1),
+        byte(file, at + 2),
+        byte(file, at + 3),
+    ])
 }
 
 pub(super) fn open(file: &[u8]) -> Result<Picture<'_>, Refusal> {
-    let start = if file.starts_with(b"GBIX") { 8 + i64::from(long(file, 4) as i32) } else { 0 };
+    let start = if file.starts_with(b"GBIX") {
+        8 + i64::from(long(file, 4) as i32)
+    } else {
+        0
+    };
     if (0..4).any(|i| byte(file, start + i) != b"PVRT"[i as usize]) {
         return Err(Refusal::NoHeader);
     }
@@ -97,9 +120,23 @@ pub(super) fn open(file: &[u8]) -> Result<Picture<'_>, Refusal> {
         _ => return Err(Refusal::Arrangement(arrangement as u8)),
     };
     let width = word(file, start + 12);
-    let skip = if mipmaps { smaller_levels(width, order) } else { Some(0) };
-    let pixels = Pixels { file, data: start + HEADER, color, order, skip };
-    Ok(Picture::new(width.into(), word(file, start + 14).into(), super::Pixels::Pvr(pixels)))
+    let skip = if mipmaps {
+        smaller_levels(width, order)
+    } else {
+        Some(0)
+    };
+    let pixels = Pixels {
+        file,
+        data: start + HEADER,
+        color,
+        order,
+        skip,
+    };
+    Ok(Picture::new(
+        width.into(),
+        word(file, start + 14).into(),
+        super::Pixels::Pvr(pixels),
+    ))
 }
 
 /// Bytes of the levels from 1x1 up to half of `width`, which has to be a
@@ -136,7 +173,12 @@ fn twiddle(x: u32, y: u32, wide: u32, high: u32) -> u32 {
 }
 
 impl Pixels<'_> {
-    pub(super) fn decode(&self, width: usize, height: usize, rgba: &mut [u8]) -> Result<(), Refusal> {
+    pub(super) fn decode(
+        &self,
+        width: usize,
+        height: usize,
+        rgba: &mut [u8],
+    ) -> Result<(), Refusal> {
         let (columns, rows) = match self.order {
             Order::Blocks => (width / 2, height / 2),
             _ => (width, height),

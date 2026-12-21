@@ -47,10 +47,19 @@ impl Plane {
             // ... unless the plane is at an angle.
             None => {
                 let reach = |near: &Vec3, far: &Vec3| {
-                    let corner = [0, 1, 2].map(|i| if self.normal[i] < 0.0 { near[i] } else { far[i] });
+                    let corner = [0, 1, 2].map(|i| {
+                        if self.normal[i] < 0.0 {
+                            near[i]
+                        } else {
+                            far[i]
+                        }
+                    });
                     dot(self.normal, corner)
                 };
-                (reach(&area.mins, &area.maxs) >= self.dist, reach(&area.maxs, &area.mins) < self.dist)
+                (
+                    reach(&area.mins, &area.maxs) >= self.dist,
+                    reach(&area.maxs, &area.mins) < self.dist,
+                )
             }
         };
         match (front, back) {
@@ -144,13 +153,20 @@ impl MarkedWorld {
             pieces: Pieces::default(),
         };
         for node in nodes.iter() {
-            let plane = usize::try_from(node.plane).ok().and_then(|at| planes.get(at));
+            let plane = usize::try_from(node.plane)
+                .ok()
+                .and_then(|at| planes.get(at));
             let bsp::Plane { normal, dist } = plane.ok_or(Unusable::NoSuch(Lump::Planes))?;
             let children = [child(node.children[0])?, child(node.children[1])?];
-            world.nodes.push(Node { plane: Plane { normal, dist }, children });
+            world.nodes.push(Node {
+                plane: Plane { normal, dist },
+                children,
+            });
         }
         for leaf in leaves.iter() {
-            world.leaves.push(range(leaf.surfaces).ok_or(Unusable::NoSuch(Lump::LeafSurfaces))?);
+            world
+                .leaves
+                .push(range(leaf.surfaces).ok_or(Unusable::NoSuch(Lump::LeafSurfaces))?);
         }
         Ok(world)
     }
@@ -160,7 +176,10 @@ impl MarkedWorld {
         if let Some(surface) = self.surfaces.get_mut(number) {
             let first = self.triangles.len();
             self.triangles.extend(triangles);
-            *surface = Some(Surface { shape, triangles: first..self.triangles.len() });
+            *surface = Some(Surface {
+                shape,
+                triangles: first..self.triangles.len(),
+            });
         }
     }
 
@@ -182,7 +201,8 @@ impl MarkedWorld {
         self.covered.clear();
         self.pending.clear();
         if !self.leaves.is_empty() {
-            self.pending.push(if self.nodes.is_empty() { -1 } else { 0 });
+            self.pending
+                .push(if self.nodes.is_empty() { -1 } else { 0 });
         }
         while let Some(mut at) = self.pending.pop() {
             while let Ok(node) = usize::try_from(at) {
@@ -209,8 +229,18 @@ impl MarkedWorld {
     }
 
     fn cut_covered(&mut self, projection: &Projection, meshes: bool, room: Room) {
-        let Self { covered, surfaces, triangles, cutter, pieces, .. } = self;
-        for surface in covered.iter().filter_map(|&number| surfaces[number as usize].as_ref()) {
+        let Self {
+            covered,
+            surfaces,
+            triangles,
+            cutter,
+            pieces,
+            ..
+        } = self;
+        for surface in covered
+            .iter()
+            .filter_map(|&number| surfaces[number as usize].as_ref())
+        {
             if surface.shape == Shape::Mesh && !meshes {
                 continue;
             }
@@ -254,9 +284,16 @@ impl Projection {
 
         // Starts 20 units early, to find the leaves in front of a surface.
         // All points count here. The area begins empty, inside out.
-        let mut area = Area { mins: [99_999.0; 3], maxs: [-99_999.0; 3] };
+        let mut area = Area {
+            mins: [99_999.0; 3],
+            maxs: [-99_999.0; 3],
+        };
         for &point in polygon {
-            for reached in [point, plus(point, path), plus(point, times(direction, -20.0))] {
+            for reached in [
+                point,
+                plus(point, path),
+                plus(point, times(direction, -20.0)),
+            ] {
                 for (i, at) in reached.into_iter().enumerate() {
                     area.mins[i] = if at < area.mins[i] { at } else { area.mins[i] };
                     area.maxs[i] = if at > area.maxs[i] { at } else { area.maxs[i] };
@@ -265,8 +302,14 @@ impl Projection {
         }
 
         let corners = &polygon[..polygon.len().min(CORNERS)];
-        let through = |normal: Vec3, point: Vec3| Plane { normal, dist: dot(normal, point) };
-        let mut planes = [Plane { normal: [0.0; 3], dist: 0.0 }; CORNERS + 2];
+        let through = |normal: Vec3, point: Vec3| Plane {
+            normal,
+            dist: dot(normal, point),
+        };
+        let mut planes = [Plane {
+            normal: [0.0; 3],
+            dist: 0.0,
+        }; CORNERS + 2];
         for (i, &corner) in corners.iter().enumerate() {
             let edge = minus(corners[(i + 1) % corners.len()], corner);
             // Not simply -path: far from the origin, rounding shows.
@@ -281,7 +324,12 @@ impl Projection {
         far.dist -= 20.0;
         planes[corners.len()] = near;
         planes[corners.len() + 1] = far;
-        Some(Self { direction, area, planes, count: corners.len() + 2 })
+        Some(Self {
+            direction,
+            area,
+            planes,
+            count: corners.len() + 2,
+        })
     }
 
     fn planes(&self) -> &[Plane] {
@@ -292,7 +340,10 @@ impl Projection {
         match shape {
             // Goes through the area, and faces the polygon
             Shape::Flat(plane) => {
-                plane.side_of(&self.area).is_none() && !(dot(plane.normal, self.direction) > -0.5)
+                // Negated on purpose: NaN counts as facing, as in C.
+                #[allow(clippy::neg_cmp_op_on_partial_ord)]
+                let facing = !(dot(plane.normal, self.direction) > -0.5);
+                plane.side_of(&self.area).is_none() && facing
             }
             Shape::Curved | Shape::Mesh => true,
         }
@@ -366,7 +417,11 @@ impl Cutter {
             _ => None,
         };
         // Lying on the plane is not enough.
-        if !self.piece.iter().any(|&point| plane.height(point) > THICKNESS) {
+        if !self
+            .piece
+            .iter()
+            .any(|&point| plane.height(point) > THICKNESS)
+        {
             return;
         }
         let first = self.piece[0];

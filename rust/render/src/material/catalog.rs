@@ -170,7 +170,13 @@ impl Catalog {
     pub fn checked_handle(&self, raw: i32) -> (Handle, Option<Note>) {
         if raw < 0 || raw as usize >= self.entries.len() {
             let text = format!("R_GetShaderByHandle: out of range hShader '{raw}'\n").into_bytes();
-            (Handle::DEFAULT, Some(Note { developer: false, text }))
+            (
+                Handle::DEFAULT,
+                Some(Note {
+                    developer: false,
+                    text,
+                }),
+            )
         } else {
             (Handle(raw as u32), None)
         }
@@ -218,6 +224,7 @@ impl Catalog {
     }
 
     /// Find or create a material (`R_FindShader`).
+    #[allow(clippy::too_many_arguments)]
     pub fn find(
         &mut self,
         name: &[u8],
@@ -250,7 +257,15 @@ impl Catalog {
         atlas: &AtlasLayout,
         lookup: impl FnMut(AssetQuery<'_>) -> Option<AssetFound>,
     ) -> Result<LookupOutcome, FatalError> {
-        self.register_public(name, Lighting::TwoD.to_raw(), true, scripts, settings, atlas, lookup)
+        self.register_public(
+            name,
+            Lighting::TwoD.to_raw(),
+            true,
+            scripts,
+            settings,
+            atlas,
+            lookup,
+        )
     }
 
     /// Guest/public registration without mipmaps (`RE_RegisterShaderNoMip`).
@@ -262,7 +277,15 @@ impl Catalog {
         atlas: &AtlasLayout,
         lookup: impl FnMut(AssetQuery<'_>) -> Option<AssetFound>,
     ) -> Result<LookupOutcome, FatalError> {
-        self.register_public(name, Lighting::TwoD.to_raw(), false, scripts, settings, atlas, lookup)
+        self.register_public(
+            name,
+            Lighting::TwoD.to_raw(),
+            false,
+            scripts,
+            settings,
+            atlas,
+            lookup,
+        )
     }
 
     /// Guest/public registration for a specific lightmap index
@@ -299,10 +322,9 @@ impl Catalog {
 
         let key = name.to_ascii_lowercase();
         if let Some(handles) = self.by_name.get(&key)
-            && let Some(&handle) = handles
-                .iter()
-                .rev()
-                .find(|&&h| self.entries[h.index()].lighting == lighting || self.entries[h.index()].defaulted)
+            && let Some(&handle) = handles.iter().rev().find(|&&h| {
+                self.entries[h.index()].lighting == lighting || self.entries[h.index()].defaulted
+            })
         {
             return LookupOutcome {
                 handle,
@@ -336,7 +358,12 @@ impl Catalog {
         let (handle, inserted_sorted_at, cap_note) =
             self.store_entry(stored_name, lighting, false, false, compiled);
         notes.extend(cap_note);
-        LookupOutcome { handle, inserted_sorted_at, notes, changes: WorldChanges::default() }
+        LookupOutcome {
+            handle,
+            inserted_sorted_at,
+            notes,
+            changes: WorldChanges::default(),
+        }
     }
 
     /// Redirect every entry matching `from_name` (regardless of lightmap) to
@@ -359,15 +386,8 @@ impl Catalog {
 
         let mut source = self.find_loaded(from_name);
         if source == Handle::DEFAULT {
-            let outcome = self.register_public(
-                from_name,
-                0,
-                true,
-                scripts,
-                settings,
-                atlas,
-                &mut lookup,
-            )?;
+            let outcome =
+                self.register_public(from_name, 0, true, scripts, settings, atlas, &mut lookup)?;
             notes.extend(outcome.notes);
             if let Some(pos) = outcome.inserted_sorted_at {
                 insertions.push(pos);
@@ -383,21 +403,17 @@ impl Catalog {
             let mut text = b"WARNING: R_RemapShader: shader ".to_vec();
             text.extend_from_slice(from_name);
             text.extend_from_slice(b" not found\n");
-            notes.push(Note { developer: false, text });
+            notes.push(Note {
+                developer: false,
+                text,
+            });
             return Ok((notes, insertions, changes));
         }
 
         let mut target = self.find_loaded(to_name);
         if target == Handle::DEFAULT {
-            let outcome = self.register_public(
-                to_name,
-                0,
-                true,
-                scripts,
-                settings,
-                atlas,
-                &mut lookup,
-            )?;
+            let outcome =
+                self.register_public(to_name, 0, true, scripts, settings, atlas, &mut lookup)?;
             notes.extend(outcome.notes);
             if let Some(pos) = outcome.inserted_sorted_at {
                 insertions.push(pos);
@@ -413,7 +429,10 @@ impl Catalog {
             let mut text = b"WARNING: R_RemapShader: new shader ".to_vec();
             text.extend_from_slice(to_name);
             text.extend_from_slice(b" not found\n");
-            notes.push(Note { developer: false, text });
+            notes.push(Note {
+                developer: false,
+                text,
+            });
             return Ok((notes, insertions, changes));
         }
 
@@ -698,7 +717,10 @@ impl Catalog {
             text.extend_from_slice(
                 format!("' has invalid lightmap index of {raw_lightmap}\n").as_bytes(),
             );
-            notes.push(Note { developer: false, text });
+            notes.push(Note {
+                developer: false,
+                text,
+            });
             Lighting::ByVertex
         } else {
             Lighting::from_raw(raw_lightmap).unwrap_or(Lighting::ByVertex)
@@ -707,10 +729,9 @@ impl Catalog {
         let stripped = strip_extension(name);
         let key = stripped.to_ascii_lowercase();
         if let Some(handles) = self.by_name.get(&key)
-            && let Some(&handle) = handles
-                .iter()
-                .rev()
-                .find(|&&h| self.entries[h.index()].lighting == lighting || self.entries[h.index()].defaulted)
+            && let Some(&handle) = handles.iter().rev().find(|&&h| {
+                self.entries[h.index()].lighting == lighting || self.entries[h.index()].defaulted
+            })
         {
             return Ok(LookupOutcome {
                 handle,
@@ -725,7 +746,10 @@ impl Catalog {
                 let mut line = b"*SHADER* ".to_vec();
                 line.extend_from_slice(name);
                 line.push(b'\n');
-                notes.push(Note { developer: false, text: line });
+                notes.push(Note {
+                    developer: false,
+                    text: line,
+                });
             }
 
             let mut resolved: Vec<Option<AssetFound>> = Vec::new();
@@ -786,7 +810,11 @@ impl Catalog {
 
             match parsed.outcome {
                 Outcome::Fatal(message) => {
-                    return Err(FatalError { message, notes, changes: parsed.changes });
+                    return Err(FatalError {
+                        message,
+                        notes,
+                        changes: parsed.changes,
+                    });
                 }
                 outcome => {
                     let defaulted = outcome == Outcome::Unusable;
@@ -835,12 +863,19 @@ impl Catalog {
             flags = flags.with(ImageFlags::CLAMP);
         }
 
-        let found = lookup(AssetQuery::Image { name, kind: ImageKind::ColorAlpha, flags });
+        let found = lookup(AssetQuery::Image {
+            name,
+            kind: ImageKind::ColorAlpha,
+            flags,
+        });
         let Some(AssetFound::Image(meta)) = found else {
             let mut text = b"Couldn't find image file for shader ".to_vec();
             text.extend_from_slice(name);
             text.push(b'\n');
-            notes.push(Note { developer: true, text });
+            notes.push(Note {
+                developer: true,
+                text,
+            });
             let (compiled, finish_notes) = self.run_finalize(
                 &stripped,
                 lighting,
@@ -890,7 +925,12 @@ impl Catalog {
         let (handle, inserted_sorted_at, cap_note) =
             self.store_entry(stripped, lighting, false, false, compiled);
         notes.extend(cap_note);
-        Ok(LookupOutcome { handle, inserted_sorted_at, notes, changes: WorldChanges::default() })
+        Ok(LookupOutcome {
+            handle,
+            inserted_sorted_at,
+            notes,
+            changes: WorldChanges::default(),
+        })
     }
 
     #[allow(clippy::too_many_arguments)]

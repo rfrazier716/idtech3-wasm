@@ -37,8 +37,18 @@ const ESCAPE: NodeId = 0;
 
 impl Tree {
     pub(crate) fn new() -> Self {
-        let escape = Node { weight: 0, parent: None, rank: 0, content: Content::Escape };
-        Self { nodes: vec![escape], ranking: vec![ESCAPE], leaves: [None; 256], root: ESCAPE }
+        let escape = Node {
+            weight: 0,
+            parent: None,
+            rank: 0,
+            content: Content::Escape,
+        };
+        Self {
+            nodes: vec![escape],
+            ranking: vec![ESCAPE],
+            leaves: [None; 256],
+            root: ESCAPE,
+        }
     }
 
     /// Follows `bits` from the root. `None` if they end before a leaf.
@@ -60,7 +70,9 @@ impl Tree {
         // Depth grows with the logarithm of the total weight, so 64 is plenty.
         let (mut code, mut len) = (0, 0);
         while let Some(parent) = self.node(at).parent {
-            let Content::Branch([_, one]) = self.node(parent).content else { break };
+            let Content::Branch([_, one]) = self.node(parent).content else {
+                break;
+            };
             code = code << 1 | u64::from(one == at);
             len += 1;
             at = parent;
@@ -79,7 +91,9 @@ impl Tree {
         let mut above_parent = None;
         while let Some(id) = next {
             let weight = self.node(id).weight;
-            let highest = self.ranking.partition_point(|&n| self.node(n).weight > weight);
+            let highest = self
+                .ranking
+                .partition_point(|&n| self.node(n).weight > weight);
             let highest = self.ranking[highest];
             if highest != id {
                 if Some(highest) == self.node(id).parent {
@@ -107,9 +121,19 @@ impl Tree {
         let parent = self.node(ESCAPE).parent;
         let rank = self.ranking.len() - 1;
         let content = Content::Branch([ESCAPE, leaf]);
-        self.nodes.push(Node { weight: 1, parent, rank, content });
+        self.nodes.push(Node {
+            weight: 1,
+            parent,
+            rank,
+            content,
+        });
         let content = Content::Byte(byte);
-        self.nodes.push(Node { weight: 1, parent: Some(branch), rank: rank + 1, content });
+        self.nodes.push(Node {
+            weight: 1,
+            parent: Some(branch),
+            rank: rank + 1,
+            content,
+        });
         self.ranking.pop();
         self.ranking.extend([branch, leaf, ESCAPE]);
         self.replace_child(parent, ESCAPE, branch);

@@ -4,11 +4,22 @@ use abi::{EntityNum, UserCmd, Word};
 use netcode::{DecodeError, Framing, Reader, TextEnd, Writer, command, entity, packet, player};
 
 fn writer(data: &mut [u8]) -> Writer<'_> {
-    Writer { data, framing: Framing::Compressed, bit: 0, size: 0, overflowed: false }
+    Writer {
+        data,
+        framing: Framing::Compressed,
+        bit: 0,
+        size: 0,
+        overflowed: false,
+    }
 }
 
 fn reader(data: &[u8]) -> Reader<'_> {
-    Reader { data, framing: Framing::Compressed, bit: 0, position: 0 }
+    Reader {
+        data,
+        framing: Framing::Compressed,
+        bit: 0,
+        position: 0,
+    }
 }
 
 /// The message that `write` produces.
@@ -27,7 +38,11 @@ fn values_of_every_size() {
     let data = message(|out| (1..=32).for_each(|bits| out.put(0xdead_beef, bits)));
     let mut input = reader(&data);
     for bits in 1..=32 {
-        assert_eq!(input.take(bits), 0xdead_beef & (u32::MAX >> (32 - bits)), "{bits} bits");
+        assert_eq!(
+            input.take(bits),
+            0xdead_beef & (u32::MAX >> (32 - bits)),
+            "{bits} bits"
+        );
     }
     assert!(!input.exhausted());
 }
@@ -48,13 +63,20 @@ fn a_full_message_stays_as_it_is() {
 #[test]
 fn every_truncation_is_noticed() {
     let mut state = [Word::default(); 117];
-    state.iter_mut().enumerate().for_each(|(n, word)| *word = Word::from_u32(n as u32 * 77));
+    state
+        .iter_mut()
+        .enumerate()
+        .for_each(|(n, word)| *word = Word::from_u32(n as u32 * 77));
     let data = message(|out| player::write(out, &[Word::default(); 117], &state));
     for len in 0..data.len() - 1 {
         let mut input = reader(&data[..len]);
         let result = player::read(&mut input, &mut [Word::default(); 117]);
         assert!(input.exhausted(), "{len} bytes");
-        assert_eq!(result == Err(DecodeError::FieldCount), len == 0, "{len} bytes");
+        assert_eq!(
+            result == Err(DecodeError::FieldCount),
+            len == 0,
+            "{len} bytes"
+        );
     }
 }
 
@@ -64,7 +86,11 @@ fn too_many_fields_are_refused() {
         out.put(0b10, 2);
         out.put(entity::FIELDS.len() as u32 + 1, 8);
     });
-    let result = entity::read(&mut reader(&data), EntityNum::WORLD, &mut [Word::default(); 52]);
+    let result = entity::read(
+        &mut reader(&data),
+        EntityNum::WORLD,
+        &mut [Word::default(); 52],
+    );
     assert_eq!(result, Err(DecodeError::FieldCount));
 }
 
@@ -83,16 +109,38 @@ fn negative_zero_arrives_as_zero() {
 
 #[test]
 fn commands() {
-    let from = UserCmd { server_time: 1000, angles: [70_000, -1, 5], ..UserCmd::default() };
-    let to = UserCmd { server_time: 1016, forward: -128, up: 127, weapon: 200, ..from };
+    let from = UserCmd {
+        server_time: 1000,
+        angles: [70_000, -1, 5],
+        ..UserCmd::default()
+    };
+    let to = UserCmd {
+        server_time: 1016,
+        forward: -128,
+        up: 127,
+        weapon: 200,
+        ..from
+    };
     let data = message(|out| command::write(out, 12345, &from, &to));
     let got = command::read(&mut reader(&data), 12345, &from);
-    assert_eq!(got, UserCmd { forward: -127, ..to });
+    assert_eq!(
+        got,
+        UserCmd {
+            forward: -127,
+            ..to
+        }
+    );
 
     // Going back in time takes the short form and arrives as a step forward.
-    let back = UserCmd { server_time: 990, ..from };
+    let back = UserCmd {
+        server_time: 990,
+        ..from
+    };
     let data = message(|out| command::write(out, 0, &from, &back));
-    assert_eq!(command::read(&mut reader(&data), 0, &from).server_time, 1246);
+    assert_eq!(
+        command::read(&mut reader(&data), 0, &from).server_time,
+        1246
+    );
 }
 
 #[test]

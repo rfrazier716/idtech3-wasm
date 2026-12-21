@@ -6,13 +6,17 @@ const MSG_C: &str = include_str!("../../../engine/code/qcommon/msg.c");
 
 /// (name, bits) of each `{ MACRO(name), bits }`.
 fn fields(prefix: &str) -> Vec<(String, i32)> {
-    let entries = MSG_C.lines().filter_map(|line| line.strip_prefix(prefix)?.split_once("), "));
+    let entries = MSG_C
+        .lines()
+        .filter_map(|line| line.strip_prefix(prefix)?.split_once("), "));
     let bits = |text: &str| match text.split([' ', '}']).next().unwrap() {
         "GENTITYNUM_BITS" => 10,
         "MAX_POWERUPS" => 16,
         number => number.parse().unwrap(),
     };
-    entries.map(|(name, rest)| (name.to_owned(), bits(rest))).collect()
+    entries
+        .map(|(name, rest)| (name.to_owned(), bits(rest)))
+        .collect()
 }
 
 fn ours(table: &[Field]) -> Vec<(String, i32)> {
@@ -21,7 +25,10 @@ fn ours(table: &[Field]) -> Vec<(String, i32)> {
         Coding::Unsigned(bits) => i32::from(bits),
         Coding::Signed(bits) => -i32::from(bits),
     };
-    table.iter().map(|f| (f.name.to_str().unwrap().to_owned(), bits(f.coding))).collect()
+    table
+        .iter()
+        .map(|f| (f.name.to_str().unwrap().to_owned(), bits(f.coding)))
+        .collect()
 }
 
 #[test]

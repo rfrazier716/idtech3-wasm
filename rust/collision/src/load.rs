@@ -67,7 +67,12 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
         }
         let brushes = checked_span(raw.brushes, Lump::Leaves)?;
         let surfaces = checked_span(raw.surfaces, Lump::Leaves)?;
-        leaves.push(Leaf { cluster: raw.cluster, area: raw.area, brushes, surfaces });
+        leaves.push(Leaf {
+            cluster: raw.cluster,
+            area: raw.area,
+            brushes,
+            surfaces,
+        });
     }
 
     // 3. Leaf brushes
@@ -98,8 +103,10 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
     if plane_records.is_empty() {
         return Err(LoadError::EmptyLump(Lump::Planes));
     }
-    let planes: Vec<MapPlane> =
-        plane_records.iter().map(|p| MapPlane::from_raw(Vec3(p.normal), p.dist)).collect();
+    let planes: Vec<MapPlane> = plane_records
+        .iter()
+        .map(|p| MapPlane::from_raw(Vec3(p.normal), p.dist))
+        .collect();
 
     // 6. Brush sides
     let side_records = bsp.records::<bsp::BrushSide>(Lump::BrushSides)?;
@@ -144,7 +151,11 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
         } else {
             Bounds::default()
         };
-        brushes.push(Brush { contents: shaders[raw.shader as usize].contents, bounds, sides });
+        brushes.push(Brush {
+            contents: shaders[raw.shader as usize].contents,
+            bounds,
+            sides,
+        });
     }
 
     if leaf_brushes.iter().any(|&b| b >= brushes.len()) {
@@ -161,9 +172,17 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
     }
     let mut submodels = Vec::with_capacity(model_records.len());
     for (idx, raw) in model_records.iter().enumerate() {
-        let bounds = Bounds { mins: Vec3(raw.mins), maxs: Vec3(raw.maxs) }.grown(1.0);
+        let bounds = Bounds {
+            mins: Vec3(raw.mins),
+            maxs: Vec3(raw.maxs),
+        }
+        .grown(1.0);
         if idx == 0 {
-            submodels.push(SubModel { bounds, brushes: 0..0, surfaces: 0..0 });
+            submodels.push(SubModel {
+                bounds,
+                brushes: 0..0,
+                surfaces: 0..0,
+            });
             continue;
         }
         let model_brushes = checked_span(raw.brushes, Lump::Models)?;
@@ -171,7 +190,11 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
         if model_brushes.end > brushes.len() {
             return Err(LoadError::BadReference(Lump::Models));
         }
-        submodels.push(SubModel { bounds, brushes: model_brushes, surfaces: model_surfaces });
+        submodels.push(SubModel {
+            bounds,
+            brushes: model_brushes,
+            surfaces: model_surfaces,
+        });
     }
 
     // 9. Nodes
@@ -197,7 +220,10 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
                 }
             }
         }
-        nodes.push(Node { plane, children: raw.children });
+        nodes.push(Node {
+            plane,
+            children: raw.children,
+        });
     }
 
     // 10. Entity string (guaranteed NUL-terminated for C callers)
@@ -228,7 +254,9 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
             .zip(usize::try_from(row_bytes).ok())
             .ok_or(LoadError::BadVisibility)?;
         let payload = &vis_bytes[VIS_HEADER_BYTES..];
-        let needed = vis_clusters.checked_mul(row_bytes).ok_or(LoadError::BadVisibility)?;
+        let needed = vis_clusters
+            .checked_mul(row_bytes)
+            .ok_or(LoadError::BadVisibility)?;
         if needed > payload.len() {
             return Err(LoadError::BadVisibility);
         }
@@ -236,7 +264,12 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
         if data.is_empty() {
             data.push(0xFF);
         }
-        Visibility { num_clusters: vis_clusters, row_bytes, vised: true, data }
+        Visibility {
+            num_clusters: vis_clusters,
+            row_bytes,
+            vised: true,
+            data,
+        }
     };
 
     // 12. Patches
@@ -247,7 +280,11 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
     if leaf_surfaces.iter().any(|&s| s >= surf_count) {
         return Err(LoadError::BadReference(Lump::LeafSurfaces));
     }
-    if submodels.iter().skip(1).any(|m| m.surfaces.end > surf_count) {
+    if submodels
+        .iter()
+        .skip(1)
+        .any(|m| m.surfaces.end > surf_count)
+    {
         return Err(LoadError::BadReference(Lump::Models));
     }
 
@@ -272,7 +309,10 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
             let count = count_i64 as usize;
             let first = usize::try_from(raw.first_vertex)
                 .ok()
-                .filter(|&f| f.checked_add(count).is_some_and(|end| end <= vert_records.len()))
+                .filter(|&f| {
+                    f.checked_add(count)
+                        .is_some_and(|end| end <= vert_records.len())
+                })
                 .ok_or(LoadError::BadReference(Lump::Surfaces))?;
             control_points.reserve(count);
             for offset in 0..count {
@@ -322,6 +362,8 @@ pub(crate) fn parse_bsp(bytes: &[u8]) -> Result<LoadedMap, LoadError> {
 fn checked_span((first, count): bsp::Span, lump: Lump) -> Result<Range<usize>, LoadError> {
     let start = usize::try_from(first).map_err(|_| LoadError::BadReference(lump))?;
     let len = usize::try_from(count).map_err(|_| LoadError::BadReference(lump))?;
-    let end = start.checked_add(len).ok_or(LoadError::BadReference(lump))?;
+    let end = start
+        .checked_add(len)
+        .ok_or(LoadError::BadReference(lump))?;
     Ok(start..end)
 }

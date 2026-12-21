@@ -80,10 +80,10 @@ impl RawStreamPool {
     /// Pre-allocate stream 0 (music/cinematics) so steady-state music streaming
     /// performs zero heap allocations.
     pub fn preallocate_stream(&mut self, stream: usize) {
-        if let Some(slot) = self.streams.get_mut(stream) {
-            if slot.is_none() {
-                *slot = Some(RawStream::allocated());
-            }
+        if let Some(slot) = self.streams.get_mut(stream)
+            && slot.is_none()
+        {
+            *slot = Some(RawStream::allocated());
         }
     }
 
@@ -92,10 +92,8 @@ impl RawStreamPool {
     }
 
     pub fn reset_all(&mut self) {
-        for slot in &mut self.streams {
-            if let Some(stream) = slot {
-                stream.reset();
-            }
+        for stream in self.streams.iter_mut().flatten() {
+            stream.reset();
         }
     }
 
@@ -117,10 +115,10 @@ impl RawStreamPool {
             if slot.is_none() {
                 *slot = Some(RawStream::allocated());
             }
-            if let Some(s) = slot {
-                if s.end_frame < min_frame {
-                    s.end_frame = min_frame;
-                }
+            if let Some(s) = slot
+                && s.end_frame < min_frame
+            {
+                s.end_frame = min_frame;
             }
         }
     }

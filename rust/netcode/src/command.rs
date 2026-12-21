@@ -28,7 +28,11 @@ pub fn write(out: &mut Writer, key: i32, from: &UserCmd, to: &UserCmd) {
         out.put(to.server_time as u32, 32);
     }
 
-    let changed = *to != UserCmd { server_time: to.server_time, ..*from };
+    let changed = *to
+        != UserCmd {
+            server_time: to.server_time,
+            ..*from
+        };
     out.flag(changed);
     if !changed {
         return;
@@ -58,11 +62,18 @@ pub fn read(input: &mut Reader, key: i32, from: &UserCmd) -> UserCmd {
         input.take(32) as i32
     };
     if !input.flag() {
-        return UserCmd { server_time, ..*from };
+        return UserCmd {
+            server_time,
+            ..*from
+        };
     }
     let key = (key ^ server_time) as u32;
     let mut value = |old: i32, bits: usize| {
-        if input.flag() { (input.take(bits) ^ (key & ((1 << bits) - 1))) as i32 } else { old }
+        if input.flag() {
+            (input.take(bits) ^ (key & ((1 << bits) - 1))) as i32
+        } else {
+            old
+        }
     };
     // -128 has no positive counterpart, so movement never uses it.
     let movement = |value: i32| (value as i8).max(-127);

@@ -71,14 +71,16 @@ impl Space {
         let loaded = parse_bsp(bytes)?;
         scratch.prepare(&loaded.data);
         self.areas = Areas::new(loaded.data.num_areas);
-        if !self.has_debug_block {
-            if let Some(quad) = loaded.first_mixed_quad {
-                self.debug_block = quad;
-                self.has_debug_block = true;
-            }
+        if !self.has_debug_block
+            && let Some(quad) = loaded.first_mixed_quad
+        {
+            self.debug_block = quad;
+            self.has_debug_block = true;
         }
         self.map = Some(loaded.data);
-        Ok(LoadReport { oddities: loaded.oddities })
+        Ok(LoadReport {
+            oddities: loaded.oddities,
+        })
     }
 
     /// Clears the loaded map and debug patch highlight.
@@ -131,7 +133,9 @@ impl Space {
 
     pub fn bounds_of(&self, handle: i32) -> Result<Bounds, HandleError> {
         match self.resolve_handle(handle)? {
-            ResolvedHandle::World => Ok(self.map.as_ref().expect("world exists").submodels[0].bounds),
+            ResolvedHandle::World => {
+                Ok(self.map.as_ref().expect("world exists").submodels[0].bounds)
+            }
             ResolvedHandle::SubModel(idx) => {
                 Ok(self.map.as_ref().expect("submodel exists").submodels[idx].bounds)
             }
@@ -142,13 +146,19 @@ impl Space {
     pub fn cluster_of_leaf(&self, leaf: i32) -> Result<i32, IndexError> {
         let map = self.map.as_ref().ok_or(IndexError::OutOfRange)?;
         let idx = usize::try_from(leaf).map_err(|_| IndexError::OutOfRange)?;
-        map.leaves.get(idx).map(|l| l.cluster).ok_or(IndexError::OutOfRange)
+        map.leaves
+            .get(idx)
+            .map(|l| l.cluster)
+            .ok_or(IndexError::OutOfRange)
     }
 
     pub fn area_of_leaf(&self, leaf: i32) -> Result<i32, IndexError> {
         let map = self.map.as_ref().ok_or(IndexError::OutOfRange)?;
         let idx = usize::try_from(leaf).map_err(|_| IndexError::OutOfRange)?;
-        map.leaves.get(idx).map(|l| l.area).ok_or(IndexError::OutOfRange)
+        map.leaves
+            .get(idx)
+            .map(|l| l.area)
+            .ok_or(IndexError::OutOfRange)
     }
 
     pub fn pvs_row(&self, cluster: i32) -> Option<&[u8]> {
@@ -170,20 +180,30 @@ impl Space {
         let cluster_at = |p: Vec3| -> i32 {
             let mut node: i32 = 0;
             while node >= 0 {
-                let Some(split) = map.nodes.get(node as usize) else { return -1 };
+                let Some(split) = map.nodes.get(node as usize) else {
+                    return -1;
+                };
                 let plane = &map.planes[split.plane];
                 let n = plane.normal;
                 let side = p[0] * n[0] + p[1] * n[1] + p[2] * n[2] - plane.dist;
-                node = split.children[usize::from(!(side > 0.0))];
+                // Negated on purpose: NaN takes the back child, as in C.
+                #[allow(clippy::neg_cmp_op_on_partial_ord)]
+                let back = !(side > 0.0);
+                node = split.children[usize::from(back)];
             }
-            map.leaves.get((-1 - node) as usize).map_or(-1, |l| l.cluster)
+            map.leaves
+                .get((-1 - node) as usize)
+                .map_or(-1, |l| l.cluster)
         };
         let row = map.visibility.pvs_row(cluster_at(eye));
         let to = cluster_at(target);
         if to < 0 {
             return Some(false);
         }
-        Some(row.get(to as usize >> 3).is_some_and(|bits| bits & (1 << (to & 7)) != 0))
+        Some(
+            row.get(to as usize >> 3)
+                .is_some_and(|bits| bits & (1 << (to & 7)) != 0),
+        )
     }
 
     pub fn point_leaf(&self, point: Vec3) -> (usize, Effort) {
@@ -209,9 +229,10 @@ impl Space {
         } else {
             match self.resolve_handle(handle)? {
                 ResolvedHandle::World => Target::World,
-                ResolvedHandle::SubModel(idx) => {
-                    Target::SubModel { index: handle, model: &map.submodels[idx] }
-                }
+                ResolvedHandle::SubModel(idx) => Target::SubModel {
+                    index: handle,
+                    model: &map.submodels[idx],
+                },
                 ResolvedHandle::TempBox => Target::TempBox,
             }
         };
@@ -225,10 +246,10 @@ impl Space {
         pose: Pose,
     ) -> Result<(i32, Effort), HandleError> {
         let mut local = point - pose.origin;
-        if handle != BOX {
-            if let Some(axes) = pose.axes {
-                local = local.turned(&axes);
-            }
+        if handle != BOX
+            && let Some(axes) = pose.axes
+        {
+            local = local.turned(&axes);
         }
         self.contents_at(local, handle)
     }
@@ -245,13 +266,25 @@ impl Space {
         let Some(map) = self.map.as_ref() else {
             return Ok(SweepOutcome {
                 trace: Trace::clear_miss(),
-                effort: Effort { traces: 1, ..Effort::default() },
+                effort: Effort {
+                    traces: 1,
+                    ..Effort::default()
+                },
                 debug_hit: None,
                 temp_box_override: None,
             });
         };
         let target = self.target_for(map, handle, resolved);
-        Ok(run_sweep(map, &self.temp_box, target, sweep, Vec3::ZERO, None, rules, scratch))
+        Ok(run_sweep(
+            map,
+            &self.temp_box,
+            target,
+            sweep,
+            Vec3::ZERO,
+            None,
+            rules,
+            scratch,
+        ))
     }
 
     /// Transformed sweep (`CM_TransformedBoxTrace`).
@@ -286,7 +319,10 @@ impl Space {
         let mut outcome = match self.map.as_ref() {
             None => SweepOutcome {
                 trace: Trace::clear_miss(),
-                effort: Effort { traces: 1, ..Effort::default() },
+                effort: Effort {
+                    traces: 1,
+                    ..Effort::default()
+                },
                 debug_hit: None,
                 temp_box_override: None,
             },
@@ -312,10 +348,10 @@ impl Space {
             }
         };
 
-        if let Some(ref basis) = axes {
-            if outcome.trace.fraction != 1.0 {
-                outcome.trace.plane.normal = outcome.trace.plane.normal.unturned(basis);
-            }
+        if let Some(ref basis) = axes
+            && outcome.trace.fraction != 1.0
+        {
+            outcome.trace.plane.normal = outcome.trace.plane.normal.unturned(basis);
         }
         outcome.trace.end_pos = sweep.start.toward(sweep.end, outcome.trace.fraction);
         Ok(outcome)
@@ -346,12 +382,7 @@ impl Space {
         Ok(())
     }
 
-    pub fn are_areas_joined(
-        &self,
-        a: i32,
-        b: i32,
-        no_areas: bool,
-    ) -> Result<bool, AreaError> {
+    pub fn are_areas_joined(&self, a: i32, b: i32, no_areas: bool) -> Result<bool, AreaError> {
         if no_areas {
             return Ok(true);
         }
@@ -370,7 +401,10 @@ impl Space {
         let hit = self.debug_hit?;
         let map = self.map.as_ref()?;
         let slot = map.patches.get(hit.surface)?.as_ref()?;
-        Some(slot.mesh.debug_surface(hit.facet, debug_size, self.debug_block))
+        Some(
+            slot.mesh
+                .debug_surface(hit.facet, debug_size, self.debug_block),
+        )
     }
 
     fn resolve_handle(&self, handle: i32) -> Result<ResolvedHandle, HandleError> {
@@ -389,7 +423,10 @@ impl Space {
             return Ok(ResolvedHandle::TempBox);
         }
         if (handle as usize) < SUBMODEL_LIMIT {
-            return Err(HandleError::MissingSubModel { num_submodels, handle });
+            return Err(HandleError::MissingSubModel {
+                num_submodels,
+                handle,
+            });
         }
         Err(HandleError::AboveMax(handle + SUBMODEL_LIMIT as i32))
     }
@@ -402,9 +439,10 @@ impl Space {
     ) -> Target<'a> {
         match resolved {
             ResolvedHandle::World => Target::World,
-            ResolvedHandle::SubModel(idx) => {
-                Target::SubModel { index: handle, model: &map.submodels[idx] }
-            }
+            ResolvedHandle::SubModel(idx) => Target::SubModel {
+                index: handle,
+                model: &map.submodels[idx],
+            },
             ResolvedHandle::TempBox => Target::TempBox,
         }
     }

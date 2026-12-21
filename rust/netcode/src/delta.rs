@@ -49,7 +49,10 @@ impl Layout {
     /// Fields up to the last one that differs.
     pub(crate) fn extent(&self, from: &[Word], to: &[Word]) -> usize {
         let differs = |f: &Field| from[usize::from(f.word)] != to[usize::from(f.word)];
-        self.fields.iter().rposition(differs).map_or(0, |last| last + 1)
+        self.fields
+            .iter()
+            .rposition(differs)
+            .map_or(0, |last| last + 1)
     }
 
     /// The count and the fields.

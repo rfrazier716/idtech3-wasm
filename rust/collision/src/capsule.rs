@@ -17,7 +17,11 @@ impl CapsuleSpec {
     pub(crate) fn from_half_extents(half: Vec3) -> Self {
         let radius = if half[0] > half[2] { half[2] } else { half[0] };
         let half_height = half[2];
-        Self { radius, half_height, offset: Vec3([0.0, 0.0, half_height - radius]) }
+        Self {
+            radius,
+            half_height,
+            offset: Vec3([0.0, 0.0, half_height - radius]),
+        }
     }
 
     pub(crate) fn from_half_extents_rotated(half: Vec3, axes: &[Vec3; 3]) -> Self {
@@ -27,7 +31,11 @@ impl CapsuleSpec {
         // Preserves Q3's sign quirk in CM_TransformedBoxTrace: matrix[1] is already
         // negated by CreateRotationMatrix, yet sphere.offset[1] negates it again.
         let offset = Vec3([axes[0][2] * t, -axes[1][2] * t, axes[2][2] * t]);
-        Self { radius, half_height, offset }
+        Self {
+            radius,
+            half_height,
+            offset,
+        }
     }
 }
 
@@ -42,7 +50,11 @@ pub(crate) fn test_capsule_pair(
     let (offset, sym) = target_bounds.centered();
     let half_width = sym.maxs[0];
     let half_height = sym.maxs[2];
-    let radius = if half_width > half_height { half_height } else { half_width };
+    let radius = if half_width > half_height {
+        half_height
+    } else {
+        half_width
+    };
     let offs = half_height - radius;
 
     let combined = mover.radius + radius;
@@ -96,7 +108,11 @@ pub(crate) fn sweep_capsule_pair(
     let (offset, sym) = target_bounds.centered();
     let half_width = sym.maxs[0];
     let half_height = sym.maxs[2];
-    let target_radius = if half_width > half_height { half_height } else { half_width };
+    let target_radius = if half_width > half_height {
+        half_height
+    } else {
+        half_width
+    };
     let offs = half_height - target_radius;
 
     let mut top = offset;
@@ -123,13 +139,12 @@ fn segment_distance_sq(point: Vec3, a: Vec3, b: Vec3, dir: Vec3) -> f32 {
         if (proj[axis] > a[axis] && proj[axis] > b[axis])
             || (proj[axis] < a[axis] && proj[axis] < b[axis])
         {
-            let diff = if f64::from(proj[axis] - a[axis]).abs()
-                < f64::from(proj[axis] - b[axis]).abs()
-            {
-                point - a
-            } else {
-                point - b
-            };
+            let diff =
+                if f64::from(proj[axis] - a[axis]).abs() < f64::from(proj[axis] - b[axis]).abs() {
+                    point - a
+                } else {
+                    point - b
+                };
             return diff.length_squared();
         }
     }
@@ -201,15 +216,16 @@ fn sweep_vertical_cylinder(
     let org2 = Vec3([origin[0], origin[1], 0.0]);
     let r_sq = radius * radius;
 
-    if start[2] <= origin[2] + half_height && start[2] >= origin[2] - half_height {
-        if (start2 - org2).length_squared() < r_sq {
-            trace.fraction = 0.0;
-            trace.start_solid = true;
-            if (end2 - org2).length_squared() < r_sq {
-                trace.all_solid = true;
-            }
-            return trace;
+    if start[2] <= origin[2] + half_height
+        && start[2] >= origin[2] - half_height
+        && (start2 - org2).length_squared() < r_sq
+    {
+        trace.fraction = 0.0;
+        trace.start_solid = true;
+        if (end2 - org2).length_squared() < r_sq {
+            trace.all_solid = true;
         }
+        return trace;
     }
 
     let (dir, length) = (end2 - start2).normalized();

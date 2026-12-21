@@ -8,7 +8,11 @@ const VM_LOCAL: &str = include_str!("../../../engine/code/qcommon/vm_local.h");
 fn define<'a>(header: &'a str, name: &str) -> &'a str {
     header
         .lines()
-        .filter_map(|line| line.strip_prefix("#define")?.trim_start().strip_prefix(name))
+        .filter_map(|line| {
+            line.strip_prefix("#define")?
+                .trim_start()
+                .strip_prefix(name)
+        })
         .find(|rest| rest.starts_with([' ', '\t']))
         .map(|rest| rest.split("//").next().unwrap().trim())
         .unwrap_or_else(|| panic!("{name} not found"))
@@ -17,7 +21,10 @@ fn define<'a>(header: &'a str, name: &str) -> &'a str {
 #[test]
 fn call_sizes() {
     assert_eq!(define(VM_LOCAL, "MAX_VMMAIN_ARGS"), VMMAIN_ARGS.to_string());
-    assert_eq!(define(VM_LOCAL, "MAX_VMSYSCALL_ARGS"), TRAP_ARGS.to_string());
+    assert_eq!(
+        define(VM_LOCAL, "MAX_VMSYSCALL_ARGS"),
+        TRAP_ARGS.to_string()
+    );
 }
 
 #[test]

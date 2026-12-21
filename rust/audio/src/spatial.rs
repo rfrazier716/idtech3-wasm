@@ -20,22 +20,6 @@ pub struct SpatialVec(pub [f32; 3]);
 impl SpatialVec {
     pub const ZERO: Self = Self([0.0, 0.0, 0.0]);
 
-    pub fn add(self, other: Self) -> Self {
-        Self([
-            self.0[0] + other.0[0],
-            self.0[1] + other.0[1],
-            self.0[2] + other.0[2],
-        ])
-    }
-
-    pub fn sub(self, other: Self) -> Self {
-        Self([
-            self.0[0] - other.0[0],
-            self.0[1] - other.0[1],
-            self.0[2] - other.0[2],
-        ])
-    }
-
     pub fn dot(self, other: Self) -> f32 {
         self.0[0] * other.0[0] + self.0[1] * other.0[1] + self.0[2] * other.0[2]
     }
@@ -57,6 +41,27 @@ impl SpatialVec {
             Self([self.0[0] * inv, self.0[1] * inv, self.0[2] * inv]),
             len,
         )
+    }
+}
+impl core::ops::Add for SpatialVec {
+    type Output = Self;
+    fn add(self, other: Self) -> Self {
+        Self([
+            self.0[0] + other.0[0],
+            self.0[1] + other.0[1],
+            self.0[2] + other.0[2],
+        ])
+    }
+}
+
+impl core::ops::Sub for SpatialVec {
+    type Output = Self;
+    fn sub(self, other: Self) -> Self {
+        Self([
+            self.0[0] - other.0[0],
+            self.0[1] - other.0[1],
+            self.0[2] - other.0[2],
+        ])
     }
 }
 
@@ -98,7 +103,7 @@ pub fn compute_stereo_gain(
     master_gain: i32,
     mono_output: bool,
 ) -> StereoGain {
-    let diff = source_origin.sub(listener.origin);
+    let diff = source_origin - listener.origin;
     let (dir, mut dist) = diff.normalized_with_length();
     dist -= FULL_VOLUME_RADIUS;
     if dist < 0.0 {
@@ -140,15 +145,11 @@ pub fn compute_stereo_gain(
 
 /// Detect whether the listener is hearing a sound directly through their own
 /// first-person entity rather than from a third-person camera.
-pub fn heard_through_listener(
-    listener: &Listener,
-    entity: i32,
-    source_origin: SpatialVec,
-) -> bool {
+pub fn heard_through_listener(listener: &Listener, entity: i32, source_origin: SpatialVec) -> bool {
     if listener.entity != entity {
         return false;
     }
-    source_origin.sub(listener.origin).len_sq() <= FIRST_PERSON_DISTANCE_SQ
+    (source_origin - listener.origin).len_sq() <= FIRST_PERSON_DISTANCE_SQ
 }
 
 /// Compute the Doppler playback multiplier for a moving looping entity.
@@ -161,9 +162,9 @@ pub fn compute_doppler_scale(
     if velocity.len_sq() <= 0.0 {
         return None;
     }
-    let dist_now_sq = listener_entity_origin.sub(source_origin).len_sq();
-    let shifted = source_origin.add(velocity);
-    let dist_next_sq = listener_entity_origin.sub(shifted).len_sq();
+    let dist_now_sq = (listener_entity_origin - source_origin).len_sq();
+    let shifted = source_origin + velocity;
+    let dist_next_sq = (listener_entity_origin - shifted).len_sq();
     let ratio = dist_next_sq / (dist_now_sq * 100.0);
     if ratio <= 1.0 || ratio.is_nan() {
         None

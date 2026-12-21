@@ -43,9 +43,13 @@ pub fn parse_wav(bytes: &[u8]) -> Result<WavAudio<'_>, WavError> {
     }
     let mut cursor = 12usize;
 
-    let (fmt_start, fmt_len) = find_chunk(bytes, cursor, *b"fmt ")?
-        .ok_or(WavError::MissingFormatChunk)?;
-    if fmt_len < 16 || fmt_start.checked_add(16).is_none_or(|end| end > bytes.len()) {
+    let (fmt_start, fmt_len) =
+        find_chunk(bytes, cursor, *b"fmt ")?.ok_or(WavError::MissingFormatChunk)?;
+    if fmt_len < 16
+        || fmt_start
+            .checked_add(16)
+            .is_none_or(|end| end > bytes.len())
+    {
         return Err(WavError::InvalidFormatChunk);
     }
 
@@ -71,8 +75,8 @@ pub fn parse_wav(bytes: &[u8]) -> Result<WavAudio<'_>, WavError> {
         return Err(WavError::InvalidFormatChunk);
     }
 
-    let (data_offset, data_len) = find_chunk(bytes, cursor, *b"data")?
-        .ok_or(WavError::MissingDataChunk)?;
+    let (data_offset, data_len) =
+        find_chunk(bytes, cursor, *b"data")?.ok_or(WavError::MissingDataChunk)?;
     let available = bytes.len().saturating_sub(data_offset);
     let data_bytes = data_len.min(available);
     let bytes_per_frame = usize::from(sample_width) * usize::from(channels);
@@ -116,7 +120,10 @@ fn find_chunk(
             return Ok(Some((payload_start, chunk_len)));
         }
         // Odd-sized chunks are padded to a 2-byte boundary in RIFF.
-        let padded = chunk_len.checked_add(1).ok_or(WavError::NegativeChunkSize)? & !1;
+        let padded = chunk_len
+            .checked_add(1)
+            .ok_or(WavError::NegativeChunkSize)?
+            & !1;
         pos = match payload_start.checked_add(padded) {
             Some(next) if next <= bytes.len() => next,
             _ => return Ok(None),

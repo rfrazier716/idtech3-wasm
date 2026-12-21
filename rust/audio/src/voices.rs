@@ -71,9 +71,7 @@ impl VoicePool {
 
     /// Clear all active voices and rebuild the LIFO free stack (`capacity-1` down to `0`).
     pub fn reset(&mut self) {
-        for slot in &mut self.slots {
-            *slot = None;
-        }
+        self.slots.fill(None);
         self.free_indices.clear();
         for i in 0..self.slots.len() {
             self.free_indices.push(i);
@@ -97,10 +95,10 @@ impl VoicePool {
     }
 
     pub fn release(&mut self, index: usize) {
-        if let Some(slot) = self.slots.get_mut(index) {
-            if slot.take().is_some() {
-                self.free_indices.push(index);
-            }
+        if let Some(slot) = self.slots.get_mut(index)
+            && slot.take().is_some()
+        {
+            self.free_indices.push(index);
         }
     }
 
@@ -141,15 +139,14 @@ impl VoicePool {
 
         // Pass 1: oldest voice on the same non-listener entity (protecting announcer).
         for (i, slot) in self.slots.iter().enumerate() {
-            if let Some(v) = slot {
-                if v.entity != listener_entity
-                    && v.entity == entity
-                    && v.alloc_time_ms < oldest
-                    && v.ent_channel != ANNOUNCER_CHANNEL
-                {
-                    oldest = v.alloc_time_ms;
-                    chosen = Some(i);
-                }
+            if let Some(v) = slot
+                && v.entity != listener_entity
+                && v.entity == entity
+                && v.alloc_time_ms < oldest
+                && v.ent_channel != ANNOUNCER_CHANNEL
+            {
+                oldest = v.alloc_time_ms;
+                chosen = Some(i);
             }
         }
         if chosen.is_some() {
@@ -158,14 +155,13 @@ impl VoicePool {
 
         // Pass 2: oldest voice on any non-listener entity (protecting announcer).
         for (i, slot) in self.slots.iter().enumerate() {
-            if let Some(v) = slot {
-                if v.entity != listener_entity
-                    && v.alloc_time_ms < oldest
-                    && v.ent_channel != ANNOUNCER_CHANNEL
-                {
-                    oldest = v.alloc_time_ms;
-                    chosen = Some(i);
-                }
+            if let Some(v) = slot
+                && v.entity != listener_entity
+                && v.alloc_time_ms < oldest
+                && v.ent_channel != ANNOUNCER_CHANNEL
+            {
+                oldest = v.alloc_time_ms;
+                chosen = Some(i);
             }
         }
         if chosen.is_some() {
@@ -180,11 +176,11 @@ impl VoicePool {
             .is_some_and(|v| v.entity == listener_entity);
         if slot0_is_listener {
             for (i, slot) in self.slots.iter().enumerate() {
-                if let Some(v) = slot {
-                    if v.alloc_time_ms < oldest {
-                        oldest = v.alloc_time_ms;
-                        chosen = Some(i);
-                    }
+                if let Some(v) = slot
+                    && v.alloc_time_ms < oldest
+                {
+                    oldest = v.alloc_time_ms;
+                    chosen = Some(i);
                 }
             }
         }

@@ -91,7 +91,11 @@ impl Writer<'_> {
 /// Old clients print received text as a format string and cannot show
 /// characters above 127.
 pub(crate) fn portable(byte: u8) -> u8 {
-    if byte > 127 || byte == b'%' { b'.' } else { byte }
+    if byte > 127 || byte == b'%' {
+        b'.'
+    } else {
+        byte
+    }
 }
 
 /// What ends a text, besides its terminator and the end of the message.
@@ -141,7 +145,10 @@ impl Reader<'_> {
                 self.bit += count;
                 match *bytes {
                     [a, b] => i16::from_le_bytes([a, b]) as u32,
-                    _ => bytes.iter().rev().fold(0, |value, &byte| value << 8 | u32::from(byte)),
+                    _ => bytes
+                        .iter()
+                        .rev()
+                        .fold(0, |value, &byte| value << 8 | u32::from(byte)),
                 }
             }
             Framing::Compressed => self.take_compressed(count),

@@ -46,7 +46,10 @@ pub struct Trace {
 
 impl Trace {
     pub(crate) fn clear_miss() -> Self {
-        Self { fraction: 1.0, ..Self::default() }
+        Self {
+            fraction: 1.0,
+            ..Self::default()
+        }
     }
 }
 
@@ -88,7 +91,11 @@ pub struct Rules {
 
 impl Default for Rules {
     fn default() -> Self {
-        Self { no_curves: false, point_curve_clip: true, record_debug: true }
+        Self {
+            no_curves: false,
+            point_curve_clip: true,
+            record_debug: true,
+        }
     }
 }
 
@@ -147,15 +154,18 @@ impl Scratch {
         self.patch_marks.resize(map.patches.len(), 0);
         self.position_leaves.clear();
         if self.position_leaves.capacity() < POSITION_LEAF_CAP {
-            self.position_leaves.reserve(POSITION_LEAF_CAP - self.position_leaves.capacity());
+            self.position_leaves
+                .reserve(POSITION_LEAF_CAP - self.position_leaves.capacity());
         }
         self.point_front.clear();
         if self.point_front.capacity() < map.max_patch_planes {
-            self.point_front.reserve(map.max_patch_planes - self.point_front.capacity());
+            self.point_front
+                .reserve(map.max_patch_planes - self.point_front.capacity());
         }
         self.point_hit.clear();
         if self.point_hit.capacity() < map.max_patch_planes {
-            self.point_hit.reserve(map.max_patch_planes - self.point_hit.capacity());
+            self.point_hit
+                .reserve(map.max_patch_planes - self.point_hit.capacity());
         }
     }
 
@@ -213,23 +223,39 @@ impl Probe {
         let swept_bounds = match capsule {
             Some(spec) => Bounds {
                 mins: Vec3(from_fn(|i| {
-                    let lo = if start_c[i] < end_c[i] { start_c[i] } else { end_c[i] };
+                    let lo = if start_c[i] < end_c[i] {
+                        start_c[i]
+                    } else {
+                        end_c[i]
+                    };
                     (f64::from(lo) - f64::from(spec.offset[i]).abs() - f64::from(spec.radius))
                         as f32
                 })),
                 maxs: Vec3(from_fn(|i| {
-                    let hi = if start_c[i] < end_c[i] { end_c[i] } else { start_c[i] };
+                    let hi = if start_c[i] < end_c[i] {
+                        end_c[i]
+                    } else {
+                        start_c[i]
+                    };
                     (f64::from(hi) + f64::from(spec.offset[i]).abs() + f64::from(spec.radius))
                         as f32
                 })),
             },
             None => Bounds {
                 mins: Vec3(from_fn(|i| {
-                    let lo = if start_c[i] < end_c[i] { start_c[i] } else { end_c[i] };
+                    let lo = if start_c[i] < end_c[i] {
+                        start_c[i]
+                    } else {
+                        end_c[i]
+                    };
                     lo + size.mins[i]
                 })),
                 maxs: Vec3(from_fn(|i| {
-                    let hi = if start_c[i] < end_c[i] { end_c[i] } else { start_c[i] };
+                    let hi = if start_c[i] < end_c[i] {
+                        end_c[i]
+                    } else {
+                        start_c[i]
+                    };
                     hi + size.maxs[i]
                 })),
             },
@@ -253,9 +279,21 @@ impl Probe {
 fn corner_offsets(size: Bounds) -> [Vec3; 8] {
     from_fn(|bits| {
         Vec3([
-            if (bits & 1) != 0 { size.maxs[0] } else { size.mins[0] },
-            if (bits & 2) != 0 { size.maxs[1] } else { size.mins[1] },
-            if (bits & 4) != 0 { size.maxs[2] } else { size.mins[2] },
+            if (bits & 1) != 0 {
+                size.maxs[0]
+            } else {
+                size.mins[0]
+            },
+            if (bits & 2) != 0 {
+                size.maxs[1]
+            } else {
+                size.mins[1]
+            },
+            if (bits & 4) != 0 {
+                size.maxs[2]
+            } else {
+                size.mins[2]
+            },
         ])
     })
 }
@@ -265,14 +303,30 @@ pub(crate) fn point_leaf(map: &MapData, point: Vec3) -> (usize, Effort) {
     while node_idx >= 0 {
         let node = &map.nodes[node_idx as usize];
         let d = map.planes[node.plane].point_distance(point);
-        node_idx = if d < 0.0 { node.children[1] } else { node.children[0] };
+        node_idx = if d < 0.0 {
+            node.children[1]
+        } else {
+            node.children[0]
+        };
     }
-    ((-1 - node_idx) as usize, Effort { point_lookups: 1, ..Effort::default() })
+    (
+        (-1 - node_idx) as usize,
+        Effort {
+            point_lookups: 1,
+            ..Effort::default()
+        },
+    )
 }
 
 pub(crate) fn leaves_in_box(map: &MapData, bounds: Bounds, leaves: &mut [usize]) -> Touched {
-    let mut collector =
-        LeafCollector { map, bounds, leaves, count: 0, last_leaf: 0, overflowed: false };
+    let mut collector = LeafCollector {
+        map,
+        bounds,
+        leaves,
+        count: 0,
+        last_leaf: 0,
+        overflowed: false,
+    };
     collector.walk(0);
     Touched {
         count: collector.count,
@@ -348,7 +402,10 @@ pub(crate) fn contents_at(
         }
         Target::TempBox => {
             let inside = temp_box.bounds.near_point(point, CLIP_EPSILON)
-                && temp_box.planes.iter().all(|p| point.dot(p.normal) <= p.dist);
+                && temp_box
+                    .planes
+                    .iter()
+                    .all(|p| point.dot(p.normal) <= p.dist);
             (if inside { CONTENTS_BODY } else { 0 }, Effort::default())
         }
     }
@@ -367,6 +424,7 @@ fn brush_contains_point(map: &MapData, brush: &Brush, point: Vec3) -> bool {
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_sweep(
     map: &MapData,
     temp_box: &TempBox,
@@ -380,9 +438,18 @@ pub(crate) fn run_sweep(
     let (_, sym) = sweep.bounds.centered();
     let capsule = match preset_capsule {
         Some(spec) => spec,
-        None => sweep.capsule.then(|| CapsuleSpec::from_half_extents(sym.maxs)),
+        None => sweep
+            .capsule
+            .then(|| CapsuleSpec::from_half_extents(sym.maxs)),
     };
-    let mut probe = Probe::new(sweep.start, sweep.end, sweep.bounds, sweep.mask, origin, capsule);
+    let mut probe = Probe::new(
+        sweep.start,
+        sweep.end,
+        sweep.bounds,
+        sweep.mask,
+        origin,
+        capsule,
+    );
     let generation = scratch.next_generation(map.brushes.len(), map.patches.len());
 
     let mut runner = SweepRunner {
@@ -392,7 +459,10 @@ pub(crate) fn run_sweep(
         generation,
         probe,
         trace: Trace::clear_miss(),
-        effort: Effort { traces: 1, ..Effort::default() },
+        effort: Effort {
+            traces: 1,
+            ..Effort::default()
+        },
         debug_hit: None,
         temp_box_override: None,
     };
@@ -470,7 +540,9 @@ impl SweepRunner<'_> {
         self.collect_position_leaves(0, query);
 
         // Fresh generation after leaf collection, matching CM_PositionTest.
-        self.generation = self.scratch.next_generation(self.map.brushes.len(), self.map.patches.len());
+        self.generation = self
+            .scratch
+            .next_generation(self.map.brushes.len(), self.map.patches.len());
 
         let count = self.scratch.position_leaves.len();
         for idx in 0..count {
@@ -658,7 +730,8 @@ impl SweepRunner<'_> {
         } else {
             for side in extra_sides {
                 let plane = &self.map.planes[side.plane];
-                let dist = plane.dist - self.probe.offsets[plane.sign_mask as usize].dot(plane.normal);
+                let dist =
+                    plane.dist - self.probe.offsets[plane.sign_mask as usize].dot(plane.normal);
                 if self.probe.start.dot(plane.normal) - dist > 0.0 {
                     return;
                 }
@@ -684,12 +757,20 @@ impl SweepRunner<'_> {
         let plane = &self.map.planes[node.plane];
         let (t1, t2, offset) = if plane.plane_type < 3 {
             let axis = plane.plane_type as usize;
-            (p1[axis] - plane.dist, p2[axis] - plane.dist, self.probe.extents[axis])
+            (
+                p1[axis] - plane.dist,
+                p2[axis] - plane.dist,
+                self.probe.extents[axis],
+            )
         } else {
             (
                 plane.normal.dot(p1) - plane.dist,
                 plane.normal.dot(p2) - plane.dist,
-                if self.probe.is_point { 0.0 } else { NON_AXIAL_OFFSET },
+                if self.probe.is_point {
+                    0.0
+                } else {
+                    NON_AXIAL_OFFSET
+                },
             )
         };
 
@@ -845,7 +926,10 @@ impl SweepRunner<'_> {
                 } else {
                     (self.probe.start + spec.offset, self.probe.end + spec.offset)
                 };
-                (startp.dot(plane.normal) - dist, endp.dot(plane.normal) - dist)
+                (
+                    startp.dot(plane.normal) - dist,
+                    endp.dot(plane.normal) - dist,
+                )
             } else {
                 let dist =
                     plane.dist - self.probe.offsets[plane.sign_mask as usize].dot(plane.normal);
@@ -974,7 +1058,10 @@ impl SweepRunner<'_> {
 
             if inside {
                 if self.rules.record_debug {
-                    self.debug_hit = Some(DebugHit { surface: surf_idx, facet: fi });
+                    self.debug_hit = Some(DebugHit {
+                        surface: surf_idx,
+                        facet: fi,
+                    });
                 }
                 let pp = &mesh.planes[facet.surface];
                 let offset = self.probe.offsets[pp.sign_mask as usize].dot(pp.plane.normal);
@@ -996,13 +1083,20 @@ impl SweepRunner<'_> {
             let mut enter = -1.0_f32;
             let mut leave = 1.0_f32;
             let mut hit_border: Option<usize> = None;
-            let mut best_plane = Plane { normal: Vec3::ZERO, dist: 0.0 };
+            let mut best_plane = Plane {
+                normal: Vec3::ZERO,
+                dist: 0.0,
+            };
 
             let sp = &mesh.planes[facet.surface];
             let (surf_plane, startp, endp) = self.adjust_surface_plane(sp.plane, sp.sign_mask);
             match clip_facet_interval(surf_plane, startp, endp, enter, leave) {
                 FacetStep::Outside => continue,
-                FacetStep::Updated { enter: e, leave: l, hit } => {
+                FacetStep::Updated {
+                    enter: e,
+                    leave: l,
+                    hit,
+                } => {
                     enter = e;
                     leave = l;
                     if hit {
@@ -1015,14 +1109,22 @@ impl SweepRunner<'_> {
             let mut rejected = false;
             for (j, border) in borders.iter().enumerate() {
                 let bp = &mesh.planes[border.plane];
-                let oriented = if border.inward { bp.plane.flipped() } else { bp.plane };
+                let oriented = if border.inward {
+                    bp.plane.flipped()
+                } else {
+                    bp.plane
+                };
                 let (adj_plane, startp, endp) = self.adjust_border_plane(oriented, bp.sign_mask);
                 match clip_facet_interval(adj_plane, startp, endp, enter, leave) {
                     FacetStep::Outside => {
                         rejected = true;
                         break;
                     }
-                    FacetStep::Updated { enter: e, leave: l, hit } => {
+                    FacetStep::Updated {
+                        enter: e,
+                        leave: l,
+                        hit,
+                    } => {
                         enter = e;
                         leave = l;
                         if hit {
@@ -1042,7 +1144,10 @@ impl SweepRunner<'_> {
 
             if enter < leave && enter >= 0.0 && enter < self.trace.fraction {
                 if self.rules.record_debug {
-                    self.debug_hit = Some(DebugHit { surface: surf_idx, facet: fi });
+                    self.debug_hit = Some(DebugHit {
+                        surface: surf_idx,
+                        facet: fi,
+                    });
                 }
                 self.trace.fraction = enter;
                 self.trace.plane.normal = best_plane.normal;
@@ -1064,7 +1169,11 @@ impl SweepRunner<'_> {
             let mut outside = false;
             for border in mesh.facet_borders(facet) {
                 let bp = &mesh.planes[border.plane];
-                let oriented = if border.inward { bp.plane.flipped() } else { bp.plane };
+                let oriented = if border.inward {
+                    bp.plane.flipped()
+                } else {
+                    bp.plane
+                };
                 let (adj_plane, startp, _) = self.adjust_border_plane(oriented, bp.sign_mask);
                 if adj_plane.distance(startp) > 0.0 {
                     outside = true;
@@ -1147,7 +1256,11 @@ fn clip_facet_interval(
         return FacetStep::Outside;
     }
     if d1 <= 0.0 && d2 <= 0.0 {
-        return FacetStep::Updated { enter, leave, hit: false };
+        return FacetStep::Updated {
+            enter,
+            leave,
+            hit: false,
+        };
     }
 
     let mut hit = false;
@@ -1173,11 +1286,5 @@ fn clip_facet_interval(
 }
 
 fn clamp01(v: f32) -> f32 {
-    if v < 0.0 {
-        0.0
-    } else if v > 1.0 {
-        1.0
-    } else {
-        v
-    }
+    v.clamp(0.0, 1.0)
 }

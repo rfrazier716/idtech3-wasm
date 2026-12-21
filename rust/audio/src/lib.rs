@@ -401,15 +401,22 @@ impl Mixer {
         if handle < 0 || (handle as usize) >= self.bank.len() {
             return Err(AudioError::HandleOutOfRange(handle));
         }
-        self.play_spatial(None, self.listener.entity, ent_channel, handle, true, now_ms)
+        self.play_spatial(
+            None,
+            self.listener.entity,
+            ent_channel,
+            handle,
+            true,
+            now_ms,
+        )
     }
 
     /// Stop the active looping sound on `entity`, preserving its stored world position.
     pub fn halt_entity_loop(&mut self, entity: i32) {
-        if entity >= 0 {
-            if let Some(ent) = self.entities.get_mut(entity as usize) {
-                ent.active_loop = None;
-            }
+        if entity >= 0
+            && let Some(ent) = self.entities.get_mut(entity as usize)
+        {
+            ent.active_loop = None;
         }
     }
 
@@ -523,11 +530,7 @@ impl Mixer {
     }
 
     /// Update an entity's world position for attached dynamic voices and spatialized streams.
-    pub fn move_entity(
-        &mut self,
-        entity: i32,
-        origin: SpatialVec,
-    ) -> Result<(), AudioError> {
+    pub fn move_entity(&mut self, entity: i32, origin: SpatialVec) -> Result<(), AudioError> {
         if entity < 0 || (entity as usize) >= self.entities.len() {
             return Err(AudioError::BadEntity(entity));
         }

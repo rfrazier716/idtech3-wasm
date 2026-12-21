@@ -4,7 +4,7 @@ use alloc::boxed::Box;
 
 use formats::model::{Model, Placement};
 
-use crate::vector::{plus, times, unit, Vec3};
+use crate::vector::{Vec3, plus, times, unit};
 
 /// The tags of a model in every frame. Where they came from, a list of tags or
 /// a skeleton, makes no difference any more.

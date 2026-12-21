@@ -41,7 +41,10 @@ impl Directory {
         let at = tail.windows(4).rposition(|w| w == b"PK\x05\x06")?;
         let end = (file_size as usize).checked_sub(tail.len())? + at;
         let mut record = [0; END_RECORD];
-        record.iter_mut().zip(&tail[at..]).for_each(|(field, &byte)| *field = byte);
+        record
+            .iter_mut()
+            .zip(&tail[at..])
+            .for_each(|(field, &byte)| *field = byte);
         let disks = u32_at(&record, 4)?;
         let files = u16_at(&record, 8)?;
         let length = u32_at(&record, 12)?;
@@ -52,7 +55,12 @@ impl Directory {
             return None;
         }
         let preceding = preceding as u32;
-        Some(Self { offset: start + preceding, length, preceding, files: files.into() })
+        Some(Self {
+            offset: start + preceding,
+            length,
+            preceding,
+            files: files.into(),
+        })
     }
 }
 
@@ -129,14 +137,22 @@ impl Pack {
     }
 
     fn name(&self, entry: u32) -> &[u8] {
-        let Entry { name_start, name_length, .. } = self.entries[entry as usize];
+        let Entry {
+            name_start,
+            name_length,
+            ..
+        } = self.entries[entry as usize];
         &self.names[name_start as usize..][..name_length.into()]
     }
 
     pub fn find(&self, name: &[u8]) -> Option<Extent> {
-        let at = self.index.partition_point(|&e| path::compare(self.name(e), name).is_lt());
+        let at = self
+            .index
+            .partition_point(|&e| path::compare(self.name(e), name).is_lt());
         let entry = *self.index.get(at)?;
-        path::compare(self.name(entry), name).is_eq().then(|| self.entries[entry as usize].extent)
+        path::compare(self.name(entry), name)
+            .is_eq()
+            .then(|| self.entries[entry as usize].extent)
     }
 
     /// In the order of the pack, lower case.
@@ -174,7 +190,9 @@ fn read_record(records: &[u8], preceding: u32) -> Option<(Extent, &[u8], &[u8])>
         packed_size: u32_at(records, 20)?,
         size: u32_at(records, 24)?,
     };
-    let (name, rest) = records.get(ENTRY_RECORD..)?.split_at_checked(name_length.into())?;
+    let (name, rest) = records
+        .get(ENTRY_RECORD..)?
+        .split_at_checked(name_length.into())?;
     // Names end at a zero, like every other path.
     let name = name.split(|&byte| byte == 0).next()?;
     Some((extent, name, rest.get(extra..).unwrap_or_default()))

@@ -63,7 +63,10 @@ pub static FIELDS: [Field; 48] = [
     field(c"loopSound", 111, Unsigned(16)),
 ];
 
-static LAYOUT: Layout = Layout { fields: &FIELDS, zero_flag: false };
+static LAYOUT: Layout = Layout {
+    fields: &FIELDS,
+    zero_flag: false,
+};
 
 /// Sixteen numbers the game rules use as they like. A mask says which of them
 /// changed.
@@ -74,18 +77,34 @@ struct Table {
 
 /// Stats, persistent stats, ammo, and the times at which powerups run out.
 static TABLES: [Table; 4] = [
-    Table { words: 46..62, bits: 16 },
-    Table { words: 62..78, bits: 16 },
-    Table { words: 94..110, bits: 16 },
-    Table { words: 78..94, bits: 32 },
+    Table {
+        words: 46..62,
+        bits: 16,
+    },
+    Table {
+        words: 62..78,
+        bits: 16,
+    },
+    Table {
+        words: 94..110,
+        bits: 16,
+    },
+    Table {
+        words: 78..94,
+        bits: 32,
+    },
 ];
 
 /// Sends `to` to a receiver that has `from`.
 pub fn write(out: &mut Writer, from: &PlayerState, to: &PlayerState) {
     LAYOUT.write(out, from, to);
     let masks = TABLES.each_ref().map(|table| {
-        let pairs = from[table.words.clone()].iter().zip(&to[table.words.clone()]);
-        pairs.enumerate().fold(0, |mask, (n, (a, b))| mask | u32::from(a != b) << n)
+        let pairs = from[table.words.clone()]
+            .iter()
+            .zip(&to[table.words.clone()]);
+        pairs
+            .enumerate()
+            .fold(0, |mask, (n, (a, b))| mask | u32::from(a != b) << n)
     });
     let changed = masks != [0; 4];
     out.flag(changed);

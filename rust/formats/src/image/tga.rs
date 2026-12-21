@@ -49,7 +49,10 @@ pub(super) fn open(file: &[u8]) -> Result<Picture<'_>, Refusal> {
     }
     let top_down = header[17] & 0x20 != 0;
     let pixels = super::Pixels::Tga(Pixels { data, runs, depth });
-    Ok(Picture { top_down, ..Picture::new(width, height, pixels) })
+    Ok(Picture {
+        top_down,
+        ..Picture::new(width, height, pixels)
+    })
 }
 
 impl Pixels<'_> {
@@ -78,7 +81,9 @@ fn unpack<const N: usize>(
     let mut next_row = move || rows.next().map(|row| row.as_chunks_mut().0);
     loop {
         if row.is_empty() {
-            let Some(next) = next_row() else { return Ok(()) };
+            let Some(next) = next_row() else {
+                return Ok(());
+            };
             row = next;
         }
         let (&head, rest) = data.split_first().ok_or(Refusal::Cut)?;
@@ -103,7 +108,9 @@ fn unpack<const N: usize>(
             if left == 0 {
                 break;
             }
-            let Some(next) = next_row() else { return Ok(()) };
+            let Some(next) = next_row() else {
+                return Ok(());
+            };
             row = next;
         }
     }

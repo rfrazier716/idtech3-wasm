@@ -4,13 +4,19 @@
 use formats::bsp::{Bsp, Lump};
 use render::{MarkedWorld, Plane, Projection, Room, Shape, Unusable, Vec3};
 
-const PLENTY: Room = Room { points: 384, pieces: 128 };
-const FLOOR: Shape = Shape::Flat(Plane { normal: [0.0, 0.0, 1.0], dist: 0.0 });
+const PLENTY: Room = Room {
+    points: 384,
+    pieces: 128,
+};
+const FLOOR: Shape = Shape::Flat(Plane {
+    normal: [0.0, 0.0, 1.0],
+    dist: 0.0,
+});
 const DOWN: Vec3 = [0.0, 0.0, -20.0];
 
 /// A map file with these lumps of numbers.
 fn file(lumps: &[(Lump, &[i32])]) -> Vec<u8> {
-    let mut header = vec![0_i32; 36];
+    let mut header = [0_i32; 36];
     let mut body = Vec::new();
     header[1] = 46;
     for &(lump, numbers) in lumps {
@@ -18,7 +24,11 @@ fn file(lumps: &[(Lump, &[i32])]) -> Vec<u8> {
         header[3 + lump as usize * 2] = (numbers.len() * 4) as i32;
         body.extend_from_slice(numbers);
     }
-    header.iter().chain(&body).flat_map(|n| n.to_le_bytes()).collect()
+    header
+        .iter()
+        .chain(&body)
+        .flat_map(|n| n.to_le_bytes())
+        .collect()
 }
 
 /// One leaf with all surfaces, on both sides of a plane at x = 0.
@@ -38,19 +48,34 @@ fn world(surfaces: usize) -> MarkedWorld {
 
 /// Around the origin, facing up.
 fn big() -> [Vec3; 3] {
-    [[-500.0, -500.0, 0.0], [0.0, 900.0, 0.0], [500.0, -500.0, 0.0]]
+    [
+        [-500.0, -500.0, 0.0],
+        [0.0, 900.0, 0.0],
+        [500.0, -500.0, 0.0],
+    ]
 }
 
 /// Seen from above, in the order in which a mark goes down.
 fn polygon(corners: usize, radius: f32) -> Vec<Vec3> {
-    let angle = |i| i as f32 * - std::f32::consts::TAU / corners as f32;
-    (0..corners).map(|i| [radius * angle(i).cos(), radius * angle(i).sin(), 1.0]).collect()
+    let angle = |i| i as f32 * -std::f32::consts::TAU / corners as f32;
+    (0..corners)
+        .map(|i| [radius * angle(i).cos(), radius * angle(i).sin(), 1.0])
+        .collect()
 }
 
-fn mark(world: &mut MarkedWorld, polygon: &[Vec3], path: Vec3, meshes: bool, room: Room) -> Vec<usize> {
+fn mark(
+    world: &mut MarkedWorld,
+    polygon: &[Vec3],
+    path: Vec3,
+    meshes: bool,
+    room: Room,
+) -> Vec<usize> {
     let projection = Projection::new(polygon, path).unwrap();
     let pieces = world.project(&projection, meshes, room);
-    assert_eq!(pieces.ranges().map(|r| r.len()).sum::<usize>(), pieces.points().len());
+    assert_eq!(
+        pieces.ranges().map(|r| r.len()).sum::<usize>(),
+        pieces.points().len()
+    );
     pieces.ranges().map(|range| range.len()).collect()
 }
 
@@ -64,9 +89,12 @@ fn a_mark_has_the_shape_of_the_polygon() {
     world.add(0, FLOOR, [big()].into_iter());
     let projection = Projection::new(&polygon(4, 10.0), DOWN).unwrap();
     let pieces = world.project(&projection, false, PLENTY);
-    assert_eq!(pieces.ranges().collect::<Vec<_>>(), [0..4]);
+    assert!(pieces.ranges().eq(core::iter::once(0..4)));
     for point in pieces.points() {
-        assert!((point[0].hypot(point[1]) - 10.0).abs() < 0.01 && point[2] == 0.0, "{point:?}");
+        assert!(
+            (point[0].hypot(point[1]) - 10.0).abs() < 0.01 && point[2] == 0.0,
+            "{point:?}"
+        );
     }
 }
 
@@ -90,7 +118,10 @@ fn surfaces_that_were_not_added_take_no_marks() {
 fn flat_surfaces_have_to_face_the_polygon() {
     for (z, marks) in [(1.0, 1), (0.5, 1), (0.49, 0), (-1.0, 0)] {
         let mut world = world(1);
-        let plane = Plane { normal: [(1.0_f32 - z * z).sqrt(), 0.0, z], dist: 0.0 };
+        let plane = Plane {
+            normal: [(1.0_f32 - z * z).sqrt(), 0.0, z],
+            dist: 0.0,
+        };
         world.add(0, Shape::Flat(plane), [big()].into_iter());
         assert_eq!(marked(&mut world).len(), marks, "{z}");
     }
@@ -99,7 +130,11 @@ fn flat_surfaces_have_to_face_the_polygon() {
 #[test]
 fn the_second_triangle_of_a_cell_may_be_turned_further() {
     // Nearly upright, 0.07 of it facing up
-    let steep = [[-2.0, -500.0, -30.0], [-2.0, 500.0, -30.0], [2.2, 0.0, 30.0]];
+    let steep = [
+        [-2.0, -500.0, -30.0],
+        [-2.0, 500.0, -30.0],
+        [2.2, 0.0, 30.0],
+    ];
     let mut world = world(1);
     world.add(0, Shape::Curved, [steep, steep].into_iter());
     assert_eq!(marked(&mut world).len(), 1);
@@ -114,7 +149,10 @@ fn unwanted_meshes_still_use_up_surfaces() {
         let shape = if number < 60 { Shape::Mesh } else { FLOOR };
         world.add(number, shape, [big()].into_iter());
     }
-    assert_eq!(mark(&mut world, &polygon(4, 10.0), DOWN, false, PLENTY).len(), 4);
+    assert_eq!(
+        mark(&mut world, &polygon(4, 10.0), DOWN, false, PLENTY).len(),
+        4
+    );
     assert_eq!(marked(&mut world).len(), 64);
 }
 
@@ -124,7 +162,13 @@ fn a_piece_that_does_not_fit_is_left_out_but_a_smaller_one_is_not() {
     let mut world = world(1);
     world.add(0, FLOOR, [big(), big(), corner].into_iter());
     let mut go = |points, pieces| {
-        mark(&mut world, &polygon(4, 10.0), DOWN, false, Room { points, pieces })
+        mark(
+            &mut world,
+            &polygon(4, 10.0),
+            DOWN,
+            false,
+            Room { points, pieces },
+        )
     };
     assert_eq!(go(384, 128), [4, 4, 3]);
     assert_eq!(go(7, 128), [4, 3]);
@@ -154,13 +198,27 @@ fn a_map_that_refers_to_what_it_does_not_have_is_refused() {
     let leaf = |first, count| [0, 0, 0, 0, 0, 0, 0, 0, first, count, 0, 0];
     let node = |plane, front, back| [plane, front, back, 0, 0, 0, 0, 0, 0];
     let open = |node: [i32; 9], leaf: [i32; 12]| {
-        let map = file(&[plane, (Lump::Nodes, &node), (Lump::Leaves, &leaf), (Lump::LeafSurfaces, &[0])]);
+        let map = file(&[
+            plane,
+            (Lump::Nodes, &node),
+            (Lump::Leaves, &leaf),
+            (Lump::LeafSurfaces, &[0]),
+        ]);
         MarkedWorld::new(&Bsp::open(&map).unwrap()).err()
     };
     assert_eq!(open(node(0, -1, -1), leaf(0, 1)), None);
-    assert_eq!(open(node(1, -1, -1), leaf(0, 1)), Some(Unusable::NoSuch(Lump::Planes)));
-    assert_eq!(open(node(0, 1, -1), leaf(0, 1)), Some(Unusable::NoSuch(Lump::Nodes)));
-    assert_eq!(open(node(0, -1, -2), leaf(0, 1)), Some(Unusable::NoSuch(Lump::Leaves)));
+    assert_eq!(
+        open(node(1, -1, -1), leaf(0, 1)),
+        Some(Unusable::NoSuch(Lump::Planes))
+    );
+    assert_eq!(
+        open(node(0, 1, -1), leaf(0, 1)),
+        Some(Unusable::NoSuch(Lump::Nodes))
+    );
+    assert_eq!(
+        open(node(0, -1, -2), leaf(0, 1)),
+        Some(Unusable::NoSuch(Lump::Leaves))
+    );
     for (first, count) in [(0, 2), (-1, 1), (0, -1), (1, 1), (i32::MAX, i32::MAX)] {
         assert_eq!(
             open(node(0, -1, -1), leaf(first, count)),

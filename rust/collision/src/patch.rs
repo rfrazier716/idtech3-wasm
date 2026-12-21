@@ -120,7 +120,10 @@ impl PatchMesh {
         points: &[Vec3],
     ) -> Result<BuiltPatch, PatchError> {
         let grid = Grid::from_control_points(width, height, points).map_err(PatchError::Grid)?;
-        let raw_bounds = grid.bounds().unwrap_or(Bounds { mins: Vec3::ZERO, maxs: Vec3::ZERO });
+        let raw_bounds = grid.bounds().unwrap_or(Bounds {
+            mins: Vec3::ZERO,
+            maxs: Vec3::ZERO,
+        });
 
         let mut builder = MeshBuilder {
             planes: Vec::new(),
@@ -176,9 +179,16 @@ impl PatchMesh {
                     plane = plane.flipped();
                 }
                 plane.dist += debug_size;
-                let corner = Vec3(from_fn(|n| if plane.normal[n] > 0.0 { maxs[n] } else { mins[n] }));
+                let corner = Vec3(from_fn(|n| {
+                    if plane.normal[n] > 0.0 {
+                        maxs[n]
+                    } else {
+                        mins[n]
+                    }
+                }));
                 let neg_normal = -plane.normal;
-                plane.dist = (f64::from(plane.dist) + f64::from(corner.dot(neg_normal)).abs()) as f32;
+                plane.dist =
+                    (f64::from(plane.dist) + f64::from(corner.dot(neg_normal)).abs()) as f32;
 
                 let mut poly = Some(Polygon::covering(&plane));
                 for j in 0..total {
@@ -197,7 +207,13 @@ impl PatchMesh {
                         clip = clip.flipped();
                     }
                     clip.dist -= debug_size;
-                    let c = Vec3(from_fn(|n| if clip.normal[n] > 0.0 { maxs[n] } else { mins[n] }));
+                    let c = Vec3(from_fn(|n| {
+                        if clip.normal[n] > 0.0 {
+                            maxs[n]
+                        } else {
+                            mins[n]
+                        }
+                    }));
                     let neg = -clip.normal;
                     clip.dist = (f64::from(clip.dist) - f64::from(c.dot(neg)).abs()) as f32;
                     poly = current.in_front_of(&clip);
@@ -223,7 +239,10 @@ impl PatchMesh {
             points: vec![block_quad[2], block_quad[3], block_quad[0]],
         });
 
-        DebugSurface { polygons, chopped_warnings }
+        DebugSurface {
+            polygons,
+            chopped_warnings,
+        }
     }
 }
 
@@ -310,10 +329,22 @@ impl MeshBuilder {
                         DraftFacet {
                             surface: pair[0],
                             borders: vec![
-                                DraftBorder { plane: top, inward: false },
-                                DraftBorder { plane: right, inward: false },
-                                DraftBorder { plane: bottom, inward: false },
-                                DraftBorder { plane: left, inward: false },
+                                DraftBorder {
+                                    plane: top,
+                                    inward: false,
+                                },
+                                DraftBorder {
+                                    plane: right,
+                                    inward: false,
+                                },
+                                DraftBorder {
+                                    plane: bottom,
+                                    inward: false,
+                                },
+                                DraftBorder {
+                                    plane: left,
+                                    inward: false,
+                                },
                             ],
                         },
                         grid,
@@ -331,9 +362,18 @@ impl MeshBuilder {
                         DraftFacet {
                             surface: pair[0],
                             borders: vec![
-                                DraftBorder { plane: top, inward: false },
-                                DraftBorder { plane: right, inward: false },
-                                DraftBorder { plane: diag0, inward: false },
+                                DraftBorder {
+                                    plane: top,
+                                    inward: false,
+                                },
+                                DraftBorder {
+                                    plane: right,
+                                    inward: false,
+                                },
+                                DraftBorder {
+                                    plane: diag0,
+                                    inward: false,
+                                },
                             ],
                         },
                         grid,
@@ -354,9 +394,18 @@ impl MeshBuilder {
                         DraftFacet {
                             surface: pair[1],
                             borders: vec![
-                                DraftBorder { plane: bottom, inward: false },
-                                DraftBorder { plane: left, inward: false },
-                                DraftBorder { plane: diag1, inward: false },
+                                DraftBorder {
+                                    plane: bottom,
+                                    inward: false,
+                                },
+                                DraftBorder {
+                                    plane: left,
+                                    inward: false,
+                                },
+                                DraftBorder {
+                                    plane: diag1,
+                                    inward: false,
+                                },
                             ],
                         },
                         grid,
@@ -442,7 +491,10 @@ impl MeshBuilder {
             return Err(PatchError::TooManyPlanes);
         }
         let idx = self.planes.len();
-        self.planes.push(PatchPlane { plane, sign_mask: plane.normal.sign_mask() });
+        self.planes.push(PatchPlane {
+            plane,
+            sign_mask: plane.normal.sign_mask(),
+        });
         Ok(Some(idx))
     }
 
@@ -456,7 +508,10 @@ impl MeshBuilder {
             return Err(PatchError::TooManyPlanes);
         }
         let idx = self.planes.len();
-        self.planes.push(PatchPlane { plane, sign_mask: plane.normal.sign_mask() });
+        self.planes.push(PatchPlane {
+            plane,
+            sign_mask: plane.normal.sign_mask(),
+        });
         Ok((idx, false))
     }
 
@@ -572,11 +627,18 @@ impl MeshBuilder {
 
         let start = self.borders.len();
         self.borders.extend(borders);
-        self.facets.push(Facet { surface, borders: start..self.borders.len() });
+        self.facets.push(Facet {
+            surface,
+            borders: start..self.borders.len(),
+        });
         Ok(())
     }
 
-    fn append_bevels(&mut self, surface: usize, borders: &mut Vec<Border>) -> Result<(), PatchError> {
+    fn append_bevels(
+        &mut self,
+        surface: usize,
+        borders: &mut Vec<Border>,
+    ) -> Result<(), PatchError> {
         let mut poly = Some(Polygon::covering(&self.planes[surface].plane));
         for border in borders.iter() {
             let Some(current) = poly else { break };
@@ -602,7 +664,11 @@ impl MeshBuilder {
             for dir in [-1.0_f32, 1.0_f32] {
                 let candidate = Plane {
                     normal: Vec3::unit(axis, dir),
-                    dist: if dir == 1.0 { bounds.maxs[axis] } else { -bounds.mins[axis] },
+                    dist: if dir == 1.0 {
+                        bounds.maxs[axis]
+                    } else {
+                        -bounds.mins[axis]
+                    },
                 };
                 if self.plane_present(surface, borders, &candidate) {
                     continue;
@@ -612,7 +678,10 @@ impl MeshBuilder {
                     continue;
                 }
                 let (plane_idx, flipped) = self.intern_matching_plane(candidate)?;
-                borders.push(Border { plane: plane_idx, inward: flipped });
+                borders.push(Border {
+                    plane: plane_idx,
+                    inward: flipped,
+                });
             }
         }
 
@@ -635,8 +704,14 @@ impl MeshBuilder {
                     if f64::from(len) < 0.5 {
                         continue;
                     }
-                    let candidate = Plane { normal, dist: winding.points[j].dot(normal) };
-                    if winding.points.iter().any(|&p| f64::from(candidate.distance(p)) > TRI_EPSILON)
+                    let candidate = Plane {
+                        normal,
+                        dist: winding.points[j].dot(normal),
+                    };
+                    if winding
+                        .points
+                        .iter()
+                        .any(|&p| f64::from(candidate.distance(p)) > TRI_EPSILON)
                     {
                         continue;
                     }
@@ -660,7 +735,10 @@ impl MeshBuilder {
                         self.oddities.push(Oddity::InvalidBevel);
                         continue;
                     }
-                    borders.push(Border { plane: plane_idx, inward: flipped });
+                    borders.push(Border {
+                        plane: plane_idx,
+                        inward: flipped,
+                    });
                 }
             }
         }
@@ -670,7 +748,10 @@ impl MeshBuilder {
             self.oddities.push(Oddity::TooManyBevels);
             return Ok(());
         }
-        borders.push(Border { plane: surface, inward: true });
+        borders.push(Border {
+            plane: surface,
+            inward: true,
+        });
         Ok(())
     }
 
@@ -678,7 +759,9 @@ impl MeshBuilder {
         if planes_close(&self.planes[surface].plane, candidate).is_some() {
             return true;
         }
-        borders.iter().any(|b| planes_close(&self.planes[b.plane].plane, candidate).is_some())
+        borders
+            .iter()
+            .any(|b| planes_close(&self.planes[b.plane].plane, candidate).is_some())
     }
 }
 

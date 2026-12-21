@@ -32,7 +32,9 @@ pub struct Listing {
 
 impl Listing {
     fn new(directory: &[u8], wanted: Wanted, relative: bool, loose_files: bool) -> Self {
-        let trimmed = directory.strip_suffix(b"/").or(directory.strip_suffix(b"\\"));
+        let trimmed = directory
+            .strip_suffix(b"/")
+            .or(directory.strip_suffix(b"\\"));
         Self {
             directory: trimmed.unwrap_or(directory).to_owned(),
             depth: path::depth(directory),
@@ -48,18 +50,30 @@ impl Listing {
     /// `relative`: give names without the directory. `loose_files`: look in
     /// directories even if a pure server does not allow it.
     pub fn of_directory(dir: &[u8], extension: &[u8], relative: bool, loose_files: bool) -> Self {
-        Self::new(dir, Wanted::Extension(extension.to_owned()), relative, loose_files)
+        Self::new(
+            dir,
+            Wanted::Extension(extension.to_owned()),
+            relative,
+            loose_files,
+        )
     }
 
     /// The directory only matters for how much is cut off if `relative`.
     pub fn of_pattern(dir: &[u8], pattern: &[u8], relative: bool, loose_files: bool) -> Self {
-        Self::new(dir, Wanted::Pattern(pattern.to_owned()), relative, loose_files)
+        Self::new(
+            dir,
+            Wanted::Pattern(pattern.to_owned()),
+            relative,
+            loose_files,
+        )
     }
 
     /// Adds a name as it is to be listed, unless it is known.
     pub fn add(&mut self, name: &[u8]) {
         let place = self.sorted.binary_search_by(|&at| {
-            let known = self.names[usize::from(at)].iter().map(u8::to_ascii_lowercase);
+            let known = self.names[usize::from(at)]
+                .iter()
+                .map(u8::to_ascii_lowercase);
             known.cmp(name.iter().map(u8::to_ascii_lowercase))
         });
         if let (Err(place), true) = (place, self.names.len() < LONGEST) {

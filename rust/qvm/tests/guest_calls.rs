@@ -41,17 +41,28 @@ struct Guest {
 
 impl Guest {
     fn new(program: Program) -> Self {
-        Self { program, data: vec![0; GuestMemory::allocation(SIZE)] }
+        Self {
+            program,
+            data: vec![0; GuestMemory::allocation(SIZE)],
+        }
     }
 
     fn enter(&mut self, stack_top: u32, n: i32) -> Activation {
         let mut args = [Word::default(); VMMAIN_ARGS];
         args[0] = Word::from_i32(n);
-        Activation::enter(&mut GuestMemory::new(&mut self.data).unwrap(), stack_top, &args).unwrap()
+        Activation::enter(
+            &mut GuestMemory::new(&mut self.data).unwrap(),
+            stack_top,
+            &args,
+        )
+        .unwrap()
     }
 
     fn run(&mut self, call: &mut Activation) -> Result<Exit, Fault> {
-        call.run(&self.program, &mut GuestMemory::new(&mut self.data).unwrap())
+        call.run(
+            &self.program,
+            &mut GuestMemory::new(&mut self.data).unwrap(),
+        )
     }
 
     fn answer(&mut self, call: &mut Activation, result: i32) -> Result<Exit, Fault> {
@@ -79,7 +90,10 @@ fn a_trap_suspends_and_its_result_resumes() {
     let mut call = guest.enter(SIZE, 3);
     let (args, _) = trap(guest.run(&mut call));
     assert_eq!((guest.word(args), guest.word(args + 4)), (6, 3));
-    assert_eq!(guest.answer(&mut call, 5), Ok(Exit::Return(Word::from_i32(53))));
+    assert_eq!(
+        guest.answer(&mut call, 5),
+        Ok(Exit::Return(Word::from_i32(53)))
+    );
 }
 
 #[test]
@@ -89,8 +103,14 @@ fn nested_calls_do_not_disturb_the_outer_one() {
     let (_, stack_top) = trap(guest.run(&mut outer));
     let mut inner = guest.enter(stack_top, 2);
     trap(guest.run(&mut inner));
-    assert_eq!(guest.answer(&mut inner, 7), Ok(Exit::Return(Word::from_i32(72))));
-    assert_eq!(guest.answer(&mut outer, 72), Ok(Exit::Return(Word::from_i32(721))));
+    assert_eq!(
+        guest.answer(&mut inner, 7),
+        Ok(Exit::Return(Word::from_i32(72)))
+    );
+    assert_eq!(
+        guest.answer(&mut outer, 72),
+        Ok(Exit::Return(Word::from_i32(721)))
+    );
 }
 
 #[test]
@@ -100,10 +120,13 @@ fn dropped_calls_leave_the_guest_usable() {
     let (_, stack_top) = trap(guest.run(&mut outer));
     let mut inner = guest.enter(stack_top, 2);
     trap(guest.run(&mut inner));
-    drop((inner, outer));
+    let _ = (inner, outer); // dropped calls: moved out, guest stays usable
     let mut call = guest.enter(SIZE, 4);
     trap(guest.run(&mut call));
-    assert_eq!(guest.answer(&mut call, 1), Ok(Exit::Return(Word::from_i32(14))));
+    assert_eq!(
+        guest.answer(&mut call, 1),
+        Ok(Exit::Return(Word::from_i32(14)))
+    );
 }
 
 #[test]
@@ -116,13 +139,28 @@ fn faults_are_values() {
         guest.run(&mut call).unwrap_err()
     };
     for op in [DivI, DivU, ModI, ModU] {
-        assert_eq!(fault(&[(Const, 1), (Const, 0), (op, 0)]), Fault::DivideByZero(op));
+        assert_eq!(
+            fault(&[(Const, 1), (Const, 0), (op, 0)]),
+            Fault::DivideByZero(op)
+        );
     }
     assert_eq!(fault(&[(Const, 99), (Call, 0)]), Fault::Target(Call));
     assert_eq!(fault(&[(Const, -1), (Jump, 0)]), Fault::Target(Jump));
-    assert_eq!(fault(&[(Const, 0), (Const, 0), (BlockCopy, SIZE as i32)]), Fault::BlockCopy);
-    assert_eq!(fault(&[]), Fault::Unbalanced { bottom: 0xDEAD_BEEF, height: 0 });
-    assert_eq!(fault(&[(Enter, 1 << 20), (Const, 0), (Call, 0)]), Fault::ProgramStack);
+    assert_eq!(
+        fault(&[(Const, 0), (Const, 0), (BlockCopy, SIZE as i32)]),
+        Fault::BlockCopy
+    );
+    assert_eq!(
+        fault(&[]),
+        Fault::Unbalanced {
+            bottom: 0xDEAD_BEEF,
+            height: 0
+        }
+    );
+    assert_eq!(
+        fault(&[(Enter, 1 << 20), (Const, 0), (Call, 0)]),
+        Fault::ProgramStack
+    );
     let mut endless = Guest::new(program(&[(Enter, FRAME)]));
     let mut call = endless.enter(SIZE, 0);
     assert_eq!(endless.run(&mut call), Err(Fault::NotAnInstruction));
@@ -145,7 +183,18 @@ fn float_to_int_rounds_ties_to_even_and_saturates() {
             other => panic!("{other:?}"),
         }
     };
-    for x in [0.5, 1.5, 2.5, -0.5, -1.5, 0.499_999_97, 8_388_607.5, 1e20, -1e20, f32::NAN] {
+    for x in [
+        0.5,
+        1.5,
+        2.5,
+        -0.5,
+        -1.5,
+        0.499_999_97,
+        8_388_607.5,
+        1e20,
+        -1e20,
+        f32::NAN,
+    ] {
         assert_eq!(convert(x), x.round_ties_even() as i32, "{x}");
     }
     // Every 4099th bit pattern.

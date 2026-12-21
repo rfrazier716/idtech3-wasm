@@ -78,7 +78,12 @@ impl<'a> Picture<'a> {
     }
 
     fn new(width: u32, height: u32, pixels: Pixels<'a>) -> Self {
-        Self { width, height, top_down: false, pixels }
+        Self {
+            width,
+            height,
+            top_down: false,
+            pixels,
+        }
     }
 
     /// Bytes of the decoded picture.
@@ -106,7 +111,11 @@ const MOST_PIXELS: u64 = 0x1fff_ffff;
 
 fn area(width: u32, height: u32) -> Result<u64, Refusal> {
     let area = u64::from(width) * u64::from(height);
-    if (1..=MOST_PIXELS).contains(&area) { Ok(area) } else { Err(Refusal::Size) }
+    if (1..=MOST_PIXELS).contains(&area) {
+        Ok(area)
+    } else {
+        Err(Refusal::Size)
+    }
 }
 
 /// Decodes rows of `N` bytes per pixel that start at the bottom.

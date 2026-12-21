@@ -126,7 +126,10 @@ pub enum OutputSink<'a> {
         avi_stereo16: Option<&'a mut Vec<u8>>,
     },
     /// Contiguous linear PCM buffer starting at offset 0 (used by tests and one-call hosts).
-    Linear { buffer: &'a mut [u8], written: usize },
+    Linear {
+        buffer: &'a mut [u8],
+        written: usize,
+    },
 }
 
 /// Reusable scratch storage for mixing chunks and tap entries (zero steady-state allocs).
@@ -203,10 +206,10 @@ impl MixScratch {
                             doppler_scale: 1.0,
                         });
                     }
-                    for i in 0..count {
+                    for (i, frame) in self.frames.iter_mut().enumerate().take(count) {
                         let s = stream.frame_at(cursor + i as i32);
-                        self.frames[i].left = self.frames[i].left.wrapping_add(s.left);
-                        self.frames[i].right = self.frames[i].right.wrapping_add(s.right);
+                        frame.left = frame.left.wrapping_add(s.left);
+                        frame.right = frame.right.wrapping_add(s.right);
                     }
                 }
             }
@@ -330,9 +333,9 @@ impl MixScratch {
 
             // 4. Optional sine-wave diagnostic tone (`s_testsound`).
             if test_tone {
-                for i in 0..chunk_len {
+                for (i, frame) in self.frames.iter_mut().enumerate().take(chunk_len) {
                     let v = (sine_f64(((cursor + i as i32) as f64) * 0.1) * 20000.0 * 256.0) as i32;
-                    self.frames[i] = StereoFrame { left: v, right: v };
+                    *frame = StereoFrame { left: v, right: v };
                 }
             }
 
@@ -374,21 +377,13 @@ impl MixScratch {
                     if ch == 2 {
                         let l = i32::from(clip.samples[idx % total_samples]);
                         let r = i32::from(clip.samples[(idx + 1) % total_samples]);
-                        frame.left = frame
-                            .left
-                            .wrapping_add(l.wrapping_mul(left_vol) >> 8);
-                        frame.right = frame
-                            .right
-                            .wrapping_add(r.wrapping_mul(right_vol) >> 8);
+                        frame.left = frame.left.wrapping_add(l.wrapping_mul(left_vol) >> 8);
+                        frame.right = frame.right.wrapping_add(r.wrapping_mul(right_vol) >> 8);
                         idx += 2;
                     } else {
                         let s = i32::from(clip.samples[idx % total_samples]);
-                        frame.left = frame
-                            .left
-                            .wrapping_add(s.wrapping_mul(left_vol) >> 8);
-                        frame.right = frame
-                            .right
-                            .wrapping_add(s.wrapping_mul(right_vol) >> 8);
+                        frame.left = frame.left.wrapping_add(s.wrapping_mul(left_vol) >> 8);
+                        frame.right = frame.right.wrapping_add(s.wrapping_mul(right_vol) >> 8);
                         idx += 1;
                     }
                 }
@@ -468,8 +463,7 @@ impl MixScratch {
                     let mut src_idx = 0usize;
                     while painted < end {
                         let lpos = (painted as usize) % spec.ring_frames;
-                        let linear_frames =
-                            (spec.ring_frames - lpos).min((end - painted) as usize);
+                        let linear_frames = (spec.ring_frames - lpos).min((end - painted) as usize);
                         let byte_start = lpos * 4;
                         for k in 0..linear_frames {
                             let f = self.frames[src_idx + k];
@@ -482,13 +476,16 @@ impl MixScratch {
                             buffer[off + 3] = r[1];
                         }
                         if let Some(avi) = avi_stereo16.as_deref_mut() {
-                            avi.extend_from_slice(&buffer[byte_start..byte_start + linear_frames * 4]);
+                            avi.extend_from_slice(
+                                &buffer[byte_start..byte_start + linear_frames * 4],
+                            );
                         }
                         src_idx += linear_frames;
                         painted += linear_frames as i32;
                     }
                 } else {
-                    let mut out_sample = ((start_frame as u32 as usize) * channels) % total_ring_samples;
+                    let mut out_sample =
+                        ((start_frame as u32 as usize) * channels) % total_ring_samples;
                     for f in &self.frames[..chunk_len] {
                         for ch_idx in 0..channels {
                             let raw_val = match ch_idx {
@@ -512,7 +509,10 @@ impl MixScratch {
                     avi_stereo16,
                 }
             }
-            OutputSink::Linear { buffer, mut written } => {
+            OutputSink::Linear {
+                buffer,
+                mut written,
+            } => {
                 let frame_bytes = channels * bps;
                 for f in &self.frames[..chunk_len] {
                     if written + frame_bytes > buffer.len() {

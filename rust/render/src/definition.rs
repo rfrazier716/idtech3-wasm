@@ -148,7 +148,9 @@ struct Words<'a> {
 
 impl<'a> Words<'a> {
     fn cut(token: Option<Token<'a>>) -> &'a [u8] {
-        token.map_or(&[], |token| &token.text[..token.text.len().min(LONGEST_WORD)])
+        token.map_or(&[], |token| {
+            &token.text[..token.text.len().min(LONGEST_WORD)]
+        })
     }
 
     /// The next one on this line, or an empty one. At the end of a line this
@@ -166,7 +168,10 @@ impl<'a> Words<'a> {
     }
 
     fn note(&mut self, text: Text) {
-        self.notes.push(Note { developer: false, text });
+        self.notes.push(Note {
+            developer: false,
+            text,
+        });
     }
 
     fn needed(&mut self, or_else: &str) -> Result<&'a [u8], Text> {
@@ -190,7 +195,11 @@ impl<'a> Words<'a> {
             for part in &mut vector {
                 *part = self.value("WARNING: missing vector element in shader '$'\n")?;
             }
-            if self.next() == b")" { Ok(()) } else { Err(self.message(parenthesis, &[])) }
+            if self.next() == b")" {
+                Ok(())
+            } else {
+                Err(self.message(parenthesis, &[]))
+            }
         };
         let result = read();
         (vector, result)
@@ -217,7 +226,12 @@ impl<'a> Words<'a> {
         let mut read = || -> Result<(), Text> {
             let shape = self.needed(missing)?;
             wave.shape = Some(self.shape(shape));
-            for part in [&mut wave.base, &mut wave.amplitude, &mut wave.phase, &mut wave.frequency] {
+            for part in [
+                &mut wave.base,
+                &mut wave.amplitude,
+                &mut wave.phase,
+                &mut wave.frequency,
+            ] {
                 *part = self.value(missing)?;
             }
             Ok(())
@@ -271,7 +285,9 @@ impl<'a> Words<'a> {
                     shift: [part()?, part()?],
                 }
             }
-            b"rotate" => Motion::Rotate(self.value("WARNING: missing tcMod rotate parms in shader '$'\n")?),
+            b"rotate" => {
+                Motion::Rotate(self.value("WARNING: missing tcMod rotate parms in shader '$'\n")?)
+            }
             b"entitytranslate" => Motion::Entity,
             _ => return Err(self.message("WARNING: unknown tcMod '@' in shader '$'\n", kind)),
         })
@@ -289,8 +305,13 @@ impl<'a> Words<'a> {
                 _ => 0,
             }),
             b"bulge" => {
-                let mut part = || self.value("WARNING: missing deformVertexes bulge parm in shader '$'\n");
-                Deform::Bulge { width: part()?, height: part()?, speed: part()? }
+                let mut part =
+                    || self.value("WARNING: missing deformVertexes bulge parm in shader '$'\n");
+                Deform::Bulge {
+                    width: part()?,
+                    height: part()?,
+                    speed: part()?,
+                }
             }
             b"wave" => {
                 let size = number(self.needed(missing)?);
@@ -301,12 +322,25 @@ impl<'a> Words<'a> {
                     self.note(self.message(form, &[]));
                     100.0
                 };
-                Deform::Wave { spread, wave: self.wave(Wave::default()) }
+                Deform::Wave {
+                    spread,
+                    wave: self.wave(Wave::default()),
+                }
             }
-            b"normal" => Deform::Normals { amplitude: self.value(missing)?, frequency: self.value(missing)? },
+            b"normal" => Deform::Normals {
+                amplitude: self.value(missing)?,
+                frequency: self.value(missing)?,
+            },
             b"move" => {
-                let by = [self.value(missing)?, self.value(missing)?, self.value(missing)?];
-                Deform::Move { by, wave: self.wave(Wave::default()) }
+                let by = [
+                    self.value(missing)?,
+                    self.value(missing)?,
+                    self.value(missing)?,
+                ];
+                Deform::Move {
+                    by,
+                    wave: self.wave(Wave::default()),
+                }
             }
             _ => {
                 let form = "WARNING: unknown deformVertexes subtype '@' found in shader '$'\n";
@@ -319,7 +353,11 @@ impl<'a> Words<'a> {
         // Missing numbers are 0 here, without a word
         let light = [0; 3].map(|_| number(self.next()) as f32);
         // Too dark to measure stays as it is
-        let light = if dot(light, light) == 0.0 { light } else { unit(light) };
+        let light = if dot(light, light) == 0.0 {
+            light
+        } else {
+            unit(light)
+        };
         let light = times(light, number(self.next()) as f32);
         let mut last = &[][..];
         let angles = [0; 2].map(|_| {
@@ -369,10 +407,21 @@ impl Draft {
     fn new(settings: &Settings) -> Self {
         let reflectance = match settings.metallic {
             true => [settings.gloss, 0.0, 0.0, 0.0],
-            false => [settings.reflectance, settings.reflectance, settings.reflectance, settings.gloss],
+            false => [
+                settings.reflectance,
+                settings.reflectance,
+                settings.reflectance,
+                settings.gloss,
+            ],
         };
-        let stage = Stage { reflectance: reflectance.map(Shine::Plain), ..Stage::default() };
-        Self { stage, ..Self::default() }
+        let stage = Stage {
+            reflectance: reflectance.map(Shine::Plain),
+            ..Stage::default()
+        };
+        Self {
+            stage,
+            ..Self::default()
+        }
     }
 
     fn set_picture(&mut self, place: usize, picture: Picture) {
@@ -453,7 +502,12 @@ struct Reader<'a, F> {
 impl Definition {
     /// `text` starts behind the name of the material and can go on behind its
     /// end, see [`MaterialLibrary::find`](crate::MaterialLibrary::find).
-    pub fn read(text: &[u8], name: &[u8], settings: &Settings, surroundings: &Surroundings) -> Self {
+    pub fn read(
+        text: &[u8],
+        name: &[u8],
+        settings: &Settings,
+        surroundings: &Surroundings,
+    ) -> Self {
         let mut parsed = Self::parse_with(
             text,
             name,
@@ -472,8 +526,15 @@ impl Definition {
                 parsed.material.sort = sort::FOG;
             }
             if surroundings.lightmap && !parsed.had_lightmap {
-                let text = fill("WARNING: shader '$' has lightmap but no lightmap stage!\n", name, &[]);
-                parsed.notes.push(Note { developer: true, text });
+                let text = fill(
+                    "WARNING: shader '$' has lightmap but no lightmap stage!\n",
+                    name,
+                    &[],
+                );
+                parsed.notes.push(Note {
+                    developer: true,
+                    text,
+                });
             }
         }
         Self {
@@ -494,7 +555,11 @@ impl Definition {
         accept: impl FnMut(usize, &Request) -> bool,
     ) -> ParsedMaterial {
         let mut reader = Reader {
-            words: Words { tokens: Tokens::new(text), name, notes: Vec::new() },
+            words: Words {
+                tokens: Tokens::new(text),
+                name,
+                notes: Vec::new(),
+            },
             settings,
             lightmap,
             light_directions,
@@ -511,7 +576,11 @@ impl Definition {
                 // Skies and fog need nothing to draw
                 let fog = reader.material.content_flags & CONTENTS_FOG != 0;
                 let empty = reader.drafts.is_empty() && !reader.has_sky && !fog;
-                if empty { Outcome::Unusable } else { Outcome::Usable }
+                if empty {
+                    Outcome::Unusable
+                } else {
+                    Outcome::Usable
+                }
             }
             Err(Trouble::Skip(text) | Trouble::Refuse(text)) => {
                 reader.words.note(text);
@@ -524,7 +593,14 @@ impl Definition {
         } else {
             reader.finish_slots()
         };
-        let Reader { words, material, requests, changes, has_sky, .. } = reader;
+        let Reader {
+            words,
+            material,
+            requests,
+            changes,
+            has_sky,
+            ..
+        } = reader;
         ParsedMaterial {
             material,
             outcome,
@@ -547,7 +623,13 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
         accepted.then_some(number)
     }
 
-    fn request_picture(&mut self, name: &[u8], holds: Content, clamp: bool, derive_normals: bool) -> Option<usize> {
+    fn request_picture(
+        &mut self,
+        name: &[u8],
+        holds: Content,
+        clamp: bool,
+        derive_normals: bool,
+    ) -> Option<usize> {
         self.request(Request::Picture {
             name: name.to_vec(),
             holds,
@@ -606,17 +688,24 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
             b"q3gl2_tonemap" => {
                 let mut value = || number(words.next()) as f32;
                 let levels = [value(), value(), value()];
-                self.changes.exposure = Some(Exposure { levels, automatic: [value(), value()] });
+                self.changes.exposure = Some(Exposure {
+                    levels,
+                    automatic: [value(), value()],
+                });
                 // Skips the next line if this one was too short
                 words.tokens.skip_line();
             }
             b"deformvertexes" => {
                 let kind = words.needed("WARNING: missing deform parm in shader '$'\n")?;
                 if material.deforms.len() == MOST_DEFORMS {
-                    return Err(words.message("WARNING: MAX_SHADER_DEFORMS in '$'\n", &[]).into());
+                    return Err(words
+                        .message("WARNING: MAX_SHADER_DEFORMS in '$'\n", &[])
+                        .into());
                 }
                 let deform = words.deform(kind);
-                material.deforms.push(*deform.as_ref().unwrap_or(&Deform::Nothing));
+                material
+                    .deforms
+                    .push(*deform.as_ref().unwrap_or(&Deform::Nothing));
                 deform?;
             }
             b"clamptime" => {
@@ -628,7 +717,9 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
             [b'q', b'3', b'm', b'a', b'p', ..] => words.tokens.skip_line(),
             b"surfaceparm" => {
                 let property = words.next();
-                if let Some((_, surface, contents)) = PROPERTIES.iter().find(|(name, ..)| is(property, name)) {
+                if let Some((_, surface, contents)) =
+                    PROPERTIES.iter().find(|(name, ..)| is(property, name))
+                {
                     material.surface_flags |= surface;
                     material.content_flags |= contents;
                 }
@@ -728,7 +819,8 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
                 clamp,
                 derive_normals: false,
             };
-            self.request(request).map_or(Picture::Substitute, Picture::File)
+            self.request(request)
+                .map_or(Picture::Substitute, Picture::File)
         })
     }
 
@@ -736,7 +828,11 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
         loop {
             let word = self.words.next_anywhere();
             match word.first() {
-                None => return Err(Trouble::Refuse(b"WARNING: no matching '}' found\n".to_vec())),
+                None => {
+                    return Err(Trouble::Refuse(
+                        b"WARNING: no matching '}' found\n".to_vec(),
+                    ));
+                }
                 Some(b'}') => break,
                 Some(_) => match self.stage_line(word, draft) {
                     Err(Trouble::Skip(text)) => self.words.note(text),
@@ -751,8 +847,14 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
     fn stage_line(&mut self, word: &[u8], draft: &mut Draft) -> Result<(), Trouble> {
         let key = word.to_ascii_lowercase();
         match key.as_slice() {
-            b"map" | b"clampmap" | b"animmap" | b"videomap" => return self.picture_line(&key, draft),
-            b"specularreflectance" | b"specularexponent" | b"gloss" | b"roughness" | b"specularscale" => {
+            b"map" | b"clampmap" | b"animmap" | b"videomap" => {
+                return self.picture_line(&key, draft);
+            }
+            b"specularreflectance"
+            | b"specularexponent"
+            | b"gloss"
+            | b"roughness"
+            | b"specularscale" => {
                 return Ok(self.reflectance_line(&key, draft)?);
             }
             _ => {}
@@ -763,15 +865,19 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
             b"alphafunc" => {
                 let missing = "WARNING: missing parameter for 'alphaFunc' keyword in shader '$'\n";
                 let test = words.needed(missing).map_err(Trouble::Refuse)?;
-                draft.alpha_test = match test.to_ascii_lowercase().as_slice() {
-                    b"gt0" => Some(AlphaTest::AboveZero),
-                    b"lt128" => Some(AlphaTest::BelowHalf),
-                    b"ge128" => Some(AlphaTest::HalfAndUp),
-                    _ => {
-                        words.note(words.message("WARNING: invalid alphaFunc name '@' in shader '$'\n", test));
-                        None
-                    }
-                };
+                draft.alpha_test =
+                    match test.to_ascii_lowercase().as_slice() {
+                        b"gt0" => Some(AlphaTest::AboveZero),
+                        b"lt128" => Some(AlphaTest::BelowHalf),
+                        b"ge128" => Some(AlphaTest::HalfAndUp),
+                        _ => {
+                            words.note(words.message(
+                                "WARNING: invalid alphaFunc name '@' in shader '$'\n",
+                                test,
+                            ));
+                            None
+                        }
+                    };
             }
             b"depthfunc" => {
                 let missing = "WARNING: missing parameter for 'depthfunc' keyword in shader '$'\n";
@@ -781,7 +887,9 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
                 } else if is(test, "lequal") {
                     false
                 } else {
-                    return Err(words.message("WARNING: unknown depthfunc '@' in shader '$'\n", test).into());
+                    return Err(words
+                        .message("WARNING: unknown depthfunc '@' in shader '$'\n", test)
+                        .into());
                 };
             }
             b"detail" => stage.detail = true,
@@ -808,7 +916,9 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
                 stage.holds = match role.to_ascii_lowercase().as_slice() {
                     b"diffusemap" => Content::Color,
                     b"normalmap" | b"bumpmap" => Content::Normals,
-                    b"normalparallaxmap" | b"bumpparallaxmap" if settings.parallax => Content::NormalsAndHeight,
+                    b"normalparallaxmap" | b"bumpparallaxmap" if settings.parallax => {
+                        Content::NormalsAndHeight
+                    }
                     b"normalparallaxmap" | b"bumpparallaxmap" => Content::Normals,
                     b"specularmap" => Content::Reflectance,
                     _ => {
@@ -830,9 +940,14 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
                 stage.normal_scale[3] = words.value(missing)?;
             }
             b"normalscale" => {
-                let x = words.value("WARNING: missing parameter for normalScale in shader '$'\n")?;
+                let x =
+                    words.value("WARNING: missing parameter for normalScale in shader '$'\n")?;
                 let y = words.next();
-                let y = if y.is_empty() { None } else { Some(number(y) as f32) };
+                let y = if y.is_empty() {
+                    None
+                } else {
+                    Some(number(y) as f32)
+                };
                 stage.normal_scale[0] = x;
                 stage.normal_scale[1] = y.unwrap_or(x);
                 if y.is_some() {
@@ -843,7 +958,8 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
                 }
             }
             b"rgbgen" => {
-                let source = words.needed("WARNING: missing parameters for rgbGen in shader '$'\n")?;
+                let source =
+                    words.needed("WARNING: missing parameters for rgbGen in shader '$'\n")?;
                 stage.color = match source.to_ascii_lowercase().as_slice() {
                     b"wave" => {
                         draft.color_wave = words.wave(draft.color_wave);
@@ -869,12 +985,15 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
                         return Err(words.message(form, source).into());
                     }
                 };
-                if matches!(stage.color, Color::Vertex | Color::VertexLit) && stage.alpha == Alpha::Full {
+                if matches!(stage.color, Color::Vertex | Color::VertexLit)
+                    && stage.alpha == Alpha::Full
+                {
                     stage.alpha = Alpha::Vertex;
                 }
             }
             b"alphagen" => {
-                let source = words.needed("WARNING: missing parameters for alphaGen in shader '$'\n")?;
+                let source =
+                    words.needed("WARNING: missing parameters for alphaGen in shader '$'\n")?;
                 stage.alpha = match source.to_ascii_lowercase().as_slice() {
                     b"wave" => {
                         draft.alpha_wave = words.wave(draft.alpha_wave);
@@ -916,7 +1035,11 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
                         }
                         Mapping::World(draft.directions)
                     }
-                    _ => return Err(words.message("WARNING: unknown texgen parm in shader '$'\n", &[]).into()),
+                    _ => {
+                        return Err(words
+                            .message("WARNING: unknown texgen parm in shader '$'\n", &[])
+                            .into());
+                    }
                 });
             }
             b"tcmod" => {
@@ -935,10 +1058,16 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
                     let form = "ERROR: too many tcMod stages in shader '$'";
                     return Err(Trouble::Abort(words.message(form, &[])));
                 }
-                let mut line = Words { tokens: Tokens::new(&line), name: words.name, notes: Vec::new() };
+                let mut line = Words {
+                    tokens: Tokens::new(&line),
+                    name: words.name,
+                    notes: Vec::new(),
+                };
                 let motion = line.motion();
                 words.notes.append(&mut line.notes);
-                stage.motions.push(*motion.as_ref().unwrap_or(&Motion::Nothing));
+                stage
+                    .motions
+                    .push(*motion.as_ref().unwrap_or(&Motion::Nothing));
                 motion?;
             }
             _ => {
@@ -956,7 +1085,9 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
             (b"gl_one", _) => Factor::One,
             (b"gl_zero", _) => Factor::Zero,
             (b"gl_dst_color", true) | (b"gl_src_color", false) => Factor::OtherColor,
-            (b"gl_one_minus_dst_color", true) | (b"gl_one_minus_src_color", false) => Factor::OneMinusOtherColor,
+            (b"gl_one_minus_dst_color", true) | (b"gl_one_minus_src_color", false) => {
+                Factor::OneMinusOtherColor
+            }
             (b"gl_src_alpha", _) => Factor::SourceAlpha,
             (b"gl_one_minus_src_alpha", _) => Factor::OneMinusSourceAlpha,
             (b"gl_dst_alpha", _) if opaque_screen => Factor::One,
@@ -990,15 +1121,19 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
             b"map" if is(word, "$lightmap") || is(word, "$deluxemap") => {
                 let directions = is(word, "$deluxemap");
                 if directions && !self.light_directions {
-                    let form = "WARNING: shader '$' wants a deluxe map in a map compiled without them\n";
+                    let form =
+                        "WARNING: shader '$' wants a deluxe map in a map compiled without them\n";
                     return Err(Trouble::Refuse(self.words.message(form, &[])));
                 }
                 draft.stage.is_light = true;
-                draft.set_picture(0, match self.lightmap {
-                    false => Picture::White,
-                    true if directions => Picture::Deluxemap,
-                    true => Picture::Lightmap,
-                });
+                draft.set_picture(
+                    0,
+                    match self.lightmap {
+                        false => Picture::White,
+                        true if directions => Picture::Deluxemap,
+                        true => Picture::Lightmap,
+                    },
+                );
             }
             b"map" | b"clampmap" => {
                 // Pictures for `stage specularMap` count as color
@@ -1041,7 +1176,9 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
                 }
             }
             _ => {
-                draft.stage.video = self.request(Request::Video { name: word.to_vec() });
+                draft.stage.video = self.request(Request::Video {
+                    name: word.to_vec(),
+                });
                 let Some(video) = draft.stage.video else {
                     let form = "WARNING: could not load '@' for 'videoMap' keyword in shader '$'\n";
                     return Err(self.words.message(form, word).into());
@@ -1076,15 +1213,22 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
                 parts[smoothness] = if metallic {
                     SmoothnessOfExponent(exponent)
                 } else {
+                    // max/min ignore NaN (yielding 0); clamp would propagate it.
+                    #[allow(clippy::manual_clamp)]
                     GlossOfExponent(exponent.max(0.0).min(8190.0))
                 };
             }
             b"gloss" => {
                 let gloss = words.value("WARNING: missing parameter for gloss in shader '$'\n")?;
-                parts[smoothness] = if metallic { SmoothnessOfGloss(gloss) } else { Plain(gloss) };
+                parts[smoothness] = if metallic {
+                    SmoothnessOfGloss(gloss)
+                } else {
+                    Plain(gloss)
+                };
             }
             b"roughness" => {
-                let roughness = words.value("WARNING: missing parameter for roughness in shader '$'\n")?;
+                let roughness =
+                    words.value("WARNING: missing parameter for roughness in shader '$'\n")?;
                 parts[smoothness] = if metallic {
                     Plain((1.0 - f64::from(roughness)) as f32)
                 } else if roughness >= 0.125 {
@@ -1121,7 +1265,9 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
 
     /// What follows from the definition as a whole, before stage collapsing.
     fn finish_slots(&mut self) -> (Vec<ParsedSlot>, bool) {
-        let Self { words, material, .. } = self;
+        let Self {
+            words, material, ..
+        } = self;
         if self.has_sky {
             material.sky = Some(self.sky);
             material.sort = sort::SKY;
@@ -1135,7 +1281,10 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
         let mut first_blends = None;
         let mut lit = false;
         let mut slots = Vec::with_capacity(self.drafts.len());
-        for Draft { mut stage, mapping, .. } in self.drafts.drain(..) {
+        for Draft {
+            mut stage, mapping, ..
+        } in self.drafts.drain(..)
+        {
             let empty = stage.pictures.is_empty();
             if !empty && stage.detail && !self.settings.details {
                 continue;
@@ -1144,24 +1293,40 @@ impl<'a, F: FnMut(usize, &Request) -> bool> Reader<'a, F> {
             let first_blends = *first_blends.get_or_insert(blends);
             if empty {
                 words.note(words.message("Shader $ has a stage with no image\n", &[]));
-                slots.push(ParsedSlot { active: false, stage });
+                slots.push(ParsedSlot {
+                    active: false,
+                    stage,
+                });
                 continue;
             }
             lit |= stage.is_light;
-            stage.mapping = mapping.unwrap_or(if stage.is_light { Mapping::Lightmap } else { Mapping::Surface });
+            stage.mapping = mapping.unwrap_or(if stage.is_light {
+                Mapping::Lightmap
+            } else {
+                Mapping::Surface
+            });
             if blends && first_blends {
                 use Factor::*;
                 stage.fog_fade = match stage.blend {
-                    [Some(One), Some(One)] | [Some(Zero), Some(OneMinusOtherColor)] => FogFade::Color,
+                    [Some(One), Some(One)] | [Some(Zero), Some(OneMinusOtherColor)] => {
+                        FogFade::Color
+                    }
                     [Some(SourceAlpha), Some(OneMinusSourceAlpha)] => FogFade::Alpha,
                     [Some(One), Some(OneMinusSourceAlpha)] => FogFade::Both,
                     _ => FogFade::Nothing,
                 };
                 if material.sort == 0.0 {
-                    material.sort = if stage.writes_depth { sort::SEE_THROUGH } else { sort::BLENDED };
+                    material.sort = if stage.writes_depth {
+                        sort::SEE_THROUGH
+                    } else {
+                        sort::BLENDED
+                    };
                 }
             }
-            slots.push(ParsedSlot { active: true, stage });
+            slots.push(ParsedSlot {
+                active: true,
+                stage,
+            });
         }
         if material.sort == 0.0 {
             material.sort = sort::OPAQUE;

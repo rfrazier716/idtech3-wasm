@@ -104,9 +104,7 @@ fn steady_state_audio_performs_zero_heap_allocations() {
         mixer
             .play_spatial(None, 5, 0, SoundId(1).0 as i32, false, now)
             .unwrap();
-        mixer
-            .play_local(SoundId(0).0 as i32, 6, now)
-            .unwrap();
+        mixer.play_local(SoundId(0).0 as i32, 6, now).unwrap();
         mixer.prune_loops(false);
         mixer
             .attach_frame_loop(

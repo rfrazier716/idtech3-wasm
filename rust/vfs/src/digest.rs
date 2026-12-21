@@ -77,7 +77,12 @@ mod tests {
         assert_eq!(checksum([]) as i32, -1_737_972_033);
         // Little-endian words of MD4("1234567890" * 8) = e33b4ddc 9c38f219 9c3e7b16 4fcc0536
         let digits = "1234567890".repeat(8).into_bytes();
-        let words = digits.chunks(4).map(|w| u32::from_le_bytes(w.try_into().unwrap()));
-        assert_eq!(checksum(words), 0xdc4d_3be3 ^ 0x19f2_389c ^ 0x167b_3e9c ^ 0x3605_cc4f);
+        let words = digits
+            .chunks(4)
+            .map(|w| u32::from_le_bytes(w.try_into().unwrap()));
+        assert_eq!(
+            checksum(words),
+            0xdc4d_3be3 ^ 0x19f2_389c ^ 0x167b_3e9c ^ 0x3605_cc4f
+        );
     }
 }

@@ -21,11 +21,17 @@ impl Plane {
     /// Through three points. None if they are on one line.
     pub fn through(a: Vec3, b: Vec3, c: Vec3) -> Option<Self> {
         let (normal, length) = (c - a).cross(b - a).normalized();
-        (length != 0.0).then(|| Self { normal, dist: a.dot(normal) })
+        (length != 0.0).then(|| Self {
+            normal,
+            dist: a.dot(normal),
+        })
     }
 
     pub fn flipped(self) -> Self {
-        Self { normal: -self.normal, dist: -self.dist }
+        Self {
+            normal: -self.normal,
+            dist: -self.dist,
+        }
     }
 
     pub fn distance(&self, point: Vec3) -> f32 {
