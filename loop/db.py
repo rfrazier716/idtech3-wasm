@@ -271,6 +271,13 @@ class DB:
              (output_tail or "")[-4000:], now()))
         self.conn.commit()
 
+    def evaluation_output(self, attempt_id, step):
+        """The recorded output tail of the latest run of `step`."""
+        row = self.conn.execute(
+            "SELECT output_tail FROM evaluations WHERE attempt_id=? AND "
+            "step=? ORDER BY id DESC LIMIT 1", (attempt_id, step)).fetchone()
+        return (row[0] or "") if row else ""
+
     def record_progress(self, attempt_id, m: dict):
         existing = self.conn.execute(
             "SELECT id FROM progress WHERE attempt_id=? ORDER BY id",

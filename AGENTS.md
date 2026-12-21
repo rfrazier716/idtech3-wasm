@@ -75,6 +75,7 @@ emcc/em++ scoped to the engine configure.
 |---|---|
 | One-time setup (emsdk, Rust, venv, Firefox) | `./tools/setup.sh` |
 | Build engine to Wasm -> `dist/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build.sh` |
+| Sanity: cheap rules before every commit (`--quick`, `--baseline SHA`) | `./tools/sanity.py` |
 | Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
 | Rust guardrails: source checks (fix-plan 3.4) | `python3 tools/check-rust-guardrails.py source` |
 | Rust guardrails: built product (after `build.sh`, emsdk sourced) | `python3 tools/check-rust-guardrails.py artifact` (`--write-imports` accepts new host imports) |

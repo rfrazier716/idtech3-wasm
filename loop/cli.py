@@ -84,8 +84,8 @@ def main(argv=None) -> int:
     for p in (r, e, rs, gr):
         p.add_argument("--skip-oracles", action="store_true",
                        help="do not run the slice oracles")
-        p.add_argument("--skip-guardrails", action="store_true",
-                       help="do not run the rust-guardrails step")
+        p.add_argument("--skip-sanity", action="store_true",
+                       help="do not run the sanity admission step")
         p.add_argument("--skip-measure", action="store_true",
                        help="do not run the profile build after a pass")
         p.add_argument("--allow-gate-changes", action="store_true",
@@ -268,8 +268,8 @@ def _apply_eval_flags(cfg, args):
         ev["seeded_compare"] = False
     if getattr(args, "skip_oracles", False):
         ev["oracles"] = False
-    if getattr(args, "skip_guardrails", False):
-        ev["guardrails"] = False
+    if getattr(args, "skip_sanity", False):
+        ev["sanity"] = False
     if getattr(args, "skip_measure", False):
         ev["measure_progress"] = False
     if getattr(args, "allow_gate_changes", False):

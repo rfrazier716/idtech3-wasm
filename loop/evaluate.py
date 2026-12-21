@@ -3,12 +3,15 @@
 Runs after the agent exits, regardless of what the agent claimed.
 Steps, in order, stop at first failure (rest recorded as skipped):
 
-  forbidden-paths    diff vs baseline: no assets/archives/large files,
-                     nothing under dist/, harness/out/, .venv/, no DBs
-  gate-integrity     candidate did not edit the gate (loop/gate.py)
-  check-no-assets    the baseline's asset guard, on the candidate tree
-  rust-guardrails    the baseline's tools/check-rust-guardrails.py source
-                     on the candidate tree (evaluation.guardrails)
+  sanity             the baseline's tools/sanity.py --baseline on the
+                     candidate tree (evaluation.sanity): forbidden
+                     paths, asset guard, rust guardrails, fmt/clippy/
+                     check/test, python syntax, oracle specs. A failure
+                     here is an ADMISSION REJECTION, not an evaluation
+                     failure: nothing below runs, and the pipeline
+                     bounces the failure list back to the agent.
+  gate-integrity     candidate did not edit the gate (loop/gate.py);
+                     stays here: the candidate cannot self-certify
   build              tools/build.sh (emsdk sourced if present)
   corpus             fixed corpus sessions (harness/corpus/) on the
                      candidate build, against t0 goldens recorded once
@@ -45,6 +48,8 @@ from . import corpus as corpus_mod
 from . import gate
 from .gitutil import changed_files
 
+# Legacy copy: the gate no longer uses these (tools/sanity.py carries its
+# own), kept for tests and `loop` callers.
 FORBIDDEN_SUFFIXES = (".pk3", ".zip", ".data", ".wasm", ".7z", ".tar",
                       ".tar.gz", ".tga", ".wav", ".ogg", ".mp3", ".db",
                       ".dm_68", ".dm_71")
@@ -53,6 +58,19 @@ FORBIDDEN_PREFIXES = ("dist/", "harness/out/", ".venv/", "build/",
                       "loop/.reference-dist/", "loop/.gate/",
                       "loop/.worktrees/", "loop/.pipeline.lock")
 MAX_FILE_BYTES = 1_048_576
+SANITY_STEP = "sanity"
+
+
+def admission_rejected(evaluations) -> bool:
+    """True if the recorded steps show the candidate failed sanity: an
+    admission rejection that never consumed an evaluation."""
+    return any(e["step"] == SANITY_STEP and e["status"] == "fail"
+               for e in evaluations)
+
+
+def sanity_failures(db, attempt_id) -> str:
+    """The sanity failure list to hand back to the agent."""
+    return db.evaluation_output(attempt_id, SANITY_STEP)
 
 
 def forbidden_paths(root: Path, baseline_sha: str):
@@ -334,10 +352,16 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
             return f"{name} dist changed since it was pinned"
         return None
 
-    def s_forbidden():
-        bad = forbidden_paths(root, baseline_sha)
-        return (1, "forbidden paths:\n" + "\n".join(bad)) if bad else \
-            (0, "no forbidden paths in diff")
+    def s_sanity():
+        script = trusted / "tools" / "sanity.py"
+        if not script.is_file():
+            return 2, "gate infrastructure: tools/sanity.py missing from " \
+                      "the trusted checkout"
+        env = {"CARGO_TARGET_DIR": str(Path.home() / ".cache" /
+                                       "idtech3-wasm" / "sanity-target")}
+        return _run([_python(root), str(script), "--root", str(root),
+                     "--baseline", baseline_sha], trusted, timeout,
+                    env_extra=env)[:2]
 
     def s_integrity():
         changed = gate.protected_changes(root, baseline_sha)
@@ -348,14 +372,6 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
             return 0, msg + "\nallowed by operator (--allow-gate-changes)"
         return 1, msg + ("\noperator must review, then rerun with "
                          "--allow-gate-changes")
-
-    def s_guard():
-        # $0 points into the candidate tree, so the trusted script text
-        # checks that tree.
-        script = (trusted / "tools" / "check-no-assets.sh").read_text()
-        return _run(["bash", "-c", script,
-                     str(root / "tools" / "check-no-assets.sh")],
-                    root, timeout)[:2]
 
     def s_build():
         # A build that silently produces nothing must not reuse old output.
@@ -395,11 +411,6 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
                              str(seeded_out / "reference"),
                              str(seeded_out / "candidate"))
         return code, out + diff
-
-    def s_guardrails():
-        return _run([_python(root),
-                     str(trusted / "tools" / "check-rust-guardrails.py"),
-                     "source", "--root", str(root)], root, timeout)[:2]
 
     def pack_path():
         # Legacy: the pack snapshotted with main's build. Corpus: the
@@ -455,11 +466,9 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
                     trusted, timeout)[:2]
 
     use_corpus = ev.get("corpus", False)
-    step("forbidden-paths", s_forbidden)
+    if ev.get("sanity", True):
+        step(SANITY_STEP, s_sanity)
     step("gate-integrity", s_integrity)
-    step("check-no-assets", s_guard)
-    if ev.get("guardrails", False):
-        step("rust-guardrails", s_guardrails)
     if ev.get("build", True):
         step("build", s_build)
     if use_corpus:

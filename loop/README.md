@@ -255,17 +255,19 @@ no rescue is spawned.
 
 Then, in order, stop at first failure, every step recorded in the DB:
 
-1. **forbidden-paths** — diff vs baseline: no assets/archives/demos/
-   DBs, nothing under `dist/`, `harness/out/`, `.venv/`, `build/`,
-   no images outside `docs/images/`, nothing over 1MB outside
-   `engine/`.
-2. **gate-integrity** — the candidate did not edit the gate (below).
-3. **check-no-assets** — the baseline's guard, on the candidate tree.
-4. **rust-guardrails** — the baseline's `tools/check-rust-guardrails.py
-   source` on the candidate tree (`evaluation.guardrails`).
-5. **build** — `tools/build.sh` (emsdk sourced if present), in place,
+1. **sanity** — the baseline's `tools/sanity.py --baseline <sha>` on
+   the candidate tree (`evaluation.sanity`, default on): forbidden
+   paths, asset guard, rust guardrails, fmt/check/clippy/test, Python
+   syntax, oracle specs. Failing it is an **admission rejection**
+   (`failure_class` `admission_rejected`, summary outcome
+   `admission_rejected`): nothing below runs, and the pipeline queues a
+   rescue job whose hint carries the failure list. Agents run the same
+   command themselves before committing.
+2. **gate-integrity** — the candidate did not edit the gate (below);
+   stays in the gate because a candidate cannot self-certify.
+3. **build** — `tools/build.sh` (emsdk sourced if present), in place,
    so incremental.
-6. **corpus** — the fixed corpus (`harness/corpus/corpus.toml`): today
+4. **corpus** — the fixed corpus (`harness/corpus/corpus.toml`): today
    session S1, a menu boot then the seeded demo, compared with the
    **t0 golden**: recorded once from the frozen all-C engine pinned in
    `loop/reference.json`, cached in gitignored `loop/.gate-cache/`
@@ -277,7 +279,7 @@ Then, in order, stop at first failure, every step recorded in the DB:
    infrastructure. Changing the corpus is an operator decision:
    bump `corpus_version`, `python3 -m loop corpus record`, commit the
    lock. Nothing re-records goldens from a Rust build.
-7. **oracles** — every merged check runs the `"commands"` of its
+5. **oracles** — every merged check runs the `"commands"` of its
    `oracle.json` (per attempt: no negative test, no determinism
    re-run); a check the candidate adds runs `"commands"` and then
    `"sweep_commands"` (its negative test), once. `evaluation.check_slots`

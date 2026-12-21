@@ -155,8 +155,14 @@ Your time budget is {time_budget}. Commit working partial work well
 before it runs out; at the limit the loop stops you and evaluates
 whatever is committed or left in the tree.
 
+Run `./tools/sanity.py` before you commit (seconds; `--quick` skips
+cargo check/clippy/test while iterating) and fix every failure it
+lists. The gate runs the same command first: a failing tree is
+rejected at admission and bounced back to you without ever being
+evaluated, so do not commit until it is clean.
+
 Run the relevant harness checks yourself before finishing (see the
-AGENTS.md command table; at minimum the asset guard, a build if you
+AGENTS.md command table; at minimum a build if you
 touched engine/Rust code, and seeded playback if behavior could
 change). Fix what you break. Then commit your work on this branch
 with a message naming the behavior slice. Do not merge to main, do

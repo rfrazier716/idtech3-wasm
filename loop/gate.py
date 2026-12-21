@@ -37,7 +37,8 @@ BUILD_INPUTS = ("engine", "web", "rust", "binder", "Cargo.toml",
                 "Cargo.lock", "tools/build.sh")
 
 PROTECTED_PREFIXES = ("harness/", "loop/")
-PROTECTED_FILES = ("tools/check-no-assets.sh", "tools/profile.py")
+PROTECTED_FILES = ("tools/check-no-assets.sh", "tools/profile.py",
+                   "tools/sanity.py")
 # Attempts and docs are not gate code.
 UNPROTECTED_PREFIXES = ("loop/attempts/",)
 UNPROTECTED_FILES = ("harness/README.md", "loop/README.md")

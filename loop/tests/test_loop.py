@@ -58,6 +58,13 @@ class TempRepo(unittest.TestCase):
         (self.tmp / "docs").mkdir()
         (self.tmp / "tools").mkdir()
         shutil.copy(REAL_LOOP / "prompt.md", self.tmp / "loop" / "prompt.md")
+        # Gate stand-in for tools/sanity.py: the real script, only the
+        # checks that need no cargo, guardrails or emsdk.
+        (self.tmp / "tools" / "sanity.py").write_text(
+            "import runpy, sys\n"
+            f"sys.argv += ['--only', 'forbidden-paths,python-syntax']\n"
+            f"runpy.run_path({str(REAL_LOOP.parent / 'tools' / 'sanity.py')!r},"
+            " run_name='__main__')\n")
         guard = self.tmp / "tools" / "check-no-assets.sh"
         guard.write_text("#!/bin/sh\necho ok\n")
         guard.chmod(0o755)
@@ -159,7 +166,7 @@ class TempRepoTest(TempRepo):
                   "pathlib.Path('evil.pk3').write_bytes(b'x')")
         cfg = self.cfg(command=[sys.executable, "-c", script])
         result = runner.run_once(agent="custom", cfg=cfg)
-        self.assertEqual(result["outcome"], "eval_failed")
+        self.assertEqual(result["outcome"], "admission_rejected")
         self.assertFalse((self.tmp / "evil.pk3").exists())  # back on main
         branches = git(self.tmp, "branch", "--list",
                        result["branch"]).stdout
@@ -1382,8 +1389,7 @@ class ResumeStateMachineTest(ResumeCrashFixture):
         db.close()
         steps = [e["step"] for e in detail["evaluations"]]
         self.assertEqual(steps,
-                         ["forbidden-paths", "gate-integrity",
-                          "check-no-assets", "oracles"])
+                         ["sanity", "gate-integrity", "oracles"])
         self.assertTrue(all(e["status"] == "pass"
                             for e in detail["evaluations"]))
         self.assertEqual(prog_count, 1)
@@ -1652,7 +1658,7 @@ class LimitsTest(ResumeCrashFixture):
     def test_failure_budget_blocks_only_that_task(self):
         for _ in range(3):
             result = self.run_stub(task="Port the mixer", script=self.FAIL)
-            self.assertEqual(result["outcome"], "eval_failed")
+            self.assertEqual(result["outcome"], "admission_rejected")
         self.assert_blocked("failure budget: 3", task="port the  MIXER!")
         self.run_stub(task="Port the codec")
         self.run_stub()  # the agent picks
@@ -2155,3 +2161,60 @@ class PipelineTest(TempRepo):
         self.assertEqual(db.counts().get("kept_branch"), 1)
         rescue = [r for r in rows if r["rescue_of"]]
         self.assertEqual(len(rescue), 1)
+        # Admission rejection, not an evaluation failure: the rescue's
+        # hint carries the sanity failure list, only sanity was run.
+        orig = [r for r in rows if not r["rescue_of"]][0]
+        detail = db.attempt_detail(orig["id"])
+        self.assertEqual(detail["attempt"]["failure_class"],
+                         "admission_rejected")
+        self.assertEqual([e["step"] for e in detail["evaluations"]],
+                         ["sanity", "gate-integrity", "oracles"])
+        self.assertEqual([e["status"] for e in detail["evaluations"]],
+                         ["fail", "skipped", "skipped"])
+        hint = db.conn.execute("SELECT hint FROM jobs WHERE rescue_of=?",
+                               (orig["id"],)).fetchone()[0]
+        self.assertIn("evil.pk3", hint)
+        self.assertIn("./tools/sanity.py", hint)
+
+
+class SanityStepTest(TempRepo):
+    """The gate's sanity step: skipped when off, infra error when the
+    trusted checkout lacks the script, never confused with eval failure."""
+
+    def run_gate(self, files, **ev):
+        from loop.evaluate import admission_rejected, evaluate
+        baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        git(self.tmp, "checkout", "-b", "cand")
+        for name, text in files.items():
+            (self.tmp / name).write_text(text)
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-m", "cand")
+        cfg = self.cfg()
+        cfg["evaluation"].update(oracles=False, **ev)
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.addCleanup(db.close)
+        db.create_attempt("a1", db.start_run("t", baseline), "cand",
+                          baseline, "custom")
+        passed = evaluate(self.tmp, db, "a1", baseline, cfg,
+                          self.tmp / "loop" / "logs")
+        ev_rows = db.attempt_detail("a1")["evaluations"]
+        return passed, admission_rejected(ev_rows), ev_rows
+
+    def test_clean_candidate_passes_sanity_first(self):
+        passed, rejected, rows = self.run_gate({"ok.txt": "x\n"})
+        self.assertTrue(passed)
+        self.assertFalse(rejected)
+        self.assertEqual(rows[0]["step"], "sanity")
+
+    def test_bad_python_is_admission_rejection(self):
+        passed, rejected, rows = self.run_gate({"loop/bad.py": "def (:\n"})
+        self.assertFalse(passed)
+        self.assertTrue(rejected)
+        self.assertEqual([r["status"] for r in rows], ["fail", "skipped"])
+
+    def test_sanity_off_skips_the_step(self):
+        passed, rejected, rows = self.run_gate({"evil.pk3": "x"},
+                                               sanity=False)
+        self.assertTrue(passed)
+        self.assertFalse(rejected)
+        self.assertNotIn("sanity", [r["step"] for r in rows])

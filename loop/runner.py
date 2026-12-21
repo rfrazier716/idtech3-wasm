@@ -16,7 +16,8 @@ from datetime import date
 from pathlib import Path
 
 from .db import DB, now
-from .evaluate import evaluate, prepare, prepare_manual, substantive_files
+from .evaluate import (admission_rejected, evaluate, prepare, prepare_manual,
+                       substantive_files)
 from .gitutil import (branch_exists, commits_ahead, current_branch,
                       dirty_files, git, has_staged_changes, head_sha,
                       is_ancestor, is_dirty, merge_in_progress, rev_exists,
@@ -763,7 +764,8 @@ def _drive_from_state(db: DB, attempt_id: str, cfg: dict, log_dir: Path, *,
         if task is None:
             task = db.get_task(attempt_id)
         progress = db.get_progress(attempt_id) or measure(ROOT)
-        outcome = "eval_failed"
+        outcome = "admission_rejected" if admission_rejected(
+            detail["evaluations"]) else "eval_failed"
         _ensure_summary_committed(detail["attempt"], task,
                                   detail["evaluations"], outcome, progress)
         db.transition(attempt_id, State.KEPT_BRANCH, outcome)

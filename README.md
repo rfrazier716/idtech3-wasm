@@ -208,7 +208,16 @@ python3 -m http.server -d dist 8000  # open http://localhost:8000/ and pick a ga
 # (a poisoned cache keeps failing). Do not export CC=emcc globally: host
 # tools need the host compiler; build.sh scopes emcc/em++ to the engine.
 .venv/bin/python harness/smoke.py    # headless smoke test
+./tools/sanity.py                    # cheap rules, ~10-60s; run before every commit
 ```
+
+`tools/sanity.py` is the first tier: forbidden paths, asset guard, Rust
+guardrails (incl. oracle negative-test docs), `cargo fmt`/`check`/
+`clippy`/`test` (fmt and clippy only judge files you changed), Python
+syntax, oracle specs. It lists every failure with a fix hint (`--quick`
+skips cargo check/clippy/test). The eval loop's gate runs it first; a
+failure is an admission rejection that never consumes an evaluation.
+The scenario evaluations (corpus ledgers, oracles) are the second tier.
 
 This repo is developed standalone; the LAN portal that will consume
 it pulls it in later through the JS embedding API.
@@ -222,7 +231,7 @@ it pulls it in later through the JS embedding API.
 - `web/` — embedding page and JS API
 - `harness/` — event ledger, seeded playback, equivalence checks
 - `docs/` — plan, architecture, behavior tree, harness design
-- `tools/` — build, asset fetch, harness pack, asset guard
+- `tools/` — build, asset fetch, harness pack, asset guard, `sanity.py`
 
 ## Assets (never committed)
 

@@ -18,7 +18,8 @@ from pathlib import Path
 
 from . import limits, runner
 from .db import DB, now
-from .evaluate import evaluate, prepare_manual, substantive_files
+from .evaluate import (admission_rejected, evaluate, prepare_manual,
+                       sanity_failures, substantive_files)
 from .gitutil import (branch_exists, changed_files, commits_ahead,
                       current_branch, git, head_sha, is_ancestor,
                       is_dirty, slugify)
@@ -202,7 +203,7 @@ class Pipeline:
                 pass
             self.wake.set()
 
-    def _maybe_rescue(self, db, attempt, why):
+    def _maybe_rescue(self, db, attempt, why, extra=""):
         chain = 0
         cur = attempt
         while cur and cur.get("rescue_of"):
@@ -220,7 +221,8 @@ class Pipeline:
                 + f"Read its summary/branch {attempt['branch']} and "
                   "the gate failure in loop/logs/, then finish or "
                   "re-pick the slice on current main. Do not redo "
-                  "work that already merged.")
+                  "work that already merged."
+                + (f"\n\n{extra}" if extra else ""))
         db.add_job("rescue", hint, attempt["id"])
         self.wake.set()
 
@@ -436,6 +438,11 @@ class Pipeline:
                           self.log_dir, pins)
         progress = measure(wt)
         db.record_progress(aid, progress)
+        if not passed and admission_rejected(
+                db.attempt_detail(aid)["evaluations"]):
+            db.update_attempt(aid, failure_class="admission_rejected")
+            print(f"pipeline {aid}: ADMISSION REJECTED (sanity); no "
+                  "evaluation consumed")
         print(f"pipeline {aid}: gate {'pass' if passed else 'fail'}; "
               f"proxy {progress['proxy_pct']}% "
               f"(measured: {progress['measured_pct']})")
@@ -491,7 +498,9 @@ class Pipeline:
                 detail = db.attempt_detail(aid)
                 runner._ensure_summary_committed(
                     detail["attempt"], task, detail["evaluations"],
-                    "eval_failed", progress or measure(wt), root=wt)
+                    "admission_rejected" if admission_rejected(
+                        detail["evaluations"]) else "eval_failed",
+                    progress or measure(wt), root=wt)
             finally:
                 self._remove_worktree(wt)
             db.transition(aid, State.KEPT_BRANCH, "eval_failed")
@@ -499,8 +508,17 @@ class Pipeline:
             runner._finalize_attempt(db, aid, branch, "eval_failed",
                                      root=self.root,
                                      loop_dir=self.loop_dir)
-            print(f"pipeline {aid}: kept_branch (eval_failed)")
-            self._maybe_rescue(db, a, "gate failed")
+            rejected = admission_rejected(detail["evaluations"])
+            print(f"pipeline {aid}: kept_branch "
+                  f"({'admission_rejected' if rejected else 'eval_failed'})")
+            if rejected:
+                self._maybe_rescue(
+                    db, a, "admission rejected: sanity failed",
+                    "Fix these ./tools/sanity.py failures, rerun "
+                    "./tools/sanity.py until clean, then recommit:\n"
+                    + sanity_failures(db, aid))
+            else:
+                self._maybe_rescue(db, a, "gate failed")
             return
 
         # EVAL_PASSED or MERGING (recovery).
