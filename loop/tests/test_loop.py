@@ -2634,6 +2634,26 @@ class PipelineTest(TempRepo):
         self.assertFalse((wt / "junk.txt").exists())
         self.assertFalse(is_dirty(wt))
 
+
+    def test_terminal_attempt_claim_is_not_active(self):
+        # Push raising after the merge transition leaked a claim
+        # that discarded later attempts pre-eval (2026-12-22).
+        pipe = self._pipe()
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.addCleanup(db.close)
+        baseline = head_sha(self.tmp)
+        self._attempt_row(db, "leak1", "attempt/leak1", baseline,
+                          State.MERGING)
+        db.register_claim("leak1", "slice", "t", "b", ["x.rs"])
+        self.assertEqual(len(db.active_claims()), 1)
+        db.transition("leak1", State.MERGED)
+        self.assertEqual(db.active_claims(), [])
+        pipe.recover(db)  # releases the leaked claim row
+        row = db.conn.execute(
+            "SELECT released_at FROM claims WHERE attempt_id='leak1'"
+        ).fetchone()
+        self.assertIsNotNone(row[0])
+
     def test_eval_failure_spawns_rescue(self):
         from loop.pipeline import Pipeline
         marker = self.tmp / "loop" / "logs" / "tried-once"
