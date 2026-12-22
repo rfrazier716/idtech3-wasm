@@ -44,6 +44,11 @@ def sweep_checks(tree: Path, trusted: Path) -> list:
     return out
 
 
+def tree_path(root: Path) -> Path:
+    """The pinned-main worktree sweeps run in."""
+    return root / "loop" / ".worktrees" / "main"
+
+
 def run(root: Path, cfg: dict, db, log_dir: Path, ref: str = "main",
         slots: int | None = None, nice: int | None = None) -> bool:
     scfg = cfg.get("sweep", {})
@@ -53,10 +58,15 @@ def run(root: Path, cfg: dict, db, log_dir: Path, ref: str = "main",
     timeout = int(scfg.get("step_timeout_s", ev.get("step_timeout_s", 900)
                            * 2))
     sha = git(root, "rev-parse", ref).stdout.strip()
-    tree = root / "loop" / ".worktrees" / "sweep"
-    if tree.exists():
+    # Pinned-main worktree, shared with the pipeline main lane: the
+    # one second tree, because a sweep overlaps the agent working
+    # in the primary tree. Strictly reset to the pinned commit.
+    tree = tree_path(root)
+    if (tree / ".git").exists():
         git(tree, "checkout", "-f", "--detach", sha, check=False)
-    if not tree.exists() or head_sha(tree) != sha:
+        git(tree, "reset", "--hard", sha, check=False)
+        git(tree, "clean", "-fd", check=False)
+    if not (tree / ".git").exists() or head_sha(tree) != sha:
         git(root, "worktree", "prune", check=False)
         if tree.exists():
             git(root, "worktree", "remove", "--force", str(tree),

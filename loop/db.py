@@ -138,7 +138,8 @@ ATTEMPT_COLUMNS = {
     "breached_cap_usd": "REAL",    # per-attempt cap this attempt's cost passed
     "breach_cleared_by": "TEXT",   # attempt launched with --override-limits
     "limits_override": "TEXT",     # what --override-limits bypassed
-    "worktree": "TEXT",            # pipeline agent worktree path
+    "worktree": "TEXT",            # tree the attempt ran in (primary tree;
+    # legacy rows may name a pre-2026-12-22 agent worktree)
     "rescue_of": "TEXT",           # attempt this rescue re-picks
     "failure_class": "TEXT",       # noop | infra-auth | ... (classify)
 }

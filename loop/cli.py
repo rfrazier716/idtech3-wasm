@@ -33,7 +33,7 @@ def main(argv=None) -> int:
     r.add_argument("--skip-seeded", action="store_true")
     r.add_argument("--samples", type=int, default=None)
     pl = sub.add_parser("pipeline",
-                        help="pipelined loop: agent overlaps gate "
+                        help="single-lane loop: agent, gate and merge in the primary tree "
                              "(loop/pipeline-design.md)")
     pl.add_argument("--agents", default="claude-opus,neon-xhigh,helium-xhigh",
                     help="comma-separated rotation")

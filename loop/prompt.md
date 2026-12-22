@@ -30,9 +30,10 @@ session. Prefer the earliest unsubstituted behavior in the
 substitution order unless a smaller enabling step clearly unblocks
 it. Do not start a second behavior.
 
-Other attempts may be in flight in parallel worktrees (pipelined
-loop). These slices are already claimed; do not pick one of them or
-a slice that edits the same files:
+You are the only attempt in flight (single-lane loop, working in
+the primary tree on your attempt branch). These slices are already
+claimed by earlier attempts; do not pick one of them or a slice
+that edits the same files:
 
 {active_claims}
 

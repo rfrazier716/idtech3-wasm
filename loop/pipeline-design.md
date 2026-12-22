@@ -1,69 +1,68 @@
-# Pipelined loop design
+# Pipeline loop design
 
-Operator-approved 2026-12-20. Serial loop wall time is gate-dominated
-(55-65%; checks avg 18.2 min, max 43.9, trending up) while agent time
-(avg ~19 min Opus) is API-bound. Pipelining overlaps the next agent
-with the current gate. It does not parallelize the gate: 1.5 cores,
-gate is CPU-bound, one eval lane.
+Operator-approved 2026-12-20 as a pipelined loop; single-lane
+primary-tree layout since 2026-12-22 (see Speculation depth).
+The gate is CPU-bound and corpus-dominated; one eval lane.
 
 ## Lanes
 
-One orchestrator process (`python3 -m loop pipeline`), three lanes,
-state in the existing SQLite DB (WAL, busy_timeout, one connection
-per lane):
+One orchestrator process (`python3 -m loop pipeline`), lanes as
+threads, state in the existing SQLite DB (WAL, busy_timeout, one
+connection per lane):
 
-- **Agent lane** (1 at a time): creates attempt branch off current
-  `main`, checks it out in its own git worktree
-  (`loop/.worktrees/agent-<attempt-id>`), seeds `.venv` symlink and
-  the harness pack, runs the agent there. On exit: collect
+- **Agent lane** (1 at a time): creates the attempt branch off
+  current `main`, checks it out in the primary tree (strict reset,
+  verified clean), runs the agent there. On exit: collect
   `task.json`, commit whatever exists, register the slice claim,
-  transition `committing -> eval_queued`, remove the worktree
-  (work is committed on the branch), immediately start the next
-  speculative attempt if depth allows.
-- **Eval lane** (1 at a time, FIFO by attempt creation): persistent
-  worktree `loop/.worktrees/eval`, detached HEAD at the attempt
-  commit (a branch cannot be checked out in two worktrees).
-  `prepare_manual` builds/pins the baseline snapshot for the
-  attempt's `baseline_sha` (cached by stamp), then the unchanged
-  `evaluate()` gate judges candidate vs baseline. Gate code,
-  tolerances, checks, pins: identical to serial. No weakening.
+  transition `committing -> eval_queued`, reset the primary tree
+  clean to `main`.
+- **Eval lane** (FIFO by attempt creation): checks the attempt
+  branch back out in the primary tree (strict reset to the branch
+  head) and runs the unchanged `evaluate()` gate, candidate vs
+  baseline. Gate code, tolerances, checks, pins come from the
+  baseline commit's git objects (`loop/.gate/trusted` export), not
+  the candidate tree. No weakening.
 - **Merge/finalize lane** (serialized, creation order): only the
-  oldest non-terminal attempt may finalize, so merges land in the
-  order attempts were created and a later pass never jumps an
-  earlier attempt still in eval. Re-adds a worktree on the attempt
-  branch to commit the summary, then merges to `main` in the main
-  tree (which pipeline owns and keeps clean on `main`), pushes.
-  Eval failures finalize as `kept_branch` here too and spawn a
-  rescue attempt into the agent lane (chain cap 3, then the slice
-  stops; failure-budget limits still apply at launch).
+  oldest non-terminal attempt may finalize. Checks the attempt
+  branch out in the primary tree, commits the summary, merges to
+  `main` in the same tree, pushes, leaves the tree clean on
+  `main`. Eval failures finalize as `kept_branch` here too and
+  spawn a rescue attempt (chain cap 3, then the slice stops;
+  failure-budget limits still apply at launch).
+- **Main lane**: sweeps and progress measurement on a pinned main
+  commit in `loop/.worktrees/main` (detached), the one second
+  tree, because they overlap the agent in the primary tree.
+
+Agent, eval and merge phases serialize on one primary-tree lock;
+at depth 1 they never need the tree simultaneously anyway.
 
 ## Speculation depth
 
-Cap 2 non-terminal attempts total (e.g. one evaluating + one agent
-running). The agent lane idles rather than speculating deeper:
-deeper speculation mostly manufactures rebase/re-eval work and
-claim collisions on 1.5 cores.
+Depth is 1 (single lane). History: depth 2 speculation with
+per-attempt agent worktrees (2026-12-20), then one golden agent
+worktree (2026-12-22 morning). Both are retired (operator
+direction, 2026-12-22): the agent works on branches in the
+primary tree, and a worktree is used only where a pinned main
+must coexist (sweep/main lane, and the operator's gate-regress
+replay tree). The golden-worktree layout stalled the merge lane
+twice in one day when crash recovery left the attempt branch
+checked out in the agent worktree and merge-worktree creation
+error-looped; with the branch in the primary tree that failure
+class does not exist, and recovery additionally detaches the
+branch from any legacy lane worktree before checkout. A config
+depth above 1 is clamped to 1 with a printed notice.
 
-Operator correction, 2026-12-22: depth is 1 (single lane), and the
-agent lane reuses one golden worktree (`loop/.worktrees/agent`)
-instead of a fresh worktree per attempt. Before spawn it is
-strictly reset to the attempt branch (checkout -f, reset --hard,
-git clean -fd) and verified clean at that HEAD; after the attempt
-it is reset clean to the baseline. Clean without -x preserves
-gitignored seeds/caches (dist pack, .venv, build/, target/), so
-builds are progressive across attempts; `CARGO_TARGET_DIR`
-(~/.cache/idtech3-wasm/cargo-target) is shared by agent, eval and
-sanity subprocesses, and binder/build.sh honors it. The eval tree
-gets the same strict reset per candidate, so untracked leftovers
-cannot leak between evaluations. Reset is scoped to the lane
-worktree: operator tree, loop DB and logs are never cleaned.
-Eval/main-lane/sweep keep persistent worktrees because they
-overlap the agent; merge keeps a per-merge worktree. The gate's
-trusted checkout is retained: reset+verify proves the tree was
-clean at spawn, not that the candidate's diff did not edit gate
-code; gate code/tolerances still come from the baseline commit's
-git objects and protected-paths still rejects gate edits. Agent
-awareness of previous attempts is fine; no double-blind concern.
+Strict reset is checkout -f, reset --hard, `git clean -fd`,
+verified clean at the target HEAD. Clean without -x preserves
+gitignored runtime state (loop DB/logs, `.gate`, `.worktrees`,
+dist pack, `.venv`, build caches), so builds are progressive
+across attempts; `CARGO_TARGET_DIR`
+(~/.cache/idtech3-wasm/cargo-target) is shared by all lanes, and
+binder/build.sh honors it. The pipeline owns the primary tree:
+with no non-terminal attempt it refuses to start on a dirty or
+non-main tree; with one, recovery owns the tree (below).
+`touch loop/.pipeline-pause` drains the loop (in-flight work
+finishes, nothing new launches).
 
 ## Slice claims
 
@@ -82,9 +81,9 @@ Two mechanisms, honest about that:
 
 ## Main moved under a passed attempt
 
-Attempt B was based on main@X; attempt A merged first, main is now
-Y. At B's merge turn, compare changed paths A-side (`X..Y`) with
-B-side (`X..B`):
+Main moved while an attempt was in flight (operator commit, or a
+legacy pipelined attempt). At the merge turn, compare changed
+paths main-side (`X..Y`) with attempt-side (`X..B`):
 
 - **Disjoint, and neither side touched a shared registry**
   (`binder/seams.toml`, `binder/retired.toml`, `Cargo.lock`,
@@ -95,8 +94,8 @@ B-side (`X..B`):
   with registries excluded. It is also what serial merge-conflict
   handling already implicitly accepted for operator commits
   landing mid-attempt.
-- **Overlap or registry touched**: rebase B onto Y in the merge
-  worktree. Clean rebase: `baseline_sha := Y`, evaluations cleared,
+- **Overlap or registry touched**: rebase B onto Y in the
+  primary tree. Clean rebase: `baseline_sha := Y`, evaluations cleared,
   `eval_passed -> eval_queued`, re-eval FIFO against the new main
   (full gate, no shortcuts). Rebase conflict: abort, discard as
   `kept_branch` / `merge_conflict`, rescue may re-pick the slice
@@ -105,13 +104,23 @@ B-side (`X..B`):
 ## Recovery
 
 DB state is the queue. On orchestrator start, non-terminal attempts
-requeue by state: `agent_running` with commits/dirty work in its
-worktree -> commit + eval queue; without work -> `aborted` + rescue
-re-pick. `committing` -> finish commit, eval queue. `evaluating`
--> `eval_queued` (gate restarts; partial evaluation rows cleared).
-`eval_passed`/`merging` -> merge lane (merge re-derives from git,
-already-merged is detected). VM replacement still kills the
-orchestrator; watchdog relaunches it, recovery above resumes.
+requeue by state: `agent_running` with commits or dirty work in
+the primary tree (or a legacy agent worktree) -> commit it onto
+the attempt branch, eval queue; without work -> `aborted` +
+rescue re-pick, primary tree reset clean to `main`. Dirty work
+that cannot be put on the branch is preserved under
+`refs/loop-recovery/<attempt-id>`, never wiped. `committing` ->
+finish commit, eval queue. `evaluating` -> `eval_queued` (gate
+restarts; partial evaluation rows cleared). `eval_passed`/
+`eval_failed`/`merging` -> merge lane, which aborts any partial
+merge/rebase, strictly resets the primary tree to the attempt
+branch, and re-derives the outcome from git (already-merged is
+detected). A branch still checked out in a legacy lane worktree
+is detached there first, so checkout cannot stall. Legacy lane
+worktrees (agent/eval/merge-*/sweep/main-lane) are removed at
+startup once recovery has secured their work, clean trees only.
+VM replacement still kills the orchestrator; watchdog relaunches
+it, recovery above resumes.
 Heartbeat: `loop/logs/pipeline-heartbeat.json` every 30 s with lane
 states; watchdog checks its mtime plus DB state.
 
@@ -121,8 +130,8 @@ the serial lock is live.
 
 ## CPU contention
 
-Agent lane is API-bound; its occasional self-builds contend with
-the gate on 1.5 cores and slow both. Accepted: overlap still wins
-because most agent wall time is model latency. Check
-parallelism/sharding/caching is a separate queued discussion, not
-part of this change.
+Single-lane on 8 vCPU: agent, gate and merge are sequential in
+the primary tree; only the sweep/main lane (nice'd, pinned main
+tree) overlaps the agent. Eval wall time is corpus-dominated;
+check selection is by crate dependency graph (see
+loop/gate-redesign-plan.md).
