@@ -65,20 +65,49 @@ impl Batch<'_> {
     /// Writes only as far as the surface reaches, and never past the tail.
     pub fn gather(&mut self, needs: VertexNeeds, vertices: &[SurfaceVertex], indexes: &[u16]) {
         self.rebased(indexes);
+        self.copy_vertices(needs, vertices.iter());
+    }
+
+    /// Writes, of each vertex in `vertices` in turn, the attributes in
+    /// `needs` (position without its fourth float); other columns and the
+    /// slots past the last vertex keep what they held.
+    pub(crate) fn copy_vertices<'v>(
+        &mut self,
+        needs: VertexNeeds,
+        vertices: impl Iterator<Item = &'v SurfaceVertex> + Clone,
+    ) {
+        fn fill<'v, T>(
+            wanted: bool,
+            into: &mut [T],
+            vertices: impl Iterator<Item = &'v SurfaceVertex>,
+            attribute: impl Fn(&SurfaceVertex) -> T,
+        ) {
+            if wanted {
+                for (slot, v) in into.iter_mut().zip(vertices) {
+                    *slot = attribute(v);
+                }
+            }
+        }
         if needs.position {
-            for (p, v) in self.positions.iter_mut().zip(vertices) {
+            for (p, v) in self.positions.iter_mut().zip(vertices.clone()) {
                 p[..3].copy_from_slice(&v.position);
             }
         }
-        let columns = Columns(vertices);
-        columns.fill(needs.normal, self.normals, |v| v.normal);
-        columns.fill(needs.tangent, self.tangents, |v| v.tangent);
-        columns.fill(needs.texcoord, self.st, |v| v.st);
-        columns.fill(needs.lightcoord, self.lightmap, |v| v.lightmap);
-        columns.fill(needs.color, self.colors, |v| v.color);
-        columns.fill(needs.light_direction, self.light_directions, |v| {
-            v.light_direction
+        fill(needs.normal, self.normals, vertices.clone(), |v| v.normal);
+        fill(needs.tangent, self.tangents, vertices.clone(), |v| {
+            v.tangent
         });
+        fill(needs.texcoord, self.st, vertices.clone(), |v| v.st);
+        fill(needs.lightcoord, self.lightmap, vertices.clone(), |v| {
+            v.lightmap
+        });
+        fill(needs.color, self.colors, vertices.clone(), |v| v.color);
+        fill(
+            needs.light_direction,
+            self.light_directions,
+            vertices,
+            |v| v.light_direction,
+        );
     }
 }
 
