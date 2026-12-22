@@ -15,6 +15,7 @@ set(RENDERER_GL2_SOURCES
     ${SOURCE_DIR}/renderergl2/tr_extramath.c
     ${SOURCE_DIR}/renderergl2/tr_extensions.c
     ${SOURCE_DIR}/renderergl2/tr_frustum_rust.c # idtech3-wasm: replaces R_SetupFrustum in tr_main.c
+    ${SOURCE_DIR}/renderergl2/tr_projection_rust.c # idtech3-wasm: replaces R_SetupProjection(Z) in tr_main.c
     ${SOURCE_DIR}/renderergl2/tr_fbo.c
     ${SOURCE_DIR}/renderergl2/tr_flares.c
     ${SOURCE_DIR}/renderergl2/tr_glsl.c
@@ -42,7 +43,7 @@ set(RENDERER_GL2_SOURCES
 # idtech3-wasm: R_SetupFrustum comes from tr_frustum_rust.c; tr_main.c keeps its C
 # as the reference for builds without this (harness/checks).
 set_source_files_properties(${SOURCE_DIR}/renderergl2/tr_main.c
-    PROPERTIES COMPILE_DEFINITIONS IDT3_RUST_FRUSTUM)
+    PROPERTIES COMPILE_DEFINITIONS "IDT3_RUST_FRUSTUM;IDT3_RUST_PROJECTION")
 
 file(GLOB RENDERER_GL2_SHADER_SOURCES ${SOURCE_DIR}/renderergl2/glsl/*.glsl)
 

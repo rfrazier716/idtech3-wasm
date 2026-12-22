@@ -830,6 +830,9 @@ void R_SetupFrustum (viewParms_t *dest, float xmin, float xmax, float ymax, floa
 R_SetupProjection
 ===============
 */
+void R_SetupProjection(viewParms_t *dest, float zProj, float zFar, qboolean computeFrustum); // idtech3-wasm
+void R_SetupProjectionZ(viewParms_t *dest); // idtech3-wasm
+#ifndef IDT3_RUST_PROJECTION // idtech3-wasm: the product asks rust/render (tr_projection_rust.c); this stays as the reference
 void R_SetupProjection(viewParms_t *dest, float zProj, float zFar, qboolean computeFrustum)
 {
 	float	xmin, xmax, ymin, ymax;
@@ -934,6 +937,7 @@ void R_SetupProjectionZ(viewParms_t *dest)
 	}
 
 }
+#endif // IDT3_RUST_PROJECTION
 
 /*
 ===============
