@@ -1,0 +1,11 @@
+{"title": "Box on plane side: BoxOnPlaneSide answered by rust/render, with check",
+ "behavior": "Renderer 6.x: which side of a plane a box is on (world walk, door surfaces, impact marks)",
+ "rationale": "BoxOnPlaneSide is 0.65% of baseline executed instructions (773,802 calls), a pure leaf with a narrow boundary (box and plane in, 1/2/3 out). The bigger entries are retired (huffman, COM_ParseExt scan, QVM) or are the cutover/client host (CL_CgameSystemCalls, stage iterators), too large or entangled for one session. R_RecursiveWorldNode itself stays C because it writes renderer node state. Low validation risk: bit-exact differential check.",
+ "check": "harness/checks/box-side: 200,000 random planes and boxes (axial, slanted, ties, sign bits >= 8, inside-out, NaN/inf) against the C text of q_math.c; stub and 6 faults caught",
+ "predicted_progress_delta_pct": 0.5,
+ "review": {
+  "observable": "Which world nodes, door surfaces and mark surfaces a view or impact touches; nothing changes for a player: the check shows Rust equals C for every plane/box.",
+  "c_structures": "No cplane_s walk in the answer: Rust takes a SidePlane value and returns a bit set (front/behind) with a pure two-corner fold; the dist[2] array indexed by b and !b is replaced by far/near sums.",
+  "quirks": "Axial plane touching the low face is front only, high face behind only (box-side axial tie cases); signbits >= 8 zero both sums (sign bits 8 up cases); the type byte alone decides axial (random type bytes); NaN compares false; inside-out boxes (all covered by box-side and Rust unit tests).",
+  "retired_c": "None leaves the product as a symbol: BoxOnPlaneSide stays as a thin shim in q_math.c that asks Rust (C body kept under #else as reference, IDT3_RUST_BOXSIDE), so nothing is added to retired.toml."
+ }}

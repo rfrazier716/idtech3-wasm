@@ -1,13 +1,15 @@
 //! Whether a box or a ball is inside the view, called by `tr_main.c`.
 //! Types mirror `tr_cull_rust.h`. The planes are the view's `cplane_t`.
-use render::{Cull, Frame, Frustum, Plane, Pose, Stage, Vec3};
+use render::{Cull, Frame, Frustum, Plane, Pose, SidePlane, Stage, Vec3, side_of_box};
 
 /// `cplane_t`
 #[repr(C)]
 pub struct Cplane {
     normal: Vec3,
     dist: f32,
-    _kind: [u8; 4],
+    kind: u8,
+    sign_bits: u8,
+    _pad: [u8; 2],
 }
 
 /// `idt3_pose_t`
@@ -178,4 +180,25 @@ pub unsafe extern "C" fn idt3_rs_cull_model(
             Stage::ClippedBall => 4,
             Stage::Box => 8,
         }
+}
+
+/// Which side of a plane a box is on: 1 in front, 2 behind, 3 both
+/// (`BoxOnPlaneSide` in `q_math.c`).
+///
+/// # Safety
+/// `mins`, `maxs` and `plane` are readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_box_on_plane_side(
+    mins: *const Vec3,
+    maxs: *const Vec3,
+    plane: *const Cplane,
+) -> i32 {
+    let p = unsafe { &*plane };
+    let p = SidePlane {
+        normal: p.normal,
+        dist: p.dist,
+        kind: p.kind,
+        sign_bits: p.sign_bits,
+    };
+    i32::from(side_of_box(&p, unsafe { *mins }, unsafe { *maxs }))
 }

@@ -654,6 +654,14 @@ BoxOnPlaneSide
 Returns 1, 2, or 1 + 2
 ==================
 */
+#ifdef IDT3_RUST_BOXSIDE // idtech3-wasm: the side of a plane is answered by rust/render (binder/src/cull.rs); the C below stays as the reference
+int idt3_rs_box_on_plane_side(const vec3_t emins, const vec3_t emaxs, const struct cplane_s *p);
+
+int BoxOnPlaneSide(vec3_t emins, vec3_t emaxs, struct cplane_s *p)
+{
+	return idt3_rs_box_on_plane_side(emins, emaxs, p);
+}
+#else
 int BoxOnPlaneSide(vec3_t emins, vec3_t emaxs, struct cplane_s *p)
 {
 	float	dist[2];
@@ -689,6 +697,7 @@ int BoxOnPlaneSide(vec3_t emins, vec3_t emaxs, struct cplane_s *p)
 
 	return sides;
 }
+#endif // IDT3_RUST_BOXSIDE
 
 
 /*

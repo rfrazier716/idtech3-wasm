@@ -27,6 +27,11 @@ set(COMMON_SOURCES
 
 add_git_dependency(${SOURCE_DIR}/qcommon/common.c)
 
+# idtech3-wasm: BoxOnPlaneSide asks rust/render; q_math.c keeps its C as the reference
+# for builds without this (harness/checks/box-side).
+set_source_files_properties(${SOURCE_DIR}/qcommon/q_math.c
+    PROPERTIES COMPILE_DEFINITIONS IDT3_RUST_BOXSIDE)
+
 set(SYSTEM_SOURCES
     ${SOURCE_DIR}/sys/con_log.c
     ${SOURCE_DIR}/sys/sys_autoupdater.c
