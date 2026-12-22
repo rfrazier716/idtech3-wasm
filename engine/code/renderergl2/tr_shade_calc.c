@@ -32,6 +32,15 @@ int idt3_rs_texmotion( int kind, const float *params, double time, const float *
 enum { IDT3_TM_SCROLL, IDT3_TM_SCALE, IDT3_TM_STRETCH, IDT3_TM_TRANSFORM, IDT3_TM_ROTATE };
 #endif
 
+// idtech3-wasm: the value of a waveform (EvalWaveForm, its clamped alpha form and
+// the color glow) is answered by rust/render through binder/src/motion.rs. The C
+// bodies stay in the #else arms as the reference (IDT3_C_WAVE, native oracle).
+#if defined( __wasm__ ) && !defined( IDT3_C_WAVE )
+#define IDT3_RUST_WAVE 1
+float idt3_rs_wave( int kind, const float *params, double time, const float *table, float identityLight );
+enum { IDT3_WV_VALUE, IDT3_WV_ALPHA, IDT3_WV_GLOW };
+#endif
+
 
 #define	WAVEVALUE( table, base, amplitude, phase, freq )  ((base) + table[ ( (int64_t) ( ( (phase) + tess.shaderTime * (freq) ) * FUNCTABLE_SIZE ) ) & FUNCTABLE_MASK ] * (amplitude))
 
@@ -69,11 +78,18 @@ static float EvalWaveForm( const waveForm_t *wf )
 
 	table = TableForFunc( wf->func );
 
+#ifdef IDT3_RUST_WAVE
+	return idt3_rs_wave( IDT3_WV_VALUE, &wf->base, tess.shaderTime, table, 1.0f );
+#else
 	return WAVEVALUE( table, wf->base, wf->amplitude, wf->phase, wf->frequency );
+#endif
 }
 
 static float EvalWaveFormClamped( const waveForm_t *wf )
 {
+#ifdef IDT3_RUST_WAVE
+	return idt3_rs_wave( IDT3_WV_ALPHA, &wf->base, tess.shaderTime, TableForFunc( wf->func ), 1.0f );
+#else
 	float glow  = EvalWaveForm( wf );
 
 	if ( glow < 0 )
@@ -87,6 +103,7 @@ static float EvalWaveFormClamped( const waveForm_t *wf )
 	}
 
 	return glow;
+#endif
 }
 
 /*
@@ -631,7 +648,11 @@ float RB_CalcWaveColorSingle( const waveForm_t *wf )
 	if ( wf->func == GF_NOISE ) {
 		glow = wf->base + R_NoiseGet4f( 0, 0, 0, ( tess.shaderTime + wf->phase ) * wf->frequency ) * wf->amplitude;
 	} else {
+#ifdef IDT3_RUST_WAVE
+		return idt3_rs_wave( IDT3_WV_GLOW, &wf->base, tess.shaderTime, TableForFunc( wf->func ), tr.identityLight );
+#else
 		glow = EvalWaveForm( wf ) * tr.identityLight;
+#endif
 	}
 	
 	if ( glow < 0 ) {

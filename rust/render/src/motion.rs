@@ -63,10 +63,31 @@ fn floor(x: f64) -> f64 {
     }
 }
 
+fn unit(x: f32) -> f32 {
+    // NaN passes through `clamp`, as it passes C's two comparisons.
+    x.clamp(0.0, 1.0)
+}
+
 impl Wave {
     fn at(&self, time: f64, table: &Table) -> f32 {
         let place = (f64::from(self.phase) + time * f64::from(self.frequency)) * TABLE_SIZE as f64;
         self.base + table[index(place)] * self.amplitude
+    }
+
+    /// The wave's value at shader time `time` (`table` is the wave's shape).
+    pub fn raw(&self, time: f64, table: &Table) -> f32 {
+        self.at(time, table)
+    }
+
+    /// The value held to `0..=1`, as a stage's alpha wave uses it.
+    pub fn alpha(&self, time: f64, table: &Table) -> f32 {
+        unit(self.at(time, table))
+    }
+
+    /// The value as a stage's color wave uses it: scaled by the overbright
+    /// factor `identity_light`, then held to `0..=1`.
+    pub fn glow(&self, time: f64, table: &Table, identity_light: f32) -> f32 {
+        unit(self.at(time, table) * identity_light)
     }
 }
 

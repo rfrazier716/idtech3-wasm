@@ -934,6 +934,14 @@ Oracle [harness/oracles/texture-motion/](../harness/oracles/texture-motion/READM
 3 x 100,000 cases bit for bit, 0 differences; a library that does nothing and 6
 faults caught. Turbulent factors and entity scroll stay in C.
 
+Waveform glow (attempt `2026-12-22-claude-sonnet-d8024c`): the value of a stage's
+`rgbGen wave`/`alphaGen wave` and of `EvalWaveForm` (`tr_shade_calc.c`) is
+answered by `render::Wave::{raw, alpha, glow}` through `idt3_rs_wave`
+(`binder/src/motion.rs`); the C bodies stay under `IDT3_C_WAVE`. Oracle
+[harness/oracles/wave-glow/](../harness/oracles/wave-glow/README.md), 3 seeds,
+0 differences; 7 faults and a stub caught. Noise branch and per-vertex deform
+waves stay in C.
+
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 
 What a definition means (`ParseShader`, and `FinishShader` up to its choice of

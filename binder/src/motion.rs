@@ -50,3 +50,39 @@ pub unsafe extern "C" fn idt3_rs_texmotion(
     unsafe { out.cast::<[f32; 6]>().write(motion.matrix(time, table)) };
     0
 }
+
+/// `kind` of [`idt3_rs_wave`]: the raw value, the value held to 0..=1 (alpha
+/// waves), and the value times `identity_light` held to 0..=1 (color waves).
+const WAVE_VALUE: i32 = 0;
+const WAVE_ALPHA: i32 = 1;
+const WAVE_GLOW: i32 = 2;
+
+/// One waveform of a stage or deform, at shader time `time`.
+/// Returns 0.0 for an unknown `kind`.
+///
+/// # Safety
+/// `params` has 4 readable floats (`base, amplitude, phase, frequency`),
+/// `table` 1024.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_wave(
+    kind: i32,
+    params: *const f32,
+    time: f64,
+    table: *const f32,
+    identity_light: f32,
+) -> f32 {
+    let p = unsafe { &*params.cast::<[f32; 4]>() };
+    let table = unsafe { &*table.cast::<Table>() };
+    let wave = Wave {
+        base: p[0],
+        amplitude: p[1],
+        phase: p[2],
+        frequency: p[3],
+    };
+    match kind {
+        WAVE_VALUE => wave.raw(time, table),
+        WAVE_ALPHA => wave.alpha(time, table),
+        WAVE_GLOW => wave.glow(time, table, identity_light),
+        _ => 0.0,
+    }
+}
