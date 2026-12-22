@@ -16,6 +16,7 @@ mod image;
 mod light;
 mod material;
 mod message;
+mod noise;
 mod rig;
 mod sight;
 mod vfs;
