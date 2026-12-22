@@ -192,7 +192,7 @@ def run_session(session: str, spec: dict, dist: Path, golden: Path,
             return code
         code = _call(HARNESS / "playback.py", "compare-ledgers", golden,
                      out / "candidate")
-        print(f"S1 demo vs t0 golden: {'pass' if code == 0 else 'FAIL'}")
+        print(f"S1 demo vs locked golden: {'pass' if code == 0 else 'FAIL'}")
         return code
 
     out.mkdir(parents=True, exist_ok=True)
@@ -203,7 +203,7 @@ def run_session(session: str, spec: dict, dist: Path, golden: Path,
             return 2
         code = _check_step(oracle, extra, dist, out / oracle, golden,
                            single, record=False)
-        print(f"{session} {oracle} vs t0 golden: "
+        print(f"{session} {oracle} vs locked golden: "
               f"{'pass' if code == 0 else 'FAIL'}")
         if code != 0:
             return code
@@ -226,9 +226,9 @@ def run_session(session: str, spec: dict, dist: Path, golden: Path,
                     print(f"ffa qvm-traps game summary differs in {key}: "
                           f"golden {want.get(key)} != candidate "
                           f"{got.get(key)}")
-            print("ffa qvm-traps game vs t0 golden: FAIL")
+            print("ffa qvm-traps game vs locked golden: FAIL")
             return 1
-        print("ffa qvm-traps game vs t0 golden: pass")
+        print("ffa qvm-traps game vs locked golden: pass")
     return 0
 
 

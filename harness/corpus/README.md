@@ -52,3 +52,52 @@ repeat), verify current main passes the new corpus, and commit
 `corpus.toml` + `goldens.lock` together. Record mode leaves only
 golden artifacts in the golden dir, so the lock fingerprints the
 whole tree.
+
+## Running it by hand: tools/corpus.py
+
+`./tools/corpus.py` is the developer-facing front door; the gate
+runs the same `session.py` against the same locked goldens, so a
+gate corpus failure reproduces locally one session at a time:
+
+```bash
+./tools/corpus.py list              # S1-S8: channels, replaces, golden source/files, budget
+./tools/corpus.py verify            # cached goldens match goldens.lock? (read-only, lists missing)
+./tools/corpus.py run S1            # one session vs its golden (dist/ by default)
+./tools/corpus.py run --all         # every session, 2 at a time, longest first
+```
+
+`run` takes a session name or S-id, `--dist`, `--out` (default
+`harness/out/corpus`, session subdir cleaned per run, log next to
+it), `--slots` (default 2, as the gate) and `--fail-fast`. It
+refuses a dist whose harness pack is not the pack `goldens.lock`
+pins, ensures goldens through the loop if the cache does not match
+the lock, and exits nonzero if any session fails. On failure it
+names the channel and first divergence: the demo ledger artifact is
+diffed here (first differing event frame/field, plus the first
+screenshot over the perceptual limits), summary artifacts left in
+`--out` (e.g. the qvm-traps summary) are diffed by key path, and
+otherwise the check's own first-difference line is surfaced
+(`semantic_difference` / `summary_difference` path, first differing
+scene, summary key path parsed from the output). If none of that
+exists it says so and shows the FAIL lines instead of inventing a
+diff. Channel names for path diffs are inferred from the step and
+path; the path itself is always printed.
+
+`verify` never re-records. `verify --ensure` delegates to
+`python3 -m loop corpus verify` (`ensure_goldens`): t0 sessions
+re-record from the reference and must reproduce the lock, main-v2
+sessions cannot be restored that way (restore the cache, or move
+the golden deliberately).
+
+Moving the golden goes through the wrapper too, and only
+whole-corpus: `./tools/corpus.py record --all
+--i-know-this-moves-the-golden --reason "..."`. Without both the
+flag and a non-empty reason it refuses and touches nothing;
+per-session record is refused outright because `goldens.lock` locks
+the whole corpus at one `corpus_version`, so moving one session
+inside it would mix recording dates/sources under one version. The
+wrapper never bumps `corpus_version` for you: bump it first if
+`corpus.toml` changed, build main (S2-S8 record from `dist/`, S1
+from the reference), record, verify main passes the new corpus,
+then commit `corpus.toml` + `goldens.lock` together with the reason
+in the commit message.

@@ -6,7 +6,7 @@ Per-attempt gate runs leave out what tests the deterministic checks
 themselves rather than the candidate: negative tests, determinism
 re-runs, and variants (bot-match-maps aggressor-4242). The sweep runs
 them on main HEAD: every check's "sweep_commands" (its "commands" if it
-has none), and the corpus sessions twice against the t0 goldens. A red
+has none), and the corpus sessions twice against the locked goldens. A red
 sweep is recorded in the `sweeps` table and printed loudly; the
 pipeline runs one when it is idle and enough merges or hours have
 passed (config "sweep"). Not built yet: bisecting a red sweep to the
@@ -78,7 +78,7 @@ def run(root: Path, cfg: dict, db, log_dir: Path, ref: str = "main",
         pack = tree / "dist" / gate.PACK
         dist = gate.copy_artifacts(tree / "dist", tree / "loop" / ".gate" /
                                    "sweep-dist", pack)
-        # Corpus twice: determinism of the product on the t0 goldens.
+        # Corpus twice: determinism of the product on the locked goldens.
         try:
             goldens = corpus_mod.ensure_goldens(
                 tree, trusted, sha, pack, _python(tree),

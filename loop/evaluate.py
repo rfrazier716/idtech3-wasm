@@ -14,7 +14,7 @@ Steps, in order, stop at first failure (rest recorded as skipped):
                      stays here: the candidate cannot self-certify
   build              tools/build.sh (emsdk sourced if present)
   corpus             fixed corpus sessions (harness/corpus/) on the
-                     candidate build, against t0 goldens recorded once
+                     candidate build, against locked goldens recorded once
                      from the frozen all-C reference (evaluation.corpus)
   oracles            deterministic checks (harness/oracles/<slice>/):
                      every merged one's per-attempt "commands", plus
@@ -448,7 +448,7 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
                 lambda tree: build_engine(tree, timeout), timeout,
                 allow_gate)
         except corpus_mod.GoldenError as e:
-            return 2, f"t0 goldens unavailable (gate infrastructure, not " \
+            return 2, f"locked goldens unavailable (gate infrastructure, not " \
                       f"the candidate): {e}"
         stage_candidate()
         slots = int(ev.get("corpus_slots", 2))
