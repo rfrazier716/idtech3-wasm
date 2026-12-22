@@ -3,6 +3,10 @@
 //! batch, and of its vertices only the attributes the material reads are
 //! written; the rest of the batch is left as it was, stale values included.
 //!
+//! Generated geometry joins the same way: a flat quad facing the viewer
+//! (sprites, autosprite faces, the sky box face) and a polygon from game code
+//! (impact marks, particles), fanned into triangles.
+//!
 //! Indexes are 16-bit, as in the renderer's batch: rebasing wraps.
 
 use crate::material::compile::VertexNeeds;
@@ -60,11 +64,7 @@ impl Batch<'_> {
     /// bits), and of each of its `vertices` the attributes in `needs`.
     /// Writes only as far as the surface reaches, and never past the tail.
     pub fn gather(&mut self, needs: VertexNeeds, vertices: &[SurfaceVertex], indexes: &[u16]) {
-        // Only the low 16 bits of the offset survive the wrap.
-        let first = self.first as u16;
-        for (out, &i) in self.indexes.iter_mut().zip(indexes) {
-            *out = first.wrapping_add(i);
-        }
+        self.rebased(indexes);
         if needs.position {
             for (p, v) in self.positions.iter_mut().zip(vertices) {
                 p[..3].copy_from_slice(&v.position);
@@ -82,12 +82,111 @@ impl Batch<'_> {
     }
 }
 
-/// The surface's vertices read one attribute at a time, as the batch stores
-/// them.
-struct Columns<'v>(&'v [SurfaceVertex]);
+/// A flat quad built on the fly (a sprite, an autosprite face, the sky box
+/// face, a debug text glyph): its centre, two half-extents, one color for all
+/// four corners, the picture rectangle it shows, and the direction the viewer
+/// looks in (the quad's normal faces back at the viewer).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct Quad {
+    pub origin: [f32; 3],
+    pub left: [f32; 3],
+    pub up: [f32; 3],
+    /// Unit range; packed to 16 bits per channel.
+    pub color: [f32; 4],
+    /// Picture coordinates of the `+left +up` corner and of the opposite one.
+    pub st: [[f32; 2]; 2],
+    pub facing: [f32; 3],
+}
 
-impl Columns<'_> {
-    fn fill<T>(&self, wanted: bool, into: &mut [T], attribute: impl Fn(&SurfaceVertex) -> T) {
+/// One corner of a polygon handed over by game code (an impact mark, a
+/// particle): position, picture coordinates and a byte color.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct PolyVertex {
+    pub position: [f32; 3],
+    pub st: [f32; 2],
+    pub modulate: [u8; 4],
+}
+
+impl Batch<'_> {
+    /// Adds a quad as two triangles sharing its `-left +up`/`+left -up`
+    /// diagonal. Writes position (not the fourth float), normal, both picture
+    /// coordinate columns (lightmap coordinates repeat the picture ones),
+    /// color and six indexes; tangent and light direction keep stale values.
+    pub fn stamp(&mut self, quad: &Quad) {
+        // Corners go round from +left+up; each is (origin ± left) ± up, in
+        // that order, so the rounding is the renderer's.
+        const SIDES: [(f32, f32); 4] = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
+        const TRIANGLES: [u16; 6] = [0, 1, 3, 3, 1, 2];
+        let [[s1, t1], [s2, t2]] = quad.st;
+        let pictures = [[s1, t1], [s2, t1], [s2, t2], [s1, t2]];
+        let f = quad.facing;
+        let normal = [
+            crate::deform::pack(-f[0]),
+            crate::deform::pack(-f[1]),
+            crate::deform::pack(-f[2]),
+            0,
+        ];
+        let color = quad.color.map(unit_to_u16);
+        self.rebased(&TRIANGLES);
+        for (corner, &(l, u)) in SIDES.iter().enumerate() {
+            if let Some(p) = self.positions.get_mut(corner) {
+                for axis in 0..3 {
+                    p[axis] = (quad.origin[axis] + l * quad.left[axis]) + u * quad.up[axis];
+                }
+            }
+        }
+        let corners = Columns(&pictures);
+        corners.fill(true, self.normals, |_| normal);
+        corners.fill(true, self.st, |&st| st);
+        corners.fill(true, self.lightmap, |&st| st);
+        corners.fill(true, self.colors, |_| color);
+    }
+
+    /// Adds a convex polygon as a triangle fan around its first corner.
+    /// Writes position (not the fourth float), picture coordinates and color
+    /// (each byte scaled to 16 bits) for every corner, and three indexes per
+    /// triangle: a polygon of fewer than three corners still writes its
+    /// corners but no triangle. Other columns keep stale values.
+    pub fn fan(&mut self, corners: &[PolyVertex]) {
+        let triangles = corners.len().saturating_sub(2) as u16;
+        let fan = (0..triangles).flat_map(|i| [0, i + 1, i + 2]);
+        for (out, i) in self.indexes.iter_mut().zip(fan) {
+            *out = (self.first as u16).wrapping_add(i);
+        }
+        for (p, c) in self.positions.iter_mut().zip(corners) {
+            p[..3].copy_from_slice(&c.position);
+        }
+        let columns = Columns(corners);
+        columns.fill(true, self.st, |c| c.st);
+        columns.fill(true, self.colors, |c| {
+            c.modulate.map(|b| u16::from(b) * 257)
+        });
+    }
+
+    fn rebased(&mut self, indexes: &[u16]) {
+        // Only the low 16 bits of the offset survive the wrap.
+        let first = self.first as u16;
+        for (out, &i) in self.indexes.iter_mut().zip(indexes) {
+            *out = first.wrapping_add(i);
+        }
+    }
+}
+
+/// A unit color channel to 16 bits, rounded half up. Meant for 0..=1; out of
+/// range the conversion saturates at 32 bits and keeps the low 16, as the
+/// Wasm product's C conversion does.
+fn unit_to_u16(c: f32) -> u16 {
+    (c * 65535.0 + 0.5) as u32 as u16
+}
+
+/// A run of vertices read one attribute at a time, as the batch stores
+/// them.
+struct Columns<'v, V>(&'v [V]);
+
+impl<V> Columns<'_, V> {
+    fn fill<T>(&self, wanted: bool, into: &mut [T], attribute: impl Fn(&V) -> T) {
         if wanted {
             for (slot, v) in into.iter_mut().zip(self.0) {
                 *slot = attribute(v);
@@ -173,6 +272,58 @@ mod tests {
         assert_eq!(c.tangents[0], [-9; 4]);
         assert_eq!(c.colors[0], [9; 4]);
         assert_eq!(c.indexes, [0, 1, 1, 9, 9, 9]);
+    }
+
+    #[test]
+    fn quad_corners_go_round_and_face_the_viewer() {
+        let mut c = Tail::stale();
+        let mut t = Tail::stale();
+        let mut four = [[-9.0f32; 4]; 4];
+        let mut normals = [[-9i16; 4]; 4];
+        let mut st = [[-9.0f32; 2]; 4];
+        let mut lightmap = [[-9.0f32; 2]; 4];
+        let mut colors = [[9u16; 4]; 4];
+        let mut b = c.batch(65534);
+        b.positions = &mut four;
+        b.normals = &mut normals;
+        b.st = &mut st;
+        b.lightmap = &mut lightmap;
+        b.colors = &mut colors;
+        b.tangents = &mut t.tangents;
+        b.stamp(&Quad {
+            origin: [10.0, 0.0, 0.0],
+            left: [0.0, 2.0, 0.0],
+            up: [0.0, 0.0, 3.0],
+            color: [1.0, 0.0, 0.5, 1.0],
+            st: [[0.0, 0.25], [1.0, 0.75]],
+            facing: [1.0, 0.0, 0.0],
+        });
+        assert_eq!(c.indexes, [65534, 65535, 1, 1, 65535, 0]);
+        assert_eq!(four[0], [10.0, 2.0, 3.0, -9.0]);
+        assert_eq!(four[2], [10.0, -2.0, -3.0, -9.0]);
+        assert_eq!(normals[3], [-32767, 0, 0, 0]);
+        assert_eq!(st[1], [1.0, 0.25]);
+        assert_eq!(lightmap[3], [0.0, 0.75]);
+        assert_eq!(colors[0], [65535, 0, 32768, 65535]);
+        assert_eq!(t.tangents[0], [-9; 4]);
+    }
+
+    #[test]
+    fn short_polygon_writes_corners_but_no_triangle() {
+        let mut c = Tail::stale();
+        let corner = PolyVertex {
+            position: [1.0, 2.0, 3.0],
+            st: [0.5, 0.5],
+            modulate: [255, 1, 0, 128],
+        };
+        c.batch(7).fan(&[corner, corner]);
+        assert_eq!(c.indexes, [9; 6]);
+        assert_eq!(c.positions[1], [1.0, 2.0, 3.0, -9.0]);
+        assert_eq!(c.colors[1], [65535, 257, 0, 32896]);
+        assert_eq!(c.normals[0], [-9; 4]);
+        let mut c = Tail::stale();
+        c.batch(65535).fan(&[corner, corner, corner, corner]);
+        assert_eq!(c.indexes, [65535, 0, 1, 65535, 1, 2]);
     }
 
     #[test]

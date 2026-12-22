@@ -78,6 +78,41 @@ void RB_CheckVao(vao_t *vao)
 }
 
 
+// idtech3-wasm: a stored surface joining the draw batch (indexes rebased,
+// only the attributes the material reads copied) is answered by rust/render
+// through binder/src/batch.rs. C keeps the VAO switch, the overflow flush and
+// the counters; the C copy loops stay below the early return as the reference
+// (IDT3_C_BATCH, and the native check build). Generated quads
+// (RB_AddQuadStampExt) and game polygons (RB_SurfacePolychain) are built into
+// the batch the same way, by idt3_rs_batch_stamp and idt3_rs_batch_fan.
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+#define IDT3_RUST_BATCH 1
+typedef struct {
+	glIndex_t *indexes;
+	vec4_t *xyz;
+	int16_t ( *normal )[4];
+	int16_t ( *tangent )[4];
+	vec2_t *st;
+	vec2_t *lightmap;
+	uint16_t ( *color )[4];
+	int16_t ( *lightdir )[4];
+} idt3_batch_tail_t;
+void idt3_rs_batch_gather( const idt3_batch_tail_t *tail, int first, unsigned int attribs,
+	const srfVert_t *verts, int count, const glIndex_t *indexes, int indexCount );
+typedef struct {
+	vec3_t origin, left, up;
+	vec4_t color;
+	float st[4];
+	vec3_t facing;
+} idt3_quad_t;
+void idt3_rs_batch_stamp( const idt3_batch_tail_t *tail, int first, const idt3_quad_t *quad );
+void idt3_rs_batch_fan( const idt3_batch_tail_t *tail, int first, const polyVert_t *corners, int count );
+_Static_assert( sizeof( idt3_quad_t ) == 80, "idt3_quad_t layout read by render::Quad" );
+_Static_assert( sizeof( polyVert_t ) == 24, "polyVert_t layout read by render::PolyVertex" );
+_Static_assert( sizeof( srfVert_t ) == 60, "srfVert_t layout read by render::SurfaceVertex" );
+_Static_assert( sizeof( glIndex_t ) == 2, "batch indexes are 16-bit in render::Batch" );
+#endif
+
 /*
 ==============
 RB_AddQuadStampExt
@@ -93,6 +128,25 @@ void RB_AddQuadStampExt( vec3_t origin, vec3_t left, vec3_t up, float color[4], 
 
 	RB_CHECKOVERFLOW( 4, 6 );
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render builds the quad into the batch
+	{
+		idt3_batch_tail_t tail = {
+			&tess.indexes[tess.numIndexes], &tess.xyz[tess.numVertexes], &tess.normal[tess.numVertexes],
+			NULL, &tess.texCoords[tess.numVertexes], &tess.lightCoords[tess.numVertexes],
+			&tess.color[tess.numVertexes], NULL };
+		idt3_quad_t quad;
+		VectorCopy( origin, quad.origin );
+		VectorCopy( left, quad.left );
+		VectorCopy( up, quad.up );
+		VectorCopy4( color, quad.color );
+		quad.st[0] = s1; quad.st[1] = t1; quad.st[2] = s2; quad.st[3] = t2;
+		VectorCopy( backEnd.viewParms.or.axis[0], quad.facing );
+		idt3_rs_batch_stamp( &tail, tess.numVertexes, &quad );
+		tess.numVertexes += 4;
+		tess.numIndexes += 6;
+		return;
+	}
+#endif
 	ndx = tess.numVertexes;
 
 	// triangle indexes for a simple quad
@@ -287,6 +341,18 @@ static void RB_SurfacePolychain( srfPoly_t *p ) {
 
 	RB_CHECKOVERFLOW( p->numVerts, 3*(p->numVerts - 2) );
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render fans the polygon into the batch
+	{
+		idt3_batch_tail_t tail = {
+			&tess.indexes[tess.numIndexes], &tess.xyz[tess.numVertexes], NULL, NULL,
+			&tess.texCoords[tess.numVertexes], NULL, &tess.color[tess.numVertexes], NULL };
+		idt3_rs_batch_fan( &tail, tess.numVertexes, p->verts, p->numVerts );
+		if ( p->numVerts > 2 )
+			tess.numIndexes += 3 * ( p->numVerts - 2 );
+		tess.numVertexes += p->numVerts;
+		return;
+	}
+#endif
 	// fan triangles into the tess array
 	numv = tess.numVertexes;
 	for ( i = 0; i < p->numVerts; i++ ) {
@@ -311,29 +377,6 @@ static void RB_SurfacePolychain( srfPoly_t *p ) {
 
 	tess.numVertexes = numv;
 }
-
-// idtech3-wasm: a stored surface joining the draw batch (indexes rebased,
-// only the attributes the material reads copied) is answered by rust/render
-// through binder/src/batch.rs. C keeps the VAO switch, the overflow flush and
-// the counters; the C copy loops stay below the early return as the reference
-// (IDT3_C_BATCH, and the native check build).
-#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
-#define IDT3_RUST_BATCH 1
-typedef struct {
-	glIndex_t *indexes;
-	vec4_t *xyz;
-	int16_t ( *normal )[4];
-	int16_t ( *tangent )[4];
-	vec2_t *st;
-	vec2_t *lightmap;
-	uint16_t ( *color )[4];
-	int16_t ( *lightdir )[4];
-} idt3_batch_tail_t;
-void idt3_rs_batch_gather( const idt3_batch_tail_t *tail, int first, unsigned int attribs,
-	const srfVert_t *verts, int count, const glIndex_t *indexes, int indexCount );
-_Static_assert( sizeof( srfVert_t ) == 60, "srfVert_t layout read by render::SurfaceVertex" );
-_Static_assert( sizeof( glIndex_t ) == 2, "batch indexes are 16-bit in render::Batch" );
-#endif
 
 static void RB_SurfaceVertsAndIndexes( int numVerts, srfVert_t *verts, int numIndexes, glIndex_t *indexes, int dlightBits, int pshadowBits)
 {
