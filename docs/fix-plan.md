@@ -827,6 +827,25 @@ target outside the map is "not seen" where C read `vis[-1]`. `LerpTag`,
 `ModelBounds`, `MarkFragments`, `LightForPoint`, and `inPVS` are now all
 checked numerically.
 
+**6.9 World visibility** (linked now, not part of the cutover)
+
+Which surfaces of the map a view draws: PVS marks with the five-cluster cache,
+area mask, frustum walk over the tree, face/box/ball culling, dynamic light and
+player shadow bits, visible bounds. Planes, boxes and bits go in, surface
+numbers come out; C still calls `R_AddDrawSurf`. No GL state is involved.
+
+- [x] `R_MarkLeaves`, `R_RecursiveWorldNode` and `R_ClusterPVS` have left the
+      product (`IDT3_C_WORLD` builds the C reference).
+- [ ] An oracle that compares surface lists and bits against `tr_world.c`
+      directly, including dynamic lights, player shadows, `r_lockpvs` and
+      `r_showcluster`.
+
+Evidence, 2026-12-22. Code: `rust/render/src/world.rs`, `binder/src/sight.rs`,
+`engine/code/renderergl2/tr_world_rust.c`. Checked through
+[harness/oracles/renderer-scenes/](../harness/oracles/renderer-scenes/README.md)
+(55 of 55 golden pictures) and the corpus sessions. Limits: brush models are
+still culled by C's `R_AddWorldSurface`.
+
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 
 What a definition means (`ParseShader`, and `FinishShader` up to its choice of

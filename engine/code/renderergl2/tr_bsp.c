@@ -574,6 +574,7 @@ static	void R_LoadVisibility( lump_t *l ) {
 
 	s_worldData.numClusters = LittleLong( ((int *)buf)[0] );
 	s_worldData.clusterBytes = LittleLong( ((int *)buf)[1] );
+	s_worldData.visBytes = len - 8; // idtech3-wasm: for tr_world_rust.c
 
 	// CM_Load should have given us the vis data to share, so
 	// we don't need to allocate another copy

@@ -394,6 +394,7 @@ void R_AddBrushModelSurfaces ( trRefEntity_t *ent ) {
 */
 
 
+#ifdef IDT3_C_WORLD // idtech3-wasm: reference only; tr_world_rust.c replaces this
 /*
 ================
 R_RecursiveWorldNode
@@ -583,7 +584,9 @@ static void R_RecursiveWorldNode( mnode_t *node, uint32_t planeBits, uint32_t dl
 
 }
 
+#endif // IDT3_C_WORLD
 
+#if defined( IDT3_C_WORLD ) || defined( IDT3_C_IN_PVS ) // idtech3-wasm
 /*
 ===============
 R_PointInLeaf
@@ -614,7 +617,9 @@ static mnode_t *R_PointInLeaf( const vec3_t p ) {
 	
 	return node;
 }
+#endif
 
+#ifdef IDT3_C_WORLD // idtech3-wasm: reference only
 /*
 ==============
 R_ClusterPVS
@@ -627,6 +632,7 @@ static const byte *R_ClusterPVS (int cluster) {
 
 	return tr.world->vis + cluster * tr.world->clusterBytes;
 }
+#endif // IDT3_C_WORLD
 
 /*
 =================
@@ -649,6 +655,9 @@ qboolean R_inPVS( const vec3_t p1, const vec3_t p2 ) {
 }
 #endif
 
+#ifndef IDT3_C_WORLD // idtech3-wasm: what a view of the map draws is in rust/render
+#include "tr_world_rust.c"
+#else
 /*
 ===============
 R_MarkLeaves
@@ -809,3 +818,4 @@ void R_AddWorldSurfaces (void) {
 		tr.refdef.dlightMask = ~tr.refdef.dlightMask;
 	}
 }
+#endif // IDT3_C_WORLD

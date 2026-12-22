@@ -1177,6 +1177,34 @@ pointers = [{ name = "light, point and lamps", owner = "C caller", lifetime = "c
 removed_by = "6 Renderer, single cutover"
 
 [[seam]]
+symbol = "idt3_rs_sight_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_world_rust.c (MakeSight)"]
+pointers = [
+    { name = "layout, and what it points to (tree, leaf surface list, vis rows)", owner = "C caller", lifetime = "call" },
+    { name = "returned sight", owner = "Rust; C keeps it opaque in world_t and tr_world_rust.c", lifetime = "idt3_rs_sight_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sight_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_world_rust.c (SightOf)"]
+pointers = [{ name = "sight", owner = "Rust", lifetime = "ends with this call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sight_select"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_world_rust.c (R_AddWorldSurfaces)"]
+pointers = [
+    { name = "sight", owner = "Rust; C keeps it opaque in world_t and tr_world_rust.c", lifetime = "idt3_rs_sight_free" },
+    { name = "view, lights and shadows", owner = "C caller", lifetime = "call" },
+    { name = "selection; its drawn and beyond lists point into the sight", owner = "C caller; lists owned by Rust", lifetime = "next idt3_rs_sight_select or idt3_rs_sight_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
 symbol = "idt3_rs_rigs_new"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_model_rust.c (ClearRigs)"]

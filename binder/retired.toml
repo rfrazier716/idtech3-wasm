@@ -213,3 +213,21 @@ source = "engine/code/renderergl2/tr_world.c"
 symbol = "R_inPVS"
 slice = "6 inPVS (view PVS)"
 oracle = "view-pvs"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_world.c"
+symbol = "R_MarkLeaves"
+slice = "6.9 World visibility"
+oracle = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_world.c"
+symbol = "R_RecursiveWorldNode"
+slice = "6.9 World visibility"
+oracle = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_world.c"
+symbol = "R_ClusterPVS"
+slice = "6.9 World visibility"
+oracle = "renderer-scenes"

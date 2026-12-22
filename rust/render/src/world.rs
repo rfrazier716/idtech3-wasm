@@ -265,6 +265,22 @@ pub struct Sightlines {
     current: usize,
     /// Per surface, the light and shadow bits of this view, if it is seen.
     seen: Vec<Option<[u32; 2]>>,
+    /// The answer of the last view, kept so that views allocate nothing.
+    drawn: Vec<Drawn>,
+    beyond: Vec<u32>,
+}
+
+impl Sightlines {
+    /// The surfaces the last view draws, in the order of the map.
+    pub fn drawn(&self) -> &[Drawn] {
+        &self.drawn
+    }
+
+    /// Surfaces past the world's own that leaves of the last view list.
+    /// Doors and platforms skip them when drawn in the same view.
+    pub fn beyond(&self) -> &[u32] {
+        &self.beyond
+    }
 }
 
 impl Sightlines {
@@ -278,6 +294,8 @@ impl Sightlines {
             sets: core::array::from_fn(|_| full.clone()),
             current: 0,
             seen: vec![None; map.surfaces.len()],
+            drawn: Vec::new(),
+            beyond: Vec::new(),
         }
     }
 }
@@ -326,14 +344,11 @@ pub struct View<'a> {
     pub areas_changed: bool,
     pub glows: &'a [Glow],
     pub shades: &'a [Shade],
-    /// `RDF_NOWORLDMODEL`
-    pub no_world: bool,
 }
 
 /// Console settings that change the answer.
 #[derive(Clone, Copy, Debug)]
 pub struct Switches {
-    pub draw_world: bool,
     pub no_cull: bool,
     pub no_curves: bool,
     pub face_cull: bool,
@@ -352,6 +367,7 @@ pub enum ClusterNote {
     Entered { cluster: i32, area: i32 },
 }
 
+#[repr(C)] // handed to C as it is
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Drawn {
     pub surface: u32,
@@ -360,9 +376,9 @@ pub struct Drawn {
     pub shades: u32,
 }
 
+/// What a view found besides its surfaces, which are in `Sightlines::drawn`.
 #[derive(Clone, Debug, Default)]
 pub struct Selection {
-    pub drawn: Vec<Drawn>,
     /// Leaves seen, as boxes: mins then maxs.
     pub bounds: [Vec3; 2],
     /// Lights that reach no seen leaf, as bits.
@@ -520,16 +536,9 @@ impl Walk<'_> {
 }
 
 impl Map {
-    /// The surfaces `view` draws, in the order of the map.
-    pub fn select(
-        &self,
-        lines: &mut Sightlines,
-        view: &View,
-        switches: &Switches,
-    ) -> Option<Selection> {
-        if !switches.draw_world || view.no_world {
-            return None;
-        }
+    /// The surfaces `view` draws, in the order of the map, into
+    /// `lines.drawn()`. `lines` must have been made for this map.
+    pub fn select(&self, lines: &mut Sightlines, view: &View, switches: &Switches) -> Selection {
         let mut selection = Selection::default();
         if view.purpose != Purpose::Depth {
             self.mark(lines, view, switches, &mut selection);
@@ -550,7 +559,11 @@ impl Map {
             sets,
             current,
             seen,
+            drawn,
+            beyond,
         } = lines;
+        drawn.clear();
+        beyond.clear();
         seen.iter_mut().for_each(|s| *s = None);
         let mut walk = Walk {
             map: self,
@@ -584,7 +597,7 @@ impl Map {
             } else {
                 selection.unlit_surfaces += 1;
             }
-            selection.drawn.push(Drawn {
+            drawn.push(Drawn {
                 surface: i as u32,
                 glows,
                 shades,
@@ -592,7 +605,14 @@ impl Map {
             reached |= glow_bits;
         }
         selection.dark_glows = !reached;
-        Some(selection)
+        beyond.extend(
+            seen.iter()
+                .enumerate()
+                .skip(self.world_surfaces)
+                .filter(|(_, s)| s.is_some())
+                .map(|(i, _)| i as u32),
+        );
+        selection
     }
 
     /// Thrown out before lighting: turned away or outside the pyramid.

@@ -71,6 +71,10 @@ validation harness. Verified 2026-12-19, locally and in CI:
 - **Phase 6, values for guests:** impact marks, the light at a point, and the
   tags and size of models (`rust/render`). These draw nothing, so they replace C
   now. Drawing follows in one cutover.
+- **Phase 6, world visibility** (`rust/render`). Which map surfaces a view
+  draws (PVS, areas, frustum, face culling, light and shadow bits) is Rust;
+  `R_MarkLeaves` and `R_RecursiveWorldNode` are no longer linked. C still draws
+  what Rust selects. Checked through the renderer-scenes golden pictures.
 - **Phase 6, picture files** (`rust/formats`). PNG, TGA, PCX, and BMP decoding
   replace `tr_image_png.c`, `tr_image_tga.c`, `tr_image_pcx.c`,
   `tr_image_bmp.c`, and `puff.c` (JPEG and PVR stay C), checked pixel for pixel
