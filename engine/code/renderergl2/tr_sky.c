@@ -585,6 +585,7 @@ static void DrawSkyBox( shader_t *shader )
 
 }
 
+#if !defined( __wasm__ ) || defined( IDT3_C_BATCH )
 static void FillCloudySkySide( const int mins[2], const int maxs[2], qboolean addIndexes )
 {
 	int s, t;
@@ -635,8 +636,33 @@ static void FillCloudySkySide( const int mins[2], const int maxs[2], qboolean ad
 	}
 }
 
+#endif
+
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+int idt3_rs_sky_clouds( const float *eye, float zFar, const float *coords, float *reach, int withIndexes,
+	int first, int room, float *xyz, float *st, glIndex_t *indexes, int indexRoom, int *added );
+#endif
+
 static void FillCloudBox( const shader_t *shader, int stage )
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+	// idtech3-wasm: rust/render puts the cloud layer into the batch
+	float	reach[2][2][6];
+	int		added[2];
+
+	memcpy( reach[0], sky_mins, sizeof( sky_mins ) );
+	memcpy( reach[1], sky_maxs, sizeof( sky_maxs ) );
+	if ( !idt3_rs_sky_clouds( backEnd.viewParms.or.origin, backEnd.viewParms.zFar, s_cloudTexCoords[0][0][0],
+			reach[0][0], stage == 0, tess.numVertexes, SHADER_MAX_VERTEXES - tess.numVertexes,
+			tess.xyz[tess.numVertexes], tess.texCoords[tess.numVertexes], tess.indexes + tess.numIndexes,
+			SHADER_MAX_INDEXES - tess.numIndexes, added ) ) {
+		ri.Error( ERR_DROP, "SHADER_MAX_VERTEXES hit in FillCloudySkySide()" );
+	}
+	memcpy( sky_mins, reach[0], sizeof( sky_mins ) );
+	memcpy( sky_maxs, reach[1], sizeof( sky_maxs ) );
+	tess.numVertexes += added[0];
+	tess.numIndexes += added[1];
+#else
 	int i;
 
 	for ( i =0; i < 6; i++ )
@@ -728,6 +754,7 @@ static void FillCloudBox( const shader_t *shader, int stage )
 		// only add indexes for first stage
 		FillCloudySkySide( sky_mins_subd, sky_maxs_subd, ( stage == 0 ) );
 	}
+#endif
 }
 
 /*

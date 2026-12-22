@@ -1800,3 +1800,18 @@ pointers = [
     { name = "xyz", owner = "C (caller's 3 floats)", lifetime = "call" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sky_clouds"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sky.c (FillCloudBox)"]
+pointers = [
+    { name = "eye", owner = "C (backEnd.viewParms.or.origin)", lifetime = "call" },
+    { name = "coords", owner = "C (s_cloudTexCoords)", lifetime = "call" },
+    { name = "reach", owner = "C (24 floats on the stack, copied from and back to sky_mins and sky_maxs)", lifetime = "call" },
+    { name = "xyz", owner = "C (tess.xyz tail)", lifetime = "call" },
+    { name = "st", owner = "C (tess.texCoords tail)", lifetime = "call" },
+    { name = "indexes", owner = "C (tess.indexes tail)", lifetime = "call" },
+    { name = "added", owner = "C (caller's 2 ints)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"

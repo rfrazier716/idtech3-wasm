@@ -211,3 +211,161 @@ impl SkyPoint {
         SkyPoint { xyz, st }
     }
 }
+
+/// Grid steps from the middle of a sky box side to its edge; a side has
+/// `2 * HALF + 1` grid positions each way.
+const HALF: i32 = 4;
+/// Grid positions across a side.
+pub const SKY_GRID: usize = 2 * HALF as usize + 1;
+
+/// The picture coordinate of the cloud layer at each grid position of each
+/// side, indexed `[side][t][s]`; worked out once per sky material.
+pub type CloudCoords = [[[[f32; 2]; SKY_GRID]; SKY_GRID]; 6];
+
+/// The grid positions of one side to draw, both ends included, -4 to 4.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridSpan {
+    pub s: [i32; 2],
+    pub t: [i32; 2],
+}
+
+impl GridSpan {
+    fn width(&self) -> usize {
+        (self.s[1] - self.s[0] + 1) as usize
+    }
+    fn height(&self) -> usize {
+        (self.t[1] - self.t[0] + 1) as usize
+    }
+}
+
+/// Whole numbers below and above `x`; not-a-number stays so. `core` has
+/// neither.
+fn floor(x: f32) -> f32 {
+    // From 2^23 on a float has no fraction left.
+    if x.is_nan() || x.abs() >= 8_388_608.0 {
+        return x;
+    }
+    let whole = x as i32 as f32;
+    // A whole number stays itself, signed zero included (as C's floor).
+    if whole == x {
+        x
+    } else if whole > x {
+        whole - 1.0
+    } else {
+        whole
+    }
+}
+
+fn ceil(x: f32) -> f32 {
+    -floor(-x)
+}
+
+impl SkyReach {
+    /// Widens what the view covers of `side` out to whole grid steps, and
+    /// keeps the widened rectangle (later cloud layers start from it). Gives
+    /// the grid positions to draw, or nothing when the side is not covered.
+    pub fn grid(&mut self, side: usize) -> Option<GridSpan> {
+        let step = HALF as f32;
+        for axis in 0..2 {
+            self.mins[axis][side] = floor(self.mins[axis][side] * step) / step;
+            self.maxs[axis][side] = ceil(self.maxs[axis][side] * step) / step;
+        }
+        let covered = |axis: usize| self.mins[axis][side] < self.maxs[axis][side];
+        if !covered(0) || !covered(1) {
+            return None;
+        }
+        // Whole numbers by now, so the Wasm build's rounding is a plain cut.
+        let at = |v: f32| ((v * step) as i32).clamp(-HALF, HALF);
+        Some(GridSpan {
+            s: [at(self.mins[0][side]), at(self.maxs[0][side])],
+            t: [at(self.mins[1][side]), at(self.maxs[1][side])],
+        })
+    }
+}
+
+/// The cloud layer's vertices would go past what the batch holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BatchFull;
+
+/// Where one cloud layer of a sky goes into the draw batch.
+pub struct CloudBatch<'a> {
+    /// How many vertices the batch already holds (indexes count from it).
+    pub first: u32,
+    /// Free vertex room left in the batch; reaching it is an error.
+    pub room: usize,
+    /// Four floats per position; the fourth is never written.
+    pub positions: &'a mut [[f32; 4]],
+    pub st: &'a mut [[f32; 2]],
+    pub indexes: &'a mut [u16],
+}
+
+impl SkyReach {
+    /// Puts one cloud layer, as seen from `eye`, into `batch`: every grid
+    /// position of the covered part of the five upper sides (never the
+    /// bottom) on the sky box of a view reaching `z_far`, with its cloud
+    /// coordinate. Only the first layer adds indexes (`with_indexes`): the
+    /// later layers are passes over the same triangles. Gives how many
+    /// vertices and indexes went in.
+    pub fn clouds(
+        &mut self,
+        coords: &CloudCoords,
+        eye: Vec3,
+        z_far: f32,
+        with_indexes: bool,
+        batch: &mut CloudBatch<'_>,
+    ) -> Result<(usize, usize), BatchFull> {
+        let spans: [Option<GridSpan>; 5] = core::array::from_fn(|side| self.grid(side));
+        let vertices: usize = spans.iter().flatten().map(|g| g.width() * g.height()).sum();
+        let indexes: usize = if with_indexes {
+            spans
+                .iter()
+                .flatten()
+                .map(|g| 6 * (g.width() - 1) * (g.height() - 1))
+                .sum()
+        } else {
+            0
+        };
+        if vertices > 0 && vertices >= batch.room
+            || vertices > batch.positions.len().min(batch.st.len())
+            || indexes > batch.indexes.len()
+        {
+            return Err(BatchFull);
+        }
+        let (mut v, mut n) = (0usize, 0usize);
+        let step = HALF as f32;
+        for (side, span) in spans.iter().enumerate() {
+            let Some(span) = span else { continue };
+            let start = batch.first + v as u32;
+            for t in span.t[0]..=span.t[1] {
+                for s in span.s[0]..=span.s[1] {
+                    let p = SkyPoint::at(side, s as f32 / step, t as f32 / step, z_far, (0.0, 1.0));
+                    let at = batch.positions[v].as_mut_slice();
+                    at[..3]
+                        .copy_from_slice(&core::array::from_fn::<f32, 3, _>(|j| p.xyz[j] + eye[j]));
+                    batch.st[v] = coords[side][(t + HALF) as usize][(s + HALF) as usize];
+                    v += 1;
+                }
+            }
+            if !with_indexes {
+                continue;
+            }
+            let w = span.width() as u32;
+            let corner = |s: usize, t: usize| (start + s as u32 + t as u32 * w) as u16;
+            for t in 0..span.height() - 1 {
+                for s in 0..span.width() - 1 {
+                    let quad = [
+                        corner(s, t),
+                        corner(s, t + 1),
+                        corner(s + 1, t),
+                        corner(s, t + 1),
+                        corner(s + 1, t + 1),
+                        corner(s + 1, t),
+                    ];
+                    batch.indexes[n..n + 6].copy_from_slice(&quad);
+                    n += 6;
+                }
+            }
+        }
+        Ok((v, n))
+    }
+}
