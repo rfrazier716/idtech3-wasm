@@ -906,6 +906,14 @@ in the native oracle build. Oracle
 differences. Limit: the pack's scenes do not use noise deforms, so the wiring is
 only exercised by the smoke, the seeded demo and renderer scenes (unchanged).
 
+Draw order (attempt `2026-12-22-claude-sonnet-b70c5b`): `R_RadixSort` (`tr_main.c`,
+the order surfaces of a view are drawn in) is answered by `render::draw_order`, a
+stable sort on the packed sort key, through `idt3_rs_draw_order`
+(`binder/src/order.rs`). The scratch table and four byte passes are gone from the
+product; the C stays as the reference under `IDT3_C_ORDER`. Oracle
+[harness/oracles/draw-order/](../harness/oracles/draw-order/README.md) cuts the C text out of
+`tr_main.c`: 6,000 lists, 0 differences; 6 faults caught.
+
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 
 What a definition means (`ParseShader`, and `FinishShader` up to its choice of

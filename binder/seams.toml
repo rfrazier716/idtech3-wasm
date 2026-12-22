@@ -1411,3 +1411,10 @@ direction = "c-to-rust"
 callers = ["engine/code/renderercommon/tr_noise.c (R_NoiseGet4f)"]
 pointers = [{ name = "field", owner = "Rust; C keeps it opaque in tr_noise.c", lifetime = "idt3_rs_noise_free" }]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_draw_order"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_SortDrawSurfs)"]
+pointers = [{ name = "surfs", owner = "C caller", lifetime = "call; reordered in place" }]
+removed_by = "6 Renderer, single cutover"

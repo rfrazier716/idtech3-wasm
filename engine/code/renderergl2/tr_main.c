@@ -1441,6 +1441,15 @@ DRAWSURF SORTING
 ==========================================================================================
 */
 
+#if defined( __wasm__ ) && !defined( IDT3_C_ORDER )
+// idtech3-wasm: the order of drawing is rust/render's (binder/src/order.rs): by sort key, equal keys
+// keep their order. The radix sort below stays as the reference (IDT3_C_ORDER, harness/oracles/draw-order).
+void idt3_rs_draw_order( void *surfs, int count );
+static void R_RadixSort( drawSurf_t *source, int size )
+{
+	idt3_rs_draw_order( source, size );
+}
+#else
 /*
 ===============
 R_Radix
@@ -1491,6 +1500,7 @@ static void R_RadixSort( drawSurf_t *source, int size )
   R_Radix( 0, size, scratch, source );
 #endif //Q3_LITTLE_ENDIAN
 }
+#endif
 
 //==========================================================================================
 
