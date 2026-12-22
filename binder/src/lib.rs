@@ -24,6 +24,7 @@ mod noise;
 mod order;
 mod rig;
 mod sight;
+mod sprite;
 mod tangent;
 mod vfs;
 

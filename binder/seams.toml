@@ -1481,6 +1481,31 @@ pointers = [
 removed_by = "6 Renderer, single cutover"
 
 [[seam]]
+symbol = "idt3_rs_autosprite"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (AutospriteDeform)"]
+pointers = [
+    { name = "view", owner = "C (backEnd.viewParms.or.axis, 9 floats)", lifetime = "call" },
+    { name = "entity", owner = "C (backEnd.or.axis, 9 floats, or null for the world)", lifetime = "call" },
+    { name = "stretched", owner = "C (backEnd.currentEntity->e.axis[0], or null)", lifetime = "call" },
+    { name = "xyz", owner = "C (tess.xyz, count vec4)", lifetime = "call" },
+    { name = "out", owner = "C (static frames in AutospriteDeform, 9 floats per quad)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_autosprite2"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (Autosprite2Deform)"]
+pointers = [
+    { name = "view", owner = "C (backEnd.viewParms.or.axis, 9 floats)", lifetime = "call" },
+    { name = "entity", owner = "C (backEnd.or.axis, 9 floats, or null for the world)", lifetime = "call" },
+    { name = "xyz", owner = "C (tess.xyz, count vec4)", lifetime = "call" },
+    { name = "indexes", owner = "C (tess.indexes, 6 per quad)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
 symbol = "idt3_rs_picture_axes"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_main.c (R_CalcTexDirs)"]
