@@ -7,6 +7,7 @@
 //! (the last float is never touched), and for pivoting the six triangle corners
 //! that draw the quad. Arithmetic keeps the precision of the C it answers to.
 
+use crate::batch::Quad;
 use crate::vector::{Vec3, cross, dot, minus, plus, square_root, times};
 
 /// The viewer as a sprite batch sees it, in the batch's own space.
@@ -138,6 +139,56 @@ impl Viewer {
         let triangles = indexes.as_chunks::<6>().0;
         for (n, (quad, corners)) in quads.zip(triangles).enumerate() {
             self.pivot(quad, 4 * n as u32, corners);
+        }
+    }
+}
+
+/// A sprite entity (an explosion puff, a smoke ball, a flash): a square of
+/// half width `radius` about `centre` that always faces the viewer, turned
+/// `rotation` degrees in the view plane, tinted by a byte color.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Billboard {
+    pub centre: Vec3,
+    pub radius: f32,
+    pub rotation: f32,
+    pub tint: [u8; 4],
+}
+
+impl Viewer {
+    /// The quad `billboard` becomes for this viewer: the whole picture,
+    /// one color. `sine_cosine` answers for an angle in radians (the
+    /// platform's double precision functions, so the corners round as the
+    /// renderer's do); it is not asked for an unturned sprite.
+    pub fn billboard(
+        &self,
+        billboard: &Billboard,
+        sine_cosine: impl Fn(f64) -> (f64, f64),
+    ) -> Quad {
+        let radius = billboard.radius;
+        let (mut left, up) = if billboard.rotation == 0.0 {
+            (times(self.left, radius), times(self.up, radius))
+        } else {
+            // Radians are rounded to single precision before the turn, and
+            // so are its sine and cosine.
+            let angle = (core::f64::consts::PI * f64::from(billboard.rotation) / 180.0) as f32;
+            let (s, c) = sine_cosine(f64::from(angle));
+            let (s, c) = (s as f32, c as f32);
+            (
+                plus(times(self.left, c * radius), times(self.up, -s * radius)),
+                plus(times(self.up, c * radius), times(self.left, s * radius)),
+            )
+        };
+        if self.mirrored {
+            // Subtracted from zero, so a zero stays positive.
+            left = minus([0.0; 3], left);
+        }
+        Quad {
+            origin: billboard.centre,
+            left,
+            up,
+            color: billboard.tint.map(|b| f32::from(b) * (1.0 / 255.0)),
+            st: [[0.0, 0.0], [1.0, 1.0]],
+            facing: self.forward,
         }
     }
 }
