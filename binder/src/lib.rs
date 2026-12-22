@@ -11,6 +11,7 @@ mod collision;
 mod cull;
 mod decal;
 mod detail;
+mod frustum;
 mod guest;
 mod heap;
 mod image;
