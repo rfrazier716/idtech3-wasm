@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_local.h"
 
+#if !defined( __wasm__ ) || defined( IDT3_C_LOD ) // idtech3-wasm: reference only; rust/render answers R_ComputeLOD (binder/src/detail.rs)
 static float ProjectRadius( float r, vec3_t location )
 {
 	float pr;
@@ -69,6 +70,7 @@ static float ProjectRadius( float r, vec3_t location )
 
 	return pr;
 }
+#endif
 
 /*
 =============
@@ -200,6 +202,27 @@ R_ComputeLOD
 
 =================
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_LOD )
+// idtech3-wasm: which level of detail is rust/render's (render::Detail, binder/src/detail.rs);
+// C picks the frame's bounds. The C below stays as the reference (IDT3_C_LOD, harness/oracles/model-detail).
+int idt3_rs_model_detail( int levels, float scale, int bias, const float *bounds, const float *at,
+	const float *eye, const float *forward, const float *projection );
+int R_ComputeLOD( trRefEntity_t *ent ) {
+	const float *bounds = NULL;
+
+	if ( tr.currentModel->numLods >= 2 ) {
+		if ( tr.currentModel->type == MOD_MDR ) {
+			mdrHeader_t *mdr = (mdrHeader_t *) tr.currentModel->modelData;
+			int frameSize = (size_t) (&((mdrFrame_t *)0)->bones[mdr->numBones]);
+			bounds = ((mdrFrame_t *) ((byte *) mdr + mdr->ofsFrames + frameSize * ent->e.frame))->bounds[0];
+		} else {
+			bounds = tr.currentModel->mdv[0]->frames[ ent->e.frame ].bounds[0];
+		}
+	}
+	return idt3_rs_model_detail( tr.currentModel->numLods, r_lodscale->value, r_lodbias->integer, bounds,
+		ent->e.origin, tr.viewParms.or.origin, tr.viewParms.or.axis[0], tr.viewParms.projectionMatrix );
+}
+#else
 int R_ComputeLOD( trRefEntity_t *ent ) {
 	float radius;
 	float flod, lodscale;
@@ -273,6 +296,7 @@ int R_ComputeLOD( trRefEntity_t *ent ) {
 
 	return lod;
 }
+#endif
 
 /*
 =================

@@ -914,6 +914,16 @@ product; the C stays as the reference under `IDT3_C_ORDER`. Oracle
 [harness/oracles/draw-order/](../harness/oracles/draw-order/README.md) cuts the C text out of
 `tr_main.c`: 6,000 lists, 0 differences; 6 faults caught.
 
+Level of detail (attempt `2026-12-22-claude-opus-21a515`): `R_ComputeLOD`
+(`tr_mesh.c`, which of an MD3 or MDR model's levels is drawn, from the size of
+the frame's ball on screen, `r_lodscale` and `r_lodbias`) is answered by
+`render::Detail` through `idt3_rs_model_detail` (`binder/src/detail.rs`); C only
+picks the frame's bounds. `ProjectRadius` and the C body stay as the reference
+under `IDT3_C_LOD`. Oracle
+[harness/oracles/model-detail/](../harness/oracles/model-detail/README.md), built
+with emcc so rounding is the Wasm `lrintf`: 200,000 cases, 0 differences; a
+library that always answers 0 and 11 faults caught.
+
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 
 What a definition means (`ParseShader`, and `FinishShader` up to its choice of
