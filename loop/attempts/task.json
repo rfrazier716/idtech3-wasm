@@ -1,0 +1,11 @@
+{"title": "Flare sight: whether a flare point is wanted and where it lands (RB_AddFlare)",
+ "behavior": "Renderer: flare placement (facing test, clip/window projection, fade) answered by rust/render",
+ "rationale": "Top hot legacy functions (huffman, COM_ParseExt, VM interpreter) are either already retired or sit in entangled behaviors without a ready seam; renderer slices are the active substitution front. RB_AddFlare runs per light surface per frame with a self-contained decision (facing test, 4x4 transforms, window rounding) and a clean seam with plain float arrays, so it is a narrow, bit-exact-checkable behavior. Small expected share of baseline instructions.",
+ "check": "harness/checks/flare-sight: 200,000 random views bit for bit against the C R_FlareSighting, stub and 8 faults caught; the seeded demo rarely adds flares.",
+ "predicted_progress_delta_pct": 0.02,
+ "review": {
+  "observable": "Which light flares appear and at which pixel, with what fade; a guest sees coronas on lamps appear/disappear at screen edges and when turned away.",
+  "c_structures": "The C chain of R_TransformModelToClip/R_TransformClipToWindow into vec4 temporaries and early returns is replaced by one decision (render::sight) returning an optional Sighting struct; the flare list stays in C.",
+  "quirks": "Kept: NaN clip passes the off-screen test, window rounding via double +0.5 truncation, zero normal means no facing test, fast inverse root normalize; covered by flare-sight (NaN/inf/zero cases bit for bit).",
+  "retired_c": "None; RB_AddFlare's sighting body stays in tr_flares.c under IDT3_C_FLARE as the reference (the helpers are still used elsewhere)."
+ }}

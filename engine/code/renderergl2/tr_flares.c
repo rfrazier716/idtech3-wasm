@@ -120,21 +120,31 @@ void R_ClearFlares( void ) {
 }
 
 
+#if defined( __wasm__ ) && !defined( IDT3_C_FLARE ) // idtech3-wasm
+int idt3_rs_flare_sight( const float *point, const float *normal, const float *origin, const float *model,
+	const float *projection, const int *viewport, float *out );
+#endif
+
 /*
 ==================
-RB_AddFlare
+R_FlareSighting
 
-This is called at surface tesselation time
+Whether a flare point is wanted this frame (it faces the viewer and is on the
+screen) and, if so: out = window x, window y (viewport offset included),
+eye depth, fade.
 ==================
 */
-void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t normal ) {
+static qboolean R_FlareSighting( vec3_t point, vec3_t normal, float *out ) {
+#if defined( __wasm__ ) && !defined( IDT3_C_FLARE ) // idtech3-wasm
+	// idtech3-wasm: rust/render decides (render::sight, binder/src/flare.rs).
+	// The C below stays as the reference (IDT3_C_FLARE, harness/checks/flare-sight).
+	return idt3_rs_flare_sight( point, normal, backEnd.viewParms.or.origin, backEnd.or.modelMatrix,
+		backEnd.viewParms.projectionMatrix, &backEnd.viewParms.viewportX, out ) != 0;
+#else
 	int				i;
-	flare_t			*f;
 	vec3_t			local;
 	float			d = 1;
 	vec4_t			eye, clip, normalized, window;
-
-	backEnd.pc.c_flareAdds++;
 
 	if(normal && (normal[0] || normal[1] || normal[2]))
 	{
@@ -144,7 +154,7 @@ void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t 
 
 		// If the viewer is behind the flare don't add it.
 		if(d < 0)
-			return;
+			return qfalse;
 	}
 
 	// if the point is off the screen, don't bother adding it
@@ -155,7 +165,7 @@ void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t 
 	// check to see if the point is completely off screen
 	for ( i = 0 ; i < 3 ; i++ ) {
 		if ( clip[i] >= clip[3] || clip[i] <= -clip[3] ) {
-			return;
+			return qfalse;
 		}
 	}
 
@@ -163,7 +173,32 @@ void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t 
 
 	if ( window[0] < 0 || window[0] >= backEnd.viewParms.viewportWidth
 		|| window[1] < 0 || window[1] >= backEnd.viewParms.viewportHeight ) {
-		return;	// shouldn't happen, since we check the clip[] above, except for FP rounding
+		return qfalse;	// shouldn't happen, since we check the clip[] above, except for FP rounding
+	}
+
+	out[0] = backEnd.viewParms.viewportX + window[0];
+	out[1] = backEnd.viewParms.viewportY + window[1];
+	out[2] = eye[2];
+	out[3] = d;
+	return qtrue;
+#endif
+}
+
+/*
+==================
+RB_AddFlare
+
+This is called at surface tesselation time
+==================
+*/
+void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t normal ) {
+	flare_t			*f;
+	float			sighting[4];
+
+	backEnd.pc.c_flareAdds++;
+
+	if ( !R_FlareSighting( point, normal, sighting ) ) {
+		return;
 	}
 
 	// see if a flare with a matching surface, scene, and view exists
@@ -204,13 +239,13 @@ void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t 
 
 	// fade the intensity of the flare down as the
 	// light surface turns away from the viewer
-	VectorScale( f->color, d, f->color ); 
+	VectorScale( f->color, sighting[3], f->color ); 
 
 	// save info needed to test
-	f->windowX = backEnd.viewParms.viewportX + window[0];
-	f->windowY = backEnd.viewParms.viewportY + window[1];
+	f->windowX = sighting[0];
+	f->windowY = sighting[1];
 
-	f->eyeZ = eye[2];
+	f->eyeZ = sighting[2];
 }
 
 /*
