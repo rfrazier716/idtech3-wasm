@@ -9,6 +9,7 @@ extern crate alloc;
 mod audio;
 mod batch;
 mod collision;
+mod cubeface;
 mod cull;
 mod decal;
 mod deform;

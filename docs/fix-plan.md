@@ -1220,3 +1220,5 @@ the viewer, the point is inside the picture) and its window position, eye depth 
 `idt3_rs_flare_sight` (`binder/src/flare.rs`). The C body stays under `IDT3_C_FLARE`. Check
 [harness/checks/flare-sight/](../harness/checks/flare-sight/README.md): 200,000 views bit for bit, 0
 differences; a stub library and 8 faults caught.
+
+Cube faces (6.x, 2026-12-22). Which way each side of a cube map looks, for light cube maps and probes (`CubeFaceAxes` in `tr_main.c`) is answered by `render::cube_face` through `idt3_rs_cube_face`. The C table stays under `IDT3_C_CUBEFACE`. Check: [harness/checks/cube-face/](../harness/checks/cube-face/README.md), sides -8 to 15 bit for bit, 6 faults and a do-nothing library caught.

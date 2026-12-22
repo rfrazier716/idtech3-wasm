@@ -220,6 +220,41 @@ pub fn far_clip(bounds: [Vec3; 2], eye: Vec3, sqrt: impl Fn(f32) -> f32) -> f32 
     sqrt(farthest)
 }
 
+/// The way each side of a cube map looks: forward, then the two directions
+/// that become right and up in the picture. Light cube maps and probes use
+/// the same six, in the order -X, +X, -Y, +Y, -Z, +Z. A side that is not one
+/// of them has none.
+pub fn cube_face(side: i32) -> Option<[Vec3; 3]> {
+    Some(match side {
+        0 => [[-1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
+        1 => [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
+        2 => [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
+        3 => [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        4 => [[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        5 => [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod cube_face_tests {
+    use super::cube_face;
+
+    #[test]
+    fn six_sides_look_along_their_own_axis_and_others_have_none() {
+        let looks: [_; 6] = core::array::from_fn(|s| cube_face(s as i32).unwrap()[0]);
+        for axis in 0..3 {
+            assert!(looks.contains(&core::array::from_fn(|i| if i == axis { 1.0 } else { 0.0 })));
+            assert!(looks.contains(&core::array::from_fn(|i| if i == axis {
+                -1.0
+            } else {
+                0.0
+            })));
+        }
+        assert!(cube_face(-1).is_none() && cube_face(6).is_none());
+    }
+}
+
 #[cfg(test)]
 mod far_clip_tests {
     use super::far_clip;
