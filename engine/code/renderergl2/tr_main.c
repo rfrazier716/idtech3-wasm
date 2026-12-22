@@ -1102,6 +1102,15 @@ void R_PlaneForSurface (surfaceType_t *surfType, cplane_t *plane) {
 	}
 }
 
+#if defined( __wasm__ ) && !defined( IDT3_C_PORTAL ) // idtech3-wasm
+typedef struct {
+	float origin[3], farOrigin[3], axes[9];
+	int spins, speed, turn;
+} idt3_portal_beacon_t;
+typedef struct { float surface[12], camera[12], seesFrom[3]; } idt3_portal_through_t;
+int idt3_rs_portal_view( const float *first, const float *moved, const idt3_portal_beacon_t *beacons,
+	int count, int time, idt3_portal_through_t *out );
+#endif
 /*
 =================
 R_GetPortalOrientation
@@ -1143,6 +1152,43 @@ qboolean R_GetPortalOrientations( drawSurf_t *drawSurf, int entityNum,
 		plane = originalPlane;
 	}
 
+#if defined( __wasm__ ) && !defined( IDT3_C_PORTAL ) // idtech3-wasm: rust/render finds the portal entity and the camera
+	{
+		static idt3_portal_beacon_t beacons[MAX_REFENTITIES];
+		idt3_portal_through_t through;
+		float first[4], moved[4];
+		int n = 0, status;
+
+		VectorCopy( originalPlane.normal, first );
+		first[3] = originalPlane.dist;
+		VectorCopy( plane.normal, moved );
+		moved[3] = plane.dist;
+		for ( i = 0 ; i < tr.refdef.num_entities ; i++ ) {
+			e = &tr.refdef.entities[i];
+			if ( e->e.reType != RT_PORTALSURFACE ) {
+				continue;
+			}
+			VectorCopy( e->e.origin, beacons[n].origin );
+			VectorCopy( e->e.oldorigin, beacons[n].farOrigin );
+			Com_Memcpy( beacons[n].axes, e->e.axis, sizeof( beacons[n].axes ) );
+			beacons[n].spins = e->e.oldframe;
+			beacons[n].speed = e->e.frame;
+			beacons[n].turn = e->e.skinNum;
+			n++;
+		}
+		status = idt3_rs_portal_view( first, moved, beacons, n, tr.refdef.time, &through );
+		VectorCopy( through.surface + 0, surface->origin );
+		Com_Memcpy( surface->axis, through.surface + 3, sizeof( surface->axis ) );
+		if ( status == 0 ) {
+			return qfalse;
+		}
+		VectorCopy( through.seesFrom, pvsOrigin );
+		VectorCopy( through.camera + 0, camera->origin );
+		Com_Memcpy( camera->axis, through.camera + 3, sizeof( camera->axis ) );
+		*mirror = status == 2;
+		return qtrue;
+	}
+#endif
 	VectorCopy( plane.normal, surface->axis[0] );
 	PerpendicularVector( surface->axis[1], surface->axis[0] );
 	CrossProduct( surface->axis[0], surface->axis[1], surface->axis[2] );

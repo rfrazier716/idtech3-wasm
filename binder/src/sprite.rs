@@ -82,8 +82,8 @@ pub unsafe extern "C" fn idt3_rs_autosprite2(
 
 unsafe extern "C" {
     // The platform's (musl in the product), as RB_SurfaceSprite's were.
-    safe fn sin(x: f64) -> f64;
-    safe fn cos(x: f64) -> f64;
+    pub(crate) safe fn sin(x: f64) -> f64;
+    pub(crate) safe fn cos(x: f64) -> f64;
 }
 
 /// Writes to `out` the quad a sprite entity becomes for the viewer: centre

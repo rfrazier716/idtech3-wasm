@@ -26,6 +26,7 @@ mod motion;
 mod noise;
 mod order;
 mod placement;
+mod portal;
 mod projection;
 mod rig;
 mod sky;
@@ -52,6 +53,7 @@ pub use motion::{Motion, TABLE_SIZE, Table, Wave};
 pub use noise::Noise;
 pub use order::{draw_order, draw_positions};
 pub use placement::{Camera, Entity, Seat, multiply};
+pub use portal::{Beacon, Flat, Stance, Through, Trig, look_through, perpendicular, turned};
 pub use projection::{PortalPlane, Reach, set_depth, set_sides};
 pub use rig::Rig;
 pub use sky::{
