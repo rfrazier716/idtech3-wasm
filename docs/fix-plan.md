@@ -1161,3 +1161,12 @@ Do not write abstraction layers in anticipation of any of these. (P7)
 | Bot redesign? | Same AAS data and semantics | Statistics that reliably tell good bots from broken ones |
 | Physics engine? | None | A plan.md Phase 3 pack with a concrete trap design |
 | Per-field state tolerances? | Exact on the same target | Measured C-versus-Rust differences |
+
+Entity placement (attempt `2026-12-22-claude-sonnet-8ab7e9`): `R_RotateForEntity`
+(`tr_main.c`, the model-to-world and model-to-eye matrices of an entity and where the
+viewer stands in its space) is answered by `render::Entity::seen_from` through
+`idt3_rs_entity_seat` (`binder/src/placement.rs`); C copies position and axes and keeps
+sprites. The C body stays under `IDT3_C_PLACEMENT`. Check
+[harness/checks/entity-placement/](../harness/checks/entity-placement/README.md):
+200,000 cases bit for bit, 0 differences; a library that places everything at the
+origin and 10 faults caught. Renderer scenes: 55 of 55 match.

@@ -1447,6 +1447,18 @@ pointers = [
 removed_by = "6 Renderer, single cutover"
 
 [[seam]]
+symbol = "idt3_rs_entity_seat"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_RotateForEntity)"]
+pointers = [
+  { name = "origin, axes", owner = "C caller (orientationr_t, copied from the entity)", lifetime = "call; read only" },
+  { name = "world_to_eye", owner = "C caller (viewParms)", lifetime = "call; read only" },
+  { name = "eye", owner = "C caller (viewParms)", lifetime = "call; read only" },
+  { name = "to_eye, to_world, viewer", owner = "C caller (orientationr_t)", lifetime = "call; written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
 symbol = "idt3_rs_texmotion"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcScrollTexMatrix, RB_CalcScaleTexMatrix, RB_CalcStretchTexMatrix, RB_CalcTransformTexMatrix, RB_CalcRotateTexMatrix)"]

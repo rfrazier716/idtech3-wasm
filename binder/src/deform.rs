@@ -35,10 +35,7 @@ pub unsafe extern "C" fn idt3_rs_deform(
         frequency: p[3],
     };
     let deform = match kind {
-        WAVE => Deform::Wave {
-            wave,
-            spread: p[4],
-        },
+        WAVE => Deform::Wave { wave, spread: p[4] },
         BULGE => Deform::Bulge {
             width: p[5],
             height: p[6],
