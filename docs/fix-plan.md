@@ -906,6 +906,16 @@ in the native oracle build. Oracle
 differences. Limit: the pack's scenes do not use noise deforms, so the wiring is
 only exercised by the smoke, the seeded demo and renderer scenes (unchanged).
 
+Texture motion (attempt `2026-12-22-claude-sonnet-46f333`): the `tcMod` matrices
+of `tr_shade_calc.c` (`RB_CalcScrollTexMatrix`, `RB_CalcScaleTexMatrix`,
+`RB_CalcStretchTexMatrix`, `RB_CalcTransformTexMatrix`, `RB_CalcRotateTexMatrix`)
+are answered by `render::Motion` through `idt3_rs_texmotion`
+(`binder/src/motion.rs`); the function tables stay in C and are passed in. The C
+bodies stay as the reference under `IDT3_C_MOTION` and in the native oracle.
+Oracle [harness/oracles/texture-motion/](../harness/oracles/texture-motion/README.md),
+3 x 100,000 cases bit for bit, 0 differences; a library that does nothing and 6
+faults caught. Turbulent factors and entity scroll stay in C.
+
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 
 What a definition means (`ParseShader`, and `FinishShader` up to its choice of
