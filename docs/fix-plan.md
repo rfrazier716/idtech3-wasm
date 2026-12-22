@@ -964,6 +964,16 @@ answered by `render::Wave::{raw, alpha, glow}` through `idt3_rs_wave`
 0 differences; 7 faults and a stub caught. Noise branch and per-vertex deform
 waves stay in C.
 
+Door lights (attempt `2026-12-22-claude-opus-249c7a`): which dynamic lights may
+reach a door or platform (`R_DlightBmodel`, `tr_light.c`), and where the lights
+are in a moved body's space (`R_TransformDlights`, also called by the back end
+for every lit entity and the world), are answered by `render::Placement` and
+`render::lamps_near_box` through `idt3_rs_lights_place` and
+`idt3_rs_lights_near_box` (`binder/src/light.rs`); C only writes the bits into
+the door's surfaces. The C bodies stay under `IDT3_C_LIGHTING`. Check
+[harness/checks/door-lights/](../harness/checks/door-lights/README.md), 100,000
+cases, 0 differences; a library that does nothing and 9 faults caught.
+
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 
 What a definition means (`ParseShader`, and `FinishShader` up to its choice of

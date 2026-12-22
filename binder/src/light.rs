@@ -4,7 +4,7 @@ use alloc::boxed::Box;
 use core::mem::offset_of;
 use core::{array, ptr, slice};
 
-use render::{Lamp, Light, LightGrid, Sample, Spacing, Vec3};
+use render::{Lamp, Light, LightGrid, Placement, Sample, Spacing, Vec3, lamps_near_box};
 
 /// `idt3_light_layout_t`
 #[repr(C)]
@@ -23,13 +23,16 @@ pub struct DynamicLight {
     origin: Vec3,
     color: Vec3,
     radius: f32,
-    _drawing: [u32; 4],
+    /// `origin` in the space of the body being drawn.
+    transformed: Vec3,
+    _additive: i32,
 }
 
 // Asserted in tr_light_rust.h as well. (`idt3_light_t` is a `Light`.)
 const _: () = assert!(size_of::<Layout>() == 48 && offset_of!(Layout, sines) == 44);
 const _: () = assert!(size_of::<Light>() == 36 && offset_of!(Light, toward) == 24);
 const _: () = assert!(size_of::<DynamicLight>() == 44 && offset_of!(DynamicLight, radius) == 24);
+const _: () = assert!(offset_of!(DynamicLight, transformed) == 28);
 
 /// NULL if there are no samples.
 ///
@@ -124,4 +127,65 @@ pub unsafe extern "C" fn idt3_rs_light_add_lamps(
         }
     });
     unsafe { light.write((*light).with_lamps(least, *point, lamps)) };
+}
+
+/// Puts the place of each of `count` lamps, in the space of the body at
+/// `origin` turned by `axis`, into its `transformed`.
+///
+/// # Safety
+/// `lamps` has `count` writable lamps; `origin` 3 and `axis` 9 floats can be read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_lights_place(
+    lamps: *mut DynamicLight,
+    count: i32,
+    origin: *const Vec3,
+    axis: *const [Vec3; 3],
+) {
+    let lamps = unsafe { lamps_of(lamps, count) };
+    let body = unsafe { placement(origin, axis) };
+    for lamp in lamps {
+        lamp.transformed = body.local(lamp.origin);
+    }
+}
+
+/// Places the lamps as [`idt3_rs_lights_place`] does, then answers which of
+/// them may reach `bounds` (least, then most corner, in the body's space):
+/// one bit per lamp.
+///
+/// # Safety
+/// As `idt3_rs_lights_place`, and `bounds` has 6 floats that can be read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_lights_near_box(
+    lamps: *mut DynamicLight,
+    count: i32,
+    origin: *const Vec3,
+    axis: *const [Vec3; 3],
+    bounds: *const [Vec3; 2],
+) -> u32 {
+    unsafe { idt3_rs_lights_place(lamps, count, origin, axis) };
+    let lamps = unsafe { lamps_of(lamps, count) };
+    lamps_near_box(
+        unsafe { *bounds },
+        lamps.iter().map(|lamp| (lamp.transformed, lamp.radius)),
+    )
+}
+
+/// # Safety
+/// `lamps` has `count` writable lamps, or `count` is not above zero.
+unsafe fn lamps_of<'a>(lamps: *mut DynamicLight, count: i32) -> &'a mut [DynamicLight] {
+    match usize::try_from(count) {
+        Ok(count) if count > 0 => unsafe { slice::from_raw_parts_mut(lamps, count) },
+        _ => &mut [],
+    }
+}
+
+/// # Safety
+/// `origin` 3 and `axis` 9 floats can be read.
+unsafe fn placement(origin: *const Vec3, axis: *const [Vec3; 3]) -> Placement {
+    unsafe {
+        Placement {
+            origin: *origin,
+            axis: *axis,
+        }
+    }
 }

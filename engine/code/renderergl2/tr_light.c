@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // never calculate a range less than this to prevent huge light numbers
 
 
+#ifdef IDT3_C_LIGHTING // idtech3-wasm: dynamic lights near doors are in rust/render (tr_light_rust.c)
 /*
 ===============
 R_TransformDlights
@@ -107,6 +108,7 @@ void R_DlightBmodel( bmodel_t *bmodel ) {
 		}
 	}
 }
+#endif // IDT3_C_LIGHTING
 
 
 /*

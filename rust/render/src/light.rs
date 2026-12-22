@@ -192,6 +192,38 @@ impl Light {
     }
 }
 
+/// Where a moved and turned body is: the start of its own space and its axes.
+#[derive(Clone, Copy, Debug)]
+pub struct Placement {
+    pub origin: Vec3,
+    pub axis: [Vec3; 3],
+}
+
+impl Placement {
+    /// A point of the world, in the body's own space.
+    pub fn local(&self, point: Vec3) -> Vec3 {
+        let way = minus(point, self.origin);
+        self.axis.map(|axis| dot(way, axis))
+    }
+}
+
+/// Which dynamic lights may reach a box of a body's own space, one bit per
+/// light in order. A light is given by its place in that space and its reach;
+/// it counts unless it is farther than its reach from the box along some
+/// axis, so a light whose place is not a number counts. Only the first 32
+/// lights have a bit.
+pub fn lamps_near_box(bounds: [Vec3; 2], lamps: impl Iterator<Item = (Vec3, f32)>) -> u32 {
+    let [least, most] = bounds;
+    lamps
+        .take(32)
+        .enumerate()
+        .filter(|&(_, (at, reach))| {
+            let beyond = |gap: f32| gap > reach;
+            !(0..3).any(|j| beyond(at[j] - most[j]) || beyond(least[j] - at[j]))
+        })
+        .fold(0, |bits, (i, _)| bits | 1 << i)
+}
+
 /// No part above 255, in the same hue.
 fn dimmed(color: Vec3) -> Vec3 {
     let most = color

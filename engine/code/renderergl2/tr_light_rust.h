@@ -33,6 +33,7 @@ _Static_assert( sizeof( idt3_light_t ) == 36, "mirrored in light.rs" );
 _Static_assert( offsetof( idt3_light_t, toward ) == 24, "mirrored in light.rs" );
 _Static_assert( sizeof( dlight_t ) == 44, "mirrored in light.rs" );
 _Static_assert( offsetof( dlight_t, radius ) == 24, "mirrored in light.rs" );
+_Static_assert( offsetof( dlight_t, transformed ) == 28, "mirrored in light.rs" );
 _Static_assert( FUNCTABLE_SIZE == 1024, "mirrored in light.rs" );
 #endif
 
@@ -46,5 +47,12 @@ void	idt3_rs_light_toward( const idt3_light_grid_t *grid, const float point[3], 
 // What the light becomes on an object, with a minimum and dynamic lights.
 void	idt3_rs_light_add_lamps( idt3_light_t *light, float least, const float point[3],
 			const dlight_t *lamps, uint32_t numLamps );
+// Puts the place of each lamp, in the space of the body at origin turned by
+// axis (3 x 3), into its transformed.
+void	idt3_rs_lights_place( dlight_t *lamps, int numLamps, const float origin[3], const float *axis );
+// The same, then one bit for each lamp that may reach bounds (least, then most
+// corner, in that space).
+uint32_t	idt3_rs_lights_near_box( dlight_t *lamps, int numLamps, const float origin[3],
+			const float *axis, const float *bounds );
 
 #endif
