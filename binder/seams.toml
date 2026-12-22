@@ -1532,6 +1532,18 @@ pointers = [
 removed_by = "6 Renderer, single cutover"
 
 [[seam]]
+symbol = "idt3_rs_lettering"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (DeformText)"]
+pointers = [
+    { name = "xyz", owner = "C (tess.xyz, first 4 vec4)", lifetime = "call" },
+    { name = "normal", owner = "C (stack, 3 floats unpacked from tess.normal[0])", lifetime = "call" },
+    { name = "text", owner = "C (backEnd.refdef.text[n], length bytes)", lifetime = "call" },
+    { name = "out", owner = "C (static glyph buffer, max entries)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
 symbol = "idt3_rs_picture_axes"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_main.c (R_CalcTexDirs)"]

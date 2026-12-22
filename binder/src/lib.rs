@@ -18,6 +18,7 @@ mod frustum;
 mod guest;
 mod heap;
 mod image;
+mod lettering;
 mod light;
 mod material;
 mod message;
