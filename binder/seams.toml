@@ -1352,3 +1352,31 @@ direction = "rust-to-c"
 callers = ["binder/src/heap.rs"]
 pointers = [{ name = "block", owner = "Rust", lifetime = "ends with this call" }]
 removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cull_box"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CullBox)"]
+pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_cull_local_box"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CullLocalBox)"]
+pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_cull_ball"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CullPointAndRadiusEx)"]
+pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_cull_local_ball"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CullLocalPointAndRadius)"]
+pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"

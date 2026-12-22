@@ -861,6 +861,25 @@ library that draws no doors and 10 of 15 faults caught. Limits: faults 1, 2,
 3, 6 and 8 of `door-visibility` (eye in world space, no turn, no move, far
 plane, `r_nocurves`) are not caught, too few random doors reach those tests.
 
+**6.10 Entity culling** (linked now, not part of the cutover)
+
+Whether a box or a ball is inside the view's pyramid: world boxes, boxes and
+balls in a model's space, and the result for an entity. Planes, a pose and
+bounds go in; In, Clip or Out comes out. `R_CullBox`, `R_CullLocalBox`,
+`R_CullPointAndRadiusEx` and `R_CullLocalPointAndRadius` in `tr_main.c` ask
+`rust/render/src/cull.rs` through `binder/src/cull.rs`; the C bodies stay as the
+reference (`IDT3_C_CULL`). The names stay in the product, so nothing is listed
+in `binder/retired.toml`; `BoxOnPlaneSide` is still used by `tr_marks.c` and
+`tr_world.c`. `R_CullModel` (`tr_mesh.c`), `R_CullMDR` and `R_CullIQM` still
+combine the answers in C.
+
+Evidence, 2026-12-22. Oracle:
+[harness/oracles/entity-culling/](../harness/oracles/entity-culling/README.md):
+200,000 random views, boxes and balls, 0 differences; a library that sees
+everything and 16 faults caught. Limit: the Rust box test treats every plane as
+non axial, which is what `R_SetupFrustum` sets; an axial `cplane_t` type would be
+read the same.
+
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 
 What a definition means (`ParseShader`, and `FinishShader` up to its choice of

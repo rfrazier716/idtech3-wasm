@@ -190,6 +190,7 @@ qboolean R_CalcTangentVectors(srfVert_t * dv[3])
 }
 
 
+#if defined( IDT3_C_CULL ) || defined( IDT3_C_WORLD ) // idtech3-wasm: reference only; rust/render answers these (tr_cull_rust.h); the all-C world oracles build with IDT3_C_WORLD
 /*
 =================
 R_CullLocalBox
@@ -382,6 +383,48 @@ int R_CullPointAndRadius( const vec3_t pt, float radius )
 {
 	return R_CullPointAndRadiusEx(pt, radius, tr.viewParms.frustum, (tr.viewParms.flags & VPF_FARPLANEFRUSTUM) ? 5 : 4);
 }
+
+#else // idtech3-wasm: whether a box or ball is in the view is in rust/render
+#include "tr_cull_rust.h"
+
+static int ViewPlanes( void ) {
+	return ( tr.viewParms.flags & VPF_FARPLANEFRUSTUM ) ? 5 : 4;
+}
+
+static idt3_pose_t Pose( void ) {
+	idt3_pose_t pose;
+
+	VectorCopy( tr.or.origin, pose.origin );
+	VectorCopy( tr.or.axis[0], pose.axis[0] );
+	VectorCopy( tr.or.axis[1], pose.axis[1] );
+	VectorCopy( tr.or.axis[2], pose.axis[2] );
+	return pose;
+}
+
+int R_CullLocalBox( vec3_t localBounds[2] ) {
+	const idt3_pose_t pose = Pose();
+
+	return idt3_rs_cull_local_box( tr.viewParms.frustum, ViewPlanes(), r_nocull->integer, &pose, (const vec3_t *)localBounds );
+}
+
+int R_CullBox( vec3_t worldBounds[2] ) {
+	return idt3_rs_cull_box( tr.viewParms.frustum, ViewPlanes(), (const vec3_t *)worldBounds );
+}
+
+int R_CullLocalPointAndRadius( const vec3_t pt, float radius ) {
+	const idt3_pose_t pose = Pose();
+
+	return idt3_rs_cull_local_ball( tr.viewParms.frustum, ViewPlanes(), r_nocull->integer, &pose, pt, radius );
+}
+
+int R_CullPointAndRadiusEx( const vec3_t pt, float radius, const cplane_t* frustum, int numPlanes ) {
+	return idt3_rs_cull_ball( frustum, numPlanes, r_nocull->integer, pt, radius );
+}
+
+int R_CullPointAndRadius( const vec3_t pt, float radius ) {
+	return R_CullPointAndRadiusEx( pt, radius, tr.viewParms.frustum, ViewPlanes() );
+}
+#endif // IDT3_C_CULL || IDT3_C_WORLD
 
 /*
 =================

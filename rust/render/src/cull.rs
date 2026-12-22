@@ -83,7 +83,8 @@ impl Frustum<'_> {
         if self.no_cull {
             return Cull::Clip;
         }
-        let mut world = [[f32::MAX; 3], [-f32::MAX; 3]];
+        // C's ClearBounds starts here, and a point beyond it does not widen the box.
+        let mut world = [[99999.0; 3], [-99999.0; 3]];
         for j in 0..8 {
             let corner = [
                 local[j & 1][0],
@@ -92,8 +93,12 @@ impl Frustum<'_> {
             ];
             let w = pose.to_world(corner);
             for i in 0..3 {
-                world[0][i] = world[0][i].min(w[i]);
-                world[1][i] = world[1][i].max(w[i]);
+                if w[i] < world[0][i] {
+                    world[0][i] = w[i];
+                }
+                if w[i] > world[1][i] {
+                    world[1][i] = w[i];
+                }
             }
         }
         self.world_box(world)
