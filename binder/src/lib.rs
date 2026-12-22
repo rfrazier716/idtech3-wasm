@@ -27,6 +27,7 @@ mod rig;
 mod sight;
 mod sprite;
 mod tangent;
+mod tokens;
 mod vfs;
 
 // Unwinding would run through C frames.

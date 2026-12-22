@@ -31,6 +31,10 @@ add_git_dependency(${SOURCE_DIR}/qcommon/common.c)
 # for builds without this (harness/checks/box-side).
 set_source_files_properties(${SOURCE_DIR}/qcommon/q_math.c
     PROPERTIES COMPILE_DEFINITIONS IDT3_RUST_BOXSIDE)
+# idtech3-wasm: COM_ParseExt asks rust/formats (binder/src/tokens.rs); q_shared.c
+# keeps its C as the reference for builds without this (harness/checks/token-parse).
+set_source_files_properties(${SOURCE_DIR}/qcommon/q_shared.c
+    PROPERTIES COMPILE_DEFINITIONS IDT3_RUST_PARSE)
 
 set(SYSTEM_SOURCES
     ${SOURCE_DIR}/sys/con_log.c

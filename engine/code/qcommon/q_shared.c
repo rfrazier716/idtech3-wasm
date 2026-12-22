@@ -372,6 +372,9 @@ string will be returned if the next token is
 a newline.
 ==============
 */
+#ifdef IDT3_RUST_PARSE // idtech3-wasm: unused when the tokenizer is Rust
+__attribute__(( unused ))
+#endif
 static char *SkipWhitespace( char *data, qboolean *hasNewLines ) {
 	int c;
 
@@ -458,6 +461,21 @@ int COM_Compress( char *data_p ) {
 	return out - data_p;
 }
 
+// idtech3-wasm: the tokenizer is answered by rust/formats through
+// binder/src/tokens.rs. C keeps the buffer and the line counters; the C body
+// below stays as the reference for builds without IDT3_RUST_PARSE (set for
+// the product in engine/cmake/shared_sources.cmake; checks build without it).
+#ifdef IDT3_RUST_PARSE
+const unsigned char *idt3_rs_parse_token( const unsigned char *data, int breaks, char *token,
+	int *lines, int *token_line );
+
+char *COM_ParseExt( char **data_p, qboolean allowLineBreaks )
+{
+	*data_p = (char *) idt3_rs_parse_token( (const unsigned char *) *data_p, allowLineBreaks != qfalse,
+		com_token, &com_lines, &com_tokenline );
+	return com_token;
+}
+#else
 char *COM_ParseExt( char **data_p, qboolean allowLineBreaks )
 {
 	int c = 0, len;
@@ -569,6 +587,7 @@ char *COM_ParseExt( char **data_p, qboolean allowLineBreaks )
 	*data_p = ( char * ) data;
 	return com_token;
 }
+#endif // idtech3-wasm: IDT3_RUST_PARSE
 
 /*
 ==================

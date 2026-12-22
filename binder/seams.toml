@@ -1553,3 +1553,15 @@ direction = "c-to-rust"
 callers = ["engine/code/qcommon/q_math.c (BoxOnPlaneSide)"]
 pointers = [{ name = "mins, maxs and plane", owner = "C caller", lifetime = "call" }]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_parse_token"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/q_shared.c (COM_ParseExt)"]
+pointers = [
+    { name = "data", owner = "C caller (NUL-terminated text, or null)", lifetime = "call" },
+    { name = "token", owner = "C (com_token, 1024 bytes)", lifetime = "call" },
+    { name = "lines", owner = "C (com_lines)", lifetime = "call" },
+    { name = "token_line", owner = "C (com_tokenline)", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
