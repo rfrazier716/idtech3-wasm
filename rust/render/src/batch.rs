@@ -174,6 +174,74 @@ impl Batch<'_> {
     }
 }
 
+/// One vertex of a model surface in one animation frame (the layout of the
+/// renderer's model vertex, read in place).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct MeshVertex {
+    pub position: [f32; 3],
+    pub normal: [i16; 4],
+    pub tangent: [i16; 4],
+}
+
+impl Batch<'_> {
+    /// Adds a model surface for one entity: the vertices of frame `new`, or
+    /// when `old` is given, blended towards it by `backlerp` (0 is `new`).
+    /// Writes position (not the fourth float), normal and tangent, the
+    /// picture coordinates `st`, and `indexes` rebased by `first`; lightmap
+    /// coordinates, color and light direction keep stale values. Blended
+    /// normals lose their fourth component (0), blended tangents keep the
+    /// new frame's (the handedness); every blended short truncates toward
+    /// zero.
+    pub fn mesh(
+        &mut self,
+        new: &[MeshVertex],
+        old: Option<&[MeshVertex]>,
+        backlerp: f32,
+        st: &[[f32; 2]],
+        indexes: &[u16],
+    ) {
+        self.rebased(indexes);
+        let keep = 1.0 - backlerp;
+        let mix = |a: i16, b: i16| (f32::from(a) * keep + f32::from(b) * backlerp) as i16;
+        let columns = self
+            .positions
+            .iter_mut()
+            .zip(self.normals.iter_mut())
+            .zip(self.tangents.iter_mut());
+        for (i, ((p, n), t)) in columns.enumerate() {
+            let Some(a) = new.get(i) else { break };
+            match old.and_then(|o| o.get(i)) {
+                None => {
+                    p[..3].copy_from_slice(&a.position);
+                    *n = a.normal;
+                    *t = a.tangent;
+                }
+                Some(b) => {
+                    for axis in 0..3 {
+                        p[axis] = a.position[axis] * keep + b.position[axis] * backlerp;
+                    }
+                    *n = [
+                        mix(a.normal[0], b.normal[0]),
+                        mix(a.normal[1], b.normal[1]),
+                        mix(a.normal[2], b.normal[2]),
+                        0,
+                    ];
+                    *t = [
+                        mix(a.tangent[0], b.tangent[0]),
+                        mix(a.tangent[1], b.tangent[1]),
+                        mix(a.tangent[2], b.tangent[2]),
+                        a.tangent[3],
+                    ];
+                }
+            }
+        }
+        for (slot, &c) in self.st.iter_mut().zip(st) {
+            *slot = c;
+        }
+    }
+}
+
 /// A unit color channel to 16 bits, rounded half up. Meant for 0..=1; out of
 /// range the conversion saturates at 32 bits and keeps the low 16, as the
 /// Wasm product's C conversion does.

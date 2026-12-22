@@ -1,7 +1,7 @@
 //! Surface batching, called by `engine/code/renderergl2/tr_surface.c`
 //! (RB_SurfaceVertsAndIndexes, RB_AddQuadStampExt, RB_SurfacePolychain).
 use render::material::compile::VertexNeeds;
-use render::{Batch, PolyVertex, Quad, SurfaceVertex};
+use render::{Batch, MeshVertex, PolyVertex, Quad, SurfaceVertex};
 
 /// Where the draw batch's free tail starts, one pointer per column, each
 /// already offset to the batch's current vertex (or index) count.
@@ -109,6 +109,40 @@ pub unsafe extern "C" fn idt3_rs_batch_fan(
     let t = unsafe { &*tail };
     let corners = unsafe { read(corners, n) };
     unsafe { tail_batch(t, first, n, 3 * n.saturating_sub(2)) }.fan(corners);
+}
+
+/// Appends a model surface for one entity at vertex `first`: `count`
+/// vertices of frame `new` (blended towards `old` by `backlerp` when `old` is
+/// not null), their picture coordinates, and `index_count` indexes rebased.
+///
+/// # Safety
+/// `tail` points at a `BatchTail` whose xyz, normal, tangent and st columns
+/// have `count` writable entries and `indexes` `index_count` (the other
+/// columns may be null); `new`, `old` (when not null) and `st` have `count`
+/// readable entries, `indexes` `index_count`; nothing overlaps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_batch_mesh(
+    tail: *const BatchTail,
+    first: i32,
+    new: *const MeshVertex,
+    old: *const MeshVertex,
+    backlerp: f32,
+    count: i32,
+    st: *const [f32; 2],
+    indexes: *const u16,
+    index_count: i32,
+) {
+    let n = count.max(0) as usize;
+    let m = index_count.max(0) as usize;
+    let t = unsafe { &*tail };
+    let mut batch = unsafe { tail_batch(t, first, n, m) };
+    let old = if old.is_null() {
+        None
+    } else {
+        Some(unsafe { read(old, n) })
+    };
+    let (new, st, indexes) = unsafe { (read(new, n), read(st, n), read(indexes, m)) };
+    batch.mesh(new, old, backlerp, st, indexes);
 }
 
 /// `len` readable entries at `p`; an empty run may come with a dangling
