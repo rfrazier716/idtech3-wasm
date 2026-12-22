@@ -48,7 +48,7 @@ surfaceType_t	entitySurface = SF_ENTITY;
 R_CompareVert
 ================
 */
-qboolean R_CompareVert(srfVert_t * v1, srfVert_t * v2, qboolea checkST)
+qboolean R_CompareVert(srfVert_t * v1, srfVert_t * v2, qboolean checkST)
 {
 	int             i;
 
@@ -741,6 +741,8 @@ Set up the culling frustum planes for the current view using the results we got 
 the projection matrix.
 =================
 */
+void R_SetupFrustum (viewParms_t *dest, float xmin, float xmax, float ymax, float zProj, float zFar, float stereoSep); // idtech3-wasm
+#ifndef IDT3_RUST_FRUSTUM // idtech3-wasm: the product asks rust/render (tr_frustum_rust.c); this stays as the reference
 void R_SetupFrustum (viewParms_t *dest, float xmin, float xmax, float ymax, float zProj, float zFar, float stereoSep)
 {
 	vec3_t ofsorigin;
@@ -808,6 +810,7 @@ void R_SetupFrustum (viewParms_t *dest, float xmin, float xmax, float ymax, floa
 		dest->flags |= VPF_FARPLANEFRUSTUM;
 	}
 }
+#endif // IDT3_RUST_FRUSTUM
 
 /*
 ===============
