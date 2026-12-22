@@ -24,8 +24,21 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_dsa.h"
 
+#if defined( __wasm__ ) && !defined( IDT3_C_BRIGHTNESS ) // idtech3-wasm
+// How bright pictures come out (the r_gamma and r_intensity curves of textures, the hardware
+// gamma ramp, screenshot gamma) is rust/render's (render::Brightness, binder/src/brightness.rs).
+// The C tables stay as the reference (IDT3_C_BRIGHTNESS, harness/checks/picture-brightness).
+typedef struct idt3_brightness_s idt3_brightness_t;
+idt3_brightness_t *idt3_rs_brightness_new( float gamma, float intensity );
+void idt3_rs_brightness_free( idt3_brightness_t *setting );
+void idt3_rs_brightness_ramp( const idt3_brightness_t *setting, unsigned char *ramp );
+void idt3_rs_brightness_screen( const idt3_brightness_t *setting, unsigned char *bytes, int count );
+void idt3_rs_brightness_picture( const idt3_brightness_t *setting, unsigned char *rgba, int pixels, int mipmapped, int displayGamma );
+static idt3_brightness_t *s_brightness;
+#else
 static byte			 s_intensitytable[256];
 static unsigned char s_gammatable[256];
+#endif
 
 int		gl_filter_min = GL_LINEAR_MIPMAP_NEAREST;
 int		gl_filter_max = GL_LINEAR;
@@ -37,11 +50,15 @@ static	image_t*		hashTable[FILE_HASH_SIZE];
 ** R_GammaCorrect
 */
 void R_GammaCorrect( byte *buffer, int bufSize ) {
+#if defined( __wasm__ ) && !defined( IDT3_C_BRIGHTNESS ) // idtech3-wasm
+	idt3_rs_brightness_screen( s_brightness, buffer, bufSize );
+#else
 	int i;
 
 	for ( i = 0; i < bufSize; i++ ) {
 		buffer[i] = s_gammatable[buffer[i]];
 	}
+#endif
 }
 
 typedef struct {
@@ -1254,6 +1271,9 @@ lighting range
 */
 void R_LightScaleTexture (byte *in, int inwidth, int inheight, qboolean only_gamma )
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_BRIGHTNESS ) // idtech3-wasm
+	idt3_rs_brightness_picture( s_brightness, in, inwidth * inheight, !only_gamma, glConfig.deviceSupportsGamma );
+#else
 	if ( only_gamma )
 	{
 		if ( !glConfig.deviceSupportsGamma )
@@ -1300,6 +1320,7 @@ void R_LightScaleTexture (byte *in, int inwidth, int inheight, qboolean only_gam
 			}
 		}
 	}
+#endif
 }
 
 
@@ -2995,6 +3016,19 @@ void R_SetColorMappings( void ) {
 		ri.Cvar_Set( "r_gamma", "3.0" );
 	}
 
+#if defined( __wasm__ ) && !defined( IDT3_C_BRIGHTNESS ) // idtech3-wasm
+	idt3_rs_brightness_free( s_brightness );
+	s_brightness = idt3_rs_brightness_new( r_gamma->value, r_intensity->value );
+
+	if ( glConfig.deviceSupportsGamma )
+	{
+		unsigned char ramp[256];
+
+		idt3_rs_brightness_ramp( s_brightness, ramp );
+		GLimp_SetGamma( ramp, ramp, ramp );
+	}
+	(void)g; (void)i; (void)j; (void)inf;
+#else
 	g = r_gamma->value;
 
 	for ( i = 0; i < 256; i++ ) {
@@ -3025,6 +3059,7 @@ void R_SetColorMappings( void ) {
 	{
 		GLimp_SetGamma( s_gammatable, s_gammatable, s_gammatable );
 	}
+#endif
 }
 
 /*

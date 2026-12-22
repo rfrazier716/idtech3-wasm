@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod audio;
 mod batch;
+mod brightness;
 mod collision;
 mod cubeface;
 mod cull;

@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 181
+#define REWRITE_SEAM_COUNT 186
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -187,6 +187,11 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_fog_holding_poly",
 	"idt3_rs_flare_sight",
 	"idt3_rs_cube_face",
+	"idt3_rs_brightness_new",
+	"idt3_rs_brightness_free",
+	"idt3_rs_brightness_ramp",
+	"idt3_rs_brightness_screen",
+	"idt3_rs_brightness_picture",
 };
 
 #endif

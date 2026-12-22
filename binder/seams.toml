@@ -1947,6 +1947,59 @@ pointers = [
 ]
 removed_by = "6 Renderer, single cutover"
 
+[[seam]]
+symbol = "idt3_rs_brightness_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_SetColorMappings)"]
+pointers = [
+  { name = "returned setting", owner = "Rust; C keeps it opaque in tr_image.c (s_brightness)", lifetime = "idt3_rs_brightness_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_brightness_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_SetColorMappings, on a gamma change or restart)"]
+pointers = [{ name = "setting", owner = "Rust", lifetime = "ends with this call; null is allowed" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_brightness_ramp"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_SetColorMappings, for GLimp_SetGamma)"]
+pointers = [
+  { name = "setting", owner = "Rust; C keeps it opaque in tr_image.c", lifetime = "idt3_rs_brightness_free" },
+  { name = "ramp", owner = "C caller (stack array)", lifetime = "call; 256 bytes written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_brightness_screen"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_GammaCorrect, from the screenshot commands in tr_init.c)"]
+pointers = [
+  { name = "setting", owner = "Rust; C keeps it opaque in tr_image.c", lifetime = "idt3_rs_brightness_free" },
+  { name = "bytes", owner = "C caller (screenshot buffer)", lifetime = "call; count bytes rewritten in place" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_brightness_picture"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_LightScaleTexture, from Upload32)"]
+pointers = [
+  { name = "setting", owner = "Rust; C keeps it opaque in tr_image.c", lifetime = "idt3_rs_brightness_free" },
+  { name = "rgba", owner = "C caller (picture being uploaded)", lifetime = "call; 4 * pixels bytes rewritten in place" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "pow"
+direction = "rust-to-c"
+callers = ["binder/src/brightness.rs (idt3_rs_brightness_new, the r_gamma curve)"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
 # Rewrite-share instrumentation (issue #5): the binder guard calls
 # back into C, which owns the counters (no globals in Rust). Removed with
 # the binder at phase 9, or earlier if the overlay is dropped.
