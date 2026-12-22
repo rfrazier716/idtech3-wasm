@@ -69,6 +69,17 @@ def segments(data):
     return found, at
 
 
+def oversized(data):
+    """A valid header claiming 30000x30000: both decoders start, then the
+    wrapper refuses the pixel count (the "too large" outcome)."""
+    data = bytearray(data)
+    for marker, start, end in segments(data)[0]:
+        if marker in (0xC0, 0xC1, 0xC2):
+            data[start + 5:start + 9] = (30000).to_bytes(2, "big") * 2
+            return bytes(data)
+    raise AssertionError("no SOF segment to patch")
+
+
 def damaged(r, data):
     data = bytearray(data)
     headers, scan = segments(data)
@@ -206,6 +217,7 @@ def main() -> int:
         whole = extract(args.dist, files, args.full)
         whole += [(f"made/{p.name}", p.read_bytes())
                   for p in sorted((files / "made").iterdir(), key=lambda p: int(p.stem))]
+        whole.append(("oversized.jpg", oversized(whole[-1][1])))
         names = []
         for i, (name, data) in enumerate(whole):
             (files / name).write_bytes(data)

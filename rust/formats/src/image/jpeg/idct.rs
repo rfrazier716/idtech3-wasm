@@ -49,11 +49,19 @@ fn kernel8(even: i32, x: [i32; 8]) -> [i32; 8] {
     z2 = z2.wrapping_mul(-fix(1.961570560)).wrapping_add(z1);
     z3 = z3.wrapping_mul(-fix(0.390180644)).wrapping_add(z1);
     z1 = t0.wrapping_add(t3).wrapping_mul(-fix(0.899976223));
-    t0 = t0.wrapping_mul(fix(0.298631336)).wrapping_add(z1.wrapping_add(z2));
-    t3 = t3.wrapping_mul(fix(1.501321110)).wrapping_add(z1.wrapping_add(z3));
+    t0 = t0
+        .wrapping_mul(fix(0.298631336))
+        .wrapping_add(z1.wrapping_add(z2));
+    t3 = t3
+        .wrapping_mul(fix(1.501321110))
+        .wrapping_add(z1.wrapping_add(z3));
     z1 = t1.wrapping_add(t2).wrapping_mul(-fix(2.562915447));
-    t1 = t1.wrapping_mul(fix(2.053119869)).wrapping_add(z1.wrapping_add(z3));
-    t2 = t2.wrapping_mul(fix(3.072711026)).wrapping_add(z1.wrapping_add(z2));
+    t1 = t1
+        .wrapping_mul(fix(2.053119869))
+        .wrapping_add(z1.wrapping_add(z3));
+    t2 = t2
+        .wrapping_mul(fix(3.072711026))
+        .wrapping_add(z1.wrapping_add(z2));
 
     [
         tmp10.wrapping_add(t3),
@@ -103,8 +111,14 @@ fn kernel16(even: i32, x: [i32; 8]) -> [i32; 16] {
     let mut o10 = m(z1.wrapping_sub(z4), 0.897167586);
     let mut o11 = m(sum13, 0.666655658);
     let mut o12 = m(z1.wrapping_sub(z2), 0.410524528);
-    let o0 = o1.wrapping_add(o2).wrapping_add(o3).wrapping_sub(m(z1, 2.286341144));
-    let o13 = o10.wrapping_add(o11).wrapping_add(o12).wrapping_sub(m(z1, 1.835730603));
+    let o0 = o1
+        .wrapping_add(o2)
+        .wrapping_add(o3)
+        .wrapping_sub(m(z1, 2.286341144));
+    let o13 = o10
+        .wrapping_add(o11)
+        .wrapping_add(o12)
+        .wrapping_sub(m(z1, 1.835730603));
     let w = m(z2.wrapping_add(z3), 0.138617169);
     o1 = o1.wrapping_add(w.wrapping_add(m(z2, 0.071888074)));
     o2 = o2.wrapping_add(w.wrapping_sub(m(z3, 1.125726048)));
@@ -147,11 +161,20 @@ fn kernel16(even: i32, x: [i32; 8]) -> [i32; 16] {
 
 /// Writes the samples of `block`, dequantized with `quant`, into `out`:
 /// `height` rows of `width` samples (8 or 16 each), rows `stride` apart.
-pub fn inverse(block: &Block, quant: &[i32; 64], width: usize, height: usize, out: &mut [u8], stride: usize) {
+pub fn inverse(
+    block: &Block,
+    quant: &[i32; 64],
+    width: usize,
+    height: usize,
+    out: &mut [u8],
+    stride: usize,
+) {
     let mut work = [0i32; 16 * 8];
     // Columns: `height` outputs from each of the 8 columns of coefficients.
     for column in 0..8 {
-        let x: [i32; 8] = core::array::from_fn(|row| i32::from(block[row * 8 + column]) * quant[row * 8 + column]);
+        let x: [i32; 8] = core::array::from_fn(|row| {
+            i32::from(block[row * 8 + column]) * quant[row * 8 + column]
+        });
         let scaled = |value: i32| value >> (CONST_BITS - PASS1_BITS);
         if height == 8 {
             // Libjpeg tests the coefficients, not their products; the two
@@ -174,9 +197,9 @@ pub fn inverse(block: &Block, quant: &[i32; 64], width: usize, height: usize, ou
         }
     }
     // Rows: `width` samples from each row of the work array.
-    for (row, line) in work.chunks_exact(8).take(height).enumerate() {
+    for (row, line) in work.as_chunks::<8>().0.iter().take(height).enumerate() {
         let out = &mut out[row * stride..row * stride + width];
-        let x: [i32; 8] = line.try_into().unwrap_or([0; 8]);
+        let x: [i32; 8] = *line;
         let dc = x[0].wrapping_add(PASS2_BIAS);
         if width == 8 {
             if height == 8 && x[1..].iter().all(|&value| value == 0) {
@@ -187,7 +210,8 @@ pub fn inverse(block: &Block, quant: &[i32; 64], width: usize, height: usize, ou
                 *sample_out = sample(value);
             }
         } else {
-            for (sample_out, value) in out.iter_mut().zip(kernel16(dc.wrapping_shl(CONST_BITS), x)) {
+            for (sample_out, value) in out.iter_mut().zip(kernel16(dc.wrapping_shl(CONST_BITS), x))
+            {
                 *sample_out = sample(value);
             }
         }

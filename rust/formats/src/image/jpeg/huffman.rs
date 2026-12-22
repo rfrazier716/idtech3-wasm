@@ -7,7 +7,7 @@ use alloc::boxed::Box;
 
 use super::input::Input;
 use super::message::Message;
-use super::{Block, HuffmanSpec, Kind, Scan, Setup, NATURAL};
+use super::{Block, HuffmanSpec, Kind, NATURAL, Scan, Setup};
 
 /// Whole-number masks: `MASK[n]` keeps the lowest `n` bits.
 const MASK: [i32; 17] = {
@@ -42,8 +42,8 @@ impl Decoding {
     fn new(spec: &HuffmanSpec, dc: bool) -> Result<Box<Self>, Message> {
         let mut lengths = [0u8; 257];
         let mut count = 0;
-        for length in 1..=16 {
-            let codes = usize::from(spec.counts[length]);
+        for (length, &count_byte) in spec.counts.iter().enumerate().skip(1) {
+            let codes = usize::from(count_byte);
             if count + codes > 256 {
                 return Err(Message::BadHuffmanTable);
             }
@@ -102,7 +102,11 @@ impl Decoding {
 }
 
 /// The table a scan names: the file's, or the standard one for 0 and 1.
-fn decoding(specs: &mut [Option<HuffmanSpec>; 4], number: u8, dc: bool) -> Result<Box<Decoding>, Message> {
+fn decoding(
+    specs: &mut [Option<HuffmanSpec>; 4],
+    number: u8,
+    dc: bool,
+) -> Result<Box<Decoding>, Message> {
     let missing = Message::NoHuffmanTable(number.into());
     let spec = specs.get_mut(usize::from(number)).ok_or(missing)?;
     if spec.is_none() {
@@ -169,7 +173,11 @@ impl Bits {
     /// A number of `size` bits, negative if its top bit is clear.
     fn signed(&mut self, input: &mut Input, size: i32) -> i32 {
         let bits = self.take(input, size);
-        if bits <= MASK[size as usize - 1] { bits - MASK[size as usize] } else { bits }
+        if bits <= MASK[size as usize - 1] {
+            bits - MASK[size as usize]
+        } else {
+            bits
+        }
     }
 
     fn symbol(&mut self, input: &mut Input, table: &Decoding) -> i32 {
@@ -198,7 +206,10 @@ impl Bits {
             return 0;
         }
         let index = code.wrapping_add(table.offset[length as usize]);
-        table.values.get(index as usize).map_or(0, |&value| value.into())
+        table
+            .values
+            .get(index as usize)
+            .map_or(0, |&value| value.into())
     }
 }
 
@@ -236,11 +247,13 @@ impl Huffman {
                 }
                 Kind::DcRefine => {}
                 Kind::AcFirst | Kind::AcRefine => {
-                    self.ac[slot] = Some(decoding(&mut setup.tables.ac, component.ac_table, false)?);
+                    self.ac[slot] =
+                        Some(decoding(&mut setup.tables.ac, component.ac_table, false)?);
                 }
                 Kind::Sequential => {
                     self.dc[slot] = Some(decoding(&mut setup.tables.dc, component.dc_table, true)?);
-                    self.ac[slot] = Some(decoding(&mut setup.tables.ac, component.ac_table, false)?);
+                    self.ac[slot] =
+                        Some(decoding(&mut setup.tables.ac, component.ac_table, false)?);
                 }
             }
         }
@@ -253,7 +266,10 @@ impl Huffman {
 
     /// Ends a scan: what is left of the current byte is dropped.
     pub fn finish(&mut self, input: &mut Input) {
-        input.cursor.discarded = input.cursor.discarded.wrapping_add((self.bits.left / 8) as u32);
+        input.cursor.discarded = input
+            .cursor
+            .discarded
+            .wrapping_add((self.bits.left / 8) as u32);
         self.bits.left = 0;
     }
 
@@ -269,7 +285,14 @@ impl Huffman {
         }
     }
 
-    pub fn decode(&mut self, input: &mut Input, scan: &Scan, interval: u32, blocks: &mut [Block], owners: &[u8]) {
+    pub fn decode(
+        &mut self,
+        input: &mut Input,
+        scan: &Scan,
+        interval: u32,
+        blocks: &mut [Block],
+        owners: &[u8],
+    ) {
         if interval != 0 && self.restarts_left == 0 {
             self.restart(input, scan, interval);
         }
@@ -278,9 +301,15 @@ impl Huffman {
             Kind::Sequential if !bits.starved => {
                 for (block, &owner) in blocks.iter_mut().zip(owners) {
                     let owner = usize::from(owner);
-                    let (Some(dc), Some(ac)) = (&self.dc[owner], &self.ac[owner]) else { continue };
+                    let (Some(dc), Some(ac)) = (&self.dc[owner], &self.ac[owner]) else {
+                        continue;
+                    };
                     let size = bits.symbol(input, dc);
-                    let difference = if size != 0 { bits.signed(input, size) } else { 0 };
+                    let difference = if size != 0 {
+                        bits.signed(input, size)
+                    } else {
+                        0
+                    };
                     self.last_dc[owner] = self.last_dc[owner].wrapping_add(difference);
                     block[0] = self.last_dc[owner] as i16;
                     let mut k = 1;
@@ -304,7 +333,11 @@ impl Huffman {
                     let owner = usize::from(owner);
                     let Some(dc) = &self.dc[owner] else { continue };
                     let size = bits.symbol(input, dc);
-                    let difference = if size != 0 { bits.signed(input, size) } else { 0 };
+                    let difference = if size != 0 {
+                        bits.signed(input, size)
+                    } else {
+                        0
+                    };
                     self.last_dc[owner] = self.last_dc[owner].wrapping_add(difference);
                     block[0] = self.last_dc[owner].wrapping_shl(scan.al.into()) as i16;
                 }
@@ -344,7 +377,8 @@ impl Huffman {
             }
             Kind::AcRefine if !bits.starved => {
                 if let Some(ac) = &self.ac[0] {
-                    self.end_of_bands = refine(bits, input, ac, scan, &mut blocks[0], self.end_of_bands);
+                    self.end_of_bands =
+                        refine(bits, input, ac, scan, &mut blocks[0], self.end_of_bands);
                 }
             }
             // Out of data: the blocks stay as they are.
@@ -358,14 +392,22 @@ impl Huffman {
 
 /// One more bit for the coefficients of a band; returns the run of bands
 /// that have nothing new.
-fn refine(bits: &mut Bits, input: &mut Input, ac: &Decoding, scan: &Scan, block: &mut Block, mut run_left: u32) -> u32 {
+fn refine(
+    bits: &mut Bits,
+    input: &mut Input,
+    ac: &Decoding,
+    scan: &Scan,
+    block: &mut Block,
+    mut run_left: u32,
+) -> u32 {
     let one = 1i16.wrapping_shl(scan.al.into());
     let minus_one = one.wrapping_neg();
     let last = usize::from(scan.se);
     // A correction bit for a coefficient that is already nonzero.
     let correct = |bits: &mut Bits, input: &mut Input, coefficient: &mut i16| {
         if bits.take(input, 1) != 0 && *coefficient & one == 0 {
-            *coefficient = coefficient.wrapping_add(if *coefficient >= 0 { one } else { minus_one });
+            *coefficient =
+                coefficient.wrapping_add(if *coefficient >= 0 { one } else { minus_one });
         }
     };
     let mut k = usize::from(scan.ss);
@@ -378,7 +420,11 @@ fn refine(bits: &mut Bits, input: &mut Input, ac: &Decoding, scan: &Scan, block:
                 if size != 1 {
                     input.log.warn(Message::BadHuffmanCode);
                 }
-                new = if bits.take(input, 1) != 0 { one } else { minus_one };
+                new = if bits.take(input, 1) != 0 {
+                    one
+                } else {
+                    minus_one
+                };
             } else if zeros != 15 {
                 run_left = 1 << zeros;
                 if zeros != 0 {

@@ -85,7 +85,9 @@ impl Input<'_, '_> {
 
     /// Skips `count` bytes; a negative count skips nothing.
     pub fn skip(&mut self, count: i32) {
-        let Ok(mut count) = usize::try_from(count) else { return };
+        let Ok(mut count) = usize::try_from(count) else {
+            return;
+        };
         while count > self.left() {
             count -= self.left();
             self.run_out();
@@ -115,7 +117,10 @@ impl Input<'_, '_> {
             self.cursor.discarded = self.cursor.discarded.wrapping_add(2);
         };
         if self.cursor.discarded != 0 {
-            self.log.warn(Message::ExtraneousData { bytes: self.cursor.discarded, marker });
+            self.log.warn(Message::ExtraneousData {
+                bytes: self.cursor.discarded,
+                marker,
+            });
             self.cursor.discarded = 0;
         }
         self.cursor.unread_marker = marker;

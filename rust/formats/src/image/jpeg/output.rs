@@ -3,7 +3,7 @@
 //! picture's resolution and converted to RGB.
 use alloc::vec::Vec;
 
-use super::{idct, Block, Component, Message, Plane, Space};
+use super::{Block, Component, Message, Plane, Space, idct};
 
 /// The samples of one component for one row of MCUs.
 struct Band {
@@ -23,11 +23,18 @@ impl Bands {
             let width = component.wide * component.dct_h;
             let size = width * component.v * component.dct_v;
             let mut samples = Vec::new();
-            samples.try_reserve_exact(size).map_err(|_| Message::OutOfMemory)?;
+            samples
+                .try_reserve_exact(size)
+                .map_err(|_| Message::OutOfMemory)?;
             samples.resize(size, 0);
             let across = max_h / (component.h * component.dct_h / 8);
             let down = max_v / (component.v * component.dct_v / 8);
-            bands.push(Band { samples, width, across, down });
+            bands.push(Band {
+                samples,
+                width,
+                across,
+                down,
+            });
         }
         Ok(Self(bands))
     }
@@ -35,20 +42,35 @@ impl Bands {
     /// Inverse transforms the blocks of MCU row `row` of `rows`.
     /// `smoothing` has, for each component, the bits still missing of its
     /// first five coefficients.
-    pub fn fill(&mut self, components: &[Component], planes: &[Plane], row: usize, rows: usize, smoothing: Option<&[[i32; 6]]>) {
+    pub fn fill(
+        &mut self,
+        components: &[Component],
+        planes: &[Plane],
+        row: usize,
+        rows: usize,
+        smoothing: Option<&[[i32; 6]]>,
+    ) {
         for (index, (component, plane)) in components.iter().zip(planes).enumerate() {
             let band = &mut self.0[index];
             // A component never scanned has no table, and comes out gray.
-            let quant = component.quant.map_or([0; 64], |table| table.map(i32::from));
+            let quant = component
+                .quant
+                .map_or([0; 64], |table| table.map(i32::from));
             let top = row * component.v;
-            let block_rows = if row + 1 < rows { component.v } else { component.high - top };
+            let block_rows = if row + 1 < rows {
+                component.v
+            } else {
+                component.high - top
+            };
             for y in top..top + block_rows {
                 for x in 0..component.wide {
-                    let at = |x: usize, y: usize| &plane.blocks[(y - plane.first) * plane.stride + x];
+                    let at =
+                        |x: usize, y: usize| &plane.blocks[(y - plane.first) * plane.stride + x];
                     let smoothed;
                     let block = match smoothing {
                         Some(missing) => {
-                            let (left, right) = (x.saturating_sub(1), (x + 1).min(component.wide - 1));
+                            let (left, right) =
+                                (x.saturating_sub(1), (x + 1).min(component.wide - 1));
                             let (up, down) = (y.saturating_sub(1), (y + 1).min(component.high - 1));
                             let dc = [
                                 at(left, up)[0],
@@ -67,7 +89,14 @@ impl Bands {
                         None => at(x, y),
                     };
                     let start = (y - top) * component.dct_v * band.width + x * component.dct_h;
-                    idct::inverse(block, &quant, component.dct_h, component.dct_v, &mut band.samples[start..], band.width);
+                    idct::inverse(
+                        block,
+                        &quant,
+                        component.dct_h,
+                        component.dct_v,
+                        &mut band.samples[start..],
+                        band.width,
+                    );
                 }
             }
         }
@@ -75,22 +104,29 @@ impl Bands {
 
     /// Writes the pixels of a row of MCUs into `rows`, `stride` bytes apart.
     pub fn convert(&self, space: Space, subtract_green: bool, rows: &mut [u8], stride: usize) {
-        let sample = |band: &Band, x: usize, y: usize| band.samples[y / band.down * band.width + x / band.across];
+        let sample = |band: &Band, x: usize, y: usize| {
+            band.samples[y / band.down * band.width + x / band.across]
+        };
         for (y, line) in rows.chunks_exact_mut(stride).enumerate() {
-            for (x, pixel) in line.chunks_exact_mut(4).enumerate() {
+            for (x, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let rgb = match space {
                     Space::Gray => {
                         let gray = sample(&self.0[0], x, y);
                         [gray; 3]
                     }
                     Space::YCbCr | Space::BgYcc => {
-                        let [luma, blue, red] = [0, 1, 2].map(|c| i32::from(sample(&self.0[c], x, y)));
+                        let [luma, blue, red] =
+                            [0, 1, 2].map(|c| i32::from(sample(&self.0[c], x, y)));
                         from_ycc(luma, blue, red, space == Space::BgYcc)
                     }
                     _ => {
                         let [red, green, blue] = [0, 1, 2].map(|c| sample(&self.0[c], x, y));
                         if subtract_green {
-                            [red.wrapping_add(green) ^ 0x80, green, blue.wrapping_add(green) ^ 0x80]
+                            [
+                                red.wrapping_add(green) ^ 0x80,
+                                green,
+                                blue.wrapping_add(green) ^ 0x80,
+                            ]
                         } else {
                             [red, green, blue]
                         }
@@ -147,7 +183,11 @@ fn smooth(block: &Block, dc: [i32; 9], quant: &[i32; 64], missing: &[i32; 6]) ->
         let q = quant[at];
         let num = weight.wrapping_mul(q00).wrapping_mul(difference);
         let limit = |prediction: i32| {
-            if bits > 0 && prediction >= 1 << bits { (1 << bits) - 1 } else { prediction }
+            if bits > 0 && prediction >= 1 << bits {
+                (1 << bits) - 1
+            } else {
+                prediction
+            }
         };
         let prediction = if num >= 0 {
             limit((q << 7).wrapping_add(num) / (q << 8))

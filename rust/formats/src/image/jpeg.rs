@@ -23,7 +23,7 @@ mod output;
 
 use arithmetic::Arithmetic;
 use huffman::Huffman;
-use input::{Cursor, Input, Log, EOI, SOI};
+use input::{Cursor, EOI, Input, Log, SOI};
 pub use message::Message;
 
 /// Coefficients of one block in natural (row by row) order.
@@ -32,9 +32,10 @@ type Block = [i16; 64];
 /// Position in a block of the `k`th coefficient in zigzag order. Corrupt data
 /// can run 15 past the end, onto the last coefficient.
 const NATURAL: [usize; 80] = [
-    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21,
-    28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54,
-    47, 55, 62, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63,
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
+    13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
+    52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63,
+    63, 63, 63, 63, 63, 63,
 ];
 
 /// Zigzag orders of the smaller blocks, used only when a quantization table
@@ -42,16 +43,32 @@ const NATURAL: [usize; 80] = [
 const NATURAL_SMALL: [(usize, &[usize]); 6] = [
     (4, &[0, 1, 8, 9]),
     (9, &[0, 1, 8, 16, 9, 2, 10, 17, 18]),
-    (16, &[0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 25, 18, 11, 19, 26, 27]),
-    (25, &[0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 12, 19, 26, 33, 34, 27, 20, 28, 35, 36]),
-    (36, &[
-        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 41, 34, 27, 20, 13, 21, 28, 35, 42,
-        43, 36, 29, 37, 44, 45,
-    ]),
-    (49, &[
-        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 14, 21,
-        28, 35, 42, 49, 50, 43, 36, 29, 22, 30, 37, 44, 51, 52, 45, 38, 46, 53, 54,
-    ]),
+    (
+        16,
+        &[0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 25, 18, 11, 19, 26, 27],
+    ),
+    (
+        25,
+        &[
+            0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 12, 19, 26, 33, 34, 27, 20, 28,
+            35, 36,
+        ],
+    ),
+    (
+        36,
+        &[
+            0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 41, 34, 27,
+            20, 13, 21, 28, 35, 42, 43, 36, 29, 37, 44, 45,
+        ],
+    ),
+    (
+        49,
+        &[
+            0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34,
+            27, 20, 13, 6, 14, 21, 28, 35, 42, 49, 50, 43, 36, 29, 22, 30, 37, 44, 51, 52, 45, 38,
+            46, 53, 54,
+        ],
+    ),
 ];
 
 const MAX_SIDE: u32 = 65500;
@@ -67,33 +84,41 @@ struct HuffmanSpec {
 impl HuffmanSpec {
     /// The tables of the standard (K.3), which motion JPEG leaves out.
     fn standard(dc: bool, number: u8) -> Option<Self> {
-        const DC_COUNTS: [[u8; 17]; 2] =
-            [[0, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0], [0, 0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]];
+        const DC_COUNTS: [[u8; 17]; 2] = [
+            [0, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0],
+        ];
         const AC_COUNTS: [[u8; 17]; 2] = [
             [0, 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d],
             [0, 0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77],
         ];
         const AC_LUMINANCE: [u8; 162] = [
-            0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71,
-            0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0, 0x24, 0x33, 0x62, 0x72,
-            0x82, 0x09, 0x0a, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x34, 0x35, 0x36, 0x37,
-            0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59,
-            0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x83,
-            0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3,
-            0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3,
-            0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2,
-            0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa,
+            0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51,
+            0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1,
+            0x15, 0x52, 0xd1, 0xf0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17, 0x18,
+            0x19, 0x1a, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39,
+            0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57,
+            0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75,
+            0x76, 0x77, 0x78, 0x79, 0x7a, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x92,
+            0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7,
+            0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3,
+            0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8,
+            0xd9, 0xda, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2,
+            0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa,
         ];
         const AC_CHROMINANCE: [u8; 162] = [
-            0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13, 0x22,
-            0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33, 0x52, 0xf0, 0x15, 0x62, 0x72, 0xd1,
-            0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x35, 0x36,
-            0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58,
-            0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a,
-            0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a,
-            0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba,
-            0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda,
-            0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa,
+            0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07,
+            0x61, 0x71, 0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09,
+            0x23, 0x33, 0x52, 0xf0, 0x15, 0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25,
+            0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x35, 0x36, 0x37, 0x38,
+            0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56,
+            0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74,
+            0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
+            0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5,
+            0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba,
+            0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6,
+            0xd7, 0xd8, 0xd9, 0xda, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2,
+            0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa,
         ];
         let number = usize::from(number);
         let (counts, values): (&[u8; 17], &[u8]) = match (dc, number) {
@@ -102,7 +127,10 @@ impl HuffmanSpec {
             (false, 1) => (&AC_COUNTS[1], &AC_CHROMINANCE),
             _ => return None,
         };
-        let mut spec = Self { counts: *counts, values: [0; 256] };
+        let mut spec = Self {
+            counts: *counts,
+            values: [0; 256],
+        };
         spec.values[..values.len()].copy_from_slice(values);
         Some(spec)
     }
@@ -166,6 +194,8 @@ struct Setup<'a> {
     restart_interval: u32,
 }
 
+// Boxing Arithmetic would allocate per scan; the enum lives on the stack.
+#[allow(clippy::large_enum_variant)]
 enum Coder {
     Huffman(Huffman),
     Arithmetic(Arithmetic),
@@ -197,9 +227,15 @@ impl Plane {
     fn new(stride: usize, rows: usize) -> Result<Self, Message> {
         let mut blocks = Vec::new();
         let count = stride.checked_mul(rows).ok_or(Message::OutOfMemory)?;
-        blocks.try_reserve_exact(count).map_err(|_| Message::OutOfMemory)?;
+        blocks
+            .try_reserve_exact(count)
+            .map_err(|_| Message::OutOfMemory)?;
         blocks.resize(count, [0; 64]);
-        Ok(Self { blocks, stride, first: 0 })
+        Ok(Self {
+            blocks,
+            stride,
+            first: 0,
+        })
     }
 
     fn block(&mut self, x: usize, y: usize) -> &mut Block {
@@ -263,7 +299,10 @@ pub fn start(file: &[u8]) -> Started {
     let mut jpeg = Jpeg::new();
     let result = jpeg.begin(file);
     let warning = jpeg.log.first.take();
-    Started { warning, picture: result.map(|()| jpeg) }
+    Started {
+        warning,
+        picture: result.map(|()| jpeg),
+    }
 }
 
 impl Jpeg {
@@ -292,7 +331,15 @@ impl Jpeg {
             adobe: None,
             subtract_green: false,
             space: Space::Unknown,
-            scan: Scan { count: 0, components: [0; 4], ss: 0, se: 0, ah: 0, al: 0, kind: Kind::Sequential },
+            scan: Scan {
+                count: 0,
+                components: [0; 4],
+                ss: 0,
+                se: 0,
+                ah: 0,
+                al: 0,
+                kind: Kind::Sequential,
+            },
             in_headers: 1,
             end: false,
             max_h: 1,
@@ -314,7 +361,11 @@ impl Jpeg {
     }
 
     fn input<'a>(&'a mut self, file: &'a [u8]) -> Input<'a, 'a> {
-        Input { file, cursor: &mut self.cursor, log: &mut self.log }
+        Input {
+            file,
+            cursor: &mut self.cursor,
+            log: &mut self.log,
+        }
     }
 
     fn begin(&mut self, file: &[u8]) -> Result<(), Message> {
@@ -341,7 +392,10 @@ impl Jpeg {
     /// four bytes for each pixel.
     pub fn finish(mut self, file: &[u8], rgba: &mut [u8]) -> Finished {
         let error = self.output(file, rgba).err();
-        Finished { warning: self.log.first.take(), error }
+        Finished {
+            warning: self.log.first.take(),
+            error,
+        }
     }
 
     fn output(&mut self, file: &[u8], rgba: &mut [u8]) -> Result<(), Message> {
@@ -351,7 +405,13 @@ impl Jpeg {
             if !self.multi_scan {
                 self.decode_row(file, row, true);
             }
-            bands.fill(&self.components, &self.planes, row, self.rows, smoothing.as_deref());
+            bands.fill(
+                &self.components,
+                &self.planes,
+                row,
+                self.rows,
+                smoothing.as_deref(),
+            );
             let first = row * self.max_v * 8;
             let last = (first + self.max_v * 8).min(self.height as usize);
             let stride = self.width as usize * 4;
@@ -422,7 +482,9 @@ impl Jpeg {
                 0xC2 => self.frame(file, false, true, false)?,
                 0xC9 => self.frame(file, false, false, true)?,
                 0xCA => self.frame(file, false, true, true)?,
-                0xC3 | 0xC5..=0xC8 | 0xCB | 0xCD..=0xCF => return Err(Message::SofUnsupported(marker)),
+                0xC3 | 0xC5..=0xC8 | 0xCB | 0xCD..=0xCF => {
+                    return Err(Message::SofUnsupported(marker));
+                }
                 0xDA => {
                     self.scan_header(file)?;
                     self.cursor.unread_marker = 0;
@@ -471,7 +533,13 @@ impl Jpeg {
         Ok(())
     }
 
-    fn frame(&mut self, file: &[u8], baseline: bool, progressive: bool, arithmetic: bool) -> Result<(), Message> {
+    fn frame(
+        &mut self,
+        file: &[u8],
+        baseline: bool,
+        progressive: bool,
+        arithmetic: bool,
+    ) -> Result<(), Message> {
         self.baseline = baseline;
         self.progressive = progressive;
         self.arithmetic = arithmetic;
@@ -525,20 +593,37 @@ impl Jpeg {
             return Err(Message::SofBefore("SOS"));
         }
         let progressive = self.progressive;
-        let mut input = Input { file, cursor: &mut self.cursor, log: &mut self.log };
+        let mut input = Input {
+            file,
+            cursor: &mut self.cursor,
+            log: &mut self.log,
+        };
         let length = input.word();
         let count = input.byte();
-        if i32::from(length) != i32::from(count) * 2 + 6 || count > 4 || count == 0 && !progressive {
+        if i32::from(length) != i32::from(count) * 2 + 6 || count > 4 || count == 0 && !progressive
+        {
             return Err(Message::BadLength);
         }
-        let mut scan = Scan { count: count.into(), ..self.scan };
+        let mut scan = Scan {
+            count: count.into(),
+            ..self.scan
+        };
         for slot in 0..scan.count {
             let mut id = i32::from(input.byte());
             let earlier = &scan.components[..slot];
             if earlier.iter().any(|&index| self.components[index].id == id) {
-                id = earlier.iter().map(|&index| self.components[index].id).max().unwrap_or(0) + 1;
+                id = earlier
+                    .iter()
+                    .map(|&index| self.components[index].id)
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
             }
-            let index = self.components.iter().position(|c| c.id == id).ok_or(Message::BadComponentId(id))?;
+            let index = self
+                .components
+                .iter()
+                .position(|c| c.id == id)
+                .ok_or(Message::BadComponentId(id))?;
             scan.components[slot] = index;
             let tables = input.byte();
             self.components[index].dc_table = tables >> 4;
@@ -554,7 +639,11 @@ impl Jpeg {
     }
 
     fn arithmetic_conditioning(&mut self, file: &[u8]) -> Result<(), Message> {
-        let mut input = Input { file, cursor: &mut self.cursor, log: &mut self.log };
+        let mut input = Input {
+            file,
+            cursor: &mut self.cursor,
+            log: &mut self.log,
+        };
         let mut length = i32::from(input.word()) - 2;
         while length > 0 {
             let index = input.byte();
@@ -572,15 +661,26 @@ impl Jpeg {
                 _ => return Err(Message::DacIndex(index.into())),
             }
         }
-        if length != 0 { Err(Message::BadLength) } else { Ok(()) }
+        if length != 0 {
+            Err(Message::BadLength)
+        } else {
+            Ok(())
+        }
     }
 
     fn huffman_tables(&mut self, file: &[u8]) -> Result<(), Message> {
-        let mut input = Input { file, cursor: &mut self.cursor, log: &mut self.log };
+        let mut input = Input {
+            file,
+            cursor: &mut self.cursor,
+            log: &mut self.log,
+        };
         let mut length = i32::from(input.word()) - 2;
         while length > 16 {
             let index = input.byte();
-            let mut spec = HuffmanSpec { counts: [0; 17], values: [0; 256] };
+            let mut spec = HuffmanSpec {
+                counts: [0; 17],
+                values: [0; 256],
+            };
             for count in &mut spec.counts[1..] {
                 *count = input.byte();
             }
@@ -593,25 +693,45 @@ impl Jpeg {
                 *value = input.byte();
             }
             length -= count;
-            let (slots, number) =
-                if index & 0x10 != 0 { (&mut self.tables.ac, index - 0x10) } else { (&mut self.tables.dc, index) };
-            let slot = slots.get_mut(usize::from(number)).ok_or(Message::DhtIndex(number.into()))?;
+            let (slots, number) = if index & 0x10 != 0 {
+                (&mut self.tables.ac, index - 0x10)
+            } else {
+                (&mut self.tables.dc, index)
+            };
+            let slot = slots
+                .get_mut(usize::from(number))
+                .ok_or(Message::DhtIndex(number.into()))?;
             // Values past the new count keep what an earlier table left.
-            let old = slot.get_or_insert(HuffmanSpec { counts: [0; 17], values: [0; 256] });
+            let old = slot.get_or_insert(HuffmanSpec {
+                counts: [0; 17],
+                values: [0; 256],
+            });
             old.counts = spec.counts;
             old.values[..count as usize].copy_from_slice(&spec.values[..count as usize]);
         }
-        if length != 0 { Err(Message::BadLength) } else { Ok(()) }
+        if length != 0 {
+            Err(Message::BadLength)
+        } else {
+            Ok(())
+        }
     }
 
     fn quant_tables(&mut self, file: &[u8]) -> Result<(), Message> {
-        let mut input = Input { file, cursor: &mut self.cursor, log: &mut self.log };
+        let mut input = Input {
+            file,
+            cursor: &mut self.cursor,
+            log: &mut self.log,
+        };
         let mut length = i32::from(input.word()) - 2;
         while length > 0 {
             length -= 1;
             let byte = input.byte();
             let (wide, number) = (byte >> 4 != 0, usize::from(byte & 15));
-            let table = self.tables.quant.get_mut(number).ok_or(Message::DqtIndex(number as i32))?;
+            let table = self
+                .tables
+                .quant
+                .get_mut(number)
+                .ok_or(Message::DqtIndex(number as i32))?;
             let table = table.get_or_insert([0; 64]);
             let size = if wide { 2 } else { 1 };
             let count = if length < 64 * size {
@@ -621,13 +741,24 @@ impl Jpeg {
             } else {
                 64
             };
-            let order = NATURAL_SMALL.iter().find(|(n, _)| *n == count).map_or(&NATURAL[..64], |(_, order)| order);
+            let order = NATURAL_SMALL
+                .iter()
+                .find(|(n, _)| *n == count)
+                .map_or(&NATURAL[..64], |(_, order)| order);
             for &position in &order[..count] {
-                table[position] = if wide { input.word() } else { input.byte().into() };
+                table[position] = if wide {
+                    input.word()
+                } else {
+                    input.byte().into()
+                };
             }
             length -= count as i32 * size;
         }
-        if length != 0 { Err(Message::BadLength) } else { Ok(()) }
+        if length != 0 {
+            Err(Message::BadLength)
+        } else {
+            Ok(())
+        }
     }
 
     /// JPEG-LS's color transform marker, accepted only as the transform
@@ -639,8 +770,16 @@ impl Jpeg {
         if self.components.len() < 3 {
             return Err(Message::Conversion);
         }
-        let ids = [self.components[1].id, self.components[0].id, self.components[2].id];
-        let mut input = Input { file, cursor: &mut self.cursor, log: &mut self.log };
+        let ids = [
+            self.components[1].id,
+            self.components[0].id,
+            self.components[2].id,
+        ];
+        let mut input = Input {
+            file,
+            cursor: &mut self.cursor,
+            log: &mut self.log,
+        };
         if input.word() != 24 {
             return Err(Message::BadLength);
         }
@@ -669,7 +808,11 @@ impl Jpeg {
 
     /// APP0 (JFIF) and APP14 (Adobe): only the first 14 bytes matter.
     fn app_marker(&mut self, file: &[u8], marker: u8) {
-        let mut input = Input { file, cursor: &mut self.cursor, log: &mut self.log };
+        let mut input = Input {
+            file,
+            cursor: &mut self.cursor,
+            log: &mut self.log,
+        };
         let length = i32::from(input.word()) - 2;
         let mut data = [0u8; 14];
         let read = length.clamp(0, 14) as usize;
@@ -769,18 +912,30 @@ impl Jpeg {
         }
         // Chroma at half resolution is enlarged by its inverse DCT.
         for component in &mut self.components {
-            component.dct_h = if self.max_h % (component.h * 2) == 0 { 16 } else { 8 };
-            component.dct_v = if self.max_v % (component.v * 2) == 0 { 16 } else { 8 };
+            component.dct_h = if self.max_h.is_multiple_of(component.h * 2) {
+                16
+            } else {
+                8
+            };
+            component.dct_v = if self.max_v.is_multiple_of(component.v * 2) {
+                16
+            } else {
+                8
+            };
         }
         let rgb = matches!(self.space, Space::Rgb | Space::BgRgb);
-        if self.subtract_green && !rgb || !matches!(self.space, Space::Gray | Space::YCbCr | Space::BgYcc | Space::Rgb)
+        if self.subtract_green && !rgb
+            || !matches!(
+                self.space,
+                Space::Gray | Space::YCbCr | Space::BgYcc | Space::Rgb
+            )
         {
             return Err(Message::Conversion);
         }
         for component in &self.components {
             let h_in = component.h * component.dct_h / 8;
             let v_in = component.v * component.dct_v / 8;
-            if self.max_h % h_in != 0 || self.max_v % v_in != 0 {
+            if !self.max_h.is_multiple_of(h_in) || !self.max_v.is_multiple_of(v_in) {
                 return Err(Message::FractionalSampling);
             }
         }
@@ -795,7 +950,11 @@ impl Jpeg {
         let mut planes = Vec::with_capacity(self.components.len());
         for component in &self.components {
             let stride = component.wide.next_multiple_of(component.h);
-            let rows = if self.multi_scan { component.high.next_multiple_of(component.v) } else { component.v };
+            let rows = if self.multi_scan {
+                component.high.next_multiple_of(component.v)
+            } else {
+                component.v
+            };
             planes.push(Plane::new(stride, rows)?);
         }
         self.planes = planes;
@@ -805,10 +964,13 @@ impl Jpeg {
     fn start_scan(&mut self) -> Result<(), Message> {
         let scan = &mut self.scan;
         if scan.count > 1 {
-            let blocks: usize = scan.components[..scan.count].iter().map(|&i| {
-                let c = &self.components[i];
-                c.h * c.v
-            }).sum();
+            let blocks: usize = scan.components[..scan.count]
+                .iter()
+                .map(|&i| {
+                    let c = &self.components[i];
+                    c.h * c.v
+                })
+                .sum();
             if blocks > 10 {
                 return Err(Message::BadMcuSize);
             }
@@ -821,22 +983,44 @@ impl Jpeg {
                 component.quant = Some(table.ok_or(Message::NoQuantTable(slot.into()))?);
             }
         }
-        let Scan { ss, se, ah, al, count, .. } = *scan;
+        let Scan {
+            ss,
+            se,
+            ah,
+            al,
+            count,
+            ..
+        } = *scan;
         if self.progressive {
-            let bad = if ss == 0 { se != 0 } else { se < ss || se > 63 || count != 1 };
+            let bad = if ss == 0 {
+                se != 0
+            } else {
+                se < ss || se > 63 || count != 1
+            };
             if bad || ah != 0 && ah - 1 != al || al > 13 {
                 return Err(Message::BadProgression { ss, se, ah, al });
             }
             for &index in &scan.components[..count] {
                 let bits = &mut self.coef_bits[index];
                 if ss != 0 && bits[0] < 0 {
-                    self.log.warn(Message::BogusProgression { component: index, coefficient: 0 });
+                    self.log.warn(Message::BogusProgression {
+                        component: index,
+                        coefficient: 0,
+                    });
                 }
-                for coefficient in usize::from(ss)..=usize::from(se) {
-                    if i32::from(ah) != bits[coefficient].max(0) {
-                        self.log.warn(Message::BogusProgression { component: index, coefficient });
+                for (coefficient, bit) in bits
+                    .iter_mut()
+                    .enumerate()
+                    .take(usize::from(se) + 1)
+                    .skip(usize::from(ss))
+                {
+                    if i32::from(ah) != (*bit).max(0) {
+                        self.log.warn(Message::BogusProgression {
+                            component: index,
+                            coefficient,
+                        });
                     }
-                    bits[coefficient] = al.into();
+                    *bit = al.into();
                 }
             }
             scan.kind = match (ah, ss) {
@@ -846,7 +1030,11 @@ impl Jpeg {
                 _ => Kind::AcRefine,
             };
         } else {
-            let odd_end = if self.arithmetic { se < 64 } else { self.baseline || se < 64 };
+            let odd_end = if self.arithmetic {
+                se < 64
+            } else {
+                self.baseline || se < 64
+            };
             if ss != 0 || ah != 0 || al != 0 || odd_end && se != 63 {
                 self.log.warn(Message::NotSequential);
             }
@@ -895,7 +1083,8 @@ impl Jpeg {
                     let component = &self.components[index];
                     for y in 0..component.v {
                         for x in 0..component.h {
-                            places[count] = (index, column * component.h + x, row * component.v + y);
+                            places[count] =
+                                (index, column * component.h + x, row * component.v + y);
                             owners[count] = slot as u8;
                             count += 1;
                         }
@@ -908,7 +1097,13 @@ impl Jpeg {
 
     /// Decodes one MCU into the blocks at `places` (component, x, y), of
     /// which `owners` gives the position in the scan.
-    fn decode_mcu(&mut self, file: &[u8], fresh: bool, places: &[(usize, usize, usize)], owners: &[u8]) {
+    fn decode_mcu(
+        &mut self,
+        file: &[u8],
+        fresh: bool,
+        places: &[(usize, usize, usize)],
+        owners: &[u8],
+    ) {
         let mut blocks = [[0i16; 64]; 10];
         let blocks = &mut blocks[..places.len()];
         if !fresh {
@@ -916,13 +1111,22 @@ impl Jpeg {
                 *block = *self.planes[component].block(x, y);
             }
         }
-        let mut input = Input { file, cursor: &mut self.cursor, log: &mut self.log };
+        let mut input = Input {
+            file,
+            cursor: &mut self.cursor,
+            log: &mut self.log,
+        };
         let interval = self.restart_interval;
         match &mut self.coder {
             Coder::Huffman(coder) => coder.decode(&mut input, &self.scan, interval, blocks, owners),
-            Coder::Arithmetic(coder) => {
-                coder.decode(&mut input, &self.scan, &self.components, interval, blocks, owners)
-            }
+            Coder::Arithmetic(coder) => coder.decode(
+                &mut input,
+                &self.scan,
+                &self.components,
+                interval,
+                blocks,
+                owners,
+            ),
         }
         for (block, &(component, x, y)) in blocks.iter().zip(places) {
             *self.planes[component].block(x, y) = *block;
@@ -931,7 +1135,11 @@ impl Jpeg {
 
     fn finish_scan(&mut self, file: &[u8]) {
         if let Coder::Huffman(coder) = &mut self.coder {
-            let mut input = Input { file, cursor: &mut self.cursor, log: &mut self.log };
+            let mut input = Input {
+                file,
+                cursor: &mut self.cursor,
+                log: &mut self.log,
+            };
             coder.finish(&mut input);
         }
     }
