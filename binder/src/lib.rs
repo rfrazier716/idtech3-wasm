@@ -30,6 +30,7 @@ mod projection;
 mod rig;
 mod sight;
 mod sky;
+mod portal;
 mod sprite;
 mod tangent;
 mod tokens;

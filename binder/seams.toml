@@ -1780,16 +1780,27 @@ removed_by = "6 Renderer, single cutover"
 [[seam]]
 symbol = "sin"
 direction = "rust-to-c"
-callers = ["binder/src/sprite.rs (idt3_rs_sprite_quad)"]
+callers = ["binder/src/sprite.rs (idt3_rs_sprite_quad)", "binder/src/portal.rs (idt3_rs_portal_view)"]
 pointers = []
 removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "cos"
 direction = "rust-to-c"
-callers = ["binder/src/sprite.rs (idt3_rs_sprite_quad)"]
+callers = ["binder/src/sprite.rs (idt3_rs_sprite_quad)", "binder/src/portal.rs (idt3_rs_portal_view)"]
 pointers = []
 removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_portal_view"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_GetPortalOrientations)"]
+pointers = [
+    { name = "first, moved", owner = "C (cplane_t normal and dist, 4 floats each, on the stack)", lifetime = "call" },
+    { name = "beacons", owner = "C (portal entities gathered into a static array)", lifetime = "call" },
+    { name = "out", owner = "C (idt3_portal_through_t on the stack)", lifetime = "call; surface and camera written, sees_from when an entity was found" },
+]
+removed_by = "6 Renderer, single cutover"
 
 [[seam]]
 symbol = "idt3_rs_sky_reach"
