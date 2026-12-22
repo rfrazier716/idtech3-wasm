@@ -1603,3 +1603,14 @@ pointers = [
   { name = "matrix", owner = "C caller (tr.or.modelMatrix)", lifetime = "call; written" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_gather"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceVertsAndIndexes)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: tess columns offset to tess.numVertexes/numIndexes)", lifetime = "call" },
+    { name = "verts", owner = "C (srfBspSurface_t verts, count srfVert_t)", lifetime = "call" },
+    { name = "indexes", owner = "C (srfBspSurface_t indexes, indexCount glIndex_t)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
