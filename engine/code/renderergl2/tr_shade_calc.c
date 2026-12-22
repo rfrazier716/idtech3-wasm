@@ -23,6 +23,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_local.h"
 
+// idtech3-wasm: texture motion (the tcMod matrices below) is answered by
+// rust/render through binder/src/motion.rs. The C bodies stay in the #else
+// arms as the reference (IDT3_C_MOTION, and the native oracle build).
+#if defined( __wasm__ ) && !defined( IDT3_C_MOTION )
+#define IDT3_RUST_MOTION 1
+int idt3_rs_texmotion( int kind, const float *params, double time, const float *table, float *out );
+enum { IDT3_TM_SCROLL, IDT3_TM_SCALE, IDT3_TM_STRETCH, IDT3_TM_TRANSFORM, IDT3_TM_ROTATE };
+#endif
+
 
 #define	WAVEVALUE( table, base, amplitude, phase, freq )  ((base) + table[ ( (int64_t) ( ( (phase) + tess.shaderTime * (freq) ) * FUNCTABLE_SIZE ) ) & FUNCTABLE_MASK ] * (amplitude))
 
@@ -85,12 +94,21 @@ static float EvalWaveFormClamped( const waveForm_t *wf )
 */
 void RB_CalcStretchTexMatrix( const waveForm_t *wf, float *matrix )
 {
+#ifdef IDT3_RUST_MOTION
+	float params[6];
+	float *table = TableForFunc( wf->func );
+
+	params[0] = wf->base; params[1] = wf->amplitude; params[2] = wf->phase; params[3] = wf->frequency;
+	params[4] = params[5] = 0;
+	idt3_rs_texmotion( IDT3_TM_STRETCH, params, tess.shaderTime, table, matrix );
+#else
 	float p;
 
 	p = 1.0f / EvalWaveForm( wf );
 
 	matrix[0] = p; matrix[2] = 0; matrix[4] = 0.5f - 0.5f * p;
 	matrix[1] = 0; matrix[3] = p; matrix[5] = 0.5f - 0.5f * p;
+#endif
 }
 
 /*
@@ -764,8 +782,14 @@ void RB_CalcTurbulentFactors( const waveForm_t *wf, float *amplitude, float *now
 */
 void RB_CalcScaleTexMatrix( const float scale[2], float *matrix )
 {
+#ifdef IDT3_RUST_MOTION
+	float params[6] = { scale[0], scale[1], 0, 0, 0, 0 };
+
+	idt3_rs_texmotion( IDT3_TM_SCALE, params, tess.shaderTime, NULL, matrix );
+#else
 	matrix[0] = scale[0]; matrix[2] = 0.0f;     matrix[4] = 0.0f;
 	matrix[1] = 0.0f;     matrix[3] = scale[1]; matrix[5] = 0.0f;
+#endif
 }
 
 /*
@@ -773,6 +797,11 @@ void RB_CalcScaleTexMatrix( const float scale[2], float *matrix )
 */
 void RB_CalcScrollTexMatrix( const float scrollSpeed[2], float *matrix )
 {
+#ifdef IDT3_RUST_MOTION
+	float params[6] = { scrollSpeed[0], scrollSpeed[1], 0, 0, 0, 0 };
+
+	idt3_rs_texmotion( IDT3_TM_SCROLL, params, tess.shaderTime, NULL, matrix );
+#else
 	double timeScale = tess.shaderTime;
 	double adjustedScrollS, adjustedScrollT;
 
@@ -786,6 +815,7 @@ void RB_CalcScrollTexMatrix( const float scrollSpeed[2], float *matrix )
 
 	matrix[0] = 1.0f; matrix[2] = 0.0f; matrix[4] = adjustedScrollS;
 	matrix[1] = 0.0f; matrix[3] = 1.0f; matrix[5] = adjustedScrollT;
+#endif
 }
 
 /*
@@ -793,8 +823,15 @@ void RB_CalcScrollTexMatrix( const float scrollSpeed[2], float *matrix )
 */
 void RB_CalcTransformTexMatrix( const texModInfo_t *tmi, float *matrix  )
 {
+#ifdef IDT3_RUST_MOTION
+	float params[6] = { tmi->matrix[0][0], tmi->matrix[0][1], tmi->matrix[1][0], tmi->matrix[1][1],
+		tmi->translate[0], tmi->translate[1] };
+
+	idt3_rs_texmotion( IDT3_TM_TRANSFORM, params, tess.shaderTime, NULL, matrix );
+#else
 	matrix[0] = tmi->matrix[0][0]; matrix[2] = tmi->matrix[1][0]; matrix[4] = tmi->translate[0];
 	matrix[1] = tmi->matrix[0][1]; matrix[3] = tmi->matrix[1][1]; matrix[5] = tmi->translate[1];
+#endif
 }
 
 /*
@@ -802,6 +839,11 @@ void RB_CalcTransformTexMatrix( const texModInfo_t *tmi, float *matrix  )
 */
 void RB_CalcRotateTexMatrix( float degsPerSecond, float *matrix )
 {
+#ifdef IDT3_RUST_MOTION
+	float params[6] = { degsPerSecond, 0, 0, 0, 0, 0 };
+
+	idt3_rs_texmotion( IDT3_TM_ROTATE, params, tess.shaderTime, tr.sinTable, matrix );
+#else
 	double timeScale = tess.shaderTime;
 	double degs;
 	int64_t index;
@@ -815,4 +857,5 @@ void RB_CalcRotateTexMatrix( float degsPerSecond, float *matrix )
 
 	matrix[0] = cosValue; matrix[2] = -sinValue; matrix[4] = 0.5 - 0.5 * cosValue + 0.5 * sinValue;
 	matrix[1] = sinValue; matrix[3] = cosValue;  matrix[5] = 0.5 - 0.5 * sinValue - 0.5 * cosValue;
+#endif
 }

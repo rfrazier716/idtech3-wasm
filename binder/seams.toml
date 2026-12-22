@@ -1431,3 +1431,14 @@ pointers = [
   { name = "projection", owner = "C caller (viewParms)", lifetime = "call; read only" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_texmotion"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcScrollTexMatrix, RB_CalcScaleTexMatrix, RB_CalcStretchTexMatrix, RB_CalcTransformTexMatrix, RB_CalcRotateTexMatrix)"]
+pointers = [
+    { name = "params", owner = "C caller", lifetime = "call" },
+    { name = "table", owner = "C (tr.sinTable or a wave table)", lifetime = "call" },
+    { name = "out", owner = "C caller", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
