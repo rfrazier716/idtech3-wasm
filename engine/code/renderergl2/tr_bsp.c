@@ -101,6 +101,11 @@ R_ColorShiftLightingBytes
 
 ===============
 */
+#if defined( IDT3_C_MARKS ) && !defined( IDT3_C_OVERBRIGHT ) // idtech3-wasm
+// The all-C reference module of harness/checks/impact-marks loads worlds through
+// this file without the Rust library.
+#define IDT3_C_OVERBRIGHT
+#endif
 #if defined( __wasm__ ) && !defined( IDT3_C_OVERBRIGHT ) // idtech3-wasm
 // How bright the stored light is made (lightmaps, light grid) is rust/render's
 // (render::Overbright, binder/src/overbright.rs). The C stays as the reference

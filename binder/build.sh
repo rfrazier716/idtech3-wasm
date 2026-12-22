@@ -41,7 +41,14 @@ if [ "$profile" != "--profile" ]; then
     # pick them for the C engine too, changing the C reference. Without
     # them, both languages use Emscripten's.
     emar t "$lib" | grep '^compiler_builtins-' | xargs emar d "$lib"
-    if emar t "$lib" | grep -v '^idt3_binder-'; then
+    # Stand-alone drivers (harness/checks) have no counters: give them no-op
+    # ones. The product (tools/build.sh sets IDT3_PRODUCT_BUILD) defines the
+    # real ones in common.c and must not carry these.
+    if [ -z "${IDT3_PRODUCT_BUILD:-}" ]; then
+        emcc -O2 -c fallback/stats_fallback.c -o "$out/stats_fallback.o"
+        emar r "$lib" "$out/stats_fallback.o"
+    fi
+    if emar t "$lib" | grep -v -e '^idt3_binder-' -e '^stats_fallback.o$'; then
         echo "unexpected objects in $lib (listed above)" >&2
         exit 1
     fi

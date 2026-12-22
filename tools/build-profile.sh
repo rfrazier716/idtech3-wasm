@@ -25,7 +25,7 @@ fi
 
 emcc -O2 -c harness/profile_hook.c -o build-profile-hook.o
 FLAGS="-fprofile-instr-generate"
-binder/build.sh build-profile/rust --profile
+IDT3_PRODUCT_BUILD=1 binder/build.sh build-profile/rust --profile
 # Scoped emcc/em++: cmake 4.2.3 fails compiler detection via emcmake alone,
 # and a global CC=emcc would poison host tools (lburg). After a failed
 # configure, rm -rf build-profile before retrying.
