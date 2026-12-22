@@ -28,6 +28,7 @@ pub unsafe extern "C" fn idt3_rs_lettering(
     out: *mut GlyphOut,
     max: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LETTERING);
     let positions = unsafe { &*xyz.cast::<[[f32; 4]; 4]>() };
     let corners = positions.map(|p| [p[0], p[1], p[2]]);
     let normal = unsafe { *normal.cast::<Vec3>() };

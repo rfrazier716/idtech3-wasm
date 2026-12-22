@@ -22,6 +22,7 @@ pub unsafe extern "C" fn idt3_rs_view_planes(
     z_far: f32,
     stereo: f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_VIEW_PLANES);
     let (origin, axis) = unsafe { (*origin.cast::<[f32; 3]>(), *axis.cast::<[[f32; 3]; 3]>()) };
     let lens = Opening {
         x_min,

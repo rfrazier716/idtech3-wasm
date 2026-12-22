@@ -12,8 +12,8 @@ an admission rejection: the candidate bounces back to the agent with this
 list and never consumes an evaluation.
 
 Checks: forbidden-paths, check-no-assets, rust-guardrails (includes the
-check negative-test documentation rule), cargo-fmt, cargo-check,
-cargo-clippy, cargo-test, python-syntax, check-specs.
+check negative-test documentation rule), rewrite-stats, cargo-fmt,
+cargo-check, cargo-clippy, cargo-test, python-syntax, check-specs.
 
 Needs no emsdk. Tools must not import loop/, so the forbidden-path
 constants below duplicate loop/evaluate.py's.
@@ -120,6 +120,25 @@ def c_guardrails(ctx):
         f"rust-guardrails: {out[-1500:]}\n    fix: see rust/README.md and "
         "docs/fix-plan.md 3.4; a check's README.md must document its "
         "--negative-test"]
+
+
+def c_rewrite_stats(ctx):
+    """Rewrite-share instrumentation covers every seam (issue #5).
+
+    The generated seam table, C name header, and per-seam guards are
+    committed source derived from binder/seams.toml. Adding a seam
+    without regenerating would leave it silently uncounted, so this
+    fails until the generator is re-run. A tree without stats.rs
+    predates the instrumentation and is judged by its era's rules.
+    """
+    if not (ctx.root / "binder" / "src" / "stats.rs").is_file():
+        return []
+    code, out = _run([sys.executable,
+                      str(SCRIPT_DIR / "gen-rewrite-stats.py"),
+                      "--check", "--root", str(ctx.root)], ctx.root, 120)
+    return [] if code == 0 else [
+        f"rewrite-stats: {out[-1500:]}\n    fix: "
+        "python3 tools/gen-rewrite-stats.py, then commit the result"]
 
 
 def _cargo(ctx, name, args, hint, tool=None):
@@ -363,6 +382,7 @@ CHECKS = [
     ("forbidden-paths", c_forbidden, True),
     ("check-no-assets", c_no_assets, True),
     ("rust-guardrails", c_guardrails, True),
+    ("rewrite-stats", c_rewrite_stats, True),
     ("cargo-fmt", c_fmt, True),
     ("cargo-check", c_check, False),
     ("cargo-clippy", c_clippy, False),

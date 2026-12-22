@@ -20,6 +20,7 @@ pub unsafe extern "C" fn idt3_rs_flare_sight(
     viewport: *const i32,
     out: *mut f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FLARE_SIGHT);
     let view = Viewpoint {
         origin: unsafe { *origin.cast::<[f32; 3]>() },
         model: unsafe { &*model.cast::<[f32; 16]>() },

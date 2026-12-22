@@ -17,6 +17,7 @@ pub unsafe extern "C" fn idt3_rs_entity_seat(
     to_world: *mut f32,
     viewer: *mut f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_ENTITY_SEAT);
     let entity = Entity {
         origin: unsafe { *origin.cast::<[f32; 3]>() },
         axes: unsafe { *axes.cast::<[[f32; 3]; 3]>() },

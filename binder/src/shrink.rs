@@ -19,6 +19,7 @@ fn platform_pow(x: f32, y: f32) -> f32 {
 /// The halver, built once; C keeps it opaque and never frees it.
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_halver_new() -> *mut PlatformHalver {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_HALVER_NEW);
     Box::into_raw(Box::new(Halver::new(platform_pow as fn(f32, f32) -> f32)))
 }
 
@@ -36,6 +37,7 @@ pub unsafe extern "C" fn idt3_rs_halver_halve(
     height: i32,
     content: i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_HALVER_HALVE);
     let (Ok(width), Ok(height)) = (usize::try_from(width), usize::try_from(height)) else {
         return;
     };
@@ -63,6 +65,7 @@ pub unsafe extern "C" fn idt3_rs_picture_stretch(
     to_w: i32,
     to_h: i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PICTURE_STRETCH);
     let sides = [from_w, from_h, to_w, to_h].map(|n| usize::try_from(n).unwrap_or(0));
     if sides.contains(&0) {
         return;

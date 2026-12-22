@@ -111,6 +111,7 @@ impl Update {
 /// out of band.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_msg_write_bits(msg: *mut Message, value: u32, bits: u32) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_WRITE_BITS);
     unsafe { (*msg).write(|out| out.put(value, bits as usize)) }
 }
 
@@ -118,6 +119,7 @@ pub unsafe extern "C" fn idt3_rs_msg_write_bits(msg: *mut Message, value: u32, b
 /// As `idt3_rs_msg_write_bits`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_msg_read_bits(msg: *mut Message, bits: u32, signed: i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_READ_BITS);
     let bits = bits as usize;
     unsafe {
         (*msg).read(|input| {
@@ -134,6 +136,7 @@ pub unsafe extern "C" fn idt3_rs_msg_read_bits(msg: *mut Message, bits: u32, sig
 /// `msg` is a valid message and `data` readable for `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_msg_write_data(msg: *mut Message, data: *const u8, len: usize) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_WRITE_DATA);
     unsafe { (*msg).write(|out| out.bytes(core::slice::from_raw_parts(data, len))) }
 }
 
@@ -143,6 +146,7 @@ pub unsafe extern "C" fn idt3_rs_msg_write_data(msg: *mut Message, data: *const 
 /// `msg` is a valid message and `data` writable for `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_msg_read_data(msg: *mut Message, data: *mut u8, len: usize) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_READ_DATA);
     unsafe {
         let data = core::slice::from_raw_parts_mut(data, len);
         (*msg).read(|input| data.fill_with(|| input.byte().unwrap_or(u8::MAX)));
@@ -153,6 +157,7 @@ pub unsafe extern "C" fn idt3_rs_msg_read_data(msg: *mut Message, data: *mut u8,
 /// `msg` is a valid message and `text` readable for `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_msg_write_text(msg: *mut Message, text: *const u8, len: usize) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_WRITE_TEXT);
     unsafe { (*msg).write(|out| out.text(core::slice::from_raw_parts(text, len))) }
 }
 
@@ -168,6 +173,7 @@ pub unsafe extern "C" fn idt3_rs_msg_read_text(
     capacity: usize,
     line: i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_READ_TEXT);
     let text = unsafe { core::slice::from_raw_parts_mut(text, capacity) };
     let end = if line != 0 {
         TextEnd::Newline
@@ -194,6 +200,7 @@ pub unsafe extern "C" fn idt3_rs_msg_read_text(
 /// `text` is readable for `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_msg_text_key(text: *const u8, len: usize) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_TEXT_KEY);
     command::text_key(unsafe { core::slice::from_raw_parts(text, len) })
 }
 
@@ -206,6 +213,7 @@ pub unsafe extern "C" fn idt3_rs_msg_write_command(
     from: *const UserCmd,
     to: *const UserCmd,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_WRITE_COMMAND);
     unsafe { (*msg).write(|out| command::write(out, key, &*from, &*to)) }
 }
 
@@ -218,6 +226,7 @@ pub unsafe extern "C" fn idt3_rs_msg_read_command(
     from: *const UserCmd,
     to: *mut UserCmd,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_READ_COMMAND);
     unsafe { *to = (*msg).read(|input| command::read(input, key, &*from)) }
 }
 
@@ -233,6 +242,7 @@ pub unsafe extern "C" fn idt3_rs_msg_write_entity(
     to: *const EntityState,
     always: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_WRITE_ENTITY);
     let (msg, from) = unsafe { (&mut *msg, &*from) };
     let Some(to) = (unsafe { to.as_ref() }) else {
         unsafe { msg.write(|out| entity::send_removal(out, from[0].as_u32())) };
@@ -261,6 +271,7 @@ pub unsafe extern "C" fn idt3_rs_msg_read_entity(
     number: u32,
     update: *mut Update,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_READ_ENTITY);
     let Some(number) = entity_number(number as i32) else {
         return REFUSED;
     };
@@ -288,6 +299,7 @@ pub unsafe extern "C" fn idt3_rs_msg_write_player(
     from: *const PlayerState,
     to: *const PlayerState,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_WRITE_PLAYER);
     unsafe { (*msg).write(|out| player::write(out, from.as_ref().unwrap_or(&NOBODY), &*to)) }
 }
 
@@ -302,6 +314,7 @@ pub unsafe extern "C" fn idt3_rs_msg_read_player(
     to: *mut PlayerState,
     update: *mut Update,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_READ_PLAYER);
     unsafe {
         to.copy_from(from.as_ref().unwrap_or(&NOBODY), 1);
         match (*msg).read(|input| player::read(input, &mut *to)) {
@@ -320,6 +333,7 @@ pub unsafe extern "C" fn idt3_rs_msg_read_player(
 /// `n` is the number of such a bit and `info` writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_msg_field(of_player: i32, n: u32, info: *mut FieldInfo) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_FIELD);
     let fields = if of_player != 0 {
         &player::FIELDS[..]
     } else {
@@ -349,6 +363,7 @@ pub unsafe extern "C" fn idt3_rs_packet_recode(
     capacity: usize,
     compress: i32,
 ) -> usize {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PACKET_RECODE);
     let packet = unsafe { core::slice::from_raw_parts(data, size) };
     let new = match compress {
         0 => packet::unpack(packet, capacity),

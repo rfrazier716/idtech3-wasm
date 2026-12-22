@@ -23,7 +23,8 @@ list(APPEND CLIENT_LINK_OPTIONS
     -sSTACK_SIZE=5MB
     -sMIN_WEBGL_VERSION=1
     -sMAX_WEBGL_VERSION=2
-    -sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency
+    # idtech3-wasm: UTF8ToString for web/rewrite-overlay.js (issue #5 draft).
+    -sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency,UTF8ToString
     -sEXIT_RUNTIME=1
     -sEXPORT_ES6
     -sEXPORT_NAME=${CLIENT_NAME}

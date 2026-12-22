@@ -49,6 +49,7 @@ pub unsafe extern "C" fn idt3_rs_portal_view(
     time: i32,
     out: *mut IdtThrough,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PORTAL_VIEW);
     let list = if count > 0 {
         unsafe { core::slice::from_raw_parts(beacons, count as usize) }
     } else {
@@ -128,6 +129,7 @@ pub unsafe extern "C" fn idt3_rs_portal_carry(
     axes: *mut f32,
     plane: *mut f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PORTAL_CARRY);
     let (out, flat) = carried(unsafe { stance(eye) }, unsafe { stance(surface) }, unsafe {
         stance(camera)
     });

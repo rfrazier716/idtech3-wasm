@@ -76,6 +76,7 @@ pub unsafe extern "C" fn idt3_rs_cull_box(
     count: i32,
     bounds: *const [Vec3; 2],
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CULL_BOX);
     answer(unsafe { with_view(planes, count, 0, |f| f.world_box(*bounds)) })
 }
 
@@ -91,6 +92,7 @@ pub unsafe extern "C" fn idt3_rs_cull_local_box(
     pose: *const CPose,
     bounds: *const [Vec3; 2],
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CULL_LOCAL_BOX);
     let pose = unsafe { &*pose };
     let pose = Pose {
         origin: pose.origin,
@@ -111,6 +113,7 @@ pub unsafe extern "C" fn idt3_rs_cull_ball(
     point: *const Vec3,
     radius: f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CULL_BALL);
     answer(unsafe { with_view(planes, count, no_cull, |f| f.ball(*point, radius)) })
 }
 
@@ -127,6 +130,7 @@ pub unsafe extern "C" fn idt3_rs_cull_local_ball(
     point: *const Vec3,
     radius: f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CULL_LOCAL_BALL);
     let pose = unsafe { &*pose };
     let pose = Pose {
         origin: pose.origin,
@@ -155,6 +159,7 @@ pub unsafe extern "C" fn idt3_rs_cull_model(
     same: i32,
     scaled: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CULL_MODEL);
     let pose = unsafe { &*pose };
     let pose = Pose {
         origin: pose.origin,
@@ -193,6 +198,7 @@ pub unsafe extern "C" fn idt3_rs_box_on_plane_side(
     maxs: *const Vec3,
     plane: *const Cplane,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BOX_ON_PLANE_SIDE);
     let p = unsafe { &*plane };
     let p = SidePlane {
         normal: p.normal,

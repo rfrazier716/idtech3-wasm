@@ -64,6 +64,7 @@ pub unsafe extern "C" fn idt3_rs_image_open(
     length: usize,
     found: *mut Found,
 ) -> u32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_IMAGE_OPEN);
     let (refusal, result) = match unsafe { open(format, file, length) } {
         Ok(Picture {
             width,
@@ -108,6 +109,7 @@ pub unsafe extern "C" fn idt3_rs_image_decode(
     length: usize,
     rgba: *mut u8,
 ) -> u32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_IMAGE_DECODE);
     let decoded = unsafe { open(format, file, length) }.and_then(|picture| {
         picture.decode(unsafe { slice::from_raw_parts_mut(rgba, picture.size()) })
     });
@@ -163,6 +165,7 @@ pub unsafe extern "C" fn idt3_rs_jpeg_start(
     length: usize,
     report: *mut JpegReport,
 ) -> *mut Jpeg {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_JPEG_START);
     let started = jpeg::start(unsafe { slice::from_raw_parts(file, length) });
     let report = unsafe { &mut *report };
     put(&mut report.warning, started.warning);
@@ -194,6 +197,7 @@ pub unsafe extern "C" fn idt3_rs_jpeg_finish(
     rgba: *mut u8,
     report: *mut JpegReport,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_JPEG_FINISH);
     let jpeg = unsafe { Box::from_raw(jpeg) };
     let size = jpeg.width() as usize * jpeg.height() as usize * 4;
     let finished = jpeg.finish(unsafe { slice::from_raw_parts(file, length) }, unsafe {
@@ -210,5 +214,6 @@ pub unsafe extern "C" fn idt3_rs_jpeg_finish(
 /// `jpeg` is from `idt3_rs_jpeg_start` and not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_jpeg_free(jpeg: *mut Jpeg) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_JPEG_FREE);
     drop(unsafe { Box::from_raw(jpeg) });
 }

@@ -37,6 +37,7 @@ mod shrink;
 mod sight;
 mod sky;
 mod sprite;
+mod stats;
 mod tangent;
 mod tokens;
 mod vfs;
