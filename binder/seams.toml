@@ -1493,6 +1493,17 @@ pointers = [
 removed_by = "6 Renderer, single cutover"
 
 [[seam]]
+symbol = "idt3_rs_deform_normals"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcDeformNormals)"]
+pointers = [
+    { name = "field", owner = "Rust (the noise field; C keeps it opaque, R_NoiseField in tr_noise.c)", lifetime = "idt3_rs_noise_free" },
+    { name = "xyz", owner = "C (tess.xyz, count vec4)", lifetime = "call" },
+    { name = "normal", owner = "C (tess.normal, count x 4 int16)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
 symbol = "idt3_rs_autosprite"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_shade_calc.c (AutospriteDeform)"]

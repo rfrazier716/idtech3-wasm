@@ -32,7 +32,7 @@ pub use boxside::{SidePlane, side_of_box};
 pub use cull::{Cull, Frame, Frustum, Pose, Stage};
 pub use decal::{MarkedWorld, Pieces, Plane, Projection, Room, Shape, Unusable};
 pub use definition::{Definition, Note, Outcome, Settings, Surroundings};
-pub use deform::{Clock, Deform};
+pub use deform::{Clock, Deform, Wiggle};
 pub use detail::{Detail, Lens};
 pub use frustum::{Opening, ViewPlane, bounding_planes};
 pub use library::{MaterialLibrary, ScriptFault, ScriptSet};

@@ -60,6 +60,18 @@ static void DeformPush( int kind, const deformStage_t *ds, const float *table )
 }
 #endif
 
+// idtech3-wasm: deformVertexes normal (normals wobbled by the noise field, then
+// renormalized and repacked) is answered by rust/render through
+// binder/src/deform.rs. The C body stays below the early return as the
+// reference (IDT3_C_NORMALS, and the native check build).
+#if defined( __wasm__ ) && !defined( IDT3_C_NORMALS ) && !defined( IDT3_C_NOISE )
+#define IDT3_RUST_NORMALS 1
+typedef struct idt3_noise_s idt3_noise_t;
+const idt3_noise_t *R_NoiseField( void );
+void idt3_rs_deform_normals( const idt3_noise_t *field, float amplitude, float frequency, double shaderTime,
+	int count, const float *xyz, int16_t *normal );
+#endif
+
 // idtech3-wasm: sprite deforms (autosprite: quads rebuilt facing the viewer;
 // autosprite2: quads pivoted about their long axis) are answered by rust/render
 // through binder/src/sprite.rs. C keeps the warnings and the quad stamping; the
@@ -230,6 +242,11 @@ Wiggle the normals for wavy environment mapping
 =========================
 */
 void RB_CalcDeformNormals( deformStage_t *ds ) {
+#ifdef IDT3_RUST_NORMALS // idtech3-wasm: rust/render wobbles the normals
+	idt3_rs_deform_normals( R_NoiseField(), ds->deformationWave.amplitude, ds->deformationWave.frequency,
+		tess.shaderTime, tess.numVertexes, ( const float * ) tess.xyz, tess.normal[0] );
+	return;
+#endif
 	int i;
 	float	scale;
 	float	*xyz = ( float * ) tess.xyz;

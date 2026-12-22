@@ -55,6 +55,12 @@ float R_NoiseGet4f( float x, float y, float z, double t )
 {
 	return idt3_rs_noise_get( s_field, x, y, z, t );
 }
+
+// idtech3-wasm: the field itself, for deforms answered whole by rust/render (deformVertexes normal).
+const idt3_noise_t *R_NoiseField( void )
+{
+	return s_field;
+}
 #else
 #define NOISE_SIZE 256
 #define NOISE_MASK ( NOISE_SIZE - 1 )

@@ -7,7 +7,7 @@
 //! the C it answers to: clocks are doubles, table positions truncate toward
 //! zero and wrap on the table size.
 
-use crate::{TABLE_SIZE, Table, Wave};
+use crate::{Noise, TABLE_SIZE, Table, Wave};
 
 /// The two clocks a deformation reads.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,6 +102,73 @@ impl Deform {
     }
 }
 
+/// `deformVertexes normal`: the normals of a surface wobble with the noise
+/// field, so environment maps and lighting ripple while the surface itself
+/// stays put.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wiggle {
+    /// How far each normal component is pushed, at most.
+    pub amplitude: f32,
+    /// How fast the noise moves along its time axis.
+    pub frequency: f32,
+}
+
+/// Where each normal component samples the noise field: the three samples
+/// are taken 100 units apart along x so the components wobble independently.
+const SAMPLE_SHIFT: [f32; 3] = [0.0, 100.0, 200.0];
+/// Positions are shrunk a little before sampling the noise.
+const SAMPLE_SHRINK: f32 = 0.98;
+
+impl Wiggle {
+    /// Rewrites the packed `normals` of the batch. Vertices are the shorter of
+    /// the two slices; positions are only read.
+    ///
+    /// The result is brought back to about unit length with the engine's fast
+    /// inverse square root (one Newton step), which falls a little short (up
+    /// to about 0.2%), so the packed normals are slightly shorter than 32767.
+    pub fn apply(
+        &self,
+        noise: &Noise,
+        shader_time: f64,
+        positions: &[[f32; 4]],
+        normals: &mut [[i16; 4]],
+    ) {
+        let t = shader_time * f64::from(self.frequency);
+        for (at, packed) in positions.iter().zip(normals) {
+            let mut n = normal_of(packed);
+            for (component, shift) in n.iter_mut().zip(SAMPLE_SHIFT) {
+                // `100 + x * 0.98`: the shift is added after the scaling.
+                let x = shift + at[0] * SAMPLE_SHRINK;
+                let wobble = noise.get(x, at[1] * SAMPLE_SHRINK, at[2] * SAMPLE_SHRINK, t);
+                *component += self.amplitude * wobble;
+            }
+            let scale = fast_inverse_root(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            *packed = [
+                pack(n[0] * scale),
+                pack(n[1] * scale),
+                pack(n[2] * scale),
+                0,
+            ];
+        }
+    }
+}
+
+/// The engine's `Q_rsqrt`: the `0x5f3759df` estimate and one Newton step.
+fn fast_inverse_root(number: f32) -> f32 {
+    let half = number * 0.5;
+    let y = f32::from_bits(0x5f37_59df_u32.wrapping_sub(number.to_bits() >> 1));
+    y * (1.5 - half * y * y)
+}
+
+/// A unit component to a signed 16-bit number, rounded half away from zero
+/// (zero itself goes down by a half and truncates back to zero). The
+/// conversion goes through a 32-bit integer and keeps the low 16 bits, as C
+/// does, so 32768 and above wrap to negative.
+fn pack(v: f32) -> i16 {
+    let rounded = v * 32767.0 + if v > 0.0 { 0.5 } else { -0.5 };
+    rounded as i32 as i16
+}
+
 fn push(at: &mut [f32; 4], direction: [f32; 3], scale: f32) {
     at[0] += direction[0] * scale;
     at[1] += direction[1] * scale;
@@ -118,6 +185,28 @@ mod tests {
             *v = (i as f64 / TABLE_SIZE as f64 * core::f64::consts::TAU).sin() as f32;
         }
         t
+    }
+
+    #[test]
+    fn packing_rounds_and_wraps() {
+        assert_eq!(pack(1.0), 32767);
+        assert_eq!(pack(-1.0), -32767);
+        assert_eq!(pack(0.0), 0);
+        // Past the 16-bit range the C conversion wraps; it does not saturate.
+        assert!(pack(1.001) < 0);
+    }
+
+    #[test]
+    fn wiggle_without_amplitude_renormalizes_in_place() {
+        let noise = Noise::new(&[0; 512], 32767);
+        let mut normals = [[0, 0, 32767, 9]];
+        Wiggle {
+            amplitude: 0.0,
+            frequency: 1.0,
+        }
+        .apply(&noise, 3.0, &[[1.0, 2.0, 3.0, 0.0]], &mut normals);
+        assert_eq!(normals[0][3], 0);
+        assert!((i32::from(normals[0][2]) - 32767).abs() < 80);
     }
 
     #[test]

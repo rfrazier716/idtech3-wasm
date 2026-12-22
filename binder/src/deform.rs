@@ -1,5 +1,5 @@
 //! Vertex deformation, called by `engine/code/renderergl2/tr_shade_calc.c`.
-use render::{Clock, Deform, TABLE_SIZE, Table, Wave};
+use render::{Clock, Deform, Noise, TABLE_SIZE, Table, Wave, Wiggle};
 
 const WAVE: i32 = 0;
 const BULGE: i32 = 1;
@@ -61,4 +61,34 @@ pub unsafe extern "C" fn idt3_rs_deform(
     };
     deform.apply(clock, table, positions, normals, st);
     0
+}
+
+/// `deformVertexes normal`: rewrites the `count` packed normals of the batch
+/// from the noise field.
+///
+/// # Safety
+/// `field` is the live noise field of `tr_noise.c`; `xyz` has `4 * count`
+/// readable floats and `normal` `4 * count` writable int16; they do not overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_deform_normals(
+    field: *const Noise,
+    amplitude: f32,
+    frequency: f32,
+    shader_time: f64,
+    count: i32,
+    xyz: *const f32,
+    normal: *mut i16,
+) {
+    let n = count.max(0) as usize;
+    if n == 0 {
+        return;
+    }
+    let noise = unsafe { &*field };
+    let positions = unsafe { core::slice::from_raw_parts(xyz.cast::<[f32; 4]>(), n) };
+    let normals = unsafe { core::slice::from_raw_parts_mut(normal.cast::<[i16; 4]>(), n) };
+    Wiggle {
+        amplitude,
+        frequency,
+    }
+    .apply(noise, shader_time, positions, normals);
 }
