@@ -1887,3 +1887,13 @@ pointers = [
   { name = "matrix, planes", owner = "C caller (view parms; stack array)", lifetime = "call; 16 and 20 floats written" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_portal_carry"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_MirrorViewBySurface)"]
+pointers = [
+  { name = "eye, surface, camera", owner = "C caller (view parms, portal orientations)", lifetime = "call; read only, 12 floats each" },
+  { name = "origin, axes, plane", owner = "C caller (new view parms)", lifetime = "call; 3, 9 and 4 floats written" },
+]
+removed_by = "6 Renderer, single cutover"

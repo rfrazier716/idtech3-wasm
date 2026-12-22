@@ -1,6 +1,6 @@
 //! Portal and mirror views, called by `engine/code/renderergl2/tr_main.c`
 //! (R_GetPortalOrientations).
-use render::{Beacon, Flat, look_through};
+use render::{Beacon, Flat, Stance, carried, look_through};
 
 use crate::sprite::{cos, sin};
 
@@ -26,7 +26,10 @@ pub struct IdtThrough {
 
 unsafe fn flat(p: *const f32) -> Flat {
     let v = unsafe { *p.cast::<[f32; 4]>() };
-    Flat { normal: [v[0], v[1], v[2]], dist: v[3] }
+    Flat {
+        normal: [v[0], v[1], v[2]],
+        dist: v[3],
+    }
 }
 
 /// Works out the view through a portal surface. `first` and `moved` are
@@ -51,28 +54,42 @@ pub unsafe extern "C" fn idt3_rs_portal_view(
     } else {
         &[]
     };
-    let beacons = list
-        .iter()
-        .map(|b| Beacon {
-            origin: b.origin,
-            far_origin: b.far_origin,
-            axes: [
-                [b.axes[0], b.axes[1], b.axes[2]],
-                [b.axes[3], b.axes[4], b.axes[5]],
-                [b.axes[6], b.axes[7], b.axes[8]],
-            ],
-            spins: b.spins,
-            speed: b.speed,
-            turn: b.turn,
-        });
+    let beacons = list.iter().map(|b| Beacon {
+        origin: b.origin,
+        far_origin: b.far_origin,
+        axes: [
+            [b.axes[0], b.axes[1], b.axes[2]],
+            [b.axes[3], b.axes[4], b.axes[5]],
+            [b.axes[6], b.axes[7], b.axes[8]],
+        ],
+        spins: b.spins,
+        speed: b.speed,
+        turn: b.turn,
+    });
     let trig = |a: f64| (sin(a), cos(a));
-    let v = look_through(unsafe { flat(first) }, unsafe { flat(moved) }, beacons, time, &trig);
+    let v = look_through(
+        unsafe { flat(first) },
+        unsafe { flat(moved) },
+        beacons,
+        time,
+        &trig,
+    );
     let out = unsafe { &mut *out };
     let pack = |s: &render::Stance| -> [f32; 12] {
         let a = s.axes;
         [
-            s.origin[0], s.origin[1], s.origin[2], a[0][0], a[0][1], a[0][2], a[1][0], a[1][1],
-            a[1][2], a[2][0], a[2][1], a[2][2],
+            s.origin[0],
+            s.origin[1],
+            s.origin[2],
+            a[0][0],
+            a[0][1],
+            a[0][2],
+            a[1][0],
+            a[1][1],
+            a[1][2],
+            a[2][0],
+            a[2][1],
+            a[2][2],
         ]
     };
     out.surface = pack(&v.surface);
@@ -84,5 +101,39 @@ pub unsafe extern "C" fn idt3_rs_portal_view(
         (false, _) => 0,
         (true, false) => 1,
         (true, true) => 2,
+    }
+}
+
+unsafe fn stance(p: *const f32) -> Stance {
+    let v = unsafe { *p.cast::<[f32; 12]>() };
+    Stance {
+        origin: [v[0], v[1], v[2]],
+        axes: [[v[3], v[4], v[5]], [v[6], v[7], v[8]], [v[9], v[10], v[11]]],
+    }
+}
+
+/// The viewer's stance on the far side of a portal or mirror. `eye`,
+/// `surface` and `camera` are stances as 12 floats (origin, then three
+/// axes). Writes `origin` (3), `axes` (9) and `plane` (normal, dist: 4).
+///
+/// # Safety
+/// The stances have 12 readable floats each; `origin` 3, `axes` 9 and `plane`
+/// 4 writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_portal_carry(
+    eye: *const f32,
+    surface: *const f32,
+    camera: *const f32,
+    origin: *mut f32,
+    axes: *mut f32,
+    plane: *mut f32,
+) {
+    let (out, flat) = carried(unsafe { stance(eye) }, unsafe { stance(surface) }, unsafe {
+        stance(camera)
+    });
+    unsafe {
+        *origin.cast::<[f32; 3]>() = out.origin;
+        *axes.cast::<[[f32; 3]; 3]>() = out.axes;
+        *plane.cast::<[f32; 4]>() = [flat.normal[0], flat.normal[1], flat.normal[2], flat.dist];
     }
 }

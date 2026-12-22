@@ -53,7 +53,9 @@ pub use motion::{Motion, TABLE_SIZE, Table, Wave};
 pub use noise::Noise;
 pub use order::{draw_order, draw_positions};
 pub use placement::{Camera, Entity, Seat, multiply};
-pub use portal::{Beacon, Flat, Stance, Through, Trig, look_through, perpendicular, turned};
+pub use portal::{
+    Beacon, Flat, Stance, Through, Trig, carried, look_through, perpendicular, turned,
+};
 pub use projection::{Boxed, PortalPlane, Reach, far_clip, set_depth, set_sides, through_box};
 pub use rig::Rig;
 pub use sky::{

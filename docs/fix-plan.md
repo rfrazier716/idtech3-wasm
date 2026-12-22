@@ -1198,3 +1198,10 @@ matrix and five side planes of a view through a box, used by sun shadow cameras)
 plane type, sign bits and flag. The C body stays under `IDT3_C_ORTHO`. Check
 [harness/checks/box-view/](../harness/checks/box-view/README.md): 200,000 views bit for bit, 0
 differences; a stub library and 8 faults caught.
+
+Portal carry (attempt `2026-12-22-claude-sonnet-753f7e`): the viewer's stance on the far side of a
+portal or mirror (`R_MirrorPoint`/`R_MirrorVector` as used by `R_MirrorViewBySurface`, now
+`R_CarryView` in `tr_main.c`) and the new view's portal plane are answered by `render::carried`
+through `idt3_rs_portal_carry` (`binder/src/portal.rs`). The C body stays under `IDT3_C_MIRROR`.
+Check [harness/checks/portal-carry/](../harness/checks/portal-carry/README.md): 200,000 views
+bit for bit, 0 differences; a stub library and 8 faults caught.

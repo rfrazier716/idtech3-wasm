@@ -172,12 +172,61 @@ pub fn look_through(
     out
 }
 
+/// The viewer's stance seen from the far side of a portal or mirror: the
+/// eye and each of its axes are taken from the `surface` stance to the same
+/// place in the `camera` stance. Also the plane the new view must not draw
+/// in front of (the camera's front, facing away).
+pub fn carried(eye: Stance, surface: Stance, camera: Stance) -> (Stance, Flat) {
+    // Coordinates along the surface's axes, laid out along the camera's.
+    // Sums start from a positive zero, as the accumulation always has.
+    let along = |v: Vec3| {
+        (0..3).fold([0.0f32; 3], |sum, i| {
+            plus(sum, times(camera.axes[i], dot(v, surface.axes[i])))
+        })
+    };
+    let origin = plus(along(minus(eye.origin, surface.origin)), camera.origin);
+    let normal = minus([0.0; 3], camera.axes[0]);
+    let portal = Flat {
+        normal,
+        dist: dot(camera.origin, normal),
+    };
+    (
+        Stance {
+            origin,
+            axes: eye.axes.map(along),
+        },
+        portal,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn trig(a: f64) -> (f64, f64) {
         (a.sin(), a.cos())
+    }
+
+    #[test]
+    fn carry_through_identical_stances_changes_nothing() {
+        let id = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let s = Stance {
+            origin: [1.0, 2.0, 3.0],
+            axes: id,
+        };
+        let eye = Stance {
+            origin: [5.0, 6.0, 7.0],
+            axes: id,
+        };
+        let (out, plane) = carried(eye, s, s);
+        assert_eq!(out, eye);
+        assert_eq!(
+            plane,
+            Flat {
+                normal: [-1.0, 0.0, 0.0],
+                dist: -1.0
+            }
+        );
     }
 
     #[test]
