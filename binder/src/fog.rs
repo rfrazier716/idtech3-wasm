@@ -89,3 +89,32 @@ pub unsafe extern "C" fn idt3_rs_fog_coords(
     };
     fog.coords(&at, points, out);
 }
+
+/// Fades `count` RGB colors (RGBA bytes, alpha kept) by the fog at their (s, t),
+/// the density read from `table` (`size` floats).
+///
+/// # Safety
+/// `st` has `2 * count` readable floats, `colors` `4 * count` writable bytes,
+/// `table` `size` readable floats, `size` at least 1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_fog_fade(
+    st: *const f32,
+    count: i32,
+    table: *const f32,
+    size: i32,
+    colors: *mut u8,
+) {
+    let count = usize::try_from(count).unwrap_or(0);
+    let size = usize::try_from(size).unwrap_or(0);
+    if size == 0 {
+        return;
+    }
+    let (st, colors, table) = unsafe {
+        (
+            core::slice::from_raw_parts(st.cast::<[f32; 2]>(), count),
+            core::slice::from_raw_parts_mut(colors.cast::<[u8; 4]>(), count),
+            core::slice::from_raw_parts(table, size),
+        )
+    };
+    render::Density(table).fade(st, colors);
+}
