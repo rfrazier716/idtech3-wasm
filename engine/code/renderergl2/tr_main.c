@@ -1990,6 +1990,59 @@ void R_RenderView (viewParms_t *parms) {
 }
 
 
+#if defined( __wasm__ ) && !defined( IDT3_C_CUBEFACE ) // idtech3-wasm
+// Which way each side of a cube map looks is answered by rust/render (binder/src/cubeface.rs).
+// The C table below stays as the reference (IDT3_C_CUBEFACE, harness/checks/cube-face).
+int idt3_rs_cube_face( int side, float *axes );
+#endif
+
+static void CubeFaceAxes( int side, vec3_t axis[3] )
+{
+#if defined( __wasm__ ) && !defined( IDT3_C_CUBEFACE )
+	idt3_rs_cube_face( side, axis[0] );
+#else
+	switch(side)
+	{
+		case 0:
+			// -X
+			VectorSet( axis[0], -1,  0,  0);
+			VectorSet( axis[1],  0,  0, -1);
+			VectorSet( axis[2],  0,  1,  0);
+			break;
+		case 1:
+			// +X
+			VectorSet( axis[0],  1,  0,  0);
+			VectorSet( axis[1],  0,  0,  1);
+			VectorSet( axis[2],  0,  1,  0);
+			break;
+		case 2:
+			// -Y
+			VectorSet( axis[0],  0, -1,  0);
+			VectorSet( axis[1],  1,  0,  0);
+			VectorSet( axis[2],  0,  0, -1);
+			break;
+		case 3:
+			// +Y
+			VectorSet( axis[0],  0,  1,  0);
+			VectorSet( axis[1],  1,  0,  0);
+			VectorSet( axis[2],  0,  0,  1);
+			break;
+		case 4:
+			// -Z
+			VectorSet( axis[0],  0,  0, -1);
+			VectorSet( axis[1],  1,  0,  0);
+			VectorSet( axis[2],  0,  1,  0);
+			break;
+		case 5:
+			// +Z
+			VectorSet( axis[0],  0,  0,  1);
+			VectorSet( axis[1], -1,  0,  0);
+			VectorSet( axis[2],  0,  1,  0);
+			break;
+	}
+#endif
+}
+
 void R_RenderDlightCubemaps(const refdef_t *fd)
 {
 	int i;
@@ -2022,45 +2075,7 @@ void R_RenderDlightCubemaps(const refdef_t *fd)
 
 		for (j = 0; j < 6; j++)
 		{
-			switch(j)
-			{
-				case 0:
-					// -X
-					VectorSet( shadowParms.or.axis[0], -1,  0,  0);
-					VectorSet( shadowParms.or.axis[1],  0,  0, -1);
-					VectorSet( shadowParms.or.axis[2],  0,  1,  0);
-					break;
-				case 1: 
-					// +X
-					VectorSet( shadowParms.or.axis[0],  1,  0,  0);
-					VectorSet( shadowParms.or.axis[1],  0,  0,  1);
-					VectorSet( shadowParms.or.axis[2],  0,  1,  0);
-					break;
-				case 2: 
-					// -Y
-					VectorSet( shadowParms.or.axis[0],  0, -1,  0);
-					VectorSet( shadowParms.or.axis[1],  1,  0,  0);
-					VectorSet( shadowParms.or.axis[2],  0,  0, -1);
-					break;
-				case 3: 
-					// +Y
-					VectorSet( shadowParms.or.axis[0],  0,  1,  0);
-					VectorSet( shadowParms.or.axis[1],  1,  0,  0);
-					VectorSet( shadowParms.or.axis[2],  0,  0,  1);
-					break;
-				case 4:
-					// -Z
-					VectorSet( shadowParms.or.axis[0],  0,  0, -1);
-					VectorSet( shadowParms.or.axis[1],  1,  0,  0);
-					VectorSet( shadowParms.or.axis[2],  0,  1,  0);
-					break;
-				case 5:
-					// +Z
-					VectorSet( shadowParms.or.axis[0],  0,  0,  1);
-					VectorSet( shadowParms.or.axis[1], -1,  0,  0);
-					VectorSet( shadowParms.or.axis[2],  0,  1,  0);
-					break;
-			}
+			CubeFaceAxes( j, shadowParms.or.axis );
 
 			R_RenderView(&shadowParms);
 			R_AddCapShadowmapCmd( i, j );
@@ -2769,45 +2784,7 @@ void R_RenderCubemapSide( int cubemapIndex, int cubemapSide, qboolean subscene )
 	refdef.rdflags = 0;
 	VectorCopy(tr.cubemaps[cubemapIndex].origin, refdef.vieworg);
 
-	switch(cubemapSide)
-	{
-		case 0:
-			// -X
-			VectorSet( refdef.viewaxis[0], -1,  0,  0);
-			VectorSet( refdef.viewaxis[1],  0,  0, -1);
-			VectorSet( refdef.viewaxis[2],  0,  1,  0);
-			break;
-		case 1: 
-			// +X
-			VectorSet( refdef.viewaxis[0],  1,  0,  0);
-			VectorSet( refdef.viewaxis[1],  0,  0,  1);
-			VectorSet( refdef.viewaxis[2],  0,  1,  0);
-			break;
-		case 2: 
-			// -Y
-			VectorSet( refdef.viewaxis[0],  0, -1,  0);
-			VectorSet( refdef.viewaxis[1],  1,  0,  0);
-			VectorSet( refdef.viewaxis[2],  0,  0, -1);
-			break;
-		case 3: 
-			// +Y
-			VectorSet( refdef.viewaxis[0],  0,  1,  0);
-			VectorSet( refdef.viewaxis[1],  1,  0,  0);
-			VectorSet( refdef.viewaxis[2],  0,  0,  1);
-			break;
-		case 4:
-			// -Z
-			VectorSet( refdef.viewaxis[0],  0,  0, -1);
-			VectorSet( refdef.viewaxis[1],  1,  0,  0);
-			VectorSet( refdef.viewaxis[2],  0,  1,  0);
-			break;
-		case 5:
-			// +Z
-			VectorSet( refdef.viewaxis[0],  0,  0,  1);
-			VectorSet( refdef.viewaxis[1], -1,  0,  0);
-			VectorSet( refdef.viewaxis[2],  0,  1,  0);
-			break;
-	}
+	CubeFaceAxes( cubemapSide, refdef.viewaxis );
 
 	refdef.fov_x = 90;
 	refdef.fov_y = 90;

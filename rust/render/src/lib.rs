@@ -58,7 +58,9 @@ pub use placement::{Camera, Entity, Seat, multiply};
 pub use portal::{
     Beacon, Flat, Stance, Through, Trig, carried, look_through, perpendicular, turned,
 };
-pub use projection::{Boxed, PortalPlane, Reach, far_clip, set_depth, set_sides, through_box};
+pub use projection::{
+    Boxed, PortalPlane, Reach, cube_face, far_clip, set_depth, set_sides, through_box,
+};
 pub use rig::Rig;
 pub use sky::{
     BatchFull, CloudBatch, CloudCoords, GridSpan, SKY_GRID, SkyPoint, SkyReach, cloud_coords,

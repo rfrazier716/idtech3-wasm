@@ -1937,3 +1937,12 @@ pointers = [
   { name = "out", owner = "C caller (stack array)", lifetime = "call; 4 floats written on a yes" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_cube_face"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (CubeFaceAxes)"]
+pointers = [
+  { name = "axes", owner = "C caller (view axes of a shadow view or a refdef)", lifetime = "call; 9 floats written" },
+]
+removed_by = "6 Renderer, single cutover"
