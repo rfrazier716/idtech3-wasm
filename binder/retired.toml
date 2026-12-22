@@ -231,3 +231,108 @@ source = "engine/code/renderergl2/tr_world.c"
 symbol = "R_ClusterPVS"
 slice = "6.9 World visibility"
 oracle = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdapimin.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdapistd.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdarith.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdatasrc.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdcoefct.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdcolor.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jddctmgr.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdhuff.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdinput.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdmainct.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdmarker.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdmaster.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdmerge.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdpostct.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdsample.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jdtrans.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jidctflt.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jidctfst.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jidctint.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jquant1.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
+
+[[retired]]
+source = "engine/code/thirdparty/jpeg-9f/jquant2.c"
+slice = "6.5 Picture files (JPEG)"
+oracle = "image-jpeg"
