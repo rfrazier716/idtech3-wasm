@@ -107,12 +107,28 @@ impl Frustum<'_> {
     /// A model between two frames. `scaled` models (axes not unit length)
     /// skip the ball, as their radius is wrong.
     pub fn model(&self, pose: &Pose, new: &Frame, old: &Frame, same: bool, scaled: bool) -> Cull {
+        self.model_staged(pose, new, old, same, scaled).0
+    }
+
+    /// As `model`, and which test decided (statistics are kept by the caller).
+    pub fn model_staged(
+        &self,
+        pose: &Pose,
+        new: &Frame,
+        old: &Frame,
+        same: bool,
+        scaled: bool,
+    ) -> (Cull, Stage) {
+        let mut stage = Stage::Box;
         if !scaled {
             let ask = |f: &Frame| self.ball(pose.to_world(f.center), f.radius);
             let a = ask(new);
             let b = if same { a } else { ask(old) };
             if a == b && a != Cull::Clip {
-                return a;
+                return (a, Stage::Ball);
+            }
+            if a == b {
+                stage = Stage::ClippedBall;
             }
         }
         let mut bounds = [[0.0; 3]; 2];
@@ -128,8 +144,19 @@ impl Frustum<'_> {
                 new.bounds[1][i]
             };
         }
-        self.local_box(pose, bounds)
+        (self.local_box(pose, bounds), stage)
     }
+}
+
+/// Which test of `Frustum::model_staged` gave the answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Both balls agreed on In or Out.
+    Ball,
+    /// Both balls agreed on Clip; the box decided.
+    ClippedBall,
+    /// The box decided (balls disagreed, or the model is scaled).
+    Box,
 }
 
 #[cfg(test)]

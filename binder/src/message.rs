@@ -54,7 +54,11 @@ const REMOVED: i32 = 3;
 
 impl Message {
     fn framing(&self) -> Framing {
-        if self.plain != 0 { Framing::Plain } else { Framing::Compressed }
+        if self.plain != 0 {
+            Framing::Plain
+        } else {
+            Framing::Compressed
+        }
     }
 
     /// # Safety
@@ -93,7 +97,12 @@ impl Message {
 
 impl Update {
     fn new(start: i32, sent: Sent, tables: u8) -> Self {
-        Self { values: sent.values, full_floats: sent.full_floats, tables: tables.into(), start }
+        Self {
+            values: sent.values,
+            full_floats: sent.full_floats,
+            tables: tables.into(),
+            start,
+        }
     }
 }
 
@@ -112,7 +121,11 @@ pub unsafe extern "C" fn idt3_rs_msg_read_bits(msg: *mut Message, bits: u32, sig
     let bits = bits as usize;
     unsafe {
         (*msg).read(|input| {
-            if signed != 0 { input.take_signed(bits) } else { input.take(bits) as i32 }
+            if signed != 0 {
+                input.take_signed(bits)
+            } else {
+                input.take(bits) as i32
+            }
         })
     }
 }
@@ -156,7 +169,11 @@ pub unsafe extern "C" fn idt3_rs_msg_read_text(
     line: i32,
 ) {
     let text = unsafe { core::slice::from_raw_parts_mut(text, capacity) };
-    let end = if line != 0 { TextEnd::Newline } else { TextEnd::Terminator };
+    let end = if line != 0 {
+        TextEnd::Newline
+    } else {
+        TextEnd::Terminator
+    };
     let len = unsafe {
         (*msg).read(|input| {
             let mut len = 0;
@@ -221,7 +238,9 @@ pub unsafe extern "C" fn idt3_rs_msg_write_entity(
         unsafe { msg.write(|out| entity::send_removal(out, from[0].as_u32())) };
         return REMOVED;
     };
-    let Some(number) = entity_number(to[0].as_i32()) else { return REFUSED };
+    let Some(number) = entity_number(to[0].as_i32()) else {
+        return REFUSED;
+    };
     unsafe { msg.write(|out| entity::write(out, number, from, to, always != 0)) };
     CHANGED
 }
@@ -242,7 +261,9 @@ pub unsafe extern "C" fn idt3_rs_msg_read_entity(
     number: u32,
     update: *mut Update,
 ) -> i32 {
-    let Some(number) = entity_number(number as i32) else { return REFUSED };
+    let Some(number) = entity_number(number as i32) else {
+        return REFUSED;
+    };
     unsafe {
         to.copy_from(from, 1);
         match (*msg).read(|input| entity::read(input, number, &mut *to)) {
@@ -299,11 +320,21 @@ pub unsafe extern "C" fn idt3_rs_msg_read_player(
 /// `n` is the number of such a bit and `info` writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_msg_field(of_player: i32, n: u32, info: *mut FieldInfo) {
-    let fields = if of_player != 0 { &player::FIELDS[..] } else { &entity::FIELDS[..] };
+    let fields = if of_player != 0 {
+        &player::FIELDS[..]
+    } else {
+        &entity::FIELDS[..]
+    };
     let field = &fields[n as usize];
     let is_float = field.coding == Coding::Float;
     let (name, word) = (field.name.as_ptr(), field.word.into());
-    unsafe { info.write(FieldInfo { name, word, is_float: is_float.into() }) };
+    unsafe {
+        info.write(FieldInfo {
+            name,
+            word,
+            is_float: is_float.into(),
+        })
+    };
 }
 
 /// Replaces `size` bytes of a packet with their compressed or unpacked form.

@@ -880,6 +880,14 @@ everything and 16 faults caught. Limit: the Rust box test treats every plane as
 non axial, which is what `R_SetupFrustum` sets; an axial `cplane_t` type would be
 read the same.
 
+Model culling (attempt `2026-12-22-claude-sonnet-fb8104`): `R_CullModel` in
+`tr_mesh.c` (MD3 between two frames: balls first, then the box around both) is
+answered by `Frustum::model_staged` through `idt3_rs_cull_model`; C keeps only
+the r_speeds counters. Oracle:
+[harness/oracles/model-culling/](../harness/oracles/model-culling/README.md),
+200,000 cases with counters, 0 differences; a library that sees everything and
+8 faults caught. `R_CullMDR` and `R_CullIQM` still run in C.
+
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 
 What a definition means (`ParseShader`, and `FinishShader` up to its choice of

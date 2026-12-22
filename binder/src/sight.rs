@@ -4,8 +4,8 @@ use alloc::boxed::Box;
 use core::{ptr, slice};
 
 use render::world::{
-    ClusterNote, Drawn, Fabric, Facing, Glow, Leaf, MOST_LAMPS, MOST_SHADOWS, Map, Placement, Purpose, Reach, Shade, Sight,
-    Sightlines, Split, Surface, Switches, View,
+    ClusterNote, Drawn, Fabric, Facing, Glow, Leaf, MOST_LAMPS, MOST_SHADOWS, Map, Placement,
+    Purpose, Reach, Shade, Sight, Sightlines, Split, Surface, Switches, View,
 };
 use render::{Plane, Vec3};
 
@@ -19,7 +19,10 @@ pub struct CPlane {
 
 impl From<CPlane> for Plane {
     fn from(p: CPlane) -> Plane {
-        Plane { normal: p.normal, dist: p.dist }
+        Plane {
+            normal: p.normal,
+            dist: p.dist,
+        }
     }
 }
 
@@ -163,7 +166,11 @@ const _: () = assert!(size_of::<CDoor>() == 60);
 /// # Safety
 /// `ptr` points to `len` readable values, or `len` is 0.
 unsafe fn items<'a, T>(ptr: *const T, len: u32) -> &'a [T] {
-    if len == 0 { &[] } else { unsafe { slice::from_raw_parts(ptr, len as usize) } }
+    if len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(ptr, len as usize) }
+    }
 }
 
 fn surface(s: &CSurface) -> Surface {
@@ -184,7 +191,11 @@ fn surface(s: &CSurface) -> Surface {
         bounds: (s.reach & BOX != 0).then_some(s.bounds),
         ball: (s.reach & BALL != 0).then_some((s.center, s.radius)),
     };
-    Surface { fabric, reach, facing }
+    Surface {
+        fabric,
+        reach,
+        facing,
+    }
 }
 
 /// NULL if the tree is broken.
@@ -196,7 +207,12 @@ pub unsafe extern "C" fn idt3_rs_sight_new(layout: *const Layout) -> *mut Sighte
     let l = unsafe { &*layout };
     let splits = unsafe { items(l.splits, l.num_splits) }
         .iter()
-        .map(|s| Split { plane: s.plane.into(), mins: s.mins, maxs: s.maxs, children: s.children })
+        .map(|s| Split {
+            plane: s.plane.into(),
+            mins: s.mins,
+            maxs: s.maxs,
+            children: s.children,
+        })
         .collect();
     let leaves = unsafe { items(l.leaves, l.num_leaves) }
         .iter()
@@ -209,16 +225,34 @@ pub unsafe extern "C" fn idt3_rs_sight_new(layout: *const Layout) -> *mut Sighte
             surface_count: f.num_surfaces as u32,
         })
         .collect();
-    let leaf_surfaces = unsafe { items(l.leaf_surfaces, l.num_leaf_surfaces) }.iter().map(|&s| s as u32).collect();
-    let surfaces = unsafe { items(l.surfaces, l.num_surfaces) }.iter().map(surface).collect();
+    let leaf_surfaces = unsafe { items(l.leaf_surfaces, l.num_leaf_surfaces) }
+        .iter()
+        .map(|&s| s as u32)
+        .collect();
+    let surfaces = unsafe { items(l.surfaces, l.num_surfaces) }
+        .iter()
+        .map(surface)
+        .collect();
     let sight = (!l.vis.is_null() && l.cluster_bytes > 0).then(|| Sight {
         row_bytes: l.cluster_bytes as usize,
         rows: unsafe { items(l.vis, l.vis_bytes) }.to_vec(),
     });
-    match Map::new(splits, leaves, leaf_surfaces, surfaces, l.world_surfaces as usize, l.clusters, sight) {
+    match Map::new(
+        splits,
+        leaves,
+        leaf_surfaces,
+        surfaces,
+        l.world_surfaces as usize,
+        l.clusters,
+        sight,
+    ) {
         Ok(map) => {
             let lines = Sightlines::new(&map);
-            Box::into_raw(Box::new(Sighted { map, lines, doors: alloc::vec::Vec::new() }))
+            Box::into_raw(Box::new(Sighted {
+                map,
+                lines,
+                doors: alloc::vec::Vec::new(),
+            }))
         }
         Err(_) => ptr::null_mut(),
     }
@@ -235,7 +269,11 @@ pub unsafe extern "C" fn idt3_rs_sight_free(sight: *mut Sighted) {
 /// `sight` is live, `view` and what it points to can be read, `selection`
 /// written. The arrays in `selection` live until the next call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_sight_select(sight: *mut Sighted, view: *const CView, selection: *mut CSelection) {
+pub unsafe extern "C" fn idt3_rs_sight_select(
+    sight: *mut Sighted,
+    view: *const CView,
+    selection: *mut CSelection,
+) {
     let Sighted { map, lines, .. } = unsafe { &mut *sight };
     let v = unsafe { &*view };
     let found = with_view(v, |view, switches| map.select(lines, view, switches));
@@ -280,24 +318,51 @@ pub unsafe extern "C" fn idt3_rs_sight_doors(
 ) -> u32 {
     let Sighted { map, doors, .. } = unsafe { &mut *sight };
     let d = unsafe { &*door };
-    let place = Placement { origin: d.origin, axis: d.axis, eye: d.eye };
+    let place = Placement {
+        origin: d.origin,
+        axis: d.axis,
+        eye: d.eye,
+    };
     let list = unsafe { items(surfaces, count) };
-    with_view(unsafe { &*view }, |view, switches| map.select_door(list, &place, view, switches, lit != 0, doors));
+    with_view(unsafe { &*view }, |view, switches| {
+        map.select_door(list, &place, view, switches, lit != 0, doors)
+    });
     unsafe { *drawn = doors.as_ptr() };
     doors.len() as u32
 }
 
 fn with_view<R>(v: &CView, then: impl FnOnce(&View, &Switches) -> R) -> R {
-    let mut glows = [Glow { at: [0.0; 3], radius: 0.0 }; MOST_LAMPS];
+    let mut glows = [Glow {
+        at: [0.0; 3],
+        radius: 0.0,
+    }; MOST_LAMPS];
     let glow_count = (v.num_glows as usize).min(MOST_LAMPS);
-    for (slot, g) in glows.iter_mut().zip(unsafe { items(v.glows, glow_count as u32) }) {
-        *slot = Glow { at: g.origin, radius: g.radius };
+    for (slot, g) in glows
+        .iter_mut()
+        .zip(unsafe { items(v.glows, glow_count as u32) })
+    {
+        *slot = Glow {
+            at: g.origin,
+            radius: g.radius,
+        };
     }
-    let plane = Plane { normal: [0.0; 3], dist: 0.0 };
-    let nothing = Shade { light: [0.0; 3], light_radius: 0.0, around: [0.0; 3], around_radius: 0.0, behind: plane };
+    let plane = Plane {
+        normal: [0.0; 3],
+        dist: 0.0,
+    };
+    let nothing = Shade {
+        light: [0.0; 3],
+        light_radius: 0.0,
+        around: [0.0; 3],
+        around_radius: 0.0,
+        behind: plane,
+    };
     let mut shades = [nothing; MOST_SHADOWS];
     let shade_count = (v.num_shades as usize).min(MOST_SHADOWS);
-    for (slot, s) in shades.iter_mut().zip(unsafe { items(v.shades, shade_count as u32) }) {
+    for (slot, s) in shades
+        .iter_mut()
+        .zip(unsafe { items(v.shades, shade_count as u32) })
+    {
         *slot = Shade {
             light: s.light,
             light_radius: s.light_radius,

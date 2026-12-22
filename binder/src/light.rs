@@ -46,16 +46,33 @@ pub unsafe extern "C" fn idt3_rs_light_new(layout: *const Layout) -> *mut LightG
     let samples = unsafe { slice::from_raw_parts(layout.samples, total) };
     let fine = (!layout.fine_colors.is_null())
         .then(|| unsafe { slice::from_raw_parts(layout.fine_colors, total) });
-    let samples = samples.iter().enumerate().map(|(i, &[r, g, b, red, green, blue, down, around])| {
-        let coarse = [[r, g, b], [red, green, blue]].map(|color| color.map(u16::from));
-        let [ambient, directed] = fine.map_or(coarse, |fine| fine[i]);
-        Sample { ambient, directed, angles: [down, around] }
-    });
+    let samples =
+        samples
+            .iter()
+            .enumerate()
+            .map(|(i, &[r, g, b, red, green, blue, down, around])| {
+                let coarse = [[r, g, b], [red, green, blue]].map(|color| color.map(u16::from));
+                let [ambient, directed] = fine.map_or(coarse, |fine| fine[i]);
+                Sample {
+                    ambient,
+                    directed,
+                    angles: [down, around],
+                }
+            });
     let color_unit = if fine.is_some() { 257.0 } else { 1.0 };
     let sines = unsafe { &*layout.sines };
-    let spacing = Spacing { origin: layout.origin, cells_per_unit: layout.cells_per_unit, count };
-    LightGrid::new(spacing, samples.collect(), color_unit, array::from_fn(|i| sines[i * 4]))
-        .map_or(ptr::null_mut(), |grid| Box::into_raw(Box::new(grid)))
+    let spacing = Spacing {
+        origin: layout.origin,
+        cells_per_unit: layout.cells_per_unit,
+        count,
+    };
+    LightGrid::new(
+        spacing,
+        samples.collect(),
+        color_unit,
+        array::from_fn(|i| sines[i * 4]),
+    )
+    .map_or(ptr::null_mut(), |grid| Box::into_raw(Box::new(grid)))
 }
 
 /// # Safety
@@ -68,7 +85,11 @@ pub unsafe extern "C" fn idt3_rs_light_free(grid: *mut LightGrid) {
 /// # Safety
 /// `grid` is live, `point` can be read and `light` written.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_light_at(grid: *const LightGrid, point: *const Vec3, light: *mut Light) {
+pub unsafe extern "C" fn idt3_rs_light_at(
+    grid: *const LightGrid,
+    point: *const Vec3,
+    light: *mut Light,
+) {
     unsafe { light.write((*grid).at(*point)) };
 }
 
@@ -96,7 +117,11 @@ pub unsafe extern "C" fn idt3_rs_light_add_lamps(
 ) {
     let lamps = (0..count as usize).map(|i| {
         let lamp = unsafe { &*lamps.add(i) };
-        Lamp { at: lamp.origin, color: lamp.color, radius: lamp.radius }
+        Lamp {
+            at: lamp.origin,
+            color: lamp.color,
+            radius: lamp.radius,
+        }
     });
     unsafe { light.write((*light).with_lamps(least, *point, lamps)) };
 }

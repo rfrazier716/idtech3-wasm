@@ -57,7 +57,9 @@ const CURVED: i32 = 1;
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_marks_new(map: *const u8, length: usize) -> *mut MarkedWorld {
     let map = unsafe { slice::from_raw_parts(map, length) };
-    let world = Bsp::open(map).map_err(Into::into).and_then(|map| MarkedWorld::new(&map));
+    let world = Bsp::open(map)
+        .map_err(Into::into)
+        .and_then(|map| MarkedWorld::new(&map));
     world.map_or(ptr::null_mut(), |world| Box::into_raw(Box::new(world)))
 }
 
@@ -72,7 +74,11 @@ pub unsafe extern "C" fn idt3_rs_marks_free(marks: *mut MarkedWorld) {
 /// `marks` is live, and `surface` describes memory that can be read. Its
 /// indexes are below its number of vertices.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_marks_add(marks: *mut MarkedWorld, number: u32, surface: *const Surface) {
+pub unsafe extern "C" fn idt3_rs_marks_add(
+    marks: *mut MarkedWorld,
+    number: u32,
+    surface: *const Surface,
+) {
     let (marks, surface) = unsafe { (&mut *marks, &*surface) };
     if surface.index_count == 0 {
         return;
@@ -84,11 +90,18 @@ pub unsafe extern "C" fn idt3_rs_marks_add(marks: *mut MarkedWorld, number: u32,
         unsafe { surface.vertices.add(offset).cast::<Vec3>().read() }
     };
     let shape = match surface.shape {
-        FLAT => Shape::Flat(Plane { normal: surface.normal, dist: surface.dist }),
+        FLAT => Shape::Flat(Plane {
+            normal: surface.normal,
+            dist: surface.dist,
+        }),
         CURVED => Shape::Curved,
         _ => Shape::Mesh,
     };
-    let triangles = indexes.as_chunks::<3>().0.iter().map(|corners| corners.map(position));
+    let triangles = indexes
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|corners| corners.map(position));
     marks.add(number as usize, shape, triangles);
 }
 
@@ -110,14 +123,20 @@ pub unsafe extern "C" fn idt3_rs_marks_project(
     let Some(projection) = Projection::new(polygon, query.path) else {
         return 0;
     };
-    let room = Room { points: query.max_points as usize, pieces: query.max_pieces as usize };
+    let room = Room {
+        points: query.max_points as usize,
+        pieces: query.max_pieces as usize,
+    };
     let pieces = marks.project(&projection, query.meshes != 0, room);
 
     // Nothing borrowed from the guest is in use any more.
     unsafe { points.copy_from(pieces.points().as_ptr(), pieces.points().len()) };
     let mut count = 0;
     for range in pieces.ranges() {
-        let fragment = Fragment { first_point: range.start as i32, points: range.len() as i32 };
+        let fragment = Fragment {
+            first_point: range.start as i32,
+            points: range.len() as i32,
+        };
         unsafe { fragments.add(count).write(fragment) };
         count += 1;
     }

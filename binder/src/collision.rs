@@ -166,67 +166,133 @@ impl From<Trace> for CTrace {
 
 fn encode_load_error(err: LoadError) -> CMError {
     match err {
-        LoadError::Format(bsp::Error::Version(v)) => CMError { code: ERR_VERSION, a: v, b: 0, c: 0 },
-        LoadError::Format(bsp::Error::CutOff) | LoadError::BadVisibility => {
-            CMError { code: ERR_CUTOFF, ..CMError::default() }
-        }
-        LoadError::Format(bsp::Error::UnevenSize(Lump::Shaders)) => {
-            CMError { code: ERR_FUNNY_SHADERS, ..CMError::default() }
-        }
-        LoadError::Format(bsp::Error::UnevenSize(Lump::Models)) => {
-            CMError { code: ERR_FUNNY_SUBMODELS, ..CMError::default() }
-        }
-        LoadError::Format(bsp::Error::UnevenSize(_)) => {
-            CMError { code: ERR_FUNNY_LUMP, ..CMError::default() }
-        }
-        LoadError::EmptyLump(Lump::Shaders) => CMError { code: ERR_NO_SHADERS, ..CMError::default() },
-        LoadError::EmptyLump(Lump::Leaves) => CMError { code: ERR_NO_LEAFS, ..CMError::default() },
-        LoadError::EmptyLump(Lump::Planes) => CMError { code: ERR_NO_PLANES, ..CMError::default() },
-        LoadError::EmptyLump(Lump::Models) => CMError { code: ERR_NO_MODELS, ..CMError::default() },
-        LoadError::EmptyLump(Lump::Nodes) => CMError { code: ERR_NO_NODES, ..CMError::default() },
-        LoadError::EmptyLump(_) | LoadError::BadReference(_) => {
-            CMError { code: ERR_BAD_REF, ..CMError::default() }
-        }
-        LoadError::TooManySubmodels => CMError { code: ERR_MAX_SUBMODELS, ..CMError::default() },
-        LoadError::BadBrushSideShader(s) => {
-            CMError { code: ERR_BAD_BRUSHSIDE_SHADER, a: s, b: 0, c: 0 }
-        }
-        LoadError::BadBrushShader(s) => CMError { code: ERR_BAD_BRUSH_SHADER, a: s, b: 0, c: 0 },
-        LoadError::TooManyPatchVerts => CMError { code: ERR_MAX_PATCH_VERTS, ..CMError::default() },
-        LoadError::Patch(PatchError::Grid(GridError::TooSmall { width, height })) => {
-            CMError { code: ERR_PATCH_BAD_PARAMS, a: width, b: height, c: 0 }
-        }
-        LoadError::Patch(PatchError::Grid(GridError::EvenSize)) => {
-            CMError { code: ERR_PATCH_EVEN, ..CMError::default() }
-        }
-        LoadError::Patch(PatchError::Grid(GridError::TooLarge)) => {
-            CMError { code: ERR_PATCH_GRID_SIZE, ..CMError::default() }
-        }
-        LoadError::Patch(PatchError::TooManyPlanes) => {
-            CMError { code: ERR_MAX_PATCH_PLANES, ..CMError::default() }
-        }
-        LoadError::Patch(PatchError::TooManyFacets) => {
-            CMError { code: ERR_MAX_FACETS, ..CMError::default() }
-        }
+        LoadError::Format(bsp::Error::Version(v)) => CMError {
+            code: ERR_VERSION,
+            a: v,
+            b: 0,
+            c: 0,
+        },
+        LoadError::Format(bsp::Error::CutOff) | LoadError::BadVisibility => CMError {
+            code: ERR_CUTOFF,
+            ..CMError::default()
+        },
+        LoadError::Format(bsp::Error::UnevenSize(Lump::Shaders)) => CMError {
+            code: ERR_FUNNY_SHADERS,
+            ..CMError::default()
+        },
+        LoadError::Format(bsp::Error::UnevenSize(Lump::Models)) => CMError {
+            code: ERR_FUNNY_SUBMODELS,
+            ..CMError::default()
+        },
+        LoadError::Format(bsp::Error::UnevenSize(_)) => CMError {
+            code: ERR_FUNNY_LUMP,
+            ..CMError::default()
+        },
+        LoadError::EmptyLump(Lump::Shaders) => CMError {
+            code: ERR_NO_SHADERS,
+            ..CMError::default()
+        },
+        LoadError::EmptyLump(Lump::Leaves) => CMError {
+            code: ERR_NO_LEAFS,
+            ..CMError::default()
+        },
+        LoadError::EmptyLump(Lump::Planes) => CMError {
+            code: ERR_NO_PLANES,
+            ..CMError::default()
+        },
+        LoadError::EmptyLump(Lump::Models) => CMError {
+            code: ERR_NO_MODELS,
+            ..CMError::default()
+        },
+        LoadError::EmptyLump(Lump::Nodes) => CMError {
+            code: ERR_NO_NODES,
+            ..CMError::default()
+        },
+        LoadError::EmptyLump(_) | LoadError::BadReference(_) => CMError {
+            code: ERR_BAD_REF,
+            ..CMError::default()
+        },
+        LoadError::TooManySubmodels => CMError {
+            code: ERR_MAX_SUBMODELS,
+            ..CMError::default()
+        },
+        LoadError::BadBrushSideShader(s) => CMError {
+            code: ERR_BAD_BRUSHSIDE_SHADER,
+            a: s,
+            b: 0,
+            c: 0,
+        },
+        LoadError::BadBrushShader(s) => CMError {
+            code: ERR_BAD_BRUSH_SHADER,
+            a: s,
+            b: 0,
+            c: 0,
+        },
+        LoadError::TooManyPatchVerts => CMError {
+            code: ERR_MAX_PATCH_VERTS,
+            ..CMError::default()
+        },
+        LoadError::Patch(PatchError::Grid(GridError::TooSmall { width, height })) => CMError {
+            code: ERR_PATCH_BAD_PARAMS,
+            a: width,
+            b: height,
+            c: 0,
+        },
+        LoadError::Patch(PatchError::Grid(GridError::EvenSize)) => CMError {
+            code: ERR_PATCH_EVEN,
+            ..CMError::default()
+        },
+        LoadError::Patch(PatchError::Grid(GridError::TooLarge)) => CMError {
+            code: ERR_PATCH_GRID_SIZE,
+            ..CMError::default()
+        },
+        LoadError::Patch(PatchError::TooManyPlanes) => CMError {
+            code: ERR_MAX_PATCH_PLANES,
+            ..CMError::default()
+        },
+        LoadError::Patch(PatchError::TooManyFacets) => CMError {
+            code: ERR_MAX_FACETS,
+            ..CMError::default()
+        },
     }
 }
 
 fn encode_handle_error(err: HandleError) -> CMError {
     match err {
-        HandleError::Negative(h) => CMError { code: ERR_BAD_HANDLE_NEG, a: h, b: 0, c: 0 },
-        HandleError::MissingSubModel { num_submodels, handle } => {
-            CMError { code: ERR_BAD_HANDLE_RANGE, a: num_submodels as i32, b: handle, c: 256 }
-        }
-        HandleError::AboveMax(adjusted) => {
-            CMError { code: ERR_BAD_HANDLE_HIGH, a: adjusted, b: 0, c: 0 }
-        }
+        HandleError::Negative(h) => CMError {
+            code: ERR_BAD_HANDLE_NEG,
+            a: h,
+            b: 0,
+            c: 0,
+        },
+        HandleError::MissingSubModel {
+            num_submodels,
+            handle,
+        } => CMError {
+            code: ERR_BAD_HANDLE_RANGE,
+            a: num_submodels as i32,
+            b: handle,
+            c: 256,
+        },
+        HandleError::AboveMax(adjusted) => CMError {
+            code: ERR_BAD_HANDLE_HIGH,
+            a: adjusted,
+            b: 0,
+            c: 0,
+        },
     }
 }
 
 fn encode_area_error(err: AreaError) -> CMError {
     match err {
-        AreaError::OutOfRange => CMError { code: ERR_AREA_RANGE, ..CMError::default() },
-        AreaError::NegativePortalCount => CMError { code: ERR_AREA_NEG_REF, ..CMError::default() },
+        AreaError::OutOfRange => CMError {
+            code: ERR_AREA_RANGE,
+            ..CMError::default()
+        },
+        AreaError::NegativePortalCount => CMError {
+            code: ERR_AREA_NEG_REF,
+            ..CMError::default()
+        },
     }
 }
 
@@ -304,7 +370,11 @@ pub unsafe extern "C" fn idt3_rs_cm_load(
 ) -> i32 {
     let world = unsafe { &mut *world };
     world.debug_surface = None;
-    let slice = if length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, length) } };
+    let slice = if length == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(data, length) }
+    };
     match world.space.load(slice, &mut world.scratch) {
         Ok(report) => {
             if !oddities.is_null() {
@@ -321,7 +391,15 @@ pub unsafe extern "C" fn idt3_rs_cm_load(
                 }
                 unsafe { ptr::copy_nonoverlapping(counts.as_ptr(), oddities, 5) };
             }
-            unsafe { write_error(error, CMError { code: ERR_OK, ..CMError::default() }) };
+            unsafe {
+                write_error(
+                    error,
+                    CMError {
+                        code: ERR_OK,
+                        ..CMError::default()
+                    },
+                )
+            };
             1
         }
         Err(err) => {
@@ -372,11 +450,27 @@ pub unsafe extern "C" fn idt3_rs_cm_inline_model(
     let world = unsafe { &*world };
     match world.space.submodel_handle(index) {
         Ok(h) => {
-            unsafe { write_error(error, CMError { code: ERR_OK, ..CMError::default() }) };
+            unsafe {
+                write_error(
+                    error,
+                    CMError {
+                        code: ERR_OK,
+                        ..CMError::default()
+                    },
+                )
+            };
             h
         }
         Err(_) => {
-            unsafe { write_error(error, CMError { code: ERR_BAD_INDEX, ..CMError::default() }) };
+            unsafe {
+                write_error(
+                    error,
+                    CMError {
+                        code: ERR_BAD_INDEX,
+                        ..CMError::default()
+                    },
+                )
+            };
             0
         }
     }
@@ -392,7 +486,10 @@ pub unsafe extern "C" fn idt3_rs_cm_temp_box(
     capsule: i32,
 ) -> i32 {
     let world = unsafe { &mut *world };
-    let bounds = Bounds { mins: unsafe { read_vec3(mins) }, maxs: unsafe { read_vec3(maxs) } };
+    let bounds = Bounds {
+        mins: unsafe { read_vec3(mins) },
+        maxs: unsafe { read_vec3(maxs) },
+    };
     world.space.set_temp_box(bounds, capsule != 0).handle()
 }
 
@@ -412,7 +509,13 @@ pub unsafe extern "C" fn idt3_rs_cm_model_bounds(
             unsafe {
                 write_vec3(mins, bounds.mins);
                 write_vec3(maxs, bounds.maxs);
-                write_error(error, CMError { code: ERR_OK, ..CMError::default() });
+                write_error(
+                    error,
+                    CMError {
+                        code: ERR_OK,
+                        ..CMError::default()
+                    },
+                );
             }
             1
         }
@@ -429,7 +532,10 @@ pub unsafe extern "C" fn idt3_rs_cm_model_bounds(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_cm_entity_string(world: *const World) -> *const u8 {
     let world = unsafe { &*world };
-    world.space.entity_bytes().map_or(ptr::null(), |b| b.as_ptr())
+    world
+        .space
+        .entity_bytes()
+        .map_or(ptr::null(), |b| b.as_ptr())
 }
 
 /// # Safety
@@ -438,7 +544,10 @@ pub unsafe extern "C" fn idt3_rs_cm_entity_string(world: *const World) -> *const
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_cm_cluster_pvs(world: *const World, cluster: i32) -> *const u8 {
     let world = unsafe { &*world };
-    world.space.pvs_row(cluster).map_or(ptr::null(), |b| b.as_ptr())
+    world
+        .space
+        .pvs_row(cluster)
+        .map_or(ptr::null(), |b| b.as_ptr())
 }
 
 /// Whether `target` may be seen from `eye` (cgame's `trap_R_inPVS`): 1 or 0,
@@ -447,7 +556,11 @@ pub unsafe extern "C" fn idt3_rs_cm_cluster_pvs(world: *const World, cluster: i3
 /// # Safety
 /// `world` came from `idt3_rs_cm_new`; `eye` and `target` are readable for 3 floats.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cm_sees(world: *const World, eye: *const f32, target: *const f32) -> i32 {
+pub unsafe extern "C" fn idt3_rs_cm_sees(
+    world: *const World,
+    eye: *const f32,
+    target: *const f32,
+) -> i32 {
     let world = unsafe { &*world };
     let (eye, target) = unsafe { (read_vec3(eye), read_vec3(target)) };
     world.space.sees(eye, target).map_or(-1, i32::from)
@@ -470,11 +583,27 @@ pub unsafe extern "C" fn idt3_rs_cm_leaf_info(
     };
     match res {
         Ok(val) => {
-            unsafe { write_error(error, CMError { code: ERR_OK, ..CMError::default() }) };
+            unsafe {
+                write_error(
+                    error,
+                    CMError {
+                        code: ERR_OK,
+                        ..CMError::default()
+                    },
+                )
+            };
             val
         }
         Err(_) => {
-            unsafe { write_error(error, CMError { code: ERR_BAD_INDEX, ..CMError::default() }) };
+            unsafe {
+                write_error(
+                    error,
+                    CMError {
+                        code: ERR_BAD_INDEX,
+                        ..CMError::default()
+                    },
+                )
+            };
             0
         }
     }
@@ -507,7 +636,10 @@ pub unsafe extern "C" fn idt3_rs_cm_box_leafnums(
     last_leaf: *mut i32,
 ) -> i32 {
     let world = unsafe { &*world };
-    let bounds = Bounds { mins: unsafe { read_vec3(mins) }, maxs: unsafe { read_vec3(maxs) } };
+    let bounds = Bounds {
+        mins: unsafe { read_vec3(mins) },
+        maxs: unsafe { read_vec3(maxs) },
+    };
     let cap = list_size.max(0) as usize;
     // Fixed stack buffer for common sizes, Vec only if caller passes a huge array.
     let mut stack = [0usize; 256];
@@ -548,14 +680,23 @@ pub unsafe extern "C" fn idt3_rs_cm_point_contents(
     let res = if origin.is_null() && axes.is_null() {
         world.space.contents_at(p, handle)
     } else {
-        let pose = Pose { origin: unsafe { read_vec3(origin) }, axes: unsafe { read_axes(axes) } };
+        let pose = Pose {
+            origin: unsafe { read_vec3(origin) },
+            axes: unsafe { read_axes(axes) },
+        };
         world.space.contents_at_pose(p, handle, pose)
     };
     match res {
         Ok((contents, eff)) => {
             unsafe {
                 write_effort(effort, eff);
-                write_error(error, CMError { code: ERR_OK, ..CMError::default() });
+                write_error(
+                    error,
+                    CMError {
+                        code: ERR_OK,
+                        ..CMError::default()
+                    },
+                );
             }
             contents
         }
@@ -592,7 +733,10 @@ pub unsafe extern "C" fn idt3_rs_cm_trace(
     let sweep = Sweep {
         start: unsafe { read_vec3(start) },
         end: unsafe { read_vec3(end) },
-        bounds: Bounds { mins: unsafe { read_vec3(mins) }, maxs: unsafe { read_vec3(maxs) } },
+        bounds: Bounds {
+            mins: unsafe { read_vec3(mins) },
+            maxs: unsafe { read_vec3(maxs) },
+        },
         mask,
         capsule: capsule != 0,
     };
@@ -604,8 +748,13 @@ pub unsafe extern "C" fn idt3_rs_cm_trace(
     };
 
     let outcome = if transformed != 0 {
-        let pose = Pose { origin: unsafe { read_vec3(origin) }, axes: unsafe { read_axes(axes) } };
-        world.space.sweep_transformed(handle, sweep, pose, rules, &mut world.scratch)
+        let pose = Pose {
+            origin: unsafe { read_vec3(origin) },
+            axes: unsafe { read_axes(axes) },
+        };
+        world
+            .space
+            .sweep_transformed(handle, sweep, pose, rules, &mut world.scratch)
     } else {
         world.space.sweep(handle, sweep, rules, &mut world.scratch)
     };
@@ -616,7 +765,13 @@ pub unsafe extern "C" fn idt3_rs_cm_trace(
             unsafe {
                 out_trace.write(out.trace.into());
                 write_effort(effort, out.effort);
-                write_error(error, CMError { code: ERR_OK, ..CMError::default() });
+                write_error(
+                    error,
+                    CMError {
+                        code: ERR_OK,
+                        ..CMError::default()
+                    },
+                );
             }
             1
         }
@@ -640,7 +795,15 @@ pub unsafe extern "C" fn idt3_rs_cm_adjust_area_portal(
     let world = unsafe { &mut *world };
     match world.space.set_area_portal(area1, area2, open != 0) {
         Ok(()) => {
-            unsafe { write_error(error, CMError { code: ERR_OK, ..CMError::default() }) };
+            unsafe {
+                write_error(
+                    error,
+                    CMError {
+                        code: ERR_OK,
+                        ..CMError::default()
+                    },
+                )
+            };
             1
         }
         Err(err) => {
@@ -663,7 +826,15 @@ pub unsafe extern "C" fn idt3_rs_cm_areas_connected(
     let world = unsafe { &*world };
     match world.space.are_areas_joined(area1, area2, no_areas != 0) {
         Ok(connected) => {
-            unsafe { write_error(error, CMError { code: ERR_OK, ..CMError::default() }) };
+            unsafe {
+                write_error(
+                    error,
+                    CMError {
+                        code: ERR_OK,
+                        ..CMError::default()
+                    },
+                )
+            };
             i32::from(connected)
         }
         Err(err) => {
