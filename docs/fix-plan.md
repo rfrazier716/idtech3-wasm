@@ -897,6 +897,15 @@ IQM has boxes and no balls and asks as a scaled model does. No new Rust. Oracle:
 sees everything and 11 faults caught. The packs have no MDR or IQM models, so
 only this oracle reaches the code.
 
+Noise field (attempt `2026-12-22-claude-sonnet-b2607b`): `R_NoiseInit` and
+`R_NoiseGet4f` (`renderercommon/tr_noise.c`, noise deforms and glow) are answered
+by `render::Noise` through `idt3_rs_noise_*` (`binder/src/noise.rs`); C only makes
+the same 512 `rand()` calls. The C stays as the reference under `IDT3_C_NOISE` and
+in the native oracle build. Oracle
+[harness/oracles/noise-field/](../harness/oracles/noise-field/README.md), 0
+differences. Limit: the pack's scenes do not use noise deforms, so the wiring is
+only exercised by the smoke, the seeded demo and renderer scenes (unchanged).
+
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 
 What a definition means (`ParseShader`, and `FinishShader` up to its choice of

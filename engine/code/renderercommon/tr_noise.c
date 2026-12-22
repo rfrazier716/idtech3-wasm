@@ -22,6 +22,40 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // tr_noise.c
 #include "tr_common.h"
 
+#if defined( __wasm__ ) && !defined( IDT3_C_NOISE )
+// idtech3-wasm: the product asks rust/render's noise field (binder/src/noise.rs).
+// The native oracle build (harness/oracles/noise-field) and IDT3_C_NOISE keep the C below as the reference.
+#include <stdlib.h>
+
+typedef struct idt3_noise_s idt3_noise_t;
+idt3_noise_t	*idt3_rs_noise_new( const int *draws, int randMax );
+void		idt3_rs_noise_free( idt3_noise_t *field );
+float		idt3_rs_noise_get( const idt3_noise_t *field, float x, float y, float z, double t );
+
+static idt3_noise_t *s_field;
+
+void R_NoiseInit( void )
+{
+	int draws[512];
+	int i;
+
+	// The same 512 rand() calls, in the same order, as the C fill.
+	for ( i = 0; i < 512; i++ )
+	{
+		draws[i] = rand();
+	}
+	if ( s_field )
+	{
+		idt3_rs_noise_free( s_field );
+	}
+	s_field = idt3_rs_noise_new( draws, RAND_MAX );
+}
+
+float R_NoiseGet4f( float x, float y, float z, double t )
+{
+	return idt3_rs_noise_get( s_field, x, y, z, t );
+}
+#else
 #define NOISE_SIZE 256
 #define NOISE_MASK ( NOISE_SIZE - 1 )
 
@@ -89,3 +123,4 @@ float R_NoiseGet4f( float x, float y, float z, double t )
 
 	return finalvalue;
 }
+#endif // idtech3-wasm: __wasm__ && !IDT3_C_NOISE

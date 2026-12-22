@@ -1387,3 +1387,27 @@ direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_main.c (R_CullLocalPointAndRadius)"]
 pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_noise_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_noise.c (R_NoiseInit)"]
+pointers = [
+    { name = "draws", owner = "C caller", lifetime = "call" },
+    { name = "returned field", owner = "Rust; C keeps it opaque in tr_noise.c", lifetime = "idt3_rs_noise_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_noise_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_noise.c (R_NoiseInit, on a second start)"]
+pointers = [{ name = "field", owner = "Rust", lifetime = "ends with this call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_noise_get"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_noise.c (R_NoiseGet4f)"]
+pointers = [{ name = "field", owner = "Rust; C keeps it opaque in tr_noise.c", lifetime = "idt3_rs_noise_free" }]
+removed_by = "6 Renderer, single cutover"
