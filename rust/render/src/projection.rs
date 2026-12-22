@@ -134,3 +134,48 @@ mod tests {
         );
     }
 }
+
+/// How far the depth of a view has to reach: the distance from the eye to the
+/// farthest corner of the box the visible surfaces fill (`bounds` is its low
+/// and high corner).
+///
+/// A corner whose distance is not a number never counts as the farthest, so a
+/// box with a bad coordinate falls back on the corners that are fine (zero if
+/// none is). The squares are summed in single precision; `sqrt` is the
+/// platform's single-precision root (the original roots in double and rounds
+/// back to single, which is the same number).
+pub fn far_clip(bounds: [Vec3; 2], eye: Vec3, sqrt: impl Fn(f32) -> f32) -> f32 {
+    // The squared reach along each axis to either end of the box.
+    let reach = |axis: usize| bounds.map(|end| (end[axis] - eye[axis]) * (end[axis] - eye[axis]));
+    let [x, y, z] = [reach(0), reach(1), reach(2)];
+    let mut farthest = 0.0f32;
+    for corner in 0..8usize {
+        let (x, y, z) = (x[corner & 1], y[corner >> 1 & 1], z[corner >> 2]);
+        let distance = x + y + z;
+        if distance > farthest {
+            farthest = distance;
+        }
+    }
+    sqrt(farthest)
+}
+
+#[cfg(test)]
+mod far_clip_tests {
+    use super::far_clip;
+
+    #[test]
+    fn eye_inside_a_box_reaches_the_farthest_corner() {
+        let d = far_clip(
+            [[-10.0, -10.0, -10.0], [20.0, 10.0, 10.0]],
+            [0.0, 0.0, 0.0],
+            f32::sqrt,
+        );
+        assert_eq!(d, (400.0f32 + 100.0 + 100.0).sqrt());
+    }
+
+    #[test]
+    fn a_bad_coordinate_is_skipped() {
+        let d = far_clip([[f32::NAN, 0.0, 0.0], [3.0, 4.0, 0.0]], [0.0; 3], f32::sqrt);
+        assert_eq!(d, 5.0);
+    }
+}

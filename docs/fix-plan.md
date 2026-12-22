@@ -1184,3 +1184,10 @@ by `render::Fog::vectors` through `idt3_rs_fog_values` (`binder/src/fog.rs`); C 
 lookup. The C body stays under `IDT3_C_FOG`. Check
 [harness/checks/fog-vectors/](../harness/checks/fog-vectors/README.md): 200,000 cases bit for
 bit, 0 differences; a zero-writing library and 9 faults caught.
+
+Far clip (attempt `2026-12-22-claude-sonnet-c2be4c`): `R_SetFarClip` (`tr_main.c`, how far the
+depth of a view reaches: the eye's distance to the farthest corner of the visible box) is
+answered by `render::far_clip` through `idt3_rs_far_clip` (`binder/src/farclip.rs`); C keeps
+the 2048 of a view without a world. The C body stays under `IDT3_C_FARCLIP`. Check
+[harness/checks/far-clip/](../harness/checks/far-clip/README.md): 200,000 views bit for bit,
+0 differences; a zero library and 6 faults caught.
