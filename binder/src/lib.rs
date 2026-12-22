@@ -28,6 +28,7 @@ mod placement;
 mod projection;
 mod rig;
 mod sight;
+mod sky;
 mod sprite;
 mod tangent;
 mod tokens;
