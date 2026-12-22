@@ -5,8 +5,8 @@
  * R_RecursiveWorldNode, the world part of R_AddWorldSurfaces), which it still
  * contains as the reference (IDT3_C_WORLD). C knows the cvars, the view and
  * the surfaces' drawing data; Rust keeps the tree, the clusters seen and the
- * culling, and answers with surface numbers. Doors and platforms (brush
- * models) are still culled by R_AddWorldSurface here.
+ * culling, and answers with surface numbers, also for doors and platforms
+ * (brush models, R_AddBrushModelSurfaces below).
  */
 #include "tr_world_rust.h"
 

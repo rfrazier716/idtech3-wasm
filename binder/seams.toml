@@ -1279,6 +1279,40 @@ pointers = [
 ]
 removed_by = "6 Renderer, single cutover"
 
+# JPEG (rust/formats/src/image/jpeg.rs, oracle image-jpeg). C asks for the
+# size first, allocates the pixels with ri.Malloc, then asks for them.
+[[seam]]
+symbol = "idt3_rs_jpeg_start"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_image_rust.c (R_LoadJPG)"]
+pointers = [
+    { name = "file", owner = "C, the file buffer", lifetime = "until finish or free" },
+    { name = "report", owner = "C caller's frame", lifetime = "call" },
+    { name = "result", owner = "Rust, a boxed picture", lifetime = "until finish or free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_jpeg_finish"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_image_rust.c (R_LoadJPG)"]
+pointers = [
+    { name = "jpeg", owner = "Rust, freed by this call", lifetime = "call" },
+    { name = "file", owner = "C, the file buffer", lifetime = "call" },
+    { name = "rgba", owner = "C, from ri.Malloc", lifetime = "call" },
+    { name = "report", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_jpeg_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_image_rust.c (R_LoadJPG)"]
+pointers = [
+    { name = "jpeg", owner = "Rust, freed by this call", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
 # Rust allocates from the C heap while both share one linear memory. No
 # function here can raise an error or call back.
 
