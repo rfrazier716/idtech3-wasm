@@ -91,7 +91,7 @@ class SanityTest(unittest.TestCase):
 
     def test_corpus_check_spec_needs_sweep_commands(self):
         d = self.root / "harness/checks/foo"
-        d.mkdir(parents=True)
+        d.mkdir(parents=True, exist_ok=True)
         (d / "README.md").write_text("x\n")
         (d / "check.json").write_text(json.dumps({
             "paths": ["engine/"], "expires": "2099-01-01",
@@ -110,7 +110,7 @@ class SanityTest(unittest.TestCase):
 
     def test_check_spec_needs_paths_expires_and_not_expired(self):
         d = self.root / "harness/checks/foo"
-        d.mkdir(parents=True)
+        d.mkdir(parents=True, exist_ok=True)
         (d / "README.md").write_text("x\n")
         (d / "check.json").write_text(json.dumps(
             {"commands": [["check.py"]]}))
@@ -123,6 +123,58 @@ class SanityTest(unittest.TestCase):
         n, _, out = self.run_sanity(only={"check-specs"})
         self.assertEqual(n, 1, out)
         self.assertIn("expired", out)
+
+    def _spec(self, name, spec):
+        d = self.root / "harness/checks" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "README.md").write_text("x\n")
+        (d / "check.json").write_text(json.dumps(spec))
+
+    def _workspace(self):
+        (self.root / "rust/render").mkdir(parents=True)
+        (self.root / "rust/Cargo.toml").write_text(
+            '[workspace]\nmembers = ["render"]\n')
+        (self.root / "rust/render/Cargo.toml").write_text(
+            '[package]\nname = "idt3-render"\n')
+
+    BASE = {"expires": "2099-01-01", "provisional_since": "test",
+            "commands": [["check.py"]]}
+
+    def test_post_graph_tree_enforces_crates_declaration(self):
+        self._workspace()
+        self._spec("good", {**self.BASE, "crates": ["idt3-render"]})
+        n, _, out = self.run_sanity(only={"check-specs"})
+        self.assertEqual(n, 0, out)
+        # Paths-only beside a crates spec: rejected, with the fix.
+        self._spec("legacy", {**self.BASE, "paths": ["rust/render/"]})
+        n, _, out = self.run_sanity(only={"check-specs"})
+        self.assertEqual(n, 1, out)
+        self.assertIn("legacy", out)
+        self.assertIn("crates", out)
+
+    def test_post_graph_rejects_unknown_crate_and_paths_beside_crates(self):
+        self._workspace()
+        self._spec("bad", {**self.BASE, "crates": ["idt3-nope"]})
+        n, _, out = self.run_sanity(only={"check-specs"})
+        self.assertEqual(n, 1, out)
+        self.assertIn("unknown", out)
+        self._spec("bad", {**self.BASE, "crates": ["idt3-render"],
+                           "paths": ["rust/render/"]})
+        n, _, out = self.run_sanity(only={"check-specs"})
+        self.assertEqual(n, 1, out)
+        self.assertIn("paths", out)
+
+    def test_c_only_fallback_is_explicit(self):
+        self._workspace()
+        self._spec("good", {**self.BASE, "crates": ["idt3-render"]})
+        self._spec("conly", {**self.BASE, "c_only": True,
+                             "paths": ["engine/code/server/"]})
+        n, _, out = self.run_sanity(only={"check-specs"})
+        self.assertEqual(n, 0, out)
+        self._spec("conly", {**self.BASE, "c_only": True})
+        n, _, out = self.run_sanity(only={"check-specs"})
+        self.assertEqual(n, 1, out)
+        self.assertIn("c_only", out)
 
     def test_real_tree_is_clean_of_forbidden_and_syntax(self):
         n, _, out = (lambda o: (*sanity.run(ROOT, out=o,

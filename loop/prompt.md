@@ -112,9 +112,15 @@ check in `harness/checks/<slice>/` that checks the replaced code's
 output against results recorded from the C implementation, and show
 that it fails on a do-nothing stub. Its `check.json` declares:
 
-- `"paths"`: the module path prefixes that scope it. After the merge
-  it runs only when a candidate diff touches those paths (or the
-  check itself); it never runs on every attempt.
+- `"crates"`: the root crate(s) whose behavior it covers (e.g.
+  `["idt3-render"]`). After the merge it runs only when a candidate
+  diff mutates a crate a root transitively depends on, or the
+  check itself (selection is by reverse dependency from the cargo
+  graph; no hand-declared paths). Binder, shim C and build-script
+  diffs select no differential checks; build, corpus and sanity
+  judge those. A check covering
+  only C declares `"c_only": true` with `"paths"` instead. It
+  never runs on every attempt.
 - `"expires"`: an ISO date by which it is retired into a corpus
   session or renewed by an operator.
 - `"provisional_since"`: the commit that introduced it (your branch
@@ -122,8 +128,8 @@ that it fails on a do-nothing stub. Its `check.json` declares:
 - `"commands"`: what runs when scoped in (no negative test, no
   determinism re-run, keep it short) and `"sweep_commands"` (the
   `--negative-test` run, for the periodic sweep). The gate runs both
-  in your attempt. Sanity rejects a new check without `paths` and
-  `expires`. Run it and report the result. Details:
+  in your attempt. Sanity rejects a new check without `crates`
+  (or `c_only` + `paths`) and `expires`. Run it and report the result. Details:
   `docs/harness.md`, "Slice checks".
 
 ## Do not edit the gate

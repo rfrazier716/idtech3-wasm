@@ -3944,7 +3944,7 @@ const char *FS_LoadedPakPureChecksums( void ) {
 FS_ReferencedPakChecksums
 
 Returns a space separated string containing the checksums of all referenced pk3 files.
-The server will send this to the clients so they ca check which files should be auto-downloaded. 
+The server will send this to the clients so they can check which files should be auto-downloaded. 
 =====================
 */
 const char *FS_ReferencedPakChecksums( void ) {
@@ -4018,7 +4018,7 @@ const char *FS_ReferencedPakPureChecksums( void ) {
 FS_ReferencedPakNames
 
 Returns a space separated string containing the names of all referenced pk3 files.
-The server will send this to the clients so they ca check which files should be auto-downloaded. 
+The server will send this to the clients so they can check which files should be auto-downloaded. 
 =====================
 */
 const char *FS_ReferencedPakNames( void ) {

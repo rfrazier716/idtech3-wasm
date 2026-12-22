@@ -1,13 +1,8 @@
 {
-  "note": "commands: path-scoped, run only when the candidate diff touches \"paths\" (or this check); corpus scenarios are law and run every attempt. sweep_commands: periodic sweep and the attempt that adds or changes this check (negative test, determinism re-run).",
-  "paths": [
-    "rust/audio/",
-    "rust/formats/src/wav.rs",
-    "binder/src/audio.rs",
-    "engine/code/client/snd_main.c",
-    "engine/code/client/snd_mix.c",
-    "engine/code/client/snd_rust.c",
-    "engine/code/client/snd_rust.h"
+  "note": "commands: crate-scoped, run only when the candidate diff mutates a crate this check's root crate(s) transitively depend on (or this check; binder/shim/build-script diffs select none); corpus scenarios are law and run every attempt. sweep_commands: periodic sweep and the attempt that adds or changes this check (negative test, determinism re-run).",
+  "crates": [
+    "idt3-audio",
+    "idt3-formats"
   ],
   "expires": "2027-06-30",
   "provisional_since": "f2b01055ded6",

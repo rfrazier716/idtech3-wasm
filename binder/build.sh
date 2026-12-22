@@ -28,12 +28,15 @@ if [ "$have" != "$want" ]; then
 fi
 
 target=wasm32-unknown-emscripten
-build=(cargo rustc --release --locked --target "$target" --target-dir "$out/target")
+# Shared across attempts/lanes when the loop sets it (cache reuse);
+# per-tree otherwise.
+target_dir="${CARGO_TARGET_DIR:-$out/target}"
+build=(cargo rustc --release --locked --target "$target" --target-dir "$target_dir")
 lib="$out/libidt3_binder.a"
 
 if [ "$profile" != "--profile" ]; then
     "${build[@]}"
-    cp "$out/target/$target/release/libidt3_binder.a" "$lib"
+    cp "$target_dir/$target/release/libidt3_binder.a" "$lib"
     # rustc bundles its own memcpy, rintf, sqrtf, ... and the linker would
     # pick them for the C engine too, changing the C reference. Without
     # them, both languages use Emscripten's.

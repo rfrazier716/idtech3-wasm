@@ -1507,7 +1507,7 @@
          cvs import Quake3_sos sos001204 pr1-27g-win32-001204-rc4
 	This is the codebase to which the Linux branch has been patched
 	up. I can't verify whether this is identical to the RC4 codebase
-	as the tag doesn't work (but ca check against the ZIP file..)
+	as the tag doesn't work (but can check against the ZIP file..)
 	 cvs import Quake3_sos sos001211 pr1-27g-win32-001211
 	The above snapshot contains a (post-release?) fix to ui_syscalls
 	in ui/ and q3_ui/. This change has been used in Linux (Beta1 and

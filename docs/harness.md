@@ -117,7 +117,7 @@ output):
   the gate runs, in order, in the check's directory. All must exit 0:
 
   ```json
-  {"paths": ["rust/render/", "binder/src/sight.rs"],
+  {"crates": ["idt3-render"],
    "expires": "2027-06-30",
    "provisional_since": "<commit that introduced the check>",
    "commands": [["{python}", "check.py", "--dist", "{dist}", "--out", "{out}"]],
@@ -125,10 +125,20 @@ output):
                        "--negative-test"]]}
   ```
 
-  `"paths"` scopes the check: after the merge, `"commands"` run only
-  when a candidate diff touches one of those repo-relative prefixes
-  (matched at a `/` or `.` boundary) or the check itself. A check
-  never runs on every attempt; the corpus does. Keep `"commands"` to
+  `"crates"` roots the check in the crate(s) whose behavior it
+  covers: after the merge, `"commands"` run only when a candidate
+  diff mutates a crate a root transitively depends on (or the root
+  itself), computed from the cargo dependency graph, so a
+  shared-crate (formats, abi) diff selects every downstream
+  check automatically and there are no hand-declared paths to
+  drift. No root depends on the binder, so binder, shim C and
+  build-script diffs select no differential checks; build, corpus
+  and sanity judge those. There is no pseudo-crate or
+  mutate-everything fallback for them. A check covering only C, with no crate to root
+  it in, declares `"c_only": true` with `"paths"` (repo-relative
+  prefixes matched at a `/` or `.` boundary) instead. The check
+  itself changing always runs it. A check never runs on every
+  attempt; the corpus does. Keep `"commands"` to
   what tests the candidate (no negative test, no second run for
   determinism: browser checks take `--single-run`).
   `"sweep_commands"` prove the check itself (negative test,
@@ -137,8 +147,8 @@ output):
   sweep, which runs every check regardless of scope.
   `"expires"` is the date by which the check is retired into a corpus
   session or renewed by an operator; sanity fails an expired check,
-  and a new check without `"paths"` and `"expires"` is rejected at
-  admission. `"provisional_since"` records its age.
+  and a new check without `"crates"` (or `"c_only"` + `"paths"`)
+  and `"expires"` is rejected at admission. `"provisional_since"` records its age.
 
   `{python}` is the harness Python, `{dist}` the candidate's build with
   the harness pack, `{out}` a scratch directory. The gate runs a copy of
@@ -148,8 +158,8 @@ output):
 
 Name the check in the `check` field of `task.json`, or say why the
 corpus is enough. The gate runs the corpus against every candidate,
-the merged checks whose `paths` the diff touches, and any check the
-candidate adds. A merged check is gate
+the merged checks whose root crates the diff mutates (by reverse
+dependency), and any check the candidate adds. A merged check is gate
 code: an attempt cannot change it without `--allow-gate-changes`. The
 gate checks that a check passes, not that it is a good one, so the
 attempt still has to show that it fails on a stub.

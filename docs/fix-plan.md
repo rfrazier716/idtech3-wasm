@@ -280,6 +280,18 @@ expired check), and `provisional_since` (its introducing commit,
 backfilled for the existing 26). A new check without `paths` and
 `expires` is rejected at admission. The sweep still runs every
 check regardless of scope.
+
+Operator correction, 2026-12-22 (later): scoping is by crate, not
+hand-declared paths. A check declares root `crates`; the gate reads
+the cargo dependency graph (rust workspace + binder) and selects a
+check when the diff mutates a crate a root transitively depends on,
+so a shared-crate diff selects downstream checks automatically.
+Binder, shim C and build-script diffs select no differential
+checks (no root depends on the binder; no pseudo-crate fallback);
+build, corpus and sanity judge those. `c_only` + `paths` remains only for a check covering
+only C. The rename commit also ate the `n` of `can`/`than`/
+`qboolean` before `check` in six engine files (article fix without
+a word boundary); restored. Pipeline depth is 1: single lane.
 `qvm-traps` checks the trap table, unpredicted writes, and repeatability;
 it does not compare against transcripts recorded from the C reference.
 Its spec (`check.json`) is new here, so until this merges the gate can

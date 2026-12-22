@@ -44,6 +44,27 @@ running). The agent lane idles rather than speculating deeper:
 deeper speculation mostly manufactures rebase/re-eval work and
 claim collisions on 1.5 cores.
 
+Operator correction, 2026-12-22: depth is 1 (single lane), and the
+agent lane reuses one golden worktree (`loop/.worktrees/agent`)
+instead of a fresh worktree per attempt. Before spawn it is
+strictly reset to the attempt branch (checkout -f, reset --hard,
+git clean -fd) and verified clean at that HEAD; after the attempt
+it is reset clean to the baseline. Clean without -x preserves
+gitignored seeds/caches (dist pack, .venv, build/, target/), so
+builds are progressive across attempts; `CARGO_TARGET_DIR`
+(~/.cache/idtech3-wasm/cargo-target) is shared by agent, eval and
+sanity subprocesses, and binder/build.sh honors it. The eval tree
+gets the same strict reset per candidate, so untracked leftovers
+cannot leak between evaluations. Reset is scoped to the lane
+worktree: operator tree, loop DB and logs are never cleaned.
+Eval/main-lane/sweep keep persistent worktrees because they
+overlap the agent; merge keeps a per-merge worktree. The gate's
+trusted checkout is retained: reset+verify proves the tree was
+clean at spawn, not that the candidate's diff did not edit gate
+code; gate code/tolerances still come from the baseline commit's
+git objects and protected-paths still rejects gate edits. Agent
+awareness of previous attempts is fine; no double-blind concern.
+
 ## Slice claims
 
 Self-pick means the slice is known only when the agent finishes.

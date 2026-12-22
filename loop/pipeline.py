@@ -4,10 +4,23 @@ semantics: loop/pipeline-design.md. Gate itself is unchanged
 
 One orchestrator, three lanes (threads; agent and gate are
 subprocesses, so the GIL is not the bottleneck on 1.5 cores):
-agent (own worktree per attempt) -> eval FIFO (persistent detached
-worktree) -> merge/finalize serialized in creation order.
+agent -> eval FIFO -> merge/finalize serialized in creation order.
+
+Single-lane (pipeline.depth 1): the agent reuses one golden
+worktree, strictly reset to the attempt branch and verified clean
+before spawn, so build/dist/target caches (all gitignored) carry
+over between attempts instead of a fresh worktree per attempt.
+Eval, main-lane and sweep keep their persistent worktrees (they
+overlap the agent); merge keeps a per-merge worktree. Depth > 1
+keeps per-attempt agent worktrees. CARGO_TARGET_DIR is shared
+across attempts/lanes for cache reuse. The gate's trusted
+checkout stays: reset+verify proves the tree was clean at spawn,
+not that the candidate did not edit gate code in its diff; gate
+code and tolerances still come from the baseline commit's git
+objects, and protected-paths still rejects gate edits.
 """
 import json
+import os
 import queue
 import shutil
 import threading
@@ -90,6 +103,10 @@ class Pipeline:
         # skipped (dead auth / quota seen at admission).
         self.paused = {}
         self.auth_pause_s = int(pcfg.get("auth_pause_s", 1800))
+        os.environ.setdefault(
+            "CARGO_TARGET_DIR",
+            str(Path.home() / ".cache" / "idtech3-wasm" /
+                "cargo-target"))
 
     # -- helpers ------------------------------------------------------
     def db(self):
@@ -124,6 +141,45 @@ class Pipeline:
         git(self.root, "worktree", "add", str(path), *args)
         self._seed_tree(path)
         return path
+
+    def _reset_tree(self, path: Path, ref: str, detach=False):
+        """Strict reset of a reused worktree to `ref`, verified.
+
+        checkout -f + reset --hard + git clean -fd: untracked
+        non-ignored files go, gitignored seeds and caches stay
+        (dist pack, .venv, build/, target/: .gitignore covers
+        them, and clean without -x never touches ignored files).
+        Scoped to this worktree only; the operator tree, loop DB
+        and logs live elsewhere. Raises unless HEAD is `ref` and
+        the tree is clean, so a failed reset never spawns an
+        agent on a dirty tree."""
+        args = ["checkout", "-f"] + (["--detach"] if detach else []) \
+            + [ref]
+        git(path, *args)
+        git(path, "reset", "--hard", ref)
+        git(path, "clean", "-fd")
+        want = git(self.root, "rev-parse", ref).stdout.strip()
+        if head_sha(path) != want or is_dirty(path):
+            raise RuntimeError(
+                f"reset of {path} to {ref} did not verify clean")
+        self._seed_tree(path)
+        return path
+
+    def _agent_tree(self, attempt_id, branch, baseline):
+        """Golden agent worktree at depth 1, fresh per attempt
+        above that. Returns (path, golden)."""
+        if self.depth > 1:
+            wt = self.worktrees / f"agent-{attempt_id}"
+            return self._add_worktree(wt, branch), False
+        wt = self.worktrees / "agent"
+        if (wt / ".git").exists():
+            try:
+                return self._reset_tree(wt, branch), True
+            except Exception as e:
+                print(f"pipeline: golden agent tree reset failed "
+                      f"({e!r}); recreating")
+                self._remove_worktree(wt)
+        return self._add_worktree(wt, branch), True
 
     def _remove_worktree(self, path: Path):
         git(self.root, "worktree", "remove", "--force", str(path),
@@ -289,7 +345,8 @@ class Pipeline:
                 branch_exists(self.root, f"attempt/{attempt_id}"):
             attempt_id += f"-{agent}-{uuid.uuid4().hex[:6]}"
         branch = f"attempt/{attempt_id}"
-        wt = self.worktrees / f"agent-{attempt_id}"
+        wt = (self.worktrees / f"agent-{attempt_id}"
+              if self.depth > 1 else self.worktrees / "agent")
         run_id = db.start_run(agent, baseline)
         db.create_attempt(attempt_id, run_id, branch, baseline, agent)
         db.update_attempt(
@@ -305,7 +362,8 @@ class Pipeline:
         outcome = "eval_queued"
         try:
             git(self.root, "branch", branch, baseline)
-            self._add_worktree(wt, branch)
+            wt, golden = self._agent_tree(attempt_id, branch,
+                                          baseline)
             db.transition(attempt_id, State.BRANCHED, branch)
             claims = db.active_claims(exclude_attempt=attempt_id)
             print(f"pipeline attempt {attempt_id} on {branch} "
@@ -367,7 +425,19 @@ class Pipeline:
             raise
         finally:
             db.finish_run(run_id, outcome)
-            self._remove_worktree(wt)
+            if self.depth > 1:
+                self._remove_worktree(wt)
+            else:
+                # Leave the golden tree clean at the baseline;
+                # caches/seeds (ignored) carry to the next attempt.
+                # A reset failure removes it; next spawn recreates.
+                try:
+                    if (wt / ".git").exists():
+                        self._reset_tree(wt, baseline, detach=True)
+                except Exception as e:
+                    print(f"pipeline: golden agent tree cleanup "
+                          f"failed ({e!r}); removing")
+                    self._remove_worktree(wt)
             self.wake.set()
 
     # -- eval lane ----------------------------------------------------
@@ -421,9 +491,12 @@ class Pipeline:
             return
         baseline, branch = a["baseline_sha"], a["branch"]
         head = git(self.root, "rev-parse", branch).stdout.strip()
-        if wt.exists():
-            git(wt, "checkout", "-f", "--detach", head, check=False)
-            if head_sha(wt) != head:
+        if (wt / ".git").exists():
+            try:
+                self._reset_tree(wt, head, detach=True)
+            except Exception as e:
+                print(f"pipeline: eval tree reset failed ({e!r}); "
+                      "recreating")
                 self._remove_worktree(wt)
                 self._add_worktree(wt, "--detach", head)
         else:

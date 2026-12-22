@@ -230,7 +230,7 @@ built = (Path(sys.argv[1]) / "ioquake3.wasm").exists()
 sys.exit(0 if sound == "boom" and built else 1)
 '''
 CHECK_SPEC = json.dumps({
-    "paths": ["engine/sound"], "expires": "2099-01-01",
+    "paths": ["engine/sound"], "expires": "2099-01-01",  # legacy
     "provisional_since": "test",
     "commands": [["{python}", "run.py", "{dist}"]]})
 
@@ -1934,7 +1934,7 @@ class CheckSpecTest(GateIntegrityTest):
     """Per-attempt commands vs sweep_commands (negative tests)."""
 
     SPEC = json.dumps({
-        "paths": ["engine/"], "expires": "2099-01-01",
+        "c_only": True, "paths": ["engine/"], "expires": "2099-01-01",
         "provisional_since": "test",
         "commands": [["{python}", "run.py", "{dist}"]],
         "sweep_commands": [["{python}", "neg.py"]]})
@@ -2025,17 +2025,39 @@ class CorpusSessionsTest(TempRepo):
         d.mkdir(parents=True)
         (d / "check.json").write_text(json.dumps(spec))
 
+    def _workspace(self):
+        members = {"render": "formats", "audio": "formats",
+                   "formats": None, "qvm": None}
+        (self.tmp / "rust").mkdir(exist_ok=True)
+        (self.tmp / "rust/Cargo.toml").write_text(
+            '[workspace]\nmembers = [%s]\n'
+            % ", ".join(f'"{m}"' for m in members))
+        for name, dep in members.items():
+            d = self.tmp / "rust" / name
+            d.mkdir(parents=True, exist_ok=True)
+            text = f'[package]\nname = "idt3-{name}"\n'
+            if dep:
+                text += (f'[dependencies]\n{dep} = '
+                         f'{{ package = "idt3-{dep}", '
+                         f'path = "../{dep}" }}\n')
+            (d / "Cargo.toml").write_text(text)
+        (self.tmp / "binder").mkdir(exist_ok=True)
+        (self.tmp / "binder/Cargo.toml").write_text(
+            '[package]\nname = "idt3-binder"\n[dependencies]\n'
+            + "".join(f'{m} = {{ package = "idt3-{m}", '
+                      f'path = "../rust/{m}" }}\n' for m in members))
+
     def _commit(self, msg):
         git(self.tmp, "add", "-A")
         git(self.tmp, "commit", "-m", msg)
         return git(self.tmp, "rev-parse", "HEAD").stdout.strip()
 
-    CORPUS_SPEC = {"paths": ["engine/"], "expires": "2099-01-01",
+    CORPUS_SPEC = {"crates": ["idt3-qvm"], "expires": "2099-01-01",
                    "provisional_since": "test",
                    "corpus_session": "ffa", "commands": [],
                    "sweep_commands": [["{python}", "check.py",
                                        "--negative-test"]]}
-    NORMAL_SPEC = {"paths": ["rust/render/"], "expires": "2099-01-01",
+    NORMAL_SPEC = {"crates": ["idt3-render"], "expires": "2099-01-01",
                    "provisional_since": "test",
                    "commands": [["{python}", "check.py"]],
                    "sweep_commands": [["{python}", "check.py",
@@ -2056,6 +2078,7 @@ class CorpusSessionsTest(TempRepo):
 
     def test_merged_corpus_check_skipped_normal_kept(self):
         from loop.gate import load_checks
+        self._workspace()
         self._check("retired", self.CORPUS_SPEC)
         self._check("normal", self.NORMAL_SPEC)
         baseline = self._commit("checks")
@@ -2101,25 +2124,29 @@ class CorpusSessionsTest(TempRepo):
         with self.assertRaises(ValueError):
             sweep_checks(self.tmp, self.tmp)
 
-    def test_merged_check_scoped_by_paths(self):
+    def test_merged_check_scoped_by_crates(self):
         from loop.gate import check_applies, load_checks
+        self._workspace()
         self._check("world-visibility", self.NORMAL_SPEC)
         baseline = self._commit("checks")
-        # Unrelated diff: scoped out, listed, not run.
+        # Unrelated crate diff: scoped out, listed, not run.
         selected, skipped = load_checks(
             self.tmp, baseline, self.tmp,
             changed=["rust/audio/src/lib.rs", "docs/plan.md"])
         self.assertEqual((selected, skipped), ([], ["world-visibility"]))
-        # Module diff: runs. The check itself changing also runs it.
+        # Root crate, shared dependency, and the check itself
+        # changing all run it (reverse dependency, no hand paths).
         for changed in (["rust/render/src/world.rs"],
+                        ["rust/formats/src/script.rs"],
                         ["harness/checks/world-visibility/check.py"]):
             selected, skipped = load_checks(
                 self.tmp, baseline, self.tmp, changed=changed)
             self.assertEqual([n for n, _, _ in selected],
-                             ["world-visibility"])
+                             ["world-visibility"], changed)
             self.assertEqual(skipped, [])
-        # Prefix boundaries: material covers material.rs and material/,
-        # not materials.rs; no paths (legacy) always applies.
+        # Legacy paths specs still select by path prefix boundaries:
+        # material covers material.rs and material/, not materials.rs;
+        # no declaration (legacy) always applies.
         self.assertTrue(check_applies(
             "m", ["rust/render/src/material"],
             ["rust/render/src/material.rs"]))
@@ -2131,12 +2158,102 @@ class CorpusSessionsTest(TempRepo):
             ["rust/render/src/materials.rs"]))
         self.assertTrue(check_applies("m", None, ["docs/plan.md"]))
 
-    def test_added_check_must_declare_paths_and_expires(self):
+    def test_crate_selection_matrix(self):
+        from loop.gate import CheckScope, check_applies, crate_graph
+        self._workspace()
+        graph = crate_graph(self.tmp)
+        scopes = {
+            "render-check": CheckScope(crates=["idt3-render"]),
+            "audio-check": CheckScope(crates=["idt3-audio"]),
+            "qvm-check": CheckScope(crates=["idt3-qvm"]),
+            "c-check": CheckScope(c_only=True,
+                                  paths=["engine/code/server/"]),
+        }
+        def selected(changed):
+            return sorted(n for n, s in scopes.items()
+                          if check_applies(n, s, changed, graph))
+        # Binder/shim/build-script: no root depends on the binder,
+        # so no differential checks; build+corpus+sanity judge it.
+        self.assertEqual(selected(["binder/src/lib.rs"]), [])
+        self.assertEqual(selected(["binder/seams.toml",
+                                   "tools/build.sh"]), [])
+        # Shared formats: downstream render+audio, not qvm or C-only.
+        self.assertEqual(selected(["rust/formats/src/script.rs"]),
+                         ["audio-check", "render-check"])
+        # Render only: not audio/qvm.
+        self.assertEqual(selected(["rust/render/src/world.rs"]),
+                         ["render-check"])
+        # Docs-only and engine C select no crate check; C-only
+        # fallback still scopes by its paths.
+        self.assertEqual(selected(["docs/plan.md"]), [])
+        self.assertEqual(selected(["engine/code/server/sv_main.c"]),
+                         ["c-check"])
+        # Workspace manifest is build config, not a crate mutation.
+        self.assertEqual(selected(["rust/Cargo.toml"]), [])
+        # Unknown root crate fails open.
+        self.assertTrue(check_applies(
+            "x", CheckScope(crates=["idt3-nope"]), ["docs/plan.md"],
+            graph))
+
+    def test_real_checks_select_by_crate_graph(self):
+        # The merged specs against the real graph: binder/shim
+        # selects none, render only render-rooted ones, docs none.
+        # Corpus-session checks are judged by corpus.
+        from loop.gate import check_applies, check_scope, crate_graph
+        root = REAL_LOOP.parent
+        graph = crate_graph(root)
+        specs = {}
+        for d in sorted((root / "harness/checks").glob("*/check.json")):
+            spec = json.loads(d.read_text())
+            if not spec.get("corpus_session"):
+                specs[d.parent.name] = check_scope(d.read_text())
+        self.assertEqual(len(specs), 28)
+        def selected(changed):
+            return sorted(n for n, s in specs.items()
+                          if check_applies(n, s, changed, graph))
+        self.assertEqual(selected(["binder/src/lib.rs"]), [])
+        render = selected(["rust/render/src/world.rs"])
+        self.assertEqual(len(render), 19)
+        self.assertNotIn("sound", render)
+        self.assertNotIn("qvm-runtime", render)
+        self.assertEqual(selected(["docs/plan.md"]), [])
+        formats = selected(["rust/formats/src/script.rs"])
+        self.assertIn("sound", formats)       # audio -> formats
+        self.assertIn("collision", formats)   # collision -> formats
+        self.assertNotIn("qvm-runtime", formats)
+
+    def test_added_check_must_declare_crates_and_expires(self):
         from loop.gate import load_checks
         baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
         self._check("unscoped", {"commands": [["{python}", "check.py"]]})
         self._commit("unscoped check")
-        with self.assertRaisesRegex(ValueError, "paths"):
+        with self.assertRaisesRegex(ValueError, "crates"):
+            load_checks(self.tmp, baseline, self.tmp)
+
+    def test_added_legacy_paths_check_still_loads(self):
+        # Pre-graph candidate replayed under this gate: paths-only
+        # declaration is accepted here; sanity rejects it on a
+        # post-graph tree.
+        from loop.gate import load_checks
+        baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        self._check("legacy", {
+            "paths": ["rust/formats/"], "expires": "2099-01-01",
+            "provisional_since": "test",
+            "commands": [["{python}", "check.py"]]})
+        self._commit("legacy check")
+        selected, skipped = load_checks(self.tmp, baseline, self.tmp)
+        self.assertEqual([n for n, _, _ in selected], ["legacy"])
+        self.assertEqual(skipped, [])
+
+    def test_added_c_only_check_needs_paths(self):
+        from loop.gate import load_checks
+        baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        self._check("conly", {
+            "c_only": True, "expires": "2099-01-01",
+            "provisional_since": "test",
+            "commands": [["{python}", "check.py"]]})
+        self._commit("c-only check")
+        with self.assertRaisesRegex(ValueError, "c_only"):
             load_checks(self.tmp, baseline, self.tmp)
 
     def test_legacy_oracles_dir_still_loads(self):
@@ -2327,6 +2444,64 @@ class PipelineTest(TempRepo):
             show = git(self.tmp, "show",
                        f"main:loop/attempts/{row['id']}.md").stdout
             self.assertIn("merged", show)
+
+    def test_reset_tree_strict_and_preserves_ignored_cache(self):
+        from loop.pipeline import Pipeline
+        with open(self.tmp / ".gitignore", "a") as f:
+            f.write("build/\ndist/\n")
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-m", "ignore build")
+        cfg = self.pipe_cfg(None)
+        cfg["pipeline"]["depth"] = 1
+        pipe = Pipeline(["custom"], cfg=cfg, push=False,
+                        root=self.tmp, loop_dir=self.tmp / "loop")
+        main = head_sha(self.tmp)
+        wt = pipe.worktrees / "agent"
+        pipe._add_worktree(wt, "--detach", main)
+        for cycle in (1, 2):
+            (wt / "junk.txt").write_text("untracked")
+            (wt / "README.md").write_text("modified\n") \
+                if (wt / "README.md").exists() else None
+            (wt / "build").mkdir(exist_ok=True)
+            (wt / "build" / "cache.txt").write_text(f"cycle {cycle}")
+            (wt / "dist" / "baseoa").mkdir(parents=True, exist_ok=True)
+            (wt / "dist" / "baseoa" / "harness.pk3").write_text("seed")
+            pipe._reset_tree(wt, main, detach=True)
+            self.assertFalse((wt / "junk.txt").exists())
+            self.assertFalse(is_dirty(wt))
+            self.assertEqual(head_sha(wt), main)
+            # Ignored cache/seed survive the strict reset.
+            self.assertEqual((wt / "build" / "cache.txt").read_text(),
+                             f"cycle {cycle}")
+            self.assertTrue(
+                (wt / "dist" / "baseoa" / "harness.pk3").exists())
+
+    def test_depth1_two_attempts_reuse_golden_tree(self):
+        from loop.pipeline import Pipeline
+        script = ("import pathlib,json,uuid; u=uuid.uuid4().hex[:8];"
+                  "pathlib.Path(f'feature-{u}.txt').write_text(u);"
+                  "pathlib.Path('loop/attempts/task.json').write_text("
+                  "json.dumps({'title':f'feature {u}',"
+                  "'behavior':'test','rationale':'r'}))")
+        cfg = self.pipe_cfg([sys.executable, "-c", script])
+        cfg["pipeline"]["depth"] = 1
+        pipe = Pipeline(["custom"], cfg=cfg, push=False, max_attempts=2,
+                        root=self.tmp, loop_dir=self.tmp / "loop")
+        result = pipe.run()
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(len(list(self.tmp.glob("feature-*.txt"))), 2)
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.addCleanup(db.close)
+        self.assertEqual(db.counts(), {"merged": 2})
+        # One golden agent tree, left clean; no per-attempt trees.
+        golden = self.tmp / "loop" / ".worktrees" / "agent"
+        self.assertTrue(golden.exists())
+        self.assertFalse(is_dirty(golden))
+        self.assertEqual(
+            [d.name for d in (self.tmp / "loop" / ".worktrees").glob(
+                "agent-*")], [])
+        # Shared cargo target dir is set for spawned subprocesses.
+        self.assertIn("CARGO_TARGET_DIR", os.environ)
 
     def test_eval_failure_spawns_rescue(self):
         from loop.pipeline import Pipeline

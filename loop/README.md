@@ -39,10 +39,14 @@ demo/seed/samples, merge push).
 
 ## Pipelined mode
 
-`pipeline` overlaps the next agent with the current gate: agent lane
-(own worktree per attempt, off main) -> eval lane (FIFO, persistent
-detached worktree, unchanged gate) -> merge/finalize lane
-(serialized, creation order). Speculation depth cap 2, slice claims
+`pipeline` runs single-lane (`pipeline.depth` 1): agent lane (one
+golden worktree `loop/.worktrees/agent`, strictly reset to the
+attempt branch and verified clean before spawn; gitignored
+build/dist/target caches carry over, `CARGO_TARGET_DIR` is shared
+across attempts) -> eval lane (FIFO, persistent detached worktree,
+strictly reset per candidate, unchanged gate) -> merge/finalize
+lane (serialized, creation order). Depth above 1 restores
+per-attempt agent worktrees and speculation. Slice claims
 in the DB and in the prompt, eval failure spawns a rescue job (in the
 DB `jobs` table, so a restart cannot strand it),
 main-moved overlap rebases and re-runs the full gate, disjoint
@@ -285,15 +289,20 @@ Then, in order, stop at first failure, every step recorded in the DB:
    the lock. Nothing re-records goldens from a Rust build.
 5. **checks** — corpus scenarios (step 4) are law and run every
    attempt; a merged per-module check runs the `"commands"` of its
-   `check.json` only when the candidate diff touches its declared
-   `"paths"` or the check itself (no negative test, no determinism
-   re-run; a legacy spec with no `"paths"` always runs), except a
+   `check.json` only when the candidate diff mutates a crate its
+   declared root `"crates"` transitively depend on, or the check
+   itself (selection by reverse dependency from the cargo graph;
+   binder/shim/build-script diffs select none, build+corpus+sanity
+   judge those; a `"c_only"` or legacy spec selects by its
+   `"paths"`, a spec declaring neither always runs; no negative
+   test, no determinism re-run), except a
    check retired into a corpus session (`"corpus_session"` set,
    `"commands": []`), which step 4 already judges. Scoped-out checks
    are listed in the step output. A check the candidate adds always
    runs `"commands"` and then `"sweep_commands"` (its negative
    test), once, cannot claim a corpus session, and must declare
-   `"paths"` and `"expires"` (sanity enforces both, plus
+   `"crates"` (or `"c_only"` + `"paths"`) and `"expires"` (sanity
+   enforces both, plus
    `"provisional_since"`; an expired check fails sanity until it is
    retired into the corpus or renewed). `evaluation.check_slots` (2) checks at a time,
    longest first (last wall times in
@@ -309,7 +318,7 @@ attempt).
 
 `sweep_commands` (negative tests, determinism re-runs, the bot-match
 variants left out per attempt) run in the sweep lane, which runs
-every check regardless of `"paths"` scoping,
+every check regardless of crate scoping,
 (`python3 -m loop sweep`, also run by the pipeline when idle),
 together with the corpus twice; `sweep.slots` sessions/checks at a
 time. A check retired into the corpus keeps its `sweep_commands`, so

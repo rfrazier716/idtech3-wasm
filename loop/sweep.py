@@ -25,7 +25,7 @@ from .gitutil import git, head_sha
 
 def sweep_checks(tree: Path, trusted: Path) -> list:
     """[(name, sweep commands, dir)] of the checks in the trusted
-    checkout. The sweep runs every check regardless of its "paths"
+    checkout. The sweep runs every check regardless of its crate
     scoping: scoping only prunes the per-attempt gate."""
     out = []
     for name, base in sorted(gate.check_locations(tree, "HEAD").items()):

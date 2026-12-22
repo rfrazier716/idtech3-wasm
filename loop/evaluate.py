@@ -18,9 +18,12 @@ Steps, in order, stop at first failure (rest recorded as skipped):
                      from the frozen all-C reference (evaluation.corpus)
   checks            deterministic checks (harness/checks/<slice>/):
                      a merged one's per-attempt "commands" only when
-                     the diff touches its declared "paths" (corpus
-                     scenarios are law and always run; a check with
-                     no "paths" is legacy and always runs), plus the
+                     the diff mutates a crate its root "crates"
+                     transitively depend on (binder/shim diffs
+                     select none; corpus
+                     scenarios are law and always run; a "c_only" or
+                     legacy spec selects by "paths", one declaring
+                     neither always runs), plus the
                      "commands" and "sweep_commands" of any the
                      candidate adds; evaluation.check_slots at a time
 
@@ -381,8 +384,10 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         if not script.is_file():
             return 2, "gate infrastructure: tools/sanity.py missing from " \
                       "the trusted checkout"
-        env = {"CARGO_TARGET_DIR": str(Path.home() / ".cache" /
-                                       "idtech3-wasm" / "sanity-target")}
+        env = {"CARGO_TARGET_DIR": os.environ.get(
+            "CARGO_TARGET_DIR",
+            str(Path.home() / ".cache" / "idtech3-wasm" /
+                "cargo-target"))}
         skip = ev.get("sanity_skip") or []
         return _run([_python(root), str(script), "--root", str(root),
                      "--baseline", baseline_sha,
@@ -511,7 +516,7 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
                 root, baseline_sha, trusted, allow_gate, gate_sha)
         except ValueError as e:
             return 2, f"cannot run the slice checks: {e}"
-        note = (f"scoped out (diff touches none of their paths): "
+        note = (f"scoped out (diff mutates none of their crates): "
                 f"{', '.join(scoped_out)}\n" if scoped_out else "")
         ages = []
         for name, _commands, rel_dir in checks:

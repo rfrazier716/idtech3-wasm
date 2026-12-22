@@ -21,6 +21,7 @@ the same checkout. It is not a sandbox: see loop/README.md.
 """
 import hashlib
 import io
+import os
 import json
 import shutil
 import tarfile
@@ -128,18 +129,53 @@ def check_commands(text: str, key: str = "commands") -> list[list[str]]:
     return commands
 
 
-def check_scope(text: str):
-    """(paths, expires) declared by a check.json, either possibly None.
+class CheckScope:
+    """What a check.json declares about when the check runs.
 
-    "paths" scopes the check: it runs per attempt only when the
-    candidate diff touches one of these repo-relative prefixes (a
-    prefix matches at a "/" or "." boundary, so "rust/render/src/material"
-    covers both material.rs and material/). "expires" is the ISO date
-    by which the check must be retired into the corpus or renewed.
-    Raises ValueError on malformed values."""
+    "crates": the root crate(s) whose behavior the check covers. The
+    gate selects the check when the candidate diff mutates a crate a
+    root transitively depends on (or the root itself), computed from
+    the cargo dependency graph: no hand-declared paths to drift.
+    "c_only": true with "paths" is the explicit fallback for a check
+    covering only C, with no crate to root it in. A legacy spec with
+    only "paths" (pre-graph candidate, gate-regress replay) still
+    selects by paths; sanity rejects it on a post-graph tree. A spec
+    with neither always runs (pre-rename legacy)."""
+
+    __slots__ = ("crates", "paths", "c_only", "expires")
+
+    def __init__(self, crates=None, paths=None, c_only=False,
+                 expires=None):
+        self.crates = crates
+        self.paths = paths
+        self.c_only = c_only
+        self.expires = expires
+
+    def __repr__(self):
+        return (f"CheckScope(crates={self.crates!r}, "
+                f"paths={self.paths!r}, c_only={self.c_only!r}, "
+                f"expires={self.expires!r})")
+
+
+def check_scope(text: str) -> CheckScope:
+    """The CheckScope a check.json declares. Raises ValueError on
+    malformed values."""
     spec = json.loads(text)
     if not isinstance(spec, dict):
         raise ValueError("check.json must be a JSON object")
+    crates = spec.get("crates")
+    if crates is not None and not (
+            isinstance(crates, list) and crates and all(
+                isinstance(x, str) and x for x in crates)):
+        raise ValueError('"crates" must be a non-empty list of root '
+                         "crate names")
+    c_only = spec.get("c_only", False)
+    if not isinstance(c_only, bool):
+        raise ValueError('"c_only" must be true or absent')
+    if crates and c_only:
+        raise ValueError('"crates" and "c_only" contradict: root the '
+                         "check in its crate(s), or declare it C-only "
+                         'with "paths"')
     paths = spec.get("paths")
     if paths is not None and not (
             isinstance(paths, list) and paths and all(
@@ -155,7 +191,125 @@ def check_scope(text: str):
         except (TypeError, ValueError):
             raise ValueError('"expires" must be an ISO date '
                              "(YYYY-MM-DD)") from None
-    return paths, expires
+    return CheckScope(crates, paths, c_only, expires)
+
+
+class CrateGraph:
+    """Crate dependency graph of the tree: rust/ workspace members
+    plus the binder package, which wraps them all for the C engine.
+
+    deps: {crate: {crates it directly depends on}}; dirs: {crate:
+    repo-relative manifest directory}. Selection is reverse
+    dependency only: a check rooted at R runs when the diff mutates
+    any crate in R's transitive closure, so a shared-crate change
+    (formats, abi) selects every downstream check automatically.
+    No root depends on the binder, so binder, shim C, build-script
+    and workspace-manifest diffs select no differential checks;
+    build, corpus and sanity judge those. There is deliberately
+    no pseudo-crate or mutate-everything fallback for them."""
+
+    def __init__(self, deps, dirs):
+        self.deps = deps
+        self.dirs = dirs
+        self._closure = {}
+
+    def closure(self, crate: str) -> set:
+        if crate not in self._closure:
+            seen, stack = set(), [crate]
+            while stack:
+                c = stack.pop()
+                if c not in seen:
+                    seen.add(c)
+                    stack.extend(self.deps.get(c, ()))
+            self._closure[crate] = seen
+        return self._closure[crate]
+
+    def mutated(self, changed) -> set:
+        """Crates whose manifest directory the diff touches. Paths
+        in no crate (binder/, engine/, build scripts, workspace
+        manifest) mutate nothing."""
+        out = set()
+        for f in changed:
+            hits = [c for c, d in self.dirs.items()
+                    if f == d or f.startswith(d + "/")]
+            if hits:
+                out.add(max(hits, key=lambda c: len(self.dirs[c])))
+        return out
+
+    def selects(self, roots, changed) -> bool:
+        if any(r not in self.deps for r in roots):
+            return True  # unknown root crate: fail open, run the check
+        mutated = self.mutated(changed)
+        return any(self.closure(r) & mutated for r in roots)
+
+
+def _manifest_packages(root: Path, manifest: Path):
+    """[(crate, dir, [dependency crate names])] for one manifest,
+    from cargo metadata; a tomllib parse when cargo is unavailable
+    or refuses (offline fixture trees, gate-regress replays)."""
+    env = dict(os.environ)
+    cargo_bin = Path.home() / ".cargo" / "bin"
+    if cargo_bin.is_dir() and str(cargo_bin) not in env.get("PATH", ""):
+        env["PATH"] = f"{cargo_bin}:{env.get('PATH', '')}"
+    try:
+        r = subprocess.run(
+            ["cargo", "metadata", "--no-deps", "--offline",
+             "--format-version", "1", "--manifest-path", str(manifest)],
+            capture_output=True, text=True, timeout=120, env=env)
+        if r.returncode == 0:
+            return [(pkg["name"],
+                     Path(pkg["manifest_path"]).parent
+                     .relative_to(root).as_posix(),
+                     [d["name"] for d in pkg["dependencies"]])
+                    for pkg in json.loads(r.stdout)["packages"]]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
+        pass
+    import tomllib
+    out = []
+
+    def one(path: Path):
+        spec = tomllib.loads(path.read_text())
+        deps = []
+        for table in ("dependencies", "dev-dependencies",
+                      "build-dependencies"):
+            for key, val in spec.get(table, {}).items():
+                deps.append(val.get("package", key)
+                            if isinstance(val, dict) else key)
+        out.append((spec["package"]["name"],
+                    path.parent.relative_to(root).as_posix(), deps))
+
+    spec = tomllib.loads(manifest.read_text())
+    if "package" in spec:
+        one(manifest)
+    for member in spec.get("workspace", {}).get("members", []):
+        for d in sorted(manifest.parent.glob(member)):
+            if (d / "Cargo.toml").is_file():
+                one(d / "Cargo.toml")
+    return out
+
+
+_graph_cache = {}
+
+
+def crate_graph(root: Path) -> CrateGraph:
+    """The tree's CrateGraph, cached on the manifests' stamps (the
+    pipeline process outlives attempts whose manifests may move)."""
+    manifests = [root / "rust" / "Cargo.toml",
+                 root / "binder" / "Cargo.toml"]
+    manifests = [m for m in manifests if m.is_file()]
+    stamp = tuple((str(m), m.stat().st_mtime_ns, m.stat().st_size)
+                  for m in manifests)
+    if stamp not in _graph_cache:
+        packages = {}
+        for m in manifests:
+            for name, d, deps in _manifest_packages(root, m):
+                packages[name] = (d, deps)
+        _graph_cache.clear()
+        _graph_cache[stamp] = CrateGraph(
+            {name: {d for d in deps if d in packages}
+             for name, (_d, deps) in packages.items()},
+            {name: d for name, (d, _deps) in packages.items()})
+    return _graph_cache[stamp]
 
 
 def _path_touched(prefix: str, changed) -> bool:
@@ -164,19 +318,33 @@ def _path_touched(prefix: str, changed) -> bool:
                for f in changed)
 
 
-def check_applies(name: str, paths, changed) -> bool:
+def check_applies(name: str, scope, changed, graph=None) -> bool:
     """Does a merged check run against this candidate diff?
 
-    No declared paths (a legacy spec) means it always runs. Otherwise
-    it runs only when the diff touches its paths or the check itself.
-    Corpus scenarios are law and run every attempt; a per-module
+    The check itself changing always runs it. A crate-rooted check
+    runs when the diff mutates a crate in a root's transitive
+    closure (binder/shim/build-script diffs select none; build,
+    corpus and sanity judge those); a C-only or legacy
+    paths-scoped check runs when the diff touches its paths; a spec
+    declaring neither (pre-rename legacy) always runs. Corpus
+    scenarios are law and run every attempt; a per-module
     differential check runs only when its module mutated."""
-    if not paths:
-        return True
+    if isinstance(scope, (list, tuple)) or scope is None:
+        scope = CheckScope(paths=list(scope) if scope else None)
     if any(f.startswith(base + name + "/")
            for base in CHECK_DIRS for f in changed):
         return True
-    return any(_path_touched(p, changed) for p in paths)
+    if scope.crates:
+        if graph is None or not graph.deps:
+            return True  # no graph to scope by: fail open
+        if graph.selects(scope.crates, changed):
+            return True
+        # A transitional spec declaring both selects by either.
+        return bool(scope.paths) and any(
+            _path_touched(p, changed) for p in scope.paths)
+    if scope.paths:
+        return any(_path_touched(p, changed) for p in scope.paths)
+    return True
 
 
 def load_checks(root: Path, baseline_sha: str, trusted: Path,
@@ -190,14 +358,19 @@ def load_checks(root: Path, baseline_sha: str, trusted: Path,
     from the baseline, at whichever of harness/checks/ or the legacy
     harness/oracles/ it lives in. A merged check runs its per-attempt
     "commands" only when the candidate diff (baseline...HEAD, or
-    `changed`) touches its declared "paths" or the check itself; a
-    spec with no "paths" (legacy) always runs. A check retired into a
+    `changed`) mutates a crate its declared root "crates"
+    transitively depend on (or the check itself; a
+    C-only or legacy spec selects by its "paths", a spec declaring
+    neither always runs). A check retired into a
     corpus session ("corpus_session", empty "commands") is judged by
     the corpus step and skipped here. Slices the candidate adds are
     copied there from HEAD, so that a broken check fails now and not
     after it is merged; they always run "commands" and then
     "sweep_commands" (their negative test, once, in this attempt), and
-    must declare "paths" and "expires": no new every-attempt checks.
+    must declare root "crates" (or "c_only" with "paths") and
+    "expires": no new every-attempt checks. A legacy "paths"-only
+    declaration is still accepted here so pre-graph candidates
+    replay under this gate; sanity rejects it on a post-graph tree.
     A candidate-added check cannot claim a corpus session: it is not
     in the trusted corpus.toml yet.
 
@@ -221,11 +394,12 @@ def load_checks(root: Path, baseline_sha: str, trusted: Path,
     # usual place relative to itself.
     for name in ("engine", "web", "rust", "binder"):
         link = trusted / name
-        if (root / name).is_dir() and not link.is_symlink():
+        if (root / name).is_dir() and not link.exists():
             link.symlink_to(root / name, target_is_directory=True)
     if changed is None:
         changed = git(root, "diff", "--name-only", "--no-renames",
                       f"{baseline_sha}...HEAD").stdout.splitlines()
+    graph = crate_graph(root)
     checks, skipped = [], []
     for name in merged + added:
         spec_path = next(
@@ -252,15 +426,22 @@ def load_checks(root: Path, baseline_sha: str, trusted: Path,
                                  "cannot run it")
         try:
             commands = check_commands(text)
-            paths, expires = check_scope(text)
+            scope = check_scope(text)
             if name in added:
-                if not paths or not expires:
+                if scope.c_only and not scope.paths:
                     raise ValueError(
-                        'a new check must declare "paths" (the module '
-                        'prefixes that scope it) and "expires" (an ISO '
-                        "date to retire it into the corpus or renew "
-                        "it); every-attempt checks are not added any "
-                        "more, corpus scenarios are law")
+                        'a "c_only" check must declare "paths" (the '
+                        "C prefixes that scope it)")
+                if not (scope.crates or scope.paths) or not scope.expires:
+                    raise ValueError(
+                        'a new check must declare "crates" (the root '
+                        "crate(s) whose behavior it covers; selection "
+                        "is by reverse dependency), or \"c_only\": true "
+                        'with "paths" if it covers only C, and '
+                        '"expires" (an ISO date to retire it into the '
+                        "corpus or renew it); every-attempt checks "
+                        "are not added any more, corpus scenarios "
+                        "are law")
                 if corpus_session(text) and not commands:
                     raise ValueError(
                         '"corpus_session" with empty "commands" is only '
@@ -268,7 +449,7 @@ def load_checks(root: Path, baseline_sha: str, trusted: Path,
                 commands = commands + check_commands(text, "sweep_commands")
             elif corpus_session(text) and not commands:
                 continue  # judged by its corpus session, not per attempt
-            elif not check_applies(name, paths, changed):
+            elif not check_applies(name, scope, changed, graph):
                 skipped.append(name)
                 continue
             if not commands:

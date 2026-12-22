@@ -168,7 +168,7 @@
     "remote": "origin"
   },
   "pipeline": {
-    "depth": 2,
+    "depth": 1,
     "rescue_chain_max": 3
   },
   "main_lane": {

@@ -180,8 +180,9 @@ nondeterminism: `docs/harness.md`.
   Quirks are behavior. Every phase ends playable.
 - Corpus scenarios are law and run every attempt; no new per-layer
   evals beside them. A slice whose output the corpus cannot observe
-  brings a provisional check in `harness/checks/<slice>/`, scoped by
-  `paths` in its `check.json` to diffs touching its module, with an
+  brings a provisional check in `harness/checks/<slice>/`, rooted by
+  `crates` in its `check.json` (selection by reverse dependency;
+  `c_only` + `paths` only for a check covering only C), with an
   `expires` date to retire it into the corpus or renew it. See
   `docs/harness.md`.
 

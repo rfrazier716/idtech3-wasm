@@ -147,8 +147,11 @@ def wasm_table_names(path: Path):
 
 def static_instruction_counts(wasm: Path):
     """{function_name: static instruction count} via wasm-dis."""
-    dis = Path.home() / "workspace" / "emsdk" / "upstream" / "bin" / "wasm-dis"
-    cmd = [str(dis) if dis.exists() else "wasm-dis", str(wasm)]
+    dis = next((d for d in (Path.home() / ".emsdk",
+                            Path.home() / "workspace" / "emsdk")
+                if (d / "upstream" / "bin" / "wasm-dis").exists()), None)
+    cmd = [str(dis / "upstream" / "bin" / "wasm-dis") if dis
+           else "wasm-dis", str(wasm)]
     wat = subprocess.run(cmd, capture_output=True, text=True,
                          check=True).stdout
     counts = {}

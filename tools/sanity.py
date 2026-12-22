@@ -178,17 +178,57 @@ def c_python(ctx):
     return bad
 
 
+def _crate_names(root: Path):
+    """Workspace + binder crate names, parsed from the manifests
+    (tools must not import loop/, so this duplicates the gate's
+    graph names; selection itself is the gate's job)."""
+    import tomllib
+    names = set()
+    for manifest in (root / "rust" / "Cargo.toml",
+                     root / "binder" / "Cargo.toml"):
+        if not manifest.is_file():
+            continue
+        try:
+            spec = tomllib.loads(manifest.read_text())
+        except (OSError, ValueError):
+            continue
+        if "package" in spec:
+            names.add(spec["package"]["name"])
+        for member in spec.get("workspace", {}).get("members", []):
+            for d in sorted(manifest.parent.glob(member)):
+                m = d / "Cargo.toml"
+                if m.is_file():
+                    try:
+                        names.add(tomllib.loads(m.read_text())
+                                  ["package"]["name"])
+                    except (OSError, ValueError, KeyError):
+                        pass
+    return names
+
+
 def c_checks(ctx):
     """Every check spec declares its scope and lifecycle.
 
     Corpus scenarios are law and run every attempt; a per-module
-    differential check is provisional: "paths" scopes it to diffs
-    touching its module, "expires" is the date to retire it into the
-    corpus or renew it, "provisional_since" records the commit that
-    introduced it (its age). A spec without them would run on every
-    attempt forever, which is no longer added. A tree with only the
-    pre-rename harness/oracles/ (a replayed old candidate) is judged
-    by the legacy rules: spec present, commands or corpus session."""
+    differential check is provisional: "crates" roots it in the
+    crate(s) whose behavior it covers and the gate selects it by
+    reverse dependency (a shared-crate or binder diff selects every
+    downstream check; no hand-declared paths to drift), or
+    "c_only": true with "paths" scopes a check covering only C.
+    "expires" is the date to retire it into the corpus or renew it,
+    "provisional_since" records the commit that introduced it (its
+    age). A spec without them would run on every attempt forever,
+    which is no longer added.
+
+    Legacy trees are judged by the rules of their era, so replays
+    and in-flight pre-graph candidates are not bounced for a
+    declaration they could not have made: a tree with only the
+    pre-rename harness/oracles/ needs spec + commands, and a
+    pre-graph tree (no check declares "crates" or "c_only") is
+    scoped by "paths". Once any check declares the new scope the
+    tree is post-graph and every check must: a candidate adding a
+    paths-only check to a post-graph tree fails here, with the fix.
+    """
     import datetime
     import json
     bad = []
@@ -198,6 +238,18 @@ def c_checks(ctx):
         # Legacy specs are scoped too once checks/ exists; alone, they
         # are an old tree replayed under this gate.
         bases.append((legacy, "oracle.json", bases[0][0].is_dir()))
+    # First pass: is this a post-graph tree?
+    post_graph = False
+    for base, spec_name, _scoped in bases:
+        for d in sorted(base.glob("*")) if base.is_dir() else []:
+            try:
+                spec = json.loads((d / spec_name).read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(spec, dict) and (spec.get("crates")
+                                           or spec.get("c_only")):
+                post_graph = True
+    crate_names = _crate_names(ctx.root) if post_graph else set()
     for base, spec_name, scoped in bases:
         for d in sorted(base.glob("*")) if base.is_dir() else []:
             if not d.is_dir() or d.name == "__pycache__":
@@ -220,9 +272,59 @@ def c_checks(ctx):
                                    "'sweep_commands'")
                 if scoped:
                     paths = spec.get("paths")
-                    if not (isinstance(paths, list) and paths and all(
-                            isinstance(x, str) and x
-                            and not x.startswith("/") for x in paths)):
+                    paths_ok = (isinstance(paths, list) and paths and all(
+                        isinstance(x, str) and x
+                        and not x.startswith("/") for x in paths))
+                    if post_graph:
+                        crates = spec.get("crates")
+                        c_only = spec.get("c_only", False)
+                        if crates and c_only:
+                            bad.append(
+                                f"{d.name}: {spec_name} declares both "
+                                '\"crates\" and \"c_only\"; root it in '
+                                "its crate(s), or declare it C-only")
+                        elif crates:
+                            if not (isinstance(crates, list) and crates
+                                    and all(isinstance(x, str) and x
+                                            for x in crates)):
+                                bad.append(
+                                    f"{d.name}: {spec_name} \"crates\" "
+                                    "must be a non-empty list of root "
+                                    "crate names")
+                            else:
+                                unknown = [c for c in crates
+                                           if c not in crate_names]
+                                if unknown:
+                                    bad.append(
+                                        f"{d.name}: {spec_name} "
+                                        f"\"crates\" names unknown "
+                                        f"crate(s) {unknown}; valid: "
+                                        f"{sorted(crate_names)}")
+                            if paths is not None:
+                                bad.append(
+                                    f"{d.name}: {spec_name} declares "
+                                    '\"paths\" beside \"crates\"; '
+                                    "selection is by reverse "
+                                    "dependency, hand paths are only "
+                                    'for "c_only" checks (drop "paths")')
+                        elif c_only is True:
+                            if not paths_ok:
+                                bad.append(
+                                    f"{d.name}: {spec_name} is "
+                                    '\"c_only\" and needs \"paths\": '
+                                    "a non-empty list of repo-relative "
+                                    "C prefixes scoping when it runs")
+                        else:
+                            bad.append(
+                                f"{d.name}: {spec_name} needs "
+                                '\"crates\": the root crate(s) whose '
+                                "behavior it covers (selection is by "
+                                "reverse dependency), or "
+                                '\"c_only\": true with \"paths\" if '
+                                "it covers only C (no new "
+                                "every-attempt checks; corpus "
+                                "scenarios are law)")
+                    elif not paths_ok:
                         bad.append(
                             f"{d.name}: {spec_name} needs \"paths\": a "
                             "non-empty list of repo-relative module "
