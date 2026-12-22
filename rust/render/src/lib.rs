@@ -18,6 +18,7 @@ mod motion;
 mod noise;
 mod order;
 mod rig;
+mod tangent;
 mod vector;
 pub mod world;
 
@@ -31,4 +32,5 @@ pub use motion::{Motion, TABLE_SIZE, Table, Wave};
 pub use noise::Noise;
 pub use order::{draw_order, draw_positions};
 pub use rig::Rig;
+pub use tangent::{Uv, VertexFrame, picture_axes};
 pub use vector::Vec3;

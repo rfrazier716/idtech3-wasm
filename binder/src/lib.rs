@@ -22,6 +22,7 @@ mod noise;
 mod order;
 mod rig;
 mod sight;
+mod tangent;
 mod vfs;
 
 // Unwinding would run through C frames.
