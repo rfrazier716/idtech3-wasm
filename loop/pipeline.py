@@ -40,8 +40,9 @@ from .db import DB, now
 from .evaluate import (admission_rejected, evaluate, prepare_manual,
                        sanity_failures, substantive_files)
 from .gitutil import (branch_exists, changed_files, commits_ahead,
-                      current_branch, git, head_sha, is_ancestor,
-                      is_dirty, merge_in_progress, slugify)
+                      current_branch, dirty_files, git, head_sha,
+                      is_ancestor, is_dirty, merge_in_progress,
+                      slugify)
 from .progress import measure
 from .state import State, TERMINAL
 
@@ -158,7 +159,8 @@ class Pipeline:
         self._seed_tree(path)
         return path
 
-    def _reset_tree(self, path: Path, ref: str, detach=False):
+    def _reset_tree(self, path: Path, ref: str, detach=False,
+                    keep=()):
         """Strict reset of a reused tree to `ref`, verified.
 
         checkout -f + reset --hard + git clean -fd: untracked
@@ -173,9 +175,11 @@ class Pipeline:
             + [ref]
         git(path, *args)
         git(path, "reset", "--hard", ref)
-        git(path, "clean", "-fd")
+        git(path, "clean", "-fd",
+            *[arg for k in keep for arg in ("-e", k)])
         want = git(self.root, "rev-parse", ref).stdout.strip()
-        if head_sha(path) != want or is_dirty(path):
+        dirty = [f for f in dirty_files(path) if f not in keep]
+        if head_sha(path) != want or dirty:
             raise RuntimeError(
                 f"reset of {path} to {ref} did not verify clean")
         self._seed_tree(path)
@@ -252,7 +256,10 @@ class Pipeline:
         if not detach:
             self._free_branch(ref)
         self._abort_in_progress()
-        self._reset_tree(self.root, ref, detach=detach)
+        # The drain pause file survives resets even on attempt
+        # branches whose .gitignore predates it.
+        self._reset_tree(self.root, ref, detach=detach,
+                         keep=("loop/.pipeline-pause",))
         (self.root / "loop" / "attempts").mkdir(parents=True,
                                                 exist_ok=True)
         return self.root
@@ -372,6 +379,14 @@ class Pipeline:
         Leaves the primary tree clean: on the recovered attempt's
         branch when work was secured, on main otherwise."""
         with self.primary_lock:
+            for row in db.conn.execute(
+                    "SELECT claims.attempt_id FROM claims"
+                    " JOIN attempts ON attempts.id = claims.attempt_id"
+                    " WHERE claims.released_at IS NULL AND"
+                    " attempts.state IN"
+                    " ('merged','kept_branch','noop','aborted')"
+                    ).fetchall():
+                db.release_claim(row[0])
             for a in db.attempts_in_states(
                     [s for s in State if s not in TERMINAL]):
                 state, aid = State(a["state"]), a["id"]
@@ -848,10 +863,14 @@ class Pipeline:
             if current_branch(self.root) != main or \
                     is_dirty(self.root):
                 self._reset_primary(branch)
-        outcome = runner._complete_merge(
-            db, aid, branch, baseline, main, self.cfg, task=task,
-            push=self.push, root=self.root)
-        db.release_claim(aid)
+        try:
+            outcome = runner._complete_merge(
+                db, aid, branch, baseline, main, self.cfg, task=task,
+                push=self.push, root=self.root)
+        finally:
+            # Even if push raises after the merge transition: a
+            # leaked claim discards later attempts pre-eval.
+            db.release_claim(aid)
         runner._finalize_attempt(db, aid, branch, outcome,
                                  root=self.root, loop_dir=self.loop_dir)
         self._reset_primary(main)
