@@ -1468,6 +1468,19 @@ pointers = [
 removed_by = "6 Renderer, single cutover"
 
 [[seam]]
+symbol = "idt3_rs_deform"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcDeformVertexes, RB_CalcBulgeVertexes, RB_CalcMoveVertexes)"]
+pointers = [
+    { name = "params", owner = "C caller's frame (12 floats)", lifetime = "call" },
+    { name = "table", owner = "C (tr.sinTable or a wave table)", lifetime = "call" },
+    { name = "xyz", owner = "C (tess.xyz, count vec4)", lifetime = "call" },
+    { name = "normal", owner = "C (tess.normal, count x 4 int16)", lifetime = "call" },
+    { name = "st", owner = "C (tess.texCoords[0], count vec2)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
 symbol = "idt3_rs_picture_axes"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_main.c (R_CalcTexDirs)"]

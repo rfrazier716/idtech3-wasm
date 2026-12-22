@@ -41,6 +41,24 @@ float idt3_rs_wave( int kind, const float *params, double time, const float *tab
 enum { IDT3_WV_VALUE, IDT3_WV_ALPHA, IDT3_WV_GLOW };
 #endif
 
+// idtech3-wasm: the per-vertex push of deformVertexes wave, bulge and move is
+// answered by rust/render through binder/src/deform.rs. The C bodies stay in
+// the #else arms as the reference (IDT3_C_DEFORM, and the native check build).
+#if defined( __wasm__ ) && !defined( IDT3_C_DEFORM )
+#define IDT3_RUST_DEFORM 1
+int idt3_rs_deform( int kind, const float *params, double shaderTime, int sceneMs, const float *table,
+	int count, float *xyz, const int16_t *normal, const float *st );
+enum { IDT3_DF_WAVE, IDT3_DF_BULGE, IDT3_DF_MOVE };
+
+static void DeformPush( int kind, const deformStage_t *ds, const float *table )
+{
+	float p[12] = { ds->deformationWave.base, ds->deformationWave.amplitude, ds->deformationWave.phase,
+		ds->deformationWave.frequency, ds->deformationSpread, ds->bulgeWidth, ds->bulgeHeight, ds->bulgeSpeed,
+		ds->moveVector[0], ds->moveVector[1], ds->moveVector[2], 0 };
+	idt3_rs_deform( kind, p, tess.shaderTime, backEnd.refdef.time, table, tess.numVertexes,
+		( float * ) tess.xyz, tess.normal[0], ( const float * ) tess.texCoords[0] );
+}
+#endif
 
 #define	WAVEVALUE( table, base, amplitude, phase, freq )  ((base) + table[ ( (int64_t) ( ( (phase) + tess.shaderTime * (freq) ) * FUNCTABLE_SIZE ) ) & FUNCTABLE_MASK ] * (amplitude))
 
@@ -144,6 +162,11 @@ RB_CalcDeformVertexes
 */
 void RB_CalcDeformVertexes( deformStage_t *ds )
 {
+#ifdef IDT3_RUST_DEFORM // idtech3-wasm: rust/render moves the vertices
+	DeformPush( IDT3_DF_WAVE, ds, TableForFunc( ds->deformationWave.func ) );
+	return;
+#endif
+
 	int i;
 	vec3_t	offset;
 	float	scale;
@@ -232,6 +255,11 @@ RB_CalcBulgeVertexes
 ========================
 */
 void RB_CalcBulgeVertexes( deformStage_t *ds ) {
+#ifdef IDT3_RUST_DEFORM // idtech3-wasm: rust/render moves the vertices
+	DeformPush( IDT3_DF_BULGE, ds, tr.sinTable );
+	return;
+#endif
+
 	int i;
 	const float *st = ( const float * ) tess.texCoords[0];
 	float		*xyz = ( float * ) tess.xyz;
@@ -266,6 +294,11 @@ A deformation that can move an entire surface along a wave path
 ======================
 */
 void RB_CalcMoveVertexes( deformStage_t *ds ) {
+#ifdef IDT3_RUST_DEFORM // idtech3-wasm: rust/render moves the vertices
+	DeformPush( IDT3_DF_MOVE, ds, TableForFunc( ds->deformationWave.func ) );
+	return;
+#endif
+
 	int			i;
 	float		*xyz;
 	float		*table;

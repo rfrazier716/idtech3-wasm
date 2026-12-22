@@ -1,0 +1,13 @@
+{
+ "title": "Vertex deform: deformVertexes wave, bulge and move answered by rust/render, with check",
+ "behavior": "Renderer 6.x: per-vertex deformation of a surface by wave, bulge and move",
+ "rationale": "The top-cost entries are retired (huffman, COM_ParseExt scan, QVM) or are the client host and stage iterators, too entangled for one session. RB_CalcDeformVertexes/Bulge/Move are small pure array transforms the wave-glow check left in C ('per-vertex deform waves still index the table in C'); boundary is one call with the batch arrays, validation is bit-exact against the C text. Small cost share, low risk.",
+ "check": "harness/checks/vertex-deform: C text of the three functions vs render::Deform, 90,000 batches, bit exact, 7 faults + stub caught",
+ "predicted_progress_delta_pct": 0.05,
+ "review": {
+  "observable": "Where vertices of wavy, bulging and moving surfaces (water, flags, banners) are drawn each frame; nothing changes for a player, the check shows Rust equals C bit for bit.",
+  "c_structures": "No deformStage_t or tess struct crosses: Rust takes a Deform value (wave, spread / bulge / move vector), a Clock and the batch as slices of positions, packed normals and picture coordinates; the WAVEVALUE macro index arithmetic is replaced by Wave::raw and a bulge table index.",
+  "quirks": "Frequency zero gives one wave value to every vertex; per-vertex phase is position sum times spread; bulge index is a float constant times a double truncated and wrapped; fourth position float untouched; packed normal -32768 and 32767 (all in vertex-deform). Normals deform, autosprite and text stay C.",
+  "retired_c": "None leaves the product as a symbol: the three functions stay in tr_shade_calc.c as thin shims asking Rust (C bodies kept below the IDT3_RUST_DEFORM return as reference), so nothing is added to retired.toml."
+ }
+}
