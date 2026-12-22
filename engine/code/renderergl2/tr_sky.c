@@ -26,7 +26,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define HALF_SKY_SUBDIVISIONS	(SKY_SUBDIVISIONS/2)
 
 static float s_cloudTexCoords[6][SKY_SUBDIVISIONS+1][SKY_SUBDIVISIONS+1][2];
+#if !defined( __wasm__ ) || defined( IDT3_C_BATCH )
 static float s_cloudTexP[6][SKY_SUBDIVISIONS+1][SKY_SUBDIVISIONS+1];
+#endif
 
 /*
 ===================================================================================
@@ -794,8 +796,17 @@ void R_BuildCloudData( shaderCommands_t *input )
 ** Called when a sky shader is parsed
 */
 #define SQR( a ) ((a)*(a))
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+void idt3_rs_sky_cloud_coords( float height, float *out );
+#endif
+
 void R_InitSkyTexCoords( float heightCloud )
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+	// idtech3-wasm: rust/render works out the cloud coordinates
+	backEnd.viewParms.zFar = 1024;
+	idt3_rs_sky_cloud_coords( heightCloud, s_cloudTexCoords[0][0][0] );
+#else
 	int i, s, t;
 	float radiusWorld = 4096;
 	float p;
@@ -848,6 +859,7 @@ void R_InitSkyTexCoords( float heightCloud )
 			}
 		}
 	}
+#endif
 }
 
 //======================================================================================

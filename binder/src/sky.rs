@@ -1,7 +1,7 @@
 //! The sky box, called by `engine/code/renderergl2/tr_sky.c`: its reach
 //! (RB_ClipSkyPolygons), its points (MakeSkyVec) and its cloud layers
 //! (FillCloudBox).
-use render::{BatchFull, CloudBatch, CloudCoords, SkyPoint, SkyReach};
+use render::{BatchFull, CloudBatch, CloudCoords, SkyPoint, SkyReach, cloud_coords};
 
 /// Writes to `out` the rectangle of each sky box side the triangles cover:
 /// 6 minimum s, 6 minimum t, 6 maximum s, 6 maximum t.
@@ -113,4 +113,21 @@ pub unsafe extern "C" fn idt3_rs_sky_clouds(
         }
         Err(BatchFull) => 0,
     }
+}
+
+unsafe extern "C" {
+    // The platform's (musl in the product), as R_InitSkyTexCoords's were.
+    safe fn sqrt(x: f64) -> f64;
+    safe fn acos(x: f64) -> f64;
+}
+
+/// Works out the cloud coordinate of every sky box grid position for a cloud
+/// layer `height` up (R_InitSkyTexCoords), into `out`: 6 sides of 9 rows of 9
+/// positions of 2 floats.
+///
+/// # Safety
+/// `out` has `6 * 9 * 9 * 2` writable floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sky_cloud_coords(height: f32, out: *mut f32) {
+    unsafe { *out.cast::<CloudCoords>() = cloud_coords(height, |x| sqrt(x), |x| acos(x)) };
 }
