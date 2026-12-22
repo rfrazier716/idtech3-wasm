@@ -264,6 +264,10 @@ static void ClearSkyBox (void) {
 	}
 }
 
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+void idt3_rs_sky_reach( const float *eye, const float *xyz, int vertexes, const glIndex_t *indexes, int count, float *out );
+#endif
+
 /*
 ================
 RB_ClipSkyPolygons
@@ -271,6 +275,15 @@ RB_ClipSkyPolygons
 */
 void RB_ClipSkyPolygons( shaderCommands_t *input )
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+	// idtech3-wasm: rust/render finds the rectangle each side is covered in
+	float		reach[2][2][6];
+
+	idt3_rs_sky_reach( backEnd.viewParms.or.origin, input->xyz[0], input->numVertexes, input->indexes, input->numIndexes, reach[0][0] );
+	memcpy( sky_mins, reach[0], sizeof( sky_mins ) );
+	memcpy( sky_maxs, reach[1], sizeof( sky_maxs ) );
+	return;
+#else
 	vec3_t		p[5];	// need one extra point for clipping
 	int			i, j;
 
@@ -286,6 +299,7 @@ void RB_ClipSkyPolygons( shaderCommands_t *input )
 		}
 		ClipSkyPolygon( 3, p[0], 0 );
 	}
+#endif
 }
 
 /*

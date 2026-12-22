@@ -1778,3 +1778,15 @@ direction = "rust-to-c"
 callers = ["binder/src/sprite.rs (idt3_rs_sprite_quad)"]
 pointers = []
 removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_sky_reach"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sky.c (RB_ClipSkyPolygons)"]
+pointers = [
+    { name = "eye", owner = "C (backEnd.viewParms.or.origin)", lifetime = "call" },
+    { name = "xyz", owner = "C (tess.xyz)", lifetime = "call" },
+    { name = "indexes", owner = "C (tess.indexes)", lifetime = "call" },
+    { name = "out", owner = "C (24 floats on the stack, then sky_mins and sky_maxs)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
