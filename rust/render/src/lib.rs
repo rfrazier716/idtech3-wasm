@@ -8,6 +8,7 @@
 extern crate alloc;
 
 mod batch;
+mod beam;
 mod boxside;
 mod cull;
 mod curve;
@@ -32,6 +33,7 @@ mod vector;
 pub mod world;
 
 pub use batch::{Batch, MeshVertex, PolyVertex, Quad, SurfaceVertex};
+pub use beam::{Ribbon, Rings};
 pub use boxside::{SidePlane, side_of_box};
 pub use cull::{Cull, Frame, Frustum, Pose, Stage};
 pub use curve::{CurveView, lines_kept};

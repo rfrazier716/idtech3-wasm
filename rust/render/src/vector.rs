@@ -41,6 +41,17 @@ pub fn unit(a: Vec3) -> Vec3 {
     }
 }
 
+/// Length one, and the length it had. Zero stays zero. The length comes out
+/// as the squared length times the inverse root, the renderer's rounding.
+pub fn unit_and_length(a: Vec3) -> (Vec3, f32) {
+    let squared = dot(a, a);
+    if squared == 0.0 {
+        return (a, 0.0);
+    }
+    let inverse = 1.0 / square_root(squared);
+    (times(a, inverse), squared * inverse)
+}
+
 /// About length one, up to 0.2% off. Guests see results that depend on the
 /// error, so this has to stay the approximation that it is.
 #[inline(never)] // for size

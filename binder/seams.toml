@@ -1696,3 +1696,44 @@ pointers = [
   { name = "xyz, st", owner = "C caller (tess.xyz, texcoord array of the caller)", lifetime = "call; xyz read, st written, count entries each" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_beam"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_RustBeam, from RB_SurfaceRailCore and RB_SurfaceLightningBolt)"]
+pointers = [
+    { name = "start, end, eye", owner = "C (refEntity_t origins, backEnd.viewParms.or.origin)", lifetime = "call; read only" },
+    { name = "out", owner = "C (idt3_ribbon_t[4] on the stack)", lifetime = "call; strands entries written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_ribbon"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_RustBeam)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: indexes, xyz, texCoords, color offset to tess counts; others null)", lifetime = "call" },
+    { name = "ribbon, rgba", owner = "C (stack ribbon, refEntity_t.shaderRGBA)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rings"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceRailRings)"]
+pointers = [
+    { name = "start, end", owner = "C (refEntity_t origins)", lifetime = "call; read only" },
+    { name = "out", owner = "C (idt3_rings_t on the stack)", lifetime = "call; written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_ring"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceRailRings)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: indexes, xyz, texCoords, color offset to tess counts; others null)", lifetime = "call" },
+    { name = "rings", owner = "C (idt3_rings_t on the stack)", lifetime = "call; read and advanced" },
+    { name = "rgba", owner = "C (refEntity_t.shaderRGBA)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"

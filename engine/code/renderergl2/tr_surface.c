@@ -125,6 +125,26 @@ float idt3_rs_patch_allowed( const idt3_curve_view_t *view, const vec3_t center,
 int idt3_rs_patch_keep( const float *errors, int count, float allowed, int *keep );
 int idt3_rs_batch_grid( const idt3_batch_tail_t *tail, int first, unsigned int attribs, const srfVert_t *verts,
 	int width, int height, const int *columns, int columnCount, const int *rows, int rowCount );
+// idtech3-wasm: beams (rail core, lightning bolt, rail rings): the ribbons
+// and discs, and their vertices in the batch, are answered by idt3_rs_beam,
+// idt3_rs_rings and idt3_rs_batch_ribbon/ring. C keeps the VAO switch and
+// the overflow flush before each ribbon and disc.
+typedef struct {
+	vec3_t start, end, direction, side;
+	float length;
+} idt3_ribbon_t;
+typedef struct {
+	vec3_t corners[4];
+	vec3_t step;
+	int left;
+} idt3_rings_t;
+void idt3_rs_beam( const vec3_t start, const vec3_t end, const vec3_t eye, int strands, idt3_ribbon_t *out );
+void idt3_rs_batch_ribbon( const idt3_batch_tail_t *tail, int first, const idt3_ribbon_t *ribbon, float width,
+	const byte *rgba );
+void idt3_rs_rings( const vec3_t start, const vec3_t end, float spacing, int width, idt3_rings_t *out );
+void idt3_rs_batch_ring( const idt3_batch_tail_t *tail, int first, idt3_rings_t *rings, const byte *rgba );
+_Static_assert( sizeof( idt3_ribbon_t ) == 52, "idt3_ribbon_t layout read by render::Ribbon" );
+_Static_assert( sizeof( idt3_rings_t ) == 64, "idt3_rings_t layout read by render::Rings" );
 _Static_assert( sizeof( idt3_curve_view_t ) == 76, "idt3_curve_view_t layout read by render::CurveView" );
 _Static_assert( sizeof( mdvVertex_t ) == 28, "mdvVertex_t layout read by render::MeshVertex" );
 _Static_assert( sizeof( mdvSt_t ) == 8, "mdvSt_t layout read by render::Batch::mesh" );
@@ -778,6 +798,30 @@ static void DoRailDiscs( int numSegs, const vec3_t start, const vec3_t dir, cons
 	}
 }
 
+#ifdef IDT3_RUST_BATCH
+// idtech3-wasm: the batch tail for a beam's next four vertices and six indexes.
+#define IDT3_BEAM_TAIL { &tess.indexes[tess.numIndexes], &tess.xyz[tess.numVertexes], NULL, NULL, \
+	&tess.texCoords[tess.numVertexes], NULL, &tess.color[tess.numVertexes], NULL }
+
+// idtech3-wasm: a rail core (one strand) or lightning bolt (four), built by rust/render.
+static void RB_RustBeam( const vec3_t start, const vec3_t end, int strands, float width ) {
+	idt3_ribbon_t	ribbons[4];
+	int				i;
+
+	idt3_rs_beam( start, end, backEnd.viewParms.or.origin, strands, ribbons );
+	for ( i = 0; i < strands; i++ ) {
+		RB_CheckVao( tess.vao );
+		RB_CHECKOVERFLOW( 4, 6 );
+		{
+			idt3_batch_tail_t tail = IDT3_BEAM_TAIL;
+			idt3_rs_batch_ribbon( &tail, tess.numVertexes, &ribbons[i], width, backEnd.currentEntity->e.shaderRGBA );
+		}
+		tess.numVertexes += 4;
+		tess.numIndexes += 6;
+	}
+}
+#endif
+
 /*
 ** RB_SurfaceRailRinges
 */
@@ -790,6 +834,24 @@ static void RB_SurfaceRailRings( void ) {
 	vec3_t		start, end;
 
 	e = &backEnd.currentEntity->e;
+
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render places the discs and fills the batch
+	{
+		idt3_rings_t rings;
+		idt3_rs_rings( e->oldorigin, e->origin, r_railSegmentLength->value, r_railWidth->integer, &rings );
+		RB_CheckVao( tess.vao );
+		while ( rings.left > 0 ) {
+			RB_CHECKOVERFLOW( 4, 6 );
+			{
+				idt3_batch_tail_t tail = IDT3_BEAM_TAIL;
+				idt3_rs_batch_ring( &tail, tess.numVertexes, &rings, e->shaderRGBA );
+			}
+			tess.numVertexes += 4;
+			tess.numIndexes += 6;
+		}
+		return;
+	}
+#endif
 
 	VectorCopy( e->oldorigin, start );
 	VectorCopy( e->origin, end );
@@ -821,6 +883,11 @@ static void RB_SurfaceRailCore( void ) {
 
 	e = &backEnd.currentEntity->e;
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render builds the ribbon into the batch
+	RB_RustBeam( e->oldorigin, e->origin, 1, r_railCoreWidth->integer );
+	return;
+#endif
+
 	VectorCopy( e->oldorigin, start );
 	VectorCopy( e->origin, end );
 
@@ -851,6 +918,11 @@ static void RB_SurfaceLightningBolt( void ) {
 	int			i;
 
 	e = &backEnd.currentEntity->e;
+
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render builds the four strands into the batch
+	RB_RustBeam( e->origin, e->oldorigin, 4, 8 );
+	return;
+#endif
 
 	VectorCopy( e->oldorigin, end );
 	VectorCopy( e->origin, start );
