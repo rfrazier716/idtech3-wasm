@@ -1790,3 +1790,13 @@ pointers = [
     { name = "out", owner = "C (24 floats on the stack, then sky_mins and sky_maxs)", lifetime = "call" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sky_point"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sky.c (MakeSkyVec)"]
+pointers = [
+    { name = "st", owner = "C (caller's 2 floats, or null)", lifetime = "call" },
+    { name = "xyz", owner = "C (caller's 3 floats)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"

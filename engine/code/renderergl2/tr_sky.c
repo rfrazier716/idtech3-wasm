@@ -315,8 +315,17 @@ CLOUD VERTEX GENERATION
 **
 ** Parms: s, t range from -1 to 1
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+void idt3_rs_sky_point( float s, float t, int side, float zFar, float edgeLow, float edgeHigh, float *st, float *xyz );
+#endif
+
 static void MakeSkyVec( float s, float t, int axis, float outSt[2], vec3_t outXYZ )
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+	// idtech3-wasm: rust/render finds the point of the side and its picture coordinate
+	idt3_rs_sky_point( s, t, axis, backEnd.viewParms.zFar, sky_min, sky_max, outSt, outXYZ );
+	return;
+#else
 	// 1 = s, 2 = t, 3 = 2048
 	static int	st_to_vec[6][3] =
 	{
@@ -381,6 +390,7 @@ static void MakeSkyVec( float s, float t, int axis, float outSt[2], vec3_t outXY
 		outSt[0] = s;
 		outSt[1] = t;
 	}
+#endif
 }
 
 static int	sky_texorder[6] = {0,2,1,3,4,5};

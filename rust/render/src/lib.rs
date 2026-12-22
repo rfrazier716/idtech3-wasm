@@ -52,7 +52,7 @@ pub use order::{draw_order, draw_positions};
 pub use placement::{Camera, Entity, Seat, multiply};
 pub use projection::{PortalPlane, Reach, set_depth, set_sides};
 pub use rig::Rig;
-pub use sky::SkyReach;
+pub use sky::{SkyPoint, SkyReach};
 pub use sprite::{Billboard, Sprite, Viewer};
 pub use tangent::{Uv, VertexFrame, picture_axes};
 pub use vector::Vec3;
