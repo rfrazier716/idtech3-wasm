@@ -1496,3 +1496,10 @@ pointers = [
   { name = "origin, axis", owner = "C caller (view orientation)", lifetime = "call; read only" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_box_on_plane_side"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/q_math.c (BoxOnPlaneSide)"]
+pointers = [{ name = "mins, maxs and plane", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
