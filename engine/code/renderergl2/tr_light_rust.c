@@ -7,6 +7,38 @@
  */
 #include "tr_light_rust.h"
 
+/*
+ * Dynamic lights seen from a moved body (doors, platforms, models): where they
+ * are in its space, and which may reach a door or platform. C marks the
+ * surfaces with the answer.
+ */
+void R_TransformDlights( int count, dlight_t *dl, orientationr_t *or ) {
+	idt3_rs_lights_place( dl, count, or->origin, or->axis[0] );
+}
+
+void R_DlightBmodel( bmodel_t *bmodel ) {
+	const int	mask = (int)idt3_rs_lights_near_box( tr.refdef.dlights, tr.refdef.num_dlights,
+					tr.or.origin, tr.or.axis[0], bmodel->bounds[0] );
+	int			i;
+
+	tr.currentEntity->needDlights = ( mask != 0 );
+
+	// every surface gets the bits; those the view draws get their own later
+	for ( i = 0; i < bmodel->numSurfaces; i++ ) {
+		const msurface_t	*surf = tr.world->surfaces + bmodel->firstSurface + i;
+
+		switch ( *surf->data ) {
+		case SF_FACE:
+		case SF_GRID:
+		case SF_TRIANGLES:
+			( (srfBspSurface_t *)surf->data )->dlightBits = mask;
+			break;
+		default:
+			break;
+		}
+	}
+}
+
 // NULL if the world has none. Made when it is first needed, which is while the
 // map loads, for its vertices.
 static idt3_light_grid_t *LightGridOf( world_t *world ) {

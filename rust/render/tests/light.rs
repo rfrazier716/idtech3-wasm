@@ -1,6 +1,6 @@
 //! Light at a point. The numbers are compared with C in
 //! harness/checks/light-grid; here are the rules, one by one.
-use render::{Lamp, Light, LightGrid, Sample, Spacing};
+use render::{Lamp, Light, LightGrid, Placement, Sample, Spacing, lamps_near_box};
 
 const UP: [u8; 2] = [0, 0];
 const X: [u8; 2] = [64, 0];
@@ -125,4 +125,32 @@ fn too_bright_light_keeps_its_hue() {
         (light.ambient, light.directed),
         ([255.0, 127.5, 0.0], [255.0, 127.5, 0.0])
     );
+}
+
+#[test]
+fn a_turned_body_sees_a_point_in_its_own_axes() {
+    let door = Placement {
+        origin: [10.0, 0.0, 0.0],
+        axis: [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+    assert_eq!(door.local([10.0, 5.0, 2.0]), [5.0, 0.0, 2.0]);
+}
+
+#[test]
+fn lights_reach_a_box_within_their_radius_on_every_axis() {
+    let unit_box = [[0.0; 3], [1.0; 3]];
+    let lamps = [
+        ([3.0, 0.5, 0.5], 2.0),      // exactly at its reach: counts
+        ([3.0, 0.5, 0.5], 1.9),      // short
+        ([0.5, 0.5, -2.5], 2.0),     // short below
+        ([0.5, 0.5, 0.5], 0.0),      // inside
+        ([f32::NAN, 0.5, 0.5], 0.0), // not a number: counts
+    ];
+    assert_eq!(lamps_near_box(unit_box, lamps.into_iter()), 0b11001);
+}
+
+#[test]
+fn only_32_lights_have_a_bit() {
+    let lamps = std::iter::repeat_n(([0.0; 3], 1.0), 40);
+    assert_eq!(lamps_near_box([[0.0; 3]; 2], lamps), u32::MAX);
 }

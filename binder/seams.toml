@@ -1177,6 +1177,20 @@ pointers = [{ name = "light, point and lamps", owner = "C caller", lifetime = "c
 removed_by = "6 Renderer, single cutover"
 
 [[seam]]
+symbol = "idt3_rs_lights_place"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (R_TransformDlights, from tr_backend.c RB_RenderDrawSurfList)"]
+pointers = [{ name = "lamps (written), origin and axis", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_lights_near_box"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (R_DlightBmodel, from R_AddBrushModelSurfaces)"]
+pointers = [{ name = "lamps (written), origin, axis and bounds", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
 symbol = "idt3_rs_sight_new"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_world_rust.c (MakeSight)"]

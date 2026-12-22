@@ -29,7 +29,7 @@ pub use definition::{Definition, Note, Outcome, Settings, Surroundings};
 pub use detail::{Detail, Lens};
 pub use frustum::{Opening, ViewPlane, bounding_planes};
 pub use library::{MaterialLibrary, ScriptFault, ScriptSet};
-pub use light::{Lamp, Light, LightGrid, Sample, Spacing};
+pub use light::{Lamp, Light, LightGrid, Placement, Sample, Spacing, lamps_near_box};
 pub use motion::{Motion, TABLE_SIZE, Table, Wave};
 pub use noise::Noise;
 pub use order::{draw_order, draw_positions};
