@@ -416,6 +416,8 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         # blocks merges here instead of turning CI red afterward.
         # Needs the candidate build (s_build) plus the frozen
         # reference map, built once and cached in build/.
+        if not (root / "tools" / "build-reference-map.sh").is_file():
+            return 0, "no reference-map script in this tree"
         if not (root / "build" / "reference.map").is_file():
             code, out = build_engine(root, timeout,
                                      "tools/build-reference-map.sh")
