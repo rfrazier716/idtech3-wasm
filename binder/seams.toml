@@ -2035,3 +2035,21 @@ direction = "rust-to-c"
 callers = ["binder/src/shrink.rs (render::Halver, the light curve of colour halving)"]
 pointers = []
 removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_overbright_bytes"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_bsp.c (R_ColorShiftLightingBytes, from R_LoadLightmaps and the light grid load)"]
+pointers = [
+  { name = "in, out", owner = "C caller (lightmap or light grid colour)", lifetime = "call; 4 bytes read then 4 written; may be the same bytes" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_overbright_floats"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_bsp.c (R_ColorShiftLightingFloats, from the lightmap, light grid and vertex colour loads)"]
+pointers = [
+  { name = "in, out", owner = "C caller (colour floats)", lifetime = "call; 4 floats read then 4 written; may be the same floats" },
+]
+removed_by = "6 Renderer, single cutover"

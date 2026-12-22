@@ -101,7 +101,19 @@ R_ColorShiftLightingBytes
 
 ===============
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_OVERBRIGHT ) // idtech3-wasm
+// How bright the stored light is made (lightmaps, light grid) is rust/render's
+// (render::Overbright, binder/src/overbright.rs). The C stays as the reference
+// (IDT3_C_OVERBRIGHT, harness/checks/overbright).
+void idt3_rs_overbright_bytes( const byte *in, byte *out, int shift );
+void idt3_rs_overbright_floats( const float *in, float *out, int shift );
+#endif
+
 static	void R_ColorShiftLightingBytes( byte in[4], byte out[4] ) {
+#if defined( __wasm__ ) && !defined( IDT3_C_OVERBRIGHT ) // idtech3-wasm
+	idt3_rs_overbright_bytes( in, out, r_mapOverBrightBits->integer - tr.overbrightBits );
+}
+#else
 	int		shift, r, g, b;
 
 	// shift the color data based on overbright range
@@ -128,6 +140,7 @@ static	void R_ColorShiftLightingBytes( byte in[4], byte out[4] ) {
 	out[2] = b;
 	out[3] = in[3];
 }
+#endif
 
 
 /*
@@ -138,6 +151,10 @@ R_ColorShiftLightingFloats
 */
 static void R_ColorShiftLightingFloats(float in[4], float out[4])
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_OVERBRIGHT ) // idtech3-wasm
+	idt3_rs_overbright_floats( in, out, r_mapOverBrightBits->integer - tr.overbrightBits );
+}
+#else
 	float	r, g, b;
 	float   scale = (1 << (r_mapOverBrightBits->integer - tr.overbrightBits)) / 255.0f;
 
@@ -161,6 +178,7 @@ static void R_ColorShiftLightingFloats(float in[4], float out[4])
 	out[2] = b;
 	out[3] = in[3];
 }
+#endif
 
 // Modified from http://graphicrants.blogspot.jp/2009/04/rgbm-color-encoding.html
 void ColorToRGBM(const vec3_t color, unsigned char rgbm[4])
