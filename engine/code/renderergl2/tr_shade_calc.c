@@ -60,6 +60,19 @@ static void DeformPush( int kind, const deformStage_t *ds, const float *table )
 }
 #endif
 
+// idtech3-wasm: sprite deforms (autosprite: quads rebuilt facing the viewer;
+// autosprite2: quads pivoted about their long axis) are answered by rust/render
+// through binder/src/sprite.rs. C keeps the warnings and the quad stamping; the
+// C bodies stay below the early returns as the reference (IDT3_C_SPRITE, and
+// the native check build). Counts are rounded up to whole quads, as the C loops
+// read the stale vertices of a trailing partial quad.
+#if defined( __wasm__ ) && !defined( IDT3_C_SPRITE )
+#define IDT3_RUST_SPRITE 1
+int idt3_rs_autosprite( const float *view, const float *entity, int mirrored, const float *stretched,
+	int count, const float *xyz, float *out );
+void idt3_rs_autosprite2( const float *view, const float *entity, int count, float *xyz, const glIndex_t *indexes );
+#endif
+
 #define	WAVEVALUE( table, base, amplitude, phase, freq )  ((base) + table[ ( (int64_t) ( ( (phase) + tess.shaderTime * (freq) ) * FUNCTABLE_SIZE ) ) & FUNCTABLE_MASK ] * (amplitude))
 
 static float *TableForFunc( genFunc_t func ) 
@@ -440,6 +453,22 @@ static void AutospriteDeform( void ) {
 	tess.numIndexes = 0;
 	tess.firstIndex = 0;
 
+#ifdef IDT3_RUST_SPRITE // idtech3-wasm: rust/render turns the quads
+	{
+		static float frames[SHADER_MAX_VERTEXES / 4][9];
+		int quads = idt3_rs_autosprite( backEnd.viewParms.or.axis[0],
+			backEnd.currentEntity != &tr.worldEntity ? backEnd.or.axis[0] : NULL, backEnd.viewParms.isMirror,
+			backEnd.currentEntity->e.nonNormalizedAxes ? backEnd.currentEntity->e.axis[0] : NULL,
+			( oldVerts + 3 ) & ~3, tess.xyz[0], frames[0] );
+		for ( i = 0; i < quads; i++ ) {
+			vec4_t color;
+			VectorScale4( tess.color[i * 4], 1.0f / 65535.0f, color );
+			RB_AddQuadStamp( frames[i], frames[i] + 3, frames[i] + 6, color );
+		}
+		return;
+	}
+#endif
+
 	if ( backEnd.currentEntity != &tr.worldEntity ) {
 		GlobalVectorToLocal( backEnd.viewParms.or.axis[1], leftDir );
 		GlobalVectorToLocal( backEnd.viewParms.or.axis[2], upDir );
@@ -514,6 +543,13 @@ static void Autosprite2Deform( void ) {
 	if ( tess.numIndexes != ( tess.numVertexes >> 2 ) * 6 ) {
 		ri.Printf( PRINT_WARNING, "Autosprite2 shader %s had odd index count\n", tess.shader->name );
 	}
+
+#ifdef IDT3_RUST_SPRITE // idtech3-wasm: rust/render pivots the quads
+	idt3_rs_autosprite2( backEnd.viewParms.or.axis[0],
+		backEnd.currentEntity != &tr.worldEntity ? backEnd.or.axis[0] : NULL,
+		( tess.numVertexes + 3 ) & ~3, tess.xyz[0], tess.indexes );
+	return;
+#endif
 
 	if ( backEnd.currentEntity != &tr.worldEntity ) {
 		GlobalVectorToLocal( backEnd.viewParms.or.axis[0], forward );
