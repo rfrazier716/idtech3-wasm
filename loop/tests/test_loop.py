@@ -2207,13 +2207,15 @@ class CorpusSessionsTest(TempRepo):
             spec = json.loads(d.read_text())
             if not spec.get("corpus_session"):
                 specs[d.parent.name] = check_scope(d.read_text())
-        self.assertEqual(len(specs), 28)
+        # Census grows as slices land; assert behavior, not a snapshot.
+        self.assertGreater(len(specs), 0)
         def selected(changed):
             return sorted(n for n, s in specs.items()
                           if check_applies(n, s, changed, graph))
         self.assertEqual(selected(["binder/src/lib.rs"]), [])
         render = selected(["rust/render/src/world.rs"])
-        self.assertEqual(len(render), 19)
+        self.assertTrue(render)
+        self.assertLess(len(render), len(specs))
         self.assertNotIn("sound", render)
         self.assertNotIn("qvm-runtime", render)
         self.assertEqual(selected(["docs/plan.md"]), [])

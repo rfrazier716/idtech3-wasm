@@ -1373,6 +1373,7 @@ direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_main.c (R_CullBox)"]
 pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
 removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-06-30"  # C caller dead after world-visibility moved to Rust; linker GCs it. Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_cull_local_box"
@@ -1387,6 +1388,7 @@ direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_main.c (R_CullPointAndRadiusEx)"]
 pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
 removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-06-30"  # C caller dead after world-visibility moved to Rust; linker GCs it. Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_cull_model"
@@ -1401,6 +1403,7 @@ direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_main.c (R_CullLocalPointAndRadius)"]
 pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
 removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-06-30"  # C caller dead after world-visibility moved to Rust; linker GCs it. Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_noise_new"
@@ -1564,6 +1567,7 @@ direction = "c-to-rust"
 callers = ["engine/code/qcommon/q_math.c (BoxOnPlaneSide)"]
 pointers = [{ name = "mins, maxs and plane", owner = "C caller", lifetime = "call" }]
 removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-06-30"  # C caller dead after world-visibility moved to Rust; linker GCs it. Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_parse_token"

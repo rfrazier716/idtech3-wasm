@@ -1,5 +1,8 @@
 name: build
 on: [push, pull_request]
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   loop-tests:
     runs-on: ubuntu-24.04
@@ -59,8 +62,10 @@ jobs:
           .venv/bin/python harness/smoke.py --timedemo --wait-frames 600
           .venv/bin/python harness/smoke.py --seeded-playback --seed 1337 --samples 10
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: dist
+          retention-days: 7
           path: |
             dist/ioquake3.html
             dist/ioquake3.js
