@@ -1,8 +1,11 @@
 //! Surface batching, called by `engine/code/renderergl2/tr_surface.c`
 //! (RB_SurfaceVertsAndIndexes, RB_AddQuadStampExt, RB_SurfacePolychain,
-//! RB_SurfaceMesh, RB_SurfaceGrid).
+//! RB_SurfaceMesh, RB_SurfaceGrid, and the beams: RB_SurfaceRailCore,
+//! RB_SurfaceLightningBolt, RB_SurfaceRailRings).
 use render::material::compile::VertexNeeds;
-use render::{Batch, CurveView, MeshVertex, PolyVertex, Quad, SurfaceVertex, lines_kept};
+use render::{
+    Batch, CurveView, MeshVertex, PolyVertex, Quad, Ribbon, Rings, SurfaceVertex, lines_kept,
+};
 
 /// Where the draw batch's free tail starts, one pointer per column, each
 /// already offset to the batch's current vertex (or index) count.
@@ -232,6 +235,79 @@ pub unsafe extern "C" fn idt3_rs_batch_grid(
         &columns[..across],
         &rows[..down],
     ) as i32
+}
+
+/// Writes into `out` the `strands` ribbons (1 for a rail core, 4 for a
+/// lightning bolt, at most 4) of a beam from `start` to `end` seen from
+/// `eye`, each turned 45 degrees further round the beam.
+///
+/// # Safety
+/// `start`, `end` and `eye` are readable; `out` has room for `strands`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_beam(
+    start: *const [f32; 3],
+    end: *const [f32; 3],
+    eye: *const [f32; 3],
+    strands: i32,
+    out: *mut Ribbon,
+) {
+    let n = strands.clamp(0, 4) as usize;
+    let ribbon = unsafe { Ribbon::facing(*start, *end, *eye) };
+    let out = unsafe { core::slice::from_raw_parts_mut(out, n) };
+    for (slot, strand) in out.iter_mut().zip(ribbon.strands()) {
+        *slot = strand;
+    }
+}
+
+/// Appends `ribbon`, `width` units either side of its line, at vertex
+/// `first`, colored by the red, green and blue of `rgba`.
+///
+/// # Safety
+/// `tail` points at a `BatchTail` whose xyz, st and color columns have 4
+/// writable entries and `indexes` 6 (the other columns may be null);
+/// `ribbon` and `rgba` are readable; nothing overlaps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_batch_ribbon(
+    tail: *const BatchTail,
+    first: i32,
+    ribbon: *const Ribbon,
+    width: f32,
+    rgba: *const [u8; 4],
+) {
+    let (t, ribbon, [r, g, b, _]) = unsafe { (&*tail, &*ribbon, *rgba) };
+    unsafe { tail_batch(t, first, 4, 6) }.ribbon(ribbon, width, [r, g, b]);
+}
+
+/// Writes into `out` the discs of a rail shot from `start` to `end`, one
+/// per `spacing` units, `width` across.
+///
+/// # Safety
+/// `start` and `end` are readable, `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_rings(
+    start: *const [f32; 3],
+    end: *const [f32; 3],
+    spacing: f32,
+    width: i32,
+    out: *mut Rings,
+) {
+    unsafe { *out = Rings::along(*start, *end, spacing, width) };
+}
+
+/// Appends the next disc of `rings` at vertex `first`, colored by the red,
+/// green and blue of `rgba`, and moves `rings` one step on.
+///
+/// # Safety
+/// As for `idt3_rs_batch_ribbon`; `rings` is readable and writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_batch_ring(
+    tail: *const BatchTail,
+    first: i32,
+    rings: *mut Rings,
+    rgba: *const [u8; 4],
+) {
+    let (t, rings, [r, g, b, _]) = unsafe { (&*tail, &mut *rings, *rgba) };
+    unsafe { tail_batch(t, first, 4, 6) }.ring(rings, [r, g, b]);
 }
 
 /// `len` readable entries at `p`; an empty run may come with a dangling
