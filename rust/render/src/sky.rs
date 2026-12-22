@@ -222,6 +222,64 @@ pub const SKY_GRID: usize = 2 * HALF as usize + 1;
 /// side, indexed `[side][t][s]`; worked out once per sky material.
 pub type CloudCoords = [[[[f32; 2]; SKY_GRID]; SKY_GRID]; 6];
 
+/// The cloud layer's picture coordinate at every grid position of every sky
+/// box side, for a cloud layer `height` above a world of radius 4096: where
+/// the line from the eye through the grid position meets the layer (a sphere
+/// concentric with the world, eye at the surface), and the angles of that
+/// point from the world's axes. Done once per sky material, on a view whose
+/// far plane is 1024. `sqrt` and `acos` are the platform's, as the original's
+/// were.
+///
+/// The arithmetic is kept in the precision the original had (single steps,
+/// the root and the quotient in double), so the table is bit for bit the same.
+pub fn cloud_coords(
+    height: f32,
+    sqrt: impl Fn(f64) -> f64,
+    acos: impl Fn(f64) -> f64,
+) -> CloudCoords {
+    const RADIUS: f32 = 4096.0;
+    let sq = |a: f32| a * a;
+    let mut out = [[[[0.0f32; 2]; SKY_GRID]; SKY_GRID]; 6];
+    for (side, rows) in out.iter_mut().enumerate() {
+        for (t, row) in rows.iter_mut().enumerate() {
+            for (s, cell) in row.iter_mut().enumerate() {
+                let step = HALF as f32;
+                let at = |i: usize| (i as i32 - HALF) as f32 / step;
+                let sky = SkyPoint::at(side, at(s), at(t), 1024.0, (0.0, 1.0)).xyz;
+                let dot = sky[0] * sky[0] + sky[1] * sky[1] + sky[2] * sky[2];
+                let under = sq(sky[2]) * sq(RADIUS)
+                    + 2.0 * sq(sky[0]) * RADIUS * height
+                    + sq(sky[0]) * sq(height)
+                    + 2.0 * sq(sky[1]) * RADIUS * height
+                    + sq(sky[1]) * sq(height)
+                    + 2.0 * sq(sky[2]) * RADIUS * height
+                    + sq(sky[2]) * sq(height);
+                let along = f64::from(-2.0 * sky[2] * RADIUS) + 2.0 * sqrt(f64::from(under));
+                let p = (f64::from(1.0 / (2.0 * dot)) * along) as f32;
+                let mut v = sky.map(|c| c * p);
+                v[2] += RADIUS;
+                let length = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                if length != 0.0 {
+                    let inverse = 1.0 / (sqrt(f64::from(length)) as f32);
+                    v = v.map(|c| c * inverse);
+                }
+                *cell = [angle(v[0], &acos), angle(v[1], &acos)];
+            }
+        }
+    }
+    out
+}
+
+/// The angle whose cosine is `c`, kept within 0 to pi (a NaN stays one).
+fn angle(c: f32, acos: &impl Fn(f64) -> f64) -> f32 {
+    let a = acos(f64::from(c));
+    if a > core::f64::consts::PI || a < -core::f64::consts::PI {
+        core::f64::consts::PI as f32
+    } else {
+        a as f32
+    }
+}
+
 /// The grid positions of one side to draw, both ends included, -4 to 4.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GridSpan {
