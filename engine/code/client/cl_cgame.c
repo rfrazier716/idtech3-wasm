@@ -891,7 +891,7 @@ CL_CGameRendering
 */
 void CL_CGameRendering( stereoFrame_t stereo ) {
 	extern qboolean Harness_DrawScene( void );
-	// idtech3-wasm: renderer-scenes oracle, off in normal play
+	// idtech3-wasm: renderer-scenes check, off in normal play
 	if ( clc.state == CA_ACTIVE && Harness_DrawScene() ) {
 		return;
 	}

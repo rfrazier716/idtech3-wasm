@@ -25,7 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 // idtech3-wasm: texture motion (the tcMod matrices below) is answered by
 // rust/render through binder/src/motion.rs. The C bodies stay in the #else
-// arms as the reference (IDT3_C_MOTION, and the native oracle build).
+// arms as the reference (IDT3_C_MOTION, and the native check build).
 #if defined( __wasm__ ) && !defined( IDT3_C_MOTION )
 #define IDT3_RUST_MOTION 1
 int idt3_rs_texmotion( int kind, const float *params, double time, const float *table, float *out );
@@ -34,7 +34,7 @@ enum { IDT3_TM_SCROLL, IDT3_TM_SCALE, IDT3_TM_STRETCH, IDT3_TM_TRANSFORM, IDT3_T
 
 // idtech3-wasm: the value of a waveform (EvalWaveForm, its clamped alpha form and
 // the color glow) is answered by rust/render through binder/src/motion.rs. The C
-// bodies stay in the #else arms as the reference (IDT3_C_WAVE, native oracle).
+// bodies stay in the #else arms as the reference (IDT3_C_WAVE, native check).
 #if defined( __wasm__ ) && !defined( IDT3_C_WAVE )
 #define IDT3_RUST_WAVE 1
 float idt3_rs_wave( int kind, const float *params, double time, const float *table, float identityLight );

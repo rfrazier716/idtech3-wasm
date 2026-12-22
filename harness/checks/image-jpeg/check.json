@@ -1,0 +1,23 @@
+{
+  "note": "commands: path-scoped, run only when the candidate diff touches \"paths\" (or this check); corpus scenarios are law and run every attempt.",
+  "paths": [
+    "rust/formats/src/image/jpeg",
+    "binder/src/image.rs",
+    "engine/code/renderercommon/tr_image_jpg.c",
+    "engine/code/renderercommon/tr_image_rust.c",
+    "engine/code/renderercommon/tr_image_rust.h"
+  ],
+  "expires": "2027-06-30",
+  "provisional_since": "778daa9f27ad",
+  "commands": [
+    [
+      "{python}",
+      "check.py",
+      "--dist",
+      "{dist}",
+      "--out",
+      "{out}",
+      "--negative-test"
+    ]
+  ]
+}

@@ -42,10 +42,25 @@ PROTECTED_FILES = ("tools/check-no-assets.sh", "tools/profile.py",
 # Attempts and docs are not gate code.
 UNPROTECTED_PREFIXES = ("loop/attempts/",)
 UNPROTECTED_FILES = ("harness/README.md", "loop/README.md")
-# A candidate may add harness/oracles/<new slice>/. Once merged, an
-# oracle judges later candidates, so from then on it is gate code.
-ORACLES = "harness/oracles/"
-ORACLE_SPEC = "oracle.json"
+# A candidate may add harness/checks/<new slice>/. Once merged, a
+# check judges later candidates, so from then on it is gate code.
+CHECKS = "harness/checks/"
+CHECK_SPEC = "check.json"
+# Pre-rename location (2026-12-22): a replay judging an old candidate
+# with this gate, or a candidate branched before the rename, still has
+# its checks here. Read-only fallback; new checks go in CHECKS.
+LEGACY_CHECKS = "harness/oracles/"
+LEGACY_CHECK_SPEC = "oracle.json"
+CHECK_DIRS = (CHECKS, LEGACY_CHECKS)
+
+
+def _check_dir_of(f: str, merged) -> bool:
+    """True if `f` is inside a candidate-added check directory."""
+    for base in CHECK_DIRS:
+        name, slash, _ = f.removeprefix(base).partition("/")
+        if f.startswith(base) and slash and name not in merged:
+            return True
+    return False
 
 
 def protected_changes(root: Path, baseline_sha: str):
@@ -53,27 +68,34 @@ def protected_changes(root: Path, baseline_sha: str):
     # --no-renames: otherwise a moved file is listed only at its new path.
     out = git(root, "diff", "--name-only", "--no-renames",
               f"{baseline_sha}...HEAD").stdout
-    merged = oracle_names(root, baseline_sha)
-
-    def new_oracle(f):
-        name, slash, _ = f.removeprefix(ORACLES).partition("/")
-        return f.startswith(ORACLES) and slash and name not in merged
-
+    merged = check_names(root, baseline_sha)
     return [f for f in out.splitlines()
             if (f.startswith(PROTECTED_PREFIXES) or f in PROTECTED_FILES)
             and not f.startswith(UNPROTECTED_PREFIXES)
-            and f not in UNPROTECTED_FILES and not new_oracle(f)]
+            and f not in UNPROTECTED_FILES
+            and not _check_dir_of(f, merged)]
 
 
-def oracle_names(root: Path, sha: str) -> list[str]:
-    """Slices with an oracle in commit `sha`."""
-    out = git(root, "ls-tree", "-d", "--name-only", sha, "--",
-              ORACLES).stdout
-    return sorted(Path(line).name for line in out.splitlines())
+def check_locations(root: Path, sha: str) -> dict[str, str]:
+    """{slice: directory prefix} of the checks in commit `sha`.
+
+    CHECKS wins over the legacy directory for a slice in both."""
+    found = {}
+    for base in CHECK_DIRS:
+        out = git(root, "ls-tree", "-d", "--name-only", sha, "--",
+                  base).stdout
+        for line in out.splitlines():
+            found.setdefault(Path(line).name, base)
+    return found
+
+
+def check_names(root: Path, sha: str) -> list[str]:
+    """Slices with a check in commit `sha`."""
+    return sorted(check_locations(root, sha))
 
 
 def corpus_session(text: str) -> str | None:
-    """The corpus session an oracle.json says retired it, or None.
+    """The corpus session a check.json says retired it, or None.
 
     A merged check whose per-attempt work moved into a corpus session
     (harness/corpus/corpus.toml) carries "corpus_session": "<name>"
@@ -86,8 +108,8 @@ def corpus_session(text: str) -> str | None:
     return session
 
 
-def oracle_commands(text: str, key: str = "commands") -> list[list[str]]:
-    """Commands of an oracle.json. Raises ValueError if "commands" is
+def check_commands(text: str, key: str = "commands") -> list[list[str]]:
+    """Commands of a check.json. Raises ValueError if "commands" is
     missing or empty: a check that checks nothing must not count as
     passed. The one exception is a check retired into the corpus
     ("corpus_session" set), whose "commands" is []. Other keys
@@ -106,67 +128,155 @@ def oracle_commands(text: str, key: str = "commands") -> list[list[str]]:
     return commands
 
 
-def load_oracles(root: Path, baseline_sha: str, trusted: Path,
-                 allow_candidate_spec=False, gate_sha: str | None = None):
-    """[(slice, commands)], merged slices first.
+def check_scope(text: str):
+    """(paths, expires) declared by a check.json, either possibly None.
+
+    "paths" scopes the check: it runs per attempt only when the
+    candidate diff touches one of these repo-relative prefixes (a
+    prefix matches at a "/" or "." boundary, so "rust/render/src/material"
+    covers both material.rs and material/). "expires" is the ISO date
+    by which the check must be retired into the corpus or renewed.
+    Raises ValueError on malformed values."""
+    spec = json.loads(text)
+    if not isinstance(spec, dict):
+        raise ValueError("check.json must be a JSON object")
+    paths = spec.get("paths")
+    if paths is not None and not (
+            isinstance(paths, list) and paths and all(
+                isinstance(x, str) and x and not x.startswith("/")
+                for x in paths)):
+        raise ValueError('"paths" must be a non-empty list of '
+                         "repo-relative path prefixes")
+    expires = spec.get("expires")
+    if expires is not None:
+        import datetime
+        try:
+            datetime.date.fromisoformat(expires)
+        except (TypeError, ValueError):
+            raise ValueError('"expires" must be an ISO date '
+                             "(YYYY-MM-DD)") from None
+    return paths, expires
+
+
+def _path_touched(prefix: str, changed) -> bool:
+    p = prefix.rstrip("/")
+    return any(f == p or (f.startswith(p) and f[len(p)] in "/.")
+               for f in changed)
+
+
+def check_applies(name: str, paths, changed) -> bool:
+    """Does a merged check run against this candidate diff?
+
+    No declared paths (a legacy spec) means it always runs. Otherwise
+    it runs only when the diff touches its paths or the check itself.
+    Corpus scenarios are law and run every attempt; a per-module
+    differential check runs only when its module mutated."""
+    if not paths:
+        return True
+    if any(f.startswith(base + name + "/")
+           for base in CHECK_DIRS for f in changed):
+        return True
+    return any(_path_touched(p, changed) for p in paths)
+
+
+def load_checks(root: Path, baseline_sha: str, trusted: Path,
+                allow_candidate_spec=False, gate_sha: str | None = None,
+                changed=None):
+    """([(slice, commands, dir)], [scoped-out slice names]).
 
     Merged deterministic checks come from the trusted checkout (the
     baseline commit, or `gate_sha` when a replay judges an old candidate
     with a newer gate); a merged check that `gate_sha` lacks is taken
-    from the baseline. They run their per-attempt "commands", except a
-    check retired into a corpus session ("corpus_session", empty
-    "commands"), which the corpus step already judges and which is
-    skipped here. Slices the candidate adds are copied there from HEAD,
-    so that a broken check fails now and not after it is merged; they
-    run "commands" and then "sweep_commands" (their negative test,
-    once, in this attempt). A candidate-added check cannot claim a
-    corpus session: it is not in the trusted corpus.toml yet.
+    from the baseline, at whichever of harness/checks/ or the legacy
+    harness/oracles/ it lives in. A merged check runs its per-attempt
+    "commands" only when the candidate diff (baseline...HEAD, or
+    `changed`) touches its declared "paths" or the check itself; a
+    spec with no "paths" (legacy) always runs. A check retired into a
+    corpus session ("corpus_session", empty "commands") is judged by
+    the corpus step and skipped here. Slices the candidate adds are
+    copied there from HEAD, so that a broken check fails now and not
+    after it is merged; they always run "commands" and then
+    "sweep_commands" (their negative test, once, in this attempt), and
+    must declare "paths" and "expires": no new every-attempt checks.
+    A candidate-added check cannot claim a corpus session: it is not
+    in the trusted corpus.toml yet.
 
-    allow_candidate_spec covers introducing oracle.json: only with
+    allow_candidate_spec covers introducing check.json: only with
     --allow-gate-changes, and only for a merged check that has none."""
-    merged = oracle_names(root, baseline_sha)
-    added = [n for n in oracle_names(root, "HEAD") if n not in merged]
+    merged_loc = check_locations(root, baseline_sha)
+    head_loc = check_locations(root, "HEAD")
+    merged = sorted(merged_loc)
+    added = [n for n in sorted(head_loc) if n not in merged_loc]
     if added:
-        extract(root, "HEAD", trusted, [ORACLES + n for n in added])
+        extract(root, "HEAD", trusted,
+                [head_loc[n] + n for n in added])
     if gate_sha:
-        missing = [n for n in merged if not (trusted / ORACLES / n).is_dir()]
+        missing = [n for n in merged
+                   if not any((trusted / base / n).is_dir()
+                              for base in CHECK_DIRS)]
         if missing:
             extract(root, baseline_sha, trusted,
-                    [ORACLES + n for n in missing])
+                    [merged_loc[n] + n for n in missing])
     # A check that reads engine sources finds the candidate's at the
     # usual place relative to itself.
     for name in ("engine", "web", "rust", "binder"):
         link = trusted / name
         if (root / name).is_dir() and not link.is_symlink():
             link.symlink_to(root / name, target_is_directory=True)
-    oracles = []
+    if changed is None:
+        changed = git(root, "diff", "--name-only", "--no-renames",
+                      f"{baseline_sha}...HEAD").stdout.splitlines()
+    checks, skipped = [], []
     for name in merged + added:
-        spec = trusted / ORACLES / name / ORACLE_SPEC
-        if spec.is_file():
-            text = spec.read_text()
+        spec_path = next(
+            (trusted / base / name / spec_name
+             for base in CHECK_DIRS
+             for spec_name in (CHECK_SPEC, LEGACY_CHECK_SPEC)
+             if (trusted / base / name / spec_name).is_file()), None)
+        if spec_path is not None:
+            text = spec_path.read_text()
+            rel_dir = spec_path.parent.relative_to(trusted).as_posix()
         else:
-            r = git(root, "show", f"HEAD:{ORACLES}{name}/{ORACLE_SPEC}",
-                    check=False)
-            if not allow_candidate_spec or r.returncode != 0:
-                raise ValueError(f"{name}: no {ORACLE_SPEC}, so the gate "
+            text = None
+            for base in CHECK_DIRS:
+                for spec_name in (CHECK_SPEC, LEGACY_CHECK_SPEC):
+                    r = git(root, "show", f"HEAD:{base}{name}/{spec_name}",
+                            check=False)
+                    if r.returncode == 0:
+                        text, rel_dir = r.stdout, base + name
+                        break
+                if text is not None:
+                    break
+            if not allow_candidate_spec or text is None:
+                raise ValueError(f"{name}: no {CHECK_SPEC}, so the gate "
                                  "cannot run it")
-            text = r.stdout
         try:
-            commands = oracle_commands(text)
+            commands = check_commands(text)
+            paths, expires = check_scope(text)
             if name in added:
+                if not paths or not expires:
+                    raise ValueError(
+                        'a new check must declare "paths" (the module '
+                        'prefixes that scope it) and "expires" (an ISO '
+                        "date to retire it into the corpus or renew "
+                        "it); every-attempt checks are not added any "
+                        "more, corpus scenarios are law")
                 if corpus_session(text) and not commands:
                     raise ValueError(
                         '"corpus_session" with empty "commands" is only '
                         "for a merged check already in the corpus")
-                commands = commands + oracle_commands(text, "sweep_commands")
+                commands = commands + check_commands(text, "sweep_commands")
             elif corpus_session(text) and not commands:
                 continue  # judged by its corpus session, not per attempt
+            elif not check_applies(name, paths, changed):
+                skipped.append(name)
+                continue
             if not commands:
                 raise ValueError("no commands to run")
-            oracles.append((name, commands))
+            checks.append((name, commands, rel_dir))
         except ValueError as e:
-            raise ValueError(f"{name}/{ORACLE_SPEC}: {e}") from e
-    return oracles
+            raise ValueError(f"{name}/{CHECK_SPEC}: {e}") from e
+    return checks, skipped
 
 
 def private_dir(path: Path) -> Path:

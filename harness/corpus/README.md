@@ -29,7 +29,7 @@ taps onto the reference commit, or move the reference pin.
 | S7 `scenes` | renderer-scenes | `golden.json` reduced pictures, perceptual |
 | S8 `synthvm` | qvm-opcodes + virtual-clock | summary counts + hashes of the deterministic outputs |
 
-S2-S8 are thin drivers on the checks under `harness/oracles/`: the
+S2-S8 are thin drivers on the checks under `harness/checks/`: the
 scenario code, coverage assertions and comparison rules stay there.
 A check takes `--golden-dir DIR`: with `--write-golden` it writes its
 golden (payload or summary) into DIR, otherwise it compares against
@@ -38,7 +38,7 @@ behaves exactly as before, which is how the sweep runs its
 `sweep_commands` (negative tests, determinism re-runs, variants like
 bot-match-maps `aggressor-4242`).
 
-A check retired into the corpus says so in its `oracle.json`:
+A check retired into the corpus says so in its `check.json`:
 `"corpus_session": "<name>", "commands": []`, keeping its
 `sweep_commands`. The gate then skips it per attempt (the corpus step
 judges it) and the sweep still runs its negative tests. qvm-traps is

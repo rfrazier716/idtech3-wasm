@@ -1,6 +1,6 @@
 /*
  * idtech3-wasm: seeded deterministic loopback impairment for
- * harness/oracles/network-schedule.
+ * harness/checks/network-schedule.
  *
  * Off by default (zero behavior change unless harness_match > 0 and cvar
  * harness_net is set when the first loopback packet is sent):

@@ -46,7 +46,7 @@ callback for WebRTC).
 ### Phase 2: strangler fig Rust replacement
 
 Replace behaviors one at a time, each gated by the harness staying
-green and by its own oracle, each shipping. Order (accepted
+green and by its own check, each shipping. Order (accepted
 2026-12-19; contract in [behavior-tree.md](behavior-tree.md),
 acceptance criteria in [fix-plan.md](fix-plan.md)):
 
@@ -66,7 +66,7 @@ acceptance criteria in [fix-plan.md](fix-plan.md)):
 12. Platform layer; remove Emscripten
 
 Replaced C counts as done when the product no longer links it. It
-stays in the tree as the oracle until a later cleanup.
+stays in the tree as the reference until a later cleanup.
 
 Working defaults from the
 [architecture proposal](architecture-proposal-claude-opus.md), which

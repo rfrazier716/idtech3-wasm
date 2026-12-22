@@ -149,7 +149,7 @@
     "corpus_slots": 2,
     "demo": "demo088-test1",
     "measure_progress": false,
-    "oracles": true,
+    "checks": true,
     "samples": 10,
     "sanity": true,
     "seed": 1337,

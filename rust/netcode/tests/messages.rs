@@ -1,5 +1,5 @@
 //! Round trips and the limits of the format. Comparison with the C codec is
-//! the job of `harness/oracles/snapshot-codec`.
+//! the job of `harness/checks/snapshot-codec`.
 use abi::{EntityNum, UserCmd, Word};
 use netcode::{DecodeError, Framing, Reader, TextEnd, Writer, command, entity, packet, player};
 

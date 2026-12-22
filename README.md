@@ -51,16 +51,16 @@ validation harness. Verified 2026-12-19, locally and in CI:
   the game, cgame, and ui guests; the C interpreter is no longer linked.
   Transcripts recorded from the C build replay exactly, down to guest
   memory. It eliminates 18.3% of the legacy engine's executed instructions
-  on the seeded demo (`harness/oracles/qvm-runtime/`).
+  on the seeded demo (`harness/checks/qvm-runtime/`).
 - **Second: the snapshot codec.** `rust/netcode` reads and writes every
   message; `msg.c` and `huffman.c` are no longer linked. It gives the same
   bytes and states as the C code on ten demos and on generated and damaged
-  messages (`harness/oracles/snapshot-codec/`). The Huffman tree that C
+  messages (`harness/checks/snapshot-codec/`). The Huffman tree that C
   trained at every start is now a constant table. With both behaviors, 51%
   of the legacy engine's executed instructions are gone on the seeded demo.
 - **Phase 5: pk3 files, collision, and sound** (`rust/vfs`, `rust/collision`,
-  `rust/audio`), each compared with the C code by its own oracle in
-  `harness/oracles/`. Sound is now mixed in software by Rust, checked sample by
+  `rust/audio`), each compared with the C code by its own check in
+  `harness/checks/`. Sound is now mixed in software by Rust, checked sample by
   sample against id's software mixer. The C build played through OpenAL
   by default, so positional sound is not identical to it.
 - **Phase 6, first part: material scripts** (`rust/render`). Rust checks the
@@ -78,28 +78,28 @@ validation harness. Verified 2026-12-19, locally and in CI:
 - **Phase 6, picture files** (`rust/formats`). PNG, TGA, PCX, and BMP decoding
   replace `tr_image_png.c`, `tr_image_tga.c`, `tr_image_pcx.c`,
   `tr_image_bmp.c`, and `puff.c` (PVR and JPEG decoding followed; the JPEG encoder stays C), checked pixel for pixel
-  against the C readers (`harness/oracles/image-files/`). With Phases 4–6.5,
+  against the C readers (`harness/checks/image-files/`). With Phases 4–6.5,
   79.216% of the legacy engine's executed instructions are eliminated on the
   seeded demo (measured at `a7f72c1`).
 - **Phase 6, first slice of the cutover: reading material definitions**
   (`rust/render`). Rust turns a definition into a material: stages, blending,
   waves, deforms, sky, fog, draw order, and every warning. It gives the same
   result as the C parser on all definitions in the OpenArena packs and on
-  42,000 generated ones (`harness/oracles/material-parse/`). **It is not in the
+  42,000 generated ones (`harness/checks/material-parse/`). **It is not in the
   product:** the game still parses and draws with C until the cutover, so the
   number above does not change.
 - **What that number is not:** 79% of the game. It counts the instructions that
   one demo playback executes, and a demo runs no server, bots, or prediction.
   What is checked at all, and what is still unknown, is listed by behavior in
   [docs/coverage.md](docs/coverage.md).
-- **Live bot match in the gate** (`harness/oracles/bot-match/`): four bots and a
+- **Live bot match in the gate** (`harness/checks/bot-match/`): four bots and a
   scripted player for two minutes of game time. The same seed gives the same
   ledger twice, byte for byte: usercmds, bot goals, entities, guest memory,
   packets. One lost packet or one bot command turned by a degree is noticed.
-- **More bot matches** (`harness/oracles/bot-match-maps/`): `oa_shouse` (lava
+- **More bot matches** (`harness/checks/bot-match-maps/`): `oa_shouse` (lava
   deaths, moving platforms) and `aggressor` with another seed, bot skills 1 to
   5, one minute each, each with its own golden.
-- **CTF team match** (`harness/oracles/ctf-match/`): `oa_ctf2` is included in
+- **CTF team match** (`harness/checks/ctf-match/`): `oa_ctf2` is included in
   the default minimal harness pack (`tools/make-harness-pack.py`), and a
   3,000-tick `g_gametype 4` match with 5 bots across Red/Blue plus a scripted
   local player checks team assignment, flag bases, carrying, drops, touch and
@@ -107,20 +107,20 @@ validation harness. Verified 2026-12-19, locally and in CI:
   `CS_FLAGSTATUS` dumps, determinism across runs, golden milestones, and 16
   injected faults (~4m03s). Other team modes (TDM, tournament, Team Arena / OA
   modes) stay `UNKNOWN`.
-- **Server lifecycle oracle** (`harness/oracles/server-lifecycle/`): a 900-tick
+- **Server lifecycle check** (`harness/checks/server-lifecycle/`): a 900-tick
   single-session match exercising spectator follow/rejoin, mid-match
   `map_restart 0`, `fraglimit` intermission -> automatic map change
   (`aggressor` -> `oa_shouse`), direct `kick`, and `callvote kick`, plus a
   440-tick `sv_fps 30` / `fixedtime 50` multi-tick scenario, each byte-identical
   across runs, golden-compared, and checked with 16 injected faults (~2m52s).
   `reconnect` stays `UNKNOWN` (needs a separate server process).
-- **Network schedule oracle** (`harness/oracles/network-schedule/`): a 23 s live
+- **Network schedule check** (`harness/checks/network-schedule/`): a 23 s live
   bot match under seeded loopback drop, delay, reorder, and duplicate in both
   directions (`sv_net_harness.c`), checking prediction misses during impairment,
   queue drain and post-settle convergence, determinism, and six injected faults.
   Fragments during impairment, reliable overflow, timeouts, and rate limits
   stay `UNKNOWN` in [docs/coverage.md](docs/coverage.md).
-- **Renderer scenes in the gate** (`harness/oracles/renderer-scenes/`): 55 fixed
+- **Renderer scenes in the gate** (`harness/checks/renderer-scenes/`): 55 fixed
   scenes on both test maps and a generated one (fog, portals, mirrors, sky,
   deforms, terrain, models, effects), compared with pictures of the C renderer.
   This is what the renderer cutover will be judged by.
@@ -220,12 +220,12 @@ python3 -m http.server -d dist 8000  # open http://localhost:8000/ and pick a ga
 ```
 
 `tools/sanity.py` is the first tier: forbidden paths, asset guard, Rust
-guardrails (incl. oracle negative-test docs), `cargo fmt`/`check`/
+guardrails (incl. check negative-test docs), `cargo fmt`/`check`/
 `clippy`/`test` (fmt and clippy only judge files you changed), Python
-syntax, oracle specs. It lists every failure with a fix hint (`--quick`
+syntax, check specs. It lists every failure with a fix hint (`--quick`
 skips cargo check/clippy/test). The eval loop's gate runs it first; a
 failure is an admission rejection that never consumes an evaluation.
-The scenario evaluations (corpus ledgers, oracles) are the second tier.
+The scenario evaluations (corpus ledgers, checks) are the second tier.
 
 This repo is developed standalone; the LAN portal that will consume
 it pulls it in later through the JS embedding API.

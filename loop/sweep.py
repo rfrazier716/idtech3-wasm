@@ -24,18 +24,23 @@ from .gitutil import git, head_sha
 
 
 def sweep_checks(tree: Path, trusted: Path) -> list:
-    """[(name, sweep commands)] of the checks in the trusted checkout."""
+    """[(name, sweep commands, dir)] of the checks in the trusted
+    checkout. The sweep runs every check regardless of its "paths"
+    scoping: scoping only prunes the per-attempt gate."""
     out = []
-    for name in gate.oracle_names(tree, "HEAD"):
-        text = (trusted / gate.ORACLES / name / gate.ORACLE_SPEC).read_text()
+    for name, base in sorted(gate.check_locations(tree, "HEAD").items()):
+        spec = trusted / base / name / gate.CHECK_SPEC
+        if not spec.is_file():
+            spec = trusted / base / name / gate.LEGACY_CHECK_SPEC
+        text = spec.read_text()
         # A check retired into the corpus has empty "commands"; its
         # sweep_commands (negative tests) are what the sweep runs. A
         # check with neither must fail loudly, not pass on no commands.
-        commands = (gate.oracle_commands(text, "sweep_commands")
-                    or gate.oracle_commands(text))
+        commands = (gate.check_commands(text, "sweep_commands")
+                    or gate.check_commands(text))
         if not commands:
             raise ValueError(f"{name}: no sweep or per-attempt commands")
-        out.append((name, commands))
+        out.append((name, commands, base + name))
     return out
 
 

@@ -1,5 +1,5 @@
 //! The rules of the search order, on packs made here. Comparison with the C
-//! implementation is the job of `harness/oracles/pk3-files`.
+//! implementation is the job of `harness/checks/pk3-files`.
 use vfs::{Candidate, Damaged, Directory, MountId, Mounts, Pack, PackedFile, Query, References};
 
 struct Zip {

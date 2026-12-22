@@ -1,5 +1,5 @@
 //! Light at a point. The numbers are compared with C in
-//! harness/oracles/light-grid; here are the rules, one by one.
+//! harness/checks/light-grid; here are the rules, one by one.
 use render::{Lamp, Light, LightGrid, Sample, Spacing};
 
 const UP: [u8; 2] = [0, 0];

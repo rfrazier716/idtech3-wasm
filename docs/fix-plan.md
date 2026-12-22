@@ -100,12 +100,12 @@ compiler inlined the shim probe. The probe run counted one extra legacy
 call (122 instructions in 39.7 billion); the cause is not known, and
 wall-clock reads (2.1) are one candidate.
 
-### 1.3 Slice-oracle rule
+### 1.3 Slice-check rule
 
 (P1, P3)
 
 - [x] The loop prompt, `docs/harness.md`, and `docs/behavior-tree.md`
-      require each slice to bring an oracle for paths the seeded demo
+      require each slice to bring a check for paths the seeded demo
       does not exercise.
 - [x] The silent-mixer class of false pass is named explicitly.
 
@@ -136,8 +136,8 @@ Proposal step 0 and P9.2 to P9.5. No behavior is substituted.
 
 Done 2026-12-20 (Neon attempt, merged `01ed123`; agent hit its time
 limit at exit 3 after committing, gate passed). Evidence: gate
-`oracles` step passed in 749.5s including the new
-`harness/oracles/virtual-clock/` oracle (synthetic qagame/cgame/ui
+`checks` step passed in 749.5s including the new
+`harness/checks/virtual-clock/` check (synthetic qagame/cgame/ui
 probes: `CG_`/`G_`/`UI_MILLISECONDS` and the `GAME_INIT` seed from one
 virtual clock, identical guest PRNG streams across two runs under an
 injected 180ms wall-clock stall including client-side sound effects,
@@ -197,11 +197,11 @@ What later slices need to know:
 ### 2.3 Trap signature table and transcripts
 
 Done 2026-12-19 (Neon attempt, merged `f57552c`; agent hit its time
-limit at exit 3 after committing, gate passed, oracle re-verified
-independently by the operator). `harness/oracles/qvm-traps/`:
+limit at exit 3 after committing, gate passed, check re-verified
+independently by the operator). `harness/checks/qvm-traps/`:
 `trap_signatures.json` (game 195, cgame 99, ui 96 traps + 31 vmMain
 exports, explicit exceptions), generated `vm_trap_table.h`,
-`record.py` scenario oracle. Verified: `test_table.py` 5/5;
+`record.py` scenario check. Verified: `test_table.py` 5/5;
 `record.py --all --debug --repeat 2 --negative-test` PASS — ui
 7,158 traps, cgame 36,398, game (live server + bots) 25,947 traps /
 98 unique / 2 host-write events, 0 unpredicted writes everywhere,
@@ -236,22 +236,22 @@ Done 2026-12-20 (same Neon attempt, merged `01ed123`).
 even, saturates out-of-range, `NaN -> 0` (49 recorded cases vs desktop
 x86 truncation); div/mod by zero is a clean `ERR_DROP` VM fault,
 `i32::MIN / -1 == i32::MIN`, `i32::MIN % -1 == 0`, shift counts mask to
-5 bits. Verified by `harness/oracles/qvm-opcodes/` (100 cases + 6
-negative fault-injection checks) in the same passing gate `oracles`
+5 bits. Verified by `harness/checks/qvm-opcodes/` (100 cases + 6
+negative fault-injection checks) in the same passing gate `checks`
 step.
 
 ### 2.5 Harness coverage gaps
 
 | Gap | Acceptance criterion |
 |---|---|
-| Gate ignores `harness/oracles/` | The gate runs the merged oracles from the baseline commit and fails on any failure |
+| Gate ignores `harness/checks/` | The gate runs the merged checks from the baseline commit and fails on any failure |
 | CI does not run `loop/tests` | The build workflow runs them on every push |
 | Profile flags come from the candidate | Measurement fails if a function instrumented in the baseline loses its counters while still linked |
 | Harness screenshots count as engine cost | JPEG encoding for the harness is excluded from, or labelled in, the baseline |
 | Harness and engine changes in one attempt | Rejected by the gate (done in 1.1, operator override only) |
 | Tolerance changes | Need human review, enforced by the same rule |
 
-- [x] Merged oracles run in the gate, from the baseline commit.
+- [x] Merged checks run in the gate, from the baseline commit.
 - [x] CI runs `loop/tests`. (Green workflow run 50558567069, `loop-tests`
       job success.)
 - [x] Lost counters fail the measurement.
@@ -262,17 +262,27 @@ Evidence, 2026-12-20:
 
 | Check | Result |
 |---|---|
-| Oracle step of the real gate, `qvm-traps` from baseline `68e8fe5` on this build | Pass in 566s: ui, cgame, game, 0 unpredicted writes, repeats identical, fault injection caught. The slowest command took 378s of its 900s limit |
-| Candidate breaks, weakens, shadows, or deletes a merged oracle | Rejected by gate-integrity; with `--allow-gate-changes`, the baseline's copy still fails it (`loop/tests`, "silent mixer" stub) |
+| Check step of the real gate, `qvm-traps` from baseline `68e8fe5` on this build | Pass in 566s: ui, cgame, game, 0 unpredicted writes, repeats identical, fault injection caught. The slowest command took 378s of its 900s limit |
+| Candidate breaks, weakens, shadows, or deletes a merged check | Rejected by gate-integrity; with `--allow-gate-changes`, the baseline's copy still fails it (`loop/tests`, "silent mixer" stub) |
 | `loop/tests` | 79 pass, also in a fresh clone with an empty environment, using the CI command |
 | `huffman.c` built without counters (scratch build) | Measurement refused, naming all 5 of its functions still linked |
 | Re-freeze on the all-C engine (`3c36780`), two runs | Identical: 108,697,048 calls, 38,594,667,505 legacy, 1,150,160,571 harness JPEG. The sum is the old baseline, 39,744,828,076 |
 | This branch against the new baseline, two runs | Identical; same JPEG cost; ours 15; progress -0.0004% (startup code added in 2.2 and 2.3) |
 
-Limits: the gate checks that an oracle passes, not that it is strong.
+Limits: the gate checks that a check passes, not that it is strong.
+
+Operator correction, 2026-12-22: checks are provisional and
+path-scoped. Corpus scenarios are law and run every attempt; no new
+per-layer evals are added beside them. A merged check's `check.json`
+declares `paths` (it runs only when the diff touches its module),
+`expires` (retire into the corpus or renew by then; sanity fails an
+expired check), and `provisional_since` (its introducing commit,
+backfilled for the existing 26). A new check without `paths` and
+`expires` is rejected at admission. The sweep still runs every
+check regardless of scope.
 `qvm-traps` checks the trap table, unpredicted writes, and repeatability;
 it does not compare against transcripts recorded from the C reference.
-Its spec (`oracle.json`) is new here, so until this merges the gate can
+Its spec (`check.json`) is new here, so until this merges the gate can
 run it only with `--allow-gate-changes`.
 
 ## Phase 3: Rust structure and guardrails
@@ -285,13 +295,13 @@ to every later phase. (P2, P4, P5)
 - [x] Day one is `rust/abi`, `rust/qvm`, and `binder/`. Other crates
       (`formats`, `vfs`, `collision`, `netcode`, `audio`, `render`,
       `server`, `client`, `bots`, `runtime`, `host-web`, `host-native`)
-      appear only with their first slice. `tools/oracle` is never shipped.
+      appear only with their first slice. `tools/check` is never shipped.
 - [x] `abi` depends on nothing and contains no behavior.
 - [ ] The only system-to-system edges are `server -> collision`,
       `server -> netcode`, and `client -> netcode`. Everything else goes
       through `runtime`.
 - [x] Systems are `#![no_std]` plus `alloc`. Exempt: `runtime`, the
-      hosts, `binder`, `tools/oracle`.
+      hosts, `binder`, `tools/check`.
 
 Evidence, 2026-12-20. The rules are written down in
 [rust/README.md](../rust/README.md).
@@ -380,7 +390,7 @@ Each check must be shown to fail on a deliberate violation.
 | Dependencies approved | `Cargo.lock` matches `rust/DEPENDENCIES.md` | [x] |
 | Size does not creep | Product size against a committed budget | [x] |
 | Host imports explicit | Final Wasm import list matches an allowlist | [x] |
-| Oracle has teeth | Each slice ships a seeded fault its test catches | [x] |
+| Check has teeth | Each slice ships a seeded fault its test catches | [x] |
 
 Evidence, 2026-12-20. The checker is
 [tools/check-rust-guardrails.py](../tools/check-rust-guardrails.py).
@@ -401,7 +411,7 @@ one check replaced by a stub that always passes, those tests fail.
 | Dependencies | **Zero third-party crates**, in both lock files | Synthetic lock entries: unapproved, other version, not from crates.io; stale approval |
 | Size | 2,351,265 of 2,360,000 bytes; JS 268,758 of 270,000 | One byte over, for each file |
 | Host imports | 424, all listed | Import not listed; listed but not imported; import the JS does not explain |
-| Oracle has teeth | 3 oracles | No `oracle.json`; no `--negative-test` command; script that does not implement it; not documented |
+| Check has teeth | 3 checks | No `check.json`; no `--negative-test` command; script that does not implement it; not documented |
 
 Limits:
 
@@ -409,7 +419,7 @@ Limits:
   `#[path]` are rejected in product code because they would hide files.
 - `no_std` covers our crates. A third-party crate may still use `std`; that
   is for its review under 3.6.
-- "Oracle has teeth" checks that a fault-injection run exists and is part of
+- "Check has teeth" checks that a fault-injection run exists and is part of
   what the gate runs. Whether the fault is a good one is for review.
 - The product has no symbol names, so retired C is looked up in the linker
   map, which `tools/build.sh` now writes. The product is byte-identical with
@@ -487,7 +497,7 @@ Whether a row is true is for review.
 ## Phases 4 to 9: the slices
 
 Every slice also has to meet "What done means" in
-[behavior-tree.md](behavior-tree.md). Its oracle exists first, with
+[behavior-tree.md](behavior-tree.md). Its check exists first, with
 expected results recorded from C, and fails on a do-nothing stub.
 
 ### Phase 4: VM and snapshot codec
@@ -512,8 +522,8 @@ expected results recorded from C, and fails on a do-nothing stub.
       ours, and the dispatch count for the Rust loop is checked.
 
 Evidence, 2026-12-20. Code: `rust/qvm`, `binder/src/guest.rs`,
-`engine/code/qcommon/vm_rust.c`. Oracle:
-[harness/oracles/qvm-runtime/](../harness/oracles/qvm-runtime/README.md).
+`engine/code/qcommon/vm_rust.c`. Check:
+[harness/checks/qvm-runtime/](../harness/checks/qvm-runtime/README.md).
 
 | Check | Result |
 |---|---|
@@ -548,8 +558,8 @@ profile build (alias scopes, see `binder/build.sh`).
 - [x] Truncated and corrupt messages return errors.
 
 Evidence, 2026-12-20. Code: `rust/netcode`, `binder/src/message.rs`,
-`engine/code/qcommon/msg_rust.c`. Oracle:
-[harness/oracles/snapshot-codec/](../harness/oracles/snapshot-codec/README.md),
+`engine/code/qcommon/msg_rust.c`. Check:
+[harness/checks/snapshot-codec/](../harness/checks/snapshot-codec/README.md),
 which compiles `msg.c` and `huffman.c` and compares them with the Rust codec.
 
 | Check | Result |
@@ -579,7 +589,7 @@ replaced (7.1, 7.2). Voice packets use the same functions but were not tested.
       that surfaces missing content as "needs fetch" before a map or VM
       starts; guest file traps stay synchronous.
 
-Evidence: [harness/oracles/pk3-files/](../harness/oracles/pk3-files/README.md),
+Evidence: [harness/checks/pk3-files/](../harness/checks/pk3-files/README.md),
 sections `lookup`, `list`, `build`, and `pure`. No fetching was added.
 
 **5.2 Collision and visibility** (order 4)
@@ -589,7 +599,7 @@ sections `lookup`, `list`, `build`, and `pure`. No fetching was added.
 - [x] The corpus covers patches, bevels, capsules, transformed submodels,
       zero-length traces, and starts in solid.
 
-Evidence: [harness/oracles/collision/](../harness/oracles/collision/README.md),
+Evidence: [harness/checks/collision/](../harness/checks/collision/README.md),
 sections `world`, `synth`, and `capsule`. The comparison is of printed values,
 equal without a tolerance. Open: the queries are generated, on real and
 synthetic maps; none were recorded from a game.
@@ -603,8 +613,8 @@ synthetic maps; none were recorded from a game.
       same code runs natively in tests.
 
 Evidence, 2026-12-20. Code: `rust/audio`, `rust/formats/src/wav.rs`,
-`binder/src/audio.rs`, `engine/code/client/snd_rust.c`. Oracle:
-[harness/oracles/sound/](../harness/oracles/sound/README.md).
+`binder/src/audio.rs`, `engine/code/client/snd_rust.c`. Check:
+[harness/checks/sound/](../harness/checks/sound/README.md).
 
 | Check | Result |
 |---|---|
@@ -634,7 +644,7 @@ alongside 5.2 and 5.3 once `vfs` is in.
       gates each slice on scenes that contain only finished features.
 - [ ] No other unshipped implementation exists at the same time.
 - [ ] Map and shader corpus with fixed cameras passes perceptually. (The
-      corpus exists, recorded from C: `harness/oracles/renderer-scenes/`. At
+      corpus exists, recorded from C: `harness/checks/renderer-scenes/`. At
       the cutover run it with `--baseline-dist` too.)
 - [x] `LerpTag`, `ModelBounds`, `MarkFragments`, `LightForPoint`, and
       `inPVS` return values to guests and are checked numerically.
@@ -658,8 +668,8 @@ unlinked renderer, because C stages hold image and GL state.
 
 Evidence, 2026-12-20. Code: `rust/render/src/library.rs`,
 `rust/formats/src/script.rs`, `binder/src/material.rs`,
-`engine/code/renderergl2/tr_shader_rust.c`. Oracle:
-[harness/oracles/material-scripts/](../harness/oracles/material-scripts/README.md).
+`engine/code/renderergl2/tr_shader_rust.c`. Check:
+[harness/checks/material-scripts/](../harness/checks/material-scripts/README.md).
 
 | Check | Result |
 |---|---|
@@ -688,12 +698,12 @@ Evidence, 2026-12-20 (attempt `2026-12-20-claude-opus-e58a20`, merged
 `55c5dcf`; agent timed out at exit 124 before recording review answers,
 independent gate passed). Code: `rust/render/src/decal.rs`,
 `rust/render/src/vector.rs`, `binder/src/decal.rs`,
-`engine/code/renderergl2/tr_marks_rust.c`. Oracle:
-[harness/oracles/impact-marks/](../harness/oracles/impact-marks/README.md).
+`engine/code/renderergl2/tr_marks_rust.c`. Check:
+[harness/checks/impact-marks/](../harness/checks/impact-marks/README.md).
 
 | Check | Result |
 |---|---|
-| Maps of the harness pack (and two altered versions per map), against `tr_marks.c` | Pass in independent gate (`oracles` step 857.0s total); exact line/fragment counts and `--all-maps` run: not recorded |
+| Maps of the harness pack (and two altered versions per map), against `tr_marks.c` | Pass in independent gate (`checks` step 857.0s total); exact line/fragment counts and `--all-maps` run: not recorded |
 | Library that does nothing; 19 faults, one at a time | All caught (via `--negative-test` in the gate) |
 | Seeded compare with main and the all-C reference; smoke | Pass (`smoke` 13.3s, `seeded-compare` 74.2s, `reference-compare` 39.8s) |
 | Progress metric | 79.119% of legacy eliminated, from 77.997% |
@@ -705,7 +715,7 @@ renderer cutover. Intentional differences from C (writing nothing when
 `maxFragments` is 0 instead of overflowing the guest buffer, returning 0 before
 a map is loaded instead of dereferencing null, normalizing minus zero) are
 documented in
-[harness/oracles/impact-marks/README.md](../harness/oracles/impact-marks/README.md)
+[harness/checks/impact-marks/README.md](../harness/checks/impact-marks/README.md)
 and tested in `rust/render/tests/decal.rs`.
 
 **6.3 Light sampling** (linked now, not part of the cutover)
@@ -724,12 +734,12 @@ cutover.
 Evidence, 2026-12-20 (attempt `2026-12-20-claude-opus-3c3217`, merged
 `7467b53`; agent exited before recording review answers, independent gate
 passed). Code: `rust/render/src/light.rs`, `binder/src/light.rs`,
-`engine/code/renderergl2/tr_light_rust.c`. Oracle:
-[harness/oracles/light-grid/](../harness/oracles/light-grid/README.md).
+`engine/code/renderergl2/tr_light_rust.c`. Check:
+[harness/checks/light-grid/](../harness/checks/light-grid/README.md).
 
 | Check | Result |
 |---|---|
-| Maps of the harness pack and 60 generated grids, against `tr_light.c` | Pass in independent gate (`oracles` step 898.5s total); exact line counts and `--all-maps` run: not recorded |
+| Maps of the harness pack and 60 generated grids, against `tr_light.c` | Pass in independent gate (`checks` step 898.5s total); exact line counts and `--all-maps` run: not recorded |
 | Library that does nothing; 18 faults, one at a time | All caught (via `--negative-test` in the gate) |
 | Seeded compare with main and the all-C reference; smoke | Pass (`smoke` 15.6s, `seeded-compare` 73.4s, `reference-compare` 38.0s) |
 | Progress metric | 79.196% of legacy eliminated, from 79.119% |
@@ -741,7 +751,7 @@ reference. Intentional differences from C (normalizing minus zero on entity
 light directions, dropping unused `ambientLightInt`, treating an empty light
 lump on a tiny world as no grid instead of reading past the end) are documented
 in
-[harness/oracles/light-grid/README.md](../harness/oracles/light-grid/README.md)
+[harness/checks/light-grid/README.md](../harness/checks/light-grid/README.md)
 and tested in `rust/render/tests/light.rs`.
 
 **6.4 Model tags and bounds** (linked now, not part of the cutover)
@@ -756,8 +766,8 @@ two frames go in, and a place comes out. No GL state is involved.
 
 Evidence, 2026-12-20. Code: `rust/render/src/rig.rs`,
 `rust/formats/src/model.rs`, `binder/src/rig.rs`,
-`engine/code/renderergl2/tr_model_rust.c`. Oracle:
-[harness/oracles/model-tags/](../harness/oracles/model-tags/README.md).
+`engine/code/renderergl2/tr_model_rust.c`. Check:
+[harness/checks/model-tags/](../harness/checks/model-tags/README.md).
 
 | Check | Result |
 |---|---|
@@ -787,26 +797,26 @@ product now instead of waiting for the cutover.
 
 Evidence, 2026-12-20 (attempt `2026-12-20-claude-opus-5ca6de`, merged
 `a7f72c1`; agent stopped at exit 1 before writing docs and review answers,
-independent gate passed; oracle README and status docs completed in the rescue
+independent gate passed; check README and status docs completed in the rescue
 attempt). Code: `rust/formats/src/image.rs`,
 `rust/formats/src/image/{png,tga,pcx,bmp}.rs`, `binder/src/image.rs`,
-`engine/code/renderercommon/tr_image_rust.c`. Oracle:
-[harness/oracles/image-files/](../harness/oracles/image-files/README.md).
+`engine/code/renderercommon/tr_image_rust.c`. Check:
+[harness/checks/image-files/](../harness/checks/image-files/README.md).
 
 | Check | Result |
 |---|---|
-| Pictures of the harness pack and generated whole/damaged PNG, TGA, PCX, and BMP files, against `tr_image_*.c` and `puff.c` | Pass in independent gate (`oracles` step 1081.2s total); exact picture/line counts and `--all-packs` run: not recorded |
+| Pictures of the harness pack and generated whole/damaged PNG, TGA, PCX, and BMP files, against `tr_image_*.c` and `puff.c` | Pass in independent gate (`checks` step 1081.2s total); exact picture/line counts and `--all-packs` run: not recorded |
 | Library that does nothing; 21 faults, one at a time | All caught (via `--negative-test` in the gate) |
 | Seeded compare with main and the all-C reference; smoke | Pass (`smoke` 14.8s, `seeded-compare` 71.6s, `reference-compare` 37.2s) |
 | Progress metric | 79.216% of legacy eliminated (vs 79.218% in 6.4; image decoding runs only at load time) |
 | Wasm size | Not recorded in the 6.5 attempt summary or `rust/guardrails.toml` (budget 2,405,000) |
 
 Limits: JPEG decoding left the product too (`rust/formats/src/image/jpeg.rs`,
-oracle [harness/oracles/image-jpeg/](../harness/oracles/image-jpeg/README.md);
+check [harness/checks/image-jpeg/](../harness/checks/image-jpeg/README.md);
 the 20 linked libjpeg decoder files are in `binder/retired.toml`); only libjpeg's
 encoder (screenshots) stays in C. PVR (`tr_image_pvr.c`)
-left the product on 2026-12-21 (`rust/formats/src/image/pvr.rs`, oracle
-[harness/oracles/image-pvr/](../harness/oracles/image-pvr/README.md): 3,001
+left the product on 2026-12-21 (`rust/formats/src/image/pvr.rs`, check
+[harness/checks/image-pvr/](../harness/checks/image-pvr/README.md): 3,001
 generated files, 0 differences, stub and 11 faults caught).
 `miniz_oxide` was already linked for pk3 inflate (5.1), so adding it to
 `rust/formats` introduced no new crate or transitive dependency
@@ -815,7 +825,7 @@ differences from C (16-bit BMP reading input instead of overflowing `pixbuf`,
 truncated PCX stopping cleanly instead of continuing on freed memory, refused
 PCX freeing the file buffer, short PCX avoiding `end[-769]` underflow, PNG
 bounding `PLTE` and short `IDAT` payloads) are documented in
-[harness/oracles/image-files/README.md](../harness/oracles/image-files/README.md).
+[harness/checks/image-files/README.md](../harness/checks/image-files/README.md).
 
 **View PVS** (linked now, not part of the cutover)
 
@@ -823,8 +833,8 @@ cgame's `trap_R_inPVS`: can a point see another, by the clusters the map
 compiler recorded. It always read the collision map's rows, so it is answered
 by `rust/collision` (`Space::sees`, `CM_InViewPVS` in `cm_rust.c`) with the
 renderer's rule for points on a split (ties go to the back). `R_inPVS` has
-left the product (`re.inPVS` is `NULL`). Evidence, 2026-12-21: oracle
-[harness/oracles/view-pvs/](../harness/oracles/view-pvs/README.md), 3 maps of
+left the product (`re.inPVS` is `NULL`). Evidence, 2026-12-21: check
+[harness/checks/view-pvs/](../harness/checks/view-pvs/README.md), 3 maps of
 the harness pack, 442,368 pairs, 0 differences; stub and 5 faults caught. A
 target outside the map is "not seen" where C read `vis[-1]`. `LerpTag`,
 `ModelBounds`, `MarkFragments`, `LightForPoint`, and `inPVS` are now all
@@ -839,7 +849,7 @@ numbers come out; C still calls `R_AddDrawSurf`. No GL state is involved.
 
 - [x] `R_MarkLeaves`, `R_RecursiveWorldNode` and `R_ClusterPVS` have left the
       product (`IDT3_C_WORLD` builds the C reference).
-- [x] An oracle that compares surface lists and bits against `tr_world.c`
+- [x] A check that compares surface lists and bits against `tr_world.c`
       directly, including dynamic lights, player shadows, `r_lockpvs` and
       `r_showcluster`.
 - [x] Doors and platforms (brush models): `R_AddWorldSurface` and with it
@@ -849,13 +859,13 @@ numbers come out; C still calls `R_AddDrawSurf`. No GL state is involved.
 
 Evidence, 2026-12-22. Code: `rust/render/src/world.rs`, `binder/src/sight.rs`,
 `engine/code/renderergl2/tr_world_rust.c`. Checked through
-[harness/oracles/renderer-scenes/](../harness/oracles/renderer-scenes/README.md)
+[harness/checks/renderer-scenes/](../harness/checks/renderer-scenes/README.md)
 (55 of 55 golden pictures), the corpus sessions, and directly by
-[harness/oracles/world-visibility/](../harness/oracles/world-visibility/README.md):
+[harness/checks/world-visibility/](../harness/checks/world-visibility/README.md):
 60,000 views on the 3 maps of the harness pack, 68,900 lines, 0 differences;
 a library that sees nothing and 26 faults caught. Doors and platforms
 (attempt `2026-12-22-claude-sonnet-4f6c07`) are checked by
-[harness/oracles/door-visibility/](../harness/oracles/door-visibility/README.md):
+[harness/checks/door-visibility/](../harness/checks/door-visibility/README.md):
 3 maps, 20,000 views each, about 14,500 doors per run, 0 differences; a
 library that draws no doors and 10 of 15 faults caught. Limits: faults 1, 2,
 3, 6 and 8 of `door-visibility` (eye in world space, no turn, no move, far
@@ -873,8 +883,8 @@ in `binder/retired.toml`; `BoxOnPlaneSide` is still used by `tr_marks.c` and
 `tr_world.c`. The model culls of all three formats (below) combine the answers
 in Rust too.
 
-Evidence, 2026-12-22. Oracle:
-[harness/oracles/entity-culling/](../harness/oracles/entity-culling/README.md):
+Evidence, 2026-12-22. Check:
+[harness/checks/entity-culling/](../harness/checks/entity-culling/README.md):
 200,000 random views, boxes and balls, 0 differences; a library that sees
 everything and 16 faults caught. Limit: the Rust box test treats every plane as
 non axial, which is what `R_SetupFrustum` sets; an axial `cplane_t` type would be
@@ -883,26 +893,26 @@ read the same.
 Model culling (attempt `2026-12-22-claude-sonnet-fb8104`): `R_CullModel` in
 `tr_mesh.c` (MD3 between two frames: balls first, then the box around both) is
 answered by `Frustum::model_staged` through `idt3_rs_cull_model`; C keeps only
-the r_speeds counters. Oracle:
-[harness/oracles/model-culling/](../harness/oracles/model-culling/README.md),
+the r_speeds counters. Check:
+[harness/checks/model-culling/](../harness/checks/model-culling/README.md),
 200,000 cases with counters, 0 differences; a library that sees everything and
 8 faults caught.
 
 MDR and IQM (attempt `2026-12-22-claude-opus-d5bd57`): `R_MDRCullModel`
 (`tr_animation.c`) and `R_CullIQM` (`tr_model_iqm.c`) only copy their frames
 into `R_CullFrames` (`tr_mesh.c`), the same `idt3_rs_cull_model` call as MD3;
-IQM has boxes and no balls and asks as a scaled model does. No new Rust. Oracle:
-[harness/oracles/skeletal-culling/](../harness/oracles/skeletal-culling/README.md),
+IQM has boxes and no balls and asks as a scaled model does. No new Rust. Check:
+[harness/checks/skeletal-culling/](../harness/checks/skeletal-culling/README.md),
 200,000 MDR and 200,000 IQM cases with counters, 0 differences; a library that
 sees everything and 11 faults caught. The packs have no MDR or IQM models, so
-only this oracle reaches the code.
+only this check reaches the code.
 
 Noise field (attempt `2026-12-22-claude-sonnet-b2607b`): `R_NoiseInit` and
 `R_NoiseGet4f` (`renderercommon/tr_noise.c`, noise deforms and glow) are answered
 by `render::Noise` through `idt3_rs_noise_*` (`binder/src/noise.rs`); C only makes
 the same 512 `rand()` calls. The C stays as the reference under `IDT3_C_NOISE` and
-in the native oracle build. Oracle
-[harness/oracles/noise-field/](../harness/oracles/noise-field/README.md), 0
+in the native check build. Check
+[harness/checks/noise-field/](../harness/checks/noise-field/README.md), 0
 differences. Limit: the pack's scenes do not use noise deforms, so the wiring is
 only exercised by the smoke, the seeded demo and renderer scenes (unchanged).
 
@@ -910,8 +920,8 @@ Draw order (attempt `2026-12-22-claude-sonnet-b70c5b`): `R_RadixSort` (`tr_main.
 the order surfaces of a view are drawn in) is answered by `render::draw_order`, a
 stable sort on the packed sort key, through `idt3_rs_draw_order`
 (`binder/src/order.rs`). The scratch table and four byte passes are gone from the
-product; the C stays as the reference under `IDT3_C_ORDER`. Oracle
-[harness/oracles/draw-order/](../harness/oracles/draw-order/README.md) cuts the C text out of
+product; the C stays as the reference under `IDT3_C_ORDER`. Check
+[harness/checks/draw-order/](../harness/checks/draw-order/README.md) cuts the C text out of
 `tr_main.c`: 6,000 lists, 0 differences; 6 faults caught.
 
 Level of detail (attempt `2026-12-22-claude-opus-21a515`): `R_ComputeLOD`
@@ -919,8 +929,8 @@ Level of detail (attempt `2026-12-22-claude-opus-21a515`): `R_ComputeLOD`
 the frame's ball on screen, `r_lodscale` and `r_lodbias`) is answered by
 `render::Detail` through `idt3_rs_model_detail` (`binder/src/detail.rs`); C only
 picks the frame's bounds. `ProjectRadius` and the C body stay as the reference
-under `IDT3_C_LOD`. Oracle
-[harness/oracles/model-detail/](../harness/oracles/model-detail/README.md), built
+under `IDT3_C_LOD`. Check
+[harness/checks/model-detail/](../harness/checks/model-detail/README.md), built
 with emcc so rounding is the Wasm `lrintf`: 200,000 cases, 0 differences; a
 library that always answers 0 and 11 faults caught.
 
@@ -929,16 +939,16 @@ of `tr_shade_calc.c` (`RB_CalcScrollTexMatrix`, `RB_CalcScaleTexMatrix`,
 `RB_CalcStretchTexMatrix`, `RB_CalcTransformTexMatrix`, `RB_CalcRotateTexMatrix`)
 are answered by `render::Motion` through `idt3_rs_texmotion`
 (`binder/src/motion.rs`); the function tables stay in C and are passed in. The C
-bodies stay as the reference under `IDT3_C_MOTION` and in the native oracle.
-Oracle [harness/oracles/texture-motion/](../harness/oracles/texture-motion/README.md),
+bodies stay as the reference under `IDT3_C_MOTION` and in the native check.
+Check [harness/checks/texture-motion/](../harness/checks/texture-motion/README.md),
 3 x 100,000 cases bit for bit, 0 differences; a library that does nothing and 6
 faults caught. Turbulent factors and entity scroll stay in C.
 
 Waveform glow (attempt `2026-12-22-claude-sonnet-d8024c`): the value of a stage's
 `rgbGen wave`/`alphaGen wave` and of `EvalWaveForm` (`tr_shade_calc.c`) is
 answered by `render::Wave::{raw, alpha, glow}` through `idt3_rs_wave`
-(`binder/src/motion.rs`); the C bodies stay under `IDT3_C_WAVE`. Oracle
-[harness/oracles/wave-glow/](../harness/oracles/wave-glow/README.md), 3 seeds,
+(`binder/src/motion.rs`); the C bodies stay under `IDT3_C_WAVE`. Check
+[harness/checks/wave-glow/](../harness/checks/wave-glow/README.md), 3 seeds,
 0 differences; 7 faults and a stub caught. Noise branch and per-vertex deform
 waves stay in C.
 
@@ -957,10 +967,10 @@ list of missing ones gives what C does when a picture is not there.
       `tr_shader.c` parses, and nothing has left the build.
 
 Evidence, 2026-12-20. The attempt merged as `7a5ce79` under this title added
-only two token helpers and a number reader; the parser, its oracle, and these
+only two token helpers and a number reader; the parser, its check, and these
 docs are from the rescue attempt. Code: `rust/render/src/definition.rs`,
-`rust/render/src/material.rs`, `rust/formats/src/script.rs`. Oracle:
-[harness/oracles/material-parse/](../harness/oracles/material-parse/README.md).
+`rust/render/src/material.rs`, `rust/formats/src/script.rs`. Check:
+[harness/checks/material-parse/](../harness/checks/material-parse/README.md).
 
 | Check | Result |
 |---|---|
@@ -974,7 +984,7 @@ Limits, all `UNKNOWN` in [coverage.md](coverage.md): merging stages for
 `r_mergeLightmaps`, `r_sunlightMode`; vertex attributes and the fog pass;
 materials for pictures without a definition; remapping. The formulas for gloss
 and the direction of the sun need `libm`, so they are kept as written
-(`Shine`, `Sun::angles`) and only the oracle evaluates them. One difference on
+(`Shine`, `Sun::angles`) and only the check evaluates them. One difference on
 purpose: a `tcMod` with a mistake does nothing, where C shows what an earlier
 material left in that slot.
 
@@ -994,19 +1004,19 @@ prediction. [coverage.md](coverage.md) lists what is checked, what is `UNKNOWN`
 corpus comes before declaring further slices complete.
 
 - [x] 1. Live bot match with a deterministic ledger and fault detection
-      (`harness/oracles/bot-match/`), and the coverage inventory.
+      (`harness/checks/bot-match/`), and the coverage inventory.
 - [x] 2. Renderer scenes, before the renderer cutover
-      (`harness/oracles/renderer-scenes/`): 55 fixed scenes through
+      (`harness/checks/renderer-scenes/`): 55 fixed scenes through
       `refexport_t`, on both pack maps and a generated one. IQM and MDR, HDR,
       shadows, and resize are still `UNKNOWN`.
 - [x] 3. Network schedule: loss, latency, reorder, duplicates, and prediction
-      misses (`harness/oracles/network-schedule/`), on the `sv_net_harness.c`
+      misses (`harness/checks/network-schedule/`), on the `sv_net_harness.c`
       loopback hook. Fragments during impairment, reliable command overflow,
       timeouts, and rate limits stay `UNKNOWN`. Before 7.2.
 - [x] 4a. More matches: `oa_shouse` (lava deaths, moving platforms), seed
-      4242 on `aggressor`, skills 1 and 5 (`harness/oracles/bot-match-maps/`).
+      4242 on `aggressor`, skills 1 and 5 (`harness/checks/bot-match-maps/`).
       Team modes stay `UNKNOWN`: no CTF map in the harness pack.
-- [x] 4b. Server lifecycle (`harness/oracles/server-lifecycle/`): mid-match
+- [x] 4b. Server lifecycle (`harness/checks/server-lifecycle/`): mid-match
       `map_restart 0`, `fraglimit` intermission -> automatic `nextmap` map
       change (`aggressor` -> `oa_shouse`), spectator follow and rejoin, direct
       `kick`, `callvote kick` execution, and `sv_fps 30` / `fixedtime 50`
@@ -1016,8 +1026,8 @@ corpus comes before declaring further slices complete.
       several remote clients, time wrap, and dedicated server stay `UNKNOWN` in
       [coverage.md](coverage.md). Before 7.1.
 - [x] 4c. CTF map in the default harness pack (`oa_ctf2` in
-      `tools/make-harness-pack.py`) and team-match oracle
-      (`harness/oracles/ctf-match/`): 3,000-tick `g_gametype 4` match on
+      `tools/make-harness-pack.py`) and team-match check
+      (`harness/checks/ctf-match/`): 3,000-tick `g_gametype 4` match on
       `oa_ctf2` with 5 bots across Red/Blue and a scripted local player on Red,
       byte-identical across runs (ledger + console up to `HARNESS_MATCH_DONE`),
       asserting `PERS_TEAM` assignment, flag base/carry/drop/return/capture
@@ -1083,7 +1093,7 @@ Order 12, last.
 
 - [ ] All C has left the product, including SDL and libc. The product
       target is `wasm32-unknown-unknown`.
-- [ ] Every oracle above passes on the final artifact.
+- [ ] Every check above passes on the final artifact.
 - [ ] `seams.toml` is empty and `binder/` is deleted.
 - [ ] Later cleanup, not required for "done": delete replaced C once
       upstream merges stop and the corpus stands on its own.

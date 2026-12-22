@@ -8,211 +8,211 @@
 #   source   the C file, e.g. "engine/code/qcommon/vm_interpreted.c"
 #   symbol   C function or variable. Omit it to retire the whole file
 #   slice    the fix-plan slice that replaced it
-#   oracle   the directory in harness/oracles/ that covers the replacement
+#   check   the directory in harness/checks/ that covers the replacement
 
 [[retired]]
 source = "engine/code/qcommon/vm_interpreted.c"
 slice = "4.1 QVM runtime"
-oracle = "qvm-runtime"
+check = "qvm-runtime"
 
 [[retired]]
 source = "engine/code/qcommon/vm.c"
 symbol = "VM_BlockCopy"
 slice = "4.1 QVM runtime"
-oracle = "qvm-runtime"
+check = "qvm-runtime"
 
 [[retired]]
 source = "engine/code/qcommon/msg.c"
 slice = "4.2 Snapshot codec, read and write"
-oracle = "snapshot-codec"
+check = "snapshot-codec"
 
 [[retired]]
 source = "engine/code/qcommon/huffman.c"
 slice = "4.2 Snapshot codec, read and write"
-oracle = "snapshot-codec"
+check = "snapshot-codec"
 
 [[retired]]
 source = "engine/code/qcommon/unzip.c"
 slice = "5.1 pk3 lookup and reads"
-oracle = "pk3-files"
+check = "pk3-files"
 
 [[retired]]
 source = "engine/code/qcommon/ioapi.c"
 slice = "5.1 pk3 lookup and reads"
-oracle = "pk3-files"
+check = "pk3-files"
 
 [[retired]]
 source = "engine/code/qcommon/files.c"
 symbol = "FS_LoadZipFile"
 slice = "5.1 pk3 lookup and reads"
-oracle = "pk3-files"
+check = "pk3-files"
 
 [[retired]]
 source = "engine/code/qcommon/files.c"
 symbol = "paksort"
 slice = "5.1 pk3 lookup and reads"
-oracle = "pk3-files"
+check = "pk3-files"
 
 [[retired]]
 source = "engine/code/thirdparty/zlib-1.3.1/inflate.c"
 slice = "5.1 pk3 lookup and reads"
-oracle = "pk3-files"
+check = "pk3-files"
 
 [[retired]]
 source = "engine/code/thirdparty/zlib-1.3.1/inftrees.c"
 slice = "5.1 pk3 lookup and reads"
-oracle = "pk3-files"
+check = "pk3-files"
 
 [[retired]]
 source = "engine/code/thirdparty/zlib-1.3.1/crc32.c"
 slice = "5.1 pk3 lookup and reads"
-oracle = "pk3-files"
+check = "pk3-files"
 
 [[retired]]
 source = "engine/code/qcommon/cm_load.c"
 slice = "5.2 Collision and visibility"
-oracle = "collision"
+check = "collision"
 
 [[retired]]
 source = "engine/code/qcommon/cm_patch.c"
 slice = "5.2 Collision and visibility"
-oracle = "collision"
+check = "collision"
 
 [[retired]]
 source = "engine/code/qcommon/cm_polylib.c"
 slice = "5.2 Collision and visibility"
-oracle = "collision"
+check = "collision"
 
 [[retired]]
 source = "engine/code/qcommon/cm_test.c"
 slice = "5.2 Collision and visibility"
-oracle = "collision"
+check = "collision"
 
 [[retired]]
 source = "engine/code/qcommon/cm_trace.c"
 slice = "5.2 Collision and visibility"
-oracle = "collision"
+check = "collision"
 
 [[retired]]
 source = "engine/code/client/snd_main.c"
 slice = "5.3 Sound"
-oracle = "sound"
+check = "sound"
 
 [[retired]]
 source = "engine/code/client/snd_dma.c"
 slice = "5.3 Sound"
-oracle = "sound"
+check = "sound"
 
 [[retired]]
 source = "engine/code/client/snd_mix.c"
 slice = "5.3 Sound"
-oracle = "sound"
+check = "sound"
 
 [[retired]]
 source = "engine/code/client/snd_mem.c"
 slice = "5.3 Sound"
-oracle = "sound"
+check = "sound"
 
 [[retired]]
 source = "engine/code/client/snd_adpcm.c"
 slice = "5.3 Sound"
-oracle = "sound"
+check = "sound"
 
 [[retired]]
 source = "engine/code/client/snd_wavelet.c"
 slice = "5.3 Sound"
-oracle = "sound"
+check = "sound"
 
 [[retired]]
 source = "engine/code/client/snd_codec.c"
 slice = "5.3 Sound"
-oracle = "sound"
+check = "sound"
 
 [[retired]]
 source = "engine/code/client/snd_codec_wav.c"
 slice = "5.3 Sound"
-oracle = "sound"
+check = "sound"
 
 [[retired]]
 source = "engine/code/client/snd_openal.c"
 slice = "5.3 Sound"
-oracle = "sound"
+check = "sound"
 
 [[retired]]
 source = "engine/code/client/qal.c"
 slice = "5.3 Sound"
-oracle = "sound"
+check = "sound"
 
 [[retired]]
 source = "engine/code/renderergl2/tr_shader.c"
 symbol = "shaderTextHashTable"
 slice = "6.1 Material scripts"
-oracle = "material-scripts"
+check = "material-scripts"
 
 [[retired]]
 source = "engine/code/renderergl2/tr_shader.c"
 symbol = "s_shaderText"
 slice = "6.1 Material scripts"
-oracle = "material-scripts"
+check = "material-scripts"
 
 [[retired]]
 source = "engine/code/renderergl2/tr_marks.c"
 slice = "6.2 Impact marks"
-oracle = "impact-marks"
+check = "impact-marks"
 
 [[retired]]
 source = "engine/code/renderergl2/tr_light.c"
 symbol = "R_SetupEntityLightingGrid"
 slice = "6.3 Light sampling"
-oracle = "light-grid"
+check = "light-grid"
 
 [[retired]]
 source = "engine/code/renderergl2/tr_model.c"
 symbol = "R_LerpTag"
 slice = "6.4 Model tags and bounds"
-oracle = "model-tags"
+check = "model-tags"
 
 [[retired]]
 source = "engine/code/renderergl2/tr_model.c"
 symbol = "R_ModelBounds"
 slice = "6.4 Model tags and bounds"
-oracle = "model-tags"
+check = "model-tags"
 
 [[retired]]
 source = "engine/code/renderercommon/tr_image_png.c"
 slice = "6.5 Picture files"
-oracle = "image-files"
+check = "image-files"
 
 [[retired]]
 source = "engine/code/renderercommon/tr_image_tga.c"
 slice = "6.5 Picture files"
-oracle = "image-files"
+check = "image-files"
 
 [[retired]]
 source = "engine/code/renderercommon/tr_image_pcx.c"
 slice = "6.5 Picture files"
-oracle = "image-files"
+check = "image-files"
 
 [[retired]]
 source = "engine/code/renderercommon/tr_image_bmp.c"
 slice = "6.5 Picture files"
-oracle = "image-files"
+check = "image-files"
 
 [[retired]]
 source = "engine/code/renderercommon/puff.c"
 slice = "6.5 Picture files"
-oracle = "image-files"
+check = "image-files"
 
 [[retired]]
 source = "engine/code/renderercommon/tr_image_pvr.c"
 slice = "6.5 Picture files (PVR)"
-oracle = "image-pvr"
+check = "image-pvr"
 
 [[retired]]
 source = "engine/code/renderergl2/tr_world.c"
 symbol = "R_inPVS"
 slice = "6 inPVS (view PVS)"
-oracle = "view-pvs"
+check = "view-pvs"
 
 # R_MarkLeaves and R_ClusterPVS left the product too, but the reference
 # inlines them into R_AddWorldSurfaces, so its map has no symbol for them.
@@ -220,7 +220,7 @@ oracle = "view-pvs"
 source = "engine/code/renderergl2/tr_world.c"
 symbol = "R_RecursiveWorldNode"
 slice = "6.9 World visibility"
-oracle = "renderer-scenes"
+check = "renderer-scenes"
 
 # Doors and platforms. R_CullSurface, R_DlightSurface and R_PshadowSurface are
 # gone too, but the reference inlines them into this one, so the map has no
@@ -230,104 +230,104 @@ oracle = "renderer-scenes"
 source = "engine/code/renderergl2/tr_world.c"
 symbol = "R_AddWorldSurface"
 slice = "6.9 World visibility (doors and platforms)"
-oracle = "door-visibility"
+check = "door-visibility"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdapimin.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdapistd.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdarith.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdatasrc.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdcoefct.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdcolor.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jddctmgr.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdhuff.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdinput.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdmainct.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdmarker.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdmaster.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdmerge.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdpostct.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdsample.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jidctflt.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jidctfst.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jidctint.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jquant1.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jquant2.c"
 slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
+check = "image-jpeg"

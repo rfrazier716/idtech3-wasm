@@ -204,7 +204,7 @@ R_ComputeLOD
 */
 #if defined( __wasm__ ) && !defined( IDT3_C_LOD )
 // idtech3-wasm: which level of detail is rust/render's (render::Detail, binder/src/detail.rs);
-// C picks the frame's bounds. The C below stays as the reference (IDT3_C_LOD, harness/oracles/model-detail).
+// C picks the frame's bounds. The C below stays as the reference (IDT3_C_LOD, harness/checks/model-detail).
 int idt3_rs_model_detail( int levels, float scale, int bias, const float *bounds, const float *at,
 	const float *eye, const float *forward, const float *projection );
 int R_ComputeLOD( trRefEntity_t *ent ) {

@@ -60,7 +60,7 @@ loop reads and removes it) with:
 ```json
 {"title": "...", "behavior": "...",
  "rationale": "justify the pick citing executed-instruction cost, complexity/validation risk, and boundary cleanliness",
- "oracle": "what checks the paths the seeded demo does not exercise",
+ "check": "what checks the paths the seeded demo does not exercise",
  "predicted_progress_delta_pct": 0.0}
 ```
 
@@ -93,34 +93,46 @@ If you changed Rust code, also run `python3 tools/check-review-triggers.py
 symptoms of a 1:1 port. They prove nothing: fix each, or say in the commit
 message why it is right.
 
-## Bring your own deterministic check
+## Corpus scenarios are law; checks are provisional and scoped
 
 The gate judges every candidate against a fixed corpus recorded once
-from the frozen all-C reference (`harness/corpus/`; today session S1,
-the seeded demo after a menu boot), then runs the merged deterministic
-checks in `harness/oracles/`. The seeded demo does not exercise the server or game QVM, bots, client
-prediction, or the sound implementation. A green gate is not evidence
-for those. The standard example is the silent mixer: replace the mixer
-with a function that does nothing and the gate still passes, because
-sound events are recorded at the trap, before the mixer runs.
+from the frozen all-C reference (`harness/corpus/`). Corpus scenarios
+are law: they run on every attempt, and no new per-layer evals are
+added beside them. The seeded demo does not exercise the server or
+game QVM, bots, client prediction, or the sound implementation. A
+green gate is not evidence for those. The standard example is the
+silent mixer: replace the mixer with a function that does nothing and
+the gate still passes, because sound events are recorded at the trap,
+before the mixer runs.
 
-If your slice touches code the demo does not reach, or whose output it
-does not observe, add a deterministic check in `harness/oracles/<slice>/`
-that checks the replaced code's output against results recorded from
-the C implementation, and show that it fails on a do-nothing stub. Its
-`oracle.json` has `"commands"` (what runs on every later attempt: no
-negative test, no determinism re-run, keep it short) and
-`"sweep_commands"` (the `--negative-test` run). The gate runs both in
-your attempt, then only `"commands"` after the merge. Run it and report
-the result. Details: `docs/harness.md`, "Slice oracles".
+If your slice touches code the corpus does not reach, or whose output
+it does not observe, first prefer extending a corpus scenario. Only
+when that cannot observe the output, add a provisional deterministic
+check in `harness/checks/<slice>/` that checks the replaced code's
+output against results recorded from the C implementation, and show
+that it fails on a do-nothing stub. Its `check.json` declares:
+
+- `"paths"`: the module path prefixes that scope it. After the merge
+  it runs only when a candidate diff touches those paths (or the
+  check itself); it never runs on every attempt.
+- `"expires"`: an ISO date by which it is retired into a corpus
+  session or renewed by an operator.
+- `"provisional_since"`: the commit that introduced it (your branch
+  head is fine; the operator backfills the merge commit).
+- `"commands"`: what runs when scoped in (no negative test, no
+  determinism re-run, keep it short) and `"sweep_commands"` (the
+  `--negative-test` run, for the periodic sweep). The gate runs both
+  in your attempt. Sanity rejects a new check without `paths` and
+  `expires`. Run it and report the result. Details:
+  `docs/harness.md`, "Slice checks".
 
 ## Do not edit the gate
 
 The gate runs the baseline commit's harness and tolerances, and fails
 any diff under `harness/` or `loop/`, or to `tools/profile.py` or
-`tools/check-no-assets.sh`. Exceptions: new `harness/oracles/<slice>/`
-directories (merged oracles are gate code; a new one needs an
-`oracle.json`, see `docs/harness.md`),
+`tools/check-no-assets.sh`. Exceptions: new `harness/checks/<slice>/`
+directories (merged checks are gate code; a new one needs an
+`check.json`, see `docs/harness.md`),
 `loop/attempts/`, and the two READMEs. If the gate itself is wrong,
 say so in your commit message; an operator has to allow that change.
 
@@ -141,7 +153,7 @@ say so in your commit message; an operator has to allow that change.
 - The reference is the C Wasm build, not desktop Quake 3. `OP_CVFI`
   rounds here; match that and do not "fix" it.
 - Replaced C is done when the product no longer links it. Leave the
-  source in place as the oracle.
+  source in place as the reference.
 - Only the renderer may be built unlinked and switched in one cutover.
 - VoIP, Mumble, and AVI capture are ported later, not dropped. Do not
   remove them.

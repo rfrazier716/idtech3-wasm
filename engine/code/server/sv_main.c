@@ -1099,7 +1099,7 @@ void SV_Frame( int msec ) {
 
 	// if time is about to hit the 32nd bit, kick all clients
 	// and clear sv.time, rather
-	// than checking for negative time wraparound everywhere.
+	// tha checking for negative time wraparound everywhere.
 	// 2giga-milliseconds = 23 days, so it won't be too often
 	if ( svs.time > 0x70000000 ) {
 		SV_Shutdown( "Restarting server due to time wrapping" );

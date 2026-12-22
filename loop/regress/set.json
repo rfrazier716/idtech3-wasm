@@ -1,5 +1,5 @@
 {
-  "note": "Gate regression set (loop/gate-redesign-plan.md M0). `python3 -m loop gate-regress` replays these through the gate under test. Lost: the failed branches from before the host move (corpus-expansion-3 build error, ae3100 sound timeout, 5b5910/5bab3e missing oracle.json, 3fcbc4) are not in this clone; their classes are covered by the compile-error mutant and the JPEG check-defect entry. original: verdict and wall time of the old gate, from loop.db.",
+  "note": "Gate regression set (loop/gate-redesign-plan.md M0). `python3 -m loop gate-regress` replays these through the gate under test. Lost: the failed branches from before the host move (corpus-expansion-3 build error, ae3100 sound timeout, 5b5910/5bab3e missing check.json, 3fcbc4) are not in this clone; their classes are covered by the compile-error mutant and the JPEG check-defect entry. original: verdict and wall time of the old gate, from loop.db.",
   "entries": [
     {
       "id": "2026-12-21-claude-opus-c31248",
@@ -75,7 +75,7 @@
       "original": {
         "outcome": "kept_branch",
         "verdict": "fail",
-        "failed_step": "oracles",
+        "failed_step": "checks",
         "gate_minutes": 43.2,
         "checks_minutes": 39.6
       }

@@ -26,7 +26,7 @@ files in your cgame code as you would normally load an MD3 model. The engine
 will expect the models to have a ".mdr" suffix.
 The rest is pretty much the same: Selecting the current animation frame,
 adding a skin to the model, etc..
-You can check out the original eliteforce game sourcecode if you want to
+You ca check out the original eliteforce game sourcecode if you want to
 have examples on using the md4s. The source can be got at:
 http://eliteforce2.filefront.com/
 You can also get reference MDR files there, just go to the model/skin

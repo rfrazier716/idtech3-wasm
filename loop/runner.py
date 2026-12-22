@@ -244,8 +244,9 @@ def write_summary(attempt, task, eval_rows, outcome, progress=None,
         lines += [f"## Task: {task.get('title', '(untitled)')}", "",
                   f"Behavior: {task.get('behavior', '?')}", "",
                   task.get("rationale") or "", "",
-                  "Oracle for paths the seeded demo does not exercise: "
-                  + str(task.get("oracle") or "**none declared**"), ""]
+                  "Check for paths the seeded demo does not exercise: "
+                  + str(task.get("check") or task.get("oracle")
+                      or "**none declared**"), ""]
         pred = task.get("predicted_progress_delta_pct")
         if pred is not None:
             actual = (progress or {}).get("measured_pct")

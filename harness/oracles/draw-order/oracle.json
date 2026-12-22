@@ -1,9 +1,0 @@
-{
-  "note": "commands: every attempt. sweep_commands: periodic sweep and the attempt that adds or changes this check (negative test, determinism re-run).",
-  "commands": [
-    ["{python}", "check.py", "--out", "{out}", "--cases", "1000"]
-  ],
-  "sweep_commands": [
-    ["{python}", "check.py", "--out", "{out}", "--negative-test"]
-  ]
-}

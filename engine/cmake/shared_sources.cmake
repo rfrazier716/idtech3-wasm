@@ -39,8 +39,8 @@ set(SERVER_SOURCES
     ${SOURCE_DIR}/server/sv_client.c
     ${SOURCE_DIR}/server/sv_ccmds.c
     ${SOURCE_DIR}/server/sv_game.c
-    ${SOURCE_DIR}/server/sv_harness.c # idtech3-wasm: live-match ledger for harness/oracles/bot-match
-    ${SOURCE_DIR}/server/sv_net_harness.c # idtech3-wasm: seeded loopback impairment for harness/oracles/network-schedule
+    ${SOURCE_DIR}/server/sv_harness.c # idtech3-wasm: live-match ledger for harness/checks/bot-match
+    ${SOURCE_DIR}/server/sv_net_harness.c # idtech3-wasm: seeded loopback impairment for harness/checks/network-schedule
     ${SOURCE_DIR}/server/sv_init.c
     ${SOURCE_DIR}/server/sv_main.c
     ${SOURCE_DIR}/server/sv_net_chan.c

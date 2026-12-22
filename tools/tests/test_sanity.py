@@ -42,20 +42,21 @@ class SanityTest(unittest.TestCase):
 
     def test_clean_tree(self):
         n, rows, _ = self.run_sanity(only={"forbidden-paths", "python-syntax",
-                                           "oracle-specs"})
+                                           "check-specs"})
         self.assertEqual(n, 0)
 
     def test_all_failures_collected_not_just_first(self):
         (self.root / "evil.pk3").write_bytes(b"x")  # untracked, forbidden
         (self.root / "tools").mkdir()
         (self.root / "tools/bad.py").write_text("def (:\n")
-        (self.root / "harness/oracles/foo").mkdir(parents=True)
-        (self.root / "harness/oracles/foo/oracle.json").write_text(
+        (self.root / "harness/checks/foo").mkdir(parents=True)
+        (self.root / "harness/checks/foo/check.json").write_text(
             json.dumps({"commands": []}))
         n, rows, out = self.run_sanity(
-            only={"forbidden-paths", "python-syntax", "oracle-specs"})
-        self.assertEqual(n, 4)  # pk3, bad.py, empty commands, no README
-        for name in ("forbidden-paths", "python-syntax", "oracle-specs"):
+            only={"forbidden-paths", "python-syntax", "check-specs"})
+        # pk3, bad.py, empty commands, no paths/expires/provisional_since, no README
+        self.assertEqual(n, 7)
+        for name in ("forbidden-paths", "python-syntax", "check-specs"):
             self.assertTrue(rows[name][1], name)
         self.assertIn("evil.pk3", out)
         self.assertIn("bad.py", out)
@@ -89,23 +90,43 @@ class SanityTest(unittest.TestCase):
         self.assertIn("crashed", out)
 
     def test_corpus_check_spec_needs_sweep_commands(self):
-        d = self.root / "harness/oracles/foo"
+        d = self.root / "harness/checks/foo"
         d.mkdir(parents=True)
         (d / "README.md").write_text("x\n")
-        (d / "oracle.json").write_text(json.dumps({
+        (d / "check.json").write_text(json.dumps({
+            "paths": ["engine/"], "expires": "2099-01-01",
+            "provisional_since": "test",
             "corpus_session": "ffa", "commands": [],
             "sweep_commands": [["check.py", "--negative-test"]]}))
-        n, _, out = self.run_sanity(only={"oracle-specs"})
+        n, _, out = self.run_sanity(only={"check-specs"})
         self.assertEqual(n, 0, out)
-        (d / "oracle.json").write_text(json.dumps({
+        (d / "check.json").write_text(json.dumps({
+            "paths": ["engine/"], "expires": "2099-01-01",
+            "provisional_since": "test",
             "corpus_session": "ffa", "commands": []}))
-        n, _, out = self.run_sanity(only={"oracle-specs"})
+        n, _, out = self.run_sanity(only={"check-specs"})
         self.assertEqual(n, 1, out)
         self.assertIn("sweep_commands", out)
 
+    def test_check_spec_needs_paths_expires_and_not_expired(self):
+        d = self.root / "harness/checks/foo"
+        d.mkdir(parents=True)
+        (d / "README.md").write_text("x\n")
+        (d / "check.json").write_text(json.dumps(
+            {"commands": [["check.py"]]}))
+        n, _, out = self.run_sanity(only={"check-specs"})
+        self.assertEqual(n, 3, out)  # paths, expires, provisional_since
+        self.assertIn("paths", out)
+        (d / "check.json").write_text(json.dumps({
+            "paths": ["rust/render/"], "expires": "2000-01-01",
+            "provisional_since": "test", "commands": [["check.py"]]}))
+        n, _, out = self.run_sanity(only={"check-specs"})
+        self.assertEqual(n, 1, out)
+        self.assertIn("expired", out)
+
     def test_real_tree_is_clean_of_forbidden_and_syntax(self):
         n, _, out = (lambda o: (*sanity.run(ROOT, out=o,
-                     only={"python-syntax", "oracle-specs"}), o.getvalue()))(
+                     only={"python-syntax", "check-specs"}), o.getvalue()))(
             io.StringIO())
         self.assertEqual(n, 0, out)
 

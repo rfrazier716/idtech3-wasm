@@ -1,5 +1,5 @@
 /*
- * idtech3-wasm: fixed scenes for harness/oracles/renderer-scenes.
+ * idtech3-wasm: fixed scenes for harness/checks/renderer-scenes.
  *
  * While the cvar harness_scene names a file, that file is drawn instead of
  * what the cgame would draw. Off in normal play: nothing sets the cvar, and it

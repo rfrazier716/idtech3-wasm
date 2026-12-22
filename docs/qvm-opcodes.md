@@ -4,10 +4,10 @@ Specification of edge-case QVM bytecode semantics for `idtech3-wasm`
 (Phase 2.4 of [fix-plan.md](fix-plan.md)). Both the C Wasm reference
 interpreter (`engine/code/qcommon/vm_interpreted.c`, no longer in the
 product) and the Rust runtime that replaced it (`rust/qvm`, Phase 4.1)
-implement this contract; `harness/oracles/qvm-runtime/` compares them.
+implement this contract; `harness/checks/qvm-runtime/` compares them.
 
 Verified directly on the C Wasm build (`dist/ioquake3.wasm`) via the
-slice oracle `harness/oracles/qvm-opcodes/check.py`.
+slice check `harness/checks/qvm-opcodes/check.py`.
 
 ## 1. `OP_CVFI`: Accepted Divergence from Desktop x86 Quake 3
 
@@ -44,7 +44,7 @@ reference.
 
 ### Recorded C Wasm Results vs Desktop x86
 
-Recorded by running `harness/oracles/qvm-opcodes/check.py` on
+Recorded by running `harness/checks/qvm-opcodes/check.py` on
 `dist/ioquake3.wasm` (49/49 `OP_CVFI` cases):
 
 | Category | Input (`f32`) | Input bits | C Wasm (`OP_CVFI`) | Desktop x86 (`cvttss2si`) | Diverges? |
@@ -86,11 +86,12 @@ with an unrecoverable `RuntimeError` trap.
 | `OP_RSHU` | Shift count `< 0` or `>= 32` | Shift count masked to 5 bits (`r0 & 31`), logical (zero-filling) right shift. Matches Wasm `i32.shr_u`. | `((r1 as u32).wrapping_shr(r0 as u32)) as i32` | `((unsigned)r1) >> (r0 & 31)` |
 | `OP_CVFI` | Out-of-range, `+/-Inf`, `NaN` | Saturates to `[i32::MIN, i32::MAX]`, `NaN -> 0` (section 1). Matches Wasm `i32.trunc_sat_f32_s(f32.nearest(x))`. | `x.round_ties_even() as i32` | `Q_ftol(x)` (`lrintf`) |
 
-## 3. Executable Oracle
+## 3. Executable Check
 
-`harness/oracles/qvm-opcodes/check.py` (registered in
-`harness/oracles/qvm-opcodes/oracle.json`, run automatically by the
-evaluation gate on every candidate) dynamically assembles a synthetic
+`harness/checks/qvm-opcodes/check.py` (registered in
+`harness/checks/qvm-opcodes/check.json`; retired into corpus session
+S8 synthvm, which the gate runs on every candidate, with its
+negative test in the sweep) dynamically assembles a synthetic
 `ui.qvm` and executes all 100 test cases (49 `OP_CVFI`, 46 integer
 div/mod/shift, 5 div/mod-by-zero fault + recovery) directly on the
 candidate's `ioquake3.wasm`, plus 6 negative fault-injection checks.

@@ -1,7 +1,7 @@
 # Pipelined loop design
 
 Operator-approved 2026-12-20. Serial loop wall time is gate-dominated
-(55-65%; oracles avg 18.2 min, max 43.9, trending up) while agent time
+(55-65%; checks avg 18.2 min, max 43.9, trending up) while agent time
 (avg ~19 min Opus) is API-bound. Pipelining overlaps the next agent
 with the current gate. It does not parallelize the gate: 1.5 cores,
 gate is CPU-bound, one eval lane.
@@ -26,7 +26,7 @@ per lane):
   `prepare_manual` builds/pins the baseline snapshot for the
   attempt's `baseline_sha` (cached by stamp), then the unchanged
   `evaluate()` gate judges candidate vs baseline. Gate code,
-  tolerances, oracles, pins: identical to serial. No weakening.
+  tolerances, checks, pins: identical to serial. No weakening.
 - **Merge/finalize lane** (serialized, creation order): only the
   oldest non-terminal attempt may finalize, so merges land in the
   order attempts were created and a later pass never jumps an
@@ -102,6 +102,6 @@ the serial lock is live.
 
 Agent lane is API-bound; its occasional self-builds contend with
 the gate on 1.5 cores and slow both. Accepted: overlap still wins
-because most agent wall time is model latency. Oracle
+because most agent wall time is model latency. Check
 parallelism/sharding/caching is a separate queued discussion, not
 part of this change.

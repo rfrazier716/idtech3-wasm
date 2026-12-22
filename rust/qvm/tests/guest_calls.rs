@@ -1,6 +1,6 @@
 //! Calls into a guest as the host makes them: traps, nested calls, calls
 //! that are dropped, and faults. Comparison with the C interpreter is the job
-//! of `harness/oracles/qvm-runtime`.
+//! of `harness/checks/qvm-runtime`.
 use abi::{VMMAIN_ARGS, Word};
 use qvm::{Activation, Exit, Fault, GuestMemory, Opcode, Program};
 

@@ -1279,7 +1279,7 @@ pointers = [
 ]
 removed_by = "6 Renderer, single cutover"
 
-# JPEG (rust/formats/src/image/jpeg.rs, oracle image-jpeg). C asks for the
+# JPEG (rust/formats/src/image/jpeg.rs, check image-jpeg). C asks for the
 # size first, allocates the pixels with ri.Malloc, then asks for them.
 [[seam]]
 symbol = "idt3_rs_jpeg_start"

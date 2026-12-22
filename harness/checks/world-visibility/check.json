@@ -1,0 +1,33 @@
+{
+  "note": "commands: path-scoped, run only when the candidate diff touches \"paths\" (or this check); corpus scenarios are law and run every attempt. sweep_commands: periodic sweep and the attempt that adds or changes this check (negative test).",
+  "paths": [
+    "rust/render/",
+    "binder/src/sight.rs",
+    "engine/code/renderergl2/tr_world.c",
+    "engine/code/renderergl2/tr_world_rust.c",
+    "engine/code/renderergl2/tr_world_rust.h"
+  ],
+  "expires": "2027-06-30",
+  "provisional_since": "372f8c18ce09",
+  "commands": [
+    [
+      "{python}",
+      "check.py",
+      "--dist",
+      "{dist}",
+      "--out",
+      "{out}"
+    ]
+  ],
+  "sweep_commands": [
+    [
+      "{python}",
+      "check.py",
+      "--dist",
+      "{dist}",
+      "--out",
+      "{out}",
+      "--negative-test"
+    ]
+  ]
+}

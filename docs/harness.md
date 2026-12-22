@@ -64,11 +64,13 @@ compared with a golden recorded **once** from the frozen all-C engine
 committed `harness/corpus/goldens.lock`; the files live in the gitignored
 gate cache. `python3 -m loop corpus record` (operator) records every
 session twice from the reference, refuses if the two differ, and writes
-the lock. More sessions (bot match, CTF, lifecycle, network schedule,
-scenes, synthetic VMs) are planned to fold the browser checks below
-into channels of a few boots (loop/gate-redesign-plan.md, section 4).
+the lock. Sessions S2-S8 (bot match, CTF, lifecycle, network schedule, scenes,
+synthetic VMs) fold the checks below into channels of a few boots.
+Corpus scenarios are law: they run on every attempt, and no new
+per-layer evals are added beside them. A per-module differential
+check is provisional, scoped to its module, and expires (below).
 
-## Slice oracles (deterministic checks)
+## Slice checks (deterministic checks)
 
 The seeded demo exercises only part of the engine. A green comparison
 says nothing about code it never reaches, or whose output it never
@@ -96,46 +98,60 @@ traps, so the ledger matches exactly, while the player hears nothing.
 Any slice whose output is tapped upstream of the code being replaced
 has this problem.
 
-So every behavior slice brings its own oracle for what the demo does
-not exercise:
+So a behavior slice whose output the corpus cannot observe brings
+its own provisional check for what the corpus does not exercise
+(extending a corpus scenario is preferred when it can observe the
+output):
 
 - It observes the output of the replaced code, not its input. For
   sound that means mixed samples, not trap calls.
 - Expected results come from the C implementation, recorded before it
   is removed.
 - It is shown to fail on a stub that does nothing. By convention one
-  command in `oracle.json` (in `"sweep_commands"`, see below) passes
+  command in `check.json` (in `"sweep_commands"`, see below) passes
   `--negative-test` to the check's script, which then injects a fault
   and fails unless it is caught, and the check's `README.md` describes
   it. `tools/check-rust-guardrails.py` requires this.
-- It lives in `harness/oracles/<slice>/`. No game assets.
-- It has an `oracle.json` with the commands the gate runs, in order, in
-  the check's directory. All must exit 0:
+- It lives in `harness/checks/<slice>/`. No game assets.
+- It has a `check.json` with its scope, lifecycle, and the commands
+  the gate runs, in order, in the check's directory. All must exit 0:
 
   ```json
-  {"commands": [["{python}", "check.py", "--dist", "{dist}", "--out", "{out}"]],
+  {"paths": ["rust/render/", "binder/src/sight.rs"],
+   "expires": "2027-06-30",
+   "provisional_since": "<commit that introduced the check>",
+   "commands": [["{python}", "check.py", "--dist", "{dist}", "--out", "{out}"]],
    "sweep_commands": [["{python}", "check.py", "--dist", "{dist}", "--out", "{out}",
                        "--negative-test"]]}
   ```
 
-  `"commands"` run on every attempt: keep them to what tests the
-  candidate (no negative test, no second run for determinism: browser
-  checks take `--single-run`). `"sweep_commands"` prove the check
-  itself (negative test, determinism re-run, extra variants): the gate
-  runs them in the attempt that adds the check, then they belong to the
-  periodic sweep (loop/gate-redesign-plan.md, section 6).
+  `"paths"` scopes the check: after the merge, `"commands"` run only
+  when a candidate diff touches one of those repo-relative prefixes
+  (matched at a `/` or `.` boundary) or the check itself. A check
+  never runs on every attempt; the corpus does. Keep `"commands"` to
+  what tests the candidate (no negative test, no second run for
+  determinism: browser checks take `--single-run`).
+  `"sweep_commands"` prove the check itself (negative test,
+  determinism re-run, extra variants): the gate runs them in the
+  attempt that adds the check, then they belong to the periodic
+  sweep, which runs every check regardless of scope.
+  `"expires"` is the date by which the check is retired into a corpus
+  session or renewed by an operator; sanity fails an expired check,
+  and a new check without `"paths"` and `"expires"` is rejected at
+  admission. `"provisional_since"` records its age.
 
   `{python}` is the harness Python, `{dist}` the candidate's build with
   the harness pack, `{out}` a scratch directory. The gate runs a copy of
-  the oracle from the baseline commit, with the candidate's `engine/`,
+  the check from the baseline commit, with the candidate's `engine/`,
   `web/`, `rust/`, and `binder/` linked beside it, so paths relative to
-  the oracle's own file reach the candidate's sources.
+  the check's own file reach the candidate's sources.
 
-Name the oracle in the `oracle` field of `task.json`, or say why the
-demo is enough. The gate runs every merged oracle against every
-candidate, and any oracle the candidate adds. A merged oracle is gate
+Name the check in the `check` field of `task.json`, or say why the
+corpus is enough. The gate runs the corpus against every candidate,
+the merged checks whose `paths` the diff touches, and any check the
+candidate adds. A merged check is gate
 code: an attempt cannot change it without `--allow-gate-changes`. The
-gate checks that an oracle passes, not that it is a good one, so the
+gate checks that a check passes, not that it is a good one, so the
 attempt still has to show that it fails on a stub.
 
 ## Running
@@ -227,13 +243,13 @@ Remaining nondeterminism (not yet pinned):
 - Float ordering across compilers/architectures, hash iteration
   order, and uninitialized reads: same-build runs are identical;
   cross-build equivalence relies on the tolerance diff, by design.
-- Live play: `harness/oracles/bot-match/` pins a live match with bots and a
+- Live play: `harness/checks/bot-match/` pins a live match with bots and a
   scripted player, and records every usercmd. Replaying recorded usercmds
   into a server, and a schedule of late or lost packets, do not exist yet.
 
 ## Live bot match
 
-`harness/oracles/bot-match/` plays two minutes with server, bots and client and
+`harness/checks/bot-match/` plays two minutes with server, bots and client and
 writes the ledger in `engine/code/server/sv_harness.c` (`+set harness_match
 <ticks>`, off in normal play). What is pinned and recorded, and what the four
 injected faults show, is in its README. Hashes in that ledger are for finding
@@ -242,7 +258,7 @@ match it is compared with has only values, within tolerance.
 
 ## Renderer scenes
 
-`harness/oracles/renderer-scenes/` draws fixed scenes through `refexport_t`, the
+`harness/checks/renderer-scenes/` draws fixed scenes through `refexport_t`, the
 interface at which the renderer will be replaced (`+set harness_scene <file>`,
 read by `engine/code/client/cl_harness.c`, off in normal play). The scenes, and
 a map with fog, portals, sky, deforms and terrain, are computed at run time.

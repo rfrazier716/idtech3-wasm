@@ -1,0 +1,23 @@
+{
+  "note": "commands: retired to corpus session S7 scenes (harness/corpus/corpus.toml), judged per attempt against the t0 golden. sweep_commands: periodic sweep and the attempt that adds or changes this check (negative test, determinism re-run).",
+  "paths": [
+    "rust/render/",
+    "engine/code/renderergl2/",
+    "engine/code/client/cl_harness.c"
+  ],
+  "expires": "2027-06-30",
+  "provisional_since": "b9b7f5bc46a3",
+  "corpus_session": "scenes",
+  "commands": [],
+  "sweep_commands": [
+    [
+      "{python}",
+      "check.py",
+      "--dist",
+      "{dist}",
+      "--out",
+      "{out}",
+      "--negative-test"
+    ]
+  ]
+}

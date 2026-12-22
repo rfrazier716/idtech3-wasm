@@ -1,5 +1,5 @@
 //! Size and tags of models. The numbers are compared with C in
-//! harness/oracles/model-tags; here are the rules, one by one.
+//! harness/checks/model-tags; here are the rules, one by one.
 use formats::model::{Error, Model, Placement};
 use render::Rig;
 

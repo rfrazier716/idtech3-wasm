@@ -30,7 +30,7 @@ python3 -m unittest discover loop/tests -v
 ```
 
 `run-once` flags: `--no-push`, `--skip-build`, `--skip-smoke`,
-`--skip-seeded`, `--skip-oracles`, `--skip-measure`, `--allow-gate-changes`,
+`--skip-seeded`, `--skip-checks`, `--skip-measure`, `--allow-gate-changes`,
 `--samples N` (progress is only measured at the baseline's sample
 count, 10), `--override-limits` (see "Limits"). `resume` accepts the same evaluation/push flags plus
 `--attempt ID`, `--rerun-agent`, and `--abort`. Defaults in
@@ -243,7 +243,7 @@ python3 -m loop resume --attempt <id> --abort        # abort mid-agent with no w
 
 Redesign: `loop/gate-redesign-plan.md`; what is implemented and the
 measured replays: `loop/gate-redesign-report.md`. "Check" below means
-a deterministic check (`harness/oracles/<slice>/`, still called oracles
+a deterministic check (`harness/checks/<slice>/`, still called checks
 in paths and step names).
 
 **Admission** (before the gate): an attempt whose diff is empty (only
@@ -258,7 +258,7 @@ Then, in order, stop at first failure, every step recorded in the DB:
 1. **sanity** — the baseline's `tools/sanity.py --baseline <sha>` on
    the candidate tree (`evaluation.sanity`, default on): forbidden
    paths, asset guard, rust guardrails, fmt/check/clippy/test, Python
-   syntax, oracle specs. Failing it is an **admission rejection**
+   syntax, check specs. Failing it is an **admission rejection**
    (`failure_class` `admission_rejected`, summary outcome
    `admission_rejected`): nothing below runs, and the pipeline queues a
    rescue job whose hint carries the failure list. Agents run the same
@@ -283,17 +283,23 @@ Then, in order, stop at first failure, every step recorded in the DB:
    infrastructure. Changing the corpus is an operator decision:
    bump `corpus_version`, `python3 -m loop corpus record`, commit
    the lock. Nothing re-records goldens from a Rust build.
-5. **oracles** — every merged check runs the `"commands"` of its
-   `oracle.json` (per attempt: no negative test, no determinism
-   re-run), except a check retired into a corpus session
-   (`"corpus_session"` set, `"commands": []`), which step 4 already
-   judges; a check the candidate adds runs `"commands"` and then
-   `"sweep_commands"` (its negative test), once, and cannot claim a
-   corpus session. `evaluation.check_slots` (2) checks at a time,
+5. **checks** — corpus scenarios (step 4) are law and run every
+   attempt; a merged per-module check runs the `"commands"` of its
+   `check.json` only when the candidate diff touches its declared
+   `"paths"` or the check itself (no negative test, no determinism
+   re-run; a legacy spec with no `"paths"` always runs), except a
+   check retired into a corpus session (`"corpus_session"` set,
+   `"commands": []`), which step 4 already judges. Scoped-out checks
+   are listed in the step output. A check the candidate adds always
+   runs `"commands"` and then `"sweep_commands"` (its negative
+   test), once, cannot claim a corpus session, and must declare
+   `"paths"` and `"expires"` (sanity enforces both, plus
+   `"provisional_since"`; an expired check fails sanity until it is
+   retired into the corpus or renewed). `evaluation.check_slots` (2) checks at a time,
    longest first (last wall times in
    `loop/.gate-cache/check-times.json`), no new one after a failure.
-   Full per-check logs: `loop/logs/oracles-<attempt>/<check>.log`.
-   `--skip-oracles` turns the step off.
+   Full per-check logs: `loop/logs/checks-<attempt>/<check>.log`.
+   `--skip-checks` turns the step off.
 
 Legacy steps, used when `evaluation.corpus` is false (and by the loop's
 own tests): **smoke**, **seeded-compare** (main's build, built before
@@ -302,7 +308,8 @@ every attempt into `loop/.baseline-dist/`, vs the candidate) and
 attempt).
 
 `sweep_commands` (negative tests, determinism re-runs, the bot-match
-variants left out per attempt) run in the sweep lane
+variants left out per attempt) run in the sweep lane, which runs
+every check regardless of `"paths"` scoping,
 (`python3 -m loop sweep`, also run by the pipeline when idle),
 together with the corpus twice; `sweep.slots` sessions/checks at a
 time. A check retired into the corpus keeps its `sweep_commands`, so
@@ -328,7 +335,7 @@ change must keep it green.
 - A diff touching `harness/`, `loop/`, `tools/profile.py`, or
   `tools/check-no-assets.sh` fails. Otherwise a looser gate could merge
   and judge the next candidate. Exceptions: new slice directories in
-  `harness/oracles/` (a merged oracle may not be changed or deleted),
+  `harness/checks/` (a merged check may not be changed or deleted),
   `loop/attempts/`, and the two READMEs.
 - `--allow-gate-changes` (on `run-once`, `resume`, and `evaluate`) lets an
   operator run an attempt that is supposed to change the gate. The

@@ -16,7 +16,7 @@ crates (itertools etc.) are fine, don't reinvent, but every
 dependency must earn its size/complexity. Assets are user-supplied
 or fetched separately, never bundled. Wasm size budget
 (`rust/guardrails.toml`) is a loose ceiling until Phase 9, not a
-per-attempt constraint: harness hooks ship in the build the oracles
+per-attempt constraint: harness hooks ship in the build the checks
 play, so growth from corpus expansion is not bloat signal. Do not
 spend attempt effort shrinking code to fit it or bump it per hook;
 flag in the summary if you approach the ceiling. Principle and status:
@@ -112,26 +112,26 @@ emcc/em++ scoped to the engine configure.
 | Profile build (PGO counters) -> `dist-profile/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build-profile.sh` |
 | Measure executed-instruction progress | `.venv/bin/python tools/profile.py run --repeat 2 --samples 10` |
 | Freeze/rebaseline progress baseline (deliberate) | `.venv/bin/python tools/profile.py run --samples 10 --freeze-baseline` |
-| QVM runtime: Rust against the C interpreter (fix-plan 4.1) | `.venv/bin/python harness/oracles/qvm-runtime/check.py --negative-test` |
-| Snapshot codec: Rust against msg.c and huffman.c (fix-plan 4.2) | `.venv/bin/python harness/oracles/snapshot-codec/check.py --negative-test` |
-| Sound: Rust against the C software mixer (fix-plan 5.3) | `.venv/bin/python harness/oracles/sound/check.py --negative-test` |
-| Material scripts: Rust against tr_shader.c (fix-plan 6.1) | `.venv/bin/python harness/oracles/material-scripts/check.py --negative-test` |
-| Impact marks: Rust against tr_marks.c (fix-plan 6.2) | `.venv/bin/python harness/oracles/impact-marks/check.py --negative-test` |
-| Light sampling: Rust against tr_light.c (fix-plan 6.3) | `.venv/bin/python harness/oracles/light-grid/check.py --negative-test` |
-| Model tags and bounds: Rust against tr_model.c (fix-plan 6.4) | `.venv/bin/python harness/oracles/model-tags/check.py --negative-test` |
-| Picture files: Rust against tr_image_*.c and puff.c (fix-plan 6.5) | `.venv/bin/python harness/oracles/image-files/check.py --negative-test` |
-| Material definitions: Rust (not in the product yet) against ParseShader in tr_shader.c (fix-plan 6.6) | `.venv/bin/python harness/oracles/material-parse/check.py --negative-test` |
-| Material catalog & compilation: Rust (not in the product yet) against tr_shader.c (fix-plan 6.8) | `.venv/bin/python harness/oracles/material-catalog/check.py --negative-test` |
-| World visibility: Rust against R_MarkLeaves/R_RecursiveWorldNode in tr_world.c (fix-plan 6.9) | `.venv/bin/python harness/oracles/world-visibility/check.py --negative-test` |
-| Door and platform visibility: Rust against R_AddWorldSurface/R_AddBrushModelSurfaces in tr_world.c (fix-plan 6.9) | `.venv/bin/python harness/oracles/door-visibility/check.py --negative-test` |
-| Skeletal model culling: MDR and IQM through the Rust model cull against tr_animation.c/tr_model_iqm.c (fix-plan 6.10) | `.venv/bin/python harness/oracles/skeletal-culling/check.py --negative-test` |
-| Model level of detail: Rust against R_ComputeLOD in tr_mesh.c (fix-plan 6.x) | `.venv/bin/python harness/oracles/model-detail/check.py --negative-test` |
-| Live bot match: same seed twice, golden match, four faults | `.venv/bin/python harness/oracles/bot-match/check.py --negative-test` |
-| More bot matches: `oa_shouse` and seed 4242, skills 1 and 5, goldens, eight faults | `.venv/bin/python harness/oracles/bot-match-maps/check.py --negative-test` |
-| Server lifecycle: mid-match restart, intermission, map change, kick, vote, spectator follow, `sv_fps 30` multi-tick, goldens, 16 faults | `.venv/bin/python harness/oracles/server-lifecycle/check.py --negative-test` |
-| CTF team match: `g_gametype 4` on `oa_ctf2`, teams, flag carry/drop/return/capture, `CS_SCORES1/2`, golden, 16 faults | `.venv/bin/python harness/oracles/ctf-match/check.py --negative-test` |
-| Network schedule: loss, delay, reorder, duplicates, prediction misses, six faults | `.venv/bin/python harness/oracles/network-schedule/check.py --negative-test` |
-| Renderer scenes: fixed cameras twice, golden pictures, 18 faults (`--baseline-dist DIR` compares in full size) | `.venv/bin/python harness/oracles/renderer-scenes/check.py --negative-test` |
+| QVM runtime: Rust against the C interpreter (fix-plan 4.1) | `.venv/bin/python harness/checks/qvm-runtime/check.py --negative-test` |
+| Snapshot codec: Rust against msg.c and huffman.c (fix-plan 4.2) | `.venv/bin/python harness/checks/snapshot-codec/check.py --negative-test` |
+| Sound: Rust against the C software mixer (fix-plan 5.3) | `.venv/bin/python harness/checks/sound/check.py --negative-test` |
+| Material scripts: Rust against tr_shader.c (fix-plan 6.1) | `.venv/bin/python harness/checks/material-scripts/check.py --negative-test` |
+| Impact marks: Rust against tr_marks.c (fix-plan 6.2) | `.venv/bin/python harness/checks/impact-marks/check.py --negative-test` |
+| Light sampling: Rust against tr_light.c (fix-plan 6.3) | `.venv/bin/python harness/checks/light-grid/check.py --negative-test` |
+| Model tags and bounds: Rust against tr_model.c (fix-plan 6.4) | `.venv/bin/python harness/checks/model-tags/check.py --negative-test` |
+| Picture files: Rust against tr_image_*.c and puff.c (fix-plan 6.5) | `.venv/bin/python harness/checks/image-files/check.py --negative-test` |
+| Material definitions: Rust (not in the product yet) against ParseShader in tr_shader.c (fix-plan 6.6) | `.venv/bin/python harness/checks/material-parse/check.py --negative-test` |
+| Material catalog & compilation: Rust (not in the product yet) against tr_shader.c (fix-plan 6.8) | `.venv/bin/python harness/checks/material-catalog/check.py --negative-test` |
+| World visibility: Rust against R_MarkLeaves/R_RecursiveWorldNode in tr_world.c (fix-plan 6.9) | `.venv/bin/python harness/checks/world-visibility/check.py --negative-test` |
+| Door and platform visibility: Rust against R_AddWorldSurface/R_AddBrushModelSurfaces in tr_world.c (fix-plan 6.9) | `.venv/bin/python harness/checks/door-visibility/check.py --negative-test` |
+| Skeletal model culling: MDR and IQM through the Rust model cull against tr_animation.c/tr_model_iqm.c (fix-plan 6.10) | `.venv/bin/python harness/checks/skeletal-culling/check.py --negative-test` |
+| Model level of detail: Rust against R_ComputeLOD in tr_mesh.c (fix-plan 6.x) | `.venv/bin/python harness/checks/model-detail/check.py --negative-test` |
+| Live bot match: same seed twice, golden match, four faults | `.venv/bin/python harness/checks/bot-match/check.py --negative-test` |
+| More bot matches: `oa_shouse` and seed 4242, skills 1 and 5, goldens, eight faults | `.venv/bin/python harness/checks/bot-match-maps/check.py --negative-test` |
+| Server lifecycle: mid-match restart, intermission, map change, kick, vote, spectator follow, `sv_fps 30` multi-tick, goldens, 16 faults | `.venv/bin/python harness/checks/server-lifecycle/check.py --negative-test` |
+| CTF team match: `g_gametype 4` on `oa_ctf2`, teams, flag carry/drop/return/capture, `CS_SCORES1/2`, golden, 16 faults | `.venv/bin/python harness/checks/ctf-match/check.py --negative-test` |
+| Network schedule: loss, delay, reorder, duplicates, prediction misses, six faults | `.venv/bin/python harness/checks/network-schedule/check.py --negative-test` |
+| Renderer scenes: fixed cameras twice, golden pictures, 18 faults (`--baseline-dist DIR` compares in full size) | `.venv/bin/python harness/checks/renderer-scenes/check.py --negative-test` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 
 `--demo` takes a demo name in the loaded pack (default
@@ -171,16 +171,19 @@ nondeterminism: `docs/harness.md`.
   extend to efficient performance without bloat (avoid ECS/enum
   traps where plain structs are better).
 - Replaced C is done when the product no longer links it; the source
-  stays as oracle. Renderer: built in slices, one cutover, sole
+  stays as the reference. Renderer: built in slices, one cutover, sole
   exception to incremental substitution.
 - The C Wasm build is the reference, not desktop Q3 (`OP_CVFI` rounds;
   keep it). VoIP/Mumble/AVI are ported later, not dropped.
 - Thin binder only; no reaching into C globals. Validate each
   substitution (ledger + goldens + playable) before the next.
   Quirks are behavior. Every phase ends playable.
-- Each slice brings its own oracle for paths the seeded demo does not
-  exercise (server/game QVM, bots, prediction, sound implementation),
-  in `harness/oracles/<slice>/`. See `docs/harness.md`.
+- Corpus scenarios are law and run every attempt; no new per-layer
+  evals beside them. A slice whose output the corpus cannot observe
+  brings a provisional check in `harness/checks/<slice>/`, scoped by
+  `paths` in its `check.json` to diffs touching its module, with an
+  `expires` date to retire it into the corpus or renew it. See
+  `docs/harness.md`.
 
 ## Rules
 

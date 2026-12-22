@@ -82,8 +82,9 @@ def main(argv=None) -> int:
                                        "fixed corpus (harness/corpus/)")
     co.add_argument("action", choices=("record", "verify"))
     for p in (r, e, rs, gr):
-        p.add_argument("--skip-oracles", action="store_true",
-                       help="do not run the slice oracles")
+        p.add_argument("--skip-checks", "--skip-oracles",
+                       action="store_true", dest="skip_checks",
+                       help="do not run the slice checks")
         p.add_argument("--skip-sanity", action="store_true",
                        help="do not run the sanity admission step")
         p.add_argument("--skip-measure", action="store_true",
@@ -266,8 +267,8 @@ def _apply_eval_flags(cfg, args):
         ev["smoke"] = False
     if getattr(args, "skip_seeded", False):
         ev["seeded_compare"] = False
-    if getattr(args, "skip_oracles", False):
-        ev["oracles"] = False
+    if getattr(args, "skip_checks", False):
+        ev["checks"] = False
     if getattr(args, "skip_sanity", False):
         ev["sanity"] = False
     if getattr(args, "skip_measure", False):

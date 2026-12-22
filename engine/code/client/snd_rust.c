@@ -52,7 +52,7 @@ typedef struct {
 static bg_track_t	bg_track;
 static char			bg_loop_name[MAX_QPATH];
 
-/* Oracle inspection hooks (not called in normal play). */
+/* Check inspection hooks (not called in normal play). */
 idt3_snd_engine_t *S_Rust_GetEngine( void ) {
 	return snd_engine;
 }

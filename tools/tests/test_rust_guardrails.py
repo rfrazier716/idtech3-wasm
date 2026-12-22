@@ -58,10 +58,10 @@ FILES = {
         '#[unsafe(no_mangle)]\npub extern "C" fn probe() {}\n',
     "binder/seams.toml": SEAM,
     "binder/retired.toml": "",
-    "harness/oracles/qvm-opcodes/oracle.json":
+    "harness/checks/qvm-opcodes/check.json":
         '{"commands": [["{python}", "check.py", "--negative-test"]]}',
-    "harness/oracles/qvm-opcodes/check.py": '"--negative-test"',
-    "harness/oracles/qvm-opcodes/README.md": "Negative test: a stub fails.",
+    "harness/checks/qvm-opcodes/check.py": '"--negative-test"',
+    "harness/checks/qvm-opcodes/README.md": "Negative test: a stub fails.",
 }
 
 
@@ -125,7 +125,7 @@ class RealTree(unittest.TestCase):
         for check in (g.check_dependency_direction, g.check_no_std, g.check_forbid_unsafe,
                       g.check_no_globals, g.check_ffi_in_place, g.check_dependencies_approved,
                       g.check_no_banned_crates,
-                      g.check_oracles_have_teeth, g.check_manifests):
+                      g.check_checks_have_teeth, g.check_manifests):
             with self.subTest(check.__name__):
                 self.assertEqual(check(repo)[0], [])
 
@@ -404,36 +404,36 @@ class DependenciesApproved(Fixture):
                 self.rejected("libm does not come from crates.io", self.CHECK)
 
 
-class OraclesHaveTeeth(Fixture):
-    CHECK = staticmethod(g.check_oracles_have_teeth)
+class ChecksHaveTeeth(Fixture):
+    CHECK = staticmethod(g.check_checks_have_teeth)
     GOOD = {"commands": [["{python}", "check.py", "--negative-test"]]}
 
-    def oracle(self, manifest=GOOD, script='"--negative-test"', readme="Negative test: x"):
-        d = "harness/oracles/new/"
-        self.write(d + "oracle.json", json.dumps(manifest))
+    def check(self, manifest=GOOD, script='"--negative-test"', readme="Negative test: x"):
+        d = "harness/checks/new/"
+        self.write(d + "check.json", json.dumps(manifest))
         self.write(d + "check.py", script)
         self.write(d + "README.md", readme)
 
-    def test_good_oracle(self):
+    def test_good_check(self):
         self.ok(self.CHECK)
-        self.oracle()
+        self.check()
         self.ok(self.CHECK)
 
     def test_rejects(self):
-        self.oracle(manifest={})
-        self.rejected("new: no usable oracle.json", self.CHECK)
-        self.oracle(manifest={"commands": [["{python}", "check.py"]]})
-        self.rejected("new: no command in oracle.json runs", self.CHECK)
-        self.oracle(script="pass")
+        self.check(manifest={})
+        self.rejected("new: no usable check.json", self.CHECK)
+        self.check(manifest={"commands": [["{python}", "check.py"]]})
+        self.rejected("new: no command in check.json runs", self.CHECK)
+        self.check(script="pass")
         self.rejected("new: check.py does not implement", self.CHECK)
-        self.oracle(readme="An oracle.")
+        self.check(readme="A check.")
         self.rejected("new: README.md does not document", self.CHECK)
-        (self.root / "harness/oracles/new/oracle.json").unlink()
-        self.rejected("new: no usable oracle.json", self.CHECK)
+        (self.root / "harness/checks/new/check.json").unlink()
+        self.rejected("new: no usable check.json", self.CHECK)
 
-    def test_no_oracles_at_all(self):
-        shutil.rmtree(self.root / "harness/oracles")
-        self.rejected("has no oracles", self.CHECK)
+    def test_no_checks_at_all(self):
+        shutil.rmtree(self.root / "harness/checks")
+        self.rejected("has no checks", self.CHECK)
 
 
 RETIRED = """
@@ -441,7 +441,7 @@ RETIRED = """
 symbol = "VM_CallInterpreted"
 source = "engine/code/qcommon/vm_interpreted.c"
 slice = "4.1"
-oracle = "qvm-opcodes"
+check = "qvm-opcodes"
 """
 RETIRED_FILE = RETIRED.replace('symbol = "VM_CallInterpreted"\n', "")
 
@@ -468,7 +468,7 @@ class Manifests(Fixture):
     def test_bad_retired(self):
         for old, new, pattern in (
                 ('slice = "4.1"\n', "", "wrong set of fields"),
-                ('"qvm-opcodes"', '"nope"', "no oracle 'nope'"),
+                ('"qvm-opcodes"', '"nope"', "no check 'nope'"),
                 ("engine/code/qcommon/vm_interpreted.c", "vm.c", "must be a C file")):
             with self.subTest(pattern):
                 self.setUp()

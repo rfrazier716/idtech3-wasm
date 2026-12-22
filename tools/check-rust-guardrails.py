@@ -438,27 +438,31 @@ def check_no_banned_crates(repo: Repo):
     return errors, f"{len(banned)} patterns, {len(locks)} lock files"
 
 
-def check_oracles_have_teeth(repo: Repo):
+def check_checks_have_teeth(repo: Repo):
     """By convention a deterministic check proves itself under
     --negative-test, where it injects a fault and fails unless the fault is
-    caught. The gate runs "commands" of oracle.json on every attempt and
-    "sweep_commands" in the sweep and when the check is added or changed;
+    caught. The gate runs "commands" of check.json when the diff
+    touches the check's declared "paths", and "sweep_commands" in
+    the sweep and when the check is added or changed;
     this checks that one of them includes that run."""
-    base, errors = repo.root / "harness/oracles", []
+    base, errors = repo.root / "harness/checks", []
+    spec_name = "check.json"
+    if not base.is_dir():  # pre-rename tree replayed under this gate
+        base, spec_name = repo.root / "harness/oracles", "oracle.json"
     dirs = [d for d in sorted(base.glob("*")) if d.is_dir() and d.name != "__pycache__"]
     if not dirs:
-        errors.append("harness/oracles has no oracles")
+        errors.append("harness/checks has no checks")
     for d in dirs:
         try:
-            spec = json.loads((d / "oracle.json").read_text())
+            spec = json.loads((d / spec_name).read_text())
             commands = spec["commands"] + spec.get("sweep_commands", [])
             negative = [c for c in commands if "--negative-test" in c]
             scripts = [a for c in negative for a in c if a.endswith(".py")]
         except (OSError, ValueError, KeyError, TypeError) as e:
-            errors.append(f"{d.name}: no usable oracle.json ({type(e).__name__}: {e})")
+            errors.append(f"{d.name}: no usable {spec_name} ({type(e).__name__}: {e})")
             continue
         if not scripts:
-            errors.append(f"{d.name}: no command in oracle.json runs a script "
+            errors.append(f"{d.name}: no command in {spec_name} runs a script "
                           "with --negative-test")
         for s in scripts:
             if not (d / s).is_file() or "--negative-test" not in (d / s).read_text():
@@ -490,16 +494,22 @@ def check_manifests(repo: Repo):
     retired = repo.toml_list("binder/retired.toml", "retired")
     for r in retired:
         name = r.get("symbol", r.get("source", "?"))
-        if set(r) | {"symbol"} != {"symbol", "source", "slice", "oracle"}:
+        if "check" not in r and "oracle" in r:  # pre-rename tree
+            r = dict(r)
+            r["check"] = r.pop("oracle")
+        if set(r) | {"symbol"} != {"symbol", "source", "slice", "check"}:
             errors.append(f"retired {name}: wrong set of fields")
             continue
         if not re.fullmatch(r"engine/.+\.c", r["source"]):
             errors.append(f"retired {name}: source must be a C file in engine/")
         if not r["slice"]:
             errors.append(f"retired {name}: slice must not be empty")
-        if not r["oracle"] or not (repo.root / "harness/oracles" / r["oracle"]
-                                   / "oracle.json").is_file():
-            errors.append(f"retired {name}: no oracle {r['oracle']!r}")
+        if not r["check"] or not (
+                (repo.root / "harness/checks" / r["check"]
+                 / "check.json").is_file()
+                or (repo.root / "harness/oracles" / r["check"]
+                    / "oracle.json").is_file()):
+            errors.append(f"retired {name}: no check {r['check']!r}")
     return errors, f"{len(seams)} seams, {len(retired)} retired"
 
 
@@ -749,7 +759,7 @@ def main(argv=None) -> int:
             ("FFI stays in place", check_ffi_in_place, repo),
             ("dependencies approved", check_dependencies_approved, repo),
             ("no banned crates", check_no_banned_crates, repo),
-            ("oracles have teeth", check_oracles_have_teeth, repo),
+            ("checks have teeth", check_checks_have_teeth, repo),
             ("binder manifests", check_manifests, repo),
         ])
     wasm = args.wasm or root / "dist/ioquake3.wasm"

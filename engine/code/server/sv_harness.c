@@ -1,5 +1,5 @@
 /*
- * idtech3-wasm: live-match ledger for harness/oracles/bot-match.
+ * idtech3-wasm: live-match ledger for harness/checks/bot-match.
  *
  * Off unless +set harness_match <ticks>. Then every server tick writes one
  * JSON line to harness_match_out, with the events since the last tick before
@@ -14,7 +14,7 @@
  * With harness_net, sv_net_harness.c adds its own lines (pkt, net).
  *
  * Line types: meta, bot (handle -> client), cmd, goal, move, weapon, sound,
- * tick, snap, summary. See harness/oracles/bot-match/README.md.
+ * tick, snap, summary. See harness/checks/bot-match/README.md.
  */
 #include "server.h"
 #include "../qcommon/vm_local.h"

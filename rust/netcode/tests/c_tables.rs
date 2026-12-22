@@ -1,5 +1,5 @@
 //! The C sources are the spec: the field tables must match msg.c. That the
-//! words are right is checked by `harness/oracles/snapshot-codec`.
+//! words are right is checked by `harness/checks/snapshot-codec`.
 use netcode::{Coding, Field, entity, player};
 
 const MSG_C: &str = include_str!("../../../engine/code/qcommon/msg.c");

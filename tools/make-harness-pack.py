@@ -49,7 +49,7 @@ def read(idx, name: str) -> bytes | None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--map", action="append", dest="maps",
-                    help="map to include (repeatable); default aggressor + oa_shouse (demo088-test1 map) + oa_ctf2 (CTF oracle)")
+                    help="map to include (repeatable); default aggressor + oa_shouse (demo088-test1 map) + oa_ctf2 (CTF check)")
     ap.add_argument("--baseoa", default=str(ROOT / "dist" / "baseoa"))
     ap.add_argument("--out", default=str(ROOT / "dist" / "baseoa" / "harness.pk3"))
     args = ap.parse_args()

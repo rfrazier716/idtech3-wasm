@@ -1,7 +1,7 @@
 /*
  * idtech3-wasm: AUTO-GENERATED FILE — DO NOT EDIT BY HAND.
- * Source of truth: harness/oracles/qvm-traps/trap_signatures.json
- * Regenerate: python3 harness/oracles/qvm-traps/gen_trap_table.py
+ * Source of truth: harness/checks/qvm-traps/trap_signatures.json
+ * Regenerate: python3 harness/checks/qvm-traps/gen_trap_table.py
  */
 #ifndef VM_TRAP_TABLE_H
 #define VM_TRAP_TABLE_H

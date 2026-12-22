@@ -1,5 +1,5 @@
 //! Reading definitions: what packs depend on although it looks like a mistake.
-//! harness/oracles/material-parse compares everything with C.
+//! harness/checks/material-parse compares everything with C.
 use render::material::*;
 use render::{Definition, Outcome, Settings, Surroundings};
 

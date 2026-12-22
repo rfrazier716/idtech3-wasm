@@ -60,7 +60,7 @@ A crate is created **with its first slice, not before**. Planned:
 | `host-web` | Wasm imports and exports; the only product target |
 | `host-native` | Headless runner for tests |
 
-`tools/oracle`, the differential test runner, is never shipped and no
+`tools/check`, the differential test runner, is never shipped and no
 product crate depends on it.
 
 ## Dependency direction
@@ -80,7 +80,7 @@ qvm, netcode -> abi
   and `runtime` passes the bytes to `collision`, which never learns what a
   filesystem is.
 - Every crate is `#![no_std]` plus `alloc`, except `runtime`, the hosts,
-  `binder`, and `tools/oracle`. Clocks, files, and threads are then
+  `binder`, and `tools/check`. Clocks, files, and threads are then
   unavailable rather than merely discouraged.
 - Every crate is `#![forbid(unsafe_code)]`, except `binder` and `host-web`.
 

@@ -79,7 +79,7 @@ static void R_JPGOutputMessage(j_common_ptr cinfo)
 }
 
 // idtech3-wasm: the product decodes in rust/formats (tr_image_rust.c); this
-// one is the reference, built by harness/oracles/image-jpeg.
+// one is the reference, built by harness/checks/image-jpeg.
 #ifdef IDT3_C_JPEG_DECODER
 void R_LoadJPG(const char *filename, unsigned char **pic, int *width, int *height)
 {

@@ -11,7 +11,7 @@ and compares it with the golden. Exit 0 = equivalent.
 
 Thin drivers on the existing scenario code, not rewrites: S1 on
 harness/smoke.py + harness/playback.py, S2-S8 on the deterministic
-checks under harness/oracles/ (their scenario, coverage assertions and
+checks under harness/checks/ (their scenario, coverage assertions and
 comparison rules are theirs). A check that owns a golden payload takes
 --golden-dir: record runs it with --write-golden into the golden dir,
 run compares against that dir instead of the check's own committed
@@ -33,9 +33,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HARNESS = HERE.parent
-ORACLES = HARNESS / "oracles"
+CHECKS = HARNESS / "checks"
+if not CHECKS.is_dir():  # pre-rename trusted checkout
+    CHECKS = HARNESS / "oracles"
 
-# session -> [(oracle dir, extra args, golden files it must produce,
+# session -> [(check dir, extra args, golden files it must produce,
 #              single-run)] for the golden-payload/summary checks.
 # S2's qvm-traps game transcript is a separate step (below): it has no
 # --golden-dir mode, its summary is extracted here.
@@ -67,7 +69,7 @@ def _call(script: Path, *args) -> int:
     return subprocess.call(cmd)
 
 
-def _check_step(oracle: str, extra: list, dist: Path, scratch: Path,
+def _check_step(check: str, extra: list, dist: Path, scratch: Path,
                 golden_dir: Path, single_run: bool, record: bool) -> int:
     scratch.mkdir(parents=True, exist_ok=True)
     args = ["--dist", dist, "--out", scratch, "--golden-dir", golden_dir]
@@ -75,7 +77,7 @@ def _check_step(oracle: str, extra: list, dist: Path, scratch: Path,
         args.append("--write-golden")
     if single_run:
         args.append("--single-run")
-    return _call(ORACLES / oracle / "check.py", *(args + extra))
+    return _call(CHECKS / check / "check.py", *(args + extra))
 
 
 def traps_summary(transcript: Path) -> dict:
@@ -86,7 +88,7 @@ def traps_summary(transcript: Path) -> dict:
     --repeat 2 still proves determinism on one build). Names come from
     the trap signature table next to record.py.
     """
-    table = json.loads((ORACLES / "qvm-traps" /
+    table = json.loads((CHECKS / "qvm-traps" /
                         "trap_signatures.json").read_text())
     mod = table["modules"]["game"]
     trap_name = {t["id"]: t["name"] for t in mod["traps"]}
@@ -122,7 +124,7 @@ def _traps_step(dist: Path, scratch: Path) -> int:
     coverage assertions (exports seen, host writes, reentrant traps,
     no unpredicted writes)."""
     scratch.mkdir(parents=True, exist_ok=True)
-    return _call(ORACLES / "qvm-traps" / "record.py",
+    return _call(CHECKS / "qvm-traps" / "record.py",
                  "--scenario", "game", "--debug",
                  "--dist", dist, "--out", scratch)
 
@@ -140,18 +142,18 @@ def record_session(session: str, spec: dict, dist: Path, out: Path) -> int:
     scratch_root = out / "_run"
     code = 0
     try:
-        for oracle, extra, goldens, single in CHECK_STEPS[session]:
-            code = _check_step(oracle, extra, dist, scratch_root / oracle,
+        for check, extra, goldens, single in CHECK_STEPS[session]:
+            code = _check_step(check, extra, dist, scratch_root / check,
                                out, single, record=True)
             if code != 0:
-                print(f"{session}: recording {oracle} FAIL")
+                print(f"{session}: recording {check} FAIL")
                 return code
             missing = [g for g in goldens if not (out / g).is_file()]
             if missing:
                 # Some checks skip writing on coverage errors without
                 # failing themselves; a golden dir missing files must
                 # never be locked.
-                print(f"{session}: {oracle} wrote no {missing}",
+                print(f"{session}: {check} wrote no {missing}",
                       file=sys.stderr)
                 return 1
         if session == "ffa":
@@ -196,14 +198,14 @@ def run_session(session: str, spec: dict, dist: Path, golden: Path,
         return code
 
     out.mkdir(parents=True, exist_ok=True)
-    for oracle, extra, goldens, single in CHECK_STEPS[session]:
+    for check, extra, goldens, single in CHECK_STEPS[session]:
         missing = [g for g in goldens if not (golden / g).is_file()]
         if missing:
             print(f"no golden {missing} in {golden}", file=sys.stderr)
             return 2
-        code = _check_step(oracle, extra, dist, out / oracle, golden,
+        code = _check_step(check, extra, dist, out / check, golden,
                            single, record=False)
-        print(f"{session} {oracle} vs locked golden: "
+        print(f"{session} {check} vs locked golden: "
               f"{'pass' if code == 0 else 'FAIL'}")
         if code != 0:
             return code

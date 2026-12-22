@@ -12,8 +12,8 @@ an admission rejection: the candidate bounces back to the agent with this
 list and never consumes an evaluation.
 
 Checks: forbidden-paths, check-no-assets, rust-guardrails (includes the
-oracle negative-test documentation rule), cargo-fmt, cargo-check,
-cargo-clippy, cargo-test, python-syntax, oracle-specs.
+check negative-test documentation rule), cargo-fmt, cargo-check,
+cargo-clippy, cargo-test, python-syntax, check-specs.
 
 Needs no emsdk. Tools must not import loop/, so the forbidden-path
 constants below duplicate loop/evaluate.py's.
@@ -118,7 +118,7 @@ def c_guardrails(ctx):
                       "source", "--root", str(ctx.root)], ctx.root, 300)
     return [] if code == 0 else [
         f"rust-guardrails: {out[-1500:]}\n    fix: see rust/README.md and "
-        "docs/fix-plan.md 3.4; an oracle's README.md must document its "
+        "docs/fix-plan.md 3.4; a check's README.md must document its "
         "--negative-test"]
 
 
@@ -178,30 +178,82 @@ def c_python(ctx):
     return bad
 
 
-def c_oracles(ctx):
+def c_checks(ctx):
+    """Every check spec declares its scope and lifecycle.
+
+    Corpus scenarios are law and run every attempt; a per-module
+    differential check is provisional: "paths" scopes it to diffs
+    touching its module, "expires" is the date to retire it into the
+    corpus or renew it, "provisional_since" records the commit that
+    introduced it (its age). A spec without them would run on every
+    attempt forever, which is no longer added. A tree with only the
+    pre-rename harness/oracles/ (a replayed old candidate) is judged
+    by the legacy rules: spec present, commands or corpus session."""
+    import datetime
     import json
-    base, bad = ctx.root / "harness" / "oracles", []
-    for d in sorted(base.glob("*")) if base.is_dir() else []:
-        if not d.is_dir() or d.name == "__pycache__":
-            continue
-        try:
-            spec = json.loads((d / "oracle.json").read_text())
-            if not spec.get("commands"):
-                # Retired into a corpus session: empty commands is the
-                # point, but the sweep must still carry its negative
-                # tests, or nothing checks the check.
-                session = spec.get("corpus_session")
-                if not (isinstance(session, str) and session):
-                    bad.append(f"{d.name}: oracle.json has empty "
-                               "'commands' and no 'corpus_session'")
-                elif not spec.get("sweep_commands"):
-                    bad.append(f"{d.name}: corpus check (session "
-                               f"{session}) has empty 'sweep_commands'")
-        except (OSError, ValueError) as e:
-            bad.append(f"{d.name}: no usable oracle.json ({e}); every "
-                       "oracle needs one")
-        if not (d / "README.md").is_file():
-            bad.append(f"{d.name}: README.md missing")
+    bad = []
+    bases = [(ctx.root / "harness" / "checks", "check.json", True)]
+    legacy = ctx.root / "harness" / "oracles"
+    if legacy.is_dir():
+        # Legacy specs are scoped too once checks/ exists; alone, they
+        # are an old tree replayed under this gate.
+        bases.append((legacy, "oracle.json", bases[0][0].is_dir()))
+    for base, spec_name, scoped in bases:
+        for d in sorted(base.glob("*")) if base.is_dir() else []:
+            if not d.is_dir() or d.name == "__pycache__":
+                continue
+            try:
+                spec = json.loads((d / spec_name).read_text())
+                if not isinstance(spec, dict):
+                    raise ValueError("spec must be a JSON object")
+                if not spec.get("commands"):
+                    # Retired into a corpus session: empty commands is
+                    # the point, but the sweep must still carry its
+                    # negative tests, or nothing checks the check.
+                    session = spec.get("corpus_session")
+                    if not (isinstance(session, str) and session):
+                        bad.append(f"{d.name}: {spec_name} has empty "
+                                   "'commands' and no 'corpus_session'")
+                    elif not spec.get("sweep_commands"):
+                        bad.append(f"{d.name}: corpus check (session "
+                                   f"{session}) has empty "
+                                   "'sweep_commands'")
+                if scoped:
+                    paths = spec.get("paths")
+                    if not (isinstance(paths, list) and paths and all(
+                            isinstance(x, str) and x
+                            and not x.startswith("/") for x in paths)):
+                        bad.append(
+                            f"{d.name}: {spec_name} needs \"paths\": a "
+                            "non-empty list of repo-relative module "
+                            "prefixes scoping when it runs (no new "
+                            "every-attempt checks; corpus scenarios "
+                            "are law)")
+                    expires = spec.get("expires")
+                    try:
+                        expiry = datetime.date.fromisoformat(expires)
+                    except (TypeError, ValueError):
+                        bad.append(f"{d.name}: {spec_name} needs "
+                                   "\"expires\": an ISO date to retire "
+                                   "it into the corpus or renew it")
+                    else:
+                        if expiry < datetime.date.today():
+                            bad.append(
+                                f"{d.name}: check expired {expires}; "
+                                "retire it into a corpus session or "
+                                "renew \"expires\" as an operator "
+                                "change")
+                    if not (isinstance(spec.get("provisional_since"),
+                                       str)
+                            and spec["provisional_since"]):
+                        bad.append(f"{d.name}: {spec_name} needs "
+                                   "\"provisional_since\": the commit "
+                                   "that introduced the check")
+            except (OSError, ValueError) as e:
+                bad.append(f"{d.name}: no usable {spec_name} ({e}); "
+                           "every check needs one")
+            if not (d / "README.md").is_file():
+                bad.append(f"{d.name}: README.md missing")
     return bad
 
 
@@ -214,7 +266,7 @@ CHECKS = [
     ("cargo-clippy", c_clippy, False),
     ("cargo-test", c_test, False),
     ("python-syntax", c_python, True),
-    ("oracle-specs", c_oracles, True),
+    ("check-specs", c_checks, True),
 ]
 
 

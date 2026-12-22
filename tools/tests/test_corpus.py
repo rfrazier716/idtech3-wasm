@@ -291,11 +291,11 @@ class DiffSummarizerTest(unittest.TestCase):
                       "seeded-00060.jpg", lines[1])
 
     def test_semantic_difference_from_output(self):
-        output = ("$ harness/oracles/bot-match/check.py --dist dist\n"
+        output = ("$ harness/checks/bot-match/check.py --dist dist\n"
                   "golden match: DIFFERENT .milestones[2].players[0]"
                   ".origin[1]: 12.5 != 13.5\n"
                   "FAIL: not the golden match: .milestones[2]...\n"
-                  "BOT MATCH ORACLE: FAIL\n")
+                  "BOT MATCH CHECK: FAIL\n")
         lines = corpus.summarize_diff("ffa", self.golden, self.out,
                                       output)
         self.assertEqual(len(lines), 1)
@@ -303,7 +303,7 @@ class DiffSummarizerTest(unittest.TestCase):
                       ".milestones[2].players[0].origin[1]", lines[0])
 
     def test_netsched_summary_difference_from_output(self):
-        output = ("$ harness/oracles/network-schedule/check.py\n"
+        output = ("$ harness/checks/network-schedule/check.py\n"
                   "summary golden: DIFFERENT .stats.drainedTick: "
                   "343 != 350\n")
         lines = corpus.summarize_diff("netsched", self.golden,
@@ -312,7 +312,7 @@ class DiffSummarizerTest(unittest.TestCase):
         self.assertIn(".stats.drainedTick: 343 != 350", lines[0])
 
     def test_synthvm_summary_dict_from_output(self):
-        output = ("$ harness/oracles/qvm-opcodes/check.py --dist d\n"
+        output = ("$ harness/checks/qvm-opcodes/check.py --dist d\n"
                   "  FAIL: not the summary golden: "
                   "{'counts': {'binary': 46, 'cvfi': 49}, "
                   "'results_sha256': 'aaa'} != "
@@ -339,9 +339,9 @@ class DiffSummarizerTest(unittest.TestCase):
     def test_output_only_fallback_is_labelled(self):
         lines = corpus.summarize_diff(
             "ctf", self.golden, self.out,
-            "coverage: no flag captures\nCTF ORACLE: FAIL\n")
+            "coverage: no flag captures\nCTF CHECK: FAIL\n")
         self.assertIn("output only", lines[0])
-        self.assertIn("CTF ORACLE: FAIL", lines[1])
+        self.assertIn("CTF CHECK: FAIL", lines[1])
 
 
 class RunPoolTest(CorpusTreeTest):
@@ -355,7 +355,7 @@ class RunPoolTest(CorpusTreeTest):
             log.parent.mkdir(parents=True, exist_ok=True)
             if session == "ffa":
                 log.write_text(
-                    "$ harness/oracles/bot-match/check.py\n"
+                    "$ harness/checks/bot-match/check.py\n"
                     "golden match: DIFFERENT .seed: 1337 != 42\n")
                 return 1
             log.write_text("pass\n")

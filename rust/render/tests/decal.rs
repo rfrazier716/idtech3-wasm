@@ -1,5 +1,5 @@
 //! Impact marks on small maps. The exact numbers are compared with C by
-//! harness/oracles/impact-marks.
+//! harness/checks/impact-marks.
 
 use formats::bsp::{Bsp, Lump};
 use render::{MarkedWorld, Plane, Projection, Room, Shape, Unusable, Vec3};

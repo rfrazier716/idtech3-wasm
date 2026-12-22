@@ -218,8 +218,8 @@ LOOSE_PLAYBACK = STUB_PLAYBACK.replace("TOLERANCE = 1.0",
                                        "TOLERANCE = 1e9")
 
 
-# Checks the candidate's tree and build, as a slice oracle does.
-STUB_ORACLE = '''\
+# Checks the candidate's tree and build, as a slice check does.
+STUB_CHECK = '''\
 import os
 import sys
 from pathlib import Path
@@ -229,7 +229,10 @@ sound = (root / "engine" / "sound").read_text()
 built = (Path(sys.argv[1]) / "ioquake3.wasm").exists()
 sys.exit(0 if sound == "boom" and built else 1)
 '''
-ORACLE_SPEC = json.dumps({"commands": [["{python}", "run.py", "{dist}"]]})
+CHECK_SPEC = json.dumps({
+    "paths": ["engine/sound"], "expires": "2099-01-01",
+    "provisional_since": "test",
+    "commands": [["{python}", "run.py", "{dist}"]]})
 
 
 class GateIntegrityTest(TempRepo):
@@ -310,31 +313,31 @@ class GateIntegrityTest(TempRepo):
             ["git", "mv", "harness/playback.py", "moved.py"])
         self.assertEqual(outcome, "eval_failed")
 
-    def add_oracle(self):
-        """Merge an oracle: the engine's 'sound' must be 'boom'."""
+    def add_check(self):
+        """Merge a check: the engine's 'sound' must be 'boom'."""
         outcome, steps = self.attempt({
-            "engine/sound": "boom", "harness/oracles/mixer/run.py":
-            STUB_ORACLE, "harness/oracles/mixer/oracle.json": ORACLE_SPEC})
-        self.assertEqual((outcome, steps["oracles"]), ("merged", "pass"))
+            "engine/sound": "boom", "harness/checks/mixer/run.py":
+            STUB_CHECK, "harness/checks/mixer/check.json": CHECK_SPEC})
+        self.assertEqual((outcome, steps["checks"]), ("merged", "pass"))
 
-    def test_merged_oracle_judges_later_candidates(self):
-        self.add_oracle()
+    def test_merged_check_judges_later_candidates(self):
+        self.add_check()
         outcome, steps = self.attempt({"engine/value": "0.1"})
-        self.assertEqual((outcome, steps["oracles"]), ("merged", "pass"))
+        self.assertEqual((outcome, steps["checks"]), ("merged", "pass"))
         # The demo comparison cannot see this one: the silent mixer.
         outcome, steps = self.attempt({"engine/sound": ""})
         self.assertEqual(steps["seeded-compare"], "pass")
-        self.assertEqual(steps["oracles"], "fail")
+        self.assertEqual(steps["checks"], "fail")
         self.assertEqual(outcome, "eval_failed")
 
-    def test_weakened_oracle_still_fails(self):
-        self.add_oracle()
-        run = "harness/oracles/mixer/run.py"
-        spec = "harness/oracles/mixer/oracle.json"
+    def test_weakened_check_still_fails(self):
+        self.add_check()
+        run = "harness/checks/mixer/run.py"
+        spec = "harness/checks/mixer/check.json"
         always_ok = json.dumps({"commands": [["true"]]})
         for weakened in ({run: "x = 1\n"}, {spec: always_ok},
-                         # Would shadow the stdlib in the oracle.
-                         {"harness/oracles/mixer/os.py": "x = 1\n"}):
+                         # Would shadow the stdlib in the check.
+                         {"harness/checks/mixer/os.py": "x = 1\n"}):
             files = {"engine/sound": "", **weakened}
             outcome, steps = self.attempt(files)
             self.assertEqual(steps["gate-integrity"], "fail")
@@ -342,31 +345,31 @@ class GateIntegrityTest(TempRepo):
             # With the operator's override the baseline's copy still judges.
             outcome, steps = self.attempt(files, allow_gate_changes=True)
             self.assertEqual(steps["gate-integrity"], "pass")
-            self.assertEqual(steps["oracles"], "fail")
+            self.assertEqual(steps["checks"], "fail")
             self.assertEqual(outcome, "eval_failed")
             # Weakening alone would let the next candidate through.
             outcome, _ = self.attempt(weakened)
             self.assertEqual(outcome, "eval_failed")
 
-    def test_deleted_oracle_still_fails(self):
-        self.add_oracle()
-        command = ["sh", "-c", "git rm -rq harness/oracles/mixer; "
+    def test_deleted_check_still_fails(self):
+        self.add_check()
+        command = ["sh", "-c", "git rm -rq harness/checks/mixer; "
                    "printf '' > engine/sound"]
         outcome, steps = self.run_agent(command)
         self.assertEqual(steps["gate-integrity"], "fail")
         outcome, steps = self.run_agent(command, allow_gate_changes=True)
-        self.assertEqual(steps["oracles"], "fail")
+        self.assertEqual(steps["checks"], "fail")
         self.assertEqual(outcome, "eval_failed")
 
-    def test_new_oracle_must_run_and_pass(self):
-        run = "harness/oracles/vm/run.py"
-        spec = "harness/oracles/vm/oracle.json"
+    def test_new_check_must_run_and_pass(self):
+        run = "harness/checks/vm/run.py"
+        spec = "harness/checks/vm/check.json"
         for files in ({run: "x = 1\n"},
                       {run: "x = 1\n", spec: '{"commands": []}'},
-                      {run: "raise SystemExit(1)\n", spec: ORACLE_SPEC}):
+                      {run: "raise SystemExit(1)\n", spec: CHECK_SPEC}):
             outcome, steps = self.attempt(files)
             self.assertEqual(steps["gate-integrity"], "pass")
-            self.assertEqual(steps["oracles"], "fail")
+            self.assertEqual(steps["checks"], "fail")
             self.assertEqual(outcome, "eval_failed")
 
     def test_drift_fails_against_reference(self):
@@ -1389,7 +1392,7 @@ class ResumeStateMachineTest(ResumeCrashFixture):
         db.close()
         steps = [e["step"] for e in detail["evaluations"]]
         self.assertEqual(steps,
-                         ["sanity", "gate-integrity", "oracles"])
+                         ["sanity", "gate-integrity", "checks"])
         self.assertTrue(all(e["status"] == "pass"
                             for e in detail["evaluations"]))
         self.assertEqual(prog_count, 1)
@@ -1924,13 +1927,15 @@ class CorpusGateTest(GateIntegrityTest):
     test_rejected_build_is_not_the_next_baseline = None
     test_tampered_snapshot_fails = None
     test_resume_evaluating_rebuilds_baseline_and_catches_tampering = None
-    test_merged_oracle_judges_later_candidates = None
+    test_merged_check_judges_later_candidates = None
 
 
 class CheckSpecTest(GateIntegrityTest):
     """Per-attempt commands vs sweep_commands (negative tests)."""
 
     SPEC = json.dumps({
+        "paths": ["engine/"], "expires": "2099-01-01",
+        "provisional_since": "test",
         "commands": [["{python}", "run.py", "{dist}"]],
         "sweep_commands": [["{python}", "neg.py"]]})
     NEG = ("import pathlib, os\n"
@@ -1942,25 +1947,25 @@ class CheckSpecTest(GateIntegrityTest):
         marker = self.tmp / "loop" / "logs" / "negative-ran"
         outcome, steps = self.attempt({
             "engine/sound": "boom",
-            "harness/oracles/mixer/run.py": STUB_ORACLE,
-            "harness/oracles/mixer/neg.py": self.NEG,
-            "harness/oracles/mixer/oracle.json": self.SPEC})
-        self.assertEqual((outcome, steps["oracles"]), ("merged", "pass"))
+            "harness/checks/mixer/run.py": STUB_CHECK,
+            "harness/checks/mixer/neg.py": self.NEG,
+            "harness/checks/mixer/check.json": self.SPEC})
+        self.assertEqual((outcome, steps["checks"]), ("merged", "pass"))
         # neg.py ran from the trusted copy, whose parents[3] is loop/.gate
         ran = list((self.tmp / "loop").rglob("negative-ran"))
         self.assertTrue(ran)
         for f in ran:
             f.unlink()
         outcome, steps = self.attempt({"engine/value": "0.1"})
-        self.assertEqual((outcome, steps["oracles"]), ("merged", "pass"))
+        self.assertEqual((outcome, steps["checks"]), ("merged", "pass"))
         self.assertEqual(list((self.tmp / "loop").rglob("negative-ran")), [])
         self.assertFalse(marker.exists())
 
     def test_sweep_commands_alone_do_not_make_a_check(self):
-        from loop.gate import oracle_commands
+        from loop.gate import check_commands
         with self.assertRaises(ValueError):
-            oracle_commands(json.dumps({"sweep_commands": [["x"]]}))
-        self.assertEqual(oracle_commands(json.dumps(
+            check_commands(json.dumps({"sweep_commands": [["x"]]}))
+        self.assertEqual(check_commands(json.dumps(
             {"commands": [["x"]]}), "sweep_commands"), [])
 
 
@@ -2015,79 +2020,140 @@ class CorpusSessionsTest(TempRepo):
         self.assertEqual(_corpus_order(names, {"scenes": 9999})[0],
                          "scenes")
 
-    def _oracle(self, name, spec):
-        d = self.tmp / "harness/oracles" / name
+    def _check(self, name, spec):
+        d = self.tmp / "harness/checks" / name
         d.mkdir(parents=True)
-        (d / "oracle.json").write_text(json.dumps(spec))
+        (d / "check.json").write_text(json.dumps(spec))
 
     def _commit(self, msg):
         git(self.tmp, "add", "-A")
         git(self.tmp, "commit", "-m", msg)
         return git(self.tmp, "rev-parse", "HEAD").stdout.strip()
 
-    CORPUS_SPEC = {"corpus_session": "ffa", "commands": [],
+    CORPUS_SPEC = {"paths": ["engine/"], "expires": "2099-01-01",
+                   "provisional_since": "test",
+                   "corpus_session": "ffa", "commands": [],
                    "sweep_commands": [["{python}", "check.py",
                                        "--negative-test"]]}
-    NORMAL_SPEC = {"commands": [["{python}", "check.py"]],
+    NORMAL_SPEC = {"paths": ["rust/render/"], "expires": "2099-01-01",
+                   "provisional_since": "test",
+                   "commands": [["{python}", "check.py"]],
                    "sweep_commands": [["{python}", "check.py",
                                        "--negative-test"]]}
 
     def test_empty_commands_only_for_corpus_checks(self):
-        from loop.gate import oracle_commands
+        from loop.gate import check_commands
         self.assertEqual(
-            oracle_commands(json.dumps(self.CORPUS_SPEC)), [])
+            check_commands(json.dumps(self.CORPUS_SPEC)), [])
         with self.assertRaises(ValueError):
-            oracle_commands(json.dumps({"commands": []}))
+            check_commands(json.dumps({"commands": []}))
         with self.assertRaises(ValueError):
-            oracle_commands(json.dumps(
+            check_commands(json.dumps(
                 {"corpus_session": "", "commands": []}))
         with self.assertRaises(ValueError):
-            oracle_commands(json.dumps(
+            check_commands(json.dumps(
                 {"corpus_session": "ffa"}))  # commands must be explicit
 
     def test_merged_corpus_check_skipped_normal_kept(self):
-        from loop.gate import load_oracles
-        self._oracle("retired", self.CORPUS_SPEC)
-        self._oracle("normal", self.NORMAL_SPEC)
-        baseline = self._commit("oracles")
+        from loop.gate import load_checks
+        self._check("retired", self.CORPUS_SPEC)
+        self._check("normal", self.NORMAL_SPEC)
+        baseline = self._commit("checks")
         self.assertEqual(
-            load_oracles(self.tmp, baseline, self.tmp),
-            [("normal", self.NORMAL_SPEC["commands"])])
+            load_checks(self.tmp, baseline, self.tmp,
+                        changed=["rust/render/src/world.rs"]),
+            ([("normal", self.NORMAL_SPEC["commands"],
+               "harness/checks/normal")], []))
 
     def test_added_check_runs_commands_and_sweep(self):
-        from loop.gate import load_oracles
+        from loop.gate import load_checks
         baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
-        self._oracle("new", self.NORMAL_SPEC)
-        self._commit("new oracle")
+        self._check("new", self.NORMAL_SPEC)
+        self._commit("new check")
         self.assertEqual(
-            load_oracles(self.tmp, baseline, self.tmp),
-            [("new", self.NORMAL_SPEC["commands"]
-              + self.NORMAL_SPEC["sweep_commands"])])
+            load_checks(self.tmp, baseline, self.tmp),
+            ([("new", self.NORMAL_SPEC["commands"]
+               + self.NORMAL_SPEC["sweep_commands"],
+               "harness/checks/new")], []))
 
     def test_added_check_cannot_claim_corpus_session(self):
-        from loop.gate import load_oracles
+        from loop.gate import load_checks
         baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
-        self._oracle("sneaky", self.CORPUS_SPEC)
-        self._commit("sneaky oracle")
+        self._check("sneaky", self.CORPUS_SPEC)
+        self._commit("sneaky check")
         with self.assertRaises(ValueError):
-            load_oracles(self.tmp, baseline, self.tmp)
+            load_checks(self.tmp, baseline, self.tmp)
 
     def test_sweep_checks_run_sweep_commands_of_corpus_check(self):
         from loop.sweep import sweep_checks
-        self._oracle("retired", self.CORPUS_SPEC)
-        self._oracle("normal", self.NORMAL_SPEC)
-        self._commit("oracles")
+        self._check("retired", self.CORPUS_SPEC)
+        self._check("normal", self.NORMAL_SPEC)
+        self._commit("checks")
         self.assertEqual(
-            dict(sweep_checks(self.tmp, self.tmp)),
+            {n: c for n, c, _ in sweep_checks(self.tmp, self.tmp)},
             {"retired": self.CORPUS_SPEC["sweep_commands"],
              "normal": self.NORMAL_SPEC["sweep_commands"]})
 
     def test_sweep_checks_refuse_check_with_no_commands(self):
         from loop.sweep import sweep_checks
-        self._oracle("empty", {"corpus_session": "ffa", "commands": []})
-        self._commit("empty oracle")
+        self._check("empty", {"corpus_session": "ffa", "commands": []})
+        self._commit("empty check")
         with self.assertRaises(ValueError):
             sweep_checks(self.tmp, self.tmp)
+
+    def test_merged_check_scoped_by_paths(self):
+        from loop.gate import check_applies, load_checks
+        self._check("world-visibility", self.NORMAL_SPEC)
+        baseline = self._commit("checks")
+        # Unrelated diff: scoped out, listed, not run.
+        selected, skipped = load_checks(
+            self.tmp, baseline, self.tmp,
+            changed=["rust/audio/src/lib.rs", "docs/plan.md"])
+        self.assertEqual((selected, skipped), ([], ["world-visibility"]))
+        # Module diff: runs. The check itself changing also runs it.
+        for changed in (["rust/render/src/world.rs"],
+                        ["harness/checks/world-visibility/check.py"]):
+            selected, skipped = load_checks(
+                self.tmp, baseline, self.tmp, changed=changed)
+            self.assertEqual([n for n, _, _ in selected],
+                             ["world-visibility"])
+            self.assertEqual(skipped, [])
+        # Prefix boundaries: material covers material.rs and material/,
+        # not materials.rs; no paths (legacy) always applies.
+        self.assertTrue(check_applies(
+            "m", ["rust/render/src/material"],
+            ["rust/render/src/material.rs"]))
+        self.assertTrue(check_applies(
+            "m", ["rust/render/src/material"],
+            ["rust/render/src/material/catalog.rs"]))
+        self.assertFalse(check_applies(
+            "m", ["rust/render/src/material"],
+            ["rust/render/src/materials.rs"]))
+        self.assertTrue(check_applies("m", None, ["docs/plan.md"]))
+
+    def test_added_check_must_declare_paths_and_expires(self):
+        from loop.gate import load_checks
+        baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        self._check("unscoped", {"commands": [["{python}", "check.py"]]})
+        self._commit("unscoped check")
+        with self.assertRaisesRegex(ValueError, "paths"):
+            load_checks(self.tmp, baseline, self.tmp)
+
+    def test_legacy_oracles_dir_still_loads(self):
+        # A pre-rename candidate replayed under this gate (gate-regress):
+        # harness/oracles/<slice>/oracle.json, no paths -> always runs.
+        from loop.gate import load_checks
+        d = self.tmp / "harness/oracles/old"
+        d.mkdir(parents=True)
+        (d / "oracle.json").write_text(json.dumps(
+            {"commands": [["{python}", "check.py"]]}))
+        baseline = self._commit("legacy checks")
+        selected, skipped = load_checks(
+            self.tmp, baseline, self.tmp, changed=["docs/plan.md"])
+        self.assertEqual(
+            selected,
+            [("old", [["{python}", "check.py"]], "harness/oracles/old")])
+        self.assertEqual(skipped, [])
 
 
 class PoolTest(unittest.TestCase):
@@ -2294,7 +2360,7 @@ class PipelineTest(TempRepo):
         self.assertEqual(detail["attempt"]["failure_class"],
                          "admission_rejected")
         self.assertEqual([e["step"] for e in detail["evaluations"]],
-                         ["sanity", "gate-integrity", "oracles"])
+                         ["sanity", "gate-integrity", "checks"])
         self.assertEqual([e["status"] for e in detail["evaluations"]],
                          ["fail", "skipped", "skipped"])
         hint = db.conn.execute("SELECT hint FROM jobs WHERE rescue_of=?",
@@ -2316,7 +2382,7 @@ class SanityStepTest(TempRepo):
         git(self.tmp, "add", "-A")
         git(self.tmp, "commit", "-m", "cand")
         cfg = self.cfg()
-        cfg["evaluation"].update(oracles=False, **ev)
+        cfg["evaluation"].update(checks=False, **ev)
         db = DB(self.tmp / "loop" / "loop.db")
         self.addCleanup(db.close)
         db.create_attempt("a1", db.start_run("t", baseline), "cand",

@@ -2,7 +2,7 @@
  * idtech3-wasm: QVM trap transcript recorder and debug guest-memory hash verifier.
  *
  * Driven by engine/code/qcommon/vm_trap_table.h (generated from the canonical
- * table harness/oracles/qvm-traps/trap_signatures.json).
+ * table harness/checks/qvm-traps/trap_signatures.json).
  *
  * Completely inactive unless +set harness_transcript <qagame|cgame|ui|all>
  * is passed on the command line.

@@ -6,7 +6,7 @@ Steps, in order, stop at first failure (rest recorded as skipped):
   sanity             the baseline's tools/sanity.py --baseline on the
                      candidate tree (evaluation.sanity): forbidden
                      paths, asset guard, rust guardrails, fmt/clippy/
-                     check/test, python syntax, oracle specs. A failure
+                     check/test, python syntax, check specs. A failure
                      here is an ADMISSION REJECTION, not an evaluation
                      failure: nothing below runs, and the pipeline
                      bounces the failure list back to the agent.
@@ -16,9 +16,12 @@ Steps, in order, stop at first failure (rest recorded as skipped):
   corpus             fixed corpus sessions (harness/corpus/) on the
                      candidate build, against locked goldens recorded once
                      from the frozen all-C reference (evaluation.corpus)
-  oracles            deterministic checks (harness/oracles/<slice>/):
-                     every merged one's per-attempt "commands", plus
-                     the "commands" and "sweep_commands" of any the
+  checks            deterministic checks (harness/checks/<slice>/):
+                     a merged one's per-attempt "commands" only when
+                     the diff touches its declared "paths" (corpus
+                     scenarios are law and always run; a check with
+                     no "paths" is legacy and always runs), plus the
+                     "commands" and "sweep_commands" of any the
                      candidate adds; evaluation.check_slots at a time
 
 Legacy steps, off once evaluation.corpus is on (kept for the side-by-
@@ -272,7 +275,7 @@ def prepare_manual(root: Path, baseline_sha: str, cfg: dict,
 def run_checks(root: Path, trusted: Path, checks, dist: Path,
                out_dir: Path, timeout: int, slots: int,
                stop_on_failure: bool = True, nice: int | None = None):
-    """Run deterministic checks [(name, commands)] from the trusted
+    """Run deterministic checks [(name, commands[, dir])] from the trusted
     checkout on `dist`, `slots` at a time, longest first. -> (exit code
     of the first failure or 0, summary text with failures last).
     Full logs: out_dir/<name>.log."""
@@ -282,7 +285,9 @@ def run_checks(root: Path, trusted: Path, checks, dist: Path,
         times = json.loads(times_file.read_text())
     except (OSError, ValueError):
         times = {}
-    specs = dict(checks)
+    specs = {c[0]: c[1] for c in checks}
+    dirs = {c[0]: (c[2] if len(c) > 2 else gate.CHECKS + c[0])
+            for c in checks}
     prefix = ["nice", "-n", str(nice)] if nice is not None else []
 
     def job(name):
@@ -293,7 +298,7 @@ def run_checks(root: Path, trusted: Path, checks, dist: Path,
             code = 0
             for command in specs[name]:
                 argv = prefix + [values.get(a, a) for a in command]
-                code, out, dur = _run(argv, trusted / gate.ORACLES / name,
+                code, out, dur = _run(argv, trusted / dirs[name],
                                       timeout)
                 log.append(f"== {name}: {' '.join(command)} -> exit "
                            f"{code} ({dur:.0f}s)\n{out}")
@@ -500,18 +505,36 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         return (failed[0][1] if failed else 0), \
             "\n".join(x for x in (head, body, tail) if x)
 
-    def s_oracles():
+    def s_checks():
         try:
-            oracles = gate.load_oracles(root, baseline_sha, trusted,
-                                        allow_gate, gate_sha)
+            checks, scoped_out = gate.load_checks(
+                root, baseline_sha, trusted, allow_gate, gate_sha)
         except ValueError as e:
-            return 2, f"cannot run the slice oracles: {e}"
-        if not oracles:
-            return 0, "no slice oracles"
+            return 2, f"cannot run the slice checks: {e}"
+        note = (f"scoped out (diff touches none of their paths): "
+                f"{', '.join(scoped_out)}\n" if scoped_out else "")
+        ages = []
+        for name, _commands, rel_dir in checks:
+            for spec_name in (gate.CHECK_SPEC, gate.LEGACY_CHECK_SPEC):
+                spec = trusted / rel_dir / spec_name
+                if spec.is_file():
+                    try:
+                        since = json.loads(
+                            spec.read_text()).get("provisional_since")
+                    except ValueError:
+                        since = None
+                    if since:
+                        ages.append(f"{name} (provisional since {since})")
+                    break
+        if ages:
+            note += "provisional checks running: " + ", ".join(ages) + "\n"
+        if not checks:
+            return 0, note + "no slice checks apply to this diff"
         stage_candidate()
-        return run_checks(root, trusted, oracles, candidate,
-                          log_dir / f"oracles-{attempt_id}", timeout,
-                          int(ev.get("check_slots", 1)))
+        code, out = run_checks(root, trusted, checks, candidate,
+                               log_dir / f"checks-{attempt_id}", timeout,
+                               int(ev.get("check_slots", 1)))
+        return code, note + out
 
     def measure_progress():
         code, out = build_engine(root, timeout, "tools/build-profile.sh")
@@ -536,8 +559,8 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         if ev.get("seeded_compare", True):
             step("seeded-compare", s_seeded)
             step("reference-compare", s_reference)
-    if ev.get("oracles", True):
-        step("oracles", s_oracles)
+    if ev.get("checks", ev.get("oracles", True)):
+        step("checks", s_checks)
 
     passed = True
     for name, fn in steps:

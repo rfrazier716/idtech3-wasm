@@ -534,7 +534,7 @@ def _output_diffs(session: str, output: str,
     lines, step = [], session
     for raw in output.splitlines():
         line = raw.strip()
-        m = re.search(r"oracles/([\w-]+)/\w+\.py", line)
+        m = re.search(r"(?:checks|oracles)/([\w-]+)/\w+\.py", line)
         if line.startswith("$") and m:
             step = m.group(1)
             continue

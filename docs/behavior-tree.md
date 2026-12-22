@@ -55,7 +55,7 @@ same globals, now in Rust, with none of the design benefit.
    the ledger replay, demo goldens, and smoke tests pass with the
    new implementation *and* the old one is no longer linked into the
    product, not when the new code compiles. The C stays in the tree
-   as the oracle; deleting it is later cleanup.
+   as the reference; deleting it is later cleanup.
    **One exception:** the renderer is built in slices but switched
    in a single cutover (section 8). No other behavior may do this.
 8. **Quirks are behavior.** Strafe-jumping, pmove rounding, trace
@@ -214,7 +214,7 @@ The numbers here are the order of work. The section numbers under
 | 2 | Snapshot codec, read and write | Low | Pure function; a demo is a recorded stream of its input, so it is the best-tested behavior we have |
 | 3 | Filesystem / pk3 | Low | Deterministic lookup semantics; no timing; unblocks lazy loading |
 | 4 | BSP collision / trace | Medium | Pure queries, testable offline; server, prediction, and bots depend on it. Float/epsilon quirks are gameplay-visible |
-| 5 | Sound | Medium | Output-only and blocks nothing, but the ledger sees requests, not sound; needs its own oracle |
+| 5 | Sound | Medium | Output-only and blocks nothing, but the ledger sees requests, not sound; needs its own check |
 | 6 | Renderer, built in slices, one cutover | High | Largest surface; perceptual equivalence only; shader-stage semantics are content-visible |
 | 7 | Server simulation host | High | Owns tick order and entity lifecycle glue around the game QVM; includes snapshot selection |
 | 8 | Client host, prediction, net channel | Highest | Timing-sensitive; errors are feel-visible; needs loss and latency tests |
@@ -290,7 +290,7 @@ The numbers here are the order of work. The section numbers under
   defined edge-case semantics (`OP_DIVI`/`OP_MODI`/`OP_DIVU`/
   `OP_MODU`, oversized shifts, `OP_CVFI`) are in
   [qvm-opcodes.md](qvm-opcodes.md) and verified by
-  `harness/oracles/qvm-opcodes/`.
+  `harness/checks/qvm-opcodes/`.
 - **Thin binder:** `enter(command, args) -> Exit` and
   `resume(trap_result) -> Exit`, where `Exit` is a trap request, a
   return value, or a fault. The VM suspends on every trap instead of
@@ -555,13 +555,13 @@ The numbers here are the order of work. The section numbers under
 
 1. Binder interface implemented in Rust; the C implementation is **no
    longer linked into the product**. It stays in the tree and in the
-   reference build as the oracle. Deleting it is later cleanup, not
+   reference build as the reference. Deleting it is later cleanup, not
    part of "done".
 2. Ledger replay green: trap traces exact where applicable,
    semantic state within tolerance, screenshots perceptually
    matching, at the 30-frame sample cadence. Paths the seeded demo
-   does not exercise are covered by the slice's own oracle
-   (harness.md, "Slice oracles").
+   does not exercise are covered by the slice's own check
+   (harness.md, "Slice checks").
 3. Demo goldens + map corpus + smoke tests green in CI, headless.
 4. Playable: a human can open the page and play a bot match.
 5. No assets committed; asset guard passes.

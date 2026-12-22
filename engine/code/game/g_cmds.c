@@ -192,7 +192,7 @@ Returns a player number for either a number or name string
 Returns -1 if invalid
 ==================
 */
-int ClientNumberFromString( gentity_t *to, char *s, qboolean checkNums, qboolean checkNames ) {
+int ClientNumberFromString( gentity_t *to, char *s, qboolea checkNums, qboolea checkNames ) {
 	gclient_t	*cl;
 	int			idnum;
 	char		cleanName[MAX_STRING_CHARS];

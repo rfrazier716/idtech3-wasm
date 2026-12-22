@@ -7,7 +7,7 @@
 //!
 //! Results are gameplay: jumps depend on the last bit of a fraction. So the
 //! order of operations, and where an intermediate value has 64 bits, follow
-//! the C engine. `harness/oracles/collision/` compares the two.
+//! the C engine. `harness/checks/collision/` compares the two.
 #![no_std]
 #![forbid(unsafe_code)]
 

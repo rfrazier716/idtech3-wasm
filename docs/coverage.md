@@ -25,7 +25,7 @@ Status:
 - **PARTIAL**: some of it, as the row says.
 - **UNKNOWN**: not exercised.
 
-Oracle names are directories in `harness/oracles/`. "Demo" is the seeded
+Check names are directories in `harness/checks/`. "Demo" is the seeded
 playback compare in the gate (`demo088-test1`).
 
 ## Simulation: server, game, bots
@@ -105,7 +105,7 @@ playback compare in the gate (`demo088-test1`).
 | Merging stages for GLSL (`CollapseStagesToGLSL`), `_n`/`_nh`/`_s` pictures, vertex attributes, fog pass, `r_vertexLight`, `r_mergeLightmaps`, `r_sunlightMode` | COMPARED, but **not in the product**: the Rust material compiler is not linked, the game uses C | `material-catalog`: pack scripts across 4 configurations + torture suites (13 sessions, 102,520 lines, 31 faults) | The product's own path, until the cutover; drawing |
 | Materials for pictures without a definition, fonts, `R_RemapShader`, sorting all materials, `shaderlist` | COMPARED, but **not in the product**: the Rust material catalog is not linked, the game uses C | `material-catalog`: implicit lighting modes, `RE_RegisterShader*`, `RE_RegisterShaderFromImage`, internal/external built-ins, `R_RemapShader`, draw sorting, `MAX_SHADERS`, `shaderlist` | The product's own path, until the cutover; `FixRenderCommandList` wiring in draw command list |
 | `tcMod` with a mistake, when an earlier material used the same slot | UNKNOWN in C: it shows what the earlier one had there | | Rust does nothing in that slot, on purpose (`material-parse/README.md`) |
-| Gloss from exponent or roughness, direction of the sun: the formulas | PARTIAL | `material-parse` and `material-catalog` evaluate them in the oracles | No renderer code does yet |
+| Gloss from exponent or roughness, direction of the sun: the formulas | PARTIAL | `material-parse` and `material-catalog` evaluate them in the checks | No renderer code does yet |
 | Stages: `tcMod`, `tcGen`, `rgbGen`, `alphaGen`, `alphaFunc`, blending, animation, culling | PARTIAL | `renderer-scenes`: 24 materials at two times | Other combinations; `lightingSpecular`, `detail`, `polygonOffset`, `videoMap` |
 | Fog | COMPARED | `renderer-scenes`: from above and from inside, with a model and blended surfaces, in a generated map | Overlapping volumes, a camera that crosses the surface, marks and lights in fog |
 | Mirrors, portals | COMPARED | `renderer-scenes`: mirror; portal still, turned, spinning, out of range | Two in one view, portals on moving models, the bobbing camera |
@@ -152,17 +152,17 @@ driver has not been tried.
 ## Next corpus slices, in order
 
 1. ~~**Network schedule.**~~ Done for loopback loss, delay, reorder, duplicate,
-   and prediction misses (`harness/oracles/network-schedule/`, using
+   and prediction misses (`harness/checks/network-schedule/`, using
    `sv_net_harness.c`). Fragments during impairment, reliable command overflow,
    timeouts, and rate limits stay `UNKNOWN` until 7.2.
 2. **More matches.** ~~`oa_shouse`, another seed, skills 1 and 5~~ done
-   (`harness/oracles/bot-match-maps/`); ~~CTF on `oa_ctf2` in the default
-   harness pack~~ done (`harness/oracles/ctf-match/`). Open: other team modes
+   (`harness/checks/bot-match-maps/`); ~~CTF on `oa_ctf2` in the default
+   harness pack~~ done (`harness/checks/ctf-match/`). Open: other team modes
    (TDM, tournament, OpenArena modes), Red-team capture / `capturelimit`, and
    bots on platforms or in lava. Before 7.1.
 3. **Server lifecycle.** ~~Map change, mid-match restart, kick, vote,
    intermission, spectator follow, `sv_fps 30` multi-tick frames~~ done
-   (`harness/oracles/server-lifecycle/`). Open: `reconnect` (blocked on
+   (`harness/checks/server-lifecycle/`). Open: `reconnect` (blocked on
    single-process listen server, needs a separate server process and remote
    client), multi-human/failed votes, several remote clients, time wrap,
    dedicated server. Before 7.1.

@@ -48,7 +48,7 @@ surfaceType_t	entitySurface = SF_ENTITY;
 R_CompareVert
 ================
 */
-qboolean R_CompareVert(srfVert_t * v1, srfVert_t * v2, qboolean checkST)
+qboolean R_CompareVert(srfVert_t * v1, srfVert_t * v2, qboolea checkST)
 {
 	int             i;
 
@@ -77,7 +77,7 @@ Lengyel, Eric. "Computing Tangent Space Basis Vectors for an Arbitrary Mesh". Te
 */
 #if defined( __wasm__ ) && !defined( IDT3_C_TANGENT )
 // idtech3-wasm: the picture axes of a triangle are rust/render's (render::picture_axes,
-// binder/src/tangent.rs). The C below stays as the reference (IDT3_C_TANGENT, harness/oracles/tangent-frame).
+// binder/src/tangent.rs). The C below stays as the reference (IDT3_C_TANGENT, harness/checks/tangent-frame).
 void idt3_rs_picture_axes( float *s, float *t, const float *a, const float *b, const float *c,
 	const float *ua, const float *ub, const float *uc );
 void R_CalcTexDirs(vec3_t sdir, vec3_t tdir, const vec3_t v1, const vec3_t v2,
@@ -211,7 +211,7 @@ qboolean R_CalcTangentVectors(srfVert_t * dv[3])
 }
 
 
-#if defined( IDT3_C_CULL ) || defined( IDT3_C_WORLD ) // idtech3-wasm: reference only; rust/render answers these (tr_cull_rust.h); the all-C world oracles build with IDT3_C_WORLD
+#if defined( IDT3_C_CULL ) || defined( IDT3_C_WORLD ) // idtech3-wasm: reference only; rust/render answers these (tr_cull_rust.h); the all-C world checks build with IDT3_C_WORLD
 /*
 =================
 R_CullLocalBox
@@ -1464,7 +1464,7 @@ DRAWSURF SORTING
 
 #if defined( __wasm__ ) && !defined( IDT3_C_ORDER )
 // idtech3-wasm: the order of drawing is rust/render's (binder/src/order.rs): by sort key, equal keys
-// keep their order. The radix sort below stays as the reference (IDT3_C_ORDER, harness/oracles/draw-order).
+// keep their order. The radix sort below stays as the reference (IDT3_C_ORDER, harness/checks/draw-order).
 void idt3_rs_draw_order( void *surfs, int count );
 static void R_RadixSort( drawSurf_t *source, int size )
 {

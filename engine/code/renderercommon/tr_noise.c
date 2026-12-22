@@ -24,7 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #if defined( __wasm__ ) && !defined( IDT3_C_NOISE )
 // idtech3-wasm: the product asks rust/render's noise field (binder/src/noise.rs).
-// The native oracle build (harness/oracles/noise-field) and IDT3_C_NOISE keep the C below as the reference.
+// The native check build (harness/checks/noise-field) and IDT3_C_NOISE keep the C below as the reference.
 #include <stdlib.h>
 
 typedef struct idt3_noise_s idt3_noise_t;

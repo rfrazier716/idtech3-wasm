@@ -33,8 +33,8 @@ Thresholds are proposals until measured.
    removal (last).
 5. **The current gate is too narrow to validate most slices.** It never
    runs the server, the game QVM, bots, prediction, or the sound
-   implementation. Each slice must bring its oracle with it.
-6. **Keep the C implementation as an oracle after substitution.** Remove
+   implementation. Each slice must bring its check with it.
+6. **Keep the C implementation as a check after substitution.** Remove
    it from the product build, not from the tree.
 
 ## 1. What validation exists today
@@ -114,7 +114,7 @@ rust/
   host-web/    Wasm imports and exports; the only product target
   host-native/ headless runner for tests
 binder/        transition-only FFI, Rust plus C shims; deleted at the end
-tools/oracle/  differential test runner; never shipped
+tools/check/  differential test runner; never shipped
 ```
 
 Create a crate only when its first slice lands. No empty scaffolding.
@@ -152,7 +152,7 @@ flowchart TD
 - Everything else goes through `runtime`. For example, `vfs` reads a
   file, `runtime` passes the bytes to `collision`. Collision never
   learns what a filesystem is.
-- All crates except `runtime`, the hosts, `binder`, and `tools/oracle`
+- All crates except `runtime`, the hosts, `binder`, and `tools/check`
   are `#![no_std]` plus `alloc`. Clocks, files, threads, environment
   variables, and randomized `HashMap` are then unavailable by
   construction, rather than by review.
@@ -233,10 +233,10 @@ namespaced, never change stock behavior, and arrive in Phase 3.
 
 ## 3. Strangler sequence
 
-A slice starts only when its oracle exists. "Oracle" here means a test
+A slice starts only when its check exists. "Check" here means a test
 that fails when the new implementation is deliberately broken.
 
-| Step | Slice | Lands in | Oracle required first |
+| Step | Slice | Lands in | Check required first |
 |---|---|---|---|
 | 0 | Virtual clock, frozen reference, gate fixes, toolchain spike | `harness/`, `binder` | Self-check still reports 0 differences |
 | 1 | QVM runtime | `qvm`, `abi` | Trap transcript replay; opcode tests |
@@ -455,7 +455,7 @@ therefore not "always smaller" but:
 
 **[DISAGREE]** with "C implementation deleted". Two costs: `engine/` is an
 upstream subtree, so deletions cause merge conflicts, and the C code is
-the oracle for later optimization. Instead:
+the check for later optimization. Instead:
 
 - the product build no longer compiles it;
 - CI checks the product's symbols to prove that;
@@ -481,7 +481,7 @@ go entirely.
 | Size does not creep | Product size against a committed budget |
 | Host imports stay explicit | Final Wasm import list matches an allowlist |
 | Gate is not self-modified | Gate code and tolerances come from the baseline revision |
-| Oracle has teeth | Each slice ships a seeded fault that its test catches |
+| Check has teeth | Each slice ships a seeded fault that its test catches |
 
 Start `qvm` fully safe. If bounds checks prove costly, allow `unsafe` in
 its memory module only, with the benchmark in the commit.
@@ -617,12 +617,12 @@ Do not write abstraction layers in anticipation of any of these.
 | Existing position | Proposed change | Reason |
 |---|---|---|
 | Tree: netcode is one unit, last | Split; codec goes second | Demos already test it directly |
-| Tree: sound (#3) before collision (#4) | Swap | Collision unblocks three later slices; sound lacks a real oracle |
+| Tree: sound (#3) before collision (#4) | Swap | Collision unblocks three later slices; sound lacks a real check |
 | Tree: botlib (#7) before server (#8) | Swap | Bots can only be tested against a server |
 | Tree: platform at #5 | Clock first, Emscripten last | The harness needs one; remaining C needs the other |
 | Tree: renderer substituted in slices | Build in slices, cut over once | Shared GL state is too costly |
 | Tree: entity storage is free | Only the engine-private part | Shared entities live in guest memory |
-| Tree: delete the C | Unlink it, keep it as oracle | Subtree merges; later optimization |
+| Tree: delete the C | Unlink it, keep it as the reference | Subtree merges; later optimization |
 | Tree: no cvar/command node | Add one, plus cinematics | Guest-visible and used everywhere |
 | plan.md: VM as a separate Wasm module | Static link | C server shares guest memory |
 | plan.md: renderer on `wgpu` | WebGL2 directly | Size and the zero-dependency goal |
@@ -648,7 +648,7 @@ Decisions for Ryan:
   content was written for truncation.
 - **Renderer:** is one cutover acceptable as the sole exception to
   incremental substitution? I recommend yes.
-- **C as oracle:** is "unlinked from the product" enough for "done"? I
+- **C as reference:** is "unlinked from the product" enough for "done"? I
   recommend yes.
 - **Scope:** VoIP, Mumble, and AVI capture are not QVM ABI. I recommend
   dropping them rather than porting them.

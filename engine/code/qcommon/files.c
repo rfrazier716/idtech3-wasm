@@ -33,7 +33,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "qcommon.h"
 // idtech3-wasm: lookup, pk3 files and pure servers are in rust/vfs. The C code
 // for them is still here as the reference; IDT3_C_VFS selects it. Only
-// harness/oracles/pk3-files defines that.
+// harness/checks/pk3-files defines that.
 #ifdef IDT3_C_VFS
 #include "unzip.h"
 #else
@@ -3944,7 +3944,7 @@ const char *FS_LoadedPakPureChecksums( void ) {
 FS_ReferencedPakChecksums
 
 Returns a space separated string containing the checksums of all referenced pk3 files.
-The server will send this to the clients so they can check which files should be auto-downloaded. 
+The server will send this to the clients so they ca check which files should be auto-downloaded. 
 =====================
 */
 const char *FS_ReferencedPakChecksums( void ) {
@@ -4018,7 +4018,7 @@ const char *FS_ReferencedPakPureChecksums( void ) {
 FS_ReferencedPakNames
 
 Returns a space separated string containing the names of all referenced pk3 files.
-The server will send this to the clients so they can check which files should be auto-downloaded. 
+The server will send this to the clients so they ca check which files should be auto-downloaded. 
 =====================
 */
 const char *FS_ReferencedPakNames( void ) {
