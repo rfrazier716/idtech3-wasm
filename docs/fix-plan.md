@@ -842,6 +842,10 @@ numbers come out; C still calls `R_AddDrawSurf`. No GL state is involved.
 - [x] An oracle that compares surface lists and bits against `tr_world.c`
       directly, including dynamic lights, player shadows, `r_lockpvs` and
       `r_showcluster`.
+- [x] Doors and platforms (brush models): `R_AddWorldSurface` and with it
+      `R_CullSurface`, `R_DlightSurface` and `R_PshadowSurface` (inlined into
+      it in the reference) have left the product; `tr_world_rust.c` defines
+      `R_AddBrushModelSurfaces` on top of `Map::select_door`.
 
 Evidence, 2026-12-22. Code: `rust/render/src/world.rs`, `binder/src/sight.rs`,
 `engine/code/renderergl2/tr_world_rust.c`. Checked through
@@ -849,8 +853,13 @@ Evidence, 2026-12-22. Code: `rust/render/src/world.rs`, `binder/src/sight.rs`,
 (55 of 55 golden pictures), the corpus sessions, and directly by
 [harness/oracles/world-visibility/](../harness/oracles/world-visibility/README.md):
 60,000 views on the 3 maps of the harness pack, 68,900 lines, 0 differences;
-a library that sees nothing and 26 faults caught. Limits: brush models are
-still culled by C's `R_AddWorldSurface`.
+a library that sees nothing and 26 faults caught. Doors and platforms
+(attempt `2026-12-22-claude-sonnet-4f6c07`) are checked by
+[harness/oracles/door-visibility/](../harness/oracles/door-visibility/README.md):
+3 maps, 20,000 views each, about 14,500 doors per run, 0 differences; a
+library that draws no doors and 10 of 15 faults caught. Limits: faults 1, 2,
+3, 6 and 8 of `door-visibility` (eye in world space, no turn, no move, far
+plane, `r_nocurves`) are not caught, too few random doors reach those tests.
 
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 

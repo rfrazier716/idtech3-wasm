@@ -214,23 +214,23 @@ symbol = "R_inPVS"
 slice = "6 inPVS (view PVS)"
 oracle = "view-pvs"
 
-[[retired]]
-source = "engine/code/renderergl2/tr_world.c"
-symbol = "R_MarkLeaves"
-slice = "6.9 World visibility"
-oracle = "renderer-scenes"
-
+# R_MarkLeaves and R_ClusterPVS left the product too, but the reference
+# inlines them into R_AddWorldSurfaces, so its map has no symbol for them.
 [[retired]]
 source = "engine/code/renderergl2/tr_world.c"
 symbol = "R_RecursiveWorldNode"
 slice = "6.9 World visibility"
 oracle = "renderer-scenes"
 
+# Doors and platforms. R_CullSurface, R_DlightSurface and R_PshadowSurface are
+# gone too, but the reference inlines them into this one, so the map has no
+# symbol of their own. R_AddBrushModelSurfaces keeps its name: tr_world_rust.c,
+# included by tr_world.c, defines it on top of rust/render.
 [[retired]]
 source = "engine/code/renderergl2/tr_world.c"
-symbol = "R_ClusterPVS"
-slice = "6.9 World visibility"
-oracle = "renderer-scenes"
+symbol = "R_AddWorldSurface"
+slice = "6.9 World visibility (doors and platforms)"
+oracle = "door-visibility"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdapimin.c"
