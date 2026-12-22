@@ -803,7 +803,7 @@ attempt). Code: `rust/formats/src/image.rs`,
 
 Limits: JPEG decoding left the product too (`rust/formats/src/image/jpeg.rs`,
 oracle [harness/oracles/image-jpeg/](../harness/oracles/image-jpeg/README.md);
-the 21 libjpeg decoder files are in `binder/retired.toml`); only libjpeg's
+the 20 linked libjpeg decoder files are in `binder/retired.toml`); only libjpeg's
 encoder (screenshots) stays in C. PVR (`tr_image_pvr.c`)
 left the product on 2026-12-21 (`rust/formats/src/image/pvr.rs`, oracle
 [harness/oracles/image-pvr/](../harness/oracles/image-pvr/README.md): 3,001

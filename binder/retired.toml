@@ -308,11 +308,6 @@ slice = "6.5 Picture files (JPEG)"
 oracle = "image-jpeg"
 
 [[retired]]
-source = "engine/code/thirdparty/jpeg-9f/jdtrans.c"
-slice = "6.5 Picture files (JPEG)"
-oracle = "image-jpeg"
-
-[[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jidctflt.c"
 slice = "6.5 Picture files (JPEG)"
 oracle = "image-jpeg"
