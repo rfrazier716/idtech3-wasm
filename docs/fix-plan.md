@@ -1191,3 +1191,10 @@ answered by `render::far_clip` through `idt3_rs_far_clip` (`binder/src/farclip.r
 the 2048 of a view without a world. The C body stays under `IDT3_C_FARCLIP`. Check
 [harness/checks/far-clip/](../harness/checks/far-clip/README.md): 200,000 views bit for bit,
 0 differences; a zero library and 6 faults caught.
+
+Box view (attempt `2026-12-22-claude-sonnet-b5e9c9`): `R_SetupProjectionOrtho` (`tr_main.c`, the
+matrix and five side planes of a view through a box, used by sun shadow cameras) is answered by
+`render::through_box` through `idt3_rs_projection_box` (`binder/src/projection.rs`); C keeps the
+plane type, sign bits and flag. The C body stays under `IDT3_C_ORTHO`. Check
+[harness/checks/box-view/](../harness/checks/box-view/README.md): 200,000 views bit for bit, 0
+differences; a stub library and 8 faults caught.

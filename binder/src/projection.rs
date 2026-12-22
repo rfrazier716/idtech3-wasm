@@ -54,3 +54,31 @@ pub unsafe extern "C" fn idt3_rs_projection_depth(
     });
     set_depth(m, z_near, z_far, portal);
 }
+
+/// The view through a box: writes all 16 entries of `matrix` and, for the
+/// five box sides, 4 floats each (inward normal, then distance) to `planes`.
+///
+/// # Safety
+/// `bounds` has 6 readable floats, `axis` 9 and `origin` 3; `matrix` has 16
+/// writable floats and `planes` 20.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_projection_box(
+    bounds: *const f32,
+    axis: *const f32,
+    origin: *const f32,
+    matrix: *mut f32,
+    planes: *mut f32,
+) {
+    let view = unsafe {
+        render::through_box(
+            *bounds.cast::<[[f32; 3]; 2]>(),
+            *axis.cast::<[[f32; 3]; 3]>(),
+            *origin.cast::<[f32; 3]>(),
+        )
+    };
+    unsafe { *matrix.cast::<[f32; 16]>() = view.matrix };
+    let out = unsafe { &mut *planes.cast::<[[f32; 4]; 5]>() };
+    for (out, (normal, dist)) in out.iter_mut().zip(view.planes) {
+        *out = [normal[0], normal[1], normal[2], dist];
+    }
+}

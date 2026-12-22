@@ -9,7 +9,7 @@
 //! sides step writes only the sides' entries and the depth step only the depth
 //! ones, so a caller that runs only one keeps whatever the rest held.
 
-use crate::vector::{Vec3, dot};
+use crate::vector::{Vec3, dot, plus, times};
 
 /// How far a lens reaches at the projection distance `z_proj`.
 #[derive(Clone, Copy, Debug)]
@@ -132,6 +132,67 @@ mod tests {
             [sign(3.0), sign(0.0), sign(-0.0), sign(-2.0), sign(f32::NAN)],
             [1.0, 0.0, 0.0, -1.0, -1.0]
         );
+    }
+}
+
+/// A view through a box (the sun's shadow cameras): the matrix that maps the
+/// box to the unit cube, and the planes of the box's five sides.
+#[derive(Clone, Copy, Debug)]
+pub struct Boxed {
+    /// Column-major, 16 floats; every entry is written.
+    pub matrix: [f32; 16],
+    /// Left, right, bottom, top and far sides: (inward normal, distance).
+    /// There is no near side: the box is open toward the eye.
+    pub planes: [(Vec3, f32); 5],
+}
+
+/// The view through `bounds` (low and high corner, in the camera's forward,
+/// left and up) from a camera standing at `origin` with `axis` forward, left
+/// and up.
+pub fn through_box(bounds: [Vec3; 2], axis: [Vec3; 3], origin: Vec3) -> Boxed {
+    let [low, high] = bounds;
+    // Left/right run along `left`, down/up along `up`; the y and z of the box
+    // flip into the screen's x and y (the engine looks down -x).
+    let (x_min, x_max) = (low[1], high[1]);
+    let (y_min, y_max) = (-high[2], -low[2]);
+    let (near, far) = (low[0], high[0]);
+    let (w, h, d) = (x_max - x_min, y_max - y_min, far - near);
+    #[rustfmt::skip]
+    let matrix = [
+        2.0 / w, 0.0, 0.0, 0.0,
+        0.0, 2.0 / h, 0.0, 0.0,
+        0.0, 0.0, -2.0 / d, 0.0,
+        (x_max + x_min) / w, (y_max + y_min) / h, -(far + near) / d, 1.0,
+    ];
+    // A side faces along `axis[i]` (or against it) and passes through the
+    // point `along` that way from the camera.
+    let side = |i: usize, sign: f32, along: f32| {
+        let normal = times(axis[i], sign);
+        let on = plus(origin, times(normal, along));
+        (normal, dot(on, normal))
+    };
+    let planes = [
+        side(1, 1.0, low[1]),
+        side(1, -1.0, -high[1]),
+        side(2, 1.0, low[2]),
+        side(2, -1.0, -high[2]),
+        side(0, -1.0, -high[0]),
+    ];
+    Boxed { matrix, planes }
+}
+
+#[cfg(test)]
+mod box_tests {
+    use super::*;
+
+    #[test]
+    fn unit_box_from_the_origin() {
+        let axis = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let v = through_box([[0.0, -1.0, -1.0], [2.0, 1.0, 1.0]], axis, [0.0; 3]);
+        assert_eq!((v.matrix[0], v.matrix[5], v.matrix[10]), (1.0, 1.0, -1.0));
+        assert_eq!(v.matrix[14], -1.0);
+        assert_eq!(v.planes[0], ([0.0, 1.0, 0.0], -1.0));
+        assert_eq!(v.planes[4], ([-1.0, 0.0, 0.0], -2.0));
     }
 }
 

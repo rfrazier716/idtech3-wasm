@@ -968,12 +968,36 @@ void R_SetupProjectionZ(viewParms_t *dest)
 R_SetupProjectionOrtho
 ===============
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_ORTHO ) // idtech3-wasm
+void idt3_rs_projection_box( const float *bounds, const float *axis, const float *origin, float *matrix, float *planes );
+#endif
+
 void R_SetupProjectionOrtho(viewParms_t *dest, vec3_t viewBounds[2])
 {
 	float xmin, xmax, ymin, ymax, znear, zfar;
 	//viewParms_t *dest = &tr.viewParms;
 	int i;
 	vec3_t pop;
+
+#if defined( __wasm__ ) && !defined( IDT3_C_ORTHO )
+	{
+		// idtech3-wasm: the matrix and the five side planes are rust/render's
+		// (render::through_box, binder/src/projection.rs). The C below stays as
+		// the reference (IDT3_C_ORTHO, harness/checks/box-view).
+		float planes[20];
+
+		idt3_rs_projection_box( viewBounds[0], dest->or.axis[0], dest->or.origin, dest->projectionMatrix, planes );
+		for (i = 0; i < 5; i++)
+		{
+			VectorCopy(planes + 4 * i, dest->frustum[i].normal);
+			dest->frustum[i].dist = planes[4 * i + 3];
+			dest->frustum[i].type = PLANE_NON_AXIAL;
+			SetPlaneSignbits (&dest->frustum[i]);
+		}
+		dest->flags |= VPF_FARPLANEFRUSTUM;
+		return;
+	}
+#endif
 
 	// Quake3:   Projection:
 	//
