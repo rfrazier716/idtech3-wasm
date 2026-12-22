@@ -41,6 +41,7 @@ pub unsafe extern "C" fn idt3_rs_autosprite(
     xyz: *const f32,
     out: *mut f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_AUTOSPRITE);
     let n = count.max(0) as usize & !3;
     if n == 0 {
         return 0;
@@ -69,6 +70,7 @@ pub unsafe extern "C" fn idt3_rs_autosprite2(
     xyz: *mut f32,
     indexes: *const u16,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_AUTOSPRITE2);
     let n = count.max(0) as usize & !3;
     if n == 0 {
         return;

@@ -27,6 +27,7 @@ pub unsafe extern "C" fn idt3_rs_deform(
     normal: *const i16,
     st: *const f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_DEFORM);
     let p = unsafe { &*params.cast::<[f32; 12]>() };
     let wave = Wave {
         base: p[0],
@@ -79,6 +80,7 @@ pub unsafe extern "C" fn idt3_rs_deform_normals(
     xyz: *const f32,
     normal: *mut i16,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_DEFORM_NORMALS);
     let n = count.max(0) as usize;
     if n == 0 {
         return;

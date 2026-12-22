@@ -27,6 +27,7 @@ mod projection;
 mod rig;
 mod sight;
 mod sprite;
+mod stats;
 mod tangent;
 mod tokens;
 mod vfs;

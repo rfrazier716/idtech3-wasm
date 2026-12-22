@@ -3142,6 +3142,108 @@ EMSCRIPTEN_KEEPALIVE void harness_set_step_budget( int n ) {
 EMSCRIPTEN_KEEPALIVE int harness_get_step_budget( void ) {
 	return harnessStepBudget;
 }
+
+// idtech3-wasm: rewrite-share instrumentation (issue #5 draft). Every
+// binder seam guard calls idt3_rewrite_enter/exit; counters live here
+// because the binder has no globals. Exact call counts, sampled time
+// (1 in 64 per seam), outermost-crossing time for the headline, and
+// accumulated frame CPU time (after pacing) as the denominator, all
+// exposed to web/rewrite-overlay.js. See binder/src/stats.rs.
+#include "rewrite_stats.h"
+#define REWRITE_SAMPLE_EVERY 16
+static long long rewriteCounts[REWRITE_SEAM_COUNT];
+static long long rewriteSamples[REWRITE_SEAM_COUNT];
+static double rewriteSampledMs[REWRITE_SEAM_COUNT];
+static int rewriteDepth = 0;
+static long long rewriteOuterCounts[REWRITE_SEAM_COUNT];
+static long long rewriteOuterSamples[REWRITE_SEAM_COUNT];
+static double rewriteOuterSampledMs[REWRITE_SEAM_COUNT];
+static double rewriteFrameMs = 0;
+static int rewriteFrames = 0;
+// clock_gettime, not emscripten_get_now: the double-returning host call
+// would add an invoke_d import; _clock_time_get is already imported.
+static double rewrite_now_ms( void ) {
+	struct timespec ts;
+	clock_gettime( CLOCK_MONOTONIC, &ts );
+	return ts.tv_sec * 1000.0 + ts.tv_nsec / 1000000.0;
+}
+#define REWRITE_STACK_MAX 64
+static struct {
+	int seam;
+	double startMs;
+} rewriteStack[REWRITE_STACK_MAX];
+void idt3_rewrite_enter( int seam ) {
+	if ( seam < 0 || seam >= REWRITE_SEAM_COUNT ) {
+		return;
+	}
+	rewriteCounts[seam]++;
+	if ( rewriteDepth == 0 ) {
+		rewriteOuterCounts[seam]++;
+	}
+	if ( rewriteDepth < REWRITE_STACK_MAX ) {
+		rewriteStack[rewriteDepth].seam = seam;
+		rewriteStack[rewriteDepth].startMs =
+			rewriteCounts[seam] % REWRITE_SAMPLE_EVERY == 0
+				? rewrite_now_ms() : -1;
+	}
+	rewriteDepth++;
+}
+void idt3_rewrite_exit( void ) {
+	int seam;
+	double startMs;
+	if ( rewriteDepth <= 0 ) {
+		return;
+	}
+	rewriteDepth--;
+	if ( rewriteDepth >= REWRITE_STACK_MAX ) {
+		return;
+	}
+	seam = rewriteStack[rewriteDepth].seam;
+	startMs = rewriteStack[rewriteDepth].startMs;
+	if ( startMs < 0 ) {
+		return;
+	}
+	{
+		double elapsed = rewrite_now_ms() - startMs;
+		rewriteSamples[seam]++;
+		rewriteSampledMs[seam] += elapsed;
+		if ( rewriteDepth == 0 ) {
+			rewriteOuterSamples[seam]++;
+			rewriteOuterSampledMs[seam] += elapsed;
+		}
+	}
+}
+EMSCRIPTEN_KEEPALIVE const char *rewrite_stats_json( void ) {
+	static char buf[65536];
+	int len = 0;
+	int i;
+	len += snprintf( buf + len, sizeof( buf ) - len, "{\"seams\":[");
+	for ( i = 0; i < REWRITE_SEAM_COUNT; i++ ) {
+		if ( rewriteCounts[i] == 0 ) {
+			continue;
+		}
+		/* name, count, samples, sampled ms, then the same three for
+		 * outermost crossings only (headline numerator, per seam so the
+		 * sampled estimate scales within one seam, not across seams). */
+		len += snprintf( buf + len, sizeof( buf ) - len,
+			"%s[\"%s\",%lld,%lld,%.3f,%lld,%lld,%.3f]",
+			len > 0 && buf[len - 1] != '[' ? "," : "",
+			rewrite_seam_names[i], rewriteCounts[i], rewriteSamples[i],
+			rewriteSampledMs[i], rewriteOuterCounts[i],
+			rewriteOuterSamples[i], rewriteOuterSampledMs[i] );
+		if ( len >= (int)sizeof( buf ) - 128 ) {
+			break;
+		}
+	}
+	snprintf( buf + len, sizeof( buf ) - len, "]}" );
+	return buf;
+}
+EMSCRIPTEN_KEEPALIVE double rewrite_frame_ms( void ) {
+	return rewriteFrameMs;
+}
+EMSCRIPTEN_KEEPALIVE int rewrite_frames( void ) {
+	return rewriteFrames;
+}
 #endif
 
 /*
@@ -3247,6 +3349,11 @@ void Com_Frame( void ) {
 	} while(Com_TimeVal(minMsec));
 	
 	IN_Frame();
+
+#ifdef __EMSCRIPTEN__
+	// idtech3-wasm: rewrite-share frame timing starts after pacing.
+	double rewriteFrameStart = rewrite_now_ms();
+#endif
 
 	lastTime = com_frameTime;
 	com_frameTime = Com_EventLoop();
@@ -3360,6 +3467,10 @@ void Com_Frame( void ) {
 
 	Com_ReadFromPipe( );
 
+#ifdef __EMSCRIPTEN__
+	rewriteFrameMs += rewrite_now_ms() - rewriteFrameStart;
+	rewriteFrames++;
+#endif
 	com_frameNumber++;
 }
 

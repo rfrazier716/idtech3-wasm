@@ -204,6 +204,7 @@ fn surface(s: &CSurface) -> Surface {
 /// `layout` and the arrays it points to can be read.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_sight_new(layout: *const Layout) -> *mut Sighted {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SIGHT_NEW);
     let l = unsafe { &*layout };
     let splits = unsafe { items(l.splits, l.num_splits) }
         .iter()
@@ -262,6 +263,7 @@ pub unsafe extern "C" fn idt3_rs_sight_new(layout: *const Layout) -> *mut Sighte
 /// `sight` is from `idt3_rs_sight_new` and not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_sight_free(sight: *mut Sighted) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SIGHT_FREE);
     drop(unsafe { Box::from_raw(sight) });
 }
 
@@ -274,6 +276,7 @@ pub unsafe extern "C" fn idt3_rs_sight_select(
     view: *const CView,
     selection: *mut CSelection,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SIGHT_SELECT);
     let Sighted { map, lines, .. } = unsafe { &mut *sight };
     let v = unsafe { &*view };
     let found = with_view(v, |view, switches| map.select(lines, view, switches));
@@ -316,6 +319,7 @@ pub unsafe extern "C" fn idt3_rs_sight_doors(
     lit: u32,
     drawn: *mut *const Drawn,
 ) -> u32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SIGHT_DOORS);
     let Sighted { map, doors, .. } = unsafe { &mut *sight };
     let d = unsafe { &*door };
     let place = Placement {

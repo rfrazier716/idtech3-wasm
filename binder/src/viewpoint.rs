@@ -11,6 +11,7 @@ pub unsafe extern "C" fn idt3_rs_view_matrix(
     axes: *const f32,
     matrix: *mut f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_VIEW_MATRIX);
     let camera = Camera {
         origin: unsafe { *origin.cast::<[f32; 3]>() },
         axes: unsafe { *axes.cast::<[[f32; 3]; 3]>() },

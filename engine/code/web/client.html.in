@@ -45,7 +45,8 @@ const configPromise = EMSCRIPTEN_PRELOAD_FILE ? Promise.resolve({[BASEGAME]: {fi
   : fetch(configFilename).then(r => r.ok ? r.json() : { /* empty config */ });
 
 const ioquake3 = (await import(enginePath + `@CLIENT_BINARY@.js`)).default;
-ioquake3({
+// idtech3-wasm: expose the module promise for web/rewrite-overlay.js.
+window.__q3module = ioquake3({
     canvas: canvas,
     arguments: generatedArguments.trim().split(/\s+/),
     locateFile: (file) => enginePath + file,
@@ -82,3 +83,5 @@ ioquake3({
     }],
 });
 </script>
+<!-- idtech3-wasm: rewrite-share overlay (issue #5 draft), off unless ?rewriteOverlay=1|2|3 -->
+<script src="rewrite-overlay.js"></script>

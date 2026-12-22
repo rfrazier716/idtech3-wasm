@@ -31,4 +31,5 @@ cp -r build/Release/* dist/ 2>/dev/null || cp -r build/* dist/
 # Our content-pack config (OpenArena baseoa) replaces upstream's.
 cp web/ioquake3-config.json dist/ioquake3-config.json
 cp web/index.html dist/index.html
+cp web/rewrite-overlay.js dist/rewrite-overlay.js
 echo "Built. Serve with: python3 -m http.server -d dist 8000"

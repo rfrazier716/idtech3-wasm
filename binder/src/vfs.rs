@@ -140,6 +140,7 @@ unsafe fn give_found(candidate: Option<Candidate>, next: usize, found: *mut Foun
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_fs_new() -> *mut Mounts {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_NEW);
     Box::into_raw(Box::default())
 }
 
@@ -147,6 +148,7 @@ pub extern "C" fn idt3_rs_fs_new() -> *mut Mounts {
 /// `fs` comes from `idt3_rs_fs_new`. So it does below.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_fs_clear(fs: *mut Mounts, feed: u32) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_CLEAR);
     unsafe { (*fs).clear(feed) }
 }
 
@@ -159,6 +161,7 @@ pub unsafe extern "C" fn idt3_rs_pack_locate(
     file_size: u32,
     directory: *mut Directory,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PACK_LOCATE);
     let Some(found) = Directory::locate(unsafe { bytes(tail, length) }, file_size) else {
         return 0;
     };
@@ -174,6 +177,7 @@ pub unsafe extern "C" fn idt3_rs_pack_load(
     directory: *const Directory,
     records: *const u8,
 ) -> *mut Pack {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PACK_LOAD);
     let (fs, directory) = unsafe { (&*fs, &*directory) };
     let records = unsafe { bytes(records, directory.length as usize) };
     Box::into_raw(Box::new(Pack::new(directory, records, fs.feed())))
@@ -185,6 +189,7 @@ pub unsafe extern "C" fn idt3_rs_pack_load(
 /// `pack` comes from `idt3_rs_pack_load` and is not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_fs_expects_pack(fs: *const Mounts, pack: *mut Pack) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_EXPECTS_PACK);
     let pack = unsafe { Box::from_raw(pack) };
     unsafe { &*fs }.is_server_pack(pack.checksum()).into()
 }
@@ -203,6 +208,7 @@ pub unsafe extern "C" fn idt3_rs_fs_mount_pack(
     file_length: usize,
     pack: *mut Pack,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_MOUNT_PACK);
     let (game, file) = unsafe { (bytes(game, game_length), bytes(file, file_length)) };
     let pack = unsafe { Box::from_raw(pack) };
     unsafe { &mut *fs }.mount_pack(MountId(mount), game, file, *pack);
@@ -220,6 +226,7 @@ pub unsafe extern "C" fn idt3_rs_fs_mount_directory(
     name: *const u8,
     length: usize,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_MOUNT_DIRECTORY);
     let fs = unsafe { &mut *fs };
     if name.is_null() {
         fs.mount_game(MountId(mount));
@@ -238,6 +245,7 @@ pub unsafe extern "C" fn idt3_rs_fs_mount_at(
     position: u32,
     info: *mut MountInfo,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_MOUNT_AT);
     let Some(summary) = unsafe { &*fs }.summaries().nth(position as usize) else {
         return 0;
     };
@@ -270,6 +278,7 @@ pub unsafe extern "C" fn idt3_rs_fs_find(
     from: u32,
     found: *mut Found,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_FIND);
     let query = query(unsafe { bytes(name, length) }, rules);
     let next = unsafe { &*fs }
         .candidates(query)
@@ -301,6 +310,7 @@ pub unsafe extern "C" fn idt3_rs_fs_find_in(
     rules: u32,
     found: *mut Found,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_FIND_IN);
     let query = query(unsafe { bytes(name, length) }, rules);
     unsafe { give_found((*fs).candidate_in(MountId(mount), query), 0, found) }
 }
@@ -319,6 +329,7 @@ pub unsafe extern "C" fn idt3_rs_fs_next_module(
     from: u32,
     found: *mut Found,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_NEXT_MODULE);
     let failed = unsafe { failed.as_ref() }.map(|&mount| MountId(mount));
     let next = unsafe { (*fs).next_module(bytes(name, length), failed, from as usize) };
     let position = next.map_or(0, |(position, _)| position);
@@ -337,6 +348,7 @@ pub unsafe extern "C" fn idt3_rs_fs_pure_checksum_of(
     length: usize,
     checksum: *mut u32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_PURE_CHECKSUM_OF);
     let found = unsafe { (*fs).pure_checksum_of(bytes(name, length)) };
     if let Some(found) = found {
         unsafe { checksum.write(found) };
@@ -355,6 +367,7 @@ pub unsafe extern "C" fn idt3_rs_fs_open(
     length: usize,
     found: *const Found,
 ) -> *mut PackedFile {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_OPEN);
     let (found, name) = unsafe { (&*found, bytes(name, length)) };
     let file = unsafe { (*fs).open(MountId(found.mount), found.extent(), name) };
     Box::into_raw(Box::new(file))
@@ -373,6 +386,7 @@ pub unsafe extern "C" fn idt3_rs_file_read(
     length: usize,
     needs: *mut Part,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FILE_READ);
     let out = if length == 0 {
         &mut [][..]
     } else {
@@ -402,6 +416,7 @@ pub unsafe extern "C" fn idt3_rs_file_supply(
     data: *const u8,
     length: usize,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FILE_SUPPLY);
     unsafe { (*file).supply(bytes(data, length)) }
 }
 
@@ -409,6 +424,7 @@ pub unsafe extern "C" fn idt3_rs_file_supply(
 /// `file` as in `idt3_rs_file_read`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_file_seek(file: *mut PackedFile, position: u32) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FILE_SEEK);
     unsafe { (*file).seek(position) }
 }
 
@@ -416,6 +432,7 @@ pub unsafe extern "C" fn idt3_rs_file_seek(file: *mut PackedFile, position: u32)
 /// `file` as in `idt3_rs_file_read`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_file_position(file: *const PackedFile) -> u32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FILE_POSITION);
     unsafe { (*file).position() }
 }
 
@@ -423,6 +440,7 @@ pub unsafe extern "C" fn idt3_rs_file_position(file: *const PackedFile) -> u32 {
 /// `file` as in `idt3_rs_file_read`, not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_file_close(file: *mut PackedFile) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FILE_CLOSE);
     drop(unsafe { Box::from_raw(file) });
 }
 
@@ -440,6 +458,7 @@ pub unsafe extern "C" fn idt3_rs_list_new(
     relative: i32,
     loose_files: i32,
 ) -> *mut Listing {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIST_NEW);
     let directory = unsafe { bytes(directory, directory_length) };
     let text = unsafe { bytes(text, text_length) };
     let new = if is_pattern != 0 {
@@ -466,6 +485,7 @@ pub unsafe extern "C" fn idt3_rs_fs_list(
     list: *mut Listing,
     mount: *mut u32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_LIST);
     let Some(MountId(next)) = (unsafe { (*fs).collect(&mut *list) }) else {
         return 0;
     };
@@ -477,6 +497,7 @@ pub unsafe extern "C" fn idt3_rs_fs_list(
 /// `list` as above. Text is readable for its length.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_list_add(list: *mut Listing, name: *const u8, length: usize) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIST_ADD);
     unsafe { (*list).add(bytes(name, length)) }
 }
 
@@ -484,6 +505,7 @@ pub unsafe extern "C" fn idt3_rs_list_add(list: *mut Listing, name: *const u8, l
 /// `list` as above.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_list_count(list: *const Listing) -> u32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIST_COUNT);
     unsafe { &*list }.names().len() as u32
 }
 
@@ -497,6 +519,7 @@ pub unsafe extern "C" fn idt3_rs_list_name(
     out: *mut u8,
     capacity: usize,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIST_NAME);
     unsafe { give_text(&(&*list).names()[position as usize], out, capacity) }
 }
 
@@ -504,6 +527,7 @@ pub unsafe extern "C" fn idt3_rs_list_name(
 /// `list` as above, not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_list_free(list: *mut Listing) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIST_FREE);
     drop(unsafe { Box::from_raw(list) });
 }
 
@@ -521,6 +545,7 @@ pub unsafe extern "C" fn idt3_rs_fs_describe(
     out: *mut u8,
     capacity: usize,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_DESCRIBE);
     let (fs, base_game) = unsafe { (&*fs, bytes(base_game, length)) };
     // `IDT3_FS_LOADED_CHECKSUMS` and so on in files_rust.h
     let text = match what {
@@ -538,6 +563,7 @@ pub unsafe extern "C" fn idt3_rs_fs_describe(
 /// `fs` as above.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_fs_forget_references(fs: *mut Mounts, kinds: u32) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_FORGET_REFERENCES);
     unsafe { (*fs).forget_references(References::from_bits(kinds as u8)) }
 }
 
@@ -549,6 +575,7 @@ pub unsafe extern "C" fn idt3_rs_fs_set_allowed(
     checksums: *const u32,
     count: usize,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_SET_ALLOWED);
     let checksums: &[u32] = if count == 0 {
         &[]
     } else {
@@ -563,6 +590,7 @@ pub unsafe extern "C" fn idt3_rs_fs_set_allowed(
 /// `fs` as above.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_fs_follow_server_order(fs: *mut Mounts) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_FOLLOW_SERVER_ORDER);
     unsafe { (*fs).follow_server_order().into() }
 }
 
@@ -578,6 +606,7 @@ pub unsafe extern "C" fn idt3_rs_fs_set_server_packs(
     names: *const u8,
     length: usize,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_SET_SERVER_PACKS);
     let mut packs = Vec::new();
     if count > 0 {
         let checksums = unsafe { core::slice::from_raw_parts(checksums, count) };
@@ -608,6 +637,7 @@ pub unsafe extern "C" fn idt3_rs_fs_server_pack(
     capacity: usize,
     checksum: *mut u32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FS_SERVER_PACK);
     let fs = unsafe { &*fs };
     let Some(pack) = fs.server_packs().get(position as usize) else {
         return 0;

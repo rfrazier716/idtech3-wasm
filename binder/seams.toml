@@ -1603,3 +1603,20 @@ pointers = [
   { name = "matrix", owner = "C caller (tr.or.modelMatrix)", lifetime = "call; written" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+# Rewrite-share instrumentation (issue #5 draft): the binder guard calls
+# back into C, which owns the counters (no globals in Rust). Removed with
+# the binder at phase 9, or earlier if the overlay is dropped.
+[[seam]]
+symbol = "idt3_rewrite_enter"
+direction = "rust-to-c"
+callers = ["binder/src/stats.rs (guard entry)"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rewrite_exit"
+direction = "rust-to-c"
+callers = ["binder/src/stats.rs (guard drop)"]
+pointers = []
+removed_by = "9 Emscripten removal"

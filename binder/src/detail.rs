@@ -18,6 +18,7 @@ pub unsafe extern "C" fn idt3_rs_model_detail(
     forward: *const f32,
     projection: *const f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MODEL_DETAIL);
     let v = |p: *const f32| unsafe { *p.cast::<[f32; 3]>() };
     let lens = Lens {
         eye: v(eye),

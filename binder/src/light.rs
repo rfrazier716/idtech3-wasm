@@ -40,6 +40,7 @@ const _: () = assert!(offset_of!(DynamicLight, transformed) == 28);
 /// `layout` describes memory that can be read.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_light_new(layout: *const Layout) -> *mut LightGrid {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIGHT_NEW);
     let layout = unsafe { &*layout };
     if layout.count.iter().any(|&n| n <= 0) {
         return ptr::null_mut();
@@ -82,6 +83,7 @@ pub unsafe extern "C" fn idt3_rs_light_new(layout: *const Layout) -> *mut LightG
 /// `grid` is from `idt3_rs_light_new` and not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_light_free(grid: *mut LightGrid) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIGHT_FREE);
     drop(unsafe { Box::from_raw(grid) });
 }
 
@@ -93,6 +95,7 @@ pub unsafe extern "C" fn idt3_rs_light_at(
     point: *const Vec3,
     light: *mut Light,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIGHT_AT);
     unsafe { light.write((*grid).at(*point)) };
 }
 
@@ -105,6 +108,7 @@ pub unsafe extern "C" fn idt3_rs_light_toward(
     normal: *const Vec3,
     toward: *mut Vec3,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIGHT_TOWARD);
     unsafe { toward.write((*grid).toward(*point, *normal)) };
 }
 
@@ -118,6 +122,7 @@ pub unsafe extern "C" fn idt3_rs_light_add_lamps(
     lamps: *const DynamicLight,
     count: u32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIGHT_ADD_LAMPS);
     let lamps = (0..count as usize).map(|i| {
         let lamp = unsafe { &*lamps.add(i) };
         Lamp {
@@ -141,6 +146,7 @@ pub unsafe extern "C" fn idt3_rs_lights_place(
     origin: *const Vec3,
     axis: *const [Vec3; 3],
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIGHTS_PLACE);
     let lamps = unsafe { lamps_of(lamps, count) };
     let body = unsafe { placement(origin, axis) };
     for lamp in lamps {
@@ -162,6 +168,7 @@ pub unsafe extern "C" fn idt3_rs_lights_near_box(
     axis: *const [Vec3; 3],
     bounds: *const [Vec3; 2],
 ) -> u32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_LIGHTS_NEAR_BOX);
     unsafe { idt3_rs_lights_place(lamps, count, origin, axis) };
     let lamps = unsafe { lamps_of(lamps, count) };
     lamps_near_box(

@@ -350,6 +350,7 @@ unsafe fn write_effort(out: *mut CEffort, effort: Effort) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_cm_new() -> *mut World {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_NEW);
     Box::into_raw(Box::new(World {
         space: Space::new(),
         scratch: Scratch::new(),
@@ -368,6 +369,7 @@ pub unsafe extern "C" fn idt3_rs_cm_load(
     error: *mut CMError,
     oddities: *mut u32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_LOAD);
     let world = unsafe { &mut *world };
     world.debug_surface = None;
     let slice = if length == 0 {
@@ -413,6 +415,7 @@ pub unsafe extern "C" fn idt3_rs_cm_load(
 /// `world` came from `idt3_rs_cm_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_cm_clear(world: *mut World) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_CLEAR);
     let world = unsafe { &mut *world };
     world.space.clear();
     world.debug_surface = None;
@@ -427,6 +430,7 @@ pub unsafe extern "C" fn idt3_rs_cm_counts(
     submodels: *mut i32,
     areas: *mut i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_COUNTS);
     let world = unsafe { &*world };
     if !clusters.is_null() {
         unsafe { clusters.write(world.space.cluster_count() as i32) };
@@ -447,6 +451,7 @@ pub unsafe extern "C" fn idt3_rs_cm_inline_model(
     index: i32,
     error: *mut CMError,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_INLINE_MODEL);
     let world = unsafe { &*world };
     match world.space.submodel_handle(index) {
         Ok(h) => {
@@ -485,6 +490,7 @@ pub unsafe extern "C" fn idt3_rs_cm_temp_box(
     maxs: *const f32,
     capsule: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_TEMP_BOX);
     let world = unsafe { &mut *world };
     let bounds = Bounds {
         mins: unsafe { read_vec3(mins) },
@@ -503,6 +509,7 @@ pub unsafe extern "C" fn idt3_rs_cm_model_bounds(
     maxs: *mut f32,
     error: *mut CMError,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_MODEL_BOUNDS);
     let world = unsafe { &*world };
     match world.space.bounds_of(handle) {
         Ok(bounds) => {
@@ -531,6 +538,7 @@ pub unsafe extern "C" fn idt3_rs_cm_model_bounds(
 /// next `idt3_rs_cm_load` or `idt3_rs_cm_clear`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_cm_entity_string(world: *const World) -> *const u8 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_ENTITY_STRING);
     let world = unsafe { &*world };
     world
         .space
@@ -543,6 +551,7 @@ pub unsafe extern "C" fn idt3_rs_cm_entity_string(world: *const World) -> *const
 /// next `idt3_rs_cm_load` or `idt3_rs_cm_clear`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_cm_cluster_pvs(world: *const World, cluster: i32) -> *const u8 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_CLUSTER_PVS);
     let world = unsafe { &*world };
     world
         .space
@@ -561,6 +570,7 @@ pub unsafe extern "C" fn idt3_rs_cm_sees(
     eye: *const f32,
     target: *const f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_SEES);
     let world = unsafe { &*world };
     let (eye, target) = unsafe { (read_vec3(eye), read_vec3(target)) };
     world.space.sees(eye, target).map_or(-1, i32::from)
@@ -575,6 +585,7 @@ pub unsafe extern "C" fn idt3_rs_cm_leaf_info(
     want_area: i32,
     error: *mut CMError,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_LEAF_INFO);
     let world = unsafe { &*world };
     let res = if want_area != 0 {
         world.space.area_of_leaf(leaf)
@@ -617,6 +628,7 @@ pub unsafe extern "C" fn idt3_rs_cm_point_leaf(
     point: *const f32,
     effort: *mut CEffort,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_POINT_LEAF);
     let world = unsafe { &*world };
     let (leaf, eff) = world.space.point_leaf(unsafe { read_vec3(point) });
     unsafe { write_effort(effort, eff) };
@@ -635,6 +647,7 @@ pub unsafe extern "C" fn idt3_rs_cm_box_leafnums(
     list_size: i32,
     last_leaf: *mut i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_BOX_LEAFNUMS);
     let world = unsafe { &*world };
     let bounds = Bounds {
         mins: unsafe { read_vec3(mins) },
@@ -675,6 +688,7 @@ pub unsafe extern "C" fn idt3_rs_cm_point_contents(
     effort: *mut CEffort,
     error: *mut CMError,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_POINT_CONTENTS);
     let world = unsafe { &*world };
     let p = unsafe { read_vec3(point) };
     let res = if origin.is_null() && axes.is_null() {
@@ -729,6 +743,7 @@ pub unsafe extern "C" fn idt3_rs_cm_trace(
     effort: *mut CEffort,
     error: *mut CMError,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_TRACE);
     let world = unsafe { &mut *world };
     let sweep = Sweep {
         start: unsafe { read_vec3(start) },
@@ -792,6 +807,7 @@ pub unsafe extern "C" fn idt3_rs_cm_adjust_area_portal(
     open: i32,
     error: *mut CMError,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_ADJUST_AREA_PORTAL);
     let world = unsafe { &mut *world };
     match world.space.set_area_portal(area1, area2, open != 0) {
         Ok(()) => {
@@ -823,6 +839,7 @@ pub unsafe extern "C" fn idt3_rs_cm_areas_connected(
     no_areas: i32,
     error: *mut CMError,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_AREAS_CONNECTED);
     let world = unsafe { &*world };
     match world.space.are_areas_joined(area1, area2, no_areas != 0) {
         Ok(connected) => {
@@ -853,6 +870,7 @@ pub unsafe extern "C" fn idt3_rs_cm_write_area_bits(
     area: i32,
     no_areas: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_WRITE_AREA_BITS);
     let world = unsafe { &*world };
     let bytes = world.space.area_bitset_bytes();
     if bytes > 0 && !buffer.is_null() {
@@ -878,6 +896,7 @@ pub unsafe extern "C" fn idt3_rs_cm_debug_surface_build(
     debug_size: f32,
     chopped_warnings: *mut i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_DEBUG_SURFACE_BUILD);
     let world = unsafe { &mut *world };
     world.debug_surface = world.space.debug_surface(debug_size);
     match world.debug_surface.as_ref() {
@@ -901,6 +920,7 @@ pub unsafe extern "C" fn idt3_rs_cm_debug_surface_poly(
     index: i32,
     poly: *mut CDebugPoly,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_DEBUG_SURFACE_POLY);
     let world = unsafe { &*world };
     let Some(surface) = world.debug_surface.as_ref() else {
         return 0;
