@@ -22,6 +22,7 @@ mod message;
 mod motion;
 mod noise;
 mod order;
+mod placement;
 mod rig;
 mod sight;
 mod sprite;

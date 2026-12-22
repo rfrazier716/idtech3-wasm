@@ -550,6 +550,10 @@ void myGlMultMatrix( const float *a, const float *b, float *out ) {
 	}
 }
 
+#if defined( __wasm__ ) && !defined( IDT3_C_PLACEMENT ) // idtech3-wasm
+void idt3_rs_entity_seat( const float *origin, const float *axes, int scaled, const float *worldToEye,
+	const float *eye, float *toEye, float *toWorld, float *viewer );
+#endif
 /*
 =================
 R_RotateForEntity
@@ -575,6 +579,15 @@ void R_RotateForEntity( const trRefEntity_t *ent, const viewParms_t *viewParms,
 	VectorCopy( ent->e.axis[0], or->axis[0] );
 	VectorCopy( ent->e.axis[1], or->axis[1] );
 	VectorCopy( ent->e.axis[2], or->axis[2] );
+
+#if defined( __wasm__ ) && !defined( IDT3_C_PLACEMENT )
+	// idtech3-wasm: the matrices and the viewer's place in the model's space are
+	// rust/render's (render::Entity, binder/src/placement.rs). The C below stays as
+	// the reference (IDT3_C_PLACEMENT, harness/checks/entity-placement).
+	idt3_rs_entity_seat( or->origin, or->axis[0], ent->e.nonNormalizedAxes, viewParms->world.modelMatrix,
+		viewParms->or.origin, or->modelMatrix, or->transformMatrix, or->viewOrigin );
+	return;
+#endif
 
 	glMatrix[0] = or->axis[0][0];
 	glMatrix[4] = or->axis[1][0];

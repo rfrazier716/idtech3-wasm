@@ -20,6 +20,7 @@ pub mod material;
 mod motion;
 mod noise;
 mod order;
+mod placement;
 mod rig;
 mod sprite;
 mod tangent;
@@ -38,6 +39,7 @@ pub use light::{Lamp, Light, LightGrid, Placement, Sample, Spacing, lamps_near_b
 pub use motion::{Motion, TABLE_SIZE, Table, Wave};
 pub use noise::Noise;
 pub use order::{draw_order, draw_positions};
+pub use placement::{Entity, Seat, multiply};
 pub use rig::Rig;
 pub use sprite::{Sprite, Viewer};
 pub use tangent::{Uv, VertexFrame, picture_axes};
