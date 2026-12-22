@@ -1,0 +1,52 @@
+# push-cube
+
+A complete tiny game on the idtech3-wasm engine: one room, one
+brush-model cube, walk into it to push it. Built as the worked example
+for [tutorial 2](../../docs/tutorials/02-push-cube.md), which assumes
+[tutorial 1, the trap interface](../../docs/tutorials/01-trap-interface.md).
+
+## Build and run
+
+```sh
+./build.sh          # map + game/cgame QVMs -> build/pushcube/pak0.pk3,
+                    # staged into ../../dist/pushcube/ if a dist exists
+```
+
+Then serve the engine dist (after `./tools/build.sh` and
+`./tools/fetch-assets.sh` at the repo root) and open:
+
+```
+python3 -m http.server -d dist 8000
+http://localhost:8000/ioquake3.html?com_basegame=baseoa&fs_game=pushcube&args=%2bmap%20pushcube
+```
+
+It runs as a mod over OpenArena assets (`fs_game=pushcube`); assets are
+fetched separately and never bundled. There is no ui module, so the
+engine falls back to OpenArena's.
+
+## Layout
+
+- `map/make-map.py` — authors the map by driving caulk
+  (`~/workspace/caulk`, `CAULK_MCP` env override) over MCP; writes
+  `map/pushcube.caulk.json` (caulk's document) and `map/pushcube.map`
+  (caulk's export). Re-run to regenerate; both outputs are committed.
+- `tools/map2bsp.py` — minimal `.map` → IBSP v46 compiler (stdlib
+  Python, axis-aligned box brushes only, one leaf, constant lightmaps).
+  Sufficient for this map; not a q3map2 replacement.
+- `code/game/pushcube_game.c` — server rules: entity spawning
+  (`func_pushcube` via `trap_SetBrushModel`), authoritative movement
+  from usercmds, push logic with relinking.
+- `code/cgame/pushcube_cgame.c` — client presentation: snapshot
+  interpolation, naive own-player prediction, scene building, HUD.
+- `code/build-qvms.sh` — builds q3lcc/q3asm from `engine/code/tools`
+  and compiles both modules to QVM bytecode.
+- `build.sh` — all of the above, packaged as `pak0.pk3`.
+
+## Verified
+
+Built and run headlessly in the prebuilt engine (Firefox/llvmpipe via
+the harness): map loads, both QVMs load from the pk3, player spawns
+grounded, scripted `+forward` walks into the cube and pushes it to the
+east wall, stopping at the exact expected origin. Known simplifications
+are listed in the tutorial and in code comments (naive prediction, no
+step-up, cubes don't carry players).
