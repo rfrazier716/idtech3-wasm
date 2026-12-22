@@ -73,4 +73,37 @@ impl Fog {
             eye_t,
         }
     }
+
+    /// The fog's (s, t) at each point of a batch: s is how far the line of sight is
+    /// in the fog, t how deep the point is below its surface (cut at the fog plane
+    /// when the eye is outside). Arithmetic widths follow the renderer: the cut
+    /// distance is worked in double precision, the rest in single.
+    pub fn coords(&self, at: &FogSpot, points: &[[f32; 4]], out: &mut [[f32; 2]]) {
+        let v = self.vectors(at);
+        let mut distance = v.distance;
+        let depth = v.depth.unwrap_or([0.0; 4]);
+        let eye_outside = v.eye_t < 0.0;
+        distance[3] += 1.0 / 512.0;
+        let (d3, e3) = (
+            [distance[0], distance[1], distance[2]],
+            [depth[0], depth[1], depth[2]],
+        );
+        for (p, st) in points.iter().zip(out.iter_mut()) {
+            let p3 = [p[0], p[1], p[2]];
+            let s = dot(p3, d3) + distance[3];
+            let t = dot(p3, e3) + depth[3];
+            let t = if eye_outside {
+                if t < 1.0 {
+                    1.0 / 32.0
+                } else {
+                    (1.0 / 32.0 + 30.0 / 32.0 * f64::from(t) / f64::from(t - v.eye_t)) as f32
+                }
+            } else if t < 0.0 {
+                1.0 / 32.0
+            } else {
+                31.0 / 32.0
+            };
+            *st = [s, t];
+        }
+    }
 }

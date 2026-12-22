@@ -797,6 +797,12 @@ projected textures, but I don't trust the drivers and it
 doesn't fit our shader data.
 ========================
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_FOG ) // idtech3-wasm
+void idt3_rs_fog_coords( const float *model, const float *origin, const float *axes, const float *eye,
+	const float *viewOrigin, const float *viewForward, float scale, const float *plane,
+	const float *xyz, int count, float *st );
+#endif
+
 void RB_CalcFogTexCoords( float *st ) {
 	int			i;
 	float		*v;
@@ -808,6 +814,15 @@ void RB_CalcFogTexCoords( float *st ) {
 	vec4_t		fogDistanceVector, fogDepthVector = {0, 0, 0, 0};
 
 	fog = tr.world->fogs + tess.fogNum;
+
+#if defined( __wasm__ ) && !defined( IDT3_C_FOG )
+	// idtech3-wasm: the fog's s and t at each vertex are rust/render's (render::Fog::coords,
+	// binder/src/fog.rs). The C below stays as the reference (IDT3_C_FOG, harness/checks/fog-coords).
+	idt3_rs_fog_coords( backEnd.or.modelMatrix, backEnd.or.origin, backEnd.or.axis[0], backEnd.or.viewOrigin,
+		backEnd.viewParms.or.origin, backEnd.viewParms.or.axis[0], fog->tcScale,
+		fog->hasSurface ? fog->surface : NULL, tess.xyz[0], tess.numVertexes, st );
+	return;
+#endif
 
 	// all fogging distance is based on world Z units
 	VectorSubtract( backEnd.or.origin, backEnd.viewParms.or.origin, local );
