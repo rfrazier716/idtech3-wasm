@@ -68,3 +68,38 @@ pub fn multiply(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
             + a[i * 4 + 3] * b[12 + j]
     })
 }
+
+/// Our axes (looking down x, y to the left, z up) to OpenGL's (looking down -z).
+#[rustfmt::skip]
+const FLIP: [f32; 16] = [
+    0.0, 0.0, -1.0, 0.0,
+    -1.0, 0.0, 0.0, 0.0,
+    0.0, 1.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 1.0,
+];
+
+/// The camera of a view: where it stands and which way its three axes point.
+#[derive(Clone, Copy, Debug)]
+pub struct Camera {
+    pub origin: Vec3,
+    pub axes: [Vec3; 3],
+}
+
+impl Camera {
+    /// World space to the eye's, as OpenGL takes it. The position's entries
+    /// are summed in the order the renderer always has, the picture's
+    /// rounding depends on it.
+    pub fn world_to_eye(&self) -> [f32; 16] {
+        let [x, y, z] = self.axes;
+        let o = self.origin;
+        let back = |a: Vec3| -o[0] * a[0] + -o[1] * a[1] + -o[2] * a[2];
+        #[rustfmt::skip]
+        let seen = [
+            x[0], y[0], z[0], 0.0,
+            x[1], y[1], z[1], 0.0,
+            x[2], y[2], z[2], 0.0,
+            back(x), back(y), back(z), 1.0,
+        ];
+        multiply(&seen, &FLIP)
+    }
+}
