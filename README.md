@@ -77,7 +77,7 @@ validation harness. Verified 2026-12-19, locally and in CI:
   what Rust selects. Checked through the renderer-scenes golden pictures.
 - **Phase 6, picture files** (`rust/formats`). PNG, TGA, PCX, and BMP decoding
   replace `tr_image_png.c`, `tr_image_tga.c`, `tr_image_pcx.c`,
-  `tr_image_bmp.c`, and `puff.c` (JPEG and PVR stay C), checked pixel for pixel
+  `tr_image_bmp.c`, and `puff.c` (PVR and JPEG decoding followed; the JPEG encoder stays C), checked pixel for pixel
   against the C readers (`harness/oracles/image-files/`). With Phases 4–6.5,
   79.216% of the legacy engine's executed instructions are eliminated on the
   seeded demo (measured at `a7f72c1`).

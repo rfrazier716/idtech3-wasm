@@ -801,7 +801,10 @@ attempt). Code: `rust/formats/src/image.rs`,
 | Progress metric | 79.216% of legacy eliminated (vs 79.218% in 6.4; image decoding runs only at load time) |
 | Wasm size | Not recorded in the 6.5 attempt summary or `rust/guardrails.toml` (budget 2,405,000) |
 
-Limits: JPEG (`tr_image_jpg.c`, libjpeg) stays in C. PVR (`tr_image_pvr.c`)
+Limits: JPEG decoding left the product too (`rust/formats/src/image/jpeg.rs`,
+oracle [harness/oracles/image-jpeg/](../harness/oracles/image-jpeg/README.md);
+the 20 linked libjpeg decoder files are in `binder/retired.toml`); only libjpeg's
+encoder (screenshots) stays in C. PVR (`tr_image_pvr.c`)
 left the product on 2026-12-21 (`rust/formats/src/image/pvr.rs`, oracle
 [harness/oracles/image-pvr/](../harness/oracles/image-pvr/README.md): 3,001
 generated files, 0 differences, stub and 11 faults caught).
