@@ -1213,3 +1213,10 @@ MD3/MDR/IQM frame or a scene polygon is in (`R_SpriteFogNum`, `R_ComputeFogNum`,
 `idt3_rs_fog_holding_ball/frame/poly` (`binder/src/fog.rs`). The C loops stay under
 `IDT3_C_FOGNUM`. Check [harness/checks/fog-holding/](../harness/checks/fog-holding/README.md):
 200,000 cases, 0 differences; a stub library and 8 faults caught.
+
+Flare sight (attempt `2026-12-22-claude-sonnet-764ef8`): whether a flare point is wanted (the surface faces
+the viewer, the point is inside the picture) and its window position, eye depth and fade
+(`R_FlareSighting`, cut from `RB_AddFlare` in `tr_flares.c`) are answered by `render::sight` through
+`idt3_rs_flare_sight` (`binder/src/flare.rs`). The C body stays under `IDT3_C_FLARE`. Check
+[harness/checks/flare-sight/](../harness/checks/flare-sight/README.md): 200,000 views bit for bit, 0
+differences; a stub library and 8 faults caught.

@@ -1927,3 +1927,13 @@ pointers = [
   { name = "first", owner = "C renderer (tr.world->fogs[1].bounds, hunk)", lifetime = "call; read only, 6 floats every stride floats, count times" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_flare_sight"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_flares.c (RB_AddFlare)"]
+pointers = [
+  { name = "point, normal, origin, model, projection, viewport", owner = "C caller (surface vertex, view parms, backend state)", lifetime = "call; read only; normal may be null" },
+  { name = "out", owner = "C caller (stack array)", lifetime = "call; 4 floats written on a yes" },
+]
+removed_by = "6 Renderer, single cutover"

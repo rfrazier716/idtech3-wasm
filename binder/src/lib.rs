@@ -14,6 +14,7 @@ mod decal;
 mod deform;
 mod detail;
 mod farclip;
+mod flare;
 mod fog;
 mod frustum;
 mod guest;
