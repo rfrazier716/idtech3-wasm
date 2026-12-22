@@ -122,6 +122,7 @@ emcc/em++ scoped to the engine configure.
 | Picture files: Rust against tr_image_*.c and puff.c (fix-plan 6.5) | `.venv/bin/python harness/oracles/image-files/check.py --negative-test` |
 | Material definitions: Rust (not in the product yet) against ParseShader in tr_shader.c (fix-plan 6.6) | `.venv/bin/python harness/oracles/material-parse/check.py --negative-test` |
 | Material catalog & compilation: Rust (not in the product yet) against tr_shader.c (fix-plan 6.8) | `.venv/bin/python harness/oracles/material-catalog/check.py --negative-test` |
+| World visibility: Rust against R_MarkLeaves/R_RecursiveWorldNode in tr_world.c (fix-plan 6.9) | `.venv/bin/python harness/oracles/world-visibility/check.py --negative-test` |
 | Live bot match: same seed twice, golden match, four faults | `.venv/bin/python harness/oracles/bot-match/check.py --negative-test` |
 | More bot matches: `oa_shouse` and seed 4242, skills 1 and 5, goldens, eight faults | `.venv/bin/python harness/oracles/bot-match-maps/check.py --negative-test` |
 | Server lifecycle: mid-match restart, intermission, map change, kick, vote, spectator follow, `sv_fps 30` multi-tick, goldens, 16 faults | `.venv/bin/python harness/oracles/server-lifecycle/check.py --negative-test` |
