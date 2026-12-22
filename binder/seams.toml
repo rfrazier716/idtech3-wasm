@@ -1861,3 +1861,19 @@ direction = "rust-to-c"
 callers = ["binder/src/sky.rs (idt3_rs_sky_cloud_coords)"]
 pointers = []
 removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_far_clip"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_SetFarClip)"]
+pointers = [
+  { name = "bounds, eye", owner = "C caller (viewParms.visBounds, viewParms.or.origin)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "sqrtf"
+direction = "rust-to-c"
+callers = ["binder/src/farclip.rs (idt3_rs_far_clip)"]
+pointers = []
+removed_by = "9 Emscripten removal"

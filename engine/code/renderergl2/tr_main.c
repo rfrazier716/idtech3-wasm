@@ -694,6 +694,10 @@ void R_RotateForViewer (void)
 
 }
 
+#if defined( __wasm__ ) && !defined( IDT3_C_FARCLIP ) // idtech3-wasm
+float idt3_rs_far_clip( const float *bounds, const float *eye );
+#endif
+
 /*
 ** SetFarClip
 */
@@ -708,6 +712,14 @@ static void R_SetFarClip( void )
 		tr.viewParms.zFar = 2048;
 		return;
 	}
+
+#if defined( __wasm__ ) && !defined( IDT3_C_FARCLIP )
+	// idtech3-wasm: the far limit is rust/render's (render::far_clip,
+	// binder/src/farclip.rs). The C below stays as the reference (IDT3_C_FARCLIP,
+	// harness/checks/far-clip).
+	tr.viewParms.zFar = idt3_rs_far_clip( tr.viewParms.visBounds[0], tr.viewParms.or.origin );
+	return;
+#endif
 
 	//
 	// set far clipping planes dynamically
