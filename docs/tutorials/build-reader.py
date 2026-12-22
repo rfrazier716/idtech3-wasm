@@ -11,7 +11,9 @@ them as Markdown with section anchors, ready to paste back to Muse.
 Re-run this after editing a tutorial:  python3 build-reader.py
 The Markdown files stay the source of truth; reader.html is generated.
 """
+import base64
 import json
+import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -65,6 +67,8 @@ function inline(s){
     .replace(/`([^`]+)`/g,"<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<em>$2</em>")
+    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g,
+             '<img alt="$1" src="$2" style="max-width:100%">')
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<a href="$2">$1</a>');
 }
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
@@ -247,9 +251,22 @@ updateCount();
 """
 
 
+def inline_images(md: str) -> str:
+    # Screenshots live in docs/images/ (the asset guard's one exception);
+    # embed them as data URIs so reader.html stays a single offline file.
+    def repl(m: re.Match) -> str:
+        target = (HERE / m.group(2)).resolve()
+        if target.suffix.lower() not in (".jpg", ".jpeg", ".png") or not target.exists():
+            return m.group(0)
+        mime = "image/png" if target.suffix.lower() == ".png" else "image/jpeg"
+        data = base64.b64encode(target.read_bytes()).decode()
+        return f"![{m.group(1)}](data:{mime};base64,{data})"
+    return re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", repl, md)
+
+
 def main() -> None:
     docs = [
-        {"file": p.name, "md": p.read_text()}
+        {"file": p.name, "md": inline_images(p.read_text())}
         for p in sorted(HERE.glob("[0-9]*.md"))
     ]
     if not docs:

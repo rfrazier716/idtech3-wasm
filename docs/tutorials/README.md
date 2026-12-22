@@ -66,3 +66,6 @@ Explain this part?
 Comments live only in that browser's local storage, so export before
 switching machines. After editing a tutorial, regenerate the reader with
 `python3 build-reader.py`; the Markdown stays the source of truth.
+Screenshots referenced by the tutorials live in `../images/` and are
+inlined into `reader.html` as data URIs by the build script, so the
+reader stays a single offline file, images included.

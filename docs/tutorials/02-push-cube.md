@@ -42,6 +42,13 @@ python3 -m http.server -d dist 8000
 # open http://localhost:8000/ioquake3.html?com_basegame=baseoa&fs_game=pushcube&args=%2bmap%20pushcube
 ```
 
+![Spawn view: one room, one cube, and the cgame HUD](../images/pushcube-spawn.jpg)
+
+*The whole game from spawn. The room and cube are brush geometry from the
+map; the crosshair and "PUSH THE CUBE" line are the cgame HUD. Screenshots
+in this tutorial were captured headlessly from the running engine with
+scripted input.*
+
 ## The map: entities are data, brushes are geometry
 
 Open `examples/push-cube/map/pushcube.map`. It was not written by hand:
@@ -135,6 +142,11 @@ to forge.
 
 ### The push
 
+![Approaching the cube](../images/pushcube-approach.jpg)
+
+*Walking into the cube. Your movement is predicted locally by cgame; the
+push itself is decided on the server.*
+
 The slide-move loop traces the player's box along the remaining movement.
 Usually it hits a wall and slides. But when the trace reports it hit the
 cube entity, the loop offers the cube the same horizontal delta:
@@ -159,6 +171,17 @@ wall and your origin stops at exactly wall minus cube minus player
 half-width. We verified that number in the running engine; it is the kind
 of arithmetic that tells you the whole chain, trace to relink to snapshot,
 is honest.
+
+![Mid-push, cube partway across the room](../images/pushcube-midpush.jpg)
+
+*Mid-push, after backing off to look at it: the cube has slid east from
+where the mapper put it. That displacement is the entity origin the game
+module updates and relinks every tick.*
+
+![Cube against the east wall](../images/pushcube-wall.jpg)
+
+*The end state, viewed at an angle: cube flush with the east wall, player
+stopped at exactly wall minus cube minus player half-width.*
 
 Two more bugs we found by running it, both now commented in the code
 because they are the lessons. First, spawning exactly coplanar with the
