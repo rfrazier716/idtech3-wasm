@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 
 
+#ifdef IDT3_C_WORLD // idtech3-wasm: reference only; tr_world_rust.c replaces culling of surfaces and brush models
 /*
 ================
 R_CullSurface
@@ -384,6 +385,8 @@ void R_AddBrushModelSurfaces ( trRefEntity_t *ent ) {
 	}
 }
 
+
+#endif // IDT3_C_WORLD
 
 /*
 =============================================================

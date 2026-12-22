@@ -1205,6 +1205,17 @@ pointers = [
 removed_by = "6 Renderer, single cutover"
 
 [[seam]]
+symbol = "idt3_rs_sight_doors"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_world_rust.c (R_AddBrushModelSurfaces)"]
+pointers = [
+    { name = "sight", owner = "Rust; C keeps it opaque in world_t and tr_world_rust.c", lifetime = "idt3_rs_sight_free" },
+    { name = "view, door placement, surface numbers", owner = "C caller", lifetime = "call" },
+    { name = "drawn list", owner = "C caller; list owned by Rust", lifetime = "next idt3_rs_sight_doors or idt3_rs_sight_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
 symbol = "idt3_rs_rigs_new"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_model_rust.c (ClearRigs)"]

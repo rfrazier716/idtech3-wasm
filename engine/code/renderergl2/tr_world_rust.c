@@ -116,6 +116,35 @@ static idt3_sight_t *SightOf( world_t *world ) {
 	return world->sight;
 }
 
+// The view as Rust is told of it; lights and shadows are filled in by the caller.
+static void FillView( idt3_sight_view_t *view_, idt3_sight_glow_t *glows, idt3_sight_shade_t *shades ) {
+#define view (*view_)
+	int i;
+	VectorCopy( tr.viewParms.pvsOrigin, view.pvsOrigin );
+	VectorCopy( tr.or.viewOrigin, view.eye );
+	VectorCopy( tr.viewParms.or.axis[0], view.forward );
+	for ( i = 0; i < 5; i++ ) {
+		SightPlane( &tr.viewParms.frustum[i], &view.frustum[i] );
+	}
+	Com_Memcpy( view.closedAreas, tr.refdef.areamask, sizeof( view.closedAreas ) );
+	view.purpose = ( tr.viewParms.flags & VPF_DEPTHSHADOW ) ? IDT3_SIGHT_DEPTH
+		: ( tr.viewParms.flags & VPF_SHADOWMAP ) ? IDT3_SIGHT_LAMP_SHADOW : IDT3_SIGHT_PICTURE;
+	view.flags = ( tr.viewParms.flags & VPF_FARPLANEFRUSTUM ? IDT3_SIGHT_FAR_PLANE : 0 )
+		| ( tr.viewParms.flags & VPF_ORTHOGRAPHIC ? IDT3_SIGHT_ORTHOGRAPHIC : 0 )
+		| ( tr.refdef.areamaskModified ? IDT3_SIGHT_AREAS_CHANGED : 0 )
+		| ( r_nocull->integer ? IDT3_SIGHT_NO_CULL : 0 )
+		| ( r_nocurves->integer ? IDT3_SIGHT_NO_CURVES : 0 )
+		| ( r_facePlaneCull->integer ? IDT3_SIGHT_FACE_CULL : 0 )
+		| ( r_lockpvs->integer ? IDT3_SIGHT_LOCK_PVS : 0 )
+		| ( r_showcluster->integer ? IDT3_SIGHT_SHOW_CLUSTER : 0 )
+		| ( r_showcluster->modified ? IDT3_SIGHT_SHOW_CLUSTER_CHANGED : 0 );
+	view.glows = glows;
+	view.numGlows = tr.refdef.num_dlights;
+	view.shades = shades;
+	view.numShades = tr.refdef.num_pshadows;
+#undef view
+}
+
 /*
 =============
 R_AddWorldSurfaces
@@ -161,28 +190,7 @@ void R_AddWorldSurfaces( void ) {
 		SightPlane( &ps->cullPlane, &shades[i].behind );
 	}
 
-	VectorCopy( tr.viewParms.pvsOrigin, view.pvsOrigin );
-	VectorCopy( tr.or.viewOrigin, view.eye );
-	VectorCopy( tr.viewParms.or.axis[0], view.forward );
-	for ( i = 0; i < 5; i++ ) {
-		SightPlane( &tr.viewParms.frustum[i], &view.frustum[i] );
-	}
-	Com_Memcpy( view.closedAreas, tr.refdef.areamask, sizeof( view.closedAreas ) );
-	view.purpose = ( tr.viewParms.flags & VPF_DEPTHSHADOW ) ? IDT3_SIGHT_DEPTH
-		: ( tr.viewParms.flags & VPF_SHADOWMAP ) ? IDT3_SIGHT_LAMP_SHADOW : IDT3_SIGHT_PICTURE;
-	view.flags = ( tr.viewParms.flags & VPF_FARPLANEFRUSTUM ? IDT3_SIGHT_FAR_PLANE : 0 )
-		| ( tr.viewParms.flags & VPF_ORTHOGRAPHIC ? IDT3_SIGHT_ORTHOGRAPHIC : 0 )
-		| ( tr.refdef.areamaskModified ? IDT3_SIGHT_AREAS_CHANGED : 0 )
-		| ( r_nocull->integer ? IDT3_SIGHT_NO_CULL : 0 )
-		| ( r_nocurves->integer ? IDT3_SIGHT_NO_CURVES : 0 )
-		| ( r_facePlaneCull->integer ? IDT3_SIGHT_FACE_CULL : 0 )
-		| ( r_lockpvs->integer ? IDT3_SIGHT_LOCK_PVS : 0 )
-		| ( r_showcluster->integer ? IDT3_SIGHT_SHOW_CLUSTER : 0 )
-		| ( r_showcluster->modified ? IDT3_SIGHT_SHOW_CLUSTER_CHANGED : 0 );
-	view.glows = glows;
-	view.numGlows = tr.refdef.num_dlights;
-	view.shades = shades;
-	view.numShades = tr.refdef.num_pshadows;
+	FillView( &view, glows, shades );
 
 	idt3_rs_sight_select( sight, &view, &seen );
 
@@ -231,4 +239,85 @@ void R_AddWorldSurfaces( void ) {
 	}
 
 	tr.refdef.dlightMask = seen.darkGlows;
+}
+
+/*
+=================
+R_AddBrushModelSurfaces
+
+Doors and platforms: the surfaces of the model that no leaf listed in this
+view, and which of them the view draws, with one light bit each.
+=================
+*/
+void R_AddBrushModelSurfaces( trRefEntity_t *ent ) {
+	idt3_sight_glow_t			glows[MAX_DLIGHTS];
+	idt3_sight_shade_t			shades[MAX_DRAWN_PSHADOWS];
+	idt3_sight_view_t			view;
+	idt3_sight_door_t			door;
+	const idt3_sight_drawn_t	*drawn;
+	uint32_t					*surfaces;
+	uint32_t					count, n, i;
+	bmodel_t					*bmodel;
+	model_t						*pModel;
+
+	pModel = R_GetModelByHandle( ent->e.hModel );
+	bmodel = pModel->bmodel;
+
+	if ( R_CullLocalBox( bmodel->bounds ) == CULL_OUT ) {
+		return;
+	}
+
+	R_SetupEntityLighting( &tr.refdef, ent );
+	R_DlightBmodel( bmodel );
+
+	surfaces = ri.Hunk_AllocateTempMemory( sizeof( *surfaces ) * ( bmodel->numSurfaces + 1 ) );
+	count = 0;
+	for ( i = 0; i < (uint32_t)bmodel->numSurfaces; i++ ) {
+		const int surf = bmodel->firstSurface + i;
+
+		if ( tr.world->surfacesViewCount[surf] != tr.viewCount ) {
+			tr.world->surfacesViewCount[surf] = tr.viewCount;
+			surfaces[count++] = surf;
+		}
+	}
+
+	if ( tr.refdef.num_dlights > MAX_DLIGHTS ) {
+		tr.refdef.num_dlights = MAX_DLIGHTS;
+	}
+	FillView( &view, glows, shades );
+	view.numShades = 0;
+	for ( i = 0; i < tr.refdef.num_dlights; i++ ) {
+		VectorCopy( tr.refdef.dlights[i].origin, glows[i].origin );
+		glows[i].radius = tr.refdef.dlights[i].radius;
+	}
+	VectorCopy( tr.or.origin, door.origin );
+	for ( i = 0; i < 3; i++ ) {
+		VectorCopy( tr.or.axis[i], door.axis[i] );
+	}
+	VectorCopy( tr.or.viewOrigin, door.eye );
+
+	n = idt3_rs_sight_doors( SightOf( tr.world ), &view, &door, surfaces, count,
+		tr.currentEntity->needDlights != 0, &drawn );
+	ri.Hunk_FreeTempMemory( surfaces );
+
+	for ( i = 0; i < n; i++ ) {
+		msurface_t	*surf = tr.world->surfaces + drawn[i].surface;
+
+		switch ( *surf->data ) {
+		case SF_FACE:
+		case SF_GRID:
+		case SF_TRIANGLES:
+			( (srfBspSurface_t *)surf->data )->dlightBits = drawn[i].glows;
+			( (srfBspSurface_t *)surf->data )->pshadowBits = 0;
+			break;
+		default:
+			break;
+		}
+		if ( drawn[i].glows ) {
+			tr.pc.c_dlightSurfaces++;
+		} else {
+			tr.pc.c_dlightSurfacesCulled++;
+		}
+		R_AddDrawSurf( surf->data, surf->shader, surf->fogIndex, drawn[i].glows != 0, 0, surf->cubemapIndex );
+	}
 }
