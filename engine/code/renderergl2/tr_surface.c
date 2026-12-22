@@ -312,6 +312,29 @@ static void RB_SurfacePolychain( srfPoly_t *p ) {
 	tess.numVertexes = numv;
 }
 
+// idtech3-wasm: a stored surface joining the draw batch (indexes rebased,
+// only the attributes the material reads copied) is answered by rust/render
+// through binder/src/batch.rs. C keeps the VAO switch, the overflow flush and
+// the counters; the C copy loops stay below the early return as the reference
+// (IDT3_C_BATCH, and the native check build).
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+#define IDT3_RUST_BATCH 1
+typedef struct {
+	glIndex_t *indexes;
+	vec4_t *xyz;
+	int16_t ( *normal )[4];
+	int16_t ( *tangent )[4];
+	vec2_t *st;
+	vec2_t *lightmap;
+	uint16_t ( *color )[4];
+	int16_t ( *lightdir )[4];
+} idt3_batch_tail_t;
+void idt3_rs_batch_gather( const idt3_batch_tail_t *tail, int first, unsigned int attribs,
+	const srfVert_t *verts, int count, const glIndex_t *indexes, int indexCount );
+_Static_assert( sizeof( srfVert_t ) == 60, "srfVert_t layout read by render::SurfaceVertex" );
+_Static_assert( sizeof( glIndex_t ) == 2, "batch indexes are 16-bit in render::Batch" );
+#endif
+
 static void RB_SurfaceVertsAndIndexes( int numVerts, srfVert_t *verts, int numIndexes, glIndex_t *indexes, int dlightBits, int pshadowBits)
 {
 	int             i;
@@ -328,6 +351,21 @@ static void RB_SurfaceVertsAndIndexes( int numVerts, srfVert_t *verts, int numIn
 
 	RB_CHECKOVERFLOW( numVerts, numIndexes );
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render gathers the surface into the batch
+	{
+		idt3_batch_tail_t tail = {
+			&tess.indexes[tess.numIndexes], &tess.xyz[tess.numVertexes], &tess.normal[tess.numVertexes],
+			&tess.tangent[tess.numVertexes], &tess.texCoords[tess.numVertexes], &tess.lightCoords[tess.numVertexes],
+			&tess.color[tess.numVertexes], &tess.lightdir[tess.numVertexes] };
+		idt3_rs_batch_gather( &tail, tess.numVertexes, tess.shader->vertexAttribs, verts, numVerts,
+			indexes, numIndexes );
+		tess.numIndexes += numIndexes;
+		tess.dlightBits |= dlightBits;
+		tess.pshadowBits |= pshadowBits;
+		tess.numVertexes += numVerts;
+		return;
+	}
+#endif
 	inIndex = indexes;
 	outIndex = &tess.indexes[ tess.numIndexes ];
 	for ( i = 0 ; i < numIndexes ; i++ ) {

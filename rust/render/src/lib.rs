@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+mod batch;
 mod boxside;
 mod cull;
 mod decal;
@@ -28,6 +29,7 @@ mod tangent;
 mod vector;
 pub mod world;
 
+pub use batch::{Batch, SurfaceVertex};
 pub use boxside::{SidePlane, side_of_box};
 pub use cull::{Cull, Frame, Frustum, Pose, Stage};
 pub use decal::{MarkedWorld, Pieces, Plane, Projection, Room, Shape, Unusable};
