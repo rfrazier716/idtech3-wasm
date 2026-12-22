@@ -1476,6 +1476,35 @@ R_MirrorViewBySurface
 Returns qtrue if another view has been rendered
 ========================
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_MIRROR ) // idtech3-wasm
+void idt3_rs_portal_carry( const float *eye, const float *surface, const float *camera, float *origin, float *axes, float *plane );
+#endif
+
+static void R_CarryView( viewParms_t *newParms, const viewParms_t *oldParms, orientation_t *surface, orientation_t *camera ) {
+#if defined( __wasm__ ) && !defined( IDT3_C_MIRROR ) // idtech3-wasm
+	// idtech3-wasm: the new eye, axes and portal plane are rust/render's
+	// (render::carried, binder/src/portal.rs). The C below stays as the
+	// reference (IDT3_C_MIRROR, harness/checks/portal-carry).
+	{
+		float plane[4];
+
+		idt3_rs_portal_carry( oldParms->or.origin, (const float *)surface, (const float *)camera,
+			newParms->or.origin, newParms->or.axis[0], plane );
+		VectorCopy( plane, newParms->portalPlane.normal );
+		newParms->portalPlane.dist = plane[3];
+	}
+#else
+	R_MirrorPoint ((float *)oldParms->or.origin, surface, camera, newParms->or.origin );
+
+	VectorSubtract( vec3_origin, camera->axis[0], newParms->portalPlane.normal );
+	newParms->portalPlane.dist = DotProduct( camera->origin, newParms->portalPlane.normal );
+	
+	R_MirrorVector ((float *)oldParms->or.axis[0], surface, camera, newParms->or.axis[0]);
+	R_MirrorVector ((float *)oldParms->or.axis[1], surface, camera, newParms->or.axis[1]);
+	R_MirrorVector ((float *)oldParms->or.axis[2], surface, camera, newParms->or.axis[2]);
+#endif
+}
+
 qboolean R_MirrorViewBySurface (drawSurf_t *drawSurf, int entityNum) {
 	vec4_t			clipDest[128];
 	viewParms_t		newParms;
@@ -1512,14 +1541,7 @@ qboolean R_MirrorViewBySurface (drawSurf_t *drawSurf, int entityNum) {
 	// Never draw viewmodels in portal or mirror views.
 	newParms.flags |= VPF_NOVIEWMODEL;
 
-	R_MirrorPoint (oldParms.or.origin, &surface, &camera, newParms.or.origin );
-
-	VectorSubtract( vec3_origin, camera.axis[0], newParms.portalPlane.normal );
-	newParms.portalPlane.dist = DotProduct( camera.origin, newParms.portalPlane.normal );
-	
-	R_MirrorVector (oldParms.or.axis[0], &surface, &camera, newParms.or.axis[0]);
-	R_MirrorVector (oldParms.or.axis[1], &surface, &camera, newParms.or.axis[1]);
-	R_MirrorVector (oldParms.or.axis[2], &surface, &camera, newParms.or.axis[2]);
+	R_CarryView( &newParms, &oldParms, &surface, &camera );
 
 	// OPTIMIZE: restrict the viewport on the mirrored view
 
