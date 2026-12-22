@@ -115,6 +115,7 @@ playback compare in the gate (`demo088-test1`).
 | Effects: rail, lightning, 15 sprite materials, polygons, marks, dynamic lights, powerup shells | COMPARED | `renderer-scenes`, one time each, mostly with computed pictures because the pack lacks the real ones; `bot-match` counts and hashes what is submitted | The whole course of an effect, the real pictures, explosion models (not in the pack) |
 | `RT_BEAM` | PARTIAL | `renderer-scenes`: the C build shows nothing, and that is compared | Why, and whether it ever shows |
 | IQM and MDR models, skeletal animation | UNKNOWN | | |
+| IQM and MDR models: view culling (`R_MDRCullModel`, `R_CullIQM`) | COMPARED | `skeletal-culling`: 200,000 random views each, answers and r_speeds counters, stub and 11 faults | Real models; frames out of range |
 | HDR, shadows, normal and specular maps, SSAO, cube maps | UNKNOWN | | Turned off in all checks |
 | 2D drawing | PARTIAL | Demo (HUD), smoke (menu) | Stretched and raw pictures, fonts |
 | Resize, `vid_restart`, lost context | UNKNOWN | | |

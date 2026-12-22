@@ -42,6 +42,7 @@ R_MDRCullModel
 =============
 */
 
+#if defined( IDT3_C_CULL ) || defined( IDT3_C_WORLD ) // idtech3-wasm: reference only; rust/render decides (R_CullFrames, tr_cull_rust.h)
 static int R_MDRCullModel( mdrHeader_t *header, trRefEntity_t *ent ) {
 	vec3_t		bounds[2];
 	mdrFrame_t	*oldFrame, *newFrame;
@@ -127,6 +128,27 @@ static int R_MDRCullModel( mdrHeader_t *header, trRefEntity_t *ent ) {
 			return CULL_OUT;
 	}
 }
+#else
+#include "tr_cull_rust.h"
+
+// An MDR frame starts like an MD3 one (bounds, ball); the bones that follow are not needed here.
+static void R_MDRFrameBall( const mdrFrame_t *in, mdvFrame_t *out ) {
+	VectorCopy( in->bounds[0], out->bounds[0] );
+	VectorCopy( in->bounds[1], out->bounds[1] );
+	VectorCopy( in->localOrigin, out->localOrigin );
+	out->radius = in->radius;
+}
+
+static int R_MDRCullModel( mdrHeader_t *header, trRefEntity_t *ent ) {
+	int			frameSize = (size_t)( &((mdrFrame_t *)0)->bones[ header->numBones ] );
+	const byte	*frames = (const byte *)header + header->ofsFrames;
+	mdvFrame_t	newFrame, oldFrame;
+
+	R_MDRFrameBall( (const mdrFrame_t *)( frames + frameSize * ent->e.frame ), &newFrame );
+	R_MDRFrameBall( (const mdrFrame_t *)( frames + frameSize * ent->e.oldframe ), &oldFrame );
+	return R_CullFrames( &newFrame, &oldFrame, ent->e.frame == ent->e.oldframe, ent->e.nonNormalizedAxes );
+}
+#endif // IDT3_C_CULL || IDT3_C_WORLD
 
 /*
 =================

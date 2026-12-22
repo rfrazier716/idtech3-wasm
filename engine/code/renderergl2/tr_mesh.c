@@ -160,9 +160,8 @@ static int R_CullModel( mdvModel_t *model, trRefEntity_t *ent ) {
 #else
 #include "tr_cull_rust.h"
 
-static int R_CullModel( mdvModel_t *model, trRefEntity_t *ent ) {
-	const mdvFrame_t	*newFrame = model->frames + ent->e.frame;
-	const mdvFrame_t	*oldFrame = model->frames + ent->e.oldframe;
+// idtech3-wasm: one model cull for MD3, MDR and IQM (tr_animation.c, tr_model_iqm.c); see tr_cull_rust.h.
+int R_CullFrames( const mdvFrame_t *newFrame, const mdvFrame_t *oldFrame, int same, int scaled ) {
 	idt3_pose_t			pose;
 	int					answer, cull;
 
@@ -171,7 +170,7 @@ static int R_CullModel( mdvModel_t *model, trRefEntity_t *ent ) {
 	VectorCopy( tr.or.axis[1], pose.axis[1] );
 	VectorCopy( tr.or.axis[2], pose.axis[2] );
 	answer = idt3_rs_cull_model( tr.viewParms.frustum, ( tr.viewParms.flags & VPF_FARPLANEFRUSTUM ) ? 5 : 4,
-		r_nocull->integer, &pose, newFrame, oldFrame, ent->e.frame == ent->e.oldframe, ent->e.nonNormalizedAxes );
+		r_nocull->integer, &pose, newFrame, oldFrame, same, scaled );
 	cull = answer & 3;
 	// r_speeds counters, as the ball and box tests of the C version keep them
 	switch ( answer >> 2 ) {
@@ -186,6 +185,11 @@ static int R_CullModel( mdvModel_t *model, trRefEntity_t *ent ) {
 	else if ( cull == CULL_CLIP ) tr.pc.c_box_cull_md3_clip++;
 	else tr.pc.c_box_cull_md3_out++;
 	return cull;
+}
+
+static int R_CullModel( mdvModel_t *model, trRefEntity_t *ent ) {
+	return R_CullFrames( model->frames + ent->e.frame, model->frames + ent->e.oldframe,
+		ent->e.frame == ent->e.oldframe, ent->e.nonNormalizedAxes );
 }
 #endif // IDT3_C_CULL || IDT3_C_WORLD
 

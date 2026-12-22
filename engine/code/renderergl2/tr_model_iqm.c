@@ -1132,6 +1132,7 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 R_CullIQM
 =============
 */
+#if defined( IDT3_C_CULL ) || defined( IDT3_C_WORLD ) // idtech3-wasm: reference only; rust/render decides (R_CullFrames, tr_cull_rust.h)
 static int R_CullIQM( iqmData_t *data, trRefEntity_t *ent ) {
 	vec3_t		bounds[2];
 	vec_t		*oldBounds, *newBounds;
@@ -1166,6 +1167,22 @@ static int R_CullIQM( iqmData_t *data, trRefEntity_t *ent ) {
 		return CULL_OUT;
 	}
 }
+#else
+#include "tr_cull_rust.h"
+
+// IQM frames have boxes and no balls: the model cull asked as for a scaled model, box only.
+static int R_CullIQM( iqmData_t *data, trRefEntity_t *ent ) {
+	mdvFrame_t	newFrame = { 0 }, oldFrame = { 0 };
+
+	if (!data->bounds) {
+		tr.pc.c_box_cull_md3_clip++;
+		return CULL_CLIP;
+	}
+	memcpy( newFrame.bounds, data->bounds + 6*ent->e.frame, sizeof( newFrame.bounds ) );
+	memcpy( oldFrame.bounds, data->bounds + 6*ent->e.oldframe, sizeof( oldFrame.bounds ) );
+	return R_CullFrames( &newFrame, &oldFrame, ent->e.frame == ent->e.oldframe, 1 );
+}
+#endif // IDT3_C_CULL || IDT3_C_WORLD
 
 /*
 =================
