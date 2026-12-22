@@ -40,7 +40,15 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "harness" / "out"
-PORT = 8931
+# 0: a free port per run, so deterministic checks can run side by side.
+PORT = int(os.environ.get("HARNESS_PORT", "0"))
+
+
+def free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 FIND_SHOTS_JS = """async () => {
   const m = await window.__q3ready;
@@ -85,8 +93,9 @@ def run_engine(args, cmds, dist, stop_when=None, extra_files=None,
     for src, dst, _local in (extra_files or []):
         files.append({"src": src, "dst": dst})
     harness_config = json.dumps({"baseoa": {"files": files}})
+    port = PORT or free_port()
     server = subprocess.Popen(
-        [sys.executable, "-m", "http.server", str(PORT), "-d", str(dist)],
+        [sys.executable, "-m", "http.server", str(port), "-d", str(dist)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(1)
@@ -134,7 +143,7 @@ def run_engine(args, cmds, dist, stop_when=None, extra_files=None,
                 else:
                     r.continue_()
             page.route("**/*", route)
-            page.goto(f"http://localhost:{PORT}/ioquake3.html"
+            page.goto(f"http://localhost:{port}/ioquake3.html"
                       f"?com_basegame=baseoa&args={url_args}")
             deadline = time.time() + args.timeout
             while time.time() < deadline:

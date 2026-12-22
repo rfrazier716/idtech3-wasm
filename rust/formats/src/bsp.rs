@@ -57,7 +57,9 @@ impl<'a> Bsp<'a> {
     pub fn bytes(&self, lump: Lump) -> Result<&'a [u8], Error> {
         let mut entry = Fields(&self.file[8 + lump as usize * 8..]);
         let (offset, length) = (entry.int(), entry.int());
-        let range = usize::try_from(offset).ok().zip(usize::try_from(length).ok());
+        let range = usize::try_from(offset)
+            .ok()
+            .zip(usize::try_from(length).ok());
         range
             .and_then(|(offset, length)| self.file.get(offset..)?.get(..length))
             .ok_or(Error::CutOff)
@@ -68,7 +70,10 @@ impl<'a> Bsp<'a> {
         if !bytes.len().is_multiple_of(T::SIZE) {
             return Err(Error::UnevenSize(lump));
         }
-        Ok(Records { bytes, kind: PhantomData })
+        Ok(Records {
+            bytes,
+            kind: PhantomData,
+        })
     }
 }
 
@@ -99,7 +104,9 @@ impl<'a, T: Record> Records<'a, T> {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = T> + use<'a, T> {
-        self.bytes.chunks_exact(T::SIZE).map(|record| T::read(Fields(record)))
+        self.bytes
+            .chunks_exact(T::SIZE)
+            .map(|record| T::read(Fields(record)))
     }
 }
 
@@ -120,7 +127,10 @@ impl Record for Shader {
     const SIZE: usize = 72;
     fn read(mut f: Fields) -> Self {
         f.skip(64);
-        Self { surface_flags: f.int(), contents: f.int() }
+        Self {
+            surface_flags: f.int(),
+            contents: f.int(),
+        }
     }
 }
 
@@ -132,7 +142,10 @@ pub struct Plane {
 impl Record for Plane {
     const SIZE: usize = 16;
     fn read(mut f: Fields) -> Self {
-        Self { normal: f.vector(), dist: f.float() }
+        Self {
+            normal: f.vector(),
+            dist: f.float(),
+        }
     }
 }
 
@@ -145,7 +158,10 @@ pub struct Node {
 impl Record for Node {
     const SIZE: usize = 36;
     fn read(mut f: Fields) -> Self {
-        Self { plane: f.int(), children: [f.int(), f.int()] }
+        Self {
+            plane: f.int(),
+            children: [f.int(), f.int()],
+        }
     }
 }
 
@@ -166,7 +182,12 @@ impl Record for Leaf {
     fn read(mut f: Fields) -> Self {
         let (cluster, area) = (f.int(), f.int());
         f.skip(24);
-        Self { cluster, area, surfaces: (f.int(), f.int()), brushes: (f.int(), f.int()) }
+        Self {
+            cluster,
+            area,
+            surfaces: (f.int(), f.int()),
+            brushes: (f.int(), f.int()),
+        }
     }
 }
 
@@ -200,7 +221,10 @@ pub struct Brush {
 impl Record for Brush {
     const SIZE: usize = 12;
     fn read(mut f: Fields) -> Self {
-        Self { sides: (f.int(), f.int()), shader: f.int() }
+        Self {
+            sides: (f.int(), f.int()),
+            shader: f.int(),
+        }
     }
 }
 
@@ -212,7 +236,10 @@ pub struct BrushSide {
 impl Record for BrushSide {
     const SIZE: usize = 8;
     fn read(mut f: Fields) -> Self {
-        Self { plane: f.int(), shader: f.int() }
+        Self {
+            plane: f.int(),
+            shader: f.int(),
+        }
     }
 }
 
@@ -223,7 +250,9 @@ pub struct Vertex {
 impl Record for Vertex {
     const SIZE: usize = 44;
     fn read(mut f: Fields) -> Self {
-        Self { position: f.vector() }
+        Self {
+            position: f.vector(),
+        }
     }
 }
 
@@ -246,6 +275,11 @@ impl Record for Surface {
         f.skip(4);
         let (kind, first_vertex) = (f.int(), f.int());
         f.skip(80);
-        Self { shader, kind, first_vertex, patch_size: [f.int(), f.int()] }
+        Self {
+            shader,
+            kind,
+            first_vertex,
+            patch_size: [f.int(), f.int()],
+        }
     }
 }

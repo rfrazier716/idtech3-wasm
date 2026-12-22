@@ -139,10 +139,18 @@ impl Map {
         let node = |child: i32| -> Result<Node, Broken> {
             if child >= 0 {
                 let i = child as u32;
-                if (i as usize) < splits.len() { Ok(Node::Split(i)) } else { Err(Broken) }
+                if (i as usize) < splits.len() {
+                    Ok(Node::Split(i))
+                } else {
+                    Err(Broken)
+                }
             } else {
                 let i = (-1 - child) as u32;
-                if (i as usize) < leaves.len() { Ok(Node::Leaf(i)) } else { Err(Broken) }
+                if (i as usize) < leaves.len() {
+                    Ok(Node::Leaf(i))
+                } else {
+                    Err(Broken)
+                }
             }
         };
         for split in &splits {
@@ -197,7 +205,11 @@ impl Map {
     }
 
     fn root(&self) -> Node {
-        if self.splits.is_empty() { Node::Leaf(0) } else { Node::Split(0) }
+        if self.splits.is_empty() {
+            Node::Leaf(0)
+        } else {
+            Node::Split(0)
+        }
     }
 
     fn leaf_at(&self, point: Vec3) -> &Leaf {
@@ -208,14 +220,21 @@ impl Map {
                 Node::Split(s) => {
                     let split = &self.splits[s as usize];
                     let side = dot(point, split.plane.normal) - split.plane.dist;
-                    node = self.child(split.children[usize::from(!(side > 0.0))]);
+                    // Negated on purpose: NaN takes the back child, as in C.
+                    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+                    let back = !(side > 0.0);
+                    node = self.child(split.children[usize::from(back)]);
                 }
             }
         }
     }
 
     fn child(&self, child: i32) -> Node {
-        if child >= 0 { Node::Split(child as u32) } else { Node::Leaf((-1 - child) as u32) }
+        if child >= 0 {
+            Node::Split(child as u32)
+        } else {
+            Node::Leaf((-1 - child) as u32)
+        }
     }
 
     /// The row of clusters `cluster` sees, or none if everything counts.
@@ -366,7 +385,11 @@ fn box_side(plane: &Plane, mins: Vec3, maxs: Vec3) -> u8 {
     let (mut far, mut near) = (0.0f32, 0.0f32);
     for i in 0..3 {
         let n = plane.normal[i];
-        let (towards, away) = if n < 0.0 { (mins[i], maxs[i]) } else { (maxs[i], mins[i]) };
+        let (towards, away) = if n < 0.0 {
+            (mins[i], maxs[i])
+        } else {
+            (maxs[i], mins[i])
+        };
         far += n * towards;
         near += n * away;
     }
@@ -462,7 +485,12 @@ impl Walk<'_> {
                     back[bits] |= 1 << i;
                 }
             }
-            self.visit(self.map.child(split.children[0]), planes, front[0], front[1]);
+            self.visit(
+                self.map.child(split.children[0]),
+                planes,
+                front[0],
+                front[1],
+            );
             node = self.map.child(split.children[1]);
             (glows, shades) = (back[0], back[1]);
         }
@@ -493,7 +521,12 @@ impl Walk<'_> {
 
 impl Map {
     /// The surfaces `view` draws, in the order of the map.
-    pub fn select(&self, lines: &mut Sightlines, view: &View, switches: &Switches) -> Option<Selection> {
+    pub fn select(
+        &self,
+        lines: &mut Sightlines,
+        view: &View,
+        switches: &Switches,
+    ) -> Option<Selection> {
         if !switches.draw_world || view.no_world {
             return None;
         }
@@ -513,7 +546,11 @@ impl Map {
         };
         let planes = if view.far_plane { 31 } else { 15 };
 
-        let Sightlines { sets, current, seen } = lines;
+        let Sightlines {
+            sets,
+            current,
+            seen,
+        } = lines;
         seen.iter_mut().for_each(|s| *s = None);
         let mut walk = Walk {
             map: self,
@@ -532,7 +569,9 @@ impl Map {
 
         let mut reached = 0u32;
         for (i, bits) in seen.iter().take(self.world_surfaces).enumerate() {
-            let Some([glow_bits, shade_bits]) = *bits else { continue };
+            let Some([glow_bits, shade_bits]) = *bits else {
+                continue;
+            };
             let surface = &self.surfaces[i];
             if self.facing_away(surface, view, switches) {
                 reached |= glow_bits;
@@ -545,7 +584,11 @@ impl Map {
             } else {
                 selection.unlit_surfaces += 1;
             }
-            selection.drawn.push(Drawn { surface: i as u32, glows, shades });
+            selection.drawn.push(Drawn {
+                surface: i as u32,
+                glows,
+                shades,
+            });
             reached |= glow_bits;
         }
         selection.dark_glows = !reached;
@@ -572,23 +615,37 @@ impl Map {
                 return if front { d > 0.0 } else { d < 0.0 };
             }
             let d = dot(view.eye, plane.normal);
-            return if front { d < plane.dist - FACING_SLACK } else { d > plane.dist + FACING_SLACK };
+            return if front {
+                d < plane.dist - FACING_SLACK
+            } else {
+                d > plane.dist + FACING_SLACK
+            };
         }
         let planes = &view.frustum[..if view.far_plane { 5 } else { 4 }];
         if let Some((center, radius)) = reach.ball
-            && planes.iter().any(|p| dot(center, p.normal) - p.dist < -radius)
+            && planes
+                .iter()
+                .any(|p| dot(center, p.normal) - p.dist < -radius)
         {
             return true;
         }
         if let Some(bounds) = reach.bounds
-            && planes.iter().any(|p| box_side(p, bounds[0], bounds[1]) == BEHIND)
+            && planes
+                .iter()
+                .any(|p| box_side(p, bounds[0], bounds[1]) == BEHIND)
         {
             return true;
         }
         false
     }
 
-    fn mark(&self, lines: &mut Sightlines, view: &View, switches: &Switches, selection: &mut Selection) {
+    fn mark(
+        &self,
+        lines: &mut Sightlines,
+        view: &View,
+        switches: &Switches,
+        selection: &mut Selection,
+    ) {
         if switches.lock_pvs {
             return;
         }
@@ -599,8 +656,13 @@ impl Map {
                 set.cluster = None;
             }
         } else if let Some(set) = lines.sets.iter().position(|s| s.cluster == Some(cluster)) {
-            if switches.show_cluster && lines.sets[set].cluster != lines.sets[lines.current].cluster {
-                selection.note = Some(ClusterNote::Back { cluster, area: here.area, set });
+            if switches.show_cluster && lines.sets[set].cluster != lines.sets[lines.current].cluster
+            {
+                selection.note = Some(ClusterNote::Back {
+                    cluster,
+                    area: here.area,
+                    set,
+                });
             }
             lines.current = set;
             return;
@@ -608,7 +670,10 @@ impl Map {
         lines.current = (lines.current + 1) % REMEMBERED;
         selection.show_cluster_taken = true;
         if switches.show_cluster {
-            selection.note = Some(ClusterNote::Entered { cluster, area: here.area });
+            selection.note = Some(ClusterNote::Entered {
+                cluster,
+                area: here.area,
+            });
         }
         let sees = self.sees(Some(cluster));
         let set = &mut lines.sets[lines.current];
@@ -620,11 +685,18 @@ impl Map {
             if c < 0 || c >= self.clusters {
                 continue;
             }
-            if sees.is_some_and(|row| row.get(c as usize >> 3).is_none_or(|b| b & (1 << (c & 7)) == 0)) {
+            if sees.is_some_and(|row| {
+                row.get(c as usize >> 3)
+                    .is_none_or(|b| b & (1 << (c & 7)) == 0)
+            }) {
                 continue;
             }
             let area = leaf.area as usize;
-            if view.closed_areas.get(area >> 3).is_some_and(|b| b & (1 << (area & 7)) != 0) {
+            if view
+                .closed_areas
+                .get(area >> 3)
+                .is_some_and(|b| b & (1 << (area & 7)) != 0)
+            {
                 continue;
             }
             if set.leaves[l] {
@@ -654,9 +726,15 @@ fn lit_by(surface: &Surface, glows: &[Glow], mut bits: u32) -> u32 {
             let d = dot(g.at, p.normal) - p.dist;
             d < -g.radius || d > g.radius
         });
-        let off_box = !off_plane && reach.bounds.is_some_and(|b| boxes_apart(g.at, g.radius, &b));
-        let off_ball =
-            !off_plane && !off_box && reach.ball.is_some_and(|(c, r)| !balls_touch(g.at, g.radius, c, r));
+        let off_box = !off_plane
+            && reach
+                .bounds
+                .is_some_and(|b| boxes_apart(g.at, g.radius, &b));
+        let off_ball = !off_plane
+            && !off_box
+            && reach
+                .ball
+                .is_some_and(|(c, r)| !balls_touch(g.at, g.radius, c, r));
         if off_plane || off_box || off_ball {
             bits &= !(1 << i);
         }
@@ -677,12 +755,14 @@ fn shaded_by(surface: &Surface, shades: &[Shade], mut bits: u32) -> u32 {
         });
         let off_box = !off_plane
             && reach.bounds.is_some_and(|b| {
-                boxes_apart(s.light, s.light_radius, &b) || box_side(&s.behind, b[0], b[1]) == BEHIND
+                boxes_apart(s.light, s.light_radius, &b)
+                    || box_side(&s.behind, b[0], b[1]) == BEHIND
             });
         let off_ball = !off_plane
             && !off_box
             && reach.ball.is_some_and(|(c, r)| {
-                !balls_touch(s.around, s.around_radius, c, r) || dot(c, s.behind.normal) - s.behind.dist < -r
+                !balls_touch(s.around, s.around_radius, c, r)
+                    || dot(c, s.behind.normal) - s.behind.dist < -r
             });
         if off_plane || off_box || off_ball {
             bits &= !(1 << i);

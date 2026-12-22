@@ -669,8 +669,14 @@ def main() -> int:
     ap.add_argument("--baseline-dist")
     ap.add_argument("--out", default=str(bm.ROOT / "harness/out/ctf-match"))
     ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--single-run", action="store_true",
+                    help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     ap.add_argument("--write-golden", action="store_true")
+    ap.add_argument("--golden-dir", type=Path, default=HERE,
+                    help="directory holding the golden file(s) "
+                         "(default: this check's own directory; the "
+                         "corpus passes its t0 golden dir)")
     ap.add_argument("--explore", action="store_true")
     args = ap.parse_args()
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
@@ -683,11 +689,15 @@ def main() -> int:
     started = time.time()
     dist, out = Path(args.dist).resolve(), Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    global GOLDEN
+    GOLDEN = args.golden_dir.resolve() / "golden-ctf.json"
+    if args.write_golden:
+        GOLDEN.parent.mkdir(parents=True, exist_ok=True)
     errors: list[str] = []
     cfg = ctf_cfg()
 
     first, log = play("ctf-run1", dist, out, args, cfg)
-    if not args.explore:
+    if not args.explore and not args.single_run:
         second, log2 = play("ctf-run2", dist, out, args, cfg)
         diff = bm.first_difference(first, second)
         print("ctf: same seed twice:", "DIFFERENT" if diff else "identical")

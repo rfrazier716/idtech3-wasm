@@ -37,7 +37,8 @@ BUILD_INPUTS = ("engine", "web", "rust", "binder", "Cargo.toml",
                 "Cargo.lock", "tools/build.sh")
 
 PROTECTED_PREFIXES = ("harness/", "loop/")
-PROTECTED_FILES = ("tools/check-no-assets.sh", "tools/profile.py")
+PROTECTED_FILES = ("tools/check-no-assets.sh", "tools/profile.py",
+                   "tools/sanity.py")
 # Attempts and docs are not gate code.
 UNPROTECTED_PREFIXES = ("loop/attempts/",)
 UNPROTECTED_FILES = ("harness/README.md", "loop/README.md")
@@ -71,34 +72,68 @@ def oracle_names(root: Path, sha: str) -> list[str]:
     return sorted(Path(line).name for line in out.splitlines())
 
 
-def oracle_commands(text: str) -> list[list[str]]:
-    """Commands of an oracle.json. Raises ValueError if it has none: an
-    oracle that checks nothing must not count as passed."""
+def corpus_session(text: str) -> str | None:
+    """The corpus session an oracle.json says retired it, or None.
+
+    A merged check whose per-attempt work moved into a corpus session
+    (harness/corpus/corpus.toml) carries "corpus_session": "<name>"
+    and "commands": []; its negative tests stay in "sweep_commands".
+    Raises ValueError on a malformed value."""
     spec = json.loads(text)
-    commands = spec.get("commands") if isinstance(spec, dict) else None
+    session = spec.get("corpus_session") if isinstance(spec, dict) else None
+    if session is not None and not (isinstance(session, str) and session):
+        raise ValueError('"corpus_session" must be a session name')
+    return session
+
+
+def oracle_commands(text: str, key: str = "commands") -> list[list[str]]:
+    """Commands of an oracle.json. Raises ValueError if "commands" is
+    missing or empty: a check that checks nothing must not count as
+    passed. The one exception is a check retired into the corpus
+    ("corpus_session" set), whose "commands" is []. Other keys
+    (sweep_commands) may be absent -> []."""
+    spec = json.loads(text)
+    commands = spec.get(key) if isinstance(spec, dict) else None
+    if commands is None and key != "commands":
+        return []
+    if commands == [] and key == "commands" and corpus_session(text):
+        return []
     if not isinstance(commands, list) or not commands or not all(
             isinstance(c, list) and c and all(isinstance(a, str) for a in c)
             for c in commands):
-        raise ValueError('needs "commands": a non-empty list of argument '
+        raise ValueError(f'needs "{key}": a non-empty list of argument '
                          "lists")
     return commands
 
 
 def load_oracles(root: Path, baseline_sha: str, trusted: Path,
-                 allow_candidate_spec=False):
+                 allow_candidate_spec=False, gate_sha: str | None = None):
     """[(slice, commands)], merged slices first.
 
-    Merged oracles come from the baseline commit, in `trusted`. Slices
-    the candidate adds are copied there from HEAD, so that a broken
-    oracle fails now and not after it is merged.
+    Merged deterministic checks come from the trusted checkout (the
+    baseline commit, or `gate_sha` when a replay judges an old candidate
+    with a newer gate); a merged check that `gate_sha` lacks is taken
+    from the baseline. They run their per-attempt "commands", except a
+    check retired into a corpus session ("corpus_session", empty
+    "commands"), which the corpus step already judges and which is
+    skipped here. Slices the candidate adds are copied there from HEAD,
+    so that a broken check fails now and not after it is merged; they
+    run "commands" and then "sweep_commands" (their negative test,
+    once, in this attempt). A candidate-added check cannot claim a
+    corpus session: it is not in the trusted corpus.toml yet.
 
     allow_candidate_spec covers introducing oracle.json: only with
-    --allow-gate-changes, and only for a merged oracle that has none."""
+    --allow-gate-changes, and only for a merged check that has none."""
     merged = oracle_names(root, baseline_sha)
     added = [n for n in oracle_names(root, "HEAD") if n not in merged]
     if added:
         extract(root, "HEAD", trusted, [ORACLES + n for n in added])
-    # An oracle that reads engine sources finds the candidate's at the
+    if gate_sha:
+        missing = [n for n in merged if not (trusted / ORACLES / n).is_dir()]
+        if missing:
+            extract(root, baseline_sha, trusted,
+                    [ORACLES + n for n in missing])
+    # A check that reads engine sources finds the candidate's at the
     # usual place relative to itself.
     for name in ("engine", "web", "rust", "binder"):
         link = trusted / name
@@ -117,7 +152,18 @@ def load_oracles(root: Path, baseline_sha: str, trusted: Path,
                                  "cannot run it")
             text = r.stdout
         try:
-            oracles.append((name, oracle_commands(text)))
+            commands = oracle_commands(text)
+            if name in added:
+                if corpus_session(text) and not commands:
+                    raise ValueError(
+                        '"corpus_session" with empty "commands" is only '
+                        "for a merged check already in the corpus")
+                commands = commands + oracle_commands(text, "sweep_commands")
+            elif corpus_session(text) and not commands:
+                continue  # judged by its corpus session, not per attempt
+            if not commands:
+                raise ValueError("no commands to run")
+            oracles.append((name, commands))
         except ValueError as e:
             raise ValueError(f"{name}/{ORACLE_SPEC}: {e}") from e
     return oracles
@@ -149,8 +195,10 @@ def extract(root: Path, sha: str, dest: Path, paths) -> Path:
     return dest
 
 
-def trusted_checkout(root: Path, baseline_sha: str) -> Path:
-    return export(root, baseline_sha, root / "loop" / ".gate" / "trusted",
+def trusted_checkout(root: Path, sha: str) -> Path:
+    """Gate code of commit `sha` (the baseline; a newer gate commit only
+    in `loop gate-regress` replays)."""
+    return export(root, sha, root / "loop" / ".gate" / "trusted",
                   ("harness", "loop", "tools"))
 
 

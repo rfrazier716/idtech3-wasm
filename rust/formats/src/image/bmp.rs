@@ -49,7 +49,15 @@ pub(super) fn open(file: &[u8]) -> Result<Picture<'_>, Refusal> {
     if area(width, height)? * u64::from(depth / 8) > data.len() as u64 {
         return Err(Refusal::Cut);
     }
-    Ok(Picture::new(width, height, super::Pixels::Bmp(Pixels { data, depth, palette })))
+    Ok(Picture::new(
+        width,
+        height,
+        super::Pixels::Bmp(Pixels {
+            data,
+            depth,
+            palette,
+        }),
+    ))
 }
 
 impl Pixels<'_> {

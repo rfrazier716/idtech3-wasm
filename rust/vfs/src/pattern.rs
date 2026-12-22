@@ -15,7 +15,10 @@ fn fold(text: &[u8]) -> impl Iterator<Item = u8> + Clone {
 /// and what follows a `*` is looked for only once, at its first occurrence.
 pub fn matches(pattern: &[u8], path: &[u8]) -> bool {
     let mut folded = [0; COMPARED];
-    let length = fold(pattern).zip(&mut folded).map(|(byte, slot)| *slot = byte).count();
+    let length = fold(pattern)
+        .zip(&mut folded)
+        .map(|(byte, slot)| *slot = byte)
+        .count();
     let mut pattern = &folded[..length];
     let mut path = fold(path);
 
@@ -27,7 +30,9 @@ pub fn matches(pattern: &[u8], path: &[u8]) -> bool {
                 let literal = rest.iter().position(wildcard).unwrap_or(rest.len());
                 let (literal, rest) = rest.split_at(literal);
                 pattern = rest;
-                let Some(behind) = find_end(path, literal) else { return false };
+                let Some(behind) = find_end(path, literal) else {
+                    return false;
+                };
                 path = behind;
             }
             b'?' => _ = path.next(),
@@ -89,7 +94,10 @@ mod tests {
     #[test]
     fn wildcards() {
         assert!(matches(b"*q3dm*.bsp", b"maps/Q3DM17.bsp"));
-        assert!(matches(b"maps\\oa_[a-d]m?", b"maps/oa_dm6.bsp"), "the start is enough");
+        assert!(
+            matches(b"maps\\oa_[a-d]m?", b"maps/oa_dm6.bsp"),
+            "the start is enough"
+        );
         assert!(!matches(b"maps/oa_[!x]m?", b"maps/oa_dm6.bsp"));
         assert!(!matches(b"*.bsp", b"maps/oa_dm6.aas"));
         assert!(!matches(b"*aab", b"aacaa"));

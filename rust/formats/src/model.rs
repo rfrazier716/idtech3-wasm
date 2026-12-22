@@ -44,8 +44,13 @@ impl<'a> Table<'a> {
             return Ok(Self { bytes: &[], record }); // wherever it claims to be
         }
         let start = usize::try_from(offset).map_err(|_| Error::CutOff)?;
-        let bytes = count.checked_mul(record).and_then(|length| file.get(start..)?.get(..length));
-        Ok(Self { bytes: bytes.ok_or(Error::CutOff)?, record })
+        let bytes = count
+            .checked_mul(record)
+            .and_then(|length| file.get(start..)?.get(..length));
+        Ok(Self {
+            bytes: bytes.ok_or(Error::CutOff)?,
+            record,
+        })
     }
 
     fn get(&self, index: usize) -> &'a [u8] {
@@ -83,7 +88,13 @@ impl<'a> Model<'a> {
         let all_tags = frame_count.checked_mul(tag_count).ok_or(Error::CutOff)?;
         let frames = Table::new(file, frames_at, frame_count, 56)?;
         let tags = Table::new(file, tags_at, all_tags, 112)?;
-        Ok(Self { frame_count, tag_count, frames, tags, kind: Tags::Placed })
+        Ok(Self {
+            frame_count,
+            tag_count,
+            frames,
+            tags,
+            kind: Tags::Placed,
+        })
     }
 
     fn open_mdr(file: &'a [u8]) -> Result<Self, Error> {
@@ -97,10 +108,23 @@ impl<'a> Model<'a> {
         let packed = frames_at < 0;
         let (head, bone) = if packed { (40, 24) } else { (56, 48) };
         let bone_count = usize::try_from(bones).map_err(|_| Error::CutOff)?;
-        let record = bone_count.checked_mul(bone).and_then(|size| size.checked_add(head));
-        let frames = Table::new(file, frames_at.saturating_abs(), frame_count, record.ok_or(Error::CutOff)?)?;
+        let record = bone_count
+            .checked_mul(bone)
+            .and_then(|size| size.checked_add(head));
+        let frames = Table::new(
+            file,
+            frames_at.saturating_abs(),
+            frame_count,
+            record.ok_or(Error::CutOff)?,
+        )?;
         let tags = Table::new(file, tags_at, tag_count, 36)?;
-        let model = Self { frame_count, tag_count, frames, tags, kind: Tags::Bones { packed } };
+        let model = Self {
+            frame_count,
+            tag_count,
+            frames,
+            tags,
+            kind: Tags::Bones { packed },
+        };
         if (0..tag_count).any(|tag| model.bone_of(tag) >= bone_count) {
             return Err(Error::NoSuchBone);
         }
@@ -137,7 +161,10 @@ impl<'a> Model<'a> {
         match self.kind {
             Tags::Placed => {
                 let mut record = Fields(&self.tags.get(frame * self.tag_count + tag)[64..]);
-                Placement { origin: record.vector(), axes: [record.vector(), record.vector(), record.vector()] }
+                Placement {
+                    origin: record.vector(),
+                    axes: [record.vector(), record.vector(), record.vector()],
+                }
             }
             Tags::Bones { packed: false } => {
                 let bone = &self.frames.get(frame)[56 + self.bone_of(tag) * 48..];
@@ -151,7 +178,10 @@ impl<'a> Model<'a> {
                 let mut next = |scale: f32| (i32::from(bone.short()) - 0x8000) as f32 * scale;
                 let origin = [next(1.0 / 64.0), next(1.0 / 64.0), next(1.0 / 64.0)];
                 let unit = 1.0 / 32766.0;
-                placed(origin, core::array::from_fn(|_| [next(unit), next(unit), next(unit)]))
+                placed(
+                    origin,
+                    core::array::from_fn(|_| [next(unit), next(unit), next(unit)]),
+                )
             }
         }
     }
@@ -162,11 +192,17 @@ impl<'a> Model<'a> {
 }
 
 fn counts(frames: i32, tags: i32) -> Result<(usize, usize), Error> {
-    let frames = usize::try_from(frames).ok().filter(|&frames| frames > 0).ok_or(Error::NoFrames)?;
+    let frames = usize::try_from(frames)
+        .ok()
+        .filter(|&frames| frames > 0)
+        .ok_or(Error::NoFrames)?;
     Ok((frames, usize::try_from(tags).map_err(|_| Error::CutOff)?))
 }
 
 /// The axes of a bone are the columns of its matrix.
 fn placed(origin: [f32; 3], rows: [[f32; 3]; 3]) -> Placement {
-    Placement { origin, axes: core::array::from_fn(|axis| rows.map(|row| row[axis])) }
+    Placement {
+        origin,
+        axes: core::array::from_fn(|axis| rows.map(|row| row[axis])),
+    }
 }

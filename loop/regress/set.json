@@ -1,0 +1,191 @@
+{
+  "note": "Gate regression set (loop/gate-redesign-plan.md M0). `python3 -m loop gate-regress` replays these through the gate under test. Lost: the failed branches from before the host move (corpus-expansion-3 build error, ae3100 sound timeout, 5b5910/5bab3e missing oracle.json, 3fcbc4) are not in this clone; their classes are covered by the compile-error mutant and the JPEG check-defect entry. original: verdict and wall time of the old gate, from loop.db.",
+  "entries": [
+    {
+      "id": "2026-12-21-claude-opus-c31248",
+      "branch": "attempt/2026-12-21-claude-opus-c31248",
+      "baseline": "80da439acb091d055cd2733f631033ff8d06c3cb",
+      "expected": "pass",
+      "cls": "pass",
+      "why": "View PVS slice: cgame inPVS answered by rust/collision",
+      "original": {
+        "outcome": "merged",
+        "verdict": "pass",
+        "failed_step": null,
+        "gate_minutes": 40.4,
+        "checks_minutes": 36.7,
+        "merge_commit": "369c7cc"
+      }
+    },
+    {
+      "id": "2026-12-21-rescue-2026-12-21-claude-opus-1ca39f-age",
+      "branch": "attempt/2026-12-21-rescue-2026-12-21-claude-opus-1ca39f-age",
+      "baseline": "7144a759bcd9d7c8eda660282ec7014e30d4c991",
+      "expected": "pass",
+      "cls": "pass",
+      "why": "PVR textures in rust/formats",
+      "original": {
+        "outcome": "merged",
+        "verdict": "pass",
+        "failed_step": null,
+        "gate_minutes": 39.2,
+        "checks_minutes": 36.0,
+        "merge_commit": "05e4661"
+      }
+    },
+    {
+      "id": "2026-12-21-rescue-2026-12-21-neon-xhigh-b8ead7-gate",
+      "branch": "attempt/2026-12-21-rescue-2026-12-21-neon-xhigh-b8ead7-gate",
+      "baseline": "16405a7f9ac39d4af3f423cd88a0ca9398996717",
+      "expected": "pass",
+      "cls": "pass",
+      "why": "material catalog rescue",
+      "original": {
+        "outcome": "merged",
+        "verdict": "pass",
+        "failed_step": null,
+        "gate_minutes": 46.6,
+        "checks_minutes": 38.1,
+        "merge_commit": "7144a75"
+      }
+    },
+    {
+      "id": "2026-12-21-rescue-2026-12-21-neon-xhigh-0a15b5-agen",
+      "branch": "attempt/2026-12-21-rescue-2026-12-21-neon-xhigh-0a15b5-agen",
+      "baseline": "05e466102ceea6b41418c0b7a0467b1d608520cc",
+      "expected": "pass",
+      "cls": "pass",
+      "why": "rescue merge",
+      "original": {
+        "outcome": "merged",
+        "verdict": "pass",
+        "failed_step": null,
+        "gate_minutes": 39.1,
+        "checks_minutes": 36.0,
+        "merge_commit": "80da439"
+      }
+    },
+    {
+      "id": "2026-12-21-claude-opus-5d9382",
+      "branch": "attempt/2026-12-21-claude-opus-5d9382",
+      "baseline": "369c7cc124d83f2ce27e69de979262f02c66107f",
+      "expected": "fail",
+      "cls": "check-defect",
+      "why": "JPEG slice: decoder right, its own new check fails its coverage (one fixture category missing)",
+      "original": {
+        "outcome": "kept_branch",
+        "verdict": "fail",
+        "failed_step": "oracles",
+        "gate_minutes": 43.2,
+        "checks_minutes": 39.6
+      }
+    },
+    {
+      "id": "2026-12-21-neon-xhigh-7813bc",
+      "branch": "attempt/2026-12-21-neon-xhigh-7813bc",
+      "baseline": "369c7cc124d83f2ce27e69de979262f02c66107f",
+      "expected": "noop",
+      "cls": "noop",
+      "why": "empty diff (dead agent): the old gate spent a full run on it, admission must finalize it as noop",
+      "original": {
+        "outcome": "noop",
+        "verdict": "pass",
+        "failed_step": null,
+        "gate_minutes": 40.7,
+        "checks_minutes": 37.5
+      }
+    },
+    {
+      "id": "2026-12-21-helium-xhigh-0925c5",
+      "branch": "attempt/2026-12-21-helium-xhigh-0925c5",
+      "baseline": "369c7cc124d83f2ce27e69de979262f02c66107f",
+      "expected": "noop",
+      "cls": "noop",
+      "why": "empty diff (dead agent): the old gate spent a full run on it, admission must finalize it as noop",
+      "original": {
+        "outcome": "noop",
+        "verdict": "pass",
+        "failed_step": null,
+        "gate_minutes": 42.8,
+        "checks_minutes": 39.0
+      }
+    },
+    {
+      "id": "2026-12-21-neon-xhigh-c9630f",
+      "branch": "attempt/2026-12-21-neon-xhigh-c9630f",
+      "baseline": "05e466102ceea6b41418c0b7a0467b1d608520cc",
+      "expected": "noop",
+      "cls": "noop",
+      "why": "empty diff (dead agent): the old gate spent a full run on it, admission must finalize it as noop",
+      "original": {
+        "outcome": "noop",
+        "verdict": "pass",
+        "failed_step": null,
+        "gate_minutes": 39.7,
+        "checks_minutes": 36.5
+      }
+    },
+    {
+      "id": "2026-12-21-neon-xhigh-990195",
+      "branch": "attempt/2026-12-21-neon-xhigh-990195",
+      "baseline": "80da439acb091d055cd2733f631033ff8d06c3cb",
+      "expected": "noop",
+      "cls": "noop",
+      "why": "empty diff (dead agent): the old gate spent a full run on it, admission must finalize it as noop",
+      "original": {
+        "outcome": "noop",
+        "verdict": "pass",
+        "failed_step": null,
+        "gate_minutes": 40.1,
+        "checks_minutes": 36.4
+      }
+    },
+    {
+      "id": "2026-12-21-helium-xhigh-c5428d",
+      "branch": "attempt/2026-12-21-helium-xhigh-c5428d",
+      "baseline": "80da439acb091d055cd2733f631033ff8d06c3cb",
+      "expected": "noop",
+      "cls": "noop",
+      "why": "empty diff (dead agent): the old gate spent a full run on it, admission must finalize it as noop",
+      "original": {
+        "outcome": "noop",
+        "verdict": "pass",
+        "failed_step": null,
+        "gate_minutes": 42.3,
+        "checks_minutes": 37.6
+      }
+    },
+    {
+      "id": "mutant-compile-error",
+      "patch": "mutants/compile-error.patch",
+      "baseline": "aabf9bfbc5e23d334b1a3ca68a06d76100c8cc47",
+      "expected": "fail",
+      "cls": "real-defect",
+      "why": "stands in for the lost corpus-expansion-3 build failure (branch gone with the old host)"
+    },
+    {
+      "id": "mutant-nop-sound-mixer",
+      "patch": "mutants/nop-sound-mixer.patch",
+      "baseline": "aabf9bfbc5e23d334b1a3ca68a06d76100c8cc47",
+      "expected": "fail",
+      "cls": "mutant",
+      "why": "silent mixer: the sound tap still records, only a check of the PCM catches it"
+    },
+    {
+      "id": "mutant-snapshot-delta-off-by-one",
+      "patch": "mutants/snapshot-delta-off-by-one.patch",
+      "baseline": "aabf9bfbc5e23d334b1a3ca68a06d76100c8cc47",
+      "expected": "fail",
+      "cls": "mutant",
+      "why": "small floats in a snapshot delta decode one unit high"
+    },
+    {
+      "id": "mutant-dropped-bot-goal",
+      "patch": "mutants/dropped-bot-goal.patch",
+      "baseline": "aabf9bfbc5e23d334b1a3ca68a06d76100c8cc47",
+      "expected": "fail",
+      "cls": "mutant",
+      "why": "botlib drops every pushed goal; bots wander"
+    }
+  ]
+}

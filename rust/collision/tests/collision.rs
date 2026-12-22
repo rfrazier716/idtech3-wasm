@@ -5,6 +5,8 @@ use collision::{
 };
 use formats::bsp::Lump;
 
+type ModelRow = ([f32; 3], [f32; 3], i32, i32, i32, i32);
+
 /// Minimal synthetic BSP builder for native tests (no game assets needed).
 struct BspBuilder {
     entities: Vec<u8>,
@@ -14,7 +16,7 @@ struct BspBuilder {
     leaves: Vec<(i32, i32, i32, i32, i32, i32)>,
     leaf_surfaces: Vec<i32>,
     leaf_brushes: Vec<i32>,
-    models: Vec<([f32; 3], [f32; 3], i32, i32, i32, i32)>,
+    models: Vec<ModelRow>,
     brushes: Vec<(i32, i32, i32)>,
     brush_sides: Vec<(i32, i32)>,
     vertices: Vec<[f32; 3]>,
@@ -202,8 +204,10 @@ fn sample_map() -> Vec<u8> {
     b.nodes.push((split, [-1, -2]));
 
     // Submodel 0 = world, Submodel 1 = sub_box
-    b.models.push(([-256.0, -256.0, -256.0], [256.0, 256.0, 256.0], 0, 0, 0, 0));
-    b.models.push(([-16.0, -16.0, -16.0], [16.0, 16.0, 16.0], 0, 0, sub_box, 1));
+    b.models
+        .push(([-256.0, -256.0, -256.0], [256.0, 256.0, 256.0], 0, 0, 0, 0));
+    b.models
+        .push(([-16.0, -16.0, -16.0], [16.0, 16.0, 16.0], 0, 0, sub_box, 1));
 
     // 2 clusters, 4 bytes per row: cluster 0 sees only cluster 0; cluster 1 sees both.
     b.visibility.extend_from_slice(&2_i32.to_le_bytes());
@@ -229,13 +233,22 @@ fn handles_areas_pvs_and_quirks() {
     // CAPSULE handle (254) is rejected when submodel_count <= 254 (C quirk)
     assert_eq!(
         space.bounds_of(CAPSULE),
-        Err(HandleError::MissingSubModel { num_submodels: 2, handle: CAPSULE })
+        Err(HandleError::MissingSubModel {
+            num_submodels: 2,
+            handle: CAPSULE
+        })
     );
     assert_eq!(space.bounds_of(-3), Err(HandleError::Negative(-3)));
     assert_eq!(space.bounds_of(300), Err(HandleError::AboveMax(556)));
 
     // Temp box negative face plane types are 3, 4, 5
-    space.set_temp_box(Bounds { mins: Vec3([-10.0; 3]), maxs: Vec3([10.0; 3]) }, false);
+    space.set_temp_box(
+        Bounds {
+            mins: Vec3([-10.0; 3]),
+            maxs: Vec3([10.0; 3]),
+        },
+        false,
+    );
     let hit_neg_y = space
         .sweep(
             BOX,
@@ -260,7 +273,10 @@ fn handles_areas_pvs_and_quirks() {
     assert_eq!(space.are_areas_joined(0, 1, false), Ok(true));
     space.set_area_portal(0, 1, false).unwrap();
     assert_eq!(space.are_areas_joined(0, 1, false), Ok(false));
-    assert_eq!(space.set_area_portal(0, 1, false), Err(AreaError::NegativePortalCount));
+    assert_eq!(
+        space.set_area_portal(0, 1, false),
+        Err(AreaError::NegativePortalCount)
+    );
 
     // PVS rows
     assert_eq!(space.cluster_count(), 2);
@@ -297,7 +313,11 @@ fn handles_areas_pvs_and_quirks() {
                 mask: 1,
                 capsule: false,
             },
-            Rules { no_curves: false, point_curve_clip: false, record_debug: true },
+            Rules {
+                no_curves: false,
+                point_curve_clip: false,
+                record_debug: true,
+            },
             &mut scratch,
         )
         .unwrap();
@@ -308,7 +328,10 @@ fn handles_areas_pvs_and_quirks() {
 fn rejects_malformed_bsp() {
     let mut space = Space::new();
     let mut scratch = Scratch::new();
-    assert!(matches!(space.load(&[0u8; 10], &mut scratch), Err(LoadError::Format(_))));
+    assert!(matches!(
+        space.load(&[0u8; 10], &mut scratch),
+        Err(LoadError::Format(_))
+    ));
 
     let mut bad_ver = sample_map();
     bad_ver[4..8].copy_from_slice(&45_i32.to_le_bytes());
@@ -319,13 +342,23 @@ fn rejects_malformed_bsp() {
 
     let mut no_shaders = BspBuilder::new();
     no_shaders.shaders.clear();
-    assert_eq!(space.load(&no_shaders.build(), &mut scratch), Err(LoadError::EmptyLump(Lump::Shaders)));
+    assert_eq!(
+        space.load(&no_shaders.build(), &mut scratch),
+        Err(LoadError::EmptyLump(Lump::Shaders))
+    );
 }
 
 #[test]
 fn square_roots_equal_those_of_the_hardware() {
-    for bits in (1..0x7f80_0000_u32).step_by(9973).chain([1, 0x7f7f_ffff, 0x3f80_0000]) {
+    for bits in (1..0x7f80_0000_u32)
+        .step_by(9973)
+        .chain([1, 0x7f7f_ffff, 0x3f80_0000])
+    {
         let value = f32::from_bits(bits);
-        assert_eq!(collision::square_root(value).to_bits(), value.sqrt().to_bits(), "{value}");
+        assert_eq!(
+            collision::square_root(value).to_bits(),
+            value.sqrt().to_bits(),
+            "{value}"
+        );
     }
 }

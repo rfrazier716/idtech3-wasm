@@ -82,14 +82,17 @@ fn minimal_bsp() -> Vec<u8> {
     lumps[3].extend_from_slice(&[0u8; 24]);
 
     // 2 leaves
-    for (cluster, area, fs, ns, fb, nb) in [(0, 0, 0, 1, 0, 1), (1, 1, 0, 1, 0, 0)] {
-        lumps[4].extend_from_slice(&(cluster as i32).to_le_bytes());
-        lumps[4].extend_from_slice(&(area as i32).to_le_bytes());
+    for (cluster, area, fs, ns, fb, nb) in [
+        (0_i32, 0_i32, 0_i32, 1_i32, 0_i32, 1_i32),
+        (1, 1, 0, 1, 0, 0),
+    ] {
+        lumps[4].extend_from_slice(&cluster.to_le_bytes());
+        lumps[4].extend_from_slice(&area.to_le_bytes());
         lumps[4].extend_from_slice(&[0u8; 24]);
-        lumps[4].extend_from_slice(&(fs as i32).to_le_bytes());
-        lumps[4].extend_from_slice(&(ns as i32).to_le_bytes());
-        lumps[4].extend_from_slice(&(fb as i32).to_le_bytes());
-        lumps[4].extend_from_slice(&(nb as i32).to_le_bytes());
+        lumps[4].extend_from_slice(&fs.to_le_bytes());
+        lumps[4].extend_from_slice(&ns.to_le_bytes());
+        lumps[4].extend_from_slice(&fb.to_le_bytes());
+        lumps[4].extend_from_slice(&nb.to_le_bytes());
     }
     lumps[5].extend_from_slice(&0_i32.to_le_bytes());
     lumps[6].extend_from_slice(&wall.to_le_bytes());
@@ -166,10 +169,19 @@ fn steady_state_queries_do_zero_allocations() {
     let mut space = Space::new();
     let mut scratch = Scratch::new();
     space.load(&bytes, &mut scratch).unwrap();
-    space.set_temp_box(Bounds { mins: Vec3([-8.0; 3]), maxs: Vec3([8.0; 3]) }, false);
+    space.set_temp_box(
+        Bounds {
+            mins: Vec3([-8.0; 3]),
+            maxs: Vec3([8.0; 3]),
+        },
+        false,
+    );
 
     let rules = Rules::default();
-    let player_box = Bounds { mins: Vec3([-15.0, -15.0, -24.0]), maxs: Vec3([15.0, 15.0, 32.0]) };
+    let player_box = Bounds {
+        mins: Vec3([-15.0, -15.0, -24.0]),
+        maxs: Vec3([15.0, 15.0, 32.0]),
+    };
     let mut leaves = [0usize; 32];
 
     let before = ALLOCS.get();
@@ -253,7 +265,11 @@ fn steady_state_queries_do_zero_allocations() {
 
         let pose = Pose {
             origin: Vec3([50.0, 0.0, 0.0]),
-            axes: Some([Vec3([0.0, 1.0, 0.0]), Vec3([1.0, 0.0, 0.0]), Vec3([0.0, 0.0, 1.0])]),
+            axes: Some([
+                Vec3([0.0, 1.0, 0.0]),
+                Vec3([1.0, 0.0, 0.0]),
+                Vec3([0.0, 0.0, 1.0]),
+            ]),
         };
         let _ = space
             .sweep_transformed(
@@ -271,10 +287,16 @@ fn steady_state_queries_do_zero_allocations() {
             )
             .unwrap();
         let _ = space.contents_at(Vec3([110.0, 0.0, 0.0]), 0).unwrap();
-        let _ = space.contents_at_pose(Vec3([50.0, 0.0, 0.0]), 1, pose).unwrap();
+        let _ = space
+            .contents_at_pose(Vec3([50.0, 0.0, 0.0]), 1, pose)
+            .unwrap();
         let _ = space.point_leaf(Vec3([10.0, 0.0, 0.0]));
         let _ = space.leaves_in_box(player_box, &mut leaves);
     }
     let after = ALLOCS.get();
-    assert_eq!(after - before, 0, "steady-state collision queries must not allocate");
+    assert_eq!(
+        after - before,
+        0,
+        "steady-state collision queries must not allocate"
+    );
 }

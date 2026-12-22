@@ -29,11 +29,14 @@ impl Mounts {
     }
 
     pub fn is_server_pack(&self, checksum: u32) -> bool {
-        self.server_packs.iter().any(|pack| pack.checksum == checksum)
+        self.server_packs
+            .iter()
+            .any(|pack| pack.checksum == checksum)
     }
 
     pub fn has_pack(&self, checksum: u32) -> bool {
-        self.packs().any(|mounted| mounted.pack.checksum() == checksum)
+        self.packs()
+            .any(|mounted| mounted.pack.checksum() == checksum)
     }
 
     pub fn loaded_checksums(&self) -> Vec<u8> {
@@ -45,7 +48,10 @@ impl Mounts {
     }
 
     pub fn loaded_names(&self) -> Vec<u8> {
-        self.packs().map(|mounted| &mounted.name[..]).collect::<Vec<_>>().join(&b' ')
+        self.packs()
+            .map(|mounted| &mounted.name[..])
+            .collect::<Vec<_>>()
+            .join(&b' ')
     }
 
     /// Packs a client needs: those that were used, and all that are not from
@@ -57,11 +63,16 @@ impl Mounts {
     }
 
     pub fn needed_checksums(&self, base_game: &[u8]) -> Vec<u8> {
-        numbers(self.needed(base_game).map(|mounted| mounted.pack.checksum()))
+        numbers(
+            self.needed(base_game)
+                .map(|mounted| mounted.pack.checksum()),
+        )
     }
 
     pub fn needed_names(&self, base_game: &[u8]) -> Vec<u8> {
-        let names = self.needed(base_game).map(|m| [&m.game[..], b"/", &m.name].concat());
+        let names = self
+            .needed(base_game)
+            .map(|m| [&m.game[..], b"/", &m.name].concat());
         names.collect::<Vec<_>>().join(&b' ')
     }
 
@@ -69,11 +80,15 @@ impl Mounts {
     /// from, all packs it used, and a number that depends on all of these.
     pub fn proof(&self) -> Vec<u8> {
         let used_for = |kind| {
-            let packs = self.packs().filter(move |mounted| mounted.references.contains(kind));
+            let packs = self
+                .packs()
+                .filter(move |mounted| mounted.references.contains(kind));
             packs.map(|mounted| mounted.pack.pure_checksum())
         };
         let modules = [References::CGAME, References::UI];
-        let modules = modules.into_iter().filter_map(|module| used_for(module).next());
+        let modules = modules
+            .into_iter()
+            .filter_map(|module| used_for(module).next());
         let used = used_for(References::GENERAL);
         let sum = used.clone().fold(self.feed, |sum, checksum| sum ^ checksum);
         let sum = sum ^ used.clone().count() as u32;
@@ -83,5 +98,7 @@ impl Mounts {
 
 /// Signed, as old clients and servers parse them, each followed by a space.
 fn numbers(values: impl Iterator<Item = u32>) -> Vec<u8> {
-    values.flat_map(|value| format!("{} ", value as i32).into_bytes()).collect()
+    values
+        .flat_map(|value| format!("{} ", value as i32).into_bytes())
+        .collect()
 }

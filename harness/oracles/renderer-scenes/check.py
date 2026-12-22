@@ -181,8 +181,14 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--only", action="append", help="scenes with this in their name")
     ap.add_argument("--once", action="store_true", help="draw once and stop (to look at)")
+    ap.add_argument("--single-run", action="store_true",
+                    help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     ap.add_argument("--write-golden", action="store_true")
+    ap.add_argument("--golden-dir", type=Path, default=HERE,
+                    help="directory holding the golden file(s) "
+                         "(default: this check's own directory; the "
+                         "corpus passes its t0 golden dir)")
     args = ap.parse_args()
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
             and shutil.which("xvfb-run")):
@@ -191,6 +197,10 @@ def main() -> int:
              str(Path(__file__).resolve()), *sys.argv[1:]],
             env={**os.environ, "HARNESS_XVFB": "1"})
     dist, out = Path(args.dist).resolve(), Path(args.out).resolve()
+    global GOLDEN
+    GOLDEN = args.golden_dir.resolve() / "golden.json"
+    if args.write_golden:
+        GOLDEN.parent.mkdir(parents=True, exist_ok=True)
     errors = []
 
     first = draw("run1", dist, out, args)
@@ -198,11 +208,12 @@ def main() -> int:
         return 0
     blank = [n for n, (p, _) in first.items() if max(ImageStat.Stat(p).stddev) < BLANK]
     errors += [f"{n}: the picture shows nothing" for n in blank]
-    second = draw("run2", dist, out, args)
-    same = sum(first[n][0].tobytes() == second[n][0].tobytes() for n in first)
-    print(f"drawn twice: {same} of {len(first)} identical to the bit")
-    errors += [f"not deterministic, {n}: {t}"
-               for n, t in compare(first, second, FULL).items()]
+    if not args.single_run:
+        second = draw("run2", dist, out, args)
+        same = sum(first[n][0].tobytes() == second[n][0].tobytes() for n in first)
+        print(f"drawn twice: {same} of {len(first)} identical to the bit")
+        errors += [f"not deterministic, {n}: {t}"
+                   for n, t in compare(first, second, FULL).items()]
 
     if args.write_golden:
         if errors:

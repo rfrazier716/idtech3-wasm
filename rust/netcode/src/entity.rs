@@ -69,11 +69,20 @@ pub static FIELDS: [Field; 51] = [
     field(c"frame", 43, Unsigned(16)),
 ];
 
-static LAYOUT: Layout = Layout { fields: &FIELDS, zero_flag: true };
+static LAYOUT: Layout = Layout {
+    fields: &FIELDS,
+    zero_flag: true,
+};
 
 /// Sends `to` to a receiver that has `from`. If they are equal, nothing is
 /// sent unless `always` is set.
-pub fn write(out: &mut Writer, number: EntityNum, from: &EntityState, to: &EntityState, always: bool) {
+pub fn write(
+    out: &mut Writer,
+    number: EntityNum,
+    from: &EntityState,
+    to: &EntityState,
+    always: bool,
+) {
     let changed = LAYOUT.extent(from, to) > 0;
     if !changed && !always {
         return;
@@ -98,7 +107,10 @@ pub enum Update {
     Removed,
     Unchanged,
     /// `start` is the reader's position before the first field.
-    Changed { start: usize, sent: Sent },
+    Changed {
+        start: usize,
+        sent: Sent,
+    },
 }
 
 /// Reads what follows an entity's number and brings `state`, which the

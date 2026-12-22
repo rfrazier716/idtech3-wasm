@@ -75,6 +75,7 @@ emcc/em++ scoped to the engine configure.
 |---|---|
 | One-time setup (emsdk, Rust, venv, Firefox) | `./tools/setup.sh` |
 | Build engine to Wasm -> `dist/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build.sh` |
+| Sanity: cheap rules before every commit (`--quick`, `--baseline SHA`) | `./tools/sanity.py` |
 | Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
 | Rust guardrails: source checks (fix-plan 3.4) | `python3 tools/check-rust-guardrails.py source` |
 | Rust guardrails: built product (after `build.sh`, emsdk sourced) | `python3 tools/check-rust-guardrails.py artifact` (`--write-imports` accepts new host imports) |
@@ -103,6 +104,8 @@ emcc/em++ scoped to the engine configure.
 | Eval loop: status / history, with imputed (not billed) cost per model, limits, active blocks | `python3 -m loop status` / `python3 -m loop history` |
 | Eval loop: run despite cost caps / failure budget (operator only, recorded) | `python3 -m loop run-once --override-limits --agent neon-high --task "..."` |
 | Eval loop: gate current branch vs main | `python3 -m loop evaluate` |
+| Eval loop: replay past verdicts + mutants through the gate (operator) | `python3 -m loop gate-regress [--only ID ...]` |
+| Corpus t0 goldens: record once from the reference / verify (operator) | `python3 -m loop corpus record` / `python3 -m loop corpus verify` |
 | Eval loop: attempt that must edit the gate (operator only) | `python3 -m loop run-once --allow-gate-changes --task "..."` |
 | Eval loop: ours-vs-legacy progress trend/chart | `python3 -m loop progress` |
 | Eval loop tests | `python3 -m unittest discover loop/tests -v` |

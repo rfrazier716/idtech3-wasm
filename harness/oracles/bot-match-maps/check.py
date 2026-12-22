@@ -30,6 +30,7 @@ bm = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bm)
 
 TICKS = 1200          # one minute of play at sv_fps 20
+GOLDEN_DIR = HERE     # --golden-dir overrides (corpus t0 goldens)
 
 # name -> (map, seed, bots). Skills 1 and 5 were not in bot-match (2 to 5).
 MATCHES = {
@@ -60,7 +61,7 @@ def use(name: str):
     """Point the shared machinery at one match."""
     bm.MAP, _, bm.BOTS = MATCHES[name]
     bm.TICKS = TICKS
-    bm.GOLDEN = HERE / f"golden-{name}.json"
+    bm.GOLDEN = GOLDEN_DIR / f"golden-{name}.json"
 
 
 def obituaries(log: str) -> Counter:
@@ -119,11 +120,12 @@ def check_match(name: str, dist: Path, out: Path, args) -> tuple[list[str], list
     seed = MATCHES[name][1]
     errors = []
     first = bm.play(f"{name}-run1", dist, out, args, TICKS, seed)
-    second = bm.play(f"{name}-run2", dist, out, args, TICKS, seed)
-    diff = bm.first_difference(first, second)
-    print(f"{name}: same seed twice:", "DIFFERENT" if diff else "identical")
-    if diff:
-        errors.append(f"{name}: not deterministic: {diff}")
+    if not args.single_run:
+        second = bm.play(f"{name}-run2", dist, out, args, TICKS, seed)
+        diff = bm.first_difference(first, second)
+        print(f"{name}: same seed twice:", "DIFFERENT" if diff else "identical")
+        if diff:
+            errors.append(f"{name}: not deterministic: {diff}")
     report, missing = map_coverage(name, first, (out / f"{name}-run1.log").read_text())
     print("\n".join("  " + r for r in report))
     errors += [f"{name}: {m}" for m in missing]
@@ -154,7 +156,7 @@ def check_match(name: str, dist: Path, out: Path, args) -> tuple[list[str], list
 
 
 def golden_of(name: str) -> list[dict]:
-    return json.loads((HERE / f"golden-{name}.json").read_text())["milestones"]
+    return json.loads((GOLDEN_DIR / f"golden-{name}.json").read_text())["milestones"]
 
 
 def negative_tests(dist: Path, out: Path, args, ledgers: dict) -> list[str]:
@@ -256,8 +258,14 @@ def main() -> int:
     ap.add_argument("--out", default=str(bm.ROOT / "harness/out/bot-match-maps"))
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--only", choices=sorted(MATCHES))
+    ap.add_argument("--single-run", action="store_true",
+                    help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     ap.add_argument("--write-golden", action="store_true")
+    ap.add_argument("--golden-dir", type=Path, default=HERE,
+                    help="directory holding the golden file(s) "
+                         "(default: this check's own directory; the "
+                         "corpus passes its t0 golden dir)")
     args = ap.parse_args()
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
             and shutil.which("xvfb-run")):
@@ -268,6 +276,10 @@ def main() -> int:
 
     dist, out = Path(args.dist).resolve(), Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    global GOLDEN_DIR
+    GOLDEN_DIR = args.golden_dir.resolve()
+    if args.write_golden:
+        GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
     errors, ledgers = [], {}
     for name in [args.only] if args.only else MATCHES:
         errs, ledgers[name] = check_match(name, dist, out, args)

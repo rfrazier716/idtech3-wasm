@@ -77,6 +77,38 @@ CREATE TABLE IF NOT EXISTS claims (
     claimed_at TEXT NOT NULL,
     released_at TEXT
 );
+CREATE TABLE IF NOT EXISTS jobs (
+    -- Rescue (and later continue) work for the agent lane. In the DB,
+    -- not in memory, so a restart cannot strand it.
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,            -- rescue
+    hint TEXT NOT NULL,
+    rescue_of TEXT,                -- attempt the job follows up
+    status TEXT NOT NULL,          -- queued | taken | started | dropped
+    attempt_id TEXT,               -- attempt that took it
+    created_at TEXT NOT NULL,
+    taken_at TEXT
+);
+CREATE TABLE IF NOT EXISTS main_progress (
+    -- measure-progress on main after merges (pipeline main lane).
+    id INTEGER PRIMARY KEY,
+    main_sha TEXT NOT NULL,
+    status TEXT NOT NULL,          -- pass | fail
+    duration_s REAL,
+    output_tail TEXT,
+    coverage TEXT,                 -- harness/out/coverage.json, if any
+    recorded_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sweeps (
+    -- loop/sweep.py: negative tests, determinism, variants, on main.
+    id INTEGER PRIMARY KEY,
+    main_sha TEXT NOT NULL,
+    status TEXT NOT NULL,          -- running | green | red
+    duration_s REAL,
+    output_tail TEXT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     attempt_id TEXT NOT NULL REFERENCES attempts(id),
@@ -108,6 +140,7 @@ ATTEMPT_COLUMNS = {
     "limits_override": "TEXT",     # what --override-limits bypassed
     "worktree": "TEXT",            # pipeline agent worktree path
     "rescue_of": "TEXT",           # attempt this rescue re-picks
+    "failure_class": "TEXT",       # noop | infra-auth | ... (classify)
 }
 
 
@@ -237,6 +270,13 @@ class DB:
             (attempt_id, step, status, exit_code, duration_s,
              (output_tail or "")[-4000:], now()))
         self.conn.commit()
+
+    def evaluation_output(self, attempt_id, step):
+        """The recorded output tail of the latest run of `step`."""
+        row = self.conn.execute(
+            "SELECT output_tail FROM evaluations WHERE attempt_id=? AND "
+            "step=? ORDER BY id DESC LIMIT 1", (attempt_id, step)).fetchone()
+        return (row[0] or "") if row else ""
 
     def record_progress(self, attempt_id, m: dict):
         existing = self.conn.execute(
@@ -379,6 +419,85 @@ class DB:
             "UPDATE claims SET released_at=? WHERE attempt_id=?"
             " AND released_at IS NULL", (now(), attempt_id))
         self.conn.commit()
+
+    def add_job(self, kind, hint, rescue_of=None) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO jobs(kind, hint, rescue_of, status, created_at)"
+            " VALUES (?,?,?,'queued',?)", (kind, hint, rescue_of, now()))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def take_job(self):
+        """Oldest queued job, marked taken; None if there is none."""
+        row = self.conn.execute(
+            "SELECT * FROM jobs WHERE status='queued' ORDER BY id"
+            " LIMIT 1").fetchone()
+        if row is None:
+            return None
+        self.conn.execute("UPDATE jobs SET status='taken', taken_at=?"
+                          " WHERE id=?", (now(), row["id"]))
+        self.conn.commit()
+        return dict(row)
+
+    def start_job(self, job_id, attempt_id):
+        self.conn.execute("UPDATE jobs SET status='started', attempt_id=?"
+                          " WHERE id=?", (attempt_id, job_id))
+        self.conn.commit()
+
+    def requeue_job(self, job_id):
+        """A job whose attempt never started goes back to the queue."""
+        self.conn.execute("UPDATE jobs SET status='queued', taken_at=NULL"
+                          " WHERE id=? AND status='taken'", (job_id,))
+        self.conn.commit()
+
+    def requeue_taken_jobs(self) -> int:
+        """Jobs taken by a lane that died before starting an attempt."""
+        n = self.conn.execute("UPDATE jobs SET status='queued', taken_at="
+                              "NULL WHERE status='taken'").rowcount
+        self.conn.commit()
+        return n
+
+    def queued_jobs(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM jobs WHERE status IN"
+                                 " ('queued','taken')").fetchone()[0]
+
+    def record_main_progress(self, main_sha, status, duration_s, output,
+                             coverage=None):
+        self.conn.execute(
+            "INSERT INTO main_progress(main_sha, status, duration_s,"
+            " output_tail, coverage, recorded_at) VALUES (?,?,?,?,?,?)",
+            (main_sha, status, duration_s, (output or "")[-4000:],
+             coverage, now()))
+        self.conn.commit()
+
+    def main_progress_shas(self):
+        return {r[0] for r in self.conn.execute(
+            "SELECT main_sha FROM main_progress")}
+
+    def start_sweep(self, main_sha) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO sweeps(main_sha, status, started_at)"
+            " VALUES (?,'running',?)", (main_sha, now()))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def finish_sweep(self, sweep_id, status, duration_s, output):
+        self.conn.execute(
+            "UPDATE sweeps SET status=?, duration_s=?, output_tail=?,"
+            " finished_at=? WHERE id=?",
+            (status, duration_s, (output or "")[-8000:], now(), sweep_id))
+        self.conn.commit()
+
+    def last_sweep(self):
+        row = self.conn.execute(
+            "SELECT * FROM sweeps WHERE status != 'running'"
+            " ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+    def merges_since(self, when: str | None) -> int:
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM attempts WHERE state='merged'"
+            " AND (? IS NULL OR finished_at > ?)", (when, when)).fetchone()[0]
 
     def attempts_in_states(self, states):
         ph = ",".join("?" for _ in states)

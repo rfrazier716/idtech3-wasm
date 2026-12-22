@@ -1,0 +1,13 @@
+diff --git a/rust/audio/src/render.rs b/rust/audio/src/render.rs
+index 105500f..317beb2 100644
+--- a/rust/audio/src/render.rs
++++ b/rust/audio/src/render.rs
+@@ -336,6 +336,8 @@ impl MixScratch {
+                 }
+             }
+ 
++            // MUTANT: the mixer goes silent; the sound tap still records.
++            self.frames[..chunk_len].fill(StereoFrame::ZERO);
+             // 5. Encode accumulated frames into the target sink.
+             sink = self.encode_chunk(cursor, chunk_len, spec, sink);
+ 

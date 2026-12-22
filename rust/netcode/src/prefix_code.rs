@@ -79,7 +79,12 @@ mod tests {
     fn table_is_the_trained_tree() {
         const MSG_C: &str = include_str!("../../../engine/code/qcommon/msg.c");
         let (_, list) = MSG_C.split_once("msg_hData[256] = {").unwrap();
-        let counts = list.split_once("};").unwrap().0.lines().filter_map(|l| l.split_once(','));
+        let counts = list
+            .split_once("};")
+            .unwrap()
+            .0
+            .lines()
+            .filter_map(|l| l.split_once(','));
         let mut tree = Tree::new();
         let mut symbols = 0;
         for (symbol, (count, _)) in counts.enumerate() {

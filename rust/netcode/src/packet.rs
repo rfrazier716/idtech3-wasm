@@ -43,16 +43,21 @@ pub fn pack(data: &[u8]) -> Vec<u8> {
 
 /// At most `capacity` bytes. Input that ends early gives what it contains.
 pub fn unpack(packed: &[u8], capacity: usize) -> Vec<u8> {
-    let Some((&length, body)) = packed.split_first_chunk() else { return Vec::new() };
+    let Some((&length, body)) = packed.split_first_chunk() else {
+        return Vec::new();
+    };
     let length = capacity.min(u16::from_be_bytes(length).into());
-    let mut bits = body.iter().flat_map(|&byte| (0..8).map(move |i| byte >> i & 1 != 0));
+    let mut bits = body
+        .iter()
+        .flat_map(|&byte| (0..8).map(move |i| byte >> i & 1 != 0));
     let mut tree = Tree::new();
     let mut out = Vec::new();
     while out.len() < length {
         let byte = match tree.find(&mut bits) {
             Some(Content::Byte(byte)) => byte,
             Some(Content::Escape) => {
-                let literal = (0..8).try_fold(0, |byte, _| Some(byte << 1 | u8::from(bits.next()?)));
+                let literal =
+                    (0..8).try_fold(0, |byte, _| Some(byte << 1 | u8::from(bits.next()?)));
                 match literal {
                     Some(byte) => byte,
                     None => break,

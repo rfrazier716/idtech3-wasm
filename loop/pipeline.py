@@ -18,7 +18,8 @@ from pathlib import Path
 
 from . import limits, runner
 from .db import DB, now
-from .evaluate import evaluate, prepare_manual, substantive_files
+from .evaluate import (admission_rejected, evaluate, prepare_manual,
+                       sanity_failures, substantive_files)
 from .gitutil import (branch_exists, changed_files, commits_ahead,
                       current_branch, git, head_sha, is_ancestor,
                       is_dirty, slugify)
@@ -78,7 +79,6 @@ class Pipeline:
         self.launched = 0
         self.stop = threading.Event()
         self.eval_q = queue.Queue()
-        self.rescue_q = queue.Queue()
         self.wake = threading.Event()
         self.lane_state = {}
         self.worktrees = self.loop_dir / ".worktrees"
@@ -86,6 +86,10 @@ class Pipeline:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.worktrees.mkdir(parents=True, exist_ok=True)
         self.errors = []
+        # Circuit breaker: agent spec -> time.time() until which it is
+        # skipped (dead auth / quota seen at admission).
+        self.paused = {}
+        self.auth_pause_s = int(pcfg.get("auth_pause_s", 1800))
 
     # -- helpers ------------------------------------------------------
     def db(self):
@@ -199,7 +203,7 @@ class Pipeline:
                 pass
             self.wake.set()
 
-    def _maybe_rescue(self, db, attempt, why):
+    def _maybe_rescue(self, db, attempt, why, extra=""):
         chain = 0
         cur = attempt
         while cur and cur.get("rescue_of"):
@@ -217,41 +221,53 @@ class Pipeline:
                 + f"Read its summary/branch {attempt['branch']} and "
                   "the gate failure in loop/logs/, then finish or "
                   "re-pick the slice on current main. Do not redo "
-                  "work that already merged.")
-        self.rescue_q.put({"hint": hint, "rescue_of": attempt["id"]})
+                  "work that already merged."
+                + (f"\n\n{extra}" if extra else ""))
+        db.add_job("rescue", hint, attempt["id"])
         self.wake.set()
 
     # -- agent lane ---------------------------------------------------
+    def _next_agent(self):
+        """Next agent in the rotation that the circuit breaker has not
+        paused; None if all are paused."""
+        for _ in range(len(self.agents)):
+            agent = self.agents[self.agent_i % len(self.agents)]
+            self.agent_i += 1
+            if self.paused.get(agent, 0) <= time.time():
+                return agent
+        return None
+
     def agent_lane(self):
         db = self.db()
         try:
             while not self.stop.is_set():
                 if self.max_attempts is not None and \
                         self.launched >= self.max_attempts and \
-                        self.rescue_q.empty() and \
+                        db.queued_jobs() == 0 and \
                         db.non_terminal_count() == 0:
                     return
                 if db.non_terminal_count() >= self.depth:
                     self.wake.wait(5)
                     self.wake.clear()
                     continue
-                job = None
-                try:
-                    job = self.rescue_q.get_nowait()
-                except queue.Empty:
-                    pass
+                job = db.take_job()
                 if self.max_attempts is not None and \
                         self.launched >= self.max_attempts and job is None:
                     # A rescue may still be queued by a failing attempt.
                     self.wake.wait(5)
                     self.wake.clear()
                     continue
-                agent = self.agents[self.agent_i % len(self.agents)]
-                self.agent_i += 1
+                agent = self._next_agent()
+                if agent is None:
+                    self.wake.wait(30)
+                    self.wake.clear()
+                    continue
                 self.lane_state["agent"] = agent
                 try:
                     self._run_attempt_agent(db, agent, job)
                 except BaseException as e:  # lane must survive one bad attempt
+                    if job:
+                        db.requeue_job(job["id"])
                     self.errors.append(f"agent lane: {e!r}")
                     print(f"pipeline agent lane error: {e!r}")
                     time.sleep(5)
@@ -260,6 +276,7 @@ class Pipeline:
             db.close()
 
     def _run_attempt_agent(self, db, agent, job):
+        rotation_name = agent
         spec = runner.resolve_agent(self.cfg, agent)
         agent = spec["name"]
         hint = job["hint"] if job else None
@@ -282,6 +299,8 @@ class Pipeline:
             task_key=limits.task_key(hint), limits_override=override,
             worktree=str(wt),
             rescue_of=job["rescue_of"] if job else None)
+        if job:
+            db.start_job(job["id"], attempt_id)
         self.launched += 1
         outcome = "eval_queued"
         try:
@@ -307,6 +326,20 @@ class Pipeline:
                               task_key=limits.task_key(
                                   (task or {}).get("title")) or
                               limits.task_key(hint))
+            if not paths:
+                # Admission: an empty diff never reaches the eval lane.
+                res = runner._admission_noop(db, attempt_id, branch, task,
+                                             root=wt)
+                runner._finalize_attempt(db, attempt_id, branch, "noop",
+                                         root=wt, loop_dir=self.loop_dir)
+                if res["failure_class"] == "infra-auth":
+                    self.paused[rotation_name] = time.time() + self.auth_pause_s
+                    print(f"pipeline: {agent} looks dead (auth/quota, no "
+                          f"output); paused {self.auth_pause_s}s")
+                print(f"pipeline {attempt_id}: noop at admission "
+                      f"({res['failure_class']}), no gate run")
+                outcome = "noop"
+                return
             claim = {"task_key": limits.task_key(
                          (task or {}).get("title")),
                      "paths": paths}
@@ -348,7 +381,7 @@ class Pipeline:
                 except queue.Empty:
                     if self.max_attempts is not None and \
                             self.launched >= self.max_attempts and \
-                            self.rescue_q.empty() and \
+                            db.queued_jobs() == 0 and \
                             db.non_terminal_count() == 0:
                         return
                     continue
@@ -405,6 +438,11 @@ class Pipeline:
                           self.log_dir, pins)
         progress = measure(wt)
         db.record_progress(aid, progress)
+        if not passed and admission_rejected(
+                db.attempt_detail(aid)["evaluations"]):
+            db.update_attempt(aid, failure_class="admission_rejected")
+            print(f"pipeline {aid}: ADMISSION REJECTED (sanity); no "
+                  "evaluation consumed")
         print(f"pipeline {aid}: gate {'pass' if passed else 'fail'}; "
               f"proxy {progress['proxy_pct']}% "
               f"(measured: {progress['measured_pct']})")
@@ -422,7 +460,7 @@ class Pipeline:
                 if not pending:
                     if self.max_attempts is not None and \
                             self.launched >= self.max_attempts and \
-                            self.rescue_q.empty():
+                            db.queued_jobs() == 0:
                         return
                     self.wake.wait(5)
                     self.wake.clear()
@@ -460,7 +498,9 @@ class Pipeline:
                 detail = db.attempt_detail(aid)
                 runner._ensure_summary_committed(
                     detail["attempt"], task, detail["evaluations"],
-                    "eval_failed", progress or measure(wt), root=wt)
+                    "admission_rejected" if admission_rejected(
+                        detail["evaluations"]) else "eval_failed",
+                    progress or measure(wt), root=wt)
             finally:
                 self._remove_worktree(wt)
             db.transition(aid, State.KEPT_BRANCH, "eval_failed")
@@ -468,8 +508,17 @@ class Pipeline:
             runner._finalize_attempt(db, aid, branch, "eval_failed",
                                      root=self.root,
                                      loop_dir=self.loop_dir)
-            print(f"pipeline {aid}: kept_branch (eval_failed)")
-            self._maybe_rescue(db, a, "gate failed")
+            rejected = admission_rejected(detail["evaluations"])
+            print(f"pipeline {aid}: kept_branch "
+                  f"({'admission_rejected' if rejected else 'eval_failed'})")
+            if rejected:
+                self._maybe_rescue(
+                    db, a, "admission rejected: sanity failed",
+                    "Fix these ./tools/sanity.py failures, rerun "
+                    "./tools/sanity.py until clean, then recommit:\n"
+                    + sanity_failures(db, aid))
+            else:
+                self._maybe_rescue(db, a, "gate failed")
             return
 
         # EVAL_PASSED or MERGING (recovery).
@@ -558,6 +607,86 @@ class Pipeline:
         if outcome != "merged":
             self._maybe_rescue(db, a, outcome)
 
+    # -- main lane: measure-progress on main, off the eval lane --------
+    def main_lane(self):
+        """After merges, when the eval lane is idle: measure-progress on
+        main HEAD at nice 19, recorded per main commit. Never blocks
+        or decides anything (it failed 24% of the time on infra)."""
+        mcfg = self.cfg.get("main_lane", {})
+        scfg = self.cfg.get("sweep", {})
+        if not (mcfg.get("measure_progress") or scfg.get("enabled")):
+            return
+        from .evaluate import measure_main
+        db = self.db()
+        wt = self.worktrees / "main-lane"
+        try:
+            while not self.stop.is_set():
+                self.stop.wait(60)
+                if self.stop.is_set():
+                    return
+                sha = self.main_sha()
+                busy = db.attempts_in_states([State.EVALUATING,
+                                              State.EVAL_QUEUED])
+                if busy:
+                    continue
+                if self._sweep_due(db, scfg):
+                    self._run_sweep(db)
+                    continue
+                if not mcfg.get("measure_progress") or \
+                        sha in db.main_progress_shas():
+                    continue
+                self.lane_state["main"] = f"measure {sha[:12]}"
+                t0 = time.monotonic()
+                try:
+                    if wt.exists():
+                        git(wt, "checkout", "-f", "--detach", sha,
+                            check=False)
+                    if not wt.exists() or head_sha(wt) != sha:
+                        self._add_worktree(wt, "--detach", sha)
+                    self._seed_tree(wt)
+                    code, out, cov = measure_main(
+                        wt, self.cfg, int(mcfg.get("nice", 19)))
+                except Exception as e:  # never takes the pipeline down
+                    code, out, cov = 2, repr(e), None
+                db.record_main_progress(sha, "pass" if code == 0 else
+                                        "fail", time.monotonic() - t0,
+                                        out, cov)
+                print(f"pipeline main lane: measure-progress on "
+                      f"{sha[:12]}: {'ok' if code == 0 else 'FAILED'}")
+                self.lane_state["main"] = "idle"
+        finally:
+            db.close()
+
+    def _sweep_due(self, db, scfg) -> bool:
+        """Idle, and max_merges merges or max_hours since the last sweep
+        (and at least one merge: nothing new to sweep otherwise)."""
+        if not scfg.get("enabled"):
+            return False
+        last = db.last_sweep()
+        merges = db.merges_since(last["started_at"] if last else None)
+        if merges == 0:
+            return False
+        if merges >= int(scfg.get("max_merges", 8)) or last is None:
+            return True
+        from datetime import datetime
+        age_h = (datetime.now(datetime.fromisoformat(
+            last["started_at"]).tzinfo) - datetime.fromisoformat(
+            last["started_at"])).total_seconds() / 3600
+        return age_h >= float(scfg.get("max_hours", 12))
+
+    def _run_sweep(self, db):
+        from . import sweep
+        self.lane_state["main"] = "sweep"
+        try:
+            ok = sweep.run(self.root, self.cfg, db, self.log_dir)
+            if not ok:
+                print("pipeline: SWEEP RED on main; see the sweeps table "
+                      "and loop/logs/sweep-*; operator must look")
+        except Exception as e:  # never takes the pipeline down
+            self.errors.append(f"sweep: {e!r}")
+            print(f"pipeline sweep error: {e!r}")
+        self.lane_state["main"] = "idle"
+
     # -- run ------------------------------------------------------------
     def run(self):
         main = self.cfg["merge"]["main_branch"]
@@ -573,6 +702,9 @@ class Pipeline:
         runner.acquire_lock(lock, allow_clear_stale=True)
         db = self.db()
         try:
+            n = db.requeue_taken_jobs()
+            if n:
+                print(f"pipeline recover: {n} rescue job(s) requeued")
             self.recover(db)
         finally:
             db.close()
@@ -580,7 +712,8 @@ class Pipeline:
                    for t, n in ((self.agent_lane, "agent"),
                                 (self.eval_lane, "eval"),
                                 (self.merge_lane, "merge"),
-                                (self._heartbeat, "heartbeat"))]
+                                (self._heartbeat, "heartbeat"),
+                                (self.main_lane, "main"))]
         for t in threads:
             t.start()
         try:
@@ -591,7 +724,7 @@ class Pipeline:
                         self.launched >= self.max_attempts:
                     db = self.db()
                     done = db.non_terminal_count() == 0 and \
-                        self.rescue_q.empty()
+                        db.queued_jobs() == 0
                     db.close()
                     if done:
                         break

@@ -65,7 +65,10 @@ fn identity_axes() -> [SpatialVec; 3] {
 #[test]
 fn probe_plan_follows_wav_ogg_opus_order() {
     let no_ext = build_probe_plan("sound/weapons/rocket");
-    let got: Vec<_> = no_ext.iter().map(|c| (c.codec, c.path.as_str(), c.is_fallback)).collect();
+    let got: Vec<_> = no_ext
+        .iter()
+        .map(|c| (c.codec, c.path.as_str(), c.is_fallback))
+        .collect();
     assert_eq!(
         got,
         vec![
@@ -76,7 +79,10 @@ fn probe_plan_follows_wav_ogg_opus_order() {
     );
 
     let with_ogg = build_probe_plan("music/track.OGG");
-    let got: Vec<_> = with_ogg.iter().map(|c| (c.codec, c.path.as_str(), c.is_fallback)).collect();
+    let got: Vec<_> = with_ogg
+        .iter()
+        .map(|c| (c.codec, c.path.as_str(), c.is_fallback))
+        .collect();
     assert_eq!(
         got,
         vec![
@@ -94,7 +100,10 @@ fn probe_plan_follows_wav_ogg_opus_order() {
 fn registration_dedup_missing_and_validation() {
     let mut m = make_mixer(22050, 2, SampleFormat::Signed16);
 
-    assert_eq!(m.reserve_sound(""), Err(AudioError::Bank(BankError::EmptyName)));
+    assert_eq!(
+        m.reserve_sound(""),
+        Err(AudioError::Bank(BankError::EmptyName))
+    );
     assert_eq!(
         m.reserve_sound("*death1.wav"),
         Err(AudioError::Bank(BankError::DirectPlayerSound))
@@ -142,7 +151,14 @@ fn stereo_panning_and_attenuation_produce_expected_pcm_and_tap() {
     // Source directly to listener's RIGHT (-Y in Quake since axes[1] is +Y left) at dist 60 (inside 80 full-vol radius).
     m.update_listener(0, SpatialVec::ZERO, identity_axes(), 10);
     let st = m
-        .play_spatial(Some(SpatialVec([0.0, -60.0, 0.0])), 5, 0, id.0 as i32, false, 100)
+        .play_spatial(
+            Some(SpatialVec([0.0, -60.0, 0.0])),
+            5,
+            0,
+            id.0 as i32,
+            false,
+            100,
+        )
         .unwrap();
     assert!(matches!(st, StartStatus::Started { .. }));
     m.update_listener(0, SpatialVec::ZERO, identity_axes(), 100);
@@ -200,7 +216,8 @@ fn dedup_window_and_eviction_protect_announcer() {
     // Saturate all 96 channels: 1 announcer at t=200 + 95 normal voices across entities at t=300+.
     m.flush_playback();
     assert!(matches!(
-        m.play_spatial(None, 3, ANNOUNCER_CHANNEL, id.0 as i32, false, 200).unwrap(),
+        m.play_spatial(None, 3, ANNOUNCER_CHANNEL, id.0 as i32, false, 200)
+            .unwrap(),
         StartStatus::Started { .. }
     ));
     for k in 0..95 {
@@ -212,7 +229,9 @@ fn dedup_window_and_eviction_protect_announcer() {
         ));
     }
     // 97th sound must evict an old normal voice, NOT the announcer at slot 95!
-    let evicted = m.play_spatial(None, 99, 0, id.0 as i32, false, 99999).unwrap();
+    let evicted = m
+        .play_spatial(None, 99, 0, id.0 as i32, false, 99999)
+        .unwrap();
     let StartStatus::Started { slot, .. } = evicted else {
         panic!("expected eviction");
     };
@@ -231,10 +250,20 @@ fn looping_merge_doppler_and_float32_output() {
     assert_eq!(resampled_frames, 1024);
 
     // Two identical non-doppler ambient loops should merge into 1 MergedLoop with summed gains.
-    m.attach_ambient_loop(10, SpatialVec([40.0, 0.0, 0.0]), SpatialVec::ZERO, id.0 as i32)
-        .unwrap();
-    m.attach_ambient_loop(11, SpatialVec([40.0, 0.0, 0.0]), SpatialVec::ZERO, id.0 as i32)
-        .unwrap();
+    m.attach_ambient_loop(
+        10,
+        SpatialVec([40.0, 0.0, 0.0]),
+        SpatialVec::ZERO,
+        id.0 as i32,
+    )
+    .unwrap();
+    m.attach_ambient_loop(
+        11,
+        SpatialVec([40.0, 0.0, 0.0]),
+        SpatialVec::ZERO,
+        id.0 as i32,
+    )
+    .unwrap();
     m.update_listener(0, SpatialVec::ZERO, identity_axes(), 100);
     assert_eq!(m.merged_loops().len(), 1);
     assert_eq!(m.merged_loops()[0].gain.left, 90); // 45 + 45

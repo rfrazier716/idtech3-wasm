@@ -17,7 +17,10 @@ struct Door {
 impl Areas {
     /// All closed.
     pub fn new(count: usize) -> Self {
-        Self { doors: Vec::new(), groups: (0..count as u32).collect() }
+        Self {
+            doors: Vec::new(),
+            groups: (0..count as u32).collect(),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -56,7 +59,10 @@ impl Areas {
         self.groups = (0..self.groups.len() as u32).collect();
         for door in &self.doors {
             let [kept, joined] = door.between.map(|area| self.groups[area]);
-            self.groups.iter_mut().filter(|group| **group == joined).for_each(|group| *group = kept);
+            self.groups
+                .iter_mut()
+                .filter(|group| **group == joined)
+                .for_each(|group| *group = kept);
         }
     }
 

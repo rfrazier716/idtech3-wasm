@@ -16,9 +16,7 @@ fn library(script: &[u8]) -> MaterialLibrary {
     set.into_library()
 }
 
-fn ok_lookup(
-    mut next_id: u32,
-) -> impl FnMut(AssetQuery<'_>) -> Option<AssetFound> {
+fn ok_lookup(mut next_id: u32) -> impl FnMut(AssetQuery<'_>) -> Option<AssetFound> {
     move |query| match query {
         AssetQuery::Image { name, kind, flags } => {
             if name.windows(7).any(|w| w == b"missing") {
@@ -31,7 +29,11 @@ fn ok_lookup(
                     .then(|| {
                         let id = next_id;
                         next_id += 1;
-                        AssetFound::Image(ImageMeta { id, name: name.to_vec(), flags })
+                        AssetFound::Image(ImageMeta {
+                            id,
+                            name: name.to_vec(),
+                            flags,
+                        })
                     });
             }
             if kind == ImageKind::Normal && name.ends_with(b"_n") {
@@ -42,19 +44,31 @@ fn ok_lookup(
                     .then(|| {
                         let id = next_id;
                         next_id += 1;
-                        AssetFound::Image(ImageMeta { id, name: name.to_vec(), flags })
+                        AssetFound::Image(ImageMeta {
+                            id,
+                            name: name.to_vec(),
+                            flags,
+                        })
                     });
             }
             if kind == ImageKind::ColorAlpha && flags.contains(ImageFlags::NO_LIGHT_SCALE) {
                 return name.windows(4).any(|w| w == b"hass").then(|| {
                     let id = next_id;
                     next_id += 1;
-                    AssetFound::Image(ImageMeta { id, name: name.to_vec(), flags })
+                    AssetFound::Image(ImageMeta {
+                        id,
+                        name: name.to_vec(),
+                        flags,
+                    })
                 });
             }
             let id = next_id;
             next_id += 1;
-            Some(AssetFound::Image(ImageMeta { id, name: name.to_vec(), flags }))
+            Some(AssetFound::Image(ImageMeta {
+                id,
+                name: name.to_vec(),
+                flags,
+            }))
         }
         AssetQuery::Video { name } => {
             if name.windows(7).any(|w| w == b"missing") {
@@ -87,7 +101,10 @@ fn builtins_stencil_shadow_and_sunflare_fallback() {
     let settings = FinishSettings::default();
     let atlas = AtlasLayout::default();
     let mut lookup = |q: AssetQuery<'_>| match q {
-        AssetQuery::Image { name: b"gfx/2d/sunflare", .. } => None,
+        AssetQuery::Image {
+            name: b"gfx/2d/sunflare",
+            ..
+        } => None,
         other => ok_lookup(10)(other),
     };
     let (cat, _notes) = Catalog::open(&scripts, &settings, &atlas, &mut lookup).unwrap();
@@ -125,11 +142,24 @@ fn collapse_swaps_leading_lightmap_and_discovers_companions() {
     );
     let mut settings = FinishSettings::default();
     settings.parse.parallax = true;
-    let atlas = AtlasLayout { lightmap_count: 2, has_deluxemaps: true, cols: 0, rows: 0 };
+    let atlas = AtlasLayout {
+        lightmap_count: 2,
+        has_deluxemaps: true,
+        cols: 0,
+        rows: 0,
+    };
     let (mut cat, _) = Catalog::open(&scripts, &settings, &atlas, ok_lookup(1)).unwrap();
 
     let res = cat
-        .find(b"wall/brick", 0, true, &scripts, &settings, &atlas, ok_lookup(100))
+        .find(
+            b"wall/brick",
+            0,
+            true,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(100),
+        )
         .unwrap();
     let entry = cat.entry(res.handle);
     assert_eq!(entry.material.passes.len(), 1);
@@ -158,11 +188,24 @@ fn diffuse_lit_second_pass_overrides_lightall_flags() {
     );
     let mut settings = FinishSettings::default();
     settings.parse.parallax = true;
-    let atlas = AtlasLayout { lightmap_count: 1, has_deluxemaps: false, cols: 0, rows: 0 };
+    let atlas = AtlasLayout {
+        lightmap_count: 1,
+        has_deluxemaps: false,
+        cols: 0,
+        rows: 0,
+    };
     let (mut cat, _) = Catalog::open(&scripts, &settings, &atlas, ok_lookup(1)).unwrap();
 
     let res = cat
-        .find(b"weird/lit", 0, true, &scripts, &settings, &atlas, ok_lookup(100))
+        .find(
+            b"weird/lit",
+            0,
+            true,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(100),
+        )
         .unwrap();
     let pass = &cat.entry(res.handle).material.passes[0];
     let PassProgram::Lit(lit) = &pass.program else {
@@ -185,23 +228,50 @@ fn vertex_lighting_collapse_respects_ui_fullscreen_and_warns_missing_lightmap() 
             { map textures/vl.tga\n blendFunc filter }\n\
           }\n",
     );
-    let atlas = AtlasLayout { lightmap_count: 2, has_deluxemaps: false, cols: 0, rows: 0 };
+    let atlas = AtlasLayout {
+        lightmap_count: 2,
+        has_deluxemaps: false,
+        cols: 0,
+        rows: 0,
+    };
 
-    let mut settings = FinishSettings::default();
-    settings.vertex_light = true;
+    let mut settings = FinishSettings {
+        vertex_light: true,
+        ..Default::default()
+    };
     let (mut cat, _) = Catalog::open(&scripts, &settings, &atlas, ok_lookup(1)).unwrap();
     let res = cat
-        .find(b"wall/vl", 0, true, &scripts, &settings, &atlas, ok_lookup(100))
+        .find(
+            b"wall/vl",
+            0,
+            true,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(100),
+        )
         .unwrap();
     let pass = &cat.entry(res.handle).material.passes[0];
     assert_eq!(pass.color, Color::VertexExact);
-    assert!(res.notes.iter().any(|n| n.developer && n.text.windows(18).any(|w| w == b"no lightmap stage!")));
+    assert!(
+        res.notes
+            .iter()
+            .any(|n| n.developer && n.text.windows(18).any(|w| w == b"no lightmap stage!"))
+    );
 
     // When ui_fullscreen is on, vertex_light is suppressed
     settings.ui_fullscreen = true;
     let (mut cat2, _) = Catalog::open(&scripts, &settings, &atlas, ok_lookup(1)).unwrap();
     let res2 = cat2
-        .find(b"wall/vl", 0, true, &scripts, &settings, &atlas, ok_lookup(100))
+        .find(
+            b"wall/vl",
+            0,
+            true,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(100),
+        )
         .unwrap();
     let pass2 = &cat2.entry(res2.handle).material.passes[0];
     assert_ne!(pass2.color, Color::VertexExact);
@@ -218,29 +288,60 @@ fn atlas_texcoords_scale_append_and_prepend_transforms() {
             { map textures/ext.tga\n tcGen lightmap\n tcMod scale 2 3 }\n\
           }\n",
     );
-    let mut settings = FinishSettings::default();
-    settings.merge_lightmaps = true;
-    settings.sunlight_mode = false;
-    let atlas = AtlasLayout { lightmap_count: 2, has_deluxemaps: false, cols: 4, rows: 2 };
+    let settings = FinishSettings {
+        merge_lightmaps: true,
+        sunlight_mode: false,
+        ..Default::default()
+    };
+    let atlas = AtlasLayout {
+        lightmap_count: 2,
+        has_deluxemaps: false,
+        cols: 4,
+        rows: 2,
+    };
     let (mut cat, _) = Catalog::open(&scripts, &settings, &atlas, ok_lookup(1)).unwrap();
 
     let env = cat
-        .find_with_atlas(b"atlas/env", 0, true, 5, &scripts, &settings, &atlas, ok_lookup(100))
+        .find_with_atlas(
+            b"atlas/env",
+            0,
+            true,
+            5,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(100),
+        )
         .unwrap();
     let env_motions = &cat.entry(env.handle).material.passes[0].diffuse.motions;
     assert_eq!(
         env_motions,
-        &[Motion::Transform { matrix: [[0.25, 0.0], [0.0, 0.5]], shift: [0.25, 0.5] }]
+        &[Motion::Transform {
+            matrix: [[0.25, 0.0], [0.0, 0.5]],
+            shift: [0.25, 0.5]
+        }]
     );
 
     let ext = cat
-        .find_with_atlas(b"atlas/ext", 0, true, 5, &scripts, &settings, &atlas, ok_lookup(200))
+        .find_with_atlas(
+            b"atlas/ext",
+            0,
+            true,
+            5,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(200),
+        )
         .unwrap();
     let ext_motions = &cat.entry(ext.handle).material.passes[0].diffuse.motions;
     assert_eq!(ext_motions.len(), 2);
     assert_eq!(
         ext_motions[0],
-        Motion::Transform { matrix: [[4.0, 0.0], [0.0, 2.0]], shift: [-1.0, -1.0] }
+        Motion::Transform {
+            matrix: [[4.0, 0.0], [0.0, 2.0]],
+            shift: [-1.0, -1.0]
+        }
     );
 }
 
@@ -251,16 +352,27 @@ fn implicit_2d_and_font_registration_and_remapping() {
           mat/target {\n { map textures/t.tga }\n }\n",
     );
     let settings = FinishSettings::default();
-    let atlas = AtlasLayout { lightmap_count: 2, has_deluxemaps: false, cols: 0, rows: 0 };
+    let atlas = AtlasLayout {
+        lightmap_count: 2,
+        has_deluxemaps: false,
+        cols: 0,
+        rows: 0,
+    };
     let (mut cat, _) = Catalog::open(&scripts, &settings, &atlas, ok_lookup(1)).unwrap();
 
     // 2D implicit shader gets BLENDED sort, no depth test, src_alpha/one_minus_src_alpha
     let ui = cat
-        .register_2d_nomip(b"gfx/hud/icon.tga", &scripts, &settings, &atlas, ok_lookup(100))
+        .register_2d_nomip(
+            b"gfx/hud/icon.tga",
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(100),
+        )
         .unwrap();
     let ui_entry = cat.entry(ui.handle);
     assert_eq!(ui_entry.material.sort, sort::BLENDED);
-    assert_eq!(ui_entry.material.passes[0].depth_test, false);
+    assert!(!ui_entry.material.passes[0].depth_test);
     assert_eq!(
         ui_entry.material.passes[0].blend,
         [Some(Factor::SourceAlpha), Some(Factor::OneMinusSourceAlpha)]
@@ -290,33 +402,73 @@ fn implicit_2d_and_font_registration_and_remapping() {
     );
     assert_eq!(f1.handle, f2.handle);
     assert_eq!(cat.entry(f1.handle).name, b"fonts/fontImage_0_24.tga");
-    assert_eq!(cat.entry(f1.handle).material.passes[0].diffuse.pictures, vec![TextureRef::Image(500)]);
+    assert_eq!(
+        cat.entry(f1.handle).material.passes[0].diffuse.pictures,
+        vec![TextureRef::Image(500)]
+    );
 
     // Sky uses DrawPath::Sky
     let sky = cat
-        .find(b"sky/test", -1, true, &scripts, &settings, &atlas, ok_lookup(800))
+        .find(
+            b"sky/test",
+            -1,
+            true,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(800),
+        )
         .unwrap();
     assert_eq!(cat.entry(sky.handle).material.draw_path, DrawPath::Sky);
 
     // Remapping redirects all lightmap variants of a name and sets time_offset
     let s0 = cat
-        .find(b"textures/wall.tga", 0, true, &scripts, &settings, &atlas, ok_lookup(900))
+        .find(
+            b"textures/wall.tga",
+            0,
+            true,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(900),
+        )
         .unwrap()
         .handle;
     let s1 = cat
-        .find(b"textures/wall.tga", 1, true, &scripts, &settings, &atlas, ok_lookup(950))
+        .find(
+            b"textures/wall.tga",
+            1,
+            true,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(950),
+        )
         .unwrap()
         .handle;
     assert_ne!(s0, s1);
 
     let (notes, _, _) = cat
-        .remap(b"textures/wall", b"mat/target", Some(b"4.5"), &scripts, &settings, &atlas, ok_lookup(1000))
+        .remap(
+            b"textures/wall",
+            b"mat/target",
+            Some(b"4.5"),
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(1000),
+        )
         .unwrap();
     // Lazy registration inside remap uses lightmap 0, so a script without
     // $lightmap emits the developer warning.
     assert_eq!(notes.len(), 1);
     assert!(notes[0].developer);
-    assert!(notes[0].text.windows(18).any(|w| w == b"no lightmap stage!"));
+    assert!(
+        notes[0]
+            .text
+            .windows(18)
+            .any(|w| w == b"no lightmap stage!")
+    );
     let target = cat.find_loaded(b"mat/target");
     assert_eq!(cat.effective(s0), target);
     assert_eq!(cat.effective(s1), target);
@@ -324,7 +476,15 @@ fn implicit_2d_and_font_registration_and_remapping() {
 
     // Remapping to self clears the remap on the target handle
     let _ = cat
-        .remap(b"mat/target", b"mat/target", None, &scripts, &settings, &atlas, ok_lookup(1100))
+        .remap(
+            b"mat/target",
+            b"mat/target",
+            None,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(1100),
+        )
         .unwrap();
     assert_eq!(cat.entry(target).remapped, None);
 
@@ -335,9 +495,21 @@ fn implicit_2d_and_font_registration_and_remapping() {
     for i in 0..5 {
         let name = format!("textures/fill_{i}.tga");
         let res = small
-            .find(name.as_bytes(), -1, true, &scripts, &settings, &atlas, ok_lookup(1300 + i))
+            .find(
+                name.as_bytes(),
+                -1,
+                true,
+                &scripts,
+                &settings,
+                &atlas,
+                ok_lookup(1300 + i),
+            )
             .unwrap();
-        if res.notes.iter().any(|n| n.text.windows(11).any(|w| w == b"MAX_SHADERS")) {
+        if res
+            .notes
+            .iter()
+            .any(|n| n.text.windows(11).any(|w| w == b"MAX_SHADERS"))
+        {
             assert_eq!(res.handle, Handle::DEFAULT);
             hit_warning = true;
         }
@@ -359,18 +531,52 @@ fn only_normal_stage_becomes_fog_sort_and_draw_order_is_stable() {
     let (mut cat, _) = Catalog::open(&scripts, &settings, &atlas, ok_lookup(1)).unwrap();
 
     let norm = cat
-        .find(b"only/norm", -1, true, &scripts, &settings, &atlas, ok_lookup(100))
+        .find(
+            b"only/norm",
+            -1,
+            true,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(100),
+        )
         .unwrap();
     assert!(cat.entry(norm.handle).material.passes.is_empty());
     assert_eq!(cat.entry(norm.handle).material.sort, sort::FOG);
     assert_eq!(cat.entry(norm.handle).material.fog_pass, FogPass::None);
 
-    let a = cat.find(b"ord/a", -1, true, &scripts, &settings, &atlas, ok_lookup(200)).unwrap();
-    let b = cat.find(b"ord/b", -1, true, &scripts, &settings, &atlas, ok_lookup(300)).unwrap();
+    let a = cat
+        .find(
+            b"ord/a",
+            -1,
+            true,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(200),
+        )
+        .unwrap();
+    let b = cat
+        .find(
+            b"ord/b",
+            -1,
+            true,
+            &scripts,
+            &settings,
+            &atlas,
+            ok_lookup(300),
+        )
+        .unwrap();
     assert!(cat.entry(a.handle).sorted_index < cat.entry(b.handle).sorted_index);
-    assert_eq!(cat.entry(b.handle).sorted_index, cat.entry(a.handle).sorted_index + 1);
+    assert_eq!(
+        cat.entry(b.handle).sorted_index,
+        cat.entry(a.handle).sorted_index + 1
+    );
     assert_eq!(cat.draw_order()[cat.entry(a.handle).sorted_index], a.handle);
     assert_eq!(cat.draw_order()[cat.entry(b.handle).sorted_index], b.handle);
     // Implicit diffuse mapping defaults to Surface
-    assert_eq!(cat.entry(a.handle).material.passes[0].diffuse.mapping, Mapping::Surface);
+    assert_eq!(
+        cat.entry(a.handle).material.passes[0].diffuse.mapping,
+        Mapping::Surface
+    );
 }

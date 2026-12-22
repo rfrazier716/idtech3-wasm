@@ -45,7 +45,8 @@
       "harness": "claude",
       "provider": "anthropic",
       "model": "opus",
-      "effort": "default"
+      "effort": "default",
+      "timeout_s": 3600
     },
     "neon-xhigh": {
       "harness": "agy",
@@ -82,6 +83,20 @@
     },
     "dry-run": {
       "command": null
+    },
+    "claude-sonnet": {
+      "harness": "claude",
+      "provider": "anthropic",
+      "model": "sonnet",
+      "effort": "default",
+      "timeout_s": 2400
+    },
+    "claude-haiku": {
+      "harness": "claude",
+      "provider": "anthropic",
+      "model": "haiku",
+      "effort": "default",
+      "timeout_s": 1200
     }
   },
   "prices": {
@@ -108,18 +123,38 @@
         "cache_write": 5.0,
         "source": "Anthropic list prices, Claude Opus 5.5 standard global, 5-minute cache write, https://assets.claude.com/a04aca860a54b7323e33f449706e9b43680e1346.pdf",
         "date": "2026-12-19"
+      },
+      "sonnet": {
+        "input": 3.0,
+        "output": 15.0,
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "source": "Anthropic list prices, Claude Sonnet standard, imputed cost only",
+        "date": "2026-12-21"
+      },
+      "haiku": {
+        "input": 1.0,
+        "output": 5.0,
+        "cache_read": 0.1,
+        "cache_write": 1.25,
+        "source": "Anthropic list prices, Claude Haiku standard, imputed cost only",
+        "date": "2026-12-21"
       }
     }
   },
   "evaluation": {
     "build": true,
+    "check_slots": 2,
+    "corpus": true,
+    "corpus_slots": 2,
     "demo": "demo088-test1",
-    "measure_progress": true,
+    "measure_progress": false,
     "oracles": true,
     "samples": 10,
+    "sanity": true,
     "seed": 1337,
-    "seeded_compare": true,
-    "smoke": true,
+    "seeded_compare": false,
+    "smoke": false,
     "step_timeout_s": 900
   },
   "limits": {
@@ -135,5 +170,16 @@
   "pipeline": {
     "depth": 2,
     "rescue_chain_max": 3
+  },
+  "main_lane": {
+    "measure_progress": true,
+    "nice": 19
+  },
+  "sweep": {
+    "enabled": true,
+    "max_merges": 8,
+    "max_hours": 12,
+    "slots": 1,
+    "nice": 10
   }
 }

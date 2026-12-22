@@ -79,7 +79,10 @@ impl PackedFile {
             data: Data::Unopened,
             input: Vec::new(),
             used: 0,
-            rest: Request { offset: extent.header, length: HEADER },
+            rest: Request {
+                offset: extent.header,
+                length: HEADER,
+            },
             decoded: 0,
             position: 0,
         }
@@ -112,13 +115,18 @@ impl PackedFile {
                 Data::Deflated(inflater) => &inflater.window[inflater.start..inflater.end],
                 _ => &self.input[self.used..],
             };
-            let count = wanted.min(ready.len()).min((self.extent.size - self.decoded) as usize);
+            let count = wanted
+                .min(ready.len())
+                .min((self.extent.size - self.decoded) as usize);
             if count == 0 {
                 match self.decode()? {
                     Decoded::More => continue,
                     Decoded::End => break,
                     Decoded::Needs(request) => {
-                        return Ok(Progress { written, needs: Some(request) });
+                        return Ok(Progress {
+                            written,
+                            needs: Some(request),
+                        });
                     }
                 }
             }
@@ -133,12 +141,18 @@ impl PackedFile {
                 _ => self.used += count,
             }
         }
-        Ok(Progress { written, needs: None })
+        Ok(Progress {
+            written,
+            needs: None,
+        })
     }
 
     /// Makes more of the file ready. Everything that was ready is used up.
     fn decode(&mut self) -> Result<Decoded, Damaged> {
-        let next = Request { length: self.rest.length.min(PART), ..self.rest };
+        let next = Request {
+            length: self.rest.length.min(PART),
+            ..self.rest
+        };
         let starved = self.used == self.input.len();
         if starved && next.length > 0 && !matches!(self.data, Data::Damaged) {
             return Ok(Decoded::Needs(next));
@@ -191,15 +205,25 @@ impl PackedFile {
 
     /// Checks the header against the directory, as far as it repeats it.
     fn open(&self, header: &[u8]) -> Option<(Data, Request)> {
-        let Extent { name_length, method, crc, packed_size, size, .. } = self.extent;
+        let Extent {
+            name_length,
+            method,
+            crc,
+            packed_size,
+            size,
+            ..
+        } = self.extent;
         // If set, these three follow the data instead.
         let sizes_later = u16_at(header, 6)? & 8 != 0;
         let intact = u32_at(header, 0)? == 0x0403_4b50
             && u16_at(header, 8)? == method
             && u16_at(header, 26)? == name_length
             && (sizes_later
-                || [u32_at(header, 14)?, u32_at(header, 18)?, u32_at(header, 22)?]
-                    == [crc, packed_size, size]);
+                || [
+                    u32_at(header, 14)?,
+                    u32_at(header, 18)?,
+                    u32_at(header, 22)?,
+                ] == [crc, packed_size, size]);
         if !intact {
             return None;
         }
@@ -217,7 +241,13 @@ impl PackedFile {
         let skipped = HEADER + u32::from(name_length) + u32::from(u16_at(header, 28)?);
         let offset = self.extent.header.checked_add(skipped)?;
         offset.checked_add(packed_size)?;
-        Some((data, Request { offset, length: packed_size }))
+        Some((
+            data,
+            Request {
+                offset,
+                length: packed_size,
+            },
+        ))
     }
 }
 

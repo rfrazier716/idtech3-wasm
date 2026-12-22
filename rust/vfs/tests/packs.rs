@@ -44,7 +44,11 @@ fn zip(files: &[(&str, u16, &[u8], u32)]) -> Zip {
 }
 
 fn pack(zip: &Zip) -> Pack {
-    Pack::new(&zip.directory, &zip.bytes[zip.directory.offset as usize..], 7)
+    Pack::new(
+        &zip.directory,
+        &zip.bytes[zip.directory.offset as usize..],
+        7,
+    )
 }
 
 fn one_file(name: &str, size: u32) -> Pack {
@@ -52,14 +56,23 @@ fn one_file(name: &str, size: u32) -> Pack {
 }
 
 fn any(name: &[u8]) -> Query<'_> {
-    Query { name, restricted: true, packs: true, directories: true, demo: false }
+    Query {
+        name,
+        restricted: true,
+        packs: true,
+        directories: true,
+        demo: false,
+    }
 }
 
 fn places(mounts: &Mounts, query: Query) -> Vec<u32> {
     let id = |candidate| match candidate {
         Candidate::Packed(id, _) | Candidate::Directory(id) => id.0,
     };
-    mounts.candidates(query).map(|(_, candidate)| id(candidate)).collect()
+    mounts
+        .candidates(query)
+        .map(|(_, candidate)| id(candidate))
+        .collect()
 }
 
 /// Reads like the host does: in pieces, and supplies what is asked for.
@@ -101,7 +114,16 @@ fn pure_servers_restrict_packs_and_loose_files() {
     mounts.set_allowed(vec![allowed]);
     assert_eq!(places(&mounts, any(b"a.tga")), [0]);
     assert_eq!(places(&mounts, any(b"a.cfg")), [2], "settings may be loose");
-    assert_eq!(places(&mounts, Query { restricted: false, ..any(b"a.tga") }), [2, 1, 0]);
+    assert_eq!(
+        places(
+            &mounts,
+            Query {
+                restricted: false,
+                ..any(b"a.tga")
+            }
+        ),
+        [2, 1, 0]
+    );
     assert!(mounts.follow_server_order());
     assert_eq!(mounts.summaries().next().unwrap().id, MountId(0));
 }
@@ -137,15 +159,25 @@ fn a_broken_module_is_not_replaced_by_an_older_one() {
 fn proof_names_module_packs_and_used_packs() {
     let mut mounts = Mounts::default();
     mounts.clear(7);
-    mounts.mount_pack(MountId(0), b"base", b"pak0.pk3", one_file("vm/cgame.qvm", 5));
+    mounts.mount_pack(
+        MountId(0),
+        b"base",
+        b"pak0.pk3",
+        one_file("vm/cgame.qvm", 5),
+    );
     mounts.mount_game(MountId(1));
     let pure = one_file("vm/cgame.qvm", 5).pure_checksum();
     assert_eq!(mounts.proof(), format!("@ {} ", 7).into_bytes());
     let found = mounts.candidates(any(b"vm/cgame.qvm")).last();
-    let Some((_, Candidate::Packed(id, extent))) = found else { panic!("not in the pack") };
+    let Some((_, Candidate::Packed(id, extent))) = found else {
+        panic!("not in the pack")
+    };
     mounts.open(id, extent, b"vm/cgame.qvm");
     let [pure, sum] = [pure, 7 ^ pure ^ 1].map(|number| number as i32);
-    assert_eq!(mounts.proof(), format!("{pure} @ {pure} {sum} ").into_bytes());
+    assert_eq!(
+        mounts.proof(),
+        format!("{pure} @ {pure} {sum} ").into_bytes()
+    );
     assert_eq!(mounts.needed_names(b"base"), b"base/pak0");
     mounts.forget_references(References::from_bits(!0));
     assert_eq!(mounts.needed_names(b"base"), b"");
@@ -156,12 +188,19 @@ fn reads_and_seeks() {
     // 6 times "abc".
     let deflated = [0x4b, 0x4c, 0x4a, 0x4e, 0x44, 0x45, 0x00];
     let stored: Vec<u8> = (0..40_000u32).map(|i| (i % 251) as u8).collect();
-    let zip = zip(&[("s", 0, &stored, 40_000), ("empty", 0, b"", 0), ("d", 8, &deflated, 18)]);
+    let zip = zip(&[
+        ("s", 0, &stored, 40_000),
+        ("empty", 0, b"", 0),
+        ("d", 8, &deflated, 18),
+    ]);
     let pack = pack(&zip);
     let mut file = PackedFile::new(pack.find(b"S").unwrap());
     assert_eq!(read(&zip.bytes, &mut file, 50_000).unwrap(), stored);
     file.seek(20_000);
-    assert_eq!(read(&zip.bytes, &mut file, 10).unwrap(), stored[20_000..][..10]);
+    assert_eq!(
+        read(&zip.bytes, &mut file, 10).unwrap(),
+        stored[20_000..][..10]
+    );
     assert_eq!(file.position(), 20_010);
     file.seek(99_999);
     assert_eq!(read(&zip.bytes, &mut file, 10).unwrap(), b"");
@@ -173,7 +212,10 @@ fn reads_and_seeks() {
     assert_eq!(read(&zip.bytes, &mut file, 4).unwrap(), b"bcab");
 
     let empty = pack.find(b"empty").unwrap();
-    assert_eq!(read(&zip.bytes, &mut PackedFile::new(empty), 10).unwrap(), b"");
+    assert_eq!(
+        read(&zip.bytes, &mut PackedFile::new(empty), 10).unwrap(),
+        b""
+    );
     let mut wrong = zip.bytes.clone();
     wrong[empty.header as usize] ^= 1;
     assert_eq!(read(&wrong, &mut PackedFile::new(empty), 10), Err(Damaged));

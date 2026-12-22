@@ -23,14 +23,22 @@ pub fn dot(a: Vec3, b: Vec3) -> f32 {
 }
 
 pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 /// Length one. Zero stays zero.
 #[inline(never)] // for size
 pub fn unit(a: Vec3) -> Vec3 {
     let squared = dot(a, a);
-    if squared == 0.0 { [0.0; 3] } else { times(a, 1.0 / square_root(squared)) }
+    if squared == 0.0 {
+        [0.0; 3]
+    } else {
+        times(a, 1.0 / square_root(squared))
+    }
 }
 
 /// About length one, up to 0.2% off. Guests see results that depend on the
@@ -38,7 +46,8 @@ pub fn unit(a: Vec3) -> Vec3 {
 #[inline(never)] // for size
 pub fn roughly_unit(a: Vec3) -> Vec3 {
     let squared = dot(a, a);
-    let guess = f32::from_bits(0x5f37_59df_u32.wrapping_sub((squared.to_bits() as i32 >> 1) as u32));
+    let guess =
+        f32::from_bits(0x5f37_59df_u32.wrapping_sub((squared.to_bits() as i32 >> 1) as u32));
     times(a, guess * (1.5 - squared * 0.5 * guess * guess))
 }
 

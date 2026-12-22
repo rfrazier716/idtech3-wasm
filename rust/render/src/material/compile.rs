@@ -9,10 +9,12 @@ use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::definition::{CONTENTS_FOG, LONGEST_PATH, MOST_MOTIONS, Note, ParsedSlot, Settings, fill};
+use crate::definition::{
+    CONTENTS_FOG, LONGEST_PATH, MOST_MOTIONS, Note, ParsedSlot, Settings, fill,
+};
 use crate::material::{
-    Alpha, AlphaTest, Color, Content, Deform, Factor, FogFade, FogVolume, Mapping, Material, Motion,
-    Picture, Shine, Sides, Sky, Stage, Wave, WaveShape, sort,
+    Alpha, AlphaTest, Color, Content, Deform, Factor, FogFade, FogVolume, Mapping, Material,
+    Motion, Picture, Shine, Sides, Sky, Stage, Wave, WaveShape, sort,
 };
 
 /// Flags governing how a picture is uploaded and sampled.
@@ -72,8 +74,14 @@ pub struct ImageMeta {
 /// Asset request issued while compiling or registering a material.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssetQuery<'a> {
-    Image { name: &'a [u8], kind: ImageKind, flags: ImageFlags },
-    Video { name: &'a [u8] },
+    Image {
+        name: &'a [u8],
+        kind: ImageKind,
+        flags: ImageFlags,
+    },
+    Video {
+        name: &'a [u8],
+    },
 }
 
 /// Result returned by the caller's asset lookup callback.
@@ -131,6 +139,7 @@ pub struct LitProgram {
 
 /// Which shader program executes a compiled pass.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[allow(clippy::large_enum_variant)] // boxing Lit would allocate per lit pass
 pub enum PassProgram {
     #[default]
     Generic,
@@ -348,7 +357,12 @@ fn append_qpath(base: &[u8], suffix: &[u8]) -> Vec<u8> {
 
 pub(crate) fn default_reflectance(settings: &Settings) -> [Shine; 4] {
     if settings.metallic {
-        [Shine::Plain(settings.gloss), Shine::Plain(0.0), Shine::Plain(0.0), Shine::Plain(0.0)]
+        [
+            Shine::Plain(settings.gloss),
+            Shine::Plain(0.0),
+            Shine::Plain(0.0),
+            Shine::Plain(0.0),
+        ]
     } else {
         [
             Shine::Plain(settings.reflectance),
@@ -392,9 +406,13 @@ pub(crate) fn resolve_sky(
     resolved: &[Option<AssetFound>],
 ) -> Option<CompiledSky> {
     sky.map(|sky| CompiledSky {
-        far_box: sky.far_box.map(|faces| faces.map(|p| resolve_picture(p, lighting, resolved))),
+        far_box: sky
+            .far_box
+            .map(|faces| faces.map(|p| resolve_picture(p, lighting, resolved))),
         cloud_height: sky.cloud_height,
-        near_box: sky.near_box.map(|faces| faces.map(|p| resolve_picture(p, lighting, resolved))),
+        near_box: sky
+            .near_box
+            .map(|faces| faces.map(|p| resolve_picture(p, lighting, resolved))),
     })
 }
 
@@ -427,8 +445,10 @@ pub(crate) fn slot_from_parsed(
         Some(AssetFound::Video(handle)) => Some(*handle),
         _ => None,
     });
-    let resolved_pictures: Vec<TextureRef> =
-        pictures.into_iter().map(|p| resolve_picture(p, lighting, resolved)).collect();
+    let resolved_pictures: Vec<TextureRef> = pictures
+        .into_iter()
+        .map(|p| resolve_picture(p, lighting, resolved))
+        .collect();
     let anim_count = if resolved_pictures.len() > 1 || pictures_per_second != 0.0 {
         resolved_pictures.len() as u8
     } else {
@@ -480,7 +500,11 @@ pub(crate) fn implicit_slots(
                 blend: [Option<Factor>; 2],
                 writes_depth: bool,
                 depth_test: bool| {
-        let mapping = if is_light { Mapping::Lightmap } else { Mapping::Surface };
+        let mapping = if is_light {
+            Mapping::Lightmap
+        } else {
+            Mapping::Surface
+        };
         WorkSlot {
             active: true,
             holds: Content::Color,
@@ -513,11 +537,27 @@ pub(crate) fn implicit_slots(
 
     match lighting {
         Lighting::None => (
-            vec![make(image, false, Color::LitByGrid, Alpha::Full, [None; 2], true, true)],
+            vec![make(
+                image,
+                false,
+                Color::LitByGrid,
+                Alpha::Full,
+                [None; 2],
+                true,
+                true,
+            )],
             false,
         ),
         Lighting::ByVertex => (
-            vec![make(image, false, Color::VertexExact, Alpha::Implied, [None; 2], true, true)],
+            vec![make(
+                image,
+                false,
+                Color::VertexExact,
+                Alpha::Implied,
+                [None; 2],
+                true,
+                true,
+            )],
             false,
         ),
         Lighting::TwoD => {
@@ -630,7 +670,10 @@ fn builtin_meta(tex: TextureRef, merge_lightmaps: bool) -> Option<(Vec<u8>, Imag
         TextureRef::Default => Some((b"*default".to_vec(), ImageFlags::MIPMAP)),
         TextureRef::White => Some((b"*white".to_vec(), ImageFlags::NONE)),
         TextureRef::Dlight => Some((b"*dlight".to_vec(), ImageFlags::CLAMP)),
-        TextureRef::Video(_) => Some((b"*scratch".to_vec(), ImageFlags::PICMIP.with(ImageFlags::CLAMP))),
+        TextureRef::Video(_) => Some((
+            b"*scratch".to_vec(),
+            ImageFlags::PICMIP.with(ImageFlags::CLAMP),
+        )),
         TextureRef::Lightmap(page) => {
             let name = if merge_lightmaps {
                 format!("_fatlightmap{page}")
@@ -706,11 +749,23 @@ impl<'a> Pipeline<'a> {
                 || matches!(
                     (slots[0].pass.color, slots[1].pass.color),
                     (
-                        Color::Wave(Wave { shape: Some(WaveShape::Sawtooth), .. }),
-                        Color::Wave(Wave { shape: Some(WaveShape::InverseSawtooth), .. })
+                        Color::Wave(Wave {
+                            shape: Some(WaveShape::Sawtooth),
+                            ..
+                        }),
+                        Color::Wave(Wave {
+                            shape: Some(WaveShape::InverseSawtooth),
+                            ..
+                        })
                     ) | (
-                        Color::Wave(Wave { shape: Some(WaveShape::InverseSawtooth), .. }),
-                        Color::Wave(Wave { shape: Some(WaveShape::Sawtooth), .. })
+                        Color::Wave(Wave {
+                            shape: Some(WaveShape::InverseSawtooth),
+                            ..
+                        }),
+                        Color::Wave(Wave {
+                            shape: Some(WaveShape::Sawtooth),
+                            ..
+                        })
                     )
                 );
             if cross_fade {
@@ -848,7 +903,12 @@ impl<'a> Pipeline<'a> {
             }
         }
 
-        let Self { lighting, mut slots, notes, .. } = self;
+        let Self {
+            lighting,
+            mut slots,
+            notes,
+            ..
+        } = self;
         if !skip {
             let mut used_lightmap = false;
             for i in 0..slots.len() {
@@ -873,11 +933,12 @@ impl<'a> Pipeline<'a> {
                         Content::Normals if normal.is_none() => normal = Some((j, false)),
                         Content::NormalsAndHeight if normal.is_none() => normal = Some((j, true)),
                         Content::Reflectance if specular.is_none() => specular = Some(j),
-                        Content::Color if other.pass.diffuse.mapping == Mapping::Lightmap => {
-                            if !used_lightmap || !is_filter_blend(diffuse_blend) {
-                                lightmap = Some(j);
-                                used_lightmap = true;
-                            }
+                        Content::Color
+                            if other.pass.diffuse.mapping == Mapping::Lightmap
+                                && (!used_lightmap || !is_filter_blend(diffuse_blend)) =>
+                        {
+                            lightmap = Some(j);
+                            used_lightmap = true;
                         }
                         _ => {}
                     }
@@ -889,8 +950,10 @@ impl<'a> Pipeline<'a> {
                     Mapping::Reflection | Mapping::Lightmap | Mapping::World(_)
                 );
                 let diffuse_lit = slots[i].pass.color == Color::LitByGrid;
-                let vertex_lit =
-                    matches!(slots[i].pass.color, Color::VertexLit | Color::VertexExactLit);
+                let vertex_lit = matches!(
+                    slots[i].pass.color,
+                    Color::VertexLit | Color::VertexExactLit
+                );
 
                 let source = if lightmap.is_some() {
                     Some(LightSource::Lightmap)
@@ -921,10 +984,14 @@ impl<'a> Pipeline<'a> {
                 };
 
                 let diffuse_img_meta =
-                    diffuse_slot.pictures.first().copied().and_then(|tex| match tex {
-                        TextureRef::Image(id) => resolve_meta(id),
-                        other => builtin_meta(other, settings.merge_lightmaps),
-                    });
+                    diffuse_slot
+                        .pictures
+                        .first()
+                        .copied()
+                        .and_then(|tex| match tex {
+                            TextureRef::Image(id) => resolve_meta(id),
+                            other => builtin_meta(other, settings.merge_lightmaps),
+                        });
 
                 let mut normal_slot = None;
                 let mut uses_parallax = false;
@@ -1036,8 +1103,11 @@ impl<'a> Pipeline<'a> {
             }
         }
 
-        let mut passes: Vec<Pass> =
-            slots.into_iter().filter(|s| s.active).map(|s| s.pass).collect();
+        let mut passes: Vec<Pass> = slots
+            .into_iter()
+            .filter(|s| s.active)
+            .map(|s| s.pass)
+            .collect();
 
         if settings.sunlight_mode && !has_deforms {
             for pass in &mut passes {
@@ -1134,7 +1204,11 @@ fn vertex_needs(
     passes: &[Pass],
     settings: &FinishSettings,
 ) -> VertexNeeds {
-    let mut needs = VertexNeeds { position: true, normal: true, ..VertexNeeds::default() };
+    let mut needs = VertexNeeds {
+        position: true,
+        normal: true,
+        ..VertexNeeds::default()
+    };
     if defaulted {
         needs.texcoord = true;
         return needs;
@@ -1175,13 +1249,17 @@ fn vertex_needs(
             if lit.source.is_some() && (settings.normal_mapping || settings.specular_mapping) {
                 needs.tangent = true;
             }
-            if matches!(lit.source, Some(LightSource::Lightmap | LightSource::LightVertex)) {
+            if matches!(
+                lit.source,
+                Some(LightSource::Lightmap | LightSource::LightVertex)
+            ) {
                 needs.light_direction = true;
             }
-            for extra in [&lit.lightmap, &lit.normal, &lit.deluxemap, &lit.specular] {
-                if let Some(slot) = extra {
-                    apply_slot(slot, &mut needs);
-                }
+            for slot in [&lit.lightmap, &lit.normal, &lit.deluxemap, &lit.specular]
+                .into_iter()
+                .flatten()
+            {
+                apply_slot(slot, &mut needs);
             }
         }
         apply_slot(&pass.diffuse, &mut needs);
@@ -1225,7 +1303,12 @@ pub(crate) fn finalize_material(
         material.sort = sort::OPAQUE;
     }
 
-    let mut pipeline = Pipeline { name, lighting, slots, notes: Vec::new() };
+    let mut pipeline = Pipeline {
+        name,
+        lighting,
+        slots,
+        notes: Vec::new(),
+    };
 
     if pipeline.slots.len() > 1
         && ((settings.vertex_light && !settings.ui_fullscreen) || settings.permedia2)
@@ -1239,19 +1322,36 @@ pub(crate) fn finalize_material(
     }
 
     let has_deforms = !material.deforms.is_empty();
-    let (passes, mut notes) =
-        pipeline.collapse_passes(has_deforms, settings, atlas, resolve_meta, register_meta, lookup);
+    let (passes, mut notes) = pipeline.collapse_passes(
+        has_deforms,
+        settings,
+        atlas,
+        resolve_meta,
+        register_meta,
+        lookup,
+    );
 
     if lighting.lightmap_page().is_some() && !had_lightmap {
-        let text = fill("WARNING: shader '$' has lightmap but no lightmap stage!\n", name, &[]);
-        notes.push(Note { developer: true, text });
+        let text = fill(
+            "WARNING: shader '$' has lightmap but no lightmap stage!\n",
+            name,
+            &[],
+        );
+        notes.push(Note {
+            developer: true,
+            text,
+        });
     }
 
     if passes.is_empty() && sky.is_none() {
         material.sort = sort::FOG;
     }
 
-    let draw_path = if sky.is_some() { DrawPath::Sky } else { DrawPath::Generic };
+    let draw_path = if sky.is_some() {
+        DrawPath::Sky
+    } else {
+        DrawPath::Generic
+    };
     let needs = vertex_needs(defaulted, &material.deforms, &passes, settings);
     let fog_pass = if material.sort <= sort::OPAQUE {
         FogPass::Equal

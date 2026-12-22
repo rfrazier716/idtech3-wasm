@@ -37,7 +37,8 @@ TRANSITIONS = {
     # agent's exit code, decides mergeability.
     State.AGENT_DONE: {State.COMMITTING},
     State.AGENT_FAILED: {State.COMMITTING},
-    State.COMMITTING: {State.EVALUATING, State.EVAL_QUEUED},
+    # committing -> noop: admission, an empty diff never reaches the gate.
+    State.COMMITTING: {State.EVALUATING, State.EVAL_QUEUED, State.NOOP},
     State.EVAL_QUEUED: {State.EVALUATING, State.KEPT_BRANCH},
     # evaluating -> eval_queued: pipeline crash recovery requeues.
     State.EVALUATING: {State.EVAL_PASSED, State.EVAL_FAILED,

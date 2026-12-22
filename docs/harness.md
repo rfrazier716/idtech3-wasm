@@ -55,7 +55,20 @@ failure. Equivalence is defined per layer, over meaning:
 - **Performance budget**: frame time with a bot match on
   Deck-class hardware; Wasm size budget.
 
-## Slice oracles
+## Fixed corpus and t0 goldens
+
+The gate's demo comparison is session S1 of the fixed corpus
+(`harness/corpus/corpus.toml`): a menu boot, then the seeded demo,
+compared with a golden recorded **once** from the frozen all-C engine
+(`loop/reference.json`), not with main. The golden's sha256 are in the
+committed `harness/corpus/goldens.lock`; the files live in the gitignored
+gate cache. `python3 -m loop corpus record` (operator) records every
+session twice from the reference, refuses if the two differ, and writes
+the lock. More sessions (bot match, CTF, lifecycle, network schedule,
+scenes, synthetic VMs) are planned to fold the browser checks below
+into channels of a few boots (loop/gate-redesign-plan.md, section 4).
+
+## Slice oracles (deterministic checks)
 
 The seeded demo exercises only part of the engine. A green comparison
 says nothing about code it never reaches, or whose output it never
@@ -91,17 +104,26 @@ not exercise:
 - Expected results come from the C implementation, recorded before it
   is removed.
 - It is shown to fail on a stub that does nothing. By convention one
-  command in `oracle.json` passes `--negative-test` to the oracle's script,
-  which then injects a fault and fails unless it is caught, and the
-  oracle's `README.md` describes it. `tools/check-rust-guardrails.py`
-  requires this.
+  command in `oracle.json` (in `"sweep_commands"`, see below) passes
+  `--negative-test` to the check's script, which then injects a fault
+  and fails unless it is caught, and the check's `README.md` describes
+  it. `tools/check-rust-guardrails.py` requires this.
 - It lives in `harness/oracles/<slice>/`. No game assets.
 - It has an `oracle.json` with the commands the gate runs, in order, in
-  the oracle's directory. All must exit 0:
+  the check's directory. All must exit 0:
 
   ```json
-  {"commands": [["{python}", "check.py", "--dist", "{dist}", "--out", "{out}"]]}
+  {"commands": [["{python}", "check.py", "--dist", "{dist}", "--out", "{out}"]],
+   "sweep_commands": [["{python}", "check.py", "--dist", "{dist}", "--out", "{out}",
+                       "--negative-test"]]}
   ```
+
+  `"commands"` run on every attempt: keep them to what tests the
+  candidate (no negative test, no second run for determinism: browser
+  checks take `--single-run`). `"sweep_commands"` prove the check
+  itself (negative test, determinism re-run, extra variants): the gate
+  runs them in the attempt that adds the check, then they belong to the
+  periodic sweep (loop/gate-redesign-plan.md, section 6).
 
   `{python}` is the harness Python, `{dist}` the candidate's build with
   the harness pack, `{out}` a scratch directory. The gate runs a copy of

@@ -52,7 +52,11 @@ impl Grid {
             columns.push(column);
         }
 
-        let mut grid = Self { columns, wrap_width: false, wrap_height: false };
+        let mut grid = Self {
+            columns,
+            wrap_width: false,
+            wrap_height: false,
+        };
         grid.refine_columns();
         grid.transpose();
         grid.refine_columns();
@@ -159,9 +163,9 @@ impl Grid {
         let old_w = self.width();
         let old_h = self.height();
         let mut next = vec![Vec::with_capacity(old_w); old_h];
-        for col in 0..old_w {
-            for row in 0..old_h {
-                next[row].push(self.columns[col][row]);
+        for column in &self.columns {
+            for (row, &value) in column.iter().enumerate().take(old_h) {
+                next[row].push(value);
             }
         }
         self.columns = next;

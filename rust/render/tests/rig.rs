@@ -24,10 +24,22 @@ const AXES: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 fn md3(frames: i32, tags: &[&str]) -> Vec<u8> {
     let tags_at = 108 + frames * 56;
     let mut file = [b"IDP3".to_vec(), ints(&[15]), padded("", 64)].concat();
-    file.extend(ints(&[0, frames, tags.len() as i32, 0, 0, 108, tags_at, 0, 0]));
+    file.extend(ints(&[
+        0,
+        frames,
+        tags.len() as i32,
+        0,
+        0,
+        108,
+        tags_at,
+        0,
+        0,
+    ]));
     for frame in 0..frames {
         let size = frame as f32 + 1.0;
-        file.extend(floats(&[-size, -size, -size, size, size, size, 0.0, 0.0, 0.0, size]));
+        file.extend(floats(&[
+            -size, -size, -size, size, size, size, 0.0, 0.0, 0.0, size,
+        ]));
         file.extend(padded("", 16));
     }
     for frame in 0..frames {
@@ -45,17 +57,43 @@ fn md3(frames: i32, tags: &[&str]) -> Vec<u8> {
 fn mdr(packed: bool, bone: i32) -> Vec<u8> {
     let frame = if packed { 40 + 2 * 24 } else { 56 + 2 * 48 };
     let mut file = [b"RDM5".to_vec(), ints(&[2]), padded("", 64)].concat();
-    file.extend(ints(&[1, 2, if packed { -104 } else { 104 }, 0, 0, 1, 104 + frame, 0]));
-    file.extend(floats(&[-1.0, -2.0, -3.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 4.0]));
+    file.extend(ints(&[
+        1,
+        2,
+        if packed { -104 } else { 104 },
+        0,
+        0,
+        1,
+        104 + frame,
+        0,
+    ]));
+    file.extend(floats(&[
+        -1.0, -2.0, -3.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 4.0,
+    ]));
     if packed {
         file.extend([0; 24]);
         let one = 0x8000 + 32766;
-        for value in [0x8000_u32 + 64, 0x8000, 0x8000 - 64, 0x8000, one, 0x8000, 0x8000, 0x8000, one, one, 0x8000, 0x8000] {
+        for value in [
+            0x8000_u32 + 64,
+            0x8000,
+            0x8000 - 64,
+            0x8000,
+            one,
+            0x8000,
+            0x8000,
+            0x8000,
+            one,
+            one,
+            0x8000,
+            0x8000,
+        ] {
             file.extend((value as u16).to_le_bytes());
         }
     } else {
         file.extend([0; 16 + 48]);
-        file.extend(floats(&[0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, -1.0]));
+        file.extend(floats(&[
+            0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, -1.0,
+        ]));
     }
     file.extend(ints(&[bone]));
     file.extend(padded("tag_head", 32));
@@ -67,7 +105,8 @@ fn rig(file: &[u8]) -> Rig {
 }
 
 fn x(rig: &Rig, tag: &str, frames: [i32; 2], part: f32) -> Option<f32> {
-    rig.place(tag.as_bytes(), frames, part).map(|place| place.origin[0])
+    rig.place(tag.as_bytes(), frames, part)
+        .map(|place| place.origin[0])
 }
 
 #[test]
@@ -98,7 +137,10 @@ fn frames_that_do_not_exist_are_the_nearest() {
 #[test]
 fn the_first_frame_is_the_size() {
     assert_eq!(rig(&md3(3, &[])).bounds(), [[-1.0; 3], [1.0; 3]]);
-    assert_eq!(rig(&mdr(false, 1)).bounds(), [[-1.0, -2.0, -3.0], [1.0, 2.0, 3.0]]);
+    assert_eq!(
+        rig(&mdr(false, 1)).bounds(),
+        [[-1.0, -2.0, -3.0], [1.0, 2.0, 3.0]]
+    );
 }
 
 #[test]
@@ -108,7 +150,10 @@ fn a_bone_is_a_tag_like_any_other() {
         axes: [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
     };
     for packed in [false, true] {
-        assert_eq!(rig(&mdr(packed, 1)).place(b"tag_head", [0, 0], 0.0), Some(expected));
+        assert_eq!(
+            rig(&mdr(packed, 1)).place(b"tag_head", [0, 0], 0.0),
+            Some(expected)
+        );
     }
 }
 

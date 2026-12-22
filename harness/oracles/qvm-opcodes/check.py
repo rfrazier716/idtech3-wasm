@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
 import json
 import os
 import re
@@ -617,6 +618,12 @@ def main() -> int:
     ap.add_argument("--out", default=str(ROOT / "harness" / "out" / "qvm-opcodes"))
     ap.add_argument("--timeout", type=int, default=90)
     ap.add_argument("--negative-test", action="store_true")
+    ap.add_argument("--write-golden", action="store_true",
+                    help="write the summary golden (see --golden-dir)")
+    ap.add_argument("--golden-dir", type=Path,
+                    help="directory holding qvm-opcodes-summary.json "
+                         "(the corpus passes its t0 golden dir; without "
+                         "it no summary is written or compared)")
     args = ap.parse_args()
 
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
@@ -676,6 +683,39 @@ def main() -> int:
         for e in errors:
             print(f"  FAIL: {e}", file=sys.stderr)
         return 1
+
+    if args.write_golden or args.golden_dir:
+        # Counts + hash of the deterministic opcode results; the full
+        # results stay in the out dir (opcode-results.json).
+        canonical = json.dumps(results, sort_keys=True).encode()
+        summary = {
+            "scenario": "qvm-opcodes",
+            "counts": {"cvfi": len(results["cvfi"]),
+                       "binary": len(results["binary"]),
+                       "faults": len(results["faults"]),
+                       "faults_ok": sum(1 for r in results["faults"]
+                                        if r["ok"])},
+            "results_sha256": hashlib.sha256(canonical).hexdigest(),
+        }
+        golden_dir = (args.golden_dir or HERE).resolve()
+        if args.write_golden:
+            golden_dir.mkdir(parents=True, exist_ok=True)
+            (golden_dir / "qvm-opcodes-summary.json").write_text(
+                json.dumps(summary, indent=2, sort_keys=True) + "\n")
+            print(f"wrote {golden_dir / 'qvm-opcodes-summary.json'}")
+        elif not (golden_dir / "qvm-opcodes-summary.json").is_file():
+            print(f"  FAIL: missing qvm-opcodes-summary.json in "
+                  f"{golden_dir} (run with --write-golden)",
+                  file=sys.stderr)
+            return 1
+        else:
+            want = json.loads(
+                (golden_dir / "qvm-opcodes-summary.json").read_text())
+            if want != summary:
+                print(f"  FAIL: not the summary golden: {want} != "
+                      f"{summary}", file=sys.stderr)
+                return 1
+            print("summary golden: same")
 
     if args.negative_test:
         run_negative_tests(console)

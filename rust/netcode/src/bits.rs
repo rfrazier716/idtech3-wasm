@@ -35,7 +35,10 @@ pub(crate) fn peek(data: &[u8], at: usize) -> u32 {
     let rest = data.get(at / 8..).unwrap_or(&[]);
     let word = match rest.first_chunk() {
         Some(bytes) => u32::from_le_bytes(*bytes),
-        None => rest.iter().rev().fold(0, |word, &byte| word << 8 | u32::from(byte)),
+        None => rest
+            .iter()
+            .rev()
+            .fold(0, |word, &byte| word << 8 | u32::from(byte)),
     };
     word >> (at % 8)
 }

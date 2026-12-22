@@ -58,6 +58,13 @@ class TempRepo(unittest.TestCase):
         (self.tmp / "docs").mkdir()
         (self.tmp / "tools").mkdir()
         shutil.copy(REAL_LOOP / "prompt.md", self.tmp / "loop" / "prompt.md")
+        # Gate stand-in for tools/sanity.py: the real script, only the
+        # checks that need no cargo, guardrails or emsdk.
+        (self.tmp / "tools" / "sanity.py").write_text(
+            "import runpy, sys\n"
+            f"sys.argv += ['--only', 'forbidden-paths,python-syntax']\n"
+            f"runpy.run_path({str(REAL_LOOP.parent / 'tools' / 'sanity.py')!r},"
+            " run_name='__main__')\n")
         guard = self.tmp / "tools" / "check-no-assets.sh"
         guard.write_text("#!/bin/sh\necho ok\n")
         guard.chmod(0o755)
@@ -111,8 +118,10 @@ class TempRepoTest(TempRepo):
         detail = db.attempt_detail(result["attempt_id"])
         db.close()
         self.assertEqual(detail["attempt"]["state"], "noop")
-        steps = {e["step"]: e["status"] for e in detail["evaluations"]}
-        self.assertEqual(steps["forbidden-paths"], "pass")
+        # Admission: an empty diff never costs a gate run.
+        self.assertEqual(detail["evaluations"], [])
+        self.assertEqual(detail["attempt"]["failure_class"], "noop")
+        self.assertIn("admission", show)
 
     def test_custom_agent_change_merges(self):
         script = ("import pathlib,json;"
@@ -157,7 +166,7 @@ class TempRepoTest(TempRepo):
                   "pathlib.Path('evil.pk3').write_bytes(b'x')")
         cfg = self.cfg(command=[sys.executable, "-c", script])
         result = runner.run_once(agent="custom", cfg=cfg)
-        self.assertEqual(result["outcome"], "eval_failed")
+        self.assertEqual(result["outcome"], "admission_rejected")
         self.assertFalse((self.tmp / "evil.pk3").exists())  # back on main
         branches = git(self.tmp, "branch", "--list",
                        result["branch"]).stdout
@@ -1380,8 +1389,7 @@ class ResumeStateMachineTest(ResumeCrashFixture):
         db.close()
         steps = [e["step"] for e in detail["evaluations"]]
         self.assertEqual(steps,
-                         ["forbidden-paths", "gate-integrity",
-                          "check-no-assets", "oracles"])
+                         ["sanity", "gate-integrity", "oracles"])
         self.assertTrue(all(e["status"] == "pass"
                             for e in detail["evaluations"]))
         self.assertEqual(prog_count, 1)
@@ -1650,7 +1658,7 @@ class LimitsTest(ResumeCrashFixture):
     def test_failure_budget_blocks_only_that_task(self):
         for _ in range(3):
             result = self.run_stub(task="Port the mixer", script=self.FAIL)
-            self.assertEqual(result["outcome"], "eval_failed")
+            self.assertEqual(result["outcome"], "admission_rejected")
         self.assert_blocked("failure budget: 3", task="port the  MIXER!")
         self.run_stub(task="Port the codec")
         self.run_stub()  # the agent picks
@@ -1803,6 +1811,404 @@ class LimitsTest(ResumeCrashFixture):
             self.query(lambda db: limits.status_lines(db, {}))))
 
 
+# A corpus session in miniature: the "ledger" is the built value.
+STUB_SESSION = '''\
+import argparse
+import sys
+from pathlib import Path
+
+ap = argparse.ArgumentParser()
+ap.add_argument("mode")
+ap.add_argument("--session")
+ap.add_argument("--dist")
+ap.add_argument("--out")
+ap.add_argument("--golden")
+a = ap.parse_args()
+value = (Path(a.dist) / "ioquake3.wasm").read_text()
+if a.mode == "record":
+    Path(a.out).mkdir(parents=True, exist_ok=True)
+    (Path(a.out) / "ledger.jsonl").write_text(value)
+    sys.exit(0)
+golden = float((Path(a.golden) / "ledger.jsonl").read_text())
+print("golden", golden, "candidate", value)
+sys.exit(0 if abs(golden - float(value)) <= 1.0 else 1)
+'''
+CORPUS_TOML = """corpus_version = 1
+[sessions.demo]
+id = "S1"
+"""
+
+
+class CorpusGateTest(GateIntegrityTest):
+    """Corpus mode: every candidate against t0 goldens, never main."""
+
+    def setUp(self):
+        super().setUp()
+        from loop import corpus
+        base = self.tmp / "harness" / "corpus"
+        base.mkdir(parents=True)
+        (base / "session.py").write_text(STUB_SESSION)
+        (base / "corpus.toml").write_text(CORPUS_TOML)
+        self.pack = self.tmp / "dist" / "baseoa" / "harness.pk3"
+        self.pack.parent.mkdir(parents=True, exist_ok=True)
+        self.pack.write_text("pack v1")
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-m", "corpus")
+        from loop.evaluate import build_engine
+        self.lock = corpus.record_all(
+            self.tmp, self.pack, sys.executable,
+            lambda tree: build_engine(tree, 60), 60)
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-m", "goldens.lock")
+
+    def run_agent(self, command, allow_gate_changes=False):
+        cfg = self.cfg(command=command)
+        cfg["evaluation"].update(build=True, corpus=True,
+                                 allow_gate_changes=allow_gate_changes)
+        result = runner.run_once(agent="custom", cfg=cfg)
+        db = DB(self.tmp / "loop" / "loop.db")
+        detail = db.attempt_detail(result["attempt_id"])
+        db.close()
+        return result["outcome"], {e["step"]: e["status"]
+                                   for e in detail["evaluations"]}
+
+    def test_lock_records_reference_and_pack(self):
+        self.assertEqual(self.lock["corpus_version"], 1)
+        self.assertEqual(set(self.lock["sessions"]), {"demo"})
+        self.assertIn("ledger.jsonl", self.lock["sessions"]["demo"])
+
+    def test_equivalent_candidate_merges_without_main_build(self):
+        outcome, steps = self.attempt({"engine/value": "0.5"})
+        self.assertEqual(outcome, "merged")
+        self.assertEqual(steps["corpus"], "pass")
+        self.assertNotIn("seeded-compare", steps)
+        self.assertFalse((self.tmp / "loop" / ".baseline-dist").exists())
+
+    def test_drift_across_merges_is_caught_against_t0(self):
+        # Each step is within tolerance of main; the sum is not of t0.
+        self.assertEqual(self.attempt({"engine/value": "0.8"})[0], "merged")
+        outcome, steps = self.attempt({"engine/value": "1.6"})
+        self.assertEqual(steps["corpus"], "fail")
+        self.assertEqual(outcome, "eval_failed")
+
+    def test_tampered_golden_cache_is_recorded_again(self):
+        from loop import corpus
+        cfg, _ = corpus.load(self.tmp)
+        golden = corpus.golden_dir(self.tmp, cfg, "demo")
+        (golden / "ledger.jsonl").write_text("5.0")
+        outcome, steps = self.attempt({"engine/value": "5.0"})
+        self.assertEqual(steps["corpus"], "fail")
+        self.assertEqual((golden / "ledger.jsonl").read_text(), "0.0")
+
+    def test_pack_change_without_corpus_bump_fails(self):
+        self.pack.write_text("pack v2")
+        outcome, steps = self.attempt({"engine/value": "0.5"})
+        self.assertEqual(steps["corpus"], "fail")
+        self.assertEqual(outcome, "eval_failed")
+
+    def test_candidate_cannot_relock_goldens(self):
+        outcome, steps = self.attempt({
+            "engine/value": "5.0",
+            "harness/corpus/goldens.lock": json.dumps({"sessions": {}})})
+        self.assertEqual(steps["gate-integrity"], "fail")
+        outcome, steps = self.attempt({
+            "engine/value": "5.0",
+            "harness/corpus/goldens.lock": json.dumps({"sessions": {}})},
+            allow_gate_changes=True)
+        self.assertEqual(steps["corpus"], "fail")
+
+    # Inherited tests that are about the legacy main/reference compare.
+    test_equivalent_candidate_merges = None
+    test_loosened_tolerance_still_fails = None
+    test_drift_fails_against_reference = None
+    test_rejected_build_is_not_the_next_baseline = None
+    test_tampered_snapshot_fails = None
+    test_resume_evaluating_rebuilds_baseline_and_catches_tampering = None
+    test_merged_oracle_judges_later_candidates = None
+
+
+class CheckSpecTest(GateIntegrityTest):
+    """Per-attempt commands vs sweep_commands (negative tests)."""
+
+    SPEC = json.dumps({
+        "commands": [["{python}", "run.py", "{dist}"]],
+        "sweep_commands": [["{python}", "neg.py"]]})
+    NEG = ("import pathlib, os\n"
+           "p = pathlib.Path(os.path.abspath(__file__)).parents[3]\n"
+           "(p / 'loop' / 'logs').mkdir(parents=True, exist_ok=True)\n"
+           "(p / 'loop' / 'logs' / 'negative-ran').write_text('x')\n")
+
+    def test_added_check_runs_its_negative_test_merged_does_not(self):
+        marker = self.tmp / "loop" / "logs" / "negative-ran"
+        outcome, steps = self.attempt({
+            "engine/sound": "boom",
+            "harness/oracles/mixer/run.py": STUB_ORACLE,
+            "harness/oracles/mixer/neg.py": self.NEG,
+            "harness/oracles/mixer/oracle.json": self.SPEC})
+        self.assertEqual((outcome, steps["oracles"]), ("merged", "pass"))
+        # neg.py ran from the trusted copy, whose parents[3] is loop/.gate
+        ran = list((self.tmp / "loop").rglob("negative-ran"))
+        self.assertTrue(ran)
+        for f in ran:
+            f.unlink()
+        outcome, steps = self.attempt({"engine/value": "0.1"})
+        self.assertEqual((outcome, steps["oracles"]), ("merged", "pass"))
+        self.assertEqual(list((self.tmp / "loop").rglob("negative-ran")), [])
+        self.assertFalse(marker.exists())
+
+    def test_sweep_commands_alone_do_not_make_a_check(self):
+        from loop.gate import oracle_commands
+        with self.assertRaises(ValueError):
+            oracle_commands(json.dumps({"sweep_commands": [["x"]]}))
+        self.assertEqual(oracle_commands(json.dumps(
+            {"commands": [["x"]]}), "sweep_commands"), [])
+
+
+class CorpusSessionsTest(TempRepo):
+    """S1-S8 corpus: fingerprint, session table, retired checks."""
+
+    def test_fingerprint_covers_whole_golden_tree(self):
+        from loop import corpus
+        golden = self.tmp / "golden"
+        (golden / "screenshots").mkdir(parents=True)
+        (golden / "ledger.jsonl").write_text("x")
+        (golden / "screenshots" / "a.jpg").write_text("y")
+        (golden / "golden.json").write_text("{}")
+        (golden / "console.log").write_text("timings differ")
+        (golden / "meta.json").write_text("{}")
+        self.assertEqual(
+            set(corpus.fingerprint(golden)),
+            {"ledger.jsonl", "screenshots/a.jpg", "golden.json"})
+        self.assertEqual(corpus.fingerprint(self.tmp / "nope"), {})
+
+    def test_corpus_toml_sessions(self):
+        import tomllib
+        corpus = tomllib.loads(
+            (REAL_LOOP.parent / "harness/corpus/corpus.toml").read_text())
+        self.assertEqual(corpus["corpus_version"], 2)
+        sessions = corpus["sessions"]
+        self.assertEqual(
+            {name: s["id"] for name, s in sessions.items()},
+            {"demo": "S1", "ffa": "S2", "ffa-shouse": "S3", "ctf": "S4",
+             "lifecycle": "S5", "netsched": "S6", "scenes": "S7",
+             "synthvm": "S8"})
+        for name, spec in sessions.items():
+            self.assertTrue(spec["channels"], name)
+            if name != "demo":
+                self.assertTrue(spec["replaces"], name)
+        # S1 spec unchanged from corpus_version 1.
+        demo = sessions["demo"]
+        self.assertEqual(
+            (demo["menu_boot"], demo["demo"], demo["seed"],
+             demo["samples"], demo["channels"]),
+            (True, "demo088-test1", 1337, 10,
+             ["state", "sound", "screenshots"]))
+
+    def test_corpus_order_static_then_measured(self):
+        from loop.evaluate import _corpus_order
+        names = ["demo", "ffa", "ffa-shouse", "ctf", "lifecycle",
+                 "netsched", "scenes", "synthvm"]
+        self.assertEqual(
+            _corpus_order(names, {}),
+            ["ctf", "ffa", "lifecycle", "ffa-shouse", "netsched",
+             "demo", "synthvm", "scenes"])
+        self.assertEqual(_corpus_order(names, {"scenes": 9999})[0],
+                         "scenes")
+
+    def _oracle(self, name, spec):
+        d = self.tmp / "harness/oracles" / name
+        d.mkdir(parents=True)
+        (d / "oracle.json").write_text(json.dumps(spec))
+
+    def _commit(self, msg):
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-m", msg)
+        return git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+
+    CORPUS_SPEC = {"corpus_session": "ffa", "commands": [],
+                   "sweep_commands": [["{python}", "check.py",
+                                       "--negative-test"]]}
+    NORMAL_SPEC = {"commands": [["{python}", "check.py"]],
+                   "sweep_commands": [["{python}", "check.py",
+                                       "--negative-test"]]}
+
+    def test_empty_commands_only_for_corpus_checks(self):
+        from loop.gate import oracle_commands
+        self.assertEqual(
+            oracle_commands(json.dumps(self.CORPUS_SPEC)), [])
+        with self.assertRaises(ValueError):
+            oracle_commands(json.dumps({"commands": []}))
+        with self.assertRaises(ValueError):
+            oracle_commands(json.dumps(
+                {"corpus_session": "", "commands": []}))
+        with self.assertRaises(ValueError):
+            oracle_commands(json.dumps(
+                {"corpus_session": "ffa"}))  # commands must be explicit
+
+    def test_merged_corpus_check_skipped_normal_kept(self):
+        from loop.gate import load_oracles
+        self._oracle("retired", self.CORPUS_SPEC)
+        self._oracle("normal", self.NORMAL_SPEC)
+        baseline = self._commit("oracles")
+        self.assertEqual(
+            load_oracles(self.tmp, baseline, self.tmp),
+            [("normal", self.NORMAL_SPEC["commands"])])
+
+    def test_added_check_runs_commands_and_sweep(self):
+        from loop.gate import load_oracles
+        baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        self._oracle("new", self.NORMAL_SPEC)
+        self._commit("new oracle")
+        self.assertEqual(
+            load_oracles(self.tmp, baseline, self.tmp),
+            [("new", self.NORMAL_SPEC["commands"]
+              + self.NORMAL_SPEC["sweep_commands"])])
+
+    def test_added_check_cannot_claim_corpus_session(self):
+        from loop.gate import load_oracles
+        baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        self._oracle("sneaky", self.CORPUS_SPEC)
+        self._commit("sneaky oracle")
+        with self.assertRaises(ValueError):
+            load_oracles(self.tmp, baseline, self.tmp)
+
+    def test_sweep_checks_run_sweep_commands_of_corpus_check(self):
+        from loop.sweep import sweep_checks
+        self._oracle("retired", self.CORPUS_SPEC)
+        self._oracle("normal", self.NORMAL_SPEC)
+        self._commit("oracles")
+        self.assertEqual(
+            dict(sweep_checks(self.tmp, self.tmp)),
+            {"retired": self.CORPUS_SPEC["sweep_commands"],
+             "normal": self.NORMAL_SPEC["sweep_commands"]})
+
+    def test_sweep_checks_refuse_check_with_no_commands(self):
+        from loop.sweep import sweep_checks
+        self._oracle("empty", {"corpus_session": "ffa", "commands": []})
+        self._commit("empty oracle")
+        with self.assertRaises(ValueError):
+            sweep_checks(self.tmp, self.tmp)
+
+
+class PoolTest(unittest.TestCase):
+    def test_runs_in_parallel_and_stops_after_a_failure(self):
+        import threading
+        import time as _time
+        from loop.evaluate import run_pool, _check_order
+        live, peak, lock = [0], [0], threading.Lock()
+
+        def job(code, wait=0.2):
+            def fn():
+                with lock:
+                    live[0] += 1
+                    peak[0] = max(peak[0], live[0])
+                _time.sleep(wait)
+                with lock:
+                    live[0] -= 1
+                return code, "out"
+            return fn
+        res = run_pool([("a", job(0)), ("b", job(0)), ("c", job(0))], 2)
+        self.assertEqual(sorted(r[0] for r in res), ["a", "b", "c"])
+        self.assertEqual(peak[0], 2)
+        res = run_pool([("bad", job(1, 0.01)), ("x", job(0, 0.3)),
+                        ("never", job(0))], 2)
+        names = {r[0] for r in res}
+        self.assertIn("bad", names)
+        self.assertNotIn("never", names)
+        self.assertEqual(_check_order(["s", "new", "l"], {"s": 5, "l": 50}),
+                         ["new", "l", "s"])
+
+
+class AdmissionTest(TempRepo):
+    def test_pipeline_noop_never_reaches_the_gate(self):
+        from loop.pipeline import Pipeline
+        cfg = self.cfg()
+        cfg["pipeline"] = {"depth": 2, "rescue_chain_max": 3}
+        pipe = Pipeline(["dry-run"], cfg=cfg, push=False, max_attempts=1,
+                        root=self.tmp, loop_dir=self.tmp / "loop")
+        result = pipe.run()
+        self.assertEqual(result["errors"], [])
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.addCleanup(db.close)
+        self.assertEqual(db.counts(), {"noop": 1})
+        row = db.history(1)[0]
+        detail = db.attempt_detail(row["id"])
+        self.assertEqual(detail["evaluations"], [])
+        self.assertIn("admission", git(
+            self.tmp, "show",
+            f"{row['branch']}:loop/attempts/{row['id']}.md").stdout)
+
+    def test_dead_agent_is_infra_auth(self):
+        self.assertEqual(runner.admission_class(
+            {"output_tokens": 0, "usage_json": None}), "infra-auth")
+        self.assertEqual(runner.admission_class(
+            {"output_tokens": None,
+             "usage_json": '{"error": "Invalid API key"}'}), "infra-auth")
+        self.assertEqual(runner.admission_class(
+            {"output_tokens": 900, "usage_json": "{}"}), "noop")
+
+
+class JobsTest(unittest.TestCase):
+    def test_jobs_survive_a_restart(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        db = DB(tmp / "loop.db")
+        db.add_job("rescue", "finish it", "a1")
+        job = db.take_job()
+        self.assertEqual(job["rescue_of"], "a1")
+        self.assertIsNone(db.take_job())
+        db.close()
+        db = DB(tmp / "loop.db")  # the lane died before starting it
+        self.assertEqual(db.requeue_taken_jobs(), 1)
+        job = db.take_job()
+        db.start_job(job["id"], "a2")
+        self.assertEqual(db.requeue_taken_jobs(), 0)
+        self.assertEqual(db.queued_jobs(), 0)
+        db.close()
+
+
+class SweepDueTest(TempRepo):
+    def test_due_after_merges_or_hours(self):
+        from loop.pipeline import Pipeline
+        cfg = self.cfg()
+        pipe = Pipeline(["dry-run"], cfg=cfg, root=self.tmp,
+                        loop_dir=self.tmp / "loop")
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.addCleanup(db.close)
+        scfg = {"enabled": True, "max_merges": 2, "max_hours": 12}
+        self.assertFalse(pipe._sweep_due(db, scfg))  # nothing merged
+        run_id = db.start_run("x", "abc")
+        for i in range(2):
+            db.create_attempt(f"a{i}", run_id, f"attempt/a{i}", "abc", "x")
+            db.conn.execute("UPDATE attempts SET state='merged',"
+                            " finished_at='2026-12-20T10:00:0%d+00:00'"
+                            " WHERE id=?" % i, (f"a{i}",))
+        db.conn.commit()
+        self.assertTrue(pipe._sweep_due(db, scfg))  # never swept
+        sid = db.start_sweep("abc")
+        db.finish_sweep(sid, "green", 1.0, "ok")
+        db.conn.execute("UPDATE sweeps SET started_at="
+                        "'2026-12-20T11:00:00+00:00'")
+        db.conn.commit()
+        self.assertFalse(pipe._sweep_due(db, scfg))  # no merge since
+        db.conn.execute("UPDATE attempts SET finished_at="
+                        "'2026-12-20T12:00:00+00:00' WHERE id='a0'")
+        db.conn.commit()
+        # One merge since, the sweep is hours old: due by age.
+        self.assertTrue(pipe._sweep_due(db, scfg))
+        self.assertFalse(pipe._sweep_due(db, {"enabled": False}))
+
+
+class RegressSetTest(unittest.TestCase):
+    def test_set_is_well_formed(self):
+        from loop import regress
+        entries = regress.load_set()
+        self.assertTrue(any(e["expected"] == "fail" for e in entries))
+        for e in entries:
+            if e.get("patch"):
+                self.assertTrue((regress.SET.parent / e["patch"]).is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -1881,3 +2287,60 @@ class PipelineTest(TempRepo):
         self.assertEqual(db.counts().get("kept_branch"), 1)
         rescue = [r for r in rows if r["rescue_of"]]
         self.assertEqual(len(rescue), 1)
+        # Admission rejection, not an evaluation failure: the rescue's
+        # hint carries the sanity failure list, only sanity was run.
+        orig = [r for r in rows if not r["rescue_of"]][0]
+        detail = db.attempt_detail(orig["id"])
+        self.assertEqual(detail["attempt"]["failure_class"],
+                         "admission_rejected")
+        self.assertEqual([e["step"] for e in detail["evaluations"]],
+                         ["sanity", "gate-integrity", "oracles"])
+        self.assertEqual([e["status"] for e in detail["evaluations"]],
+                         ["fail", "skipped", "skipped"])
+        hint = db.conn.execute("SELECT hint FROM jobs WHERE rescue_of=?",
+                               (orig["id"],)).fetchone()[0]
+        self.assertIn("evil.pk3", hint)
+        self.assertIn("./tools/sanity.py", hint)
+
+
+class SanityStepTest(TempRepo):
+    """The gate's sanity step: skipped when off, infra error when the
+    trusted checkout lacks the script, never confused with eval failure."""
+
+    def run_gate(self, files, **ev):
+        from loop.evaluate import admission_rejected, evaluate
+        baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        git(self.tmp, "checkout", "-b", "cand")
+        for name, text in files.items():
+            (self.tmp / name).write_text(text)
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-m", "cand")
+        cfg = self.cfg()
+        cfg["evaluation"].update(oracles=False, **ev)
+        db = DB(self.tmp / "loop" / "loop.db")
+        self.addCleanup(db.close)
+        db.create_attempt("a1", db.start_run("t", baseline), "cand",
+                          baseline, "custom")
+        passed = evaluate(self.tmp, db, "a1", baseline, cfg,
+                          self.tmp / "loop" / "logs")
+        ev_rows = db.attempt_detail("a1")["evaluations"]
+        return passed, admission_rejected(ev_rows), ev_rows
+
+    def test_clean_candidate_passes_sanity_first(self):
+        passed, rejected, rows = self.run_gate({"ok.txt": "x\n"})
+        self.assertTrue(passed)
+        self.assertFalse(rejected)
+        self.assertEqual(rows[0]["step"], "sanity")
+
+    def test_bad_python_is_admission_rejection(self):
+        passed, rejected, rows = self.run_gate({"loop/bad.py": "def (:\n"})
+        self.assertFalse(passed)
+        self.assertTrue(rejected)
+        self.assertEqual([r["status"] for r in rows], ["fail", "skipped"])
+
+    def test_sanity_off_skips_the_step(self):
+        passed, rejected, rows = self.run_gate({"evil.pk3": "x"},
+                                               sanity=False)
+        self.assertTrue(passed)
+        self.assertFalse(rejected)
+        self.assertNotIn("sanity", [r["step"] for r in rows])

@@ -1,0 +1,114 @@
+"""tools/sanity.py collects every failure, never stops at the first.
+
+  python3 -m unittest discover tools/tests -v
+
+Seeded violations go into a throwaway git repo; only the cheap checks run
+(--only), so no cargo or emsdk is needed.
+"""
+import importlib.util
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("sanity", ROOT / "tools/sanity.py")
+sanity = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sanity)
+
+
+def git(root, *a):
+    subprocess.run(["git", *a], cwd=root, check=True, capture_output=True)
+
+
+class SanityTest(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        self.root = Path(self._t.name)
+        git(self.root, "init", "-b", "main")
+        git(self.root, "config", "user.name", "t")
+        git(self.root, "config", "user.email", "t@example.com")
+        (self.root / "README.md").write_text("x\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-m", "init")
+
+    def run_sanity(self, **kw):
+        out = io.StringIO()
+        n, rows = sanity.run(self.root, out=out, **kw)
+        return n, {r[0]: r for r in rows}, out.getvalue()
+
+    def test_clean_tree(self):
+        n, rows, _ = self.run_sanity(only={"forbidden-paths", "python-syntax",
+                                           "oracle-specs"})
+        self.assertEqual(n, 0)
+
+    def test_all_failures_collected_not_just_first(self):
+        (self.root / "evil.pk3").write_bytes(b"x")  # untracked, forbidden
+        (self.root / "tools").mkdir()
+        (self.root / "tools/bad.py").write_text("def (:\n")
+        (self.root / "harness/oracles/foo").mkdir(parents=True)
+        (self.root / "harness/oracles/foo/oracle.json").write_text(
+            json.dumps({"commands": []}))
+        n, rows, out = self.run_sanity(
+            only={"forbidden-paths", "python-syntax", "oracle-specs"})
+        self.assertEqual(n, 4)  # pk3, bad.py, empty commands, no README
+        for name in ("forbidden-paths", "python-syntax", "oracle-specs"):
+            self.assertTrue(rows[name][1], name)
+        self.assertIn("evil.pk3", out)
+        self.assertIn("bad.py", out)
+        self.assertIn("FAILED", out)
+
+    def test_baseline_mode_sees_committed_diff_only(self):
+        base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root,
+                              capture_output=True, text=True).stdout.strip()
+        (self.root / "evil.pk3").write_bytes(b"x")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-m", "c")
+        n, _, _ = self.run_sanity(baseline=base, only={"forbidden-paths"})
+        self.assertEqual(n, 1)
+        n, _, _ = self.run_sanity(only={"forbidden-paths"})  # vs HEAD: clean
+        self.assertEqual(n, 0)
+
+    def test_quick_skips_cargo(self):
+        _, rows, _ = self.run_sanity(quick=True,
+                                     only={"cargo-test", "forbidden-paths"})
+        self.assertTrue(rows["cargo-test"][3])  # skipped
+        self.assertFalse(rows["forbidden-paths"][3])
+
+    def test_crashing_check_is_a_failure(self):
+        def boom(ctx):
+            raise RuntimeError("boom")
+        orig = sanity.CHECKS
+        sanity.CHECKS = [("boom", boom, True)]
+        self.addCleanup(setattr, sanity, "CHECKS", orig)
+        n, _, out = self.run_sanity()
+        self.assertEqual(n, 1)
+        self.assertIn("crashed", out)
+
+    def test_corpus_check_spec_needs_sweep_commands(self):
+        d = self.root / "harness/oracles/foo"
+        d.mkdir(parents=True)
+        (d / "README.md").write_text("x\n")
+        (d / "oracle.json").write_text(json.dumps({
+            "corpus_session": "ffa", "commands": [],
+            "sweep_commands": [["check.py", "--negative-test"]]}))
+        n, _, out = self.run_sanity(only={"oracle-specs"})
+        self.assertEqual(n, 0, out)
+        (d / "oracle.json").write_text(json.dumps({
+            "corpus_session": "ffa", "commands": []}))
+        n, _, out = self.run_sanity(only={"oracle-specs"})
+        self.assertEqual(n, 1, out)
+        self.assertIn("sweep_commands", out)
+
+    def test_real_tree_is_clean_of_forbidden_and_syntax(self):
+        n, _, out = (lambda o: (*sanity.run(ROOT, out=o,
+                     only={"python-syntax", "oracle-specs"}), o.getvalue()))(
+            io.StringIO())
+        self.assertEqual(n, 0, out)
+
+
+if __name__ == "__main__":
+    unittest.main()

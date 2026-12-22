@@ -16,6 +16,7 @@ loop/.lock
 loop/.baseline-dist/
 loop/.reference-dist/
 loop/.gate/
+loop/.regress/
 loop/.worktrees/
 loop/.pipeline.lock
 loop/progress.csv
@@ -24,3 +25,4 @@ loop/progress.svg
 build-profile/
 dist-profile/
 build-profile-hook.o
+loop/.gate-cache/

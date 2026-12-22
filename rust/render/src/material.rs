@@ -99,8 +99,17 @@ pub enum Picture {
 /// Something to load for a material.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
-    Picture { name: Vec<u8>, holds: Content, mipmaps: bool, reducible: bool, clamp: bool, derive_normals: bool },
-    Video { name: Vec<u8> },
+    Picture {
+        name: Vec<u8>,
+        holds: Content,
+        mipmaps: bool,
+        reducible: bool,
+        clamp: bool,
+        derive_normals: bool,
+    },
+    Video {
+        name: Vec<u8>,
+    },
 }
 
 /// What the colors of a picture stand for.
@@ -199,7 +208,10 @@ pub enum Motion {
     Scale([f32; 2]),
     Scroll([f32; 2]),
     Stretch(Wave),
-    Transform { matrix: [[f32; 2]; 2], shift: [f32; 2] },
+    Transform {
+        matrix: [[f32; 2]; 2],
+        shift: [f32; 2],
+    },
     /// Degrees per second.
     Rotate(f32),
     /// The entity says how far.
@@ -211,10 +223,23 @@ pub enum Deform {
     /// Not understood, or not complete. Moves nothing, but is still there:
     /// deformed materials take another path.
     Nothing,
-    Wave { spread: f32, wave: Wave },
-    Normals { amplitude: f32, frequency: f32 },
-    Bulge { width: f32, height: f32, speed: f32 },
-    Move { by: Vec3, wave: Wave },
+    Wave {
+        spread: f32,
+        wave: Wave,
+    },
+    Normals {
+        amplitude: f32,
+        frequency: f32,
+    },
+    Bulge {
+        width: f32,
+        height: f32,
+        speed: f32,
+    },
+    Move {
+        by: Vec3,
+        wave: Wave,
+    },
     Shadow,
     /// Faces the viewer, or only turns around its long axis.
     Sprite,

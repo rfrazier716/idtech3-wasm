@@ -25,5 +25,8 @@ pub enum Fault {
     /// The program stack left guest memory.
     ProgramStack,
     /// `vmMain` returned without leaving exactly one value.
-    Unbalanced { bottom: u32, height: u8 },
+    Unbalanced {
+        bottom: u32,
+        height: u8,
+    },
 }

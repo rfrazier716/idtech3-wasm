@@ -1,5 +1,8 @@
 {
-  "commands": [
+  "note": "commands: retired to corpus session S8 synthvm (harness/corpus/corpus.toml), judged per attempt against the t0 golden. sweep_commands: periodic sweep and the attempt that adds or changes this check (negative test, determinism re-run).",
+  "corpus_session": "synthvm",
+  "commands": [],
+  "sweep_commands": [
     ["{python}", "check.py", "--dist", "{dist}", "--out", "{out}", "--negative-test"]
   ]
 }

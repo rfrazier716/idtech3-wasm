@@ -21,6 +21,7 @@ Verifies all acceptance criteria for Phase 2.1 on the candidate Wasm build:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -768,6 +769,12 @@ def main() -> int:
     ap.add_argument("--out", default=str(ROOT / "harness" / "out" / "virtual-clock"))
     ap.add_argument("--timeout", type=int, default=90)
     ap.add_argument("--negative-test", action="store_true")
+    ap.add_argument("--write-golden", action="store_true",
+                    help="write the summary golden (see --golden-dir)")
+    ap.add_argument("--golden-dir", type=Path,
+                    help="directory holding virtual-clock-summary.json "
+                         "(the corpus passes its t0 golden dir; without "
+                         "it no summary is written or compared)")
     args = ap.parse_args()
 
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
@@ -844,6 +851,50 @@ def main() -> int:
             print("virtual-clock: negative test PASS (unpinned clock divergence caught)")
 
     (out_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+
+    if args.write_golden or args.golden_dir:
+        # Counts + hashes of the deterministic parts only. normal_play
+        # is real-clock timing (its pass/fail is the exit code) and
+        # negative_unpinned is a fault run; neither can be golden-locked.
+        deterministic = {k: report[k] for k in
+                         ("live_seed_1337", "live_seed_4242",
+                          "demo_cgame_seed_1337")}
+        summary = {
+            "scenario": "virtual-clock",
+            "counts": {
+                "live_1337_g_frames": len(live_1337["g_frames"]),
+                "live_1337_cg_frames": len(live_1337["cg_frames"]),
+                "live_4242_g_frames": len(live_4242["g_frames"]),
+                "live_4242_cg_frames": len(live_4242["cg_frames"]),
+                "demo_sound_events": len(demo_1337["sound_events_run1"]),
+            },
+            "trace_sha256": {
+                k: hashlib.sha256(json.dumps(
+                    v, sort_keys=True).encode()).hexdigest()
+                for k, v in sorted(deterministic.items())},
+        }
+        golden_dir = (args.golden_dir or HERE).resolve()
+        if args.write_golden:
+            if all_errors:
+                print("not writing summary golden due to errors")
+            else:
+                golden_dir.mkdir(parents=True, exist_ok=True)
+                (golden_dir / "virtual-clock-summary.json").write_text(
+                    json.dumps(summary, indent=2, sort_keys=True) + "\n")
+                print(f"wrote {golden_dir / 'virtual-clock-summary.json'}")
+        elif not (golden_dir / "virtual-clock-summary.json").is_file():
+            all_errors.append(
+                f"missing virtual-clock-summary.json in {golden_dir} "
+                "(run with --write-golden)")
+        else:
+            want = json.loads(
+                (golden_dir / "virtual-clock-summary.json").read_text())
+            if want != summary:
+                all_errors.append(
+                    f"not the summary golden: {want} != {summary}")
+            else:
+                print("summary golden: same")
+
     if all_errors:
         for e in all_errors:
             print(f"  FAIL: {e}", file=sys.stderr)

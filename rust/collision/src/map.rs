@@ -179,12 +179,42 @@ impl TempBox {
         Self {
             bounds: Bounds::default(),
             planes: [
-                MapPlane { normal: Vec3([1.0, 0.0, 0.0]), dist: 0.0, plane_type: 0, sign_mask: 0 },
-                MapPlane { normal: Vec3([-1.0, 0.0, 0.0]), dist: 0.0, plane_type: 3, sign_mask: 1 },
-                MapPlane { normal: Vec3([0.0, 1.0, 0.0]), dist: 0.0, plane_type: 1, sign_mask: 0 },
-                MapPlane { normal: Vec3([0.0, -1.0, 0.0]), dist: 0.0, plane_type: 4, sign_mask: 2 },
-                MapPlane { normal: Vec3([0.0, 0.0, 1.0]), dist: 0.0, plane_type: 2, sign_mask: 0 },
-                MapPlane { normal: Vec3([0.0, 0.0, -1.0]), dist: 0.0, plane_type: 5, sign_mask: 4 },
+                MapPlane {
+                    normal: Vec3([1.0, 0.0, 0.0]),
+                    dist: 0.0,
+                    plane_type: 0,
+                    sign_mask: 0,
+                },
+                MapPlane {
+                    normal: Vec3([-1.0, 0.0, 0.0]),
+                    dist: 0.0,
+                    plane_type: 3,
+                    sign_mask: 1,
+                },
+                MapPlane {
+                    normal: Vec3([0.0, 1.0, 0.0]),
+                    dist: 0.0,
+                    plane_type: 1,
+                    sign_mask: 0,
+                },
+                MapPlane {
+                    normal: Vec3([0.0, -1.0, 0.0]),
+                    dist: 0.0,
+                    plane_type: 4,
+                    sign_mask: 2,
+                },
+                MapPlane {
+                    normal: Vec3([0.0, 0.0, 1.0]),
+                    dist: 0.0,
+                    plane_type: 2,
+                    sign_mask: 0,
+                },
+                MapPlane {
+                    normal: Vec3([0.0, 0.0, -1.0]),
+                    dist: 0.0,
+                    plane_type: 5,
+                    sign_mask: 4,
+                },
             ],
         }
     }

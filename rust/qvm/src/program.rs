@@ -23,7 +23,9 @@ impl Program {
         // Every instruction takes at least a byte, so a larger count is a
         // lie; do not allocate for it.
         if count as usize > code.len() {
-            return Err(LoadError::Truncated { at: code.len() as u32 });
+            return Err(LoadError::Truncated {
+                at: code.len() as u32,
+            });
         }
         let mut words = Vec::with_capacity(code.len().min(2 * count as usize));
         let mut starts = Vec::with_capacity(count as usize);
@@ -32,8 +34,9 @@ impl Program {
             let truncated = LoadError::Truncated { at };
             let (&byte, tail) = rest.split_first().ok_or(truncated)?;
             let op = Opcode::from_byte(byte).ok_or(LoadError::UnknownOpcode { at, byte })?;
-            let (operand, tail) =
-                tail.split_at_checked(op.operand().encoded_len()).ok_or(truncated)?;
+            let (operand, tail) = tail
+                .split_at_checked(op.operand().encoded_len())
+                .ok_or(truncated)?;
             rest = tail;
             starts.push(words.len() as u32);
             words.push(u32::from(byte));
@@ -44,12 +47,15 @@ impl Program {
             }
         }
         for (at, &start) in starts.iter().enumerate() {
-            let [op, operand, ..] = &mut words[start as usize..] else { break };
+            let [op, operand, ..] = &mut words[start as usize..] else {
+                break;
+            };
             if Opcode::from_byte(*op as u8).map(Opcode::operand) == Some(OperandKind::Instruction) {
                 let target = *operand;
-                *operand = *starts
-                    .get(target as usize)
-                    .ok_or(LoadError::BranchTarget { at: at as u32, target })?;
+                *operand = *starts.get(target as usize).ok_or(LoadError::BranchTarget {
+                    at: at as u32,
+                    target,
+                })?;
             }
         }
         Ok(Self { words, starts })
@@ -90,9 +96,18 @@ mod tests {
     #[test]
     fn bad_code_is_refused() {
         let error = |code: &[u8], count| Program::load(code, count).err();
-        assert_eq!(error(&[ADD, 60], 2), Some(LoadError::UnknownOpcode { at: 1, byte: 60 }));
-        assert_eq!(error(&[ADD, CONST, 1, 2, 3], 2), Some(LoadError::Truncated { at: 1 }));
-        assert_eq!(error(&[ADD], u32::MAX), Some(LoadError::Truncated { at: 1 }));
+        assert_eq!(
+            error(&[ADD, 60], 2),
+            Some(LoadError::UnknownOpcode { at: 1, byte: 60 })
+        );
+        assert_eq!(
+            error(&[ADD, CONST, 1, 2, 3], 2),
+            Some(LoadError::Truncated { at: 1 })
+        );
+        assert_eq!(
+            error(&[ADD], u32::MAX),
+            Some(LoadError::Truncated { at: 1 })
+        );
         assert_eq!(
             error(&[EQ, 1, 0, 0, 0], 1),
             Some(LoadError::BranchTarget { at: 0, target: 1 })

@@ -25,7 +25,11 @@ pub(super) fn open(file: &[u8]) -> Result<Picture<'_>, Refusal> {
     if !supported || width >= LIMIT || height >= LIMIT {
         return Err(Refusal::Variant);
     }
-    Ok(Picture::new(width.into(), height.into(), super::Pixels::Pcx(Pixels { file })))
+    Ok(Picture::new(
+        width.into(),
+        height.into(),
+        super::Pixels::Pcx(Pixels { file }),
+    ))
 }
 
 impl Pixels<'_> {
@@ -46,8 +50,13 @@ impl Pixels<'_> {
             pixels = rest;
         }
 
-        let palette = self.file.last_chunk::<PALETTE>().ok_or(Refusal::NoPalette)?;
-        let [PALETTE_MARK, colors @ ..] = palette else { return Err(Refusal::NoPalette) };
+        let palette = self
+            .file
+            .last_chunk::<PALETTE>()
+            .ok_or(Refusal::NoPalette)?;
+        let [PALETTE_MARK, colors @ ..] = palette else {
+            return Err(Refusal::NoPalette);
+        };
         let colors = colors.as_chunks().0;
         for pixel in rgba.as_chunks_mut().0 {
             let [red, green, blue] = colors[usize::from(pixel[0])];

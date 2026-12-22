@@ -1,0 +1,12 @@
+diff --git a/engine/code/botlib/be_ai_goal.c b/engine/code/botlib/be_ai_goal.c
+index 82885bd..510be53 100644
+--- a/engine/code/botlib/be_ai_goal.c
++++ b/engine/code/botlib/be_ai_goal.c
+@@ -1212,6 +1212,7 @@ void BotPushGoal(int goalstate, bot_goal_t *goal)
+ 
+ 	gs = BotGoalStateFromHandle(goalstate);
+ 	if (!gs) return;
++	return; // MUTANT: every pushed goal is dropped
+ 	if (gs->goalstacktop >= MAX_GOALSTACK-1)
+ 	{
+ 		botimport.Print(PRT_ERROR, "goal heap overflow\n");

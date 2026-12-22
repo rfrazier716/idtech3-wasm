@@ -3,7 +3,11 @@
 use core::cmp::Ordering;
 
 fn fold(byte: &u8) -> u8 {
-    if *byte == b'\\' { b'/' } else { byte.to_ascii_lowercase() }
+    if *byte == b'\\' {
+        b'/'
+    } else {
+        byte.to_ascii_lowercase()
+    }
 }
 
 /// The order entries of a pack are indexed in. Equal means: the same file.
@@ -20,7 +24,10 @@ pub fn precedence(a: &[u8], b: &[u8]) -> Ordering {
         _ => byte.to_ascii_uppercase() as i8,
     };
     // The end of a name counts as 0.
-    a.iter().map(key).chain([0]).cmp(b.iter().map(key).chain([0]))
+    a.iter()
+        .map(key)
+        .chain([0])
+        .cmp(b.iter().map(key).chain([0]))
 }
 
 pub fn ends_with(path: &[u8], suffix: &[u8]) -> bool {
@@ -39,7 +46,10 @@ pub fn contains(path: &[u8], part: &[u8]) -> bool {
 /// A game path as it is looked up: without one leading slash. None if it
 /// could lead out of the game directory.
 pub fn relative(path: &[u8]) -> Option<&[u8]> {
-    let path = path.strip_prefix(b"/").or(path.strip_prefix(b"\\")).unwrap_or(path);
+    let path = path
+        .strip_prefix(b"/")
+        .or(path.strip_prefix(b"\\"))
+        .unwrap_or(path);
     (!contains(path, b"..") && !contains(path, b"::")).then_some(path)
 }
 
@@ -49,7 +59,9 @@ pub fn depth(path: &[u8]) -> usize {
 
 /// Length of the part before the last slash.
 pub fn parent_len(path: &[u8]) -> usize {
-    path.iter().rposition(|byte| fold(byte) == b'/').unwrap_or(0)
+    path.iter()
+        .rposition(|byte| fold(byte) == b'/')
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

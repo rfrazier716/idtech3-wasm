@@ -14,12 +14,17 @@ fn library(scripts: &[&str]) -> MaterialLibrary {
 fn body(library: &MaterialLibrary, name: &str) -> Option<String> {
     let text = library.find(name.as_bytes())?;
     assert_eq!(text.last(), Some(&0));
-    let end = text.iter().position(|&byte| byte == b'}').map_or(text.len() - 1, |at| at + 1);
+    let end = text
+        .iter()
+        .position(|&byte| byte == b'}')
+        .map_or(text.len() - 1, |at| at + 1);
     Some(String::from_utf8(text[..end].to_vec()).unwrap())
 }
 
 fn tokens(text: &str) -> Vec<&str> {
-    Tokens::new(text.as_bytes()).map(|token| std::str::from_utf8(token.text).unwrap()).collect()
+    Tokens::new(text.as_bytes())
+        .map(|token| std::str::from_utf8(token.text).unwrap())
+        .collect()
 }
 
 #[test]
@@ -36,12 +41,42 @@ fn broken_scripts_are_refused_with_the_place() {
     let refused = |script: &'static str| ScriptSet::default().add(script.as_bytes()).unwrap_err();
     assert_eq!(
         refused("a { }\n\nb\n\nc {"),
-        ScriptFault::NotOpened { name: b"b", line: 3, found: Some((b"c", 5)) }
+        ScriptFault::NotOpened {
+            name: b"b",
+            line: 3,
+            found: Some((b"c", 5))
+        }
     );
-    assert_eq!(refused("a"), ScriptFault::NotOpened { name: b"a", line: 1, found: None });
-    assert_eq!(refused("a \"\" { }"), ScriptFault::NotOpened { name: b"a", line: 1, found: None });
-    assert_eq!(refused("/*\n*/ a { { }"), ScriptFault::NotClosed { name: b"a", line: 2 });
-    assert_eq!(refused("a { \"b }"), ScriptFault::NotClosed { name: b"a", line: 1 });
+    assert_eq!(
+        refused("a"),
+        ScriptFault::NotOpened {
+            name: b"a",
+            line: 1,
+            found: None
+        }
+    );
+    assert_eq!(
+        refused("a \"\" { }"),
+        ScriptFault::NotOpened {
+            name: b"a",
+            line: 1,
+            found: None
+        }
+    );
+    assert_eq!(
+        refused("/*\n*/ a { { }"),
+        ScriptFault::NotClosed {
+            name: b"a",
+            line: 2
+        }
+    );
+    assert_eq!(
+        refused("a { \"b }"),
+        ScriptFault::NotClosed {
+            name: b"a",
+            line: 1
+        }
+    );
 }
 
 #[test]

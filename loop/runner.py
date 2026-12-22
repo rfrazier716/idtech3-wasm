@@ -16,7 +16,8 @@ from datetime import date
 from pathlib import Path
 
 from .db import DB, now
-from .evaluate import evaluate, prepare, prepare_manual, substantive_files
+from .evaluate import (admission_rejected, evaluate, prepare, prepare_manual,
+                       substantive_files)
 from .gitutil import (branch_exists, commits_ahead, current_branch,
                       dirty_files, git, has_staged_changes, head_sha,
                       is_ancestor, is_dirty, merge_in_progress, rev_exists,
@@ -31,6 +32,12 @@ LOOP_DIR = ROOT / "loop"
 
 def load_config() -> dict:
     return json.loads((LOOP_DIR / "config.json").read_text())
+
+
+def agent_timeout(cfg: dict, spec: dict) -> int:
+    """Seconds an agent may run: its own timeout_s (by model tier:
+    haiku 20 min, sonnet 40, opus 60), else agent_timeout_s."""
+    return int(spec.get("timeout_s") or cfg["agent_timeout_s"])
 
 
 def resolve_agent(cfg: dict, name: str, model: str | None = None) -> dict:
@@ -125,7 +132,8 @@ def run_agent(spec, cmd, log_path: Path, timeout, prices, cwd=None):
 
 
 def render_prompt(attempt_id, branch, baseline_sha, task_hint,
-                  root=None, loop_dir=None, active_claims=None):
+                  root=None, loop_dir=None, active_claims=None,
+                  time_budget_s=None):
     root = root or ROOT
     loop_dir = loop_dir or LOOP_DIR
     proposals = sorted((root / "docs").glob("architecture-proposal*.md"))
@@ -160,7 +168,10 @@ def render_prompt(attempt_id, branch, baseline_sha, task_hint,
                 .replace("{architecture_proposals}",
                          prop or "- (no architecture proposal yet)")
                 .replace("{task_hint}", hint)
-                .replace("{top_legacy_functions}", top_text))
+                .replace("{top_legacy_functions}", top_text)
+                .replace("{time_budget}",
+                         f"{time_budget_s // 60} minutes" if time_budget_s
+                         else "the loop's agent timeout"))
 
 
 # Questions every attempt answers, in "review" in task.json (fix-plan 3.5).
@@ -538,7 +549,8 @@ def _execute_agent(db: DB, attempt_id: str, branch: str, baseline_sha: str,
     else:
         prompt = render_prompt(attempt_id, branch, baseline_sha, task_hint,
                                root=root, loop_dir=root / "loop",
-                               active_claims=active_claims)
+                               active_claims=active_claims,
+                               time_budget_s=agent_timeout(cfg, spec))
         prompt_file.write_text(prompt)
     cmd = agent_command(spec, prompt, prompt_file)
 
@@ -552,7 +564,7 @@ def _execute_agent(db: DB, attempt_id: str, branch: str, baseline_sha: str,
     else:
         agent_exit, fields = run_agent(
             spec, cmd, log_dir / f"{attempt_id}-agent.log",
-            cfg["agent_timeout_s"], cfg.get("prices"), cwd=root)
+            agent_timeout(cfg, spec), cfg.get("prices"), cwd=root)
         # resume --rerun-agent: the first run's usage still counts.
         before = db.attempt_detail(attempt_id)["attempt"]
         for k in (*usage.TOKEN_FIELDS, "cost_usd", "agent_duration_s"):
@@ -657,6 +669,33 @@ def _finalize_attempt(db: DB, attempt_id: str, branch: str,
     return {"attempt_id": attempt_id, "branch": branch, "outcome": outcome}
 
 
+def admission_class(attempt: dict) -> str:
+    """Why an attempt with an empty diff has none: 'infra-auth' when the
+    agent produced nothing at all (auth or quota failure, zero output
+    tokens), else 'noop'."""
+    usage = attempt.get("usage_json") or ""
+    dead = attempt.get("output_tokens") == 0 or any(
+        k in usage.lower() for k in ("authentication", "unauthorized",
+                                     "invalid api key", "quota exceeded",
+                                     "resource_exhausted", "rate limit"))
+    return "infra-auth" if dead else "noop"
+
+
+def _admission_noop(db: DB, attempt_id: str, branch: str, task,
+                    root=None) -> dict:
+    """COMMITTING -> NOOP without a gate run, summary on the branch."""
+    attempt = db.attempt_detail(attempt_id)["attempt"]
+    cls = admission_class(attempt)
+    db.update_attempt(attempt_id, failure_class=cls)
+    _ensure_summary_committed(
+        attempt, task, [], f"noop (admission: no substantive change, "
+        f"no gate run; class {cls})", measure(root or ROOT), root=root)
+    db.transition(attempt_id, State.NOOP, f"admission: {cls}")
+    if root is not None:
+        return {"outcome": "noop", "failure_class": cls}
+    return _finalize_attempt(db, attempt_id, branch, "noop")
+
+
 def _drive_from_state(db: DB, attempt_id: str, cfg: dict, log_dir: Path, *,
                       push=None, pins=None, task=None, task_hint=None,
                       is_resume: bool = False) -> dict:
@@ -684,6 +723,9 @@ def _drive_from_state(db: DB, attempt_id: str, cfg: dict, log_dir: Path, *,
         substantive = substantive_files(ROOT, baseline_sha)
         db.update_attempt(attempt_id, substantive=1 if substantive else 0,
                           head_sha=head_sha(ROOT))
+        if not substantive:
+            # Admission: an empty diff never costs a gate run.
+            return _admission_noop(db, attempt_id, branch, task)
         db.transition(attempt_id, State.EVALUATING)
         state = State.EVALUATING
 
@@ -722,7 +764,8 @@ def _drive_from_state(db: DB, attempt_id: str, cfg: dict, log_dir: Path, *,
         if task is None:
             task = db.get_task(attempt_id)
         progress = db.get_progress(attempt_id) or measure(ROOT)
-        outcome = "eval_failed"
+        outcome = "admission_rejected" if admission_rejected(
+            detail["evaluations"]) else "eval_failed"
         _ensure_summary_committed(detail["attempt"], task,
                                   detail["evaluations"], outcome, progress)
         db.transition(attempt_id, State.KEPT_BRANCH, outcome)

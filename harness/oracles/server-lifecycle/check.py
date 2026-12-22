@@ -26,6 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
+GOLDEN_DIR = HERE     # --golden-dir overrides (corpus t0 goldens)
 
 _spec = importlib.util.spec_from_file_location(
     "bot_match_check", HERE.parent / "bot-match" / "check.py")
@@ -697,19 +698,20 @@ def run_lifecycle(dist: Path, out: Path, args) -> tuple[list[str], list[str], st
     errors: list[str] = []
     first, log1 = play("lifecycle-run1", dist, out, args, cfgs, "seg1.cfg",
                        LIFECYCLE_TICKS)
-    second, _ = play("lifecycle-run2", dist, out, args, cfgs, "seg1.cfg",
-                     LIFECYCLE_TICKS)
-    diff = bm.first_difference(first, second)
-    print("lifecycle: same seed twice:", "DIFFERENT" if diff else "identical")
-    if diff:
-        errors.append(f"lifecycle: not deterministic: {diff}")
+    if not args.single_run:
+        second, _ = play("lifecycle-run2", dist, out, args, cfgs, "seg1.cfg",
+                         LIFECYCLE_TICKS)
+        diff = bm.first_difference(first, second)
+        print("lifecycle: same seed twice:", "DIFFERENT" if diff else "identical")
+        if diff:
+            errors.append(f"lifecycle: not deterministic: {diff}")
 
     trans, report, tagged = analyze_lifecycle(first, log1)
     print("\n".join("  " + r for r in report))
     errors += [f"lifecycle [{t}]: {m}" for t, m in tagged]
 
     payload = lifecycle_golden_payload(first, trans)
-    check_golden("lifecycle", HERE / "golden-lifecycle.json", payload,
+    check_golden("lifecycle", GOLDEN_DIR / "golden-lifecycle.json", payload,
                  args.write_golden, errors)
 
     if args.baseline_dist:
@@ -727,19 +729,20 @@ def run_tick30(dist: Path, out: Path, args) -> tuple[list[str], list[str], str, 
     errors: list[str] = []
     first, log1 = play("tick30-run1", dist, out, args, cfgs, "tick30.cfg",
                        TICK30_TICKS)
-    second, _ = play("tick30-run2", dist, out, args, cfgs, "tick30.cfg",
-                     TICK30_TICKS)
-    diff = bm.first_difference(first, second)
-    print("tick30: same seed twice:", "DIFFERENT" if diff else "identical")
-    if diff:
-        errors.append(f"tick30: not deterministic: {diff}")
+    if not args.single_run:
+        second, _ = play("tick30-run2", dist, out, args, cfgs, "tick30.cfg",
+                         TICK30_TICKS)
+        diff = bm.first_difference(first, second)
+        print("tick30: same seed twice:", "DIFFERENT" if diff else "identical")
+        if diff:
+            errors.append(f"tick30: not deterministic: {diff}")
 
     meta, report, tagged = analyze_tick30(first, log1)
     print("\n".join("  " + r for r in report))
     errors += [f"tick30 [{t}]: {m}" for t, m in tagged]
 
     payload = tick30_golden_payload(first, meta)
-    check_golden("tick30", HERE / "golden-tick30.json", payload,
+    check_golden("tick30", GOLDEN_DIR / "golden-tick30.json", payload,
                  args.write_golden, errors)
 
     if args.baseline_dist:
@@ -852,7 +855,7 @@ def negative_tests(dist: Path, out: Path, args,
     wrong_map = mutate_lines(life_lines, strip_movers)
     bad_trans, _, tagged = analyze_lifecycle(wrong_map, life_log)
     expect_tag("map change missing oa_shouse movers", tagged, "map_change_state")
-    golden_life = json.loads((HERE / "golden-lifecycle.json").read_text())
+    golden_life = json.loads((GOLDEN_DIR / "golden-lifecycle.json").read_text())
     bad_payload = lifecycle_golden_payload(wrong_map, bad_trans)
     expect("wrong map differs from lifecycle golden",
            "" if bm.semantic_difference(golden_life, bad_payload) else "same golden")
@@ -972,8 +975,14 @@ def main() -> int:
     ap.add_argument("--out", default=str(bm.ROOT / "harness/out/server-lifecycle"))
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--only", choices=("lifecycle", "tick30"))
+    ap.add_argument("--single-run", action="store_true",
+                    help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     ap.add_argument("--write-golden", action="store_true")
+    ap.add_argument("--golden-dir", type=Path, default=HERE,
+                    help="directory holding the golden file(s) "
+                         "(default: this check's own directory; the "
+                         "corpus passes its t0 golden dir)")
     args = ap.parse_args()
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
             and shutil.which("xvfb-run")):
@@ -985,6 +994,10 @@ def main() -> int:
     started = time.time()
     dist, out = Path(args.dist).resolve(), Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    global GOLDEN_DIR
+    GOLDEN_DIR = args.golden_dir.resolve()
+    if args.write_golden:
+        GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
     errors: list[str] = []
 
     life_res = t30_res = None

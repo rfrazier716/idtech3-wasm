@@ -43,10 +43,13 @@ impl References {
     /// Scripts and texts are read from all packs, so they say nothing about
     /// whether a pack is in use. Neither does the server's own module.
     fn of(name: &[u8]) -> Self {
-        const READ_FROM_ALL: [&[u8]; 7] =
-            [b".shader", b".txt", b".cfg", b".config", b".bot", b".arena", b".menu"];
+        const READ_FROM_ALL: [&[u8]; 7] = [
+            b".shader", b".txt", b".cfg", b".config", b".bot", b".arena", b".menu",
+        ];
         let mut references = Self::default();
-        if !READ_FROM_ALL.iter().any(|extension| path::ends_with(name, extension))
+        if !READ_FROM_ALL
+            .iter()
+            .any(|extension| path::ends_with(name, extension))
             && !name.eq_ignore_ascii_case(b"vm/qagame.qvm")
             && !path::contains(name, b"levelshots")
         {
@@ -162,13 +165,26 @@ impl Mounts {
         let at = self.order.iter().take_while(|mount| {
             mount.group == group && path::precedence(&mount.name, name) == Ordering::Greater
         });
-        self.order.insert(at.count(), Mount { id, group, name: name.to_owned(), source });
+        self.order.insert(
+            at.count(),
+            Mount {
+                id,
+                group,
+                name: name.to_owned(),
+                source,
+            },
+        );
     }
 
     /// Adds a game directory itself. It is searched before its packs, and
     /// both before everything that was mounted earlier.
     pub fn mount_game(&mut self, id: MountId) {
-        let mount = Mount { id, group: self.group, name: Vec::new(), source: Source::Directory };
+        let mount = Mount {
+            id,
+            group: self.group,
+            name: Vec::new(),
+            source: Source::Directory,
+        };
         self.order.insert(0, mount);
         self.group += 1;
     }
@@ -178,10 +194,12 @@ impl Mounts {
     pub fn follow_server_order(&mut self) -> bool {
         let mut sorted = 0;
         for checksum in &self.allowed {
-            let found = self.order[sorted..].iter().position(|mount| match &mount.source {
-                Source::Pack(mounted) => mounted.pack.checksum() == *checksum,
-                Source::Directory => false,
-            });
+            let found = self.order[sorted..]
+                .iter()
+                .position(|mount| match &mount.source {
+                    Source::Pack(mounted) => mounted.pack.checksum() == *checksum,
+                    Source::Directory => false,
+                });
             if let Some(distance) = found {
                 self.order[sorted..=sorted + distance].rotate_right(1);
                 sorted += 1;
@@ -209,7 +227,11 @@ impl Mounts {
                 pack: Some((pack.files(), pack.checksum())),
                 allowed: self.allows(pack),
             },
-            Source::Directory => Summary { id: mount.id, pack: None, allowed: true },
+            Source::Directory => Summary {
+                id: mount.id,
+                pack: None,
+                allowed: true,
+            },
         })
     }
 
@@ -219,25 +241,30 @@ impl Mounts {
         let name = path::relative(query.name);
         let pure = query.restricted && !self.allowed.is_empty();
         let loose = !pure || query.demo || may_be_loose(query.name);
-        self.order.iter().enumerate().filter_map(move |(position, mount)| {
-            let candidate = match &mount.source {
-                Source::Pack(MountedPack { pack, .. }) => {
-                    let allowed = query.packs && (!pure || self.allows(pack));
-                    Candidate::Packed(mount.id, allowed.then(|| pack.find(name?)).flatten()?)
-                }
-                Source::Directory => {
-                    (query.directories && loose).then_some(Candidate::Directory(mount.id))?
-                }
-            };
-            name.map(|_| (position, candidate))
-        })
+        self.order
+            .iter()
+            .enumerate()
+            .filter_map(move |(position, mount)| {
+                let candidate = match &mount.source {
+                    Source::Pack(MountedPack { pack, .. }) => {
+                        let allowed = query.packs && (!pure || self.allows(pack));
+                        Candidate::Packed(mount.id, allowed.then(|| pack.find(name?)).flatten()?)
+                    }
+                    Source::Directory => {
+                        (query.directories && loose).then_some(Candidate::Directory(mount.id))?
+                    }
+                };
+                name.map(|_| (position, candidate))
+            })
     }
 
     /// The same for one mount only.
     pub fn candidate_in(&self, id: MountId, query: Query) -> Option<Candidate> {
-        self.candidates(query).map(|(_, candidate)| candidate).find(|candidate| match candidate {
-            Candidate::Packed(mount, _) | Candidate::Directory(mount) => *mount == id,
-        })
+        self.candidates(query)
+            .map(|(_, candidate)| candidate)
+            .find(|candidate| match candidate {
+                Candidate::Packed(mount, _) | Candidate::Directory(mount) => *mount == id,
+            })
     }
 
     /// Where to look for a guest module, from position `from` in the search
@@ -257,7 +284,13 @@ impl Mounts {
         let failed = start.checked_sub(1).map(|position| &self.order[position]);
         let failed = failed.filter(|mount| matches!(mount.source, Source::Pack(_)));
         let directories = self.allowed.is_empty();
-        let query = Query { name, restricted: false, packs: true, directories, demo: false };
+        let query = Query {
+            name,
+            restricted: false,
+            packs: true,
+            directories,
+            demo: false,
+        };
         self.candidates(query).find(|(position, candidate)| {
             *position >= start.max(from)
                 && (matches!(candidate, Candidate::Directory(_))
@@ -270,7 +303,9 @@ impl Mounts {
     pub fn open(&mut self, id: MountId, extent: Extent, name: &[u8]) -> PackedFile {
         for mount in &mut self.order {
             if let (true, Source::Pack(mounted)) = (mount.id == id, &mut mount.source) {
-                mounted.references.insert(References::of(path::relative(name).unwrap_or(name)));
+                mounted
+                    .references
+                    .insert(References::of(path::relative(name).unwrap_or(name)));
             }
         }
         PackedFile::new(extent)
@@ -278,7 +313,13 @@ impl Mounts {
 
     /// The pure checksum of the pack that a file would come from.
     pub fn pure_checksum_of(&self, name: &[u8]) -> Option<u32> {
-        let query = Query { name, restricted: true, packs: true, directories: false, demo: false };
+        let query = Query {
+            name,
+            restricted: true,
+            packs: true,
+            directories: false,
+            demo: false,
+        };
         let (position, _) = self.candidates(query).next()?;
         match &self.order[position].source {
             Source::Pack(mounted) => Some(mounted.pack.pure_checksum()),
@@ -316,5 +357,7 @@ impl Mounts {
 /// Files a pure server lets a client have outside of packs.
 fn may_be_loose(name: &[u8]) -> bool {
     const ALLOWED: [&[u8]; 4] = [b".cfg", b".menu", b".game", b".dat"];
-    ALLOWED.iter().any(|extension| path::ends_with(name, extension))
+    ALLOWED
+        .iter()
+        .any(|extension| path::ends_with(name, extension))
 }

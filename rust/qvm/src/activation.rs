@@ -93,9 +93,16 @@ impl Activation {
             memory.set_stack_word(address, arg.as_u32())?;
             address = address.wrapping_add(4);
         }
-        let mut operands = Operands { slots: [0; 256], height: 0 };
+        let mut operands = Operands {
+            slots: [0; 256],
+            height: 0,
+        };
         operands.set_top(SENTINEL);
-        Ok(Self { position: 0, program_stack, operands })
+        Ok(Self {
+            position: 0,
+            program_stack,
+            operands,
+        })
     }
 
     /// Answers the pending trap. [`run`](Self::run) then continues.
@@ -152,10 +159,14 @@ impl Activation {
                     next = memory.stack_word(stack)?;
                     if next == TO_HOST {
                         return match *ops {
-                            Operands { slots: [SENTINEL, result, ..], height: 1 } => {
-                                Ok(Exit::Return(Word::from_u32(result)))
-                            }
-                            _ => Err(Fault::Unbalanced { bottom: ops.slots[0], height: ops.height }),
+                            Operands {
+                                slots: [SENTINEL, result, ..],
+                                height: 1,
+                            } => Ok(Exit::Return(Word::from_u32(result))),
+                            _ => Err(Fault::Unbalanced {
+                                bottom: ops.slots[0],
+                                height: ops.height,
+                            }),
                         };
                     }
                     if program.word(next).is_none() {
@@ -172,7 +183,10 @@ impl Activation {
                         let args = stack.wrapping_add(4);
                         memory.set_stack_word(args, !callee)?;
                         self.program_stack = stack;
-                        return Ok(Exit::Trap { args, stack_top: stack.wrapping_sub(4) });
+                        return Ok(Exit::Trap {
+                            args,
+                            stack_top: stack.wrapping_sub(4),
+                        });
                     }
                 }
                 Opcode::Jump => next = program.start_of(ops.pop()).ok_or(Fault::Target(op))?,

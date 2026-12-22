@@ -26,7 +26,10 @@ pub struct Tokens<'a> {
 
 /// The part of a file that counts as text: up to the first NUL.
 pub fn text_of(file: &[u8]) -> &[u8] {
-    let end = file.iter().position(|&byte| byte == 0).unwrap_or(file.len());
+    let end = file
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(file.len());
     &file[..end]
 }
 
@@ -37,23 +40,36 @@ fn separates(byte: u8) -> bool {
 /// Offset of `wanted` at or after `from`, or the end of the text.
 fn seek(text: &[u8], from: usize, wanted: &[u8]) -> Option<usize> {
     let rest = text.get(from..)?;
-    Some(from + rest.windows(wanted.len()).position(|window| window == wanted)?)
+    Some(
+        from + rest
+            .windows(wanted.len())
+            .position(|window| window == wanted)?,
+    )
 }
 
 impl<'a> Tokens<'a> {
     pub fn new(file: &'a [u8]) -> Self {
-        Self { text: text_of(file), at: 0 }
+        Self {
+            text: text_of(file),
+            at: 0,
+        }
     }
 
     /// The line of an offset, counted from 1.
     pub fn line_at(&self, offset: usize) -> usize {
-        1 + self.text[..offset].iter().filter(|&&byte| byte == b'\n').count()
+        1 + self.text[..offset]
+            .iter()
+            .filter(|&&byte| byte == b'\n')
+            .count()
     }
 
     fn skip_to_token(&mut self) {
         loop {
             let rest = &self.text[self.at..];
-            self.at += rest.iter().position(|&byte| !separates(byte)).unwrap_or(rest.len());
+            self.at += rest
+                .iter()
+                .position(|&byte| !separates(byte))
+                .unwrap_or(rest.len());
             let rest = &self.text[self.at..];
             let resume = if rest.starts_with(b"//") {
                 seek(self.text, self.at, b"\n")
@@ -116,12 +132,19 @@ impl<'a> Tokens<'a> {
                 None => (quoted, rest.len()),
             },
             _ => {
-                let length = rest.iter().position(|&byte| separates(byte)).unwrap_or(rest.len());
+                let length = rest
+                    .iter()
+                    .position(|&byte| separates(byte))
+                    .unwrap_or(rest.len());
                 (&rest[..length], length)
             }
         };
         self.at = start + length;
-        Some(Token { text, start, end: self.at })
+        Some(Token {
+            text,
+            start,
+            end: self.at,
+        })
     }
 
     /// Reads on behind the `}` that brings the depth back to 0. The depth
@@ -156,14 +179,21 @@ impl<'a> Iterator for Tokens<'a> {
 /// The number at the start of a word, as C's `atof` reads it: 0 if there is
 /// none, and whatever follows is ignored. Hexadecimal, `inf` and `nan` count.
 pub fn number(word: &[u8]) -> f64 {
-    let blank = word.iter().take_while(|byte| matches!(byte, b' ' | b'\t'..=b'\r')).count();
+    let blank = word
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'..=b'\r'))
+        .count();
     let word = &word[blank..];
     let (negative, digits) = match word {
         [b'-', rest @ ..] => (true, rest),
         [b'+', rest @ ..] => (false, rest),
         _ => (false, word),
     };
-    let starts = |with: &[u8]| digits.get(..with.len()).is_some_and(|start| start.eq_ignore_ascii_case(with));
+    let starts = |with: &[u8]| {
+        digits
+            .get(..with.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(with))
+    };
     let size = if starts(b"nan") {
         f64::NAN
     } else if starts(b"inf") {
@@ -171,15 +201,25 @@ pub fn number(word: &[u8]) -> f64 {
     } else if starts(b"0x") {
         hexadecimal(&digits[2..])
     } else {
-        let Some(length) = decimal_length(digits) else { return 0.0 };
-        core::str::from_utf8(&digits[..length]).ok().and_then(|text| text.parse().ok()).unwrap_or(0.0)
+        let Some(length) = decimal_length(digits) else {
+            return 0.0;
+        };
+        core::str::from_utf8(&digits[..length])
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(0.0)
     };
     if negative { -size } else { size }
 }
 
 /// How much of the text is a decimal number. `None` without any digit.
 fn decimal_length(text: &[u8]) -> Option<usize> {
-    let digits = |from: usize| text[from..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+    let digits = |from: usize| {
+        text[from..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count()
+    };
     let whole = digits(0);
     let mut end = whole;
     if text.get(end) == Some(&b'.') {
@@ -227,7 +267,9 @@ fn hexadecimal(text: &[u8]) -> f64 {
             [b'+', rest @ ..] => (false, rest),
             rest => (false, rest),
         };
-        let exponent = digits.iter().map_while(|byte| char::from(*byte).to_digit(10))
+        let exponent = digits
+            .iter()
+            .map_while(|byte| char::from(*byte).to_digit(10))
             .fold(0, |sum: i32, digit| (sum * 10 + digit as i32).min(100_000));
         power += if down { -exponent } else { exponent };
     }

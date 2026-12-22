@@ -1,0 +1,14 @@
+diff --git a/rust/netcode/src/delta.rs b/rust/netcode/src/delta.rs
+index 096a4f8..366f50b 100644
+--- a/rust/netcode/src/delta.rs
++++ b/rust/netcode/src/delta.rs
+@@ -110,7 +110,8 @@ impl Layout {
+                         Word::from_u32(input.take(32))
+                     }
+                     Coding::Float => {
+-                        Word::from_f32((input.take(SMALL_BITS) as i32 - SMALL_BIAS) as f32)
++                        // MUTANT: small floats decode one unit high.
++                        Word::from_f32((input.take(SMALL_BITS) as i32 - SMALL_BIAS + 1) as f32)
+                     }
+                     Coding::Unsigned(bits) => Word::from_u32(input.take(bits.into())),
+                     Coding::Signed(bits) => Word::from_i32(input.take_signed(bits.into())),
