@@ -836,14 +836,17 @@ numbers come out; C still calls `R_AddDrawSurf`. No GL state is involved.
 
 - [x] `R_MarkLeaves`, `R_RecursiveWorldNode` and `R_ClusterPVS` have left the
       product (`IDT3_C_WORLD` builds the C reference).
-- [ ] An oracle that compares surface lists and bits against `tr_world.c`
+- [x] An oracle that compares surface lists and bits against `tr_world.c`
       directly, including dynamic lights, player shadows, `r_lockpvs` and
       `r_showcluster`.
 
 Evidence, 2026-12-22. Code: `rust/render/src/world.rs`, `binder/src/sight.rs`,
 `engine/code/renderergl2/tr_world_rust.c`. Checked through
 [harness/oracles/renderer-scenes/](../harness/oracles/renderer-scenes/README.md)
-(55 of 55 golden pictures) and the corpus sessions. Limits: brush models are
+(55 of 55 golden pictures), the corpus sessions, and directly by
+[harness/oracles/world-visibility/](../harness/oracles/world-visibility/README.md):
+60,000 views on the 3 maps of the harness pack, 68,900 lines, 0 differences;
+a library that sees nothing and 26 faults caught. Limits: brush models are
 still culled by C's `R_AddWorldSurface`.
 
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
