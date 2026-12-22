@@ -24,6 +24,7 @@ pub unsafe extern "C" fn idt3_rs_texmotion(
     table: *const f32,
     out: *mut f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_TEXMOTION);
     let p = unsafe { &*params.cast::<[f32; 6]>() };
     let motion = match kind {
         SCROLL => Motion::Scroll([p[0], p[1]]),
@@ -71,6 +72,7 @@ pub unsafe extern "C" fn idt3_rs_wave(
     table: *const f32,
     identity_light: f32,
 ) -> f32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_WAVE);
     let p = unsafe { &*params.cast::<[f32; 4]>() };
     let table = unsafe { &*table.cast::<Table>() };
     let wave = Wave {

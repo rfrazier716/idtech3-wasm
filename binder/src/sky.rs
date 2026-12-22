@@ -19,6 +19,7 @@ pub unsafe extern "C" fn idt3_rs_sky_reach(
     count: i32,
     out: *mut f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SKY_REACH);
     let eye = unsafe { *eye.cast::<[f32; 3]>() };
     let positions =
         unsafe { core::slice::from_raw_parts(xyz.cast::<[f32; 4]>(), vertexes.max(0) as usize) };
@@ -45,6 +46,7 @@ pub unsafe extern "C" fn idt3_rs_sky_point(
     st: *mut f32,
     xyz: *mut f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SKY_POINT);
     let p = SkyPoint::at(
         side.clamp(0, 5) as usize,
         s,
@@ -87,6 +89,7 @@ pub unsafe extern "C" fn idt3_rs_sky_clouds(
     index_room: i32,
     added: *mut i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SKY_CLOUDS);
     let room = room.max(0) as usize;
     let eye = unsafe { *eye.cast::<[f32; 3]>() };
     let coords = unsafe { &*coords.cast::<CloudCoords>() };
@@ -129,5 +132,6 @@ unsafe extern "C" {
 /// `out` has `6 * 9 * 9 * 2` writable floats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_sky_cloud_coords(height: f32, out: *mut f32) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SKY_CLOUD_COORDS);
     unsafe { *out.cast::<CloudCoords>() = cloud_coords(height, |x| sqrt(x), |x| acos(x)) };
 }

@@ -56,6 +56,7 @@ const CURVED: i32 = 1;
 /// `map` has `length` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_marks_new(map: *const u8, length: usize) -> *mut MarkedWorld {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MARKS_NEW);
     let map = unsafe { slice::from_raw_parts(map, length) };
     let world = Bsp::open(map)
         .map_err(Into::into)
@@ -67,6 +68,7 @@ pub unsafe extern "C" fn idt3_rs_marks_new(map: *const u8, length: usize) -> *mu
 /// `marks` is from `idt3_rs_marks_new` and not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_marks_free(marks: *mut MarkedWorld) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MARKS_FREE);
     drop(unsafe { Box::from_raw(marks) });
 }
 
@@ -79,6 +81,7 @@ pub unsafe extern "C" fn idt3_rs_marks_add(
     number: u32,
     surface: *const Surface,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MARKS_ADD);
     let (marks, surface) = unsafe { (&mut *marks, &*surface) };
     if surface.index_count == 0 {
         return;
@@ -118,6 +121,7 @@ pub unsafe extern "C" fn idt3_rs_marks_project(
     points: *mut Vec3,
     fragments: *mut Fragment,
 ) -> u32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MARKS_PROJECT);
     let (marks, query) = unsafe { (&mut *marks, &*query) };
     let polygon = unsafe { slice::from_raw_parts(query.polygon, query.corners as usize) };
     let Some(projection) = Projection::new(polygon, query.path) else {

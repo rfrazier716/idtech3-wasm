@@ -15,6 +15,7 @@ pub unsafe extern "C" fn idt3_rs_picture_axes(
     ub: *const f32,
     uc: *const f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PICTURE_AXES);
     let v = |p: *const f32| unsafe { *p.cast::<[f32; 3]>() };
     let u = |p: *const f32| unsafe { *p.cast::<[f32; 2]>() };
     let (along_s, along_t) = picture_axes([v(a), v(b), v(c)], [u(ua), u(ub), u(uc)]);
@@ -36,6 +37,7 @@ pub unsafe extern "C" fn idt3_rs_vertex_frame(
     s: *const f32,
     t: *const f32,
 ) -> f32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_VERTEX_FRAME);
     let v = |p: *const f32| unsafe { *p.cast::<[f32; 3]>() };
     let frame = VertexFrame::at(v(normal), v(s), v(t));
     unsafe {

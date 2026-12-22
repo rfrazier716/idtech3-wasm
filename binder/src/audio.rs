@@ -201,6 +201,7 @@ fn sync_tap(eng: &mut AudioEngine) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_new(spec: *const CSoundSpec) -> *mut AudioEngine {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_NEW);
     if spec.is_null() {
         return core::ptr::null_mut();
     }
@@ -230,6 +231,7 @@ pub extern "C" fn idt3_rs_snd_new(spec: *const CSoundSpec) -> *mut AudioEngine {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_free(eng: *mut AudioEngine) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_FREE);
     if eng.is_null() {
         return;
     }
@@ -240,6 +242,7 @@ pub extern "C" fn idt3_rs_snd_free(eng: *mut AudioEngine) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_enable_session(eng: *mut AudioEngine) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_ENABLE_SESSION);
     if eng.is_null() {
         return 0;
     }
@@ -250,6 +253,7 @@ pub extern "C" fn idt3_rs_snd_enable_session(eng: *mut AudioEngine) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_suspend(eng: *mut AudioEngine) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_SUSPEND);
     if eng.is_null() {
         return;
     }
@@ -259,6 +263,7 @@ pub extern "C" fn idt3_rs_snd_suspend(eng: *mut AudioEngine) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_flush(eng: *mut AudioEngine) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_FLUSH);
     if eng.is_null() {
         return;
     }
@@ -273,6 +278,7 @@ pub extern "C" fn idt3_rs_snd_reserve(
     out_handle: *mut i32,
     needs_load: *mut i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_RESERVE);
     if eng.is_null() || name.is_null() || out_handle.is_null() || needs_load.is_null() {
         return ERR_NULL_ARG;
     }
@@ -302,6 +308,7 @@ pub extern "C" fn idt3_rs_snd_reserve(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_probe_count(name: *const c_char) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_PROBE_COUNT);
     let Some(name_str) = read_str(name) else {
         return 0;
     };
@@ -317,6 +324,7 @@ pub extern "C" fn idt3_rs_snd_probe_entry(
     path_buf: *mut c_char,
     path_cap: usize,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_PROBE_ENTRY);
     let Some(name_str) = read_str(name) else {
         return 0;
     };
@@ -350,6 +358,7 @@ pub extern "C" fn idt3_rs_snd_parse_wav_header(
     len: usize,
     info_out: *mut CWavInfo,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_PARSE_WAV_HEADER);
     if data.is_null() || info_out.is_null() {
         return ERR_NULL_ARG;
     }
@@ -384,6 +393,7 @@ pub extern "C" fn idt3_rs_snd_install_wav(
     now_ms: i32,
     info_out: *mut CWavInfo,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_INSTALL_WAV);
     if eng.is_null() || data.is_null() || handle < 0 {
         return ERR_NULL_ARG;
     }
@@ -431,6 +441,7 @@ pub extern "C" fn idt3_rs_snd_install_pcm(
     frames: i32,
     now_ms: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_INSTALL_PCM);
     if eng.is_null() || handle < 0 || channels <= 0 || width <= 0 || rate <= 0 || frames < 0 {
         return ERR_INVALID_PCM;
     }
@@ -458,6 +469,7 @@ pub extern "C" fn idt3_rs_snd_install_pcm(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_mark_missing(eng: *mut AudioEngine, handle: i32) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_MARK_MISSING);
     if eng.is_null() || handle < 0 {
         return;
     }
@@ -478,6 +490,7 @@ pub extern "C" fn idt3_rs_snd_play_spatial(
     now_ms: i32,
     out_slot: *mut i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_PLAY_SPATIAL);
     if eng.is_null() {
         return ERR_NULL_ARG;
     }
@@ -524,6 +537,7 @@ pub extern "C" fn idt3_rs_snd_attach_loop(
     doppler: i32,
     persistent: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_ATTACH_LOOP);
     if eng.is_null() || origin.is_null() || velocity.is_null() {
         return ERR_NULL_ARG;
     }
@@ -555,6 +569,7 @@ pub extern "C" fn idt3_rs_snd_attach_loop(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_halt_loop(eng: *mut AudioEngine, entity: i32) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_HALT_LOOP);
     if eng.is_null() {
         return;
     }
@@ -564,6 +579,7 @@ pub extern "C" fn idt3_rs_snd_halt_loop(eng: *mut AudioEngine, entity: i32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_prune_loops(eng: *mut AudioEngine, kill_all: i32) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_PRUNE_LOOPS);
     if eng.is_null() {
         return;
     }
@@ -577,6 +593,7 @@ pub extern "C" fn idt3_rs_snd_move_entity(
     entity: i32,
     origin: *const f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_MOVE_ENTITY);
     if eng.is_null() || origin.is_null() {
         return ERR_NULL_ARG;
     }
@@ -600,6 +617,7 @@ pub extern "C" fn idt3_rs_snd_update_listener(
     axes9: *const f32,
     now_ms: i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_UPDATE_LISTENER);
     if eng.is_null() || origin.is_null() || axes9.is_null() {
         return;
     }
@@ -633,6 +651,7 @@ pub extern "C" fn idt3_rs_snd_push_raw(
     entity: i32,
     settings: *const CSoundSettings,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_PUSH_RAW);
     if eng.is_null()
         || settings.is_null()
         || stream < 0
@@ -667,6 +686,7 @@ pub extern "C" fn idt3_rs_snd_push_raw(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_reset_raw(eng: *mut AudioEngine, stream: i32) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_RESET_RAW);
     if eng.is_null() || stream < 0 {
         return;
     }
@@ -676,6 +696,7 @@ pub extern "C" fn idt3_rs_snd_reset_raw(eng: *mut AudioEngine, stream: i32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_raw_end(eng: *const AudioEngine, stream: i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_RAW_END);
     if eng.is_null() || stream < 0 {
         return 0;
     }
@@ -691,6 +712,7 @@ pub extern "C" fn idt3_rs_snd_music_pull_frames(
     channels: i32,
     max_bytes: usize,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_MUSIC_PULL_FRAMES);
     if eng.is_null() || rate <= 0 || width <= 0 || channels <= 0 {
         return 0;
     }
@@ -716,6 +738,7 @@ pub extern "C" fn idt3_rs_snd_step_dma(
     record_tap: i32,
     report_out: *mut CMixReport,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_STEP_DMA);
     if eng.is_null() || settings.is_null() {
         return;
     }
@@ -757,6 +780,7 @@ pub extern "C" fn idt3_rs_snd_step_dma(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_snd_avi_pcm(eng: *const AudioEngine, len_out: *mut usize) -> *const u8 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_AVI_PCM);
     if eng.is_null() {
         if !len_out.is_null() {
             unsafe { *len_out = 0 };
@@ -776,6 +800,7 @@ pub extern "C" fn idt3_rs_snd_tap_entries(
     eng: *const AudioEngine,
     count_out: *mut usize,
 ) -> *const CTapEntry {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_TAP_ENTRIES);
     if eng.is_null() {
         if !count_out.is_null() {
             unsafe { *count_out = 0 };
@@ -798,6 +823,7 @@ pub extern "C" fn idt3_rs_snd_info(
     num_sfx: *mut i32,
     total_frames: *mut i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_INFO);
     if eng.is_null() {
         return;
     }
@@ -826,6 +852,7 @@ pub extern "C" fn idt3_rs_snd_asset_info(
     name_buf: *mut c_char,
     name_cap: usize,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_ASSET_INFO);
     if eng.is_null() || index < 0 {
         return 0;
     }
@@ -852,6 +879,7 @@ pub extern "C" fn idt3_rs_snd_active_voice(
     right_out: *mut i32,
     handle_out: *mut i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_ACTIVE_VOICE);
     if eng.is_null() || slot < 0 {
         return 0;
     }

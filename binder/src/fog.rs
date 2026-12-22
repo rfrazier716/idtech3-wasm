@@ -22,6 +22,7 @@ pub unsafe extern "C" fn idt3_rs_fog_values(
     depth: *mut f32,
     eye_t: *mut f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FOG_VALUES);
     let at = unsafe {
         FogSpot {
             model: *model.cast::<[f32; 16]>(),
@@ -66,6 +67,7 @@ pub unsafe extern "C" fn idt3_rs_fog_coords(
     count: i32,
     st: *mut f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FOG_COORDS);
     let count = usize::try_from(count).unwrap_or(0);
     let at = unsafe {
         FogSpot {
@@ -104,6 +106,7 @@ pub unsafe extern "C" fn idt3_rs_fog_fade(
     size: i32,
     colors: *mut u8,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FOG_FADE);
     let count = usize::try_from(count).unwrap_or(0);
     let size = usize::try_from(size).unwrap_or(0);
     if size == 0 {
@@ -148,6 +151,7 @@ pub unsafe extern "C" fn idt3_rs_fog_holding_ball(
     count: i32,
     stride: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FOG_HOLDING_BALL);
     let ball = render::Extent::Ball {
         center: unsafe { *center.cast::<[f32; 3]>() },
         radius,
@@ -168,6 +172,7 @@ pub unsafe extern "C" fn idt3_rs_fog_holding_frame(
     count: i32,
     stride: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FOG_HOLDING_FRAME);
     let ball = unsafe {
         render::Extent::ball_around(
             *origin.cast::<[f32; 3]>(),
@@ -193,6 +198,7 @@ pub unsafe extern "C" fn idt3_rs_fog_holding_poly(
     count: i32,
     stride: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_FOG_HOLDING_POLY);
     let n = usize::try_from(corners).unwrap_or(0);
     let step = usize::try_from(corner_stride).unwrap_or(0);
     let points = (0..n).map(|i| unsafe { *xyz.add(i * step).cast::<[f32; 3]>() });

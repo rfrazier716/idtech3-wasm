@@ -55,6 +55,7 @@ impl Fault {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_materials_new() -> *mut Materials {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MATERIALS_NEW);
     Box::into_raw(Box::default())
 }
 
@@ -62,6 +63,7 @@ pub extern "C" fn idt3_rs_materials_new() -> *mut Materials {
 /// `materials` is from `idt3_rs_materials_new` and not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_materials_free(materials: *mut Materials) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MATERIALS_FREE);
     drop(unsafe { Box::from_raw(materials) });
 }
 
@@ -74,6 +76,7 @@ pub unsafe extern "C" fn idt3_rs_materials_add(
     length: usize,
     fault: *mut Fault,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MATERIALS_ADD);
     let (materials, script) =
         unsafe { (&mut *materials, core::slice::from_raw_parts(script, length)) };
     match materials.added.add(script) {
@@ -90,6 +93,7 @@ pub unsafe extern "C" fn idt3_rs_materials_add(
 /// `materials` is live, and C holds no text from it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_materials_finish(materials: *mut Materials) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MATERIALS_FINISH);
     let materials = unsafe { &mut *materials };
     materials.library = take(&mut materials.added).into_library();
 }
@@ -102,6 +106,7 @@ pub unsafe extern "C" fn idt3_rs_materials_find(
     name: *const u8,
     length: usize,
 ) -> *const u8 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MATERIALS_FIND);
     let (materials, name) = unsafe { (&*materials, core::slice::from_raw_parts(name, length)) };
     materials
         .library

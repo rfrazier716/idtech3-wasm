@@ -1,0 +1,238 @@
+//! Rewrite-share instrumentation (issue #5).
+//!
+//! Every c-to-rust binder seam carries a one-line guard (inserted by
+//! `tools/gen-rewrite-stats.py`). The guard counts crossings exactly and
+//! times 1 in 16 calls per seam, so the overlay in
+//! `web/rewrite-overlay.js` can estimate what share of frame time the
+//! Rust rewrite serves. Counting is an increment on a boundary already
+//! being crossed; timing is sampled because two clock reads per call
+//! would distort the hot seams it measures.
+//!
+//! The counters live in C (`engine/code/qcommon/common.c`), not here:
+//! the no-globals rule (rust/README.md) holds for the binder too, and
+//! the C side is the caller that owns this state. The guard therefore
+//! calls back into C on entry and exit; both calls are an increment, a
+//! depth check, and (1 in 16) a clock read. Nested crossings count
+//! exactly with inclusive sampled times; the headline total in C uses
+//! only outermost crossings, so nested time is not double-counted there.
+//! Nothing here feeds back into engine behavior, so ledgers and
+//! determinism are untouched.
+
+unsafe extern "C" {
+    /// Counts one crossing of `seam` and pushes it on the C-side stack,
+    /// with a sampled start time 1 in 16 calls. Void signatures keep the
+    /// call on the existing invoke_vi host import; a double return would
+    /// add invoke_d.
+    fn idt3_rewrite_enter(seam: i32);
+    /// Pops the crossing enter pushed.
+    fn idt3_rewrite_exit();
+}
+
+// BEGIN GENERATED SEAM TABLE (tools/gen-rewrite-stats.py)
+pub(crate) mod seam {
+    pub(crate) const IDT3_RS_VM_LOAD: usize = 0;
+    pub(crate) const IDT3_RS_VM_FREE: usize = 1;
+    pub(crate) const IDT3_RS_VM_ENTER: usize = 2;
+    pub(crate) const IDT3_RS_VM_RUN: usize = 3;
+    pub(crate) const IDT3_RS_MSG_WRITE_BITS: usize = 4;
+    pub(crate) const IDT3_RS_MSG_READ_BITS: usize = 5;
+    pub(crate) const IDT3_RS_MSG_WRITE_DATA: usize = 6;
+    pub(crate) const IDT3_RS_MSG_READ_DATA: usize = 7;
+    pub(crate) const IDT3_RS_MSG_WRITE_TEXT: usize = 8;
+    pub(crate) const IDT3_RS_MSG_READ_TEXT: usize = 9;
+    pub(crate) const IDT3_RS_MSG_TEXT_KEY: usize = 10;
+    pub(crate) const IDT3_RS_MSG_WRITE_COMMAND: usize = 11;
+    pub(crate) const IDT3_RS_MSG_READ_COMMAND: usize = 12;
+    pub(crate) const IDT3_RS_MSG_WRITE_ENTITY: usize = 13;
+    pub(crate) const IDT3_RS_MSG_READ_ENTITY: usize = 14;
+    pub(crate) const IDT3_RS_MSG_WRITE_PLAYER: usize = 15;
+    pub(crate) const IDT3_RS_MSG_READ_PLAYER: usize = 16;
+    pub(crate) const IDT3_RS_MSG_FIELD: usize = 17;
+    pub(crate) const IDT3_RS_PACKET_RECODE: usize = 18;
+    pub(crate) const IDT3_RS_FS_NEW: usize = 19;
+    pub(crate) const IDT3_RS_FS_CLEAR: usize = 20;
+    pub(crate) const IDT3_RS_PACK_LOCATE: usize = 21;
+    pub(crate) const IDT3_RS_PACK_LOAD: usize = 22;
+    pub(crate) const IDT3_RS_FS_EXPECTS_PACK: usize = 23;
+    pub(crate) const IDT3_RS_FS_MOUNT_PACK: usize = 24;
+    pub(crate) const IDT3_RS_FS_MOUNT_DIRECTORY: usize = 25;
+    pub(crate) const IDT3_RS_FS_MOUNT_AT: usize = 26;
+    pub(crate) const IDT3_RS_FS_FIND: usize = 27;
+    pub(crate) const IDT3_RS_FS_FIND_IN: usize = 28;
+    pub(crate) const IDT3_RS_FS_NEXT_MODULE: usize = 29;
+    pub(crate) const IDT3_RS_FS_PURE_CHECKSUM_OF: usize = 30;
+    pub(crate) const IDT3_RS_FS_OPEN: usize = 31;
+    pub(crate) const IDT3_RS_FILE_READ: usize = 32;
+    pub(crate) const IDT3_RS_FILE_SUPPLY: usize = 33;
+    pub(crate) const IDT3_RS_FILE_SEEK: usize = 34;
+    pub(crate) const IDT3_RS_FILE_POSITION: usize = 35;
+    pub(crate) const IDT3_RS_FILE_CLOSE: usize = 36;
+    pub(crate) const IDT3_RS_LIST_NEW: usize = 37;
+    pub(crate) const IDT3_RS_FS_LIST: usize = 38;
+    pub(crate) const IDT3_RS_LIST_ADD: usize = 39;
+    pub(crate) const IDT3_RS_LIST_COUNT: usize = 40;
+    pub(crate) const IDT3_RS_LIST_NAME: usize = 41;
+    pub(crate) const IDT3_RS_LIST_FREE: usize = 42;
+    pub(crate) const IDT3_RS_FS_DESCRIBE: usize = 43;
+    pub(crate) const IDT3_RS_FS_FORGET_REFERENCES: usize = 44;
+    pub(crate) const IDT3_RS_FS_SET_ALLOWED: usize = 45;
+    pub(crate) const IDT3_RS_FS_FOLLOW_SERVER_ORDER: usize = 46;
+    pub(crate) const IDT3_RS_FS_SET_SERVER_PACKS: usize = 47;
+    pub(crate) const IDT3_RS_FS_SERVER_PACK: usize = 48;
+    pub(crate) const IDT3_RS_CM_NEW: usize = 49;
+    pub(crate) const IDT3_RS_CM_LOAD: usize = 50;
+    pub(crate) const IDT3_RS_CM_CLEAR: usize = 51;
+    pub(crate) const IDT3_RS_CM_COUNTS: usize = 52;
+    pub(crate) const IDT3_RS_CM_INLINE_MODEL: usize = 53;
+    pub(crate) const IDT3_RS_CM_TEMP_BOX: usize = 54;
+    pub(crate) const IDT3_RS_CM_MODEL_BOUNDS: usize = 55;
+    pub(crate) const IDT3_RS_CM_ENTITY_STRING: usize = 56;
+    pub(crate) const IDT3_RS_CM_CLUSTER_PVS: usize = 57;
+    pub(crate) const IDT3_RS_CM_SEES: usize = 58;
+    pub(crate) const IDT3_RS_CM_LEAF_INFO: usize = 59;
+    pub(crate) const IDT3_RS_CM_POINT_LEAF: usize = 60;
+    pub(crate) const IDT3_RS_CM_BOX_LEAFNUMS: usize = 61;
+    pub(crate) const IDT3_RS_CM_POINT_CONTENTS: usize = 62;
+    pub(crate) const IDT3_RS_CM_TRACE: usize = 63;
+    pub(crate) const IDT3_RS_CM_ADJUST_AREA_PORTAL: usize = 64;
+    pub(crate) const IDT3_RS_CM_AREAS_CONNECTED: usize = 65;
+    pub(crate) const IDT3_RS_CM_WRITE_AREA_BITS: usize = 66;
+    pub(crate) const IDT3_RS_CM_DEBUG_SURFACE_BUILD: usize = 67;
+    pub(crate) const IDT3_RS_CM_DEBUG_SURFACE_POLY: usize = 68;
+    pub(crate) const IDT3_RS_SND_NEW: usize = 69;
+    pub(crate) const IDT3_RS_SND_FREE: usize = 70;
+    pub(crate) const IDT3_RS_SND_ENABLE_SESSION: usize = 71;
+    pub(crate) const IDT3_RS_SND_SUSPEND: usize = 72;
+    pub(crate) const IDT3_RS_SND_FLUSH: usize = 73;
+    pub(crate) const IDT3_RS_SND_RESERVE: usize = 74;
+    pub(crate) const IDT3_RS_SND_PROBE_COUNT: usize = 75;
+    pub(crate) const IDT3_RS_SND_PROBE_ENTRY: usize = 76;
+    pub(crate) const IDT3_RS_SND_PARSE_WAV_HEADER: usize = 77;
+    pub(crate) const IDT3_RS_SND_INSTALL_WAV: usize = 78;
+    pub(crate) const IDT3_RS_SND_INSTALL_PCM: usize = 79;
+    pub(crate) const IDT3_RS_SND_MARK_MISSING: usize = 80;
+    pub(crate) const IDT3_RS_SND_PLAY_SPATIAL: usize = 81;
+    pub(crate) const IDT3_RS_SND_ATTACH_LOOP: usize = 82;
+    pub(crate) const IDT3_RS_SND_HALT_LOOP: usize = 83;
+    pub(crate) const IDT3_RS_SND_PRUNE_LOOPS: usize = 84;
+    pub(crate) const IDT3_RS_SND_MOVE_ENTITY: usize = 85;
+    pub(crate) const IDT3_RS_SND_UPDATE_LISTENER: usize = 86;
+    pub(crate) const IDT3_RS_SND_PUSH_RAW: usize = 87;
+    pub(crate) const IDT3_RS_SND_RESET_RAW: usize = 88;
+    pub(crate) const IDT3_RS_SND_RAW_END: usize = 89;
+    pub(crate) const IDT3_RS_SND_MUSIC_PULL_FRAMES: usize = 90;
+    pub(crate) const IDT3_RS_SND_STEP_DMA: usize = 91;
+    pub(crate) const IDT3_RS_SND_AVI_PCM: usize = 92;
+    pub(crate) const IDT3_RS_SND_TAP_ENTRIES: usize = 93;
+    pub(crate) const IDT3_RS_SND_INFO: usize = 94;
+    pub(crate) const IDT3_RS_SND_ASSET_INFO: usize = 95;
+    pub(crate) const IDT3_RS_SND_ACTIVE_VOICE: usize = 96;
+    pub(crate) const IDT3_RS_MATERIALS_NEW: usize = 97;
+    pub(crate) const IDT3_RS_MATERIALS_FREE: usize = 98;
+    pub(crate) const IDT3_RS_MATERIALS_ADD: usize = 99;
+    pub(crate) const IDT3_RS_MATERIALS_FINISH: usize = 100;
+    pub(crate) const IDT3_RS_MATERIALS_FIND: usize = 101;
+    pub(crate) const IDT3_RS_MARKS_NEW: usize = 102;
+    pub(crate) const IDT3_RS_MARKS_FREE: usize = 103;
+    pub(crate) const IDT3_RS_MARKS_ADD: usize = 104;
+    pub(crate) const IDT3_RS_MARKS_PROJECT: usize = 105;
+    pub(crate) const IDT3_RS_LIGHT_NEW: usize = 106;
+    pub(crate) const IDT3_RS_LIGHT_FREE: usize = 107;
+    pub(crate) const IDT3_RS_LIGHT_AT: usize = 108;
+    pub(crate) const IDT3_RS_LIGHT_TOWARD: usize = 109;
+    pub(crate) const IDT3_RS_LIGHT_ADD_LAMPS: usize = 110;
+    pub(crate) const IDT3_RS_LIGHTS_PLACE: usize = 111;
+    pub(crate) const IDT3_RS_LIGHTS_NEAR_BOX: usize = 112;
+    pub(crate) const IDT3_RS_SIGHT_NEW: usize = 113;
+    pub(crate) const IDT3_RS_SIGHT_FREE: usize = 114;
+    pub(crate) const IDT3_RS_SIGHT_SELECT: usize = 115;
+    pub(crate) const IDT3_RS_SIGHT_DOORS: usize = 116;
+    pub(crate) const IDT3_RS_RIGS_NEW: usize = 117;
+    pub(crate) const IDT3_RS_RIGS_FREE: usize = 118;
+    pub(crate) const IDT3_RS_RIGS_ADD: usize = 119;
+    pub(crate) const IDT3_RS_RIG_BOUNDS: usize = 120;
+    pub(crate) const IDT3_RS_RIG_PLACE: usize = 121;
+    pub(crate) const IDT3_RS_IMAGE_OPEN: usize = 122;
+    pub(crate) const IDT3_RS_IMAGE_DECODE: usize = 123;
+    pub(crate) const IDT3_RS_JPEG_START: usize = 124;
+    pub(crate) const IDT3_RS_JPEG_FINISH: usize = 125;
+    pub(crate) const IDT3_RS_JPEG_FREE: usize = 126;
+    pub(crate) const IDT3_RS_CULL_BOX: usize = 127;
+    pub(crate) const IDT3_RS_CULL_LOCAL_BOX: usize = 128;
+    pub(crate) const IDT3_RS_CULL_BALL: usize = 129;
+    pub(crate) const IDT3_RS_CULL_MODEL: usize = 130;
+    pub(crate) const IDT3_RS_CULL_LOCAL_BALL: usize = 131;
+    pub(crate) const IDT3_RS_NOISE_NEW: usize = 132;
+    pub(crate) const IDT3_RS_NOISE_FREE: usize = 133;
+    pub(crate) const IDT3_RS_NOISE_GET: usize = 134;
+    pub(crate) const IDT3_RS_DRAW_ORDER: usize = 135;
+    pub(crate) const IDT3_RS_MODEL_DETAIL: usize = 136;
+    pub(crate) const IDT3_RS_ENTITY_SEAT: usize = 137;
+    pub(crate) const IDT3_RS_TEXMOTION: usize = 138;
+    pub(crate) const IDT3_RS_WAVE: usize = 139;
+    pub(crate) const IDT3_RS_DEFORM: usize = 140;
+    pub(crate) const IDT3_RS_DEFORM_NORMALS: usize = 141;
+    pub(crate) const IDT3_RS_AUTOSPRITE: usize = 142;
+    pub(crate) const IDT3_RS_AUTOSPRITE2: usize = 143;
+    pub(crate) const IDT3_RS_LETTERING: usize = 144;
+    pub(crate) const IDT3_RS_PICTURE_AXES: usize = 145;
+    pub(crate) const IDT3_RS_VERTEX_FRAME: usize = 146;
+    pub(crate) const IDT3_RS_VIEW_PLANES: usize = 147;
+    pub(crate) const IDT3_RS_BOX_ON_PLANE_SIDE: usize = 148;
+    pub(crate) const IDT3_RS_PARSE_TOKEN: usize = 149;
+    pub(crate) const IDT3_RS_PROJECTION_SIDES: usize = 150;
+    pub(crate) const IDT3_RS_PROJECTION_DEPTH: usize = 151;
+    pub(crate) const IDT3_RS_VIEW_MATRIX: usize = 152;
+    pub(crate) const IDT3_RS_BATCH_GATHER: usize = 153;
+    pub(crate) const IDT3_RS_BATCH_STAMP: usize = 154;
+    pub(crate) const IDT3_RS_BATCH_FAN: usize = 155;
+    pub(crate) const IDT3_RS_BATCH_MESH: usize = 156;
+    pub(crate) const IDT3_RS_PATCH_ALLOWED: usize = 157;
+    pub(crate) const IDT3_RS_PATCH_KEEP: usize = 158;
+    pub(crate) const IDT3_RS_BATCH_GRID: usize = 159;
+    pub(crate) const IDT3_RS_FOG_VALUES: usize = 160;
+    pub(crate) const IDT3_RS_FOG_COORDS: usize = 161;
+    pub(crate) const IDT3_RS_BEAM: usize = 162;
+    pub(crate) const IDT3_RS_BATCH_RIBBON: usize = 163;
+    pub(crate) const IDT3_RS_RINGS: usize = 164;
+    pub(crate) const IDT3_RS_BATCH_RING: usize = 165;
+    pub(crate) const IDT3_RS_FOG_FADE: usize = 166;
+    pub(crate) const IDT3_RS_SPRITE_QUAD: usize = 167;
+    pub(crate) const IDT3_RS_PORTAL_VIEW: usize = 168;
+    pub(crate) const IDT3_RS_SKY_REACH: usize = 169;
+    pub(crate) const IDT3_RS_SKY_POINT: usize = 170;
+    pub(crate) const IDT3_RS_SKY_CLOUDS: usize = 171;
+    pub(crate) const IDT3_RS_SKY_CLOUD_COORDS: usize = 172;
+    pub(crate) const IDT3_RS_FAR_CLIP: usize = 173;
+    pub(crate) const IDT3_RS_PROJECTION_BOX: usize = 174;
+    pub(crate) const IDT3_RS_PORTAL_CARRY: usize = 175;
+    pub(crate) const IDT3_RS_FOG_HOLDING_BALL: usize = 176;
+    pub(crate) const IDT3_RS_FOG_HOLDING_FRAME: usize = 177;
+    pub(crate) const IDT3_RS_FOG_HOLDING_POLY: usize = 178;
+    pub(crate) const IDT3_RS_FLARE_SIGHT: usize = 179;
+    pub(crate) const IDT3_RS_CUBE_FACE: usize = 180;
+    pub(crate) const IDT3_RS_BRIGHTNESS_NEW: usize = 181;
+    pub(crate) const IDT3_RS_BRIGHTNESS_FREE: usize = 182;
+    pub(crate) const IDT3_RS_BRIGHTNESS_RAMP: usize = 183;
+    pub(crate) const IDT3_RS_BRIGHTNESS_SCREEN: usize = 184;
+    pub(crate) const IDT3_RS_BRIGHTNESS_PICTURE: usize = 185;
+}
+
+pub(crate) const SEAM_COUNT: usize = 186;
+// END GENERATED SEAM TABLE
+
+/// RAII guard placed at the top of every binder seam function.
+pub(crate) struct Guard;
+
+pub(crate) fn guard(seam: usize) -> Guard {
+    // SAFETY: plain counter increment in C; seam is a generated index.
+    unsafe { idt3_rewrite_enter(seam as i32) }
+    Guard
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        // SAFETY: pairs with the enter call in guard().
+        unsafe { idt3_rewrite_exit() }
+    }
+}

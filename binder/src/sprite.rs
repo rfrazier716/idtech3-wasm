@@ -42,6 +42,7 @@ pub unsafe extern "C" fn idt3_rs_autosprite(
     xyz: *const f32,
     out: *mut f32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_AUTOSPRITE);
     let n = count.max(0) as usize & !3;
     if n == 0 {
         return 0;
@@ -70,6 +71,7 @@ pub unsafe extern "C" fn idt3_rs_autosprite2(
     xyz: *mut f32,
     indexes: *const u16,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_AUTOSPRITE2);
     let n = count.max(0) as usize & !3;
     if n == 0 {
         return;
@@ -102,6 +104,7 @@ pub unsafe extern "C" fn idt3_rs_sprite_quad(
     rgba: *const u8,
     out: *mut Quad,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SPRITE_QUAD);
     let viewer = unsafe { viewer(view, core::ptr::null(), mirrored, core::ptr::null()) };
     let billboard = Billboard {
         centre: unsafe { *origin.cast::<Vec3>() },

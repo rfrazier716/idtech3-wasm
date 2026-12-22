@@ -39,6 +39,7 @@ pub unsafe extern "C" fn idt3_rs_batch_gather(
     indexes: *const u16,
     index_count: i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BATCH_GATHER);
     let n = count.max(0) as usize;
     let m = index_count.max(0) as usize;
     let t = unsafe { &*tail };
@@ -89,6 +90,7 @@ pub unsafe extern "C" fn idt3_rs_batch_stamp(
     first: i32,
     quad: *const Quad,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BATCH_STAMP);
     let (t, quad) = unsafe { (&*tail, &*quad) };
     unsafe { tail_batch(t, first, 4, 6) }.stamp(quad);
 }
@@ -109,6 +111,7 @@ pub unsafe extern "C" fn idt3_rs_batch_fan(
     corners: *const PolyVertex,
     count: i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BATCH_FAN);
     let n = count.max(0) as usize;
     let t = unsafe { &*tail };
     let corners = unsafe { read(corners, n) };
@@ -136,6 +139,7 @@ pub unsafe extern "C" fn idt3_rs_batch_mesh(
     indexes: *const u16,
     index_count: i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BATCH_MESH);
     let n = count.max(0) as usize;
     let m = index_count.max(0) as usize;
     let t = unsafe { &*tail };
@@ -160,6 +164,7 @@ pub unsafe extern "C" fn idt3_rs_patch_allowed(
     center: *const [f32; 3],
     radius: f32,
 ) -> f32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PATCH_ALLOWED);
     let (view, center) = unsafe { (&*view, *center) };
     view.allowed_error(center, radius)
 }
@@ -177,6 +182,7 @@ pub unsafe extern "C" fn idt3_rs_patch_keep(
     allowed: f32,
     keep: *mut i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PATCH_KEEP);
     let n = count.max(0) as usize;
     let errors = unsafe { read(errors, n) };
     let keep = unsafe { core::slice::from_raw_parts_mut(keep, n.max(2)) };
@@ -212,6 +218,7 @@ pub unsafe extern "C" fn idt3_rs_batch_grid(
     rows: *const i32,
     row_count: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BATCH_GRID);
     const MAX_GRID: usize = 65;
     let (w, h) = (width.max(0) as usize, height.max(0) as usize);
     let across = (column_count.max(0) as usize).min(MAX_GRID + 1);
@@ -251,6 +258,7 @@ pub unsafe extern "C" fn idt3_rs_beam(
     strands: i32,
     out: *mut Ribbon,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BEAM);
     let n = strands.clamp(0, 4) as usize;
     let ribbon = unsafe { Ribbon::facing(*start, *end, *eye) };
     let out = unsafe { core::slice::from_raw_parts_mut(out, n) };
@@ -274,6 +282,7 @@ pub unsafe extern "C" fn idt3_rs_batch_ribbon(
     width: f32,
     rgba: *const [u8; 4],
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BATCH_RIBBON);
     let (t, ribbon, [r, g, b, _]) = unsafe { (&*tail, &*ribbon, *rgba) };
     unsafe { tail_batch(t, first, 4, 6) }.ribbon(ribbon, width, [r, g, b]);
 }
@@ -291,6 +300,7 @@ pub unsafe extern "C" fn idt3_rs_rings(
     width: i32,
     out: *mut Rings,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_RINGS);
     unsafe { *out = Rings::along(*start, *end, spacing, width) };
 }
 
@@ -306,6 +316,7 @@ pub unsafe extern "C" fn idt3_rs_batch_ring(
     rings: *mut Rings,
     rgba: *const [u8; 4],
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BATCH_RING);
     let (t, rings, [r, g, b, _]) = unsafe { (&*tail, &mut *rings, *rgba) };
     unsafe { tail_batch(t, first, 4, 6) }.ring(rings, [r, g, b]);
 }

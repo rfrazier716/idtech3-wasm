@@ -29,6 +29,7 @@ pub unsafe extern "C" fn idt3_rs_parse_token(
     lines: *mut i32,
     token_line: *mut i32,
 ) -> *const u8 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PARSE_TOKEN);
     let (out, lines, token_line) = unsafe {
         (
             &mut *token.cast::<[u8; MAX_TOKEN]>(),

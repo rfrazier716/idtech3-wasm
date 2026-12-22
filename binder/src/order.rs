@@ -15,6 +15,7 @@ struct DrawSurf {
 /// `surfs` has `count` initialized `drawSurf_t`, owned by the caller for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_draw_order(surfs: *mut c_void, count: i32) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_DRAW_ORDER);
     if surfs.is_null() || count <= 1 {
         return;
     }

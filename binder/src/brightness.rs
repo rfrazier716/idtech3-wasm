@@ -13,6 +13,7 @@ unsafe extern "C" {
 /// A setting for the (already clamped) `r_gamma` and `r_intensity`.
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_brightness_new(gamma: f32, intensity: f32) -> *mut Brightness {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BRIGHTNESS_NEW);
     Box::into_raw(Box::new(Brightness::new(gamma, intensity, |x, y| {
         pow(x, y)
     })))
@@ -22,6 +23,7 @@ pub extern "C" fn idt3_rs_brightness_new(gamma: f32, intensity: f32) -> *mut Bri
 /// `setting` came from `idt3_rs_brightness_new` (or is null) and is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_brightness_free(setting: *mut Brightness) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BRIGHTNESS_FREE);
     if !setting.is_null() {
         drop(unsafe { Box::from_raw(setting) });
     }
@@ -33,6 +35,7 @@ pub unsafe extern "C" fn idt3_rs_brightness_free(setting: *mut Brightness) {
 /// `setting` is live; `ramp` has room for 256 bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_brightness_ramp(setting: *const Brightness, ramp: *mut u8) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BRIGHTNESS_RAMP);
     unsafe { *ramp.cast::<[u8; 256]>() = *(*setting).ramp() };
 }
 
@@ -46,6 +49,7 @@ pub unsafe extern "C" fn idt3_rs_brightness_screen(
     bytes: *mut u8,
     count: i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BRIGHTNESS_SCREEN);
     let Ok(count) = usize::try_from(count) else {
         return;
     };
@@ -64,6 +68,7 @@ pub unsafe extern "C" fn idt3_rs_brightness_picture(
     mipmapped: i32,
     display_gamma: i32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BRIGHTNESS_PICTURE);
     let Ok(pixels) = usize::try_from(pixels) else {
         return;
     };

@@ -59,6 +59,7 @@ pub unsafe extern "C" fn idt3_rs_vm_load(
     instructions: u32,
     error: *mut VmExit,
 ) -> *mut Program {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_VM_LOAD);
     let code = unsafe { core::slice::from_raw_parts(code, len) };
     let (value, extra) = match Program::load(code, instructions) {
         Ok(program) => return Box::into_raw(Box::new(program)),
@@ -75,6 +76,7 @@ pub unsafe extern "C" fn idt3_rs_vm_load(
 /// of it is resumed afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_vm_free(program: *mut Program) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_VM_FREE);
     drop(unsafe { Box::from_raw(program) });
 }
 
@@ -91,6 +93,7 @@ pub unsafe extern "C" fn idt3_rs_vm_enter(
     stack_top: u32,
     args: *const [Word; VMMAIN_ARGS],
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_VM_ENTER);
     let data = unsafe { core::slice::from_raw_parts_mut(data, len) };
     let Some(mut memory) = GuestMemory::new(data) else {
         return PROGRAM_STACK;
@@ -121,6 +124,7 @@ pub unsafe extern "C" fn idt3_rs_vm_run(
     answer: *const Word,
     exit: *mut VmExit,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_VM_RUN);
     let (program, activation) = unsafe { (&*program, &mut *activation) };
     let data = unsafe { core::slice::from_raw_parts_mut(data, len) };
     let Some(mut memory) = GuestMemory::new(data) else {

@@ -14,6 +14,7 @@ pub unsafe extern "C" fn idt3_rs_projection_sides(
     z_proj: f32,
     stereo: f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PROJECTION_SIDES);
     let m = unsafe { &mut *matrix.cast::<[f32; 16]>() };
     set_sides(
         m,
@@ -42,6 +43,7 @@ pub unsafe extern "C" fn idt3_rs_projection_depth(
     axis: *const f32,
     origin: *const f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PROJECTION_DEPTH);
     let m = unsafe { &mut *matrix.cast::<[f32; 16]>() };
     let portal = (!portal.is_null()).then(|| unsafe {
         let plane = *portal.cast::<[f32; 4]>();
@@ -69,6 +71,7 @@ pub unsafe extern "C" fn idt3_rs_projection_box(
     matrix: *mut f32,
     planes: *mut f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PROJECTION_BOX);
     let view = unsafe {
         render::through_box(
             *bounds.cast::<[[f32; 3]; 2]>(),

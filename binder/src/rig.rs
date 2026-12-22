@@ -17,6 +17,7 @@ const _: () = assert!(size_of::<Placement>() == 48 && offset_of!(Placement, axes
 
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_rs_rigs_new() -> *mut Rigs {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_RIGS_NEW);
     Box::into_raw(Box::new(Rigs(Vec::new())))
 }
 
@@ -24,6 +25,7 @@ pub extern "C" fn idt3_rs_rigs_new() -> *mut Rigs {
 /// `rigs` is from `idt3_rs_rigs_new` and not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_rigs_free(rigs: *mut Rigs) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_RIGS_FREE);
     drop(unsafe { Box::from_raw(rigs) });
 }
 
@@ -33,6 +35,7 @@ pub unsafe extern "C" fn idt3_rs_rigs_free(rigs: *mut Rigs) {
 /// `rigs` is live and `file` has `length` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_rigs_add(rigs: *mut Rigs, file: *const u8, length: usize) -> u32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_RIGS_ADD);
     let (Rigs(rigs), file) = unsafe { (&mut *rigs, slice::from_raw_parts(file, length)) };
     let Ok(model) = Model::open(file) else {
         return 0;
@@ -58,6 +61,7 @@ pub unsafe extern "C" fn idt3_rs_rig_bounds(
     mins: *mut Vec3,
     maxs: *mut Vec3,
 ) -> bool {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_RIG_BOUNDS);
     let Some([low, high]) = unsafe { &*rigs }.get(number).map(Rig::bounds) else {
         return false;
     };
@@ -83,6 +87,7 @@ pub unsafe extern "C" fn idt3_rs_rig_place(
     part: f32,
     place: *mut Placement,
 ) -> bool {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_RIG_PLACE);
     let found = unsafe { &*rigs }.get(number).and_then(|rig| {
         let tag = unsafe { CStr::from_ptr(tag) };
         rig.place(tag.to_bytes(), [from, to], part)
