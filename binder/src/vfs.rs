@@ -69,8 +69,14 @@ impl From<Request> for Part {
 impl Found {
     /// The code for C, and the details.
     fn new(candidate: Candidate, next: usize) -> (i32, Self) {
-        let nothing =
-            Extent { header: 0, name_length: 0, method: 0, crc: 0, packed_size: 0, size: 0 };
+        let nothing = Extent {
+            header: 0,
+            name_length: 0,
+            method: 0,
+            crc: 0,
+            packed_size: 0,
+            size: 0,
+        };
         let (kind, mount, extent) = match candidate {
             Candidate::Packed(mount, extent) => (PACKED, mount, extent),
             Candidate::Directory(mount) => (DIRECTORY, mount, nothing),
@@ -102,7 +108,11 @@ impl Found {
 /// # Safety
 /// `data` is readable for `length` bytes, or `length` is 0.
 unsafe fn bytes<'a>(data: *const u8, length: usize) -> &'a [u8] {
-    if length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, length) } }
+    if length == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(data, length) }
+    }
 }
 
 /// Copies text with its terminator.
@@ -120,7 +130,9 @@ unsafe fn give_text(text: &[u8], out: *mut u8, capacity: usize) {
 /// # Safety
 /// `found` is writable.
 unsafe fn give_found(candidate: Option<Candidate>, next: usize, found: *mut Found) -> i32 {
-    let Some(candidate) = candidate else { return NOWHERE };
+    let Some(candidate) = candidate else {
+        return NOWHERE;
+    };
     let (kind, details) = Found::new(candidate, next);
     unsafe { found.write(details) };
     kind
@@ -226,11 +238,21 @@ pub unsafe extern "C" fn idt3_rs_fs_mount_at(
     position: u32,
     info: *mut MountInfo,
 ) -> i32 {
-    let Some(summary) = unsafe { &*fs }.summaries().nth(position as usize) else { return 0 };
+    let Some(summary) = unsafe { &*fs }.summaries().nth(position as usize) else {
+        return 0;
+    };
     let (files, checksum) = summary.pack.unwrap_or_default();
     let is_pack = summary.pack.is_some().into();
     let allowed = summary.allowed.into();
-    unsafe { info.write(MountInfo { mount: summary.id.0, is_pack, files, checksum, allowed }) };
+    unsafe {
+        info.write(MountInfo {
+            mount: summary.id.0,
+            is_pack,
+            files,
+            checksum,
+            allowed,
+        })
+    };
     1
 }
 
@@ -249,7 +271,9 @@ pub unsafe extern "C" fn idt3_rs_fs_find(
     found: *mut Found,
 ) -> i32 {
     let query = query(unsafe { bytes(name, length) }, rules);
-    let next = unsafe { &*fs }.candidates(query).find(|(position, _)| *position >= from as usize);
+    let next = unsafe { &*fs }
+        .candidates(query)
+        .find(|(position, _)| *position >= from as usize);
     let position = next.map_or(0, |(position, _)| position);
     unsafe { give_found(next.map(|(_, candidate)| candidate), position + 1, found) }
 }
@@ -349,20 +373,35 @@ pub unsafe extern "C" fn idt3_rs_file_read(
     length: usize,
     needs: *mut Part,
 ) -> i32 {
-    let out =
-        if length == 0 { &mut [][..] } else { unsafe { core::slice::from_raw_parts_mut(out, length) } };
+    let out = if length == 0 {
+        &mut [][..]
+    } else {
+        unsafe { core::slice::from_raw_parts_mut(out, length) }
+    };
     let (part, result) = match unsafe { (*file).read(out) } {
         Ok(progress) => (progress.needs, progress.written as i32),
         Err(Damaged) => (None, -1),
     };
-    unsafe { needs.write(part.map_or(Part { offset: 0, length: 0 }, Part::from)) };
+    unsafe {
+        needs.write(part.map_or(
+            Part {
+                offset: 0,
+                length: 0,
+            },
+            Part::from,
+        ))
+    };
     result
 }
 
 /// # Safety
 /// `file` as in `idt3_rs_file_read`. `data` is readable for `length` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_file_supply(file: *mut PackedFile, data: *const u8, length: usize) {
+pub unsafe extern "C" fn idt3_rs_file_supply(
+    file: *mut PackedFile,
+    data: *const u8,
+    length: usize,
+) {
     unsafe { (*file).supply(bytes(data, length)) }
 }
 
@@ -403,8 +442,17 @@ pub unsafe extern "C" fn idt3_rs_list_new(
 ) -> *mut Listing {
     let directory = unsafe { bytes(directory, directory_length) };
     let text = unsafe { bytes(text, text_length) };
-    let new = if is_pattern != 0 { Listing::of_pattern } else { Listing::of_directory };
-    Box::into_raw(Box::new(new(directory, text, relative != 0, loose_files != 0)))
+    let new = if is_pattern != 0 {
+        Listing::of_pattern
+    } else {
+        Listing::of_directory
+    };
+    Box::into_raw(Box::new(new(
+        directory,
+        text,
+        relative != 0,
+        loose_files != 0,
+    )))
 }
 
 /// Adds names from packs up to the next directory. 1 if there is one: C adds
@@ -418,7 +466,9 @@ pub unsafe extern "C" fn idt3_rs_fs_list(
     list: *mut Listing,
     mount: *mut u32,
 ) -> i32 {
-    let Some(MountId(next)) = (unsafe { (*fs).collect(&mut *list) }) else { return 0 };
+    let Some(MountId(next)) = (unsafe { (*fs).collect(&mut *list) }) else {
+        return 0;
+    };
     unsafe { mount.write(next) };
     1
 }
@@ -499,8 +549,11 @@ pub unsafe extern "C" fn idt3_rs_fs_set_allowed(
     checksums: *const u32,
     count: usize,
 ) {
-    let checksums: &[u32] =
-        if count == 0 { &[] } else { unsafe { core::slice::from_raw_parts(checksums, count) } };
+    let checksums: &[u32] = if count == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(checksums, count) }
+    };
     unsafe { (*fs).set_allowed(checksums.into()) }
 }
 
@@ -533,7 +586,10 @@ pub unsafe extern "C" fn idt3_rs_fs_set_server_packs(
             checksums
                 .iter()
                 .zip(names)
-                .map(|(&checksum, name)| ServerPack { name: name.into(), checksum }),
+                .map(|(&checksum, name)| ServerPack {
+                    name: name.into(),
+                    checksum,
+                }),
         );
     }
     unsafe { (*fs).set_server_packs(packs) }
@@ -553,7 +609,9 @@ pub unsafe extern "C" fn idt3_rs_fs_server_pack(
     checksum: *mut u32,
 ) -> i32 {
     let fs = unsafe { &*fs };
-    let Some(pack) = fs.server_packs().get(position as usize) else { return 0 };
+    let Some(pack) = fs.server_packs().get(position as usize) else {
+        return 0;
+    };
     unsafe {
         give_text(&pack.name, name, capacity);
         checksum.write(pack.checksum);

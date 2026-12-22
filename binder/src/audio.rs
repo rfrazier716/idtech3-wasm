@@ -88,21 +88,13 @@ pub struct CTapEntry {
 }
 
 // Asserted identically in engine/code/client/snd_rust.h.
-const _: () = assert!(
-    size_of::<CSoundSpec>() == 24 && offset_of!(CSoundSpec, submission_chunk) == 20
-);
-const _: () = assert!(
-    size_of::<CSoundSettings>() == 28 && offset_of!(CSoundSettings, test_sound) == 24
-);
-const _: () = assert!(
-    size_of::<CWavInfo>() == 28 && offset_of!(CWavInfo, resampled_frames) == 24
-);
-const _: () = assert!(
-    size_of::<CMixReport>() == 16 && offset_of!(CMixReport, wrapped_reset) == 12
-);
-const _: () = assert!(
-    size_of::<CTapEntry>() == 40 && offset_of!(CTapEntry, doppler_scale) == 36
-);
+const _: () =
+    assert!(size_of::<CSoundSpec>() == 24 && offset_of!(CSoundSpec, submission_chunk) == 20);
+const _: () =
+    assert!(size_of::<CSoundSettings>() == 28 && offset_of!(CSoundSettings, test_sound) == 24);
+const _: () = assert!(size_of::<CWavInfo>() == 28 && offset_of!(CWavInfo, resampled_frames) == 24);
+const _: () = assert!(size_of::<CMixReport>() == 16 && offset_of!(CMixReport, wrapped_reset) == 12);
+const _: () = assert!(size_of::<CTapEntry>() == 40 && offset_of!(CTapEntry, doppler_scale) == 36);
 
 const ERR_OK: i32 = 0;
 const ERR_NULL_ARG: i32 = 1;
@@ -403,7 +395,10 @@ pub extern "C" fn idt3_rs_snd_install_wav(
         Err(_) => return ERR_INVALID_WAV,
     };
     let meta = wav.meta;
-    match engine.mixer.install_wav_bytes(SoundId(handle as usize), bytes, now_ms) {
+    match engine
+        .mixer
+        .install_wav_bytes(SoundId(handle as usize), bytes, now_ms)
+    {
         Ok(resampled) => {
             if !info_out.is_null() {
                 unsafe {
@@ -588,7 +583,10 @@ pub extern "C" fn idt3_rs_snd_move_entity(
     // SAFETY: Non-null pointer to 3 floats and valid engine.
     let engine = unsafe { &mut *eng };
     let o = unsafe { slice::from_raw_parts(origin, 3) };
-    match engine.mixer.move_entity(entity, SpatialVec([o[0], o[1], o[2]])) {
+    match engine
+        .mixer
+        .move_entity(entity, SpatialVec([o[0], o[1], o[2]]))
+    {
         Ok(()) => ERR_OK,
         Err(e) => map_error(e),
     }
@@ -635,7 +633,14 @@ pub extern "C" fn idt3_rs_snd_push_raw(
     entity: i32,
     settings: *const CSoundSettings,
 ) -> i32 {
-    if eng.is_null() || settings.is_null() || stream < 0 || frames <= 0 || rate <= 0 || width <= 0 || channels <= 0 {
+    if eng.is_null()
+        || settings.is_null()
+        || stream < 0
+        || frames <= 0
+        || rate <= 0
+        || width <= 0
+        || channels <= 0
+    {
         return 0;
     }
     let bytes = if data.is_null() || data_len == 0 {

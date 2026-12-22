@@ -1,6 +1,6 @@
 //! Whether a box or a ball is inside the view, called by `tr_main.c`.
 //! Types mirror `tr_cull_rust.h`. The planes are the view's `cplane_t`.
-use render::{Cull, Frustum, Plane, Pose, Vec3};
+use render::{Cull, Frame, Frustum, Plane, Pose, Stage, Vec3};
 
 /// `cplane_t`
 #[repr(C)]
@@ -17,7 +17,16 @@ pub struct CPose {
     axis: [Vec3; 3],
 }
 
-const _: () = assert!(size_of::<Cplane>() == 20 && size_of::<CPose>() == 48);
+/// `mdvFrame_t`
+#[repr(C)]
+pub struct CFrame {
+    bounds: [Vec3; 2],
+    center: Vec3,
+    radius: f32,
+}
+
+const _: () =
+    assert!(size_of::<Cplane>() == 20 && size_of::<CPose>() == 48 && size_of::<CFrame>() == 40);
 
 fn answer(c: Cull) -> i32 {
     match c {
@@ -31,14 +40,28 @@ fn answer(c: Cull) -> i32 {
 ///
 /// # Safety
 /// `planes` has `count` readable planes.
-unsafe fn with_view<R>(planes: *const Cplane, count: i32, no_cull: i32, f: impl FnOnce(&Frustum) -> R) -> R {
-    let mut copy = [Plane { normal: [0.0; 3], dist: 0.0 }; 5];
+unsafe fn with_view<R>(
+    planes: *const Cplane,
+    count: i32,
+    no_cull: i32,
+    f: impl FnOnce(&Frustum) -> R,
+) -> R {
+    let mut copy = [Plane {
+        normal: [0.0; 3],
+        dist: 0.0,
+    }; 5];
     let n = (count.max(0) as usize).min(5);
     for (i, slot) in copy.iter_mut().enumerate().take(n) {
         let p = unsafe { &*planes.add(i) };
-        *slot = Plane { normal: p.normal, dist: p.dist };
+        *slot = Plane {
+            normal: p.normal,
+            dist: p.dist,
+        };
     }
-    f(&Frustum { planes: &copy[..n], no_cull: no_cull != 0 })
+    f(&Frustum {
+        planes: &copy[..n],
+        no_cull: no_cull != 0,
+    })
 }
 
 /// A box in world space (`no_cull` does not apply).
@@ -46,7 +69,11 @@ unsafe fn with_view<R>(planes: *const Cplane, count: i32, no_cull: i32, f: impl 
 /// # Safety
 /// `planes` has `count` planes, `bounds` has 2 points; all readable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cull_box(planes: *const Cplane, count: i32, bounds: *const [Vec3; 2]) -> i32 {
+pub unsafe extern "C" fn idt3_rs_cull_box(
+    planes: *const Cplane,
+    count: i32,
+    bounds: *const [Vec3; 2],
+) -> i32 {
     answer(unsafe { with_view(planes, count, 0, |f| f.world_box(*bounds)) })
 }
 
@@ -63,7 +90,10 @@ pub unsafe extern "C" fn idt3_rs_cull_local_box(
     bounds: *const [Vec3; 2],
 ) -> i32 {
     let pose = unsafe { &*pose };
-    let pose = Pose { origin: pose.origin, axis: pose.axis };
+    let pose = Pose {
+        origin: pose.origin,
+        axis: pose.axis,
+    };
     answer(unsafe { with_view(planes, count, no_cull, |f| f.local_box(&pose, *bounds)) })
 }
 
@@ -96,6 +126,56 @@ pub unsafe extern "C" fn idt3_rs_cull_local_ball(
     radius: f32,
 ) -> i32 {
     let pose = unsafe { &*pose };
-    let pose = Pose { origin: pose.origin, axis: pose.axis };
-    answer(unsafe { with_view(planes, count, no_cull, |f| f.ball(pose.to_world(*point), radius)) })
+    let pose = Pose {
+        origin: pose.origin,
+        axis: pose.axis,
+    };
+    answer(unsafe {
+        with_view(planes, count, no_cull, |f| {
+            f.ball(pose.to_world(*point), radius)
+        })
+    })
+}
+
+/// A model between two frames. The answer is the cull in bits 0-1 and the
+/// deciding test in bits 2-3 (0 ball, 1 ball clipped then box, 2 box).
+///
+/// # Safety
+/// As `idt3_rs_cull_local_ball`, and `new` and `old` are readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_cull_model(
+    planes: *const Cplane,
+    count: i32,
+    no_cull: i32,
+    pose: *const CPose,
+    new: *const CFrame,
+    old: *const CFrame,
+    same: i32,
+    scaled: i32,
+) -> i32 {
+    let pose = unsafe { &*pose };
+    let pose = Pose {
+        origin: pose.origin,
+        axis: pose.axis,
+    };
+    let frame = |f: *const CFrame| {
+        let f = unsafe { &*f };
+        Frame {
+            bounds: f.bounds,
+            center: f.center,
+            radius: f.radius,
+        }
+    };
+    let (new, old) = (frame(new), frame(old));
+    let (cull, stage) = unsafe {
+        with_view(planes, count, no_cull, |f| {
+            f.model_staged(&pose, &new, &old, same != 0, scaled != 0)
+        })
+    };
+    answer(cull)
+        | match stage {
+            Stage::Ball => 0,
+            Stage::ClippedBall => 4,
+            Stage::Box => 8,
+        }
 }

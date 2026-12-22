@@ -58,12 +58,38 @@ fn code(refusal: Refusal) -> (u32, u32) {
 /// # Safety
 /// `file` has `length` bytes and `found` can be written.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_image_open(format: u32, file: *const u8, length: usize, found: *mut Found) -> u32 {
+pub unsafe extern "C" fn idt3_rs_image_open(
+    format: u32,
+    file: *const u8,
+    length: usize,
+    found: *mut Found,
+) -> u32 {
     let (refusal, result) = match unsafe { open(format, file, length) } {
-        Ok(Picture { width, height, top_down, .. }) => (0, Found { width, height, detail: 0, top_down }),
+        Ok(Picture {
+            width,
+            height,
+            top_down,
+            ..
+        }) => (
+            0,
+            Found {
+                width,
+                height,
+                detail: 0,
+                top_down,
+            },
+        ),
         Err(refusal) => {
             let (refusal, detail) = code(refusal);
-            (refusal, Found { width: 0, height: 0, detail, top_down: false })
+            (
+                refusal,
+                Found {
+                    width: 0,
+                    height: 0,
+                    detail,
+                    top_down: false,
+                },
+            )
         }
     };
     unsafe { found.write(result) };
@@ -76,9 +102,15 @@ pub unsafe extern "C" fn idt3_rs_image_open(format: u32, file: *const u8, length
 /// `idt3_rs_image_open` accepted the same file. `rgba` has four bytes for each
 /// pixel it found, and nothing else refers to them.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_image_decode(format: u32, file: *const u8, length: usize, rgba: *mut u8) -> u32 {
-    let decoded = unsafe { open(format, file, length) }
-        .and_then(|picture| picture.decode(unsafe { slice::from_raw_parts_mut(rgba, picture.size()) }));
+pub unsafe extern "C" fn idt3_rs_image_decode(
+    format: u32,
+    file: *const u8,
+    length: usize,
+    rgba: *mut u8,
+) -> u32 {
+    let decoded = unsafe { open(format, file, length) }.and_then(|picture| {
+        picture.decode(unsafe { slice::from_raw_parts_mut(rgba, picture.size()) })
+    });
     decoded.err().map_or(0, |refusal| code(refusal).0)
 }
 
@@ -126,7 +158,11 @@ fn put(text: &mut [u8; 200], message: Option<jpeg::Message>) {
 /// `file` has `length` bytes for as long as the result is used, and `report`
 /// can be written.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_jpeg_start(file: *const u8, length: usize, report: *mut JpegReport) -> *mut Jpeg {
+pub unsafe extern "C" fn idt3_rs_jpeg_start(
+    file: *const u8,
+    length: usize,
+    report: *mut JpegReport,
+) -> *mut Jpeg {
     let started = jpeg::start(unsafe { slice::from_raw_parts(file, length) });
     let report = unsafe { &mut *report };
     put(&mut report.warning, started.warning);

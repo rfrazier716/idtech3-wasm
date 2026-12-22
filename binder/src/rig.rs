@@ -2,7 +2,7 @@
 //! `engine/code/renderergl2/tr_model_rust.c`. Types mirror `tr_model_rust.h`.
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::ffi::{c_char, CStr};
+use core::ffi::{CStr, c_char};
 use core::mem::offset_of;
 use core::slice;
 
@@ -34,7 +34,9 @@ pub unsafe extern "C" fn idt3_rs_rigs_free(rigs: *mut Rigs) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_rigs_add(rigs: *mut Rigs, file: *const u8, length: usize) -> u32 {
     let (Rigs(rigs), file) = unsafe { (&mut *rigs, slice::from_raw_parts(file, length)) };
-    let Ok(model) = Model::open(file) else { return 0 };
+    let Ok(model) = Model::open(file) else {
+        return 0;
+    };
     rigs.push(Rig::new(&model));
     rigs.len() as u32
 }
@@ -50,8 +52,15 @@ impl Rigs {
 /// # Safety
 /// `rigs` is live, `mins` and `maxs` can be written.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_rig_bounds(rigs: *const Rigs, number: u32, mins: *mut Vec3, maxs: *mut Vec3) -> bool {
-    let Some([low, high]) = unsafe { &*rigs }.get(number).map(Rig::bounds) else { return false };
+pub unsafe extern "C" fn idt3_rs_rig_bounds(
+    rigs: *const Rigs,
+    number: u32,
+    mins: *mut Vec3,
+    maxs: *mut Vec3,
+) -> bool {
+    let Some([low, high]) = unsafe { &*rigs }.get(number).map(Rig::bounds) else {
+        return false;
+    };
     unsafe {
         mins.write(low);
         maxs.write(high);

@@ -103,5 +103,8 @@ pub unsafe extern "C" fn idt3_rs_materials_find(
     length: usize,
 ) -> *const u8 {
     let (materials, name) = unsafe { (&*materials, core::slice::from_raw_parts(name, length)) };
-    materials.library.find(name).map_or(ptr::null(), <[u8]>::as_ptr)
+    materials
+        .library
+        .find(name)
+        .map_or(ptr::null(), <[u8]>::as_ptr)
 }

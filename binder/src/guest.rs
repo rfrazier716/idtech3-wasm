@@ -92,7 +92,9 @@ pub unsafe extern "C" fn idt3_rs_vm_enter(
     args: *const [Word; VMMAIN_ARGS],
 ) -> i32 {
     let data = unsafe { core::slice::from_raw_parts_mut(data, len) };
-    let Some(mut memory) = GuestMemory::new(data) else { return PROGRAM_STACK };
+    let Some(mut memory) = GuestMemory::new(data) else {
+        return PROGRAM_STACK;
+    };
     match Activation::enter(&mut memory, stack_top, unsafe { &*args }) {
         Ok(ready) => {
             unsafe { (*activation).write(ready) };
@@ -121,7 +123,9 @@ pub unsafe extern "C" fn idt3_rs_vm_run(
 ) -> i32 {
     let (program, activation) = unsafe { (&*program, &mut *activation) };
     let data = unsafe { core::slice::from_raw_parts_mut(data, len) };
-    let Some(mut memory) = GuestMemory::new(data) else { return PROGRAM_STACK };
+    let Some(mut memory) = GuestMemory::new(data) else {
+        return PROGRAM_STACK;
+    };
     let answered = match unsafe { answer.as_ref() } {
         Some(&result) => activation.answer(&memory, result),
         None => Ok(()),

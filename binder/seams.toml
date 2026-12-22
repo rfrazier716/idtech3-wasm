@@ -1375,6 +1375,13 @@ pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifet
 removed_by = "6 Renderer, single cutover"
 
 [[seam]]
+symbol = "idt3_rs_cull_model"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_mesh.c (R_CullModel)"]
+pointers = [{ name = "planes, pose and frames", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
 symbol = "idt3_rs_cull_local_ball"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_main.c (R_CullLocalPointAndRadius)"]
