@@ -1686,3 +1686,13 @@ pointers = [
   { name = "distance, depth, eye_t", owner = "C caller (stack of the stage iterator)", lifetime = "call; written, depth only when plane is given" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_coords"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcFogTexCoords)"]
+pointers = [
+  { name = "model, origin, axes, eye, view origin and forward, plane", owner = "C caller (backEnd.or, viewParms.or, fog_t)", lifetime = "call; read only; plane null for a fog without a surface" },
+  { name = "xyz, st", owner = "C caller (tess.xyz, texcoord array of the caller)", lifetime = "call; xyz read, st written, count entries each" },
+]
+removed_by = "6 Renderer, single cutover"

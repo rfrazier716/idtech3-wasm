@@ -45,3 +45,47 @@ pub unsafe extern "C" fn idt3_rs_fog_values(
         *eye_t = v.eye_t;
     }
 }
+
+/// Writes the fog's (s, t) for `count` points (`xyz`: 4 floats each, the fourth
+/// unused) into `st` (2 floats each); `plane` is null for a fog without a surface.
+///
+/// # Safety
+/// As `idt3_rs_fog_values` for the placement; `xyz` has `4 * count` readable
+/// floats, `st` room for `2 * count`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_fog_coords(
+    model: *const f32,
+    origin: *const f32,
+    axes: *const f32,
+    eye: *const f32,
+    view_origin: *const f32,
+    view_forward: *const f32,
+    scale: f32,
+    plane: *const f32,
+    xyz: *const f32,
+    count: i32,
+    st: *mut f32,
+) {
+    let count = usize::try_from(count).unwrap_or(0);
+    let at = unsafe {
+        FogSpot {
+            model: *model.cast::<[f32; 16]>(),
+            origin: *origin.cast::<[f32; 3]>(),
+            axes: *axes.cast::<[[f32; 3]; 3]>(),
+            eye: *eye.cast::<[f32; 3]>(),
+            view_origin: *view_origin.cast::<[f32; 3]>(),
+            view_forward: *view_forward.cast::<[f32; 3]>(),
+        }
+    };
+    let fog = Fog {
+        scale,
+        plane: (!plane.is_null()).then(|| unsafe { *plane.cast::<[f32; 4]>() }),
+    };
+    let (points, out) = unsafe {
+        (
+            core::slice::from_raw_parts(xyz.cast::<[f32; 4]>(), count),
+            core::slice::from_raw_parts_mut(st.cast::<[f32; 2]>(), count),
+        )
+    };
+    fog.coords(&at, points, out);
+}
