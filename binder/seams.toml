@@ -1614,3 +1614,23 @@ pointers = [
     { name = "indexes", owner = "C (srfBspSurface_t indexes, indexCount glIndex_t)", lifetime = "call" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_stamp"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_AddQuadStampExt)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: tess columns offset to tess.numVertexes/numIndexes; tangent and lightdir null)", lifetime = "call" },
+    { name = "quad", owner = "C (idt3_quad_t on the stack)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_fan"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfacePolychain)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: tess columns offset to tess.numVertexes/numIndexes; normal, tangent, lightmap and lightdir null)", lifetime = "call" },
+    { name = "corners", owner = "C (srfPoly_t verts, count polyVert_t)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"

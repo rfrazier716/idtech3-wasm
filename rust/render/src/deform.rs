@@ -164,7 +164,7 @@ fn fast_inverse_root(number: f32) -> f32 {
 /// (zero itself goes down by a half and truncates back to zero). The
 /// conversion goes through a 32-bit integer and keeps the low 16 bits, as C
 /// does, so 32768 and above wrap to negative.
-fn pack(v: f32) -> i16 {
+pub(crate) fn pack(v: f32) -> i16 {
     let rounded = v * 32767.0 + if v > 0.0 { 0.5 } else { -0.5 };
     rounded as i32 as i16
 }

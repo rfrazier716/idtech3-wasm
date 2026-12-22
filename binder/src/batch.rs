@@ -1,7 +1,7 @@
 //! Surface batching, called by `engine/code/renderergl2/tr_surface.c`
-//! (RB_SurfaceVertsAndIndexes).
+//! (RB_SurfaceVertsAndIndexes, RB_AddQuadStampExt, RB_SurfacePolychain).
 use render::material::compile::VertexNeeds;
-use render::{Batch, SurfaceVertex};
+use render::{Batch, PolyVertex, Quad, SurfaceVertex};
 
 /// Where the draw batch's free tail starts, one pointer per column, each
 /// already offset to the batch's current vertex (or index) count.
@@ -38,6 +38,17 @@ pub unsafe extern "C" fn idt3_rs_batch_gather(
     let n = count.max(0) as usize;
     let m = index_count.max(0) as usize;
     let t = unsafe { &*tail };
+    let mut batch = unsafe { tail_batch(t, first, n, m) };
+    let (verts, indexes) = unsafe { (read(verts, n), read(indexes, m)) };
+    batch.gather(VertexNeeds::from_bits(attribs), verts, indexes);
+}
+
+/// Builds the batch over the free tail: `n` vertices and `m` indexes.
+///
+/// # Safety
+/// As for `idt3_rs_batch_gather`: every column of `t` has `n` (indexes: `m`)
+/// writable entries and nothing overlaps.
+unsafe fn tail_batch<'a>(t: &BatchTail, first: i32, n: usize, m: usize) -> Batch<'a> {
     // An empty column may come with a dangling pointer: do not touch it.
     unsafe fn column<'a, T>(p: *mut T, len: usize) -> &'a mut [T] {
         if len == 0 || p.is_null() {
@@ -46,14 +57,7 @@ pub unsafe extern "C" fn idt3_rs_batch_gather(
             unsafe { core::slice::from_raw_parts_mut(p, len) }
         }
     }
-    unsafe fn read<'a, T>(p: *const T, len: usize) -> &'a [T] {
-        if len == 0 || p.is_null() {
-            &[]
-        } else {
-            unsafe { core::slice::from_raw_parts(p, len) }
-        }
-    }
-    let mut batch = unsafe {
+    unsafe {
         Batch {
             first: first as u32,
             indexes: column(t.indexes, m),
@@ -65,7 +69,57 @@ pub unsafe extern "C" fn idt3_rs_batch_gather(
             colors: column(t.color, n),
             light_directions: column(t.lightdir, n),
         }
-    };
-    let (verts, indexes) = unsafe { (read(verts, n), read(indexes, m)) };
-    batch.gather(VertexNeeds::from_bits(attribs), verts, indexes);
+    }
+}
+
+/// Appends a flat quad to the batch at vertex `first`: four vertices (position,
+/// normal, both picture columns, color) and six indexes.
+///
+/// # Safety
+/// `tail` points at a `BatchTail` whose `indexes` has 6 writable entries and
+/// whose xyz, normal, st, lightmap and color columns have 4 each (tangent and
+/// light direction may be null); `quad` is readable; nothing overlaps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_batch_stamp(
+    tail: *const BatchTail,
+    first: i32,
+    quad: *const Quad,
+) {
+    let (t, quad) = unsafe { (&*tail, &*quad) };
+    unsafe { tail_batch(t, first, 4, 6) }.stamp(quad);
+}
+
+/// Appends a game polygon of `count` corners to the batch at vertex `first`
+/// as a fan: `count` vertices (position, picture coordinates, color) and
+/// `3 * (count - 2)` indexes when `count` is at least 3.
+///
+/// # Safety
+/// `tail` points at a `BatchTail` whose xyz, st and color columns have
+/// `count` writable entries, and `indexes` `3 * (count - 2)` when positive
+/// (the other columns may be null); `corners` has `count` readable entries;
+/// nothing overlaps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_batch_fan(
+    tail: *const BatchTail,
+    first: i32,
+    corners: *const PolyVertex,
+    count: i32,
+) {
+    let n = count.max(0) as usize;
+    let t = unsafe { &*tail };
+    let corners = unsafe { read(corners, n) };
+    unsafe { tail_batch(t, first, n, 3 * n.saturating_sub(2)) }.fan(corners);
+}
+
+/// `len` readable entries at `p`; an empty run may come with a dangling
+/// pointer and is not touched.
+///
+/// # Safety
+/// When `len` is positive and `p` not null, `p` has `len` readable entries.
+unsafe fn read<'a, T>(p: *const T, len: usize) -> &'a [T] {
+    if len == 0 || p.is_null() {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(p, len) }
+    }
 }
