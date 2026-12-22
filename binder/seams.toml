@@ -1999,3 +1999,39 @@ direction = "rust-to-c"
 callers = ["binder/src/brightness.rs (idt3_rs_brightness_new, the r_gamma curve)"]
 pointers = []
 removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_halver_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (Halve, on the first halving)"]
+pointers = [
+  { name = "returned halver", owner = "Rust; C keeps it opaque in tr_image.c (s_halver)", lifetime = "process; never freed" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_halver_halve"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_MipMapsRGB, R_MipMapNormalHeight, from RawImage_ScaleToPower2 and RawImage_UploadTexture)"]
+pointers = [
+  { name = "halver", owner = "Rust; C keeps it opaque in tr_image.c", lifetime = "process" },
+  { name = "rgba", owner = "C caller (picture being sized or mipmapped)", lifetime = "call; 4 * width * height bytes rewritten in place" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_picture_stretch"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (ResampleTexture, from RawImage_ScaleToPower2)"]
+pointers = [
+  { name = "from", owner = "C caller (loaded picture)", lifetime = "call; 4 * fromWidth * fromHeight bytes read" },
+  { name = "to", owner = "C caller (hunk temp buffer)", lifetime = "call; 4 * toWidth * toHeight bytes written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "powf"
+direction = "rust-to-c"
+callers = ["binder/src/shrink.rs (render::Halver, the light curve of colour halving)"]
+pointers = []
+removed_by = "9 Emscripten removal"

@@ -346,8 +346,33 @@ If a larger shrinking is needed, use the mipmap function
 before or after.
 ================
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_SHRINK ) // idtech3-wasm
+// Picture sizes before upload (stretching to power-of-two sides, halving for r_picmip, the
+// texture size limit and CPU-made mip levels) are rust/render's (render::stretch and
+// render::Halver, binder/src/shrink.rs). The C stays as the reference (IDT3_C_SHRINK,
+// harness/checks/picture-shrink).
+typedef struct idt3_halver_s idt3_halver_t;
+idt3_halver_t *idt3_rs_halver_new( void );
+void idt3_rs_halver_halve( const idt3_halver_t *halver, unsigned char *rgba, int width, int height, int content );
+void idt3_rs_picture_stretch( const unsigned char *from, int fromWidth, int fromHeight, unsigned char *to, int toWidth, int toHeight );
+static idt3_halver_t *s_halver;
+
+static void AskRustToHalve( byte *rgba, int width, int height, int content ) {
+	if ( !s_halver ) {
+		s_halver = idt3_rs_halver_new();
+	}
+	idt3_rs_halver_halve( s_halver, rgba, width, height, content );
+}
+#endif
+
 static void ResampleTexture( byte *in, int inwidth, int inheight, byte *out,  
 							int outwidth, int outheight ) {
+#if defined( __wasm__ ) && !defined( IDT3_C_SHRINK ) // idtech3-wasm
+	if (outwidth>2048)
+		ri.Error(ERR_DROP, "ResampleTexture: max width");
+	idt3_rs_picture_stretch( in, inwidth, inheight, out, outwidth, outheight );
+}
+#else
 	int		i, j;
 	byte	*inrow, *inrow2;
 	int		frac, fracstep;
@@ -385,6 +410,7 @@ static void ResampleTexture( byte *in, int inwidth, int inheight, byte *out,
 		}
 	}
 }
+#endif
 
 static void RGBAtoYCoCgA(const byte *in, byte *out, int width, int height)
 {
@@ -1334,6 +1360,10 @@ Colors are gamma correct
 */
 static void R_MipMapsRGB( byte *in, int inWidth, int inHeight)
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_SHRINK ) // idtech3-wasm
+	AskRustToHalve( in, inWidth, inHeight, 0 );
+}
+#else
 	int x, y, c, stride;
 	const byte *in2;
 	float total;
@@ -1380,10 +1410,18 @@ static void R_MipMapsRGB( byte *in, int inWidth, int inHeight)
 		}
 	}
 }
+#endif
 
 
 static void R_MipMapNormalHeight (const byte *in, byte *out, int width, int height, qboolean swizzle)
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_SHRINK ) // idtech3-wasm
+	if ( out != in ) {
+		Com_Memcpy( out, in, width * height * 4 );
+	}
+	AskRustToHalve( out, width, height, swizzle ? 2 : 1 );
+}
+#else
 	int		i, j;
 	int		row;
 	int sx = swizzle ? 3 : 0;
@@ -1431,6 +1469,7 @@ static void R_MipMapNormalHeight (const byte *in, byte *out, int width, int heig
 		}
 	}
 }
+#endif
 
 
 /*
