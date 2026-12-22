@@ -37,22 +37,29 @@ count, 10), `--override-limits` (see "Limits"). `resume` accepts the same evalua
 `loop/config.json` (agents, prices, limits, timeouts,
 demo/seed/samples, merge push).
 
-## Pipelined mode
+## Pipeline mode
 
-`pipeline` runs single-lane (`pipeline.depth` 1): agent lane (one
-golden worktree `loop/.worktrees/agent`, strictly reset to the
-attempt branch and verified clean before spawn; gitignored
-build/dist/target caches carry over, `CARGO_TARGET_DIR` is shared
-across attempts) -> eval lane (FIFO, persistent detached worktree,
-strictly reset per candidate, unchanged gate) -> merge/finalize
-lane (serialized, creation order). Depth above 1 restores
-per-attempt agent worktrees and speculation. Slice claims
-in the DB and in the prompt, eval failure spawns a rescue job (in the
-DB `jobs` table, so a restart cannot strand it),
-main-moved overlap rebases and re-runs the full gate, disjoint
-main-moved merges directly. Design, semantics, and recovery:
-`loop/pipeline-design.md`. Serial `run-once` and `pipeline` refuse
-to run while the other's lock is live.
+`pipeline` runs single-lane (`pipeline.depth` 1) with no agent
+worktree: the attempt branch is checked out in the primary tree,
+strictly reset and verified clean before spawn (gitignored
+build/dist caches carry over, `CARGO_TARGET_DIR` is shared across
+lanes), the agent works there, the eval lane gates that same
+checkout, and the merge/finalize lane commits the summary and
+merges to main there, serialized by one primary-tree lock. The
+only second tree is `loop/.worktrees/main`, a pinned detached
+main checkout for sweeps and progress measurement, which overlap
+the agent. Gate code/tolerances come from the baseline commit's
+git objects (`loop/.gate/trusted`), never the candidate tree.
+Depth above 1 is clamped to 1: speculation needed per-attempt
+agent worktrees, and that model is retired. Slice claims in the
+DB and in the prompt, eval failure spawns a rescue job (in the
+DB `jobs` table, so a restart cannot strand it), main-moved
+overlap rebases and re-runs the full gate, disjoint main-moved
+merges directly. `touch loop/.pipeline-pause` drains: in-flight
+work finishes, nothing new launches; remove it to resume.
+Design, semantics, and recovery: `loop/pipeline-design.md`.
+Serial `run-once` and `pipeline` refuse to run while the other's
+lock is live.
 
 ## Agents and models
 
@@ -276,7 +283,8 @@ Then, in order, stop at first failure, every step recorded in the DB:
    scenes, synthvm; see `harness/corpus/README.md`), each compared
    with its **t0 golden**: recorded once from the frozen all-C engine
    pinned in `loop/reference.json`, cached in gitignored
-   `loop/.gate-cache/` (shared by all worktrees), sha256 pinned in
+   `loop/.gate-cache/` (shared by the primary and pinned-main
+   trees), sha256 pinned in
    the committed `harness/corpus/goldens.lock`.
    `evaluation.corpus_slots` (2) sessions at a time, longest first
    (last wall times in `loop/.gate-cache/corpus-times.json`), no new

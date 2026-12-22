@@ -19,6 +19,7 @@ loop/.gate/
 loop/.regress/
 loop/.worktrees/
 loop/.pipeline.lock
+loop/.pipeline-pause
 loop/progress.csv
 loop/progress.svg
 
