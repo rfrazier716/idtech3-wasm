@@ -190,7 +190,7 @@ qboolean R_CalcTangentVectors(srfVert_t * dv[3])
 }
 
 
-#ifdef IDT3_C_CULL // idtech3-wasm: reference only; rust/render answers these (tr_cull_rust.h)
+#if defined( IDT3_C_CULL ) || defined( IDT3_C_WORLD ) // idtech3-wasm: reference only; rust/render answers these (tr_cull_rust.h); the all-C world oracles build with IDT3_C_WORLD
 /*
 =================
 R_CullLocalBox
@@ -424,7 +424,7 @@ int R_CullPointAndRadiusEx( const vec3_t pt, float radius, const cplane_t* frust
 int R_CullPointAndRadius( const vec3_t pt, float radius ) {
 	return R_CullPointAndRadiusEx( pt, radius, tr.viewParms.frustum, ViewPlanes() );
 }
-#endif // IDT3_C_CULL
+#endif // IDT3_C_CULL || IDT3_C_WORLD
 
 /*
 =================
