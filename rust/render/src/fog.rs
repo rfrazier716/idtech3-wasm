@@ -144,3 +144,115 @@ impl Density<'_> {
         }
     }
 }
+
+/// What is asked to be inside a fog volume: a ball (sprites and models) or the
+/// box around a polygon. The two are tested differently: a ball only grazing a
+/// volume's side is outside it, a polygon's box touching it is inside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Extent {
+    Ball { center: Vec3, radius: f32 },
+    Span { low: Vec3, high: Vec3 },
+}
+
+impl Extent {
+    /// The ball around a model frame's box `[low, high]`, the frame placed at
+    /// `origin`: centered half way, as wide as half the diagonal.
+    pub fn ball_around(origin: Vec3, frame: [Vec3; 2], sqrt: impl Fn(f32) -> f32) -> Extent {
+        let [low, high] = frame;
+        let diagonal: Vec3 = core::array::from_fn(|j| high[j] - low[j]);
+        let center = core::array::from_fn(|j| origin[j] + (low[j] + 0.5 * diagonal[j]));
+        Extent::Ball {
+            center,
+            radius: 0.5 * sqrt(dot(diagonal, diagonal)),
+        }
+    }
+
+    /// The box around a polygon's corners; None without corners. A NaN never
+    /// widens the box (no comparison with it holds).
+    pub fn span_of(mut corners: impl Iterator<Item = Vec3>) -> Option<Extent> {
+        let first = corners.next()?;
+        let (low, high) = corners.fold((first, first), |(mut low, mut high), p| {
+            for j in 0..3 {
+                if p[j] < low[j] {
+                    low[j] = p[j];
+                }
+                if p[j] > high[j] {
+                    high[j] = p[j];
+                }
+            }
+            (low, high)
+        });
+        Some(Extent::Span { low, high })
+    }
+
+    /// Whether the volume `[low, high]` holds it. Written as the exclusions the
+    /// renderer tests, so a NaN ball is held by any volume and a NaN box by none.
+    fn inside(&self, volume: &[Vec3; 2]) -> bool {
+        let [v_low, v_high] = volume;
+        match *self {
+            Extent::Ball { center, radius } => (0..3).all(|j| {
+                not_at_or_past(center[j] - radius, v_high[j])
+                    && not_at_or_past(v_low[j], center[j] + radius)
+            }),
+            Extent::Span { low, high } => {
+                (0..3).all(|j| high[j] >= v_low[j] && low[j] <= v_high[j])
+            }
+        }
+    }
+}
+
+/// `a` is not at or past `b`; NaN on either side is never at or past (the
+/// renderer's exclusion tests then fail, and the ball counts as inside).
+fn not_at_or_past(a: f32, b: f32) -> bool {
+    !matches!(
+        a.partial_cmp(&b),
+        Some(core::cmp::Ordering::Greater | core::cmp::Ordering::Equal)
+    )
+}
+
+/// Which fog volume holds `extent`: the number of the first of `volumes` that
+/// does, counting from 1, or 0 for none. The order of the map's fogs decides
+/// where volumes overlap.
+pub fn fog_holding(volumes: impl IntoIterator<Item = [Vec3; 2]>, extent: &Extent) -> usize {
+    volumes
+        .into_iter()
+        .position(|v| extent.inside(&v))
+        .map_or(0, |i| i + 1)
+}
+
+#[cfg(test)]
+mod holding_tests {
+    use super::*;
+
+    const UNIT: [Vec3; 2] = [[0.0; 3], [10.0; 3]];
+
+    #[test]
+    fn ball_grazing_is_outside_box_touching_is_inside() {
+        let ball = Extent::Ball {
+            center: [15.0, 5.0, 5.0],
+            radius: 5.0,
+        };
+        assert_eq!(fog_holding([UNIT], &ball), 0);
+        let span = Extent::Span {
+            low: [10.0, 5.0, 5.0],
+            high: [12.0, 6.0, 6.0],
+        };
+        assert_eq!(fog_holding([UNIT], &span), 1);
+    }
+
+    #[test]
+    fn first_volume_wins_and_nan_ball_is_held() {
+        let far = [[100.0; 3], [200.0; 3]];
+        let ball = Extent::Ball {
+            center: [5.0; 3],
+            radius: 1.0,
+        };
+        assert_eq!(fog_holding([far, UNIT, UNIT], &ball), 2);
+        let nan = Extent::Ball {
+            center: [f32::NAN; 3],
+            radius: 1.0,
+        };
+        assert_eq!(fog_holding([far], &nan), 1);
+        assert_eq!(Extent::span_of(core::iter::empty()), None);
+    }
+}

@@ -1874,7 +1874,7 @@ removed_by = "6 Renderer, single cutover"
 [[seam]]
 symbol = "sqrtf"
 direction = "rust-to-c"
-callers = ["binder/src/farclip.rs (idt3_rs_far_clip)"]
+callers = ["binder/src/farclip.rs (idt3_rs_far_clip)", "binder/src/fog.rs (idt3_rs_fog_holding_frame)"]
 pointers = []
 removed_by = "9 Emscripten removal"
 
@@ -1895,5 +1895,35 @@ callers = ["engine/code/renderergl2/tr_main.c (R_MirrorViewBySurface)"]
 pointers = [
   { name = "eye, surface, camera", owner = "C caller (view parms, portal orientations)", lifetime = "call; read only, 12 floats each" },
   { name = "origin, axes, plane", owner = "C caller (new view parms)", lifetime = "call; 3, 9 and 4 floats written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_holding_ball"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_SpriteFogNum)", "engine/code/renderergl2/tr_mesh.c (R_ComputeFogNum)", "engine/code/renderergl2/tr_animation.c (R_MDRComputeFogNum)"]
+pointers = [
+  { name = "center", owner = "C caller (entity or stack)", lifetime = "call; read only, 3 floats" },
+  { name = "first", owner = "C renderer (tr.world->fogs[1].bounds, hunk)", lifetime = "call; read only, 6 floats every stride floats, count times" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_holding_frame"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_iqm.c (R_ComputeIQMFogNum)"]
+pointers = [
+  { name = "origin, frame", owner = "C caller (entity; IQM frame bounds or a stack default)", lifetime = "call; read only, 3 and 6 floats" },
+  { name = "first", owner = "C renderer (tr.world->fogs[1].bounds, hunk)", lifetime = "call; read only, 6 floats every stride floats, count times" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_holding_poly"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_scene.c (RE_AddPolyToScene)"]
+pointers = [
+  { name = "xyz", owner = "C renderer (backEndData->polyVerts)", lifetime = "call; read only, 3 floats every cornerStride floats, corners times" },
+  { name = "first", owner = "C renderer (tr.world->fogs[1].bounds, hunk)", lifetime = "call; read only, 6 floats every stride floats, count times" },
 ]
 removed_by = "6 Renderer, single cutover"

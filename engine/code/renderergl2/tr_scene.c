@@ -165,6 +165,11 @@ void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts
 		else if ( tr.world->numfogs == 1 ) {
 			fogIndex = 0;
 		} else {
+#if defined( __wasm__ ) && !defined( IDT3_C_FOGNUM ) // idtech3-wasm
+			(void)i; (void)fog; (void)bounds;
+			fogIndex = idt3_rs_fog_holding_poly( poly->verts[0].xyz, poly->numVerts,
+				(int)( sizeof( polyVert_t ) / sizeof( float ) ), IDT3_FOG_VOLUMES );
+#else
 			// find which fog volume the poly is in
 			VectorCopy( poly->verts[0].xyz, bounds[0] );
 			VectorCopy( poly->verts[0].xyz, bounds[1] );
@@ -185,6 +190,7 @@ void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts
 			if ( fogIndex == tr.world->numfogs ) {
 				fogIndex = 0;
 			}
+#endif
 		}
 		poly->fogIndex = fogIndex;
 	}

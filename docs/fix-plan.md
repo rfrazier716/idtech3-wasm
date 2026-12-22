@@ -1205,3 +1205,11 @@ portal or mirror (`R_MirrorPoint`/`R_MirrorVector` as used by `R_MirrorViewBySur
 through `idt3_rs_portal_carry` (`binder/src/portal.rs`). The C body stays under `IDT3_C_MIRROR`.
 Check [harness/checks/portal-carry/](../harness/checks/portal-carry/README.md): 200,000 views
 bit for bit, 0 differences; a stub library and 8 faults caught.
+
+Fog holding (attempt `2026-12-22-claude-opus-c145ed`): which fog volume of the map a sprite, an
+MD3/MDR/IQM frame or a scene polygon is in (`R_SpriteFogNum`, `R_ComputeFogNum`,
+`R_MDRComputeFogNum`, `R_ComputeIQMFogNum`, the fog part of `RE_AddPolyToScene`) is answered by
+`render::fog_holding` with one `Extent` (a ball, or a polygon's box) through
+`idt3_rs_fog_holding_ball/frame/poly` (`binder/src/fog.rs`). The C loops stay under
+`IDT3_C_FOGNUM`. Check [harness/checks/fog-holding/](../harness/checks/fog-holding/README.md):
+200,000 cases, 0 differences; a stub library and 8 faults caught.

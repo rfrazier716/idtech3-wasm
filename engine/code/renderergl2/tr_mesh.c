@@ -317,6 +317,10 @@ int R_ComputeFogNum( mdvModel_t *model, trRefEntity_t *ent ) {
 	// FIXME: non-normalized axis issues
 	mdvFrame = model->frames + ent->e.frame;
 	VectorAdd( ent->e.origin, mdvFrame->localOrigin, localOrigin );
+#if defined( __wasm__ ) && !defined( IDT3_C_FOGNUM ) // idtech3-wasm
+	(void)i; (void)j; (void)fog;
+	return idt3_rs_fog_holding_ball( localOrigin, mdvFrame->radius, IDT3_FOG_VOLUMES );
+#endif
 	for ( i = 1 ; i < tr.world->numfogs ; i++ ) {
 		fog = &tr.world->fogs[i];
 		for ( j = 0 ; j < 3 ; j++ ) {

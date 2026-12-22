@@ -2211,6 +2211,16 @@ MARKERS, POLYGON PROJECTION ON WORLD POLYGONS
 */
 
 void R_LoadMarkSurfaces( const void *map, long length ); // idtech3-wasm
+
+#if defined( __wasm__ ) && !defined( IDT3_C_FOGNUM )
+// idtech3-wasm: which fog volume holds a sprite, a model frame or a polygon is
+// rust/render's (binder/src/fog.rs); the C loops stay as the reference
+// (IDT3_C_FOGNUM, harness/checks/fog-holding). Returns 1.. for tr.world->fogs[1..], 0 for none.
+int idt3_rs_fog_holding_ball( const float *center, float radius, const float *first, int count, int stride );
+int idt3_rs_fog_holding_frame( const float *origin, const float *frame, const float *first, int count, int stride );
+int idt3_rs_fog_holding_poly( const float *xyz, int corners, int cornerStride, const float *first, int count, int stride );
+#define IDT3_FOG_VOLUMES &tr.world->fogs[1].bounds[0][0], tr.world->numfogs - 1, (int)( sizeof( fog_t ) / sizeof( float ) )
+#endif
 int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projection,
 				   int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer );
 

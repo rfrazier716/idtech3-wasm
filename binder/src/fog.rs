@@ -118,3 +118,91 @@ pub unsafe extern "C" fn idt3_rs_fog_fade(
     };
     render::Density(table).fade(st, colors);
 }
+
+/// The map's fog volumes as the renderer keeps them: `count` boxes (low and high
+/// corner, 6 floats), one every `stride` floats from `first`.
+///
+/// # Safety
+/// For `count` > 0, `first + i * stride` has 6 readable floats for each `i`
+/// below `count`.
+unsafe fn volumes(
+    first: *const f32,
+    count: i32,
+    stride: i32,
+) -> impl Iterator<Item = [[f32; 3]; 2]> {
+    let count = usize::try_from(count).unwrap_or(0);
+    let stride = usize::try_from(stride).unwrap_or(0);
+    (0..count).map(move |i| unsafe { *first.add(i * stride).cast::<[[f32; 3]; 2]>() })
+}
+
+/// Which fog volume holds the ball at `center`: 1 for the first volume given,
+/// 0 for none. Called for sprites and MD3/MDR frames.
+///
+/// # Safety
+/// `center` has 3 readable floats; the volumes as for `volumes`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_fog_holding_ball(
+    center: *const f32,
+    radius: f32,
+    first: *const f32,
+    count: i32,
+    stride: i32,
+) -> i32 {
+    let ball = render::Extent::Ball {
+        center: unsafe { *center.cast::<[f32; 3]>() },
+        radius,
+    };
+    render::fog_holding(unsafe { volumes(first, count, stride) }, &ball) as i32
+}
+
+/// Which fog volume holds the ball around a model frame's box (`frame`: low
+/// and high corner, 6 floats) placed at `origin`. Called for IQM frames.
+///
+/// # Safety
+/// `origin` has 3 readable floats, `frame` 6; the volumes as for `volumes`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_fog_holding_frame(
+    origin: *const f32,
+    frame: *const f32,
+    first: *const f32,
+    count: i32,
+    stride: i32,
+) -> i32 {
+    let ball = unsafe {
+        render::Extent::ball_around(
+            *origin.cast::<[f32; 3]>(),
+            *frame.cast::<[[f32; 3]; 2]>(),
+            |x| sqrtf(x),
+        )
+    };
+    render::fog_holding(unsafe { volumes(first, count, stride) }, &ball) as i32
+}
+
+/// Which fog volume holds the box around a polygon's `corners` points (3 floats
+/// each, one every `corner_stride` floats from `xyz`); 0 without corners.
+///
+/// # Safety
+/// `xyz + i * corner_stride` has 3 readable floats for each `i` below
+/// `corners`; the volumes as for `volumes`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_fog_holding_poly(
+    xyz: *const f32,
+    corners: i32,
+    corner_stride: i32,
+    first: *const f32,
+    count: i32,
+    stride: i32,
+) -> i32 {
+    let n = usize::try_from(corners).unwrap_or(0);
+    let step = usize::try_from(corner_stride).unwrap_or(0);
+    let points = (0..n).map(|i| unsafe { *xyz.add(i * step).cast::<[f32; 3]>() });
+    render::Extent::span_of(points).map_or(0, |span| {
+        render::fog_holding(unsafe { volumes(first, count, stride) }, &span) as i32
+    })
+}
+
+unsafe extern "C" {
+    // The platform's (musl in the product); VectorLength roots in double and
+    // stores in single, which is sqrtf.
+    safe fn sqrtf(x: f32) -> f32;
+}
