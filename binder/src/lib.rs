@@ -30,6 +30,7 @@ mod sprite;
 mod tangent;
 mod tokens;
 mod vfs;
+mod viewpoint;
 
 // Unwinding would run through C frames.
 #[cfg(not(panic = "abort"))]

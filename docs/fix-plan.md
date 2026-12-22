@@ -1170,3 +1170,10 @@ sprites. The C body stays under `IDT3_C_PLACEMENT`. Check
 [harness/checks/entity-placement/](../harness/checks/entity-placement/README.md):
 200,000 cases bit for bit, 0 differences; a library that places everything at the
 origin and 10 faults caught. Renderer scenes: 55 of 55 match.
+
+View matrix (attempt `2026-12-22-claude-sonnet-1a514b`): `R_RotateForViewer` (`tr_main.c`,
+the camera's modelview matrix, run for every view) is answered by `render::Camera::world_to_eye`
+through `idt3_rs_view_matrix` (`binder/src/viewpoint.rs`); C resets `tr.or` and keeps the
+copy into the view. The C body stays under `IDT3_C_VIEWPOINT`. Check
+[harness/checks/view-matrix/](../harness/checks/view-matrix/README.md): 200,000 cameras bit
+for bit, 0 differences; a zero-matrix library and 8 faults caught.

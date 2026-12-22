@@ -1582,3 +1582,13 @@ pointers = [
   { name = "portal, axis, origin", owner = "C caller (view parms)", lifetime = "call; read only; portal null for an ordinary view" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_view_matrix"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_RotateForViewer)"]
+pointers = [
+  { name = "origin, axes", owner = "C caller (viewParms.or)", lifetime = "call; read only" },
+  { name = "matrix", owner = "C caller (tr.or.modelMatrix)", lifetime = "call; written" },
+]
+removed_by = "6 Renderer, single cutover"

@@ -633,6 +633,9 @@ void R_RotateForEntity( const trRefEntity_t *ent, const viewParms_t *viewParms,
 	or->viewOrigin[2] = DotProduct( delta, or->axis[2] ) * axisLength;
 }
 
+#if defined( __wasm__ ) && !defined( IDT3_C_VIEWPOINT ) // idtech3-wasm
+void idt3_rs_view_matrix( const float *origin, const float *axes, float *matrix );
+#endif
 /*
 =================
 R_RotateForViewer
@@ -650,6 +653,15 @@ void R_RotateForViewer (void)
 	tr.or.axis[1][1] = 1;
 	tr.or.axis[2][2] = 1;
 	VectorCopy (tr.viewParms.or.origin, tr.or.viewOrigin);
+
+#if defined( __wasm__ ) && !defined( IDT3_C_VIEWPOINT )
+	// idtech3-wasm: the modelview matrix is rust/render's (render::Camera,
+	// binder/src/viewpoint.rs). The C below stays as the reference
+	// (IDT3_C_VIEWPOINT, harness/checks/view-matrix).
+	idt3_rs_view_matrix( tr.viewParms.or.origin, tr.viewParms.or.axis[0], tr.or.modelMatrix );
+	tr.viewParms.world = tr.or;
+	return;
+#endif
 
 	// transform by the camera placement
 	VectorCopy( tr.viewParms.or.origin, origin );

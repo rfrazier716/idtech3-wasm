@@ -29,8 +29,17 @@ pub unsafe extern "C" fn idt3_rs_parse_token(
     lines: *mut i32,
     token_line: *mut i32,
 ) -> *const u8 {
-    let (out, lines, token_line) = unsafe { (&mut *token.cast::<[u8; MAX_TOKEN]>(), &mut *lines, &mut *token_line) };
-    let mut at = Lines { read: *lines, token: 0 };
+    let (out, lines, token_line) = unsafe {
+        (
+            &mut *token.cast::<[u8; MAX_TOKEN]>(),
+            &mut *lines,
+            &mut *token_line,
+        )
+    };
+    let mut at = Lines {
+        read: *lines,
+        token: 0,
+    };
     let next = if data.is_null() {
         out[0] = 0;
         None
