@@ -1676,3 +1676,13 @@ pointers = [
     { name = "columns, rows", owner = "C (widthTable and heightTable + used, on the stack)", lifetime = "call; read only" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_values"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade.c (ComputeFogValues)"]
+pointers = [
+  { name = "model, origin, axes, eye, view origin and forward, plane", owner = "C caller (backEnd.or, viewParms.or, fog_t)", lifetime = "call; read only; plane null for a fog without a surface" },
+  { name = "distance, depth, eye_t", owner = "C caller (stack of the stage iterator)", lifetime = "call; written, depth only when plane is given" },
+]
+removed_by = "6 Renderer, single cutover"
