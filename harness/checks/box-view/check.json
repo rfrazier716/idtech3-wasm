@@ -1,0 +1,25 @@
+{
+  "note": "commands: crate-scoped, run only when the candidate diff mutates a crate this check's root crate(s) transitively depend on (or this check; binder/shim/build-script diffs select none); corpus scenarios are law and run every attempt. sweep_commands: periodic sweep and the attempt that adds or changes this check (negative test, determinism re-run).",
+  "crates": [
+    "idt3-render"
+  ],
+  "expires": "2027-06-30",
+  "provisional_since": "b499210",
+  "commands": [
+    [
+      "{python}",
+      "check.py",
+      "--out",
+      "{out}"
+    ]
+  ],
+  "sweep_commands": [
+    [
+      "{python}",
+      "check.py",
+      "--out",
+      "{out}",
+      "--negative-test"
+    ]
+  ]
+}

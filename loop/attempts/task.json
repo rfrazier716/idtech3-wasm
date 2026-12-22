@@ -1,0 +1,13 @@
+{
+ "title": "Box view: matrix and side planes of a view through a box (R_SetupProjectionOrtho) answered by rust/render, with box-view check",
+ "behavior": "Rendering: view setup, box-shaped (sun shadow) views",
+ "rationale": "Hot legacy functions (huffman increment, COM_ParseExt, VM interpreter, cgame syscalls) sit in entangled behaviors whose seams are not ready or are already Rust-covered; the next clean boundary in the view-setup family is R_SetupProjectionOrtho (frustum, projection, view matrix, portal, far clip are Rust). Low complexity: 9+3+6 floats in, 16+20 floats out; only runs for sun shadow views so executed-instruction cost is negligible.",
+ "check": "harness/checks/box-view: C R_SetupProjectionOrtho against the Rust path, 200,000 random views bit for bit, stub and 8 faults caught",
+ "predicted_progress_delta_pct": 0.0,
+ "review": {
+  "observable": "A shadow view's projection matrix and five frustum planes are the same bit for bit; nothing else changes (the corpus never draws sun shadows).",
+  "c_structures": "The per-plane VectorScale/VectorMA/DotProduct sequence over dest->frustum[] and the separately written matrix cells were not carried over; render::through_box derives the matrix from the box and each side from one (axis, sign, offset) rule and returns them as a value. C keeps plane type and signbits.",
+  "quirks": "Kept, covered by harness/checks/box-view: single-precision arithmetic; inverted boxes (division by zero gives infinities); NaN/inf inputs propagate; no near plane; flag set; sixth frustum plane untouched.",
+  "retired_c": "No whole file. The R_SetupProjectionOrtho body in tr_main.c is compiled out on Wasm (IDT3_C_ORTHO restores it)."
+ }
+}
