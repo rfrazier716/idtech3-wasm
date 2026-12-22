@@ -1177,3 +1177,10 @@ through `idt3_rs_view_matrix` (`binder/src/viewpoint.rs`); C resets `tr.or` and 
 copy into the view. The C body stays under `IDT3_C_VIEWPOINT`. Check
 [harness/checks/view-matrix/](../harness/checks/view-matrix/README.md): 200,000 cameras bit
 for bit, 0 differences; a zero-matrix library and 8 faults caught.
+
+Fog vectors (attempt `2026-12-22-claude-sonnet-7cde00`): `ComputeFogValues` (`tr_shade.c`, the
+fog distance and depth vectors and the eye's depth handed to the shader per stage) is answered
+by `render::Fog::vectors` through `idt3_rs_fog_values` (`binder/src/fog.rs`); C keeps the fog
+lookup. The C body stays under `IDT3_C_FOG`. Check
+[harness/checks/fog-vectors/](../harness/checks/fog-vectors/README.md): 200,000 cases bit for
+bit, 0 differences; a zero-writing library and 9 faults caught.

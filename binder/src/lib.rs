@@ -13,6 +13,7 @@ mod cull;
 mod decal;
 mod deform;
 mod detail;
+mod fog;
 mod frustum;
 mod guest;
 mod heap;
