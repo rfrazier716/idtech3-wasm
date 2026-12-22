@@ -75,6 +75,17 @@ R_CalcTexDirs
 Lengyel, Eric. "Computing Tangent Space Basis Vectors for an Arbitrary Mesh". Terathon Software 3D Graphics Library, 2001. http://www.terathon.com/code/tangent.html
 =============
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_TANGENT )
+// idtech3-wasm: the picture axes of a triangle are rust/render's (render::picture_axes,
+// binder/src/tangent.rs). The C below stays as the reference (IDT3_C_TANGENT, harness/oracles/tangent-frame).
+void idt3_rs_picture_axes( float *s, float *t, const float *a, const float *b, const float *c,
+	const float *ua, const float *ub, const float *uc );
+void R_CalcTexDirs(vec3_t sdir, vec3_t tdir, const vec3_t v1, const vec3_t v2,
+				   const vec3_t v3, const vec2_t w1, const vec2_t w2, const vec2_t w3)
+{
+	idt3_rs_picture_axes(sdir, tdir, v1, v2, v3, w1, w2, w3);
+}
+#else
 void R_CalcTexDirs(vec3_t sdir, vec3_t tdir, const vec3_t v1, const vec3_t v2,
 				   const vec3_t v3, const vec2_t w1, const vec2_t w2, const vec2_t w3)
 {
@@ -99,6 +110,7 @@ void R_CalcTexDirs(vec3_t sdir, vec3_t tdir, const vec3_t v1, const vec3_t v2,
 	VectorSet(sdir, (t2 * x1 - t1 * x2) * r, (t2 * y1 - t1 * y2) * r, (t2 * z1 - t1 * z2) * r);
 	VectorSet(tdir, (s1 * x2 - s2 * x1) * r, (s1 * y2 - s2 * y1) * r, (s1 * z2 - s2 * z1) * r);
 }
+#endif
 
 /*
 =============
@@ -107,6 +119,14 @@ R_CalcTangentSpace
 Lengyel, Eric. "Computing Tangent Space Basis Vectors for an Arbitrary Mesh". Terathon Software 3D Graphics Library, 2001. http://www.terathon.com/code/tangent.html
 =============
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_TANGENT )
+// idtech3-wasm: the frame at a vertex is rust/render's (render::Frame::at, binder/src/tangent.rs).
+float idt3_rs_vertex_frame( float *tangent, float *bitangent, const float *normal, const float *s, const float *t );
+vec_t R_CalcTangentSpace(vec3_t tangent, vec3_t bitangent, const vec3_t normal, const vec3_t sdir, const vec3_t tdir)
+{
+	return idt3_rs_vertex_frame(tangent, bitangent, normal, sdir, tdir);
+}
+#else
 vec_t R_CalcTangentSpace(vec3_t tangent, vec3_t bitangent, const vec3_t normal, const vec3_t sdir, const vec3_t tdir)
 {
 	vec3_t n_cross_t;
@@ -127,6 +147,7 @@ vec_t R_CalcTangentSpace(vec3_t tangent, vec3_t bitangent, const vec3_t normal, 
 
 	return handedness;
 }
+#endif
 
 qboolean R_CalcTangentVectors(srfVert_t * dv[3])
 {

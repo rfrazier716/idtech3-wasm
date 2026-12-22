@@ -1452,3 +1452,23 @@ pointers = [
     { name = "table", owner = "C (tr.sinTable or a wave table)", lifetime = "call" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_picture_axes"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CalcTexDirs)"]
+pointers = [
+  { name = "s, t", owner = "C caller", lifetime = "call; written" },
+  { name = "a, b, c, ua, ub, uc", owner = "C caller (triangle corners and picture points)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_vertex_frame"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CalcTangentSpace)"]
+pointers = [
+  { name = "tangent, bitangent", owner = "C caller", lifetime = "call; written (bitangent may be null)" },
+  { name = "normal, s, t", owner = "C caller", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
