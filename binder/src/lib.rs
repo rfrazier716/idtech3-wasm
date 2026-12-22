@@ -10,6 +10,7 @@ mod audio;
 mod collision;
 mod cull;
 mod decal;
+mod detail;
 mod guest;
 mod heap;
 mod image;

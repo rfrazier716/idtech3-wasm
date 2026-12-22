@@ -1418,3 +1418,16 @@ direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_main.c (R_SortDrawSurfs)"]
 pointers = [{ name = "surfs", owner = "C caller", lifetime = "call; reordered in place" }]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_model_detail"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_mesh.c (R_ComputeLOD)"]
+pointers = [
+  { name = "bounds", owner = "C caller (model frame)", lifetime = "call; read only" },
+  { name = "at", owner = "C caller (refEntity origin)", lifetime = "call; read only" },
+  { name = "eye", owner = "C caller (viewParms)", lifetime = "call; read only" },
+  { name = "forward", owner = "C caller (viewParms)", lifetime = "call; read only" },
+  { name = "projection", owner = "C caller (viewParms)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
