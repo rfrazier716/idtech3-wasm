@@ -1222,3 +1222,5 @@ the viewer, the point is inside the picture) and its window position, eye depth 
 differences; a stub library and 8 faults caught.
 
 Cube faces (6.x, 2026-12-22). Which way each side of a cube map looks, for light cube maps and probes (`CubeFaceAxes` in `tr_main.c`) is answered by `render::cube_face` through `idt3_rs_cube_face`. The C table stays under `IDT3_C_CUBEFACE`. Check: [harness/checks/cube-face/](../harness/checks/cube-face/README.md), sides -8 to 15 bit for bit, 6 faults and a do-nothing library caught.
+
+Picture brightness (6.x, 2026-12-22). The `r_gamma` and `r_intensity` curves (`R_SetColorMappings`), the colour of a texture before upload (`R_LightScaleTexture`), the hardware gamma ramp and screenshot gamma (`R_GammaCorrect`) in `tr_image.c` are answered by `render::Brightness` through `idt3_rs_brightness_*` (`binder/src/brightness.rs`); C keeps the cvar clamps and overbright bits. The C tables stay under `IDT3_C_BRIGHTNESS`. Check: [harness/checks/picture-brightness/](../harness/checks/picture-brightness/README.md), 2280 settings bit for bit, a do-nothing library and 9 faults caught.
