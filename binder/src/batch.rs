@@ -1,7 +1,8 @@
 //! Surface batching, called by `engine/code/renderergl2/tr_surface.c`
-//! (RB_SurfaceVertsAndIndexes, RB_AddQuadStampExt, RB_SurfacePolychain).
+//! (RB_SurfaceVertsAndIndexes, RB_AddQuadStampExt, RB_SurfacePolychain,
+//! RB_SurfaceMesh, RB_SurfaceGrid).
 use render::material::compile::VertexNeeds;
-use render::{Batch, MeshVertex, PolyVertex, Quad, SurfaceVertex};
+use render::{Batch, CurveView, MeshVertex, PolyVertex, Quad, SurfaceVertex, lines_kept};
 
 /// Where the draw batch's free tail starts, one pointer per column, each
 /// already offset to the batch's current vertex (or index) count.
@@ -143,6 +144,94 @@ pub unsafe extern "C" fn idt3_rs_batch_mesh(
     };
     let (new, st, indexes) = unsafe { (read(new, n), read(st, n), read(indexes, m)) };
     batch.mesh(new, old, backlerp, st, indexes);
+}
+
+/// The error a patch whose bounding ball is `center`, `radius` may show to
+/// `view`.
+///
+/// # Safety
+/// `view` and `center` are readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_patch_allowed(
+    view: *const CurveView,
+    center: *const [f32; 3],
+    radius: f32,
+) -> f32 {
+    let (view, center) = unsafe { (&*view, *center) };
+    view.allowed_error(center, radius)
+}
+
+/// Writes into `keep` the lines of a patch, of the `count` whose errors are
+/// `errors`, that a view tolerating `allowed` keeps; returns how many.
+///
+/// # Safety
+/// `errors` has `count` readable entries and `keep` room for `count`, and at
+/// least 2 (a patch of one line keeps it twice).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_patch_keep(
+    errors: *const f32,
+    count: i32,
+    allowed: f32,
+    keep: *mut i32,
+) -> i32 {
+    let n = count.max(0) as usize;
+    let errors = unsafe { read(errors, n) };
+    let keep = unsafe { core::slice::from_raw_parts_mut(keep, n.max(2)) };
+    let mut kept = 0;
+    for (slot, line) in keep.iter_mut().zip(lines_kept(errors, allowed)) {
+        *slot = line as i32;
+        kept += 1;
+    }
+    kept
+}
+
+/// Appends at vertex `first` the crossings of the kept `rows` (`row_count`)
+/// and `columns` (`column_count`) of a patch grid (`verts`, `width` by
+/// `height`) with the attributes in `attribs`, and two triangles per cell;
+/// returns how many indexes were written.
+///
+/// # Safety
+/// `tail` points at a `BatchTail` whose vertex columns have
+/// `row_count * column_count` writable entries and `indexes`
+/// `6 * (row_count - 1) * (column_count - 1)`; `verts` has `width * height`
+/// readable entries; `columns` and `rows` have their counts of readable
+/// entries, each within the grid; nothing overlaps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_batch_grid(
+    tail: *const BatchTail,
+    first: i32,
+    attribs: u32,
+    verts: *const SurfaceVertex,
+    width: i32,
+    height: i32,
+    columns: *const i32,
+    column_count: i32,
+    rows: *const i32,
+    row_count: i32,
+) -> i32 {
+    const MAX_GRID: usize = 65;
+    let (w, h) = (width.max(0) as usize, height.max(0) as usize);
+    let across = (column_count.max(0) as usize).min(MAX_GRID + 1);
+    let down = (row_count.max(0) as usize).min(MAX_GRID + 1);
+    let lines = |p: *const i32, n: usize| {
+        let mut out = [0usize; MAX_GRID + 1];
+        for (o, &l) in out.iter_mut().zip(unsafe { read(p, n) }) {
+            *o = l.max(0) as usize;
+        }
+        out
+    };
+    let (columns, rows) = (lines(columns, across), lines(rows, down));
+    let cells = down.saturating_sub(1) * across.saturating_sub(1);
+    let t = unsafe { &*tail };
+    let mut batch = unsafe { tail_batch(t, first, down * across, 6 * cells) };
+    let verts = unsafe { read(verts, w * h) };
+    batch.grid(
+        VertexNeeds::from_bits(attribs),
+        verts,
+        w,
+        &columns[..across],
+        &rows[..down],
+    ) as i32
 }
 
 /// `len` readable entries at `p`; an empty run may come with a dangling

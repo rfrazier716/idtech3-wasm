@@ -1645,3 +1645,34 @@ pointers = [
     { name = "st, indexes", owner = "C (mdvSurface_t st and indexes)", lifetime = "call; read only" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_patch_allowed"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceGrid)"]
+pointers = [
+    { name = "view", owner = "C (idt3_curve_view_t on the stack: backEnd.or pose, view origin and forward, r_lodCurveError)", lifetime = "call; read only" },
+    { name = "center", owner = "C (srfBspSurface_t lodOrigin)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_patch_keep"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceGrid)"]
+pointers = [
+    { name = "errors", owner = "C (srfBspSurface_t widthLodError or heightLodError)", lifetime = "call; read only" },
+    { name = "keep", owner = "C (widthTable or heightTable, int[MAX_GRID_SIZE] on the stack)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_grid"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceGrid)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: tess columns offset to tess.numVertexes/numIndexes)", lifetime = "call" },
+    { name = "verts", owner = "C (srfBspSurface_t verts, width * height)", lifetime = "call; read only" },
+    { name = "columns, rows", owner = "C (widthTable and heightTable + used, on the stack)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"

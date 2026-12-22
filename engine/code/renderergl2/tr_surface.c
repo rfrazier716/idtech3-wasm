@@ -109,6 +109,23 @@ void idt3_rs_batch_stamp( const idt3_batch_tail_t *tail, int first, const idt3_q
 void idt3_rs_batch_fan( const idt3_batch_tail_t *tail, int first, const polyVert_t *corners, int count );
 void idt3_rs_batch_mesh( const idt3_batch_tail_t *tail, int first, const mdvVertex_t *newer, const mdvVertex_t *older,
 	float backlerp, int count, const mdvSt_t *st, const glIndex_t *indexes, int indexCount );
+// idtech3-wasm: curved surfaces (RB_SurfaceGrid): which rows and columns of a
+// patch a view keeps (LodErrorForVolume and the tables), and the kept strip
+// written into the batch, are answered by idt3_rs_patch_* and
+// idt3_rs_batch_grid. C keeps the VAO switch and the loop that flushes a full
+// batch between strips.
+typedef struct {
+	vec3_t axis[3];
+	vec3_t origin;
+	vec3_t eye;
+	vec3_t forward;
+	float tolerance;
+} idt3_curve_view_t;
+float idt3_rs_patch_allowed( const idt3_curve_view_t *view, const vec3_t center, float radius );
+int idt3_rs_patch_keep( const float *errors, int count, float allowed, int *keep );
+int idt3_rs_batch_grid( const idt3_batch_tail_t *tail, int first, unsigned int attribs, const srfVert_t *verts,
+	int width, int height, const int *columns, int columnCount, const int *rows, int rowCount );
+_Static_assert( sizeof( idt3_curve_view_t ) == 76, "idt3_curve_view_t layout read by render::CurveView" );
 _Static_assert( sizeof( mdvVertex_t ) == 28, "mdvVertex_t layout read by render::MeshVertex" );
 _Static_assert( sizeof( mdvSt_t ) == 8, "mdvSt_t layout read by render::Batch::mesh" );
 _Static_assert( sizeof( idt3_quad_t ) == 80, "idt3_quad_t layout read by render::Quad" );
@@ -1003,6 +1020,7 @@ static void RB_SurfaceFace( srfBspSurface_t *srf ) {
 }
 
 
+#ifndef IDT3_RUST_BATCH // idtech3-wasm: answered by idt3_rs_patch_allowed
 static float	LodErrorForVolume( vec3_t local, float radius ) {
 	vec3_t		world;
 	float		d;
@@ -1032,6 +1050,7 @@ static float	LodErrorForVolume( vec3_t local, float radius ) {
 
 	return r_lodCurveError->value / d;
 }
+#endif
 
 /*
 =============
@@ -1074,6 +1093,21 @@ static void RB_SurfaceGrid( srfBspSurface_t *srf ) {
 	pshadowBits = srf->pshadowBits;
 	tess.pshadowBits |= pshadowBits;
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render picks the rows and columns
+	{
+		idt3_curve_view_t view;
+		VectorCopy( backEnd.or.axis[0], view.axis[0] );
+		VectorCopy( backEnd.or.axis[1], view.axis[1] );
+		VectorCopy( backEnd.or.axis[2], view.axis[2] );
+		VectorCopy( backEnd.or.origin, view.origin );
+		VectorCopy( backEnd.viewParms.or.origin, view.eye );
+		VectorCopy( backEnd.viewParms.or.axis[0], view.forward );
+		view.tolerance = r_lodCurveError->value;
+		lodError = idt3_rs_patch_allowed( &view, srf->lodOrigin, srf->lodRadius );
+		lodWidth = idt3_rs_patch_keep( srf->widthLodError, srf->width, lodError, widthTable );
+		lodHeight = idt3_rs_patch_keep( srf->heightLodError, srf->height, lodError, heightTable );
+	}
+#else
 	// determine the allowable discrepance
 	lodError = LodErrorForVolume( srf->lodOrigin, srf->lodRadius );
 
@@ -1100,6 +1134,7 @@ static void RB_SurfaceGrid( srfBspSurface_t *srf ) {
 	}
 	heightTable[lodHeight] = srf->height-1;
 	lodHeight++;
+#endif
 
 
 	// very large grids may have more points or indexes than can be fit
@@ -1131,6 +1166,19 @@ static void RB_SurfaceGrid( srfBspSurface_t *srf ) {
 
 		numVertexes = tess.numVertexes;
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render writes the strip into the batch
+		{
+			idt3_batch_tail_t tail = {
+				&tess.indexes[tess.numIndexes], &tess.xyz[numVertexes], &tess.normal[numVertexes],
+				&tess.tangent[numVertexes], &tess.texCoords[numVertexes], &tess.lightCoords[numVertexes],
+				&tess.color[numVertexes], &tess.lightdir[numVertexes] };
+			tess.numIndexes += idt3_rs_batch_grid( &tail, numVertexes, tess.shader->vertexAttribs, srf->verts,
+				srf->width, srf->height, widthTable, lodWidth, &heightTable[used], rows );
+			tess.numVertexes += rows * lodWidth;
+			used += rows - 1;
+			continue;
+		}
+#endif
 		xyz = tess.xyz[numVertexes];
 		normal = tess.normal[numVertexes];
 		tangent = tess.tangent[numVertexes];
