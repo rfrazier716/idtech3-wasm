@@ -111,7 +111,11 @@ def main() -> int:
         c = pool.submit(build, out, "c", [], env, ["-DIDT3_C_WORLD"])
         rust = pool.submit(build, out, "rust_world",
                            [HERE / "faults.c", out / "rust" / "libidt3_binder.a"], env, wraps)
-        stub = pool.submit(build, out, "stub", [HERE / "stub.c"], env)
+        # The stub replaces only the sight library; brush-model culling
+        # (R_CullLocalBox in tr_main.c) is not under test here, so build it
+        # from the C bodies. Without this the stub link has no binder and
+        # the first door view aborts on the undefined idt3_rs_cull_local_box.
+        stub = pool.submit(build, out, "stub", [HERE / "stub.c"], env, ["-DIDT3_C_CULL"])
         c, rust, stub = c.result(), rust.result(), stub.result()
 
         tested = dict.fromkeys(KINDS, 0)
