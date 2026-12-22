@@ -4,8 +4,8 @@ use alloc::boxed::Box;
 use core::{ptr, slice};
 
 use render::world::{
-    ClusterNote, Fabric, Facing, Glow, Leaf, MOST_LAMPS, MOST_SHADOWS, Map, Purpose, Reach, Shade, Sight, Sightlines, Split, Surface,
-    Switches, View,
+    ClusterNote, Drawn, Fabric, Facing, Glow, Leaf, MOST_LAMPS, MOST_SHADOWS, Map, Placement, Purpose, Reach, Shade, Sight,
+    Sightlines, Split, Surface, Switches, View,
 };
 use render::{Plane, Vec3};
 
@@ -147,7 +147,18 @@ const SHOW_CLUSTER_CHANGED: u32 = 1 << 8;
 pub struct Sighted {
     map: Map,
     lines: Sightlines,
+    /// What the last call for doors and platforms answered.
+    doors: alloc::vec::Vec<Drawn>,
 }
+
+/// `idt3_sight_door_t`
+#[repr(C)]
+pub struct CDoor {
+    origin: Vec3,
+    axis: [Vec3; 3],
+    eye: Vec3,
+}
+const _: () = assert!(size_of::<CDoor>() == 60);
 
 /// # Safety
 /// `ptr` points to `len` readable values, or `len` is 0.
@@ -207,7 +218,7 @@ pub unsafe extern "C" fn idt3_rs_sight_new(layout: *const Layout) -> *mut Sighte
     match Map::new(splits, leaves, leaf_surfaces, surfaces, l.world_surfaces as usize, l.clusters, sight) {
         Ok(map) => {
             let lines = Sightlines::new(&map);
-            Box::into_raw(Box::new(Sighted { map, lines }))
+            Box::into_raw(Box::new(Sighted { map, lines, doors: alloc::vec::Vec::new() }))
         }
         Err(_) => ptr::null_mut(),
     }
@@ -225,8 +236,58 @@ pub unsafe extern "C" fn idt3_rs_sight_free(sight: *mut Sighted) {
 /// written. The arrays in `selection` live until the next call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_sight_select(sight: *mut Sighted, view: *const CView, selection: *mut CSelection) {
-    let Sighted { map, lines } = unsafe { &mut *sight };
+    let Sighted { map, lines, .. } = unsafe { &mut *sight };
     let v = unsafe { &*view };
+    let found = with_view(v, |view, switches| map.select(lines, view, switches));
+    let (note, note_cluster, note_area, note_set) = match found.note {
+        None => (0, 0, 0, 0),
+        Some(ClusterNote::Back { cluster, area, set }) => (1, cluster, area, set as i32),
+        Some(ClusterNote::Entered { cluster, area }) => (2, cluster, area, 0),
+    };
+    unsafe {
+        selection.write(CSelection {
+            drawn: lines.drawn().as_ptr(),
+            num_drawn: lines.drawn().len() as u32,
+            beyond: lines.beyond().as_ptr(),
+            num_beyond: lines.beyond().len() as u32,
+            bounds: found.bounds,
+            dark_glows: found.dark_glows,
+            leaves: found.leaves_seen,
+            note,
+            note_cluster,
+            note_area,
+            note_set,
+            show_cluster_taken: found.show_cluster_taken.into(),
+        })
+    };
+}
+
+/// Which of the given surfaces of a door or platform a view draws. Returns
+/// how many, listed at `*drawn` until the next call.
+///
+/// # Safety
+/// `sight`, `view`, `door` are live and readable, `surfaces` has `count`
+/// numbers, `drawn` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sight_doors(
+    sight: *mut Sighted,
+    view: *const CView,
+    door: *const CDoor,
+    surfaces: *const u32,
+    count: u32,
+    lit: u32,
+    drawn: *mut *const Drawn,
+) -> u32 {
+    let Sighted { map, doors, .. } = unsafe { &mut *sight };
+    let d = unsafe { &*door };
+    let place = Placement { origin: d.origin, axis: d.axis, eye: d.eye };
+    let list = unsafe { items(surfaces, count) };
+    with_view(unsafe { &*view }, |view, switches| map.select_door(list, &place, view, switches, lit != 0, doors));
+    unsafe { *drawn = doors.as_ptr() };
+    doors.len() as u32
+}
+
+fn with_view<R>(v: &CView, then: impl FnOnce(&View, &Switches) -> R) -> R {
     let mut glows = [Glow { at: [0.0; 3], radius: 0.0 }; MOST_LAMPS];
     let glow_count = (v.num_glows as usize).min(MOST_LAMPS);
     for (slot, g) in glows.iter_mut().zip(unsafe { items(v.glows, glow_count as u32) }) {
@@ -272,26 +333,5 @@ pub unsafe extern "C" fn idt3_rs_sight_select(sight: *mut Sighted, view: *const 
         show_cluster: on(SHOW_CLUSTER),
         show_cluster_changed: on(SHOW_CLUSTER_CHANGED),
     };
-    let found = map.select(lines, &view, &switches);
-    let (note, note_cluster, note_area, note_set) = match found.note {
-        None => (0, 0, 0, 0),
-        Some(ClusterNote::Back { cluster, area, set }) => (1, cluster, area, set as i32),
-        Some(ClusterNote::Entered { cluster, area }) => (2, cluster, area, 0),
-    };
-    unsafe {
-        selection.write(CSelection {
-            drawn: lines.drawn().as_ptr(),
-            num_drawn: lines.drawn().len() as u32,
-            beyond: lines.beyond().as_ptr(),
-            num_beyond: lines.beyond().len() as u32,
-            bounds: found.bounds,
-            dark_glows: found.dark_glows,
-            leaves: found.leaves_seen,
-            note,
-            note_cluster,
-            note_area,
-            note_set,
-            show_cluster_taken: found.show_cluster_taken.into(),
-        })
-    };
+    then(&view, &switches)
 }

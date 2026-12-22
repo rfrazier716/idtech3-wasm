@@ -318,6 +318,35 @@ pub struct Shade {
     pub behind: Plane,
 }
 
+/// Where a door or platform stands: its surfaces are in its own space.
+#[derive(Clone, Copy, Debug)]
+pub struct Placement {
+    pub origin: Vec3,
+    pub axis: [Vec3; 3],
+    /// The eye in the door's space.
+    pub eye: Vec3,
+}
+
+impl Placement {
+    fn in_world(&self, v: Vec3) -> Vec3 {
+        let a = &self.axis;
+        core::array::from_fn(|i| v[0] * a[0][i] + v[1] * a[1][i] + v[2] * a[2][i] + self.origin[i])
+    }
+
+    /// The box around the eight corners of a box in the door's space.
+    fn world_bounds(&self, b: [Vec3; 2]) -> [Vec3; 2] {
+        let mut out = [[UNSEEN; 3], [-UNSEEN; 3]];
+        for j in 0..8 {
+            let w = self.in_world([b[j & 1][0], b[(j >> 1) & 1][1], b[(j >> 2) & 1][2]]);
+            for i in 0..3 {
+                out[0][i] = out[0][i].min(w[i]);
+                out[1][i] = out[1][i].max(w[i]);
+            }
+        }
+        out
+    }
+}
+
 /// What the view is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -586,7 +615,7 @@ impl Map {
                 continue;
             };
             let surface = &self.surfaces[i];
-            if self.facing_away(surface, view, switches) {
+            if self.facing_away(surface, view, switches, None) {
                 reached |= glow_bits;
                 continue;
             }
@@ -616,7 +645,13 @@ impl Map {
     }
 
     /// Thrown out before lighting: turned away or outside the pyramid.
-    fn facing_away(&self, surface: &Surface, view: &View, switches: &Switches) -> bool {
+    fn facing_away(
+        &self,
+        surface: &Surface,
+        view: &View,
+        switches: &Switches,
+        door: Option<&Placement>,
+    ) -> bool {
         let reach = &surface.reach;
         if switches.no_cull || reach.is_everywhere() {
             return false;
@@ -634,7 +669,8 @@ impl Map {
                 let d = dot(view.forward, plane.normal);
                 return if front { d > 0.0 } else { d < 0.0 };
             }
-            let d = dot(view.eye, plane.normal);
+            let eye = door.map_or(view.eye, |p| p.eye);
+            let d = dot(eye, plane.normal);
             return if front {
                 d < plane.dist - FACING_SLACK
             } else {
@@ -642,21 +678,58 @@ impl Map {
             };
         }
         let planes = &view.frustum[..if view.far_plane { 5 } else { 4 }];
-        if let Some((center, radius)) = reach.ball
-            && planes
+        if let Some((center, radius)) = reach.ball {
+            let center = door.map_or(center, |p| p.in_world(center));
+            if planes
                 .iter()
                 .any(|p| dot(center, p.normal) - p.dist < -radius)
-        {
-            return true;
+            {
+                return true;
+            }
         }
-        if let Some(bounds) = reach.bounds
-            && planes
+        if let Some(mut bounds) = reach.bounds {
+            if let Some(p) = door {
+                bounds = p.world_bounds(bounds);
+            }
+            if planes
                 .iter()
                 .any(|p| box_side(p, bounds[0], bounds[1]) == BEHIND)
-        {
-            return true;
+            {
+                return true;
+            }
         }
         false
+    }
+
+    /// Which of the given surfaces of a door or platform are drawn, and with
+    /// which lights. `surfaces` are numbers past the map's own surfaces, in
+    /// the order to draw; the caller has dropped those already drawn in the
+    /// view. Only the first light is asked about, and only when `lit`: the
+    /// game checks doors against one bit, and never against shadows.
+    pub fn select_door(
+        &self,
+        surfaces: &[u32],
+        door: &Placement,
+        view: &View,
+        switches: &Switches,
+        lit: bool,
+        out: &mut Vec<Drawn>,
+    ) {
+        out.clear();
+        for &i in surfaces {
+            let Some(surface) = self.surfaces.get(i as usize) else {
+                continue;
+            };
+            if self.facing_away(surface, view, switches, Some(door)) {
+                continue;
+            }
+            let glows = lit_by(surface, view.glows, u32::from(lit));
+            out.push(Drawn {
+                surface: i,
+                glows: u32::from(glows != 0),
+                shades: 0,
+            });
+        }
     }
 
     fn mark(
