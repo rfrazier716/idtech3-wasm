@@ -138,7 +138,8 @@ ATTEMPT_COLUMNS = {
     "breached_cap_usd": "REAL",    # per-attempt cap this attempt's cost passed
     "breach_cleared_by": "TEXT",   # attempt launched with --override-limits
     "limits_override": "TEXT",     # what --override-limits bypassed
-    "worktree": "TEXT",            # pipeline agent worktree path
+    "worktree": "TEXT",            # tree the attempt ran in (primary tree;
+    # legacy rows may name a pre-2026-12-22 agent worktree)
     "rescue_of": "TEXT",           # attempt this rescue re-picks
     "failure_class": "TEXT",       # noop | infra-auth | ... (classify)
 }
@@ -408,9 +409,17 @@ class DB:
         self.conn.commit()
 
     def active_claims(self, exclude_attempt=None):
+        # A claim whose attempt is terminal is not active, even if
+        # release was skipped (e.g. push raised after the merge
+        # transition, 2026-12-22: the leaked claim discarded three
+        # rescue attempts pre-eval).
         rows = self.conn.execute(
-            "SELECT * FROM claims WHERE released_at IS NULL"
-            " ORDER BY claimed_at").fetchall()
+            "SELECT claims.* FROM claims JOIN attempts"
+            " ON attempts.id = claims.attempt_id"
+            " WHERE claims.released_at IS NULL"
+            " AND attempts.state NOT IN"
+            " ('merged','kept_branch','noop','aborted')"
+            " ORDER BY claims.claimed_at").fetchall()
         return [dict(r, paths=json.loads(r["paths"])) for r in rows
                 if r["attempt_id"] != exclude_attempt]
 

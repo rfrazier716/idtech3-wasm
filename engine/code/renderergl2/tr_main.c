@@ -694,6 +694,10 @@ void R_RotateForViewer (void)
 
 }
 
+#if defined( __wasm__ ) && !defined( IDT3_C_FARCLIP ) // idtech3-wasm
+float idt3_rs_far_clip( const float *bounds, const float *eye );
+#endif
+
 /*
 ** SetFarClip
 */
@@ -708,6 +712,14 @@ static void R_SetFarClip( void )
 		tr.viewParms.zFar = 2048;
 		return;
 	}
+
+#if defined( __wasm__ ) && !defined( IDT3_C_FARCLIP )
+	// idtech3-wasm: the far limit is rust/render's (render::far_clip,
+	// binder/src/farclip.rs). The C below stays as the reference (IDT3_C_FARCLIP,
+	// harness/checks/far-clip).
+	tr.viewParms.zFar = idt3_rs_far_clip( tr.viewParms.visBounds[0], tr.viewParms.or.origin );
+	return;
+#endif
 
 	//
 	// set far clipping planes dynamically
@@ -956,12 +968,36 @@ void R_SetupProjectionZ(viewParms_t *dest)
 R_SetupProjectionOrtho
 ===============
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_ORTHO ) // idtech3-wasm
+void idt3_rs_projection_box( const float *bounds, const float *axis, const float *origin, float *matrix, float *planes );
+#endif
+
 void R_SetupProjectionOrtho(viewParms_t *dest, vec3_t viewBounds[2])
 {
 	float xmin, xmax, ymin, ymax, znear, zfar;
 	//viewParms_t *dest = &tr.viewParms;
 	int i;
 	vec3_t pop;
+
+#if defined( __wasm__ ) && !defined( IDT3_C_ORTHO )
+	{
+		// idtech3-wasm: the matrix and the five side planes are rust/render's
+		// (render::through_box, binder/src/projection.rs). The C below stays as
+		// the reference (IDT3_C_ORTHO, harness/checks/box-view).
+		float planes[20];
+
+		idt3_rs_projection_box( viewBounds[0], dest->or.axis[0], dest->or.origin, dest->projectionMatrix, planes );
+		for (i = 0; i < 5; i++)
+		{
+			VectorCopy(planes + 4 * i, dest->frustum[i].normal);
+			dest->frustum[i].dist = planes[4 * i + 3];
+			dest->frustum[i].type = PLANE_NON_AXIAL;
+			SetPlaneSignbits (&dest->frustum[i]);
+		}
+		dest->flags |= VPF_FARPLANEFRUSTUM;
+		return;
+	}
+#endif
 
 	// Quake3:   Projection:
 	//
@@ -1102,6 +1138,15 @@ void R_PlaneForSurface (surfaceType_t *surfType, cplane_t *plane) {
 	}
 }
 
+#if defined( __wasm__ ) && !defined( IDT3_C_PORTAL ) // idtech3-wasm
+typedef struct {
+	float origin[3], farOrigin[3], axes[9];
+	int spins, speed, turn;
+} idt3_portal_beacon_t;
+typedef struct { float surface[12], camera[12], seesFrom[3]; } idt3_portal_through_t;
+int idt3_rs_portal_view( const float *first, const float *moved, const idt3_portal_beacon_t *beacons,
+	int count, int time, idt3_portal_through_t *out );
+#endif
 /*
 =================
 R_GetPortalOrientation
@@ -1143,6 +1188,43 @@ qboolean R_GetPortalOrientations( drawSurf_t *drawSurf, int entityNum,
 		plane = originalPlane;
 	}
 
+#if defined( __wasm__ ) && !defined( IDT3_C_PORTAL ) // idtech3-wasm: rust/render finds the portal entity and the camera
+	{
+		static idt3_portal_beacon_t beacons[MAX_REFENTITIES];
+		idt3_portal_through_t through;
+		float first[4], moved[4];
+		int n = 0, status;
+
+		VectorCopy( originalPlane.normal, first );
+		first[3] = originalPlane.dist;
+		VectorCopy( plane.normal, moved );
+		moved[3] = plane.dist;
+		for ( i = 0 ; i < tr.refdef.num_entities ; i++ ) {
+			e = &tr.refdef.entities[i];
+			if ( e->e.reType != RT_PORTALSURFACE ) {
+				continue;
+			}
+			VectorCopy( e->e.origin, beacons[n].origin );
+			VectorCopy( e->e.oldorigin, beacons[n].farOrigin );
+			Com_Memcpy( beacons[n].axes, e->e.axis, sizeof( beacons[n].axes ) );
+			beacons[n].spins = e->e.oldframe;
+			beacons[n].speed = e->e.frame;
+			beacons[n].turn = e->e.skinNum;
+			n++;
+		}
+		status = idt3_rs_portal_view( first, moved, beacons, n, tr.refdef.time, &through );
+		VectorCopy( through.surface + 0, surface->origin );
+		Com_Memcpy( surface->axis, through.surface + 3, sizeof( surface->axis ) );
+		if ( status == 0 ) {
+			return qfalse;
+		}
+		VectorCopy( through.seesFrom, pvsOrigin );
+		VectorCopy( through.camera + 0, camera->origin );
+		Com_Memcpy( camera->axis, through.camera + 3, sizeof( camera->axis ) );
+		*mirror = status == 2;
+		return qtrue;
+	}
+#endif
 	VectorCopy( plane.normal, surface->axis[0] );
 	PerpendicularVector( surface->axis[1], surface->axis[0] );
 	CrossProduct( surface->axis[0], surface->axis[1], surface->axis[2] );
@@ -1394,6 +1476,35 @@ R_MirrorViewBySurface
 Returns qtrue if another view has been rendered
 ========================
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_MIRROR ) // idtech3-wasm
+void idt3_rs_portal_carry( const float *eye, const float *surface, const float *camera, float *origin, float *axes, float *plane );
+#endif
+
+static void R_CarryView( viewParms_t *newParms, const viewParms_t *oldParms, orientation_t *surface, orientation_t *camera ) {
+#if defined( __wasm__ ) && !defined( IDT3_C_MIRROR ) // idtech3-wasm
+	// idtech3-wasm: the new eye, axes and portal plane are rust/render's
+	// (render::carried, binder/src/portal.rs). The C below stays as the
+	// reference (IDT3_C_MIRROR, harness/checks/portal-carry).
+	{
+		float plane[4];
+
+		idt3_rs_portal_carry( oldParms->or.origin, (const float *)surface, (const float *)camera,
+			newParms->or.origin, newParms->or.axis[0], plane );
+		VectorCopy( plane, newParms->portalPlane.normal );
+		newParms->portalPlane.dist = plane[3];
+	}
+#else
+	R_MirrorPoint ((float *)oldParms->or.origin, surface, camera, newParms->or.origin );
+
+	VectorSubtract( vec3_origin, camera->axis[0], newParms->portalPlane.normal );
+	newParms->portalPlane.dist = DotProduct( camera->origin, newParms->portalPlane.normal );
+	
+	R_MirrorVector ((float *)oldParms->or.axis[0], surface, camera, newParms->or.axis[0]);
+	R_MirrorVector ((float *)oldParms->or.axis[1], surface, camera, newParms->or.axis[1]);
+	R_MirrorVector ((float *)oldParms->or.axis[2], surface, camera, newParms->or.axis[2]);
+#endif
+}
+
 qboolean R_MirrorViewBySurface (drawSurf_t *drawSurf, int entityNum) {
 	vec4_t			clipDest[128];
 	viewParms_t		newParms;
@@ -1430,14 +1541,7 @@ qboolean R_MirrorViewBySurface (drawSurf_t *drawSurf, int entityNum) {
 	// Never draw viewmodels in portal or mirror views.
 	newParms.flags |= VPF_NOVIEWMODEL;
 
-	R_MirrorPoint (oldParms.or.origin, &surface, &camera, newParms.or.origin );
-
-	VectorSubtract( vec3_origin, camera.axis[0], newParms.portalPlane.normal );
-	newParms.portalPlane.dist = DotProduct( camera.origin, newParms.portalPlane.normal );
-	
-	R_MirrorVector (oldParms.or.axis[0], &surface, &camera, newParms.or.axis[0]);
-	R_MirrorVector (oldParms.or.axis[1], &surface, &camera, newParms.or.axis[1]);
-	R_MirrorVector (oldParms.or.axis[2], &surface, &camera, newParms.or.axis[2]);
+	R_CarryView( &newParms, &oldParms, &surface, &camera );
 
 	// OPTIMIZE: restrict the viewport on the mirrored view
 
@@ -1468,6 +1572,10 @@ int R_SpriteFogNum( trRefEntity_t *ent ) {
 		return 0;
 	}
 
+#if defined( __wasm__ ) && !defined( IDT3_C_FOGNUM ) // idtech3-wasm
+	(void)i; (void)j; (void)fog;
+	return idt3_rs_fog_holding_ball( ent->e.origin, ent->e.radius, IDT3_FOG_VOLUMES );
+#endif
 	for ( i = 1 ; i < tr.world->numfogs ; i++ ) {
 		fog = &tr.world->fogs[i];
 		for ( j = 0 ; j < 3 ; j++ ) {
@@ -1882,6 +1990,59 @@ void R_RenderView (viewParms_t *parms) {
 }
 
 
+#if defined( __wasm__ ) && !defined( IDT3_C_CUBEFACE ) // idtech3-wasm
+// Which way each side of a cube map looks is answered by rust/render (binder/src/cubeface.rs).
+// The C table below stays as the reference (IDT3_C_CUBEFACE, harness/checks/cube-face).
+int idt3_rs_cube_face( int side, float *axes );
+#endif
+
+static void CubeFaceAxes( int side, vec3_t axis[3] )
+{
+#if defined( __wasm__ ) && !defined( IDT3_C_CUBEFACE )
+	idt3_rs_cube_face( side, axis[0] );
+#else
+	switch(side)
+	{
+		case 0:
+			// -X
+			VectorSet( axis[0], -1,  0,  0);
+			VectorSet( axis[1],  0,  0, -1);
+			VectorSet( axis[2],  0,  1,  0);
+			break;
+		case 1:
+			// +X
+			VectorSet( axis[0],  1,  0,  0);
+			VectorSet( axis[1],  0,  0,  1);
+			VectorSet( axis[2],  0,  1,  0);
+			break;
+		case 2:
+			// -Y
+			VectorSet( axis[0],  0, -1,  0);
+			VectorSet( axis[1],  1,  0,  0);
+			VectorSet( axis[2],  0,  0, -1);
+			break;
+		case 3:
+			// +Y
+			VectorSet( axis[0],  0,  1,  0);
+			VectorSet( axis[1],  1,  0,  0);
+			VectorSet( axis[2],  0,  0,  1);
+			break;
+		case 4:
+			// -Z
+			VectorSet( axis[0],  0,  0, -1);
+			VectorSet( axis[1],  1,  0,  0);
+			VectorSet( axis[2],  0,  1,  0);
+			break;
+		case 5:
+			// +Z
+			VectorSet( axis[0],  0,  0,  1);
+			VectorSet( axis[1], -1,  0,  0);
+			VectorSet( axis[2],  0,  1,  0);
+			break;
+	}
+#endif
+}
+
 void R_RenderDlightCubemaps(const refdef_t *fd)
 {
 	int i;
@@ -1914,45 +2075,7 @@ void R_RenderDlightCubemaps(const refdef_t *fd)
 
 		for (j = 0; j < 6; j++)
 		{
-			switch(j)
-			{
-				case 0:
-					// -X
-					VectorSet( shadowParms.or.axis[0], -1,  0,  0);
-					VectorSet( shadowParms.or.axis[1],  0,  0, -1);
-					VectorSet( shadowParms.or.axis[2],  0,  1,  0);
-					break;
-				case 1: 
-					// +X
-					VectorSet( shadowParms.or.axis[0],  1,  0,  0);
-					VectorSet( shadowParms.or.axis[1],  0,  0,  1);
-					VectorSet( shadowParms.or.axis[2],  0,  1,  0);
-					break;
-				case 2: 
-					// -Y
-					VectorSet( shadowParms.or.axis[0],  0, -1,  0);
-					VectorSet( shadowParms.or.axis[1],  1,  0,  0);
-					VectorSet( shadowParms.or.axis[2],  0,  0, -1);
-					break;
-				case 3: 
-					// +Y
-					VectorSet( shadowParms.or.axis[0],  0,  1,  0);
-					VectorSet( shadowParms.or.axis[1],  1,  0,  0);
-					VectorSet( shadowParms.or.axis[2],  0,  0,  1);
-					break;
-				case 4:
-					// -Z
-					VectorSet( shadowParms.or.axis[0],  0,  0, -1);
-					VectorSet( shadowParms.or.axis[1],  1,  0,  0);
-					VectorSet( shadowParms.or.axis[2],  0,  1,  0);
-					break;
-				case 5:
-					// +Z
-					VectorSet( shadowParms.or.axis[0],  0,  0,  1);
-					VectorSet( shadowParms.or.axis[1], -1,  0,  0);
-					VectorSet( shadowParms.or.axis[2],  0,  1,  0);
-					break;
-			}
+			CubeFaceAxes( j, shadowParms.or.axis );
 
 			R_RenderView(&shadowParms);
 			R_AddCapShadowmapCmd( i, j );
@@ -2661,45 +2784,7 @@ void R_RenderCubemapSide( int cubemapIndex, int cubemapSide, qboolean subscene )
 	refdef.rdflags = 0;
 	VectorCopy(tr.cubemaps[cubemapIndex].origin, refdef.vieworg);
 
-	switch(cubemapSide)
-	{
-		case 0:
-			// -X
-			VectorSet( refdef.viewaxis[0], -1,  0,  0);
-			VectorSet( refdef.viewaxis[1],  0,  0, -1);
-			VectorSet( refdef.viewaxis[2],  0,  1,  0);
-			break;
-		case 1: 
-			// +X
-			VectorSet( refdef.viewaxis[0],  1,  0,  0);
-			VectorSet( refdef.viewaxis[1],  0,  0,  1);
-			VectorSet( refdef.viewaxis[2],  0,  1,  0);
-			break;
-		case 2: 
-			// -Y
-			VectorSet( refdef.viewaxis[0],  0, -1,  0);
-			VectorSet( refdef.viewaxis[1],  1,  0,  0);
-			VectorSet( refdef.viewaxis[2],  0,  0, -1);
-			break;
-		case 3: 
-			// +Y
-			VectorSet( refdef.viewaxis[0],  0,  1,  0);
-			VectorSet( refdef.viewaxis[1],  1,  0,  0);
-			VectorSet( refdef.viewaxis[2],  0,  0,  1);
-			break;
-		case 4:
-			// -Z
-			VectorSet( refdef.viewaxis[0],  0,  0, -1);
-			VectorSet( refdef.viewaxis[1],  1,  0,  0);
-			VectorSet( refdef.viewaxis[2],  0,  1,  0);
-			break;
-		case 5:
-			// +Z
-			VectorSet( refdef.viewaxis[0],  0,  0,  1);
-			VectorSet( refdef.viewaxis[1], -1,  0,  0);
-			VectorSet( refdef.viewaxis[2],  0,  1,  0);
-			break;
-	}
+	CubeFaceAxes( cubemapSide, refdef.viewaxis );
 
 	refdef.fov_x = 90;
 	refdef.fov_y = 90;

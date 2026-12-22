@@ -85,6 +85,21 @@ int idt3_rs_autosprite( const float *view, const float *entity, int mirrored, co
 void idt3_rs_autosprite2( const float *view, const float *entity, int count, float *xyz, const glIndex_t *indexes );
 #endif
 
+// idtech3-wasm: deformVertexes text0-7 (the row of characters a sign becomes:
+// where each character goes and its cell of the character sheet) is answered
+// by rust/render (render::Lettering, binder/src/lettering.rs). C keeps the
+// normal unpack and stamps the glyphs into the batch; the C layout below the
+// early return is the reference (IDT3_C_LETTERING, and the native check build).
+#if defined( __wasm__ ) && !defined( IDT3_C_LETTERING )
+#define IDT3_RUST_LETTERING 1
+typedef struct {
+	vec3_t centre, left, up;
+	float st[4];
+} idt3_glyph_t;
+int idt3_rs_lettering( const float *xyz, const float *normal, const char *text, int length,
+	idt3_glyph_t *out, int max );
+#endif
+
 #define	WAVEVALUE( table, base, amplitude, phase, freq )  ((base) + table[ ( (int64_t) ( ( (phase) + tess.shaderTime * (freq) ) * FUNCTABLE_SIZE ) ) & FUNCTABLE_MASK ] * (amplitude))
 
 static float *TableForFunc( genFunc_t func ) 
@@ -373,6 +388,24 @@ void DeformText( const char *text ) {
 	height[2] = -1;
 
 	R_VaoUnpackNormal(fNormal, tess.normal[0]);
+#ifdef IDT3_RUST_LETTERING // idtech3-wasm: rust/render lays out the characters
+	{
+		// A scene text is at most MAX_RENDER_STRING_LENGTH bytes; one that is
+		// not terminated runs on into the next, as strlen does in C.
+		static idt3_glyph_t glyphs[MAX_RENDER_STRINGS * MAX_RENDER_STRING_LENGTH];
+		int count = idt3_rs_lettering( tess.xyz[0], fNormal, text, strlen( text ), glyphs, ARRAY_LEN( glyphs ) );
+
+		tess.numIndexes = 0;
+		tess.numVertexes = 0;
+		tess.firstIndex = 0;
+		color[0] = color[1] = color[2] = color[3] = 1.0f;
+		for ( i = 0 ; i < count ; i++ ) {
+			RB_AddQuadStampExt( glyphs[i].centre, glyphs[i].left, glyphs[i].up, color,
+				glyphs[i].st[0], glyphs[i].st[1], glyphs[i].st[2], glyphs[i].st[3] );
+		}
+		return;
+	}
+#endif
 	CrossProduct( fNormal, height, width );
 
 	// find the midpoint of the box
@@ -759,6 +792,10 @@ float RB_CalcWaveAlphaSingle( const waveForm_t *wf )
 	return EvalWaveFormClamped( wf );
 }
 
+#if defined( __wasm__ ) && !defined( IDT3_C_FOGFADE ) // idtech3-wasm
+void idt3_rs_fog_fade( const float *st, int count, const float *table, int size, unsigned char *colors );
+#endif
+
 /*
 ** RB_CalcModulateColorsByFog
 */
@@ -770,6 +807,13 @@ void RB_CalcModulateColorsByFog( unsigned char *colors ) {
 	// this is not wasted, because it would only have
 	// been previously called if the surface was opaque
 	RB_CalcFogTexCoords( texCoords[0] );
+
+#if defined( __wasm__ ) && !defined( IDT3_C_FOGFADE )
+	// idtech3-wasm: the fade of each color is rust/render's (render::Density::fade, binder/src/fog.rs).
+	// The C below stays as the reference (IDT3_C_FOGFADE, harness/checks/fog-fade).
+	idt3_rs_fog_fade( texCoords[0], tess.numVertexes, tr.fogTable, FOG_TABLE_SIZE, colors );
+	return;
+#endif
 
 	for ( i = 0; i < tess.numVertexes; i++, colors += 4 ) {
 		float f = 1.0 - R_FogFactor( texCoords[i][0], texCoords[i][1] );
@@ -797,6 +841,12 @@ projected textures, but I don't trust the drivers and it
 doesn't fit our shader data.
 ========================
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_FOG ) // idtech3-wasm
+void idt3_rs_fog_coords( const float *model, const float *origin, const float *axes, const float *eye,
+	const float *viewOrigin, const float *viewForward, float scale, const float *plane,
+	const float *xyz, int count, float *st );
+#endif
+
 void RB_CalcFogTexCoords( float *st ) {
 	int			i;
 	float		*v;
@@ -808,6 +858,15 @@ void RB_CalcFogTexCoords( float *st ) {
 	vec4_t		fogDistanceVector, fogDepthVector = {0, 0, 0, 0};
 
 	fog = tr.world->fogs + tess.fogNum;
+
+#if defined( __wasm__ ) && !defined( IDT3_C_FOG )
+	// idtech3-wasm: the fog's s and t at each vertex are rust/render's (render::Fog::coords,
+	// binder/src/fog.rs). The C below stays as the reference (IDT3_C_FOG, harness/checks/fog-coords).
+	idt3_rs_fog_coords( backEnd.or.modelMatrix, backEnd.or.origin, backEnd.or.axis[0], backEnd.or.viewOrigin,
+		backEnd.viewParms.or.origin, backEnd.viewParms.or.axis[0], fog->tcScale,
+		fog->hasSurface ? fog->surface : NULL, tess.xyz[0], tess.numVertexes, st );
+	return;
+#endif
 
 	// all fogging distance is based on world Z units
 	VectorSubtract( backEnd.or.origin, backEnd.viewParms.or.origin, local );

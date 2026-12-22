@@ -564,6 +564,26 @@ class Retired(Fixture):
         self.assertIn("still linked: anything", self.check([entry], [entry]))
         self.assertIn("not in the reference", self.check([], []))
 
+    def test_unlinked_seam_within_expiry_is_allowed(self):
+        # Declared seam, dead C caller, linker GCs it: allowed until
+        # unlinked_until, then it must be retired or re-linked.
+        seam = (self.root / "binder/seams.toml").read_text()
+        self.write("binder/seams.toml",
+                   seam + 'unlinked_until = "2999-01-01"\n')
+        self.write("c.map", f"       -    540a7      1c4         {self.VM}:(f)")
+        errors, note = g.check_retired(
+            g.Repo(self.root), self.root / "c.map", Path("x"))
+        self.assertEqual(errors, [])
+        self.assertIn("within expiry", note)
+
+    def test_unlinked_seam_past_expiry_is_rejected(self):
+        seam = (self.root / "binder/seams.toml").read_text()
+        self.write("binder/seams.toml",
+                   seam + 'unlinked_until = "2000-01-01"\n')
+        self.write("c.map", f"       -    540a7      1c4         {self.VM}:(f)")
+        self.rejected("has expired", g.check_retired,
+                      self.root / "c.map", Path("x"))
+
     def test_missing_or_foreign_inputs(self):
         self.write("empty.map", "")
         self.rejected("not a wasm-ld map", g.check_retired, self.root / "empty.map", Path("x"))

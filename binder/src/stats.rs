@@ -1,4 +1,4 @@
-//! Rewrite-share instrumentation (issue #5, draft).
+//! Rewrite-share instrumentation (issue #5).
 //!
 //! Every c-to-rust binder seam carries a one-line guard (inserted by
 //! `tools/gen-rewrite-stats.py`). The guard counts crossings exactly and
@@ -174,17 +174,46 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_DEFORM_NORMALS: usize = 141;
     pub(crate) const IDT3_RS_AUTOSPRITE: usize = 142;
     pub(crate) const IDT3_RS_AUTOSPRITE2: usize = 143;
-    pub(crate) const IDT3_RS_PICTURE_AXES: usize = 144;
-    pub(crate) const IDT3_RS_VERTEX_FRAME: usize = 145;
-    pub(crate) const IDT3_RS_VIEW_PLANES: usize = 146;
-    pub(crate) const IDT3_RS_BOX_ON_PLANE_SIDE: usize = 147;
-    pub(crate) const IDT3_RS_PARSE_TOKEN: usize = 148;
-    pub(crate) const IDT3_RS_PROJECTION_SIDES: usize = 149;
-    pub(crate) const IDT3_RS_PROJECTION_DEPTH: usize = 150;
-    pub(crate) const IDT3_RS_VIEW_MATRIX: usize = 151;
+    pub(crate) const IDT3_RS_LETTERING: usize = 144;
+    pub(crate) const IDT3_RS_PICTURE_AXES: usize = 145;
+    pub(crate) const IDT3_RS_VERTEX_FRAME: usize = 146;
+    pub(crate) const IDT3_RS_VIEW_PLANES: usize = 147;
+    pub(crate) const IDT3_RS_BOX_ON_PLANE_SIDE: usize = 148;
+    pub(crate) const IDT3_RS_PARSE_TOKEN: usize = 149;
+    pub(crate) const IDT3_RS_PROJECTION_SIDES: usize = 150;
+    pub(crate) const IDT3_RS_PROJECTION_DEPTH: usize = 151;
+    pub(crate) const IDT3_RS_VIEW_MATRIX: usize = 152;
+    pub(crate) const IDT3_RS_BATCH_GATHER: usize = 153;
+    pub(crate) const IDT3_RS_BATCH_STAMP: usize = 154;
+    pub(crate) const IDT3_RS_BATCH_FAN: usize = 155;
+    pub(crate) const IDT3_RS_BATCH_MESH: usize = 156;
+    pub(crate) const IDT3_RS_PATCH_ALLOWED: usize = 157;
+    pub(crate) const IDT3_RS_PATCH_KEEP: usize = 158;
+    pub(crate) const IDT3_RS_BATCH_GRID: usize = 159;
+    pub(crate) const IDT3_RS_FOG_VALUES: usize = 160;
+    pub(crate) const IDT3_RS_FOG_COORDS: usize = 161;
+    pub(crate) const IDT3_RS_BEAM: usize = 162;
+    pub(crate) const IDT3_RS_BATCH_RIBBON: usize = 163;
+    pub(crate) const IDT3_RS_RINGS: usize = 164;
+    pub(crate) const IDT3_RS_BATCH_RING: usize = 165;
+    pub(crate) const IDT3_RS_FOG_FADE: usize = 166;
+    pub(crate) const IDT3_RS_SPRITE_QUAD: usize = 167;
+    pub(crate) const IDT3_RS_PORTAL_VIEW: usize = 168;
+    pub(crate) const IDT3_RS_SKY_REACH: usize = 169;
+    pub(crate) const IDT3_RS_SKY_POINT: usize = 170;
+    pub(crate) const IDT3_RS_SKY_CLOUDS: usize = 171;
+    pub(crate) const IDT3_RS_SKY_CLOUD_COORDS: usize = 172;
+    pub(crate) const IDT3_RS_FAR_CLIP: usize = 173;
+    pub(crate) const IDT3_RS_PROJECTION_BOX: usize = 174;
+    pub(crate) const IDT3_RS_PORTAL_CARRY: usize = 175;
+    pub(crate) const IDT3_RS_FOG_HOLDING_BALL: usize = 176;
+    pub(crate) const IDT3_RS_FOG_HOLDING_FRAME: usize = 177;
+    pub(crate) const IDT3_RS_FOG_HOLDING_POLY: usize = 178;
+    pub(crate) const IDT3_RS_FLARE_SIGHT: usize = 179;
+    pub(crate) const IDT3_RS_CUBE_FACE: usize = 180;
 }
 
-pub(crate) const SEAM_COUNT: usize = 152;
+pub(crate) const SEAM_COUNT: usize = 181;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.

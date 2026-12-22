@@ -29,8 +29,10 @@ From [fix-plan 3.3](../docs/fix-plan.md).
 8. **Export the existing C symbol where practical**, and take the C file
    out of the CMake source list. Callers then stay untouched.
 9. **`seams.toml` is complete.** Adding or removing a crossing changes it
-   in the same commit. A slice is not done while a seam it should remove
-   exists.
+   in the same commit, and `python3 tools/gen-rewrite-stats.py` is re-run
+   in that commit so the rewrite-share table, header, and guards cover the
+   new seam set (sanity fails until they do). A slice is not done while a
+   seam it should remove exists.
 
 ## Current state
 

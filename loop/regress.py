@@ -9,7 +9,8 @@ must reach. Every later gate change must reproduce every real-defect
 verdict and catch every mutant.
 
 Replays run in their own worktree (loop/.worktrees/regress), their own
-DB and logs (loop/.regress/), never the loop's. The candidate is judged
+DB and logs (loop/.regress/), never the loop's: a pinned golden
+checkout that must coexist with whatever the primary tree holds. The candidate is judged
 by the gate code of --gate-ref (default HEAD: the gate under test), with
 the deterministic checks that existed at the candidate's baseline.
 Results: loop/.regress/results-<time>.json and a table on stdout.

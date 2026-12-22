@@ -6,7 +6,7 @@ cache. S1 comes from the frozen all-C reference build
 v2 goldens were recorded once from main HEAD (see corpus.toml
 golden_source). Either way the lock, not the source, is what
 candidates are judged against.
-(loop/.gate-cache/, shared by every worktree of this clone). Their
+(loop/.gate-cache/, shared by the primary and pinned-main trees). Their
 sha256 is committed in harness/corpus/goldens.lock; the gate refuses
 goldens that do not match it, and records them again from the
 reference only when the cache is empty, checking the result against the
@@ -31,7 +31,7 @@ class GoldenError(RuntimeError):
 
 
 def cache_root(root: Path) -> Path:
-    """loop/.gate-cache of the main clone, also from a worktree."""
+    """loop/.gate-cache of the main clone, also from the main tree."""
     common = Path(git(root, "rev-parse", "--path-format=absolute",
                       "--git-common-dir").stdout.strip())
     cache = common.parent / "loop" / ".gate-cache"

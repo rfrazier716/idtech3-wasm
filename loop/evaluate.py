@@ -411,6 +411,37 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
             (root / "dist" / name).unlink(missing_ok=True)
         return build_engine(root, timeout)
 
+    def s_artifact_guardrails():
+        # Same artifact guardrails GitHub CI runs, so seam drift
+        # blocks merges here instead of turning CI red afterward.
+        # Needs the candidate build (s_build) plus the frozen
+        # reference map, built once and cached in build/.
+        if not (root / "tools" / "build-reference-map.sh").is_file():
+            return 0, "no reference-map script in this tree"
+        if not (root / "build" / "reference.map").is_file():
+            code, out = build_engine(root, timeout,
+                                     "tools/build-reference-map.sh")
+            if code != 0:
+                return code, f"reference map build failed:\n{out[-2000:]}"
+        script = trusted / "tools" / "check-rust-guardrails.py"
+        if not script.is_file() or \
+                "unlinked_until" not in script.read_text():
+            # Baseline predates the unlinked-seam allowlist; its
+            # artifact check would fail on seams the candidate
+            # branched before the allowlist existed.
+            return 0, "trusted checkout predates artifact guardrails"
+        emsdk = next((q for q in (Path.home() / "workspace" / "emsdk",
+                                  Path.home() / ".emsdk")
+                      if (q / "emsdk_env.sh").exists()), None)
+        cmd = ([_python(root), str(script), "artifact",
+                "--root", str(root)])
+        if emsdk:  # emnm lives in emsdk
+            import shlex
+            cmd = ["bash", "-c",
+                   f"source {emsdk / 'emsdk_env.sh'} >/dev/null 2>&1"
+                   f" && {shlex.join(cmd)}"]
+        return _run(cmd, root, timeout)[:2]
+
     def s_smoke():
         stage_candidate()
         return harness("smoke.py", "--dist", str(candidate))
@@ -556,6 +587,8 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
     step("gate-integrity", s_integrity)
     if ev.get("build", True):
         step("build", s_build)
+        if ev.get("artifact_guardrails", True):
+            step("artifact-guardrails", s_artifact_guardrails)
     if use_corpus:
         step("corpus", s_corpus)
     else:

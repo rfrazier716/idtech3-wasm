@@ -725,6 +725,12 @@ static void ComputeShaderColors( shaderStage_t *pStage, vec4_t baseColor, vec4_t
 }
 
 
+#if defined( __wasm__ ) && !defined( IDT3_C_FOG ) // idtech3-wasm
+void idt3_rs_fog_values( const float *model, const float *origin, const float *axes, const float *eye,
+	const float *viewOrigin, const float *viewForward, float scale, const float *plane,
+	float *distance, float *depth, float *eyeT );
+#endif
+
 static void ComputeFogValues(vec4_t fogDistanceVector, vec4_t fogDepthVector, float *eyeT)
 {
 	// from RB_CalcFogTexCoords()
@@ -735,6 +741,16 @@ static void ComputeFogValues(vec4_t fogDistanceVector, vec4_t fogDepthVector, fl
 		return;
 
 	fog = tr.world->fogs + tess.fogNum;
+
+#if defined( __wasm__ ) && !defined( IDT3_C_FOG )
+	// idtech3-wasm: the fog vectors are rust/render's (render::Fog,
+	// binder/src/fog.rs). The C below stays as the reference (IDT3_C_FOG,
+	// harness/checks/fog-vectors).
+	idt3_rs_fog_values( backEnd.or.modelMatrix, backEnd.or.origin, backEnd.or.axis[0], backEnd.or.viewOrigin,
+		backEnd.viewParms.or.origin, backEnd.viewParms.or.axis[0], fog->tcScale,
+		fog->hasSurface ? fog->surface : NULL, fogDistanceVector, fogDepthVector, eyeT );
+	return;
+#endif
 
 	VectorSubtract( backEnd.or.origin, backEnd.viewParms.or.origin, local );
 	fogDistanceVector[0] = -backEnd.or.modelMatrix[2];

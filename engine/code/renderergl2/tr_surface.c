@@ -78,6 +78,87 @@ void RB_CheckVao(vao_t *vao)
 }
 
 
+// idtech3-wasm: a stored surface joining the draw batch (indexes rebased,
+// only the attributes the material reads copied) is answered by rust/render
+// through binder/src/batch.rs. C keeps the VAO switch, the overflow flush and
+// the counters; the C copy loops stay below the early return as the reference
+// (IDT3_C_BATCH, and the native check build). Generated quads
+// (RB_AddQuadStampExt) and game polygons (RB_SurfacePolychain) are built into
+// the batch the same way, by idt3_rs_batch_stamp and idt3_rs_batch_fan.
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+#define IDT3_RUST_BATCH 1
+typedef struct {
+	glIndex_t *indexes;
+	vec4_t *xyz;
+	int16_t ( *normal )[4];
+	int16_t ( *tangent )[4];
+	vec2_t *st;
+	vec2_t *lightmap;
+	uint16_t ( *color )[4];
+	int16_t ( *lightdir )[4];
+} idt3_batch_tail_t;
+void idt3_rs_batch_gather( const idt3_batch_tail_t *tail, int first, unsigned int attribs,
+	const srfVert_t *verts, int count, const glIndex_t *indexes, int indexCount );
+typedef struct {
+	vec3_t origin, left, up;
+	vec4_t color;
+	float st[4];
+	vec3_t facing;
+} idt3_quad_t;
+void idt3_rs_batch_stamp( const idt3_batch_tail_t *tail, int first, const idt3_quad_t *quad );
+void idt3_rs_batch_fan( const idt3_batch_tail_t *tail, int first, const polyVert_t *corners, int count );
+// idtech3-wasm: the quad a sprite entity becomes (RB_SurfaceSprite: facing the
+// viewer, turned, mirrored, tinted) is answered by idt3_rs_sprite_quad; C
+// stamps it into the batch as before.
+void idt3_rs_sprite_quad( const float *view, int mirrored, const float *origin, float radius, float rotation,
+	const byte *rgba, idt3_quad_t *out );
+void idt3_rs_batch_mesh( const idt3_batch_tail_t *tail, int first, const mdvVertex_t *newer, const mdvVertex_t *older,
+	float backlerp, int count, const mdvSt_t *st, const glIndex_t *indexes, int indexCount );
+// idtech3-wasm: curved surfaces (RB_SurfaceGrid): which rows and columns of a
+// patch a view keeps (LodErrorForVolume and the tables), and the kept strip
+// written into the batch, are answered by idt3_rs_patch_* and
+// idt3_rs_batch_grid. C keeps the VAO switch and the loop that flushes a full
+// batch between strips.
+typedef struct {
+	vec3_t axis[3];
+	vec3_t origin;
+	vec3_t eye;
+	vec3_t forward;
+	float tolerance;
+} idt3_curve_view_t;
+float idt3_rs_patch_allowed( const idt3_curve_view_t *view, const vec3_t center, float radius );
+int idt3_rs_patch_keep( const float *errors, int count, float allowed, int *keep );
+int idt3_rs_batch_grid( const idt3_batch_tail_t *tail, int first, unsigned int attribs, const srfVert_t *verts,
+	int width, int height, const int *columns, int columnCount, const int *rows, int rowCount );
+// idtech3-wasm: beams (rail core, lightning bolt, rail rings): the ribbons
+// and discs, and their vertices in the batch, are answered by idt3_rs_beam,
+// idt3_rs_rings and idt3_rs_batch_ribbon/ring. C keeps the VAO switch and
+// the overflow flush before each ribbon and disc.
+typedef struct {
+	vec3_t start, end, direction, side;
+	float length;
+} idt3_ribbon_t;
+typedef struct {
+	vec3_t corners[4];
+	vec3_t step;
+	int left;
+} idt3_rings_t;
+void idt3_rs_beam( const vec3_t start, const vec3_t end, const vec3_t eye, int strands, idt3_ribbon_t *out );
+void idt3_rs_batch_ribbon( const idt3_batch_tail_t *tail, int first, const idt3_ribbon_t *ribbon, float width,
+	const byte *rgba );
+void idt3_rs_rings( const vec3_t start, const vec3_t end, float spacing, int width, idt3_rings_t *out );
+void idt3_rs_batch_ring( const idt3_batch_tail_t *tail, int first, idt3_rings_t *rings, const byte *rgba );
+_Static_assert( sizeof( idt3_ribbon_t ) == 52, "idt3_ribbon_t layout read by render::Ribbon" );
+_Static_assert( sizeof( idt3_rings_t ) == 64, "idt3_rings_t layout read by render::Rings" );
+_Static_assert( sizeof( idt3_curve_view_t ) == 76, "idt3_curve_view_t layout read by render::CurveView" );
+_Static_assert( sizeof( mdvVertex_t ) == 28, "mdvVertex_t layout read by render::MeshVertex" );
+_Static_assert( sizeof( mdvSt_t ) == 8, "mdvSt_t layout read by render::Batch::mesh" );
+_Static_assert( sizeof( idt3_quad_t ) == 80, "idt3_quad_t layout read by render::Quad" );
+_Static_assert( sizeof( polyVert_t ) == 24, "polyVert_t layout read by render::PolyVertex" );
+_Static_assert( sizeof( srfVert_t ) == 60, "srfVert_t layout read by render::SurfaceVertex" );
+_Static_assert( sizeof( glIndex_t ) == 2, "batch indexes are 16-bit in render::Batch" );
+#endif
+
 /*
 ==============
 RB_AddQuadStampExt
@@ -93,6 +174,25 @@ void RB_AddQuadStampExt( vec3_t origin, vec3_t left, vec3_t up, float color[4], 
 
 	RB_CHECKOVERFLOW( 4, 6 );
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render builds the quad into the batch
+	{
+		idt3_batch_tail_t tail = {
+			&tess.indexes[tess.numIndexes], &tess.xyz[tess.numVertexes], &tess.normal[tess.numVertexes],
+			NULL, &tess.texCoords[tess.numVertexes], &tess.lightCoords[tess.numVertexes],
+			&tess.color[tess.numVertexes], NULL };
+		idt3_quad_t quad;
+		VectorCopy( origin, quad.origin );
+		VectorCopy( left, quad.left );
+		VectorCopy( up, quad.up );
+		VectorCopy4( color, quad.color );
+		quad.st[0] = s1; quad.st[1] = t1; quad.st[2] = s2; quad.st[3] = t2;
+		VectorCopy( backEnd.viewParms.or.axis[0], quad.facing );
+		idt3_rs_batch_stamp( &tail, tess.numVertexes, &quad );
+		tess.numVertexes += 4;
+		tess.numIndexes += 6;
+		return;
+	}
+#endif
 	ndx = tess.numVertexes;
 
 	// triangle indexes for a simple quad
@@ -245,6 +345,15 @@ static void RB_SurfaceSprite( void ) {
 	float			colors[4];
 	trRefEntity_t	*ent = backEnd.currentEntity;
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render faces, turns and tints the quad
+	{
+		idt3_quad_t quad;
+		idt3_rs_sprite_quad( &backEnd.viewParms.or.axis[0][0], backEnd.viewParms.isMirror, ent->e.origin,
+			ent->e.radius, ent->e.rotation, ent->e.shaderRGBA, &quad );
+		RB_AddQuadStamp( quad.origin, quad.left, quad.up, quad.color );
+		return;
+	}
+#endif
 	// calculate the xyz locations for the four corners
 	radius = ent->e.radius;
 	if ( ent->e.rotation == 0 ) {
@@ -287,6 +396,18 @@ static void RB_SurfacePolychain( srfPoly_t *p ) {
 
 	RB_CHECKOVERFLOW( p->numVerts, 3*(p->numVerts - 2) );
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render fans the polygon into the batch
+	{
+		idt3_batch_tail_t tail = {
+			&tess.indexes[tess.numIndexes], &tess.xyz[tess.numVertexes], NULL, NULL,
+			&tess.texCoords[tess.numVertexes], NULL, &tess.color[tess.numVertexes], NULL };
+		idt3_rs_batch_fan( &tail, tess.numVertexes, p->verts, p->numVerts );
+		if ( p->numVerts > 2 )
+			tess.numIndexes += 3 * ( p->numVerts - 2 );
+		tess.numVertexes += p->numVerts;
+		return;
+	}
+#endif
 	// fan triangles into the tess array
 	numv = tess.numVertexes;
 	for ( i = 0; i < p->numVerts; i++ ) {
@@ -328,6 +449,21 @@ static void RB_SurfaceVertsAndIndexes( int numVerts, srfVert_t *verts, int numIn
 
 	RB_CHECKOVERFLOW( numVerts, numIndexes );
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render gathers the surface into the batch
+	{
+		idt3_batch_tail_t tail = {
+			&tess.indexes[tess.numIndexes], &tess.xyz[tess.numVertexes], &tess.normal[tess.numVertexes],
+			&tess.tangent[tess.numVertexes], &tess.texCoords[tess.numVertexes], &tess.lightCoords[tess.numVertexes],
+			&tess.color[tess.numVertexes], &tess.lightdir[tess.numVertexes] };
+		idt3_rs_batch_gather( &tail, tess.numVertexes, tess.shader->vertexAttribs, verts, numVerts,
+			indexes, numIndexes );
+		tess.numIndexes += numIndexes;
+		tess.dlightBits |= dlightBits;
+		tess.pshadowBits |= pshadowBits;
+		tess.numVertexes += numVerts;
+		return;
+	}
+#endif
 	inIndex = indexes;
 	outIndex = &tess.indexes[ tess.numIndexes ];
 	for ( i = 0 ; i < numIndexes ; i++ ) {
@@ -676,6 +812,30 @@ static void DoRailDiscs( int numSegs, const vec3_t start, const vec3_t dir, cons
 	}
 }
 
+#ifdef IDT3_RUST_BATCH
+// idtech3-wasm: the batch tail for a beam's next four vertices and six indexes.
+#define IDT3_BEAM_TAIL { &tess.indexes[tess.numIndexes], &tess.xyz[tess.numVertexes], NULL, NULL, \
+	&tess.texCoords[tess.numVertexes], NULL, &tess.color[tess.numVertexes], NULL }
+
+// idtech3-wasm: a rail core (one strand) or lightning bolt (four), built by rust/render.
+static void RB_RustBeam( const vec3_t start, const vec3_t end, int strands, float width ) {
+	idt3_ribbon_t	ribbons[4];
+	int				i;
+
+	idt3_rs_beam( start, end, backEnd.viewParms.or.origin, strands, ribbons );
+	for ( i = 0; i < strands; i++ ) {
+		RB_CheckVao( tess.vao );
+		RB_CHECKOVERFLOW( 4, 6 );
+		{
+			idt3_batch_tail_t tail = IDT3_BEAM_TAIL;
+			idt3_rs_batch_ribbon( &tail, tess.numVertexes, &ribbons[i], width, backEnd.currentEntity->e.shaderRGBA );
+		}
+		tess.numVertexes += 4;
+		tess.numIndexes += 6;
+	}
+}
+#endif
+
 /*
 ** RB_SurfaceRailRinges
 */
@@ -688,6 +848,24 @@ static void RB_SurfaceRailRings( void ) {
 	vec3_t		start, end;
 
 	e = &backEnd.currentEntity->e;
+
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render places the discs and fills the batch
+	{
+		idt3_rings_t rings;
+		idt3_rs_rings( e->oldorigin, e->origin, r_railSegmentLength->value, r_railWidth->integer, &rings );
+		RB_CheckVao( tess.vao );
+		while ( rings.left > 0 ) {
+			RB_CHECKOVERFLOW( 4, 6 );
+			{
+				idt3_batch_tail_t tail = IDT3_BEAM_TAIL;
+				idt3_rs_batch_ring( &tail, tess.numVertexes, &rings, e->shaderRGBA );
+			}
+			tess.numVertexes += 4;
+			tess.numIndexes += 6;
+		}
+		return;
+	}
+#endif
 
 	VectorCopy( e->oldorigin, start );
 	VectorCopy( e->origin, end );
@@ -719,6 +897,11 @@ static void RB_SurfaceRailCore( void ) {
 
 	e = &backEnd.currentEntity->e;
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render builds the ribbon into the batch
+	RB_RustBeam( e->oldorigin, e->origin, 1, r_railCoreWidth->integer );
+	return;
+#endif
+
 	VectorCopy( e->oldorigin, start );
 	VectorCopy( e->origin, end );
 
@@ -749,6 +932,11 @@ static void RB_SurfaceLightningBolt( void ) {
 	int			i;
 
 	e = &backEnd.currentEntity->e;
+
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render builds the four strands into the batch
+	RB_RustBeam( e->origin, e->oldorigin, 4, 8 );
+	return;
+#endif
 
 	VectorCopy( e->oldorigin, end );
 	VectorCopy( e->origin, start );
@@ -863,6 +1051,21 @@ static void RB_SurfaceMesh(mdvSurface_t *surface) {
 
 	RB_CHECKOVERFLOW( surface->numVerts, surface->numIndexes );
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render blends the frames and fills the batch
+	{
+		idt3_batch_tail_t tail = {
+			&tess.indexes[tess.numIndexes], &tess.xyz[tess.numVertexes], &tess.normal[tess.numVertexes],
+			&tess.tangent[tess.numVertexes], &tess.texCoords[tess.numVertexes], NULL, NULL, NULL };
+		mdvVertex_t *newer = surface->verts + backEnd.currentEntity->e.frame * surface->numVerts;
+		mdvVertex_t *older = backlerp == 0 ? NULL : surface->verts + backEnd.currentEntity->e.oldframe * surface->numVerts;
+		idt3_rs_batch_mesh( &tail, tess.numVertexes, newer, older, backlerp, surface->numVerts,
+			surface->st, surface->indexes, surface->numIndexes );
+		tess.numIndexes += surface->numIndexes;
+		tess.numVertexes += surface->numVerts;
+		return;
+	}
+#endif
+
 	LerpMeshVertexes (surface, backlerp);
 
 	Bob = tess.numIndexes;
@@ -903,6 +1106,7 @@ static void RB_SurfaceFace( srfBspSurface_t *srf ) {
 }
 
 
+#ifndef IDT3_RUST_BATCH // idtech3-wasm: answered by idt3_rs_patch_allowed
 static float	LodErrorForVolume( vec3_t local, float radius ) {
 	vec3_t		world;
 	float		d;
@@ -932,6 +1136,7 @@ static float	LodErrorForVolume( vec3_t local, float radius ) {
 
 	return r_lodCurveError->value / d;
 }
+#endif
 
 /*
 =============
@@ -974,6 +1179,21 @@ static void RB_SurfaceGrid( srfBspSurface_t *srf ) {
 	pshadowBits = srf->pshadowBits;
 	tess.pshadowBits |= pshadowBits;
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render picks the rows and columns
+	{
+		idt3_curve_view_t view;
+		VectorCopy( backEnd.or.axis[0], view.axis[0] );
+		VectorCopy( backEnd.or.axis[1], view.axis[1] );
+		VectorCopy( backEnd.or.axis[2], view.axis[2] );
+		VectorCopy( backEnd.or.origin, view.origin );
+		VectorCopy( backEnd.viewParms.or.origin, view.eye );
+		VectorCopy( backEnd.viewParms.or.axis[0], view.forward );
+		view.tolerance = r_lodCurveError->value;
+		lodError = idt3_rs_patch_allowed( &view, srf->lodOrigin, srf->lodRadius );
+		lodWidth = idt3_rs_patch_keep( srf->widthLodError, srf->width, lodError, widthTable );
+		lodHeight = idt3_rs_patch_keep( srf->heightLodError, srf->height, lodError, heightTable );
+	}
+#else
 	// determine the allowable discrepance
 	lodError = LodErrorForVolume( srf->lodOrigin, srf->lodRadius );
 
@@ -1000,6 +1220,7 @@ static void RB_SurfaceGrid( srfBspSurface_t *srf ) {
 	}
 	heightTable[lodHeight] = srf->height-1;
 	lodHeight++;
+#endif
 
 
 	// very large grids may have more points or indexes than can be fit
@@ -1031,6 +1252,19 @@ static void RB_SurfaceGrid( srfBspSurface_t *srf ) {
 
 		numVertexes = tess.numVertexes;
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render writes the strip into the batch
+		{
+			idt3_batch_tail_t tail = {
+				&tess.indexes[tess.numIndexes], &tess.xyz[numVertexes], &tess.normal[numVertexes],
+				&tess.tangent[numVertexes], &tess.texCoords[numVertexes], &tess.lightCoords[numVertexes],
+				&tess.color[numVertexes], &tess.lightdir[numVertexes] };
+			tess.numIndexes += idt3_rs_batch_grid( &tail, numVertexes, tess.shader->vertexAttribs, srf->verts,
+				srf->width, srf->height, widthTable, lodWidth, &heightTable[used], rows );
+			tess.numVertexes += rows * lodWidth;
+			used += rows - 1;
+			continue;
+		}
+#endif
 		xyz = tess.xyz[numVertexes];
 		normal = tess.normal[numVertexes];
 		tangent = tess.tangent[numVertexes];

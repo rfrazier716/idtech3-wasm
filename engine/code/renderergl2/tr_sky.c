@@ -26,7 +26,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define HALF_SKY_SUBDIVISIONS	(SKY_SUBDIVISIONS/2)
 
 static float s_cloudTexCoords[6][SKY_SUBDIVISIONS+1][SKY_SUBDIVISIONS+1][2];
+#if !defined( __wasm__ ) || defined( IDT3_C_BATCH )
 static float s_cloudTexP[6][SKY_SUBDIVISIONS+1][SKY_SUBDIVISIONS+1];
+#endif
 
 /*
 ===================================================================================
@@ -264,6 +266,10 @@ static void ClearSkyBox (void) {
 	}
 }
 
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+void idt3_rs_sky_reach( const float *eye, const float *xyz, int vertexes, const glIndex_t *indexes, int count, float *out );
+#endif
+
 /*
 ================
 RB_ClipSkyPolygons
@@ -271,6 +277,15 @@ RB_ClipSkyPolygons
 */
 void RB_ClipSkyPolygons( shaderCommands_t *input )
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+	// idtech3-wasm: rust/render finds the rectangle each side is covered in
+	float		reach[2][2][6];
+
+	idt3_rs_sky_reach( backEnd.viewParms.or.origin, input->xyz[0], input->numVertexes, input->indexes, input->numIndexes, reach[0][0] );
+	memcpy( sky_mins, reach[0], sizeof( sky_mins ) );
+	memcpy( sky_maxs, reach[1], sizeof( sky_maxs ) );
+	return;
+#else
 	vec3_t		p[5];	// need one extra point for clipping
 	int			i, j;
 
@@ -286,6 +301,7 @@ void RB_ClipSkyPolygons( shaderCommands_t *input )
 		}
 		ClipSkyPolygon( 3, p[0], 0 );
 	}
+#endif
 }
 
 /*
@@ -301,8 +317,17 @@ CLOUD VERTEX GENERATION
 **
 ** Parms: s, t range from -1 to 1
 */
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+void idt3_rs_sky_point( float s, float t, int side, float zFar, float edgeLow, float edgeHigh, float *st, float *xyz );
+#endif
+
 static void MakeSkyVec( float s, float t, int axis, float outSt[2], vec3_t outXYZ )
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+	// idtech3-wasm: rust/render finds the point of the side and its picture coordinate
+	idt3_rs_sky_point( s, t, axis, backEnd.viewParms.zFar, sky_min, sky_max, outSt, outXYZ );
+	return;
+#else
 	// 1 = s, 2 = t, 3 = 2048
 	static int	st_to_vec[6][3] =
 	{
@@ -367,6 +392,7 @@ static void MakeSkyVec( float s, float t, int axis, float outSt[2], vec3_t outXY
 		outSt[0] = s;
 		outSt[1] = t;
 	}
+#endif
 }
 
 static int	sky_texorder[6] = {0,2,1,3,4,5};
@@ -561,6 +587,7 @@ static void DrawSkyBox( shader_t *shader )
 
 }
 
+#if !defined( __wasm__ ) || defined( IDT3_C_BATCH )
 static void FillCloudySkySide( const int mins[2], const int maxs[2], qboolean addIndexes )
 {
 	int s, t;
@@ -611,8 +638,33 @@ static void FillCloudySkySide( const int mins[2], const int maxs[2], qboolean ad
 	}
 }
 
+#endif
+
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+int idt3_rs_sky_clouds( const float *eye, float zFar, const float *coords, float *reach, int withIndexes,
+	int first, int room, float *xyz, float *st, glIndex_t *indexes, int indexRoom, int *added );
+#endif
+
 static void FillCloudBox( const shader_t *shader, int stage )
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+	// idtech3-wasm: rust/render puts the cloud layer into the batch
+	float	reach[2][2][6];
+	int		added[2];
+
+	memcpy( reach[0], sky_mins, sizeof( sky_mins ) );
+	memcpy( reach[1], sky_maxs, sizeof( sky_maxs ) );
+	if ( !idt3_rs_sky_clouds( backEnd.viewParms.or.origin, backEnd.viewParms.zFar, s_cloudTexCoords[0][0][0],
+			reach[0][0], stage == 0, tess.numVertexes, SHADER_MAX_VERTEXES - tess.numVertexes,
+			tess.xyz[tess.numVertexes], tess.texCoords[tess.numVertexes], tess.indexes + tess.numIndexes,
+			SHADER_MAX_INDEXES - tess.numIndexes, added ) ) {
+		ri.Error( ERR_DROP, "SHADER_MAX_VERTEXES hit in FillCloudySkySide()" );
+	}
+	memcpy( sky_mins, reach[0], sizeof( sky_mins ) );
+	memcpy( sky_maxs, reach[1], sizeof( sky_maxs ) );
+	tess.numVertexes += added[0];
+	tess.numIndexes += added[1];
+#else
 	int i;
 
 	for ( i =0; i < 6; i++ )
@@ -704,6 +756,7 @@ static void FillCloudBox( const shader_t *shader, int stage )
 		// only add indexes for first stage
 		FillCloudySkySide( sky_mins_subd, sky_maxs_subd, ( stage == 0 ) );
 	}
+#endif
 }
 
 /*
@@ -743,8 +796,17 @@ void R_BuildCloudData( shaderCommands_t *input )
 ** Called when a sky shader is parsed
 */
 #define SQR( a ) ((a)*(a))
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+void idt3_rs_sky_cloud_coords( float height, float *out );
+#endif
+
 void R_InitSkyTexCoords( float heightCloud )
 {
+#if defined( __wasm__ ) && !defined( IDT3_C_BATCH )
+	// idtech3-wasm: rust/render works out the cloud coordinates
+	backEnd.viewParms.zFar = 1024;
+	idt3_rs_sky_cloud_coords( heightCloud, s_cloudTexCoords[0][0][0] );
+#else
 	int i, s, t;
 	float radiusWorld = 4096;
 	float p;
@@ -797,6 +859,7 @@ void R_InitSkyTexCoords( float heightCloud )
 			}
 		}
 	}
+#endif
 }
 
 //======================================================================================

@@ -1177,3 +1177,48 @@ through `idt3_rs_view_matrix` (`binder/src/viewpoint.rs`); C resets `tr.or` and 
 copy into the view. The C body stays under `IDT3_C_VIEWPOINT`. Check
 [harness/checks/view-matrix/](../harness/checks/view-matrix/README.md): 200,000 cameras bit
 for bit, 0 differences; a zero-matrix library and 8 faults caught.
+
+Fog vectors (attempt `2026-12-22-claude-sonnet-7cde00`): `ComputeFogValues` (`tr_shade.c`, the
+fog distance and depth vectors and the eye's depth handed to the shader per stage) is answered
+by `render::Fog::vectors` through `idt3_rs_fog_values` (`binder/src/fog.rs`); C keeps the fog
+lookup. The C body stays under `IDT3_C_FOG`. Check
+[harness/checks/fog-vectors/](../harness/checks/fog-vectors/README.md): 200,000 cases bit for
+bit, 0 differences; a zero-writing library and 9 faults caught.
+
+Far clip (attempt `2026-12-22-claude-sonnet-c2be4c`): `R_SetFarClip` (`tr_main.c`, how far the
+depth of a view reaches: the eye's distance to the farthest corner of the visible box) is
+answered by `render::far_clip` through `idt3_rs_far_clip` (`binder/src/farclip.rs`); C keeps
+the 2048 of a view without a world. The C body stays under `IDT3_C_FARCLIP`. Check
+[harness/checks/far-clip/](../harness/checks/far-clip/README.md): 200,000 views bit for bit,
+0 differences; a zero library and 6 faults caught.
+
+Box view (attempt `2026-12-22-claude-sonnet-b5e9c9`): `R_SetupProjectionOrtho` (`tr_main.c`, the
+matrix and five side planes of a view through a box, used by sun shadow cameras) is answered by
+`render::through_box` through `idt3_rs_projection_box` (`binder/src/projection.rs`); C keeps the
+plane type, sign bits and flag. The C body stays under `IDT3_C_ORTHO`. Check
+[harness/checks/box-view/](../harness/checks/box-view/README.md): 200,000 views bit for bit, 0
+differences; a stub library and 8 faults caught.
+
+Portal carry (attempt `2026-12-22-claude-sonnet-753f7e`): the viewer's stance on the far side of a
+portal or mirror (`R_MirrorPoint`/`R_MirrorVector` as used by `R_MirrorViewBySurface`, now
+`R_CarryView` in `tr_main.c`) and the new view's portal plane are answered by `render::carried`
+through `idt3_rs_portal_carry` (`binder/src/portal.rs`). The C body stays under `IDT3_C_MIRROR`.
+Check [harness/checks/portal-carry/](../harness/checks/portal-carry/README.md): 200,000 views
+bit for bit, 0 differences; a stub library and 8 faults caught.
+
+Fog holding (attempt `2026-12-22-claude-opus-c145ed`): which fog volume of the map a sprite, an
+MD3/MDR/IQM frame or a scene polygon is in (`R_SpriteFogNum`, `R_ComputeFogNum`,
+`R_MDRComputeFogNum`, `R_ComputeIQMFogNum`, the fog part of `RE_AddPolyToScene`) is answered by
+`render::fog_holding` with one `Extent` (a ball, or a polygon's box) through
+`idt3_rs_fog_holding_ball/frame/poly` (`binder/src/fog.rs`). The C loops stay under
+`IDT3_C_FOGNUM`. Check [harness/checks/fog-holding/](../harness/checks/fog-holding/README.md):
+200,000 cases, 0 differences; a stub library and 8 faults caught.
+
+Flare sight (attempt `2026-12-22-claude-sonnet-764ef8`): whether a flare point is wanted (the surface faces
+the viewer, the point is inside the picture) and its window position, eye depth and fade
+(`R_FlareSighting`, cut from `RB_AddFlare` in `tr_flares.c`) are answered by `render::sight` through
+`idt3_rs_flare_sight` (`binder/src/flare.rs`). The C body stays under `IDT3_C_FLARE`. Check
+[harness/checks/flare-sight/](../harness/checks/flare-sight/README.md): 200,000 views bit for bit, 0
+differences; a stub library and 8 faults caught.
+
+Cube faces (6.x, 2026-12-22). Which way each side of a cube map looks, for light cube maps and probes (`CubeFaceAxes` in `tr_main.c`) is answered by `render::cube_face` through `idt3_rs_cube_face`. The C table stays under `IDT3_C_CUBEFACE`. Check: [harness/checks/cube-face/](../harness/checks/cube-face/README.md), sides -8 to 15 bit for bit, 6 faults and a do-nothing library caught.

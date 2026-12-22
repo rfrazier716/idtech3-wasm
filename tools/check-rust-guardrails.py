@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from datetime import date
 from pathlib import Path
 
 WASM_TARGET = "wasm32-unknown-unknown"
@@ -479,9 +480,23 @@ def check_manifests(repo: Repo):
     seams = repo.toml_list("binder/seams.toml", "seam")
     for s in seams:
         name = s.get("symbol", "?")
-        if set(s) != {"symbol", "direction", "callers", "pointers", "removed_by"}:
+        if set(s) - {"unlinked_until"} != {"symbol", "direction",
+                                            "callers", "pointers",
+                                            "removed_by"}:
             errors.append(f"seam {name}: wrong set of fields")
             continue
+        if "unlinked_until" in s:
+            # Declared seam whose C caller is dead, so the linker GCs
+            # it out of the product. Allowed only with an expiry: by
+            # then it must be retired or re-linked (artifact check).
+            try:
+                date.fromisoformat(s["unlinked_until"])
+            except (TypeError, ValueError):
+                errors.append(f"seam {name}: unlinked_until is not a "
+                              "YYYY-MM-DD date")
+            if s["direction"] != "c-to-rust":
+                errors.append(f"seam {name}: unlinked_until only makes "
+                              "sense for c-to-rust seams")
         if name in seen:
             errors.append(f"seam {name}: listed twice")
         seen.add(name)
@@ -568,13 +583,27 @@ def read_link_map(path: Path) -> dict[str, set[str]]:
 def check_retired(repo: Repo, map_path: Path, reference_path: Path):
     product, errors = read_link_map(map_path), []
     # Also shows that this is the map of a product that links our library.
+    unlinked_allowed = 0
     for s in repo.toml_list("binder/seams.toml", "seam"):
         if s["direction"] == "c-to-rust" and not any(
                 RUST_ARCHIVE in o for o in product.get(s["symbol"], ())):
-            errors.append(f"seam {s['symbol']} is not linked into the product")
+            until = s.get("unlinked_until")
+            if until and date.fromisoformat(until) >= date.today():
+                unlinked_allowed += 1
+                continue
+            if until:
+                errors.append(f"seam {s['symbol']} is not linked into "
+                              f"the product and its unlinked_until "
+                              f"{until} has expired; retire or re-link it")
+            else:
+                errors.append(f"seam {s['symbol']} is not linked into "
+                              "the product")
     retired = repo.toml_list("binder/retired.toml", "retired")
     if not retired:
-        return errors, "VACUOUS: binder/retired.toml is empty, no C replaced yet"
+        note = "VACUOUS: binder/retired.toml is empty, no C replaced yet"
+        if unlinked_allowed:
+            note += f", {unlinked_allowed} unlinked seam(s) within expiry"
+        return errors, note
     if not reference_path.is_file():
         raise CheckError(f"{reference_path} is missing; run tools/build-reference-map.sh")
     reference = read_link_map(reference_path)
@@ -601,7 +630,10 @@ def check_retired(repo: Repo, map_path: Path, reference_path: Path):
         left = {o for o in product.get(symbol, ()) if RUST_ARCHIVE not in o} - unrelated
         if left:
             errors.append(f"{symbol} is still linked from {', '.join(sorted(left))}")
-    return errors, f"{len(retired)} entries"
+    note = f"{len(retired)} entries"
+    if unlinked_allowed:
+        note += f", {unlinked_allowed} unlinked seam(s) within expiry"
+    return errors, note
 
 
 def check_size(repo: Repo, wasm: Path):
