@@ -173,6 +173,10 @@ int R_MDRComputeFogNum( mdrHeader_t *header, trRefEntity_t *ent ) {
 	// FIXME: non-normalized axis issues
 	mdrFrame = ( mdrFrame_t * ) ( ( byte * ) header + header->ofsFrames + frameSize * ent->e.frame);
 	VectorAdd( ent->e.origin, mdrFrame->localOrigin, localOrigin );
+#if defined( __wasm__ ) && !defined( IDT3_C_FOGNUM ) // idtech3-wasm
+	(void)i; (void)j; (void)fog;
+	return idt3_rs_fog_holding_ball( localOrigin, mdrFrame->radius, IDT3_FOG_VOLUMES );
+#endif
 	for ( i = 1 ; i < tr.world->numfogs ; i++ ) {
 		fog = &tr.world->fogs[i];
 		for ( j = 0 ; j < 3 ; j++ ) {

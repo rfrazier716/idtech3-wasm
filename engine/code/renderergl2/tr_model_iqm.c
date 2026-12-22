@@ -1209,6 +1209,10 @@ int R_ComputeIQMFogNum( iqmData_t *data, trRefEntity_t *ent ) {
 	} else {
 		bounds = defaultBounds;
 	}
+#if defined( __wasm__ ) && !defined( IDT3_C_FOGNUM ) // idtech3-wasm
+	(void)i; (void)j; (void)fog; (void)diag; (void)center; (void)localOrigin; (void)radius;
+	return idt3_rs_fog_holding_frame( ent->e.origin, bounds, IDT3_FOG_VOLUMES );
+#endif
 	VectorSubtract( bounds+3, bounds, diag );
 	VectorMA( bounds, 0.5f, diag, center );
 	VectorAdd( ent->e.origin, center, localOrigin );

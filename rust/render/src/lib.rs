@@ -44,7 +44,7 @@ pub use decal::{MarkedWorld, Pieces, Plane, Projection, Room, Shape, Unusable};
 pub use definition::{Definition, Note, Outcome, Settings, Surroundings};
 pub use deform::{Clock, Deform, Wiggle};
 pub use detail::{Detail, Lens};
-pub use fog::{Density, Fog, FogSpot, FogVectors};
+pub use fog::{Density, Extent, Fog, FogSpot, FogVectors, fog_holding};
 pub use frustum::{Opening, ViewPlane, bounding_planes};
 pub use lettering::{Glyph, Lettering};
 pub use library::{MaterialLibrary, ScriptFault, ScriptSet};
