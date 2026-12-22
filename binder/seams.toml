@@ -1751,3 +1751,30 @@ pointers = [
   { name = "table", owner = "C (tr.fogTable, FOG_TABLE_SIZE floats)", lifetime = "call; read only" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sprite_quad"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceSprite)"]
+pointers = [
+    { name = "view", owner = "C (backEnd.viewParms.or.axis, 9 floats)", lifetime = "call" },
+    { name = "origin", owner = "C (backEnd.currentEntity->e.origin)", lifetime = "call" },
+    { name = "rgba", owner = "C (backEnd.currentEntity->e.shaderRGBA)", lifetime = "call" },
+    { name = "out", owner = "C (idt3_quad_t on the stack)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+# The platform's trigonometry (musl in the product), as RB_SurfaceSprite used it.
+[[seam]]
+symbol = "sin"
+direction = "rust-to-c"
+callers = ["binder/src/sprite.rs (idt3_rs_sprite_quad)"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "cos"
+direction = "rust-to-c"
+callers = ["binder/src/sprite.rs (idt3_rs_sprite_quad)"]
+pointers = []
+removed_by = "9 Emscripten removal"

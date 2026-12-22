@@ -1,6 +1,7 @@
 //! Sprite deforms, called by `engine/code/renderergl2/tr_shade_calc.c`
-//! (AutospriteDeform, Autosprite2Deform).
-use render::{Vec3, Viewer};
+//! (AutospriteDeform, Autosprite2Deform), and by `tr_surface.c`
+//! (RB_SurfaceSprite) for sprite entities.
+use render::{Billboard, Quad, Vec3, Viewer};
 
 /// # Safety
 /// `p` is null or points at `N * 3` readable floats.
@@ -77,4 +78,37 @@ pub unsafe extern "C" fn idt3_rs_autosprite2(
     let positions = unsafe { core::slice::from_raw_parts_mut(xyz.cast::<[f32; 4]>(), n) };
     let indexes = unsafe { core::slice::from_raw_parts(indexes, n / 4 * 6) };
     viewer.pivot_all(positions, indexes);
+}
+
+unsafe extern "C" {
+    // The platform's (musl in the product), as RB_SurfaceSprite's were.
+    safe fn sin(x: f64) -> f64;
+    safe fn cos(x: f64) -> f64;
+}
+
+/// Writes to `out` the quad a sprite entity becomes for the viewer: centre
+/// `origin`, half width `radius`, turned `rotation` degrees, tinted `rgba`.
+///
+/// # Safety
+/// `view` has 9 readable floats (the viewer's axes), `origin` 3, `rgba` 4
+/// bytes; `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sprite_quad(
+    view: *const f32,
+    mirrored: i32,
+    origin: *const f32,
+    radius: f32,
+    rotation: f32,
+    rgba: *const u8,
+    out: *mut Quad,
+) {
+    let viewer = unsafe { viewer(view, core::ptr::null(), mirrored, core::ptr::null()) };
+    let billboard = Billboard {
+        centre: unsafe { *origin.cast::<Vec3>() },
+        radius,
+        rotation,
+        tint: unsafe { *rgba.cast::<[u8; 4]>() },
+    };
+    let quad = viewer.billboard(&billboard, |a| (sin(a), cos(a)));
+    unsafe { out.write(quad) };
 }

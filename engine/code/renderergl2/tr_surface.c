@@ -107,6 +107,11 @@ typedef struct {
 } idt3_quad_t;
 void idt3_rs_batch_stamp( const idt3_batch_tail_t *tail, int first, const idt3_quad_t *quad );
 void idt3_rs_batch_fan( const idt3_batch_tail_t *tail, int first, const polyVert_t *corners, int count );
+// idtech3-wasm: the quad a sprite entity becomes (RB_SurfaceSprite: facing the
+// viewer, turned, mirrored, tinted) is answered by idt3_rs_sprite_quad; C
+// stamps it into the batch as before.
+void idt3_rs_sprite_quad( const float *view, int mirrored, const float *origin, float radius, float rotation,
+	const byte *rgba, idt3_quad_t *out );
 void idt3_rs_batch_mesh( const idt3_batch_tail_t *tail, int first, const mdvVertex_t *newer, const mdvVertex_t *older,
 	float backlerp, int count, const mdvSt_t *st, const glIndex_t *indexes, int indexCount );
 // idtech3-wasm: curved surfaces (RB_SurfaceGrid): which rows and columns of a
@@ -340,6 +345,15 @@ static void RB_SurfaceSprite( void ) {
 	float			colors[4];
 	trRefEntity_t	*ent = backEnd.currentEntity;
 
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render faces, turns and tints the quad
+	{
+		idt3_quad_t quad;
+		idt3_rs_sprite_quad( &backEnd.viewParms.or.axis[0][0], backEnd.viewParms.isMirror, ent->e.origin,
+			ent->e.radius, ent->e.rotation, ent->e.shaderRGBA, &quad );
+		RB_AddQuadStamp( quad.origin, quad.left, quad.up, quad.color );
+		return;
+	}
+#endif
 	// calculate the xyz locations for the four corners
 	radius = ent->e.radius;
 	if ( ent->e.rotation == 0 ) {
