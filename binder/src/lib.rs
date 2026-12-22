@@ -16,6 +16,7 @@ mod light;
 mod material;
 mod message;
 mod rig;
+mod sight;
 mod vfs;
 
 // Unwinding would run through C frames.

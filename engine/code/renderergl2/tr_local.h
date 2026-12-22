@@ -1190,6 +1190,8 @@ typedef struct {
 	byte		*lightGridData;
 	uint16_t	*lightGrid16;
 	struct idt3_light_grid_s *lightGrid; // idtech3-wasm: made of these by tr_light_rust.c
+	struct idt3_sight_s *sight; // idtech3-wasm: what views see, made by tr_world_rust.c
+	int			visBytes; // idtech3-wasm: of vis
 
 
 	int			numClusters;
