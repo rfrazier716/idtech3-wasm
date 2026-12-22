@@ -1377,7 +1377,7 @@ removed_by = "6 Renderer, single cutover"
 [[seam]]
 symbol = "idt3_rs_cull_model"
 direction = "c-to-rust"
-callers = ["engine/code/renderergl2/tr_mesh.c (R_CullModel)"]
+callers = ["engine/code/renderergl2/tr_mesh.c (R_CullFrames: R_CullModel, R_MDRCullModel in tr_animation.c, R_CullIQM in tr_model_iqm.c)"]
 pointers = [{ name = "planes, pose and frames", owner = "C caller", lifetime = "call" }]
 removed_by = "6 Renderer, single cutover"
 

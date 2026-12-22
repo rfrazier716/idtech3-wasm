@@ -870,8 +870,8 @@ bounds go in; In, Clip or Out comes out. `R_CullBox`, `R_CullLocalBox`,
 `rust/render/src/cull.rs` through `binder/src/cull.rs`; the C bodies stay as the
 reference (`IDT3_C_CULL`). The names stay in the product, so nothing is listed
 in `binder/retired.toml`; `BoxOnPlaneSide` is still used by `tr_marks.c` and
-`tr_world.c`. `R_CullModel` (`tr_mesh.c`), `R_CullMDR` and `R_CullIQM` still
-combine the answers in C.
+`tr_world.c`. The model culls of all three formats (below) combine the answers
+in Rust too.
 
 Evidence, 2026-12-22. Oracle:
 [harness/oracles/entity-culling/](../harness/oracles/entity-culling/README.md):
@@ -886,7 +886,16 @@ answered by `Frustum::model_staged` through `idt3_rs_cull_model`; C keeps only
 the r_speeds counters. Oracle:
 [harness/oracles/model-culling/](../harness/oracles/model-culling/README.md),
 200,000 cases with counters, 0 differences; a library that sees everything and
-8 faults caught. `R_CullMDR` and `R_CullIQM` still run in C.
+8 faults caught.
+
+MDR and IQM (attempt `2026-12-22-claude-opus-d5bd57`): `R_MDRCullModel`
+(`tr_animation.c`) and `R_CullIQM` (`tr_model_iqm.c`) only copy their frames
+into `R_CullFrames` (`tr_mesh.c`), the same `idt3_rs_cull_model` call as MD3;
+IQM has boxes and no balls and asks as a scaled model does. No new Rust. Oracle:
+[harness/oracles/skeletal-culling/](../harness/oracles/skeletal-culling/README.md),
+200,000 MDR and 200,000 IQM cases with counters, 0 differences; a library that
+sees everything and 11 faults caught. The packs have no MDR or IQM models, so
+only this oracle reaches the code.
 
 **6.6 Material definitions** (first slice of the cutover, **not linked**)
 

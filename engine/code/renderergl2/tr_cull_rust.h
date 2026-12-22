@@ -37,4 +37,8 @@ int	idt3_rs_cull_local_ball( const cplane_t *planes, int numPlanes, int noCull, 
 int	idt3_rs_cull_model( const cplane_t *planes, int numPlanes, int noCull, const idt3_pose_t *pose,
 		const mdvFrame_t *newFrame, const mdvFrame_t *oldFrame, int same, int scaled );
 
+// tr_mesh.c: the cull of a model between two frames, for MD3, MDR and IQM alike, with the r_speeds
+// counters of the C ball and box tests. Scaled models and IQM (scaled 1) are judged by the box alone.
+int	R_CullFrames( const mdvFrame_t *newFrame, const mdvFrame_t *oldFrame, int same, int scaled );
+
 #endif
