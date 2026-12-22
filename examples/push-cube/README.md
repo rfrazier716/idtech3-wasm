@@ -33,10 +33,12 @@ engine falls back to OpenArena's.
 - `tools/map2bsp.py` — minimal `.map` → IBSP v46 compiler (stdlib
   Python, axis-aligned box brushes only, one leaf, constant lightmaps).
   Sufficient for this map; not a q3map2 replacement.
-- `code/game/pushcube_game.c` — server rules: entity spawning
+- `code/game/pushcube_game.c` — the game module (guest hosted by the
+  engine's server side): rules, entity spawning
   (`func_pushcube` via `trap_SetBrushModel`), authoritative movement
   from usercmds, push logic with relinking.
-- `code/cgame/pushcube_cgame.c` — client presentation: snapshot
+- `code/cgame/pushcube_cgame.c` — the cgame module (guest hosted by the
+  engine's client side): presentation, snapshot
   interpolation, naive own-player prediction, scene building, HUD.
 - `code/build-qvms.sh` — builds q3lcc/q3asm from `engine/code/tools`
   and compiles both modules to QVM bytecode.

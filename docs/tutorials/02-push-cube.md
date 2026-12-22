@@ -96,8 +96,9 @@ correct.
 
 ## The game module: rules live here
 
-`code/game/pushcube_game.c` is the whole server-side game. Its only entry
-point is `vmMain`, and the engine calls it with commands: `GAME_INIT`,
+`code/game/pushcube_game.c` is the whole game module: the guest program
+the engine's server side hosts, and the only place the rules live. Its only
+entry point is `vmMain`, and the engine's server side calls it with commands: `GAME_INIT`,
 `GAME_CLIENT_CONNECT`, `GAME_CLIENT_THINK`, `GAME_RUN_FRAME`, and so on.
 Notice what is *not* there: no main loop, no rendering, no sockets. The
 engine owns time and transport; the module answers questions.
@@ -128,15 +129,34 @@ authored at the center of the room, so an entity origin of `(0,0,0)` means
 position*, not absolute position. Doors have the same property; a door's
 closed position is its authored position, and opening is an offset.
 
+### The published prefix: what the engine's server side may read
+
+One contract deserves spelling out, because the word "server" hides it. The
+**engine's server side** does not know the game module's private entity
+layout. It only promises to look at the first two fields of every runtime
+entity, `entityState_t` (the projection sent to connected clients in
+snapshots) followed by `entityShared_t` (collision/linking state the
+engine's server side maintains), and at `playerState_t` as the first field
+of every per-connected-client record. `trap_LocateGameData()` is how the
+game module tells the engine's server side where those arrays live in guest
+memory and how big each element is; from then on the engine's server side
+walks the arrays by that stride and reads or writes only the published
+prefix fields, blind to everything after them. Anything past the prefix,
+our cube's `kind`, `fallVel`, and `cubeCenter`, is the game module's alone.
+Note who is who in that sentence: the *game module* owns the layout and
+makes the trap call; the *engine's server side* is the reader being
+constrained. Neither of them is "the server" deciding game rules.
+
 ### Movement: usercmds in, authority out
 
-The client never tells the server where it is. It sends *usercmds*: view
+The engine's client side never tells the game module where the player is.
+It sends *usercmds*: view
 angles plus forward/right/up axes in [-127, 127]. `GAME_CLIENT_THINK`
 reads the newest one with `trap_GetUsercmd`, turns it into a wish
 direction, applies Quake-style acceleration and friction, adds gravity,
 and moves the player with a slide-move loop built on `trap_Trace`. Every
-position the player ever occupies was computed here, on the server, from
-inputs. That is the authority model from tutorial 1, and it is why there
+position the player ever occupies was computed here, in the game module,
+from inputs. That is the authority model from tutorial 1, and it is why there
 is no speed hack to write against this module: there is no position report
 to forge.
 
@@ -145,7 +165,7 @@ to forge.
 ![Approaching the cube](../images/pushcube-approach.jpg)
 
 *Walking into the cube. Your movement is predicted locally by cgame; the
-push itself is decided on the server.*
+push itself is decided by the game module.*
 
 The slide-move loop traces the player's box along the remaining movement.
 Usually it hits a wall and slides. But when the trace reports it hit the
@@ -196,8 +216,10 @@ argument for examples you can execute.
 
 ## The cgame module: presentation, prediction, interpolation
 
-`code/cgame/pushcube_cgame.c` runs on the client. It receives snapshots:
-the server's authoritative entity states, delta-compressed, PVS-filtered,
+`code/cgame/pushcube_cgame.c` is the cgame module, the guest the engine's
+client side hosts. It receives snapshots: packages the engine's server
+side builds from the game module's authoritative entity states,
+delta-compressed and PVS-filtered,
 exactly as tutorial 1 described. Our room is one leaf, so PVS filtering is
 trivial here, but the mechanism is the same one that hides a player across
 the map in a real level.
@@ -212,9 +234,10 @@ everything we added. The world needs no help from cgame; it is the
 engine's.
 
 Two presentation tricks deserve attention because they are where the
-client earns its keep.
+cgame module earns its keep.
 
-*Interpolation.* Snapshots arrive at server tick rate, rendering happens
+*Interpolation.* Snapshots arrive at the engine server side's tick rate
+(`sv_fps`), rendering happens
 faster. The cube's origin is lerped between the previous and current
 snapshot, so it glides instead of stepping. Remote players in a real game
 are interpolated the same way, which is why they are always shown slightly
@@ -226,22 +249,25 @@ toward each arriving snapshot, snapping if the error is large. Ours is
 deliberately naive: no collision, no gravity, commented as such. Walk into
 the cube and the camera may clip a hair before the snapshot corrects it.
 That small dishonesty, and the correction, is the same phenomenon as the
-rocket from tutorial 1: the client shows you its best guess immediately,
-the server decides what actually happened, and the seam is visible exactly
+rocket from tutorial 1: the cgame module shows you its best guess
+immediately, the game module decides what actually happened, the engine's
+server side snapshots that decision back, and the seam is visible exactly
 when the guess was wrong.
 
 ## Snapshot replication, end to end
 
-Trace one push through the whole system. You hold forward. The client
-packs a usercmd, forwardmove 127, and sends it. The server's game module
+Trace one push through the whole system. You hold forward. The engine's
+client side packs a usercmd, forwardmove 127, and sends it to the engine's
+server side, which hands it to the game module. The game module
 runs `ClientThink`: accelerate, trace, hit cube, sweep cube, relink cube,
-advance player. The engine builds a snapshot containing your playerState
+advance player. The engine's server side builds a snapshot containing your playerState
 and the cube's new entityState, delta-encoded against the last snapshot
 you acknowledged, Huffman-coded, and sends it. Your cgame receives it,
 interpolates the cube from its previous displacement to the new one,
 blends your predicted origin toward the authoritative one, and renders.
-A second client in the room sees the same cube move, interpolated, a
-snapshot behind. Nobody told anybody anything except inputs up and state
+A second connected client in the room (another player, with its own
+engine client side and cgame module) sees the same cube move,
+interpolated, a snapshot behind. Nobody told anybody anything except inputs up and state
 down. That asymmetry is the architecture.
 
 ## Where to go from here

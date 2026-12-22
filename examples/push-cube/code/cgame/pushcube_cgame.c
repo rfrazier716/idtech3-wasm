@@ -1,6 +1,10 @@
 /*
 ===========================================================================
-pushcube_cgame.c -- the client-side half of the push-cube toy.
+pushcube_cgame.c -- the cgame module of the push-cube toy: the guest
+program the engine's client side hosts. (Terminology: this file is not
+"the client". The engine's client side hosts it, samples input, and
+renders; this module interprets snapshots and builds the scene. See
+docs/tutorials/01-trap-interface.md, "Terminology".)
 
 Compiled to QVM bytecode (cgame.qvm) with q3lcc/q3asm; see
 ../build-qvms.sh.  The engine calls vmMain() below; everything this
@@ -9,14 +13,16 @@ models, fetching snapshots, drawing) goes through traps whose QVM
 definitions live in cg_syscalls.asm.
 
 The job, once per rendered frame (CG_DRAW_ACTIVE_FRAME):
-  1. Fetch the newest snapshot: the server's view of the world at some
-     recent time, containing our playerState and every entityState the
-     server thinks we can see.
+  1. Fetch the newest snapshot: the package the engine's server side built
+     from the game module's authoritative state at some recent tick,
+     containing our playerState and every entityState it decided this
+     connected client may see.
   2. Predict our own position a little past the snapshot using the
      newest usercmd, so the camera answers the mouse/keys immediately
      instead of one network round trip later.  The prediction here is
      intentionally naive (no collision at all); each new snapshot
-     blends it back toward the server's truth.
+     blends it back toward the game module's authoritative truth, as
+     snapshotted by the engine's server side.
   3. Build a scene: trap_R_ClearScene(), one refEntity per visible
      cube/player, then trap_R_RenderScene().  The world itself needs
      no entity -- the renderer draws the BSP surfaces automatically
@@ -211,9 +217,11 @@ CG_INIT
 
 Called when the level loads (and on renderer restarts, which is why
 all media registration lives here: handles from a previous life are
-invalid).  serverMessageNum/serverCommandSequence tell us where in the
-server's message stream we are joining, so snapshot and server-command
-processing can pick up from there instead of from zero.
+invalid).  serverMessageNum/serverCommandSequence tell us where in the engine
+server side's message stream we are joining, so snapshot and
+server-command processing can pick up from there instead of from zero.
+("Server command" is the historical name for a text command the game
+module sends to connected clients through the engine; see tutorial 1.)
 ===========================================================================
 */
 
@@ -267,20 +275,22 @@ static void CGInit( int serverMessageNum, int serverCommandSequence,
 ===========================================================================
 Snapshots
 
-The server sends snapshots at sv_fps (default 20/second).  Each one is
+The engine's server side sends snapshots at sv_fps (default 20/second),
+built from the game module's published entity state.  Each one is
 self-contained: our playerState plus the entityStates in our PVS.
-trap_GetCurrentSnapshotNumber tells us the newest one the client
-system has; trap_GetSnapshot copies it out (it can fail if that
-snapshot has already aged out of the client's ring buffer).
+trap_GetCurrentSnapshotNumber tells us the newest one the engine's client
+side has; trap_GetSnapshot copies it out (it can fail if that snapshot
+has already aged out of the engine client side's ring buffer).
 ===========================================================================
 */
 
 // Fetch the newest snapshot if there is one, shifting the old current
 // snapshot into prevSnapshot for interpolation.  Also drains server
-// commands (configstring updates, prints, center messages) up to the
+// commands (text commands from the game module, transported by the
+// engine: configstring updates, prints, center messages) up to the
 // snapshot's sequence: we ignore their contents, but consuming them
-// keeps the client's command queue from backing up, and a real cgame
-// would act on them here.
+// keeps the engine client side's command queue from backing up, and a
+// real cgame module would act on them here.
 static void UpdateSnapshots( void ) {
 	int snapshotNum, snapshotTime;
 
@@ -630,7 +640,8 @@ static void DrawHUD( void ) {
 ===========================================================================
 CG_DRAW_ACTIVE_FRAME
 
-serverTime is the client's estimate of current server time; snapshots
+serverTime is the engine client side's estimate of current engine
+server-side time; snapshots
 are buffered slightly ahead of it, which is what makes interpolation
 between prev and current possible.  stereoView/demoPlayback are
 accepted and ignored (prediction during demo playback would be wrong,
@@ -687,14 +698,14 @@ static void CGDrawActiveFrame( int serverTime, int stereoView,
 	refdef.fov_y = RAD2DEG( 2.0f * atan2( (double)glconfig.vidHeight,
 										  (double)glconfig.vidWidth ) );
 	// Camera at the predicted origin plus eye height.  viewheight
-	// comes from the server (26 standing); fall back if it is unset.
+	// comes from the game module via snapshot (26 standing); fall back if unset.
 	VectorCopy( predictedOrigin, refdef.vieworg );
 	refdef.vieworg[2] += curSnapshot.ps.viewheight ?
 						 curSnapshot.ps.viewheight : DEFAULT_VIEWHEIGHT;
 	AnglesToAxis( viewAngles, refdef.viewaxis );
 	refdef.time = serverTime;
-	// Portal-area visibility bits from the snapshot, so doors/areas
-	// the server says are closed are not drawn through.
+	// Portal-area visibility bits from the snapshot, so doors/areas the
+	// engine's server side says are closed are not drawn through.
 	memcpy( refdef.areamask, curSnapshot.areamask,
 			sizeof( refdef.areamask ) );
 

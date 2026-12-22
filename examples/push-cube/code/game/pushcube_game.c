@@ -1,6 +1,10 @@
 /*
 ===========================================================================
-pushcube_game.c -- the server-side half of the push-cube toy.
+pushcube_game.c -- the game module of the push-cube toy: the guest
+program the engine's server side hosts. (Terminology: this file is not
+"the server". The engine's server side hosts it, transports usercmds and
+snapshots, and maintains collision linking; this module decides the rules.
+See docs/tutorials/01-trap-interface.md, "Terminology".)
 
 This is a complete, if deliberately tiny, Quake III "game" module.  It is
 compiled to QVM bytecode (qagame.qvm) with q3lcc/q3asm; see
@@ -49,12 +53,16 @@ Deliberate simplifications (this is a tutorial, not baseq3):
 ===========================================================================
 Types
 
-The server does not know our private entity layout.  It only promises to
-look at the first two fields of every entity -- entityState_t (sent to
-clients in snapshots) followed by entityShared_t (collision/linking
-state the server maintains) -- and at playerState_t as the first field of
-every client.  trap_LocateGameData() tells it where our arrays are and
-how big each element is, so anything after those fields is ours alone.
+The engine's server side does not know this game module's private entity
+layout.  It only promises to look at the first two fields of every runtime
+entity -- entityState_t (the projection sent to connected clients in
+snapshots) followed by entityShared_t (collision/linking state the
+engine's server side maintains) -- and at playerState_t as the first field
+of every per-connected-client record.  trap_LocateGameData() tells the
+engine's server side where our arrays live in guest memory and how big
+each element is; it then walks them by that stride, reading and writing
+only those published prefix fields, blind to the rest.  Anything after
+those fields is this module's alone.
 ===========================================================================
 */
 
@@ -65,8 +73,8 @@ typedef enum {
 } entityKind_t;
 
 typedef struct {
-	entityState_t	s;		// communicated by server to clients
-	entityShared_t	r;		// shared by both the server system and game
+	entityState_t	s;		// projection the engine's server side snapshots to connected clients
+	entityShared_t	r;		// shared by the engine's server side and this game module
 	// ---- everything below is private to this module ----
 	qboolean		inuse;
 	entityKind_t	kind;
@@ -75,7 +83,7 @@ typedef struct {
 } gentity_t;
 
 typedef struct {
-	playerState_t	ps;		// communicated by server to clients; MUST be first
+	playerState_t	ps;		// snapshotted to the owning connected client; MUST be first
 	// ---- everything below is private to this module ----
 	qboolean		connected;
 	qboolean		spawned;
@@ -160,7 +168,7 @@ Q_EXPORT intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3,
 	case GAME_CLIENT_THINK:		// ( clientNum ) -- a usercmd just arrived
 		ClientThink( arg0 );
 		return 0;
-	case GAME_RUN_FRAME:		// ( levelTime ) -- once per server frame
+	case GAME_RUN_FRAME:		// ( levelTime ) -- once per engine server tick
 		RunFrame( arg0 );
 		return 0;
 	case GAME_CONSOLE_COMMAND:	// return qfalse: not our command
@@ -177,8 +185,8 @@ Q_EXPORT intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3,
 ===========================================================================
 Globals
 
-QVM modules have no heap worth mentioning; upstream keeps entities and
-clients in big static arrays and so do we.  MAX_GENTITIES is 1024, and
+QVM modules have no heap worth mentioning; upstream keeps runtime entities
+and per-connected-client records in big static arrays and so do we.  MAX_GENTITIES is 1024, and
 entity numbers 0..MAX_CLIENTS-1 are reserved for players, so the first
 cube is always entity 64 no matter what sv_maxclients is.
 ===========================================================================
@@ -198,7 +206,7 @@ cube is always entity 64 no matter what sv_maxclients is.
 
 static gentity_t	g_entities[MAX_GENTITIES];
 static gclient_t	g_clients[MAX_CLIENTS];
-static int			numEntities;	// high-water mark handed to the server
+static int			numEntities;	// high-water mark handed to the engine's server side
 static int			maxClients;
 static int			levelTime;		// msec, from GAME_INIT/GAME_RUN_FRAME
 static int			lastFrameTime;	// for cube gravity in RunFrame
@@ -225,9 +233,10 @@ static float ClampFloat( float value, float low, float high ) {
 	return value;
 }
 
-// Tell the server where our entity/client arrays live.  This must be
-// repeated whenever numEntities grows, or the server will not know the
-// new entity exists (upstream G_Spawn does the same thing).
+// Tell the engine's server side where our entity and per-connected-client
+// arrays live in guest memory (see "Types" above).  This must be repeated
+// whenever numEntities grows, or the engine's server side will not know
+// the new runtime entity exists (upstream G_Spawn does the same thing).
 static void LocateGameData( void ) {
 	trap_LocateGameData( g_entities, numEntities, sizeof( gentity_t ),
 						 &g_clients[0].ps, sizeof( gclient_t ) );
@@ -282,12 +291,12 @@ token at a time; it is only valid during GAME_INIT.
 // mapper put the brush, and pushing the cube means adding to that
 // displacement.  s.origin, s.pos.trBase and r.currentOrigin are kept
 // identical: the first is what snapshots carry, the second is the
-// trajectory clients interpolate, the third is what the server links
-// and traces against.
+// trajectory cgame modules interpolate, the third is what the engine's
+// server side links and traces against.
 static void SetCubeDisplacement( gentity_t *ent, const vec3_t displacement ) {
 	VectorCopy( displacement, ent->s.origin );
 	VectorCopy( displacement, ent->s.pos.trBase );
-	ent->s.pos.trType = TR_INTERPOLATE;	// clients lerp between snapshots
+	ent->s.pos.trType = TR_INTERPOLATE;	// cgame modules lerp between snapshots
 	ent->s.pos.trTime = levelTime;
 	ent->s.pos.trDuration = 0;
 	VectorClear( ent->s.pos.trDelta );
@@ -467,7 +476,8 @@ static void GameInit( int initLevelTime, int randomSeed, int restart ) {
 		trap_Print( "pushcube: WARNING no func_pushcube in this map\n" );
 	}
 
-	// Configstrings are the reliable server->client text channel; they
+	// Configstrings are the reliable engine-server-side -> connected-client
+	// text channel (set by this game module, transported by the engine); they
 	// are cleared by the engine at level start and resent on change.
 	// Our cgame reads the map name out of CS_SERVERINFO (which the
 	// engine maintains) and does not check CS_GAME_VERSION, but setting
@@ -595,7 +605,8 @@ static void ClientDisconnect( int clientNum ) {
 ===========================================================================
 Movement and pushing
 
-ClientThink runs once per usercmd the client sends (typically 20-125
+ClientThink runs once per usercmd the engine's client side sends
+(typically 20-125
 times a second).  The usercmd carries view angles and forward/right/up
 move axes in [-127,127]; everything else -- where the player ends up --
 is decided here, authoritatively.  The cgame predicts the same motion
@@ -853,8 +864,9 @@ static void ClientThink( int clientNum ) {
 	}
 	ps = &client->ps;
 
-	// trap_GetUsercmd hands us the newest command the server has
-	// received from this client.  Its serverTime is the client's clock
+	// trap_GetUsercmd hands us the newest command the engine's server side
+	// has received from this connected client.  Its serverTime is that
+	// client's clock
 	// for when the command was made; the gap since the last command we
 	// executed is how much physics to run.
 	trap_GetUsercmd( clientNum, &cmd );
@@ -902,7 +914,8 @@ static void ClientThink( int clientNum ) {
 ===========================================================================
 Per-frame work
 
-GAME_RUN_FRAME arrives once per server frame (sv_fps, default 20) with
+GAME_RUN_FRAME arrives once per engine server tick (sv_fps, default 20)
+with
 the new level time, whether or not any usercmds arrived.  Player motion
 is driven by usercmds in ClientThink; here we only let unsupported
 cubes fall and refresh player entity states for the next snapshot.

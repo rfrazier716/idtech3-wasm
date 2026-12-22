@@ -41,6 +41,64 @@ guide is the map; those links are the territory. Trap names, counts, and entry p
 taken from our own harness table (`trap_signatures.json` in idtech3-wasm), which is machine-checked
 against the engine headers and dispatch switches, so the numbers are not folklore.
 
+
+## Terminology used in these tutorials
+
+"Server" and "client" are the two most abused words in this architecture, so
+these tutorials use the following terms precisely, and never as synonyms for
+one another.
+
+- **Engine**: the host program (ioquake3, or our Rust/Wasm descendant). It
+  has two halves: a **server side**, which hosts matches, owns transport and
+  the collision world, and builds snapshots; and a **client side**, which
+  owns the window, input devices, renderer, and sound. A **dedicated server**
+  is an engine process with only the server side initialized. A **listen
+  server** is one engine process with both sides initialized (single player,
+  or hosting while playing). "Server" on its own therefore has three possible
+  senses in the wild: (1) the engine's server side, (2) a dedicated/listen
+  server process or the machine running it, and (3) loosely, the game module
+  running on it. These tutorials use senses 1 and 2 only, and say **game
+  module** when they mean sense 3. When a sentence says who *decides*
+  something, it names the module; when it says who *transports, hosts, or
+  snapshots* something, it names the engine side.
+- **Game module** (also **game VM**, file `qagame.qvm`): the sandboxed guest
+  program hosted by the engine's server side. It owns the authoritative
+  simulation: rules, entities, movement physics, damage, scoring. It is not
+  "the server"; it runs *on* the engine's server side, one instance per
+  match.
+- **Cgame module** (also **cgame VM**, file `cgame.qvm`): the sandboxed guest
+  hosted by the engine's client side. It owns presentation: interpreting
+  snapshots, predicting the local player's movement, building the scene,
+  drawing the HUD. It is not "the client"; it runs *on* the engine's client
+  side.
+- **UI module** (file `ui.qvm`): the sandboxed guest hosted by the engine's
+  client side that owns menus. It never touches simulation.
+- **Client**: also ambiguous, so disambiguated every time it matters. It can
+  mean (1) the engine's client side (the half of the program), or (2) a
+  connected player, i.e. one client slot on the engine's server side, with
+  its own usercmd stream and snapshot stream. It never means the cgame
+  module. "Your client" means sense 1 on your machine; "a second client in
+  the room" means sense 2, another connected player.
+- **Trap**: a numbered service a guest module calls to ask its host engine
+  side for something (a trace, a file, a rendered scene). The reverse
+  direction, engine calling guest, is `vmMain` with a command number. Traps
+  are the guest-to-engine direction only.
+- **Snapshot**: a delta-encoded package the engine's server side builds from
+  the game module's published entity state and sends to one connected
+  client, describing what that client may see at one server tick. The cgame
+  module retrieves snapshots from the engine's client side through traps; it
+  never receives them from the game module directly.
+- **Entity**: two related senses, kept apart. A **map entity** is a
+  key/value block authored in the map (`func_pushcube`, a spawn point). A
+  **runtime entity** is a record in the game module's entity array, spawned
+  from a map entity or created by game code. Only the first fields of a
+  runtime entity are a published projection the engine may read (tutorial 2
+  shows this); the rest is the game module's private layout.
+- **Usercmd**: the input packet (buttons, view angles, movement axes) the
+  engine's client side samples from devices and sends to the engine's server
+  side, which hands it to the game module. It is the only thing a connected
+  client is trusted to say about itself.
+
 ## 1. First, the vocabulary: engine, game, mod, pk3
 
 People use these words loosely, so let us pin them down, because the directory layout *is* the
@@ -75,28 +133,28 @@ them along exactly the seams where trust and timing differ.
 
 | Module | Runs where | Owns | Traps | Calls in our recorded scenario |
 | --- | --- | --- | --- | --- |
-| game (qagame) | Server (also inside a listen server / single player) | The authoritative simulation: entities, combat, items, gametype rules, bot glue | 195 | ~26,000 |
-| cgame | Client | Presentation and prediction: scene submission, HUD, effects, sounds, interpolating snapshots | 99 | ~36,000 |
-| ui | Client | Menus: server browser, setup screens, connect screen | 96 | ~7,000 |
+| game (qagame) | Engine's server side (also inside a listen server / single player) | The authoritative simulation: entities, combat, items, gametype rules, bot glue | 195 | ~26,000 |
+| cgame | Engine's client side | Presentation and prediction: scene submission, HUD, effects, sounds, interpolating snapshots | 99 | ~36,000 |
+| ui | Engine's client side | Menus: server browser, setup screens, connect screen | 96 | ~7,000 |
 
-*Table 1. The three QVMs. Trap counts are from our harness signature table; call counts from its recorded deterministic scenario. The ratio is the lesson: the client talks to the engine constantly, every frame, while the server speaks in ticks and the menus barely speak at all.*
+*Table 1. The three QVMs. Trap counts are from our harness signature table; call counts from its recorded deterministic scenario. The ratio is the lesson: the client-side modules talk to the engine constantly, every frame, while the game module speaks in engine server ticks and the ui module barely speaks at all.*
 
-The **game** module is the referee. It runs on the server, it is the only copy of the world that
-counts, and clients never run it. When you fire a rocket, your client sends an input and immediately
+The **game** module is the referee. It is hosted by the engine's server side, it is the only copy of the world that
+counts, and no engine client side ever runs it. When you fire a rocket, your engine client side sends an input and the cgame module immediately
 evaluates and shows the rocket's trajectory, collision, and effects for presentation, so the shot
-feels instant; the server flies the authoritative rocket and decides who it hurts and what the score
-is. The **cgame** module is the client's interpreter of the referee's decisions. It receives
+feels instant; the game module flies the authoritative rocket and decides who it hurts and what the score
+is, and the engine's server side snapshots the result back to connected clients. The **cgame** module is the interpreter, running on the engine's client side, of the referee's decisions. It receives
 snapshots of entity state, predicts your own movement so the controls feel instant, interpolates
 everyone else, and each frame builds a description of the scene and hands it to the renderer. It
 also draws the HUD and triggers sounds. The **ui** module is the menus, and it is deliberately the
-dumbest of the three: it can draw pictures, read keys, query servers, and set configuration
+dumbest of the three: it can draw pictures, read keys, query game servers (dedicated/listen server processes), and set configuration
 variables, and that is roughly it.
 
-Two consequences fall out of this split immediately. First, security and fairness: a modified client
-cannot change the rules, because the rules live in a module it never executes, and a server can
-demand that clients run a pristine cgame by checksum. Second, the shared-code trick: player movement
-lives in `bg_pmove.c`, compiled into *both* game and cgame, so the client's prediction and the
-server's authority run literally the same arithmetic. When people say Quake 3's feel is mostly the
+Two consequences fall out of this split immediately. First, security and fairness: a modified cgame module
+cannot change the rules, because the rules live in the game module, which no engine client side ever executes, and the engine's server side can
+demand that connected clients run a pristine cgame by checksum. Second, the shared-code trick: player movement
+lives in `bg_pmove.c`, compiled into *both* game and cgame, so the cgame module's prediction and the
+game module's authority run literally the same arithmetic. When people say Quake 3's feel is mostly the
 movement code, this is the file they mean, and it is game code, not engine. A fork that changes air
 control or strafe jumping is editing a module, not the kernel. Enemy Territory's different weapons,
 classes, and objectives are the same story at larger scale: all module, no engine surgery.
@@ -117,9 +175,9 @@ Think interrupt vectors one way, system calls the other.
 ### vmMain: the engine knocks
 
 There are 31 vmMain commands across the three modules in our table: 11 for game, 9 for cgame, 11 for
-ui. The game's list reads like a server's diary. `GAME_INIT` when a level loads, with the level time
+ui. The game module's list reads like the engine server side's diary of a match. `GAME_INIT` when a level loads, with the level time
 and a random seed. `GAME_CLIENT_CONNECT`, `BEGIN`, `DISCONNECT` as players come and go.
-`GAME_CLIENT_THINK` when a client's input arrives. `GAME_RUN_FRAME` once per server tick, which is
+`GAME_CLIENT_THINK` when a connected client's input arrives. `GAME_RUN_FRAME` once per engine server tick (`sv_fps`), which is
 where entities think, missiles fly, and doors move. `BOTAI_START_FRAME` to give the bots their turn.
 Cgame's list is a render loop: `CG_INIT`, then `CG_DRAW_ACTIVE_FRAME` every frame, plus key and
 mouse events and a couple of queries the engine makes for crosshair identification. Ui gets
@@ -156,7 +214,7 @@ supporting senses: `G_POINT_CONTENTS` (what am I standing in: water, lava, solid
 `G_ENTITIES_IN_BOX` (who is nearby), `G_ENTITY_CONTACT`, and the visibility queries `G_IN_PVS` and
 `G_AREAS_CONNECTED`, which consult the map's precomputed potentially-visible sets and portal areas
 so the game can skip work for things nobody can see or hear. Cgame has its own collision-model
-versions, the `CG_CM_*` traps, because prediction needs to trace against the same map on the client.
+versions, the `CG_CM_*` traps, because cgame prediction needs to trace against the same map on the engine's client side.
 
 Notice what is *not* here. There is no trap that says simulate physics. There is a trap that answers
 geometric questions about a static world plus linked entities, and the module builds its own physics
@@ -170,15 +228,15 @@ second.
 
 Entities live in the game module's memory as a big array of structs. There is no ECS, no component
 registry; a gentity is a fat struct with function pointers for think, touch, use, pain, and die, and
-the server's copy of the array is the world. But the engine needs to know where entities are, for
-traces, for networking, for deciding what each client gets told about. So the module publishes:
+the game module's copy of the array is the world. But the engine's server side needs to know where entities are, for
+traces, for networking, for deciding what each connected client gets told about. So the game module publishes:
 `G_LINKENTITY` inserts an entity into the engine's world sectors at its current bounds,
 `G_UNLINKENTITY` removes it, and `G_SET_BRUSH_MODEL` says this entity's collision shape is that
 chunk of map geometry, which is how doors, plats, and rotating movers get solid form. Move an entity
 and you relink it. The one genuinely impure trap in the whole interface is `G_LOCATE_GAME_DATA`: at
-level start the module hands the engine the addresses of its entity and client arrays, and
-thereafter the engine reads and writes the shared prefix of each struct directly, between vmMain
-calls. Our table flags it as shared-memory registration, and it is the exception that proves the
+level start the game module hands the engine's server side the addresses of its entity array and its per-connected-client array, and
+thereafter the engine's server side reads and writes the shared prefix of each struct directly in guest memory, between vmMain
+calls. It is blind to everything after that prefix: the published fields are a projection of the game module's private layout, not the layout itself. Our table flags it as shared-memory registration, and it is the exception that proves the
 rule. Even here the sharing is a fixed-layout struct prefix, not arbitrary pointers; the engine
 knows the shape of an entity's networked state and its bounds, and nothing else about your game.
 
@@ -203,21 +261,21 @@ which polygons and entities to submit. The engine could not care less what they 
 
 ### 4.4 State transfer: snapshots, configstrings, commands
 
-How does the referee's world reach the clients? Not through traps, mostly; the engine's server reads
+How does the referee's world reach connected clients? Not through traps, mostly; the engine's server side reads
 the shared entity state directly (that impure registration again), delta-compresses it into
 snapshots, and ships them over the network. Cgame then pulls them back through traps:
 `CG_GETCURRENTSNAPSHOTNUMBER`, `CG_GETSNAPSHOT`, `CG_GETGAMESTATE`. Input flows the other way: the
-client engine samples your keyboard and mouse into user commands, cgame reads them with
-`CG_GETUSERCMD` for prediction, and the server's game module reads the arrived commands with
+engine's client side samples your keyboard and mouse into usercmds, the cgame module reads them with
+`CG_GETUSERCMD` for prediction, and the game module, hosted by the engine's server side, reads the arrived commands with
 `G_GET_USERCMD` and runs the authoritative movement. The user command, a tiny struct of buttons,
-angles, and movement axes, is the only thing a client is trusted to say about itself. Everything
+angles, and movement axes, is the only thing a connected client is trusted to say about itself. Everything
 else is derived.
 
 For slower-changing shared facts there are **configstrings**: numbered strings the game module sets
-with `G_SET_CONFIGSTRING` and every client receives reliably. Scores, team names, the current map's
+with `G_SET_CONFIGSTRING` and every connected client receives reliably. Scores, team names, the current map's
 shader remaps, who is holding what. Think of them as a tiny replicated key-value store with string
 values, versioned by the snapshot system. And for one-off messages, `G_SEND_SERVER_COMMAND` sends a
-text command to one client or all of them, print this, play this sound, center-print that, which
+text command to one connected client or all of them, print this, play this sound, center-print that, which
 cgame retrieves with `CG_GETSERVERCOMMAND`. It is a deliberately primitive channel, strings all the
 way down, and mods have built entire features on it. Primitive is fine. Primitive is portable.
 
@@ -251,14 +309,14 @@ questions through traps. `BOTLIB_AAS_POINT_AREA_NUM`: which nav area am I in.
 `AAS_AREA_TRAVEL_TIME_TO_GOAL_AREA`: how long to get there. `AI_CHOOSE_LTG_ITEM`: pick a long-term
 goal item by fuzzy weights from the bot's character file. `AI_MOVE_TO_GOAL` and the `EA_*`
 elementary-action traps turn decisions into synthetic user commands, so a bot is, from the
-simulation's point of view, just a client whose inputs come from botlib instead of a keyboard. There
+game module's point of view, just a connected client slot whose inputs come from botlib instead of a keyboard. There
 is even chat, goal-stack, weapon-choice, and a small genetic algorithm that breeds fuzzy-logic
 weights within a bot's lifetime, all behind traps.
 
 Architecturally this is the interesting wart. Botlib is game-flavored code living in the kernel, for
 historical reasons: it was shared, it was big, and the trap boundary was drawn around it rather than
 through it. For our rewrite it is a self-contained port with a clean shape, entity state and world
-queries in, user commands out, which is why it is sequenced as its own phase after the server host.
+queries in, user commands out, which is why it is sequenced as its own phase after the engine's server side.
 For a mod author, the practical upshot is that bots are configurable but not really programmable
 from game code; you tune character files and item weights, and if you want fundamentally different
 bot brains, you are doing engine work or replacing the whole arrangement with your own AI in the
