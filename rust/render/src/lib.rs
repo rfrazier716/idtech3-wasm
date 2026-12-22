@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+mod cull;
 mod decal;
 mod definition;
 mod library;
@@ -16,6 +17,7 @@ mod rig;
 mod vector;
 pub mod world;
 
+pub use cull::{Cull, Frame, Frustum, Pose};
 pub use decal::{MarkedWorld, Pieces, Plane, Projection, Room, Shape, Unusable};
 pub use definition::{Definition, Note, Outcome, Settings, Surroundings};
 pub use library::{MaterialLibrary, ScriptFault, ScriptSet};
