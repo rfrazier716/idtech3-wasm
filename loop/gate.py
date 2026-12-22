@@ -72,13 +72,31 @@ def oracle_names(root: Path, sha: str) -> list[str]:
     return sorted(Path(line).name for line in out.splitlines())
 
 
+def corpus_session(text: str) -> str | None:
+    """The corpus session an oracle.json says retired it, or None.
+
+    A merged check whose per-attempt work moved into a corpus session
+    (harness/corpus/corpus.toml) carries "corpus_session": "<name>"
+    and "commands": []; its negative tests stay in "sweep_commands".
+    Raises ValueError on a malformed value."""
+    spec = json.loads(text)
+    session = spec.get("corpus_session") if isinstance(spec, dict) else None
+    if session is not None and not (isinstance(session, str) and session):
+        raise ValueError('"corpus_session" must be a session name')
+    return session
+
+
 def oracle_commands(text: str, key: str = "commands") -> list[list[str]]:
     """Commands of an oracle.json. Raises ValueError if "commands" is
     missing or empty: a check that checks nothing must not count as
-    passed. Other keys (sweep_commands) may be absent -> []."""
+    passed. The one exception is a check retired into the corpus
+    ("corpus_session" set), whose "commands" is []. Other keys
+    (sweep_commands) may be absent -> []."""
     spec = json.loads(text)
     commands = spec.get(key) if isinstance(spec, dict) else None
     if commands is None and key != "commands":
+        return []
+    if commands == [] and key == "commands" and corpus_session(text):
         return []
     if not isinstance(commands, list) or not commands or not all(
             isinstance(c, list) and c and all(isinstance(a, str) for a in c)
@@ -95,10 +113,14 @@ def load_oracles(root: Path, baseline_sha: str, trusted: Path,
     Merged deterministic checks come from the trusted checkout (the
     baseline commit, or `gate_sha` when a replay judges an old candidate
     with a newer gate); a merged check that `gate_sha` lacks is taken
-    from the baseline. They run their per-attempt "commands". Slices the
-    candidate adds are copied there from HEAD, so that a broken check
-    fails now and not after it is merged; they run "commands" and then
-    "sweep_commands" (their negative test, once, in this attempt).
+    from the baseline. They run their per-attempt "commands", except a
+    check retired into a corpus session ("corpus_session", empty
+    "commands"), which the corpus step already judges and which is
+    skipped here. Slices the candidate adds are copied there from HEAD,
+    so that a broken check fails now and not after it is merged; they
+    run "commands" and then "sweep_commands" (their negative test,
+    once, in this attempt). A candidate-added check cannot claim a
+    corpus session: it is not in the trusted corpus.toml yet.
 
     allow_candidate_spec covers introducing oracle.json: only with
     --allow-gate-changes, and only for a merged check that has none."""
@@ -132,7 +154,15 @@ def load_oracles(root: Path, baseline_sha: str, trusted: Path,
         try:
             commands = oracle_commands(text)
             if name in added:
+                if corpus_session(text) and not commands:
+                    raise ValueError(
+                        '"corpus_session" with empty "commands" is only '
+                        "for a merged check already in the corpus")
                 commands = commands + oracle_commands(text, "sweep_commands")
+            elif corpus_session(text) and not commands:
+                continue  # judged by its corpus session, not per attempt
+            if not commands:
+                raise ValueError("no commands to run")
             oracles.append((name, commands))
         except ValueError as e:
             raise ValueError(f"{name}/{ORACLE_SPEC}: {e}") from e

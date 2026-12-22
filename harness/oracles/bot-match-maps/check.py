@@ -30,6 +30,7 @@ bm = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bm)
 
 TICKS = 1200          # one minute of play at sv_fps 20
+GOLDEN_DIR = HERE     # --golden-dir overrides (corpus t0 goldens)
 
 # name -> (map, seed, bots). Skills 1 and 5 were not in bot-match (2 to 5).
 MATCHES = {
@@ -60,7 +61,7 @@ def use(name: str):
     """Point the shared machinery at one match."""
     bm.MAP, _, bm.BOTS = MATCHES[name]
     bm.TICKS = TICKS
-    bm.GOLDEN = HERE / f"golden-{name}.json"
+    bm.GOLDEN = GOLDEN_DIR / f"golden-{name}.json"
 
 
 def obituaries(log: str) -> Counter:
@@ -155,7 +156,7 @@ def check_match(name: str, dist: Path, out: Path, args) -> tuple[list[str], list
 
 
 def golden_of(name: str) -> list[dict]:
-    return json.loads((HERE / f"golden-{name}.json").read_text())["milestones"]
+    return json.loads((GOLDEN_DIR / f"golden-{name}.json").read_text())["milestones"]
 
 
 def negative_tests(dist: Path, out: Path, args, ledgers: dict) -> list[str]:
@@ -261,6 +262,10 @@ def main() -> int:
                     help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     ap.add_argument("--write-golden", action="store_true")
+    ap.add_argument("--golden-dir", type=Path, default=HERE,
+                    help="directory holding the golden file(s) "
+                         "(default: this check's own directory; the "
+                         "corpus passes its t0 golden dir)")
     args = ap.parse_args()
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
             and shutil.which("xvfb-run")):
@@ -271,6 +276,10 @@ def main() -> int:
 
     dist, out = Path(args.dist).resolve(), Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    global GOLDEN_DIR
+    GOLDEN_DIR = args.golden_dir.resolve()
+    if args.write_golden:
+        GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
     errors, ledgers = [], {}
     for name in [args.only] if args.only else MATCHES:
         errs, ledgers[name] = check_match(name, dist, out, args)

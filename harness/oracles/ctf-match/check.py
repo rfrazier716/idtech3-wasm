@@ -673,6 +673,10 @@ def main() -> int:
                     help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     ap.add_argument("--write-golden", action="store_true")
+    ap.add_argument("--golden-dir", type=Path, default=HERE,
+                    help="directory holding the golden file(s) "
+                         "(default: this check's own directory; the "
+                         "corpus passes its t0 golden dir)")
     ap.add_argument("--explore", action="store_true")
     args = ap.parse_args()
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
@@ -685,6 +689,10 @@ def main() -> int:
     started = time.time()
     dist, out = Path(args.dist).resolve(), Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    global GOLDEN
+    GOLDEN = args.golden_dir.resolve() / "golden-ctf.json"
+    if args.write_golden:
+        GOLDEN.parent.mkdir(parents=True, exist_ok=True)
     errors: list[str] = []
     cfg = ctf_cfg()
 

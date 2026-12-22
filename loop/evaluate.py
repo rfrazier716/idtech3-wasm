@@ -127,6 +127,25 @@ def _check_order(names, times: dict):
     return sorted(names, key=lambda n: -times.get(n, 1e9))
 
 
+# Static longest-first guess for the corpus sessions (S4, S2, S5, S3,
+# S6, S1, S8, S7 by the checks they replace), until corpus-times.json
+# in the gate cache has measured wall times.
+CORPUS_ORDER = ("ctf", "ffa", "lifecycle", "ffa-shouse", "netsched",
+                "demo", "synthvm", "scenes")
+
+
+def _corpus_order(names, times: dict):
+    """Longest first: measured wall time when known, else the static
+    order above (unknown sessions last)."""
+    def estimate(name):
+        if name in times:
+            return times[name]
+        if name in CORPUS_ORDER:
+            return (len(CORPUS_ORDER) - CORPUS_ORDER.index(name)) * 60
+        return 0
+    return sorted(names, key=lambda n: -estimate(n))
+
+
 def run_pool(jobs, slots: int, stop_on_failure: bool = True):
     """jobs: [(name, fn)], fn() -> (code, text). Runs `slots` at a time;
     after the first failure no new job starts (unless not
@@ -432,19 +451,54 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
             return 2, f"t0 goldens unavailable (gate infrastructure, not " \
                       f"the candidate): {e}"
         stage_candidate()
-        log = []
-        for session, golden in goldens.items():
-            code, out, dur = _run(
-                [_python(root), str(trusted / corpus_mod.CORPUS_DIR /
-                                    "session.py"), "run",
-                 "--session", session, "--dist", str(candidate),
-                 "--golden", str(golden),
-                 "--out", str(log_dir / f"corpus-{attempt_id}" / session)],
-                trusted, timeout)
-            log.append(f"== {session} -> exit {code} ({dur:.0f}s)\n{out}")
-            if code != 0:
-                return code, "\n".join(log)
-        return 0, "\n".join(log)
+        slots = int(ev.get("corpus_slots", 2))
+        out_dir = log_dir / f"corpus-{attempt_id}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        times_file = corpus_mod.cache_root(root) / "corpus-times.json"
+        try:
+            times = json.loads(times_file.read_text())
+        except (OSError, ValueError):
+            times = {}
+
+        def job(session):
+            def fn():
+                code, out, _ = _run(
+                    [_python(root), str(trusted / corpus_mod.CORPUS_DIR /
+                                        "session.py"), "run",
+                     "--session", session, "--dist", str(candidate),
+                     "--golden", str(goldens[session]),
+                     "--out", str(out_dir / session)],
+                    trusted, timeout)
+                (out_dir / f"{session}.log").write_text(out)
+                return code, out
+            return session, fn
+
+        order = _corpus_order(list(goldens), times)
+        results = run_pool([job(s) for s in order], slots)
+        for name, code, _, dur in results:
+            if code == 0:
+                times[name] = round(dur, 1)
+        try:
+            times_file.write_text(json.dumps(times, indent=1,
+                                             sort_keys=True))
+        except OSError:
+            pass
+        failed = [r for r in results if r[1] != 0]
+        ran = {r[0] for r in results}
+        summary = [f"{n}: {'pass' if c == 0 else f'FAIL exit {c}'} "
+                   f"({d:.0f}s)" for n, c, _, d in results]
+        summary += [f"{n}: not run (stopped after a failure)"
+                    for n in order if n not in ran]
+        head = (f"{len(results)} of {len(order)} corpus sessions run, "
+                f"{slots} at a time; logs in {out_dir}\n"
+                + "\n".join(summary))
+        # Failures last: the DB keeps the tail of this text.
+        body = "\n".join(f"== {n} -> exit {c} ({d:.0f}s)\n{t}"
+                          for n, c, t, d in results if c == 0)[-4000:]
+        tail = "\n".join(f"== {n} -> exit {c} ({d:.0f}s)\n{t[-6000:]}"
+                          for n, c, t, d in failed)
+        return (failed[0][1] if failed else 0), \
+            "\n".join(x for x in (head, body, tail) if x)
 
     def s_oracles():
         try:

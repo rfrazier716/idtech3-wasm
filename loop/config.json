@@ -146,6 +146,7 @@
     "build": true,
     "check_slots": 2,
     "corpus": true,
+    "corpus_slots": 2,
     "demo": "demo088-test1",
     "measure_progress": false,
     "oracles": true,

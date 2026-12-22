@@ -26,6 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
+GOLDEN_DIR = HERE     # --golden-dir overrides (corpus t0 goldens)
 
 _spec = importlib.util.spec_from_file_location(
     "bot_match_check", HERE.parent / "bot-match" / "check.py")
@@ -710,7 +711,7 @@ def run_lifecycle(dist: Path, out: Path, args) -> tuple[list[str], list[str], st
     errors += [f"lifecycle [{t}]: {m}" for t, m in tagged]
 
     payload = lifecycle_golden_payload(first, trans)
-    check_golden("lifecycle", HERE / "golden-lifecycle.json", payload,
+    check_golden("lifecycle", GOLDEN_DIR / "golden-lifecycle.json", payload,
                  args.write_golden, errors)
 
     if args.baseline_dist:
@@ -741,7 +742,7 @@ def run_tick30(dist: Path, out: Path, args) -> tuple[list[str], list[str], str, 
     errors += [f"tick30 [{t}]: {m}" for t, m in tagged]
 
     payload = tick30_golden_payload(first, meta)
-    check_golden("tick30", HERE / "golden-tick30.json", payload,
+    check_golden("tick30", GOLDEN_DIR / "golden-tick30.json", payload,
                  args.write_golden, errors)
 
     if args.baseline_dist:
@@ -854,7 +855,7 @@ def negative_tests(dist: Path, out: Path, args,
     wrong_map = mutate_lines(life_lines, strip_movers)
     bad_trans, _, tagged = analyze_lifecycle(wrong_map, life_log)
     expect_tag("map change missing oa_shouse movers", tagged, "map_change_state")
-    golden_life = json.loads((HERE / "golden-lifecycle.json").read_text())
+    golden_life = json.loads((GOLDEN_DIR / "golden-lifecycle.json").read_text())
     bad_payload = lifecycle_golden_payload(wrong_map, bad_trans)
     expect("wrong map differs from lifecycle golden",
            "" if bm.semantic_difference(golden_life, bad_payload) else "same golden")
@@ -978,6 +979,10 @@ def main() -> int:
                     help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
     ap.add_argument("--write-golden", action="store_true")
+    ap.add_argument("--golden-dir", type=Path, default=HERE,
+                    help="directory holding the golden file(s) "
+                         "(default: this check's own directory; the "
+                         "corpus passes its t0 golden dir)")
     args = ap.parse_args()
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
             and shutil.which("xvfb-run")):
@@ -989,6 +994,10 @@ def main() -> int:
     started = time.time()
     dist, out = Path(args.dist).resolve(), Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    global GOLDEN_DIR
+    GOLDEN_DIR = args.golden_dir.resolve()
+    if args.write_golden:
+        GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
     errors: list[str] = []
 
     life_res = t30_res = None

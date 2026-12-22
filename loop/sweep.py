@@ -18,7 +18,8 @@ from pathlib import Path
 
 from . import corpus as corpus_mod
 from . import gate
-from .evaluate import _python, _run, build_engine, run_checks
+from .evaluate import (_corpus_order, _python, _run, build_engine,
+                       run_checks, run_pool)
 from .gitutil import git, head_sha
 
 
@@ -27,8 +28,14 @@ def sweep_checks(tree: Path, trusted: Path) -> list:
     out = []
     for name in gate.oracle_names(tree, "HEAD"):
         text = (trusted / gate.ORACLES / name / gate.ORACLE_SPEC).read_text()
-        out.append((name, gate.oracle_commands(text, "sweep_commands")
-                    or gate.oracle_commands(text)))
+        # A check retired into the corpus has empty "commands"; its
+        # sweep_commands (negative tests) are what the sweep runs. A
+        # check with neither must fail loudly, not pass on no commands.
+        commands = (gate.oracle_commands(text, "sweep_commands")
+                    or gate.oracle_commands(text))
+        if not commands:
+            raise ValueError(f"{name}: no sweep or per-attempt commands")
+        out.append((name, commands))
     return out
 
 
@@ -76,18 +83,28 @@ def run(root: Path, cfg: dict, db, log_dir: Path, ref: str = "main",
             goldens = corpus_mod.ensure_goldens(
                 tree, trusted, sha, pack, _python(tree),
                 lambda t: build_engine(t, timeout), timeout)
-            for run_no in (1, 2):
-                for session, golden in goldens.items():
-                    c, o, d = _run(
+            def corpus_job(run_no, session):
+                def fn():
+                    c, o, _ = _run(
                         ["nice", "-n", str(nice), _python(tree),
                          str(trusted / corpus_mod.CORPUS_DIR / "session.py"),
                          "run", "--session", session, "--dist", str(dist),
-                         "--golden", str(golden), "--out",
+                         "--golden", str(goldens[session]), "--out",
                          str(out_dir / f"corpus-{session}-{run_no}")],
                         trusted, timeout)
-                    parts.append(f"== corpus {session} run {run_no} -> "
-                                 f"exit {c} ({d:.0f}s)\n{o[-2000:]}")
-                    ok = ok and c == 0
+                    return c, o
+                return (run_no, session), fn
+
+            order = _corpus_order(list(goldens), {})
+            jobs = [corpus_job(run_no, session)
+                    for run_no in (1, 2) for session in order]
+            results = run_pool(jobs, slots, stop_on_failure=False)
+            rank = {s: i for i, s in enumerate(order)}
+            for (run_no, session), c, o, d in sorted(
+                    results, key=lambda r: (r[0][0], rank[r[0][1]])):
+                parts.append(f"== corpus {session} run {run_no} -> "
+                             f"exit {c} ({d:.0f}s)\n{o[-2000:]}")
+                ok = ok and c == 0
         except corpus_mod.GoldenError as e:
             parts.append(f"== corpus: goldens unavailable: {e}")
             ok = False

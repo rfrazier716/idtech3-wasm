@@ -7,6 +7,10 @@
   check.py --negative-test  also run all six hook faults (noop, clock, old,
                             delta, reliable, predict) and require each to be
                             caught for its own reason
+  check.py --write-golden --golden-dir DIR
+                            accept the validate() stats + event counts as
+                            DIR/network-schedule-summary.json (corpus S6);
+                            with --golden-dir alone, compare against it
 """
 import argparse
 import json
@@ -16,6 +20,7 @@ import socket
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -409,6 +414,45 @@ def validate(events: list[dict], console: list[str],
     return failures, stats
 
 
+SUMMARY = "network-schedule-summary.json"
+# Float stats (worst prediction miss, end origin distance) may move a
+# little between the C reference and a Rust build; counts may not.
+FLOAT_TOL = 1e-3
+
+
+def summary_of(args, events: list[dict], ref_events: list[dict],
+               stats: dict) -> dict:
+    def counts(evs):
+        return dict(sorted(Counter(e["t"] for e in evs).items()))
+    return {"scenario": "network-schedule", "seed": args.seed,
+            "map": MAP, "ticks": TICKS, "from": FROM, "until": UNTIL,
+            "schedule": list(SCHEDULE),
+            "counts": {"impaired": counts(events),
+                       "reference": counts(ref_events)},
+            "stats": stats}
+
+
+def summary_difference(want, got, path="") -> str:
+    """First difference; ints/strings exact, floats within FLOAT_TOL
+    (absolute and relative)."""
+    if isinstance(want, dict) and isinstance(got, dict):
+        if set(want) != set(got):
+            return f"{path}: keys {sorted(want)} != {sorted(got)}"
+        pairs = [(want[k], got[k], f"{path}.{k}") for k in want]
+    elif isinstance(want, list) and isinstance(got, list):
+        if len(want) != len(got):
+            return f"{path}: {len(want)} != {len(got)} entries"
+        pairs = [(x, y, f"{path}[{i}]")
+                 for i, (x, y) in enumerate(zip(want, got))]
+    elif isinstance(want, float) or isinstance(got, float):
+        tol = FLOAT_TOL + FLOAT_TOL * abs(want)
+        return "" if abs(want - got) <= tol else \
+            f"{path}: {want} != {got} (tol {tol:g})"
+    else:
+        return "" if want == got else f"{path}: {want!r} != {got!r}"
+    return next(filter(None, (summary_difference(*p) for p in pairs)), "")
+
+
 def print_stats(stats: dict) -> None:
     if not stats:
         return
@@ -438,6 +482,12 @@ def main() -> int:
     ap.add_argument("--single-run", action="store_true",
                     help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
+    ap.add_argument("--write-golden", action="store_true",
+                    help="write the summary golden (see --golden-dir)")
+    ap.add_argument("--golden-dir", type=Path,
+                    help="directory holding network-schedule-summary.json "
+                         "(the corpus passes its t0 golden dir; without "
+                         "it no summary is written or compared)")
     args = ap.parse_args()
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
             and shutil.which("xvfb-run")):
@@ -464,6 +514,27 @@ def main() -> int:
     for tag, msgs in sorted(failures.items()):
         for msg in msgs:
             errors.append(f"{tag}: {msg}")
+
+    if args.write_golden or args.golden_dir:
+        golden_dir = (args.golden_dir or HERE).resolve()
+        summary = summary_of(args, first, ref_events, stats)
+        if args.write_golden:
+            if errors or not stats:
+                print("not writing summary golden due to errors")
+            else:
+                golden_dir.mkdir(parents=True, exist_ok=True)
+                (golden_dir / SUMMARY).write_text(
+                    json.dumps(summary, indent=2, sort_keys=True) + "\n")
+                print(f"wrote {golden_dir / SUMMARY}")
+        elif not (golden_dir / SUMMARY).is_file():
+            errors.append(f"missing {SUMMARY} in {golden_dir} "
+                          "(run with --write-golden)")
+        else:
+            want = json.loads((golden_dir / SUMMARY).read_text())
+            diff = summary_difference(want, summary)
+            print("summary golden:", f"DIFFERENT {diff}" if diff else "same")
+            if diff:
+                errors.append(f"not the summary golden: {diff}")
 
     if args.negative_test:
         print("negative tests:")

@@ -1,7 +1,11 @@
-"""t0 goldens of the fixed corpus (harness/corpus/).
+"""Locked goldens of the fixed corpus (harness/corpus/).
 
-Goldens are recorded once per corpus version from the frozen all-C
-reference build (loop/reference.json) and stored in the gate cache
+Goldens are recorded once per corpus version and stored in the gate
+cache. S1 comes from the frozen all-C reference build
+(loop/reference.json); S2-S8 taps postdate that reference, so their
+v2 goldens were recorded once from main HEAD (see corpus.toml
+golden_source). Either way the lock, not the source, is what
+candidates are judged against.
 (loop/.gate-cache/, shared by every worktree of this clone). Their
 sha256 is committed in harness/corpus/goldens.lock; the gate refuses
 goldens that do not match it, and records them again from the
@@ -52,11 +56,21 @@ def sha256(path: Path) -> str:
 
 
 def fingerprint(golden: Path) -> dict:
-    """{relative path: sha256} of what the comparison reads."""
-    files = [golden / "ledger.jsonl",
-             *sorted((golden / "screenshots").glob("*"))]
-    return {str(f.relative_to(golden)): sha256(f)
-            for f in files if f.is_file()}
+    """{relative path: sha256} of every file under the golden dir.
+
+    Record mode leaves only golden artifacts there (session.py cleans
+    its scratch), so the whole tree is what the comparison reads. For
+    S1 that is the same set as before: ledger.jsonl + screenshots/*.
+    console.log (wall-clock timings) and meta.json (dist path) are
+    playback byproducts, not compared artifacts, and differ between
+    recordings of the same reference, so they are excluded.
+    """
+    if not golden.is_dir():
+        return {}
+    skip = {"console.log", "meta.json"}
+    return {f.relative_to(golden).as_posix(): sha256(f)
+            for f in sorted(golden.rglob("*"))
+            if f.is_file() and f.name not in skip}
 
 
 def golden_dir(root: Path, corpus: dict, session: str) -> Path:
@@ -98,7 +112,7 @@ def _record(python: str, trusted: Path, session: str, ref: Path,
     finally:
         shutil.rmtree(dist, ignore_errors=True)
     if r.returncode != 0:
-        raise GoldenError(f"recording {session} on the reference failed:\n"
+        raise GoldenError(f"recording {session} failed:\n"
                           + (r.stdout + r.stderr)[-2000:])
 
 
@@ -132,6 +146,13 @@ def ensure_goldens(root: Path, trusted: Path, baseline_sha: str, pack: Path,
             raise GoldenError(f"session {session} is not in goldens.lock")
         golden = golden_dir(root, corpus, session)
         if not (golden.is_dir() and fingerprint(golden) == want):
+            if corpus["sessions"][session].get(
+                    "golden_source", "t0-reference") != "t0-reference":
+                raise GoldenError(
+                    f"{session} golden missing from the cache and its "
+                    f"source is not the t0 reference (taps postdate it), "
+                    f"so it cannot be re-recorded here; operator must "
+                    f"restore the cache or bump the corpus and record")
             refdist = reference_dist(root, baseline_sha, build,
                                      allow_worktree)
             tmp = golden.with_name(golden.name + ".tmp")
@@ -153,32 +174,50 @@ def ensure_goldens(root: Path, trusted: Path, baseline_sha: str, pack: Path,
 
 def record_all(root: Path, pack: Path, python: str, build,
                timeout: int, check_repeat: bool = True) -> dict:
-    """Operator: record every session from the reference into the cache
-    and write harness/corpus/goldens.lock in the working tree. With
-    check_repeat, record twice and refuse a lock that does not repeat."""
+    """Operator: record every session once into the cache and write
+    harness/corpus/goldens.lock in the working tree. t0-reference
+    sessions record from the frozen reference; main-v2 sessions from
+    the current tree's dist/ (build main first; the lock records the
+    commit). With check_repeat, record twice and refuse a lock that
+    does not repeat."""
     corpus, _ = load(root)
     sha = git(root, "rev-parse", "HEAD").stdout.strip()
     ref = gate.load_reference(root, sha, allow_worktree=True)
     refdist = reference_dist(root, sha, build, allow_worktree=True)
+    maindist = root / "dist"
+    if any(spec.get("golden_source") == "main-v2"
+           for spec in corpus["sessions"].values()) and not (
+            maindist / "ioquake3.wasm").exists():
+        raise GoldenError("no dist/ioquake3.wasm: build main before "
+                          "recording main-v2 goldens")
     sessions = {}
-    for session in corpus["sessions"]:
+    sources = {}
+    for session, spec in corpus["sessions"].items():
+        src = maindist if spec.get("golden_source") == "main-v2" \
+            else refdist
+        sources[session] = spec.get("golden_source", "t0-reference")
         golden = golden_dir(root, corpus, session)
         shutil.rmtree(golden, ignore_errors=True)
         golden.parent.mkdir(parents=True, exist_ok=True)
-        _record(python, root, session, refdist, pack, golden, timeout)
+        _record(python, root, session, src, pack, golden, timeout)
         sessions[session] = fingerprint(golden)
         if check_repeat:
             again = golden.with_name(golden.name + ".repeat")
             shutil.rmtree(again, ignore_errors=True)
-            _record(python, root, session, refdist, pack, again, timeout)
+            _record(python, root, session, src, pack, again, timeout)
             same = fingerprint(again) == sessions[session]
             shutil.rmtree(again, ignore_errors=True)
             if not same:
-                raise GoldenError(f"{session}: two recordings on the "
-                                  "reference differ; cannot lock it")
+                raise GoldenError(f"{session}: two recordings differ; "
+                                  "cannot lock it")
     lock = {"corpus_version": corpus["corpus_version"],
             "reference_commit": ref["commit"],
             "reference_wasm_sha256": sha256(refdist / "ioquake3.wasm"),
+            "main_recorded_commit": sha,
+            "main_wasm_sha256": (sha256(maindist / "ioquake3.wasm")
+                                 if (maindist / "ioquake3.wasm").exists()
+                                 else None),
+            "golden_sources": sources,
             "pack_sha256": sha256(pack),
             "sessions": sessions}
     (root / CORPUS_DIR / LOCK).write_text(json.dumps(lock, indent=2) + "\n")

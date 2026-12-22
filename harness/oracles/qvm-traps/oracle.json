@@ -1,10 +1,9 @@
 {
-  "note": "commands: every attempt. sweep_commands: periodic sweep and the attempt that adds or changes this check (negative test, determinism re-run).",
+  "note": "commands: every attempt, except the game scenario, which retired to corpus session S2 ffa (harness/corpus/corpus.toml); cgame/ui stay here until they fold into S1. sweep_commands: periodic sweep and the attempt that adds or changes this check (negative test, determinism re-run, all three scenarios).",
   "commands": [
     ["{python}", "test_table.py"],
     ["{python}", "record.py", "--scenario", "ui", "--debug", "--dist", "{dist}", "--out", "{out}"],
-    ["{python}", "record.py", "--scenario", "cgame", "--debug", "--dist", "{dist}", "--out", "{out}"],
-    ["{python}", "record.py", "--scenario", "game", "--debug", "--dist", "{dist}", "--out", "{out}"]
+    ["{python}", "record.py", "--scenario", "cgame", "--debug", "--dist", "{dist}", "--out", "{out}"]
   ],
   "sweep_commands": [
     ["{python}", "test_table.py"],

@@ -267,23 +267,30 @@ Then, in order, stop at first failure, every step recorded in the DB:
    stays in the gate because a candidate cannot self-certify.
 3. **build** — `tools/build.sh` (emsdk sourced if present), in place,
    so incremental.
-4. **corpus** — the fixed corpus (`harness/corpus/corpus.toml`): today
-   session S1, a menu boot then the seeded demo, compared with the
-   **t0 golden**: recorded once from the frozen all-C engine pinned in
-   `loop/reference.json`, cached in gitignored `loop/.gate-cache/`
-   (shared by all worktrees), sha256 pinned in the committed
-   `harness/corpus/goldens.lock`. Main is never built or replayed for
-   comparison, so drift cannot add up across merges. An empty cache is
-   refilled from the reference and must reproduce the lock; a pack or
-   reference that does not match the lock fails the step as
+4. **corpus** — the fixed corpus (`harness/corpus/corpus.toml`,
+   sessions S1-S8: demo, ffa, ffa-shouse, ctf, lifecycle, netsched,
+   scenes, synthvm; see `harness/corpus/README.md`), each compared
+   with its **t0 golden**: recorded once from the frozen all-C engine
+   pinned in `loop/reference.json`, cached in gitignored
+   `loop/.gate-cache/` (shared by all worktrees), sha256 pinned in
+   the committed `harness/corpus/goldens.lock`.
+   `evaluation.corpus_slots` (2) sessions at a time, longest first
+   (last wall times in `loop/.gate-cache/corpus-times.json`), no new
+   one after a failure. Main is never built or replayed for
+   comparison, so drift cannot add up across merges. An empty cache
+   is refilled from the reference and must reproduce the lock; a pack
+   or reference that does not match the lock fails the step as
    infrastructure. Changing the corpus is an operator decision:
-   bump `corpus_version`, `python3 -m loop corpus record`, commit the
-   lock. Nothing re-records goldens from a Rust build.
+   bump `corpus_version`, `python3 -m loop corpus record`, commit
+   the lock. Nothing re-records goldens from a Rust build.
 5. **oracles** — every merged check runs the `"commands"` of its
    `oracle.json` (per attempt: no negative test, no determinism
-   re-run); a check the candidate adds runs `"commands"` and then
-   `"sweep_commands"` (its negative test), once. `evaluation.check_slots`
-   (2) checks at a time, longest first (last wall times in
+   re-run), except a check retired into a corpus session
+   (`"corpus_session"` set, `"commands": []`), which step 4 already
+   judges; a check the candidate adds runs `"commands"` and then
+   `"sweep_commands"` (its negative test), once, and cannot claim a
+   corpus session. `evaluation.check_slots` (2) checks at a time,
+   longest first (last wall times in
    `loop/.gate-cache/check-times.json`), no new one after a failure.
    Full per-check logs: `loop/logs/oracles-<attempt>/<check>.log`.
    `--skip-oracles` turns the step off.
@@ -295,9 +302,11 @@ every attempt into `loop/.baseline-dist/`, vs the candidate) and
 attempt).
 
 `sweep_commands` (negative tests, determinism re-runs, the bot-match
-variants left out per attempt) are meant for the sweep lane, which is
-not built yet: until it is, run them by hand after a batch of merges
-(`--negative-test` per check, AGENTS.md table).
+variants left out per attempt) run in the sweep lane
+(`python3 -m loop sweep`, also run by the pipeline when idle),
+together with the corpus twice; `sweep.slots` sessions/checks at a
+time. A check retired into the corpus keeps its `sweep_commands`, so
+the sweep still proves it has teeth.
 
 **measure-progress** no longer runs in the eval lane
 (`evaluation.measure_progress: false`); the pipeline's main lane runs

@@ -187,7 +187,16 @@ def c_oracles(ctx):
         try:
             spec = json.loads((d / "oracle.json").read_text())
             if not spec.get("commands"):
-                bad.append(f"{d.name}: oracle.json has empty 'commands'")
+                # Retired into a corpus session: empty commands is the
+                # point, but the sweep must still carry its negative
+                # tests, or nothing checks the check.
+                session = spec.get("corpus_session")
+                if not (isinstance(session, str) and session):
+                    bad.append(f"{d.name}: oracle.json has empty "
+                               "'commands' and no 'corpus_session'")
+                elif not spec.get("sweep_commands"):
+                    bad.append(f"{d.name}: corpus check (session "
+                               f"{session}) has empty 'sweep_commands'")
         except (OSError, ValueError) as e:
             bad.append(f"{d.name}: no usable oracle.json ({e}); every "
                        "oracle needs one")

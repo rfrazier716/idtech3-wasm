@@ -1964,6 +1964,132 @@ class CheckSpecTest(GateIntegrityTest):
             {"commands": [["x"]]}), "sweep_commands"), [])
 
 
+class CorpusSessionsTest(TempRepo):
+    """S1-S8 corpus: fingerprint, session table, retired checks."""
+
+    def test_fingerprint_covers_whole_golden_tree(self):
+        from loop import corpus
+        golden = self.tmp / "golden"
+        (golden / "screenshots").mkdir(parents=True)
+        (golden / "ledger.jsonl").write_text("x")
+        (golden / "screenshots" / "a.jpg").write_text("y")
+        (golden / "golden.json").write_text("{}")
+        (golden / "console.log").write_text("timings differ")
+        (golden / "meta.json").write_text("{}")
+        self.assertEqual(
+            set(corpus.fingerprint(golden)),
+            {"ledger.jsonl", "screenshots/a.jpg", "golden.json"})
+        self.assertEqual(corpus.fingerprint(self.tmp / "nope"), {})
+
+    def test_corpus_toml_sessions(self):
+        import tomllib
+        corpus = tomllib.loads(
+            (REAL_LOOP.parent / "harness/corpus/corpus.toml").read_text())
+        self.assertEqual(corpus["corpus_version"], 2)
+        sessions = corpus["sessions"]
+        self.assertEqual(
+            {name: s["id"] for name, s in sessions.items()},
+            {"demo": "S1", "ffa": "S2", "ffa-shouse": "S3", "ctf": "S4",
+             "lifecycle": "S5", "netsched": "S6", "scenes": "S7",
+             "synthvm": "S8"})
+        for name, spec in sessions.items():
+            self.assertTrue(spec["channels"], name)
+            if name != "demo":
+                self.assertTrue(spec["replaces"], name)
+        # S1 spec unchanged from corpus_version 1.
+        demo = sessions["demo"]
+        self.assertEqual(
+            (demo["menu_boot"], demo["demo"], demo["seed"],
+             demo["samples"], demo["channels"]),
+            (True, "demo088-test1", 1337, 10,
+             ["state", "sound", "screenshots"]))
+
+    def test_corpus_order_static_then_measured(self):
+        from loop.evaluate import _corpus_order
+        names = ["demo", "ffa", "ffa-shouse", "ctf", "lifecycle",
+                 "netsched", "scenes", "synthvm"]
+        self.assertEqual(
+            _corpus_order(names, {}),
+            ["ctf", "ffa", "lifecycle", "ffa-shouse", "netsched",
+             "demo", "synthvm", "scenes"])
+        self.assertEqual(_corpus_order(names, {"scenes": 9999})[0],
+                         "scenes")
+
+    def _oracle(self, name, spec):
+        d = self.tmp / "harness/oracles" / name
+        d.mkdir(parents=True)
+        (d / "oracle.json").write_text(json.dumps(spec))
+
+    def _commit(self, msg):
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-m", msg)
+        return git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+
+    CORPUS_SPEC = {"corpus_session": "ffa", "commands": [],
+                   "sweep_commands": [["{python}", "check.py",
+                                       "--negative-test"]]}
+    NORMAL_SPEC = {"commands": [["{python}", "check.py"]],
+                   "sweep_commands": [["{python}", "check.py",
+                                       "--negative-test"]]}
+
+    def test_empty_commands_only_for_corpus_checks(self):
+        from loop.gate import oracle_commands
+        self.assertEqual(
+            oracle_commands(json.dumps(self.CORPUS_SPEC)), [])
+        with self.assertRaises(ValueError):
+            oracle_commands(json.dumps({"commands": []}))
+        with self.assertRaises(ValueError):
+            oracle_commands(json.dumps(
+                {"corpus_session": "", "commands": []}))
+        with self.assertRaises(ValueError):
+            oracle_commands(json.dumps(
+                {"corpus_session": "ffa"}))  # commands must be explicit
+
+    def test_merged_corpus_check_skipped_normal_kept(self):
+        from loop.gate import load_oracles
+        self._oracle("retired", self.CORPUS_SPEC)
+        self._oracle("normal", self.NORMAL_SPEC)
+        baseline = self._commit("oracles")
+        self.assertEqual(
+            load_oracles(self.tmp, baseline, self.tmp),
+            [("normal", self.NORMAL_SPEC["commands"])])
+
+    def test_added_check_runs_commands_and_sweep(self):
+        from loop.gate import load_oracles
+        baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        self._oracle("new", self.NORMAL_SPEC)
+        self._commit("new oracle")
+        self.assertEqual(
+            load_oracles(self.tmp, baseline, self.tmp),
+            [("new", self.NORMAL_SPEC["commands"]
+              + self.NORMAL_SPEC["sweep_commands"])])
+
+    def test_added_check_cannot_claim_corpus_session(self):
+        from loop.gate import load_oracles
+        baseline = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        self._oracle("sneaky", self.CORPUS_SPEC)
+        self._commit("sneaky oracle")
+        with self.assertRaises(ValueError):
+            load_oracles(self.tmp, baseline, self.tmp)
+
+    def test_sweep_checks_run_sweep_commands_of_corpus_check(self):
+        from loop.sweep import sweep_checks
+        self._oracle("retired", self.CORPUS_SPEC)
+        self._oracle("normal", self.NORMAL_SPEC)
+        self._commit("oracles")
+        self.assertEqual(
+            dict(sweep_checks(self.tmp, self.tmp)),
+            {"retired": self.CORPUS_SPEC["sweep_commands"],
+             "normal": self.NORMAL_SPEC["sweep_commands"]})
+
+    def test_sweep_checks_refuse_check_with_no_commands(self):
+        from loop.sweep import sweep_checks
+        self._oracle("empty", {"corpus_session": "ffa", "commands": []})
+        self._commit("empty oracle")
+        with self.assertRaises(ValueError):
+            sweep_checks(self.tmp, self.tmp)
+
+
 class PoolTest(unittest.TestCase):
     def test_runs_in_parallel_and_stops_after_a_failure(self):
         import threading

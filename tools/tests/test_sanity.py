@@ -88,6 +88,21 @@ class SanityTest(unittest.TestCase):
         self.assertEqual(n, 1)
         self.assertIn("crashed", out)
 
+    def test_corpus_check_spec_needs_sweep_commands(self):
+        d = self.root / "harness/oracles/foo"
+        d.mkdir(parents=True)
+        (d / "README.md").write_text("x\n")
+        (d / "oracle.json").write_text(json.dumps({
+            "corpus_session": "ffa", "commands": [],
+            "sweep_commands": [["check.py", "--negative-test"]]}))
+        n, _, out = self.run_sanity(only={"oracle-specs"})
+        self.assertEqual(n, 0, out)
+        (d / "oracle.json").write_text(json.dumps({
+            "corpus_session": "ffa", "commands": []}))
+        n, _, out = self.run_sanity(only={"oracle-specs"})
+        self.assertEqual(n, 1, out)
+        self.assertIn("sweep_commands", out)
+
     def test_real_tree_is_clean_of_forbidden_and_syntax(self):
         n, _, out = (lambda o: (*sanity.run(ROOT, out=o,
                      only={"python-syntax", "oracle-specs"}), o.getvalue()))(
