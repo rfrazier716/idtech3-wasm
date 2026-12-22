@@ -107,6 +107,10 @@ typedef struct {
 } idt3_quad_t;
 void idt3_rs_batch_stamp( const idt3_batch_tail_t *tail, int first, const idt3_quad_t *quad );
 void idt3_rs_batch_fan( const idt3_batch_tail_t *tail, int first, const polyVert_t *corners, int count );
+void idt3_rs_batch_mesh( const idt3_batch_tail_t *tail, int first, const mdvVertex_t *newer, const mdvVertex_t *older,
+	float backlerp, int count, const mdvSt_t *st, const glIndex_t *indexes, int indexCount );
+_Static_assert( sizeof( mdvVertex_t ) == 28, "mdvVertex_t layout read by render::MeshVertex" );
+_Static_assert( sizeof( mdvSt_t ) == 8, "mdvSt_t layout read by render::Batch::mesh" );
 _Static_assert( sizeof( idt3_quad_t ) == 80, "idt3_quad_t layout read by render::Quad" );
 _Static_assert( sizeof( polyVert_t ) == 24, "polyVert_t layout read by render::PolyVertex" );
 _Static_assert( sizeof( srfVert_t ) == 60, "srfVert_t layout read by render::SurfaceVertex" );
@@ -943,6 +947,21 @@ static void RB_SurfaceMesh(mdvSurface_t *surface) {
 	RB_CheckVao(tess.vao);
 
 	RB_CHECKOVERFLOW( surface->numVerts, surface->numIndexes );
+
+#ifdef IDT3_RUST_BATCH // idtech3-wasm: rust/render blends the frames and fills the batch
+	{
+		idt3_batch_tail_t tail = {
+			&tess.indexes[tess.numIndexes], &tess.xyz[tess.numVertexes], &tess.normal[tess.numVertexes],
+			&tess.tangent[tess.numVertexes], &tess.texCoords[tess.numVertexes], NULL, NULL, NULL };
+		mdvVertex_t *newer = surface->verts + backEnd.currentEntity->e.frame * surface->numVerts;
+		mdvVertex_t *older = backlerp == 0 ? NULL : surface->verts + backEnd.currentEntity->e.oldframe * surface->numVerts;
+		idt3_rs_batch_mesh( &tail, tess.numVertexes, newer, older, backlerp, surface->numVerts,
+			surface->st, surface->indexes, surface->numIndexes );
+		tess.numIndexes += surface->numIndexes;
+		tess.numVertexes += surface->numVerts;
+		return;
+	}
+#endif
 
 	LerpMeshVertexes (surface, backlerp);
 
