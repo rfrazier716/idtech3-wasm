@@ -426,7 +426,7 @@ pub struct Selection {
 
 /// Which side of a plane a box is on: bit 1 something in front, bit 2
 /// something behind.
-fn box_side(plane: &Plane, mins: Vec3, maxs: Vec3) -> u8 {
+pub(crate) fn box_side(plane: &Plane, mins: Vec3, maxs: Vec3) -> u8 {
     let (mut far, mut near) = (0.0f32, 0.0f32);
     for i in 0..3 {
         let n = plane.normal[i];
