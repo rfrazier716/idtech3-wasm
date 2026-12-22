@@ -759,6 +759,10 @@ float RB_CalcWaveAlphaSingle( const waveForm_t *wf )
 	return EvalWaveFormClamped( wf );
 }
 
+#if defined( __wasm__ ) && !defined( IDT3_C_FOGFADE ) // idtech3-wasm
+void idt3_rs_fog_fade( const float *st, int count, const float *table, int size, unsigned char *colors );
+#endif
+
 /*
 ** RB_CalcModulateColorsByFog
 */
@@ -770,6 +774,13 @@ void RB_CalcModulateColorsByFog( unsigned char *colors ) {
 	// this is not wasted, because it would only have
 	// been previously called if the surface was opaque
 	RB_CalcFogTexCoords( texCoords[0] );
+
+#if defined( __wasm__ ) && !defined( IDT3_C_FOGFADE )
+	// idtech3-wasm: the fade of each color is rust/render's (render::Density::fade, binder/src/fog.rs).
+	// The C below stays as the reference (IDT3_C_FOGFADE, harness/checks/fog-fade).
+	idt3_rs_fog_fade( texCoords[0], tess.numVertexes, tr.fogTable, FOG_TABLE_SIZE, colors );
+	return;
+#endif
 
 	for ( i = 0; i < tess.numVertexes; i++, colors += 4 ) {
 		float f = 1.0 - R_FogFactor( texCoords[i][0], texCoords[i][1] );

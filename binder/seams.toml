@@ -1741,3 +1741,13 @@ pointers = [
     { name = "rgba", owner = "C (refEntity_t.shaderRGBA)", lifetime = "call; read only" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_fade"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcModulateColorsByFog)"]
+pointers = [
+  { name = "st, colors", owner = "C caller (fog coordinates from RB_CalcFogTexCoords, colors of the stage)", lifetime = "call; st read, colors read and written, count entries each" },
+  { name = "table", owner = "C (tr.fogTable, FOG_TABLE_SIZE floats)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"

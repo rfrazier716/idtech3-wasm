@@ -107,3 +107,40 @@ impl Fog {
         }
     }
 }
+
+/// How much of a color fog swallows: the density table the renderer fills at
+/// start, read at a point's fog (s, t).
+pub struct Density<'a>(pub &'a [f32]);
+
+impl Density<'_> {
+    /// Density 0 to 1 at (s, t). Short of the fog, or above its surface, none;
+    /// inside a partly clipped fog the distance is scaled by depth; the table
+    /// is read at eighths of its range, the last of it from 1/8 on.
+    pub fn at(&self, s: f32, t: f32) -> f32 {
+        let mut s = (f64::from(s) - 1.0 / 512.0) as f32;
+        if s < 0.0 || t < 1.0 / 32.0 {
+            return 0.0;
+        }
+        if t < 31.0 / 32.0 {
+            s *= (t - 1.0 / 32.0) / (30.0 / 32.0);
+        }
+        s *= 8.0;
+        if s > 1.0 {
+            s = 1.0;
+        }
+        // float to int saturates: NaN reads the first entry
+        self.0[(s * (self.0.len() - 1) as f32) as usize]
+    }
+
+    /// Fades the red, green and blue of each color (RGBA bytes) by what the fog
+    /// leaves of it at the same point's (s, t). Bytes are scaled in single
+    /// precision and cut, not rounded.
+    pub fn fade(&self, st: &[[f32; 2]], colors: &mut [[u8; 4]]) {
+        for (st, c) in st.iter().zip(colors.iter_mut()) {
+            let keep = (1.0 - f64::from(self.at(st[0], st[1]))) as f32;
+            for b in &mut c[..3] {
+                *b = (f32::from(*b) * keep) as u8;
+            }
+        }
+    }
+}
