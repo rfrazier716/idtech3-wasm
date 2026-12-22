@@ -31,6 +31,7 @@ mod placement;
 mod portal;
 mod projection;
 mod rig;
+mod shrink;
 mod sky;
 mod sprite;
 mod tangent;
@@ -64,6 +65,7 @@ pub use projection::{
     Boxed, PortalPlane, Reach, cube_face, far_clip, set_depth, set_sides, through_box,
 };
 pub use rig::Rig;
+pub use shrink::{Content, Halver, stretch};
 pub use sky::{
     BatchFull, CloudBatch, CloudCoords, GridSpan, SKY_GRID, SkyPoint, SkyReach, cloud_coords,
 };

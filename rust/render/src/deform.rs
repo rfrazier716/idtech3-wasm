@@ -154,7 +154,7 @@ impl Wiggle {
 }
 
 /// The engine's `Q_rsqrt`: the `0x5f3759df` estimate and one Newton step.
-fn fast_inverse_root(number: f32) -> f32 {
+pub(crate) fn fast_inverse_root(number: f32) -> f32 {
     let half = number * 0.5;
     let y = f32::from_bits(0x5f37_59df_u32.wrapping_sub(number.to_bits() >> 1));
     y * (1.5 - half * y * y)

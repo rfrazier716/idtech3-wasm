@@ -33,6 +33,7 @@ mod placement;
 mod portal;
 mod projection;
 mod rig;
+mod shrink;
 mod sight;
 mod sky;
 mod sprite;
