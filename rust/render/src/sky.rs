@@ -164,3 +164,50 @@ impl SkyReach {
         }
     }
 }
+
+/// Where on a sky box side a grid position lies: the point in the view's
+/// space, and the picture coordinate at it.
+///
+/// `s` and `t` run from -1 to 1 across the side; `side` is as in [`SkyReach`];
+/// the box is `z_far / 1.75` from the eye (the corner of a cube inscribed in
+/// the far plane). The picture coordinates are kept `edge` away from the
+/// picture's border, to avoid a seam where it is filtered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkyPoint {
+    pub xyz: Vec3,
+    pub st: [f32; 2],
+}
+
+/// Which of (s, t, box size) each view axis takes on each side, 1 to 3,
+/// negative for reversed.
+const AXES: [[i8; 3]; 6] = [
+    [3, -1, 2],
+    [-3, 1, 2],
+    [1, 3, 2],
+    [-1, -3, 2],
+    [-2, -1, 3],
+    [2, -1, -3],
+];
+
+impl SkyPoint {
+    pub fn at(side: usize, s: f32, t: f32, z_far: f32, edge: (f32, f32)) -> SkyPoint {
+        let size = (f64::from(z_far) / 1.75) as f32;
+        let b = [s * size, t * size, size];
+        let xyz = AXES[side].map(|k| {
+            let v = b[usize::from(k.unsigned_abs()) - 1];
+            if k < 0 { -v } else { v }
+        });
+        let unit = |v: f32| {
+            let v = ((v + 1.0) as f64 * 0.5) as f32;
+            if v < edge.0 {
+                edge.0
+            } else if v > edge.1 {
+                edge.1
+            } else {
+                v
+            }
+        };
+        let st = [unit(s), (1.0 - f64::from(unit(t))) as f32];
+        SkyPoint { xyz, st }
+    }
+}
