@@ -172,7 +172,8 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 		Com_Error( ERR_DROP, "Couldn't load %s", name );
 	}
 
-	cm_last_checksum = LittleLong( Com_BlockChecksum( buf.i, length ) );
+	// idtech3-wasm: rust/vfs answers the map's checksum (Com_BlockChecksum, md4.c)
+	cm_last_checksum = LittleLong( idt3_rs_block_checksum( buf.v, length ) );
 	*checksum = cm_last_checksum;
 
 	Com_Memset( oddities, 0, sizeof( oddities ) );

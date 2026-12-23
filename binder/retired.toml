@@ -331,3 +331,8 @@ check = "image-jpeg"
 source = "engine/code/thirdparty/jpeg-9f/jquant2.c"
 slice = "6.5 Picture files (JPEG)"
 check = "image-jpeg"
+
+[[retired]]
+source = "engine/code/qcommon/md4.c"
+slice = "5.2 Collision and visibility (map checksum)"
+check = "map-checksum"

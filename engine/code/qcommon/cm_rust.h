@@ -97,6 +97,8 @@ idt3_cm_world_t	*idt3_rs_cm_new( void );
 int				idt3_rs_cm_load( idt3_cm_world_t *world, const byte *data, size_t length,
 					idt3_cm_error_t *error, uint32_t *oddities );
 void			idt3_rs_cm_clear( idt3_cm_world_t *world );
+// The checksum a map is known by: Com_BlockChecksum of md4.c, in rust/vfs (binder/src/vfs.rs).
+uint32_t		idt3_rs_block_checksum( const void *data, int length );
 void			idt3_rs_cm_counts( const idt3_cm_world_t *world, int *clusters,
 					int *submodels, int *areas );
 int				idt3_rs_cm_inline_model( const idt3_cm_world_t *world, int index,

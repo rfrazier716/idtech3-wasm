@@ -22,6 +22,7 @@ mod path;
 mod pattern;
 mod server;
 
+pub use digest::checksum_bytes as block_checksum;
 pub use listing::Listing;
 pub use mounts::{Candidate, MountId, Mounts, Query, References, Summary};
 pub use pack::{Directory, Extent, Pack, TAIL};
