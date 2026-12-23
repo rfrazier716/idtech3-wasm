@@ -1413,6 +1413,7 @@ Pull specific info from a newly changed userinfo string
 into a more C friendly form.
 =================
 */
+#ifdef IDT3_C_USERINFO // idtech3-wasm: reference only
 void SV_UserinfoChanged( client_t *cl ) {
 	char	*val;
 	char	*ip;
@@ -1506,6 +1507,61 @@ void SV_UserinfoChanged( client_t *cl ) {
 		Info_SetValueForKey( cl->userinfo, "ip", ip );
 
 }
+#else // idtech3-wasm: what a userinfo means is rust/server's (server::read_userinfo, binder/src/userinfo.rs)
+typedef struct {
+	int unthrottled, legacy, fps, interval;
+} idt3_sv_userline_t;
+
+typedef struct {
+	int rate, interval, repace, voice, overlong, lost;
+} idt3_sv_settings_t;
+
+void idt3_rs_sv_userinfo( char *userinfo, int userinfoSize, const char *address,
+		const idt3_sv_userline_t *line, char *name, int nameSize, idt3_sv_settings_t *out );
+
+void SV_UserinfoChanged( client_t *cl ) {
+	idt3_sv_userline_t line;
+	idt3_sv_settings_t settings;
+	const char *ip;
+	int i;
+
+	// if the client is on the same subnet as the server and we aren't running an
+	// internet public server, assume they don't need a rate choke
+	line.unthrottled = Sys_IsLANAddress( cl->netchan.remoteAddress ) && com_dedicated->integer != 2
+		&& sv_lanForceRate->integer == 1;
+#ifdef LEGACY_PROTOCOL
+	line.legacy = cl->compat;
+#else
+	line.legacy = 0;
+#endif
+	line.fps = sv_fps->integer;
+	line.interval = cl->snapshotMsec;
+
+	// the banning code relies on the ip being consistently present
+	if( NET_IsLocalAddress(cl->netchan.remoteAddress) )
+		ip = "localhost";
+	else
+		ip = NET_AdrToString( cl->netchan.remoteAddress );
+
+	idt3_rs_sv_userinfo( cl->userinfo, sizeof( cl->userinfo ), ip, &line,
+		cl->name, sizeof( cl->name ), &settings );
+
+	cl->rate = settings.rate;
+	if ( settings.repace ) {
+		// Reset last sent snapshot so we avoid desync between server frame time and snapshot send time
+		cl->lastSnapshotTime = 0;
+		cl->snapshotMsec = settings.interval;
+	}
+#ifdef USE_VOIP
+	cl->hasVoip = settings.voice;
+#endif
+	for ( i = 0; i < settings.lost; i++ ) {
+		Com_Printf ("Info string length exceeded\n");
+	}
+	if ( settings.overlong )
+		SV_DropClient( cl, "userinfo string length exceeded" );
+}
+#endif
 
 
 /*

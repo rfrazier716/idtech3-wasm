@@ -51,6 +51,7 @@ mod sprite;
 mod stats;
 mod tangent;
 mod tokens;
+mod userinfo;
 mod vantage;
 mod vfs;
 mod viewpoint;
