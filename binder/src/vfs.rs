@@ -661,3 +661,28 @@ pub unsafe extern "C" fn idt3_rs_block_checksum(data: *const u8, length: i32) ->
     let data = unsafe { bytes(data, usize::try_from(length).unwrap_or(0)) };
     vfs::block_checksum(data.iter().copied())
 }
+
+/// The client's identity (`cl_guid`): the MD5 of its key file after an
+/// optional prefix (`Com_MD5File` of `qcommon/md5.c`), written to `out` as 32
+/// upper-case hex digits and a terminator.
+///
+/// # Safety
+/// `prefix` is readable for `prefix_length` bytes and `data` for
+/// `data_length`, unless those are at most 0. `out` has room for 33 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_md5_hex(
+    prefix: *const u8,
+    prefix_length: i32,
+    data: *const u8,
+    data_length: i32,
+    out: *mut u8,
+) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MD5_HEX);
+    let prefix = unsafe { bytes(prefix, usize::try_from(prefix_length).unwrap_or(0)) };
+    let data = unsafe { bytes(data, usize::try_from(data_length).unwrap_or(0)) };
+    let hex = vfs::md5_hex(prefix.iter().chain(data).copied());
+    unsafe {
+        core::ptr::copy_nonoverlapping(hex.as_ptr(), out, hex.len());
+        *out.add(hex.len()) = 0;
+    }
+}

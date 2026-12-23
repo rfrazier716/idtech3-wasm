@@ -336,3 +336,8 @@ check = "image-jpeg"
 source = "engine/code/qcommon/md4.c"
 slice = "5.2 Collision and visibility (map checksum)"
 check = "map-checksum"
+
+[[retired]]
+source = "engine/code/qcommon/md5.c"
+slice = "8.1 Client identity (cl_guid)"
+check = "client-guid"

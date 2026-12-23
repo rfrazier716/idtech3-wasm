@@ -29,6 +29,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #ifdef USE_MUMBLE
 #include "libmumblelink.h"
+
+// The client's identity: MD5 of prefix and data as 32 hex digits and a NUL (rust/vfs, binder/src/vfs.rs).
+void idt3_rs_md5_hex( const byte *prefix, int prefix_length, const byte *data, int data_length, byte *out );
 #endif
 
 #ifdef USE_MUMBLE
@@ -1343,17 +1346,27 @@ update cl_guid using QKEY_FILE and optional prefix
 */
 static void CL_UpdateGUID( const char *prefix, int prefix_len )
 {
+	// idtech3-wasm: rust/vfs hashes the key file (Com_MD5File, md5.c, left the product)
 	fileHandle_t f;
 	int len;
+	byte key[ QKEY_SIZE ];
+	char guid[ 33 ];
 
 	len = FS_BaseDir_FOpenFileRead( QKEY_FILE, &f );
-	FS_FCloseFile( f );
 
-	if( len != QKEY_SIZE ) 
+	if( !f || len != QKEY_SIZE ) {
+		if( f )
+			FS_FCloseFile( f );
 		Cvar_Set( "cl_guid", "" );
-	else
-		Cvar_Set( "cl_guid", Com_MD5File( QKEY_FILE, QKEY_SIZE,
-			prefix, prefix_len ) );
+		return;
+	}
+
+	len = FS_Read( key, sizeof( key ), f );
+	FS_FCloseFile( f );
+	if( !prefix || !*prefix )
+		prefix_len = 0;
+	idt3_rs_md5_hex( (const byte *)prefix, prefix_len, key, len < 0 ? 0 : len, (byte *)guid );
+	Cvar_Set( "cl_guid", guid );
 }
 
 static void CL_OldGame(void)

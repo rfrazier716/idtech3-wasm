@@ -2138,3 +2138,14 @@ direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_LoadMap)"]
 pointers = [{ name = "data", owner = "C, FS_ReadFile buffer", lifetime = "call" }]
 removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_md5_hex"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_main.c (CL_UpdateGUID)"]
+pointers = [
+  { name = "prefix", owner = "C, caller text", lifetime = "call" },
+  { name = "data", owner = "C, stack buffer", lifetime = "call" },
+  { name = "out", owner = "C, stack buffer", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
