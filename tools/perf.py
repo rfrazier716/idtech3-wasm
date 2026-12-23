@@ -41,6 +41,39 @@ FPS_RE = re.compile(
     r"([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+) ms")
 
 
+
+COUNTER_JS = """
+window.__glCounters = {draws:0, indices:0, state:0, program:0, uniforms:0,
+  texbind:0, bufbind:0, bufup:0, bufbytes:0, texup:0, texbytes:0,
+  vao:0, clears:0, _prog:null};
+(() => {
+  const C = window.__glCounters;
+  const P = WebGL2RenderingContext.prototype;
+  const wrap = (name, fn) => { const orig = P[name];
+    P[name] = function(...a) { fn(a); return orig.apply(this, a); }; };
+  wrap('drawElements', a => { C.draws++; C.indices += a[1]; });
+  wrap('drawArrays', a => { C.draws++; C.indices += a[2]; });
+  wrap('useProgram', a => { if (a[0] !== C._prog) { C.program++; C._prog = a[0]; } });
+  wrap('bindTexture', () => C.texbind++);
+  wrap('bindBuffer', () => C.bufbind++);
+  wrap('bindVertexArray', () => C.vao++);
+  wrap('clear', () => C.clears++);
+  const bytes = a => { const n = (a && a.byteLength) || (typeof a === 'number' ? a : 0); return n < 268435456 ? n : 0; };
+  wrap('bufferData', a => { C.bufup++; C.bufbytes += bytes(a[1]); });
+  wrap('bufferSubData', a => { C.bufup++; C.bufbytes += bytes(a[2]); });
+  wrap('texImage2D', a => { C.texup++; C.texbytes += bytes(a[a.length-1]); });
+  wrap('texSubImage2D', a => { C.texup++; C.texbytes += bytes(a[a.length-1]); });
+  for (const n of ['enable','disable','depthMask','depthFunc','depthRange',
+      'cullFace','blendFunc','blendFuncSeparate','polygonOffset','colorMask',
+      'viewport','scissor','clearColor','clearDepth','texParameteri',
+      'texParameterf','pixelStorei','enableVertexAttribArray',
+      'disableVertexAttribArray','vertexAttribPointer','activeTexture'])
+    wrap(n, () => C.state++);
+  for (const n of Object.getOwnPropertyNames(P))
+    if (n.startsWith('uniform')) wrap(n, () => C.uniforms++);
+})();
+"""
+
 def free_port() -> int:
     import socket
     with socket.socket() as s:
@@ -101,6 +134,8 @@ def run_once(dist: Path, args) -> dict:
                     if f"screenshots/{tag}.jpg" in m.text:
                         stamps[tag] = time.time()
             page.on("console", on_console)
+            if args.counters:
+                page.add_init_script(COUNTER_JS)
             page.on("pageerror",
                     lambda e: console.append(f"PAGEERROR: {e}"))
 
@@ -128,10 +163,16 @@ def run_once(dist: Path, args) -> dict:
                 if result or any("ERROR:" in l or "CONTEXT_LOST" in l
                                  for l in console):
                     break
+            counters = None
+            if args.counters:
+                try:
+                    counters = page.evaluate("window.__glCounters")
+                except Exception:
+                    counters = None
             browser.close()
         if not result and "perf-end" in stamps and "perf-start" in stamps:
             secs = stamps["perf-end"] - stamps["perf-start"]
-            return {"frames": args.frames, "seconds": secs,
+            return {"counters": counters, "frames": args.frames, "seconds": secs,
                     "fps": args.frames / secs, "min_ms": 0.0,
                     "avg_ms": secs * 1000 / args.frames,
                     "max_ms": 0.0, "stddev_ms": 0.0}
@@ -141,7 +182,7 @@ def run_once(dist: Path, args) -> dict:
                 f"no timedemo report from {dist} within "
                 f"{args.timeout}s; console tail:\n{tail}")
         g = result.groups()
-        return {"frames": int(g[0]), "seconds": float(g[1]),
+        return {"counters": counters, "frames": int(g[0]), "seconds": float(g[1]),
                 "fps": float(g[2]), "min_ms": float(g[3]),
                 "avg_ms": float(g[4]), "max_ms": float(g[5]),
                 "stddev_ms": float(g[6])}
@@ -189,6 +230,10 @@ def main() -> int:
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--software", action="store_true",
                     help="force software GL (CI/headless hosts)")
+    ap.add_argument("--counters", action="store_true",
+                    help="count WebGL calls in-page (both builds) and "
+                         "report per-frame averages; adds JS overhead, "
+                         "so fps with counters is not comparable")
     ap.add_argument("--full", action="store_true",
                     help="full asset set instead of harness pack")
     ap.add_argument("--timeout", type=int, default=600)
@@ -230,6 +275,17 @@ def main() -> int:
         print(f"{r['label']}: {r['fps']:.1f} fps, "
               f"{r['avg_ms']:.2f} ms avg{extra}, "
               f"{int(r['frames'])} frames {r['seconds']:.1f}s")
+    for r in results:
+        c = r["runs"][0].get("counters") if r.get("runs") else None
+        if c:
+            f = max(1, r["frames"])
+            print(f"{r['label']} gl/frame: draws={c['draws']/f:.1f} "
+                  f"indices={c['indices']/f:.0f} state={c['state']/f:.1f} "
+                  f"program={c['program']/f:.1f} uniforms={c['uniforms']/f:.1f} "
+                  f"texbind={c['texbind']/f:.1f} bufbind={c['bufbind']/f:.1f} "
+                  f"bufup={c['bufup']/f:.1f} "
+                  f"texup={c['texup']/f:.2f} vao={c['vao']/f:.1f} "
+                  f"clears={c['clears']/f:.1f} (whole run incl. load)")
     if len(results) == 2:
         ratio = results[0]["fps"] / results[1]["fps"]
         print(f"rust/c fps ratio: {ratio:.3f}")

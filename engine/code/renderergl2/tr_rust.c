@@ -8,6 +8,9 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
@@ -309,6 +312,14 @@ size_t idt3_c_ref_encode_jpeg( byte *out_buf, size_t out_cap, int quality, int w
 
 void idt3_c_ref_write_avi( const byte *data, int size ) {
 	ri.CL_WriteAVIVideoFrame( data, size );
+}
+
+void idt3_c_ref_perf_mark( const char *name ) {
+#ifdef __EMSCRIPTEN__
+	EM_ASM({ if (typeof performance !== 'undefined' && performance.mark) performance.mark(UTF8ToString($0)); }, name);
+#else
+	(void)name;
+#endif
 }
 
 void idt3_c_ref_swap( void ) {
