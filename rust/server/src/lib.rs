@@ -20,7 +20,8 @@
 //! it is let in) and the browser answers (what a server list is told about
 //! the server and its players when it asks) and pure clients (whether a
 //! client's pk3 report proves it runs what a pure server expects) and
-//! download requests (which pk3s a client may fetch and how a refusal is worded).
+//! download requests (which pk3s a client may fetch and how a refusal is worded)
+//! and the status table (what the operator's `status` command prints).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -44,6 +45,7 @@ mod schedule;
 mod sectors;
 mod settings;
 mod sight;
+mod status;
 mod vantage;
 
 pub use bulletin::{
@@ -74,6 +76,11 @@ pub use listing::{
 pub use liveness::{NO_PING, Occupant, PATIENCE, Round, Seat, Silence, Verdict, ping};
 
 pub use moves::{Gate, MOST_MOVES, Standing as Mover, count_is_believable, due};
+
+pub use status::{
+    ADDRESS_COLUMN, NAME_COLUMN, PING_SHOWN, Presence, Sitting, status_head, status_line,
+    visible_letters,
+};
 
 pub use outbox::{KEPT_LENGTH, Outbox, Posted, Stream};
 

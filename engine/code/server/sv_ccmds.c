@@ -1136,6 +1136,7 @@ static void SV_ExceptDel_f(void)
 	SV_DelBanFromList(qtrue);
 }
 
+#ifdef IDT3_C_STATUS // idtech3-wasm: reference only
 /*
 ** SV_Strlen -- skips color escape codes
 */
@@ -1225,6 +1226,40 @@ static void SV_Status_f( void ) {
 	}
 	Com_Printf ("\n");
 }
+
+#else // idtech3-wasm: the table's layout is rust/server's (server::status_line, binder/src/status.rs)
+void idt3_rs_sv_status_head( const char *map, char *out, int cap );
+void idt3_rs_sv_status_line( int seat, int score, int state, int ping,
+		const char *name, const char *address, int rate, char *out, int cap );
+
+/*
+================
+SV_Status_f
+================
+*/
+static void SV_Status_f( void ) {
+	char		line[MAX_STRING_CHARS];
+	client_t	*cl;
+	int			i;
+
+	// make sure server is running
+	if ( !com_sv_running->integer ) {
+		Com_Printf( "Server is not running.\n" );
+		return;
+	}
+
+	idt3_rs_sv_status_head( sv_mapname->string, line, sizeof( line ) );
+	Com_Printf( "%s", line );
+	for ( i = 0, cl = svs.clients ; i < sv_maxclients->integer ; i++, cl++ ) {
+		if ( !cl->state )
+			continue;
+		idt3_rs_sv_status_line( i, SV_GameClientNum( i )->persistant[PERS_SCORE], cl->state, cl->ping,
+			cl->name, NET_AdrToString( cl->netchan.remoteAddress ), cl->rate, line, sizeof( line ) );
+		Com_Printf( "%s", line );
+	}
+	Com_Printf( "\n" );
+}
+#endif
 
 /*
 ==================
