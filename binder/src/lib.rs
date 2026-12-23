@@ -29,6 +29,7 @@ mod message;
 mod motion;
 mod noise;
 mod order;
+mod overbright;
 mod placement;
 mod portal;
 mod projection;

@@ -27,6 +27,7 @@ pub mod material;
 mod motion;
 mod noise;
 mod order;
+mod overbright;
 mod placement;
 mod portal;
 mod projection;
@@ -57,6 +58,7 @@ pub use light::{Lamp, Light, LightGrid, Placement, Sample, Spacing, lamps_near_b
 pub use motion::{Motion, TABLE_SIZE, Table, Wave};
 pub use noise::Noise;
 pub use order::{draw_order, draw_positions};
+pub use overbright::Overbright;
 pub use placement::{Camera, Entity, Seat, multiply};
 pub use portal::{
     Beacon, Flat, Stance, Through, Trig, carried, look_through, perpendicular, turned,

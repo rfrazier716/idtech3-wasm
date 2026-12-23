@@ -14,7 +14,7 @@ if ! command -v emcmake >/dev/null; then
     exit 1
 fi
 
-binder/build.sh build/rust
+IDT3_PRODUCT_BUILD=1 binder/build.sh build/rust
 # The linker map names every linked function and the object it came from;
 # the product itself has no names. tools/check-rust-guardrails.py reads it.
 # Scoped emcc/em++: cmake 4.2.3 fails compiler detection via emcmake alone,
