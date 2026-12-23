@@ -572,6 +572,7 @@ qboolean SVC_RateLimitAddress( netadr_t from, int burst, int period ) {
 	return SVC_RateLimit( bucket, burst, period );
 }
 
+#ifdef IDT3_C_BROWSER // idtech3-wasm: reference only
 /*
 ================
 SVC_Status
@@ -737,6 +738,157 @@ void SVC_Info( netadr_t from ) {
 
 	NET_OutOfBandPrint( NS_SERVER, from, "infoResponse\n%s", infostring );
 }
+
+#else // idtech3-wasm: browser answers are rust/server's (server::answer_getinfo/answer_getstatus, binder/src/listing.rs)
+typedef struct {
+	int present, bot, score, ping;
+	const char *name;
+} idt3_sv_sitter_t;
+
+typedef struct {
+	const char *gamename;
+	int protocol;
+	const char *hostname, *mapname;
+	int privateSeats, gametype, pure, needpass;
+	const char *voice;
+	int minPing, maxPing;
+	const char *game;
+} idt3_sv_facts_t;
+
+int idt3_rs_sv_browser_info( const char *challenge, const idt3_sv_facts_t *facts,
+		const idt3_sv_sitter_t *seats, int count, char *out, int outSize, char *notes, int notesSize );
+int idt3_rs_sv_browser_status( const char *challenge, const char *serverinfo,
+		const idt3_sv_sitter_t *seats, int count, char *out, int outSize, char *notes, int notesSize );
+
+static char browserAnswer[MAX_MSGLEN];
+static char browserNotes[MAX_MSGLEN];
+
+/*
+================
+SV_BrowserMayAsk
+
+Whether a getinfo/getstatus from this address is answered at all:
+not in single player, and not when flooded.
+================
+*/
+static qboolean SV_BrowserMayAsk( netadr_t from, const char *what ) {
+	// ignore if we are in single player
+	if ( Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER || Cvar_VariableValue("ui_singlePlayerActive")) {
+		return qfalse;
+	}
+
+	// Prevent using getinfo/getstatus as an amplifier
+	if ( SVC_RateLimitAddress( from, 10, 1000 ) ) {
+		Com_DPrintf( "%s: rate limit from %s exceeded, dropping request\n",
+			what, NET_AdrToString( from ) );
+		return qfalse;
+	}
+
+	// Allow it to be DoSed relatively easily, but prevent
+	// excess outbound bandwidth usage when being flooded inbound
+	if ( SVC_RateLimit( &outboundLeakyBucket, 10, 100 ) ) {
+		Com_DPrintf( "%s: rate limit exceeded, dropping request\n", what );
+		return qfalse;
+	}
+	return qtrue;
+}
+
+/*
+================
+SV_BrowserSeats
+
+Every seat as a browser sees it; scores only for occupied seats.
+================
+*/
+static int SV_BrowserSeats( idt3_sv_sitter_t *seats ) {
+	int i;
+
+	for ( i = 0; i < sv_maxclients->integer; i++ ) {
+		client_t *cl = &svs.clients[i];
+		seats[i].present = cl->state >= CS_CONNECTED;
+		seats[i].bot = cl->netchan.remoteAddress.type == NA_BOT;
+		seats[i].score = seats[i].present ? SV_GameClientNum( i )->persistant[PERS_SCORE] : 0;
+		seats[i].ping = cl->ping;
+		seats[i].name = cl->name;
+	}
+	return sv_maxclients->integer;
+}
+
+/*
+================
+SV_BrowserSend
+
+Prints the console lines one at a time, as each refused key did, then
+sends the answer.
+================
+*/
+static void SV_BrowserSend( netadr_t from ) {
+	char *line = browserNotes;
+
+	while ( *line ) {
+		char *end = strchr( line, '\n' );
+		if ( !end ) {
+			Com_Printf( "%s", line );
+			break;
+		}
+		Com_Printf( "%.*s", (int)( end - line + 1 ), line );
+		line = end + 1;
+	}
+	NET_OutOfBandPrint( NS_SERVER, from, "%s", browserAnswer );
+}
+
+static void SVC_Status( netadr_t from ) {
+	idt3_sv_sitter_t seats[MAX_CLIENTS];
+	int count;
+
+	if ( !SV_BrowserMayAsk( from, "SVC_Status" ) ) {
+		return;
+	}
+	count = SV_BrowserSeats( seats );
+	if ( idt3_rs_sv_browser_status( Cmd_Argv( 1 ), Cvar_InfoString( CVAR_SERVERINFO ), seats, count,
+			browserAnswer, sizeof( browserAnswer ), browserNotes, sizeof( browserNotes ) ) ) {
+		SV_BrowserSend( from );
+	}
+}
+
+void SVC_Info( netadr_t from ) {
+	idt3_sv_sitter_t seats[MAX_CLIENTS];
+	idt3_sv_facts_t facts;
+	int count;
+
+	if ( !SV_BrowserMayAsk( from, "SVC_Info" ) ) {
+		return;
+	}
+	count = SV_BrowserSeats( seats );
+
+	facts.gamename = com_gamename->string;
+#ifdef LEGACY_PROTOCOL
+	if(com_legacyprotocol->integer > 0)
+		facts.protocol = com_legacyprotocol->integer;
+	else
+#endif
+		facts.protocol = com_protocol->integer;
+	facts.hostname = sv_hostname->string;
+	facts.mapname = sv_mapname->string;
+	facts.privateSeats = sv_privateClients->integer;
+	facts.gametype = sv_gametype->integer;
+	facts.pure = sv_pure->integer;
+	facts.needpass = Cvar_VariableIntegerValue( "g_needpass" );
+#ifdef USE_VOIP
+	facts.voice = sv_voipProtocol->string;
+#else
+	facts.voice = "";
+#endif
+	facts.minPing = sv_minPing->integer;
+	facts.maxPing = sv_maxPing->integer;
+	facts.game = Cvar_VariableString( "fs_game" );
+
+	if ( idt3_rs_sv_browser_info( Cmd_Argv( 1 ), &facts, seats, count,
+			browserAnswer, sizeof( browserAnswer ), browserNotes, sizeof( browserNotes ) ) ) {
+		SV_BrowserSend( from );
+	}
+}
+#endif
 
 /*
 ================
