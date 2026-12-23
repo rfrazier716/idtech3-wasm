@@ -142,7 +142,7 @@ pub unsafe extern "C" fn idt3_rs_sv_sayto_seat(
 }
 
 /// Which seats a kick drops. `kind`: 0 `kick <handle>`, 1 `kickall`, 2
-/// `kickbots`. `links[i]`: 0 nobody, 1 the host's own client, 2 a bot, 3
+/// `kickbots`, 3 `kicknum <n>` (`handle` is the seat number). `links[i]`: 0 nobody, 1 the host's own client, 2 a bot, 3
 /// anyone else. Sets `drop[i]` to 1 for each seat to drop; returns 1 when
 /// the handle named no one and 2 when it named the host.
 ///
@@ -186,6 +186,12 @@ pub unsafe extern "C" fn idt3_rs_sv_kick(
     let what = match kind {
         0 => server::Kick::Handle(handle),
         1 => server::Kick::Everyone,
+        3 => server::Kick::Seat(
+            core::str::from_utf8(handle)
+                .ok()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(usize::MAX),
+        ),
         _ => server::Kick::Bots,
     };
     let kicked = server::kick(what, &seats);
