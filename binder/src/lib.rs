@@ -11,6 +11,7 @@ mod batch;
 mod brightness;
 mod channel;
 mod clip;
+mod link;
 mod collision;
 mod cubeface;
 mod cull;
