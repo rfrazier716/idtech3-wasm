@@ -891,6 +891,9 @@ void SV_Shutdown( char *finalmsg ) {
 		Z_Free(svs.clients);
 	}
 	Com_Memset( &svs, 0, sizeof( svs ) );
+#ifndef IDT3_C_CHALLENGES
+	idt3_rs_sv_challenges_clear( SV_Challenges() ); // idtech3-wasm: a zeroed book holds no entry
+#endif
 
 	Cvar_Set( "sv_running", "0" );
 	Cvar_Set("ui_singlePlayerActive", "0");

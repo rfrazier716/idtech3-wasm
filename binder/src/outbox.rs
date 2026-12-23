@@ -87,7 +87,8 @@ pub unsafe extern "C" fn idt3_rs_sv_outbox_read(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_OUTBOX_READ);
     let size = usize::try_from(size).unwrap_or(1).max(1);
     let buf = unsafe { core::slice::from_raw_parts_mut(buf, size) };
-    let text = usize::try_from(slot).map_or(&[][..], |slot| unsafe { (*outbox).read(slot, sequence) });
+    let text =
+        usize::try_from(slot).map_or(&[][..], |slot| unsafe { (*outbox).read(slot, sequence) });
     let n = text.len().min(size - 1);
     buf[..n].copy_from_slice(&text[..n]);
     buf[n..].fill(0);
