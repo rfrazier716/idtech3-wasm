@@ -1130,16 +1130,27 @@ mod tests {
         );
         let (bytes, spans) = host_cost(&status);
         assert!(matches!(status.act, Act::Reply { .. }));
-        assert!(bytes <= HOST_ARENA && spans <= HOST_SPANS, "{bytes} {spans}");
+        assert!(
+            bytes <= HOST_ARENA && spans <= HOST_SPANS,
+            "{bytes} {spans}"
+        );
 
         // 64 in-use seats of the sender's own network-less kind: one
         // complaint apiece, with game traffic and with a connect.
         let game = send(&mut lobby, 1, &from, &[0, 0, 0, 1, 0, 0], &f);
         let (bytes, spans) = host_cost(&game);
         assert_eq!(game.console.len(), 64);
-        assert!(bytes <= HOST_ARENA && spans <= HOST_SPANS, "{bytes} {spans}");
+        assert!(
+            bytes <= HOST_ARENA && spans <= HOST_SPANS,
+            "{bytes} {spans}"
+        );
 
-        let info = [&b"\\protocol\\71\\challenge\\1\\qport\\1\\"[..], &[b'k'; 900], b"\\v\\1"].concat();
+        let info = [
+            &b"\\protocol\\71\\challenge\\1\\qport\\1\\"[..],
+            &[b'k'; 900],
+            b"\\v\\1",
+        ]
+        .concat();
         let connect = send(
             &mut lobby,
             2,
@@ -1148,7 +1159,10 @@ mod tests {
             &f,
         );
         let (bytes, spans) = host_cost(&connect);
-        assert!(bytes <= HOST_ARENA && spans <= HOST_SPANS, "{bytes} {spans}");
+        assert!(
+            bytes <= HOST_ARENA && spans <= HOST_SPANS,
+            "{bytes} {spans}"
+        );
     }
 
     fn sv_packet(word: &[u8]) -> Line {
