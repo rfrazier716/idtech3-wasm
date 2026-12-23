@@ -1055,3 +1055,73 @@ and `campaign-wip/M2.4` is no longer needed. Decisions in plan M2.4
 - **Metering (P5):** frontier session, Opus 5.5; no loop.db row.
 
 **Next:** M2.4a on this commit as its base.
+
+## M2.4a: Lobby owns the ban list (crate); checks re-rooted
+
+**Moved.** `Lobby` owns the ban list: `bans: Vec<BanSlot>` and a live count,
+so stale slots past the count survive as C's `serverBans` keeps them.
+`Lobby::bans` runs the five ban orders (rehash, list, flush, add, delete)
+and `read_bans` reads the saved file. Eight tests cover them and are no
+longer ignored; `connect_reads_the_owned_ban_list` stays ignored for M2.4b.
+The product is unchanged: `Facts::bans` stays, the C arms and the binder
+are untouched (`git diff HEAD -- binder/` is empty), and the seam delta is
+zero. The three provisional checks are re-rooted crates-native, following
+the M2.2 pattern. The C reference driver is compiled natively with `cc`
+and writes a text stream. A generated `drive` crate replays the same stream
+through `Lobby::bans` and `read_bans`. The `stub.c` and `faults.c` files
+are removed. `docs/coverage.md` moves ban-list, ban-file and ban-listing to
+the crate roots.
+
+**Decisions.**
+- **ban-list, connect probe dropped.** The owned list is not observable
+  through `connect` in M2.4a, so the `SV_IsBanned` probe is dropped (it
+  moves to M2.4b with `unlinked_until`). The README records why.
+- **C strings in addresses.** The reference's `NET_StringToAdr` reads a C
+  string, so an address that contains a NUL ends at the NUL. `read_bans`
+  truncates there before resolving. The ban-file check found this (5
+  differences before the fix, 0 after).
+- **Delete keeps C's memmove.** Slots past the count keep C's contents,
+  because a later rehash inherits them. `remove` rotates and then restores
+  the last slot.
+- **Supersede removal runs forward.** `add` removes superseded entries
+  with the reference's forward loop, not the product arm's reverse loop.
+- **Typed-args header.** The ban-list driver saves the typed arguments
+  before running the command. The reference's `Cmd_Argv` cuts `/` out of
+  argument 1 in place, so the header printed the truncated form until the
+  driver saved them (1792 differences before, 0 after).
+- **ban-listing bot entries not generated.** Bot entries are unreachable in
+  the product. Subnets are restricted to family-valid values, because
+  repairing them belongs to the ban-file check.
+- **D1 and D2** as recorded in the M2.4 amendment. An unreadable rehash
+  line keeps its slot, its old exception and subnet, and an empty spelling
+  (accepted divergence). `Rehash` has no running check.
+
+**Checks run (final tree).**
+
+| Check | Result |
+|---|---|
+| `cargo test` (workspace) | idt3-server 253 passed, 0 failed, 1 ignored (`connect_reads_the_owned_ban_list`, M2.4b) |
+| `cargo clippy -p idt3-server --all-targets` | clean |
+| `ban-list --negative-test` | 22,209 lines, 0 differences; stub caught; 7 of 7 faults |
+| `ban-file --negative-test` | 1,800 lines, 0 differences; stub caught; 8 of 8 faults |
+| `ban-listing --negative-test` | 59,512 lines, 0 differences; stub caught; 6 of 6 faults |
+| `python3 -m loop corpus verify` | every scenario matches `goldens.lock` (exit 0) |
+| `./tools/sanity.py` (full) | clean (all ten checks pass) |
+| `tools/check-review-triggers.py --range 3cd4bbb` | 2 findings, both heuristic (see below) |
+
+**Review-trigger findings.** Both flag `console: &mut Vec<Line>` in `add`
+and `delete` (`lobby.rs` near lines 1001 and 1146). This is the
+"1:1 port" heuristic. It is not a port: no C function is mapped one to one,
+and the output parameter is a private helper's way of collecting console
+lines in order. The lines are the same ones the reference prints. Neither
+function is a public API. I did not restructure them in this slice, because
+the committed dispatch passes every test and check.
+
+**Seams.** `binder/` has no diff against HEAD. The `63` in the plan is not
+the same measure as `binder/seams.toml`, which has 329 `[[seam]]` entries
+on both HEAD and this tree. The delta is zero by construction, and I did not
+re-derive the plan's 63.
+
+**Next:** M2.4b on this commit (binder, C arms, `Facts::bans` removed,
+`connect_reads_the_owned_ban_list` un-ignored, `SV_IsBanned` probe returns
+with `unlinked_until`).
