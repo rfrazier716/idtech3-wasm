@@ -177,6 +177,7 @@ pointers = [
     { name = "to", owner = "C caller", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-06-30"  # MSG_WriteDeltaPlayerstate lost its last product caller when the snapshot message (SV_WriteSnapshotToClient) moved to rust/server (server::write_snapshot); linker GCs it. Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_msg_read_player"
@@ -2348,5 +2349,21 @@ pointers = [
   { name = "eye", owner = "C or game VM memory (VMA), three floats", lifetime = "call" },
   { name = "target", owner = "C or game VM memory (VMA), three floats", lifetime = "call" },
   { name = "lookups", owner = "C, stack", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_report"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_snapshot.c (SV_WriteSnapshotToClient)"]
+pointers = [
+  { name = "msg", owner = "C, stack msg_t and its buffer in SV_SendClientSnapshot", lifetime = "call" },
+  { name = "report", owner = "C, stack", lifetime = "call" },
+  { name = "report.areas", owner = "C, clientSnapshot_t areabits", lifetime = "call" },
+  { name = "report.ring", owner = "C, svs.snapshotEntities", lifetime = "call" },
+  { name = "report.baselines", owner = "C, sv.svEntities baselines, read with a stride", lifetime = "call" },
+  { name = "report.now.ps", owner = "C, clientSnapshot_t", lifetime = "call" },
+  { name = "report.acknowledgedFrame.ps", owner = "C, clientSnapshot_t", lifetime = "call" },
+  { name = "bad_number", owner = "C, stack", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"

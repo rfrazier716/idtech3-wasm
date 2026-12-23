@@ -199,3 +199,105 @@ pub extern "C" fn idt3_rs_sv_wait(line: &CLine, last_size: i32, since_sent: i32)
     }
     .wait(last_size, since_sent)
 }
+
+/// `idt3_sv_frame_t`: one of a client's frames.
+#[repr(C)]
+pub struct CFrame {
+    player: *const abi::PlayerState,
+    first_entity: i32,
+    num_entities: i32,
+}
+
+/// `idt3_sv_report_t`: everything the snapshot message says besides the
+/// codec state.
+#[repr(C)]
+pub struct CReport {
+    acknowledged: i32,
+    sequence: i32,
+    active: i32,
+    rate_delayed: i32,
+    time: i32,
+    old_server_time: i32,
+    server_flags: i32,
+    padding: i32,
+    area_bytes: i32,
+    areas: *const u8,
+    ring: *const abi::EntityState,
+    ring_size: i32,
+    stored: i32,
+    baselines: *const u8,
+    baseline_stride: i32,
+    now: CFrame,
+    acknowledged_frame: CFrame,
+}
+
+/// Writes a client's snapshot message body (from `svc_snapshot` through the
+/// padding). Returns 0, or 1 when the acknowledged frame was too old and 2
+/// when its entities were overwritten (C prints both); -1 for an entity
+/// number that cannot be sent, put in `bad_number`.
+///
+/// # Safety
+/// `msg` is a valid message; every pointer in `report` is readable for what
+/// its counts say (`areas` for `area_bytes` up to 32, `ring` for
+/// `ring_size` states, `baselines` for 1024 strides, `acknowledged_frame`'s
+/// player only if the basis is used); `bad_number` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_report(
+    msg: *mut crate::message::Message,
+    report: &CReport,
+    bad_number: *mut i32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_REPORT);
+    let r = report;
+    let ring = server::Ring {
+        states: unsafe { core::slice::from_raw_parts(r.ring, r.ring_size.max(1) as usize) },
+        stored: r.stored,
+    };
+    let areas = unsafe { core::slice::from_raw_parts(r.areas, r.area_bytes.clamp(0, 32) as usize) };
+    let header = server::Header {
+        time: r.time.wrapping_add(r.old_server_time),
+        server_flags: r.server_flags as u32,
+        areas,
+        padding: r.padding,
+    };
+    let client = server::Recipient {
+        acknowledged: r.acknowledged,
+        sequence: r.sequence,
+        active: r.active != 0,
+        rate_delayed: r.rate_delayed != 0,
+    };
+    let frame = |f: &CFrame| server::Frame {
+        player: unsafe { &*f.player },
+        entities: server::Span {
+            first: f.first_entity,
+            count: f.num_entities,
+        },
+    };
+    let (baselines, stride) = (r.baselines, r.baseline_stride as usize);
+    let baseline = |n: abi::EntityNum| unsafe {
+        &*(baselines.add(n.get() as usize * stride) as *const abi::EntityState)
+    };
+    let mut result = Ok(server::Basis::Nothing);
+    unsafe {
+        (*msg).write(|out| {
+            result = server::write_snapshot(
+                out,
+                &client,
+                &header,
+                &ring,
+                frame(&r.now),
+                frame(&r.acknowledged_frame),
+                baseline,
+            )
+        })
+    };
+    match result {
+        Ok(server::Basis::TooOld) => 1,
+        Ok(server::Basis::Overwritten) => 2,
+        Ok(_) => 0,
+        Err(server::BadNumber(n)) => {
+            unsafe { *bad_number = n };
+            -1
+        }
+    }
+}
