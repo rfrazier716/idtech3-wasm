@@ -195,3 +195,30 @@ pub unsafe extern "C" fn idt3_rs_sv_kick(
     }
     i32::from(kicked.unknown) + 2 * i32::from(kicked.host)
 }
+
+/// What a map command word asks for, given the running gametype: bit 1
+/// single player, bit 2 cheats, bit 4 bots kicked, bit 8 the gametype is
+/// set to `*gametype` before the level spawns.
+///
+/// # Safety
+/// `command` is null or a C string; `gametype` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_map_order(command: *const c_char, gametype: *mut i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_MAP_ORDER);
+    if gametype.is_null() {
+        return 0;
+    }
+    let command = if command.is_null() {
+        &[][..]
+    } else {
+        unsafe { bytes(command) }
+    };
+    let order = server::map_order(command, unsafe { *gametype });
+    if let Some(next) = order.gametype {
+        unsafe { *gametype = next };
+    }
+    i32::from(order.single_player)
+        | i32::from(order.cheats) << 1
+        | i32::from(order.kick_bots) << 2
+        | i32::from(order.gametype.is_some()) << 3
+}

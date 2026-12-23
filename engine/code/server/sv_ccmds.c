@@ -207,6 +207,7 @@ static client_t *SV_GetPlayerByNum( void ) {
 //=========================================================
 
 
+#ifdef IDT3_C_MAPORDER // idtech3-wasm: reference only
 /*
 ==================
 SV_Map_f
@@ -281,6 +282,61 @@ static void SV_Map_f( void ) {
 		Cvar_Set( "sv_cheats", "0" );
 	}
 }
+
+#else // idtech3-wasm: what the command word asks for is rust/server's (server::map_order, binder/src/seats.rs)
+int idt3_rs_sv_map_order( const char *command, int *gametype );
+
+/*
+==================
+SV_Map_f
+
+Restart the server on a different map
+==================
+*/
+static void SV_Map_f( void ) {
+	char		*map;
+	int			order, gametype;
+	char		expanded[MAX_QPATH];
+	char		mapname[MAX_QPATH];
+
+	map = Cmd_Argv(1);
+	if ( !map ) {
+		return;
+	}
+
+	// make sure the level exists before trying to change, so that
+	// a typo at the server console won't end the game
+	Com_sprintf (expanded, sizeof(expanded), "maps/%s.bsp", map);
+	if ( FS_ReadFile (expanded, NULL) == -1 ) {
+		Com_Printf ("Can't find map %s\n", expanded);
+		return;
+	}
+
+	// force latched values to get set
+	Cvar_Get ("g_gametype", "0", CVAR_SERVERINFO | CVAR_USERINFO | CVAR_LATCH );
+
+	gametype = sv_gametype->integer;
+	order = idt3_rs_sv_map_order( Cmd_Argv(0), &gametype );
+	if ( order & 8 ) {
+		Cvar_SetValue( "g_gametype", gametype );
+	}
+	if ( order & 1 ) {
+		Cvar_SetValue( "g_doWarmup", 0 );
+		// may not set sv_maxclients directly, always set latched
+		Cvar_SetLatched( "sv_maxclients", "8" );
+	}
+
+	// save the map name here cause on a map restart we reload the q3config.cfg
+	// and thus nuke the arguments of the map command
+	Q_strncpyz(mapname, map, sizeof(mapname));
+
+	// start up the map
+	SV_SpawnServer( mapname, ( order & 4 ) != 0 );
+
+	// set the cheat value
+	Cvar_Set( "sv_cheats", ( order & 2 ) ? "1" : "0" );
+}
+#endif
 
 /*
 ================

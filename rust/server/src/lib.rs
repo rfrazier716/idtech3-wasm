@@ -28,7 +28,8 @@
 //! and the ban file (how the ban list is saved and read back)
 //! and seat lookup (which player an operator's handle or number names)
 //! and console chat (what the operator's say, tell and sayto put in front of players)
-//! and kicks (which seats the operator's kick, kickall and kickbots drop).
+//! and kicks (which seats the operator's kick, kickall and kickbots drop)
+//! and map orders (what map, devmap, spmap and spdevmap ask for besides the level).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -48,6 +49,7 @@ mod link;
 mod listing;
 mod liveness;
 mod moves;
+mod orders;
 mod outbox;
 mod pacing;
 mod purity;
@@ -105,6 +107,7 @@ pub use status::{
     visible_letters,
 };
 
+pub use orders::{FREE_FOR_ALL, MapOrder, SINGLE_PLAYER, map_order};
 pub use outbox::{KEPT_LENGTH, Outbox, Posted, Stream};
 
 pub use schedule::{
