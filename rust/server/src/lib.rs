@@ -22,7 +22,8 @@
 //! client's pk3 report proves it runs what a pure server expects) and
 //! download requests (which pk3s a client may fetch and how a refusal is worded)
 //! and the status table (what the operator's `status` command prints)
-//! and the ban list (who is turned away, and how the operator's ban commands change it).
+//! and the ban list (who is turned away, and how the operator's ban commands change it)
+//! and seat lookup (which player an operator's handle or number names).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -44,11 +45,14 @@ mod pacing;
 mod purity;
 mod report;
 mod schedule;
+mod seats;
 mod sectors;
 mod settings;
 mod sight;
 mod status;
 mod vantage;
+
+pub use seats::{Named, by_handle, by_number, plain_name};
 
 pub use bans::{
     Address, Ban, BanVerdict, Family, is_banned, judge, lifted, nth, same_network, swept,

@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "server.h"
 #include "sv_bans.h" // idtech3-wasm
+#include "sv_seats.h" // idtech3-wasm
 
 /*
 ===============================================================================
@@ -42,9 +43,36 @@ Returns the player with player id or name from Cmd_Argv(1)
 */
 static client_t *SV_GetPlayerByHandle( void ) {
 	client_t	*cl;
-	int			i;
+	int			i, seat;
 	char		*s;
+#ifndef IDT3_C_SEATS // idtech3-wasm: rust/server names the seat; C keeps the clients and prints
+	static char names[MAX_CLIENTS][MAX_NAME_LENGTH];
+	unsigned char used[MAX_CLIENTS];
+
+	if ( !com_sv_running->integer ) {
+		return NULL;
+	}
+
+	if ( Cmd_Argc() < 2 ) {
+		Com_Printf( "No player specified.\n" );
+		return NULL;
+	}
+
+	s = Cmd_Argv(1);
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer && i < MAX_CLIENTS; i++, cl++ ) {
+		Com_Memcpy( names[i], cl->name, MAX_NAME_LENGTH );
+		used[i] = cl->state != 0;
+	}
+	seat = idt3_rs_sv_player_handle( s, names[0], used, i );
+	if ( seat >= 0 ) {
+		return &svs.clients[seat];
+	}
+	Com_Printf( "Player %s is not on the server\n", s );
+	return NULL;
+}
+#else
 	char		cleanName[64];
+	(void)seat;
 
 	// make sure server is running
 	if ( !com_sv_running->integer ) {
@@ -95,6 +123,7 @@ static client_t *SV_GetPlayerByHandle( void ) {
 
 	return NULL;
 }
+#endif
 
 /*
 ==================
@@ -108,6 +137,39 @@ static client_t *SV_GetPlayerByNum( void ) {
 	int			i;
 	int			idnum;
 	char		*s;
+#ifndef IDT3_C_SEATS // idtech3-wasm: rust/server names the seat; C keeps the clients and prints
+	unsigned char used[MAX_CLIENTS];
+	int			seat;
+
+	if ( !com_sv_running->integer ) {
+		return NULL;
+	}
+
+	if ( Cmd_Argc() < 2 ) {
+		Com_Printf( "No player specified.\n" );
+		return NULL;
+	}
+
+	s = Cmd_Argv(1);
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer && i < MAX_CLIENTS; i++, cl++ ) {
+		used[i] = cl->state != 0;
+	}
+	seat = idt3_rs_sv_player_number( s, used, i, &idnum );
+	if ( seat == -1 ) {
+		Com_Printf( "Bad slot number: %s\n", s);
+		return NULL;
+	}
+	if ( seat == -2 ) {
+		Com_Printf( "Bad client slot: %i\n", idnum );
+		return NULL;
+	}
+	if ( seat == -3 ) {
+		Com_Printf( "Client %i is not active\n", idnum );
+		return NULL;
+	}
+	return &svs.clients[seat];
+}
+#else
 
 	// make sure server is running
 	if ( !com_sv_running->integer ) {
@@ -140,6 +202,7 @@ static client_t *SV_GetPlayerByNum( void ) {
 	}
 	return cl;
 }
+#endif
 
 //=========================================================
 

@@ -47,6 +47,7 @@ mod purity;
 mod rig;
 mod roundup;
 mod sectors;
+mod seats;
 mod shrink;
 mod sight;
 mod sky;
