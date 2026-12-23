@@ -45,6 +45,7 @@ A normal server packet will look like:
 =============================================================================
 */
 
+#ifdef IDT3_C_REPORT // idtech3-wasm: reference only; the snapshot message is rust/server's (server::write_snapshot, binder/src/snapshot.rs)
 /*
 =============
 SV_EmitPacketEntities
@@ -206,6 +207,78 @@ static void SV_WriteSnapshotToClient( client_t *client, msg_t *msg ) {
 		}
 	}
 }
+
+#else // idtech3-wasm: rust/server chooses the delta basis and writes the message body
+
+typedef struct {
+	const playerState_t	*ps;
+	int		firstEntity;
+	int		numEntities;
+} idt3_sv_frame_t;
+
+typedef struct {
+	int		acknowledged;
+	int		sequence;
+	int		active;
+	int		rateDelayed;
+	int		time;
+	int		oldServerTime;
+	int		serverFlags;
+	int		padding;
+	int		areaBytes;
+	const byte	*areas;
+	const entityState_t	*ring;
+	int		ringSize;
+	int		stored;
+	const byte	*baselines;
+	int		baselineStride;
+	idt3_sv_frame_t	now;
+	idt3_sv_frame_t	acknowledgedFrame;
+} idt3_sv_report_t;
+
+int idt3_rs_sv_report( msg_t *msg, const idt3_sv_report_t *report, int *badNumber );
+
+static void SV_SnapshotFrame( const clientSnapshot_t *frame, idt3_sv_frame_t *out ) {
+	out->ps = &frame->ps;
+	out->firstEntity = frame->first_entity;
+	out->numEntities = frame->num_entities;
+}
+
+static void SV_WriteSnapshotToClient( client_t *client, msg_t *msg ) {
+	idt3_sv_report_t	report;
+	clientSnapshot_t	*frame;
+	int		result, badNumber = 0;
+
+	frame = &client->frames[ client->netchan.outgoingSequence & PACKET_MASK ];
+
+	report.acknowledged = client->deltaMessage;
+	report.sequence = client->netchan.outgoingSequence;
+	report.active = client->state == CS_ACTIVE;
+	report.rateDelayed = client->rateDelayed;
+	report.time = sv.time;
+	report.oldServerTime = client->oldServerTime;
+	report.serverFlags = svs.snapFlagServerBit;
+	report.padding = sv_padPackets->integer;
+	report.areaBytes = frame->areabytes;
+	report.areas = frame->areabits;
+	report.ring = svs.snapshotEntities;
+	report.ringSize = svs.numSnapshotEntities;
+	report.stored = svs.nextSnapshotEntities;
+	report.baselines = (const byte *)&sv.svEntities[0].baseline;
+	report.baselineStride = sizeof( sv.svEntities[0] );
+	SV_SnapshotFrame( frame, &report.now );
+	SV_SnapshotFrame( &client->frames[ client->deltaMessage & PACKET_MASK ], &report.acknowledgedFrame );
+
+	result = idt3_rs_sv_report( msg, &report, &badNumber );
+	if ( result == 1 ) {
+		Com_DPrintf ("%s: Delta request from out of date packet.\n", client->name);
+	} else if ( result == 2 ) {
+		Com_DPrintf ("%s: Delta request from out of date entities.\n", client->name);
+	} else if ( result < 0 ) {
+		Com_Error( ERR_FATAL, "MSG_WriteDeltaEntity: Bad entity number: %i", badNumber );
+	}
+}
+#endif
 
 
 /*

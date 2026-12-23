@@ -63,7 +63,7 @@ impl Message {
 
     /// # Safety
     /// `data` is valid for `capacity` bytes and not otherwise borrowed.
-    unsafe fn write(&mut self, write: impl FnOnce(&mut Writer)) {
+    pub(crate) unsafe fn write(&mut self, write: impl FnOnce(&mut Writer)) {
         let capacity = self.capacity.max(0) as usize;
         let mut out = Writer {
             data: unsafe { core::slice::from_raw_parts_mut(self.data, capacity) },
