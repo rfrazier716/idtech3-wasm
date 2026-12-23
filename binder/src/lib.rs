@@ -9,6 +9,7 @@ extern crate alloc;
 mod audio;
 mod batch;
 mod brightness;
+mod bulletin;
 mod channel;
 mod clip;
 mod collision;

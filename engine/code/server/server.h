@@ -78,7 +78,9 @@ typedef struct {
 	int				snapshotCounter;	// incremented for each snapshot built
 	int				timeResidual;		// <= 1000 / sv_frame->value
 	int				nextFrameTime;		// when time > nextFrameTime, process world
+#ifdef IDT3_C_BULLETIN // idtech3-wasm: reference only; the configstrings are rust/server's (server::Bulletin)
 	char			*configstrings[MAX_CONFIGSTRINGS];
+#endif
 	svEntity_t		svEntities[MAX_GENTITIES];
 
 	char			*entityParsePoint;	// used during game VM init
@@ -194,7 +196,9 @@ typedef struct client_s {
 #endif
 
 	int				oldServerTime;
+#ifdef IDT3_C_BULLETIN // idtech3-wasm: reference only; what a client is owed is rust/server's
 	qboolean		csUpdated[MAX_CONFIGSTRINGS];
+#endif
 	
 #ifdef LEGACY_PROTOCOL
 	qboolean		compat;
@@ -351,6 +355,10 @@ int SV_RateMsec(client_t *client);
 void SV_SetConfigstring( int index, const char *val );
 void SV_GetConfigstring( int index, char *buffer, int bufferSize );
 void SV_UpdateConfigstrings( client_t *client );
+#ifndef IDT3_C_BULLETIN // idtech3-wasm
+const char *SV_Configstring( int index ); // valid until the next call
+void SV_SeatConfigstrings( int clientNum );
+#endif
 
 void SV_SetUserinfo( int index, const char *val );
 void SV_GetUserinfo( int index, char *buffer, int bufferSize );
