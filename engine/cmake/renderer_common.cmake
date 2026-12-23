@@ -1,6 +1,7 @@
 include_guard(GLOBAL)
 
-if(IDT3_RUST_RENDERER)
+# idtech3-wasm: the Rust renderer keeps only the JPEG writer (screenshots, AVI).
+if(NOT IDT3_C_RENDERER)
     set(RENDERER_COMMON_SOURCES
         ${SOURCE_DIR}/renderercommon/tr_image_jpg.c
     )

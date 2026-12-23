@@ -253,3 +253,86 @@ flip until they are ported.
 - **Checks run for M4**: none new (no code); the table rests on the cited C
   lines and the baseline console log.
 - **Seam delta**: 0.
+
+### Milestone 5: The Flip (2026-12-23, Opus)
+
+**The product draws with Rust.** `tools/build.sh` now builds `renderergl2`
+as `tr_rust.c` alone (refexport_t shim, SDL/WebGL2 context, JPEG writer
+glue) over `binder/src/renderer.rs` + `binder/src/gl.rs` (the promoted
+preview) and `rust/render`. Linker-map proof (`check-rust-guardrails.py
+artifact`, `retired C is gone`): the product links nothing of
+`renderergl2` but `tr_rust.c`, nothing of `renderercommon` but
+`tr_image_jpg.c`, and none of the 32 stringified GLSL objects; 29 whole
+`renderergl2` files + `tr_font.c` + `tr_noise.c` (36,891 C lines) added to
+`binder/retired.toml` (per-symbol entries of those files folded), checked
+against a freshly built all-C reference map (`tools/build-reference-map.sh`).
+
+**Seams.** The 101 renderer seams are gone from the product and from
+`binder/seams.toml`. 110 new crossings, all at natural boundaries: 32
+`idt3_rs_ref_*` (refexport_t; `removed_by` 7.2, when the client host is
+Rust), 18 `idt3_c_ref_*` engine callbacks (7.2), 56 GLES3/WebGL2 imports
+and `tan`/`log2`/`exp2f`/`__multi3` (9, Emscripten removal). Net 294 -> 303
+entries, but every one is a host/platform or engine-boundary seam, none
+exists because of slice order. Host imports: +56 direct WebGL calls
+(`rust/wasm-imports.txt`, accepted with `--write-imports`; nothing removed).
+Size: `ioquake3.wasm` 2,568,814 of 2,750,000; `.js` 228,353 of 270,000.
+
+**Decision for Ryan — where the 101 seams' code went (reversible choice
+made):** the 33 binder modules behind them were not deleted but moved to
+`binder/src/legacy/` behind Cargo feature `legacy-renderer`, listed in
+`binder/legacy-seams.toml`. Reason: 40 gate checks under `harness/checks/`
+(e.g. `impact-marks`, `quad-batch`, `view-frustum`) build the binder
+without `IDT3_PRODUCT_BUILD` and link `renderergl2/*_rust.c` shims to compare
+one slice with its C through exactly these symbols. Deleting them breaks
+the gate, and retiring those checks is a gate edit I may not make.
+`binder/build.sh` enables the feature only for non-product builds, so the
+product carries none of it (proved by `seams declared`: 211 exported, 92
+imported, all in `seams.toml`). To finish the deletion: retire those checks
+into `renderer-scenes`/the corpus with `--allow-gate-changes`, then
+`git rm -r binder/src/legacy binder/legacy-seams.toml
+engine/code/renderergl2/*_rust.c renderercommon/tr_image_rust.c`, drop the
+feature and `tools/build-c-renderer.sh`'s `legacy-renderer` flag.
+
+**C renderer stays buildable as a baseline only:** `IDT3_C_RENDERER=ON`
+(`tools/build-c-renderer.sh` -> `harness/out/c-dist/`), never the product;
+`tools/build-rust-renderer.sh` (the preview script) is gone.
+
+**portal-far (Ryan decision applied, with proof).** `tr_main.c`
+`SurfIsOffscreen` corrected in the C reference (marked `idtech3-wasm:`):
+it now empties `tess` after its check, so the out-of-range portal quad is
+drawn once. Proof, all executed:
+- Rust product vs corrected C build: **55/55 match at full size**;
+  `portal-far` mean diff **0.000**, 0 pixels differ (bit-identical).
+- Corrected C vs original C: only `portal-far` differs (mean 0.548, 3,499
+  px = 1.14% off by >16) — exactly the Rust-vs-original delta.
+- Original C = double blend of the single draw: at (300|315|330, 240)
+  Rust/corrected 138, 206, 160 -> original 201, 246, 220 = `255·v(2-v)`.
+- `harness/checks/renderer-scenes/golden.json`: only the `portal-far` line
+  replaced, taken from `--write-golden` on the product (two runs, 55/55
+  identical to the bit). Now `renderer-scenes` passes 55/55 against it.
+- **Still for Ryan (operator-only):** corpus S7 compares with the
+  gate-cache golden (`main-v2`, recorded from the C renderer), so S7 fails
+  on `portal-far` until the corpus is bumped and re-recorded. That is the
+  same correction; I did not touch `loop/` or the cache.
+
+**Design re-evaluation after assembly:**
+- Kept: one opaque `RendererHandle`, faults as values, C raising `ri.Error`
+  after return; `Gpu` trait (`gl.rs` real, `MockGpu` for native tests).
+- Fixed: Binder Rule 3 hole. `ri.FS_ReadFile` raises a fatal error on an
+  empty name, which would `longjmp` across Rust; `idt3_c_ref_read_file`
+  now answers "not found" for it (a material can name an empty map). The
+  other callbacks (`FS_*`, `CIN_*`, AVI, swap, gamma) cannot raise for the
+  arguments Rust gives them, short of the engine running out of memory.
+- Binder-only types left in `rust/render` (dead in the product, alive only
+  through the legacy seams and their gate checks): `batch::{MeshVertex,
+  PolyVertex}`, `boxside`, `flare::Viewpoint`, `fog::Density`,
+  `half::{to_half, from_half}`, `light::nearest_probe`,
+  `patch::mesh_normals`, `projection::{cube_face, through_box}`,
+  `sky::BatchFull`, and `#[repr(C)]` on `Light`, `GridVertex`, `Ribbon`,
+  `Rings`, `CurveView`, `world::Drawn`, `batch::*`. They go with
+  `binder/src/legacy/` (same gate retirement); removing them now would break
+  the checks.
+- Remaining C in the renderer path: `tr_image_jpg.c` + libjpeg (JPEG
+  *writing* for screenshots and AVI; Rust has a decoder, no encoder) and
+  `sdl_glimp.c`/`sdl_gamma.c` (context creation). Both platform-boundary;
+  JPEG encoding to Rust is a candidate small slice.

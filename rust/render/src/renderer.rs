@@ -1187,7 +1187,7 @@ impl<G: Gpu> Renderer<G> {
         let prog = match self.device.program_generic(key) {
             Ok(p) => p,
             Err(err) => {
-                host.log(LogLevel::Warning, &format!("rust-renderer: {err}\n"));
+                host.log(LogLevel::Warning, &format!("renderer: {err}\n"));
                 return;
             }
         };

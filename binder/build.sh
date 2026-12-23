@@ -32,8 +32,14 @@ target=wasm32-unknown-emscripten
 # per-tree otherwise.
 target_dir="${CARGO_TARGET_DIR:-$out/target}"
 build=(cargo rustc --release --locked --target "$target" --target-dir "$target_dir")
-if [ -n "${IDT3_BINDER_FEATURES:-}" ]; then
-    build+=(--features "$IDT3_BINDER_FEATURES")
+features="${IDT3_BINDER_FEATURES:-}"
+# Stand-alone drivers (harness/checks) still compare renderer slices with
+# their C through the pre-cutover seams; the product never carries them.
+if [ -z "${IDT3_PRODUCT_BUILD:-}" ]; then
+    features="${features:+$features,}legacy-renderer"
+fi
+if [ -n "$features" ]; then
+    build+=(--features "$features")
 fi
 lib="$out/libidt3_binder.a"
 

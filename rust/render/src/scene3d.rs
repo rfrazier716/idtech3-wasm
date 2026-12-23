@@ -2261,7 +2261,7 @@ fn draw_sky_batch<G: Gpu>(
             let prog = match renderer.device.program_texture_color() {
                 Ok(p) => p,
                 Err(err) => {
-                    host.log(LogLevel::Warning, &format!("rust-renderer: {err}\n"));
+                    host.log(LogLevel::Warning, &format!("renderer: {err}\n"));
                     renderer.device.set_modelview(entity_ctx.to_eye);
                     renderer.device.set_depth_range(0.0, 1.0);
                     return;
@@ -2609,7 +2609,7 @@ fn draw_pass_3d<G: Gpu>(
             let prog = match renderer.device.program_lit(LitKey(bits)) {
                 Ok(p) => p,
                 Err(err) => {
-                    host.log(LogLevel::Warning, &format!("rust-renderer: {err}\n"));
+                    host.log(LogLevel::Warning, &format!("renderer: {err}\n"));
                     return;
                 }
             };
@@ -2754,7 +2754,7 @@ fn draw_pass_3d<G: Gpu>(
             let prog = match renderer.device.program_generic(key) {
                 Ok(p) => p,
                 Err(err) => {
-                    host.log(LogLevel::Warning, &format!("rust-renderer: {err}\n"));
+                    host.log(LogLevel::Warning, &format!("renderer: {err}\n"));
                     return;
                 }
             };
@@ -2849,7 +2849,7 @@ fn draw_dlight_passes<G: Gpu>(
     let prog = match renderer.device.program_dlight() {
         Ok(p) => p,
         Err(err) => {
-            host.log(LogLevel::Warning, &format!("rust-renderer: {err}\n"));
+            host.log(LogLevel::Warning, &format!("renderer: {err}\n"));
             return;
         }
     };
@@ -2918,7 +2918,7 @@ fn draw_fog_pass<G: Gpu>(
     let prog = match renderer.device.program_fog_pass() {
         Ok(p) => p,
         Err(err) => {
-            host.log(LogLevel::Warning, &format!("rust-renderer: {err}\n"));
+            host.log(LogLevel::Warning, &format!("renderer: {err}\n"));
             return;
         }
     };

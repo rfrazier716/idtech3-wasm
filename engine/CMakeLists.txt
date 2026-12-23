@@ -18,6 +18,10 @@ option(BUILD_RENDERER_GL2 "Build GL2 renderer" ON)
 option(BUILD_GAME_LIBRARIES "Build game module libraries" ON)
 option(BUILD_GAME_QVMS "Build game module qvms" ON)
 option(BUILD_STANDALONE "Build binaries for standalone games" OFF)
+# idtech3-wasm: the product draws with the Rust renderer (binder/src/renderer.rs
+# behind renderergl2/tr_rust.c). ON builds the C renderergl2 instead: a baseline
+# for harness comparisons only (tools/build-c-renderer.sh), never the product.
+option(IDT3_C_RENDERER "Build the C renderergl2 (comparison baseline only)" OFF)
 
 option(USE_RENDERER_DLOPEN "Dynamically load the renderer(s)" ON)
 option(USE_OPENAL "OpenAL audio" ON)

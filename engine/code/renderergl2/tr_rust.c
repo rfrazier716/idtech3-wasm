@@ -256,6 +256,14 @@ int idt3_c_ref_ms( void ) {
 }
 
 int idt3_c_ref_read_file( const char *path, void **out_buf ) {
+	// FS_ReadFile raises a fatal error on an empty name, which would longjmp
+	// across the Rust frames that asked (a material can name an empty map).
+	if ( !path || !path[0] ) {
+		if ( out_buf ) {
+			*out_buf = NULL;
+		}
+		return -1;
+	}
 	return (int)ri.FS_ReadFile( path, out_buf );
 }
 

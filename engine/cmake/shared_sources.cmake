@@ -26,10 +26,13 @@ set(COMMON_SOURCES
 
 add_git_dependency(${SOURCE_DIR}/qcommon/common.c)
 
-# idtech3-wasm: BoxOnPlaneSide asks rust/render; q_math.c keeps its C as the reference
-# for builds without this (harness/checks/box-side).
-set_source_files_properties(${SOURCE_DIR}/qcommon/q_math.c
-    PROPERTIES COMPILE_DEFINITIONS IDT3_RUST_BOXSIDE)
+# idtech3-wasm: in the C-renderer baseline, BoxOnPlaneSide asks rust/render through
+# the legacy seams; q_math.c keeps its C as the reference (harness/checks/box-side).
+# The product's renderer is Rust and nothing else in it calls BoxOnPlaneSide.
+if(IDT3_C_RENDERER)
+    set_source_files_properties(${SOURCE_DIR}/qcommon/q_math.c
+        PROPERTIES COMPILE_DEFINITIONS IDT3_RUST_BOXSIDE)
+endif()
 # idtech3-wasm: COM_ParseExt asks rust/formats (binder/src/tokens.rs); q_shared.c
 # keeps its C as the reference for builds without this (harness/checks/token-parse).
 set_source_files_properties(${SOURCE_DIR}/qcommon/q_shared.c

@@ -1,0 +1,983 @@
+# The renderer slices' seams from before the cutover (binder/src/legacy/).
+#
+# None of these crosses in the product: since the renderer cutover the product
+# links neither engine/code/renderergl2 nor the binder's legacy module. They
+# are built only into the stand-alone drivers of harness/checks/ that compare
+# one renderer slice of rust/render with its C, and into the C-renderer
+# baseline (tools/build-c-renderer.sh). Same form as seams.toml. Deleted with
+# binder/src/legacy/ when those checks are retired into renderer-scenes and
+# the corpus.
+
+# Material scripts. Goes when materials are parsed in Rust; the C renderer
+# until then reads each definition in place.
+
+[[seam]]
+symbol = "idt3_rs_materials_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shader_rust.c (ScanAndLoadShaderFiles)"]
+pointers = [
+    { name = "returned materials", owner = "Rust; C keeps it opaque in tr_shader_rust.c", lifetime = "idt3_rs_materials_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_materials_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shader_rust.c (ScanAndLoadShaderFiles)"]
+pointers = [
+    { name = "materials", owner = "Rust", lifetime = "ends with this call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_materials_add"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shader_rust.c (ScanAndLoadShaderFiles)"]
+pointers = [
+    { name = "materials", owner = "Rust; C keeps it opaque in tr_shader_rust.c", lifetime = "idt3_rs_materials_free" },
+    { name = "script", owner = "C caller, the FS_ReadFile buffer", lifetime = "call" },
+    { name = "fault", owner = "C caller's frame", lifetime = "call" },
+    { name = "fault.name, fault.found", owner = "C caller, inside script", lifetime = "until C frees script" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_materials_finish"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shader_rust.c (ScanAndLoadShaderFiles)"]
+pointers = [
+    { name = "materials", owner = "Rust; C keeps it opaque in tr_shader_rust.c", lifetime = "idt3_rs_materials_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_materials_find"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shader_rust.c (FindShaderInShaderText)"]
+pointers = [
+    { name = "materials", owner = "Rust; C keeps it opaque in tr_shader_rust.c", lifetime = "idt3_rs_materials_free" },
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "returned text", owner = "Rust, owned by materials", lifetime = "idt3_rs_materials_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_marks_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_marks_rust.c (R_LoadMarkSurfaces)"]
+pointers = [
+    { name = "map", owner = "C caller", lifetime = "call" },
+    { name = "returned marks", owner = "Rust; C keeps it opaque in tr_marks_rust.c", lifetime = "idt3_rs_marks_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_marks_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_marks_rust.c (R_LoadMarkSurfaces)"]
+pointers = [
+    { name = "marks", owner = "Rust; C keeps it opaque in tr_marks_rust.c", lifetime = "idt3_rs_marks_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_marks_add"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_marks_rust.c (R_LoadMarkSurfaces)"]
+pointers = [
+    { name = "marks", owner = "Rust; C keeps it opaque in tr_marks_rust.c", lifetime = "idt3_rs_marks_free" },
+    { name = "surface, and what it points to", owner = "C caller", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_marks_project"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_marks_rust.c (R_MarkFragments)"]
+pointers = [
+    { name = "marks", owner = "Rust; C keeps it opaque in tr_marks_rust.c", lifetime = "idt3_rs_marks_free" },
+    { name = "query, and the polygon it points to", owner = "C caller; the polygon is guest memory", lifetime = "call" },
+    { name = "points and fragments", owner = "guest memory", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_light_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (LightGridOf)"]
+pointers = [
+    { name = "layout, and what it points to", owner = "C caller", lifetime = "call" },
+    { name = "returned grid", owner = "Rust; C keeps it opaque in world_t and tr_light_rust.c", lifetime = "idt3_rs_light_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_light_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (LightGridOf)"]
+pointers = [{ name = "grid", owner = "Rust", lifetime = "ends with this call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_light_at"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (SampleLight)"]
+pointers = [
+    { name = "grid", owner = "Rust; C keeps it opaque in world_t and tr_light_rust.c", lifetime = "idt3_rs_light_free" },
+    { name = "point and light", owner = "C caller", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_light_toward"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (R_LightDirForPoint)"]
+pointers = [
+    { name = "grid", owner = "Rust; C keeps it opaque in world_t and tr_light_rust.c", lifetime = "idt3_rs_light_free" },
+    { name = "point, normal and toward", owner = "C caller", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_light_add_lamps"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (R_SetupEntityLighting)"]
+pointers = [{ name = "light, point and lamps", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_lights_place"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (R_TransformDlights, from tr_backend.c RB_RenderDrawSurfList)"]
+pointers = [{ name = "lamps (written), origin and axis", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_lights_near_box"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (R_DlightBmodel, from R_AddBrushModelSurfaces)"]
+pointers = [{ name = "lamps (written), origin, axis and bounds", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_probe_nearest"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_light_rust.c (R_CubemapForPoint)"]
+pointers = [{ name = "first probe place and point", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sight_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_world_rust.c (MakeSight)"]
+pointers = [
+    { name = "layout, and what it points to (tree, leaf surface list, vis rows)", owner = "C caller", lifetime = "call" },
+    { name = "returned sight", owner = "Rust; C keeps it opaque in world_t and tr_world_rust.c", lifetime = "idt3_rs_sight_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sight_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_world_rust.c (SightOf)"]
+pointers = [{ name = "sight", owner = "Rust", lifetime = "ends with this call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sight_select"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_world_rust.c (R_AddWorldSurfaces)"]
+pointers = [
+    { name = "sight", owner = "Rust; C keeps it opaque in world_t and tr_world_rust.c", lifetime = "idt3_rs_sight_free" },
+    { name = "view, lights and shadows", owner = "C caller", lifetime = "call" },
+    { name = "selection; its drawn and beyond lists point into the sight", owner = "C caller; lists owned by Rust", lifetime = "next idt3_rs_sight_select or idt3_rs_sight_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sight_doors"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_world_rust.c (R_AddBrushModelSurfaces)"]
+pointers = [
+    { name = "sight", owner = "Rust; C keeps it opaque in world_t and tr_world_rust.c", lifetime = "idt3_rs_sight_free" },
+    { name = "view, door placement, surface numbers", owner = "C caller", lifetime = "call" },
+    { name = "drawn list", owner = "C caller; list owned by Rust", lifetime = "next idt3_rs_sight_doors or idt3_rs_sight_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rigs_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_rust.c (ClearRigs)"]
+pointers = [{ name = "returned rigs", owner = "Rust; C keeps it opaque in tr_model_rust.c", lifetime = "idt3_rs_rigs_free" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rigs_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_rust.c (ClearRigs)"]
+pointers = [{ name = "rigs", owner = "Rust", lifetime = "ends with this call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rigs_add"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_rust.c (AddRig)"]
+pointers = [
+    { name = "rigs", owner = "Rust; C keeps it opaque in tr_model_rust.c", lifetime = "idt3_rs_rigs_free" },
+    { name = "file", owner = "C, the buffer of the file system", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rig_bounds"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_rust.c (R_SizeOfModel)"]
+pointers = [
+    { name = "rigs", owner = "Rust; C keeps it opaque in tr_model_rust.c", lifetime = "idt3_rs_rigs_free" },
+    { name = "mins and maxs", owner = "C caller, or the guest", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rig_place"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_rust.c (R_PlaceOfTag)"]
+pointers = [
+    { name = "rigs", owner = "Rust; C keeps it opaque in tr_model_rust.c", lifetime = "idt3_rs_rigs_free" },
+    { name = "tag and place", owner = "the guest", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_image_open"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_image_rust.c (LoadPicture)"]
+pointers = [
+    { name = "file", owner = "C, the file buffer", lifetime = "call" },
+    { name = "found", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_image_decode"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_image_rust.c (LoadPicture)"]
+pointers = [
+    { name = "file", owner = "C, the file buffer", lifetime = "call" },
+    { name = "rgba", owner = "C, from ri.Malloc", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+# JPEG (rust/formats/src/image/jpeg.rs, check image-jpeg). C asks for the
+# size first, allocates the pixels with ri.Malloc, then asks for them.
+[[seam]]
+symbol = "idt3_rs_jpeg_start"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_image_rust.c (R_LoadJPG)"]
+pointers = [
+    { name = "file", owner = "C, the file buffer", lifetime = "until finish or free" },
+    { name = "report", owner = "C caller's frame", lifetime = "call" },
+    { name = "result", owner = "Rust, a boxed picture", lifetime = "until finish or free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_jpeg_finish"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_image_rust.c (R_LoadJPG)"]
+pointers = [
+    { name = "jpeg", owner = "Rust, freed by this call", lifetime = "call" },
+    { name = "file", owner = "C, the file buffer", lifetime = "call" },
+    { name = "rgba", owner = "C, from ri.Malloc", lifetime = "call" },
+    { name = "report", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_jpeg_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_image_rust.c (R_LoadJPG)"]
+pointers = [
+    { name = "jpeg", owner = "Rust, freed by this call", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_cull_box"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CullBox)"]
+pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-06-30"  # C caller dead after world-visibility moved to Rust; linker GCs it. Retire or re-link by then.
+
+[[seam]]
+symbol = "idt3_rs_cull_local_box"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CullLocalBox)"]
+pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_cull_ball"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CullPointAndRadiusEx)"]
+pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-06-30"  # C caller dead after world-visibility moved to Rust; linker GCs it. Retire or re-link by then.
+
+[[seam]]
+symbol = "idt3_rs_cull_model"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_mesh.c (R_CullFrames: R_CullModel, R_MDRCullModel in tr_animation.c, R_CullIQM in tr_model_iqm.c)"]
+pointers = [{ name = "planes, pose and frames", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_cull_local_ball"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CullLocalPointAndRadius)"]
+pointers = [{ name = "planes, pose, bounds and point", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-06-30"  # C caller dead after world-visibility moved to Rust; linker GCs it. Retire or re-link by then.
+
+[[seam]]
+symbol = "idt3_rs_noise_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_noise.c (R_NoiseInit)"]
+pointers = [
+    { name = "draws", owner = "C caller", lifetime = "call" },
+    { name = "returned field", owner = "Rust; C keeps it opaque in tr_noise.c", lifetime = "idt3_rs_noise_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_noise_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_noise.c (R_NoiseInit, on a second start)"]
+pointers = [{ name = "field", owner = "Rust", lifetime = "ends with this call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_noise_get"
+direction = "c-to-rust"
+callers = ["engine/code/renderercommon/tr_noise.c (R_NoiseGet4f)"]
+pointers = [{ name = "field", owner = "Rust; C keeps it opaque in tr_noise.c", lifetime = "idt3_rs_noise_free" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_draw_order"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_SortDrawSurfs)"]
+pointers = [{ name = "surfs", owner = "C caller", lifetime = "call; reordered in place" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_model_detail"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_mesh.c (R_ComputeLOD)"]
+pointers = [
+  { name = "bounds", owner = "C caller (model frame)", lifetime = "call; read only" },
+  { name = "at", owner = "C caller (refEntity origin)", lifetime = "call; read only" },
+  { name = "eye", owner = "C caller (viewParms)", lifetime = "call; read only" },
+  { name = "forward", owner = "C caller (viewParms)", lifetime = "call; read only" },
+  { name = "projection", owner = "C caller (viewParms)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_entity_seat"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_RotateForEntity)"]
+pointers = [
+  { name = "origin, axes", owner = "C caller (orientationr_t, copied from the entity)", lifetime = "call; read only" },
+  { name = "world_to_eye", owner = "C caller (viewParms)", lifetime = "call; read only" },
+  { name = "eye", owner = "C caller (viewParms)", lifetime = "call; read only" },
+  { name = "to_eye, to_world, viewer", owner = "C caller (orientationr_t)", lifetime = "call; written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_texmotion"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcScrollTexMatrix, RB_CalcScaleTexMatrix, RB_CalcStretchTexMatrix, RB_CalcTransformTexMatrix, RB_CalcRotateTexMatrix)"]
+pointers = [
+    { name = "params", owner = "C caller", lifetime = "call" },
+    { name = "table", owner = "C (tr.sinTable or a wave table)", lifetime = "call" },
+    { name = "out", owner = "C caller", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_wave"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (EvalWaveForm, EvalWaveFormClamped, RB_CalcWaveColorSingle)"]
+pointers = [
+    { name = "params", owner = "C caller (waveForm_t base..frequency)", lifetime = "call" },
+    { name = "table", owner = "C (tr.sinTable or a wave table)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_deform"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcDeformVertexes, RB_CalcBulgeVertexes, RB_CalcMoveVertexes)"]
+pointers = [
+    { name = "params", owner = "C caller's frame (12 floats)", lifetime = "call" },
+    { name = "table", owner = "C (tr.sinTable or a wave table)", lifetime = "call" },
+    { name = "xyz", owner = "C (tess.xyz, count vec4)", lifetime = "call" },
+    { name = "normal", owner = "C (tess.normal, count x 4 int16)", lifetime = "call" },
+    { name = "st", owner = "C (tess.texCoords[0], count vec2)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_deform_normals"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcDeformNormals)"]
+pointers = [
+    { name = "field", owner = "Rust (the noise field; C keeps it opaque, R_NoiseField in tr_noise.c)", lifetime = "idt3_rs_noise_free" },
+    { name = "xyz", owner = "C (tess.xyz, count vec4)", lifetime = "call" },
+    { name = "normal", owner = "C (tess.normal, count x 4 int16)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_autosprite"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (AutospriteDeform)"]
+pointers = [
+    { name = "view", owner = "C (backEnd.viewParms.or.axis, 9 floats)", lifetime = "call" },
+    { name = "entity", owner = "C (backEnd.or.axis, 9 floats, or null for the world)", lifetime = "call" },
+    { name = "stretched", owner = "C (backEnd.currentEntity->e.axis[0], or null)", lifetime = "call" },
+    { name = "xyz", owner = "C (tess.xyz, count vec4)", lifetime = "call" },
+    { name = "out", owner = "C (static frames in AutospriteDeform, 9 floats per quad)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_autosprite2"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (Autosprite2Deform)"]
+pointers = [
+    { name = "view", owner = "C (backEnd.viewParms.or.axis, 9 floats)", lifetime = "call" },
+    { name = "entity", owner = "C (backEnd.or.axis, 9 floats, or null for the world)", lifetime = "call" },
+    { name = "xyz", owner = "C (tess.xyz, count vec4)", lifetime = "call" },
+    { name = "indexes", owner = "C (tess.indexes, 6 per quad)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_lettering"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (DeformText)"]
+pointers = [
+    { name = "xyz", owner = "C (tess.xyz, first 4 vec4)", lifetime = "call" },
+    { name = "normal", owner = "C (stack, 3 floats unpacked from tess.normal[0])", lifetime = "call" },
+    { name = "text", owner = "C (backEnd.refdef.text[n], length bytes)", lifetime = "call" },
+    { name = "out", owner = "C (static glyph buffer, max entries)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_picture_axes"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CalcTexDirs)"]
+pointers = [
+  { name = "s, t", owner = "C caller", lifetime = "call; written" },
+  { name = "a, b, c, ua, ub, uc", owner = "C caller (triangle corners and picture points)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_vertex_frame"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_CalcTangentSpace)"]
+pointers = [
+  { name = "tangent, bitangent", owner = "C caller", lifetime = "call; written (bitangent may be null)" },
+  { name = "normal, s, t", owner = "C caller", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_view_planes"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_frustum_rust.c (R_SetupFrustum)"]
+pointers = [
+  { name = "normals, dists, signbits", owner = "C caller", lifetime = "call; written (5 planes at most)" },
+  { name = "origin, axis", owner = "C caller (view orientation)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_box_on_plane_side"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/q_math.c (BoxOnPlaneSide)"]
+pointers = [{ name = "mins, maxs and plane", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-06-30"  # C caller dead after world-visibility moved to Rust; linker GCs it. Retire or re-link by then.
+
+[[seam]]
+symbol = "idt3_rs_projection_sides"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_projection_rust.c (R_SetupProjection)"]
+pointers = [{ name = "matrix", owner = "C caller (view parms)", lifetime = "call; 12 of 16 floats written" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_projection_depth"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_projection_rust.c (R_SetupProjectionZ)"]
+pointers = [
+  { name = "matrix", owner = "C caller (view parms)", lifetime = "call; 4 of 16 floats written, 4 read" },
+  { name = "portal, axis, origin", owner = "C caller (view parms)", lifetime = "call; read only; portal null for an ordinary view" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_view_matrix"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_RotateForViewer)"]
+pointers = [
+  { name = "origin, axes", owner = "C caller (viewParms.or)", lifetime = "call; read only" },
+  { name = "matrix", owner = "C caller (tr.or.modelMatrix)", lifetime = "call; written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_gather"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceVertsAndIndexes)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: tess columns offset to tess.numVertexes/numIndexes)", lifetime = "call" },
+    { name = "verts", owner = "C (srfBspSurface_t verts, count srfVert_t)", lifetime = "call" },
+    { name = "indexes", owner = "C (srfBspSurface_t indexes, indexCount glIndex_t)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_stamp"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_AddQuadStampExt)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: tess columns offset to tess.numVertexes/numIndexes; tangent and lightdir null)", lifetime = "call" },
+    { name = "quad", owner = "C (idt3_quad_t on the stack)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_fan"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfacePolychain)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: tess columns offset to tess.numVertexes/numIndexes; normal, tangent, lightmap and lightdir null)", lifetime = "call" },
+    { name = "corners", owner = "C (srfPoly_t verts, count polyVert_t)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_mesh"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceMesh)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: tess columns offset to tess.numVertexes/numIndexes; lightmap, color and lightdir null)", lifetime = "call" },
+    { name = "new, old", owner = "C (mdvSurface_t verts of the entity's frame and oldframe; old null when no blend)", lifetime = "call; read only" },
+    { name = "st, indexes", owner = "C (mdvSurface_t st and indexes)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_patch_allowed"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceGrid)"]
+pointers = [
+    { name = "view", owner = "C (idt3_curve_view_t on the stack: backEnd.or pose, view origin and forward, r_lodCurveError)", lifetime = "call; read only" },
+    { name = "center", owner = "C (srfBspSurface_t lodOrigin)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_patch_keep"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceGrid)"]
+pointers = [
+    { name = "errors", owner = "C (srfBspSurface_t widthLodError or heightLodError)", lifetime = "call; read only" },
+    { name = "keep", owner = "C (widthTable or heightTable, int[MAX_GRID_SIZE] on the stack)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_grid"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceGrid)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: tess columns offset to tess.numVertexes/numIndexes)", lifetime = "call" },
+    { name = "verts", owner = "C (srfBspSurface_t verts, width * height)", lifetime = "call; read only" },
+    { name = "columns, rows", owner = "C (widthTable and heightTable + used, on the stack)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_values"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade.c (ComputeFogValues)"]
+pointers = [
+  { name = "model, origin, axes, eye, view origin and forward, plane", owner = "C caller (backEnd.or, viewParms.or, fog_t)", lifetime = "call; read only; plane null for a fog without a surface" },
+  { name = "distance, depth, eye_t", owner = "C caller (stack of the stage iterator)", lifetime = "call; written, depth only when plane is given" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_coords"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcFogTexCoords)"]
+pointers = [
+  { name = "model, origin, axes, eye, view origin and forward, plane", owner = "C caller (backEnd.or, viewParms.or, fog_t)", lifetime = "call; read only; plane null for a fog without a surface" },
+  { name = "xyz, st", owner = "C caller (tess.xyz, texcoord array of the caller)", lifetime = "call; xyz read, st written, count entries each" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_beam"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_RustBeam, from RB_SurfaceRailCore and RB_SurfaceLightningBolt)"]
+pointers = [
+    { name = "start, end, eye", owner = "C (refEntity_t origins, backEnd.viewParms.or.origin)", lifetime = "call; read only" },
+    { name = "out", owner = "C (idt3_ribbon_t[4] on the stack)", lifetime = "call; strands entries written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_ribbon"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_RustBeam)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: indexes, xyz, texCoords, color offset to tess counts; others null)", lifetime = "call" },
+    { name = "ribbon, rgba", owner = "C (stack ribbon, refEntity_t.shaderRGBA)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_rings"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceRailRings)"]
+pointers = [
+    { name = "start, end", owner = "C (refEntity_t origins)", lifetime = "call; read only" },
+    { name = "out", owner = "C (idt3_rings_t on the stack)", lifetime = "call; written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_batch_ring"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceRailRings)"]
+pointers = [
+    { name = "tail", owner = "C (idt3_batch_tail_t on the stack: indexes, xyz, texCoords, color offset to tess counts; others null)", lifetime = "call" },
+    { name = "rings", owner = "C (idt3_rings_t on the stack)", lifetime = "call; read and advanced" },
+    { name = "rgba", owner = "C (refEntity_t.shaderRGBA)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_fade"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_shade_calc.c (RB_CalcModulateColorsByFog)"]
+pointers = [
+  { name = "st, colors", owner = "C caller (fog coordinates from RB_CalcFogTexCoords, colors of the stage)", lifetime = "call; st read, colors read and written, count entries each" },
+  { name = "table", owner = "C (tr.fogTable, FOG_TABLE_SIZE floats)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sprite_quad"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_surface.c (RB_SurfaceSprite)"]
+pointers = [
+    { name = "view", owner = "C (backEnd.viewParms.or.axis, 9 floats)", lifetime = "call" },
+    { name = "origin", owner = "C (backEnd.currentEntity->e.origin)", lifetime = "call" },
+    { name = "rgba", owner = "C (backEnd.currentEntity->e.shaderRGBA)", lifetime = "call" },
+    { name = "out", owner = "C (idt3_quad_t on the stack)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_portal_view"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_GetPortalOrientations)"]
+pointers = [
+    { name = "first, moved", owner = "C (cplane_t normal and dist, 4 floats each, on the stack)", lifetime = "call" },
+    { name = "beacons", owner = "C (portal entities gathered into a static array)", lifetime = "call" },
+    { name = "out", owner = "C (idt3_portal_through_t on the stack)", lifetime = "call; surface and camera written, sees_from when an entity was found" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sky_reach"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sky.c (RB_ClipSkyPolygons)"]
+pointers = [
+    { name = "eye", owner = "C (backEnd.viewParms.or.origin)", lifetime = "call" },
+    { name = "xyz", owner = "C (tess.xyz)", lifetime = "call" },
+    { name = "indexes", owner = "C (tess.indexes)", lifetime = "call" },
+    { name = "out", owner = "C (24 floats on the stack, then sky_mins and sky_maxs)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sky_point"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sky.c (MakeSkyVec)"]
+pointers = [
+    { name = "st", owner = "C (caller's 2 floats, or null)", lifetime = "call" },
+    { name = "xyz", owner = "C (caller's 3 floats)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sky_clouds"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sky.c (FillCloudBox)"]
+pointers = [
+    { name = "eye", owner = "C (backEnd.viewParms.or.origin)", lifetime = "call" },
+    { name = "coords", owner = "C (s_cloudTexCoords)", lifetime = "call" },
+    { name = "reach", owner = "C (24 floats on the stack, copied from and back to sky_mins and sky_maxs)", lifetime = "call" },
+    { name = "xyz", owner = "C (tess.xyz tail)", lifetime = "call" },
+    { name = "st", owner = "C (tess.texCoords tail)", lifetime = "call" },
+    { name = "indexes", owner = "C (tess.indexes tail)", lifetime = "call" },
+    { name = "added", owner = "C (caller's 2 ints)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_sky_cloud_coords"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_sky.c (R_InitSkyTexCoords)"]
+pointers = [
+    { name = "out", owner = "C (s_cloudTexCoords)", lifetime = "call" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_far_clip"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_SetFarClip)"]
+pointers = [
+  { name = "bounds, eye", owner = "C caller (viewParms.visBounds, viewParms.or.origin)", lifetime = "call; read only" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_projection_box"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_SetupProjectionOrtho)"]
+pointers = [
+  { name = "bounds, axis, origin", owner = "C caller (shadow view bounds, view parms)", lifetime = "call; read only" },
+  { name = "matrix, planes", owner = "C caller (view parms; stack array)", lifetime = "call; 16 and 20 floats written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_portal_carry"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_MirrorViewBySurface)"]
+pointers = [
+  { name = "eye, surface, camera", owner = "C caller (view parms, portal orientations)", lifetime = "call; read only, 12 floats each" },
+  { name = "origin, axes, plane", owner = "C caller (new view parms)", lifetime = "call; 3, 9 and 4 floats written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_holding_ball"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (R_SpriteFogNum)", "engine/code/renderergl2/tr_mesh.c (R_ComputeFogNum)", "engine/code/renderergl2/tr_animation.c (R_MDRComputeFogNum)"]
+pointers = [
+  { name = "center", owner = "C caller (entity or stack)", lifetime = "call; read only, 3 floats" },
+  { name = "first", owner = "C renderer (tr.world->fogs[1].bounds, hunk)", lifetime = "call; read only, 6 floats every stride floats, count times" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_holding_frame"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_model_iqm.c (R_ComputeIQMFogNum)"]
+pointers = [
+  { name = "origin, frame", owner = "C caller (entity; IQM frame bounds or a stack default)", lifetime = "call; read only, 3 and 6 floats" },
+  { name = "first", owner = "C renderer (tr.world->fogs[1].bounds, hunk)", lifetime = "call; read only, 6 floats every stride floats, count times" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_fog_holding_poly"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_scene.c (RE_AddPolyToScene)"]
+pointers = [
+  { name = "xyz", owner = "C renderer (backEndData->polyVerts)", lifetime = "call; read only, 3 floats every cornerStride floats, corners times" },
+  { name = "first", owner = "C renderer (tr.world->fogs[1].bounds, hunk)", lifetime = "call; read only, 6 floats every stride floats, count times" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_flare_sight"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_flares.c (RB_AddFlare)"]
+pointers = [
+  { name = "point, normal, origin, model, projection, viewport", owner = "C caller (surface vertex, view parms, backend state)", lifetime = "call; read only; normal may be null" },
+  { name = "out", owner = "C caller (stack array)", lifetime = "call; 4 floats written on a yes" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_cube_face"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_main.c (CubeFaceAxes)"]
+pointers = [
+  { name = "axes", owner = "C caller (view axes of a shadow view or a refdef)", lifetime = "call; 9 floats written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_brightness_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_SetColorMappings)"]
+pointers = [
+  { name = "returned setting", owner = "Rust; C keeps it opaque in tr_image.c (s_brightness)", lifetime = "idt3_rs_brightness_free" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_brightness_free"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_SetColorMappings, on a gamma change or restart)"]
+pointers = [{ name = "setting", owner = "Rust", lifetime = "ends with this call; null is allowed" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_brightness_ramp"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_SetColorMappings, for GLimp_SetGamma)"]
+pointers = [
+  { name = "setting", owner = "Rust; C keeps it opaque in tr_image.c", lifetime = "idt3_rs_brightness_free" },
+  { name = "ramp", owner = "C caller (stack array)", lifetime = "call; 256 bytes written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_brightness_screen"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_GammaCorrect, from the screenshot commands in tr_init.c)"]
+pointers = [
+  { name = "setting", owner = "Rust; C keeps it opaque in tr_image.c", lifetime = "idt3_rs_brightness_free" },
+  { name = "bytes", owner = "C caller (screenshot buffer)", lifetime = "call; count bytes rewritten in place" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_brightness_picture"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_LightScaleTexture, from Upload32)"]
+pointers = [
+  { name = "setting", owner = "Rust; C keeps it opaque in tr_image.c", lifetime = "idt3_rs_brightness_free" },
+  { name = "rgba", owner = "C caller (picture being uploaded)", lifetime = "call; 4 * pixels bytes rewritten in place" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_halver_new"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (Halve, on the first halving)"]
+pointers = [
+  { name = "returned halver", owner = "Rust; C keeps it opaque in tr_image.c (s_halver)", lifetime = "process; never freed" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_halver_halve"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (R_MipMapsRGB, R_MipMapNormalHeight, from RawImage_ScaleToPower2 and RawImage_UploadTexture)"]
+pointers = [
+  { name = "halver", owner = "Rust; C keeps it opaque in tr_image.c", lifetime = "process" },
+  { name = "rgba", owner = "C caller (picture being sized or mipmapped)", lifetime = "call; 4 * width * height bytes rewritten in place" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_picture_stretch"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_image.c (ResampleTexture, from RawImage_ScaleToPower2)"]
+pointers = [
+  { name = "from", owner = "C caller (loaded picture)", lifetime = "call; 4 * fromWidth * fromHeight bytes read" },
+  { name = "to", owner = "C caller (hunk temp buffer)", lifetime = "call; 4 * toWidth * toHeight bytes written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_overbright_bytes"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_bsp.c (R_ColorShiftLightingBytes, from R_LoadLightmaps and the light grid load)"]
+pointers = [
+  { name = "in, out", owner = "C caller (lightmap or light grid colour)", lifetime = "call; 4 bytes read then 4 written; may be the same bytes" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_overbright_floats"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_bsp.c (R_ColorShiftLightingFloats, from the lightmap, light grid and vertex colour loads)"]
+pointers = [
+  { name = "in, out", owner = "C caller (colour floats)", lifetime = "call; 4 floats read then 4 written; may be the same floats" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_spheres_touch"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_extramath.c (SpheresIntersect, from R_AddWorldSurface, R_AddDlightSurface and the shadow grouping in tr_main.c)"]
+pointers = [{ name = "two places", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_spheres_around"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_extramath.c (BoundingSphereOfSpheres, from the shadow grouping in tr_main.c)"]
+pointers = [{ name = "two places read, a place and a reach written", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_next_power_of_two"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_extramath.c (NextPowerOfTwo, from R_CreateImage in tr_image.c)"]
+pointers = []
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_patch_grid"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_curve.c (R_SubdividePatchToGrid, from ParseMesh in tr_bsp.c on map load)"]
+pointers = [
+  { name = "points", owner = "C caller (control points, width * height srfVert_t)", lifetime = "call; read only" },
+  { name = "ctrl, errors, out_width, out_height", owner = "C caller (stack grid of MAX_GRID_SIZE^2 srfVert_t, error table)", lifetime = "call; written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_patch_normals"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_curve.c (MakeMeshNormals, from R_GridInsertColumn and R_GridInsertRow when patches are stitched)"]
+pointers = [{ name = "ctrl", owner = "C caller (stack grid of MAX_GRID_SIZE^2 srfVert_t)", lifetime = "call; normals written" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_float_to_half"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_extramath.c (FloatToHalf, declared in tr_extramath.h)"]
+pointers = []
+removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-03-01"
+
+[[seam]]
+symbol = "idt3_rs_half_to_float"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_extramath.c (HalfToFloat, declared in tr_extramath.h)"]
+pointers = []
+removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-03-01"

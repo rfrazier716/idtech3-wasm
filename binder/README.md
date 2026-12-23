@@ -48,14 +48,23 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   them for one call. The shim keeps the `MSG_*` and `Huff_*` names, raises
   errors, and prints `cl_shownet` output from what Rust reports. It goes when
   the server and client hosts no longer use `msg_t` (7.1, 7.2).
-- **Material scripts** (`src/material.rs`, called by
-  `engine/code/renderergl2/tr_shader_rust.c`). C reads the `.shader` files and
-  prints warnings; Rust checks them and finds definitions. C then parses a
-  definition in place, in memory Rust owns until the next scan.
-- **Model tags and bounds** (`src/rig.rs`, called by
-  `engine/code/renderergl2/tr_model_rust.c`). C reads a model file and lends it
-  for one call; Rust keeps the tags and the size under a number. All are freed
-  when the renderer starts again. C still answers for IQM and parts of maps.
+- **Renderer** (`src/renderer.rs` and `src/gl.rs`, called by
+  `engine/code/renderergl2/tr_rust.c`). The whole renderer is `rust/render`
+  behind `refexport_t`: `tr_rust.c` fills the table with thin functions that
+  call `idt3_rs_ref_*`, keeps the renderer as one opaque pointer, and raises
+  `ri.Error` after Rust returns a fault. Rust asks the engine for files, the
+  clock, the console, cinematics, JPEG/AVI output and the swap through
+  `idt3_c_ref_*`, thin functions in `tr_rust.c` that cannot raise an error
+  (an empty file name is answered "not found" before `FS_ReadFile` would).
+  `src/gl.rs` draws through Emscripten's GLES3 entry points, which are WebGL2
+  calls. The product links nothing else of `renderergl2` or `renderercommon`
+  but the JPEG writer.
+- **Legacy renderer seams** (`src/legacy/`, feature `legacy-renderer`, listed
+  in `legacy-seams.toml`). The pre-cutover slices of the renderer, one C file
+  asking `rust/render` one question each. Not in the product: `build.sh`
+  turns the feature on only for stand-alone drivers (`harness/checks/`
+  compare those slices with their C through them) and for the C-renderer
+  baseline (`tools/build-c-renderer.sh`). They go with those checks.
 - **Heap** (`src/heap.rs`). Rust allocates with C's `malloc` and `free`, the
   only calls from Rust to C. Decoded guest code lives there, owned by Rust,
   and is freed through `vm_t.destroy`. The codec allocates only for the

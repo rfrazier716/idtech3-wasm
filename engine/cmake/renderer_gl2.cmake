@@ -2,12 +2,12 @@ if(NOT BUILD_CLIENT OR NOT BUILD_RENDERER_GL2)
     return()
 endif()
 
-option(IDT3_RUST_RENDERER "Build with the Rust WebGL2 renderer instead of C renderergl2" OFF)
-
 include(utils/set_output_dirs)
 include(renderer_common)
 
-if(IDT3_RUST_RENDERER)
+# idtech3-wasm: the product renderer is Rust; tr_rust.c is the whole C side of it.
+# The C sources below are the comparison baseline only (IDT3_C_RENDERER).
+if(NOT IDT3_C_RENDERER)
     set(RENDERER_GL2_SOURCES
         ${SOURCE_DIR}/renderergl2/tr_rust.c
     )

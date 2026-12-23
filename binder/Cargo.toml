@@ -10,7 +10,9 @@ description = "Transition-only FFI between the C engine and Rust"
 crate-type = ["staticlib"]
 
 [features]
-rust-renderer = []
+# The renderer slices' seams, for harness/checks drivers and the C-renderer
+# baseline only (src/legacy/mod.rs). Never in the product.
+legacy-renderer = []
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../rust/abi" }

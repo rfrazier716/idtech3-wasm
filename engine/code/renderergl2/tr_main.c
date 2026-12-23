@@ -1374,7 +1374,7 @@ static qboolean IsMirror( const drawSurf_t *drawSurf, int entityNum )
 **
 ** Determines if a surface is completely offscreen.
 */
-static qboolean SurfIsOffscreen( const drawSurf_t *drawSurf, vec4_t clipDest[128] ) {
+static qboolean SurfIsOffscreenFilling( const drawSurf_t *drawSurf, vec4_t clipDest[128] ) {
 	float shortest = 100000000;
 	int entityNum;
 	int numTriangles;
@@ -1467,6 +1467,22 @@ static qboolean SurfIsOffscreen( const drawSurf_t *drawSurf, vec4_t clipDest[128
 	}
 
 	return qfalse;
+}
+
+/*
+** idtech3-wasm: the check above fills tess with the portal surface and leaves
+** it there. When no portal view follows (the surface is out of portalRange),
+** the next RB_DrawSurfs flushes that leftover surface with the previous
+** frame's matrices before the view's own draw list draws it again: the portal
+** quad is blended twice (renderer-scenes portal-far). Empty tess after the
+** check, so the surface is drawn once, as the Rust renderer draws it.
+*/
+static qboolean SurfIsOffscreen( const drawSurf_t *drawSurf, vec4_t clipDest[128] ) {
+	qboolean offscreen = SurfIsOffscreenFilling( drawSurf, clipDest );
+
+	tess.numIndexes = 0;
+	tess.numVertexes = 0;
+	return offscreen;
 }
 
 /*

@@ -144,39 +144,9 @@ slice = "5.3 Sound"
 check = "sound"
 
 [[retired]]
-source = "engine/code/renderergl2/tr_shader.c"
-symbol = "shaderTextHashTable"
-slice = "6.1 Material scripts"
-check = "material-scripts"
-
-[[retired]]
-source = "engine/code/renderergl2/tr_shader.c"
-symbol = "s_shaderText"
-slice = "6.1 Material scripts"
-check = "material-scripts"
-
-[[retired]]
 source = "engine/code/renderergl2/tr_marks.c"
 slice = "6.2 Impact marks"
 check = "impact-marks"
-
-[[retired]]
-source = "engine/code/renderergl2/tr_light.c"
-symbol = "R_SetupEntityLightingGrid"
-slice = "6.3 Light sampling"
-check = "light-grid"
-
-[[retired]]
-source = "engine/code/renderergl2/tr_model.c"
-symbol = "R_LerpTag"
-slice = "6.4 Model tags and bounds"
-check = "model-tags"
-
-[[retired]]
-source = "engine/code/renderergl2/tr_model.c"
-symbol = "R_ModelBounds"
-slice = "6.4 Model tags and bounds"
-check = "model-tags"
 
 [[retired]]
 source = "engine/code/renderercommon/tr_image_png.c"
@@ -207,30 +177,6 @@ check = "image-files"
 source = "engine/code/renderercommon/tr_image_pvr.c"
 slice = "6.5 Picture files (PVR)"
 check = "image-pvr"
-
-[[retired]]
-source = "engine/code/renderergl2/tr_world.c"
-symbol = "R_inPVS"
-slice = "6 inPVS (view PVS)"
-check = "view-pvs"
-
-# R_MarkLeaves and R_ClusterPVS left the product too, but the reference
-# inlines them into R_AddWorldSurfaces, so its map has no symbol for them.
-[[retired]]
-source = "engine/code/renderergl2/tr_world.c"
-symbol = "R_RecursiveWorldNode"
-slice = "6.9 World visibility"
-check = "renderer-scenes"
-
-# Doors and platforms. R_CullSurface, R_DlightSurface and R_PshadowSurface are
-# gone too, but the reference inlines them into this one, so the map has no
-# symbol of their own. R_AddBrushModelSurfaces keeps its name: tr_world_rust.c,
-# included by tr_world.c, defines it on top of rust/render.
-[[retired]]
-source = "engine/code/renderergl2/tr_world.c"
-symbol = "R_AddWorldSurface"
-slice = "6.9 World visibility (doors and platforms)"
-check = "door-visibility"
 
 [[retired]]
 source = "engine/code/thirdparty/jpeg-9f/jdapimin.c"
@@ -341,3 +287,165 @@ check = "map-checksum"
 source = "engine/code/qcommon/md5.c"
 slice = "8.1 Client identity (cl_guid)"
 check = "client-guid"
+
+# The renderer cutover: the product draws with rust/render behind refexport_t
+# (renderergl2/tr_rust.c, binder/src/renderer.rs). All of renderergl2 but
+# tr_rust.c is gone, and of renderercommon all but the JPEG writer. The GLSL
+# that CMake stringified from renderergl2/glsl/ (shaders.dir/*.c) is gone too;
+# it has no source file here to name. Built again, as a comparison baseline
+# only, by tools/build-c-renderer.sh.
+
+[[retired]]
+source = "engine/code/renderercommon/tr_font.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderercommon/tr_noise.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_animation.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_backend.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_bsp.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_cmds.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_curve.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_dsa.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_extensions.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_extramath.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_fbo.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_flares.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_glsl.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_image.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_image_dds.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_init.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_light.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_main.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_mesh.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_model.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_model_iqm.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_postprocess.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_scene.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_shade.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_shade_calc.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_shader.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_shadows.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_sky.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_surface.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_vbo.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/renderergl2/tr_world.c"
+slice = "6 Renderer, single cutover"
+check = "renderer-scenes"

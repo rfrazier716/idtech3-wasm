@@ -33,7 +33,10 @@ flag in the summary if you approach the ceiling. Principle and status:
   `rust/README.md`. `rust/rust-toolchain.toml` is a symlink to the
   binder's.
 - `binder/` — Rust static library linked into the C engine
-  (transition-only FFI). `binder/build.sh` builds it and is called by
+  (transition-only FFI). The renderer is Rust since the cutover
+  (`binder/src/renderer.rs` behind `renderergl2/tr_rust.c`); the
+  pre-cutover renderer seams live in `binder/src/legacy/` for the
+  slice checks only (`binder/legacy-seams.toml`). `binder/build.sh` builds it and is called by
   the engine build scripts; rustc is pinned in
   `binder/rust-toolchain.toml`. Findings: `docs/fix-plan.md` 2.2. Rules:
   `binder/README.md`; every C/Rust crossing is listed in
@@ -133,6 +136,8 @@ emcc/em++ scoped to the engine configure.
 | CTF team match: `g_gametype 4` on `oa_ctf2`, teams, flag carry/drop/return/capture, `CS_SCORES1/2`, golden, 16 faults | `.venv/bin/python harness/checks/ctf-match/check.py --negative-test` |
 | Network schedule: loss, delay, reorder, duplicates, prediction misses, six faults | `.venv/bin/python harness/checks/network-schedule/check.py --negative-test` |
 | Renderer scenes: fixed cameras twice, golden pictures, 18 faults (`--baseline-dist DIR` compares in full size) | `.venv/bin/python harness/checks/renderer-scenes/check.py --negative-test` |
+| C-renderer baseline (comparison only, never the product) -> `harness/out/c-dist/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build-c-renderer.sh` |
+| Renderer scenes: Rust product vs C baseline, full size | `.venv/bin/python harness/checks/renderer-scenes/check.py --baseline-dist harness/out/c-dist` |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 
 `--demo` takes a demo name in the loaded pack (default
