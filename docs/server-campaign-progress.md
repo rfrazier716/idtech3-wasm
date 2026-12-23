@@ -500,7 +500,7 @@ Signature and text only, the same kind of commit as S2. No M2.1b bodies.
 
 **Next:** M2.1b on this commit as its base.
 
-### M2.1b: `server::Lobby` II (executed; awaiting audit)
+### M2.1b: `server::Lobby` II (executed; audited, see below)
 
 - **Base**: `d18890d` (the A1/P4 amendment). HEAD matched. The M2.1a entry
   is the record for the base.
@@ -581,3 +581,126 @@ Signature and text only, the same kind of commit as S2. No M2.1b bodies.
   - Complaints are printed per in-use seat that has the sender's kind and a
     kind with no network. Seats of other kinds draw none (route's rule).
 - **Next**: M2.2 [F] (`connectionless` check), on this slice's last commit.
+
+### Audit: M2.1b 7e862b9 + dd184f8 (frontier, 2026-12-23)
+
+Fresh context, audit only: no code changed. Read against plan §2.1–§2.6,
+the M2.1 interface block, M2.1b (scope, acceptance, A1, P1–P3), and the
+product arms of `SV_GetChallenge`, `SV_AuthorizeIpPacket`,
+`SV_DirectConnect` (to `newcl = &temp`), `SV_BanRecord` (`sv_bans.h`) and
+`NET_CompareBaseAdrMask` (`net_ip.c`).
+
+**Verdict.** M2.1b **passes**. Q1–Q6 below are test gaps, not wrong code.
+They go into M2.2's streams (frontier-owned, see "Next"), so M2.1b is not
+reopened.
+
+**Checks re-run by the auditor** (own target `~/.cache/audit-m21b-target`,
+HEAD `dd184f8`, tree clean):
+
+- `(cd rust && cargo test)`: **477 pass, 0 fail, 8 ignored**. `idt3-server`:
+  244 pass, 8 ignored. This matches the entry.
+- `cargo clippy -p idt3-formats -p idt3-runtime -p idt3-server --all-targets`:
+  0 warnings. `cargo fmt --all -- --check`: pass.
+- `check-rust-guardrails.py source`: ok (340 seams, 88 retired).
+- `check-review-triggers.py --range d18890d --c-ref sv_client.c --c-ref sv_main.c`:
+  nothing flagged (0 of 7 function names).
+- `./tools/sanity.py` (full): clean, ten of ten.
+- `binder/`: `cargo check --locked --target wasm32-unknown-emscripten`: ok
+  (only the existing `SEAM_COUNT` warning).
+- Not run: `build.sh`, artifact, smoke, corpus. The product is unchanged
+  (no C, no binder, no export), so B0 is the right bundle. Seams 74.
+
+**Scope and acceptance.**
+
+- The diff touches only `lobby.rs`, `orders.rs` (one token) and this doc.
+  No `unsafe`, statics or side channels. `Cell` is used only in the test
+  draw closures. Both scaffold `#[allow(dead_code)]` items are removed as
+  expected. Every scaffold signature and `Facts` field is used as written,
+  so no interface defect was worked around.
+- All 14 scaffold tests are un-ignored with the same names. The stand-in
+  pins (`getchallenge_prints_its_line_and_drops_until_m2_1b`, the
+  stand-in half of the goodbye test) are replaced, as §2.6 says. Every
+  item in the acceptance list, A1 and P1–P3 has a test that checks what
+  it claims. P1 fails under a no-op decode (the userinfo would be Huffman
+  bytes). P2's 20 packets at one clock would drain the outbound bucket.
+  P3 covers the order and the browser note.
+- **`orders.rs` deviation: accepted.** Making `atoi` `pub(crate)` is
+  smaller than adding a copy, and the deviation was declared. Note:
+  `settings.rs`, `banfile.rs` and `seats.rs` already have their own `atoi`
+  (an older duplication, not M2.1b's). Merging them is debt for a later
+  cleanup and has no slice yet.
+
+**Code against C** (product arms; all match):
+
+- `getchallenge`: the order is single player, address bucket, outbound
+  bucket, game name (the `LEGACY_PROTOCOL` empty-name rule, case-sensitive
+  `strcmp`), then two draws (`(a<<16)^b`), `issue`, and the authorize test
+  (`NA_IP && !standalone && !LAN`). `timed_out` uses
+  `server_time - waiting_since > 5000`. The reply carries
+  `facts.protocol`.
+- `ipAuthorize`: the base-address test, `authorized(keep = accept)`, then
+  demo before accept, and `print\n<r>\n` for unknown and failed (the
+  `!r` branches are unreachable, as the entry says). The reply goes to
+  the ticket's peer.
+- `connect`: `SVC_DirectConnect ()`, the ban (`ban_address` =
+  `SV_BanRecord`), `Q_strncpyz` to 1023, `compat` (`version > 0`), the
+  protocol reply and its developer line, the quick reject (in-use seats,
+  the per-seat complaint exactly where `NET_CompareBaseAdrMask` prints,
+  the first match decides, `break`), `ip`, the `+4 >= 1024` test,
+  `Info_SetValueForKey` refusal text (`^3…: ip = …`), the
+  admit/refusal/silence/ping lines, and loopback skipping the book.
+- **Line order (by design, not a defect).** C sends the OOB reply
+  *before* its `Com_DPrintf` on the protocol and ping refusals. The
+  binding `Answer` contract prints every line and then acts. Console and
+  network are separate channels, so nothing the harness reads can tell
+  the difference. M2.2 must compare lines and acts separately and must
+  not treat this as a divergence.
+- **Nit, unreachable:** `ipAuthorize` from an `NA_BAD` sender while the
+  authorize address is unresolved (also `NA_BAD`) prints
+  `NET_CompareBaseAdr: bad address type` in C, and Rust prints nothing
+  (`server: None`). Sockets never deliver `NA_BAD`, so this is noted for
+  M2.2's stream design only.
+
+**Mutation probe** (`lobby` tests, file restored after each run;
+script `/tmp/audit-m21b/probe.py`, not committed). Of 20 mutants, 4 were
+caught (quick reject `<`→`<=`, ban moved after the protocol test,
+`authorize_unreached` made a no-op, loopback `ip` from `from_text`). Two
+are equivalent (`demo` tested after `accept`; no `Q_strncpyz` cut, which
+the length test hides). **The rest survived:**
+
+- **Q1, the authorize decision.** Dropping `!from_lan`, `kind == IP` or
+  `!standalone` is not noticed: no test sends a LAN, IPv6 or standalone
+  `getchallenge` with `authorize` set. The `timed_out` boundary (`>` vs
+  `>=` at exactly 5000) is also open.
+- **Q2, the `ipAuthorize` accept protocol (A1 class).** Replacing
+  `facts.protocol` with `facts.browser.protocol` in the accept reply is
+  not noticed: `authorizing()` has both at 71, and A1's test covers only
+  `getchallenge`. This is the same bug A1 was raised for, on the second
+  call site.
+- **Q3, accept keeps the entry.** `authorized(…, keep = false)` always is
+  not noticed: no test connects after an `accept`.
+- **Q4, the quick reject match rule.** Dropping either the qport or the
+  port alternative is not noticed (the test matches on both). Dropping
+  the `break` (a later seat deciding) and the in-use filter for
+  complaints (a free bot seat) are not noticed either.
+- **Q5, `compat` needs `version > 0`.** Dropping it is not noticed: with
+  `legacy_protocol = 0`, a connect without a `protocol` key would be
+  admitted as `compat` instead of getting the reply naming 71.
+- **Q6, edges.** LAN skipping the ping limits (`lan: false` is not
+  noticed), the userinfo length boundary (`>=` vs `>`), and `theirs`
+  going negative.
+
+**Next.** M2.2 [F] on `dd184f8`. Its streams must cover Q1–Q6
+explicitly, in addition to what the plan lists. Concretely: authorize
+with a LAN, an IPv6 and a standalone asker; `timed_out` at exactly 5000;
+an `ipAuthorize accept` with `browser.protocol = 68` followed by a connect;
+the qport-only and port-only quick-reject matches with two matching seats;
+a free bot seat; a connect with no `protocol` key and `legacy_protocol = 0`;
+a LAN connect under `min_ping`; userinfo at the length boundary. Connect
+datagrams need a realistic userinfo (100 bytes or more, the executor's
+Huffman note). Each Q item must be a case the differential check fails
+under the matching mutant above. If M2.2 cannot carry a case, it moves to
+M2.3 as a unit test.
+
+**Metering (P5):** frontier audit session, Opus 5.5, finished 21:45 UTC;
+no loop.db row.
