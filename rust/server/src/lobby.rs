@@ -32,7 +32,7 @@ use alloc::vec::Vec;
 use formats::words::Tokens;
 use netcode::{Framing, Reader, TextEnd, packet};
 
-use crate::bans::Ban;
+use crate::bans::{Address, Ban};
 use crate::challenges::{Challenges, Peer, kind as peer_kind};
 use crate::flood::{Asker, AskerFamily, Bucket, FloodBook};
 use crate::listing::{self, Sitter};
@@ -451,9 +451,184 @@ impl Lobby {
     }
 
     /// Marks a challenge whose authorize server could not be reached as
-    /// answered at `server_time`. The caller then sends `pending.response`.
-    pub fn authorize_unreached(&mut self, pending: &Pending, server_time: i32) {
-        self.challenges.answered(pending.entry, server_time);
+    /// answered at `server_time`. `entry` is [`Pending::entry`]. The caller
+    /// then sends `pending.response`. (Scaffold S2: the C seam that calls this
+    /// in M2.3 only has the entry, so the argument is the entry, not the
+    /// whole `Pending`.)
+    pub fn authorize_unreached(&mut self, entry: usize, server_time: i32) {
+        self.challenges.answered(entry, server_time);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// M2.1b scaffold. The executor fills these bodies; the signatures are binding
+// (docs/server-campaign-plan.md, "Scaffold"). `question()` dispatches
+// `Question::Challenge`, `Question::Authorize` and `Question::Connect` here
+// once the stand-in arm and its tests are replaced, and threads `draw` from
+// `packet` down to `challenge`. A signature that cannot express what C does
+// is an interface defect: escalate (§2.4), do not contort it.
+// ---------------------------------------------------------------------------
+#[allow(dead_code)] // M2.1b: called from question()
+impl Lobby {
+    /// `SV_GetChallenge` (sv_client.c, product arm): single player, the
+    /// address bucket, the outbound bucket, the game-name test, then the E1
+    /// draw (exactly two calls of `draw`), `Challenges::issue`, then either
+    /// `Act::Authorize` or `answered` plus the `challengeResponse` reply.
+    fn challenge(
+        &mut self,
+        clock: Clock,
+        from: &Peer,
+        facts: &Facts<'_>,
+        words: &Tokens,
+        draw: &mut impl FnMut() -> i32,
+    ) -> (Vec<Line>, Act) {
+        let _ = (clock, from, facts, words, draw);
+        todo!("M2.1b: SV_GetChallenge")
+    }
+
+    /// `SV_AuthorizeIpPacket` (sv_client.c, product arm): the sender must be
+    /// the authorize server by base address, then `Challenges::authorized`
+    /// and the demo/accept/unknown/failed replies to the ticket's peer.
+    fn authorize_ip(
+        &mut self,
+        clock: Clock,
+        from: &Peer,
+        facts: &Facts<'_>,
+        words: &Tokens,
+    ) -> (Vec<Line>, Act) {
+        let _ = (clock, from, facts, words);
+        todo!("M2.1b: SV_AuthorizeIpPacket")
+    }
+
+    /// `SV_DirectConnect` up to `newcl = &temp` (sv_client.c, product arm):
+    /// `SVC_DirectConnect ()`, the ban test, the protocol test, the E3 quick
+    /// reject, `ip`, the userinfo length test, `Info_SetValueForKey`, and
+    /// `Challenges::admit` unless the peer is loopback. Seat choice is M3.2.
+    fn connect(
+        &mut self,
+        clock: Clock,
+        from: &Peer,
+        facts: &Facts<'_>,
+        words: &Tokens,
+    ) -> (Vec<Line>, Act) {
+        let _ = (clock, from, facts, words);
+        todo!("M2.1b: SV_DirectConnect judgment")
+    }
+}
+
+/// The address a ban is judged against (`SV_BanRecord` in the product
+/// arm): loopback, IPv4 and IPv6 keep their bytes; every other kind is
+/// `Family::Other`, which no ban covers. M2.1b (connect) and M2.4 (the
+/// clientnum form of `banaddr`) use it.
+#[allow(dead_code)] // M2.1b
+fn ban_address(peer: &Peer) -> Address {
+    let _ = peer;
+    todo!("M2.1b: Peer -> bans::Address")
+}
+
+// ---------------------------------------------------------------------------
+// M2.4 scaffold: the ban list moves into `Lobby`. The executor adds the
+// private field (see `Lobby::bans`), removes `Facts::bans`, and points the
+// connect ban test at the owned list. Signatures are binding; escalate
+// interface defects (§2.4).
+// ---------------------------------------------------------------------------
+
+/// Most entries the ban list holds (`SERVER_MAXBANS`).
+pub const BAN_LIMIT: usize = 1024;
+
+/// An operator ban command (`sv_ccmds.c`), by the handler that runs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BanOrder {
+    /// `rehashbans`: `SV_RehashBans_f`. Answers [`BanFile::Read`] when a ban
+    /// file is set; the host then calls [`Lobby::read_bans`].
+    Rehash,
+    /// `listbans`: `SV_ListBans_f`.
+    List,
+    /// `banaddr` (`exception: false`) or `exceptaddr` (`true`):
+    /// `SV_AddBanToList`.
+    Add { exception: bool },
+    /// `bandel` (`false`) or `exceptdel` (`true`): `SV_DelBanFromList`.
+    Delete { exception: bool },
+    /// `flushbans`: `SV_FlushBans_f`.
+    Flush,
+}
+
+/// An address as the host read it and spells it (E7): `NET_StringToAdr`
+/// gives `address`, `NET_AdrToString` gives `text`. Rust never parses or
+/// formats an address itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Spelled {
+    pub address: Address,
+    pub text: Vec<u8>,
+}
+
+/// A seat as `banaddr <clientnum>` sees it (`SV_GetPlayerByNum`, then
+/// `cl->netchan.remoteAddress`).
+#[derive(Clone, Copy, Debug)]
+pub struct BanSeat<'a> {
+    /// `cl->state != CS_FREE`.
+    pub in_use: bool,
+    /// The seat's address; `Family::Other` for a bot.
+    pub address: Address,
+    /// `NET_AdrToString(cl->netchan.remoteAddress)`.
+    pub text: &'a [u8],
+}
+
+/// What a ban command is judged against, as plain values.
+#[derive(Clone, Copy, Debug)]
+pub struct BanFacts<'a> {
+    /// `com_sv_running->integer != 0`.
+    pub running: bool,
+    /// `sv_banFile->string` is not empty.
+    pub ban_file: bool,
+    /// `sv_maxclients` seats, in seat order.
+    pub seats: &'a [BanSeat<'a>],
+}
+
+/// What the host does with the ban file after a command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BanFile {
+    /// Read `<game dir>/<sv_banFile>` and hand its bytes to
+    /// [`Lobby::read_bans`] (only when it opens).
+    Read,
+    /// Write this text over the ban file (`SV_WriteBans`).
+    Write(Vec<u8>),
+}
+
+/// The console lines of one ban command, in order, then the file request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bans {
+    pub console: Vec<Line>,
+    pub file: Option<BanFile>,
+}
+
+impl Lobby {
+    /// Runs one operator ban command. `argv` is `Cmd_Argv(0..Cmd_Argc())`.
+    /// `resolve` is the host's `NET_StringToAdr(text, NA_UNSPEC)` plus
+    /// `NET_AdrToString`; it is called only where C calls `NET_StringToAdr`
+    /// (`SV_ParseCIDRNotation`), and may print (its lines come before this
+    /// command's, which is where C prints them too).
+    ///
+    /// M2.4 adds the private field this works on. C's `serverBans` array
+    /// keeps stale slots past `serverBansCount` (a rehash line whose address
+    /// does not read keeps the old slot), so the field keeps slots and a
+    /// live count, not just a `Vec` of live entries.
+    pub fn bans(
+        &mut self,
+        order: BanOrder,
+        argv: &[&[u8]],
+        facts: &BanFacts<'_>,
+        resolve: &mut impl FnMut(&[u8]) -> Option<Spelled>,
+    ) -> Bans {
+        let _ = (order, argv, facts, resolve);
+        todo!("M2.4: the operator ban commands")
+    }
+
+    /// The second half of `rehashbans`: the ban file's bytes, as
+    /// `FS_Read` gave them. Prints nothing (`SV_RehashBans_f` does not).
+    pub fn read_bans(&mut self, text: &[u8], resolve: &mut impl FnMut(&[u8]) -> Option<Spelled>) {
+        let _ = (text, resolve);
+        todo!("M2.4: SV_RehashBans_f after the read")
     }
 }
 
@@ -1096,5 +1271,133 @@ mod tests {
             let answer = send(&mut lobby, CLOCK, &peer(n, 1), &oob(b"getchallenge 1"), &f);
             assert_eq!(answer.console, vec![sv_packet(b"getchallenge")]);
         }
+    }
+
+    // --- Scaffold: the acceptance tests the next slices fill in (todo!). ---
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn a_refusal_at_each_gate_before_the_draw_makes_no_draw() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn an_issue_draws_exactly_twice_and_the_number_is_shifted_and_xored() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn game_mismatch_is_answered_and_an_empty_name_passes_with_the_legacy_protocol() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn challenge_issue_then_connect_admit_then_ping_refusal_then_silent_repeat() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn a_bad_challenge_is_told_so() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn a_banned_address_is_refused_before_the_protocol_test() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn a_protocol_mismatch_is_answered_with_both_versions() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn a_quick_reject_too_soon_drops_and_after_the_limit_goes_on() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn a_loopback_connect_skips_the_challenge() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn a_userinfo_overflow_is_answered() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn the_authorize_path_reports_timed_out_both_ways() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn authorize_unreached_marks_the_entry_so_a_later_connect_is_admitted_with_its_ping() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn ip_authorize_accept_demo_unknown_failed_and_a_wrong_sender() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.4: scaffold, not written yet"]
+    fn rehash_asks_for_the_file_and_reads_it_back_keeping_stale_slots() {
+        todo!("M2.4")
+    }
+
+    #[test]
+    #[ignore = "M2.4: scaffold, not written yet"]
+    fn listbans_numbers_bans_and_exceptions_apart() {
+        todo!("M2.4")
+    }
+
+    #[test]
+    #[ignore = "M2.4: scaffold, not written yet"]
+    fn banaddr_judges_supersedes_sweeps_and_writes_the_file() {
+        todo!("M2.4")
+    }
+
+    #[test]
+    #[ignore = "M2.4: scaffold, not written yet"]
+    fn banaddr_by_client_number_uses_the_seat_address() {
+        todo!("M2.4")
+    }
+
+    #[test]
+    #[ignore = "M2.4: scaffold, not written yet"]
+    fn bandel_by_address_and_by_number() {
+        todo!("M2.4")
+    }
+
+    #[test]
+    #[ignore = "M2.4: scaffold, not written yet"]
+    fn flushbans_empties_the_list_and_the_file() {
+        todo!("M2.4")
+    }
+
+    #[test]
+    #[ignore = "M2.4: scaffold, not written yet"]
+    fn every_order_refuses_when_the_server_is_not_running() {
+        todo!("M2.4")
+    }
+
+    #[test]
+    #[ignore = "M2.4: scaffold, not written yet"]
+    fn connect_reads_the_owned_ban_list() {
+        todo!("M2.4")
     }
 }

@@ -276,3 +276,43 @@ record and is no longer needed.
     tree; `target-campaign/` in the worktree would have been untracked.
 - **Next**: M2.1b (`getchallenge`, `ipAuthorize`, connect judgment), on
   base `69f0441` (this slice's last commit).
+
+### Scaffold: M2.1b, M2.2, M2.3, M2.4 (frontier, 2026-12-23)
+
+- **Base**: `44acdec` (M2.1a executed, its audit still open). The scaffold
+  goes in before M2.1b runs. It adds no behavior, so it does not take M2.1b's
+  place, and M2.1b's base becomes this commit.
+- **What**: every function the four slices write is stubbed with its
+  binding signature and a `todo!()`/`NotImplementedError` body. The
+  acceptance tests are `#[ignore]`d `todo!()` tests. Locations, the
+  defect-flag rule and decisions S1–S6 are in plan §2.6.
+- **Checks run**:
+  - `(cd rust && cargo test)`: 459 pass, 0 fail, 21 ignored (the scaffold
+    tests). `cargo clippy -p idt3-server --all-targets`: 0 warnings.
+    `cargo fmt --all -- --check`: pass.
+  - `binder/`: `cargo check --locked --target wasm32-unknown-emscripten` and
+    `cargo clippy`: ok (only the two existing warnings, in `stats.rs` and
+    `renderer.rs`). `cargo fmt -- --check`: pass.
+  - `docs/scaffold/connectionless/drive.rs`: built against `rust/server`
+    in a throwaway package (`material-parse` pattern): ok. `check.py`:
+    `py_compile` ok.
+  - `python3 tools/check-rust-guardrails.py source`: ok.
+    `check-review-triggers.py` (sv_client.c, sv_ccmds.c, sv_main.c):
+    nothing flagged.
+  - `./tools/sanity.py` (full): clean. Its first run failed
+    `rewrite-stats` on the `extern "C"` stubs, which led to S6.
+  - Not run: `build.sh`, artifact guardrails, smoke, corpus. The product is
+    unchanged (no export, no C edit).
+- **Seam delta**: 74 → 74. The planned trajectory is now 63 after M2.3 and
+  56 after M2.4 (S1).
+- **Defects the scaffold found in the plan** (decided in §2.6):
+  - S1: a binder `static` Lobby breaks the guardrails, so C holds the
+    pointer and `lobby_new` is added.
+  - S2: the `challenge_answered` seam cannot build a `&Pending`, so
+    `authorize_unreached` now takes the entry.
+  - S3: the ban commands need `NET_StringToAdr`/`NET_AdrToString`. This is
+    handled with a resolver closure over a new 7.2 seam, `idt3_c_sv_spell`.
+    `banaddr <clientnum>` stays in M2.4. The stale-slot quirk is noted.
+  - The M2.3 Touches list was missing `sv_init.c`, `server.h` and the
+    generated stats files. They are added.
+- **Next**: the M2.1a audit, then M2.1b on this commit's base.

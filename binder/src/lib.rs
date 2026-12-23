@@ -24,6 +24,7 @@ mod info;
 mod legacy;
 mod link;
 mod listing;
+mod lobby;
 mod message;
 mod outbox;
 mod pattern;

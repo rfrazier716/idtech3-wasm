@@ -18,6 +18,11 @@ interface. M2.3 keeps `challenge_answered`, so the 7.1 seam counts are
 now 62 after M2.3 and 55 after M2.4 and through M3.12. §2.5 allows
 `server → formats`.
 
+**Amended 2026-12-23, scaffold** (frontier, scaffold-first session): M2.1b,
+M2.2, M2.3 and M2.4 are stubbed with binding signatures (§2.6). Building
+them forced six decisions (S1–S6, §2.6); S1 adds `lobby_new`, so the 7.1
+count is **63** after M2.3 and **56** after M2.4 and through M3.12.
+
 ---
 
 ## 1. Where we are (rechecked 2026-12-23)
@@ -173,6 +178,90 @@ fails.
   Removing product arms or `IDT3_C_*` guards is out of scope (§7 D4),
   because re-rooted checks extract the reference arms by those markers.
 
+### 2.6 Scaffold and the defect-flag rule (amended 2026-12-23)
+
+The frontier stubbed M2.1b, M2.2, M2.3 and M2.4 before execution: every
+function the executor writes exists with its binding signature and a
+`todo!()` (Python: `NotImplementedError`) body, and the acceptance tests
+exist as `#[ignore]`d `todo!()` tests. `(cd rust && cargo test)` passes
+(459 pass, 21 ignored), the binder checks for `wasm32-unknown-emscripten`,
+and `./tools/sanity.py` is clean. No product wiring: nothing new is
+exported, no C changed, no seam added.
+
+| Slice | Where | What is stubbed |
+|---|---|---|
+| M2.1b | `rust/server/src/lobby.rs`, block "M2.1b scaffold" | `Lobby::challenge` (`SV_GetChallenge`), `Lobby::authorize_ip` (`SV_AuthorizeIpPacket`), `Lobby::connect` (`SV_DirectConnect` up to `newcl = &temp`), `ban_address` (`Peer` → `bans::Address`); 13 ignored tests (acceptance list). Not yet dispatched: `question()` still has the M2.1a stand-in arm and its pinned tests, which M2.1b replaces, threading `draw` from `packet`. |
+| M2.2 | `docs/scaffold/connectionless/{drive.rs,check.py,README.md}` | The Rust arm over `server::Lobby` (`Datagram`, `Setting`, `Event`, `read_stream`, `facts`, `print_answer`, `drive`), compiled once against `rust/server` with a throwaway package; the `check.py` steps. Moves to `harness/checks/connectionless/` in M2.2's `[gate]` commit (S5). |
+| M2.3 | `binder/src/lobby.rs` (in `lib.rs` as `mod lobby`) | `idt3_rs_sv_lobby_new`, `idt3_rs_sv_lobby_packet`, `idt3_rs_sv_lobby_clear`, re-pointed `idt3_rs_sv_challenge_answered(lobby, entry, now)` and `idt3_rs_sv_challenge_forget(lobby, peer)`, `draw` (over the existing `idt3_c_ref_rand`), `seats`, `facts`, `deliver`; `repr(C)` `CSeat`, `CAuthorize`, `CLobbyFacts`, `CSpan`, `CText`, `CAnswer`, the `act::*` and `span::*` codes, `TOO_SMALL`. |
+| M2.4 | `rust/server/src/lobby.rs`, block "M2.4 scaffold"; `binder/src/lobby.rs`, section "M2.4" | Server: `BAN_LIMIT`, `BanOrder`, `Spelled`, `BanSeat`, `BanFacts`, `BanFile`, `Bans`, `Lobby::bans`, `Lobby::read_bans`; 8 ignored tests. Binder: `idt3_rs_sv_lobby_bans`, `order::*`, `ban_file::*`, `CSpelled`, `CBanSeat`, `CBanFacts`, `CBans`, the `idt3_c_sv_spell` import (S3), `spell`, `ban_seats`, `deliver_bans`. |
+
+**The defect-flag rule (binding for every executor):**
+
+- Fill bodies. Public signatures, `repr(C)` types, field names, enum
+  arms and the `act`/`span`/`order` codes in the scaffold are binding, as
+  is the plan's interface block. Private helpers are free.
+- If a scaffold signature cannot express what the C reference does (a
+  missing fact, a wrong type, an ordering it cannot produce, a lifetime
+  that does not hold), that is an **interface defect**. Stop and escalate
+  under §2.4. Record what C does (file:line), which signature fails, and
+  a proposed fix. Then hand back to the frontier.
+- Never work around a defect. That means no extra parameters, no changed
+  types, no adapter or shim layers, no state passed through statics,
+  globals or side channels, no reuse of a field for another meaning, and
+  no `#[allow]`/`unsafe` to make something fit. Contorted code that passes
+  the checks still fails the audit.
+- Expected edits that are not defects: removing a scaffold
+  `#[allow(dead_code)]` once the item is used; adding
+  `#[unsafe(no_mangle)] extern "C"`, the `seams.toml` entry and the stats
+  guard to a binder entry (S6); and turning every scaffold `#[ignore]` test
+  of your slice into a passing test (more tests are welcome; deleting one
+  is a defect report).
+
+**Decisions the scaffold forced (S1–S6):**
+
+- **S1, C holds the lobby.** The plan said "the binder holds the `Lobby`
+  in a static". `check-rust-guardrails.py source` forbids `static mut`
+  and interior-mutable statics, so C holds the pointer
+  (`idt3_rs_sv_lobby_new`, `Box::into_raw`), as with every other
+  binder-owned state. `challenge_answered`/`challenge_forget` keep a
+  pointer argument, which is now the lobby instead of the book. M2.3 adds
+  **3** seams (`lobby_new`, `lobby_packet`, `lobby_clear`), so the count
+  is 74 → **63**. M2.4 brings it to **56**.
+- **S2, `authorize_unreached(entry, server_time)`.** The C fallback has
+  only the entry, so the argument is `entry: usize`
+  (`Pending::entry`), not `&Pending`. The change was made in the scaffold
+  commit (signature only).
+- **S3, addresses for the ban commands.** `banaddr`/`bandel` parse with
+  `NET_StringToAdr` (it may resolve names, and it prints on failure),
+  and every printed or saved address is `NET_AdrToString`. E7 extends
+  here: Rust never parses or formats an address. `Lobby::bans` takes a
+  resolver closure, the same pattern as E1. The binder builds it over a
+  new rust-to-c seam, `idt3_c_sv_spell(text, out)` (defined in
+  `sv_ccmds.c`'s product arm, `removed_by = "7.2 Client host and network
+  channel"`, not counted in 7.1). It cannot raise: `Sys_StringToSockaddr`
+  only prints. A print from the resolver comes before the command's own
+  lines, which is where C prints it too. The clientnum form of `banaddr`
+  is in `SV_AddBanToList`, so it stays in M2.4 through
+  `BanFacts::seats`. The kick-based `ban`/`banClient` stay in M3.9b.
+  Quirk: C's `serverBans` keeps stale slots past the count (a rehash line
+  whose address does not read keeps the old slot), so the owned list
+  keeps slots plus a live count.
+- **S4, the answer crosses as spans.** C owns one arena and a span array
+  (`CText`). Rust writes every text NUL-terminated and records
+  `(kind, start, end)`: console lines first, in order, then the act's
+  texts. If the answer does not fit, Rust returns `TOO_SMALL` and C
+  performs nothing. M2.3 sizes the storage above the largest answer (a
+  full `getstatus` plus one complaint per seat) and pins that with a
+  binder unit test.
+- **S5, the M2.2 scaffold is outside the gate.** `tools/sanity.py`
+  requires a complete `check.json` in every `harness/checks/*`, and the
+  loop would select a half-built check. M2.2 moves the files in.
+- **S6, binder stubs keep the Rust ABI.** `tools/gen-rewrite-stats.py
+  --check` (run by sanity) fails on any `extern "C" fn idt3_rs_*` without
+  a `seams.toml` entry. So the scaffold entries are `pub unsafe fn`, and
+  the slice that fills one adds the export, the entry and the guard in the
+  same commit.
+
 ## 3. Slices
 
 Legend: **[F]** frontier-only, **[E]** executor lane. Seam counts are the
@@ -200,7 +289,7 @@ Goal: one Rust owner, `server::Lobby`, holds the flood book, the challenge
 book, the ban list and the rcon console, and answers a whole connectionless
 datagram. C sends what it is told and performs only what needs `client_t`
 or the game VM (the rest of connect), plus rcon execution. Seams go from
-74 to **55**.
+74 to **56** (55 before scaffold S1).
 
 #### M2.1 split (amended 2026-12-23 after the M2.1 escalation, E1–E9)
 
@@ -385,9 +474,10 @@ impl Lobby {
     pub fn new() -> Self;
     pub fn packet(&mut self, clock: Clock, from: &Peer, received: &[u8],
                   facts: &Facts<'_>, draw: &mut impl FnMut() -> i32) -> Answer;
-    pub fn authorize_unreached(&mut self, pending: &Pending, server_time: i32);
-                                    // marks the entry answered; the caller then
-                                    // sends pending.response to the client
+    pub fn authorize_unreached(&mut self, entry: usize, server_time: i32);
+                                    // entry = pending.entry (scaffold S2); marks it
+                                    // answered; the caller then sends
+                                    // pending.response to the client
     pub fn forget(&mut self, peer: Peer);                   // SV_DropClient's challenge_forget
     pub fn clear(&mut self);                                // challenges only (E4)
 }
@@ -467,7 +557,7 @@ check drives it with `standalone = false`.
   as C prints it), and, unless the peer is loopback, `Challenges::admit`
   with its four replies or silences and `Client <entry> connecting with
   <ping> challenge ping`. The result is `Act::Connect`. `forget`.
-- **Touches:** `rust/server/src/{lobby.rs,challenges.rs (only if a
+- **Touches:** `rust/server/src/{lobby.rs (the M2.1b scaffold, §2.6),challenges.rs (only if a
   missing accessor is needed)}`, unit tests.
 - **Acceptance:** B0 green. Tests go through `Lobby::packet` with a
   counting `draw`. A refusal at each gate before the draw makes **zero**
@@ -542,9 +632,12 @@ check drives it with `standalone = false`.
 - **Gate:** delete `harness/checks/{packet-routing,flood-book,remote-console}`
   in the same commit series as their seams (`[gate]` commit). Point
   `docs/coverage.md` at `connectionless`.
-- **Touches:** `engine/code/server/sv_main.c`, `sv_client.c` (product
-  arms only, changes marked `idtech3-wasm:`), `binder/src/{route,flood,challenges,listing,rcon}.rs`
-  → `binder/src/lobby.rs`, `binder/seams.toml`, `docs/coverage.md`.
+- **Touches:** `engine/code/server/sv_main.c`, `sv_client.c`, `sv_init.c`
+  (`SV_Shutdown`), `server.h` (the C mirror of the scaffold's `repr(C)`
+  types) (product arms only, changes marked `idtech3-wasm:`), `binder/src/{route,flood,challenges,listing,rcon}.rs`
+  → `binder/src/lobby.rs` (scaffold, §2.6), `binder/src/lib.rs`,
+  `binder/src/stats.rs` and `engine/code/qcommon/rewrite_stats.h` (both
+  generated), `binder/seams.toml`, `docs/coverage.md`.
 - **Out of scope:** the ban list and ban commands (M2.4), and connect
   seat selection.
 - **Acceptance:** B2 green, and `connectionless --negative-test` green.
@@ -554,10 +647,11 @@ check drives it with `standalone = false`.
 - **Seams deleted (14):** `route`, `question`, `flood`, `flood_book_new`,
   `flood_address`, `challenges_new`, `challenges_clear`, `challenge_issue`,
   `challenge_admit`, `challenge_authorized`, `browser_info`,
-  `browser_status`, `rcon_new`, `rcon`. **Added (2):** `lobby_packet`,
-  `lobby_clear`. **Kept and re-pointed (2):** `challenge_answered`,
-  `challenge_forget`. **Count 74 → 62.** (The amended M2.1 keeps
-  `challenge_answered`; this was 61 before.)
+  `browser_status`, `rcon_new`, `rcon`. **Added (3):** `lobby_new` (S1),
+  `lobby_packet`, `lobby_clear`. **Kept and re-pointed (2):**
+  `challenge_answered`, `challenge_forget` (the pointer argument becomes
+  the lobby). **Count 74 → 63.** (The amended M2.1 keeps
+  `challenge_answered`; S1 adds `lobby_new`.)
 - **Decided:** rcon execution stays C in M2: `Cmd_ExecuteString` with a
   redirect, because it may raise. `SVC_RateLimit*` helpers that other C
   still calls (if any remain) go through the `Lobby` entry. They are not
@@ -576,15 +670,23 @@ check drives it with `standalone = false`.
 - **Gate:** re-root `ban-list`, `ban-file`, `ban-listing` onto `Lobby`
   using the M2.2 pattern (`[gate]` commit). `listbans` gets checked now
   (coverage noted it was unchecked).
-- **Touches:** `engine/code/server/sv_ccmds.c` (product arms),
+- **Interface:** the scaffold (§2.6, S3): `Lobby::bans(order, argv,
+  &BanFacts, resolve) -> Bans` and `Lobby::read_bans(text, resolve)`; C
+  entry `idt3_rs_sv_lobby_bans(lobby, order, argv, argc, facts, file,
+  file_len, out)`, with `order::READ` as the "called again with the bytes"
+  half; resolver import `idt3_c_sv_spell`.
+- **Touches:** `engine/code/server/sv_ccmds.c` (product arms, including
+  `idt3_c_sv_spell`), `sv_client.c` (`SV_IsBanned` goes),
   `rust/server/src/{lobby,bans,banfile}.rs`, `binder/src/bans.rs` →
-  folded into `lobby.rs`, the three checks, `seams.toml`, `coverage.md`.
+  folded into `lobby.rs`, the generated stats files, the three checks,
+  `seams.toml`, `coverage.md`.
 - **Out of scope:** `bannum`/kick-based banning, which needs seats (M3.9b).
 - **Acceptance:** B2 green. The three re-rooted checks pass
   `--negative-test`, with a do-nothing stand-in failing.
 - **Seams deleted (8):** `ban_is_banned`, `ban_judge`, `ban_lift`,
   `ban_nth`, `ban_file_read`, `ban_file_subnet`, `ban_file_line`,
-  `ban_listing`. **Added (1):** `lobby_bans`. **Count 62 → 55.**
+  `ban_listing`. **Added (1):** `lobby_bans` (plus the rust-to-c
+  `idt3_c_sv_spell`, tagged 7.2, not counted here). **Count 63 → 56.**
 
 ---
 
@@ -876,8 +978,9 @@ decisions, and the merge recommendation.
 | M4 | 3 | M4.3 (judgment) | M4.1, M4.2 |
 | **Total** | **22** | **7** | **15** |
 
-**Seam trajectory (7.1 group):** 74 → 74 (M2.1a–2.2) → 62 (M2.3) → 55
-(M2.4) → 55 (M3.1–3.12, product unchanged until the flip) → **0** (M3.13).
+**Seam trajectory (7.1 group):** 74 → 74 (M2.1a–2.2) → 63 (M2.3) → 56
+(M2.4) → 56 (M3.1–3.12, product unchanged until the flip) → **0** (M3.13).
+(Scaffold S1 added `lobby_new`; the M3 slice texts below still say 55.)
 The new crossings at M3.11 (about 25–32, fixed exactly by M3.1) are all of
 the kinds allowed by §2.5 (host entry, a service that cannot raise,
 botlib contract, harness observer), each with a later `removed_by`. The
