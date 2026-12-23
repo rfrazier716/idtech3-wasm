@@ -75,6 +75,7 @@ dependencies = [
 name = "idt3-runtime"
 version = "0.0.0"
 dependencies = [
+ "idt3-formats",
  "idt3-netcode",
  "idt3-vfs",
 ]
@@ -85,6 +86,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-abi",
  "idt3-collision",
+ "idt3-formats",
  "idt3-netcode",
 ]
 

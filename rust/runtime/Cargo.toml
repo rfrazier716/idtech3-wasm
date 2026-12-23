@@ -10,5 +10,6 @@ publish.workspace = true
 name = "runtime"
 
 [dependencies]
+formats = { package = "idt3-formats", path = "../formats" }
 netcode = { package = "idt3-netcode", path = "../netcode" }
 vfs = { package = "idt3-vfs", path = "../vfs" }
