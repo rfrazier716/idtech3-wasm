@@ -4,7 +4,7 @@ Provisional check for how bright stored light is made (`renderergl2/tr_bsp.c`:
 `R_ColorShiftLightingBytes` for lightmap and light grid bytes, `R_ColorShiftLightingFloats` for
 float colours). Answered by `render::Overbright` through `idt3_rs_overbright_*`
 (`binder/src/overbright.rs`); C passes the step (`r_mapOverBrightBits` minus
-`tr.overbrightBits`). The C stays as the reference under `IDT3_C_OVERBRIGHT`.
+`tr.overbrightBits`). The product opts in with `IDT3_RUST_OVERBRIGHT`; without it the C stays as the reference.
 
 The seeded demo's lightmaps are loaded before the first sample and only their rendering is
 observed, so a wrong shift would show only as a vague brightness change; this check sees it.

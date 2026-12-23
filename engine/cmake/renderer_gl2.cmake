@@ -44,6 +44,10 @@ set(RENDERER_GL2_SOURCES
 # as the reference for builds without this (harness/checks).
 set_source_files_properties(${SOURCE_DIR}/renderergl2/tr_main.c
     PROPERTIES COMPILE_DEFINITIONS "IDT3_RUST_FRUSTUM;IDT3_RUST_PROJECTION")
+# idtech3-wasm: the lighting colour shift (overbright) comes from rust/render; tr_bsp.c
+# keeps its C as the reference for builds without this (harness/checks).
+set_source_files_properties(${SOURCE_DIR}/renderergl2/tr_bsp.c
+    PROPERTIES COMPILE_DEFINITIONS IDT3_RUST_OVERBRIGHT)
 
 file(GLOB RENDERER_GL2_SHADER_SOURCES ${SOURCE_DIR}/renderergl2/glsl/*.glsl)
 

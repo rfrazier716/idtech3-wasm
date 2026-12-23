@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Overbright check: rust/render (render::Overbright, through binder/src/overbright.rs)
-against R_ColorShiftLightingBytes and R_ColorShiftLightingFloats of renderergl2/tr_bsp.c (IDT3_C_OVERBRIGHT).
+against R_ColorShiftLightingBytes and R_ColorShiftLightingFloats of renderergl2/tr_bsp.c (without IDT3_RUST_OVERBRIGHT).
 
 Cuts them out of tr_bsp.c, builds them twice (the C reference, and the product's text,
 which asks Rust) with emcc into one module with the Rust library, and compares bit for bit
@@ -35,19 +35,19 @@ def environment():
 
 def extract() -> str:
     src = (CODE / "renderergl2" / "tr_bsp.c").read_text()
-    head = re.search(r"#if defined\( __wasm__ \) && !defined\( IDT3_C_OVERBRIGHT \)[^\n]*\n.*?#endif\n", src, re.S)
+    head = re.search(r"#ifdef IDT3_RUST_OVERBRIGHT[^\n]*\n.*?#endif\n", src, re.S)
     funcs = [re.search(rf"\nstatic\s+void\s+{name}\s*\(.*?\n#endif\n", src, re.S) for name in RENAMED]
     if not head or not all(funcs):
         sys.exit("the colour shift functions were not found in tr_bsp.c")
     text = head.group(0) + "".join(f.group(0) for f in funcs)
-    if text.count("IDT3_C_OVERBRIGHT") < 3:
+    if text.count("IDT3_RUST_OVERBRIGHT") < 3:
         sys.exit("tr_bsp.c does not ask Rust for the colour shift")
 
     def side(prefix: str, reference: bool) -> str:
         names = RENAMED
         defs = "".join(f"#define {n} {prefix}_{n}\n" for n in names)
         undefs = "".join(f"#undef {n}\n" for n in names)
-        flag = ("#define IDT3_C_OVERBRIGHT\n", "#undef IDT3_C_OVERBRIGHT\n") if reference else ("", "")
+        flag = ("", "") if reference else ("#define IDT3_RUST_OVERBRIGHT\n", "#undef IDT3_RUST_OVERBRIGHT\n")
         return flag[0] + defs + text + undefs + flag[1]
 
     return side("c", True) + side("rust", False)

@@ -1,7 +1,7 @@
 /* Lighting colour shift: R_ColorShiftLightingBytes and R_ColorShiftLightingFloats of
    renderergl2/tr_bsp.c against the product's, which ask rust/render (idt3_rs_overbright_*).
-   check.py cuts them out of tr_bsp.c twice into overbright.inc (c_* with IDT3_C_OVERBRIGHT,
-   rust_* without).
+   check.py cuts them out of tr_bsp.c twice into overbright.inc (c_* without IDT3_RUST_OVERBRIGHT,
+   rust_* with).
 
    argv: fault, extra random cases. Bytes: every red value against a spread of green, blue and
    alpha values, for steps -2 to 3 (bit for bit). Floats: a grid and random colours, same steps. */

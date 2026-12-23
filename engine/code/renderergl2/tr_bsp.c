@@ -101,21 +101,17 @@ R_ColorShiftLightingBytes
 
 ===============
 */
-#if defined( IDT3_C_MARKS ) && !defined( IDT3_C_OVERBRIGHT ) // idtech3-wasm
-// The all-C reference module of harness/checks/impact-marks loads worlds through
-// this file without the Rust library.
-#define IDT3_C_OVERBRIGHT
-#endif
-#if defined( __wasm__ ) && !defined( IDT3_C_OVERBRIGHT ) // idtech3-wasm
+#ifdef IDT3_RUST_OVERBRIGHT // idtech3-wasm
 // How bright the stored light is made (lightmaps, light grid) is rust/render's
-// (render::Overbright, binder/src/overbright.rs). The C stays as the reference
-// (IDT3_C_OVERBRIGHT, harness/checks/overbright).
+// (render::Overbright, binder/src/overbright.rs). The product sets IDT3_RUST_OVERBRIGHT
+// (renderer_gl2.cmake); without it (stand-alone harness/checks drivers that include
+// this file) the C below stays as the reference (harness/checks/overbright).
 void idt3_rs_overbright_bytes( const byte *in, byte *out, int shift );
 void idt3_rs_overbright_floats( const float *in, float *out, int shift );
 #endif
 
 static	void R_ColorShiftLightingBytes( byte in[4], byte out[4] ) {
-#if defined( __wasm__ ) && !defined( IDT3_C_OVERBRIGHT ) // idtech3-wasm
+#ifdef IDT3_RUST_OVERBRIGHT // idtech3-wasm
 	idt3_rs_overbright_bytes( in, out, r_mapOverBrightBits->integer - tr.overbrightBits );
 }
 #else
@@ -156,7 +152,7 @@ R_ColorShiftLightingFloats
 */
 static void R_ColorShiftLightingFloats(float in[4], float out[4])
 {
-#if defined( __wasm__ ) && !defined( IDT3_C_OVERBRIGHT ) // idtech3-wasm
+#ifdef IDT3_RUST_OVERBRIGHT // idtech3-wasm
 	idt3_rs_overbright_floats( in, out, r_mapOverBrightBits->integer - tr.overbrightBits );
 }
 #else
