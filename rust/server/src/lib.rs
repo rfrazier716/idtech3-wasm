@@ -18,7 +18,8 @@
 //! seat, what each sequence number reads back) and the challenge book (which
 //! number an address asking to connect is given, whether a connect quoting
 //! it is let in) and the browser answers (what a server list is told about
-//! the server and its players when it asks).
+//! the server and its players when it asks) and pure clients (whether a
+//! client's pk3 report proves it runs what a pure server expects).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -35,6 +36,7 @@ mod liveness;
 mod moves;
 mod outbox;
 mod pacing;
+mod purity;
 mod report;
 mod schedule;
 mod sectors;
@@ -76,6 +78,8 @@ pub use outbox::{KEPT_LENGTH, Outbox, Posted, Stream};
 pub use schedule::{
     CLOCK_LIMIT, Clocks, FALLBACK_FPS, Hold, Pace, RING_LIMIT, Run, Tick, spend, wait as tick_wait,
 };
+
+pub use purity::{Expectation, LOADED_LIMIT, Purity, judge as judge_purity};
 
 pub use pacing::{Client, Line, Turn, UDP_IP4_HEADER, UDP_IP6_HEADER};
 

@@ -1420,6 +1420,7 @@ This routine would be a bit simpler with a goto but i abstained
 
 =================
 */
+#ifdef IDT3_C_PURITY // idtech3-wasm: reference only
 static void SV_VerifyPaks_f( client_t *cl ) {
 	int nChkSum1, nChkSum2, nClientPaks, nServerPaks, i, j, nCurArg;
 	int nClientChkSum[1024];
@@ -1571,6 +1572,45 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 		}
 	}
 }
+#else // idtech3-wasm: the cp report is judged by rust/server (server::judge_purity, binder/src/purity.rs)
+int idt3_rs_sv_purity( const char *const *words, int count, int inPaks, int cgame, int ui,
+		const char *loaded, int feed, int feedServerId );
+
+static void SV_VerifyPaks_f( client_t *cl ) {
+	const char *words[MAX_STRING_TOKENS];
+	int cgame = 0, ui = 0, inPaks, count, i;
+
+	if ( sv_pure->integer == 0 ) {
+		return;
+	}
+	inPaks = FS_FileIsInPAK( "vm/cgame.qvm", &cgame ) == 1
+		&& FS_FileIsInPAK( "vm/ui.qvm", &ui ) == 1;
+	count = Cmd_Argc() - 1;
+	for ( i = 0; i < count; i++ ) {
+		words[i] = Cmd_Argv( i + 1 );
+	}
+	switch ( idt3_rs_sv_purity( words, count, inPaks, cgame, ui, FS_LoadedPakPureChecksums(),
+			sv.checksumFeed, sv.checksumFeedServerId ) ) {
+	case 0:
+		Com_DPrintf( "ignoring outdated cp command from client %s\n", cl->name );
+		return;
+	case 1:
+		cl->gotCP = qtrue;
+		cl->pureAuthentic = 1;
+		return;
+	default:
+		cl->gotCP = qtrue;
+		cl->pureAuthentic = 0;
+		cl->lastSnapshotTime = 0;
+		cl->state = CS_ACTIVE;
+		SV_SendClientSnapshot( cl );
+		SV_DropClient( cl, "Unpure Client. "
+			"You may need to enable in-game downloads "
+			"to connect to this server (set "
+			"cl_allowDownload 1)" );
+	}
+}
+#endif
 
 /*
 =================
