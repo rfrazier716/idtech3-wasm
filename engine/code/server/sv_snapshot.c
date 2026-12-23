@@ -290,12 +290,20 @@ SV_UpdateServerCommandsToClient
 */
 void SV_UpdateServerCommandsToClient( client_t *client, msg_t *msg ) {
 	int		i;
+#ifndef IDT3_C_OUTBOX
+	char	text[MAX_STRING_CHARS]; // idtech3-wasm
+#endif
 
 	// write any unacknowledged serverCommands
 	for ( i = client->reliableAcknowledge + 1 ; i <= client->reliableSequence ; i++ ) {
 		MSG_WriteByte( msg, svc_serverCommand );
 		MSG_WriteLong( msg, i );
+#ifdef IDT3_C_OUTBOX // idtech3-wasm: reference only
 		MSG_WriteString( msg, client->reliableCommands[ i & (MAX_RELIABLE_COMMANDS-1) ] );
+#else // idtech3-wasm: the texts are rust/server's
+		SV_ReliableCommand( client, i, text, sizeof( text ) );
+		MSG_WriteString( msg, text );
+#endif
 	}
 	client->reliableSent = client->reliableSequence;
 }

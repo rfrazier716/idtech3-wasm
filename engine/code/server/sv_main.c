@@ -141,6 +141,7 @@ The given command will be transmitted to the client, and is guaranteed to
 not have future snapshot_t executed before it is executed
 ======================
 */
+#ifdef IDT3_C_OUTBOX // idtech3-wasm: reference only
 void SV_AddServerCommand( client_t *client, const char *cmd ) {
 	int		index, i;
 
@@ -177,6 +178,43 @@ void SV_AddServerCommand( client_t *client, const char *cmd ) {
 	index = client->reliableSequence & ( MAX_RELIABLE_COMMANDS - 1 );
 	Q_strncpyz( client->reliableCommands[ index ], cmd, sizeof( client->reliableCommands[ index ] ) );
 }
+#else // idtech3-wasm: what is kept, and when the window overflows, is rust/server's (server::Outbox, binder/src/outbox.rs)
+int idt3_rs_sv_outbox_post( void *outbox, int slot, int primed, int *sequence,
+	int acknowledged, int gamestateLost, const char *text );
+void *idt3_rs_sv_outbox_new( void );
+
+void *SV_Outbox( void ) {
+	static void *outbox;
+
+	if ( !outbox ) {
+		outbox = idt3_rs_sv_outbox_new();
+	}
+	return outbox;
+}
+
+void SV_ReliableCommand( const client_t *client, int sequence, char *buf, int size ) {
+	idt3_rs_sv_outbox_read( SV_Outbox(), client - svs.clients, sequence, buf, size );
+}
+
+void SV_AddServerCommand( client_t *client, const char *cmd ) {
+	char	text[MAX_STRING_CHARS];
+	int		i;
+
+	if ( idt3_rs_sv_outbox_post( SV_Outbox(), client - svs.clients, client->state >= CS_PRIMED,
+			&client->reliableSequence, client->reliableAcknowledge,
+			client->gamestateMessageNum == -1, cmd ) != 2 ) {
+		return;
+	}
+
+	Com_Printf( "===== pending server commands =====\n" );
+	for ( i = client->reliableAcknowledge + 1 ; i <= client->reliableSequence ; i++ ) {
+		SV_ReliableCommand( client, i, text, sizeof( text ) );
+		Com_Printf( "cmd %5d: %s\n", i, text );
+	}
+	Com_Printf( "cmd %5d: %s\n", i, cmd );
+	SV_DropClient( client, "Server command overflow" );
+}
+#endif
 
 
 /*

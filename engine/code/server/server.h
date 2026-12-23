@@ -136,7 +136,9 @@ typedef struct client_s {
 	clientState_t	state;
 	char			userinfo[MAX_INFO_STRING];		// name, etc
 
+#ifdef IDT3_C_OUTBOX // idtech3-wasm: reference only; the texts are rust/server's (SV_ReliableCommand)
 	char			reliableCommands[MAX_RELIABLE_COMMANDS][MAX_STRING_CHARS];
+#endif
 	int				reliableSequence;		// last added reliable message, not necessarily sent or acknowledged yet
 	int				reliableAcknowledge;	// last acknowledged reliable message
 	int				reliableSent;			// last sent reliable message, not necessarily acknowledged yet
@@ -403,6 +405,13 @@ void SV_Heartbeat_f( void );
 // sv_snapshot.c
 //
 void SV_AddServerCommand( client_t *client, const char *cmd );
+#ifndef IDT3_C_OUTBOX
+// idtech3-wasm: the reliable command texts are rust/server's (server::Outbox, binder/src/outbox.rs)
+void *SV_Outbox( void );
+void idt3_rs_sv_outbox_clear( void *outbox, int slot );
+int idt3_rs_sv_outbox_read( const void *outbox, int slot, int sequence, char *buf, int size );
+void SV_ReliableCommand( const client_t *client, int sequence, char *buf, int size );
+#endif
 void SV_UpdateServerCommandsToClient( client_t *client, msg_t *msg );
 void SV_WriteFrameToClient (client_t *client, msg_t *msg);
 void SV_SendMessageToClient( msg_t *msg, client_t *client );

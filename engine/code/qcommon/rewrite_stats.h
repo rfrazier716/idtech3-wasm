@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 239
+#define REWRITE_SEAM_COUNT 243
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -245,6 +245,10 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_hold",
 	"idt3_rs_sv_tick_wait",
 	"idt3_rs_sv_userinfo",
+	"idt3_rs_sv_outbox_new",
+	"idt3_rs_sv_outbox_clear",
+	"idt3_rs_sv_outbox_post",
+	"idt3_rs_sv_outbox_read",
 };
 
 #endif
