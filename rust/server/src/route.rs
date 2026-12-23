@@ -97,6 +97,11 @@ pub fn route(packet: &[u8], from: &Peer, seats: &[Occupancy]) -> Route {
 
 /// Whether a connectionless packet's text is Huffman compressed. `buffer`
 /// is the whole receive buffer, not only the bytes received.
+///
+/// Given only the bytes received (what [`crate::Lobby::packet`] takes), the
+/// answer is the same: the stock decompression is a no-op at thirteen bytes
+/// or fewer, so a shorter datagram never reads the stale bytes past its end
+/// (E5, `Huff_Decompress` at `huffman.c:352`).
 pub fn squeezed(buffer: &[u8]) -> bool {
     buffer.get(4..11) == Some(b"connect")
 }

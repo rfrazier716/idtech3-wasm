@@ -1,0 +1,1100 @@
+//! The connectionless lobby: one owner for what a connectionless datagram
+//! asks of the server. The flood book, the outbound bucket, the challenge
+//! book and the remote console live here, and a whole datagram is answered
+//! by [`Lobby::packet`]: game traffic is routed to its seat, and a
+//! connectionless question is answered with the lines the console prints and
+//! the action the host performs.
+//!
+//! The rules, as the stock server keeps them (`SV_PacketEvent`,
+//! `SV_ConnectionlessPacket`, `SVC_Status`, `SVC_Info` and
+//! `SVC_RemoteCommand` in `sv_main.c` are the reference):
+//!
+//! - game traffic is routed as [`crate::route`] says; a seat's port is taken
+//!   over when it differs, and complaints about kinds without a network are
+//!   printed when the traffic is dropped;
+//! - a connectionless question prints the developer line `SV packet <from>
+//!   : <word>` first, whatever the word, then is answered by its word;
+//! - `getstatus` and `getinfo` are silent in single player, then charged to
+//!   the address's bucket (10 per second) and to the outbound bucket (10 per
+//!   100 ms), in that order, and answered only with a challenge of at most
+//!   128 bytes;
+//! - `rcon` is charged to the address's bucket, then judged by
+//!   [`RemoteConsole`]: its line is printed, and its reply or its command is
+//!   what the host does next;
+//! - `disconnect` is ignored, and any other word is a bad packet.
+//!
+//! Until M2.1b, `getchallenge`, `connect` and `ipAuthorize` are answered by
+//! a stand-in that prints the question's line and drops the packet.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use formats::words::Tokens;
+use netcode::{Framing, Reader, TextEnd, packet};
+
+use crate::bans::Ban;
+use crate::challenges::{Challenges, Peer, kind as peer_kind};
+use crate::flood::{Asker, AskerFamily, Bucket, FloodBook};
+use crate::listing::{self, Sitter};
+use crate::rcon::{Rcon, RemoteConsole};
+use crate::route::{self, Occupancy, Question, Route};
+
+/// `MAX_MSGLEN`: the receive buffer's size, which bounds what a squeezed
+/// packet decodes to.
+const RECEIVE_LIMIT: usize = 16384;
+/// Bytes a squeezed packet keeps as they came: the marker and `connect `.
+const RAW_HEAD: usize = 12;
+/// Longest text line read from a packet (`MAX_STRING_CHARS` less one).
+const LINE_LIMIT: usize = 1023;
+/// Requests an address may make per period (`SVC_RateLimitAddress`).
+const ADDRESS_BURST: i32 = 10;
+const ADDRESS_PERIOD: i32 = 1000;
+/// Answers every address together may give per period (`outboundLeakyBucket`).
+const OUTBOUND_BURST: i32 = 10;
+const OUTBOUND_PERIOD: i32 = 100;
+
+/// The server's connectionless state.
+#[derive(Clone, Debug)]
+pub struct Lobby {
+    flood: FloodBook,
+    /// C's `outboundLeakyBucket`: charged by getinfo, getstatus and
+    /// getchallenge, never by rcon or connect.
+    outbound: Bucket,
+    challenges: Challenges,
+    rcon: RemoteConsole,
+}
+
+impl Default for Lobby {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The clock as one packet sees it: read once, and the server's own time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clock {
+    /// `Sys_Milliseconds()`.
+    pub ms: i32,
+    /// `svs.time`.
+    pub server_time: i32,
+}
+
+/// A seat as the lobby needs it.
+#[derive(Clone, Copy, Debug)]
+pub struct Seat<'a> {
+    /// The seat is not free (`state != CS_FREE`).
+    pub in_use: bool,
+    pub peer: Peer,
+    pub qport: i32,
+    /// `cl->lastConnectTime` (E3).
+    pub last_connect_time: i32,
+    /// What a browser sees of the seat.
+    pub sitter: Sitter<'a>,
+}
+
+/// What a getchallenge needs of the authorize server (E1, E6b).
+#[derive(Clone, Copy, Debug)]
+pub struct Authorize<'a> {
+    /// `com_standalone->integer != 0`.
+    pub standalone: bool,
+    /// `svs.authorizeAddress`; `None` while it is not resolved.
+    pub server: Option<Peer>,
+    /// `fs_game`, or the base game when empty.
+    pub game: &'a [u8],
+    /// `sv_strictAuth->string`.
+    pub strict: &'a [u8],
+}
+
+/// Everything a packet is judged against, as plain values.
+#[derive(Clone, Debug)]
+pub struct Facts<'a> {
+    /// `sv_maxclients` seats, in seat order.
+    pub seats: &'a [Seat<'a>],
+    /// What the browser answers describe (E6a).
+    pub browser: listing::Facts<'a>,
+    /// `Cvar_InfoString(CVAR_SERVERINFO)`.
+    pub serverinfo: &'a [u8],
+    /// `g_gametype == GT_SINGLE_PLAYER || ui_singlePlayerActive`.
+    pub single_player: bool,
+    /// `sv_rconPassword->string`.
+    pub rcon_password: &'a [u8],
+    /// `sv_minPing` and `sv_maxPing` (`->value`).
+    pub min_ping: f32,
+    pub max_ping: f32,
+    /// `sv_reconnectlimit->integer` (E3).
+    pub reconnect_limit: i32,
+    /// `com_legacyprotocol`; zero without LEGACY_PROTOCOL.
+    pub legacy_protocol: i32,
+    /// `NET_AdrToString(from)`, which C prints (E7).
+    pub from_text: &'a [u8],
+    /// `Sys_IsLANAddress(from)`, computed by the host (E6b).
+    pub from_lan: bool,
+    /// `None` in a STANDALONE build, where `ipAuthorize` is not a question.
+    pub authorize: Option<Authorize<'a>>,
+    /// The ban list until M2.4 moves it into the lobby.
+    pub bans: &'a [Ban],
+}
+
+/// One line the console prints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// `Com_DPrintf` (shown only in developer builds) rather than `Com_Printf`.
+    pub developer: bool,
+    /// The text, newline included.
+    pub text: Vec<u8>,
+}
+
+impl Line {
+    fn note(text: Vec<u8>) -> Self {
+        Line {
+            developer: false,
+            text,
+        }
+    }
+
+    fn developer(text: Vec<u8>) -> Self {
+        Line {
+            developer: true,
+            text,
+        }
+    }
+}
+
+/// The console lines of one packet, in order, then the action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub console: Vec<Line>,
+    pub act: Act,
+}
+
+/// What the host does once the lines are printed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Nothing more.
+    Drop,
+    /// Game traffic for this seat; `new_port` is the port the seat takes.
+    Game { seat: usize, new_port: Option<u16> },
+    /// Send each payload to `to` as an out-of-band packet.
+    Reply { to: Peer, oob: Vec<Vec<u8>> },
+    /// What `SV_DirectConnect` continues with.
+    Connect(Connect),
+    /// Run `command` with output redirected to the rcon sender.
+    Rcon { command: Vec<u8> },
+    /// Ask the authorize server; the host does what [`Pending`] says.
+    Authorize(Pending),
+}
+
+/// The client a connect packet describes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Connect {
+    /// `argv(1)` cut as `Q_strncpyz(MAX_INFO_STRING)`, with `ip` set.
+    pub userinfo: Vec<u8>,
+    pub qport: i32,
+    pub challenge: i32,
+    /// The legacy protocol matched.
+    pub compat: bool,
+}
+
+/// A getchallenge that needs the authorize server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pending {
+    /// The challenge entry the answer goes to.
+    pub entry: usize,
+    pub number: i32,
+    /// The client's own challenge.
+    pub theirs: i32,
+    /// Waited longer than `AUTHORIZE_TIMEOUT` (5000 ms).
+    pub timed_out: bool,
+    /// `getIpAuthorize ...` for the authorize server.
+    pub ask: Vec<u8>,
+    /// `challengeResponse ...`, for the fallback.
+    pub response: Vec<u8>,
+}
+
+/// The console line C prints for each seat a no-network sender is compared
+/// with (E2).
+const COMPLAINT: &[u8] = b"NET_CompareBaseAdr: bad address type\n";
+/// The console line for a translated port.
+const FIX_UP: &[u8] = b"SV_PacketEvent: fixing up a translated port\n";
+
+impl Lobby {
+    pub fn new() -> Self {
+        Self {
+            flood: FloodBook::new(),
+            outbound: Bucket::default(),
+            challenges: Challenges::new(),
+            rcon: RemoteConsole::new(),
+        }
+    }
+
+    /// Answers one datagram from `from`. `received` is the bytes received and
+    /// nothing more. `draw` is the server's `rand()`, which getchallenge
+    /// calls twice once it has passed every gate (M2.1b).
+    pub fn packet(
+        &mut self,
+        clock: Clock,
+        from: &Peer,
+        received: &[u8],
+        facts: &Facts<'_>,
+        _draw: &mut impl FnMut() -> i32,
+    ) -> Answer {
+        let occupancy: Vec<Occupancy> = facts
+            .seats
+            .iter()
+            .map(|s| Occupancy {
+                in_use: s.in_use,
+                peer: s.peer,
+                qport: s.qport,
+            })
+            .collect();
+        match route::route(received, from, &occupancy) {
+            Route::Question => self.question(clock, from, received, facts),
+            Route::Seat { seat, new_port } => Answer {
+                console: new_port
+                    .map(|_| Line::note(FIX_UP.to_vec()))
+                    .into_iter()
+                    .collect(),
+                act: Act::Game { seat, new_port },
+            },
+            Route::Nobody { complaints } => Answer {
+                console: (0..complaints)
+                    .map(|_| Line::note(COMPLAINT.to_vec()))
+                    .collect(),
+                act: Act::Drop,
+            },
+        }
+    }
+
+    /// `SV_ConnectionlessPacket`: the question's line, then its answer.
+    fn question(
+        &mut self,
+        clock: Clock,
+        from: &Peer,
+        received: &[u8],
+        facts: &Facts<'_>,
+    ) -> Answer {
+        let line = string_line(&decoded(received));
+        let mut words = Tokens::default();
+        words.split(&line, false);
+        let word = words.arg(0).to_vec();
+
+        let mut console = vec![Line::developer(join(&[
+            b"SV packet ",
+            facts.from_text,
+            b" : ",
+            &word,
+            b"\n",
+        ]))];
+        let (more, act) = match route::question(&word, facts.authorize.is_some()) {
+            Question::Status => self.browse_status(clock, from, facts, words.arg(1)),
+            Question::Info => self.browse_info(clock, from, facts, words.arg(1)),
+            Question::Rcon => self.remote(clock, from, facts, &words),
+            Question::Bad => (
+                vec![Line::developer(join(&[
+                    b"bad connectionless packet from ",
+                    facts.from_text,
+                    b":\n",
+                    &line,
+                    b"\n",
+                ]))],
+                Act::Drop,
+            ),
+            // M2.1b replaces these three: getchallenge (E1 draws, the
+            // authorize server, the number) and connect (judgment, E3).
+            Question::Challenge | Question::Connect | Question::Authorize => {
+                (Vec::new(), Act::Drop)
+            }
+            Question::Goodbye => (Vec::new(), Act::Drop),
+        };
+        console.extend(more);
+        Answer { console, act }
+    }
+
+    /// `SV_BrowserMayAsk`: silence in single player; otherwise the address
+    /// bucket, then the outbound bucket. `Err` carries what the refusal
+    /// prints.
+    fn may_ask(
+        &mut self,
+        clock: Clock,
+        from: &Peer,
+        facts: &Facts<'_>,
+        what: &[u8],
+    ) -> Result<(), Vec<Line>> {
+        if facts.single_player {
+            return Err(Vec::new());
+        }
+        if self.flood.refuses(
+            &asker(from),
+            clock.ms,
+            clock.ms,
+            ADDRESS_BURST,
+            ADDRESS_PERIOD,
+        ) {
+            return Err(vec![Line::developer(join(&[
+                what,
+                b": rate limit from ",
+                facts.from_text,
+                b" exceeded, dropping request\n",
+            ]))]);
+        }
+        if self
+            .outbound
+            .refuses(clock.ms, OUTBOUND_BURST, OUTBOUND_PERIOD)
+        {
+            return Err(vec![Line::developer(join(&[
+                what,
+                b": rate limit exceeded, dropping request\n",
+            ]))]);
+        }
+        Ok(())
+    }
+
+    /// `SVC_Status`.
+    fn browse_status(
+        &mut self,
+        clock: Clock,
+        from: &Peer,
+        facts: &Facts<'_>,
+        challenge: &[u8],
+    ) -> (Vec<Line>, Act) {
+        match self.may_ask(clock, from, facts, b"SVC_Status") {
+            Err(lines) => (lines, Act::Drop),
+            Ok(()) => match listing::answer_getstatus(challenge, facts.serverinfo, &sitters(facts))
+            {
+                Some(answer) => answered(from, answer),
+                None => (Vec::new(), Act::Drop),
+            },
+        }
+    }
+
+    /// `SVC_Info`.
+    fn browse_info(
+        &mut self,
+        clock: Clock,
+        from: &Peer,
+        facts: &Facts<'_>,
+        challenge: &[u8],
+    ) -> (Vec<Line>, Act) {
+        match self.may_ask(clock, from, facts, b"SVC_Info") {
+            Err(lines) => (lines, Act::Drop),
+            Ok(()) => match listing::answer_getinfo(challenge, &facts.browser, &sitters(facts)) {
+                Some(answer) => answered(from, answer),
+                None => (Vec::new(), Act::Drop),
+            },
+        }
+    }
+
+    /// `SVC_RemoteCommand`.
+    fn remote(
+        &mut self,
+        clock: Clock,
+        from: &Peer,
+        facts: &Facts<'_>,
+        words: &Tokens,
+    ) -> (Vec<Line>, Act) {
+        if self.flood.refuses(
+            &asker(from),
+            clock.ms,
+            clock.ms,
+            ADDRESS_BURST,
+            ADDRESS_PERIOD,
+        ) {
+            return (
+                vec![Line::developer(join(&[
+                    b"SVC_RemoteCommand: rate limit from ",
+                    facts.from_text,
+                    b" exceeded, dropping request\n",
+                ]))],
+                Act::Drop,
+            );
+        }
+        let verdict = self
+            .rcon
+            .judge(words.line(), words.arg(1), facts.rcon_password, clock.ms);
+        let (label, act) = match verdict {
+            Rcon::Dropped => {
+                return (
+                    vec![Line::developer(
+                        b"SVC_RemoteCommand: rate limit exceeded, dropping request\n".to_vec(),
+                    )],
+                    Act::Drop,
+                );
+            }
+            Rcon::Obey(command) => (
+                &b"Rcon from "[..],
+                Act::Rcon {
+                    command: command.to_vec(),
+                },
+            ),
+            Rcon::Unset => (
+                &b"Bad rcon from "[..],
+                redirect(from, b"print\nNo rconpassword set on the server.\n"),
+            ),
+            Rcon::Refused => (
+                &b"Bad rcon from "[..],
+                redirect(from, b"print\nBad rconpassword.\n"),
+            ),
+        };
+        let printed = join(&[label, facts.from_text, b": ", &words.args_from(2), b"\n"]);
+        (vec![Line::note(printed)], act)
+    }
+
+    /// Forgets a stale challenge book entry for `peer` (`SV_DropClient`).
+    pub fn forget(&mut self, peer: Peer) {
+        self.challenges.forget(peer);
+    }
+
+    /// Forgets the challenges, as a server shutdown does. The flood buckets
+    /// survive it (E4).
+    pub fn clear(&mut self) {
+        self.challenges.clear();
+    }
+
+    /// Marks a challenge whose authorize server could not be reached as
+    /// answered at `server_time`. The caller then sends `pending.response`.
+    pub fn authorize_unreached(&mut self, pending: &Pending, server_time: i32) {
+        self.challenges.answered(pending.entry, server_time);
+    }
+}
+
+/// The answer a browser request is given: its console notes, then the reply.
+fn answered(to: &Peer, answer: listing::Answer) -> (Vec<Line>, Act) {
+    let console = answer
+        .notes
+        .split_inclusive(|&c| c == b'\n')
+        .map(|line| Line::note(line.to_vec()))
+        .collect();
+    (console, redirect_to(to, answer.text))
+}
+
+/// A reply of one out-of-band payload to `to`.
+fn redirect(to: &Peer, payload: &[u8]) -> Act {
+    redirect_to(to, payload.to_vec())
+}
+
+fn redirect_to(to: &Peer, payload: Vec<u8>) -> Act {
+    Act::Reply {
+        to: *to,
+        oob: vec![payload],
+    }
+}
+
+/// The address a flood bucket is kept for (`SVC_BucketForAddress`): IPv4 and
+/// IPv6 askers are found again by their address; a failed lookup is never
+/// filed; loopback, bots and broadcast each take a bucket of their own.
+fn asker(peer: &Peer) -> Asker {
+    let family = match peer.kind {
+        0 => AskerFamily::Unknown,
+        peer_kind::IP => AskerFamily::V4,
+        peer_kind::IP6 => AskerFamily::V6,
+        _ => AskerFamily::Unnamed,
+    };
+    let mut v4 = [0; 4];
+    v4.copy_from_slice(&peer.address[..4]);
+    Asker {
+        family,
+        v4,
+        v6: peer.address,
+    }
+}
+
+fn sitters<'a>(facts: &Facts<'a>) -> Vec<Sitter<'a>> {
+    facts.seats.iter().map(|s| s.sitter).collect()
+}
+
+/// The datagram as the stock server reads it: a squeezed `connect` is
+/// decompressed past its first twelve bytes (`Huff_Decompress(msg, 12)`).
+/// Nothing shorter than thirteen bytes is ever decompressed, so the bytes
+/// past a short datagram never take part (E5).
+fn decoded(received: &[u8]) -> Vec<u8> {
+    if received.len() > RAW_HEAD && route::squeezed(received) {
+        let mut text = received[..RAW_HEAD].to_vec();
+        text.extend(packet::unpack(
+            &received[RAW_HEAD..],
+            RECEIVE_LIMIT - RAW_HEAD,
+        ));
+        text
+    } else {
+        received.to_vec()
+    }
+}
+
+/// `MSG_ReadStringLine` after the marker: text up to a newline, a zero or the
+/// end, at most 1023 bytes, with `%` and bytes above 127 made `.`.
+fn string_line(text: &[u8]) -> Vec<u8> {
+    let mut reader = Reader {
+        data: text,
+        framing: Framing::Plain,
+        bit: 0,
+        position: 0,
+    };
+    let _ = reader.long();
+    reader.text(TextEnd::Newline).take(LINE_LIMIT).collect()
+}
+
+/// Concatenates byte strings.
+fn join(parts: &[&[u8]]) -> Vec<u8> {
+    parts.concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CLOCK: i32 = 1000;
+
+    fn peer(last: u8, port: u16) -> Peer {
+        let mut address = [0; 16];
+        address[..4].copy_from_slice(&[10, 0, 0, last]);
+        Peer {
+            kind: peer_kind::IP,
+            address,
+            port,
+            scope: 0,
+        }
+    }
+
+    /// The peer whose text `facts` gives.
+    fn me() -> Peer {
+        peer(5, 4000)
+    }
+
+    fn bot() -> Peer {
+        Peer {
+            kind: 1,
+            ..Peer::default()
+        }
+    }
+
+    fn seat(peer: Peer, qport: i32) -> Seat<'static> {
+        Seat {
+            in_use: true,
+            peer,
+            qport,
+            last_connect_time: 0,
+            sitter: Sitter::default(),
+        }
+    }
+
+    fn facts<'a>(seats: &'a [Seat<'a>]) -> Facts<'a> {
+        Facts {
+            seats,
+            browser: listing::Facts {
+                gamename: b"Quake3Arena",
+                protocol: 71,
+                hostname: b"noname",
+                mapname: b"aggressor",
+                private_seats: 0,
+                gametype: 0,
+                pure: 1,
+                needpass: 0,
+                voice: b"",
+                min_ping: 0,
+                max_ping: 0,
+                game: b"",
+            },
+            serverinfo: b"\\sv_hostname\\noname",
+            single_player: false,
+            rcon_password: b"",
+            min_ping: 0.0,
+            max_ping: 0.0,
+            reconnect_limit: 0,
+            legacy_protocol: 0,
+            from_text: b"10.0.0.5:4000",
+            from_lan: false,
+            authorize: None,
+            bans: &[],
+        }
+    }
+
+    /// A datagram: the marker and `text`.
+    fn oob(text: &[u8]) -> Vec<u8> {
+        [&[0xff; 4][..], text].concat()
+    }
+
+    fn send(lobby: &mut Lobby, ms: i32, from: &Peer, datagram: &[u8], facts: &Facts<'_>) -> Answer {
+        lobby.packet(
+            Clock {
+                ms,
+                server_time: ms,
+            },
+            from,
+            datagram,
+            facts,
+            &mut || 0,
+        )
+    }
+
+    fn dev(text: &[u8]) -> Line {
+        Line {
+            developer: true,
+            text: text.to_vec(),
+        }
+    }
+
+    fn note(text: &[u8]) -> Line {
+        Line {
+            developer: false,
+            text: text.to_vec(),
+        }
+    }
+
+    fn sv_packet(word: &[u8]) -> Line {
+        dev(&[&b"SV packet 10.0.0.5:4000 : "[..], word, b"\n"].concat())
+    }
+
+    fn reply(to: Peer, payload: &[u8]) -> Act {
+        Act::Reply {
+            to,
+            oob: vec![payload.to_vec()],
+        }
+    }
+
+    #[test]
+    fn game_traffic_goes_to_its_seat_and_a_translated_port_is_taken() {
+        let mut lobby = Lobby::new();
+        let seats = [seat(me(), 7), seat(me(), 8)];
+        let f = facts(&seats);
+        let moved = peer(5, 4001);
+        let answer = send(&mut lobby, CLOCK, &moved, &[1, 0, 0, 0, 8, 0, 9, 9], &f);
+        assert_eq!(
+            answer,
+            Answer {
+                console: vec![note(b"SV_PacketEvent: fixing up a translated port\n")],
+                act: Act::Game {
+                    seat: 1,
+                    new_port: Some(4001),
+                },
+            }
+        );
+        let same = send(&mut lobby, CLOCK, &me(), &[1, 0, 0, 0, 7, 0], &f);
+        assert_eq!(
+            same,
+            Answer {
+                console: vec![],
+                act: Act::Game {
+                    seat: 0,
+                    new_port: None,
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn unclaimed_game_traffic_is_dropped_quietly_and_a_truncated_one_is_too() {
+        let mut lobby = Lobby::new();
+        let seats = [seat(me(), 7)];
+        let f = facts(&seats);
+        let nobody = send(&mut lobby, CLOCK, &me(), &[1, 0, 0, 0, 9, 0], &f);
+        assert_eq!(
+            nobody,
+            Answer {
+                console: vec![],
+                act: Act::Drop
+            }
+        );
+        let short = send(&mut lobby, CLOCK, &me(), &[1, 2, 3], &f);
+        assert_eq!(
+            short,
+            Answer {
+                console: vec![],
+                act: Act::Drop
+            }
+        );
+    }
+
+    #[test]
+    fn bot_sender_complains_once_per_bot_seat_and_is_dropped() {
+        let mut lobby = Lobby::new();
+        let seats = [seat(bot(), 0xffff), seat(me(), 1), seat(bot(), 0xffff)];
+        let f = facts(&seats);
+        let answer = send(&mut lobby, CLOCK, &bot(), &[1, 2, 3, 4, 5, 6], &f);
+        assert_eq!(
+            answer,
+            Answer {
+                console: vec![
+                    note(b"NET_CompareBaseAdr: bad address type\n"),
+                    note(b"NET_CompareBaseAdr: bad address type\n"),
+                ],
+                act: Act::Drop,
+            }
+        );
+    }
+
+    #[test]
+    fn unknown_word_and_empty_question_print_their_lines_and_drop() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        let unknown = send(&mut lobby, CLOCK, &me(), &oob(b"foo bar"), &f);
+        assert_eq!(
+            unknown,
+            Answer {
+                console: vec![
+                    sv_packet(b"foo"),
+                    dev(b"bad connectionless packet from 10.0.0.5:4000:\nfoo bar\n"),
+                ],
+                act: Act::Drop,
+            }
+        );
+        let empty = send(&mut lobby, CLOCK, &me(), &[0xff; 4], &f);
+        assert_eq!(
+            empty.console,
+            vec![
+                sv_packet(b""),
+                dev(b"bad connectionless packet from 10.0.0.5:4000:\n\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn bad_words_are_made_printable_and_cut_at_the_newline() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        let answer = send(&mut lobby, CLOCK, &me(), &oob(b"o%o\xe9x\nrest"), &f);
+        assert_eq!(
+            answer.console[1],
+            dev(b"bad connectionless packet from 10.0.0.5:4000:\no.o.x\n")
+        );
+    }
+
+    #[test]
+    fn a_long_bad_line_is_cut_to_1023_bytes() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        let mut text = b"x".repeat(2000);
+        text.push(b'\n');
+        let answer = send(&mut lobby, CLOCK, &me(), &oob(&text), &f);
+        // The word is the whole line, cut the same way: 1023 x's.
+        let expected = [
+            &b"bad connectionless packet from 10.0.0.5:4000:\n"[..],
+            &b"x".repeat(1023),
+            b"\n",
+        ]
+        .concat();
+        assert_eq!(answer.console[1], dev(&expected));
+    }
+
+    #[test]
+    fn squeezed_connect_is_decompressed_before_it_is_read() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        let mut datagram = b"\xff\xff\xff\xffconnect ".to_vec();
+        datagram.extend(packet::pack(b"\"\\name\\Ryan\\rate\\25000\"\n"));
+        let answer = send(&mut lobby, CLOCK, &me(), &datagram, &f);
+        // M2.1b: connect judgment. Until then the packet is printed and dropped.
+        assert_eq!(
+            answer,
+            Answer {
+                console: vec![sv_packet(b"connect")],
+                act: Act::Drop,
+            }
+        );
+    }
+
+    #[test]
+    fn ten_bytes_of_connect_are_not_squeezed_and_read_as_plain_text() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        let answer = send(&mut lobby, CLOCK, &me(), b"\xff\xff\xff\xffconnec", &f);
+        assert_eq!(
+            answer.console,
+            vec![
+                sv_packet(b"connec"),
+                dev(b"bad connectionless packet from 10.0.0.5:4000:\nconnec\n"),
+            ]
+        );
+        assert_eq!(answer.act, Act::Drop);
+    }
+
+    #[test]
+    fn getinfo_is_answered_with_the_challenge_echoed() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        let answer = send(&mut lobby, CLOCK, &me(), &oob(b"getinfo abc"), &f);
+        let text = listing::answer_getinfo(b"abc", &f.browser, &[])
+            .unwrap()
+            .text;
+        assert!(text.starts_with(b"infoResponse\n"));
+        assert!(text.ends_with(b"\\challenge\\abc"));
+        assert_eq!(answer.console, vec![sv_packet(b"getinfo")]);
+        assert_eq!(answer.act, reply(me(), &text));
+    }
+
+    #[test]
+    fn getstatus_lists_the_players_and_echoes_the_challenge() {
+        let mut lobby = Lobby::new();
+        let mut sitting = seat(me(), 7);
+        sitting.sitter = Sitter {
+            present: true,
+            bot: false,
+            score: 3,
+            ping: 40,
+            name: b"Ryan",
+        };
+        let seats = [sitting];
+        let f = facts(&seats);
+        let answer = send(&mut lobby, CLOCK, &me(), &oob(b"getstatus xyz"), &f);
+        let Act::Reply { oob: payloads, .. } = &answer.act else {
+            panic!("expected a reply, got {:?}", answer.act);
+        };
+        let text = &payloads[0];
+        assert!(text.starts_with(b"statusResponse\n"));
+        let sitters = [Sitter {
+            present: true,
+            bot: false,
+            score: 3,
+            ping: 40,
+            name: b"Ryan",
+        }];
+        let direct = listing::answer_getstatus(b"xyz", f.serverinfo, &sitters).unwrap();
+        assert_eq!(text, &direct.text);
+        assert!(text.ends_with(b"3 40 \"Ryan\"\n"));
+        assert_eq!(answer.console, vec![sv_packet(b"getstatus")]);
+    }
+
+    #[test]
+    fn the_outbound_bucket_refuses_the_eleventh_answer_within_a_period() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        for n in 0..10 {
+            let from = peer(n, 27960);
+            let answer = send(&mut lobby, CLOCK, &from, &oob(b"getinfo 1"), &f);
+            assert!(matches!(answer.act, Act::Reply { .. }), "answer {n}");
+        }
+        let eleventh = send(&mut lobby, CLOCK, &peer(99, 27960), &oob(b"getinfo 1"), &f);
+        assert_eq!(
+            eleventh.console,
+            vec![
+                sv_packet(b"getinfo"),
+                dev(b"SVC_Info: rate limit exceeded, dropping request\n"),
+            ]
+        );
+        assert_eq!(eleventh.act, Act::Drop);
+    }
+
+    #[test]
+    fn an_address_that_asks_too_often_is_refused_before_the_outbound_bucket() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        for _ in 0..10 {
+            send(&mut lobby, CLOCK, &me(), &oob(b"getstatus 1"), &f);
+        }
+        let refused = send(&mut lobby, CLOCK, &me(), &oob(b"getstatus 1"), &f);
+        assert_eq!(
+            refused.console,
+            vec![
+                sv_packet(b"getstatus"),
+                dev(b"SVC_Status: rate limit from 10.0.0.5:4000 exceeded, dropping request\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn single_player_answers_no_browser_question() {
+        let mut lobby = Lobby::new();
+        let f = Facts {
+            single_player: true,
+            ..facts(&[])
+        };
+        for (asked, word) in [
+            (&b"getinfo 1"[..], &b"getinfo"[..]),
+            (b"getstatus 1", b"getstatus"),
+        ] {
+            let answer = send(&mut lobby, CLOCK, &me(), &oob(asked), &f);
+            assert_eq!(answer.act, Act::Drop);
+            assert_eq!(answer.console, vec![sv_packet(word)]);
+        }
+    }
+
+    #[test]
+    fn an_overlong_challenge_is_not_answered() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        let mut text = b"getinfo ".to_vec();
+        text.extend(b"y".repeat(129));
+        let answer = send(&mut lobby, CLOCK, &me(), &oob(&text), &f);
+        assert_eq!(answer.console, vec![sv_packet(b"getinfo")]);
+        assert_eq!(answer.act, Act::Drop);
+    }
+
+    #[test]
+    fn rcon_with_the_right_password_runs_its_command() {
+        let mut lobby = Lobby::new();
+        let f = Facts {
+            rcon_password: b"pw",
+            ..facts(&[])
+        };
+        let answer = send(&mut lobby, CLOCK, &me(), &oob(b"rcon pw kick all"), &f);
+        assert_eq!(
+            answer,
+            Answer {
+                console: vec![
+                    sv_packet(b"rcon"),
+                    note(b"Rcon from 10.0.0.5:4000: kick all\n"),
+                ],
+                act: Act::Rcon {
+                    command: b"kick all".to_vec(),
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn rcon_with_a_wrong_password_is_logged_and_told_so() {
+        let mut lobby = Lobby::new();
+        let f = Facts {
+            rcon_password: b"pw",
+            ..facts(&[])
+        };
+        let answer = send(&mut lobby, CLOCK, &me(), &oob(b"rcon nope x"), &f);
+        assert_eq!(
+            answer.console,
+            vec![
+                sv_packet(b"rcon"),
+                note(b"Bad rcon from 10.0.0.5:4000: x\n"),
+            ]
+        );
+        assert_eq!(answer.act, reply(me(), b"print\nBad rconpassword.\n"));
+    }
+
+    #[test]
+    fn rcon_without_a_password_says_so() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        let answer = send(&mut lobby, CLOCK, &me(), &oob(b"rcon x y"), &f);
+        assert_eq!(
+            answer.console,
+            vec![
+                sv_packet(b"rcon"),
+                note(b"Bad rcon from 10.0.0.5:4000: y\n")
+            ]
+        );
+        assert_eq!(
+            answer.act,
+            reply(me(), b"print\nNo rconpassword set on the server.\n")
+        );
+    }
+
+    #[test]
+    fn bad_rcon_attempts_share_one_bucket_and_are_dropped_past_it() {
+        let mut lobby = Lobby::new();
+        let f = Facts {
+            rcon_password: b"pw",
+            ..facts(&[])
+        };
+        // Eleven senders, so no address is refused before the shared bucket.
+        for n in 0..10 {
+            let answer = send(&mut lobby, CLOCK, &peer(n, 1), &oob(b"rcon x y"), &f);
+            assert!(matches!(answer.act, Act::Reply { .. }));
+        }
+        let dropped = send(&mut lobby, CLOCK, &peer(200, 1), &oob(b"rcon x y"), &f);
+        assert_eq!(
+            dropped.console,
+            vec![
+                sv_packet(b"rcon"),
+                dev(b"SVC_RemoteCommand: rate limit exceeded, dropping request\n"),
+            ]
+        );
+        assert_eq!(dropped.act, Act::Drop);
+        // The right password is never charged to that bucket.
+        let right = send(&mut lobby, CLOCK, &peer(201, 1), &oob(b"rcon pw y"), &f);
+        assert_eq!(
+            right.act,
+            Act::Rcon {
+                command: b"y".to_vec()
+            }
+        );
+    }
+
+    #[test]
+    fn the_flood_gate_refuses_rcon_before_the_password_is_judged() {
+        let mut lobby = Lobby::new();
+        let f = Facts {
+            rcon_password: b"pw",
+            ..facts(&[])
+        };
+        for _ in 0..10 {
+            send(&mut lobby, CLOCK, &me(), &oob(b"rcon x y"), &f);
+        }
+        let refused = send(&mut lobby, CLOCK, &me(), &oob(b"rcon pw y"), &f);
+        assert_eq!(
+            refused.console,
+            vec![
+                sv_packet(b"rcon"),
+                dev(b"SVC_RemoteCommand: rate limit from 10.0.0.5:4000 exceeded, dropping request\n"),
+            ]
+        );
+        assert_eq!(refused.act, Act::Drop);
+    }
+
+    #[test]
+    fn clear_keeps_a_flooded_address_flooded() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        for _ in 0..10 {
+            send(&mut lobby, CLOCK, &me(), &oob(b"getstatus 1"), &f);
+        }
+        lobby.clear();
+        let still = send(&mut lobby, CLOCK, &me(), &oob(b"getstatus 1"), &f);
+        assert_eq!(still.act, Act::Drop);
+        assert_eq!(still.console.len(), 2);
+    }
+
+    #[test]
+    fn goodbye_is_ignored_and_the_stand_ins_only_print_their_word() {
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        let goodbye = send(&mut lobby, CLOCK, &me(), &oob(b"disconnect"), &f);
+        assert_eq!(
+            goodbye,
+            Answer {
+                console: vec![sv_packet(b"disconnect")],
+                act: Act::Drop,
+            }
+        );
+        // M2.1b: getchallenge and connect are answered; until then they drop.
+        for word in [&b"getchallenge 1"[..], b"connect \"x\""] {
+            let answer = send(&mut lobby, CLOCK, &me(), &oob(word), &f);
+            assert_eq!(answer.act, Act::Drop);
+        }
+        // ipAuthorize is a question only in a build that talks to the authorize server.
+        let ipauth = send(&mut lobby, CLOCK, &me(), &oob(b"ipAuthorize 1"), &f);
+        assert_eq!(
+            ipauth.console,
+            vec![
+                sv_packet(b"ipAuthorize"),
+                dev(b"bad connectionless packet from 10.0.0.5:4000:\nipAuthorize 1\n"),
+            ]
+        );
+        let authorizing = Facts {
+            authorize: Some(Authorize {
+                standalone: false,
+                server: None,
+                game: b"baseoa",
+                strict: b"",
+            }),
+            ..facts(&[])
+        };
+        let ipauth = send(
+            &mut lobby,
+            CLOCK,
+            &me(),
+            &oob(b"ipAuthorize 1"),
+            &authorizing,
+        );
+        assert_eq!(ipauth.console, vec![sv_packet(b"ipAuthorize")]);
+        assert_eq!(ipauth.act, Act::Drop);
+    }
+
+    #[test]
+    fn getchallenge_prints_its_line_and_drops_until_m2_1b() {
+        // M2.1b: getchallenge is charged to the outbound bucket and answered;
+        // this pins the stand-in it replaces.
+        let mut lobby = Lobby::new();
+        let f = facts(&[]);
+        for n in 0..20 {
+            let answer = send(&mut lobby, CLOCK, &peer(n, 1), &oob(b"getchallenge 1"), &f);
+            assert_eq!(answer.console, vec![sv_packet(b"getchallenge")]);
+        }
+    }
+}

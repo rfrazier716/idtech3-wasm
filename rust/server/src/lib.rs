@@ -32,7 +32,9 @@
 //! and map orders (what map, devmap, spmap and spdevmap ask for besides the level)
 //! and map restarts (whether map_restart waits, restarts in place or respawns)
 //! and packet routing (which seat a datagram belongs to, which question a
-//! connectionless one asks).
+//! connectionless one asks) and the connectionless lobby (what a
+//! connectionless datagram is answered with, through one owner of the flood,
+//! outbound, challenge and rcon state).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -51,6 +53,7 @@ mod kicks;
 mod link;
 mod listing;
 mod liveness;
+pub mod lobby;
 mod moves;
 mod orders;
 mod outbox;
@@ -103,6 +106,7 @@ pub use listing::{
     Answer, CHALLENGE_LIMIT, Facts, ROSTER_ROOM, Sitter, answer_getinfo, answer_getstatus,
 };
 pub use liveness::{NO_PING, Occupant, PATIENCE, Round, Seat, Silence, Verdict, ping};
+pub use lobby::Lobby;
 
 pub use moves::{Gate, MOST_MOVES, Standing as Mover, count_is_believable, due};
 
