@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 248
+#define REWRITE_SEAM_COUNT 237
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -133,7 +133,6 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_cs_notice",
 	"idt3_rs_sv_ping",
 	"idt3_rs_sv_silence",
-	"idt3_rs_sv_flood",
 	"idt3_rs_sv_packet",
 	"idt3_rs_sv_command",
 	"idt3_rs_sv_move_count",
@@ -148,15 +147,11 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_outbox_clear",
 	"idt3_rs_sv_outbox_post",
 	"idt3_rs_sv_outbox_read",
-	"idt3_rs_sv_challenges_new",
-	"idt3_rs_sv_challenges_clear",
-	"idt3_rs_sv_challenge_issue",
 	"idt3_rs_sv_challenge_answered",
-	"idt3_rs_sv_challenge_admit",
-	"idt3_rs_sv_challenge_authorized",
 	"idt3_rs_sv_challenge_forget",
-	"idt3_rs_sv_browser_info",
-	"idt3_rs_sv_browser_status",
+	"idt3_rs_sv_lobby_new",
+	"idt3_rs_sv_lobby_packet",
+	"idt3_rs_sv_lobby_clear",
 	"idt3_rs_sv_purity",
 	"idt3_rs_sv_download_judge",
 	"idt3_rs_sv_download_words",
@@ -168,12 +163,6 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_ban_nth",
 	"idt3_rs_sv_player_handle",
 	"idt3_rs_sv_player_number",
-	"idt3_rs_sv_flood_book_new",
-	"idt3_rs_sv_flood_address",
-	"idt3_rs_sv_rcon_new",
-	"idt3_rs_sv_route",
-	"idt3_rs_sv_question",
-	"idt3_rs_sv_rcon",
 	"idt3_rs_sv_console_line",
 	"idt3_rs_sv_sayto_seat",
 	"idt3_rs_sv_kick",

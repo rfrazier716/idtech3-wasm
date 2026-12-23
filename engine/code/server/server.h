@@ -335,10 +335,12 @@ struct leakyBucket_s {
 	leakyBucket_t *prev, *next;
 };
 
+#ifdef IDT3_C_FLOOD // idtech3-wasm: reference only; the buckets are rust/server's (server::Lobby)
 extern leakyBucket_t outboundLeakyBucket;
 
 qboolean SVC_RateLimit( leakyBucket_t *bucket, int burst, int period );
 qboolean SVC_RateLimitAddress( netadr_t from, int burst, int period );
+#endif
 
 void SV_FinalMessage (char *message);
 void QDECL SV_SendServerCommand( client_t *cl, const char *fmt, ...) Q_PRINTF_FUNC(2, 3);
@@ -377,9 +379,13 @@ void SV_SpawnServer( char *server, qboolean killBots );
 //
 void SV_GetChallenge(netadr_t from);
 
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only
 void SV_DirectConnect( netadr_t from );
+#else // idtech3-wasm: the lobby judged the connect (server::Lobby::packet); this continues it
+void SV_DirectConnect( netadr_t from, const char *userinfo, int qport, int challenge, qboolean compat );
+#endif
 
-#ifndef STANDALONE
+#if !defined(STANDALONE) && defined(IDT3_C_CHALLENGES) // idtech3-wasm: reference only
 void SV_AuthorizeIpPacket( netadr_t from );
 #endif
 
@@ -416,7 +422,9 @@ void SV_ReliableCommand( const client_t *client, int sequence, char *buf, int si
 #endif
 void SV_UpdateServerCommandsToClient( client_t *client, msg_t *msg );
 #ifndef IDT3_C_CHALLENGES
-// idtech3-wasm: the challenge book is rust/server's (server::Challenges, binder/src/challenges.rs)
+// idtech3-wasm: the connectionless lobby is rust/server's (server::Lobby, binder/src/lobby.rs).
+// C fills the facts as plain values and performs the answer. The layouts mirror the repr(C)
+// types of binder/src/lobby.rs.
 typedef struct {
 	int				kind;			// netadrtype_t
 	unsigned char	address[16];	// ip (first 4 bytes) or ip6
@@ -424,9 +432,111 @@ typedef struct {
 	unsigned int	scope;
 } idt3_sv_peer_t;
 
-void *SV_Challenges( void );
+typedef struct {
+	int present, bot, score, ping;
+	const char *name;
+} idt3_sv_sitter_t;
+
+typedef struct {
+	const char *gamename;
+	int protocol;
+	const char *hostname, *mapname;
+	int privateSeats, gametype, pure, needpass;
+	const char *voice;
+	int minPing, maxPing;
+	const char *game;
+} idt3_sv_facts_t;
+
+typedef struct {
+	int					inUse;
+	int					qport;
+	int					lastConnectTime;
+	idt3_sv_peer_t		peer;
+	idt3_sv_sitter_t	sitter;
+} idt3_sv_lobby_seat_t;
+
+typedef struct {
+	int				present;		// 0 in a STANDALONE build
+	int				standalone;
+	int				resolved;		// svs.authorizeAddress.type != NA_BAD
+	idt3_sv_peer_t	server;
+	const char		*game;
+	const char		*strict;
+} idt3_sv_lobby_authorize_t;
+
+typedef struct {
+	const idt3_sv_lobby_seat_t	*seats;
+	int							seatCount;
+	idt3_sv_facts_t				browser;
+	const char					*serverinfo;
+	int							singlePlayer;
+	const char					*rconPassword;
+	float						minPing, maxPing;
+	int							reconnectLimit;
+	int							protocol;		// com_protocol, not browser.protocol
+	int							legacyProtocol;
+	const char					*fromText;
+	int							fromLan;
+	idt3_sv_lobby_authorize_t	authorize;
+	const void					*bans;			// idt3_ban_t (sv_bans.h)
+	int							banCount;
+} idt3_sv_lobby_facts_t;
+
+// What C does with arena[start..end] (NUL-terminated at arena[end])
+enum {
+	IDT3_SPAN_NOTE,			// Com_Printf
+	IDT3_SPAN_DEVELOPER,	// Com_DPrintf
+	IDT3_SPAN_OOB,			// NET_OutOfBandPrint to answer.to
+	IDT3_SPAN_USERINFO,		// the connect's userinfo
+	IDT3_SPAN_COMMAND,		// the rcon command
+	IDT3_SPAN_ASK,			// getIpAuthorize, for the authorize server
+	IDT3_SPAN_RESPONSE,		// challengeResponse, for the fallback
+	IDT3_SPAN_BAN_FILE		// M2.4
+};
+
+typedef struct {
+	int kind, start, end;
+} idt3_sv_span_t;
+
+typedef struct {
+	char			*arena;
+	int				arenaSize;
+	idt3_sv_span_t	*spans;
+	int				spanCap;
+	int				spanCount;
+} idt3_sv_text_t;
+
+enum {
+	IDT3_ACT_DROP,
+	IDT3_ACT_GAME,
+	IDT3_ACT_REPLY,
+	IDT3_ACT_CONNECT,
+	IDT3_ACT_RCON,
+	IDT3_ACT_AUTHORIZE
+};
+
+typedef struct {
+	idt3_sv_text_t	text;
+	int				act;
+	int				seat, newPort;			// IDT3_ACT_GAME (newPort -1: keeps its own)
+	idt3_sv_peer_t	to;						// IDT3_ACT_REPLY
+	int				qport, challenge, compat;	// IDT3_ACT_CONNECT
+	int				entry, number, theirs, timedOut;	// IDT3_ACT_AUTHORIZE
+} idt3_sv_lobby_answer_t;
+
+// Storage for one answer: above the largest (a full getstatus, one complaint per seat)
+#define IDT3_LOBBY_ARENA	32768
+#define IDT3_LOBBY_SPANS	256
+
+void *SV_Lobby( void );
 idt3_sv_peer_t SV_Peer( netadr_t adr );
-void idt3_rs_sv_challenges_clear( void *book );
+netadr_t SV_PeerAdr( const idt3_sv_peer_t *peer );
+void idt3_rs_sv_lobby_clear( void *lobby );
+int idt3_rs_sv_lobby_packet( void *lobby, const byte *data, int cursize, int now, int serverTime,
+	const idt3_sv_peer_t *from, const idt3_sv_lobby_facts_t *facts, idt3_sv_lobby_answer_t *out );
+#ifndef STANDALONE
+void SV_AskAuthority( netadr_t from, const idt3_sv_lobby_answer_t *answer );
+#endif
 #endif
 void SV_WriteFrameToClient (client_t *client, msg_t *msg);
 void SV_SendMessageToClient( msg_t *msg, client_t *client );

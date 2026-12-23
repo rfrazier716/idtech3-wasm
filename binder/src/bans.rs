@@ -39,7 +39,7 @@ impl Record {
 
 /// # Safety
 /// `list` is null or points at `count` records.
-unsafe fn entries(list: *const Record, count: i32) -> alloc::vec::Vec<Ban> {
+pub(crate) unsafe fn entries(list: *const Record, count: i32) -> alloc::vec::Vec<Ban> {
     let count = usize::try_from(count).unwrap_or(0);
     if list.is_null() {
         return alloc::vec::Vec::new();

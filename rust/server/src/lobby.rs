@@ -1071,6 +1071,86 @@ mod tests {
         }
     }
 
+    /// What a host must be able to hold: C's arena and span array
+    /// (`IDT3_LOBBY_ARENA`, `IDT3_LOBBY_SPANS` in `engine/code/server/server.h`),
+    /// every text NUL-terminated and one span apiece (`binder/src/lobby.rs`).
+    const HOST_ARENA: usize = 32768;
+    const HOST_SPANS: usize = 256;
+
+    fn host_cost(answer: &Answer) -> (usize, usize) {
+        let mut texts: Vec<&[u8]> = answer.console.iter().map(|l| &l.text[..]).collect();
+        match &answer.act {
+            Act::Reply { oob, .. } => texts.extend(oob.iter().map(|p| &p[..])),
+            Act::Connect(c) => texts.push(&c.userinfo),
+            Act::Rcon { command } => texts.push(command),
+            Act::Authorize(p) => {
+                texts.push(&p.ask);
+                texts.push(&p.response);
+            }
+            Act::Drop | Act::Game { .. } => {}
+        }
+        (texts.iter().map(|t| t.len() + 1).sum(), texts.len())
+    }
+
+    /// S4: the binder returns `TOO_SMALL` when an answer does not fit, so
+    /// the storage C owns has to be above the largest answer there can be:
+    /// a full `getstatus`, a datagram every seat complains about, and the
+    /// longest connect.
+    #[test]
+    fn largest_answer_fits_the_host_storage() {
+        let names = [[b'n'; 31]; 64];
+        let sitters: Vec<Seat<'_>> = names
+            .iter()
+            .map(|name| Seat {
+                in_use: true,
+                peer: bot(),
+                qport: 1,
+                last_connect_time: 0,
+                sitter: Sitter {
+                    present: true,
+                    bot: false,
+                    score: i32::MIN,
+                    ping: 999,
+                    name,
+                },
+            })
+            .collect();
+        let long_info = [&b"\\"[..], &[b'k'; 500], b"\\", &[b'v'; 500]].concat();
+        let mut f = facts(&sitters);
+        f.serverinfo = &long_info;
+        let from = bot();
+        let mut lobby = Lobby::new();
+
+        let status = send(
+            &mut lobby,
+            0,
+            &from,
+            &oob(&[&b"getstatus "[..], &[b'c'; 128]].concat()),
+            &f,
+        );
+        let (bytes, spans) = host_cost(&status);
+        assert!(matches!(status.act, Act::Reply { .. }));
+        assert!(bytes <= HOST_ARENA && spans <= HOST_SPANS, "{bytes} {spans}");
+
+        // 64 in-use seats of the sender's own network-less kind: one
+        // complaint apiece, with game traffic and with a connect.
+        let game = send(&mut lobby, 1, &from, &[0, 0, 0, 1, 0, 0], &f);
+        let (bytes, spans) = host_cost(&game);
+        assert_eq!(game.console.len(), 64);
+        assert!(bytes <= HOST_ARENA && spans <= HOST_SPANS, "{bytes} {spans}");
+
+        let info = [&b"\\protocol\\71\\challenge\\1\\qport\\1\\"[..], &[b'k'; 900], b"\\v\\1"].concat();
+        let connect = send(
+            &mut lobby,
+            2,
+            &from,
+            &oob(&[&b"connect \""[..], &info, b"\""].concat()),
+            &f,
+        );
+        let (bytes, spans) = host_cost(&connect);
+        assert!(bytes <= HOST_ARENA && spans <= HOST_SPANS, "{bytes} {spans}");
+    }
+
     fn sv_packet(word: &[u8]) -> Line {
         dev(&[&b"SV packet 10.0.0.5:4000 : "[..], word, b"\n"].concat())
     }

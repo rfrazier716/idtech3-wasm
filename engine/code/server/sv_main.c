@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "server.h"
 #include "sv_harness.h" // idtech3-wasm
+#include "sv_bans.h" // idtech3-wasm: the lobby judges connects against these records
 
 #ifdef USE_VOIP
 cvar_t *sv_voip;
@@ -406,8 +407,8 @@ CONNECTIONLESS COMMANDS
 
 static leakyBucket_t buckets[ MAX_BUCKETS ];
 static leakyBucket_t *bucketHashes[ MAX_HASHES ];
-#endif
 leakyBucket_t outboundLeakyBucket;
+#endif
 
 #ifdef IDT3_C_FLOOD // idtech3-wasm: reference only
 /*
@@ -552,16 +553,6 @@ qboolean SVC_RateLimit( leakyBucket_t *bucket, int burst, int period ) {
 
 	return qtrue;
 }
-#else // idtech3-wasm: the bucket's arithmetic is rust/server's (server::Bucket, binder/src/snapshot.rs)
-int idt3_rs_sv_flood( int *lastTime, signed char *held, int now, int burst, int period );
-
-qboolean SVC_RateLimit( leakyBucket_t *bucket, int burst, int period ) {
-	if ( bucket != NULL ) {
-		return idt3_rs_sv_flood( &bucket->lastTime, &bucket->burst, Sys_Milliseconds(), burst, period ) ? qtrue : qfalse;
-	}
-
-	return qtrue;
-}
 #endif
 
 /*
@@ -576,26 +567,6 @@ qboolean SVC_RateLimitAddress( netadr_t from, int burst, int period ) {
 	leakyBucket_t *bucket = SVC_BucketForAddress( from, burst, period );
 
 	return SVC_RateLimit( bucket, burst, period );
-}
-#else // idtech3-wasm: which bucket an address is held to is rust/server's (server::FloodBook, binder/src/flood.rs)
-void *idt3_rs_sv_flood_book_new( void );
-int idt3_rs_sv_flood_address( void *book, int kind, const byte *ip, const byte *ip6,
-	int foundAt, int now, int burst, int period );
-
-static void *SV_FloodBook( void ) {
-	static void *book;
-
-	if ( !book ) {
-		book = idt3_rs_sv_flood_book_new();
-	}
-	return book;
-}
-
-qboolean SVC_RateLimitAddress( netadr_t from, int burst, int period ) {
-	int foundAt = Sys_Milliseconds(); // the stock book reads the clock to find the bucket, then again to charge it
-
-	return idt3_rs_sv_flood_address( SV_FloodBook(), from.type, from.ip, from.ip6,
-		foundAt, Sys_Milliseconds(), burst, period ) ? qtrue : qfalse;
 }
 #endif
 
@@ -766,156 +737,7 @@ void SVC_Info( netadr_t from ) {
 	NET_OutOfBandPrint( NS_SERVER, from, "infoResponse\n%s", infostring );
 }
 
-#else // idtech3-wasm: browser answers are rust/server's (server::answer_getinfo/answer_getstatus, binder/src/listing.rs)
-typedef struct {
-	int present, bot, score, ping;
-	const char *name;
-} idt3_sv_sitter_t;
-
-typedef struct {
-	const char *gamename;
-	int protocol;
-	const char *hostname, *mapname;
-	int privateSeats, gametype, pure, needpass;
-	const char *voice;
-	int minPing, maxPing;
-	const char *game;
-} idt3_sv_facts_t;
-
-int idt3_rs_sv_browser_info( const char *challenge, const idt3_sv_facts_t *facts,
-		const idt3_sv_sitter_t *seats, int count, char *out, int outSize, char *notes, int notesSize );
-int idt3_rs_sv_browser_status( const char *challenge, const char *serverinfo,
-		const idt3_sv_sitter_t *seats, int count, char *out, int outSize, char *notes, int notesSize );
-
-static char browserAnswer[MAX_MSGLEN];
-static char browserNotes[MAX_MSGLEN];
-
-/*
-================
-SV_BrowserMayAsk
-
-Whether a getinfo/getstatus from this address is answered at all:
-not in single player, and not when flooded.
-================
-*/
-static qboolean SV_BrowserMayAsk( netadr_t from, const char *what ) {
-	// ignore if we are in single player
-	if ( Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER || Cvar_VariableValue("ui_singlePlayerActive")) {
-		return qfalse;
-	}
-
-	// Prevent using getinfo/getstatus as an amplifier
-	if ( SVC_RateLimitAddress( from, 10, 1000 ) ) {
-		Com_DPrintf( "%s: rate limit from %s exceeded, dropping request\n",
-			what, NET_AdrToString( from ) );
-		return qfalse;
-	}
-
-	// Allow it to be DoSed relatively easily, but prevent
-	// excess outbound bandwidth usage when being flooded inbound
-	if ( SVC_RateLimit( &outboundLeakyBucket, 10, 100 ) ) {
-		Com_DPrintf( "%s: rate limit exceeded, dropping request\n", what );
-		return qfalse;
-	}
-	return qtrue;
-}
-
-/*
-================
-SV_BrowserSeats
-
-Every seat as a browser sees it; scores only for occupied seats.
-================
-*/
-static int SV_BrowserSeats( idt3_sv_sitter_t *seats ) {
-	int i;
-
-	for ( i = 0; i < sv_maxclients->integer; i++ ) {
-		client_t *cl = &svs.clients[i];
-		seats[i].present = cl->state >= CS_CONNECTED;
-		seats[i].bot = cl->netchan.remoteAddress.type == NA_BOT;
-		seats[i].score = seats[i].present ? SV_GameClientNum( i )->persistant[PERS_SCORE] : 0;
-		seats[i].ping = cl->ping;
-		seats[i].name = cl->name;
-	}
-	return sv_maxclients->integer;
-}
-
-/*
-================
-SV_BrowserSend
-
-Prints the console lines one at a time, as each refused key did, then
-sends the answer.
-================
-*/
-static void SV_BrowserSend( netadr_t from ) {
-	char *line = browserNotes;
-
-	while ( *line ) {
-		char *end = strchr( line, '\n' );
-		if ( !end ) {
-			Com_Printf( "%s", line );
-			break;
-		}
-		Com_Printf( "%.*s", (int)( end - line + 1 ), line );
-		line = end + 1;
-	}
-	NET_OutOfBandPrint( NS_SERVER, from, "%s", browserAnswer );
-}
-
-static void SVC_Status( netadr_t from ) {
-	idt3_sv_sitter_t seats[MAX_CLIENTS];
-	int count;
-
-	if ( !SV_BrowserMayAsk( from, "SVC_Status" ) ) {
-		return;
-	}
-	count = SV_BrowserSeats( seats );
-	if ( idt3_rs_sv_browser_status( Cmd_Argv( 1 ), Cvar_InfoString( CVAR_SERVERINFO ), seats, count,
-			browserAnswer, sizeof( browserAnswer ), browserNotes, sizeof( browserNotes ) ) ) {
-		SV_BrowserSend( from );
-	}
-}
-
-void SVC_Info( netadr_t from ) {
-	idt3_sv_sitter_t seats[MAX_CLIENTS];
-	idt3_sv_facts_t facts;
-	int count;
-
-	if ( !SV_BrowserMayAsk( from, "SVC_Info" ) ) {
-		return;
-	}
-	count = SV_BrowserSeats( seats );
-
-	facts.gamename = com_gamename->string;
-#ifdef LEGACY_PROTOCOL
-	if(com_legacyprotocol->integer > 0)
-		facts.protocol = com_legacyprotocol->integer;
-	else
-#endif
-		facts.protocol = com_protocol->integer;
-	facts.hostname = sv_hostname->string;
-	facts.mapname = sv_mapname->string;
-	facts.privateSeats = sv_privateClients->integer;
-	facts.gametype = sv_gametype->integer;
-	facts.pure = sv_pure->integer;
-	facts.needpass = Cvar_VariableIntegerValue( "g_needpass" );
-#ifdef USE_VOIP
-	facts.voice = sv_voipProtocol->string;
-#else
-	facts.voice = "";
-#endif
-	facts.minPing = sv_minPing->integer;
-	facts.maxPing = sv_maxPing->integer;
-	facts.game = Cvar_VariableString( "fs_game" );
-
-	if ( idt3_rs_sv_browser_info( Cmd_Argv( 1 ), &facts, seats, count,
-			browserAnswer, sizeof( browserAnswer ), browserNotes, sizeof( browserNotes ) ) ) {
-		SV_BrowserSend( from );
-	}
-}
-#endif
+#endif // IDT3_C_BROWSER
 
 /*
 ================
@@ -1002,50 +824,20 @@ static void SVC_RemoteCommand( netadr_t from, msg_t *msg ) {
 
 	Com_EndRedirect ();
 }
-#else // idtech3-wasm: whether rcon is obeyed and what it runs is rust/server's (server::RemoteConsole, binder/src/rcon.rs)
-int idt3_rs_sv_rcon( void *console, const char *line, const char *offered, const char *password,
-	int now, char *command, int size );
-void *idt3_rs_sv_rcon_new( void );
-
-static void *SV_RemoteConsole( void ) {
-	static void *console;
-
-	if ( !console ) {
-		console = idt3_rs_sv_rcon_new();
-	}
-	return console;
-}
-
-static void SVC_RemoteCommand( netadr_t from, msg_t *msg ) {
+#else // idtech3-wasm: whether rcon is obeyed, and which command it runs, are rust/server's (server::RemoteConsole, through Lobby::packet); this runs the command
+static void SVC_RemoteCommand( netadr_t from, const char *command ) {
 	char		remaining[1024];
 #define SV_OUTPUTBUF_LENGTH (1024 - 16)
 	char		sv_outputbuf[SV_OUTPUTBUF_LENGTH];
-	int			verdict;
 
-	if ( SVC_RateLimitAddress( from, 10, 1000 ) ) {
-		Com_DPrintf( "SVC_RemoteCommand: rate limit from %s exceeded, dropping request\n",
-			NET_AdrToString( from ) );
-		return;
-	}
-
-	verdict = idt3_rs_sv_rcon( SV_RemoteConsole(), Cmd_Cmd(), Cmd_Argv(1), sv_rconPassword->string,
-		Sys_Milliseconds(), remaining, sizeof( remaining ) );
-	if ( verdict == 0 ) {
-		Com_DPrintf( "SVC_RemoteCommand: rate limit exceeded, dropping request\n" );
-		return;
-	}
-	Com_Printf( verdict == 3 ? "Rcon from %s: %s\n" : "Bad rcon from %s: %s\n",
-		NET_AdrToString( from ), Cmd_ArgsFrom(2) );
-
+	// start redirecting all print outputs to the packet
 	svs.redirectAddress = from;
 	Com_BeginRedirect( sv_outputbuf, SV_OUTPUTBUF_LENGTH, SV_FlushRedirect );
-	if ( verdict == 1 ) {
-		Com_Printf( "No rconpassword set on the server.\n" );
-	} else if ( verdict == 2 ) {
-		Com_Printf( "Bad rconpassword.\n" );
-	} else {
-		Cmd_ExecuteString( remaining );
-	}
+
+	remaining[0] = 0;
+	Q_strcat( remaining, sizeof( remaining ), command );
+	Cmd_ExecuteString( remaining );
+
 	Com_EndRedirect();
 }
 #endif
@@ -1163,61 +955,111 @@ void SV_PacketEvent( netadr_t from, msg_t *msg ) {
 }
 
 #else
-// idtech3-wasm: rust/server routes the packet (server::route, binder/src/route.rs):
-// connectionless or game traffic, which seat, the translated port, whether a
-// question is compressed and which it asks. C reads, prints and runs handlers.
-typedef struct {
-	int				inUse;
-	int				qport;
-	idt3_sv_peer_t	peer;
-} idt3_sv_berth_t;
+// idtech3-wasm: rust/server answers the whole datagram (server::Lobby::packet, binder/src/lobby.rs):
+// game traffic and which seat it belongs to, or a connectionless question and its answer. C fills the
+// facts as plain values, reads the clock once, and performs what comes back.
 
-int idt3_rs_sv_route( const byte *data, int cursize, int maxsize, const idt3_sv_peer_t *from,
-	const idt3_sv_berth_t *seats, int count, int *complaints, int *newPort, int *squeezed );
-int idt3_rs_sv_question( const char *word, int authorizing );
+/*
+=================
+SV_LobbyFacts
 
-static void SV_ConnectionlessPacket( netadr_t from, msg_t *msg, qboolean squeezed ) {
-	char	*s;
-	char	*c;
+Everything a datagram is judged against, as plain values.
+=================
+*/
+static void SV_LobbyFacts( netadr_t from, idt3_sv_lobby_facts_t *facts, idt3_sv_lobby_seat_t *seats ) {
+	int			i, count;
+	client_t	*cl;
 
-	MSG_BeginReadingOOB( msg );
-	MSG_ReadLong( msg );		// skip the -1 marker
-
-	if ( squeezed ) {
-		Huff_Decompress(msg, 12);
+	count = sv_maxclients->integer < MAX_CLIENTS ? sv_maxclients->integer : MAX_CLIENTS;
+	for ( i = 0, cl = svs.clients; i < count; i++, cl++ ) {
+		seats[i].inUse = cl->state != CS_FREE;
+		seats[i].qport = cl->netchan.qport;
+		seats[i].lastConnectTime = cl->lastConnectTime;
+		seats[i].peer = SV_Peer( cl->netchan.remoteAddress );
+		// every seat as a browser sees it; scores only for occupied seats
+		seats[i].sitter.present = cl->state >= CS_CONNECTED;
+		seats[i].sitter.bot = cl->netchan.remoteAddress.type == NA_BOT;
+		seats[i].sitter.score = seats[i].sitter.present ? SV_GameClientNum( i )->persistant[PERS_SCORE] : 0;
+		seats[i].sitter.ping = cl->ping;
+		seats[i].sitter.name = cl->name;
 	}
+	facts->seats = seats;
+	facts->seatCount = count;
 
-	s = MSG_ReadStringLine( msg );
-	Cmd_TokenizeString( s );
-
-	c = Cmd_Argv(0);
-	Com_DPrintf ("SV packet %s : %s\n", NET_AdrToString(from), c);
-
-#ifndef STANDALONE
-	switch ( idt3_rs_sv_question( c, 1 ) ) {
+	facts->browser.gamename = com_gamename->string;
+#ifdef LEGACY_PROTOCOL
+	if(com_legacyprotocol->integer > 0)
+		facts->browser.protocol = com_legacyprotocol->integer;
+	else
+#endif
+		facts->browser.protocol = com_protocol->integer;
+	facts->browser.hostname = sv_hostname->string;
+	facts->browser.mapname = sv_mapname->string;
+	facts->browser.privateSeats = sv_privateClients->integer;
+	facts->browser.gametype = sv_gametype->integer;
+	facts->browser.pure = sv_pure->integer;
+	facts->browser.needpass = Cvar_VariableIntegerValue( "g_needpass" );
+#ifdef USE_VOIP
+	facts->browser.voice = sv_voipProtocol->string;
 #else
-	switch ( idt3_rs_sv_question( c, 0 ) ) {
+	facts->browser.voice = "";
 #endif
-	case 0: SVC_Status( from ); break;
-	case 1: SVC_Info( from ); break;
-	case 2: SV_GetChallenge( from ); break;
-	case 3: SV_DirectConnect( from ); break;
+	facts->browser.minPing = sv_minPing->integer;
+	facts->browser.maxPing = sv_maxPing->integer;
+	facts->browser.game = Cvar_VariableString( "fs_game" );
+
+	facts->serverinfo = Cvar_InfoString( CVAR_SERVERINFO );
+	// ignore getinfo, getstatus and getchallenge if we are in single player
+	facts->singlePlayer = Cvar_VariableValue( "g_gametype" ) == GT_SINGLE_PLAYER || Cvar_VariableValue( "ui_singlePlayerActive" );
+	facts->rconPassword = sv_rconPassword->string;
+	facts->minPing = sv_minPing->value;
+	facts->maxPing = sv_maxPing->value;
+	facts->reconnectLimit = sv_reconnectlimit->integer;
+	facts->protocol = com_protocol->integer;
+#ifdef LEGACY_PROTOCOL
+	facts->legacyProtocol = com_legacyprotocol->integer;
+#else
+	facts->legacyProtocol = 0;
+#endif
+	facts->fromText = NET_AdrToString( from );
+	facts->fromLan = Sys_IsLANAddress( from );
+
+	Com_Memset( &facts->authorize, 0, sizeof( facts->authorize ) );
 #ifndef STANDALONE
-	case 4: SV_AuthorizeIpPacket( from ); break;
-#endif
-	case 5: SVC_RemoteCommand( from, msg ); break;
-	case 6:
-		// if a client starts up a local server, we may see some spurious
-		// server disconnect messages when their new server sees our final
-		// sequenced messages to the old client
-		break;
-	default:
-		Com_DPrintf ("bad connectionless packet from %s:\n%s\n",
-			NET_AdrToString (from), s);
+	facts->authorize.present = 1;
+	facts->authorize.standalone = com_standalone->integer != 0;
+	facts->authorize.resolved = svs.authorizeAddress.type != NA_BAD;
+	if ( facts->authorize.resolved ) {
+		facts->authorize.server = SV_Peer( svs.authorizeAddress );
 	}
+	facts->authorize.game = Cvar_VariableString( "fs_game" );
+	if ( !facts->authorize.game[0] ) {
+		facts->authorize.game = BASEGAME;
+	}
+	facts->authorize.strict = sv_strictAuth->string;
+#endif
+
+	facts->bans = SV_BanRecords();
+	facts->banCount = serverBansCount;
 }
 
-//============================================================================
+/*
+=================
+SV_AnswerText
+
+The text of the first span of this kind, or NULL.
+=================
+*/
+static const char *SV_AnswerText( const idt3_sv_lobby_answer_t *answer, int kind ) {
+	int i;
+
+	for ( i = 0; i < answer->text.spanCount; i++ ) {
+		if ( answer->text.spans[i].kind == kind ) {
+			return answer->text.arena + answer->text.spans[i].start;
+		}
+	}
+	return NULL;
+}
 
 /*
 =================
@@ -1225,49 +1067,83 @@ SV_PacketEvent
 =================
 */
 void SV_PacketEvent( netadr_t from, msg_t *msg ) {
-	static idt3_sv_berth_t	seats[MAX_CLIENTS];
-	idt3_sv_peer_t			sender;
-	client_t				*cl;
-	int						i, count, seat, complaints, newPort, squeezed;
+	static idt3_sv_lobby_seat_t		seats[MAX_CLIENTS];
+	static char						arena[IDT3_LOBBY_ARENA];
+	static idt3_sv_span_t			spans[IDT3_LOBBY_SPANS];
+	static idt3_sv_lobby_answer_t	answer;
+	idt3_sv_lobby_facts_t			facts;
+	idt3_sv_peer_t					sender;
+	client_t						*cl;
+	int								i;
 
-	count = sv_maxclients->integer < MAX_CLIENTS ? sv_maxclients->integer : MAX_CLIENTS;
-	for ( i = 0, cl = svs.clients; i < count; i++, cl++ ) {
-		seats[i].inUse = cl->state != CS_FREE;
-		seats[i].qport = cl->netchan.qport;
-		seats[i].peer = SV_Peer( cl->netchan.remoteAddress );
-	}
 	sender = SV_Peer( from );
-	seat = idt3_rs_sv_route( msg->data, msg->cursize, msg->maxsize, &sender, seats, count,
-		&complaints, &newPort, &squeezed );
-	if ( seat == -2 ) {
-		SV_ConnectionlessPacket( from, msg, squeezed );
-		return;
-	}
-	while ( complaints-- > 0 ) {
-		Com_Printf ("NET_CompareBaseAdr: bad address type\n");
-	}
-	if ( seat < 0 ) {
-		return;
-	}
-	cl = &svs.clients[seat];
-
-	// the IP port can't be used to differentiate them, because
-	// some address translating routers periodically change UDP
-	// port assignments
-	if ( newPort >= 0 ) {
-		Com_Printf( "SV_PacketEvent: fixing up a translated port\n" );
-		cl->netchan.remoteAddress.port = newPort;
+	SV_LobbyFacts( from, &facts, seats );
+	answer.text.arena = arena;
+	answer.text.arenaSize = sizeof( arena );
+	answer.text.spans = spans;
+	answer.text.spanCap = IDT3_LOBBY_SPANS;
+	if ( idt3_rs_sv_lobby_packet( SV_Lobby(), msg->data, msg->cursize, Sys_Milliseconds(), svs.time,
+			&sender, &facts, &answer ) != 0 ) {
+		return;	// the storage is sized above the largest answer; nothing is performed
 	}
 
-	// make sure it is a valid, in sequence packet
-	if (SV_Netchan_Process(cl, msg)) {
-		// zombie clients still need to do the Netchan_Process
-		// to make sure they don't need to retransmit the final
-		// reliable message, but they don't do any other processing
-		if (cl->state != CS_ZOMBIE) {
-			cl->lastPacketTime = svs.time;	// don't timeout
-			SV_ExecuteClientMessage( cl, msg );
+	// the console lines first, in order
+	for ( i = 0; i < answer.text.spanCount; i++ ) {
+		const idt3_sv_span_t *span = &answer.text.spans[i];
+
+		if ( span->kind == IDT3_SPAN_NOTE ) {
+			Com_Printf( "%s", answer.text.arena + span->start );
+		} else if ( span->kind == IDT3_SPAN_DEVELOPER ) {
+			Com_DPrintf( "%s", answer.text.arena + span->start );
 		}
+	}
+
+	switch ( answer.act ) {
+	case IDT3_ACT_GAME:
+		cl = &svs.clients[answer.seat];
+
+		// the IP port can't be used to differentiate them, because
+		// some address translating routers periodically change UDP
+		// port assignments
+		if ( answer.newPort >= 0 ) {
+			cl->netchan.remoteAddress.port = answer.newPort;
+		}
+
+		// make sure it is a valid, in sequence packet
+		if (SV_Netchan_Process(cl, msg)) {
+			// zombie clients still need to do the Netchan_Process
+			// to make sure they don't need to retransmit the final
+			// reliable message, but they don't do any other processing
+			if (cl->state != CS_ZOMBIE) {
+				cl->lastPacketTime = svs.time;	// don't timeout
+				SV_ExecuteClientMessage( cl, msg );
+			}
+		}
+		break;
+	case IDT3_ACT_REPLY: {
+		const netadr_t to = SV_PeerAdr( &answer.to );
+
+		for ( i = 0; i < answer.text.spanCount; i++ ) {
+			if ( answer.text.spans[i].kind == IDT3_SPAN_OOB ) {
+				NET_OutOfBandPrint( NS_SERVER, to, "%s", answer.text.arena + answer.text.spans[i].start );
+			}
+		}
+		break;
+	}
+	case IDT3_ACT_CONNECT:
+		SV_DirectConnect( from, SV_AnswerText( &answer, IDT3_SPAN_USERINFO ), answer.qport,
+			answer.challenge, answer.compat ? qtrue : qfalse );
+		break;
+	case IDT3_ACT_RCON:
+		SVC_RemoteCommand( from, SV_AnswerText( &answer, IDT3_SPAN_COMMAND ) );
+		break;
+#ifndef STANDALONE
+	case IDT3_ACT_AUTHORIZE:
+		SV_AskAuthority( from, &answer );
+		break;
+#endif
+	default:	// IDT3_ACT_DROP
+		break;
 	}
 }
 

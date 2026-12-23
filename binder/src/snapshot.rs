@@ -365,27 +365,6 @@ pub extern "C" fn idt3_rs_sv_silence(
     }
 }
 
-/// Whether a connectionless request is refused (SVC_RateLimit). Updates the
-/// bucket in place; returns 1 when refused.
-#[unsafe(no_mangle)]
-pub extern "C" fn idt3_rs_sv_flood(
-    last_time: &mut i32,
-    held: &mut i8,
-    now: i32,
-    burst: i32,
-    period: i32,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_FLOOD);
-    let mut bucket = server::Bucket {
-        last_time: *last_time,
-        held: *held,
-    };
-    let refused = bucket.refuses(now, burst, period);
-    *last_time = bucket.last_time;
-    *held = bucket.held;
-    i32::from(refused)
-}
-
 /// `idt3_sv_packet_t` (`sv_client.c`): the head of a client packet and what
 /// the server knows to judge it.
 #[repr(C)]

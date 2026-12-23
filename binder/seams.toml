@@ -1476,16 +1476,6 @@ pointers = [
 removed_by = "7.1 Server host"
 
 [[seam]]
-symbol = "idt3_rs_sv_flood"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SVC_RateLimit)"]
-pointers = [
-  { name = "last_time", owner = "C, leakyBucket_t.lastTime", lifetime = "call" },
-  { name = "held", owner = "C, leakyBucket_t.burst", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
 symbol = "idt3_rs_sv_packet"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_ExecuteClientMessage)"]
@@ -1611,59 +1601,10 @@ pointers = [
 removed_by = "7.1 Server host"
 
 [[seam]]
-symbol = "idt3_rs_sv_challenges_new"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_Challenges)"]
-pointers = [{ name = "returned book", owner = "Rust; C keeps it opaque in a static", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenges_clear"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_init.c (SV_Shutdown)"]
-pointers = [{ name = "book", owner = "Rust", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenge_issue"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_GetChallenge)"]
-pointers = [
-  { name = "book", owner = "Rust", lifetime = "process" },
-  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
-  { name = "number", owner = "C, stack", lifetime = "call" },
-  { name = "waiting_since", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
 symbol = "idt3_rs_sv_challenge_answered"
 direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_GetChallenge)"]
-pointers = [{ name = "book", owner = "Rust", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenge_admit"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_DirectConnect)"]
-pointers = [
-  { name = "book", owner = "Rust", lifetime = "process" },
-  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
-  { name = "entry", owner = "C, stack", lifetime = "call" },
-  { name = "ping", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenge_authorized"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_AuthorizeIpPacket)"]
-pointers = [
-  { name = "book", owner = "Rust", lifetime = "process" },
-  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
-  { name = "theirs", owner = "C, stack", lifetime = "call" },
-]
+callers = ["engine/code/server/sv_main.c (SV_AskAuthority: the authorize fallback)"]
+pointers = [{ name = "lobby", owner = "Rust, idt3_rs_sv_lobby_new (held by SV_Lobby for the process)", lifetime = "process" }]
 removed_by = "7.1 Server host"
 
 [[seam]]
@@ -1671,35 +1612,36 @@ symbol = "idt3_rs_sv_challenge_forget"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_DropClient)"]
 pointers = [
-  { name = "book", owner = "Rust", lifetime = "process" },
+  { name = "lobby", owner = "Rust, idt3_rs_sv_lobby_new (held by SV_Lobby for the process)", lifetime = "process" },
   { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
 
 [[seam]]
-symbol = "idt3_rs_sv_browser_info"
+symbol = "idt3_rs_sv_lobby_new"
 direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SVC_Info)"]
+callers = ["engine/code/server/sv_client.c (SV_Lobby)"]
+pointers = [{ name = "returned lobby", owner = "Rust; C keeps it opaque in a static", lifetime = "process" }]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_lobby_packet"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_main.c (SV_PacketEvent)"]
 pointers = [
-  { name = "challenge", owner = "C, Cmd_Argv static buffer", lifetime = "call" },
-  { name = "facts", owner = "C, stack idt3_sv_facts_t with cvar strings", lifetime = "call" },
-  { name = "seats", owner = "C, stack idt3_sv_sitter_t array naming client_t.name", lifetime = "call" },
-  { name = "out", owner = "C, static browserAnswer", lifetime = "call" },
-  { name = "notes", owner = "C, static browserNotes", lifetime = "call" },
+  { name = "lobby", owner = "Rust, idt3_rs_sv_lobby_new (held by SV_Lobby for the process)", lifetime = "process" },
+  { name = "data", owner = "C, msg_t.data of the datagram", lifetime = "call" },
+  { name = "from", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
+  { name = "facts", owner = "C, stack idt3_sv_lobby_facts_t with cvar strings, seat rows and the ban records", lifetime = "call" },
+  { name = "out", owner = "C, static idt3_sv_lobby_answer_t with its arena and span array", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
 
 [[seam]]
-symbol = "idt3_rs_sv_browser_status"
+symbol = "idt3_rs_sv_lobby_clear"
 direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SVC_Status)"]
-pointers = [
-  { name = "challenge", owner = "C, Cmd_Argv static buffer", lifetime = "call" },
-  { name = "serverinfo", owner = "C, Cvar_InfoString static buffer", lifetime = "call" },
-  { name = "seats", owner = "C, stack idt3_sv_sitter_t array naming client_t.name", lifetime = "call" },
-  { name = "out", owner = "C, static browserAnswer", lifetime = "call" },
-  { name = "notes", owner = "C, static browserNotes", lifetime = "call" },
-]
+callers = ["engine/code/server/sv_init.c (SV_Shutdown)"]
+pointers = [{ name = "lobby", owner = "Rust, idt3_rs_sv_lobby_new (held by SV_Lobby for the process)", lifetime = "process" }]
 removed_by = "7.1 Server host"
 
 [[seam]]
@@ -1759,11 +1701,12 @@ removed_by = "7.1 Server host"
 [[seam]]
 symbol = "idt3_rs_sv_ban_is_banned"
 direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_IsBanned)"]
+callers = ["engine/code/server/sv_client.c (SV_IsBanned, reference arm only; the product judges bans in Lobby::connect)"]
 pointers = [
   { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+unlinked_until = "2027-06-30"  # SV_IsBanned lost its last product caller when connect moved to rust/server (Lobby::connect judges the same records); M2.4 deletes the seam. Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_sv_ban_judge"
@@ -1813,63 +1756,6 @@ pointers = [
   { name = "text", owner = "C, Cmd_Argv(1)", lifetime = "call" },
   { name = "used", owner = "C caller's frame", lifetime = "call" },
   { name = "idnum", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_flood_book_new"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_FloodBook)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_flood_address"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SVC_RateLimitAddress)"]
-pointers = [
-  { name = "book", owner = "Rust, idt3_rs_sv_flood_book_new (held by SV_FloodBook for the process)", lifetime = "process" },
-  { name = "ip", owner = "C caller's frame, netadr_t.ip", lifetime = "call" },
-  { name = "ip6", owner = "C caller's frame, netadr_t.ip6", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_rcon_new"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_RemoteConsole)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_route"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_PacketEvent)"]
-pointers = [
-  { name = "data", owner = "C, the received message buffer (maxsize bytes)", lifetime = "call" },
-  { name = "from", owner = "C caller's frame", lifetime = "call" },
-  { name = "seats", owner = "C, SV_PacketEvent static buffer", lifetime = "call" },
-  { name = "complaints, new_port, squeezed", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_question"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_ConnectionlessPacket)"]
-pointers = [{ name = "word", owner = "C, Cmd_Argv buffer", lifetime = "call" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_rcon"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SVC_RemoteCommand)"]
-pointers = [
-  { name = "console", owner = "Rust, idt3_rs_sv_rcon_new (held by SV_RemoteConsole for the process)", lifetime = "process" },
-  { name = "line", owner = "C, Cmd_Cmd buffer", lifetime = "call" },
-  { name = "offered", owner = "C, Cmd_Argv buffer", lifetime = "call" },
-  { name = "password", owner = "C, sv_rconPassword cvar string", lifetime = "call" },
-  { name = "command", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
 
@@ -2386,7 +2272,7 @@ removed_by = "7.2 Client host and network channel"
 [[seam]]
 symbol = "idt3_c_ref_rand"
 direction = "rust-to-c"
-callers = ["binder/src/renderer.rs (rand_next)"]
+callers = ["binder/src/renderer.rs (rand_next)", "binder/src/lobby.rs (draw)"]
 pointers = []
 removed_by = "7.2 Client host and network channel"
 
