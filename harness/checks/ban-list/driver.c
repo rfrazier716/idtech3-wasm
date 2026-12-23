@@ -1,11 +1,12 @@
 /*
- * Ban list: what the operator's ban commands and a connecting address's check do
- * (SV_AddBanToList, SV_DelBanFromList in sv_ccmds.c, SV_IsBanned in sv_client.c).
- * Built once with -DIDT3_C_BANS (the reference bodies) and once without (the product's,
- * which asks rust/server through idt3_rs_sv_ban_*). check.py extracts the C regions and
- * names them in REGION, CLIENT and COMPARE. Every printed byte has to be equal.
+ * Ban list: what the operator's ban commands do (SV_AddBanToList and SV_DelBanFromList in
+ * sv_ccmds.c, with the reference arms under IDT3_C_BANS and the seat lookup SV_GetPlayerByNum under
+ * IDT3_C_SEATS). This driver is the reference arm. It generates sessions of commands over four seats,
+ * runs them, prints what each command prints and the list after it (in the listbans layout), and writes
+ * the stream the Rust arm reads (drive.rs): the seats, each command, and every address the host
+ * resolved (once each).
  *
- * usage: driver FAULT SEQUENCES
+ * usage: driver STREAM SEQUENCES      (writes STREAM, prints the expected console)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,7 @@ typedef enum { qfalse, qtrue } qboolean;
 typedef unsigned char byte;
 #define ARRAY_LEN( x ) ( sizeof( x ) / sizeof( ( x )[0] ) )
 #define SERVER_MAXBANS 1024
+#define MAX_CLIENTS 64
 #define NET_ADDRSTRMAXLEN 48
 typedef enum { NA_BAD = 0, NA_BOT, NA_LOOPBACK, NA_BROADCAST, NA_IP, NA_IP6, NA_MULTICAST6, NA_UNSPEC } netadrtype_t;
 typedef struct {
@@ -28,16 +30,17 @@ typedef struct {
 } netadr_t;
 typedef struct { netadr_t ip; int subnet; qboolean isexception; } serverBan_t;
 typedef struct { netadr_t remoteAddress; } netchan_t;
-typedef struct { netchan_t netchan; } client_t;
+typedef struct { int state; netchan_t netchan; } client_t;
 
 serverBan_t serverBans[SERVER_MAXBANS];
 int serverBansCount = 0;
-static struct { int integer; } running, *com_sv_running = &running;
-int hostFault;
+static struct { int integer; } running_ = { 1 }, *com_sv_running = &running_;
+static struct { int integer; } maxclients_ = { 4 }, *sv_maxclients = &maxclients_;
+static struct { client_t clients[MAX_CLIENTS]; } svs;
+
 static char log_[1 << 20];
 static char argv_[4][128];
 static int argc_;
-static client_t clients[4];
 
 static void Com_Printf( const char *fmt, ... ) {
 	va_list ap;
@@ -49,40 +52,8 @@ static void Com_Printf( const char *fmt, ... ) {
 static int Cmd_Argc( void ) { return argc_; }
 static char *Cmd_Argv( int i ) { return i < argc_ ? argv_[i] : ""; }
 static void Q_strncpyz( char *d, const char *s, int n ) { strncpy( d, s, n ); d[n - 1] = 0; }
-static void SV_WriteBans( void ) {}
-static client_t *SV_GetPlayerByNum( void ) {
-	const char *s = Cmd_Argv( 1 );
-	int n;
-	if ( !s[0] || ( s[0] != '-' && ( s[0] < '0' || s[0] > '9' ) ) ) return NULL;
-	n = atoi( s );
-	return n >= 0 && n < 4 && clients[n].netchan.remoteAddress.type ? &clients[n] : NULL;
-}
-static qboolean NET_StringToAdr( const char *s, netadr_t *a, netadrtype_t family ) {
-	char text[96];
-	const char *colon;
-	memset( a, 0, sizeof( *a ) );
-	Q_strncpyz( text, s, sizeof( text ) );
-	if ( !strcmp( s, "localhost" ) || !strcmp( s, "loopback" ) ) { a->type = NA_LOOPBACK; return qtrue; }
-	if ( text[0] == '[' ) {
-		char *end = strchr( text, ']' );
-		if ( !end ) return qfalse;
-		*end = 0;
-		if ( end[1] == ':' ) a->port = (unsigned short)atoi( end + 2 );
-		if ( inet_pton( AF_INET6, text + 1, a->ip6 ) != 1 ) return qfalse;
-		a->type = NA_IP6;
-		return qtrue;
-	}
-	colon = strchr( text, ':' );
-	if ( colon && strchr( colon + 1, ':' ) ) {
-		if ( inet_pton( AF_INET6, text, a->ip6 ) != 1 ) return qfalse;
-		a->type = NA_IP6;
-		return qtrue;
-	}
-	if ( colon ) { a->port = (unsigned short)atoi( colon + 1 ); text[colon - text] = 0; }
-	if ( inet_pton( AF_INET, text, a->ip ) != 1 ) return qfalse;
-	a->type = NA_IP;
-	return qtrue;
-}
+static void SV_WriteBans( void ) {}	// the file is the ban-file check's
+
 static const char *NET_AdrToString( netadr_t a ) {
 	static char s[NET_ADDRSTRMAXLEN];
 	char t[64];
@@ -94,13 +65,106 @@ static const char *NET_AdrToString( netadr_t a ) {
 	return s;
 }
 
-#include COMPARE
-#include BANS_H
-#include REGION
-#include CLIENT
+/* The stream: every byte of it is text, hex-coded where it can hold anything. */
+static char *stream_;
+static size_t used_, cap_;
+static const char digits_[] = "0123456789abcdef";
+static void put( const char *s, size_t n ) {
+	if ( used_ + n + 1 > cap_ ) {
+		cap_ = ( cap_ + n + 1 ) * 2;
+		stream_ = realloc( stream_, cap_ );
+	}
+	memcpy( stream_ + used_, s, n );
+	used_ += n;
+}
+static void putf( const char *fmt, ... ) {
+	char buf[512];
+	va_list ap;
+	int n;
+	va_start( ap, fmt );
+	n = vsnprintf( buf, sizeof( buf ), fmt, ap );
+	va_end( ap );
+	put( buf, n );
+}
+static void hex( const unsigned char *p, size_t n ) {
+	size_t i;
+	for ( i = 0; i < n; i++ ) put( digits_ + ( p[i] >> 4 ), 1 ), put( digits_ + ( p[i] & 15 ), 1 );
+}
 
-static const char *masks_[] = { "", "", "", "/0", "/1", "/7", "/8", "/9", "/15", "/16", "/17", "/24", "/25",
-"/31", "/32", "/33", "/-1", "/99", "/64", "/128", "/129", "/x" };
+/* Each distinct text the host resolves is written once: `res TEXT ok FAMILY BYTES16 ADDRESS-TEXT`
+   or `res TEXT none`. Rust's resolver is that table. */
+#define SEEN_SLOTS ( 1 << 18 )
+static char *seen_[SEEN_SLOTS];
+static int seenBefore( const char *s ) {
+	unsigned h = 2166136261u;
+	const char *p;
+	for ( p = s; *p; p++ ) h = ( h ^ (unsigned char)*p ) * 16777619u;
+	for ( h &= SEEN_SLOTS - 1;; h = ( h + 1 ) & ( SEEN_SLOTS - 1 ) ) {
+		if ( !seen_[h] ) { seen_[h] = strdup( s ); return 0; }
+		if ( !strcmp( seen_[h], s ) ) return 1;
+	}
+}
+
+static qboolean NET_StringToAdr( const char *s, netadr_t *a, netadrtype_t family ) {
+	char text[96];
+	const char *colon;
+	qboolean ok = qtrue;
+	memset( a, 0, sizeof( *a ) );
+	Q_strncpyz( text, s, sizeof( text ) );
+	if ( !strcmp( s, "localhost" ) || !strcmp( s, "loopback" ) ) {
+		a->type = NA_LOOPBACK;
+	} else if ( text[0] == '[' ) {
+		char *end = strchr( text, ']' );
+		if ( !end ) ok = qfalse;
+		else {
+			*end = 0;
+			if ( end[1] == ':' ) a->port = (unsigned short)atoi( end + 2 );
+			if ( inet_pton( AF_INET6, text + 1, a->ip6 ) != 1 ) ok = qfalse;
+			else a->type = NA_IP6;
+		}
+	} else if ( ( colon = strchr( text, ':' ) ) && strchr( colon + 1, ':' ) ) {
+		if ( inet_pton( AF_INET6, text, a->ip6 ) != 1 ) ok = qfalse;
+		else a->type = NA_IP6;
+	} else {
+		if ( colon ) { a->port = (unsigned short)atoi( colon + 1 ); text[colon - text] = 0; }
+		if ( inet_pton( AF_INET, text, a->ip ) != 1 ) ok = qfalse;
+		else a->type = NA_IP;
+	}
+	if ( !seenBefore( s ) ) {
+		if ( !ok ) {
+			putf( "res " ); hex( (const unsigned char *)s, strlen( s ) ); putf( " none\n" );
+		} else {
+			const char *family = a->type == NA_LOOPBACK ? "loopback" : a->type == NA_IP ? "v4" : "v6";
+			const char *adr = NET_AdrToString( *a );
+			unsigned char bytes[16];
+			memset( bytes, 0, sizeof( bytes ) );
+			memcpy( bytes, a->type == NA_IP6 ? a->ip6 : a->ip, a->type == NA_IP6 ? 16 : a->type == NA_IP ? 4 : 0 );
+			putf( "res " ); hex( (const unsigned char *)s, strlen( s ) );
+			putf( " ok %s ", family ); hex( bytes, 16 );
+			putf( " " ); hex( (const unsigned char *)adr, strlen( adr ) ); putf( "\n" );
+		}
+	}
+	return ok;
+}
+
+/* The reference regions, extracted by check.py: the seat lookup, net_ip's NET_CompareBaseAdrMask, and
+   the ban commands. */
+#include SEATS
+#include COMPARE
+#include REGION
+
+/* The list as listbans lays it out (`Ban #n: address/subnet`, then the exceptions), which is what
+   both arms print after each command. */
+static void dump( void ) {
+	int kind, n, i;
+	for ( kind = 0; kind < 2; kind++ ) {
+		for ( i = 0, n = 0; i < serverBansCount; i++ ) {
+			if ( serverBans[i].isexception != kind ) continue;
+			n++;
+			printf( "%s #%d: %s/%d\n", kind ? "Except" : "Ban", n, NET_AdrToString( serverBans[i].ip ), serverBans[i].subnet );
+		}
+	}
+}
 
 static unsigned long long state = 0x9e3779b97f4a7c15ULL;
 static unsigned next32( void ) {
@@ -109,6 +173,9 @@ static unsigned next32( void ) {
 }
 static int chance( int percent ) { return (int)( next32() % 100 ) < percent; }
 static const char *pick( const char **set, int n ) { return set[next32() % n]; }
+
+static const char *masks_[] = { "", "", "", "/0", "/1", "/7", "/8", "/9", "/15", "/16", "/17", "/24", "/25",
+"/31", "/32", "/33", "/-1", "/99", "/64", "/128", "/129", "/x" };
 
 static const char *maskarg( void ) {
 	const char *m = pick( masks_, 22 );
@@ -124,12 +191,6 @@ static void setargs( int n, ... ) {
 	argc_ = n;
 }
 
-static void dump( void ) {
-	int i;
-	for ( i = 0; i < serverBansCount; i++ )
-		Com_Printf( "  [%d] %s/%d %d\n", i, NET_AdrToString( serverBans[i].ip ), serverBans[i].subnet, serverBans[i].isexception );
-}
-
 int main( int argc, char **argv ) {
 	static const char *addresses[] = { "10.0.0.0", "10.0.0.1", "10.1.0.0", "10.1.2.3", "10.128.0.0", "10.255.255.255",
 		"192.168.1.1", "192.168.1.1:27960", "127.0.0.1", "0.0.0.0", "255.255.255.255", "1.2.3.4",
@@ -137,25 +198,38 @@ int main( int argc, char **argv ) {
 		"nonsense.host", "300.1.1.1", "", "loopback.x:" };
 	static const char *numbers[] = { "0", "1", "2", "3", "4", "-1", "5", "9", "x", "1000" };
 	static const char *names[] = { "banaddr", "exceptaddr", "bandel", "exceptdel" };
+	const char *path = argc > 1 ? argv[1] : "ban-list.stream";
 	int sequences, s, step;
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 	sequences = argc > 2 ? atoi( argv[2] ) : 100;
 	for ( s = 0; s < sequences; s++ ) {
 		int i;
 		serverBansCount = 0;
 		memset( serverBans, 0, sizeof( serverBans ) );
-		memset( clients, 0, sizeof( clients ) );
-		clients[0].netchan.remoteAddress.type = NA_IP;
-		NET_StringToAdr( pick( addresses, 12 ), &clients[0].netchan.remoteAddress, NA_UNSPEC );
-		clients[1].netchan.remoteAddress.type = NA_IP6;
-		NET_StringToAdr( "fe80::1", &clients[1].netchan.remoteAddress, NA_UNSPEC );
-		clients[2].netchan.remoteAddress.type = NA_LOOPBACK;
-		clients[3].netchan.remoteAddress.type = NA_BOT;
+		memset( svs.clients, 0, sizeof( svs.clients ) );
+		svs.clients[0].netchan.remoteAddress.type = NA_IP;
+		NET_StringToAdr( pick( addresses, 12 ), &svs.clients[0].netchan.remoteAddress, NA_UNSPEC );
+		svs.clients[1].netchan.remoteAddress.type = NA_IP6;
+		NET_StringToAdr( "fe80::1", &svs.clients[1].netchan.remoteAddress, NA_UNSPEC );
+		svs.clients[2].netchan.remoteAddress.type = NA_LOOPBACK;
+		svs.clients[3].netchan.remoteAddress.type = NA_BOT;
+		for ( i = 0; i < 4; i++ ) svs.clients[i].state = 4;
+		if ( chance( 25 ) ) svs.clients[1].state = 0;	// a free seat
+		putf( "sequence %d\n", s );
+		for ( i = 0; i < 4; i++ ) {
+			const netadr_t *a = &svs.clients[i].netchan.remoteAddress;
+			const char *family = a->type == NA_LOOPBACK ? "loopback" : a->type == NA_IP ? "v4" : a->type == NA_IP6 ? "v6" : "other";
+			const char *text = NET_AdrToString( *a );
+			unsigned char bytes[16];
+			memset( bytes, 0, sizeof( bytes ) );
+			memcpy( bytes, a->type == NA_IP6 ? a->ip6 : a->ip, a->type == NA_IP6 ? 16 : a->type == NA_IP ? 4 : 0 );
+			putf( "seat %d %d %s ", i, svs.clients[i].state != 0, family ); hex( bytes, 16 );
+			putf( " " ); hex( (const unsigned char *)text, strlen( text ) ); putf( "\n" );
+		}
 		for ( step = 0; step < 40; step++ ) {
+			char typed1[128], typed2[128];
 			const char *name = names[next32() % 4];
-			int add = name[0] == 'b' ? name[3] == 'a' : name[3] == 'p' ? 2 : 0;
-			running.integer = !chance( 3 );
+			running_.integer = !chance( 3 );
 			log_[0] = 0;
 			if ( chance( 60 ) ) {
 				char text[160];
@@ -168,23 +242,26 @@ int main( int argc, char **argv ) {
 			} else {
 				setargs( 3, name, pick( numbers, 10 ), maskarg() );
 			}
-			(void)add;
+			putf( "step %d %d %s %d %d", s, step, name, running_.integer, argc_ );
+			for ( i = 0; i < argc_; i++ ) { putf( " " ); hex( (const unsigned char *)argv_[i], strlen( argv_[i] ) ); }
+			putf( "\n" );
+			// the header shows what was typed: the reference cuts the slash out of Cmd_Argv(1) in place
+			strcpy( typed1, argc_ > 1 ? argv_[1] : "-" );
+			strcpy( typed2, argc_ > 2 ? argv_[2] : "-" );
 			if ( !strcmp( name, "banaddr" ) ) SV_AddBanToList( qfalse );
 			else if ( !strcmp( name, "exceptaddr" ) ) SV_AddBanToList( qtrue );
 			else if ( !strcmp( name, "bandel" ) ) SV_DelBanFromList( qfalse );
 			else SV_DelBanFromList( qtrue );
-			printf( "%d.%d %s %s %s:\n%s", s, step, name, argc_ > 1 ? argv_[1] : "-", argc_ > 2 ? argv_[2] : "-", log_ );
-			log_[0] = 0;
+			printf( "%d.%d %s %s %s:\n%s", s, step, name, typed1, typed2, log_ );
 			dump();
-			for ( i = 0; i < 6; i++ ) {
-				netadr_t from;
-				NET_StringToAdr( pick( addresses, 19 ), &from, NA_UNSPEC );
-				if ( chance( 5 ) ) from.type = NA_LOOPBACK;
-				Com_Printf( "  %s -> %d\n", NET_AdrToString( from ), SV_IsBanned( &from, qfalse ) );
-			}
-			printf( "%s", log_ );
 		}
 	}
 	printf( "done\n" );
+	{
+		FILE *f = fopen( path, "wb" );
+		if ( !f ) { perror( path ); return 1; }
+		fwrite( stream_, 1, used_, f );
+		fclose( f );
+	}
 	return 0;
 }
