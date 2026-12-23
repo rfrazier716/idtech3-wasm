@@ -542,6 +542,7 @@ qboolean Com_AddStartupCommands( void ) {
 
 //============================================================================
 
+#ifdef IDT3_C_INFOPRINT // idtech3-wasm: reference only
 void Info_Print( const char *s ) {
 	char	key[BIG_INFO_KEY];
 	char	value[BIG_INFO_VALUE];
@@ -583,6 +584,24 @@ void Info_Print( const char *s ) {
 		Com_Printf ("%s\n", value);
 	}
 }
+#else // idtech3-wasm: the listing's lines are rust/netcode's (netcode::info::listing, binder/src/info.rs)
+int idt3_rs_info_line( const char *info, int *at, char *key, int keyCap, char *value, int valueCap );
+
+void Info_Print( const char *s ) {
+	char	key[BIG_INFO_KEY];
+	char	value[BIG_INFO_VALUE];
+	int		at, kind;
+
+	for ( at = 0; ( kind = idt3_rs_info_line( s, &at, key, sizeof( key ), value, sizeof( value ) ) ) != 0; ) {
+		Com_Printf( "%s ", key );
+		if ( kind == 2 ) {
+			Com_Printf( "MISSING VALUE\n" );
+			return;
+		}
+		Com_Printf( "%s\n", value );
+	}
+}
+#endif
 
 /*
 ============
