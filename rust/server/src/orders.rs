@@ -69,7 +69,7 @@ pub enum Restart {
 
 /// The `atoi` of the C library the engine is built with: blanks, an optional
 /// sign and digits; a value past the 32-bit range wraps.
-fn atoi(text: &[u8]) -> i32 {
+pub(crate) fn atoi(text: &[u8]) -> i32 {
     let mut rest = text;
     while let [b' ' | b'\t'..=b'\r', tail @ ..] = rest {
         rest = tail;
