@@ -2115,3 +2115,19 @@ direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_curve.c (MakeMeshNormals, from R_GridInsertColumn and R_GridInsertRow when patches are stitched)"]
 pointers = [{ name = "ctrl", owner = "C caller (stack grid of MAX_GRID_SIZE^2 srfVert_t)", lifetime = "call; normals written" }]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_float_to_half"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_extramath.c (FloatToHalf, declared in tr_extramath.h)"]
+pointers = []
+removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-03-01"
+
+[[seam]]
+symbol = "idt3_rs_half_to_float"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_extramath.c (HalfToFloat, declared in tr_extramath.h)"]
+pointers = []
+removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-03-01"
