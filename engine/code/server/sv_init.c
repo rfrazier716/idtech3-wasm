@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "server.h"
 
 
+#ifdef IDT3_C_BULLETIN // idtech3-wasm: reference only; see the #else below
 /*
 ===============
 SV_SendConfigstring
@@ -166,6 +167,109 @@ void SV_GetConfigstring( int index, char *buffer, int bufferSize ) {
 	Q_strncpyz( buffer, sv.configstrings[index], bufferSize );
 }
 
+
+#else // idtech3-wasm: the configstrings are rust/server's (server::Bulletin, binder/src/bulletin.rs)
+
+typedef struct {
+	int standing; // 0 not in the game yet, 1 CS_PRIMED, 2 CS_ACTIVE
+	int hidesServerInfo;
+} idt3_sv_reader_t;
+
+void *idt3_rs_sv_cs_new( void );
+void idt3_rs_sv_cs_wipe( void *board );
+void idt3_rs_sv_cs_seat( void *board, int slot );
+int idt3_rs_sv_cs_post( void *board, int entry, const char *text, int live,
+	const idt3_sv_reader_t *readers, int count, unsigned long long *tell );
+int idt3_rs_sv_cs_read( const void *board, int entry, char *buf, int size );
+int idt3_rs_sv_cs_settle( void *board, int slot, int hidesServerInfo, int *due );
+int idt3_rs_sv_cs_notice( const void *board, int entry, int part, char *buf, int size );
+
+static void *SV_Board( void ) {
+	static void *board;
+	if ( !board ) {
+		board = idt3_rs_sv_cs_new();
+	}
+	return board;
+}
+
+static qboolean SV_HidesServerInfo( const client_t *client ) {
+	return client->gentity && ( client->gentity->r.svFlags & SVF_NOSERVERINFO );
+}
+
+static void SV_SendConfigstring( client_t *client, int index ) {
+	char line[MAX_STRING_CHARS + 32];
+	int part;
+
+	for ( part = 0; idt3_rs_sv_cs_notice( SV_Board(), index, part, line, sizeof( line ) ) >= 0; part++ ) {
+		SV_SendServerCommand( client, "%s", line );
+	}
+}
+
+/*
+===============
+SV_UpdateConfigstrings
+
+Called when a client goes from CS_PRIMED to CS_ACTIVE: sends what it is owed
+===============
+*/
+void SV_UpdateConfigstrings( client_t *client ) {
+	int due[MAX_CONFIGSTRINGS];
+	int i, n;
+
+	n = idt3_rs_sv_cs_settle( SV_Board(), client - svs.clients, SV_HidesServerInfo( client ), due );
+	for ( i = 0; i < n; i++ ) {
+		SV_SendConfigstring( client, due[i] );
+	}
+}
+
+void SV_SetConfigstring( int index, const char *val ) {
+	idt3_sv_reader_t readers[MAX_CLIENTS];
+	unsigned long long tell = 0;
+	int i, count;
+	client_t *client;
+
+	count = sv_maxclients->integer < MAX_CLIENTS ? sv_maxclients->integer : MAX_CLIENTS;
+	for ( i = 0, client = svs.clients; i < count; i++, client++ ) {
+		readers[i].standing = client->state == CS_PRIMED ? 1 : client->state >= CS_ACTIVE ? 2 : 0;
+		readers[i].hidesServerInfo = SV_HidesServerInfo( client );
+	}
+	if ( !val ) val = "";
+	switch ( idt3_rs_sv_cs_post( SV_Board(), index, val,
+			sv.state == SS_GAME || sv.restarting, readers, count, &tell ) ) {
+	case -1:
+		Com_Error( ERR_DROP, "SV_SetConfigstring: bad index %i", index );
+	case 0:
+		return;
+	}
+	for ( i = 0; i < count; i++ ) {
+		if ( tell >> i & 1 ) {
+			SV_SendConfigstring( &svs.clients[i], index );
+		}
+	}
+}
+
+void SV_GetConfigstring( int index, char *buffer, int bufferSize ) {
+	if ( bufferSize < 1 ) {
+		Com_Error( ERR_DROP, "SV_GetConfigstring: bufferSize == %i", bufferSize );
+	}
+	if ( idt3_rs_sv_cs_read( SV_Board(), index, buffer, bufferSize ) < 0 ) {
+		Com_Error( ERR_DROP, "SV_GetConfigstring: bad index %i", index );
+	}
+}
+
+const char *SV_Configstring( int index ) {
+	static char text[MAX_GAMESTATE_CHARS];
+	int len = idt3_rs_sv_cs_read( SV_Board(), index, text, 1 );
+	// only as many bytes as the entry: reads zero the rest of the buffer
+	idt3_rs_sv_cs_read( SV_Board(), index, text, len + 1 < (int)sizeof( text ) ? len + 1 : (int)sizeof( text ) );
+	return text;
+}
+
+void SV_SeatConfigstrings( int clientNum ) {
+	idt3_rs_sv_cs_seat( SV_Board(), clientNum );
+}
+
+#endif
 
 /*
 ===============
@@ -362,6 +466,7 @@ SV_ClearServer
 ================
 */
 static void SV_ClearServer(void) {
+#ifdef IDT3_C_BULLETIN // idtech3-wasm: reference only
 	int i;
 
 	for ( i = 0 ; i < MAX_CONFIGSTRINGS ; i++ ) {
@@ -369,6 +474,9 @@ static void SV_ClearServer(void) {
 			Z_Free( sv.configstrings[i] );
 		}
 	}
+#else
+	idt3_rs_sv_cs_wipe( SV_Board() ); // idtech3-wasm: every entry empty
+#endif
 	Com_Memset (&sv, 0, sizeof(sv));
 }
 
@@ -456,9 +564,11 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
 
 	// wipe the entire per-level structure
 	SV_ClearServer();
+#ifdef IDT3_C_BULLETIN // idtech3-wasm: reference only; SV_ClearServer left every entry empty
 	for ( i = 0 ; i < MAX_CONFIGSTRINGS ; i++ ) {
 		sv.configstrings[i] = CopyString("");
 	}
+#endif
 
 	// make sure we are not paused
 	Cvar_Set("cl_paused", "0");

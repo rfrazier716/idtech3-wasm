@@ -4,12 +4,14 @@
 //! entity clipping (what a trace or contents probe hits), entity linking
 //! (size, box, areas and clusters of a linked entity) and the game's line of
 //! sight (whether one point may see another) and the snapshot message
-//! (what the chosen frame is written against and how).
+//! (what the chosen frame is written against and how) and the configstrings
+//! (what a client is told when one changes, and what it is owed on entering).
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+mod bulletin;
 mod clip;
 mod link;
 mod pacing;
@@ -17,6 +19,11 @@ mod report;
 mod sectors;
 mod sight;
 mod vantage;
+
+pub use bulletin::{
+    BadEntry, Bulletin, ENTRIES, Kind, Notice, Notices, Owed, Reader, SERVER_INFO, SLOTS, Slots,
+    Standing,
+};
 
 pub use clip::{ClipError, MAX_ENTITIES, NO_ENTITY, Scene, Shape, Solid, Tally, WORLD_ENTITY};
 

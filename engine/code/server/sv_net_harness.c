@@ -314,7 +314,11 @@ void Harness_NetTick( FILE *out, int tick ) {
 				( sent->first_entity + i ) % svs.numSnapshotEntities], sizeof( entityState_t ) );
 		}
 		for ( i = 0; i < MAX_CONFIGSTRINGS; i++ ) {
+#ifdef IDT3_C_BULLETIN // idtech3-wasm: reference only
 			const char *a = sv.configstrings[i] ? sv.configstrings[i] : "";
+#else
+			const char *a = SV_Configstring( i );
+#endif
 			serverStrings = Harness_Hash( serverStrings, a, strlen( a ) + 1 );
 		}
 		fprintf( out, "," );

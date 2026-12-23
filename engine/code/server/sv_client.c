@@ -539,6 +539,9 @@ gotnewcl:
 	// this is the only place a client_t is ever initialized
 	*newcl = temp;
 	clientNum = newcl - svs.clients;
+#ifndef IDT3_C_BULLETIN
+	SV_SeatConfigstrings( clientNum ); // idtech3-wasm: owed no configstrings, as the memset above leaves csUpdated
+#endif
 	ent = SV_GentityNum( clientNum );
 	newcl->gentity = ent;
 
@@ -753,11 +756,20 @@ static void SV_SendClientGameState( client_t *client ) {
 
 	// write the configstrings
 	for ( start = 0 ; start < MAX_CONFIGSTRINGS ; start++ ) {
+#ifdef IDT3_C_BULLETIN // idtech3-wasm: reference only
 		if (sv.configstrings[start][0]) {
 			MSG_WriteByte( &msg, svc_configstring );
 			MSG_WriteShort( &msg, start );
 			MSG_WriteBigString( &msg, sv.configstrings[start] );
 		}
+#else // idtech3-wasm: the entries are rust/server's
+		const char *text = SV_Configstring( start );
+		if (text[0]) {
+			MSG_WriteByte( &msg, svc_configstring );
+			MSG_WriteShort( &msg, start );
+			MSG_WriteBigString( &msg, text );
+		}
+#endif
 	}
 
 	// write the baselines

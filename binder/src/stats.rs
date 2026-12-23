@@ -249,9 +249,16 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SV_LINK: usize = 216;
     pub(crate) const IDT3_RS_SV_SEES: usize = 217;
     pub(crate) const IDT3_RS_SV_REPORT: usize = 218;
+    pub(crate) const IDT3_RS_SV_CS_NEW: usize = 219;
+    pub(crate) const IDT3_RS_SV_CS_WIPE: usize = 220;
+    pub(crate) const IDT3_RS_SV_CS_SEAT: usize = 221;
+    pub(crate) const IDT3_RS_SV_CS_POST: usize = 222;
+    pub(crate) const IDT3_RS_SV_CS_READ: usize = 223;
+    pub(crate) const IDT3_RS_SV_CS_SETTLE: usize = 224;
+    pub(crate) const IDT3_RS_SV_CS_NOTICE: usize = 225;
 }
 
-pub(crate) const SEAM_COUNT: usize = 219;
+pub(crate) const SEAM_COUNT: usize = 226;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.
