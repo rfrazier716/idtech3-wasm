@@ -94,6 +94,7 @@ enum {
 };
 
 idt3_cm_world_t	*idt3_rs_cm_new( void );
+idt3_cm_world_t	*CM_RustWorld( void ); // idtech3-wasm: for snapshot selection
 int				idt3_rs_cm_load( idt3_cm_world_t *world, const byte *data, size_t length,
 					idt3_cm_error_t *error, uint32_t *oddities );
 void			idt3_rs_cm_clear( idt3_cm_world_t *world );

@@ -240,6 +240,7 @@ typedef struct {
 	int		snapshotEntities[MAX_SNAPSHOT_ENTITIES];	
 } snapshotEntityNumbers_t;
 
+#ifdef IDT3_C_SNAPSHOT // idtech3-wasm: reference only
 /*
 =======================
 SV_QsortEntityNumbers
@@ -262,6 +263,9 @@ static int QDECL SV_QsortEntityNumbers( const void *a, const void *b ) {
 	return 1;
 }
 
+
+#ifdef IDT3_C_SNAPSHOT // idtech3-wasm: reference only; rust/server chooses the entities (SV_ChooseEntities below)
+#endif
 
 /*
 ===============
@@ -426,6 +430,85 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 	}
 }
 
+#else // idtech3-wasm: which entities a snapshot holds is rust/server's (server::Picker, binder/src/snapshot.rs)
+#include "../qcommon/cm_rust.h"
+
+typedef struct {
+	int		number;
+	int		svFlags;
+	int		singleClient;
+	float	origin[3];
+	float	origin2[3];
+	int		generic1;
+	int		areas[2];
+	int		numClusters;
+	int		clusters[MAX_ENT_CLUSTERS];
+	int		lastCluster;
+} idt3_sv_candidate_t;
+
+typedef struct idt3_sv_chooser_s idt3_sv_chooser_t;
+idt3_sv_chooser_t *idt3_rs_sv_chooser_new( void );
+int idt3_rs_sv_choose( idt3_cm_world_t *world, idt3_sv_chooser_t *chooser, const float *eye,
+	int client, int noAreas, const idt3_sv_candidate_t *candidates, int count, int limit,
+	int *numbers, byte *mask, int maskLength, int *areaBytes, int *pointLookups );
+
+extern int c_pointcontents;
+
+static void SV_ChooseEntities( vec3_t origin, clientSnapshot_t *frame,
+									snapshotEntityNumbers_t *eNums ) {
+	static idt3_sv_chooser_t	*chooser;
+	static idt3_sv_candidate_t	candidates[MAX_GENTITIES];
+	static cvar_t				*noAreas;
+	int		e, count, picked, lookups = 0;
+
+	if ( !chooser ) {
+		chooser = idt3_rs_sv_chooser_new();
+		noAreas = Cvar_Get( "cm_noAreas", "0", CVAR_CHEAT );
+	}
+
+	count = 0;
+	for ( e = 0 ; e < sv.num_entities ; e++ ) {
+		sharedEntity_t		*ent = SV_GentityNum( e );
+		svEntity_t			*svEnt;
+		idt3_sv_candidate_t	*c;
+
+		if ( !ent->r.linked ) {
+			continue;
+		}
+		if ( ent->s.number != e ) {
+			Com_DPrintf( "FIXING ENT->S.NUMBER!!!\n" );
+			ent->s.number = e;
+		}
+		svEnt = SV_SvEntityForGentity( ent );
+		c = &candidates[count++];
+		c->number = e;
+		c->svFlags = ent->r.svFlags;
+		c->singleClient = ent->r.singleClient;
+		VectorCopy( ent->s.origin, c->origin );
+		VectorCopy( ent->s.origin2, c->origin2 );
+		c->generic1 = ent->s.generic1;
+		c->areas[0] = svEnt->areanum;
+		c->areas[1] = svEnt->areanum2;
+		c->numClusters = svEnt->numClusters;
+		Com_Memcpy( c->clusters, svEnt->clusternums, sizeof( c->clusters ) );
+		c->lastCluster = svEnt->lastCluster;
+	}
+
+	picked = idt3_rs_sv_choose( CM_RustWorld(), chooser, origin, frame->ps.clientNum,
+		noAreas->integer, candidates, count, MAX_SNAPSHOT_ENTITIES, eNums->snapshotEntities,
+		frame->areabits, sizeof( frame->areabits ), &frame->areabytes, &lookups );
+	c_pointcontents += lookups;
+	if ( picked == -1 ) {
+		Com_Error( ERR_DROP, "SVF_CLIENTMASK: clientNum >= 32" );
+	} else if ( picked == -2 ) {
+		Com_Error( ERR_DROP, "area >= cm.numAreas" );
+	} else if ( picked < 0 ) {
+		Com_Error( ERR_DROP, "CM_LeafArea: bad number" );
+	}
+	eNums->numSnapshotEntities = picked;
+}
+#endif
+
 /*
 =============
 SV_BuildClientSnapshot
@@ -481,12 +564,17 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 	}
 	svEnt = &sv.svEntities[ clientNum ];
 
+#ifdef IDT3_C_SNAPSHOT // idtech3-wasm
 	svEnt->snapshotCounter = sv.snapshotCounter;
+#else
+	(void)svEnt;
+#endif
 
 	// find the client's viewpoint
 	VectorCopy( ps->origin, org );
 	org[2] += ps->viewheight;
 
+#ifdef IDT3_C_SNAPSHOT // idtech3-wasm
 	// add all the entities directly visible to the eye, which
 	// may include portal entities that merge other viewpoints
 	SV_AddEntitiesVisibleFromPoint( org, frame, &entityNumbers, qfalse );
@@ -503,6 +591,16 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 	for ( i = 0 ; i < MAX_MAP_AREA_BYTES/4 ; i++ ) {
 		((int *)frame->areabits)[i] = ((int *)frame->areabits)[i] ^ -1;
 	}
+#else
+	// idtech3-wasm: rust/server picks, sorts, and inverts the area bits
+	if ( sv.state ) {
+		SV_ChooseEntities( org, frame, &entityNumbers );
+	} else {
+		for ( i = 0 ; i < MAX_MAP_AREA_BYTES ; i++ ) {
+			frame->areabits[i] = 0xFF;
+		}
+	}
+#endif
 
 	// copy the entity states out
 	frame->num_entities = 0;

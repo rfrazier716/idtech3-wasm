@@ -1,0 +1,13 @@
+[package]
+name = "idt3-server"
+version = "0.0.0"
+description = "The server host: so far, which entities each client's snapshot holds"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "server"
+
+[dependencies]
+collision = { package = "idt3-collision", path = "../collision" }

@@ -397,6 +397,24 @@ impl Space {
         self.areas.group_members(area)
     }
 
+    /// Sets in `out` the bit of every area joined to `area` (all of them
+    /// when `no_areas` or `area` is -1), leaving bits already set; returns
+    /// how many bytes the map's areas need.
+    pub fn mark_joined_areas(&self, area: i32, no_areas: bool, out: &mut [u8]) -> usize {
+        let bytes = self.area_bitset_bytes();
+        if no_areas || area == -1 {
+            let end = bytes.min(out.len());
+            out[..end].fill(0xFF);
+        } else if let Ok(area) = usize::try_from(area) {
+            for member in self.area_group_members(area) {
+                if let Some(byte) = out.get_mut(member >> 3) {
+                    *byte |= 1 << (member & 7);
+                }
+            }
+        }
+        bytes
+    }
+
     pub fn debug_surface(&self, debug_size: f32) -> Option<DebugSurface> {
         let hit = self.debug_hit?;
         let map = self.map.as_ref()?;

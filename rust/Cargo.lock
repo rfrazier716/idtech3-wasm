@@ -56,6 +56,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "idt3-server"
+version = "0.0.0"
+dependencies = [
+ "idt3-collision",
+]
+
+[[package]]
 name = "idt3-vfs"
 version = "0.0.0"
 dependencies = [

@@ -27,6 +27,11 @@ static idt3_cm_world_t *EnsureWorld( void ) {
 	return cm_world;
 }
 
+// idtech3-wasm: snapshot selection (sv_snapshot.c) asks rust/server, which reads this world
+idt3_cm_world_t *CM_RustWorld( void ) {
+	return EnsureWorld();
+}
+
 static void AddEffort( const idt3_cm_effort_t *eff ) {
 	c_traces += (int)eff->traces;
 	c_brush_traces += (int)eff->brush_traces;
