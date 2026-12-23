@@ -287,9 +287,13 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SV_DOWNLOAD_WORDS: usize = 254;
     pub(crate) const IDT3_RS_SV_STATUS_HEAD: usize = 255;
     pub(crate) const IDT3_RS_SV_STATUS_LINE: usize = 256;
+    pub(crate) const IDT3_RS_SV_BAN_IS_BANNED: usize = 257;
+    pub(crate) const IDT3_RS_SV_BAN_JUDGE: usize = 258;
+    pub(crate) const IDT3_RS_SV_BAN_LIFT: usize = 259;
+    pub(crate) const IDT3_RS_SV_BAN_NTH: usize = 260;
 }
 
-pub(crate) const SEAM_COUNT: usize = 257;
+pub(crate) const SEAM_COUNT: usize = 261;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.

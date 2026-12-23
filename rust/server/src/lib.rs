@@ -21,12 +21,14 @@
 //! the server and its players when it asks) and pure clients (whether a
 //! client's pk3 report proves it runs what a pure server expects) and
 //! download requests (which pk3s a client may fetch and how a refusal is worded)
-//! and the status table (what the operator's `status` command prints).
+//! and the status table (what the operator's `status` command prints)
+//! and the ban list (who is turned away, and how the operator's ban commands change it).
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+mod bans;
 mod bulletin;
 mod challenges;
 mod clip;
@@ -47,6 +49,10 @@ mod settings;
 mod sight;
 mod status;
 mod vantage;
+
+pub use bans::{
+    Address, Ban, BanVerdict, Family, is_banned, judge, lifted, nth, same_network, swept,
+};
 
 pub use bulletin::{
     BadEntry, Bulletin, ENTRIES, Kind, Notice, Notices, Owed, Reader, SERVER_INFO, SLOTS, Slots,

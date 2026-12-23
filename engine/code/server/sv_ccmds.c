@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
+#include "sv_bans.h" // idtech3-wasm
 
 /*
 ===============================================================================
@@ -900,6 +901,7 @@ static void SV_AddBanToList(qboolean isexception)
 		return;
 	}
 
+#ifdef IDT3_C_BANS // idtech3-wasm: reference only
 	// first check whether a conflicting ban exists that would supersede the new one.
 	for(index = 0; index < serverBansCount; index++)
 	{
@@ -942,6 +944,38 @@ static void SV_AddBanToList(qboolean isexception)
 		else
 			index++;
 	}
+
+#else // idtech3-wasm: the rules are rust/server's (server::judge, server::swept)
+	{
+		idt3_ban_t entry;
+		static unsigned char gone[SERVER_MAXBANS];
+		int at = 0;
+
+		SV_BanRecord( &ip, mask, isexception, &entry );
+		switch ( idt3_rs_sv_ban_judge( SV_BanRecords(), serverBansCount, &entry, &at, gone ) ) {
+		case 1:
+			curban = &serverBans[at];
+			Q_strncpyz(addy2, NET_AdrToString(ip), sizeof(addy2));
+
+			Com_Printf("Error: %s %s/%d supersedes %s %s/%d\n", curban->isexception ? "Exception" : "Ban",
+				   NET_AdrToString(curban->ip), curban->subnet,
+				   isexception ? "exception" : "ban", addy2, mask);
+			return;
+		case 2:
+			curban = &serverBans[at];
+			Q_strncpyz(addy2, NET_AdrToString(curban->ip), sizeof(addy2));
+
+			Com_Printf("Error: %s %s/%d supersedes already existing %s %s/%d\n", isexception ? "Exception" : "Ban",
+				   NET_AdrToString(ip), mask,
+				   curban->isexception ? "exception" : "ban", addy2, curban->subnet);
+			return;
+		}
+		for ( index = serverBansCount - 1; index >= 0; index-- ) {
+			if ( gone[index] )
+				SV_DelBanEntryFromList(index);
+		}
+	}
+#endif
 
 	serverBans[serverBansCount].ip = ip;
 	serverBans[serverBansCount].subnet = mask;
@@ -993,6 +1027,7 @@ static void SV_DelBanFromList(qboolean isexception)
 			return;
 		}
 		
+#ifdef IDT3_C_BANS // idtech3-wasm: reference only
 		index = 0;
 		
 		while(index < serverBansCount)
@@ -1012,6 +1047,24 @@ static void SV_DelBanFromList(qboolean isexception)
 			else
 				index++;
 		}
+#else // idtech3-wasm: the rule is rust/server's (server::lifted)
+		{
+			idt3_ban_t target;
+			static unsigned char gone[SERVER_MAXBANS];
+
+			SV_BanRecord( &ip, mask, isexception, &target );
+			idt3_rs_sv_ban_lift( SV_BanRecords(), serverBansCount, &target, isexception, gone );
+			for ( index = 0; index < serverBansCount; index++ ) {
+				if ( gone[index] )
+					Com_Printf("Deleting %s %s/%d\n", isexception ? "exception" : "ban",
+						   NET_AdrToString(serverBans[index].ip), serverBans[index].subnet);
+			}
+			for ( index = serverBansCount - 1; index >= 0; index-- ) {
+				if ( gone[index] )
+					SV_DelBanEntryFromList(index);
+			}
+		}
+#endif
 	}
 	else
 	{
@@ -1023,6 +1076,7 @@ static void SV_DelBanFromList(qboolean isexception)
 			return;
 		}
 	
+#ifdef IDT3_C_BANS // idtech3-wasm: reference only
 		for(index = 0; index < serverBansCount; index++)
 		{
 			if(serverBans[index].isexception == isexception)
@@ -1041,6 +1095,16 @@ static void SV_DelBanFromList(qboolean isexception)
 				}
 			}
 		}
+#else // idtech3-wasm: counting entries of the kind is rust/server's (server::nth)
+		index = idt3_rs_sv_ban_nth( SV_BanRecords(), serverBansCount, isexception, todel );
+		if ( index >= 0 ) {
+			Com_Printf("Deleting %s %s/%d\n",
+			   isexception ? "exception" : "ban",
+			   NET_AdrToString(serverBans[index].ip), serverBans[index].subnet);
+
+			SV_DelBanEntryFromList(index);
+		}
+#endif
 	}
 	
 	SV_WriteBans();
