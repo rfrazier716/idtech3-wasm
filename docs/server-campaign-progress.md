@@ -704,3 +704,67 @@ M2.3 as a unit test.
 
 **Metering (P5):** frontier audit session, Opus 5.5, finished 21:45 UTC;
 no loop.db row.
+
+### M2.2 [F] `connectionless` check: escalation E-M2.2 (WIP, 2026-12-23)
+
+Executed on `campaign-wip/M2.2` (not `server-cutover-campaign`) under §2.4:
+the slice stopped at a scaffold interface defect. Nothing was pushed to
+the campaign branch; the gate commit (moving files into
+`harness/checks/connectionless/`) was not made, so the gate is unchanged
+and sanity is unaffected.
+
+**Defect D1: `drive.rs` `facts` cannot be built from an owned `Setting`.**
+The scaffold signature is
+`facts<'a>(setting: &'a Setting, datagram: &'a Datagram) -> Facts<'a>`.
+`Facts::seats` is `&'a [Seat<'a>]`, and `Seat` holds `Sitter<'a>`, whose
+`name` is `&'a [u8]` (`rust/server/src/listing.rs:37`, `lobby.rs:92`).
+An owned `Setting` that is to lend `&'a [Seat<'a>]` would have to hold
+values that borrow from itself. Without `unsafe`, a leak, or a static, the
+signature cannot express the seat list it has to produce. The product does
+not hit this: C fills the seat list per call from live memory. The
+scaffold's own README ("owned, so that `Facts` can borrow them") assumes
+`Facts` only borrows the slices it is given, and the seat list is the one
+exception.
+- **Proposed fix (frontier to decide):** the seat rows are built per
+  datagram by the caller and passed in:
+  `pub fn seat_views(setting: &Setting) -> Vec<Seat<'_>>` and
+  `pub fn facts<'a>(setting: &'a Setting, seats: &'a [Seat<'a>], datagram: &'a Datagram) -> Facts<'a>`.
+  `Setting` keeps owned `SeatRow`s (names as `Vec<u8>`). Nothing else in
+  the scaffold changes. The same change is needed in `drive()`, which is
+  not written yet.
+- **Not worked around.** `drive()` and `facts()` are still `todo!()`.
+
+**Done on the WIP branch (not blocked by D1):**
+- `docs/scaffold/connectionless/README.md`: the stream format (settings,
+  events, peer token, `Output` lines both arms must print, escaping and
+  the draw count) and the Q1–Q6 coverage map.
+- `docs/scaffold/connectionless/check.py`: `generate_streams`. Writes 9
+  streams: five explicit Q-cases (Q1 authorize decision and the 5000/5001 ms
+  boundary; Q2/Q3 accept with `legacy 68` and the connect after it; Q4 quick
+  reject with break, qport-only, port-only and the free bot seat; Q5 compat;
+  Q6 LAN under minping, the 1023/1024 userinfo boundary, negative theirs)
+  plus 4 seeded random streams. The challenge numbers are computed from the
+  scripted draws (`issue_number`), so the connect and ipAuthorize lines
+  carry the number the server will issue. Not yet run against any arm.
+
+**Not started (blocked or not reached):**
+- The C reference driver (`driver.c`, stub, the IDT3_C_FLOOD/BROWSER/RCON/
+  ROUTE and challenge/connect extraction). It does not depend on D1 but is
+  the largest piece: `SV_DirectConnect` needs `client_t`, `svs`, `Info_*`
+  and `NET_*` stubs. It has to come with the faults (≥8) and the stub.
+- `build_c`, `build_rust`, `run`, `main` in `check.py`; the `[gate]` commit;
+  `check.json`; `docs/coverage.md`. None of the acceptance checks have run.
+
+**Split proposal (for the frontier):**
+- **M2.2a [F]:** resolve D1 (the scaffold signature fix above); fill
+  `drive.rs` (`read_stream`, `facts`, `print_answer`, `drive`, ≥8 faults);
+  build the Rust package and run it on the generated streams. This is the
+  part that can be checked without C.
+- **M2.2b [F]:** the C driver and stub over the reference arms; `check.py`
+  build and run; the Q1–Q6 mutants (each must fail the matching case); the
+  `[gate]` commit moving the files, `check.json` (`expires` 2027-01-22),
+  `coverage.md`.
+
+**Defect status:** one defect (D1). M2.1b's audit findings Q1–Q6 are covered
+by the stream cases above, but none has been shown to fail under its mutant
+yet. The Rust arm was not compiled.
