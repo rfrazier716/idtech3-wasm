@@ -55,6 +55,9 @@ lets it depend on `qvm` and `server`. So:
 
 ## Milestone Log
 
+**Remaining work (M2–M4) is planned slice by slice in
+`docs/server-campaign-plan.md`** (2026-12-23; plan/execute/audit/verify).
+
 ### Baseline (2026-12-23)
 
 - Fresh worktree; `.venv` created; assets copied from the render
