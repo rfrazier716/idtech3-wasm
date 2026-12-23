@@ -623,6 +623,12 @@ Map checksum (attempt `2026-12-23-claude-opus-d62c7a`): the checksum
 [harness/checks/map-checksum/](../harness/checks/map-checksum/README.md): 3,975
 checksums including 72 maps, 0 differences; a stub and 5 faults caught.
 
+Client guid (attempt `2026-12-23-claude-sonnet-f54354`): `cl_guid`, the MD5 of the
+client key file after the server address, is hashed by `vfs::md5_hex` through
+`idt3_rs_md5_hex`, asked by `CL_UpdateGUID`; `md5.c` has left the product. Check
+[harness/checks/client-guid/](../harness/checks/client-guid/README.md): 1,500
+digests, 0 differences; a stub and 5 faults caught.
+
 **5.3 Sound** (order 5)
 
 - [x] A tap below the sound API records resolved channel, gain, and

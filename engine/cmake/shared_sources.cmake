@@ -9,7 +9,7 @@ set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/common.c
     ${SOURCE_DIR}/qcommon/cvar.c
     ${SOURCE_DIR}/qcommon/files.c # idtech3-wasm: rust/vfs replaces parts of it, unzip.c and ioapi.c
-    ${SOURCE_DIR}/qcommon/md5.c # idtech3-wasm: md4.c left; rust/vfs checksums maps and packs
+    # idtech3-wasm: md4.c and md5.c left; rust/vfs checksums maps and packs and hashes the client key
     ${SOURCE_DIR}/qcommon/msg_rust.c # idtech3-wasm: replaces msg.c and huffman.c
     ${SOURCE_DIR}/qcommon/net_chan.c
     ${SOURCE_DIR}/qcommon/net_ip.c

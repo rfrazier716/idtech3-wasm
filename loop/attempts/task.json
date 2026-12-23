@@ -1,0 +1,13 @@
+{
+ "title": "Client guid: cl_guid MD5 (Com_MD5File, md5.c) answered by rust/vfs; md5.c leaves the product",
+ "behavior": "Client identity (8.1/7.2): the cl_guid sent to servers; last C user of qcommon/md5.c",
+ "rationale": "Top-cost functions (huffman, COM_ParseExt, VM_CallInterpreted, R_AddWorldSurface) already go through Rust; what is left is the GL backend (cutover only) or the wide CL_CgameSystemCalls seam. md5.c is a whole C file with one caller and a one-pointer seam (bytes in, hex out), near zero validation risk, so it retires cleanly. Instruction cost is negligible (a 2 KB hash a few times per session).",
+ "check": "harness/checks/client-guid: md5.c's Com_MD5File over an in-memory file against idt3_rs_md5_hex, lengths 1..300 with four prefixes plus 2048-byte keys; stub and 5 faults caught",
+ "predicted_progress_delta_pct": 0.0,
+ "review": {
+  "observable": "cl_guid, the client identity sent in connect/userinfo and shown to servers; same 32 upper-case hex digits as before.",
+  "c_structures": "MD5_CTX, MD5Init/Update/Final/Transform and Com_MD5File's 2048-byte chunk loop with length clamp are not carried over; rust/vfs/src/identity.rs is one function folding over a byte iterator (prefix chained to key) with a 64-byte block, and CL_UpdateGUID does a single FS_Read of the 2048-byte key.",
+  "quirks": "An empty prefix string counts as none; the key file must be exactly QKEY_SIZE or cl_guid is empty. Covered by harness/checks/client-guid (prefixes none/empty/address/long, fault 1 and 4) and the RFC 1321 unit test.",
+  "retired_c": "engine/code/qcommon/md5.c (whole file) left the product build; listed in binder/retired.toml."
+ }
+}
