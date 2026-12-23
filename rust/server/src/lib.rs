@@ -6,7 +6,8 @@
 //! sight (whether one point may see another) and the snapshot message
 //! (what the chosen frame is written against and how) and the configstrings
 //! (what a client is told when one changes, and what it is owed on entering)
-//! and liveness (the ping shown for a seat, when silence costs it).
+//! and liveness (the ping shown for a seat, when silence costs it) and
+//! flood control (how often an address may ask a connectionless question).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -14,6 +15,7 @@ extern crate alloc;
 
 mod bulletin;
 mod clip;
+mod flood;
 mod link;
 mod liveness;
 mod pacing;
@@ -28,6 +30,8 @@ pub use bulletin::{
 };
 
 pub use clip::{ClipError, MAX_ENTITIES, NO_ENTITY, Scene, Shape, Solid, Tally, WORLD_ENTITY};
+
+pub use flood::Bucket;
 
 pub use link::{
     Body, Home, KEPT_CLUSTERS, MAX_LEAVES, Placement, SOLID_BMODEL, home, place, settle,
