@@ -61,6 +61,14 @@ flag in the summary if you approach the ceiling. Principle and status:
   by convention `harness/out/<name>/` containing `ledger.jsonl`,
   `screenshots/`, `meta.json`, `console.log`.
 
+## Code search
+
+ripgrep is installed at `~/.local/bin/rg`. Prefer `rg -n` over
+`grep`/`find` for code search, and cap output (e.g.
+`~/.local/bin/rg -n PATTERN dir | head -n 100`) so a broad match does
+not flood context. Narrow with `-g 'GLOB'` or `-t rust` rather than
+widening the pattern.
+
 ## Commands
 
 Pinned emsdk: 6.0.12 (matches upstream ioquake3 CI). Pinned rustc:
