@@ -2788,3 +2788,21 @@ pointers = [
   { name = "idnum", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_flood_book_new"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_main.c (SV_FloodBook)"]
+pointers = []
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_flood_address"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_main.c (SVC_RateLimitAddress)"]
+pointers = [
+  { name = "book", owner = "Rust, idt3_rs_sv_flood_book_new (held by SV_FloodBook for the process)", lifetime = "process" },
+  { name = "ip", owner = "C caller's frame, netadr_t.ip", lifetime = "call" },
+  { name = "ip6", owner = "C caller's frame, netadr_t.ip6", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
