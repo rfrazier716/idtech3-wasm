@@ -203,3 +203,14 @@ nondeterminism: `docs/harness.md`.
   fetch-on-demand, not preload.
 - Keep `README.md` current (status, screenshots, harness design,
   principle) when behavior/status changes.
+
+## End state and seams (Ryan, 2026-12-22)
+
+No legacy C in the product, the Rust engine built the right way, and
+`binder/` deleted with `seams.toml` empty. Seams remain only where
+natural: the QVM trap boundary, the host/platform boundary, and
+file-format boundaries. A seam that exists only because of slice
+progression order is debt with a named removal slice or cutover;
+prefer deleting seams and completing cutovers over opening new
+slices in nearly-whole systems. Each cutover re-evaluates the
+assembled Rust design and removes binder-only types and modules.

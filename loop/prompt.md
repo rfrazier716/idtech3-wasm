@@ -162,6 +162,18 @@ say so in your commit message; an operator has to allow that change.
 - Replaced C is done when the product no longer links it. Leave the
   source in place as the reference.
 - Only the renderer may be built unlinked and switched in one cutover.
+- End state (Ryan, 2026-12-22): no legacy C in the product, the Rust
+  engine built the right way, and `binder/` deleted with `seams.toml`
+  empty. The binder and every seam in it are transition scaffolding,
+  not architecture. A seam may remain only where it is natural: the
+  QVM trap boundary, the host/platform boundary, and file-format
+  boundaries. A seam that exists only because of the order slices
+  landed in is debt: name the slice or cutover that removes it when
+  you add it, and prefer work that deletes seams or completes a
+  system cutover over opening a new slice in a system that is nearly
+  whole. At each system cutover, re-evaluate the assembled Rust
+  design as a whole and remove types and modules that existed only
+  to carry C layouts across the binder.
 - VoIP, Mumble, and AVI capture are ported later, not dropped. Do not
   remove them.
 - Where an architecture proposal and `docs/behavior-tree.md` or
