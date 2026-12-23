@@ -1,0 +1,11 @@
+{"title": "Console chat: what the operator's say, tell and sayto speak and which seat sayto means (SV_ConSay_f, SV_ConTell_f, SV_ConSayto_f) answered by rust/server",
+ "behavior": "7 server simulation host / operator console commands",
+ "rationale": "Top-cost legacy (huffman, COM_ParseExt, VM interpreter) is already Rust and the rest is renderer cutover work, so this is ~0% executed-instruction progress; the demo path never runs console chat. Picked as a small, narrow-boundary slice (typed words and seat names in, line and seat out) in the nearly-whole server host operator-command family, with low validation risk.",
+ "check": "harness/checks/console-chat: reference and product SV_ConSay_f/SV_ConTell_f/SV_ConSayto_f over generated commands (8709 lines, 0 differences), do-nothing library and 8 of 8 faults caught",
+ "predicted_progress_delta_pct": 0.0,
+ "review": {
+  "observable": "An operator typing say, tell or sayto sees the same console line and the players the same chat command as before: prefix console:, console_tell: or console_sayto:, the words with a leading quote and the last byte dropped, and sayto finds its player by color-stripped name ignoring case.",
+  "c_structures": "The three C bodies' in-place edits of the Cmd_Args buffer, strcpy/strcat into a 1024-byte stack buffer (which overflowed on long input) and the per-seat Q_CleanStr copy loop are replaced by rust/server console_line (bounded to 1023 bytes) and sayto_seat over plain_name. C keeps the clients, the command parsing, and the printing and sending.",
+  "quirks": "The quote that also eats the last byte (say \"hi says h); sayto matching only the stripped name never a number; the 1023-byte cut now where C overflowed. Covered by harness/checks/console-chat and console.rs unit tests.",
+  "retired_c": "None leave the build whole; the bodies of SV_ConSay_f, SV_ConTell_f and SV_ConSayto_f stay under IDT3_C_CONSAY as the reference and are no longer linked."
+ }}

@@ -25,7 +25,8 @@
 //! download requests (which pk3s a client may fetch and how a refusal is worded)
 //! and the status table (what the operator's `status` command prints)
 //! and the ban list (who is turned away, and how the operator's ban commands change it)
-//! and seat lookup (which player an operator's handle or number names).
+//! and seat lookup (which player an operator's handle or number names)
+//! and console chat (what the operator's say, tell and sayto put in front of players).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -35,6 +36,7 @@ mod bans;
 mod bulletin;
 mod challenges;
 mod clip;
+mod console;
 mod download;
 mod flood;
 mod intake;
@@ -54,6 +56,8 @@ mod settings;
 mod sight;
 mod status;
 mod vantage;
+
+pub use console::{Address as Chat, LINE as CHAT_LINE, console_line, sayto_seat};
 
 pub use seats::{Named, by_handle, by_number, plain_name};
 
