@@ -336,3 +336,62 @@ drawn once. Proof, all executed:
   *writing* for screenshots and AVI; Rust has a decoder, no encoder) and
   `sdl_glimp.c`/`sdl_gamma.c` (context creation). Both platform-boundary;
   JPEG encoding to Rust is a candidate small slice.
+
+### Milestone 6: Full Verification (2026-12-23, Opus)
+
+All on the product build (`tools/build.sh` -> `dist/`, Rust renderer) at
+commit 0fd2923 plus docs. Executed; nothing below is assumed.
+
+| Check | Result |
+|---|---|
+| `./tools/sanity.py` (full, 10 steps) | **clean** |
+| `check-rust-guardrails.py source` / `artifact` | **ok** (211 exported, 92 imported seams; 86 retired; size 2.57 of 2.75 MB; 445 host imports) |
+| `python3 -m unittest discover tools/tests` | **ok** (116 tests, 6 skipped) |
+| `renderer-scenes --negative-test` (two runs + faults vs committed golden) | **PASS**: 55/55 identical to the bit across runs, 55/55 golden, every fault caught |
+| `renderer-scenes --baseline-dist harness/out/c-dist` (corrected C) | **55/55** at full size |
+| Corpus S1 demo, S2 ffa, S3 ffa-shouse, S4 ctf, S5 lifecycle, S6 netsched (`harness/corpus/session.py run`, gate-cache goldens v2) | **pass** |
+| Corpus S7 scenes | **fail, only `portal-far`** (gate-cache golden is the C double draw; corpus bump is the operator's) |
+| Corpus S8 synthvm | qvm-opcodes pass; virtual-clock **fails one subcheck** ("normal play did not observe real wall-clock stall", max delta 18 ms < 130 ms). Identical failure on the C-renderer build and on Neon's untouched main-era C build: pre-existing on this host, not the renderer |
+| Smoke menu / `--map aggressor` / `--timedemo` | **pass** (0.039 / 0.819 / 0.754 non-black) |
+| Seeded playback, seed 1337, 20 samples | **pass**, 0 ledger differences, 20 screenshot pairs |
+| 61 per-slice checks rooted in `idt3-render`/`idt3-formats` (run as the gate would, binder built without `IDT3_PRODUCT_BUILD`, i.e. with `legacy-renderer`) | **61/61 pass** |
+| `check-review-triggers.py --range main` | 36 findings to review (mostly `&mut` draw state in `scene3d.rs`; 27% of `rust/render` names match some C name, mostly generic). Heuristic, not proof; not acted on |
+
+Screenshots: `docs/images/rust-renderer-menu.jpg` (62 KB),
+`docs/images/rust-renderer-aggressor.jpg` (95 KB), both from the product's
+smoke runs, shown in `README.md`.
+
+Not run: `python3 -m loop evaluate` / `gate-regress` (loop is paused and
+must not be resumed; those write loop state). CI itself (needs a push to a
+PR; the branch is pushed).
+
+Harness note: Playwright `TargetClosedError` flakes hit about one in four
+browser runs today (more under load); every flaky run was rerun and the
+rerun is what is reported. `/tmp` (3.9 GB tmpfs, mostly other sessions'
+files) filled once during the check sweep; the sweep was rerun with its
+scratch under `harness/out/sweep/`.
+
+## Decisions for Ryan (open)
+
+1. **Retire the renderer slice checks** (40 reference the legacy seams by
+   name) into `renderer-scenes`/the corpus with `--allow-gate-changes`, then
+   delete `binder/src/legacy/`, `binder/legacy-seams.toml`, the
+   `renderergl2/*_rust.c` shims, and the binder-only `rust/render` items
+   listed under M5. Until then the legacy code builds only for those checks.
+2. **Corpus S7 golden for `portal-far`**: bump the corpus and re-record so
+   S7 takes the corrected single draw (proof under M5). Recording S7 from
+   the frozen reference would bring the bug back; record it from a build
+   with the corrected `tr_main.c` (or the Rust product, by your call).
+3. **Deferred features** (M4): anaglyph stereo / `RE_SetColorMask` and the
+   debug overlays (`r_showtris`, `r_shownormals`, `r_showImages`,
+   `r_speeds`, `r_measureOverdraw`) are missing from the product after the
+   flip. Recommended: accept for now, port later.
+4. **Post chain dropped for parity** (M4): HDR/SSAO/shadow maps/cubemaps
+   never ran on WebGL2 in the C build. A new feature if wanted.
+5. **Sprite lighting quirk kept** (M3): `rgbGen lightingDiffuse` on sprites
+   reads the stale lighting of the entity slot, as C does. Alternative:
+   light sprites from the grid (changes `explosions`, a visible change).
+6. **`cg_shadows 3` scene**: add the scratch `shadows` scene to
+   `renderer-scenes` (needs the entity record's `shadowPlane` field).
+7. S8 `virtual-clock` wall-clock subcheck fails on this host for every
+   build, C included: worth a look at the check's timing assumption.
