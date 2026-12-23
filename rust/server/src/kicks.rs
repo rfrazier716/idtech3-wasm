@@ -1,4 +1,5 @@
-//! The operator's kicks: which seats `kick`, `kickall` and `kickbots` drop.
+//! The operator's kicks: which seats `kick`, `kickall`, `kickbots` and
+//! `kicknum` (alias `clientkick`) drop.
 //!
 //! - `kickall` drops every occupied seat except the host's own (the loopback
 //!   client);
@@ -7,7 +8,10 @@
 //!   unless that is the host's, which is refused. A handle that names no one
 //!   is reported, and then still gets a second reading: `all` and `allbots`
 //!   (any case) mean what `kickall` and `kickbots` mean. A player who is
-//!   actually called `all` is dropped alone, the keyword never reached.
+//!   actually called `all` is dropped alone, the keyword never reached;
+//! - `kicknum <n>` drops seat `n` unless that is the host's, which is refused.
+//!   The number has already been read and checked against the occupied seats
+//!   by the seat lookup; a seat that is out of range or empty names no one.
 
 use crate::seats::by_handle;
 use alloc::vec::Vec;
@@ -21,6 +25,8 @@ pub enum Kick<'a> {
     Everyone,
     /// `kickbots`
     Bots,
+    /// `kicknum <n>` / `clientkick <n>`
+    Seat(usize),
 }
 
 /// How a seat's client is reached.
@@ -54,6 +60,21 @@ fn sweep(seats: &[Option<Seat<'_>>], wanted: impl Fn(Link) -> bool) -> Vec<usize
         .collect()
 }
 
+/// Drops one occupied seat, or refuses when it is the host's.
+fn one(seat: usize, seats: &[Option<Seat<'_>>]) -> Kicked {
+    if seats[seat].is_some_and(|(_, l)| l == Link::Host) {
+        Kicked {
+            host: true,
+            ..Kicked::default()
+        }
+    } else {
+        Kicked {
+            drop: alloc::vec![seat],
+            ..Kicked::default()
+        }
+    }
+}
+
 /// The seats a kick command drops; `seats[i]` is `None` when nobody sits
 /// there.
 pub fn kick(what: Kick<'_>, seats: &[Option<Seat<'_>>]) -> Kicked {
@@ -68,17 +89,17 @@ pub fn kick(what: Kick<'_>, seats: &[Option<Seat<'_>>]) -> Kicked {
             drop: sweep(seats, bots),
             ..Kicked::default()
         },
+        Kick::Seat(seat) => match seats.get(seat).copied().flatten() {
+            Some(_) => one(seat, seats),
+            None => Kicked {
+                unknown: true,
+                ..Kicked::default()
+            },
+        },
         Kick::Handle(handle) => {
             let names: Vec<Option<&[u8]>> = seats.iter().map(|s| s.map(|(n, _)| n)).collect();
             match by_handle(handle, &names) {
-                Some(seat) if seats[seat].is_some_and(|(_, l)| l == Link::Host) => Kicked {
-                    host: true,
-                    ..Kicked::default()
-                },
-                Some(seat) => Kicked {
-                    drop: alloc::vec![seat],
-                    ..Kicked::default()
-                },
+                Some(seat) => one(seat, seats),
                 None => {
                     let drop = if handle.eq_ignore_ascii_case(b"all") {
                         sweep(seats, everyone)
@@ -116,6 +137,17 @@ mod tests {
     fn sweeps() {
         assert_eq!(kick(Kick::Everyone, &room()).drop, [1, 3, 4]);
         assert_eq!(kick(Kick::Bots, &room()).drop, [1]);
+    }
+
+    #[test]
+    fn numbers() {
+        let r = room();
+        assert_eq!(kick(Kick::Seat(3), &r).drop, [3]);
+        assert_eq!(kick(Kick::Seat(1), &r).drop, [1]);
+        assert!(kick(Kick::Seat(0), &r).host);
+        assert!(kick(Kick::Seat(0), &r).drop.is_empty());
+        assert!(kick(Kick::Seat(2), &r).unknown);
+        assert!(kick(Kick::Seat(9), &r).unknown);
     }
 
     #[test]

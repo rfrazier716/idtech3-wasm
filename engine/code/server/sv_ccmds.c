@@ -769,6 +769,7 @@ static void SV_KickNum_f( void ) {
 	if ( !cl ) {
 		return;
 	}
+#ifdef IDT3_C_KICKS // idtech3-wasm: reference only
 	if( cl->netchan.remoteAddress.type == NA_LOOPBACK ) {
 		Com_Printf("Cannot kick host player\n");
 		return;
@@ -776,6 +777,9 @@ static void SV_KickNum_f( void ) {
 
 	SV_DropClient( cl, "was kicked" );
 	cl->lastPacketTime = svs.time;	// in case there is a funny zombie
+#else // idtech3-wasm: rust/server drops the numbered seat or refuses the host's
+	SV_KickSeats( 3, va( "%i", (int)( cl - svs.clients ) ) );
+#endif
 }
 
 #ifndef STANDALONE
