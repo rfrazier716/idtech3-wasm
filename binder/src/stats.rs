@@ -291,9 +291,11 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SV_BAN_JUDGE: usize = 258;
     pub(crate) const IDT3_RS_SV_BAN_LIFT: usize = 259;
     pub(crate) const IDT3_RS_SV_BAN_NTH: usize = 260;
+    pub(crate) const IDT3_RS_SV_PLAYER_HANDLE: usize = 261;
+    pub(crate) const IDT3_RS_SV_PLAYER_NUMBER: usize = 262;
 }
 
-pub(crate) const SEAM_COUNT: usize = 261;
+pub(crate) const SEAM_COUNT: usize = 263;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.
