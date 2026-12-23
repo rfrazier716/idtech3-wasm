@@ -707,6 +707,7 @@ pointers = [
     { name = "last_leaf", owner = "C caller", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-06-30"  # C caller dead after entity linking moved to rust/server (server::home); linker GCs it. Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_cm_point_contents"
@@ -2322,5 +2323,16 @@ pointers = [
   { name = "ents.base", owner = "game QVM memory (sv.gentities)", lifetime = "call; fields of filed entities read" },
   { name = "point", owner = "C caller (game QVM memory for trap_PointContents, or engine stack)", lifetime = "call; 3 floats read" },
   { name = "effort, error, overflows", owner = "C, stack", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_link"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_world.c (SV_LinkEntity)"]
+pointers = [
+  { name = "world", owner = "Rust, handle held by cm_rust.c", lifetime = "process" },
+  { name = "body", owner = "C, stack (copies of the entity's size, contents, origin, angles)", lifetime = "call" },
+  { name = "out", owner = "C, stack", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"

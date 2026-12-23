@@ -240,6 +240,7 @@ SV_LinkEntity
 
 ===============
 */
+#ifdef IDT3_C_LINK // idtech3-wasm: reference only; see the #else below
 #define MAX_TOTAL_ENT_LEAFS		128
 void SV_LinkEntity( sharedEntity_t *gEnt ) {
 #ifdef IDT3_C_SECTORS // idtech3-wasm: reference only
@@ -405,6 +406,83 @@ void SV_LinkEntity( sharedEntity_t *gEnt ) {
 
 	gEnt->r.linked = qtrue;
 }
+#else // idtech3-wasm: a linked entity's size, box, areas and clusters are rust/server's (server::place and server::home, binder/src/link.rs)
+
+#include "../qcommon/cm_rust.h"
+
+typedef struct {
+	int		brush;
+	int		contents;
+	float	mins[3], maxs[3], origin[3], angles[3];
+} idt3_sv_body_t;
+
+typedef struct {
+	int		solid;
+	float	absmin[3], absmax[3];
+	int		leaves;
+	int		areas[2];
+	int		crowded;
+	int		numClusters;
+	int		clusters[MAX_ENT_CLUSTERS];
+	int		lastCluster;
+} idt3_sv_home_t;
+
+int idt3_rs_sv_link( idt3_cm_world_t *world, const idt3_sv_body_t *body, idt3_sv_home_t *out );
+
+void SV_LinkEntity( sharedEntity_t *gEnt ) {
+	svEntity_t		*ent;
+	idt3_sv_body_t	body;
+	idt3_sv_home_t	home;
+	int				i;
+
+	ent = SV_SvEntityForGentity( gEnt );
+
+	if ( idt3_rs_sv_sectors_unfile( sv_sectors, ent - sv.svEntities ) ) {
+		gEnt->r.linked = qfalse;	// unlink from old position
+	}
+
+	body.brush = gEnt->r.bmodel;
+	body.contents = gEnt->r.contents;
+	VectorCopy( gEnt->r.mins, body.mins );
+	VectorCopy( gEnt->r.maxs, body.maxs );
+	VectorCopy( gEnt->r.currentOrigin, body.origin );
+	VectorCopy( gEnt->r.currentAngles, body.angles );
+	idt3_rs_sv_link( CM_RustWorld(), &body, &home );
+
+	gEnt->s.solid = home.solid;
+	VectorCopy( home.absmin, gEnt->r.absmin );
+	VectorCopy( home.absmax, gEnt->r.absmax );
+
+	ent->numClusters = home.numClusters;
+	for ( i = 0 ; i < home.numClusters ; i++ ) {
+		ent->clusternums[i] = home.clusters[i];
+	}
+	ent->lastCluster = home.lastCluster;
+	ent->areanum = home.areas[0];
+	ent->areanum2 = home.areas[1];
+
+	// if none of the leafs were inside the map, the
+	// entity is outside the world and can be considered unlinked
+	if ( !home.leaves ) {
+		return;
+	}
+
+	for ( i = 0 ; i < home.crowded ; i++ ) {
+		if ( sv.state == SS_LOADING ) {
+			Com_DPrintf ("Object %i touching 3 areas at %f %f %f\n",
+			gEnt->s.number,
+			gEnt->r.absmin[0], gEnt->r.absmin[1], gEnt->r.absmin[2]);
+		}
+	}
+
+	gEnt->r.linkcount++;
+
+	// absmin and absmax are adjacent in entityShared_t
+	idt3_rs_sv_sectors_file( sv_sectors, ent - sv.svEntities, gEnt->r.absmin );
+
+	gEnt->r.linked = qtrue;
+}
+#endif
 
 /*
 ============================================================================
