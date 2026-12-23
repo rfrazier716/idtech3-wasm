@@ -30,7 +30,7 @@ FIX = "python3 tools/gen-rewrite-stats.py"
 
 def seams(root):
     toml = (root / "binder/seams.toml").read_text()
-    pairs = re.findall(r'symbol = "([^"]+)"\ndirection = "([^"]+)"', toml)
+    pairs = re.findall(r'symbol = "([^"]+)"\nkind = "[^"]+"\ndirection = "([^"]+)"', toml)
     return [s for s, d in pairs if d == "c-to-rust" and s not in EXCLUDE]
 
 
