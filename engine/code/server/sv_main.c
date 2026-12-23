@@ -1177,6 +1177,7 @@ a client based on its rate settings
 #define UDPIP_HEADER_SIZE 28
 #define UDPIP6_HEADER_SIZE 48
 
+#ifdef IDT3_C_PACING // idtech3-wasm: reference only
 int SV_RateMsec(client_t *client)
 {
 	int rate, rateMsec;
@@ -1214,6 +1215,37 @@ int SV_RateMsec(client_t *client)
 	else
 		return rateMsec - rate;
 }
+#else // idtech3-wasm: the line's wait is rust/server's (server::Line, binder/src/snapshot.rs)
+typedef struct {
+	int		rate;
+	int		maxRate;
+	int		minRate;
+	float	timescale;
+	int		ipv6;
+} idt3_sv_line_t;
+
+int idt3_rs_sv_wait(const idt3_sv_line_t *line, int lastSize, int sinceSent);
+
+int SV_RateMsec(client_t *client)
+{
+	idt3_sv_line_t line;
+
+	// the cvar corrections stay here: players see the cvars change
+	if(sv_maxRate->integer && sv_maxRate->integer < 1000)
+		Cvar_Set( "sv_MaxRate", "1000" );
+	if(sv_minRate->integer && sv_minRate->integer < 1000)
+		Cvar_Set("sv_minRate", "1000");
+
+	line.rate = client->rate;
+	line.maxRate = sv_maxRate->integer;
+	line.minRate = sv_minRate->integer;
+	line.timescale = com_timescale->value;
+	line.ipv6 = client->netchan.remoteAddress.type == NA_IP6;
+
+	return idt3_rs_sv_wait(&line, client->netchan.lastSentSize,
+		Sys_Milliseconds() - client->netchan.lastSentTime);
+}
+#endif
 
 /*
 ====================

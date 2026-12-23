@@ -143,3 +143,59 @@ pub unsafe extern "C" fn idt3_rs_sv_choose(
         Err(Refusal::BadLeaf) => -3,
     }
 }
+
+/// `idt3_sv_line_t`
+#[repr(C)]
+pub struct CLine {
+    rate: i32,
+    max_rate: i32,
+    min_rate: i32,
+    timescale: f32,
+    ipv6: i32,
+}
+
+/// `idt3_sv_turn_t`
+#[repr(C)]
+pub struct CTurn {
+    since_snapshot: i32,
+    interval: i32,
+    timescale: f32,
+    downloading: i32,
+    backlog: i32,
+    unmetered: i32,
+}
+
+/// Which way a connected client's turn goes: 0 skip, 1 skip and mark
+/// rate-delayed, 2 send, 3 ask the line first (`idt3_rs_sv_wait`).
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_turn(turn: &CTurn) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_TURN);
+    let client = server::Client {
+        since_snapshot: turn.since_snapshot,
+        interval: turn.interval,
+        timescale: turn.timescale,
+        downloading: turn.downloading != 0,
+        backlog: turn.backlog != 0,
+        unmetered: turn.unmetered != 0,
+    };
+    match client.turn() {
+        server::Turn::Skip => 0,
+        server::Turn::Delayed => 1,
+        server::Turn::Send => 2,
+        server::Turn::Meter => 3,
+    }
+}
+
+/// Milliseconds until a client's line can take another message (SV_RateMsec).
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_wait(line: &CLine, last_size: i32, since_sent: i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_WAIT);
+    server::Line {
+        rate: line.rate,
+        max_rate: line.max_rate,
+        min_rate: line.min_rate,
+        timescale: line.timescale,
+        ipv6: line.ipv6 != 0,
+    }
+    .wait(last_size, since_sent)
+}
