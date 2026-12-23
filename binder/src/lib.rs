@@ -10,6 +10,7 @@ mod audio;
 mod batch;
 mod brightness;
 mod channel;
+mod clip;
 mod collision;
 mod cubeface;
 mod cull;

@@ -506,6 +506,7 @@ int SV_AreaEntities( const vec3_t mins, const vec3_t maxs, int *entityList, int 
 #endif
 
 
+#ifdef IDT3_C_CLIP // idtech3-wasm: reference only; what a trace or contents probe hits is rust/server's (server::Scene, binder/src/clip.rs)
 //===========================================================================
 
 
@@ -750,5 +751,89 @@ int SV_PointContents( const vec3_t p, int passEntityNum ) {
 
 	return contents;
 }
+#else // idtech3-wasm: entity clipping in rust/server
 
+#include "../qcommon/cm_rust.h"
 
+typedef struct {
+	const byte	*base;
+	int			stride;
+	int			number, modelindex, bmodel, svFlags, contents, ownerNum;
+	int			mins, maxs, absmin, origin, angles;
+} idt3_sv_gentities_t;
+
+int idt3_rs_sv_trace( idt3_cm_world_t *world, idt3_sv_sectors_t *index, const idt3_sv_gentities_t *ents,
+	const idt3_cm_rules_t *rules, const float *start, const float *mins, const float *maxs, const float *end,
+	int pass, int mask, int capsule, trace_t *out, idt3_cm_effort_t *effort, idt3_cm_error_t *error,
+	int *overflows );
+int idt3_rs_sv_contact( idt3_cm_world_t *world, const idt3_sv_gentities_t *ents,
+	const idt3_cm_rules_t *rules, const float *start, const float *mins, const float *maxs, const float *end,
+	int entity, int mask, int capsule, trace_t *out, idt3_cm_effort_t *effort, idt3_cm_error_t *error );
+int idt3_rs_sv_contents( idt3_cm_world_t *world, idt3_sv_sectors_t *index, const idt3_sv_gentities_t *ents,
+	const float *point, int pass, idt3_cm_effort_t *effort, idt3_cm_error_t *error, int *overflows );
+
+static idt3_sv_gentities_t SV_GentityLayout( void ) {
+	idt3_sv_gentities_t	ents;
+
+	ents.base = (const byte *)sv.gentities;
+	ents.stride = sv.gentitySize;
+	ents.number = offsetof( sharedEntity_t, s.number );
+	ents.modelindex = offsetof( sharedEntity_t, s.modelindex );
+	ents.bmodel = offsetof( sharedEntity_t, r.bmodel );
+	ents.svFlags = offsetof( sharedEntity_t, r.svFlags );
+	ents.contents = offsetof( sharedEntity_t, r.contents );
+	ents.ownerNum = offsetof( sharedEntity_t, r.ownerNum );
+	ents.mins = offsetof( sharedEntity_t, r.mins );
+	ents.maxs = offsetof( sharedEntity_t, r.maxs );
+	ents.absmin = offsetof( sharedEntity_t, r.absmin );
+	ents.origin = offsetof( sharedEntity_t, r.currentOrigin );
+	ents.angles = offsetof( sharedEntity_t, r.currentAngles );
+	return ents;
+}
+
+static void SV_SettleClip( const idt3_cm_effort_t *effort, const idt3_cm_error_t *error, int overflows ) {
+	while ( overflows-- > 0 ) {
+		Com_Printf ("SV_AreaEntities: MAXCOUNT\n");
+	}
+	CM_RustSettle( effort, error );
+}
+
+void SV_ClipToEntity( trace_t *trace, const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end, int entityNum, int contentmask, int capsule ) {
+	idt3_sv_gentities_t	ents = SV_GentityLayout();
+	idt3_cm_rules_t		rules;
+	idt3_cm_effort_t	effort = { 0 };
+	idt3_cm_error_t		error = { 0 };
+
+	CM_RustRules( &rules );
+	idt3_rs_sv_contact( CM_RustWorld(), &ents, &rules, start, mins, maxs, end, entityNum, contentmask,
+		capsule, trace, &effort, &error );
+	SV_SettleClip( &effort, &error, 0 );
+}
+
+void SV_Trace( trace_t *results, const vec3_t start, vec3_t mins, vec3_t maxs, const vec3_t end, int passEntityNum, int contentmask, int capsule ) {
+	idt3_sv_gentities_t	ents = SV_GentityLayout();
+	idt3_cm_rules_t		rules;
+	idt3_cm_effort_t	effort = { 0 };
+	idt3_cm_error_t		error = { 0 };
+	int					overflows = 0;
+
+	CM_RustRules( &rules );
+	idt3_rs_sv_trace( CM_RustWorld(), sv_sectors, &ents, &rules, start, mins ? mins : vec3_origin,
+		maxs ? maxs : vec3_origin, end, passEntityNum, contentmask, capsule, results, &effort, &error,
+		&overflows );
+	SV_SettleClip( &effort, &error, overflows );
+}
+
+int SV_PointContents( const vec3_t p, int passEntityNum ) {
+	idt3_sv_gentities_t	ents = SV_GentityLayout();
+	idt3_cm_effort_t	effort = { 0 };
+	idt3_cm_error_t		error = { 0 };
+	int					overflows = 0;
+	int					contents;
+
+	contents = idt3_rs_sv_contents( CM_RustWorld(), sv_sectors, &ents, p, passEntityNum, &effort, &error,
+		&overflows );
+	SV_SettleClip( &effort, &error, overflows );
+	return contents;
+}
+#endif
