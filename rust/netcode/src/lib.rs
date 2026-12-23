@@ -6,6 +6,8 @@
 //!   both sides already have.
 //! - [`channel`] numbers packets, fragments long messages and drops stale
 //!   arrivals.
+//! - [`info`] reads and edits the `\key\value` strings peers describe
+//!   themselves with.
 //! - [`packet`] compresses the one packet that is sent before a connection
 //!   exists.
 //!
@@ -23,6 +25,7 @@ pub mod channel;
 pub mod command;
 mod delta;
 pub mod entity;
+pub mod info;
 mod message;
 pub mod packet;
 pub mod player;

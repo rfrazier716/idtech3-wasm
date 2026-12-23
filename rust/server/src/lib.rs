@@ -12,7 +12,8 @@
 //! commands it carries are run) and client moves (whether a packet's moves
 //! are read, whether the client may be moved, which of them run) and the
 //! tick schedule (how long a tick is, how many a frame runs, what holds
-//! them back, how long until the next).
+//! them back, how long until the next) and the client settings (what a
+//! userinfo means to the server, what it writes back into it).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -29,6 +30,7 @@ mod pacing;
 mod report;
 mod schedule;
 mod sectors;
+mod settings;
 mod sight;
 mod vantage;
 
@@ -66,6 +68,8 @@ pub use report::{
 };
 
 pub use sectors::{Bounds, Found, SECTOR_DEPTH, Sectors};
+
+pub use settings::{Line as Userline, NAME_LIMIT, Settings, UNTHROTTLED, read as read_userinfo};
 
 pub use sight::{
     Audience, Entity, Footprint, LISTED_CLUSTERS, Picked, Picker, Portal, Refusal, Viewer,
