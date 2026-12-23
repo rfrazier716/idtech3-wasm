@@ -1,0 +1,11 @@
+{"title": "Client liveness: the ping shown for a seat and when silence costs it (SV_CalcPings, SV_CheckTimeouts) answered by rust/server",
+ "behavior": "7.1 server host / liveness: what ping the game and scoreboard show for a client, when a zombie seat is reused, when a silent client is dropped for timing out",
+ "rationale": "The top-cost legacy functions (huffman, COM_ParseExt, VM interpreter) are already retired from the product; the list is stale. Next is a small server-host slice with a narrow boundary: message times and clocks in, ping and a keep/free/drop verdict out. Cost is tiny (a 32-frame loop per client per frame), so risk is low; C keeps client_t, the drop itself and cvars.",
+ "check": "Bot-match and server-lifecycle corpus observe pings of bots (0) and kicks; the 6-strike timeout and human ping mean are covered by rust/server unit tests only (no corpus client times out).",
+ "predicted_progress_delta_pct": 0.01,
+ "review": {
+  "observable": "The ping the game's scoreboard reads for each client (999 away, 0 bot, mean round trip of acknowledged snapshots capped at 999), when a disconnected seat becomes reusable, and that a client silent past sv_timeout is dropped with 'timed out' on its sixth silent frame.",
+  "c_structures": "The per-client loops with accumulating totals and the timeoutCount/lastPacketTime branching are replaced by server::ping over a slice of Rounds with an Occupant enum, and server::Silence::judge returning a Verdict enum; C only gathers inputs and applies the verdict (drop, free).",
+  "quirks": "Bots and away seats skip writing ps->ping (kept; C still skips it). Mean truncates toward zero and negative means are not clamped (mean_truncates_toward_zero). Strike count survives only consecutive silent frames, forgotten otherwise (a_heard_client_forgets_strikes, dropped_on_the_sixth_silent_frame). Future packet times are clamped to now (a_future_packet_time_is_pulled_back). Timeout seconds*1000 wraps like C int arithmetic.",
+  "retired_c": "None whole; SV_CalcPings and SV_CheckTimeouts bodies in sv_main.c are compiled out under IDT3_C_LIVENESS (reference only). Seams idt3_rs_sv_ping and idt3_rs_sv_silence are removed by the 7.1 Server host cutover."
+ }}

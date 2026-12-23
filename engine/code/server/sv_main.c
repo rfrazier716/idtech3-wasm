@@ -892,6 +892,7 @@ SV_CalcPings
 Updates the cl->ping variables
 ===================
 */
+#ifdef IDT3_C_LIVENESS // idtech3-wasm: reference only
 static void SV_CalcPings( void ) {
 	int			i, j;
 	client_t	*cl;
@@ -938,6 +939,45 @@ static void SV_CalcPings( void ) {
 		ps->ping = cl->ping;
 	}
 }
+#else // idtech3-wasm: the ping shown for a seat is rust/server's (server::ping, binder/src/snapshot.rs)
+typedef struct {
+	int		sent;
+	int		acked;
+} idt3_sv_round_t;
+
+int idt3_rs_sv_ping(int who, const idt3_sv_round_t *rounds, int count);
+
+static void SV_CalcPings( void ) {
+	int			i, j;
+	client_t	*cl;
+	int			who;
+	idt3_sv_round_t	rounds[PACKET_BACKUP];
+	playerState_t	*ps;
+
+	for (i=0 ; i < sv_maxclients->integer ; i++) {
+		cl = &svs.clients[i];
+		if ( cl->state != CS_ACTIVE || !cl->gentity ) {
+			who = 0;
+		} else if ( cl->gentity->r.svFlags & SVF_BOT ) {
+			who = 1;
+		} else {
+			who = 2;
+		}
+		for ( j = 0 ; j < PACKET_BACKUP ; j++ ) {
+			rounds[j].sent = cl->frames[j].messageSent;
+			rounds[j].acked = cl->frames[j].messageAcked;
+		}
+		cl->ping = idt3_rs_sv_ping( who, rounds, PACKET_BACKUP );
+		if ( who != 2 ) {
+			continue;
+		}
+
+		// let the game dll know about the ping
+		ps = SV_GameClientNum( i );
+		ps->ping = cl->ping;
+	}
+}
+#endif
 
 /*
 ==================
@@ -952,6 +992,7 @@ for a few seconds to make sure any final reliable message gets resent
 if necessary
 ==================
 */
+#ifdef IDT3_C_LIVENESS // idtech3-wasm: reference only
 static void SV_CheckTimeouts( void ) {
 	int		i;
 	client_t	*cl;
@@ -986,6 +1027,30 @@ static void SV_CheckTimeouts( void ) {
 		}
 	}
 }
+#else // idtech3-wasm: a seat's silence is judged by rust/server (server::Silence, binder/src/snapshot.rs)
+int idt3_rs_sv_silence(int seat, int now, int timeout, int zombie, int *lastHeard, int *strikes);
+
+static void SV_CheckTimeouts( void ) {
+	int		i;
+	client_t	*cl;
+	int		seat;
+
+	for (i=0,cl=svs.clients ; i < sv_maxclients->integer ; i++,cl++) {
+		seat = cl->state == CS_FREE ? 0 : cl->state == CS_ZOMBIE ? 1 : 2;
+		switch ( idt3_rs_sv_silence( seat, svs.time, sv_timeout->integer, sv_zombietime->integer,
+				&cl->lastPacketTime, &cl->timeoutCount ) ) {
+		case 1:
+			Com_DPrintf( "Going from CS_ZOMBIE to CS_FREE for client %d\n", i );
+			cl->state = CS_FREE;	// can now be reused
+			break;
+		case 2:
+			SV_DropClient (cl, "timed out");
+			cl->state = CS_FREE;	// don't bother with zombie state
+			break;
+		}
+	}
+}
+#endif
 
 
 /*
