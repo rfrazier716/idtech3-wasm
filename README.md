@@ -92,6 +92,8 @@ validation harness. Verified 2026-12-19, locally and in CI:
   one demo playback executes, and a demo runs no server, bots, or prediction.
   What is checked at all, and what is still unknown, is listed by behavior in
   [docs/coverage.md](docs/coverage.md).
+  Where Rust deliberately differs from the C reference, and why:
+  [docs/divergences.md](docs/divergences.md).
 - **Live bot match in the gate** (`harness/checks/bot-match/`): four bots and a
   scripted player for two minutes of game time. The same seed gives the same
   ledger twice, byte for byte: usercmds, bot goals, entities, guest memory,

@@ -28,6 +28,8 @@ Status:
 Check names are directories in `harness/checks/`. "Demo" is the seeded
 playback compare in the gate (`demo088-test1`).
 
+> Every accepted difference from the C reference, with reasons, is in [docs/divergences.md](divergences.md).
+
 ## Simulation: server, game, bots
 
 | Behavior | Status | Exercised by | Not exercised |
