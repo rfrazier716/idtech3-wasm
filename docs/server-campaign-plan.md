@@ -38,6 +38,16 @@ is built per datagram by the caller and passed to `facts(setting, seats,
 datagram)`, as C fills the seat list per call. The rest of the M2.2 check
 design is in M2.2's **Decided (D1–D5)** below.
 
+**Amended 2026-12-23, M2.4 D1–D3** (frontier, deciding the M2.4
+escalation on `campaign-wip/M2.4` 4bcd168): a rehash line whose address
+does not read leaves a slot of type `NA_BAD`, which C spells with whatever
+`NET_AdrToString`'s static buffer last held. Decided: Rust spells such a
+slot as the empty string, an accepted divergence (D1, recorded in
+`docs/coverage.md`). `rehashbans` has no running check (D2). M2.4 is split
+into **M2.4a** (the owned list, `Lobby::bans`/`read_bans`, the three
+re-rooted checks; product unchanged, seams 63) and **M2.4b** (the product,
+63 → 56) (D3). No public signature changes. See M2.4's **Decided** below.
+
 ---
 
 ## 1. Where we are (rechecked 2026-12-23)
@@ -259,8 +269,10 @@ exported, no C changed, no seam added.
   is in `SV_AddBanToList`, so it stays in M2.4 through
   `BanFacts::seats`. The kick-based `ban`/`banClient` stay in M3.9b.
   Quirk: C's `serverBans` keeps stale slots past the count (a rehash line
-  whose address does not read keeps the old slot), so the owned list
-  keeps slots plus a live count.
+  whose address does not read keeps the old slot's exception flag and
+  subnet, and `NET_StringToAdr` sets its address to `NA_BAD`), so the owned
+  list keeps slots plus a live count. How an `NA_BAD` slot is spelled:
+  M2.4 D1.
 - **S4, the answer crosses as spans.** C owns one arena and a span array
   (`CText`). Rust writes every text NUL-terminated and records
   `(kind, start, end)`: console lines first, in order, then the act's
@@ -286,7 +298,7 @@ seams added during the campaign included (they also carry `7.1`).
 ### Sequence and dependencies
 
 ```
-M2.1a[E] → M2.1b[E] → M2.2[F] → M2.3[E] → M2.4[E] → (M2 audit)
+M2.1a[E] → M2.1b[E] → M2.2[F] → M2.3[E] → M2.4a[E] → M2.4b[E] → (M2 audit)
   → M3.1[F] → M3.2[E] → M3.3[E] → M3.4[E] → M3.5[E] → M3.6[E]
   → M3.7[F] → M3.8[E] → M3.9a[E] → M3.9b[E] → M3.10[F]
   → M3.11[F] → M3.12[F] → M3.13[E] → (M3 audit)
@@ -736,32 +748,104 @@ check drives it with `standalone = false`.
   still calls (if any remain) go through the `Lobby` entry. They are not
   re-exported as new seams; if one is needed, escalate.
 
-#### M2.4 [E] Ban list ownership
+#### M2.4 [E] Ban list ownership (split into M2.4a and M2.4b, D3)
 
-- **Scope:** the operator ban commands (`rehashbans`, `listbans`,
-  `banaddr`, `exceptaddr`, `bandel`, `exceptdel`, `flushbans`) become one
-  entry, `idt3_rs_sv_lobby_bans(order, argv…, facts, out)`. It returns the
-  console text and a **file request**: the text to write to `sv_banFile`
-  (C writes it), or "read file" (C reads it and calls again with the
-  bytes). The connect ban test is already inside `Lobby` (M2.3), and it
-  read `Facts::bans`. Now `Lobby` owns `bans: Vec<Ban>` and the
-  `Facts::bans` field is removed.
-- **Gate:** re-root `ban-list`, `ban-file`, `ban-listing` onto `Lobby`
-  using the M2.2 pattern (`[gate]` commit). `listbans` gets checked now
-  (coverage noted it was unchecked).
+- **Scope (both halves):** the operator ban commands (`rehashbans`,
+  `listbans`, `banaddr`, `exceptaddr`, `bandel`, `exceptdel`, `flushbans`)
+  become one entry, `idt3_rs_sv_lobby_bans(order, argv…, facts, out)`. It
+  returns the console text and a **file request**: the text to write to
+  `sv_banFile` (C writes it), or "read file" (C reads it and calls again
+  with the bytes). The connect ban test is already inside `Lobby` (M2.3),
+  and it reads `Facts::bans`. At the end of M2.4b `Lobby` owns the list
+  and the `Facts::bans` field is removed.
 - **Interface:** the scaffold (§2.6, S3): `Lobby::bans(order, argv,
   &BanFacts, resolve) -> Bans` and `Lobby::read_bans(text, resolve)`; C
   entry `idt3_rs_sv_lobby_bans(lobby, order, argv, argc, facts, file,
   file_len, out)`, with `order::READ` as the "called again with the bytes"
   half; resolver import `idt3_c_sv_spell`.
-- **Touches:** `engine/code/server/sv_ccmds.c` (product arms, including
-  `idt3_c_sv_spell`), `sv_client.c` (`SV_IsBanned` goes),
-  `rust/server/src/{lobby,bans,banfile}.rs`, `binder/src/bans.rs` →
-  folded into `lobby.rs`, the generated stats files, the three checks,
-  `seams.toml`, `coverage.md`.
 - **Out of scope:** `bannum`/kick-based banning, which needs seats (M3.9b).
-- **Acceptance:** B2 green. The three re-rooted checks pass
-  `--negative-test`, with a do-nothing stand-in failing.
+
+**Decided (D1–D3, frontier, escalation E-M2.4 on `campaign-wip/M2.4`
+4bcd168):**
+
+- **D1, an `NA_BAD` slot is spelled as the empty string (accepted
+  divergence).** C: `SV_RehashBans_f` (`sv_ccmds.c` ~1054–1098) keeps a
+  slot whose line's address does not read, and `NET_StringToAdr` sets that
+  slot's address to `NA_BAD` (`net_chan.c:568–571`); the exception flag and
+  subnet stay as the slot had them (zero if never written). This happens
+  to **every** unreadable line, not only to never-written slots (the
+  escalation's reach was too narrow). `NET_AdrToString` (`net_ip.c:463–481`)
+  writes its `static char s` only for loopback, bot, IPv4 and IPv6, so an
+  `NA_BAD` slot is listed (`SV_ListBans_f`), saved (`SV_WriteBans`) and
+  printed by `bandel <num>` ("Deleting ban %s/%d") as the text of the last
+  address formatted anywhere in the process. That value is process state,
+  not a property of the ban list: no host fact can carry it without
+  mirroring a process global across every `NET_AdrToString` caller, which
+  §2.6 forbids and E7 rules out (Rust never formats an address).
+  **Decided:** `Lobby` keeps the slot (`Family::Other`, so it never matches
+  a connect, as in C) with its kept exception flag and subnet, and spells
+  it as the **empty string** wherever C would spell it. The empty string is
+  what C gives when nothing has been formatted since process start, and an
+  empty address written to the file (`0  32`) reads back as an unreadable
+  line again, so a save and rehash keeps the slot `NA_BAD`. The existing `ban-file`/`ban-list` driver stubs
+  already give `""` for `NA_BAD`; the re-rooted checks keep that stub, and
+  their READMEs name D1. Recorded in `docs/coverage.md`. No signature
+  changes: the slot store is private, `Spelled` keeps meaning a read
+  address. One scaffold test is added:
+  `an_unreadable_rehash_line_keeps_the_slot_and_spells_it_empty`.
+- **D2, `rehashbans` has no running check.** `SV_RehashBans_f` never reads
+  `com_sv_running` (every other order does). C is the spec: the scaffold
+  test is renamed `every_order_but_rehash_refuses_when_the_server_is_not_running`
+  and must also show that `Rehash` with `running: false` still clears the
+  count and asks for the file.
+- **D3, split.** The slice is too large for one session, and the checks
+  must stay green between commits. The three checks link the binder
+  (`-Wl,--wrap=idt3_rs_sv_ban_*`), so deleting the seams without
+  re-rooting them in the same slice breaks the gate. The split therefore
+  follows M2.2 → M2.3: the checks move onto `Lobby` first, with the product
+  unchanged, then the product moves.
+- **Also from the escalation (executor rules, not defects):**
+  `SV_ParseCIDRNotation` writes `'\0'` over the `/`, so `Error: Invalid
+  address %s` prints the text before the `/` (a quirk to reproduce).
+  `banaddr <clientnum>` reaches the seat through `BanFacts::seats`; the
+  binder fills them with the existing `server::by_number` rules, no new
+  seam.
+
+#### M2.4a [E] Ban list in `Lobby` (crate and checks; product unchanged)
+
+- **Scope:** `Lobby`'s private slot store (slots plus a live count, D1),
+  `Lobby::bans` and `Lobby::read_bans`. `Facts::bans` **stays**, and the
+  connect ban test keeps reading it (the product still owns the list in C
+  until M2.4b).
+- **Gate:** one `[gate]` commit re-roots `ban-list`, `ban-file` and
+  `ban-listing` onto `Lobby::bans`/`read_bans`, crates-native, on the M2.2
+  pattern (a Rust driver over `server::Lobby` against the `IDT3_C_*`
+  reference arms of `sv_ccmds.c`, no binder link, `crates:
+  ["idt3-server"]`, `expires` 2027-01-22). `listbans` gets checked now
+  (coverage noted it was unchecked). The streams include unreadable rehash
+  lines (D1, with the `""` stub), commands with `running` false (D2), and
+  `banaddr <clientnum>` over seats.
+- **Touches:** `rust/server/src/{lobby,bans,banfile,listing}.rs`, the three
+  checks, `docs/coverage.md` (the row moves to the new roots).
+- **Acceptance:** `cargo test` with the seven M2.4a scaffold tests and the
+  D1 test passing (`connect_reads_the_owned_ban_list` stays ignored for
+  M2.4b); the three re-rooted checks pass `--negative-test`, with a
+  do-nothing `Lobby::bans` failing each. Corpus green. **Seams: 63 → 63.**
+
+#### M2.4b [E] Ban list into the product
+
+- **Scope:** `Facts::bans` is removed and the connect ban test reads the
+  owned list. The binder section "M2.4" (`idt3_rs_sv_lobby_bans`,
+  `spell`, `ban_seats`, `deliver_bans`, the `idt3_c_sv_spell` import), the
+  C product arms in `sv_ccmds.c` (including `idt3_c_sv_spell`),
+  `sv_main.c` (`facts->bans` goes), `sv_client.c` (`SV_IsBanned` goes),
+  the seam edits.
+- **Touches:** `engine/code/server/{sv_ccmds,sv_main,sv_client}.c`,
+  `rust/server/src/lobby.rs`, `binder/src/lobby.rs` (`binder/src/bans.rs`
+  folded in), the generated stats files, `seams.toml`, `coverage.md`.
+- **Acceptance:** `connect_reads_the_owned_ban_list` passes; B2 green; the
+  M2.4a checks still pass `--negative-test` (they are crates-native, so the
+  seam deletion does not touch them).
 - **Seams deleted (8):** `ban_is_banned`, `ban_judge`, `ban_lift`,
   `ban_nth`, `ban_file_read`, `ban_file_subnet`, `ban_file_line`,
   `ban_listing`. **Added (1):** `lobby_bans` (plus the rust-to-c
@@ -1052,13 +1136,13 @@ decisions, and the merge recommendation.
 
 | Milestone | Slices | Frontier | Executor |
 |---|---|---|---|
-| M2 | 5 | M2.2 (new gate surface; re-root exemplar) | M2.1a, M2.1b, M2.3, M2.4 |
+| M2 | 6 | M2.2 (new gate surface; re-root exemplar) | M2.1a, M2.1b, M2.3, M2.4a, M2.4b |
 | M3 | 14 | M3.1 (architecture), M3.7 (VM/trap reentrancy, exact trace), M3.10 (longjmp/spawn order), M3.11 (flip wiring), M3.12 (corpus divergence debugging) | M3.2, M3.3, M3.4, M3.5, M3.6, M3.8, M3.9a, M3.9b, M3.13 |
 | M4 | 3 | M4.3 (judgment) | M4.1, M4.2 |
-| **Total** | **22** | **7** | **15** |
+| **Total** | **23** | **7** | **16** |
 
-**Seam trajectory (7.1 group):** 74 → 74 (M2.1a–2.2) → 63 (M2.3) → 56
-(M2.4) → 56 (M3.1–3.12, product unchanged until the flip) → **0** (M3.13).
+**Seam trajectory (7.1 group):** 74 → 74 (M2.1a–2.2) → 63 (M2.3, M2.4a) → 56
+(M2.4b) → 56 (M3.1–3.12, product unchanged until the flip) → **0** (M3.13).
 (Scaffold S1 added `lobby_new`; the M3 slice texts below still say 55.)
 The new crossings at M3.11 (about 25–32, fixed exactly by M3.1) are all of
 the kinds allowed by §2.5 (host entry, a service that cannot raise,

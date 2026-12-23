@@ -782,10 +782,10 @@ fn refusal(refused: info::Refused, value: &[u8]) -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------
-// M2.4 scaffold: the ban list moves into `Lobby`. The executor adds the
-// private field (see `Lobby::bans`), removes `Facts::bans`, and points the
-// connect ban test at the owned list. Signatures are binding; escalate
-// interface defects (§2.4).
+// M2.4 scaffold: the ban list moves into `Lobby`. M2.4a adds the private
+// field (see `Lobby::bans`); M2.4b removes `Facts::bans` and points the
+// connect ban test at the owned list (plan M2.4, D1–D3). Signatures are
+// binding; escalate interface defects (§2.4).
 // ---------------------------------------------------------------------------
 
 /// Most entries the ban list holds (`SERVER_MAXBANS`).
@@ -864,10 +864,13 @@ impl Lobby {
     /// (`SV_ParseCIDRNotation`), and may print (its lines come before this
     /// command's, which is where C prints them too).
     ///
-    /// M2.4 adds the private field this works on. C's `serverBans` array
+    /// M2.4a adds the private field this works on. C's `serverBans` array
     /// keeps stale slots past `serverBansCount` (a rehash line whose address
-    /// does not read keeps the old slot), so the field keeps slots and a
-    /// live count, not just a `Vec` of live entries.
+    /// does not read keeps the old slot's exception flag and subnet), so the
+    /// field keeps slots and a live count, not just a `Vec` of live entries.
+    ///
+    /// `Rehash` has no running check (`SV_RehashBans_f` never reads
+    /// `com_sv_running`); every other order refuses (D2).
     pub fn bans(
         &mut self,
         order: BanOrder,
@@ -881,6 +884,14 @@ impl Lobby {
 
     /// The second half of `rehashbans`: the ban file's bytes, as
     /// `FS_Read` gave them. Prints nothing (`SV_RehashBans_f` does not).
+    ///
+    /// A line whose address does not read (`resolve` gives `None`) still
+    /// fills its slot and counts: C's `NET_StringToAdr` makes the address
+    /// `NA_BAD`, here `Family::Other`, which never matches a connect. The
+    /// slot keeps its old exception flag and subnet. C spells an `NA_BAD`
+    /// address with whatever `NET_AdrToString`'s static buffer last held;
+    /// Rust spells it as the empty string in `listbans`, the saved file and
+    /// `bandel`'s "Deleting" line (M2.4 D1, an accepted divergence).
     pub fn read_bans(&mut self, text: &[u8], resolve: &mut impl FnMut(&[u8]) -> Option<Spelled>) {
         let _ = (text, resolve);
         todo!("M2.4: SV_RehashBans_f after the read")
@@ -2400,15 +2411,27 @@ mod tests {
         todo!("M2.4")
     }
 
+    /// D2: `Rehash` with `running: false` still clears the count and asks
+    /// for the file.
     #[test]
     #[ignore = "M2.4: scaffold, not written yet"]
-    fn every_order_refuses_when_the_server_is_not_running() {
+    fn every_order_but_rehash_refuses_when_the_server_is_not_running() {
         todo!("M2.4")
     }
 
+    /// D1: an unreadable line keeps its slot (old exception flag and
+    /// subnet, `Family::Other`, counted, never matching a connect), and
+    /// `listbans`, the saved file and `bandel <num>` spell it as `""`.
     #[test]
     #[ignore = "M2.4: scaffold, not written yet"]
-    fn connect_reads_the_owned_ban_list() {
+    fn an_unreadable_rehash_line_keeps_the_slot_and_spells_it_empty() {
         todo!("M2.4")
+    }
+
+    /// M2.4b (`Facts::bans` stays through M2.4a).
+    #[test]
+    #[ignore = "M2.4b: scaffold, not written yet"]
+    fn connect_reads_the_owned_ban_list() {
+        todo!("M2.4b")
     }
 }

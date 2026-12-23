@@ -519,7 +519,7 @@ unsafe fn deliver(answer: &Answer, out: &mut CAnswer) -> i32 {
 }
 
 // ---------------------------------------------------------------------------
-// M2.4: the ban commands.
+// M2.4b: the ban commands (plan M2.4, D3: the product half).
 // ---------------------------------------------------------------------------
 
 /// `order` values for [`idt3_rs_sv_lobby_bans`]: one per

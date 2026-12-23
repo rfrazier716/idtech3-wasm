@@ -1016,3 +1016,42 @@ too large for one session):**
 **Next:** frontier decides D1 (and the `Rehash` test scope). Then M2.4 is
 re-run from `cc421ab`. Nothing from this branch is to be merged into the
 campaign branch as it is.
+
+### Escalation E-M2.4 decided (frontier, 2026-12-23)
+
+Amendment only: plan, scaffold text/tests and coverage. No M2.4 bodies.
+Base `aaa4459` (M2.3 tip plus a docs commit); the escalation record (4bcd168) is cherry-picked above,
+and `campaign-wip/M2.4` is no longer needed. Decisions in plan M2.4
+**Decided (D1–D3)**.
+
+- **D1 (accepted divergence).** The C claims check out, with one
+  correction: a failed `NET_StringToAdr` sets the slot's address to
+  `NA_BAD` (`net_chan.c:568–571`), so **every** unreadable rehash line
+  gives a slot whose spelling is `NET_AdrToString`'s leftover static
+  buffer, not only never-written slots. The old exception flag and subnet
+  stay. Option 2 (mirroring the buffer) is rejected under §2.6/E7. Rust
+  keeps the slot (`Family::Other`, counted, never matching a connect) and
+  spells it `""` in `listbans`, the saved file and `bandel <num>`. The
+  existing ban check stubs already give `""` for `NA_BAD`. The divergence
+  is in `docs/coverage.md`. No signature changed; the S3 quirk text in plan
+  §2.6 is corrected.
+- **D2.** `SV_RehashBans_f` has no running check (confirmed). The test is
+  renamed `every_order_but_rehash_refuses_when_the_server_is_not_running`
+  and must show that `Rehash` still works when the server is not running.
+- **D3, split.** **M2.4a** (crate + `[gate]` re-root of `ban-list`,
+  `ban-file`, `ban-listing` crates-native on the M2.2 pattern; product
+  unchanged, `Facts::bans` stays, seams 63) then **M2.4b** (binder, C
+  arms, `Facts::bans` removed, seams 63 → 56). This differs from the
+  escalation's split: its M2.4a deleted the seams that the three checks
+  still `--wrap`, so the gate would have been red until M2.4b. Slices
+  22 → 23 (executor 16).
+- **Scaffold:** a new ignored test,
+  `an_unreadable_rehash_line_keeps_the_slot_and_spells_it_empty` (M2.4a).
+  `connect_reads_the_owned_ban_list` is marked M2.4b. The doc comments on
+  `Lobby::bans`/`read_bans` state D1/D2. Ignored: 9 (8 for M2.4a, 1 for M2.4b).
+- **Executor notes carried into the plan:** the `SV_ParseCIDRNotation` `/`
+  quirk, and `banaddr <clientnum>` through `BanFacts::seats` with no new
+  seam. The `ban_is_banned` `unlinked_until` entry goes in M2.4b.
+- **Metering (P5):** frontier session, Opus 5.5; no loop.db row.
+
+**Next:** M2.4a on this commit as its base.
