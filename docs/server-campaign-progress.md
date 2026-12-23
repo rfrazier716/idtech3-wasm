@@ -786,3 +786,66 @@ yet. The Rust arm was not compiled.
   kept and reworked to that format.
 - **Split:** not taken as separate slices. M2.2 stays one frontier slice
   with commits in the order the WIP proposed (Rust arm, C arm, gate).
+
+### M2.2 [F] `connectionless` check (executed, frontier, 2026-12-23)
+
+- **Base**: `8fa8662` (the WIP on `campaign-wip/M2.2`, fast-forwarded onto
+  `7c4857f`, the M2.1b audit), then `2a4cc7d` (`[amend]`, D1–D5).
+  Commits: `f0a8ff1` (`[M2.2]`, the check in `docs/scaffold`), `05864b2`
+  (`[M2.2][gate]`, moved to `harness/checks/connectionless`, `check.json`
+  with `crates ["idt3-server"]`, `expires 2027-01-22`), and this entry with
+  `docs/coverage.md`.
+- **Model**: claude-opus-5-5 (Opus 5.5), one frontier session. Not split:
+  the a/b split the WIP proposed was kept only as commit order.
+- **What it is**: `driver.c` builds the reference arms (`IDT3_C_FLOOD`,
+  `_BROWSER`, `_RCON`, `_ROUTE`, `_CHALLENGES`, `_BANS`), extracted by
+  marker from `sv_main.c`/`sv_client.c` (`SV_DirectConnect` cut at `newcl
+  = &temp`), plus `SV_DropClient`'s forget and the three address
+  comparisons of `net_ip.c`, with the real `msg.c`, `huffman.c`, `cmd.c`,
+  `q_shared.c`; with and without `STANDALONE`. `drive.rs` is the host
+  over `server::Lobby` (D2), including the `Act::Authorize` recipe, which
+  is therefore checked against `SV_GetChallenge` itself before M2.3
+  writes it in C. 11 streams, 5216 datagrams: Q1–Q6 explicit, six random
+  (four authorize, two standalone). Connects are squeezed once by C (D4).
+  README has the stream format and the re-rooting pattern.
+- **Checks run** (all on HEAD `05864b2`, tree clean):
+  - `connectionless/check.py --negative-test`: **PASS**, 0 differences in
+    11 streams; the do-nothing stub caught; **12 of 12 faults caught**
+    (wrong challenge entry, wrong flood bucket, dropped browser field,
+    rcon on a bad password, route off by one, a draw before the outbound
+    bucket, port not taken, timeout ignored, resolve not remembered,
+    legacy = protocol, LAN lost, clear does nothing). Every `OUTCOMES`
+    kind occurs.
+  - **Q1–Q6 mutants** (`rust/server/src/lobby.rs`, restored after each;
+    script `/tmp/m22/mutants.py`, not committed): **14 of 14 caught**,
+    each by its own Q stream: Q1 `!from_lan`, `kind == IP`, `!standalone`
+    dropped, `>` → `>=` at 5000; Q2 accept with `browser.protocol`; Q3
+    `keep = false`; Q4 qport-only, port-only, no `break`, free seats
+    complaining; Q5 `version > 0` dropped; Q6 LAN ignored for ping, `>=` →
+    `>` on the length test, `theirs` clamped at 0. No Q item moves to M2.3.
+  - Same build, the three checks M2.3 retires: `packet-routing`,
+    `flood-book`, `remote-console`, each `--negative-test`: **PASS**, 7 of
+    7 faults each. All four green together.
+  - B0: `cargo test` **477 pass, 0 fail, 8 ignored** (unchanged; no Rust
+    product code changed); `check-rust-guardrails.py source` ok (340
+    seams, 88 retired); `check-review-triggers.py --range 7c4857f`:
+    nothing selected (no Rust product code); `./tools/sanity.py` (full):
+    clean, ten of ten. Clippy for touched crates: none touched.
+  - Not run: `build.sh`, artifact, smoke, corpus (product untouched, B0).
+- **Seam delta**: 74 → 74.
+- **Surprises**:
+  - **No-network senders in the challenge book** (pre-existing, recorded
+    in the README): C's `NET_CompareAdr` scans print `bad address type`
+    per stored challenge of the sender's own no-network kind; the Rust
+    book (since `challenges.rs`) is silent. Unreachable (sockets deliver
+    only IPv4/IPv6/loopback), so the streams send no `getchallenge` from
+    those kinds. The audit's `NA_BAD` `ipAuthorize` nit is the same class.
+  - `ipAuthorize 0 …` matches an empty challenge slot in C (number 0) and
+    sends to `NA_BAD`; the Rust book does the same. Both agree.
+  - The WIP's Q1 timeout comment was right for a subtle reason: every
+    `getchallenge` takes a new entry (the reference loop always ends at
+    `MAX_CHALLENGES`), so the oldest entry for the address keeps its first
+    time and 6001 − 1000 times out.
+- **Next**: M2.3 [E] on this tip. Its acceptance includes
+  `connectionless --negative-test`, and the M2.3 C must perform
+  `Act::Authorize` exactly as `drive.rs`'s recipe does.
