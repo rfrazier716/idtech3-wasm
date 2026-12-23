@@ -11,8 +11,8 @@ use server::{Bounds, Found, Sectors};
 
 /// C owns it for the process lifetime: the index and the query buffer.
 pub struct Index {
-    sectors: Sectors,
-    found: Found,
+    pub(crate) sectors: Sectors,
+    pub(crate) found: Found,
 }
 
 /// # Safety

@@ -16,7 +16,7 @@ use formats::bsp::{self, Lump};
 /// Opaque collision state held by `cm_rust.c`.
 pub struct World {
     pub(crate) space: Space,
-    scratch: Scratch,
+    pub(crate) scratch: Scratch,
     debug_surface: Option<DebugSurface>,
 }
 
@@ -59,10 +59,10 @@ pub struct CEffort {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct CMError {
-    code: i32,
-    a: i32,
-    b: i32,
-    c: i32,
+    pub(crate) code: i32,
+    pub(crate) a: i32,
+    pub(crate) b: i32,
+    pub(crate) c: i32,
 }
 
 /// `idt3_cm_rules_t`
@@ -72,6 +72,16 @@ pub struct CMRules {
     no_curves: i32,
     point_curve_clip: i32,
     record_debug: i32,
+}
+
+impl From<CMRules> for Rules {
+    fn from(r: CMRules) -> Self {
+        Self {
+            no_curves: r.no_curves != 0,
+            point_curve_clip: r.point_curve_clip != 0,
+            record_debug: r.record_debug != 0,
+        }
+    }
 }
 
 /// `idt3_cm_debug_poly_t`
@@ -104,7 +114,7 @@ const _: () = assert!(size_of::<CMRules>() == 12 && offset_of!(CMRules, record_d
 const _: () = assert!(size_of::<CDebugPoly>() == 12 && offset_of!(CDebugPoly, points) == 8);
 
 // `IDT3_CM_ERR_*` in engine/code/qcommon/cm_rust.h
-const ERR_OK: i32 = 0;
+pub(crate) const ERR_OK: i32 = 0;
 const ERR_VERSION: i32 = 1;
 const ERR_CUTOFF: i32 = 2;
 const ERR_FUNNY_SHADERS: i32 = 3;
@@ -128,7 +138,7 @@ const ERR_MAX_FACETS: i32 = 20;
 const ERR_BAD_HANDLE_NEG: i32 = 21;
 const ERR_BAD_HANDLE_RANGE: i32 = 22;
 const ERR_BAD_HANDLE_HIGH: i32 = 23;
-const ERR_BAD_INDEX: i32 = 24;
+pub(crate) const ERR_BAD_INDEX: i32 = 24;
 const ERR_AREA_RANGE: i32 = 25;
 const ERR_AREA_NEG_REF: i32 = 26;
 
@@ -257,7 +267,7 @@ fn encode_load_error(err: LoadError) -> CMError {
     }
 }
 
-fn encode_handle_error(err: HandleError) -> CMError {
+pub(crate) fn encode_handle_error(err: HandleError) -> CMError {
     match err {
         HandleError::Negative(h) => CMError {
             code: ERR_BAD_HANDLE_NEG,
@@ -298,7 +308,7 @@ fn encode_area_error(err: AreaError) -> CMError {
 
 /// # Safety
 /// `p` is either null (meaning `[0, 0, 0]`) or readable for 3 floats.
-unsafe fn read_vec3(p: *const f32) -> Vec3 {
+pub(crate) unsafe fn read_vec3(p: *const f32) -> Vec3 {
     if p.is_null() {
         Vec3::ZERO
     } else {
@@ -334,7 +344,7 @@ unsafe fn write_vec3(out: *mut f32, v: Vec3) {
 
 /// # Safety
 /// `out` is writable if non-null.
-unsafe fn write_error(out: *mut CMError, err: CMError) {
+pub(crate) unsafe fn write_error(out: *mut CMError, err: CMError) {
     if !out.is_null() {
         unsafe { out.write(err) };
     }
@@ -342,7 +352,7 @@ unsafe fn write_error(out: *mut CMError, err: CMError) {
 
 /// # Safety
 /// `out` is writable if non-null.
-unsafe fn write_effort(out: *mut CEffort, effort: Effort) {
+pub(crate) unsafe fn write_effort(out: *mut CEffort, effort: Effort) {
     if !out.is_null() {
         unsafe { out.write(effort.into()) };
     }
@@ -755,12 +765,7 @@ pub unsafe extern "C" fn idt3_rs_cm_trace(
         mask,
         capsule: capsule != 0,
     };
-    let r = unsafe { *rules };
-    let rules = Rules {
-        no_curves: r.no_curves != 0,
-        point_curve_clip: r.point_curve_clip != 0,
-        record_debug: r.record_debug != 0,
-    };
+    let rules = Rules::from(unsafe { *rules });
 
     let outcome = if transformed != 0 {
         let pose = Pose {

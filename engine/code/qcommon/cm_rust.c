@@ -143,6 +143,21 @@ static void BuildRotationMatrix( const vec3_t angles, float matrix[9] ) {
 	matrix[6] = up[0];      matrix[7] = up[1];      matrix[8] = up[2];
 }
 
+// idtech3-wasm: entity clipping (sv_world.c) runs its sweeps in rust/server
+// with the rules of the moment, then hands back the work done and any error.
+void CM_RustRules( idt3_cm_rules_t *rules ) {
+	*rules = CurrentRules();
+}
+
+void CM_RustSettle( const idt3_cm_effort_t *effort, const idt3_cm_error_t *error ) {
+	AddEffort( effort );
+	if ( error->code == IDT3_CM_ERR_BAD_INDEX ) {
+		Com_Error( ERR_DROP, "CM_InlineModel: bad number" );
+	} else if ( error->code != IDT3_CM_ERR_OK ) {
+		RaiseHandleError( error );
+	}
+}
+
 void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	union {
 		int		*i;
