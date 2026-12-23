@@ -139,12 +139,30 @@ pub(crate) struct Visibility {
 }
 
 impl Visibility {
-    pub(crate) fn pvs_row(&self, cluster: i32) -> &[u8] {
+    /// Where the row of `cluster` starts: an unvised map, or a cluster it
+    /// does not have (a point in solid), reads the first row.
+    fn row_start(&self, cluster: i32) -> usize {
         if !self.vised || cluster < 0 || (cluster as usize) >= self.num_clusters {
-            return &self.data;
+            return 0;
         }
-        let start = (cluster as usize) * self.row_bytes;
-        &self.data[start..]
+        (cluster as usize) * self.row_bytes
+    }
+
+    pub(crate) fn pvs_row(&self, cluster: i32) -> &[u8] {
+        &self.data[self.row_start(cluster)..]
+    }
+
+    /// Whether `target`'s bit is set in the row of `eye`. The index is not
+    /// bounded by the row, as in the stock server: a target with no cluster
+    /// (-1, in solid) reads the top bit of the byte before the row, which is
+    /// the last byte of the previous row. Before the first row nothing is
+    /// lit (C read memory that was not the map's).
+    pub(crate) fn lit(&self, eye: i32, target: i32) -> bool {
+        let at = self.row_start(eye) as isize + (target >> 3) as isize;
+        usize::try_from(at)
+            .ok()
+            .and_then(|i| self.data.get(i))
+            .is_some_and(|byte| byte & (1 << (target & 7)) != 0)
     }
 }
 
