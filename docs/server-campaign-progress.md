@@ -925,3 +925,94 @@ yet. The Rust arm was not compiled.
      string, cvar reads); correct but a per-packet cost the old route did not
      pay. Not measured.
 - **Next**: M2.4 [E] ban list ownership, on this tip.
+
+### M2.4 [E] Ban list ownership: escalation E-M2.4 (WIP, 2026-12-23)
+
+Executed on `campaign-wip/M2.4` (base `cc421ab`, the M2.3 entry), not on
+`server-cutover-campaign`, under §2.4: the slice stopped at an interface
+defect before any code was written. The campaign branch is unchanged, M2.4
+is not accepted, and the seam count stays at 63. Model: claude-haiku-5-5,
+one session.
+
+**Defect D1: the scaffold's ban entry model cannot express the address text
+of a slot nobody has written.**
+
+- **C does.** `serverBans` is a zeroed global, so an unwritten slot is
+  `ip.type == NA_BAD` (`qcommon.h:136`). `SV_RehashBans_f` (product arm,
+  `sv_ccmds.c` ~1054–1098) keeps a slot's old contents when its line's
+  address does not read, and sets `serverBansCount = count`, so a failing
+  first line of the file becomes a live entry made of zeroes. Startup runs
+  `rehashbans` (`sv_init.c:819`) in a fresh process. `SV_ListBans_f`
+  (~1557–1576) and `SV_WriteBans` (~1111–1135) print or save
+  `NET_AdrToString(serverBans[i].ip)` for every live entry.
+- **`NET_AdrToString` returns process state for NA_BAD.** `net_ip.c:463–481`
+  writes its `static char s` only for loopback, bot, IPv4 and IPv6. For
+  NA_BAD it returns `s` as the last call left it, which is the text of the
+  last address formatted anywhere in the process (empty at process start).
+  The `SV_ListBans_f` loop also overwrites `s` on every iteration, so the
+  unwritten slot's text aliases the previous slot's.
+- **Why the scaffold cannot carry it.** `Spelled` and `BanSeat` carry text
+  only for addresses that read. `BanFacts` has no field for the buffer, and
+  the Lobby cannot know its value: the host formats it in every packet
+  (`from_text`) and in C's own prints. The executor cannot invent text for
+  the slot (that would be a workaround, §2.6).
+- **Reach.** A ban-file line whose address does not read, in a slot no
+  successful read or ban has written since process start. Flushing does
+  not clear slots (C leaves them), so only never-written slots are affected.
+  Realistic: a corrupt first line at startup.
+
+**Proposed fix (frontier to decide; Ryan if it changes behavior):**
+
+1. **Recommended:** make the unwritten slot's text a named, fixed value
+   chosen by Rust (the empty string, or a fixed word). This is a deliberate
+   divergence from reading uninitialised process state, recorded in
+   `docs/coverage.md`. The ban-file and listing checks then generate no
+   failing line before a successful one. AGENTS.md says quirks are behavior,
+   so Ryan should confirm.
+2. **Exact but not recommended:** `BanFacts` gains `last_text: &[u8]` (the
+   buffer at call time), and the Lobby models the aliasing. That alone is not
+   enough: every host `NET_AdrToString` call would also have to report the
+   buffer, which means mirroring a process global across the host.
+
+**Other findings (not defects; the executor would have handled them):**
+
+- `SV_RehashBans_f` has no `com_sv_running` check. The scaffold test
+  `every_order_refuses_when_the_server_is_not_running` cannot hold for
+  `Rehash` as the C is written. C is the spec, so the test should exclude
+  `Rehash`. The frontier should amend the test name or its body.
+- `SV_ParseCIDRNotation` writes `'\0'` over the `/` in `banstring`, so
+  `Error: Invalid address %s` prints the text before the `/`. A quirk for
+  `Lobby::bans` to reproduce, not a defect.
+- `SV_GetPlayerByNum` is already Rust (`server::by_number`, seam
+  `player_number`, which M2.4 does not delete). `Lobby::bans` can call
+  `by_number` directly; no new seam is needed for the clientnum form.
+- `binder/seams.toml` lists `idt3_rs_sv_ban_is_banned` as
+  `unlinked_until = "2027-06-30"`, to be deleted here (the M2.3 entry says so).
+
+**Checks run** (HEAD `cc421ab`, tree clean):
+
+- `cd rust && cargo test -p idt3-server` (target `target-campaign`):
+  245 passed, 0 failed, 8 ignored (the M2.4 scaffold tests).
+- `python3 tools/check-rust-guardrails.py source`: ok, checks have teeth.
+- 7.1 seam count in `binder/seams.toml`: 63 (matches the plan). 7.2 tags: 149.
+- Not run: clippy, `sanity.py`, B1/B2, any ban check. No code changed, so
+  nothing to exercise.
+
+**Not started:** `Lobby::bans` and `read_bans`, the owned list, the binder
+glue (`spell`, `ban_seats`, `deliver_bans`), the C product arms in
+`sv_ccmds.c`, `sv_main.c` (`facts->bans`), the seam edits, the three
+re-rooted checks (`ban-list`, `ban-file`, `ban-listing`) and `coverage.md`.
+
+**Split proposal (for the frontier, if D1 is resolved and the slice is still
+too large for one session):**
+
+- **M2.4a [E]:** the Lobby's owned list and `bans`/`read_bans` with the
+  eight acceptance tests (rehash fixed as above), the binder glue, the C
+  product arms, `sv_main.c`, `seams.toml` (63 → 56).
+- **M2.4b [E]:** the `[gate]` re-roots of `ban-list`, `ban-file` and
+  `ban-listing` on the M2.2 pattern (`expires` 2027-01-22), `coverage.md`,
+  and the negative tests.
+
+**Next:** frontier decides D1 (and the `Rehash` test scope). Then M2.4 is
+re-run from `cc421ab`. Nothing from this branch is to be merged into the
+campaign branch as it is.
