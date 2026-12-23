@@ -30,6 +30,7 @@ mod motion;
 mod noise;
 mod order;
 mod overbright;
+mod patch;
 mod placement;
 mod portal;
 mod projection;

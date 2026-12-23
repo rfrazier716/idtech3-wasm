@@ -225,9 +225,11 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SPHERES_TOUCH: usize = 192;
     pub(crate) const IDT3_RS_SPHERES_AROUND: usize = 193;
     pub(crate) const IDT3_RS_NEXT_POWER_OF_TWO: usize = 194;
+    pub(crate) const IDT3_RS_PATCH_GRID: usize = 195;
+    pub(crate) const IDT3_RS_PATCH_NORMALS: usize = 196;
 }
 
-pub(crate) const SEAM_COUNT: usize = 195;
+pub(crate) const SEAM_COUNT: usize = 197;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.

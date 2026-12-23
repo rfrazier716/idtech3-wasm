@@ -22,6 +22,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_local.h"
 
+#ifdef IDT3_RUST_CURVE // idtech3-wasm: rust/render cuts patches into grids (render::PatchGrid,
+// binder/src/patch.rs). The product sets IDT3_RUST_CURVE (renderer_gl2.cmake); without it
+// (stand-alone harness/checks drivers that include this file) the C below stays as the
+// reference (harness/checks/patch-grid).
+void idt3_rs_patch_grid( int width, int height, const srfVert_t *points, float tolerance,
+	srfVert_t ctrl[MAX_GRID_SIZE][MAX_GRID_SIZE], float errorTable[2][MAX_GRID_SIZE], int *outWidth, int *outHeight );
+void idt3_rs_patch_normals( int width, int height, srfVert_t ctrl[MAX_GRID_SIZE][MAX_GRID_SIZE] );
+#endif
+
 /*
 
 This file does all of the processing necessary to turn a raw grid of points
@@ -60,6 +69,7 @@ static void LerpDrawVert( srfVert_t *a, srfVert_t *b, srfVert_t *out ) {
 	out->color[3] = ((int)a->color[3] + (int)b->color[3]) >> 1;
 }
 
+#ifndef IDT3_RUST_CURVE // idtech3-wasm: reference only, rust/render transposes
 /*
 ============
 Transpose
@@ -102,6 +112,8 @@ static void Transpose( int width, int height, srfVert_t ctrl[MAX_GRID_SIZE][MAX_
 }
 
 
+#endif
+
 /*
 =================
 MakeMeshNormals
@@ -110,6 +122,10 @@ Handles all the complicated wrapping and degenerate cases
 =================
 */
 static void MakeMeshNormals( int width, int height, srfVert_t ctrl[MAX_GRID_SIZE][MAX_GRID_SIZE] ) {
+#ifdef IDT3_RUST_CURVE // idtech3-wasm: rust/render writes the normals
+	idt3_rs_patch_normals( width, height, ctrl );
+}
+#else
 	int		i, j, k, dist;
 	vec3_t	normal;
 	vec3_t	sum;
@@ -212,6 +228,7 @@ static	int	neighbors[8][2] = {
 		}
 	}
 }
+#endif // IDT3_RUST_CURVE
 
 static void MakeMeshTangentVectors(int width, int height, srfVert_t ctrl[MAX_GRID_SIZE][MAX_GRID_SIZE], int numIndexes,
 								   glIndex_t indexes[(MAX_GRID_SIZE-1)*(MAX_GRID_SIZE-1)*2*3])
@@ -288,6 +305,7 @@ static int MakeMeshIndexes(int width, int height, glIndex_t indexes[(MAX_GRID_SI
 }
 
 
+#ifndef IDT3_RUST_CURVE // idtech3-wasm: reference only, rust/render does these
 /*
 ============
 InvertCtrl
@@ -355,6 +373,8 @@ static void PutPointsOnCurve( srfVert_t	ctrl[MAX_GRID_SIZE][MAX_GRID_SIZE],
 		}
 	}
 }
+
+#endif
 
 /*
 =================
@@ -454,6 +474,11 @@ void R_SubdividePatchToGrid( srfBspSurface_t *grid, int width, int height,
 	static glIndex_t indexes[(MAX_GRID_SIZE-1)*(MAX_GRID_SIZE-1)*2*3];
 	int consecutiveComplete;
 
+#ifdef IDT3_RUST_CURVE // idtech3-wasm: rust/render subdivides, puts the points on the curves, drops
+	// straight lines, lays the grid on its side and writes the normals
+	idt3_rs_patch_grid( width, height, points, r_subdivisions->value, ctrl, errorTable, &width, &height );
+	numIndexes = MakeMeshIndexes( width, height, indexes );
+#else
 	for ( i = 0 ; i < width ; i++ ) {
 		for ( j = 0 ; j < height ; j++ ) {
 			ctrl[j][i] = points[j*width+i];
@@ -610,6 +635,7 @@ void R_SubdividePatchToGrid( srfBspSurface_t *grid, int width, int height,
 
 	// calculate normals
 	MakeMeshNormals( width, height, ctrl );
+#endif // IDT3_RUST_CURVE
 	MakeMeshTangentVectors(width, height, ctrl, numIndexes, indexes);
 
 	R_CreateSurfaceGridMesh(grid, width, height, ctrl, errorTable, numIndexes, indexes);
