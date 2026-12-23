@@ -20,15 +20,27 @@ history, so honest partial work beats a fake green.
   redo a task that already merged; if a prior attempt at your task
   failed, read why before retrying it.
 
-## Pick ONE task
+## Pick the work
 
 {task_hint}
 
-Pick the single next best task, sized to one behavior slice from the
-behavior tree: completable and harness-verifiable in this one
-session. Prefer the earliest unsubstituted behavior in the
-substitution order unless a smaller enabling step clearly unblocks
-it. Do not start a second behavior.
+Pick the work that best moves the goal: no legacy C in the product,
+the Rust engine built the right way, `binder/` deleted. Judge for
+yourself what that is from the tree, the behavior tree, and the fix
+plan; there is no prescribed task list. Work is an ownership move:
+state ownership moves to Rust, the C path unlinks, and the
+scaffolding that carried the split is deleted in the same diff.
+Size at subsystem ownership, the biggest swing you can verify in
+this session; commit working partial work with an honest note
+rather than shrinking to a helper C calls for decisions while
+keeping the state.
+
+Contract is the outside-world surface (QVM traps, host/platform,
+file formats, surviving subsystem interfaces): permanent, not
+debt. A seam is scaffolding inside a C-owned subsystem: debt
+naming its deleting cutover. Test: entry point Rust, crossing
+still exists? Yes is contract, no is seam. Tag ledger entries
+with `kind`.
 
 You are the only attempt in flight (single-lane loop, working in
 the primary tree on your attempt branch). These slices are already
@@ -37,30 +49,19 @@ that edits the same files:
 
 {active_claims}
 
-## Prioritization: cost and complexity, with a guardrail
-
-Progress is measured as legacy executed instructions eliminated vs
-the fixed baseline (loop/README.md). The most expensive legacy
-functions right now:
+For context, progress is measured as legacy executed instructions
+eliminated vs the fixed baseline (loop/README.md), and headline
+progress is C lines still linked; shim/binder is debt. The most
+expensive legacy functions right now:
 
 {top_legacy_functions}
-
-Use cost to prioritize, and complexity/validation risk from the
-behavior tree's substitution order: a behavior that is both
-expensive and hard to validate deserves earlier attention than its
-boundary cleanliness alone suggests, and vice versa. But
-expensive-first does NOT override behavior-by-behavior,
-narrow-boundary-first steering: a hot function inside an entangled
-behavior is not automatically first. If the top-cost function sits
-inside a behavior whose binder seam is not ready, pick the
-enabling slice that makes it substitutable, and say so.
 
 Before coding, write `loop/attempts/task.json` (uncommitted; the
 loop reads and removes it) with:
 
 ```json
 {"title": "...", "behavior": "...",
- "rationale": "justify the pick citing executed-instruction cost, complexity/validation risk, and boundary cleanliness",
+ "rationale": "why this work, in terms of the goal",
  "check": "what checks the paths the seeded demo does not exercise",
  "predicted_progress_delta_pct": 0.0}
 ```
@@ -106,12 +107,14 @@ silent mixer: replace the mixer with a function that does nothing and
 the gate still passes, because sound events are recorded at the trap,
 before the mixer runs.
 
-If your slice touches code the corpus does not reach, or whose output
-it does not observe, first prefer extending a corpus scenario. Only
-when that cannot observe the output, add a provisional deterministic
-check in `harness/checks/<slice>/` that checks the replaced code's
-output against results recorded from the C implementation, and show
-that it fails on a do-nothing stub. Its `check.json` declares:
+Verification is corpus by default. If your work touches code the
+corpus does not reach, or whose output it does not observe, record
+the corpus gap in your summary; attempts cannot edit gate code, so
+extending a scenario is operator work. Where a check is needed, add
+a provisional deterministic check in `harness/checks/<slice>/` that
+calls the Rust crates natively, never binder symbols, checks the
+output against results recorded from the C implementation, and
+fails on a do-nothing stub. Its `check.json` declares:
 
 - `"crates"`: the root crate(s) whose behavior it covers (e.g.
   `["idt3-render"]`). After the merge it runs only when a candidate
@@ -122,8 +125,8 @@ that it fails on a do-nothing stub. Its `check.json` declares:
   judge those. A check covering
   only C declares `"c_only": true` with `"paths"` instead. It
   never runs on every attempt.
-- `"expires"`: an ISO date by which it is retired into a corpus
-  session or renewed by an operator.
+- `"expires"`: a near ISO date (about 30 days) by which it is
+  retired into a corpus session or renewed by an operator.
 - `"provisional_since"`: the commit that introduced it (your branch
   head is fine; the operator backfills the merge commit).
 - `"commands"`: what runs when scoped in (no negative test, no
@@ -161,19 +164,14 @@ say so in your commit message; an operator has to allow that change.
   rounds here; match that and do not "fix" it.
 - Replaced C is done when the product no longer links it. Leave the
   source in place as the reference.
-- Only the renderer may be built unlinked and switched in one cutover.
-- End state (Ryan, 2026-12-22): no legacy C in the product, the Rust
-  engine built the right way, and `binder/` deleted with `seams.toml`
-  empty. The binder and every seam in it are transition scaffolding,
-  not architecture. A seam may remain only where it is natural: the
-  QVM trap boundary, the host/platform boundary, and file-format
-  boundaries. A seam that exists only because of the order slices
-  landed in is debt: name the slice or cutover that removes it when
-  you add it, and prefer work that deletes seams or completes a
-  system cutover over opening a new slice in a system that is nearly
-  whole. At each system cutover, re-evaluate the assembled Rust
-  design as a whole and remove types and modules that existed only
-  to carry C layouts across the binder.
+- A subsystem may be built unlinked and switched in one cutover
+  when that is how its ownership moves cleanly.
+- End state: no legacy C in the product, the Rust engine built
+  the right way, and `binder/` deleted. Contract (QVM traps,
+  host/platform, file formats, surviving subsystem interfaces) is
+  permanent; seams are scaffolding in C-owned subsystems and are
+  deleted by their named cutover. At each cutover, re-evaluate the
+  assembled Rust design and remove binder-only types and modules.
 - VoIP, Mumble, and AVI capture are ported later, not dropped. Do not
   remove them.
 - Where an architecture proposal and `docs/behavior-tree.md` or
@@ -201,31 +199,3 @@ not push, do not switch branches: the loop owns that.
 
 If you cannot finish, commit the partial work anyway and say plainly
 in the commit message what is incomplete and what the harness said.
-
-## Big swings, ownership moves (Ryan, 2026-12-23; overrides slice sizing above)
-
-Pick work from `loop/queue.toml` first. A slice is an ownership move:
-state ownership moves to Rust, the C path unlinks, and the carrying
-seams are deleted in the same diff. Do not land decision-helper slices
-where C keeps the state and Rust only answers questions; that shape
-added 61 seams overnight on 2026-12-22/23 and removed no C. Size at
-subsystem ownership, biggest swing you can verify, multi-hour and
-resumable: commit working partial work with an honest progress note
-rather than shrinking to a sub-hour helper.
-
-Contract vs seam: contract (QVM traps, host/platform, file formats,
-surviving subsystem interfaces) is permanent and not debt. A seam is
-scaffolding inside a C-owned subsystem and is debt naming its deleting
-cutover. Test: entry point Rust tomorrow, crossing still exists?
-Yes = contract, no = seam. Tag new ledger entries with `kind`. Seam
-count is a diagnostic reported in your summary, not a gate; do not
-game it with mega-seams or reclassification.
-
-Verification: corpus by default, scenarios are law. You cannot edit
-gate code, so if the corpus cannot observe your behavior, record the
-gap as an operator queue item in your summary instead of adding a
-check by default. A new check is justified only when the corpus
-genuinely cannot observe it; it calls Rust crates natively, never
-binder symbols, and carries a real expiry (30 days), not a placeholder
-date. Headline progress is C lines still linked; shim/binder is debt,
-not progress.

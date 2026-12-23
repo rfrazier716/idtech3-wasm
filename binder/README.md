@@ -75,16 +75,14 @@ shows, from the linker maps, that the C code is absent from the product and
 was present in the all-C reference (`tools/build-reference-map.sh`). Rust
 may export the same symbol name.
 
-## Contract vs seam (Ryan, 2026-12-23)
+## Contract vs seam
 
-Every `[[seam]]` entry in `seams.toml` carries `kind`. `contract` is
-the outside-world surface (QVM traps, host/platform calls, file
+Every `[[seam]]` entry in `seams.toml` carries `kind`. `contract`
+is the outside-world surface (QVM traps, host/platform calls, file
 formats, subsystem interfaces that survive as Rust-internal API):
-permanent, not debt, not counted. `seam` is internal scaffolding
-inside a subsystem C still owns (C entry point/state calling Rust for
-decisions): debt, deleted by its named cutover, end state zero.
-Test: if the engine entry point were Rust tomorrow, would this
-crossing still exist? Yes = contract, no = seam. The file keeps its
-name and both kinds while the binder exists; only seams are debt.
-Seam count is a diagnostic, never a static gate or budget (ratchet
-rejected 2026-12-23: guarding the count incentivizes gaming it).
+permanent, not debt. `seam` is scaffolding inside a subsystem C
+still owns (C entry point and state calling Rust for pieces of
+its job): debt, deleted by its named cutover, end state zero.
+Test: if the engine entry point were Rust, would this crossing
+still exist? Yes is contract, no is seam. The ledger keeps both
+kinds while the binder exists; only seams are debt.

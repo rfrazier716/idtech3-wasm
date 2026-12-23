@@ -156,36 +156,51 @@ layer with resolved filenames). Engine hooks marked
 `engine/code/client/cl_cgame.c`. Details + remaining
 nondeterminism: `docs/harness.md`.
 
-## Steering rules (summary; full contract in docs/behavior-tree.md)
+## Steering
 
-- Behavior-by-behavior strangler fig, never function-by-function.
-  C code is the spec, not the template; no 1:1 port (a diff mapping
-  Rust functions to C functions one-to-one goes back).
-- Behavior tree is an observable-behavior contract, not an internal
-  design blueprint. Rust design freedom (ECS or other; Q3 itself
-  isn't ECS) as long as ledger/semantic equivalence passes.
+Goal: no legacy C in the product, the Rust engine built the right
+way, and `binder/` deleted. Progress is C leaving the product build;
+shim and binder code is debt, not progress.
+
+- Behavior-by-behavior, never function-by-function. C is the spec,
+  not the template; no 1:1 port. The behavior tree is an
+  observable-behavior contract, not an internal design blueprint:
+  Rust design is free (ECS or other) as long as equivalence passes.
+- Work is an ownership move: state ownership moves to Rust, the C
+  path unlinks, and the scaffolding that carried the split is
+  deleted in the same diff. Size work at subsystem ownership, the
+  biggest swing that can be verified. C keeping the state while
+  Rust answers decision questions is not progress.
+- **Contract** is the outside-world surface: QVM traps,
+  host/platform calls, file formats, subsystem interfaces that
+  survive as Rust-internal API. Contract is permanent and is not
+  debt. **Seam** is scaffolding inside a subsystem C still owns:
+  the entry point, frame loop, and state are C, and C calls into
+  Rust for pieces of its own job. Seams are debt, each names the
+  cutover that deletes it, and the end state is zero. Test: if the
+  engine entry point were Rust, would this crossing still exist?
+  Yes is contract, no is seam. Ledger entries in
+  `binder/seams.toml` carry `kind` accordingly.
 - Equivalence is semantic, not structural: VM trap trace exact,
   simulation state with tolerance, rendering perceptual, protocol
-  decoded-state. No checksums of legacy layouts.
+  decoded-state. Quirks players can observe are behavior. The C
+  Wasm build is the reference, not desktop Q3.
 - QVM ABI stays stable; extensions opt-in via capability
-  negotiation. Architecture before performance, but design must
-  extend to efficient performance without bloat (avoid ECS/enum
-  traps where plain structs are better).
-- Replaced C is done when the product no longer links it; the source
-  stays as the reference. Renderer: built in slices, one cutover, sole
-  exception to incremental substitution.
-- The C Wasm build is the reference, not desktop Q3 (`OP_CVFI` rounds;
-  keep it). VoIP/Mumble/AVI are ported later, not dropped.
-- Thin binder only; no reaching into C globals. Validate each
-  substitution (ledger + goldens + playable) before the next.
-  Quirks are behavior. Every phase ends playable.
-- Corpus scenarios are law and run every attempt; no new per-layer
-  evals beside them. A slice whose output the corpus cannot observe
-  brings a provisional check in `harness/checks/<slice>/`, rooted by
-  `crates` in its `check.json` (selection by reverse dependency;
-  `c_only` + `paths` only for a check covering only C), with an
-  `expires` date to retire it into the corpus or renew it. See
-  `docs/harness.md`.
+  negotiation. Architecture before performance, but the design must
+  extend to efficient performance without bloat.
+- Corpus scenarios are law and run every attempt; verification is
+  corpus by default, with no new per-layer evals beside them. A
+  check in `harness/checks/<slice>/` is for behavior the corpus
+  cannot observe: it calls Rust crates natively, never binder
+  symbols, declares `crates` in `check.json` for scoped selection,
+  and carries an `expires` date. Attempts cannot edit gate code,
+  so a corpus gap is recorded in the attempt summary, not worked
+  around. See `docs/harness.md`.
+- Replaced C is done when the product no longer links it; the
+  source stays as reference. Each cutover re-evaluates the
+  assembled Rust design and removes binder-only types and modules.
+  VoIP/Mumble/AVI are ported, not dropped. Every phase ends
+  playable.
 
 ## Rules
 
@@ -203,55 +218,3 @@ nondeterminism: `docs/harness.md`.
   fetch-on-demand, not preload.
 - Keep `README.md` current (status, screenshots, harness design,
   principle) when behavior/status changes.
-
-## End state and seams (Ryan, 2026-12-22)
-
-No legacy C in the product, the Rust engine built the right way, and
-`binder/` deleted with `seams.toml` empty. Seams remain only where
-natural: the QVM trap boundary, the host/platform boundary, and
-file-format boundaries. A seam that exists only because of slice
-progression order is debt with a named removal slice or cutover;
-prefer deleting seams and completing cutovers over opening new
-slices in nearly-whole systems. Each cutover re-evaluates the
-assembled Rust design and removes binder-only types and modules.
-
-## Steering redesign: big swings (Ryan, 2026-12-23)
-
-Vocabulary, use it exactly. **Contract** is the outside-world surface:
-QVM traps, host/platform calls, file formats, and subsystem interfaces
-that survive as Rust-internal API. Contract is permanent, is not debt,
-and is not counted against us. **Seam** is only the internal scaffolding
-inside a subsystem C still owns: the engine entry point, frame loop, and
-state are C, and C calls out into Rust for decisions. Every seam is debt,
-names the cutover that deletes it, and the end state is zero seams.
-The test: if the engine entry point were Rust tomorrow, would this
-crossing still exist? Yes means contract; no means seam. In
-`binder/seams.toml` each entry carries `kind = "contract"` or
-`kind = "seam"`; the ledger keeps both because both cross the binder
-today, but only seams are debt. Seam count is a reported diagnostic,
-never a gate: Ryan rejected a static seam ratchet/budget on 2026-12-23
-because a guard on the count incentivizes gaming it (mega-seams,
-reclassification) instead of doing ownership moves.
-
-A slice is an **ownership move**: state ownership moves to Rust, the C
-path unlinks, and the carrying seams are deleted in the same diff.
-Decision-helper slices (C keeps state, Rust answers questions) are done.
-Size work at subsystem ownership, biggest swings per commit. Recent loop
-diffs were only about 32% Rust, the rest harness/binder/shim/loop
-scaffolding; that ratio is the failure mode. Verification is corpus by
-default (scenarios are law); a new differential check only when the
-corpus cannot observe the behavior, calling Rust crates natively, never
-binder symbols, with a real expiry. Attempts cannot edit gate code, so
-corpus gaps are operator queue items, not a reason to add a check.
-
-Sequence: renderer cutover (Neon campaign, in flight) first; then
-cvars/commands/console core BEFORE the server cutover; server
-connectionless path; server cutover; client host; botlib; Emscripten
-removal; binder zero. Open Ryan decisions, do not decide in passing:
-botlib full Rust port (about 32k lines C) vs declared C exception, and
-the operator `--allow-gate-changes` pass repointing existing checks off
-binder symbols. Work is shaped by the operator-seeded swing queue in
-`loop/queue.toml`; cost ranking alone can never surface deletions.
-Swing attempts are multi-hour and resumable. Rescue rates were equal
-for Opus (29%) and Sonnet (28%): rescues are plumbing, not capability,
-so model policy follows task shape, not rescue fear.

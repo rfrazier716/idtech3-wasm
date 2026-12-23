@@ -82,9 +82,9 @@ def static_proxy(root: Path) -> dict:
     if binder.exists():
         shim += sum(_loc(p) for p in binder.rglob("*.rs"))
     total = legacy + ours + shim
-    # Ryan 2026-12-23: headline is legacy C still linked; shim/binder
-    # is debt, never progress. proxy_pct counts only ours; debt_pct
-    # reports shim share separately so scaffolding stays visible.
+    # Headline is legacy C still linked; shim/binder is debt, never
+    # progress. proxy_pct counts only ours; debt_pct reports shim
+    # share separately so scaffolding stays visible.
     return {"legacy_loc": legacy, "ours_loc": ours, "shim_loc": shim,
             "proxy_pct": round(100.0 * ours / total, 3)
             if total else 0.0,

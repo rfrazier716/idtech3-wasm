@@ -10,9 +10,9 @@
 #   removed_by  the fix-plan slice that deletes it. That slice is not done
 #               while the entry exists.
 #   kind        "contract" (outside-world surface, permanent, not debt) or
-#               "seam" (scaffolding in a C-owned subsystem, debt; Ryan
-#               2026-12-23). Test: entry point Rust tomorrow, crossing
-#               still exists? yes=contract, no=seam.
+#               "seam" (scaffolding in a C-owned subsystem, debt). Test:
+#               entry point Rust, crossing still exists? yes=contract,
+#               no=seam.
 
 [[seam]]
 symbol = "idt3_rs_vm_load"
