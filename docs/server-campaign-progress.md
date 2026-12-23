@@ -110,3 +110,66 @@ lets it depend on `qvm` and `server`. So:
 - **Milestone 1 complete.**
 - **Seam delta**: +37 console seams (all c-to-rust, removed when the last
   C caller of the console goes; no Rust-to-C call).
+
+### M2.1: `server::Lobby` (escalated, not accepted; WIP on `campaign-wip/m2.1`)
+
+- **Base check**: HEAD `9ba842e` (plan commit over M1 tip `06b5f69`). M1
+  is recorded complete above. Base OK.
+- **Checks run**: `cargo test -p idt3-server` on the base: **204 pass, 0
+  fail**. Nothing else was run, because no code changed. The cargo
+  toolchain is at `~/.cargo/bin`, which is not on the default PATH; export
+  it before building.
+- **Code**: none. The §3 M2.1 `packet(now, from, datagram, facts)` signature
+  cannot reproduce C's behavior (E1), and other facts are missing (E2–E5).
+  Writing `Lobby` now would bake in answers the frontier has to choose.
+- **Seam delta**: 0 (74 unchanged).
+
+**Escalations** (§2.4: a pre-made decision does not fit the C behavior):
+
+- **E1, blocking: the challenge number draws C's `rand()`.** In
+  `SV_GetChallenge` (`engine/code/server/sv_client.c`), `fresh = rand()<<16 ^ rand()`
+  runs only after the single-player, both rate limits and the game-name
+  check have passed. The number goes out in `challengeResponse`, and
+  `rand()` is seeded by the harness, so the draw order is observable. The
+  plan's signature has no way to make that draw. Options: (a) add
+  `draw: &mut impl FnMut() -> i32`, called exactly where C calls `rand()`;
+  (b) return a `NeedsDraw` answer and let the caller re-enter. The executor
+  recommends (a). Needs a decision.
+- **E2: a matched seat drops route complaints (already true in the
+  product).** The plan's `Game { complaints }` has no source. Rust
+  `route` returns `Route::Seat` without a count, and `binder/src/route.rs`
+  sets `complaints = 0` on that path. C's `SV_PacketEvent` prints one
+  `NET_CompareBaseAdr: bad address type` per complaint, whatever the seat
+  result. Fixing it needs a `route.rs` change (outside Touches) and a
+  wrapper change (a product change). Proposal: fix when M2.3 retires the
+  wrapper, and record the divergence until then.
+- **E3: per-seat last-connect time is missing from `Facts`.** The reconnect
+  quick reject in `SV_DirectConnect` ("reconnect rejected: too soon") reads
+  `cl->lastConnectTime` and `sv_reconnectlimit`. Neither is in the plan's
+  seat list. Proposal: add both to the facts.
+- **E4: a second shared bucket is not in the plan's Lobby fields.**
+  `SVC_RateLimit(&outboundLeakyBucket, 10, 100)` gates `getinfo`,
+  `getstatus` and `getchallenge`. Proposal: Lobby owns it, as a
+  `server::Bucket`.
+- **E5: `squeezed` can read past the datagram.** `route.rs` documents that
+  C's `connect` test looks past the received bytes into the receive buffer.
+  `packet(datagram: &[u8])` cannot see those bytes. Choose one: pass the
+  whole receive buffer, or accept the divergence for datagrams under 11
+  bytes.
+- **E6, not blocking:**
+  - The name `Facts` is taken by `listing::Facts`. Proposal: call the
+    Lobby one `lobby::Facts` and nest `listing::Facts` in it.
+  - `Sys_IsLANAddress` (`engine/code/qcommon/net_ip.c:715`) is needed by
+    the ping check and the reconnect path. It is a pure function of the
+    peer, and the plan does not say where it goes. Proposal: port it into
+    `server` (the IPv6 branch is not yet read).
+
+**Proposed split** (§2.4, "more than one session's work"):
+
+- **M2.1a** (routing, question dispatch, flood gate, `getinfo`/`getstatus`,
+  rcon, goodbye and bad packets): after E2, E4 and E6 are settled.
+- **M2.1b** (`getchallenge`, `ipAuthorize`, connect judgment): after E1,
+  E3 and E5 are settled.
+
+**Next**: the frontier decides E1–E5, then re-issues M2.1 or M2.1a/M2.1b.
+Slice branch `server-cutover-campaign` stays at the base `9ba842e`.
