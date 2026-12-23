@@ -531,3 +531,59 @@ pub unsafe extern "C" fn idt3_rs_sv_move_due(
     let times = unsafe { core::slice::from_raw_parts(times, count) };
     server::due(times, last_run, entering != 0)
 }
+
+/// How long a game tick lasts (SV_Frame): milliseconds, or 0 when the time
+/// scale would make it shorter than one; then the caller lowers the time
+/// scale to `sv_fps / 1000` and a tick lasts 1 ms.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_tick(fps: i32, timescale: f32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_TICK);
+    match (server::Pace { fps, timescale }).tick() {
+        server::Tick::Lasts(ms) => ms,
+        server::Tick::Floored(_) => 0,
+    }
+}
+
+/// How many ticks of `tick_ms` the banked time runs (SV_Frame); what is
+/// left stays in `banked`.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_spend(banked: &mut i32, tick_ms: i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_SPEND);
+    let run = server::spend(*banked, tick_ms);
+    *banked = run.banked;
+    run.ticks
+}
+
+/// What holds the frame's ticks back (SV_Frame): 0 nothing, 1 restart the
+/// map (clock wraps), 2 restart the map (snapshot entity counter wraps),
+/// 3 run the pending map_restart.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_hold(
+    server_time: i32,
+    map_time: i32,
+    restart_at: i32,
+    ring_next: i32,
+    ring_size: i32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOLD);
+    let clocks = server::Clocks {
+        server: server_time,
+        map: map_time,
+        restart_at,
+        ring_next,
+        ring_size,
+    };
+    match clocks.hold() {
+        server::Hold::Go => 0,
+        server::Hold::ClockWraps => 1,
+        server::Hold::RingWraps => 2,
+        server::Hold::Restart => 3,
+    }
+}
+
+/// Milliseconds until the next tick is due (SV_FrameMsec).
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_tick_wait(fps: f32, banked: i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_TICK_WAIT);
+    server::tick_wait(fps, banked)
+}
