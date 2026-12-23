@@ -22,7 +22,11 @@ pub enum Lump {
     Brushes = 8,
     BrushSides = 9,
     Vertices = 10,
+    DrawIndexes = 11,
+    Fogs = 12,
     Surfaces = 13,
+    Lightmaps = 14,
+    LightGrid = 15,
     Visibility = 16,
 }
 
@@ -280,6 +284,159 @@ impl Record for Surface {
             kind,
             first_vertex,
             patch_size: [f.int(), f.int()],
+        }
+    }
+}
+
+/// Full shader record (`dshader_t`) including the 64-byte shader path.
+#[derive(Clone, Copy, Debug)]
+pub struct ShaderInfo {
+    pub name: [u8; 64],
+    pub surface_flags: i32,
+    pub contents: i32,
+}
+
+impl Record for ShaderInfo {
+    const SIZE: usize = 72;
+    fn read(mut f: Fields) -> Self {
+        Self {
+            name: f.bytes(),
+            surface_flags: f.int(),
+            contents: f.int(),
+        }
+    }
+}
+
+/// Full BSP node (`dnode_t`) including integer bounding box.
+#[derive(Clone, Copy, Debug)]
+pub struct NodeInfo {
+    pub plane: i32,
+    pub children: [i32; 2],
+    pub mins: [i32; 3],
+    pub maxs: [i32; 3],
+}
+
+impl Record for NodeInfo {
+    const SIZE: usize = 36;
+    fn read(mut f: Fields) -> Self {
+        Self {
+            plane: f.int(),
+            children: [f.int(), f.int()],
+            mins: f.ints3(),
+            maxs: f.ints3(),
+        }
+    }
+}
+
+/// Full BSP leaf (`dleaf_t`) including integer bounding box.
+#[derive(Clone, Copy, Debug)]
+pub struct LeafInfo {
+    pub cluster: i32,
+    pub area: i32,
+    pub mins: [i32; 3],
+    pub maxs: [i32; 3],
+    pub surfaces: Span,
+    pub brushes: Span,
+}
+
+impl Record for LeafInfo {
+    const SIZE: usize = 48;
+    fn read(mut f: Fields) -> Self {
+        Self {
+            cluster: f.int(),
+            area: f.int(),
+            mins: f.ints3(),
+            maxs: f.ints3(),
+            surfaces: (f.int(), f.int()),
+            brushes: (f.int(), f.int()),
+        }
+    }
+}
+
+/// Full BSP vertex (`drawVert_t`).
+#[derive(Clone, Copy, Debug)]
+pub struct DrawVert {
+    pub xyz: [f32; 3],
+    pub st: [f32; 2],
+    pub lightmap: [f32; 2],
+    pub normal: [f32; 3],
+    pub color: [u8; 4],
+}
+
+impl Record for DrawVert {
+    const SIZE: usize = 44;
+    fn read(mut f: Fields) -> Self {
+        Self {
+            xyz: f.vector(),
+            st: f.pair(),
+            lightmap: f.pair(),
+            normal: f.vector(),
+            color: f.bytes(),
+        }
+    }
+}
+
+/// Fog brush record (`dfog_t`).
+#[derive(Clone, Copy, Debug)]
+pub struct FogRecord {
+    pub shader: [u8; 64],
+    pub brush_num: i32,
+    pub visible_side: i32,
+}
+
+impl Record for FogRecord {
+    const SIZE: usize = 72;
+    fn read(mut f: Fields) -> Self {
+        Self {
+            shader: f.bytes(),
+            brush_num: f.int(),
+            visible_side: f.int(),
+        }
+    }
+}
+
+/// Full BSP surface record (`dsurface_t`).
+#[derive(Clone, Copy, Debug)]
+pub struct FullSurface {
+    pub shader_num: i32,
+    pub fog_num: i32,
+    pub surface_type: i32,
+    pub first_vert: i32,
+    pub num_verts: i32,
+    pub first_index: i32,
+    pub num_indexes: i32,
+    pub lightmap_num: i32,
+    pub lightmap_rect: [i32; 4],
+    pub lightmap_origin: [f32; 3],
+    pub lightmap_vecs: [[f32; 3]; 3],
+    pub patch_width: i32,
+    pub patch_height: i32,
+}
+
+impl FullSurface {
+    pub const PLANAR: i32 = 1;
+    pub const PATCH: i32 = 2;
+    pub const TRIANGLE_SOUP: i32 = 3;
+    pub const FLARE: i32 = 4;
+}
+
+impl Record for FullSurface {
+    const SIZE: usize = 104;
+    fn read(mut f: Fields) -> Self {
+        Self {
+            shader_num: f.int(),
+            fog_num: f.int(),
+            surface_type: f.int(),
+            first_vert: f.int(),
+            num_verts: f.int(),
+            first_index: f.int(),
+            num_indexes: f.int(),
+            lightmap_num: f.int(),
+            lightmap_rect: [f.int(), f.int(), f.int(), f.int()],
+            lightmap_origin: f.vector(),
+            lightmap_vecs: [f.vector(), f.vector(), f.vector()],
+            patch_width: f.int(),
+            patch_height: f.int(),
         }
     }
 }

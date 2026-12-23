@@ -1,0 +1,727 @@
+//! WebGL2 state tracker, matrix math, and dynamic geometry streaming.
+//!
+//! Keeps a shadow copy of GL blend, depth, cull, polygon offset, program, and
+//! texture-unit state so redundant state changes never reach the GPU.
+
+use alloc::vec::Vec;
+
+use crate::gpu::{
+    AttribType, BlendFactor, BufferHandle, BufferKind, BufferUsage, ClearMask, CullSide, DepthFunc,
+    DrawMode, Gpu, GpuLimits, IndexKind, ProgramHandle, TexTarget, TextureHandle, UniformLoc,
+    VaoHandle,
+};
+use crate::material::{AlphaTest, Factor, Sides};
+use crate::programs::{
+    ATEST_GE_80, ATEST_GT_0, ATEST_LT_80, ATEST_NONE, ATTR_COLOR, ATTR_LIGHTCOORD, ATTR_LIGHTDIR,
+    ATTR_NORMAL, ATTR_POSITION, ATTR_TANGENT, ATTR_TEXCOORD, CompiledProgram, GenericKey, LitKey,
+    ProgramCache,
+};
+
+/// Number of texture image units tracked in the state shadow.
+const TRACKED_UNITS: usize = 8;
+
+/// Initial capacity of the dynamic vertex and index stream buffers.
+const STREAM_VERT_CAP: usize = 4096;
+const STREAM_INDEX_CAP: usize = 24_576;
+
+/// Packed interleaved vertex uploaded to the dynamic stream VBO.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StreamVertex {
+    pub xyz: [f32; 3],
+    pub st: [f32; 2],
+    pub lightmap: [f32; 2],
+    pub normal: [f32; 3],
+    pub tangent: [f32; 4],
+    pub lightdir: [f32; 3],
+    pub color: [f32; 4],
+}
+
+impl StreamVertex {
+    pub const STRIDE: usize = (3 + 2 + 2 + 3 + 4 + 3 + 4) * 4;
+    pub const OFF_XYZ: usize = 0;
+    pub const OFF_ST: usize = 12;
+    pub const OFF_LIGHTMAP: usize = 20;
+    pub const OFF_NORMAL: usize = 28;
+    pub const OFF_TANGENT: usize = 40;
+    pub const OFF_LIGHTDIR: usize = 56;
+    pub const OFF_COLOR: usize = 68;
+}
+
+/// Render pipeline state flags matching Q3 stage state semantics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PipelineState {
+    pub blend: Option<(BlendFactor, BlendFactor)>,
+    pub depth_test: bool,
+    pub depth_write: bool,
+    pub depth_func: DepthFunc,
+    pub alpha_test: Option<AlphaTest>,
+    pub polygon_offset: bool,
+}
+
+impl PipelineState {
+    pub const OPAQUE: Self = Self {
+        blend: None,
+        depth_test: true,
+        depth_write: true,
+        depth_func: DepthFunc::LessOrEqual,
+        alpha_test: None,
+        polygon_offset: false,
+    };
+
+    pub const OVERLAY_2D: Self = Self {
+        blend: Some((BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha)),
+        depth_test: false,
+        depth_write: false,
+        depth_func: DepthFunc::LessOrEqual,
+        alpha_test: None,
+        polygon_offset: false,
+    };
+
+    pub fn from_pass(
+        blend: [Option<Factor>; 2],
+        alpha_test: Option<AlphaTest>,
+        equal_depth: bool,
+        writes_depth: bool,
+        depth_test: bool,
+        polygon_offset: bool,
+    ) -> Self {
+        let blend_pair = match blend {
+            [Some(src), Some(dst)] => Some((src_blend_factor(src), dst_blend_factor(dst))),
+            [Some(src), None] => Some((src_blend_factor(src), BlendFactor::Zero)),
+            [None, Some(dst)] => Some((BlendFactor::One, dst_blend_factor(dst))),
+            [None, None] => None,
+        };
+        Self {
+            blend: blend_pair,
+            depth_test,
+            depth_write: writes_depth,
+            depth_func: if equal_depth {
+                DepthFunc::Equal
+            } else {
+                DepthFunc::LessOrEqual
+            },
+            alpha_test,
+            polygon_offset,
+        }
+    }
+
+    pub fn is_color_blend(self) -> bool {
+        matches!(
+            self.blend,
+            Some((BlendFactor::DstColor | BlendFactor::OneMinusDstColor, _))
+                | Some((_, BlendFactor::SrcColor | BlendFactor::OneMinusSrcColor))
+        )
+    }
+
+    pub fn alpha_test_code(self) -> i32 {
+        match self.alpha_test {
+            None => ATEST_NONE,
+            Some(AlphaTest::AboveZero) => ATEST_GT_0,
+            Some(AlphaTest::BelowHalf) => ATEST_LT_80,
+            Some(AlphaTest::HalfAndUp) => ATEST_GE_80,
+        }
+    }
+}
+
+fn src_blend_factor(f: Factor) -> BlendFactor {
+    match f {
+        Factor::Zero => BlendFactor::Zero,
+        Factor::One => BlendFactor::One,
+        Factor::OtherColor => BlendFactor::DstColor,
+        Factor::OneMinusOtherColor => BlendFactor::OneMinusDstColor,
+        Factor::SourceAlpha => BlendFactor::SrcAlpha,
+        Factor::OneMinusSourceAlpha => BlendFactor::OneMinusSrcAlpha,
+        Factor::DestinationAlpha => BlendFactor::DstAlpha,
+        Factor::OneMinusDestinationAlpha => BlendFactor::OneMinusDstAlpha,
+        Factor::SourceAlphaSaturate => BlendFactor::SrcAlphaSaturate,
+    }
+}
+
+fn dst_blend_factor(f: Factor) -> BlendFactor {
+    match f {
+        Factor::Zero => BlendFactor::Zero,
+        Factor::One => BlendFactor::One,
+        Factor::OtherColor => BlendFactor::SrcColor,
+        Factor::OneMinusOtherColor => BlendFactor::OneMinusSrcColor,
+        Factor::SourceAlpha => BlendFactor::SrcAlpha,
+        Factor::OneMinusSourceAlpha => BlendFactor::OneMinusSrcAlpha,
+        Factor::DestinationAlpha => BlendFactor::DstAlpha,
+        Factor::OneMinusDestinationAlpha => BlendFactor::OneMinusDstAlpha,
+        Factor::SourceAlphaSaturate => BlendFactor::SrcAlphaSaturate,
+    }
+}
+
+/// Active face culling mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CullState {
+    Front,
+    Back,
+    TwoSided,
+}
+
+impl CullState {
+    pub fn from_sides(sides: Sides, mirrored: bool) -> Self {
+        match sides {
+            Sides::Both => Self::TwoSided,
+            Sides::Front => {
+                if mirrored {
+                    Self::Back
+                } else {
+                    Self::Front
+                }
+            }
+            Sides::Back => {
+                if mirrored {
+                    Self::Front
+                } else {
+                    Self::Back
+                }
+            }
+        }
+    }
+}
+
+/// Dynamic vertex/index buffer pair with reusable serialization scratch space.
+struct DynamicStream {
+    vao: VaoHandle,
+    vbo: BufferHandle,
+    ibo: BufferHandle,
+    vert_cap: usize,
+    index_cap: usize,
+    vertex_bytes: Vec<u8>,
+    index_bytes: Vec<u8>,
+}
+
+impl DynamicStream {
+    fn open(gpu: &mut impl Gpu) -> Self {
+        let vao = gpu.create_vao();
+        let vbo = gpu.create_buffer();
+        let ibo = gpu.create_buffer();
+
+        gpu.bind_vao(vao);
+        gpu.bind_buffer(BufferKind::Array, vbo);
+        gpu.buffer_alloc(
+            BufferKind::Array,
+            STREAM_VERT_CAP * StreamVertex::STRIDE,
+            BufferUsage::StreamDraw,
+        );
+
+        let stride = StreamVertex::STRIDE as i32;
+        gpu.enable_vertex_attrib(ATTR_POSITION);
+        gpu.vertex_attrib_pointer(
+            ATTR_POSITION,
+            3,
+            AttribType::Float,
+            false,
+            stride,
+            StreamVertex::OFF_XYZ,
+        );
+        gpu.enable_vertex_attrib(ATTR_TEXCOORD);
+        gpu.vertex_attrib_pointer(
+            ATTR_TEXCOORD,
+            2,
+            AttribType::Float,
+            false,
+            stride,
+            StreamVertex::OFF_ST,
+        );
+        gpu.enable_vertex_attrib(ATTR_LIGHTCOORD);
+        gpu.vertex_attrib_pointer(
+            ATTR_LIGHTCOORD,
+            2,
+            AttribType::Float,
+            false,
+            stride,
+            StreamVertex::OFF_LIGHTMAP,
+        );
+        gpu.enable_vertex_attrib(ATTR_NORMAL);
+        gpu.vertex_attrib_pointer(
+            ATTR_NORMAL,
+            3,
+            AttribType::Float,
+            false,
+            stride,
+            StreamVertex::OFF_NORMAL,
+        );
+        gpu.enable_vertex_attrib(ATTR_TANGENT);
+        gpu.vertex_attrib_pointer(
+            ATTR_TANGENT,
+            4,
+            AttribType::Float,
+            false,
+            stride,
+            StreamVertex::OFF_TANGENT,
+        );
+        gpu.enable_vertex_attrib(ATTR_LIGHTDIR);
+        gpu.vertex_attrib_pointer(
+            ATTR_LIGHTDIR,
+            3,
+            AttribType::Float,
+            false,
+            stride,
+            StreamVertex::OFF_LIGHTDIR,
+        );
+        gpu.enable_vertex_attrib(ATTR_COLOR);
+        gpu.vertex_attrib_pointer(
+            ATTR_COLOR,
+            4,
+            AttribType::Float,
+            false,
+            stride,
+            StreamVertex::OFF_COLOR,
+        );
+
+        gpu.bind_buffer(BufferKind::ElementArray, ibo);
+        gpu.buffer_alloc(
+            BufferKind::ElementArray,
+            STREAM_INDEX_CAP * 2,
+            BufferUsage::StreamDraw,
+        );
+        gpu.bind_vao(VaoHandle(0));
+
+        Self {
+            vao,
+            vbo,
+            ibo,
+            vert_cap: STREAM_VERT_CAP,
+            index_cap: STREAM_INDEX_CAP,
+            vertex_bytes: Vec::with_capacity(STREAM_VERT_CAP * StreamVertex::STRIDE),
+            index_bytes: Vec::with_capacity(STREAM_INDEX_CAP * 2),
+        }
+    }
+
+    fn upload(&mut self, gpu: &mut impl Gpu, verts: &[StreamVertex], indices: &[u16]) {
+        self.vertex_bytes.clear();
+        self.vertex_bytes
+            .reserve(verts.len() * StreamVertex::STRIDE);
+        for v in verts {
+            for f in v.xyz {
+                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+            for f in v.st {
+                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+            for f in v.lightmap {
+                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+            for f in v.normal {
+                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+            for f in v.tangent {
+                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+            for f in v.lightdir {
+                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+            for f in v.color {
+                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+
+        self.index_bytes.clear();
+        self.index_bytes.reserve(indices.len() * 2);
+        for &idx in indices {
+            self.index_bytes.extend_from_slice(&idx.to_le_bytes());
+        }
+
+        gpu.bind_vao(self.vao);
+        gpu.bind_buffer(BufferKind::Array, self.vbo);
+        if verts.len() > self.vert_cap {
+            self.vert_cap = verts.len().next_power_of_two();
+            gpu.buffer_alloc(
+                BufferKind::Array,
+                self.vert_cap * StreamVertex::STRIDE,
+                BufferUsage::StreamDraw,
+            );
+        }
+        gpu.buffer_sub_data(BufferKind::Array, 0, &self.vertex_bytes);
+
+        gpu.bind_buffer(BufferKind::ElementArray, self.ibo);
+        if indices.len() > self.index_cap {
+            self.index_cap = indices.len().next_power_of_two();
+            gpu.buffer_alloc(
+                BufferKind::ElementArray,
+                self.index_cap * 2,
+                BufferUsage::StreamDraw,
+            );
+        }
+        gpu.buffer_sub_data(BufferKind::ElementArray, 0, &self.index_bytes);
+    }
+
+    fn release(&mut self, gpu: &mut impl Gpu) {
+        gpu.bind_vao(VaoHandle(0));
+        gpu.delete_vao(self.vao);
+        gpu.delete_buffer(self.vbo);
+        gpu.delete_buffer(self.ibo);
+        self.vao = VaoHandle(0);
+        self.vbo = BufferHandle(0);
+        self.ibo = BufferHandle(0);
+    }
+}
+
+/// High-level GPU device wrapping [`Gpu`] with state tracking and shaders.
+pub struct Device<G: Gpu> {
+    pub gpu: G,
+    pub limits: GpuLimits,
+    programs: ProgramCache,
+    stream: DynamicStream,
+    state: PipelineState,
+    cull: CullState,
+    active_unit: u32,
+    bound_2d: [TextureHandle; TRACKED_UNITS],
+    bound_program: ProgramHandle,
+    depth_range: (f32, f32),
+    projection: [f32; 16],
+    modelview: [f32; 16],
+    mvp: [f32; 16],
+}
+
+impl<G: Gpu> Device<G> {
+    pub fn open(mut gpu: G, offset_factor: f32, offset_units: f32) -> Self {
+        let limits = gpu.limits();
+        let stream = DynamicStream::open(&mut gpu);
+
+        gpu.clear_depth(1.0);
+        gpu.clear_color(0.0, 0.0, 0.0, 1.0);
+        gpu.cull_side(CullSide::Front);
+        gpu.set_cull_face(false);
+        gpu.set_depth_func(DepthFunc::LessOrEqual);
+        gpu.set_depth_mask(true);
+        gpu.set_depth_test(false);
+        gpu.set_scissor_test(true);
+        gpu.set_blend(false);
+        gpu.set_polygon_offset_fill(false);
+        gpu.polygon_offset(offset_factor, offset_units);
+        gpu.use_program(ProgramHandle(0));
+
+        let id = identity_mat4();
+        Self {
+            gpu,
+            limits,
+            programs: ProgramCache::default(),
+            stream,
+            state: PipelineState {
+                blend: None,
+                depth_test: false,
+                depth_write: true,
+                depth_func: DepthFunc::LessOrEqual,
+                alpha_test: None,
+                polygon_offset: false,
+            },
+            cull: CullState::TwoSided,
+            active_unit: 0,
+            bound_2d: [TextureHandle(0); TRACKED_UNITS],
+            bound_program: ProgramHandle(0),
+            depth_range: (0.0, 1.0),
+            projection: id,
+            modelview: id,
+            mvp: id,
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.stream.release(&mut self.gpu);
+        self.programs.release(&mut self.gpu);
+        self.bound_program = ProgramHandle(0);
+        self.bound_2d = [TextureHandle(0); TRACKED_UNITS];
+    }
+
+    pub fn set_viewport_and_scissor(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        self.gpu.viewport(x, y, width, height);
+        self.gpu.scissor(x, y, width, height);
+    }
+
+    pub fn set_projection(&mut self, matrix: [f32; 16]) {
+        self.projection = matrix;
+        self.mvp = mul_mat4(&self.projection, &self.modelview);
+    }
+
+    pub fn set_modelview(&mut self, matrix: [f32; 16]) {
+        self.modelview = matrix;
+        self.mvp = mul_mat4(&self.projection, &self.modelview);
+    }
+
+    pub fn mvp(&self) -> &[f32; 16] {
+        &self.mvp
+    }
+
+    pub fn clear(&mut self, color: Option<[f32; 4]>, mask: ClearMask) {
+        if let Some([r, g, b, a]) = color {
+            self.gpu.clear_color(r, g, b, a);
+        }
+        if mask.depth && !self.state.depth_write {
+            self.gpu.set_depth_mask(true);
+            self.state.depth_write = true;
+        }
+        self.gpu.clear(mask);
+        if color.is_some() {
+            self.gpu.clear_color(0.0, 0.0, 0.0, 1.0);
+        }
+    }
+
+    pub fn apply_state(&mut self, next: PipelineState) {
+        if next.depth_test != self.state.depth_test {
+            self.gpu.set_depth_test(next.depth_test);
+        }
+        if next.depth_write != self.state.depth_write {
+            self.gpu.set_depth_mask(next.depth_write);
+        }
+        if next.depth_func != self.state.depth_func {
+            self.gpu.set_depth_func(next.depth_func);
+        }
+        if next.blend != self.state.blend {
+            match next.blend {
+                Some((src, dst)) => {
+                    if self.state.blend.is_none() {
+                        self.gpu.set_blend(true);
+                    }
+                    self.gpu.blend_func(src, dst);
+                }
+                None => {
+                    self.gpu.set_blend(false);
+                }
+            }
+        }
+        if next.polygon_offset != self.state.polygon_offset {
+            self.gpu.set_polygon_offset_fill(next.polygon_offset);
+        }
+        self.state = next;
+    }
+
+    pub fn set_polygon_offset(&mut self, factor: f32, units: f32) {
+        self.gpu.polygon_offset(factor, units);
+    }
+
+    pub fn set_cull(&mut self, next: CullState) {
+        if next == self.cull {
+            return;
+        }
+        match next {
+            CullState::TwoSided => self.gpu.set_cull_face(false),
+            CullState::Front => {
+                if self.cull == CullState::TwoSided {
+                    self.gpu.set_cull_face(true);
+                }
+                self.gpu.cull_side(CullSide::Front);
+            }
+            CullState::Back => {
+                if self.cull == CullState::TwoSided {
+                    self.gpu.set_cull_face(true);
+                }
+                self.gpu.cull_side(CullSide::Back);
+            }
+        }
+        self.cull = next;
+    }
+
+    pub fn set_depth_range(&mut self, near: f32, far: f32) {
+        if (self.depth_range.0 - near).abs() > 1e-6 || (self.depth_range.1 - far).abs() > 1e-6 {
+            self.gpu.set_depth_range(near, far);
+            self.depth_range = (near, far);
+        }
+    }
+
+    pub fn bind_texture_2d(&mut self, unit: u32, handle: TextureHandle) {
+        let idx = unit as usize;
+        if idx < TRACKED_UNITS && self.bound_2d[idx] == handle {
+            return;
+        }
+        if self.active_unit != unit {
+            self.gpu.active_texture(unit);
+            self.active_unit = unit;
+        }
+        self.gpu.bind_texture(TexTarget::Texture2D, handle);
+        if idx < TRACKED_UNITS {
+            self.bound_2d[idx] = handle;
+        }
+    }
+
+    pub fn forget_unit_zero(&mut self) {
+        self.active_unit = 0;
+        self.bound_2d[0] = TextureHandle(0);
+    }
+
+    pub fn forget_all_textures(&mut self) {
+        self.bound_2d = [TextureHandle(0); TRACKED_UNITS];
+    }
+
+    pub fn forget_texture(&mut self, handle: TextureHandle) {
+        for slot in &mut self.bound_2d {
+            if *slot == handle {
+                *slot = TextureHandle(0);
+            }
+        }
+    }
+
+    pub fn use_program(&mut self, program: ProgramHandle) {
+        if self.bound_program != program {
+            self.gpu.use_program(program);
+            self.bound_program = program;
+        }
+    }
+
+    pub fn program_texture_color(&mut self) -> Result<CompiledProgram, alloc::string::String> {
+        let prog = self.programs.texture_color(&mut self.gpu)?;
+        self.bound_program = ProgramHandle(0);
+        Ok(prog)
+    }
+
+    pub fn program_generic(
+        &mut self,
+        key: GenericKey,
+    ) -> Result<CompiledProgram, alloc::string::String> {
+        let prog = self.programs.generic(&mut self.gpu, key)?;
+        self.bound_program = ProgramHandle(0);
+        Ok(prog)
+    }
+
+    pub fn program_lit(&mut self, key: LitKey) -> Result<CompiledProgram, alloc::string::String> {
+        let prog = self.programs.lit(&mut self.gpu, key)?;
+        self.bound_program = ProgramHandle(0);
+        Ok(prog)
+    }
+
+    pub fn program_fog_pass(&mut self) -> Result<CompiledProgram, alloc::string::String> {
+        let prog = self.programs.fog_pass(&mut self.gpu)?;
+        self.bound_program = ProgramHandle(0);
+        Ok(prog)
+    }
+
+    pub fn program_dlight(&mut self) -> Result<CompiledProgram, alloc::string::String> {
+        let prog = self.programs.dlight(&mut self.gpu)?;
+        self.bound_program = ProgramHandle(0);
+        Ok(prog)
+    }
+
+    pub fn upload_stream(&mut self, verts: &[StreamVertex], indices: &[u16]) {
+        self.stream.upload(&mut self.gpu, verts, indices);
+    }
+
+    pub fn draw_stream(&mut self, index_count: usize) {
+        if index_count == 0 {
+            return;
+        }
+        self.gpu.bind_vao(self.stream.vao);
+        self.gpu
+            .draw_elements(DrawMode::Triangles, index_count as i32, IndexKind::U16, 0);
+    }
+
+    pub fn draw_instant_quad(&mut self, verts: [[f32; 3]; 4], uvs: [[f32; 2]; 4], color: [f32; 4]) {
+        let quad = [
+            StreamVertex {
+                xyz: verts[0],
+                st: uvs[0],
+                color,
+                ..StreamVertex::default()
+            },
+            StreamVertex {
+                xyz: verts[1],
+                st: uvs[1],
+                color,
+                ..StreamVertex::default()
+            },
+            StreamVertex {
+                xyz: verts[2],
+                st: uvs[2],
+                color,
+                ..StreamVertex::default()
+            },
+            StreamVertex {
+                xyz: verts[3],
+                st: uvs[3],
+                color,
+                ..StreamVertex::default()
+            },
+        ];
+        let indices = [0u16, 1, 2, 0, 2, 3];
+        self.upload_stream(&quad, &indices);
+        self.draw_stream(6);
+    }
+
+    pub fn read_screen_rgb(&mut self, x: i32, y: i32, width: i32, height: i32) -> Vec<u8> {
+        let w = width.max(0) as usize;
+        let h = height.max(0) as usize;
+        self.gpu.pixel_pack_alignment(1);
+        let rgba = self.gpu.read_pixels_rgba(x, y, width, height);
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for px in rgba.as_chunks::<4>().0 {
+            rgb.push(px[0]);
+            rgb.push(px[1]);
+            rgb.push(px[2]);
+        }
+        rgb
+    }
+
+    pub fn set_uniform_i(&mut self, loc: UniformLoc, v: i32) {
+        if loc.is_valid() {
+            self.gpu.uniform_1i(loc, v);
+        }
+    }
+
+    pub fn set_uniform_f(&mut self, loc: UniformLoc, v: f32) {
+        if loc.is_valid() {
+            self.gpu.uniform_1f(loc, v);
+        }
+    }
+
+    pub fn set_uniform_v3(&mut self, loc: UniformLoc, v: [f32; 3]) {
+        if loc.is_valid() {
+            self.gpu.uniform_3f(loc, v);
+        }
+    }
+
+    pub fn set_uniform_v4(&mut self, loc: UniformLoc, v: [f32; 4]) {
+        if loc.is_valid() {
+            self.gpu.uniform_4f(loc, v);
+        }
+    }
+
+    pub fn set_uniform_mat4(&mut self, loc: UniformLoc, m: &[f32; 16]) {
+        if loc.is_valid() {
+            self.gpu.uniform_mat4(loc, m);
+        }
+    }
+}
+
+pub fn identity_mat4() -> [f32; 16] {
+    [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ]
+}
+
+pub fn ortho_mat4(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32) -> [f32; 16] {
+    let rl = right - left;
+    let tb = top - bottom;
+    let fn_ = far - near;
+    [
+        2.0 / rl,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0 / tb,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0 / fn_,
+        0.0,
+        -(right + left) / rl,
+        -(top + bottom) / tb,
+        -(far + near) / fn_,
+        1.0,
+    ]
+}
+
+pub fn mul_mat4(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
+    let mut out = [0.0f32; 16];
+    for col in 0..4 {
+        for row in 0..4 {
+            out[col * 4 + row] = a[row] * b[col * 4]
+                + a[4 + row] * b[col * 4 + 1]
+                + a[8 + row] * b[col * 4 + 2]
+                + a[12 + row] * b[col * 4 + 3];
+        }
+    }
+    out
+}

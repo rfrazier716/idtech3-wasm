@@ -5,6 +5,14 @@ endif()
 include(utils/set_output_dirs)
 include(renderer_common)
 
+# idtech3-wasm: the product renderer is Rust; tr_rust.c is the whole C side of it.
+# The C sources below are the comparison baseline only (IDT3_C_RENDERER).
+if(NOT IDT3_C_RENDERER)
+    set(RENDERER_GL2_SOURCES
+        ${SOURCE_DIR}/renderergl2/tr_rust.c
+    )
+    set(RENDERER_GL2_SHADER_C_SOURCES "")
+else()
 set(RENDERER_GL2_SOURCES
     ${SOURCE_DIR}/renderergl2/tr_animation.c
     ${SOURCE_DIR}/renderergl2/tr_backend.c
@@ -82,6 +90,7 @@ foreach(SHADER_FILE IN LISTS RENDERER_GL2_SHADER_SOURCES)
 
     list(APPEND RENDERER_GL2_SHADER_C_SOURCES ${SHADER_C_FILE})
 endforeach()
+endif()
 
 set(RENDERER_GL2_BASENAME renderer_opengl2)
 set(RENDERER_GL2_BINARY ${RENDERER_GL2_BASENAME})

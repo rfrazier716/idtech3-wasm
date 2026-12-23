@@ -275,8 +275,12 @@ a map with fog, portals, sky, deforms and terrain, are computed at run time.
 
 ## Content packs for tests
 
-Tests load a minimal harness pack (~23MB: QVMs, one map + dependency
+Tests load a minimal harness pack (~45MB: QVMs, maps + dependency
 closure, menu/gfx, demo), built by `tools/make-harness-pack.py`
 from fetched OpenArena assets into gitignored `dist/`. Assets are
-never committed. Gameplay loading direction: IDBFS cache with
+never committed. The closure seeds are BSP strings, names embedded in
+kept models/skins, and strings in the game modules and menu files,
+because the cgame registers item/effect shaders and sounds by name;
+seeding from the BSP alone left the health-bubble textures out, and
+both renderers drew white discs that the goldens encoded as correct. Gameplay loading direction: IDBFS cache with
 fetch-on-demand per map/pack, not whole-set preload.

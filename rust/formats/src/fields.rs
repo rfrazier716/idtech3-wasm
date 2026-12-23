@@ -23,7 +23,21 @@ impl Fields<'_> {
         f32::from_bits(self.int() as u32)
     }
 
+    pub(crate) fn bytes<const N: usize>(&mut self) -> [u8; N] {
+        let (value, rest) = self.0.split_first_chunk().expect("a whole record");
+        self.0 = rest;
+        *value
+    }
+
+    pub(crate) fn pair(&mut self) -> [f32; 2] {
+        [self.float(), self.float()]
+    }
+
     pub(crate) fn vector(&mut self) -> [f32; 3] {
         [self.float(), self.float(), self.float()]
+    }
+
+    pub(crate) fn ints3(&mut self) -> [i32; 3] {
+        [self.int(), self.int(), self.int()]
     }
 }

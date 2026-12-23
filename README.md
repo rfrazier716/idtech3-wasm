@@ -120,10 +120,26 @@ validation harness. Verified 2026-12-19, locally and in CI:
   queue drain and post-settle convergence, determinism, and six injected faults.
   Fragments during impairment, reliable overflow, timeouts, and rate limits
   stay `UNKNOWN` in [docs/coverage.md](docs/coverage.md).
-- **Renderer scenes in the gate** (`harness/checks/renderer-scenes/`): 55 fixed
+- **Renderer scenes in the gate** (`harness/checks/renderer-scenes/`): 56 fixed
   scenes on both test maps and a generated one (fog, portals, mirrors, sky,
   deforms, terrain, models, effects), compared with pictures of the C renderer.
-  This is what the renderer cutover will be judged by.
+- **The renderer is Rust** (2026-12-23, branch `render-cutover-neon`).
+  `rust/render` draws everything with WebGL2 behind `refexport_t`: 2D,
+  BSP world with lightmaps, curves, materials and deforms, sky, fog,
+  portals and mirrors, marks, MD3/MDR/IQM models, sprites, beams, dynamic
+  lights, projection shadows. `renderergl2` (36,891 lines of C) is no longer
+  linked; `tr_rust.c` is the whole C side. All 55 renderer scenes match the C
+  renderer at full size, the corpus sessions pass, and the C renderer's
+  post-processing chain was never active on WebGL2 (no framebuffer objects
+  there), so it was dropped for parity, not ported. One upstream bug was
+  corrected rather than copied: an out-of-range portal drawn twice. Details:
+  [docs/render-cutover-progress.md](docs/render-cutover-progress.md).
+
+![OpenArena menu drawn by the Rust renderer](docs/images/rust-renderer-menu.jpg)
+![Live play on aggressor drawn by the Rust renderer](docs/images/rust-renderer-aggressor.jpg)
+
+*Menu and live play on `aggressor`, drawn by the Rust renderer,
+in-engine screenshots from the smoke harness.*
 - Rust is a static library linked into the C engine's Wasm module, behind a
   thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no
@@ -132,7 +148,8 @@ validation harness. Verified 2026-12-19, locally and in CI:
   (`tools/check-rust-guardrails.py`). `tools/check-review-triggers.py`
   flags symptoms of a 1:1 port for review.
 
-Next: the rest of the renderer (Phase 6 of the fix plan). See
+Next: retire the renderer slice checks into the corpus and delete
+`binder/src/legacy/`, then the server and client hosts (Phase 7). See
 [docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
 the decisions behind it: [docs/fix-plan.md](docs/fix-plan.md), based on
 [an architecture proposal](docs/architecture-proposal-claude-opus.md).

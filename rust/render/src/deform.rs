@@ -1,5 +1,6 @@
 //! Vertex deformation: how a material's `deformVertexes` lines push the
-//! vertices of a surface about, moment by moment (wave, bulge, move).
+//! vertices of a surface about, moment by moment (wave, bulge, move), and
+//! how a model is pressed flat for its shadow.
 //!
 //! The vertices come as the renderer batches them: positions as four floats
 //! (the last is not touched), normals as four signed 16-bit numbers scaled by
@@ -175,6 +176,44 @@ fn push(at: &mut [f32; 4], direction: [f32; 3], scale: f32) {
     at[2] += direction[2] * scale;
 }
 
+/// `deformVertexes projectionShadow` (`cg_shadows 3`): a model is pressed flat
+/// onto the floor below it, along the light that reaches it, to draw its
+/// shadow. Positions are the model's own; `axes` and `origin` place the
+/// model, `floor` is the height of the floor (`shadowPlane`), `light` points
+/// toward the light in the model's own axes. A light lower than 30 degrees
+/// above the floor is raised to it, so shadows never get long or turn over.
+pub struct FlatShadow {
+    pub axes: [[f32; 3]; 3],
+    pub origin: [f32; 3],
+    pub floor: f32,
+    pub light: [f32; 3],
+}
+
+impl FlatShadow {
+    pub fn press(&self, positions: &mut [[f32; 3]]) {
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        // "Up" of the world, in the model's own axes.
+        let up = [self.axes[0][2], self.axes[1][2], self.axes[2][2]];
+        let height = self.origin[2] - self.floor;
+        let mut light = self.light;
+        let mut slope = dot(light, up);
+        if slope < 0.5 {
+            for (l, u) in light.iter_mut().zip(up) {
+                *l += (0.5 - slope) * u;
+            }
+            slope = dot(light, up);
+        }
+        let inverse = 1.0 / slope;
+        let along = light.map(|l| l * inverse);
+        for p in positions {
+            let h = dot(*p, up) + height;
+            for (c, a) in p.iter_mut().zip(along) {
+                *c -= a * h;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +224,30 @@ mod tests {
             *v = (i as f64 / TABLE_SIZE as f64 * core::f64::consts::TAU).sin() as f32;
         }
         t
+    }
+
+    #[test]
+    fn flat_shadow_lands_on_the_floor() {
+        // A model standing 24 units above a floor at z = 0, light straight
+        // above, then light from the side, which is raised to the limit.
+        let mut points = [[0.0, 0.0, 0.0], [5.0, -3.0, 40.0]];
+        let shadow = FlatShadow {
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            origin: [100.0, 50.0, 24.0],
+            floor: 0.0,
+            light: [0.0, 0.0, 1.0],
+        };
+        shadow.press(&mut points);
+        assert_eq!(points, [[0.0, 0.0, -24.0], [5.0, -3.0, -24.0]]);
+
+        let mut side = [[0.0, 0.0, 10.0]];
+        FlatShadow {
+            light: [1.0, 0.0, 0.0],
+            ..shadow
+        }
+        .press(&mut side);
+        // Light raised to (1, 0, 0.5): two units sideways per unit down.
+        assert_eq!(side, [[-68.0, 0.0, -24.0]]);
     }
 
     #[test]
