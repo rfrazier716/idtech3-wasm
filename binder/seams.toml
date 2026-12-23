@@ -209,6 +209,50 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# The packet channel. C keeps netchan_t, the sockets and the log; Rust
+# decides what each packet holds and what an arriving one means. The callers
+# are in engine/code/qcommon/net_chan.c.
+
+[[seam]]
+symbol = "idt3_rs_chan_send"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/net_chan.c (Netchan_Transmit)"]
+pointers = [
+    { name = "link", owner = "C caller's frame", lifetime = "call" },
+    { name = "sending", owner = "C caller's frame, copied from the channel", lifetime = "call" },
+    { name = "message", owner = "C caller", lifetime = "call" },
+    { name = "held", owner = "C, the channel's unsent buffer", lifetime = "call" },
+    { name = "out", owner = "C caller's frame, the packet buffer", lifetime = "call" },
+    { name = "sent", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_chan_next_fragment"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/net_chan.c (Netchan_TransmitNextFragment)"]
+pointers = [
+    { name = "link", owner = "C caller's frame", lifetime = "call" },
+    { name = "sending", owner = "C caller's frame, copied from the channel", lifetime = "call" },
+    { name = "held", owner = "C, the channel's unsent buffer", lifetime = "call" },
+    { name = "out", owner = "C caller's frame, the packet buffer", lifetime = "call" },
+    { name = "sent", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_chan_arrive"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/net_chan.c (Netchan_Process)"]
+pointers = [
+    { name = "link", owner = "C caller's frame", lifetime = "call" },
+    { name = "receiving", owner = "C caller's frame, copied from the channel", lifetime = "call" },
+    { name = "packet", owner = "C caller, the msg_t buffer", lifetime = "call" },
+    { name = "pieces", owner = "C, the channel's fragment buffer", lifetime = "call" },
+    { name = "arrival", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
 # Game files. C opens files and keeps the handle table until the hosts are
 # Rust. The callers are in engine/code/qcommon/files_rust.c, which files.c
 # includes.

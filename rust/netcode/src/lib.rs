@@ -4,6 +4,8 @@
 //! - [`Writer`] and [`Reader`] work on one message in the caller's buffer.
 //! - [`entity`], [`player`] and [`command`] send what differs from a state
 //!   both sides already have.
+//! - [`channel`] numbers packets, fragments long messages and drops stale
+//!   arrivals.
 //! - [`packet`] compresses the one packet that is sent before a connection
 //!   exists.
 //!
@@ -17,6 +19,7 @@ extern crate alloc;
 
 mod adaptive;
 mod bits;
+pub mod channel;
 pub mod command;
 mod delta;
 pub mod entity;

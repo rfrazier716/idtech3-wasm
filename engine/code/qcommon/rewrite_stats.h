@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 203
+#define REWRITE_SEAM_COUNT 206
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -25,6 +25,9 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_msg_read_player",
 	"idt3_rs_msg_field",
 	"idt3_rs_packet_recode",
+	"idt3_rs_chan_send",
+	"idt3_rs_chan_next_fragment",
+	"idt3_rs_chan_arrive",
 	"idt3_rs_fs_new",
 	"idt3_rs_fs_clear",
 	"idt3_rs_pack_locate",
