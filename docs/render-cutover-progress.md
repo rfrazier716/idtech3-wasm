@@ -188,3 +188,68 @@ Read Neon's agy trajectory (conversation `f18164a2…`, 931 steps) and
   - `./tools/sanity.py` (full): **clean** (10/10).
 - **Seam delta**: 0 (preview still behind the feature).
 - **Next step**: M4 decision record, then M5 flip.
+
+### M3 addendum: projection shadows (2026-12-23, Opus)
+
+- `cg_shadows 3`: C adds a `projectionShadow` copy of each opaque surface of
+  `RF_SHADOW_PLANE` models outside fog, pressed onto `shadowPlane` along the
+  entity light (`RB_ProjectionShadowDeform`), and lights the viewer's own
+  model when `cg_shadows > 1`. Rust had neither. Now `deform::FlatShadow`
+  (unit-tested) + `push_model_surface` in `scene3d.rs`.
+- `cg_shadows 2` (stencil volumes): `RB_ShadowTessEnd`/`RB_ShadowFinish` are
+  `#if 0` in renderergl2, so the C WebGL2 build draws nothing; Rust adds
+  nothing. Equivalent.
+- **Check run**: a scratch copy of `renderer-scenes` outside the repo
+  (`/tmp/neontraj/root`, gate untouched) with one added scene `shadows`
+  (`cg_shadows 3`, three players + a rocket launcher with `RF_SHADOW_PLANE`):
+  Rust vs C baseline full size **match**; shadows visibly drawn in both. The
+  other 55 scenes unchanged (54/55, portal-far). Not in the gate: the corpus
+  cannot observe it (`docs/coverage.md` lists `projectionShadow` as not
+  covered). Proposal for Ryan: add this scene to `renderer-scenes` (it needs
+  a `shadow` field in `scenes.py`'s entity record, currently written as 0).
+
+### Milestone 4: Post Chain and Framebuffers — decision record (2026-12-23, Opus)
+
+**Finding (re-verified by Opus, not only taken from Neon):**
+`tr_extensions.c` `GLimp_InitExtraExtensions` jumps to `done` for
+`qglesMajorVersion >= 3` before it probes `GL_ARB_framebuffer_object`, so the
+C WebGL2 reference runs with `glRefConfig.framebufferObject = qfalse`
+(the baseline console log shows no FBO line; context is 24-bit color, 24
+depth, 8 stencil). Every post-chain path in renderergl2 is gated on it:
+
+| C feature (renderergl2) | Gate in C | C WebGL2 reference | Rust |
+|---|---|---|---|
+| HDR render target, tone map, auto exposure (`r_hdr`, `r_toneMap`, `r_autoExposure`) | `framebufferObject` (`tr_fbo.c`, `RB_PostProcess` returns at `tr_backend.c:1549`) | not drawn | not implemented — **dropped for parity** |
+| Bloom / sun rays (`r_drawSunRays`) | `framebufferObject` (`tr_backend.c:1156`) | not drawn | not implemented — dropped |
+| SSAO (`r_ssao`), depth prepass (`r_depthPrepass`) | `framebufferObject` (`tr_backend.c:920`) | not drawn | not implemented — dropped |
+| Sun shadow maps (`r_sunlightMode`/`r_forceSun`), pshadows (`cg_shadows 4`) | `framebufferObject` (`tr_scene.c:492`, `tr_shade.c:1766`) | not drawn | not implemented — dropped |
+| Cubemaps / reflections (`r_cubeMapping`) | `framebufferObject` (`tr_bsp.c:3031`, `tr_backend.c:1769`) | not drawn | not implemented — dropped |
+| MSAA resolve (`r_ext_framebuffer_multisample`) | `framebufferObject` | not used | not implemented — dropped |
+| Present blit (`RB_PresentToScreen`) | returns when no FBO | draws straight to the WebGL back buffer | same: straight to back buffer |
+| Flares (`r_flares`) | `readDepth` (no depth readback on WebGL2) | forced off, none drawn | none drawn (`flares` scene matches) |
+| Gamma / overbright | no hardware gamma in the browser | software: gamma table at upload, overbright bits | same (`render::Brightness`) |
+| Stencil shadows (`cg_shadows 2`) | compiled out (`#if 0`) | nothing | nothing |
+| Projection shadows (`cg_shadows 3`) | — | drawn | **implemented** (M3 addendum) |
+| Anaglyph stereo (`r_anaglyphMode`), `RE_SetColorMask` | — | works (color mask per eye) | **not yet**: color mask command is a no-op; deferred, see below |
+| Debug overlays `r_showtris`, `r_shownormals`, `r_showImages`, `r_speeds`, `r_measureOverdraw`, `r_debugSurface` | cheat/debug cvars | drawn | **not yet**: deferred, see below |
+
+**Decision (reversible, Ryan can overturn):** the post chain is *dropped
+for parity*, not deferred: the reference build the Rust renderer must equal
+never runs it, and adding it would make Rust differ from the C build in
+every picture. If Ryan wants HDR/SSAO/shadow maps in the browser, that is a
+new feature on top of the Rust renderer (WebGL2 does support FBOs and
+`EXT_color_buffer_float`, both reported by the baseline browser) with its own
+golden pictures, not a part of the cutover. The Rust `Gpu` trait has no
+framebuffer calls today; adding them is additive.
+
+**Deferred, not dropped** (present in the C reference, unobserved by every
+gate, not needed for play): anaglyph stereo and the debug overlays above.
+They stay on the list until ported; the flip removes the C copy, so after M5
+they are missing from the product. Ryan decision requested: accept the gap
+at the flip (recommended: none is reachable without `cheats`/archive
+cvars a player sets deliberately, and none is in the corpus), or hold the
+flip until they are ported.
+
+- **Checks run for M4**: none new (no code); the table rests on the cited C
+  lines and the baseline console log.
+- **Seam delta**: 0.
