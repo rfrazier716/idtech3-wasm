@@ -173,3 +173,40 @@ lets it depend on `qvm` and `server`. So:
 
 **Next**: the frontier decides E1–E5, then re-issues M2.1 or M2.1a/M2.1b.
 Slice branch `server-cutover-campaign` stays at the base `9ba842e`.
+
+### M2.1 escalation decided (frontier, plan-only, 2026-12-23)
+
+`docs/server-campaign-plan.md` is amended. M2.1 now has the shared
+"Decided (E1–E9)" block and the binding `Lobby` interface, and is split
+into **M2.1a** (routing, dispatch, flood gates, browsers, rcon, and the
+tokenizer move) and **M2.1b** (getchallenge, authorize, connect
+judgment). No code was written and no checks were run. Branch
+`campaign-wip/m2.1` (5e647d9) is cherry-picked here for the escalation
+record and is no longer needed.
+
+| # | Decision |
+|---|---|
+| E1 | `packet(.., draw: &mut impl FnMut() -> i32)`, called exactly twice and only on `getchallenge` after every gate; `fresh = (a<<16)^b`. In M2.3 the binder's closure uses the **existing** `idt3_c_ref_rand` seam (only its `callers` grows). The `NeedsDraw` re-entry is rejected. |
+| E2 | Not a divergence. A complaint means the sender's kind has no network, and then no seat can match. `Act::Game` has no `complaints`; the complaint lines are console `Line`s on the drop path. `route.rs` and the wrapper stay. |
+| E3 | `Seat::last_connect_time`, `Facts::reconnect_limit`; the quick reject goes after the ban and protocol tests, first match decides. |
+| E4 | `Lobby` owns `outbound: Bucket` (10/100), charged by getinfo/getstatus/getchallenge only. `clear()` clears challenges only; the C buckets survive `SV_Shutdown`. |
+| E5 | Not a divergence. `Huff_Decompress` is a no-op at `cursize <= 12`, so the bytes past the datagram never matter. `packet` takes the received bytes only. |
+| E6 | `server::lobby::Facts` nests `listing::Facts` as `browser`; only `Lobby` is re-exported. `Sys_IsLANAddress` is **not** pure (it reads the host's interfaces), so C passes `from_lan`. |
+| E7 (new) | `NET_AdrToString` (getnameinfo for IPv6) is not ported; C passes `from_text`. |
+| E8 (new) | `Cmd_TokenizeString` lives in `runtime`, which `server` cannot use. It moves to `formats::words`, and `server → formats` is added (already sanctioned in `guardrails.toml`; §2.5 amended). |
+| E9 (new) | One `Sys_Milliseconds()` read per packet (`Clock { ms, server_time }`), replacing C's up to three; an accepted divergence, recorded in coverage at M2.3. |
+
+**Consequences:**
+
+- The authorize fallback (unreachable in the OA product: no pak0, so
+  `com_standalone` is 1) is `Act::Authorize(Pending)` plus
+  `Lobby::authorize_unreached`. M2.3 therefore **keeps**
+  `challenge_answered` (re-pointed, no `book` argument) next to
+  `challenge_forget`.
+- 7.1 seam trajectory: 74 → 74 (M2.1a–M2.2) → **62** (M2.3) → **55**
+  (M2.4, and through M3.12) → 0 (M3.13).
+- M2.2 now also compares the draw counts and covers the authorize path.
+  The M2 audit has E1/E2/E5/E9 items.
+- Slice count 21 → 22 (executor lane 15).
+
+**Next:** M2.1a on base = this amendment commit.

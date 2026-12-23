@@ -12,6 +12,12 @@ Binding context, read before every slice: `AGENTS.md`, `~/server-campaign-prompt
 rules, the M3 spawn/packet state-machine design), then **only your slice's
 section here plus §2**.
 
+**Amended 2026-12-23** (frontier, plan-only): M2.1 is split into
+M2.1a/M2.1b with the escalation answers E1–E9 and the binding `Lobby`
+interface. M2.3 keeps `challenge_answered`, so the 7.1 seam counts are
+now 62 after M2.3 and 55 after M2.4 and through M3.12. §2.5 allows
+`server → formats`.
+
 ---
 
 ## 1. Where we are (rechecked 2026-12-23)
@@ -138,8 +144,9 @@ fails.
 ### 2.5 Design decisions already made (all slices)
 
 - **Crates.** Domain logic and state go in `rust/server`, which stays
-  `no_std` with `forbid(unsafe_code)` and only the existing deps
-  (`abi`, `collision`, `netcode`). Composition goes in `rust/runtime`:
+  `no_std` with `forbid(unsafe_code)` and only the deps `abi`,
+  `collision`, `netcode` and (since the M2.1 amendment, E8) `formats`.
+  All four are sanctioned in `rust/guardrails.toml`. Composition goes in `rust/runtime`:
   game VM ownership, trap routing, frame order, the spawn/packet state
   machine, and operator commands as console commands. The C ABI goes in
   `binder/src/server_host.rs`, and it is thin glue only. No new
@@ -175,7 +182,7 @@ seams added during the campaign included (they also carry `7.1`).
 ### Sequence and dependencies
 
 ```
-M2.1[E] → M2.2[F] → M2.3[E] → M2.4[E] → (M2 audit)
+M2.1a[E] → M2.1b[E] → M2.2[F] → M2.3[E] → M2.4[E] → (M2 audit)
   → M3.1[F] → M3.2[E] → M3.3[E] → M3.4[E] → M3.5[E] → M3.6[E]
   → M3.7[F] → M3.8[E] → M3.9a[E] → M3.9b[E] → M3.10[F]
   → M3.11[F] → M3.12[F] → M3.13[E] → (M3 audit)
@@ -193,44 +200,294 @@ Goal: one Rust owner, `server::Lobby`, holds the flood book, the challenge
 book, the ban list and the rcon console, and answers a whole connectionless
 datagram. C sends what it is told and performs only what needs `client_t`
 or the game VM (the rest of connect), plus rcon execution. Seams go from
-74 to **54**.
+74 to **55**.
 
-#### M2.1 [E] `server::Lobby` in the crate (no product change)
+#### M2.1 split (amended 2026-12-23 after the M2.1 escalation, E1–E9)
 
-- **Why executor:** it composes modules that already exist behind a shape
-  decided here.
-- **Scope:** add `rust/server/src/lobby.rs`. `Lobby` owns `FloodBook`,
-  the challenge book, the ban list (`Vec<Ban>` plus count), and the rcon
-  console state. Its entry is
-  `fn packet(&mut self, now: i32, from: &Peer, datagram: &[u8], facts: &Facts) -> Answer`.
-  `Facts` holds the plain values C has on hand: the seat list (in use,
-  qport, peer, name, score, ping), the serverinfo string, the cvars
-  each question reads (`sv_privateClients`, rcon password, `sv_minPing`,
-  `sv_maxPing`, protocol, `sv_strictAuth`, …) and `authorizing`
-  (standalone or not). `Answer` is
-  `Game { seat, new_port, complaints } | Drop | Reply { oob: Vec<Vec<u8>>, console: String } | Connect { ...the judged facts SV_DirectConnect continues with } | Rcon { command, redirect_to } | AuthorizeAsk { .. }`,
-  plus a `console` text on every variant for `Com_DPrintf`/`Com_Printf`
-  lines, in C's order. Huffman decode and the string-line read happen
-  inside Rust, through `netcode`.
-- **Order of decisions** must match `SV_PacketEvent` →
-  `SV_ConnectionlessPacket` → handlers in the `IDT3_C_*` reference arms
-  (`IDT3_C_ROUTE`, `IDT3_C_FLOOD`, `IDT3_C_CHALLENGES`, `IDT3_C_BROWSER`,
-  rcon, `IDT3_C_BANS` for the ban test in connect).
-- **Touches:** `rust/server/src/{lobby.rs,lib.rs}`, unit tests.
-- **Out of scope:** binder, C, checks, seat assignment in connect (M3.2),
-  and the ban operator commands' text (M2.4, but the ban *list* lives in
-  `Lobby` now).
-- **Acceptance:** B0 green. Every quirk the existing module tests cover is
-  also exercised through `Lobby::packet`. Tests cover: a flood refusal
-  before rcon, challenge issue → connect admit → ping refusal, bad
-  challenge, banned address, `getinfo`/`getstatus` reply bytes with a
-  challenge echo, squeezed (compressed) questions, an unknown word, and a
-  truncated datagram.
+The first M2.1 executor stopped before writing code: the single
+`packet(now, from, datagram, facts)` signature could not make C's
+`rand()` draw, and six more facts were missing (record:
+`docs/server-campaign-progress.md`, "M2.1 escalated"). The decisions are
+below in **Decided (E1–E9)** and are binding for both halves. M2.1 is
+split because the challenge path (draw, authorize server, connect
+judgment) is a session of its own. Neither half changes the product, so
+both are B0 only, and the seam count stays at 74.
+
+**Decided (E1–E9), the frontier's answers to the escalation:**
+
+- **E1, the challenge draw.** `packet` takes the draw as a generic
+  argument: `draw: &mut impl FnMut() -> i32` (generic, not `dyn`, no
+  `Box`). `Lobby` calls it **exactly twice, and only** on the
+  `getchallenge` path, after the single-player test, the address bucket,
+  the outbound bucket and the game-name test have all passed, and before
+  the authorize decision. The first result is shifted:
+  `fresh = ((first as u32) << 16) ^ (second as u32)`, the product arm's
+  sequenced order. `fresh as i32` goes to `Challenges::issue`, which
+  already XORs in the server time. No other question draws. In M2.3 the
+  binder's closure calls the **existing** seam `idt3_c_ref_rand`
+  (`renderergl2/tr_rust.c`, `return rand();`, rust-to-c, cannot raise,
+  `removed_by` 7.2). Only its `callers` list in `seams.toml` grows; no
+  new symbol. The M3 host passes the same closure. Option (b), a
+  `NeedsDraw` re-entry, is rejected because it would need suspended
+  state inside `Lobby` for no gain.
+- **E2, route complaints on a matched seat: not a divergence.** A
+  complaint is printed only when the sender's kind has no network (bot,
+  broadcast, bad). For such a sender `same` is never true, so no seat can
+  match after a complaint. `Route::Seat` with complaints cannot happen,
+  so `route.rs` and the wrapper are correct as they are. `Act::Game` has
+  **no** `complaints` field. The complaint lines are `Line`s in
+  `Answer::console` on the drop path (and in connect's quick-reject loop,
+  where the same `NET_CompareBaseAdr` runs per in-use seat). The M2.1a
+  tests include a bot-kind sender against bot seats: N lines, then
+  `Drop`.
+- **E3, reconnect quick reject.** `Seat` gets `last_connect_time: i32`
+  (`cl->lastConnectTime`) and `Facts` gets `reconnect_limit: i32`
+  (`sv_reconnectlimit->integer`). The test happens where C does it:
+  after the ban test and the protocol test, and before the ip/userinfo
+  length test and the challenge lookup. The first in-use seat that
+  matches the base address and either the qport or the port decides
+  (`break` on the first match). A match that is too soon adds the
+  developer line `"<from_text>:reconnect rejected : too soon\n"`, then
+  `Drop`.
+- **E4, the outbound bucket.** `Lobby` owns `outbound: flood::Bucket`
+  (C's global `outboundLeakyBucket`, burst 10, period 100). It is
+  charged after the address bucket by `getinfo`, `getstatus` and
+  `getchallenge`, and never by `rcon` or `connect`. The rcon bad-password
+  bucket is the existing `RemoteConsole`. `Lobby::clear()` clears **only
+  the challenge book**, because C's `SV_Shutdown` zeroes `svs` (the
+  challenges) but not the flood buckets, the outbound bucket or the rcon
+  bucket. A test pins that a clear keeps a flooded address flooded.
+- **E5, `squeezed` past the datagram: not a divergence.** C's
+  `Huff_Decompress(msg, 12)` does nothing when `cursize <= 12`
+  (`size <= 0`, `huffman.c:352`). So the stale bytes the test may read
+  past a datagram shorter than 11 bytes never change the outcome. Once
+  decompression can act (`cursize >= 13`), bytes 4–10 are inside the
+  datagram. `packet` takes **only the received bytes**. Add that
+  argument to the doc comment of `server::squeezed` in `route.rs` (doc
+  only). A test covers a 10-byte `\xff\xff\xff\xffconnec` packet.
+- **E6a, names.** The type is `server::lobby::Facts`. The `lobby`
+  module is `pub`, and `lib.rs` re-exports only `Lobby`, so the crate
+  root has no second `Facts`. `listing::Facts` is nested inside it as
+  `facts.browser`.
+- **E6b, `Sys_IsLANAddress` is not ported.** It is **not** a pure
+  function of the peer: past the RFC 1918 and link-local tests it
+  compares against the host's own interfaces (`localIP[]`, `numIP`,
+  `net_ip.c:740+`). C computes it and passes it in as
+  `Facts::from_lan: bool`. In M3 it is an engine service that cannot
+  raise (net_ip.c stays C until 7.2). `NET_IsLocalAddress`, which is only
+  `kind == LOOPBACK`, is decided in Rust.
+- **E7 (frontier-found), the address text.** C prints
+  `NET_AdrToString(from)` in several lines and puts it into the connect
+  userinfo (`ip`). The IPv6 form goes through `getnameinfo`, so it is
+  not ported. C passes it as `Facts::from_text: &[u8]`, and Rust never
+  formats addresses. The auth path formats only `%i.%i.%i.%i`, which is
+  fine to do in Rust.
+- **E8 (frontier-found), the tokenizer.** The question needs
+  `Cmd_TokenizeString` (`argv(0..2)`, `Cmd_ArgsFrom(2)`, `Cmd_Cmd` for
+  the rcon walk). That lives in `runtime::tokens`, and `server` cannot
+  depend on `runtime`. **Move** `rust/runtime/src/tokens.rs` to
+  `rust/formats/src/words.rs`. `formats::tokens` already exists and is
+  `COM_Parse`, so do not merge the two. `runtime/src/tokens.rs` becomes
+  `pub use formats::words::*;`, so binder paths stay the same. Add
+  `formats` to `rust/server/Cargo.toml` and `rust/runtime/Cargo.toml`.
+  Both edges are already sanctioned in `rust/guardrails.toml`
+  (`crate.server.deps`, `crate.runtime.deps`), so this is **not** a new
+  cross-system edge and not an escalation. It amends §2.5's "only the
+  existing deps". Update `binder/Cargo.lock`. Huffman decoding is
+  `netcode::packet::unpack`. If netcode has no `MSG_ReadStringLine`
+  reader (stop at `\n`, `0` or the end; `%` and bytes > 127 become `.`;
+  at most 1023 bytes), add it to `netcode` as message reading.
+- **E9 (frontier-found), clocks.** C reads `Sys_Milliseconds()` up to
+  three times per question: the flood lookup, the flood charge, and the
+  outbound or rcon bucket. It reads `svs.time` for challenges. `packet`
+  takes `clock: Clock { ms: i32, server_time: i32 }`, and `ms` is read
+  **once** per packet by the caller. Collapsing those reads into one is
+  an accepted divergence. It is visible only if the millisecond clock
+  ticks inside one packet's handling, which C does not pin either and
+  which the harness's frame-stepped clock does not produce. Record it in
+  `docs/coverage.md` under the connectionless row when M2.3 lands.
+
+**The interface (both halves; field names are binding, private helpers
+are free):**
+
+```rust
+// rust/server/src/lobby.rs
+pub struct Lobby {            // private fields:
+    flood: FloodBook,         // SVC_RateLimitAddress buckets
+    outbound: Bucket,         // E4
+    challenges: Challenges,
+    rcon: RemoteConsole,
+}                             // the ban list joins in M2.4 (until then: Facts::bans)
+
+pub struct Clock { pub ms: i32, pub server_time: i32 }           // E9
+
+pub struct Seat<'a> {
+    pub in_use: bool,                 // state != CS_FREE
+    pub peer: Peer,
+    pub qport: i32,
+    pub last_connect_time: i32,       // E3
+    pub sitter: listing::Sitter<'a>,  // what browsers see
+}
+
+pub struct Authorize<'a> {            // None in a STANDALONE build
+    pub standalone: bool,             // com_standalone->integer != 0
+    pub server: Option<Peer>,         // svs.authorizeAddress, None while NA_BAD
+    pub game: &'a [u8],               // fs_game, or BASEGAME when empty
+    pub strict: &'a [u8],             // sv_strictAuth->string
+}
+
+pub struct Facts<'a> {
+    pub seats: &'a [Seat<'a>],        // sv_maxclients of them
+    pub browser: listing::Facts<'a>,  // E6a; gamename and protocol come from here
+    pub serverinfo: &'a [u8],         // Cvar_InfoString(CVAR_SERVERINFO)
+    pub single_player: bool,          // g_gametype == GT_SINGLE_PLAYER || ui_singlePlayerActive
+    pub rcon_password: &'a [u8],
+    pub min_ping: f32, pub max_ping: f32,   // sv_minPing/sv_maxPing ->value
+    pub reconnect_limit: i32,         // E3
+    pub legacy_protocol: i32,         // com_legacyprotocol, 0 without LEGACY_PROTOCOL
+    pub from_text: &'a [u8],          // E7
+    pub from_lan: bool,               // E6b
+    pub authorize: Option<Authorize<'a>>,
+    pub bans: &'a [Ban],              // until M2.4 moves the list into Lobby
+}
+
+pub struct Line { pub developer: bool, pub text: Vec<u8> }   // Com_DPrintf / Com_Printf
+
+pub struct Answer { pub console: Vec<Line>, pub act: Act }  // C prints all lines in
+                                                            // order, then performs act
+
+pub enum Act {
+    Drop,
+    Game { seat: usize, new_port: Option<u16> },  // the fix-up line is in console (E2)
+    Reply { to: Peer, oob: Vec<Vec<u8>> },        // NET_OutOfBandPrint payloads
+    Connect(Connect),
+    Rcon { command: Vec<u8> },                    // C: redirect to `from`, Cmd_ExecuteString, end
+    Authorize(Pending),
+}
+
+pub struct Connect {                  // what SV_DirectConnect continues with ("newcl = &temp")
+    pub userinfo: Vec<u8>,            // argv(1) cut like Q_strncpyz(MAX_INFO_STRING), "ip" set
+    pub qport: i32,
+    pub challenge: i32,
+    pub compat: bool,                 // legacy protocol matched
+}
+
+pub struct Pending {                  // getchallenge wants the authorize server
+    pub entry: usize,
+    pub number: i32,
+    pub theirs: i32,                  // clientChallenge
+    pub timed_out: bool,              // server_time - waiting_since > AUTHORIZE_TIMEOUT (5000)
+    pub ask: Vec<u8>,                 // "getIpAuthorize %i %i.%i.%i.%i %s 0 %s"
+    pub response: Vec<u8>,            // "challengeResponse %d %d %d", for the fallback
+}
+
+impl Lobby {
+    pub fn new() -> Self;
+    pub fn packet(&mut self, clock: Clock, from: &Peer, received: &[u8],
+                  facts: &Facts<'_>, draw: &mut impl FnMut() -> i32) -> Answer;
+    pub fn authorize_unreached(&mut self, pending: &Pending, server_time: i32);
+                                    // marks the entry answered; the caller then
+                                    // sends pending.response to the client
+    pub fn forget(&mut self, peer: Peer);                   // SV_DropClient's challenge_forget
+    pub fn clear(&mut self);                                // challenges only (E4)
+}
+```
+
+`Act::Authorize` is the one case where the decision continues outside
+`Lobby`. Resolving `AUTHORIZE_SERVER_NAME` is lazy, prints, and is retried
+while it fails, so it stays with the caller. The caller does the
+following: if `server` is `None`, it resolves and prints as C does. If
+the name is still unresolved, it prints `Couldn't resolve auth server
+address`, calls `authorize_unreached` and sends `response` to the
+client. Else, if `timed_out`, it prints the developer line `authorize
+server timed out` and does the same. Otherwise it prints the developer line `sending
+getIpAuthorize for <from_text>` and sends `ask` to the authorize server.
+In the OpenArena product this path is dead, because there is no
+`pak0.pk3`, so `com_standalone` is 1. It must still be right, and the M2.2
+check drives it with `standalone = false`.
+
+#### M2.1a [E] `Lobby` I: routing, dispatch, flood gates, browsers, rcon
+
+- **Base:** `9ba842e` plus this amendment.
+- **Scope:** do the E8 tokenizer move first, as its own commit (`cargo
+  test` green, product untouched). Then add `lobby.rs` with all the
+  types above, and with `packet` answering: game traffic (route,
+  complaints, port fix-up line), the `0xffffffff` marker, `squeezed`
+  decode through `netcode`, the string line, the tokenized words, the
+  developer line `"SV packet <from_text> : <argv0>\n"`, the question
+  word, `getinfo`/`getstatus` (single player, address bucket, outbound
+  bucket, then `listing`), `rcon` (address bucket, then
+  `RemoteConsole::judge`; the line `Rcon from`/`Bad rcon from <from_text>:
+  <ArgsFrom(2)>` is printed. `Unset`/`Refused` become `Act::Reply` with
+  `print\nNo rconpassword set on the server.\n` or `print\nBad
+  rconpassword.\n`, which is what C's redirect flush sends. `Obey`
+  becomes `Act::Rcon`), `disconnect` (`Drop`, no line) and bad packets
+  (the developer line `bad connectionless packet from <from_text>:\n<line>\n`).
+  In this half, `getchallenge`, `connect` and `ipAuthorize` return `Drop`
+  after the `SV packet` line, and a test marked `// M2.1b` pins that
+  stand-in so M2.1b has to replace it.
+- **Touches:** `rust/formats/src/{lib.rs,words.rs}`,
+  `rust/runtime/src/tokens.rs`, `rust/{server,runtime}/Cargo.toml`,
+  `binder/Cargo.lock`, `rust/server/src/{lobby.rs,lib.rs,route.rs (doc
+  only)}`, `rust/netcode/src/message.rs` (only if the line reader is
+  missing), unit tests.
+- **Acceptance:** B0 green (including `cargo test -p idt3-runtime`
+  unchanged after the move). Tests go through `Lobby::packet`: a flood
+  refusal before rcon, rcon good/bad/unset/dropped, `getinfo`/`getstatus`
+  reply bytes with a challenge echo, the outbound bucket refusing the 11th
+  `getinfo` within 100 ms from 11 addresses, the single-player silence,
+  an unknown word, a truncated datagram, a squeezed `connect` and the
+  10-byte one (E5), a bot-kind sender (E2), a port fix-up, a `clear` that
+  keeps the flood buckets (E4), and every quirk that the `route`,
+  `flood`, `listing` and `rcon` module tests cover. The developer flag of
+  every `Line` is asserted.
 - **Seams:** 74 → 74.
-- **Decided:** the name is `Lobby`. No `Box<dyn>`. Outgoing OOB replies
-  are full byte payloads (the `0xffffffff` prefix is added by C's
-  `NET_OutOfBandPrint`, so the payload is the text). Time comes in as an
-  argument, never read.
+
+#### M2.1b [E] `Lobby` II: challenges, authorize, connect judgment
+
+- **Base:** the M2.1a tip, with its entry in the progress doc.
+- **Scope:** `getchallenge`: single player, address bucket, outbound
+  bucket, the game-name test (the legacy rule: an empty name passes when
+  `legacy_protocol != 0`; a mismatch replies `print\nGame mismatch: This
+  is a <gamename> server\n`), the E1 draw, `Challenges::issue`, then
+  either `Act::Authorize` (when `authorize` is `Some`, `!standalone`, the
+  peer is IP and not `from_lan`) or `answered` plus `Reply`
+  `challengeResponse <number> <theirs> <protocol>`. `ipAuthorize`: the
+  sender must match `server` by base address (else the line
+  `SV_AuthorizeIpPacket: not from authorize server`), then
+  `Challenges::authorized` and the demo/accept/unknown/failed replies
+  **to the ticket's peer**, exactly as in the product arm (an absent
+  `argv(3)` is the empty word, as with `Cmd_Argv`).
+  `authorize_unreached`. `connect`: the developer line `SVC_DirectConnect
+  ()`, the ban test against `facts.bans` (`server::is_banned`), the
+  protocol test with its reply and developer line, the E3 quick reject
+  (complaint lines included), the `ip` value (`localhost` for loopback,
+  else `from_text`), the userinfo length test and its reply,
+  `Info_SetValueForKey` through `netcode::info::set` (any refusal printed
+  as C prints it), and, unless the peer is loopback, `Challenges::admit`
+  with its four replies or silences and `Client <entry> connecting with
+  <ping> challenge ping`. The result is `Act::Connect`. `forget`.
+- **Touches:** `rust/server/src/{lobby.rs,challenges.rs (only if a
+  missing accessor is needed)}`, unit tests.
+- **Acceptance:** B0 green. Tests go through `Lobby::packet` with a
+  counting `draw`. A refusal at each gate before the draw makes **zero**
+  draws. An issue makes exactly two, and the number equals
+  `((a<<16)^b)^server_time`. Also covered: challenge issue → connect
+  admit → ping refusal → silent repeat; bad challenge; a banned address
+  (before the protocol test); a protocol mismatch; a quick reject too
+  soon versus after the limit; a loopback connect skipping the challenge;
+  a userinfo overflow; the authorize path (`Act::Authorize` with
+  `timed_out` both ways, and `authorize_unreached` marking the entry
+  answered so that a later connect is admitted with the right ping); and
+  `ipAuthorize` accept/demo/unknown/failed and a wrong sender.
+- **Seams:** 74 → 74.
+- **Decided (both halves, unchanged from the original M2.1):** the name
+  is `Lobby`. No `Box<dyn>`. OOB payloads are the text without the
+  `0xffffffff` prefix. Time comes in as an argument and is never read.
+  The order of decisions matches the `IDT3_C_*` reference arms
+  (`IDT3_C_ROUTE`, `IDT3_C_FLOOD`, `IDT3_C_CHALLENGES`, `IDT3_C_BROWSER`,
+  `IDT3_C_RCON`, `IDT3_C_BANS`). Seat assignment in connect is M3.2.
+  Escalate if any further fact is needed that is not listed in `Facts`.
 
 #### M2.2 [F] `connectionless` check: crates-native, closes the coverage gap
 
@@ -242,8 +499,13 @@ or the game VM (the rest of connect), plus rcon execution. Seams go from
   Rust package (`material-parse` pattern) that drives `server::Lobby`.
   Both get the same generated datagram streams, covering every question,
   every address kind, flood bursts, the challenge lifecycle, browser
-  replies, rcon good/bad/flooded, and bans at connect. Compared: reply
-  bytes, console text, the request taken, and seat/port fix-ups. Faults
+  replies, rcon good/bad/flooded, and bans at connect, plus the authorize
+  path with `com_standalone 0` and a stubbed resolver (resolved, failed,
+  timed out). Compared: reply bytes, console text with the developer
+  flag, the request taken, and seat/port fix-ups. Both arms draw from one
+  scripted `rand()` sequence, and the number of draws per datagram is
+  compared too (amended M2.1, E1). Add a fault that draws before the
+  outbound bucket. Faults
   (≥8) include a wrong challenge entry, a wrong flood bucket, a dropped
   browser field, rcon run on a bad password, and an off-by-one in the
   route. Add `check.json` (`crates: ["idt3-server"]`,
@@ -266,8 +528,17 @@ or the game VM (the rest of connect), plus rcon execution. Seams go from
   that **performs** the answer: send OOB, print, run rcon under redirect,
   continue connect. `idt3_rs_sv_lobby_clear` replaces `challenges_clear`
   at shutdown. `challenge_forget` stays (it is called from
-  `SV_DropClient` until M3). The binder holds the `Lobby` in a static:
-  one owner, no `_new` seam.
+  `SV_DropClient` until M3), and so does `challenge_answered`, the
+  authorize fallback of `Act::Authorize` (see M2.1). Both are re-pointed
+  at the static `Lobby` (`Lobby::forget`, `Lobby::authorize_unreached`),
+  lose the `book` argument (`challenge_answered(int entry, int now)`) and
+  die with the rest of 7.1 at M3.13. The binder holds the `Lobby` in a
+  static: one owner, no `_new` seam. `C` fills `Facts` as plain values
+  (E6b `from_lan` = `Sys_IsLANAddress`, E7 `from_text` =
+  `NET_AdrToString`, `bans` from `serverBans`), reads `Sys_Milliseconds()`
+  once per packet (E9), and passes a draw closure that the binder builds
+  over the **existing** `idt3_c_ref_rand` seam (E1: add
+  `binder/src/lobby.rs` to its `callers`, no new symbol).
 - **Gate:** delete `harness/checks/{packet-routing,flood-book,remote-console}`
   in the same commit series as their seams (`[gate]` commit). Point
   `docs/coverage.md` at `connectionless`.
@@ -277,13 +548,16 @@ or the game VM (the rest of connect), plus rcon execution. Seams go from
 - **Out of scope:** the ban list and ban commands (M2.4), and connect
   seat selection.
 - **Acceptance:** B2 green, and `connectionless --negative-test` green.
-  `grep -c 'idt3_rs_sv_\(route\|question\|flood\|challenge_\(issue\|answered\|admit\|authorized\)\|challenges_\|browser_\|rcon\)' engine/code/server/*.c`
-  outside reference arms must be 0.
-- **Seams deleted (15):** `route`, `question`, `flood`, `flood_book_new`,
+  `grep -c 'idt3_rs_sv_\(route\|question\|flood\|challenge_\(issue\|admit\|authorized\)\|challenges_\|browser_\|rcon\)' engine/code/server/*.c`
+  outside reference arms must be 0. The `challenge_answered` call is only
+  on the authorize fallback.
+- **Seams deleted (14):** `route`, `question`, `flood`, `flood_book_new`,
   `flood_address`, `challenges_new`, `challenges_clear`, `challenge_issue`,
-  `challenge_answered`, `challenge_admit`, `challenge_authorized`,
-  `browser_info`, `browser_status`, `rcon_new`, `rcon`. **Added (2):**
-  `lobby_packet`, `lobby_clear`. **Count 74 → 61.**
+  `challenge_admit`, `challenge_authorized`, `browser_info`,
+  `browser_status`, `rcon_new`, `rcon`. **Added (2):** `lobby_packet`,
+  `lobby_clear`. **Kept and re-pointed (2):** `challenge_answered`,
+  `challenge_forget`. **Count 74 → 62.** (The amended M2.1 keeps
+  `challenge_answered`; this was 61 before.)
 - **Decided:** rcon execution stays C in M2: `Cmd_ExecuteString` with a
   redirect, because it may raise. `SVC_RateLimit*` helpers that other C
   still calls (if any remain) go through the `Lobby` entry. They are not
@@ -296,7 +570,9 @@ or the game VM (the rest of connect), plus rcon execution. Seams go from
   entry, `idt3_rs_sv_lobby_bans(order, argv…, facts, out)`. It returns the
   console text and a **file request**: the text to write to `sv_banFile`
   (C writes it), or "read file" (C reads it and calls again with the
-  bytes). The connect ban test is already inside `Lobby` (M2.3).
+  bytes). The connect ban test is already inside `Lobby` (M2.3), and it
+  read `Facts::bans`. Now `Lobby` owns `bans: Vec<Ban>` and the
+  `Facts::bans` field is removed.
 - **Gate:** re-root `ban-list`, `ban-file`, `ban-listing` onto `Lobby`
   using the M2.2 pattern (`[gate]` commit). `listbans` gets checked now
   (coverage noted it was unchecked).
@@ -308,7 +584,7 @@ or the game VM (the rest of connect), plus rcon execution. Seams go from
   `--negative-test`, with a do-nothing stand-in failing.
 - **Seams deleted (8):** `ban_is_banned`, `ban_judge`, `ban_lift`,
   `ban_nth`, `ban_file_read`, `ban_file_subnet`, `ban_file_line`,
-  `ban_listing`. **Added (1):** `lobby_bans`. **Count 61 → 54.**
+  `ban_listing`. **Added (1):** `lobby_bans`. **Count 62 → 55.**
 
 ---
 
@@ -319,7 +595,7 @@ Goal: `runtime::ServerHost` owns the frame loop, seats (`client_t`),
 product, with a linker-map proof and `retired.toml`. **7.1 seams go to 0.**
 The method follows the renderer precedent: **build in crate slices, one
 cutover**. M3.2–M3.9 do not change the product, so their seam count stays
-at 54. They are validated by crate tests plus a native **host dry run**:
+at 55. They are validated by crate tests plus a native **host dry run**:
 a `runtime` integration test that loads `dist/baseoa` QVMs when they are
 present and skips otherwise (assets are never committed), runs spawn and
 N frames with a fake engine, and asserts on invariants.
@@ -374,7 +650,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. It compiles with `todo!()` bodies only where later
   slices are named. `docs/architecture.md` describes ownership, borrows,
   errors and requests. The new seam list is written down with a count.
-- **Seams:** 54 (none added yet; declared in docs only).
+- **Seams:** 55 (none added yet; declared in docs only).
 
 #### M3.2 [E] Seats: connect, enter, drop
 
@@ -389,7 +665,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. Unit tests cover each lifecycle transition and
   reason string against `sv_client.c`, and the host dry run connects a bot
   seat.
-- **Seams:** 54.
+- **Seams:** 55.
 
 #### M3.3 [E] World: linking, sectors, traces, PVS
 
@@ -404,7 +680,7 @@ N frames with a fake engine, and asserts on invariants.
   the sector counts match `sectorlist` from a C run of the same map
   (record that once from a smoke console log and commit the expectation
   into the test).
-- **Seams:** 54.
+- **Seams:** 55.
 
 #### M3.4 [E] Client intake: netchan wrapper, messages, moves, reliable commands, gamestate
 
@@ -420,7 +696,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. Round-trip tests encode in Rust, decode with the
   netcode codec, and compare to a golden byte stream recorded once from
   the C build (a test fixture, not a gate golden).
-- **Seams:** 54.
+- **Seams:** 55.
 
 #### M3.5 [E] Client commands: downloads, purity, ucmds table
 
@@ -432,7 +708,7 @@ N frames with a fake engine, and asserts on invariants.
   owner (M2.2 pattern).
 - **Acceptance:** B0. Both checks pass `--negative-test`, with the
   do-nothing stand-in failing.
-- **Seams:** 54 (the old ones die at M3.13).
+- **Seams:** 55 (the old ones die at M3.13).
 
 #### M3.6 [E] Snapshots, rate, schedule, liveness, the frame body
 
@@ -443,7 +719,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. The host dry run runs 600 frames with one bot.
   Snapshot bytes for frame N decode to the same entity set as a C ledger
   sample of the same seed.
-- **Seams:** 54.
+- **Seams:** 55.
 
 #### M3.7 [F] Game VM ownership and trap dispatch core
 
@@ -461,7 +737,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. The host dry run spawns `oa_dm1`-class maps from
   `dist/` without `todo!()` traps hit. The trap transcript of the first
   1000 traps matches a C recording of the same seed (fixture).
-- **Seams:** 54.
+- **Seams:** 55.
 
 #### M3.8 [E] Remaining game traps
 
@@ -473,7 +749,7 @@ N frames with a fake engine, and asserts on invariants.
   (`grep -c todo! rust/runtime/src/server_host/traps*.rs` is 0). The host
   dry run with bots runs 1200 frames, and the full trap transcript
   matches the C fixture.
-- **Seams:** 54.
+- **Seams:** 55.
 
 #### M3.9a [E] Operator commands I: status, seat lookup, chat
 
@@ -483,7 +759,7 @@ N frames with a fake engine, and asserts on invariants.
   `ServerHost`.
 - **Gate:** re-root `status-table`, `seat-lookup`, `console-chat`.
 - **Acceptance:** B0. The three checks pass `--negative-test`.
-- **Seams:** 54.
+- **Seams:** 55.
 
 #### M3.9b [E] Operator commands II: kicks, bans by number, map orders, restart
 
@@ -493,7 +769,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Gate:** re-root `kicks`, `kicknum`, `bannum`, `map-orders`,
   `map-restart`.
 - **Acceptance:** B0. The five checks pass `--negative-test`.
-- **Seams:** 54.
+- **Seams:** 55.
 
 #### M3.10 [F] Spawn and lifecycle state machine
 
@@ -506,7 +782,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. Every `EngineRequest` kind is exercised by a test.
   The audit grep (no rust→C import reaches `Com_Error`) is written into
   the progress doc.
-- **Seams:** 54.
+- **Seams:** 55.
 
 #### M3.11 [F] The flip behind a build flag
 
@@ -519,7 +795,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B1 with the flag **off**: no behavior change, and the
   corpus is not needed. Smoke menu/map/timedemo pass with the flag **on**,
   and the seeded playback self-check passes with the flag on.
-- **Seams:** 54 for 7.1, plus about 25–32 new host/service/botlib/observer
+- **Seams:** 55 for 7.1, plus about 25–32 new host/service/botlib/observer
   crossings. The exact number comes from M3.1, each tagged 7.2, 8.2 or 9.
 
 #### M3.12 [F] Flag on by default; corpus green
@@ -531,7 +807,7 @@ N frames with a fake engine, and asserts on invariants.
   `bot-match-maps`, `server-lifecycle`, `ctf-match` and
   `network-schedule` pass `--negative-test`, and
   `smoke.py --seeded-playback --seed 1337 --samples 20` passes.
-- **Seams:** 54, now all unreferenced by the product.
+- **Seams:** 55, now all unreferenced by the product.
 
 #### M3.13 [E] Deletion and proof
 
@@ -550,7 +826,7 @@ N frames with a fake engine, and asserts on invariants.
   sum of `removed_by = "7.1 Server host"` in `seams.toml` is
   **0**. `nm`/link map shows no `SV_*` from `sv_main.o`,
   `sv_client.o`, etc.
-- **Seams:** **→ 0** (deletes the 54).
+- **Seams:** **→ 0** (deletes the 55).
 
 ---
 
@@ -595,13 +871,13 @@ decisions, and the merge recommendation.
 
 | Milestone | Slices | Frontier | Executor |
 |---|---|---|---|
-| M2 | 4 | M2.2 (new gate surface; re-root exemplar) | M2.1, M2.3, M2.4 |
+| M2 | 5 | M2.2 (new gate surface; re-root exemplar) | M2.1a, M2.1b, M2.3, M2.4 |
 | M3 | 14 | M3.1 (architecture), M3.7 (VM/trap reentrancy, exact trace), M3.10 (longjmp/spawn order), M3.11 (flip wiring), M3.12 (corpus divergence debugging) | M3.2, M3.3, M3.4, M3.5, M3.6, M3.8, M3.9a, M3.9b, M3.13 |
 | M4 | 3 | M4.3 (judgment) | M4.1, M4.2 |
-| **Total** | **21** | **7** | **14** |
+| **Total** | **22** | **7** | **15** |
 
-**Seam trajectory (7.1 group):** 74 → 74 (M2.1–2.2) → 61 (M2.3) → 54
-(M2.4) → 54 (M3.1–3.12, product unchanged until the flip) → **0** (M3.13).
+**Seam trajectory (7.1 group):** 74 → 74 (M2.1a–2.2) → 62 (M2.3) → 55
+(M2.4) → 55 (M3.1–3.12, product unchanged until the flip) → **0** (M3.13).
 The new crossings at M3.11 (about 25–32, fixed exactly by M3.1) are all of
 the kinds allowed by §2.5 (host entry, a service that cannot raise,
 botlib contract, harness observer), each with a later `removed_by`. The
@@ -617,6 +893,10 @@ Deterministic checks cannot see the following, so the audit reads for them:
   - Is any decision still made in C that `Lobby` should own? Read every
     `sv_*.c` product arm that was touched.
   - Does `Answer` carry C's console line order exactly?
+  - Does `Lobby` draw only on the `getchallenge` path, after every gate
+    (E1)? Do E2/E5 still hold (no complaint before a seat match; no
+    decompression under 13 bytes)? Is the E9 single clock read recorded
+    in `docs/coverage.md`?
   - Are the `[gate]` commits limited to §2.2? Diff `faults.c`, the case
     counts and the reference extraction. Is the M2.2 check really
     independent of the code it judges (does the stand-in fail)?
