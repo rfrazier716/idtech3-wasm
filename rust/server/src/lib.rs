@@ -9,7 +9,8 @@
 //! and liveness (the ping shown for a seat, when silence costs it) and
 //! flood control (how often an address may ask a connectionless question)
 //! and client packet intake (whether a packet is current, which reliable
-//! commands it carries are run).
+//! commands it carries are run) and client moves (whether a packet's moves
+//! are read, whether the client may be moved, which of them run).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -21,6 +22,7 @@ mod flood;
 mod intake;
 mod link;
 mod liveness;
+mod moves;
 mod pacing;
 mod report;
 mod sectors;
@@ -46,6 +48,8 @@ pub use link::{
 };
 
 pub use liveness::{NO_PING, Occupant, PATIENCE, Round, Seat, Silence, Verdict, ping};
+
+pub use moves::{Gate, MOST_MOVES, Standing as Mover, count_is_believable, due};
 
 pub use pacing::{Client, Line, Turn, UDP_IP4_HEADER, UDP_IP6_HEADER};
 

@@ -2477,3 +2477,26 @@ pointers = [
   { name = "reported", owner = "C, stack", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_move_count"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_UserMove)"]
+pointers = []
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_move_gate"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_UserMove)"]
+pointers = []
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_move_due"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_UserMove)"]
+pointers = [
+  { name = "times", owner = "C, stack int[MAX_PACKET_USERCMDS]", lifetime = "call" },
+]
+removed_by = "7.1 Server host"

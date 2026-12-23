@@ -483,3 +483,51 @@ pub extern "C" fn idt3_rs_sv_command(
         server::Arrival::Run { heeded: false } => 3,
     }
 }
+
+/// Whether a packet's move count is worth reading (SV_UserMove).
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_move_count(count: i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_MOVE_COUNT);
+    i32::from(server::count_is_believable(count))
+}
+
+/// What a packet's moves may do (SV_UserMove). `flags` bits: 1 sv_pure,
+/// 2 pureAuthentic, 4 gotCP, 8 client active, 16 client primed. Returns
+/// 0 resend the gamestate, 1 ignore, 2 drop, 3 idle, 4 run; add 8 when the
+/// first move brings the client into the game.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_move_gate(flags: i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_MOVE_GATE);
+    let gate = server::Mover {
+        pure_server: flags & 1 != 0,
+        authentic: flags & 2 != 0,
+        sent_checksums: flags & 4 != 0,
+        active: flags & 8 != 0,
+        primed: flags & 16 != 0,
+    }
+    .gate();
+    match gate {
+        server::Gate::Resend => 0,
+        server::Gate::Ignore => 1,
+        server::Gate::Drop { enter } => 2 + 8 * i32::from(enter),
+        server::Gate::Idle => 3,
+        server::Gate::Run { enter } => 4 + 8 * i32::from(enter),
+    }
+}
+
+/// Which of `count` moves run (SV_UserMove): bit `i` for move `i`.
+///
+/// # Safety
+/// `times` points at `count` readable ints.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_move_due(
+    times: *const i32,
+    count: i32,
+    last_run: i32,
+    entering: i32,
+) -> u32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_MOVE_DUE);
+    let count = usize::try_from(count).unwrap_or(0).min(server::MOST_MOVES);
+    let times = unsafe { core::slice::from_raw_parts(times, count) };
+    server::due(times, last_run, entering != 0)
+}

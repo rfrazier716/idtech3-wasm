@@ -1732,6 +1732,7 @@ On very fast clients, there may be multiple usercmd packed into
 each of the backup packets.
 ==================
 */
+#ifdef IDT3_C_INTAKE // idtech3-wasm: reference only
 static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 	int			i, key;
 	int			cmdCount;
@@ -1827,6 +1828,75 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 		SV_ClientThink (cl, &cmds[ i ]);
 	}
 }
+#else // idtech3-wasm: whether the moves are read, may move the client, and which run is rust/server's (server::Mover, server::due, binder/src/snapshot.rs)
+int idt3_rs_sv_move_count( int count );
+int idt3_rs_sv_move_gate( int flags );
+unsigned idt3_rs_sv_move_due( const int *times, int count, int lastRun, int entering );
+
+static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
+	int			i, key, gate;
+	int			cmdCount;
+	int			times[MAX_PACKET_USERCMDS];
+	unsigned	due;
+	usercmd_t	nullcmd;
+	usercmd_t	cmds[MAX_PACKET_USERCMDS];
+	usercmd_t	*cmd, *oldcmd;
+
+	cl->deltaMessage = delta ? cl->messageAcknowledge : -1;
+
+	cmdCount = MSG_ReadByte( msg );
+
+	if ( !idt3_rs_sv_move_count( cmdCount ) ) {
+		Com_Printf( cmdCount < 1 ? "cmdCount < 1\n" : "cmdCount > MAX_PACKET_USERCMDS\n" );
+		return;
+	}
+
+	key = sv.checksumFeed;
+	key ^= cl->messageAcknowledge;
+	key ^= MSG_HashKey(cl->reliableCommands[ cl->reliableAcknowledge & (MAX_RELIABLE_COMMANDS-1) ], 32);
+
+	Com_Memset( &nullcmd, 0, sizeof(nullcmd) );
+	oldcmd = &nullcmd;
+	for ( i = 0 ; i < cmdCount ; i++ ) {
+		cmd = &cmds[i];
+		MSG_ReadDeltaUsercmdKey( msg, key, oldcmd, cmd );
+		oldcmd = cmd;
+		times[i] = cmd->serverTime;
+	}
+
+	// save time for ping calculation
+	cl->frames[ cl->messageAcknowledge & PACKET_MASK ].messageAcked = svs.time;
+
+	gate = idt3_rs_sv_move_gate( ( sv_pure->integer != 0 ? 1 : 0 ) | ( cl->pureAuthentic ? 2 : 0 ) | ( cl->gotCP ? 4 : 0 )
+		| ( cl->state == CS_ACTIVE ? 8 : 0 ) | ( cl->state == CS_PRIMED ? 16 : 0 ) );
+	if ( gate == 0 ) {
+		Com_DPrintf( "%s: didn't get cp command, resending gamestate\n", cl->name);
+		SV_SendClientGameState( cl );
+		return;
+	}
+	if ( gate == 1 ) {
+		return;
+	}
+	if ( gate & 8 ) {
+		SV_ClientEnterWorld( cl, &cmds[0] );
+	}
+	switch ( gate & 7 ) {
+	case 2:
+		SV_DropClient( cl, "Cannot validate pure client!");
+		return;
+	case 3:
+		cl->deltaMessage = -1;
+		return;
+	}
+
+	due = idt3_rs_sv_move_due( times, cmdCount, cl->lastUsercmd.serverTime, ( gate & 8 ) ? 1 : 0 );
+	for ( i = 0 ; i < cmdCount ; i++ ) {
+		if ( due & ( 1u << i ) ) {
+			SV_ClientThink (cl, &cmds[ i ]);
+		}
+	}
+}
+#endif
 
 
 #ifdef USE_VOIP
