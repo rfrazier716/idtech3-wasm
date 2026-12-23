@@ -1105,6 +1105,7 @@ SV_FrameMsec
 Return time in millseconds until processing of the next server frame.
 ==================
 */
+#ifdef IDT3_C_SCHEDULE // idtech3-wasm: reference only
 int SV_FrameMsec(void)
 {
 	if(sv_fps)
@@ -1121,6 +1122,20 @@ int SV_FrameMsec(void)
 	else
 		return 1;
 }
+#else // idtech3-wasm: the tick schedule is rust/server's (server::Pace, server::Clocks, binder/src/snapshot.rs)
+int idt3_rs_sv_tick( int fps, float timescale );
+int idt3_rs_sv_spend( int *banked, int tickMsec );
+int idt3_rs_sv_hold( int serverTime, int mapTime, int restartAt, int ringNext, int ringSize );
+int idt3_rs_sv_tick_wait( float fps, int banked );
+
+int SV_FrameMsec(void)
+{
+	if(sv_fps)
+		return idt3_rs_sv_tick_wait( sv_fps->value, sv.timeResidual );
+	else
+		return 1;
+}
+#endif
 
 /*
 ==================
@@ -1133,6 +1148,9 @@ happen before SV_Frame is called
 void SV_Frame( int msec ) {
 	int		frameMsec;
 	int		startTime;
+#ifndef IDT3_C_SCHEDULE
+	int		ticks; // idtech3-wasm
+#endif
 
 	// the menu kills the server with this cvar
 	if ( sv_killserver->integer ) {
@@ -1162,6 +1180,7 @@ void SV_Frame( int msec ) {
 		Cvar_Set( "sv_fps", "10" );
 	}
 
+#ifdef IDT3_C_SCHEDULE // idtech3-wasm: reference only
 	frameMsec = 1000 / sv_fps->integer * com_timescale->value;
 	// don't let it scale below 1ms
 	if(frameMsec < 1)
@@ -1169,6 +1188,14 @@ void SV_Frame( int msec ) {
 		Cvar_Set("timescale", va("%f", sv_fps->integer / 1000.0f));
 		frameMsec = 1;
 	}
+#else // idtech3-wasm: the tick length is rust/server's; 0 = below 1ms, the cvar write stays here
+	frameMsec = idt3_rs_sv_tick( sv_fps->integer, com_timescale->value );
+	if(frameMsec < 1)
+	{
+		Cvar_Set("timescale", va("%f", sv_fps->integer / 1000.0f));
+		frameMsec = 1;
+	}
+#endif
 
 	sv.timeResidual += msec;
 
@@ -1178,6 +1205,7 @@ void SV_Frame( int msec ) {
 	// and clear sv.time, rather
 	// than checking for negative time wraparound everywhere.
 	// 2giga-milliseconds = 23 days, so it won't be too often
+#ifdef IDT3_C_SCHEDULE // idtech3-wasm: reference only
 	if ( svs.time > 0x70000000 ) {
 		SV_Shutdown( "Restarting server due to time wrapping" );
 		Cbuf_AddText( va( "map %s\n", Cvar_VariableString( "mapname" ) ) );
@@ -1195,6 +1223,26 @@ void SV_Frame( int msec ) {
 		Cbuf_AddText( "map_restart 0\n" );
 		return;
 	}
+#else // idtech3-wasm: what holds the ticks back is rust/server's
+	switch ( idt3_rs_sv_hold( svs.time, sv.time, sv.restartTime,
+			svs.nextSnapshotEntities, svs.numSnapshotEntities ) ) {
+	case 1:
+		SV_Shutdown( "Restarting server due to time wrapping" );
+		Cbuf_AddText( va( "map %s\n", Cvar_VariableString( "mapname" ) ) );
+		return;
+	case 2:
+		// this can happen considerably earlier when lots of clients play and the map doesn't change
+		SV_Shutdown( "Restarting server due to numSnapshotEntities wrapping" );
+		Cbuf_AddText( va( "map %s\n", Cvar_VariableString( "mapname" ) ) );
+		return;
+	case 3:
+		sv.restartTime = 0;
+		Cbuf_AddText( "map_restart 0\n" );
+		return;
+	default:
+		break;
+	}
+#endif
 
 	// update infostrings if anything has been changed
 	if ( cvar_modifiedFlags & CVAR_SERVERINFO ) {
@@ -1218,8 +1266,12 @@ void SV_Frame( int msec ) {
 	if (com_dedicated->integer) SV_BotFrame (sv.time);
 
 	// run the game simulation in chunks
+#ifdef IDT3_C_SCHEDULE // idtech3-wasm: reference only
 	while ( sv.timeResidual >= frameMsec ) {
 		sv.timeResidual -= frameMsec;
+#else // idtech3-wasm: how many ticks the banked time runs is rust/server's; nothing reads the bank while they run
+	for ( ticks = idt3_rs_sv_spend( &sv.timeResidual, frameMsec ); ticks > 0; ticks-- ) {
+#endif
 		svs.time += frameMsec;
 		sv.time += frameMsec;
 

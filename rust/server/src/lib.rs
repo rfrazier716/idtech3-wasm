@@ -10,7 +10,9 @@
 //! flood control (how often an address may ask a connectionless question)
 //! and client packet intake (whether a packet is current, which reliable
 //! commands it carries are run) and client moves (whether a packet's moves
-//! are read, whether the client may be moved, which of them run).
+//! are read, whether the client may be moved, which of them run) and the
+//! tick schedule (how long a tick is, how many a frame runs, what holds
+//! them back, how long until the next).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -25,6 +27,7 @@ mod liveness;
 mod moves;
 mod pacing;
 mod report;
+mod schedule;
 mod sectors;
 mod sight;
 mod vantage;
@@ -50,6 +53,10 @@ pub use link::{
 pub use liveness::{NO_PING, Occupant, PATIENCE, Round, Seat, Silence, Verdict, ping};
 
 pub use moves::{Gate, MOST_MOVES, Standing as Mover, count_is_believable, due};
+
+pub use schedule::{
+    CLOCK_LIMIT, Clocks, FALLBACK_FPS, Hold, Pace, RING_LIMIT, Run, Tick, spend, wait as tick_wait,
+};
 
 pub use pacing::{Client, Line, Turn, UDP_IP4_HEADER, UDP_IP6_HEADER};
 
