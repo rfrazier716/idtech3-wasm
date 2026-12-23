@@ -38,6 +38,7 @@ mod portal;
 mod projection;
 mod rig;
 mod roundup;
+mod sectors;
 mod shrink;
 mod sight;
 mod sky;
