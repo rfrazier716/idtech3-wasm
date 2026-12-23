@@ -784,6 +784,7 @@ static void SV_BanNum_f( void ) {
 }
 #endif
 
+#ifdef IDT3_C_BANFILE // idtech3-wasm: reference only
 /*
 ==================
 SV_RehashBans_f
@@ -901,6 +902,112 @@ static void SV_WriteBans(void)
 		FS_FCloseFile(writeto);
 	}
 }
+
+#else // idtech3-wasm: the ban file's lines are rust/server's (server::read_saved_bans, write_saved_ban)
+typedef struct {
+	int exception;
+	int address, address_end;	// the address is text[address..address_end]
+	int subnet;					// as written
+} idt3_saved_ban_t;
+
+int idt3_rs_sv_ban_file_read( const char *text, int len, idt3_saved_ban_t *out, int cap );
+int idt3_rs_sv_ban_file_subnet( int family, int subnet );
+void idt3_rs_sv_ban_file_line( int exception, const char *address, int subnet, char *out, int cap );
+
+/*
+==================
+SV_RehashBans_f
+
+Load saved bans from file. A line whose address does not read keeps
+whatever entry was in its slot before.
+==================
+*/
+static void SV_RehashBans_f(void)
+{
+	static idt3_saved_ban_t saved[SERVER_MAXBANS];
+	int index, count, filelen;
+	fileHandle_t readfrom;
+	char *textbuf;
+	char filepath[MAX_QPATH];
+	idt3_ban_t record;
+
+	serverBansCount = 0;
+
+	if(!sv_banFile->string || !*sv_banFile->string)
+		return;
+
+	Com_sprintf(filepath, sizeof(filepath), "%s/%s", FS_GetCurrentGameDir(), sv_banFile->string);
+
+	if((filelen = FS_BaseDir_FOpenFileRead(filepath, &readfrom)) >= 0)
+	{
+		if(filelen < 2)
+		{
+			// Don't bother if file is too short.
+			FS_FCloseFile(readfrom);
+			return;
+		}
+
+		textbuf = Z_Malloc(filelen);
+
+		filelen = FS_Read(textbuf, filelen, readfrom);
+		FS_FCloseFile(readfrom);
+
+		count = idt3_rs_sv_ban_file_read(textbuf, filelen, saved, SERVER_MAXBANS);
+
+		for(index = 0; index < count; index++)
+		{
+			textbuf[saved[index].address_end] = '\0';
+
+			if(NET_StringToAdr(textbuf + saved[index].address, &serverBans[index].ip, NA_UNSPEC))
+			{
+				SV_BanRecord(&serverBans[index].ip, 0, 0, &record);
+				serverBans[index].isexception = saved[index].exception;
+				serverBans[index].subnet = idt3_rs_sv_ban_file_subnet(record.family, saved[index].subnet);
+			}
+		}
+
+		serverBansCount = count;
+
+		Z_Free(textbuf);
+	}
+}
+
+/*
+==================
+SV_WriteBans
+
+Save bans to file.
+==================
+*/
+static void SV_WriteBans(void)
+{
+	int index;
+	fileHandle_t writeto;
+	char filepath[MAX_QPATH];
+
+	if(!sv_banFile->string || !*sv_banFile->string)
+		return;
+
+	Com_sprintf(filepath, sizeof(filepath), "%s/%s", FS_GetCurrentGameDir(), sv_banFile->string);
+
+	if((writeto = FS_BaseDir_FOpenFileWrite_HomeState(filepath)))
+	{
+		char writebuf[128];
+		serverBan_t *curban;
+
+		for(index = 0; index < serverBansCount; index++)
+		{
+			curban = &serverBans[index];
+
+			idt3_rs_sv_ban_file_line(curban->isexception, NET_AdrToString(curban->ip), curban->subnet,
+				writebuf, sizeof(writebuf));
+			FS_Write(writebuf, strlen(writebuf), writeto);
+		}
+
+		FS_FCloseFile(writeto);
+	}
+}
+#endif
 
 /*
 ==================

@@ -25,6 +25,7 @@
 //! download requests (which pk3s a client may fetch and how a refusal is worded)
 //! and the status table (what the operator's `status` command prints)
 //! and the ban list (who is turned away, and how the operator's ban commands change it)
+//! and the ban file (how the ban list is saved and read back)
 //! and seat lookup (which player an operator's handle or number names)
 //! and console chat (what the operator's say, tell and sayto put in front of players)
 //! and kicks (which seats the operator's kick, kickall and kickbots drop).
@@ -33,6 +34,7 @@
 
 extern crate alloc;
 
+mod banfile;
 mod bans;
 mod bulletin;
 mod challenges;
@@ -64,6 +66,7 @@ pub use kicks::{Kick, Kicked, Link, Seat as KickSeat, kick};
 
 pub use seats::{Named, by_handle, by_number, plain_name};
 
+pub use banfile::{SAVED_BANS, SavedBan, read_saved_bans, saved_subnet, write_saved_ban};
 pub use bans::{
     Address, Ban, BanVerdict, Family, is_banned, judge, lifted, nth, same_network, swept,
 };
