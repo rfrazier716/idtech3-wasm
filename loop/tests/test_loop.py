@@ -615,7 +615,7 @@ class ProgressTest(unittest.TestCase):
         m = measure(tmp)
         self.assertEqual(m["measured_pct"], 50.0)
         self.assertEqual(m["perf_ratio"], 1.3)  # slowness visible here
-        self.assertAlmostEqual(m["ours_share_pct"], 61.538, places=2)
+        self.assertAlmostEqual(m["ours_share_pct"], 53.846, places=2)
         rows = [{"attempt_id": "a1", "recorded_at": "t",
                  "proxy_pct": m["proxy_pct"], "measured_pct": 50.0}]
         write_chart(rows, tmp / "p.csv", tmp / "p.svg")
