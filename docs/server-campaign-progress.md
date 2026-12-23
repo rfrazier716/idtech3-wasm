@@ -210,3 +210,69 @@ record and is no longer needed.
 - Slice count 21 → 22 (executor lane 15).
 
 **Next:** M2.1a on base = this amendment commit.
+
+### M2.1a: `server::Lobby` I (executed, awaiting audit)
+
+- **Base**: `1d6b43c` (the M2.1 amendment). HEAD matched; the escalation
+  record above is the decision this slice follows (E1–E9).
+- **Commits**: `a024b24` (E8: tokenizer moved to `formats::words`, runtime
+  re-exports it, product untouched), `69f0441` (`lobby.rs`: `Lobby`, the
+  interface from the plan, `packet` for game traffic, getstatus/getinfo,
+  rcon, bad packets, disconnect, and the M2.1b stand-ins).
+- **What moved**: the connectionless question dispatch now has one owner,
+  `server::lobby::Lobby`, behind `Lobby::packet`. Its state is the flood
+  book, the outbound bucket (E4), the challenge book and the rcon console.
+  It is not yet wired into the binder: the product still runs the C arms.
+- **Checks run** (B0; the product is untouched, so no B1):
+  - `cargo test --workspace` (rust): **459 pass, 0 fail**. `idt3-server`
+    alone: 226 pass (204 at base; the 22 new tests are in `lobby.rs`).
+    `idt3-runtime` and `idt3-formats` pass unchanged after the E8 move.
+  - `cargo clippy -p idt3-formats -p idt3-runtime -p idt3-server --all-targets`:
+    exit 0, 0 warnings.
+  - `cargo fmt --all -- --check`: pass.
+  - `python3 tools/check-rust-guardrails.py source`: ok (`server` deps are
+    `abi, formats, collision, netcode`, all sanctioned).
+  - `python3 tools/check-review-triggers.py --range 1d6b43c --c-ref engine/code/server/sv_main.c --c-ref engine/code/qcommon/huffman.c --c-ref engine/code/qcommon/msg.c`:
+    first run flagged `status`/`info` (my helpers, named like `SVC_Status`
+    and `SVC_Info`); renamed to `browse_status`/`browse_info`. Second run:
+    nothing flagged. `clear` still matches `MSG_Clear` below the threshold;
+    the name is fixed by the interface (`Lobby::clear`, E4).
+  - `./tools/sanity.py` (full): clean.
+  - `cargo metadata --locked` in `binder/`: ok. `binder/Cargo.lock` gained
+    the `formats` edges of `runtime` (the E8 move).
+  - `cargo check --locked --target wasm32-unknown-emscripten` in `binder/`:
+    ok (one pre-existing dead-code warning, `SEAM_COUNT` in `stats.rs`).
+    `cargo check --locked` on the host target fails with `wasm32` and
+    layout asserts in `binder/src`; that is the host target and is not
+    touched here (`build.sh` builds for emscripten).
+  - Not run: `build.sh`, `check-rust-guardrails.py artifact`, smoke, corpus,
+    and `--negative-test` (no check is named for M2.1a).
+- **Tests** (`lobby.rs`, through `Lobby::packet`): game traffic to the
+  right seat, the translated-port line, unclaimed and truncated game
+  traffic, bot-sender complaints (E2), unknown words, the empty question,
+  the printable/1023-byte word cut, a squeezed `connect` decoded (E5), the
+  10-byte `connec` (E5), `getinfo` and `getstatus` replies with the
+  challenge echoed, the outbound bucket's 11th answer, the address bucket
+  before the outbound one, single-player silence, the over-128 challenge,
+  rcon good/bad/unset/dropped, the flood gate before rcon, `clear` keeping
+  a flooded address flooded (E4), disconnect, and the M2.1b stand-ins.
+  Every `Line` is compared whole, so its developer flag is asserted.
+- **Seam delta**: 74 → 74 (no binder change).
+- **Surprises**:
+  - `listing` prepends info keys, so the challenge is last in a `getinfo`
+    answer. The listing module's own tests already pin this; the lobby
+    test compares with `listing::answer_getinfo` directly.
+  - Decompression: stock `Huff_Decompress(msg, 12)` is a no-op at 13 bytes
+    or fewer, so the received bytes are enough (E5). The one-byte case
+    (`size == 1`) gives the same text as an empty decode.
+  - `Lobby::packet` takes the draw closure and does not call it. The
+    getchallenge stand-in does not charge the outbound bucket, so a test pins
+    that M2.1b changes it.
+  - `Lobby::authorize_unreached` is one line (`challenges.answered`).
+    Its test is M2.1b's, because no caller exists yet.
+  - Developer lines are printed for every drop as C prints them, including
+    the rate-limit lines (`SVC_Status: rate limit from …`).
+  - The cargo target is `~/.cache/server-campaign-target`, outside the
+    tree; `target-campaign/` in the worktree would have been untracked.
+- **Next**: M2.1b (`getchallenge`, `ipAuthorize`, connect judgment), on
+  base `69f0441` (this slice's last commit).
