@@ -499,3 +499,85 @@ Signature and text only, the same kind of commit as S2. No M2.1b bodies.
 - **Metering (P5):** frontier session, Opus 5.5; no loop.db row.
 
 **Next:** M2.1b on this commit as its base.
+
+### M2.1b: `server::Lobby` II (executed; awaiting audit)
+
+- **Base**: `d18890d` (the A1/P4 amendment). HEAD matched. The M2.1a entry
+  is the record for the base.
+- **Model and time**: claude-haiku-5-5 (Haiku 5.5), one session, about 23
+  minutes wall-clock (21:12 base commit to 21:35 UTC, the last check).
+- **What moved** (`rust/server/src/lobby.rs`): `Lobby::challenge`
+  (`SV_GetChallenge`: single player, address bucket, outbound bucket, game
+  name, the E1 draws, `Challenges::issue`, then `Act::Authorize` or
+  `answered` plus `challengeResponse`), `Lobby::authorize_ip`
+  (`SV_AuthorizeIpPacket`), `Lobby::connect` (`SV_DirectConnect` up to
+  `newcl = &temp`: `SVC_DirectConnect ()`, the ban test, the protocol test
+  with `compat`, the E3 quick reject with its complaints, `ip`, the
+  userinfo length test, the `Info_SetValueForKey` refusal lines, and
+  `Challenges::admit` with its four replies and the admit line unless
+  loopback). `ban_address`, `same_base`, `has_network`,
+  `challenge_response`, `refusal`. `question()` dispatches the three
+  questions and `packet()` threads `draw` down. The stand-in pins are
+  replaced. No interface changed: every scaffold signature is used as
+  written. No C, no export, no seam.
+- **Deviation**: `rust/server/src/orders.rs` (not in Touches): `fn atoi`
+  became `pub(crate) fn atoi`, one token, so `lobby.rs` uses the one
+  C-compatible `atoi` (blanks, sign, wrapping sum) instead of a second copy.
+  The audit should confirm this is acceptable or ask for the copy.
+- **Tests**: the 14 scaffold tests are un-ignored and filled, with their
+  names unchanged. P1: the squeezed `connect` asserts the decoded userinfo
+  in `Act::Connect` (its stand-in assertion is replaced). P2: 10 `rcon`
+  and 10 `connect` from distinct addresses, then a `getinfo` is answered
+  (neither charges the outbound bucket). P3: 11 single-player asks, then a
+  non-single-player ask from the same address is answered; and a listing
+  refusal (`hostname` with `;`) prints its note before the reply. Added:
+  `connect` complaints per bot seat compared (E2), and
+  `getchallenge_is_charged_to_the_outbound_bucket`, which replaces the
+  stand-in pin `getchallenge_prints_its_line_and_drops_until_m2_1b`. The
+  goodbye test is renamed `goodbye_is_ignored_and_ipauthorize_is_a_question_only_when_authorizing`
+  (its stand-in loop is gone; the `ipAuthorize` part now asserts the real
+  refusal). `lobby` tests: 40 pass, 8 ignored (M2.4).
+- **Checks run** (B0):
+  - `cargo test --workspace` (rust): **477 pass, 0 fail, 8 ignored**
+    (base 459 pass, 22 ignored). `idt3-server`: 244 pass, 8 ignored (base
+    226 / 22). `idt3-runtime` and `idt3-formats` pass unchanged.
+  - `cargo clippy -p idt3-formats -p idt3-runtime -p idt3-server --all-targets`:
+    0 warnings (one collapsible `if` fixed during the slice).
+  - `cargo fmt --all -- --check`: pass.
+  - `python3 tools/check-rust-guardrails.py source`: ok (340 seams, 88
+    retired).
+  - `python3 tools/check-review-triggers.py --range d18890d --c-ref engine/code/server/sv_client.c --c-ref engine/code/server/sv_main.c`:
+    nothing flagged (0 of 7 function names match C).
+  - `./tools/sanity.py` (full): clean, all ten checks pass.
+  - `binder/`: `cargo check --locked --target wasm32-unknown-emscripten`:
+    ok. The one warning is the pre-existing `SEAM_COUNT`. `Cargo.lock`
+    unchanged.
+  - Mutation probe (`lobby` tests, each reverted): draw order swapped, 1
+    failure; `answered` dropped on the plain path, 1 failure; loopback not
+    skipping the challenge, 3 failures; `connect` charging the outbound
+    bucket, 1 failure. After restoring: 40 pass.
+  - Not run: `build.sh`, the artifact guard, smoke, the corpus, and the
+    `--negative-test` checks. No check is named for M2.1b, and the product
+    is unchanged (B0 only).
+- **Seam delta**: 74 → 74 (no binder change).
+- **Surprises**:
+  - The stock server decompresses any packet whose bytes 4 to 10 read
+    `connect`. A plain-text `connect "…"` is therefore read as garbage, and
+    the tests build squeezed datagrams (`connect_with`), as clients send them.
+  - The Huffman sender cuts its output off when the compressed bits exceed
+    the input (`Huff_transmit`'s limit, which `packet::pack` mirrors). A
+    short, high-entropy userinfo (about 30 bytes) therefore decodes wrong,
+    in C too. `pack`/`unpack` round-trip exactly for a realistic userinfo of
+    100 or more bytes. The connect tests carry a filler key (`FILLER`) for
+    this. Not a netcode defect.
+  - `Cmd_Argv` returns `""` and never NULL, so the stock `if (!r)` branches
+    of `SV_AuthorizeIpPacket` never run. `unknown` and `failed` both print
+    `print\n<reason>\n`, and an absent reason gives `print\n\n`. Implemented
+    as C does.
+  - The authorize path prints `Couldn't resolve …`, `authorize server timed
+    out` and `sending getIpAuthorize for …` in the caller, as §2.6 says. So a
+    `getchallenge` that needs the authorize server has only the `SV packet`
+    line in its `Answer::console`.
+  - Complaints are printed per in-use seat that has the sender's kind and a
+    kind with no network. Seats of other kinds draw none (route's rule).
+- **Next**: M2.2 [F] (`connectionless` check), on this slice's last commit.
