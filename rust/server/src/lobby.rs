@@ -36,13 +36,15 @@ use formats::words::Tokens;
 use netcode::info;
 use netcode::{Framing, Reader, TextEnd, packet};
 
-use crate::bans::{Address, Ban, Family, is_banned};
+use crate::banfile;
+use crate::bans::{Address, Ban, BanVerdict, Family, is_banned, judge, lifted, nth, swept};
 use crate::challenges::{Admission, Challenges, Peer, PingLimits, kind as peer_kind};
 use crate::flood::{Asker, AskerFamily, Bucket, FloodBook};
 use crate::listing::{self, Sitter};
 use crate::orders::atoi;
 use crate::rcon::{Rcon, RemoteConsole};
 use crate::route::{self, Occupancy, Question, Route};
+use crate::seats::{Named, by_number};
 
 /// `MAX_MSGLEN`: the receive buffer's size, which bounds what a squeezed
 /// packet decodes to.
@@ -70,6 +72,19 @@ pub struct Lobby {
     outbound: Bucket,
     challenges: Challenges,
     rcon: RemoteConsole,
+    /// C's `serverBans`: the slots, and the live count. Slots past `live`
+    /// keep what they held (C does not clear them), which a rehash line whose
+    /// address does not read inherits (M2.4 D1).
+    bans: Vec<BanSlot>,
+    live: usize,
+}
+
+/// One slot of the ban list: the entry, and the text its address spells as
+/// (`NET_AdrToString`; empty for an address that did not read).
+#[derive(Clone, Debug)]
+struct BanSlot {
+    ban: Ban,
+    text: Vec<u8>,
 }
 
 impl Default for Lobby {
@@ -237,6 +252,8 @@ impl Lobby {
             outbound: Bucket::default(),
             challenges: Challenges::new(),
             rcon: RemoteConsole::new(),
+            bans: Vec::new(),
+            live: 0,
         }
     }
 
@@ -878,8 +895,50 @@ impl Lobby {
         facts: &BanFacts<'_>,
         resolve: &mut impl FnMut(&[u8]) -> Option<Spelled>,
     ) -> Bans {
-        let _ = (order, argv, facts, resolve);
-        todo!("M2.4: the operator ban commands")
+        let mut console = Vec::new();
+        match order {
+            BanOrder::Rehash => {
+                // SV_RehashBans_f clears the list first and never reads the
+                // server's running state (D2).
+                self.live = 0;
+                let file = facts.ban_file.then_some(BanFile::Read);
+                return Bans { console, file };
+            }
+            _ if !facts.running => {
+                console.push(Line::note(b"Server is not running.\n".to_vec()));
+                return Bans {
+                    console,
+                    file: None,
+                };
+            }
+            BanOrder::List => {
+                let entries: Vec<(bool, &[u8], i32)> = self.bans[..self.live]
+                    .iter()
+                    .map(|slot| (slot.ban.exception, slot.text.as_slice(), slot.ban.subnet))
+                    .collect();
+                console.extend(banfile::listing(&entries).into_iter().map(Line::note));
+                return Bans {
+                    console,
+                    file: None,
+                };
+            }
+            _ => {}
+        }
+        // Whether the command reached SV_WriteBans.
+        let wrote = match order {
+            BanOrder::Flush => {
+                self.live = 0;
+                console.push(Line::note(
+                    b"All bans and exceptions have been deleted.\n".to_vec(),
+                ));
+                true
+            }
+            BanOrder::Add { exception } => self.add(exception, argv, facts, resolve, &mut console),
+            BanOrder::Delete { exception } => self.delete(exception, argv, resolve, &mut console),
+            BanOrder::Rehash | BanOrder::List => false,
+        };
+        let file = (wrote && facts.ban_file).then(|| BanFile::Write(self.file_text()));
+        Bans { console, file }
     }
 
     /// The second half of `rehashbans`: the ban file's bytes, as
@@ -893,9 +952,370 @@ impl Lobby {
     /// Rust spells it as the empty string in `listbans`, the saved file and
     /// `bandel`'s "Deleting" line (M2.4 D1, an accepted divergence).
     pub fn read_bans(&mut self, text: &[u8], resolve: &mut impl FnMut(&[u8]) -> Option<Spelled>) {
-        let _ = (text, resolve);
-        todo!("M2.4: SV_RehashBans_f after the read")
+        // SV_RehashBans_f's loop: a line whose address reads takes the slot
+        // and repairs its subnet by family; one that does not keeps the
+        // slot's exception flag and subnet (zero if never written) with an
+        // address that is NA_BAD, which never matches and spells as "".
+        let saved = banfile::read_saved_bans(text);
+        for (index, line) in saved.iter().enumerate() {
+            let slot = match resolve(&text[line.address.clone()]) {
+                Some(spelled) => BanSlot {
+                    ban: Ban {
+                        address: spelled.address,
+                        subnet: banfile::saved_subnet(spelled.address.family, line.subnet),
+                        exception: line.exception,
+                    },
+                    text: spelled.text,
+                },
+                None => {
+                    let (exception, subnet) = self
+                        .bans
+                        .get(index)
+                        .map_or((false, 0), |old| (old.ban.exception, old.ban.subnet));
+                    BanSlot {
+                        ban: Ban {
+                            address: Address {
+                                family: Family::Other,
+                                bytes: [0; 16],
+                            },
+                            subnet,
+                            exception,
+                        },
+                        text: Vec::new(),
+                    }
+                }
+            };
+            self.store(index, slot);
+        }
+        self.live = saved.len();
     }
+}
+
+/// The ban commands' steps, each as its C function runs them.
+impl Lobby {
+    /// `SV_AddBanToList`. Returns whether it reached `SV_WriteBans`.
+    fn add(
+        &mut self,
+        exception: bool,
+        argv: &[&[u8]],
+        facts: &BanFacts<'_>,
+        resolve: &mut impl FnMut(&[u8]) -> Option<Spelled>,
+        console: &mut Vec<Line>,
+    ) -> bool {
+        let name = argv.first().copied().unwrap_or(b"");
+        if !(2..=3).contains(&argv.len()) {
+            console.push(Line::note(join(&[
+                b"Usage: ",
+                name,
+                b" (ip[/subnet] | clientnum [subnet])\n",
+            ])));
+            return false;
+        }
+        if self.live >= BAN_LIMIT {
+            console.push(Line::note(
+                b"Error: Maximum number of bans/exceptions exceeded.\n".to_vec(),
+            ));
+            return false;
+        }
+        let banstring = argv[1];
+        let (spelled, mask) = if is_address(banstring) {
+            match parse_cidr(banstring, resolve, console) {
+                Some(found) => found,
+                None => return false,
+            }
+        } else {
+            let Some(seat) = seat_by_number(argv[1], facts, console) else {
+                console.push(Line::note(join(&[
+                    b"Error: Playernum ",
+                    banstring,
+                    b" does not exist.\n",
+                ])));
+                return false;
+            };
+            let mask = match (argv.get(2), seat.address.family) {
+                (Some(text), Family::V4) => clamp(atoi(text), 1..=32, 32),
+                (Some(text), _) => clamp(atoi(text), 1..=128, 128),
+                (None, Family::V6) => 128,
+                (None, _) => 32,
+            };
+            (
+                Spelled {
+                    address: seat.address,
+                    text: seat.text.to_vec(),
+                },
+                mask,
+            )
+        };
+        if !matches!(spelled.address.family, Family::V4 | Family::V6) {
+            console.push(Line::note(
+                b"Error: Can ban players connected via the internet only.\n".to_vec(),
+            ));
+            return false;
+        }
+
+        let new = Ban {
+            address: spelled.address,
+            subnet: mask,
+            exception,
+        };
+        let text = spelled.text;
+        let kind =
+            |exception: bool| -> &'static [u8] { if exception { b"exception" } else { b"ban" } };
+        let title =
+            |exception: bool| -> &'static [u8] { if exception { b"Exception" } else { b"Ban" } };
+        match judge(&self.live_bans(), &new) {
+            BanVerdict::Covered(at) => {
+                let old = &self.bans[at];
+                console.push(Line::note(join(&[
+                    b"Error: ",
+                    title(old.ban.exception),
+                    b" ",
+                    &old.text,
+                    b"/",
+                    &num(old.ban.subnet),
+                    b" supersedes ",
+                    kind(exception),
+                    b" ",
+                    &text,
+                    b"/",
+                    &num(mask),
+                    b"\n",
+                ])));
+                return false;
+            }
+            BanVerdict::Covers(at) => {
+                let old = &self.bans[at];
+                console.push(Line::note(join(&[
+                    b"Error: ",
+                    title(exception),
+                    b" ",
+                    &text,
+                    b"/",
+                    &num(mask),
+                    b" supersedes already existing ",
+                    kind(old.ban.exception),
+                    b" ",
+                    &old.text,
+                    b"/",
+                    &num(old.ban.subnet),
+                    b"\n",
+                ])));
+                return false;
+            }
+            BanVerdict::Accepted => {}
+        }
+
+        // The superseded entries go, in order, as the reference's while loop
+        // removes them (not the product arm's reverse loop: the slots past the
+        // count are C's, and they are what a later rehash inherits).
+        let mut index = 0;
+        while index < self.live {
+            if swept(&self.bans[index].ban, &new) {
+                self.remove(index);
+            } else {
+                index += 1;
+            }
+        }
+        self.store(
+            self.live,
+            BanSlot {
+                ban: new,
+                text: text.clone(),
+            },
+        );
+        self.live += 1;
+        // "Added %s: %s/%d" with `ban exception` or `ban`
+        let added: &[u8] = if exception { b"ban exception" } else { b"ban" };
+        console.push(Line::note(join(&[
+            b"Added ",
+            added,
+            b": ",
+            &text,
+            b"/",
+            &num(mask),
+            b"\n",
+        ])));
+        true
+    }
+
+    /// `SV_DelBanFromList`. Returns whether it reached `SV_WriteBans`.
+    fn delete(
+        &mut self,
+        exception: bool,
+        argv: &[&[u8]],
+        resolve: &mut impl FnMut(&[u8]) -> Option<Spelled>,
+        console: &mut Vec<Line>,
+    ) -> bool {
+        let name = argv.first().copied().unwrap_or(b"");
+        if argv.len() != 2 {
+            console.push(Line::note(join(&[
+                b"Usage: ",
+                name,
+                b" (ip[/subnet] | num)\n",
+            ])));
+            return false;
+        }
+        let banstring = argv[1];
+        let kind: &[u8] = if exception { b"exception" } else { b"ban" };
+        if is_address(banstring) {
+            let Some((spelled, mask)) = parse_cidr(banstring, resolve, console) else {
+                return false;
+            };
+            let mut index = 0;
+            while index < self.live {
+                let old = self.bans[index].ban;
+                if lifted(&old, &spelled.address, mask, exception) {
+                    console.push(Line::note(join(&[
+                        b"Deleting ",
+                        kind,
+                        b" ",
+                        &self.bans[index].text,
+                        b"/",
+                        &num(old.subnet),
+                        b"\n",
+                    ])));
+                    self.remove(index);
+                } else {
+                    index += 1;
+                }
+            }
+        } else {
+            let todel = atoi(banstring);
+            if todel < 1 || todel > self.live as i32 {
+                console.push(Line::note(b"Error: Invalid ban number given\n".to_vec()));
+                return false;
+            }
+            if let Some(index) = nth(&self.live_bans(), exception, todel) {
+                console.push(Line::note(join(&[
+                    b"Deleting ",
+                    kind,
+                    b" ",
+                    &self.bans[index].text,
+                    b"/",
+                    &num(self.bans[index].ban.subnet),
+                    b"\n",
+                ])));
+                self.remove(index);
+            }
+        }
+        true
+    }
+
+    /// The entries in use, in order.
+    fn live_bans(&self) -> Vec<Ban> {
+        self.bans[..self.live].iter().map(|slot| slot.ban).collect()
+    }
+
+    /// `SV_WriteBans`: one saved line per entry in use.
+    fn file_text(&self) -> Vec<u8> {
+        self.bans[..self.live]
+            .iter()
+            .flat_map(|slot| {
+                banfile::write_saved_ban(i32::from(slot.ban.exception), &slot.text, slot.ban.subnet)
+            })
+            .collect()
+    }
+
+    /// Writes slot `index`, which is the next one past the list or inside it.
+    fn store(&mut self, index: usize, slot: BanSlot) {
+        if index < self.bans.len() {
+            self.bans[index] = slot;
+        } else {
+            self.bans.push(slot);
+        }
+    }
+
+    /// `SV_DelBanEntryFromList`: the entries after `index` move down over it
+    /// (memmove), so the slot past the count keeps its old contents.
+    fn remove(&mut self, index: usize) {
+        let last = self.live - 1;
+        if index < last {
+            self.bans[index..=last].rotate_left(1);
+            // The rotation put the old last entry one slot down; memmove
+            // leaves the last slot holding it.
+            self.bans[last] = self.bans[last - 1].clone();
+        }
+        self.live = last;
+    }
+}
+
+/// Whether a ban command's argument is an address rather than a number
+/// (`strchr(banstring, '.') || strchr(banstring, ':')`).
+fn is_address(text: &[u8]) -> bool {
+    text.iter().any(|&c| c == b'.' || c == b':')
+}
+
+/// `SV_ParseCIDRNotation`: the text before the first `/` is resolved (and
+/// printed with `Error: Invalid address` when it does not resolve, which
+/// cuts it there, D note); the subnet is `atoi` of the rest, repaired by
+/// the address's family.
+fn parse_cidr(
+    text: &[u8],
+    resolve: &mut impl FnMut(&[u8]) -> Option<Spelled>,
+    console: &mut Vec<Line>,
+) -> Option<(Spelled, i32)> {
+    let (head, suffix) = match text.iter().position(|&c| c == b'/') {
+        Some(at) => (&text[..at], Some(&text[at + 1..])),
+        None => (text, None),
+    };
+    let Some(spelled) = resolve(head) else {
+        console.push(Line::note(join(&[b"Error: Invalid address ", head, b"\n"])));
+        return None;
+    };
+    let mask = match (suffix, spelled.address.family) {
+        (Some(rest), Family::V4) => clamp(atoi(rest), 1..=32, 32),
+        (Some(rest), _) => clamp(atoi(rest), 1..=128, 128),
+        (None, Family::V4) => 32,
+        (None, _) => 128,
+    };
+    Some((spelled, mask))
+}
+
+/// The seat a `clientnum` names (`SV_GetPlayerByNum`, the reference arm's
+/// messages), or `None` after printing why.
+fn seat_by_number<'s, 'a>(
+    text: &[u8],
+    facts: &'s BanFacts<'a>,
+    console: &mut Vec<Line>,
+) -> Option<&'s BanSeat<'a>> {
+    let occupied: Vec<bool> = facts.seats.iter().map(|seat| seat.in_use).collect();
+    match by_number(text, &occupied) {
+        Named::Taken(seat) => Some(&facts.seats[seat]),
+        Named::NotANumber => {
+            console.push(Line::note(join(&[b"Bad slot number: ", text, b"\n"])));
+            None
+        }
+        Named::OutOfRange(number) => {
+            console.push(Line::note(join(&[
+                b"Bad client slot: ",
+                &num(number),
+                b"\n",
+            ])));
+            None
+        }
+        Named::Empty(number) => {
+            console.push(Line::note(join(&[
+                b"Client ",
+                &num(number),
+                b" is not active\n",
+            ])));
+            None
+        }
+    }
+}
+
+/// `value` if it is in `range`, else `fallback`.
+fn clamp(value: i32, range: core::ops::RangeInclusive<i32>, fallback: i32) -> i32 {
+    if range.contains(&value) {
+        value
+    } else {
+        fallback
+    }
+}
+
+/// A number as the console prints it (`%d`).
+fn num(value: i32) -> Vec<u8> {
+    format!("{value}").into_bytes()
 }
 
 /// The answer a browser request is given: its console notes, then the reply.
@@ -2375,57 +2795,525 @@ mod tests {
         );
     }
 
+    /// The host's `NET_StringToAdr` for the ban tests' addresses.
+    fn resolve_ban(text: &[u8]) -> Option<Spelled> {
+        let (address, spelled) = match text {
+            b"10.0.0.0" => (ban_v4(10, 0, 0, 0), "10.0.0.0"),
+            b"10.0.0.1" => (ban_v4(10, 0, 0, 1), "10.0.0.1"),
+            b"10.1.0.0" => (ban_v4(10, 1, 0, 0), "10.1.0.0"),
+            b"10.1.2.3" => (ban_v4(10, 1, 2, 3), "10.1.2.3"),
+            b"10.9.0.0" => (ban_v4(10, 9, 0, 0), "10.9.0.0"),
+            b"192.168.1.1" => (ban_v4(192, 168, 1, 1), "192.168.1.1"),
+            b"localhost" => (
+                Address {
+                    family: Family::Loopback,
+                    bytes: [0; 16],
+                },
+                "loopback",
+            ),
+            _ => return None,
+        };
+        Some(Spelled {
+            address,
+            text: spelled.as_bytes().to_vec(),
+        })
+    }
+
+    fn ban_v4(a: u8, b: u8, c: u8, d: u8) -> Address {
+        let mut bytes = [0; 16];
+        bytes[..4].copy_from_slice(&[a, b, c, d]);
+        Address {
+            family: Family::V4,
+            bytes,
+        }
+    }
+
+    fn ban_facts<'a>(running: bool, ban_file: bool, seats: &'a [BanSeat<'a>]) -> BanFacts<'a> {
+        BanFacts {
+            running,
+            ban_file,
+            seats,
+        }
+    }
+
+    /// Runs one command line (`Cmd_Argv` split on spaces).
+    fn ban_command(lobby: &mut Lobby, order: BanOrder, line: &str, facts: &BanFacts<'_>) -> Bans {
+        let argv: Vec<&[u8]> = line.split(' ').map(str::as_bytes).collect();
+        lobby.bans(order, &argv, facts, &mut resolve_ban)
+    }
+
+    fn ban_read(lobby: &mut Lobby, text: &[u8]) {
+        lobby.read_bans(text, &mut resolve_ban);
+    }
+
+    /// What `listbans` prints now.
+    fn ban_listing(lobby: &mut Lobby) -> Vec<Line> {
+        let facts = ban_facts(true, true, &[]);
+        ban_command(lobby, BanOrder::List, "listbans", &facts).console
+    }
+
+    fn ban_write(text: &[u8]) -> Option<BanFile> {
+        Some(BanFile::Write(text.to_vec()))
+    }
+
     #[test]
-    #[ignore = "M2.4: scaffold, not written yet"]
     fn rehash_asks_for_the_file_and_reads_it_back_keeping_stale_slots() {
-        todo!("M2.4")
+        let mut lobby = Lobby::new();
+        let facts = ban_facts(true, true, &[]);
+        assert_eq!(
+            ban_command(&mut lobby, BanOrder::Rehash, "rehashbans", &facts),
+            Bans {
+                console: vec![],
+                file: Some(BanFile::Read),
+            }
+        );
+        ban_read(
+            &mut lobby,
+            b"0 10.0.0.0 8\n1 10.1.2.3 16\n0 nonsense.host 9\n",
+        );
+        assert_eq!(
+            ban_listing(&mut lobby),
+            [
+                note(b"Ban #1: 10.0.0.0/8\n"),
+                note(b"Ban #2: /0\n"),
+                note(b"Except #1: 10.1.2.3/16\n"),
+            ]
+        );
+        // A line that does not read keeps slot 0's subnet (8) and kind (ban).
+        ban_read(&mut lobby, b"0 nonsense.host 24\n");
+        assert_eq!(ban_listing(&mut lobby), [note(b"Ban #1: /8\n")]);
+        assert_eq!(
+            ban_command(&mut lobby, BanOrder::Flush, "flushbans", &facts),
+            Bans {
+                console: vec![note(b"All bans and exceptions have been deleted.\n")],
+                file: ban_write(b""),
+            }
+        );
+        // Flushing keeps the slots; slot 0 still gives the subnet, whatever kind is written.
+        ban_read(&mut lobby, b"1 nonsense.host 32\n");
+        assert_eq!(ban_listing(&mut lobby), [note(b"Ban #1: /8\n")]);
     }
 
     #[test]
-    #[ignore = "M2.4: scaffold, not written yet"]
     fn listbans_numbers_bans_and_exceptions_apart() {
-        todo!("M2.4")
+        let mut lobby = Lobby::new();
+        ban_read(&mut lobby, b"0 10.0.0.0 8\n1 10.1.2.3 16\n0 10.1.0.0 16\n");
+        assert_eq!(
+            ban_listing(&mut lobby),
+            [
+                note(b"Ban #1: 10.0.0.0/8\n"),
+                note(b"Ban #2: 10.1.0.0/16\n"),
+                note(b"Except #1: 10.1.2.3/16\n"),
+            ]
+        );
     }
 
     #[test]
-    #[ignore = "M2.4: scaffold, not written yet"]
     fn banaddr_judges_supersedes_sweeps_and_writes_the_file() {
-        todo!("M2.4")
+        let facts = ban_facts(true, true, &[]);
+        let mut lobby = Lobby::new();
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr 10.0.0.0/8",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Added ban: 10.0.0.0/8\n")],
+                file: ban_write(b"0 10.0.0.0 8\n"),
+            }
+        );
+        // A wider ban already covers this one: refused, nothing written.
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr 10.1.0.0/16",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Error: Ban 10.0.0.0/8 supersedes ban 10.1.0.0/16\n")],
+                file: None,
+            }
+        );
+        // An exception under the ban is fine.
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: true },
+                "exceptaddr 10.1.0.0/16",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Added ban exception: 10.1.0.0/16\n")],
+                file: ban_write(b"0 10.0.0.0 8\n1 10.1.0.0 16\n"),
+            }
+        );
+        // The same exception again is refused against the exception.
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: true },
+                "exceptaddr 10.1.0.0/16",
+                &facts
+            ),
+            Bans {
+                console: vec![note(
+                    b"Error: Exception 10.1.0.0/16 supersedes exception 10.1.0.0/16\n"
+                )],
+                file: None,
+            }
+        );
+        // A bad name cuts the text at the slash.
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr nonsense.host/8",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Error: Invalid address nonsense.host\n")],
+                file: None,
+            }
+        );
+
+        // A narrower ban that a wider one covers goes (the sweep).
+        let mut lobby = Lobby::new();
+        ban_command(
+            &mut lobby,
+            BanOrder::Add { exception: false },
+            "banaddr 10.1.2.3/32",
+            &facts,
+        );
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr 10.0.0.0/8",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Added ban: 10.0.0.0/8\n")],
+                file: ban_write(b"0 10.0.0.0 8\n"),
+            }
+        );
+
+        // A subnet out of range is the whole address.
+        let mut lobby = Lobby::new();
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr 10.9.0.0/99",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Added ban: 10.9.0.0/32\n")],
+                file: ban_write(b"0 10.9.0.0 32\n"),
+            }
+        );
     }
 
     #[test]
-    #[ignore = "M2.4: scaffold, not written yet"]
     fn banaddr_by_client_number_uses_the_seat_address() {
-        todo!("M2.4")
+        let none = Address {
+            family: Family::Other,
+            bytes: [0; 16],
+        };
+        let seats = [
+            BanSeat {
+                in_use: true,
+                address: ban_v4(10, 0, 0, 1),
+                text: b"10.0.0.1",
+            },
+            BanSeat {
+                in_use: false,
+                address: none,
+                text: b"",
+            },
+            BanSeat {
+                in_use: true,
+                address: none,
+                text: b"bot",
+            },
+            BanSeat {
+                in_use: true,
+                address: Address {
+                    family: Family::Loopback,
+                    bytes: [0; 16],
+                },
+                text: b"loopback",
+            },
+        ];
+        let facts = ban_facts(true, true, &seats);
+        let mut lobby = Lobby::new();
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr 0",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Added ban: 10.0.0.1/32\n")],
+                file: ban_write(b"0 10.0.0.1 32\n"),
+            }
+        );
+        let notes = |texts: &[&[u8]]| texts.iter().map(|text| note(text)).collect::<Vec<Line>>();
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr 1",
+                &facts
+            )
+            .console,
+            notes(&[
+                b"Client 1 is not active\n",
+                b"Error: Playernum 1 does not exist.\n"
+            ])
+        );
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr 9",
+                &facts
+            )
+            .console,
+            notes(&[
+                b"Bad client slot: 9\n",
+                b"Error: Playernum 9 does not exist.\n"
+            ])
+        );
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr x",
+                &facts
+            )
+            .console,
+            notes(&[
+                b"Bad slot number: x\n",
+                b"Error: Playernum x does not exist.\n"
+            ])
+        );
+        for line in ["banaddr 2", "banaddr 3 8"] {
+            assert_eq!(
+                ban_command(&mut lobby, BanOrder::Add { exception: false }, line, &facts).console,
+                notes(&[b"Error: Can ban players connected via the internet only.\n"])
+            );
+        }
+        // The list is judged with the seat's address and the mask given.
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr 0 99",
+                &facts
+            )
+            .console,
+            notes(&[b"Error: Ban 10.0.0.1/32 supersedes ban 10.0.0.1/32\n"])
+        );
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr 0 8",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Added ban: 10.0.0.1/8\n")],
+                file: ban_write(b"0 10.0.0.1 8\n"),
+            }
+        );
     }
 
     #[test]
-    #[ignore = "M2.4: scaffold, not written yet"]
     fn bandel_by_address_and_by_number() {
-        todo!("M2.4")
+        let facts = ban_facts(true, true, &[]);
+        let mut lobby = Lobby::new();
+        ban_read(
+            &mut lobby,
+            b"0 10.0.0.0 8\n0 10.1.0.0 16\n1 10.1.2.3 24\n0 192.168.1.1 32\n",
+        );
+        // By address: the ban at /16 and the ones inside it are lifted, the wider one stays.
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Delete { exception: false },
+                "bandel 10.1.0.0/16",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Deleting ban 10.1.0.0/16\n")],
+                file: ban_write(b"0 10.0.0.0 8\n1 10.1.2.3 24\n0 192.168.1.1 32\n"),
+            }
+        );
+        // By number: bans are counted on their own (bans 1 and 2 are 10.0.0.0 and 192.168.1.1).
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Delete { exception: false },
+                "bandel 2",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Deleting ban 192.168.1.1/32\n")],
+                file: ban_write(b"0 10.0.0.0 8\n1 10.1.2.3 24\n"),
+            }
+        );
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Delete { exception: true },
+                "exceptdel 1",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Deleting exception 10.1.2.3/24\n")],
+                file: ban_write(b"0 10.0.0.0 8\n"),
+            }
+        );
+        // Past the count of all entries: refused, nothing written.
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Delete { exception: false },
+                "bandel 5",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Error: Invalid ban number given\n")],
+                file: None,
+            }
+        );
+        // An address that is not listed deletes nothing, and the file is still saved.
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Delete { exception: false },
+                "bandel 10.1.2.3/32",
+                &facts
+            ),
+            Bans {
+                console: vec![],
+                file: ban_write(b"0 10.0.0.0 8\n"),
+            }
+        );
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Delete { exception: false },
+                "bandel",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Usage: bandel (ip[/subnet] | num)\n")],
+                file: None,
+            }
+        );
     }
 
     #[test]
-    #[ignore = "M2.4: scaffold, not written yet"]
     fn flushbans_empties_the_list_and_the_file() {
-        todo!("M2.4")
+        let facts = ban_facts(true, true, &[]);
+        let mut lobby = Lobby::new();
+        ban_read(&mut lobby, b"0 10.0.0.0 8\n1 10.1.2.3 16\n");
+        assert_eq!(
+            ban_command(&mut lobby, BanOrder::Flush, "flushbans", &facts),
+            Bans {
+                console: vec![note(b"All bans and exceptions have been deleted.\n")],
+                file: ban_write(b""),
+            }
+        );
+        assert!(ban_listing(&mut lobby).is_empty());
+        // No ban file set: nothing is written.
+        let unset = ban_facts(true, false, &[]);
+        assert_eq!(
+            ban_command(&mut lobby, BanOrder::Flush, "flushbans", &unset).file,
+            None
+        );
     }
 
     /// D2: `Rehash` with `running: false` still clears the count and asks
     /// for the file.
     #[test]
-    #[ignore = "M2.4: scaffold, not written yet"]
     fn every_order_but_rehash_refuses_when_the_server_is_not_running() {
-        todo!("M2.4")
+        let mut lobby = Lobby::new();
+        ban_read(&mut lobby, b"0 10.0.0.0 8\n");
+        let stopped = ban_facts(false, true, &[]);
+        for (order, line) in [
+            (BanOrder::List, "listbans"),
+            (BanOrder::Add { exception: false }, "banaddr 10.9.0.0/16"),
+            (BanOrder::Add { exception: true }, "exceptaddr 10.9.0.0/16"),
+            (BanOrder::Delete { exception: false }, "bandel 10.0.0.0/8"),
+            (BanOrder::Delete { exception: true }, "exceptdel 1"),
+            (BanOrder::Flush, "flushbans"),
+        ] {
+            assert_eq!(
+                ban_command(&mut lobby, order, line, &stopped),
+                Bans {
+                    console: vec![note(b"Server is not running.\n")],
+                    file: None,
+                },
+                "{line}"
+            );
+        }
+        assert_eq!(
+            ban_command(&mut lobby, BanOrder::Rehash, "rehashbans", &stopped),
+            Bans {
+                console: vec![],
+                file: Some(BanFile::Read),
+            }
+        );
+        // The count was cleared even though the server is not running.
+        assert!(ban_listing(&mut lobby).is_empty());
     }
 
     /// D1: an unreadable line keeps its slot (old exception flag and
     /// subnet, `Family::Other`, counted, never matching a connect), and
     /// `listbans`, the saved file and `bandel <num>` spell it as `""`.
     #[test]
-    #[ignore = "M2.4: scaffold, not written yet"]
     fn an_unreadable_rehash_line_keeps_the_slot_and_spells_it_empty() {
-        todo!("M2.4")
+        let facts = ban_facts(true, true, &[]);
+        let mut lobby = Lobby::new();
+        ban_read(&mut lobby, b"0 10.0.0.0 8\n1 10.1.2.3 16\n");
+        // Slot 0 is unreadable: it keeps the ban at /8. Slot 1 is a ban now.
+        ban_read(&mut lobby, b"1 nonsense.host 24\n0 10.1.0.0 16\n");
+        assert_eq!(
+            ban_listing(&mut lobby),
+            [note(b"Ban #1: /8\n"), note(b"Ban #2: 10.1.0.0/16\n")]
+        );
+        // The saved file spells the unreadable slot as an empty address.
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Add { exception: false },
+                "banaddr 10.0.0.0/8",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Added ban: 10.0.0.0/8\n")],
+                file: ban_write(b"0  8\n0 10.0.0.0 8\n"),
+            }
+        );
+        // `bandel 1` names the unreadable slot, spelled as "".
+        assert_eq!(
+            ban_command(
+                &mut lobby,
+                BanOrder::Delete { exception: false },
+                "bandel 1",
+                &facts
+            ),
+            Bans {
+                console: vec![note(b"Deleting ban /8\n")],
+                file: ban_write(b"0 10.0.0.0 8\n"),
+            }
+        );
     }
 
     /// M2.4b (`Facts::bans` stays through M2.4a).
