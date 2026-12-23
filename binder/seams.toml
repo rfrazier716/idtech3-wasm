@@ -2122,6 +2122,7 @@ direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_extramath.c (FloatToHalf, declared in tr_extramath.h)"]
 pointers = []
 removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-03-01"
 
 [[seam]]
 symbol = "idt3_rs_half_to_float"
@@ -2129,3 +2130,4 @@ direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_extramath.c (HalfToFloat, declared in tr_extramath.h)"]
 pointers = []
 removed_by = "6 Renderer, single cutover"
+unlinked_until = "2027-03-01"
