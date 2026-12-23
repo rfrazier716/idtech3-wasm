@@ -34,6 +34,7 @@ mod message;
 mod motion;
 mod noise;
 mod order;
+mod outbox;
 mod overbright;
 mod patch;
 mod placement;

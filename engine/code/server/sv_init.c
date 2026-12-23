@@ -374,6 +374,9 @@ static void SV_Startup( void ) {
 	SV_BoundMaxClients( 1 );
 
 	svs.clients = Z_Malloc (sizeof(client_t) * sv_maxclients->integer );
+#ifndef IDT3_C_OUTBOX
+	idt3_rs_sv_outbox_clear( SV_Outbox(), -1 ); // idtech3-wasm: a zeroed array keeps no command
+#endif
 	if ( com_dedicated->integer ) {
 		svs.numSnapshotEntities = sv_maxclients->integer * PACKET_BACKUP * MAX_SNAPSHOT_ENTITIES;
 	} else {
@@ -447,6 +450,14 @@ void SV_ChangeMaxClients( void ) {
 			svs.clients[i] = oldClients[i];
 		}
 	}
+#ifndef IDT3_C_OUTBOX
+	// idtech3-wasm: a seat not carried over above is zeroed and keeps no command
+	for ( i = 0 ; i < MAX_CLIENTS ; i++ ) {
+		if ( i >= count || oldClients[i].state < CS_CONNECTED ) {
+			idt3_rs_sv_outbox_clear( SV_Outbox(), i );
+		}
+	}
+#endif
 
 	// free the old clients on the hunk
 	Hunk_FreeTempMemory( oldClients );

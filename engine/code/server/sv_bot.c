@@ -586,12 +586,26 @@ int SV_BotGetConsoleMessage( int client, char *buf, int size )
 	cl->reliableAcknowledge++;
 	index = cl->reliableAcknowledge & ( MAX_RELIABLE_COMMANDS - 1 );
 
+#ifdef IDT3_C_OUTBOX // idtech3-wasm: reference only
 	if ( !cl->reliableCommands[index][0] ) {
 		return qfalse;
 	}
 
 	Q_strncpyz( buf, cl->reliableCommands[index], size );
 	return qtrue;
+#else // idtech3-wasm: the texts are rust/server's; an empty one leaves buf untouched, as above
+	{
+		char text[MAX_STRING_CHARS];
+
+		(void)index;
+		SV_ReliableCommand( cl, cl->reliableAcknowledge, text, sizeof( text ) );
+		if ( !text[0] ) {
+			return qfalse;
+		}
+		Q_strncpyz( buf, text, size );
+		return qtrue;
+	}
+#endif
 }
 
 #if 0

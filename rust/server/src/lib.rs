@@ -13,7 +13,9 @@
 //! are read, whether the client may be moved, which of them run) and the
 //! tick schedule (how long a tick is, how many a frame runs, what holds
 //! them back, how long until the next) and the client settings (what a
-//! userinfo means to the server, what it writes back into it).
+//! userinfo means to the server, what it writes back into it) and the
+//! reliable server commands (which a client is given, when they cost it its
+//! seat, what each sequence number reads back).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -26,6 +28,7 @@ mod intake;
 mod link;
 mod liveness;
 mod moves;
+mod outbox;
 mod pacing;
 mod report;
 mod schedule;
@@ -55,6 +58,8 @@ pub use link::{
 pub use liveness::{NO_PING, Occupant, PATIENCE, Round, Seat, Silence, Verdict, ping};
 
 pub use moves::{Gate, MOST_MOVES, Standing as Mover, count_is_believable, due};
+
+pub use outbox::{KEPT_LENGTH, Outbox, Posted, Stream};
 
 pub use schedule::{
     CLOCK_LIMIT, Clocks, FALLBACK_FPS, Hold, Pace, RING_LIMIT, Run, Tick, spend, wait as tick_wait,

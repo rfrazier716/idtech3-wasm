@@ -539,6 +539,9 @@ gotnewcl:
 	// this is the only place a client_t is ever initialized
 	*newcl = temp;
 	clientNum = newcl - svs.clients;
+#ifndef IDT3_C_OUTBOX
+	idt3_rs_sv_outbox_clear( SV_Outbox(), clientNum ); // idtech3-wasm: the copy above leaves no command kept
+#endif
 #ifndef IDT3_C_BULLETIN
 	SV_SeatConfigstrings( clientNum ); // idtech3-wasm: owed no configstrings, as the memset above leaves csUpdated
 #endif
@@ -1897,6 +1900,9 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 	usercmd_t	nullcmd;
 	usercmd_t	cmds[MAX_PACKET_USERCMDS];
 	usercmd_t	*cmd, *oldcmd;
+#ifndef IDT3_C_OUTBOX
+	char		acked[MAX_STRING_CHARS]; // idtech3-wasm
+#endif
 
 	cl->deltaMessage = delta ? cl->messageAcknowledge : -1;
 
@@ -1909,7 +1915,12 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 
 	key = sv.checksumFeed;
 	key ^= cl->messageAcknowledge;
+#ifdef IDT3_C_OUTBOX // idtech3-wasm: reference only
 	key ^= MSG_HashKey(cl->reliableCommands[ cl->reliableAcknowledge & (MAX_RELIABLE_COMMANDS-1) ], 32);
+#else // idtech3-wasm: the acknowledged command's text is rust/server's
+	SV_ReliableCommand( cl, cl->reliableAcknowledge, acked, sizeof( acked ) );
+	key ^= MSG_HashKey( acked, 32 );
+#endif
 
 	Com_Memset( &nullcmd, 0, sizeof(nullcmd) );
 	oldcmd = &nullcmd;

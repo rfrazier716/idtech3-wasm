@@ -95,6 +95,9 @@ static void SV_Netchan_Decode( client_t *client, msg_t *msg ) {
 	int i, index, srdc, sbit;
 	qboolean soob;
 	byte key, *string;
+#ifndef IDT3_C_OUTBOX
+	char acked[MAX_STRING_CHARS]; // idtech3-wasm
+#endif
 
 	srdc = msg->readcount;
 	sbit = msg->bit;
@@ -110,7 +113,12 @@ static void SV_Netchan_Decode( client_t *client, msg_t *msg ) {
 	msg->bit = sbit;
 	msg->readcount = srdc;
 
+#ifdef IDT3_C_OUTBOX // idtech3-wasm: reference only
 	string = (byte *)client->reliableCommands[ reliableAcknowledge & (MAX_RELIABLE_COMMANDS-1) ];
+#else // idtech3-wasm: the acknowledged command's text is rust/server's
+	SV_ReliableCommand( client, reliableAcknowledge, acked, sizeof( acked ) );
+	string = (byte *)acked;
+#endif
 	index = 0;
 	//
 	key = client->challenge ^ serverId ^ messageAcknowledge;
