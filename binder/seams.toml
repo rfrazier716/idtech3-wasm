@@ -2728,3 +2728,41 @@ pointers = [
   { name = "out", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_ban_is_banned"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_IsBanned)"]
+pointers = [
+  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_ban_judge"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_ccmds.c (SV_AddBanToList)"]
+pointers = [
+  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
+  { name = "gone", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_ban_lift"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_ccmds.c (SV_DelBanFromList)"]
+pointers = [
+  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
+  { name = "gone", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_ban_nth"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_ccmds.c (SV_DelBanFromList)"]
+pointers = [
+  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
+]
+removed_by = "7.1 Server host"

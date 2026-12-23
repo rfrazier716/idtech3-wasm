@@ -54,6 +54,7 @@ mod snapshot;
 mod sphere;
 mod sprite;
 mod stats;
+mod bans;
 mod status;
 mod tangent;
 mod tokens;

@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "server.h"
 #include "sv_harness.h" // idtech3-wasm
+#include "sv_bans.h" // idtech3-wasm
 
 static void SV_CloseDownload( client_t *cl );
 
@@ -420,6 +421,7 @@ Check whether a certain address is banned
 ==================
 */
 
+#ifdef IDT3_C_BANS // idtech3-wasm: reference only
 static qboolean SV_IsBanned(netadr_t *from, qboolean isexception)
 {
 	int index;
@@ -445,6 +447,16 @@ static qboolean SV_IsBanned(netadr_t *from, qboolean isexception)
 	
 	return qfalse;
 }
+#else // idtech3-wasm: the rule is rust/server's (server::is_banned, binder/src/bans.rs)
+static qboolean SV_IsBanned(netadr_t *from, qboolean isexception)
+{
+	idt3_ban_t visitor;
+
+	(void)isexception;	// the exception check is part of the rule
+	SV_BanRecord( from, 0, 0, &visitor );
+	return idt3_rs_sv_ban_is_banned( SV_BanRecords(), serverBansCount, &visitor ) ? qtrue : qfalse;
+}
+#endif
 
 /*
 ==================
