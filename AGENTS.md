@@ -214,3 +214,44 @@ progression order is debt with a named removal slice or cutover;
 prefer deleting seams and completing cutovers over opening new
 slices in nearly-whole systems. Each cutover re-evaluates the
 assembled Rust design and removes binder-only types and modules.
+
+## Steering redesign: big swings (Ryan, 2026-12-23)
+
+Vocabulary, use it exactly. **Contract** is the outside-world surface:
+QVM traps, host/platform calls, file formats, and subsystem interfaces
+that survive as Rust-internal API. Contract is permanent, is not debt,
+and is not counted against us. **Seam** is only the internal scaffolding
+inside a subsystem C still owns: the engine entry point, frame loop, and
+state are C, and C calls out into Rust for decisions. Every seam is debt,
+names the cutover that deletes it, and the end state is zero seams.
+The test: if the engine entry point were Rust tomorrow, would this
+crossing still exist? Yes means contract; no means seam. In
+`binder/seams.toml` each entry carries `kind = "contract"` or
+`kind = "seam"`; the ledger keeps both because both cross the binder
+today, but only seams are debt. Seam count is a reported diagnostic,
+never a gate: Ryan rejected a static seam ratchet/budget on 2026-12-23
+because a guard on the count incentivizes gaming it (mega-seams,
+reclassification) instead of doing ownership moves.
+
+A slice is an **ownership move**: state ownership moves to Rust, the C
+path unlinks, and the carrying seams are deleted in the same diff.
+Decision-helper slices (C keeps state, Rust answers questions) are done.
+Size work at subsystem ownership, biggest swings per commit. Recent loop
+diffs were only about 32% Rust, the rest harness/binder/shim/loop
+scaffolding; that ratio is the failure mode. Verification is corpus by
+default (scenarios are law); a new differential check only when the
+corpus cannot observe the behavior, calling Rust crates natively, never
+binder symbols, with a real expiry. Attempts cannot edit gate code, so
+corpus gaps are operator queue items, not a reason to add a check.
+
+Sequence: renderer cutover (Neon campaign, in flight) first; then
+cvars/commands/console core BEFORE the server cutover; server
+connectionless path; server cutover; client host; botlib; Emscripten
+removal; binder zero. Open Ryan decisions, do not decide in passing:
+botlib full Rust port (about 32k lines C) vs declared C exception, and
+the operator `--allow-gate-changes` pass repointing existing checks off
+binder symbols. Work is shaped by the operator-seeded swing queue in
+`loop/queue.toml`; cost ranking alone can never surface deletions.
+Swing attempts are multi-hour and resumable. Rescue rates were equal
+for Opus (29%) and Sonnet (28%): rescues are plumbing, not capability,
+so model policy follows task shape, not rescue fear.

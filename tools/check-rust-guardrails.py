@@ -481,7 +481,7 @@ def check_manifests(repo: Repo):
     for s in seams:
         name = s.get("symbol", "?")
         if set(s) - {"unlinked_until"} != {"symbol", "direction",
-                                            "callers", "pointers",
+                                            "kind", "callers", "pointers",
                                             "removed_by"}:
             errors.append(f"seam {name}: wrong set of fields")
             continue
@@ -500,6 +500,8 @@ def check_manifests(repo: Repo):
         if name in seen:
             errors.append(f"seam {name}: listed twice")
         seen.add(name)
+        if s["kind"] not in ("contract", "seam"):
+            errors.append(f"seam {name}: kind {s['kind']!r} must be contract or seam")
         if s["direction"] not in ("c-to-rust", "rust-to-c"):
             errors.append(f"seam {name}: direction {s['direction']!r}")
         if not s["callers"] or not s["removed_by"]:

@@ -201,3 +201,31 @@ not push, do not switch branches: the loop owns that.
 
 If you cannot finish, commit the partial work anyway and say plainly
 in the commit message what is incomplete and what the harness said.
+
+## Big swings, ownership moves (Ryan, 2026-12-23; overrides slice sizing above)
+
+Pick work from `loop/queue.toml` first. A slice is an ownership move:
+state ownership moves to Rust, the C path unlinks, and the carrying
+seams are deleted in the same diff. Do not land decision-helper slices
+where C keeps the state and Rust only answers questions; that shape
+added 61 seams overnight on 2026-12-22/23 and removed no C. Size at
+subsystem ownership, biggest swing you can verify, multi-hour and
+resumable: commit working partial work with an honest progress note
+rather than shrinking to a sub-hour helper.
+
+Contract vs seam: contract (QVM traps, host/platform, file formats,
+surviving subsystem interfaces) is permanent and not debt. A seam is
+scaffolding inside a C-owned subsystem and is debt naming its deleting
+cutover. Test: entry point Rust tomorrow, crossing still exists?
+Yes = contract, no = seam. Tag new ledger entries with `kind`. Seam
+count is a diagnostic reported in your summary, not a gate; do not
+game it with mega-seams or reclassification.
+
+Verification: corpus by default, scenarios are law. You cannot edit
+gate code, so if the corpus cannot observe your behavior, record the
+gap as an operator queue item in your summary instead of adding a
+check by default. A new check is justified only when the corpus
+genuinely cannot observe it; it calls Rust crates natively, never
+binder symbols, and carries a real expiry (30 days), not a placeholder
+date. Headline progress is C lines still linked; shim/binder is debt,
+not progress.

@@ -82,8 +82,13 @@ def static_proxy(root: Path) -> dict:
     if binder.exists():
         shim += sum(_loc(p) for p in binder.rglob("*.rs"))
     total = legacy + ours + shim
+    # Ryan 2026-12-23: headline is legacy C still linked; shim/binder
+    # is debt, never progress. proxy_pct counts only ours; debt_pct
+    # reports shim share separately so scaffolding stays visible.
     return {"legacy_loc": legacy, "ours_loc": ours, "shim_loc": shim,
-            "proxy_pct": round(100.0 * (ours + shim) / total, 3)
+            "proxy_pct": round(100.0 * ours / total, 3)
+            if total else 0.0,
+            "debt_pct": round(100.0 * shim / total, 3)
             if total else 0.0}
 
 
@@ -111,7 +116,7 @@ def measured(root: Path):
         return None
     total = legacy + ours + shim  # QVM guest excluded by design
     return {"measured_pct": round(100.0 * (1 - legacy / base_legacy), 3),
-            "ours_share_pct": round(100.0 * (ours + shim) / total, 3)
+            "ours_share_pct": round(100.0 * ours / total, 3)
             if total else 0.0,
             "perf_ratio": round(total / base_total, 4) if base_total else None}
 

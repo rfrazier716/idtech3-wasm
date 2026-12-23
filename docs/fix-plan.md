@@ -1133,6 +1133,24 @@ Order 12, last.
 - [ ] Later cleanup, not required for "done": delete replaced C once
       upstream merges stop and the corpus stands on its own.
 
+### Sequencing update (Ryan, 2026-12-23): big swings
+
+Slices are ownership moves (state to Rust, C unlinks, carrying seams
+deleted same diff); decision-helper slices are done. Contract
+(outside-world surface) is permanent and not debt; seam (scaffolding
+in a C-owned subsystem) is debt to zero. Seam count is a diagnostic,
+not a gate; a static ratchet was rejected because guarding the count
+incentivizes gaming it. Order: renderer cutover (Neon campaign in
+flight), then cvars/commands/console core BEFORE the server cutover
+(Phase 8.1 core ahead of 7.1, so the server flip adds back no service
+seams), server connectionless path, server cutover, client host,
+botlib, Emscripten removal, binder zero. Seeded queue:
+`loop/queue.toml`. Open Ryan decisions: botlib full port vs declared
+C exception; operator check-repointing pass off binder symbols.
+Verification corpus-by-default; new checks only when corpus cannot
+observe, crates natively, real expiry. Headline metric: C lines still
+linked; shim/binder is debt.
+
 ## Performance rules
 
 Apply from phase 4 on. Match the ledger, measure, then optimize behind an

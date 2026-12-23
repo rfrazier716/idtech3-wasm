@@ -31,6 +31,7 @@ SYSTEM = "#![no_std]\n#![forbid(unsafe_code)]\n"
 SEAM = f"""
 [[seam]]
 symbol = "{PROBE}"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["common.c"]
 pointers = []
