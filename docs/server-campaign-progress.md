@@ -211,7 +211,7 @@ record and is no longer needed.
 
 **Next:** M2.1a on base = this amendment commit.
 
-### M2.1a: `server::Lobby` I (executed, awaiting audit)
+### M2.1a: `server::Lobby` I (executed; audited 2026-12-23, pass with punch list)
 
 - **Base**: `1d6b43c` (the M2.1 amendment). HEAD matched; the escalation
   record above is the decision this slice follows (E1–E9).
@@ -316,3 +316,154 @@ record and is no longer needed.
   - The M2.3 Touches list was missing `sv_init.c`, `server.h` and the
     generated stats files. They are added.
 - **Next**: the M2.1a audit, then M2.1b on this commit's base.
+
+### Audit: M2.1a and the scaffold 3800290 (frontier, 2026-12-23)
+
+Fresh context, audit only: no code changed, and M2.1b was not started.
+Read against plan §2, M2.1a, M2.1b and §2.6, and against the product and
+reference arms of `sv_main.c`, `sv_client.c` and `sv_ccmds.c`.
+
+**Verdict.** M2.1a **passes**. The punch items P1–P3 below go to M2.1b,
+which owns `lobby.rs` and its tests. The scaffold **does not pass yet**:
+A1 is an interface defect in the binding `Facts`. The frontier has to amend
+it before M2.1b runs, because an executor would otherwise have to work
+around it or escalate on its first gate. Everything else in the scaffold
+holds.
+
+**Checks re-run by the auditor** (own target
+`~/.cache/audit-m21a-target`, HEAD `3800290`):
+
+- `(cd rust && cargo test)`: 459 pass, 0 fail, 21 ignored. `idt3-server`:
+  226 pass, 21 ignored. This matches both entries.
+- `cargo clippy -p idt3-formats -p idt3-runtime -p idt3-server --all-targets`:
+  0 warnings. `cargo fmt --all -- --check`: pass.
+- `check-rust-guardrails.py source`: ok (340 seams, 88 retired).
+- `check-review-triggers.py --range 1d6b43c` (sv_main.c, huffman.c,
+  msg.c): nothing flagged (only `clear` = `MSG_Clear`, under the
+  threshold). `--range 44acdec` (sv_client.c, sv_ccmds.c, sv_main.c):
+  nothing flagged.
+- `./tools/sanity.py` (full): clean.
+- `binder/`: `cargo check --locked --target wasm32-unknown-emscripten`: ok.
+- Not run: `build.sh`, artifact, smoke, corpus. The product is unchanged
+  in both commits, so B0 is the right bundle.
+
+**Acceptance and diff scope (M2.1a).**
+
+- E8 move: `formats/src/words.rs` at `a024b24` is **byte-identical** to
+  `runtime/src/tokens.rs` at `1d6b43c`. Runtime re-exports it, and the
+  server and runtime `Cargo.toml` plus both lock files gained only the
+  `formats` edge. In scope. `rust/Cargo.lock` is not in the Touches list,
+  but it follows from the `Cargo.toml` edits.
+- `69f0441` touches only `lobby.rs`, `lib.rs` (`pub mod lobby`,
+  `pub use lobby::Lobby`, a doc line) and `route.rs` (doc only, E5). In
+  scope. `netcode` was not touched: the line reader already existed.
+- The code was read against C. The order is the line `SV packet`, then
+  single player, then the address bucket, then the outbound bucket, then
+  the 128-byte challenge test, which matches `SV_BrowserMayAsk`/`SVC_*`.
+  Browser notes are `Com_Printf` lines before the reply. Rcon follows the
+  product arm `SVC_RemoteCommand` (flood gate, judge, `Dropped` with no
+  line, `Rcon from`/`Bad rcon from` with `ArgsFrom(2)`, and the redirect
+  flush as `print\n...`). Decompression runs only above 12 bytes (E5),
+  complaints only on `Nobody` (E2), and `clear` clears only the challenges
+  (E4). No draw is made (E1, M2.1b). No `unsafe`.
+- Every acceptance item has a test.
+- **Binder host-target failure: pre-existing, not M2.1a's.** `cargo check
+  --locked` (host) fails with the same 8 `CvarC` layout asserts at the M1
+  tip `06b5f69` and at `3800290`. `main` fails the same way, with 11
+  renderer/QVM layout asserts. The binder is wasm32-only by design (its
+  `repr(C)` asserts pin the wasm32 layout), and CI builds it only through
+  `build.sh`.
+
+**Mutation probe** (lobby tests only, reverted after each run). Caught: a
+1024-byte line limit, and `clear` resetting the buckets. **Survived**:
+
+- **P1** `decoded()` made a no-op: the squeezed-`connect` test still
+  passes. It asserts only `SV packet ... : connect`, and that word is in
+  the raw first 12 bytes. The decompression is not observed. M2.1b's
+  connect tests must assert the decoded userinfo of a squeezed packet.
+- **P2** `rcon` also charging the outbound bucket (E4, "never by rcon or
+  connect"): no test notices. The same gap is open for `connect` in M2.1b.
+  Add a test: 10 rcon/connect packets, then a `getinfo` is still answered.
+- **P3** single-player test moved after the address bucket: no test
+  notices, because the single-player test sends only two packets. Also,
+  dropping the browser notes in `answered()` is not noticed (no lobby test
+  has a refused key). Add a test with 11 single-player asks, then a
+  non-single-player ask from the same address that is answered, and one
+  test where the listing refuses a key.
+
+These are test gaps, not wrong code: the code matches C at each point.
+M2.2's differential check would also catch all four. They stay on the
+list because M2.1a's claim "a squeezed `connect`" is weaker than it reads.
+
+**Scaffold 3800290.**
+
+- Scope: `binder/src/{lib.rs,lobby.rs}`, `rust/server/src/lobby.rs`,
+  `docs/scaffold/connectionless/*`, the plan and the progress doc. No C,
+  no export and no seam change. `idt3_c_sv_spell` is declared but not
+  referenced, so it does not reach the link. S6 holds, and sanity is clean.
+- Seam arithmetic checked. M2.3 removes 14 (`route`, `question`, `flood`,
+  `flood_book_new`, `flood_address`, `challenges_new`, `challenges_clear`,
+  `challenge_issue`, `challenge_admit`, `challenge_authorized`,
+  `browser_info`, `browser_status`, `rcon_new`, `rcon`) and adds 3:
+  74 → **63**. M2.4 removes 8 and adds 1: **56**. Nothing outside the
+  connectionless path calls `SVC_RateLimit*`, so removing `flood` is safe.
+- S2 (`authorize_unreached(entry, ...)`) and S3 (resolver closure; no ban
+  masking in `SV_AddBanToList`, so the spelled text stays the stored
+  address's text; resolver prints come before every line a command can
+  print) check out against `sv_client.c`/`sv_ccmds.c`. `ipAuthorize`,
+  quick reject, `ip`/userinfo, admit and the authorize fallback can each
+  be expressed with the given facts.
+- No contortions found: the scaffold `#[allow(dead_code)]` items are the
+  expected kind, and there are no statics, side channels or reused fields.
+  One note: M2.1a renamed `status`/`info` to `browse_status`/`browse_info`
+  to clear the review trigger. The per-word handler shape is the plan's
+  own dispatch, so this is acceptable, but renaming is not the way to
+  answer a trigger. Explain it instead.
+
+**A1 (interface defect, blocks M2.1b): `Facts` cannot give
+`com_protocol`.**
+
+- *What C does:* `SV_GetChallenge` (`sv_client.c:281-282`) and
+  `SV_AuthorizeIpPacket` accept (`:393-394`) send `challengeResponse %d %d %d`
+  with `com_protocol->integer`. `SV_DirectConnect` (`:507-510`) tests
+  `version != com_protocol->integer` and replies `Server uses protocol
+  version %i` with it.
+- *Which signature fails:* `lobby::Facts` (plan interface block) says
+  "gamename and protocol come from" `facts.browser`. But
+  `browser.protocol` is `SVC_Info`'s value: `com_legacyprotocol` when it
+  is > 0, else `com_protocol` (`sv_main.c:892-897`). In the product,
+  `com_legacyprotocol` defaults to 68 and `com_protocol` to 71
+  (`common.c:2882-2884`). So `browser.protocol` is 68, and `com_protocol`
+  can't be recovered from `Facts`. Following the plan would send
+  `challengeResponse ... 68` and judge connects against 68. `CLobbyFacts`
+  has the same gap.
+- *Proposed fix (frontier):* add `pub protocol: i32` (`com_protocol->integer`)
+  to `server::lobby::Facts`, and `protocol: i32` to `CLobbyFacts` and the
+  M2.2 `Setting`. Correct the plan's comment ("gamename comes from
+  `browser`; `protocol` is `com_protocol`, not `browser.protocol`"). Add
+  a test or check case with `legacy_protocol = 68`: challengeResponse 71,
+  connect with 68 → `compat`, connect with 70 → the 71 reply.
+
+**Other items (frontier, non-blocking).**
+
+- **P4, stale plan text.** The M2.3 section still says "the binder holds
+  the `Lobby` in a static: one owner, no `_new` seam" and
+  `challenge_answered(int entry, int now)`. §2.6 S1 overrides both (a
+  `lobby_new` seam; `challenge_answered(lobby, entry, now)`). Fix the
+  M2.3 text so an executor reading "only your slice's section" is not
+  misled.
+- **P5, metering gap (§6).** `loop/loop.db` `attempts` has **no** row with
+  a `server-campaign/*` `task_key` or `branch = server-cutover-campaign`
+  (218 rows; the latest are loop attempts). M1, the plan, the M2.1
+  escalation, the amendment, M2.1a, the scaffold and this audit are all
+  unmetered. The executor logs in `~` contain text only, with no tokens
+  or session ids, so the rows can't be backfilled with real numbers. The
+  runner has no campaign entry point (`loop/` has no `campaign` code). §6
+  says that is operator tooling, so it is Ryan's to add (executors and
+  audits may not edit `loop/`). Until then, record the model and the
+  wall-clock time in each progress entry. The M2.1a entry records
+  neither, although its prompt asked for metering.
+
+**Next.** The frontier amends A1 and P4 in the plan and the scaffold
+(signature only, the same kind of commit as S2). Then M2.1b runs on that
+commit as its base, with P1–P3 added to its acceptance.
