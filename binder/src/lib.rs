@@ -13,6 +13,7 @@ mod challenges;
 mod channel;
 mod clip;
 mod collision;
+mod console;
 mod download;
 mod flood;
 mod gl;

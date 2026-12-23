@@ -2865,3 +2865,339 @@ direction = "rust-to-c"
 callers = ["rust/render through binder/src/renderer.rs (128-bit products)"]
 pointers = []
 removed_by = "9 Emscripten removal"
+
+# The console: cvars, commands and the command buffer (rust/runtime) through
+# binder/src/console.rs, called by engine/code/qcommon/console_rust.c, which keeps
+# the Cvar_*/Cmd_*/Cbuf_* names. They exist because C engine code still reads cvars
+# and runs commands; each goes with its last C caller (client host 7.2, the rest
+# of C at 9). Rust calls nothing back: output and errors are returned values.
+
+[[seam]]
+symbol = "idt3_rs_console_new"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned console", owner = "Rust; C keeps it opaque in console_rust.c", lifetime = "the process" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_console_output"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned text", owner = "Rust", lifetime = "the next console call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_console_fault"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "kind", owner = "C caller's frame", lifetime = "call" },
+    { name = "returned text", owner = "Rust", lifetime = "the next console call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_init"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_get"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name, value", owner = "C caller", lifetime = "call" },
+    { name = "returned cvar_t", owner = "Rust; a mirror record engine code reads and writes", lifetime = "the process" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_set"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name, value", owner = "C caller", lifetime = "call" },
+    { name = "returned cvar_t", owner = "Rust; a mirror record engine code reads and writes", lifetime = "the process" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_set_safe"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name, value", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_find"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "returned cvar_t", owner = "Rust; a mirror record engine code reads and writes", lifetime = "the process" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_register"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "guest", owner = "C, a vmCvar_t in guest memory", lifetime = "call" },
+    { name = "name, value", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_update"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "guest", owner = "C, a vmCvar_t in guest memory", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_reset_cheats"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_check_range"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "cvar", owner = "Rust, one of its mirror records", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_describe"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "cvar", owner = "Rust, one of its mirror records", lifetime = "call" },
+    { name = "description", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_restart"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_info"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned info string", owner = "Rust, a fixed buffer", lifetime = "the next call of the same kind" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_archive"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned text", owner = "Rust", lifetime = "the next call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_name"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned name", owner = "Rust", lifetime = "the next name call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_modified_flags"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned flags", owner = "Rust; engine code reads and clears bits (cvar_modifiedFlags)", lifetime = "the process" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_init"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_add"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_set_completion"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_remove"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_remove_guest"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_completion"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_name"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned name", owner = "Rust", lifetime = "the next name call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_tokenize"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "line", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_argc"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_argv"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned word", owner = "Rust, the fixed words buffer; engine code may write into it", lifetime = "the next tokenize" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_args"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned text", owner = "Rust, a fixed buffer", lifetime = "the next call of the same kind" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_line"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned line", owner = "Rust, a fixed buffer", lifetime = "the next call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_sanitize"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_execute"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "line", owner = "C caller", lifetime = "call" },
+    { name = "function, file, quiet", owner = "C caller's frame", lifetime = "call" },
+    { name = "file (returned)", owner = "Rust, a fixed buffer", lifetime = "the next execute" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_exec_file"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "file, contents", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cbuf_add"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "text", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cbuf_insert"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "text", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cbuf_next"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "reading", owner = "C caller's frame (one Cbuf_Execute)", lifetime = "call" },
+    { name = "returned line", owner = "Rust, a fixed buffer", lifetime = "the next call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cbuf_note_now"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "text", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"

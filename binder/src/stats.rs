@@ -241,9 +241,46 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_REF_REGISTER_SKIN: usize = 208;
     pub(crate) const IDT3_RS_REF_LERP_TAG: usize = 209;
     pub(crate) const IDT3_RS_REF_MODEL_BOUNDS: usize = 210;
+    pub(crate) const IDT3_RS_CONSOLE_NEW: usize = 211;
+    pub(crate) const IDT3_RS_CONSOLE_OUTPUT: usize = 212;
+    pub(crate) const IDT3_RS_CONSOLE_FAULT: usize = 213;
+    pub(crate) const IDT3_RS_CVAR_INIT: usize = 214;
+    pub(crate) const IDT3_RS_CVAR_GET: usize = 215;
+    pub(crate) const IDT3_RS_CVAR_SET: usize = 216;
+    pub(crate) const IDT3_RS_CVAR_SET_SAFE: usize = 217;
+    pub(crate) const IDT3_RS_CVAR_FIND: usize = 218;
+    pub(crate) const IDT3_RS_CVAR_REGISTER: usize = 219;
+    pub(crate) const IDT3_RS_CVAR_UPDATE: usize = 220;
+    pub(crate) const IDT3_RS_CVAR_RESET_CHEATS: usize = 221;
+    pub(crate) const IDT3_RS_CVAR_CHECK_RANGE: usize = 222;
+    pub(crate) const IDT3_RS_CVAR_DESCRIBE: usize = 223;
+    pub(crate) const IDT3_RS_CVAR_RESTART: usize = 224;
+    pub(crate) const IDT3_RS_CVAR_INFO: usize = 225;
+    pub(crate) const IDT3_RS_CVAR_ARCHIVE: usize = 226;
+    pub(crate) const IDT3_RS_CVAR_NAME: usize = 227;
+    pub(crate) const IDT3_RS_CVAR_MODIFIED_FLAGS: usize = 228;
+    pub(crate) const IDT3_RS_CMD_INIT: usize = 229;
+    pub(crate) const IDT3_RS_CMD_ADD: usize = 230;
+    pub(crate) const IDT3_RS_CMD_SET_COMPLETION: usize = 231;
+    pub(crate) const IDT3_RS_CMD_REMOVE: usize = 232;
+    pub(crate) const IDT3_RS_CMD_REMOVE_GUEST: usize = 233;
+    pub(crate) const IDT3_RS_CMD_COMPLETION: usize = 234;
+    pub(crate) const IDT3_RS_CMD_NAME: usize = 235;
+    pub(crate) const IDT3_RS_CMD_TOKENIZE: usize = 236;
+    pub(crate) const IDT3_RS_CMD_ARGC: usize = 237;
+    pub(crate) const IDT3_RS_CMD_ARGV: usize = 238;
+    pub(crate) const IDT3_RS_CMD_ARGS: usize = 239;
+    pub(crate) const IDT3_RS_CMD_LINE: usize = 240;
+    pub(crate) const IDT3_RS_CMD_SANITIZE: usize = 241;
+    pub(crate) const IDT3_RS_CMD_EXECUTE: usize = 242;
+    pub(crate) const IDT3_RS_CMD_EXEC_FILE: usize = 243;
+    pub(crate) const IDT3_RS_CBUF_ADD: usize = 244;
+    pub(crate) const IDT3_RS_CBUF_INSERT: usize = 245;
+    pub(crate) const IDT3_RS_CBUF_NEXT: usize = 246;
+    pub(crate) const IDT3_RS_CBUF_NOTE_NOW: usize = 247;
 }
 
-pub(crate) const SEAM_COUNT: usize = 211;
+pub(crate) const SEAM_COUNT: usize = 248;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.

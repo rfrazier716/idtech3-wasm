@@ -1,0 +1,21 @@
+//! The composition root. So far the console: cvars, the command list, the
+//! command buffer and the console's own commands. The server host's frame
+//! order and trap routing come here with the server cutover.
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+pub mod buffer;
+pub mod commands;
+pub mod console;
+pub mod cvars;
+pub mod number;
+pub mod output;
+pub mod tokens;
+
+pub use buffer::Reading;
+pub use commands::{Builtin, Handler};
+pub use console::{Console, Outcome};
+pub use cvars::{Cvars, GuestCopy, Range, flag};
+pub use output::{Fault, Output};

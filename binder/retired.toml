@@ -449,3 +449,16 @@ check = "renderer-scenes"
 source = "engine/code/renderergl2/tr_world.c"
 slice = "6 Renderer, single cutover"
 check = "renderer-scenes"
+
+# The console core: cvars, commands, the command buffer (rust/runtime). Every
+# corpus session drives it (configs, +set, cvar traps, operator commands);
+# server-lifecycle runs the most of it by hand.
+[[retired]]
+source = "engine/code/qcommon/cvar.c"
+slice = "8.1 Cvars, commands, console, UI host, cinematics"
+check = "server-lifecycle"
+
+[[retired]]
+source = "engine/code/qcommon/cmd.c"
+slice = "8.1 Cvars, commands, console, UI host, cinematics"
+check = "server-lifecycle"

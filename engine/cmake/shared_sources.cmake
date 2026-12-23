@@ -5,9 +5,8 @@ include(utils/disable_warnings)
 
 set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/cm_rust.c # idtech3-wasm: replaces cm_load.c, cm_patch.c, cm_polylib.c, cm_test.c, cm_trace.c
-    ${SOURCE_DIR}/qcommon/cmd.c
     ${SOURCE_DIR}/qcommon/common.c
-    ${SOURCE_DIR}/qcommon/cvar.c
+    ${SOURCE_DIR}/qcommon/console_rust.c # idtech3-wasm: replaces cvar.c and cmd.c
     ${SOURCE_DIR}/qcommon/files.c # idtech3-wasm: rust/vfs replaces parts of it, unzip.c and ioapi.c
     # idtech3-wasm: md4.c and md5.c left; rust/vfs checksums maps and packs and hashes the client key
     ${SOURCE_DIR}/qcommon/msg_rust.c # idtech3-wasm: replaces msg.c and huffman.c

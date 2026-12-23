@@ -2,7 +2,6 @@
 //! C (`engine/code/renderergl2/tr_rust.c`) owns the single opaque pointer
 //! `*mut RendererHandle` and raises `ri.Error` after Rust returns on fault.
 
-
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::offset_of;
 use core::slice;
@@ -947,9 +946,12 @@ pub unsafe extern "C" fn idt3_rs_ref_add_light(
     }
     let p = unsafe { slice::from_raw_parts(org, 3) };
     unsafe {
-        (*renderer)
-            .0
-            .add_light([p[0], p[1], p[2]], intensity, [red, green, blue], additive != 0)
+        (*renderer).0.add_light(
+            [p[0], p[1], p[2]],
+            intensity,
+            [red, green, blue],
+            additive != 0,
+        )
     };
 }
 

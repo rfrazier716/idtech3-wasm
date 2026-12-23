@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 211
+#define REWRITE_SEAM_COUNT 248
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -217,6 +217,43 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_ref_register_skin",
 	"idt3_rs_ref_lerp_tag",
 	"idt3_rs_ref_model_bounds",
+	"idt3_rs_console_new",
+	"idt3_rs_console_output",
+	"idt3_rs_console_fault",
+	"idt3_rs_cvar_init",
+	"idt3_rs_cvar_get",
+	"idt3_rs_cvar_set",
+	"idt3_rs_cvar_set_safe",
+	"idt3_rs_cvar_find",
+	"idt3_rs_cvar_register",
+	"idt3_rs_cvar_update",
+	"idt3_rs_cvar_reset_cheats",
+	"idt3_rs_cvar_check_range",
+	"idt3_rs_cvar_describe",
+	"idt3_rs_cvar_restart",
+	"idt3_rs_cvar_info",
+	"idt3_rs_cvar_archive",
+	"idt3_rs_cvar_name",
+	"idt3_rs_cvar_modified_flags",
+	"idt3_rs_cmd_init",
+	"idt3_rs_cmd_add",
+	"idt3_rs_cmd_set_completion",
+	"idt3_rs_cmd_remove",
+	"idt3_rs_cmd_remove_guest",
+	"idt3_rs_cmd_completion",
+	"idt3_rs_cmd_name",
+	"idt3_rs_cmd_tokenize",
+	"idt3_rs_cmd_argc",
+	"idt3_rs_cmd_argv",
+	"idt3_rs_cmd_args",
+	"idt3_rs_cmd_line",
+	"idt3_rs_cmd_sanitize",
+	"idt3_rs_cmd_execute",
+	"idt3_rs_cmd_exec_file",
+	"idt3_rs_cbuf_add",
+	"idt3_rs_cbuf_insert",
+	"idt3_rs_cbuf_next",
+	"idt3_rs_cbuf_note_now",
 };
 
 #endif
