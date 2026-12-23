@@ -9,9 +9,14 @@
 #               event that ends it
 #   removed_by  the fix-plan slice that deletes it. That slice is not done
 #               while the entry exists.
+#   kind        "contract" (outside-world surface, permanent, not debt) or
+#               "seam" (scaffolding in a C-owned subsystem, debt). Test:
+#               entry point Rust, crossing still exists? yes=contract,
+#               no=seam.
 
 [[seam]]
 symbol = "idt3_rs_vm_load"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/vm_rust.c (idt3_shim_vm_load)"]
 pointers = [
@@ -23,6 +28,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_vm_free"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/vm_rust.c (VM_FreeProgram, from VM_Free)"]
 pointers = [{ name = "program", owner = "Rust", lifetime = "ends with this call" }]
@@ -30,6 +36,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_vm_enter"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/vm_rust.c (idt3_shim_vm_call)"]
 pointers = [
@@ -41,6 +48,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_vm_run"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/vm_rust.c (idt3_shim_vm_call)"]
 pointers = [
@@ -57,6 +65,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_write_bits"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteBits, WriteByte, WriteShort, WriteLong)"]
 pointers = [
@@ -66,6 +75,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_read_bits"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadBits, ReadByte, ReadShort, ReadLong)"]
 pointers = [
@@ -75,6 +85,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_write_data"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteData)"]
 pointers = [
@@ -85,6 +96,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_read_data"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadData)"]
 pointers = [
@@ -95,6 +107,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_write_text"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteString, WriteBigString)"]
 pointers = [
@@ -105,6 +118,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_read_text"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadString, ReadBigString, ReadStringLine)"]
 pointers = [
@@ -115,6 +129,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_text_key"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_HashKey)"]
 pointers = [
@@ -124,6 +139,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_write_command"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteDeltaUsercmdKey)"]
 pointers = [
@@ -135,6 +151,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_read_command"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadDeltaUsercmdKey)"]
 pointers = [
@@ -146,6 +163,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_write_entity"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteDeltaEntity)"]
 pointers = [
@@ -157,6 +175,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_read_entity"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadDeltaEntity)"]
 pointers = [
@@ -169,6 +188,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_write_player"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteDeltaPlayerstate)"]
 pointers = [
@@ -181,6 +201,7 @@ unlinked_until = "2027-06-30"  # MSG_WriteDeltaPlayerstate lost its last product
 
 [[seam]]
 symbol = "idt3_rs_msg_read_player"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadDeltaPlayerstate)"]
 pointers = [
@@ -193,6 +214,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_msg_field"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (PrintFields, for cl_shownet)"]
 pointers = [
@@ -203,6 +225,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_packet_recode"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/msg_rust.c (Huff_Compress, Huff_Decompress)"]
 pointers = [
@@ -216,6 +239,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_chan_send"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/net_chan.c (Netchan_Transmit)"]
 pointers = [
@@ -230,6 +254,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_chan_next_fragment"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/net_chan.c (Netchan_TransmitNextFragment)"]
 pointers = [
@@ -243,6 +268,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_chan_arrive"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/net_chan.c (Netchan_Process)"]
 pointers = [
@@ -260,6 +286,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_new"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_Rust)"]
 pointers = [
@@ -269,6 +296,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_clear"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_AddGameDirectory, FS_Unmount)"]
 pointers = [
@@ -278,6 +306,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_pack_locate"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_LoadPack)"]
 pointers = [
@@ -288,6 +317,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_pack_load"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_LoadPack)"]
 pointers = [
@@ -300,6 +330,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_expects_pack"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_CompareZipChecksum)"]
 pointers = [
@@ -310,6 +341,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_mount_pack"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_AddGameDirectory)"]
 pointers = [
@@ -322,6 +354,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_mount_directory"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_AddGameDirectory)"]
 pointers = [
@@ -332,6 +365,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_mount_at"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_NextPack, FS_Path_f, FS_Which_f)"]
 pointers = [
@@ -342,6 +376,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_find"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_FOpenFileRead)"]
 pointers = [
@@ -353,6 +388,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_find_in"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_FOpenFileReadDir)"]
 pointers = [
@@ -364,6 +400,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_next_module"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_FindVM)"]
 pointers = [
@@ -376,6 +413,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_pure_checksum_of"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_FileIsInPAK)"]
 pointers = [
@@ -387,6 +425,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_open"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_OpenFound)"]
 pointers = [
@@ -399,6 +438,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_file_read"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ReadPacked)"]
 pointers = [
@@ -410,6 +450,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_file_supply"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ReadPacked)"]
 pointers = [
@@ -420,6 +461,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_file_seek"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_SeekPacked)"]
 pointers = [
@@ -429,6 +471,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_file_position"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_SeekPacked, FS_FTell)"]
 pointers = [
@@ -438,6 +481,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_file_close"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_FCloseFile)"]
 pointers = [
@@ -447,6 +491,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_list_new"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
 pointers = [
@@ -458,6 +503,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_list"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
 pointers = [
@@ -469,6 +515,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_list_add"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
 pointers = [
@@ -479,6 +526,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_list_count"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
 pointers = [
@@ -488,6 +536,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_list_name"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
 pointers = [
@@ -498,6 +547,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_list_free"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
 pointers = [
@@ -507,6 +557,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_describe"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_Describe)"]
 pointers = [
@@ -518,6 +569,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_forget_references"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ClearPakReferences)"]
 pointers = [
@@ -527,6 +579,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_set_allowed"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_PureServerSetLoadedPaks)"]
 pointers = [
@@ -537,6 +590,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_follow_server_order"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ReorderPurePaks)"]
 pointers = [
@@ -546,6 +600,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_set_server_packs"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_PureServerSetReferencedPaks)"]
 pointers = [
@@ -557,6 +612,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_fs_server_pack"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/files.c (FS_ComparePaks)"]
 pointers = [
@@ -571,6 +627,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_new"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (EnsureWorld)"]
 pointers = [
@@ -580,6 +637,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_load"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_LoadMap)"]
 pointers = [
@@ -592,6 +650,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_clear"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_LoadMap, CM_ClearMap)"]
 pointers = [
@@ -601,6 +660,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_counts"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_NumClusters, CM_NumInlineModels)"]
 pointers = [
@@ -613,6 +673,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_inline_model"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_InlineModel)"]
 pointers = [
@@ -623,6 +684,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_temp_box"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_TempBoxModel)"]
 pointers = [
@@ -634,6 +696,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_model_bounds"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_ModelBounds)"]
 pointers = [
@@ -646,6 +709,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_entity_string"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_EntityString)"]
 pointers = [
@@ -656,6 +720,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_cluster_pvs"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_ClusterPVS)"]
 pointers = [
@@ -666,6 +731,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_sees"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_InViewPVS)"]
 pointers = [
@@ -677,6 +743,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_leaf_info"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_LeafCluster, CM_LeafArea)"]
 pointers = [
@@ -688,6 +755,7 @@ unlinked_until = "2027-06-30"  # CM_LeafCluster/CM_LeafArea lost its last produc
 
 [[seam]]
 symbol = "idt3_rs_cm_point_leaf"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_PointLeafnum)"]
 pointers = [
@@ -700,6 +768,7 @@ unlinked_until = "2027-06-30"  # CM_PointLeafnum lost its last product caller wh
 
 [[seam]]
 symbol = "idt3_rs_cm_box_leafnums"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_BoxLeafnums)"]
 pointers = [
@@ -714,6 +783,7 @@ unlinked_until = "2027-06-30"  # C caller dead after entity linking moved to rus
 
 [[seam]]
 symbol = "idt3_rs_cm_point_contents"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_PointContents, CM_TransformedPointContents)"]
 pointers = [
@@ -728,6 +798,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_trace"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_BoxTrace, CM_TransformedBoxTrace)"]
 pointers = [
@@ -747,6 +818,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_adjust_area_portal"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_AdjustAreaPortalState)"]
 pointers = [
@@ -757,6 +829,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_areas_connected"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_AreasConnected)"]
 pointers = [
@@ -767,6 +840,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_write_area_bits"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_WriteAreaBits)"]
 pointers = [
@@ -779,6 +853,7 @@ unlinked_until = "2027-03-01"
 
 [[seam]]
 symbol = "idt3_rs_cm_debug_surface_build"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_DrawDebugSurface)"]
 pointers = [
@@ -789,6 +864,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_cm_debug_surface_poly"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_DrawDebugSurface)"]
 pointers = [
@@ -802,6 +878,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_new"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_Init)"]
 pointers = [
@@ -812,6 +889,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_free"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_Init, S_Shutdown)"]
 pointers = [
@@ -821,6 +899,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_enable_session"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_BeginRegistration)"]
 pointers = [
@@ -830,6 +909,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_suspend"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_DisableSounds)"]
 pointers = [
@@ -839,6 +919,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_flush"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_ClearSoundBuffer)"]
 pointers = [
@@ -848,6 +929,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_reserve"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_RegisterSound)"]
 pointers = [
@@ -860,6 +942,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_probe_count"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot, OpenBackgroundStream)"]
 pointers = [
@@ -869,6 +952,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_probe_entry"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot, OpenBackgroundStream)"]
 pointers = [
@@ -881,6 +965,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_parse_wav_header"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (OpenWavStream)"]
 pointers = [
@@ -891,6 +976,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_install_wav"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot)"]
 pointers = [
@@ -902,6 +988,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_install_pcm"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot)"]
 pointers = [
@@ -912,6 +999,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_mark_missing"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot)"]
 pointers = [
@@ -921,6 +1009,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_play_spatial"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_StartSound, S_StartLocalSound)"]
 pointers = [
@@ -932,6 +1021,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_attach_loop"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_AddLoopingSound, S_AddRealLoopingSound)"]
 pointers = [
@@ -943,6 +1033,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_halt_loop"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_StopLoopingSound)"]
 pointers = [
@@ -952,6 +1043,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_prune_loops"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_ClearLoopingSounds)"]
 pointers = [
@@ -961,6 +1053,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_move_entity"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_UpdateEntityPosition)"]
 pointers = [
@@ -971,6 +1064,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_update_listener"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_Respatialize)"]
 pointers = [
@@ -982,6 +1076,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_push_raw"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_RawSamples)"]
 pointers = [
@@ -993,6 +1088,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_reset_raw"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_StopBackgroundTrack)"]
 pointers = [
@@ -1002,6 +1098,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_raw_end"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_UpdateBackgroundTrack)"]
 pointers = [
@@ -1011,6 +1108,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_music_pull_frames"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_UpdateBackgroundTrack)"]
 pointers = [
@@ -1020,6 +1118,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_step_dma"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_Update)"]
 pointers = [
@@ -1032,6 +1131,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_avi_pcm"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_Update)"]
 pointers = [
@@ -1043,6 +1143,7 @@ removed_by = "8.4 AVI capture"
 
 [[seam]]
 symbol = "idt3_rs_snd_tap_entries"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_Update)"]
 pointers = [
@@ -1054,6 +1155,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_snd_info"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_DisplayFreeMemory, S_SoundList, S_StartSound, S_Update)"]
 pointers = [
@@ -1067,6 +1169,7 @@ removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "idt3_rs_snd_asset_info"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_SoundList, S_StartSound, S_AddLoopingSound, S_AddRealLoopingSound, S_Update)"]
 pointers = [
@@ -1079,6 +1182,7 @@ removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "idt3_rs_snd_active_voice"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/snd_rust.c (S_Update)"]
 pointers = [
@@ -1094,6 +1198,7 @@ removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "malloc"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/heap.rs"]
 pointers = [{ name = "returned block", owner = "Rust", lifetime = "free" }]
@@ -1102,6 +1207,7 @@ removed_by = "9 Emscripten removal"
 # Not called in the source: the optimizer joins malloc and clearing into it.
 [[seam]]
 symbol = "calloc"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/heap.rs"]
 pointers = [{ name = "returned block", owner = "Rust", lifetime = "free" }]
@@ -1110,6 +1216,7 @@ removed_by = "9 Emscripten removal"
 # Not called by name either: comparing sound names, and CStr in audio.rs.
 [[seam]]
 symbol = "memcmp"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["rust/audio/src/bank.rs (names in SoundBank)"]
 pointers = [{ name = "both blocks", owner = "Rust", lifetime = "call" }]
@@ -1117,6 +1224,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "strlen"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/audio.rs (CStr::from_ptr)"]
 pointers = [{ name = "string", owner = "C caller", lifetime = "call" }]
@@ -1124,6 +1232,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "free"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/heap.rs"]
 pointers = [{ name = "block", owner = "Rust", lifetime = "ends with this call" }]
@@ -1131,6 +1240,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_parse_token"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/q_shared.c (COM_ParseExt)"]
 pointers = [
@@ -1145,6 +1255,7 @@ removed_by = "7.2 Client host and network channel"
 # Host so the Rust renderer rounds as the C renderer did.
 [[seam]]
 symbol = "sin"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (Host for rust/render)"]
 pointers = []
@@ -1152,6 +1263,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "cos"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (Host for rust/render)"]
 pointers = []
@@ -1159,6 +1271,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "sqrt"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (Host for rust/render)"]
 pointers = []
@@ -1166,6 +1279,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "acos"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (Host for rust/render)"]
 pointers = []
@@ -1173,6 +1287,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "sqrtf"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (Host for rust/render)"]
 pointers = []
@@ -1180,6 +1295,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "pow"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (Host for rust/render)"]
 pointers = []
@@ -1187,6 +1303,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "powf"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (Host for rust/render)"]
 pointers = []
@@ -1197,6 +1314,7 @@ removed_by = "9 Emscripten removal"
 # the binder at phase 9, or earlier if the overlay is dropped.
 [[seam]]
 symbol = "idt3_rewrite_enter"
+kind = "seam"
 direction = "rust-to-c"
 callers = ["binder/src/stats.rs (guard entry)"]
 pointers = []
@@ -1204,6 +1322,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rewrite_exit"
+kind = "seam"
 direction = "rust-to-c"
 callers = ["binder/src/stats.rs (guard drop)"]
 pointers = []
@@ -1211,6 +1330,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_block_checksum"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_LoadMap)"]
 pointers = [{ name = "data", owner = "C, FS_ReadFile buffer", lifetime = "call" }]
@@ -1218,6 +1338,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_md5_hex"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/client/cl_main.c (CL_UpdateGUID)"]
 pointers = [
@@ -1229,6 +1350,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_sv_chooser_new"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_snapshot.c (SV_BuildClientSnapshot, once)"]
 pointers = [{ name = "return", owner = "Rust, Box held by C", lifetime = "process" }]
@@ -1236,6 +1358,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_choose"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_snapshot.c (SV_BuildClientSnapshot)"]
 pointers = [
@@ -1252,6 +1375,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_turn"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_snapshot.c (SV_SendClientMessages)"]
 pointers = [{ name = "turn", owner = "C, stack", lifetime = "call" }]
@@ -1259,6 +1383,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_wait"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_RateMsec)"]
 pointers = [{ name = "line", owner = "C, stack", lifetime = "call" }]
@@ -1266,6 +1391,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_sectors_clear"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_world.c (SV_ClearWorld)"]
 pointers = [
@@ -1276,6 +1402,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_sectors_file"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_world.c (SV_LinkEntity)"]
 pointers = [
@@ -1286,6 +1413,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_sectors_unfile"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_world.c (SV_LinkEntity, SV_UnlinkEntity)"]
 pointers = [{ name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" }]
@@ -1293,6 +1421,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_sectors_count"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_world.c (SV_SectorList_f)"]
 pointers = [{ name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" }]
@@ -1300,6 +1429,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_sectors_find"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_world.c (SV_AreaEntities)"]
 pointers = [
@@ -1313,6 +1443,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_trace"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_world.c (SV_Trace)"]
 pointers = [
@@ -1329,6 +1460,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_contact"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_world.c (SV_ClipToEntity)"]
 pointers = [
@@ -1344,6 +1476,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_contents"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_world.c (SV_PointContents)"]
 pointers = [
@@ -1358,6 +1491,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_link"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_world.c (SV_LinkEntity)"]
 pointers = [
@@ -1369,6 +1503,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_sees"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_GameSees, for SV_inPVS and SV_inPVSIgnorePortals in sv_game.c)"]
 pointers = [
@@ -1381,6 +1516,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_report"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_snapshot.c (SV_WriteSnapshotToClient)"]
 pointers = [
@@ -1397,6 +1533,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_cs_new"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_init.c (SV_Board, once)"]
 pointers = [{ name = "return", owner = "Rust, Box held by sv_init.c", lifetime = "process" }]
@@ -1404,6 +1541,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_cs_wipe"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_init.c (SV_ClearServer)"]
 pointers = [{ name = "board", owner = "Rust, handle held by sv_init.c", lifetime = "process" }]
@@ -1411,6 +1549,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_cs_seat"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_init.c (SV_SeatConfigstrings, for SV_DirectConnect in sv_client.c)"]
 pointers = [{ name = "board", owner = "Rust, handle held by sv_init.c", lifetime = "process" }]
@@ -1418,6 +1557,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_cs_post"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_init.c (SV_SetConfigstring)"]
 pointers = [
@@ -1430,6 +1570,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_cs_read"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_init.c (SV_GetConfigstring, SV_Configstring for the gamestate in sv_client.c and sv_net_harness.c)"]
 pointers = [
@@ -1440,6 +1581,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_cs_settle"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_init.c (SV_UpdateConfigstrings)"]
 pointers = [
@@ -1450,6 +1592,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_cs_notice"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_init.c (SV_SendConfigstring)"]
 pointers = [
@@ -1460,6 +1603,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_ping"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_CalcPings)"]
 pointers = [{ name = "rounds", owner = "C, the client's frames copied to the stack", lifetime = "call" }]
@@ -1467,6 +1611,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_silence"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_CheckTimeouts)"]
 pointers = [
@@ -1477,6 +1622,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_flood"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SVC_RateLimit)"]
 pointers = [
@@ -1487,6 +1633,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_packet"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_ExecuteClientMessage)"]
 pointers = [
@@ -1497,6 +1644,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_command"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_ClientCommand)"]
 pointers = [
@@ -1507,6 +1655,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_move_count"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_UserMove)"]
 pointers = []
@@ -1514,6 +1663,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_move_gate"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_UserMove)"]
 pointers = []
@@ -1521,6 +1671,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_move_due"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_UserMove)"]
 pointers = [
@@ -1530,6 +1681,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_tick"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_Frame)"]
 pointers = []
@@ -1537,6 +1689,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_spend"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_Frame)"]
 pointers = [{ name = "banked", owner = "C, server_t.timeResidual", lifetime = "call" }]
@@ -1544,6 +1697,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_hold"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_Frame)"]
 pointers = []
@@ -1551,6 +1705,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_tick_wait"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_FrameMsec, from Com_Frame)"]
 pointers = []
@@ -1558,6 +1713,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_userinfo"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_UserinfoChanged)"]
 pointers = [
@@ -1571,6 +1727,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_outbox_new"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_Outbox)"]
 pointers = [{ name = "returned outbox", owner = "Rust; C keeps it opaque in a static", lifetime = "process" }]
@@ -1578,6 +1735,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_outbox_clear"
+kind = "seam"
 direction = "c-to-rust"
 callers = [
   "engine/code/server/sv_client.c (SV_DirectConnect)",
@@ -1588,6 +1746,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_outbox_post"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_AddServerCommand)"]
 pointers = [
@@ -1599,6 +1758,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_outbox_read"
+kind = "seam"
 direction = "c-to-rust"
 callers = [
   "engine/code/server/sv_main.c (SV_ReliableCommand, from SV_AddServerCommand, SV_UpdateServerCommandsToClient, SV_UserMove, SV_Netchan_Decode)",
@@ -1612,6 +1772,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_challenges_new"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_Challenges)"]
 pointers = [{ name = "returned book", owner = "Rust; C keeps it opaque in a static", lifetime = "process" }]
@@ -1619,6 +1780,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_challenges_clear"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_init.c (SV_Shutdown)"]
 pointers = [{ name = "book", owner = "Rust", lifetime = "process" }]
@@ -1626,6 +1788,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_challenge_issue"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_GetChallenge)"]
 pointers = [
@@ -1638,6 +1801,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_challenge_answered"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_GetChallenge)"]
 pointers = [{ name = "book", owner = "Rust", lifetime = "process" }]
@@ -1645,6 +1809,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_challenge_admit"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_DirectConnect)"]
 pointers = [
@@ -1657,6 +1822,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_challenge_authorized"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_AuthorizeIpPacket)"]
 pointers = [
@@ -1668,6 +1834,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_challenge_forget"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_DropClient)"]
 pointers = [
@@ -1678,6 +1845,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_browser_info"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SVC_Info)"]
 pointers = [
@@ -1691,6 +1859,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_browser_status"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SVC_Status)"]
 pointers = [
@@ -1704,6 +1873,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_purity"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_VerifyPaks_f)"]
 pointers = [
@@ -1714,6 +1884,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_download_judge"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_WriteDownloadToClient)"]
 pointers = [
@@ -1726,6 +1897,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_download_words"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_WriteDownloadToClient)"]
 pointers = [
@@ -1737,6 +1909,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_status_head"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_Status_f)"]
 pointers = [
@@ -1747,6 +1920,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_status_line"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_Status_f)"]
 pointers = [
@@ -1758,6 +1932,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_ban_is_banned"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_client.c (SV_IsBanned)"]
 pointers = [
@@ -1767,6 +1942,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_ban_judge"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_AddBanToList)"]
 pointers = [
@@ -1777,6 +1953,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_ban_lift"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_DelBanFromList)"]
 pointers = [
@@ -1787,6 +1964,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_ban_nth"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_DelBanFromList)"]
 pointers = [
@@ -1796,6 +1974,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_player_handle"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_GetPlayerByHandle)"]
 pointers = [
@@ -1807,6 +1986,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_player_number"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_GetPlayerByNum)"]
 pointers = [
@@ -1818,6 +1998,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_flood_book_new"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_FloodBook)"]
 pointers = []
@@ -1825,6 +2006,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_flood_address"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SVC_RateLimitAddress)"]
 pointers = [
@@ -1836,6 +2018,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_rcon_new"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_RemoteConsole)"]
 pointers = []
@@ -1843,6 +2026,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_route"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_PacketEvent)"]
 pointers = [
@@ -1855,6 +2039,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_question"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_ConnectionlessPacket)"]
 pointers = [{ name = "word", owner = "C, Cmd_Argv buffer", lifetime = "call" }]
@@ -1862,6 +2047,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_rcon"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SVC_RemoteCommand)"]
 pointers = [
@@ -1875,6 +2061,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_console_line"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_ConSay_f, SV_ConTell_f, SV_ConSayto_f)"]
 pointers = [
@@ -1885,6 +2072,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_sayto_seat"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_ConSayto_f)"]
 pointers = [
@@ -1896,6 +2084,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_kick"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_Kick_f, SV_KickAll_f, SV_KickBots_f, SV_KickNum_f, SV_Ban_f, SV_BanNum_f)"]
 pointers = [
@@ -1908,6 +2097,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_ban_file_read"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_RehashBans_f)"]
 pointers = [
@@ -1918,6 +2108,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_ban_file_subnet"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_RehashBans_f)"]
 pointers = []
@@ -1925,6 +2116,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_ban_file_line"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_WriteBans)"]
 pointers = [
@@ -1935,6 +2127,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_ban_listing"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_ListBans_f)"]
 pointers = [
@@ -1945,6 +2138,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_map_order"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_Map_f)"]
 pointers = [
@@ -1955,6 +2149,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_sv_map_restart"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_MapRestartOrder)"]
 pointers = [
@@ -1966,6 +2161,7 @@ removed_by = "7.1 Server host"
 
 [[seam]]
 symbol = "idt3_rs_info_line"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/common.c (Info_Print)"]
 pointers = [
@@ -1978,6 +2174,7 @@ removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "idt3_rs_pattern_matches"
+kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/common.c (Com_Filter, Com_FilterPath)"]
 pointers = [
@@ -1993,6 +2190,7 @@ removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "idt3_rs_ref_open"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (EnsureInitialized)"]
 pointers = [
@@ -2004,6 +2202,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_shutdown"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_Shutdown)"]
 pointers = [
@@ -2013,6 +2212,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_sync_config"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_BeginFrame, RS_LoadWorld, RS_RenderScene)"]
 pointers = [
@@ -2023,6 +2223,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_overbright_bits"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (Cmd_GfxInfo_f)"]
 pointers = [
@@ -2032,6 +2233,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_register_shader"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_RegisterShader, RS_RegisterShaderNoMip)"]
 pointers = [
@@ -2043,6 +2245,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_remap_shader"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_RemapShader)"]
 pointers = [
@@ -2054,6 +2257,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_register_font"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_RegisterFont)"]
 pointers = [
@@ -2065,6 +2269,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_begin_frame"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_BeginFrame)"]
 pointers = [
@@ -2074,6 +2279,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_end_frame"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_EndFrame)"]
 pointers = [
@@ -2083,6 +2289,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_set_color"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_SetColor)"]
 pointers = [
@@ -2093,6 +2300,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_stretch_pic"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_DrawStretchPic)"]
 pointers = [
@@ -2102,6 +2310,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_stretch_raw"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_DrawStretchRaw)"]
 pointers = [
@@ -2113,6 +2322,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_upload_cinematic"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_UploadCinematic)"]
 pointers = [
@@ -2123,6 +2333,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_queue_screenshot"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (Cmd_ScreenshotJPEG_f, Cmd_Screenshot_f)"]
 pointers = [
@@ -2133,6 +2344,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_take_video_frame"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_TakeVideoFrame)"]
 pointers = [
@@ -2142,6 +2354,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_list_images"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (Cmd_ImageList_f)"]
 pointers = [
@@ -2151,6 +2364,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_list_shaders"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (Cmd_ShaderList_f)"]
 pointers = [
@@ -2160,6 +2374,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_load_world"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_LoadWorld)"]
 pointers = [
@@ -2171,6 +2386,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_set_vis_data"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_SetWorldVisData)"]
 pointers = [
@@ -2181,6 +2397,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_end_registration"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_EndRegistration)"]
 pointers = [
@@ -2190,6 +2407,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_clear_scene"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_ClearScene)"]
 pointers = [
@@ -2199,6 +2417,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_add_entity"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_AddRefEntityToScene)"]
 pointers = [
@@ -2209,6 +2428,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_add_poly"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_AddPolyToScene)"]
 pointers = [
@@ -2219,6 +2439,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_add_light"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_AddAdditiveLightToScene, RS_AddLightToScene)"]
 pointers = [
@@ -2229,6 +2450,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_light_for_point"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_LightForPoint)"]
 pointers = [
@@ -2239,6 +2461,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_render_scene"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_RenderScene)"]
 pointers = [
@@ -2250,6 +2473,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_mark_fragments"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_MarkFragments)"]
 pointers = [
@@ -2261,6 +2485,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_entity_token"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_GetEntityToken)"]
 pointers = [
@@ -2271,6 +2496,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_register_model"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_RegisterModel)"]
 pointers = [
@@ -2281,6 +2507,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_register_skin"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_RegisterSkin)"]
 pointers = [
@@ -2291,6 +2518,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_lerp_tag"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_LerpTag)"]
 pointers = [
@@ -2301,6 +2529,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_ref_model_bounds"
+kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_rust.c (RS_ModelBounds)"]
 pointers = [
@@ -2315,6 +2544,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_cin_play"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (play_cinematic)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2322,6 +2552,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_cin_run"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (run_cinematic)"]
 pointers = []
@@ -2329,6 +2560,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_cin_upload"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (upload_cinematic)"]
 pointers = []
@@ -2336,6 +2568,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_encode_jpeg"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (encode_jpeg)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2343,6 +2576,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_file_exists"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (file_exists)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2350,6 +2584,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_free_file"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (read_file)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2357,6 +2592,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_free_file_list"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (list_files)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2364,6 +2600,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_list_files"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (list_files)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2371,6 +2608,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_log"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (log)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2378,6 +2616,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_ms"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (milliseconds)"]
 pointers = []
@@ -2385,6 +2624,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_rand"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (rand_next)"]
 pointers = []
@@ -2392,6 +2632,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_rand_max"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (rand_max)"]
 pointers = []
@@ -2399,6 +2640,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_read_file"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (read_file)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2406,6 +2648,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_save_jpeg"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (save_jpeg)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2413,6 +2656,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_set_gamma"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (swap_buffers)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2420,6 +2664,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_swap"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (swap_buffers)"]
 pointers = []
@@ -2427,6 +2672,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_write_avi"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (write_avi_frame)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2434,6 +2680,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_c_ref_write_file"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (write_file)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
@@ -2445,6 +2692,7 @@ removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "glActiveTexture"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2452,6 +2700,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glAttachShader"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2459,6 +2708,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glBindAttribLocation"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2466,6 +2716,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glBindBuffer"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2473,6 +2724,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glBindTexture"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2480,6 +2732,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glBindVertexArray"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2487,6 +2740,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glBlendFunc"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2494,6 +2748,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glBufferData"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2501,6 +2756,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glBufferSubData"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2508,6 +2764,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glClear"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2515,6 +2772,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glClearColor"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2522,6 +2780,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glClearDepthf"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2529,6 +2788,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glCompileShader"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2536,6 +2796,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glCreateProgram"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2543,6 +2804,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glCreateShader"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2550,6 +2812,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glCullFace"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2557,6 +2820,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDeleteBuffers"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2564,6 +2828,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDeleteProgram"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2571,6 +2836,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDeleteShader"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2578,6 +2844,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDeleteTextures"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2585,6 +2852,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDeleteVertexArrays"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2592,6 +2860,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDepthFunc"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2599,6 +2868,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDepthMask"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2606,6 +2876,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDepthRangef"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2613,6 +2884,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDetachShader"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2620,6 +2892,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDisable"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2627,6 +2900,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glDrawElements"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2634,6 +2908,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glEnable"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2641,6 +2916,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glEnableVertexAttribArray"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2648,6 +2924,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glFinish"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2655,6 +2932,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glGenBuffers"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2662,6 +2940,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glGenTextures"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2669,6 +2948,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glGenVertexArrays"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2676,6 +2956,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glGetError"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2683,6 +2964,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glGetIntegerv"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2690,6 +2972,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glGetProgramiv"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2697,6 +2980,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glGetShaderiv"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2704,6 +2988,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glGetUniformLocation"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2711,6 +2996,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glLinkProgram"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2718,6 +3004,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glPixelStorei"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2725,6 +3012,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glPolygonOffset"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2732,6 +3020,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glReadPixels"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2739,6 +3028,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glScissor"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2746,6 +3036,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glShaderSource"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2753,6 +3044,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glTexImage2D"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2760,6 +3052,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glTexParameterf"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2767,6 +3060,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glTexParameteri"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2774,6 +3068,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glTexSubImage2D"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2781,6 +3076,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glUniform1f"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2788,6 +3084,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glUniform1i"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2795,6 +3092,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glUniform3f"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2802,6 +3100,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glUniform4f"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2809,6 +3108,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glUniformMatrix4fv"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2816,6 +3116,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glUseProgram"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2823,6 +3124,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glVertexAttribPointer"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = [{ name = "buffers and names", owner = "Rust caller", lifetime = "call; WebGL copies what it keeps" }]
@@ -2830,6 +3132,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "glViewport"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/gl.rs (WebGl2)"]
 pointers = []
@@ -2840,6 +3143,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "tan"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (Host::tan)"]
 pointers = []
@@ -2847,6 +3151,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "log2"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (Host::log2)"]
 pointers = []
@@ -2854,6 +3159,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "exp2f"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["rust/render through binder/src/renderer.rs (f32 powers)"]
 pointers = []
@@ -2861,6 +3167,7 @@ removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "__multi3"
+kind = "contract"
 direction = "rust-to-c"
 callers = ["rust/render through binder/src/renderer.rs (128-bit products)"]
 pointers = []
