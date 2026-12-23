@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 192
+#define REWRITE_SEAM_COUNT 194
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -198,6 +198,8 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_picture_stretch",
 	"idt3_rs_overbright_bytes",
 	"idt3_rs_overbright_floats",
+	"idt3_rs_spheres_touch",
+	"idt3_rs_spheres_around",
 };
 
 #endif
