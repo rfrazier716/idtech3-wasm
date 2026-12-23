@@ -958,7 +958,11 @@ impl Lobby {
         // address that is NA_BAD, which never matches and spells as "".
         let saved = banfile::read_saved_bans(text);
         for (index, line) in saved.iter().enumerate() {
-            let slot = match resolve(&text[line.address.clone()]) {
+            // The resolver is C's NET_StringToAdr, which reads a C string: the
+            // address ends at a NUL byte inside it (SV_RehashBans_f's string).
+            let address = &text[line.address.clone()];
+            let address = address.split(|&b| b == 0).next().unwrap_or(address);
+            let slot = match resolve(address) {
                 Some(spelled) => BanSlot {
                     ban: Ban {
                         address: spelled.address,
