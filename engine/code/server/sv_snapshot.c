@@ -738,6 +738,7 @@ void SV_SendClientSnapshot( client_t *client ) {
 SV_SendClientMessages
 =======================
 */
+#ifdef IDT3_C_PACING // idtech3-wasm: reference only
 void SV_SendClientMessages(void)
 {
 	int		i;
@@ -781,3 +782,61 @@ void SV_SendClientMessages(void)
 		c->rateDelayed = qfalse;
 	}
 }
+#else // idtech3-wasm: whose turn it is is rust/server's (server::Client::turn, binder/src/snapshot.rs)
+typedef struct {
+	int		sinceSnapshot;
+	int		interval;
+	float	timescale;
+	int		downloading;
+	int		backlog;
+	int		unmetered;
+} idt3_sv_turn_t;
+
+int idt3_rs_sv_turn(const idt3_sv_turn_t *turn);
+
+void SV_SendClientMessages(void)
+{
+	int		i;
+	client_t	*c;
+	idt3_sv_turn_t	turn;
+
+	// send a message to each connected client
+	for(i=0; i < sv_maxclients->integer; i++)
+	{
+		c = &svs.clients[i];
+		
+		if(!c->state)
+			continue;		// not connected
+
+		turn.sinceSnapshot = svs.time - c->lastSnapshotTime;
+		turn.interval = c->snapshotMsec;
+		turn.timescale = com_timescale->value;
+		turn.downloading = *c->downloadName;
+		turn.backlog = c->netchan.unsentFragments || c->netchan_start_queue;
+		turn.unmetered = c->netchan.remoteAddress.type == NA_LOOPBACK ||
+		     (sv_lanForceRate->integer && Sys_IsLANAddress(c->netchan.remoteAddress));
+
+		switch(idt3_rs_sv_turn(&turn))
+		{
+			case 0:
+				continue;
+			case 1:
+				c->rateDelayed = qtrue;
+				continue;
+			case 3:
+				if(SV_RateMsec(c) > 0)
+				{
+					// Not enough time since last packet passed through the line
+					c->rateDelayed = qtrue;
+					continue;
+				}
+				break;
+		}
+
+		// generate and send a new message
+		SV_SendClientSnapshot(c);
+		c->lastSnapshotTime = svs.time;
+		c->rateDelayed = qfalse;
+	}
+}
+#endif
