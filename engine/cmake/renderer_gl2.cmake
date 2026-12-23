@@ -2,9 +2,17 @@ if(NOT BUILD_CLIENT OR NOT BUILD_RENDERER_GL2)
     return()
 endif()
 
+option(IDT3_RUST_RENDERER "Build with the Rust WebGL2 renderer instead of C renderergl2" OFF)
+
 include(utils/set_output_dirs)
 include(renderer_common)
 
+if(IDT3_RUST_RENDERER)
+    set(RENDERER_GL2_SOURCES
+        ${SOURCE_DIR}/renderergl2/tr_rust.c
+    )
+    set(RENDERER_GL2_SHADER_C_SOURCES "")
+else()
 set(RENDERER_GL2_SOURCES
     ${SOURCE_DIR}/renderergl2/tr_animation.c
     ${SOURCE_DIR}/renderergl2/tr_backend.c
@@ -82,6 +90,7 @@ foreach(SHADER_FILE IN LISTS RENDERER_GL2_SHADER_SOURCES)
 
     list(APPEND RENDERER_GL2_SHADER_C_SOURCES ${SHADER_C_FILE})
 endforeach()
+endif()
 
 set(RENDERER_GL2_BASENAME renderer_opengl2)
 set(RENDERER_GL2_BINARY ${RENDERER_GL2_BASENAME})

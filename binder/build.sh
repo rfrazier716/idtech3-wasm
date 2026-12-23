@@ -32,6 +32,9 @@ target=wasm32-unknown-emscripten
 # per-tree otherwise.
 target_dir="${CARGO_TARGET_DIR:-$out/target}"
 build=(cargo rustc --release --locked --target "$target" --target-dir "$target_dir")
+if [ -n "${IDT3_BINDER_FEATURES:-}" ]; then
+    build+=(--features "$IDT3_BINDER_FEATURES")
+fi
 lib="$out/libidt3_binder.a"
 
 if [ "$profile" != "--profile" ]; then

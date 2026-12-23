@@ -9,6 +9,9 @@ description = "Transition-only FFI between the C engine and Rust"
 [lib]
 crate-type = ["staticlib"]
 
+[features]
+rust-renderer = []
+
 [dependencies]
 abi = { package = "idt3-abi", path = "../rust/abi" }
 audio = { package = "idt3-audio", path = "../rust/audio" }

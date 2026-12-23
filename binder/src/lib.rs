@@ -46,6 +46,8 @@ mod patch;
 mod pattern;
 mod placement;
 mod portal;
+#[cfg(feature = "rust-renderer")]
+mod preview;
 mod projection;
 mod purity;
 mod rcon;
