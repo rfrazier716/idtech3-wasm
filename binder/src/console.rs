@@ -429,9 +429,11 @@ fn update_guest(e: &mut Engine, guest: &mut GuestCvarC) {
             guest.modification_count = copy.modification_count;
             guest.value = copy.value;
             guest.integer = copy.integer;
+            // Q_strncpyz: strncpy fills the rest of the buffer with zeros,
+            // and the guest can see that.
             let len = copy.string.len().min(GUEST_TEXT - 1);
             guest.string[..len].copy_from_slice(&copy.string[..len]);
-            guest.string[len] = 0;
+            guest.string[len..].fill(0);
         }
         Ok(false) => {}
         Err(f) => e.raise(f),

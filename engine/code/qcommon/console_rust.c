@@ -134,7 +134,15 @@ char *Cvar_VariableString( const char *var_name ) {
 }
 
 void Cvar_VariableStringBuffer( const char *var_name, char *buffer, int bufsize ) {
-	Q_strncpyz( buffer, Cvar_VariableString( var_name ), bufsize );
+	cvar_t *var = idt3_rs_cvar_find( Console(), var_name );
+
+	// only a cvar that exists is copied with Q_strncpyz's zero fill; guests
+	// can see the difference
+	if ( !var ) {
+		*buffer = 0;
+	} else {
+		Q_strncpyz( buffer, var->string, bufsize );
+	}
 }
 
 int Cvar_Flags( const char *var_name ) {
