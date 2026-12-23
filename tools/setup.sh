@@ -32,7 +32,7 @@ if ! command -v rustup >/dev/null; then
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
         sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
 fi
-(cd binder && rustup toolchain install)
+bash tools/install-rust.sh
 
 python3 -m venv .venv
 .venv/bin/pip install -q playwright pillow
