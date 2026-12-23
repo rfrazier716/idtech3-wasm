@@ -272,6 +272,12 @@ pub struct Renderer<G: Gpu> {
     external_vis: Option<Vec<u8>>,
     pub(crate) models: ModelStore,
     pub(crate) skins: SkinStore,
+    /// Lighting last worked out for each entity slot, kept across frames and
+    /// scenes. Sprites, beams and rails never light themselves, so a
+    /// `rgbGen lightingDiffuse` stage on one shows what the last lit model in
+    /// the same slot left behind: the C build reads the stale
+    /// `backEndData->entities[i]` there, and the pictures depend on it.
+    pub(crate) slot_lighting: Vec<(Light, Vec3)>,
 
     overbright_bits: i32,
     identity_light: f32,
@@ -363,6 +369,7 @@ impl<G: Gpu> Renderer<G> {
             external_vis: None,
             models: ModelStore::default(),
             skins: SkinStore::default(),
+            slot_lighting: Vec::new(),
             overbright_bits,
             identity_light,
             frame_count: 0,

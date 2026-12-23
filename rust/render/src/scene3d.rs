@@ -272,6 +272,7 @@ impl DrawEntityCtx {
         entity_num: u32,
         ent: &SceneEntity,
         state: Option<&EntityViewState>,
+        stale: Option<&(Light, Vec3)>,
         view: &ViewParms,
         float_time: f64,
     ) -> Self {
@@ -316,8 +317,17 @@ impl DrawEntityCtx {
                     s.frame,
                     s.old_frame,
                 )
+            } else if let Some((light, model_light_dir)) = stale {
+                (
+                    light.ambient,
+                    light.directed,
+                    light.toward,
+                    *model_light_dir,
+                    0,
+                    0,
+                )
             } else {
-                ([0.0; 3], [0.0; 3], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], 0, 0)
+                ([0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3], 0, 0)
             };
         Self {
             entity_num,
@@ -606,6 +616,25 @@ fn render_view<G: Gpu>(
         );
     }
 
+    for (idx, state) in entity_states.iter().enumerate() {
+        if let Some(state) = state {
+            if renderer.slot_lighting.len() <= idx {
+                renderer.slot_lighting.resize(
+                    idx + 1,
+                    (
+                        Light {
+                            ambient: [0.0; 3],
+                            directed: [0.0; 3],
+                            toward: [0.0; 3],
+                        },
+                        [0.0; 3],
+                    ),
+                );
+            }
+            renderer.slot_lighting[idx] = (state.light, state.model_light_dir);
+        }
+    }
+
     // 4. Sort draw list stably by packed key.
     draw_order(&mut draw_items, |item| item.sort);
 
@@ -729,6 +758,7 @@ fn render_view<G: Gpu>(
                     item.entity_num,
                     ent,
                     entity_states[idx].as_ref(),
+                    renderer.slot_lighting.get(idx),
                     &view,
                     float_time,
                 )

@@ -1,6 +1,8 @@
 # Renderer Cutover Progress (`render-cutover-neon`)
 
-Campaign owner: Neon (outside eval loop, branch `render-cutover-neon`).
+Campaign owner: Neon (outside eval loop, branch `render-cutover-neon`), M1–M2 and
+M3 implementation; Neon hit its quota (429) mid-M3 on 2026-12-23 and Opus
+continued from M3 verification onward.
 Goal: Replace `engine/code/renderergl2/` (~40.7k lines) and `renderercommon/`
 end-to-end with a Rust WebGL2 renderer behind `refexport_t`, deleting all 101
 renderer transition seams in `binder/seams.toml`.
@@ -124,3 +126,65 @@ reference build:
   - **Current choice (reversible)**: Leaving Rust clean (Option 1) while continuing Milestone 3–5; will re-evaluate right before Milestone 6 verification and document clearly in the final report (without editing `harness/`).
 - **Next step**: Milestone 3 — MD3/MDR/IQM model loading & skinning, tags (`LerpTag`), bounds (`ModelBounds`), skins (`RegisterSkin`), brush models (`*N`), sprites (`RT_SPRITE`), beams (`RT_RAIL_CORE`/`RT_RAIL_RINGS`/`RT_LIGHTNING`), entity dynamic lights, and shadows.
 - **Blockers**: none (only the Ryan decision noted above for `portal-far` golden).
+
+### Handover: Neon -> Opus (2026-12-23)
+
+Read Neon's agy trajectory (conversation `f18164a2…`, 931 steps) and
+`~/render-neon.log`. Taken from it, not redone:
+
+- **Settled design kept**: `Gpu` trait + `MockGpu`; `Host` trait with errors
+  as `RenderFault` values (no `longjmp` across Rust); lazy shader-variant
+  compilation; dynamic stream buffers (C runs `r_vaoCache 0` on WebGL2);
+  CPU mipmaps via `render::Halver`; deferred pre-swap screenshots (WebGL2
+  clears the drawing buffer after compositing); preview behind Cargo feature
+  `rust-renderer` so default product/sanity stay clean until the flip.
+- **Dead ends Neon already paid for**: program-binding cache that skipped the
+  bind on a cache hit (stale program, black frames); narrowing the dlight
+  bitmask to one bit (dropped lights); catalog lookups of missing materials
+  returning zero passes (fixed by `register_public` mapping defaulted
+  entries to the default handle, like C).
+- **What Neon verified vs assumed at M3**: clippy, workspace tests and the
+  Wasm build were executed. Its single 55-scene run (never recorded in this
+  file) gave 52/55: `fog-inside`, `explosions`, `portal-far`. Nothing else
+  of M3 was verified (no smoke, no sanity).
+- **Open M3 threads found in the trajectory**: those two scene failures;
+  `re.inPVS` left NULL in `tr_rust.c` (Neon checked: no caller in the
+  engine, cgame/game do not use it through `refexport_t`).
+
+### Milestone 3: Models and Effects (Complete — 2026-12-23, verified by Opus)
+
+- **What works** (Neon, commit b384984): MD3/MDR/IQM v2 parsers in
+  `rust/formats/src/model.rs`; `ModelStore`/`SkinStore`, `LerpTag`,
+  `ModelBounds` in `rust/render/src/models.rs`; entity submission in
+  `scene3d.rs`: MD3/MDR/IQM drawing with frame lerp and bone skinning,
+  brush models (`*N`) with door dlights, sprites, rail core/rings,
+  lightning, entity lighting from the grid plus lamps, `RF_DEPTHHACK`,
+  `RF_THIRD_PERSON`/`RF_FIRST_PERSON`, LOD, fog per entity, shells via
+  `customShader`, mergeable entities.
+- **Fixed in verification** (both found by root cause, not tolerance):
+  - `explosions` (`railExplosion`, `rgbGen lightingDiffuse` on a sprite):
+    C never lights sprites/beams (`R_AddEntitySurface` skips
+    `R_SetupEntityLighting` for them) and `RE_AddRefEntityToScene` does not
+    reset `ambientLight`, so the backend reads whatever the last *lit*
+    entity in the same `backEndData->entities[i]` slot left, possibly from
+    an earlier scene. Rust now keeps `Renderer::slot_lighting` per slot
+    across frames and uses it for unlit entities. A quirk, kept as
+    behavior; see "Decisions for Ryan".
+  - `fog-inside`: C stores fog color as bytes cut from the 0..1 material
+    values (`ColorBytes4`: 0.65 -> 165, not 165.75) and draws `colorInt/255`.
+    Rust used the float. Now quantized the same way in `level.rs`.
+- **Checks run** (all on the rebuilt preview `harness/out/rust-dist`):
+  - `./tools/build-rust-renderer.sh`: PASS.
+  - `renderer-scenes/check.py --dist harness/out/rust-dist --baseline-dist
+    harness/out/baseline-dist --single-run`: **54/55 golden, 54/55 vs C
+    baseline full size**; the one failure is `portal-far` (the upstream
+    `SurfIsOffscreen` double-draw, Ryan decision: keep Rust single-draw;
+    golden updated at the flip). The first attempt of the run died with a
+    Playwright `TargetClosedError` (browser flake); the rerun completed.
+  - `smoke.py --dist harness/out/rust-dist`: menu PASS (0.040 non-black),
+    `--map aggressor --wait-frames 1200` PASS (0.822; compared by eye with
+    the C build at the same frame: same picture, view weapon, HUD, smoke
+    puffs), `--timedemo --wait-frames 600` PASS (0.754).
+  - `./tools/sanity.py` (full): **clean** (10/10).
+- **Seam delta**: 0 (preview still behind the feature).
+- **Next step**: M4 decision record, then M5 flip.

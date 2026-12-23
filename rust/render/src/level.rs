@@ -302,10 +302,13 @@ impl Level {
                 .map_err(|f| RenderFault::fatal_error(String::from_utf8_lossy(&f.message)))?;
             all_notes.extend(outcome.notes);
             let mat = &catalog.entry(outcome.handle).material;
+            // The fog color is kept as bytes, cut (not rounded) from the
+            // material's 0..1 values: 0.65 draws as 165/255, not 165.75/255.
+            let byte = |c: f32| f32::from((c.clamp(0.0, 1.0) * 255.0) as u8) / 255.0;
             let color = [
-                mat.fog.color[0].clamp(0.0, 1.0),
-                mat.fog.color[1].clamp(0.0, 1.0),
-                mat.fog.color[2].clamp(0.0, 1.0),
+                byte(mat.fog.color[0]),
+                byte(mat.fog.color[1]),
+                byte(mat.fog.color[2]),
                 1.0,
             ];
             let depth = if mat.fog.opaque_at < 1.0 {
