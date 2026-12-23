@@ -206,6 +206,7 @@ _Static_assert( sizeof( refEntity_t ) == 140, "refEntity_t size mismatch" );
 _Static_assert( offsetof( refEntity_t, shaderRGBA ) == 116, "refEntity_t offset mismatch" );
 _Static_assert( sizeof( polyVert_t ) == 24, "polyVert_t size mismatch" );
 _Static_assert( sizeof( markFragment_t ) == 8, "markFragment_t size mismatch" );
+_Static_assert( sizeof( orientation_t ) == 48, "orientation_t size mismatch" );
 
 extern idt3_renderer_t *idt3_rs_ref_open( const idt3_ref_cfg_t *cfg, idt3_ref_fault_t *fault );
 extern void idt3_rs_ref_shutdown( idt3_renderer_t *renderer );
@@ -237,6 +238,8 @@ extern int idt3_rs_ref_mark_fragments( idt3_renderer_t *renderer, int numPoints,
 extern int idt3_rs_ref_entity_token( idt3_renderer_t *renderer, char *buf, int size );
 extern int idt3_rs_ref_register_model( idt3_renderer_t *renderer, const char *name );
 extern int idt3_rs_ref_register_skin( idt3_renderer_t *renderer, const char *name );
+extern int idt3_rs_ref_lerp_tag( const idt3_renderer_t *renderer, orientation_t *tag, int handle, int startFrame, int endFrame, float frac, const char *tagName );
+extern void idt3_rs_ref_model_bounds( const idt3_renderer_t *renderer, int handle, float *mins, float *maxs );
 
 static idt3_renderer_t *s_renderer = NULL;
 static qboolean s_gl_ready = qfalse;
@@ -865,20 +868,23 @@ static int RS_MarkFragments( int numPoints, const vec3_t *points, const vec3_t p
 
 static int RS_LerpTag( orientation_t *tag, qhandle_t model, int startFrame, int endFrame,
 	float frac, const char *tagName ) {
-	(void)model;
-	(void)startFrame;
-	(void)endFrame;
-	(void)frac;
-	(void)tagName;
-	AxisClear( tag->axis );
-	VectorClear( tag->origin );
-	return qfalse;
+	if ( !s_renderer || !tag ) {
+		if ( tag ) {
+			AxisClear( tag->axis );
+			VectorClear( tag->origin );
+		}
+		return qfalse;
+	}
+	return idt3_rs_ref_lerp_tag( s_renderer, tag, model, startFrame, endFrame, frac, tagName ) ? qtrue : qfalse;
 }
 
 static void RS_ModelBounds( qhandle_t model, vec3_t mins, vec3_t maxs ) {
-	(void)model;
-	VectorClear( mins );
-	VectorClear( maxs );
+	if ( !s_renderer ) {
+		VectorClear( mins );
+		VectorClear( maxs );
+		return;
+	}
+	idt3_rs_ref_model_bounds( s_renderer, model, mins, maxs );
 }
 
 static void RS_RegisterFont( const char *fontName, int pointSize, fontInfo_t *font ) {

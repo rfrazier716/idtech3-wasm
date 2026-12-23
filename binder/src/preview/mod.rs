@@ -1085,3 +1085,79 @@ pub unsafe extern "C" fn idt3_rs_ref_register_skin(
     let mut host = CImportHost;
     r.register_skin(unsafe { cstr_str(name) }, &mut host)
 }
+
+#[repr(C)]
+pub struct COrientation {
+    pub origin: [f32; 3],
+    pub axis: [[f32; 3]; 3],
+}
+
+const _: () = assert!(size_of::<COrientation>() == 48);
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_lerp_tag(
+    renderer: *const RendererHandle,
+    out_tag: *mut COrientation,
+    handle: i32,
+    start_frame: i32,
+    end_frame: i32,
+    frac: f32,
+    tag_name: *const c_char,
+) -> i32 {
+    if out_tag.is_null() {
+        return 0;
+    }
+    let identity = COrientation {
+        origin: [0.0; 3],
+        axis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+    if renderer.is_null() {
+        unsafe { out_tag.write(identity) };
+        return 0;
+    }
+    let r = unsafe { &(*renderer).0 };
+    let host = CImportHost;
+    if let Some(placed) = r.lerp_tag(
+        handle,
+        start_frame,
+        end_frame,
+        frac,
+        unsafe { cstr_str(tag_name) },
+        &host,
+    ) {
+        unsafe {
+            out_tag.write(COrientation {
+                origin: placed.origin,
+                axis: placed.axes,
+            });
+        }
+        1
+    } else {
+        unsafe { out_tag.write(identity) };
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_model_bounds(
+    renderer: *const RendererHandle,
+    handle: i32,
+    mins: *mut f32,
+    maxs: *mut f32,
+) {
+    if mins.is_null() || maxs.is_null() {
+        return;
+    }
+    if renderer.is_null() {
+        unsafe {
+            slice::from_raw_parts_mut(mins, 3).copy_from_slice(&[0.0; 3]);
+            slice::from_raw_parts_mut(maxs, 3).copy_from_slice(&[0.0; 3]);
+        }
+        return;
+    }
+    let bounds = unsafe { (*renderer).0.model_bounds(handle) };
+    unsafe {
+        slice::from_raw_parts_mut(mins, 3).copy_from_slice(&bounds[0]);
+        slice::from_raw_parts_mut(maxs, 3).copy_from_slice(&bounds[1]);
+    }
+}

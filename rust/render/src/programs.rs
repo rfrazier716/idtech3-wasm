@@ -81,7 +81,6 @@ impl LitKey {
     pub const SPECULAR_MAP: u8 = 1 << 4;
     pub const DELUXE_MAP: u8 = 1 << 5;
     pub const FAST_LIGHT: u8 = 1 << 6;
-    pub const FOG: u8 = 1 << 7;
 }
 
 /// Cached uniform locations for a compiled program.
@@ -204,9 +203,6 @@ impl ProgramCache {
             if key.0 & LitKey::DELUXE_MAP != 0 {
                 defines.push_str("#define USE_DELUXEMAP\n");
             }
-        }
-        if key.0 & LitKey::FOG != 0 {
-            defines.push_str("#define USE_FOG\n");
         }
         let prog = compile_program(gpu, "lightall", &defines, LIGHTALL_VS, LIGHTALL_FS)?;
         gpu.use_program(prog.handle);
@@ -585,13 +581,6 @@ uniform vec4 u_LightOrigin;
 uniform float u_LightRadius;
 #endif
 
-#ifdef USE_FOG
-uniform vec4 u_FogDistance;
-uniform vec4 u_FogDepth;
-uniform float u_FogEyeT;
-uniform vec4 u_FogColorMask;
-#endif
-
 out vec4 var_TexCoords;
 out vec4 var_Color;
 #if defined(USE_LIGHT_VECTOR) && !defined(USE_FAST_LIGHT)
@@ -634,18 +623,6 @@ float calcLightAttenuation(float point, float normDist) {
     return clamp(attenuation, 0.0, 1.0);
 }
 
-#ifdef USE_FOG
-float calcFog(vec3 pos) {
-    float s = dot(vec4(pos, 1.0), u_FogDistance) * 8.0;
-    float t = dot(vec4(pos, 1.0), u_FogDepth);
-    float eyeOutside = float(u_FogEyeT < 0.0);
-    float fogged = float(t >= eyeOutside);
-    t += 1e-6;
-    t *= fogged / (t - u_FogEyeT * eyeOutside);
-    return s * t;
-}
-#endif
-
 void main() {
     vec3 pos = attr_Position;
     vec3 nrm = attr_Normal;
@@ -669,9 +646,6 @@ void main() {
     vec3 worldNrm = (u_ModelMatrix * vec4(nrm, 0.0)).xyz;
 
     vec4 color = u_VertColor * attr_Color + u_BaseColor;
-#ifdef USE_FOG
-    color *= vec4(1.0) - u_FogColorMask * sqrt(clamp(calcFog(pos), 0.0, 1.0));
-#endif
 
 #ifdef USE_LIGHT_VECTOR
     vec3 L = u_LightOrigin.xyz - worldPos * u_LightOrigin.w;

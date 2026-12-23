@@ -5,9 +5,12 @@ use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::beam::{Ribbon, Rings};
+use crate::cull::{Cull, Frame as CullFrame, Frustum, Pose};
 use crate::curve::{CurveView, lines_kept};
 use crate::decal::Plane;
 use crate::deform::{self, Clock, Wiggle};
+use crate::detail::{Detail, Lens};
 use crate::device::{CullState, Device, PipelineState, StreamVertex, identity_mat4, mul_mat4};
 use crate::fog::{Extent, Fog, FogSpot, FogVectors, fog_holding};
 use crate::frustum::{Opening, bounding_planes};
@@ -15,13 +18,14 @@ use crate::gpu::{BlendFactor, ClearMask, DepthFunc, Gpu};
 use crate::host::{Host, LogLevel};
 use crate::lettering::Lettering;
 use crate::level::{Level, SURF_NODLIGHT, SURF_SKY, WorldGeometry};
-use crate::light::{Light, Placement as LightPlacement};
+use crate::light::{Lamp, Light, Placement as LightPlacement, lamps_near_box};
 use crate::material::catalog::Handle as MaterialHandle;
 use crate::material::compile::{DrawPath, FogPass, LightSource, Pass, PassProgram, TextureRef};
 use crate::material::{Alpha, Color, Deform as MatDeform, FogFade, Mapping, Shine, Wave, sort};
+use crate::models::ModelKind;
 use crate::motion::Wave as MotionWave;
 use crate::order::draw_order;
-use crate::placement::Camera;
+use crate::placement::{Camera, Entity as PlacedEntity, Seat};
 use crate::portal::{self, Beacon, Flat, Stance, carried, look_through};
 use crate::programs::{
     AGEN_PORTAL, AGEN_SPECULAR, ATEST_GT_0, CGEN_LIGHTING_DIFFUSE, GenericKey, LitKey,
@@ -30,9 +34,9 @@ use crate::programs::{
 use crate::projection::{PortalPlane, Reach, far_clip, set_depth, set_sides};
 use crate::renderer::Renderer;
 use crate::sky::{CloudBatch, SKY_GRID, SkyPoint, SkyReach, cloud_coords};
-use crate::sprite::Viewer;
+use crate::sprite::{Billboard, Viewer};
 use crate::vector::{Vec3, cross, dot, minus, plus, times, unit};
-use crate::world::{Glow, Purpose, Switches, View as WorldView};
+use crate::world::{self, Drawn as WorldDrawn, Glow, Purpose, Switches, View as WorldView};
 
 pub const REFENTITYNUM_WORLD: u32 = 1023;
 pub const RDF_NOWORLDMODEL: i32 = 0x0001;
@@ -175,6 +179,34 @@ pub struct ViewParms {
 enum DrawSource {
     WorldSurface(usize),
     Poly(usize),
+    BrushSurface(usize),
+    Md3Surface {
+        model: usize,
+        lod: usize,
+        surf: usize,
+    },
+    MdrSurface {
+        model: usize,
+        lod: usize,
+        surf: usize,
+    },
+    IqmSurface {
+        model: usize,
+        surf: usize,
+    },
+    Sprite,
+    RailCore,
+    RailRings,
+    Lightning,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct EntityViewState {
+    seat: Seat,
+    light: Light,
+    model_light_dir: Vec3,
+    frame: usize,
+    old_frame: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -205,6 +237,10 @@ struct DrawEntityCtx {
     light_dir: Vec3,
     model_light_dir: Vec3,
     shader_time_base: f64,
+    depth_hack: bool,
+    frame: usize,
+    old_frame: usize,
+    backlerp: f32,
 }
 
 impl DrawEntityCtx {
@@ -225,6 +261,84 @@ impl DrawEntityCtx {
             light_dir: [0.0, 0.0, 1.0],
             model_light_dir: [0.0, 0.0, 1.0],
             shader_time_base: float_time,
+            depth_hack: false,
+            frame: 0,
+            old_frame: 0,
+            backlerp: 0.0,
+        }
+    }
+
+    fn for_entity(
+        entity_num: u32,
+        ent: &SceneEntity,
+        state: Option<&EntityViewState>,
+        view: &ViewParms,
+        float_time: f64,
+    ) -> Self {
+        let is_model = ent.re_type == RT_MODEL;
+        let (origin, axes, to_world, to_eye, local_view_origin, mirrored, scaled_axis0) =
+            if is_model {
+                let seat = state.map(|s| s.seat).unwrap_or_else(|| {
+                    PlacedEntity {
+                        origin: ent.origin,
+                        axes: ent.axis,
+                        scaled: ent.non_normalized_axes,
+                    }
+                    .seen_from(&view.world_to_eye, view.origin)
+                });
+                (
+                    ent.origin,
+                    ent.axis,
+                    seat.to_world,
+                    seat.to_eye,
+                    seat.viewer,
+                    ent.mirrored,
+                    ent.non_normalized_axes.then_some(ent.axis[0]),
+                )
+            } else {
+                (
+                    [0.0; 3],
+                    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    identity_mat4(),
+                    view.world_to_eye,
+                    view.origin,
+                    false,
+                    None,
+                )
+            };
+        let (ambient_light, directed_light, light_dir, model_light_dir, frame, old_frame) =
+            if let Some(s) = state {
+                (
+                    s.light.ambient,
+                    s.light.directed,
+                    s.light.toward,
+                    s.model_light_dir,
+                    s.frame,
+                    s.old_frame,
+                )
+            } else {
+                ([0.0; 3], [0.0; 3], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], 0, 0)
+            };
+        Self {
+            entity_num,
+            origin,
+            axes,
+            to_world,
+            to_eye,
+            local_view_origin,
+            mirrored,
+            scaled_axis0,
+            shader_rgba: ent.shader_rgba,
+            shader_tex_coord: ent.shader_tex_coord,
+            ambient_light,
+            directed_light,
+            light_dir,
+            model_light_dir,
+            shader_time_base: float_time - f64::from(ent.shader_time),
+            depth_hack: (ent.renderfx & RF_DEPTHHACK) != 0,
+            frame,
+            old_frame,
+            backlerp: ent.backlerp,
         }
     }
 }
@@ -368,19 +482,29 @@ fn render_view<G: Gpu>(
     // 2. Collect visible world surfaces + discrete polys.
     let mut draw_items = Vec::new();
     let mut vis_bounds = [[99_999.0f32; 3], [-99_999.0f32; 3]];
+    let mut beyond_world_surfs: Vec<u32> = Vec::new();
     let allow_fog = (scene.rdflags & RDF_NOFOG) == 0;
+
+    let glows: Vec<Glow> = lights
+        .iter()
+        .map(|l| Glow {
+            at: l.origin,
+            radius: l.radius,
+        })
+        .collect();
+    let switches = Switches {
+        no_cull: renderer.config.no_cull,
+        no_curves: renderer.config.no_curves,
+        face_cull: renderer.config.face_plane_cull,
+        lock_pvs: renderer.config.lock_pvs,
+        show_cluster: false,
+        show_cluster_changed: false,
+    };
 
     if (scene.rdflags & RDF_NOWORLDMODEL) == 0
         && renderer.config.draw_world
         && let Some(level) = renderer.level.as_mut()
     {
-        let glows: Vec<Glow> = lights
-            .iter()
-            .map(|l| Glow {
-                at: l.origin,
-                radius: l.radius,
-            })
-            .collect();
         let world_view = WorldView {
             pvs_origin: view.pvs_origin,
             eye: view.origin,
@@ -394,18 +518,11 @@ fn render_view<G: Gpu>(
             glows: &glows,
             shades: &[],
         };
-        let switches = Switches {
-            no_cull: renderer.config.no_cull,
-            no_curves: renderer.config.no_curves,
-            face_cull: renderer.config.face_plane_cull,
-            lock_pvs: renderer.config.lock_pvs,
-            show_cluster: false,
-            show_cluster_changed: false,
-        };
         let sel = level
             .visibility
             .select(&mut level.sightlines, &world_view, &switches);
         vis_bounds = sel.bounds;
+        beyond_world_surfs.extend_from_slice(level.sightlines.beyond());
 
         for d in level.sightlines.drawn() {
             let idx = d.surface as usize;
@@ -470,6 +587,25 @@ fn render_view<G: Gpu>(
     };
     set_depth(&mut view.projection, z_near, view.z_far, portal_plane);
 
+    // 3b. Entities (models, doors, sprites, beams) — after set_depth so Detail::level
+    // has the finalized projection matrix.
+    let mut entity_states: Vec<Option<EntityViewState>> = vec![None; renderer.scene.entities.len()];
+    if renderer.config.draw_entities {
+        add_entity_surfaces(
+            renderer,
+            scene,
+            &view,
+            allow_fog,
+            lights,
+            &glows,
+            &switches,
+            &beyond_world_surfs,
+            &mut entity_states,
+            &mut draw_items,
+            host,
+        );
+    }
+
     // 4. Sort draw list stably by packed key.
     draw_order(&mut draw_items, |item| item.sort);
 
@@ -499,6 +635,7 @@ fn render_view<G: Gpu>(
     );
     renderer.device.set_projection(view.projection);
     renderer.device.set_modelview(view.world_to_eye);
+    renderer.device.set_depth_range(0.0, 1.0);
     renderer.device.apply_state(PipelineState::OPAQUE);
 
     let clear_color = renderer.config.fastsky && (scene.rdflags & RDF_NOWORLDMODEL) == 0;
@@ -526,19 +663,42 @@ fn render_view<G: Gpu>(
 
     // 7. Execute draw list with dynamic batching.
     let float_time = f64::from(scene.time) * 0.001;
-    let entity_ctx = DrawEntityCtx::world(&view, float_time);
+    let mut entity_ctx = DrawEntityCtx::world(&view, float_time);
+    let mut cur_depth_hack = false;
     let mut batch = SurfaceBatch::default();
     let mut cur_key: Option<(MaterialHandle, u32, usize, bool)> = None;
     let mut sky_rendered = false;
 
     for item in &draw_items {
+        let can_merge = renderer.catalog.entry(item.shader).material.mergeable
+            && matches!(
+                item.source,
+                DrawSource::Sprite
+                    | DrawSource::RailCore
+                    | DrawSource::RailRings
+                    | DrawSource::Lightning
+                    | DrawSource::Poly(_)
+            );
+        let next_depth_hack = item.entity_num != REFENTITYNUM_WORLD
+            && (renderer.scene.entities[item.entity_num as usize].renderfx & RF_DEPTHHACK) != 0;
         let next_key = (
             item.shader,
             item.entity_num,
             item.fog_num,
             item.dlight_bits != 0,
         );
-        if cur_key != Some(next_key) {
+        let key_changed = match cur_key {
+            None => true,
+            Some((prev_shader, prev_ent, prev_fog, prev_dl)) => {
+                prev_shader != next_key.0
+                    || prev_fog != next_key.2
+                    || prev_dl != next_key.3
+                    || next_depth_hack != cur_depth_hack
+                    || (prev_ent != next_key.1 && !can_merge)
+            }
+        };
+
+        if key_changed {
             if let Some((shader, _ent, fog_num, _)) = cur_key
                 && !batch.is_empty()
             {
@@ -559,8 +719,33 @@ fn render_view<G: Gpu>(
             cur_key = Some(next_key);
         }
 
+        if item.entity_num != entity_ctx.entity_num {
+            entity_ctx = if item.entity_num == REFENTITYNUM_WORLD {
+                DrawEntityCtx::world(&view, float_time)
+            } else {
+                let idx = item.entity_num as usize;
+                let ent = &renderer.scene.entities[idx];
+                DrawEntityCtx::for_entity(
+                    item.entity_num,
+                    ent,
+                    entity_states[idx].as_ref(),
+                    &view,
+                    float_time,
+                )
+            };
+            renderer.device.set_modelview(entity_ctx.to_eye);
+            if entity_ctx.depth_hack != cur_depth_hack {
+                if entity_ctx.depth_hack {
+                    renderer.device.set_depth_range(0.0, 0.3);
+                } else {
+                    renderer.device.set_depth_range(0.0, 1.0);
+                }
+                cur_depth_hack = entity_ctx.depth_hack;
+            }
+        }
+
         // Check if this surface would overflow the current batch; flush if needed.
-        let (est_v, est_i) = estimate_surface_size(renderer, item.source);
+        let (est_v, est_i) = estimate_surface_size(renderer, item.entity_num, item.source);
         if !batch.is_empty()
             && (batch.verts.len() + est_v > BATCH_VERT_LIMIT
                 || batch.indices.len() + est_i > BATCH_INDEX_LIMIT)
@@ -589,6 +774,7 @@ fn render_view<G: Gpu>(
             item.source,
             item.dlight_bits,
             &mut batch,
+            host,
         );
     }
 
@@ -625,6 +811,555 @@ fn pack_sort_key(sorted_idx: u32, entity_num: u32, fog_num: usize, dlighted: u32
         | (dlighted & 1)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn add_entity_surfaces<G: Gpu>(
+    renderer: &Renderer<G>,
+    scene: &SceneDef,
+    view: &ViewParms,
+    allow_fog: bool,
+    lights: &[SceneLight],
+    glows: &[Glow],
+    switches: &Switches,
+    beyond_world_surfs: &[u32],
+    entity_states: &mut [Option<EntityViewState>],
+    draw_items: &mut Vec<DrawItem>,
+    host: &mut impl Host,
+) {
+    let frustum_planes = if view.far_plane {
+        &view.frustum[..5]
+    } else {
+        &view.frustum[..4]
+    };
+    let frustum = Frustum {
+        planes: frustum_planes,
+        no_cull: renderer.config.no_cull,
+    };
+    let lens = Lens {
+        eye: view.origin,
+        forward: view.axis[0],
+        projection: view.projection,
+    };
+    let detail = Detail {
+        scale: renderer.config.lod_scale,
+        bias: renderer.config.lod_bias,
+    };
+    let mut door_drawn: Vec<WorldDrawn> = Vec::new();
+    let mut bmodel_seen: Vec<u32> = Vec::new();
+
+    for (idx, ent) in renderer.scene.entities.iter().enumerate() {
+        let entity_num = idx as u32;
+        if (ent.renderfx & RF_FIRST_PERSON) != 0 && view.no_viewmodel {
+            continue;
+        }
+        let personal_model = (ent.renderfx & RF_THIRD_PERSON) != 0 && !view.is_portal;
+
+        match ent.re_type {
+            RT_PORTALSURFACE | RT_BEAM => {
+                // RT_PORTALSURFACE is a camera beacon; RT_BEAM is a no-op matching C WebGL2.
+            }
+            RT_SPRITE | RT_RAIL_CORE | RT_RAIL_RINGS | RT_LIGHTNING => {
+                if personal_model {
+                    continue;
+                }
+                let (raw_shader, _) = renderer.catalog.checked_handle(ent.custom_shader);
+                let shader = renderer.catalog.effective(raw_shader);
+                let sorted_idx = renderer.catalog.entry(shader).sorted_index as u32;
+                let fog_num = if !allow_fog
+                    || (scene.rdflags & RDF_NOWORLDMODEL) != 0
+                    || (ent.renderfx & RF_CROSSHAIR) != 0
+                {
+                    0
+                } else {
+                    fog_for_ball(renderer.level.as_ref(), ent.origin, ent.radius)
+                };
+                let source = match ent.re_type {
+                    RT_SPRITE => DrawSource::Sprite,
+                    RT_RAIL_CORE => DrawSource::RailCore,
+                    RT_RAIL_RINGS => DrawSource::RailRings,
+                    _ => DrawSource::Lightning,
+                };
+                draw_items.push(DrawItem {
+                    sort: pack_sort_key(sorted_idx, entity_num, fog_num, 0),
+                    shader,
+                    entity_num,
+                    fog_num,
+                    dlight_bits: 0,
+                    source,
+                });
+            }
+            RT_MODEL => {
+                let seat = PlacedEntity {
+                    origin: ent.origin,
+                    axes: ent.axis,
+                    scaled: ent.non_normalized_axes,
+                }
+                .seen_from(&view.world_to_eye, view.origin);
+                let pose = Pose {
+                    origin: ent.origin,
+                    axis: ent.axis,
+                };
+                let model_entry = renderer.models.get(ent.h_model);
+                let model_idx = ent.h_model.max(0) as usize;
+
+                match &model_entry.kind {
+                    ModelKind::Bad => {
+                        // C WebGL2's RB_SurfaceAxis is a commented-out no-op.
+                    }
+                    ModelKind::Brush(bidx) => {
+                        let Some(level) = renderer.level.as_ref() else {
+                            continue;
+                        };
+                        let Some(bmodel) = level.bmodels.get(*bidx) else {
+                            continue;
+                        };
+                        if frustum.local_box(&pose, bmodel.bounds) == Cull::Out {
+                            continue;
+                        }
+                        let (light, model_light_dir) =
+                            setup_entity_lighting(renderer, scene, ent, lights);
+                        entity_states[idx] = Some(EntityViewState {
+                            seat,
+                            light,
+                            model_light_dir,
+                            frame: 0,
+                            old_frame: 0,
+                        });
+
+                        let place = LightPlacement {
+                            origin: ent.origin,
+                            axis: ent.axis,
+                        };
+                        let door_dlight_mask = lamps_near_box(
+                            bmodel.bounds,
+                            lights.iter().map(|l| (place.local(l.origin), l.radius)),
+                        );
+
+                        let mut candidates = Vec::with_capacity(bmodel.num_surfaces);
+                        for i in 0..bmodel.num_surfaces {
+                            let sidx = (bmodel.first_surface + i) as u32;
+                            if !beyond_world_surfs.contains(&sidx) && !bmodel_seen.contains(&sidx) {
+                                bmodel_seen.push(sidx);
+                                candidates.push(sidx);
+                            }
+                        }
+
+                        let world_view = WorldView {
+                            pvs_origin: view.pvs_origin,
+                            eye: seat.viewer,
+                            forward: view.axis[0],
+                            frustum: view.frustum,
+                            far_plane: view.far_plane,
+                            orthographic: false,
+                            purpose: Purpose::Picture,
+                            closed_areas: scene.areamask,
+                            areas_changed: false,
+                            glows,
+                            shades: &[],
+                        };
+                        let door = world::Placement {
+                            origin: ent.origin,
+                            axis: ent.axis,
+                            eye: seat.viewer,
+                        };
+                        level.visibility.select_door(
+                            &candidates,
+                            &door,
+                            &world_view,
+                            switches,
+                            door_dlight_mask != 0,
+                            &mut door_drawn,
+                        );
+
+                        for d in &door_drawn {
+                            let sidx = d.surface as usize;
+                            let surf = &level.surfaces[sidx];
+                            if matches!(surf.geometry, WorldGeometry::Skip | WorldGeometry::Flare) {
+                                continue;
+                            }
+                            let shader = renderer.catalog.effective(surf.shader);
+                            let sorted_idx = renderer.catalog.entry(shader).sorted_index as u32;
+                            let fog_num = if allow_fog { surf.fog_index } else { 0 };
+                            let dl_bits = if door_dlight_mask != 0 {
+                                surface_dlights_local(surf, door_dlight_mask, lights, &place)
+                            } else {
+                                0
+                            };
+                            let dl_flag = u32::from(dl_bits != 0);
+                            draw_items.push(DrawItem {
+                                sort: pack_sort_key(sorted_idx, entity_num, fog_num, dl_flag),
+                                shader,
+                                entity_num,
+                                fog_num,
+                                dlight_bits: dl_bits,
+                                source: DrawSource::BrushSurface(sidx),
+                            });
+                        }
+                    }
+                    ModelKind::Md3 { lods, .. } => {
+                        let Some(lod0) = lods.first() else {
+                            continue;
+                        };
+                        let num_frames = lod0.frames.len() as i32;
+                        if num_frames <= 0 {
+                            continue;
+                        }
+                        let (frame, old_frame) =
+                            resolve_entity_frames(ent, num_frames, &model_entry.name, host);
+                        let lod = detail.level(
+                            lods.len() as i32,
+                            &lens,
+                            lod0.frames[frame].bounds,
+                            ent.origin,
+                        ) as usize;
+                        let lod_model = &lods[lod.min(lods.len() - 1)];
+                        let f_new = &lod_model.frames[frame.min(lod_model.frames.len() - 1)];
+                        let f_old = &lod_model.frames[old_frame.min(lod_model.frames.len() - 1)];
+                        let cull = frustum.model(
+                            &pose,
+                            &CullFrame {
+                                bounds: f_new.bounds,
+                                center: f_new.local_origin,
+                                radius: f_new.radius,
+                            },
+                            &CullFrame {
+                                bounds: f_old.bounds,
+                                center: f_old.local_origin,
+                                radius: f_old.radius,
+                            },
+                            frame == old_frame,
+                            ent.non_normalized_axes,
+                        );
+                        if cull == Cull::Out || personal_model {
+                            continue;
+                        }
+                        let (light, model_light_dir) =
+                            setup_entity_lighting(renderer, scene, ent, lights);
+                        entity_states[idx] = Some(EntityViewState {
+                            seat,
+                            light,
+                            model_light_dir,
+                            frame,
+                            old_frame,
+                        });
+                        let fog_num = if allow_fog && (scene.rdflags & RDF_NOWORLDMODEL) == 0 {
+                            fog_for_ball(
+                                renderer.level.as_ref(),
+                                plus(ent.origin, f_new.local_origin),
+                                f_new.radius,
+                            )
+                        } else {
+                            0
+                        };
+
+                        for (si, surf) in lod_model.surfaces.iter().enumerate() {
+                            let raw_shader = resolve_model_surface_shader(
+                                renderer,
+                                ent,
+                                &surf.name,
+                                &surf.shaders,
+                            );
+                            let shader = renderer.catalog.effective(raw_shader);
+                            let sorted_idx = renderer.catalog.entry(shader).sorted_index as u32;
+                            draw_items.push(DrawItem {
+                                sort: pack_sort_key(sorted_idx, entity_num, fog_num, 0),
+                                shader,
+                                entity_num,
+                                fog_num,
+                                dlight_bits: 0,
+                                source: DrawSource::Md3Surface {
+                                    model: model_idx,
+                                    lod,
+                                    surf: si,
+                                },
+                            });
+                        }
+                    }
+                    ModelKind::Mdr { data, .. } => {
+                        let num_frames = data.frames.len() as i32;
+                        if num_frames <= 0 || data.lods.is_empty() {
+                            continue;
+                        }
+                        let (frame, old_frame) =
+                            resolve_entity_frames(ent, num_frames, &model_entry.name, host);
+                        let f_new = &data.frames[frame];
+                        let f_old = &data.frames[old_frame];
+                        let cull = frustum.model(
+                            &pose,
+                            &CullFrame {
+                                bounds: f_new.bounds,
+                                center: f_new.local_origin,
+                                radius: f_new.radius,
+                            },
+                            &CullFrame {
+                                bounds: f_old.bounds,
+                                center: f_old.local_origin,
+                                radius: f_old.radius,
+                            },
+                            frame == old_frame,
+                            ent.non_normalized_axes,
+                        );
+                        if cull == Cull::Out || personal_model {
+                            continue;
+                        }
+                        let lod =
+                            detail.level(data.lods.len() as i32, &lens, f_new.bounds, ent.origin)
+                                as usize;
+                        let lod = lod.min(data.lods.len() - 1);
+                        let (light, model_light_dir) =
+                            setup_entity_lighting(renderer, scene, ent, lights);
+                        entity_states[idx] = Some(EntityViewState {
+                            seat,
+                            light,
+                            model_light_dir,
+                            frame,
+                            old_frame,
+                        });
+                        let fog_num = if allow_fog && (scene.rdflags & RDF_NOWORLDMODEL) == 0 {
+                            fog_for_ball(
+                                renderer.level.as_ref(),
+                                plus(ent.origin, f_new.local_origin),
+                                f_new.radius,
+                            )
+                        } else {
+                            0
+                        };
+
+                        for (si, surf) in data.lods[lod].iter().enumerate() {
+                            let fallback = [surf.shader];
+                            let raw_shader =
+                                resolve_model_surface_shader(renderer, ent, &surf.name, &fallback);
+                            let shader = renderer.catalog.effective(raw_shader);
+                            let sorted_idx = renderer.catalog.entry(shader).sorted_index as u32;
+                            draw_items.push(DrawItem {
+                                sort: pack_sort_key(sorted_idx, entity_num, fog_num, 0),
+                                shader,
+                                entity_num,
+                                fog_num,
+                                dlight_bits: 0,
+                                source: DrawSource::MdrSurface {
+                                    model: model_idx,
+                                    lod,
+                                    surf: si,
+                                },
+                            });
+                        }
+                    }
+                    ModelKind::Iqm(iqm) => {
+                        let (frame, old_frame) = if iqm.data.num_frames > 0 {
+                            resolve_entity_frames(
+                                ent,
+                                iqm.data.num_frames as i32,
+                                &model_entry.name,
+                                host,
+                            )
+                        } else {
+                            (0, 0)
+                        };
+                        let b_new = iqm.bounds(frame);
+                        let b_old = iqm.bounds(old_frame);
+                        let make_frame = |b: [Vec3; 2]| {
+                            let diag = minus(b[1], b[0]);
+                            let center = plus(b[0], times(diag, 0.5));
+                            let radius = 0.5 * (host.sqrt(f64::from(dot(diag, diag))) as f32);
+                            CullFrame {
+                                bounds: b,
+                                center,
+                                radius,
+                            }
+                        };
+                        let cull = frustum.model(
+                            &pose,
+                            &make_frame(b_new),
+                            &make_frame(b_old),
+                            frame == old_frame,
+                            ent.non_normalized_axes,
+                        );
+                        if cull == Cull::Out || personal_model {
+                            continue;
+                        }
+                        let (light, model_light_dir) =
+                            setup_entity_lighting(renderer, scene, ent, lights);
+                        entity_states[idx] = Some(EntityViewState {
+                            seat,
+                            light,
+                            model_light_dir,
+                            frame,
+                            old_frame,
+                        });
+                        let fog_num = if allow_fog && (scene.rdflags & RDF_NOWORLDMODEL) == 0 {
+                            if let Some(level) = renderer.level.as_ref()
+                                && level.fogs.len() > 1
+                            {
+                                let extent = Extent::ball_around(ent.origin, b_new, |sq| {
+                                    host.sqrt(f64::from(sq)) as f32
+                                });
+                                fog_holding(level.fogs[1..].iter().map(|f| f.bounds), &extent)
+                            } else {
+                                0
+                            }
+                        } else {
+                            0
+                        };
+
+                        for (si, sname) in iqm.surface_names.iter().enumerate() {
+                            let fallback = [iqm.surface_shaders[si]];
+                            let raw_shader =
+                                resolve_model_surface_shader(renderer, ent, sname, &fallback);
+                            let shader = renderer.catalog.effective(raw_shader);
+                            let sorted_idx = renderer.catalog.entry(shader).sorted_index as u32;
+                            draw_items.push(DrawItem {
+                                sort: pack_sort_key(sorted_idx, entity_num, fog_num, 0),
+                                shader,
+                                entity_num,
+                                fog_num,
+                                dlight_bits: 0,
+                                source: DrawSource::IqmSurface {
+                                    model: model_idx,
+                                    surf: si,
+                                },
+                            });
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn resolve_entity_frames(
+    ent: &SceneEntity,
+    num_frames: i32,
+    model_name: &str,
+    host: &mut impl Host,
+) -> (usize, usize) {
+    let mut frame = ent.frame;
+    let mut old_frame = ent.old_frame;
+    if (ent.renderfx & RF_WRAP_FRAMES) != 0 {
+        frame %= num_frames;
+        old_frame %= num_frames;
+    }
+    if frame >= num_frames || frame < 0 || old_frame >= num_frames || old_frame < 0 {
+        host.log(
+            LogLevel::Developer,
+            &format!("R_AddMD3Surfaces: no such frame {old_frame} to {frame} for '{model_name}'\n"),
+        );
+        return (0, 0);
+    }
+    (frame as usize, old_frame as usize)
+}
+
+fn resolve_model_surface_shader<G: Gpu>(
+    renderer: &Renderer<G>,
+    ent: &SceneEntity,
+    surf_name: &[u8],
+    default_shaders: &[MaterialHandle],
+) -> MaterialHandle {
+    if ent.custom_shader != 0 {
+        renderer.catalog.checked_handle(ent.custom_shader).0
+    } else if ent.custom_skin > 0 && (ent.custom_skin as usize) < renderer.skins.len() {
+        renderer.skins.lookup_surface(ent.custom_skin, surf_name)
+    } else if default_shaders.is_empty() {
+        MaterialHandle::DEFAULT
+    } else {
+        let idx = if ent.skin_num >= 0 {
+            (ent.skin_num as usize) % default_shaders.len()
+        } else {
+            0
+        };
+        default_shaders[idx]
+    }
+}
+
+fn setup_entity_lighting<G: Gpu>(
+    renderer: &Renderer<G>,
+    scene: &SceneDef,
+    ent: &SceneEntity,
+    lights: &[SceneLight],
+) -> (Light, Vec3) {
+    let light_origin = if (ent.renderfx & RF_LIGHTING_ORIGIN) != 0 {
+        ent.lighting_origin
+    } else {
+        ent.origin
+    };
+
+    let base = if (scene.rdflags & RDF_NOWORLDMODEL) == 0
+        && let Some(grid) = renderer.level.as_ref().and_then(|l| l.light_grid.as_ref())
+    {
+        let mut l = grid.at(light_origin);
+        l.ambient = times(l.ambient, renderer.config.ambient_scale);
+        l.directed = times(l.directed, renderer.config.directed_scale);
+        l
+    } else {
+        let level_val = renderer.identity_light() * 150.0;
+        let sun_dir = renderer
+            .level
+            .as_ref()
+            .map_or([0.45, 0.3, 0.9], |l| l.sun_direction);
+        Light {
+            ambient: [level_val; 3],
+            directed: [level_val; 3],
+            toward: sun_dir,
+        }
+    };
+
+    let least = renderer.identity_light() * 32.0;
+    let lit = base.with_lamps(
+        least,
+        light_origin,
+        lights.iter().map(|dl| Lamp {
+            at: dl.origin,
+            color: dl.color,
+            radius: dl.radius,
+        }),
+    );
+    let model_light_dir = [
+        dot(lit.toward, ent.axis[0]),
+        dot(lit.toward, ent.axis[1]),
+        dot(lit.toward, ent.axis[2]),
+    ];
+    (lit, model_light_dir)
+}
+
+fn fog_for_ball(level: Option<&Level>, center: Vec3, radius: f32) -> usize {
+    let Some(level) = level else {
+        return 0;
+    };
+    if level.fogs.len() <= 1 {
+        return 0;
+    }
+    fog_holding(
+        level.fogs[1..].iter().map(|f| f.bounds),
+        &Extent::Ball { center, radius },
+    )
+}
+
+fn surface_dlights_local(
+    surf: &crate::level::WorldSurface,
+    mut mask: u32,
+    lights: &[SceneLight],
+    place: &LightPlacement,
+) -> u32 {
+    for (i, dl) in lights.iter().enumerate().take(32) {
+        if mask & (1u32 << i) == 0 {
+            continue;
+        }
+        let local = place.local(dl.origin);
+        if let Some(plane) = surf.cull_plane {
+            let d = dot(local, plane.normal) - plane.dist;
+            if d < -dl.radius || d > dl.radius {
+                mask &= !(1u32 << i);
+                continue;
+            }
+        }
+        let [mins, maxs] = surf.bounds;
+        if (0..3).any(|k| local[k] - dl.radius > maxs[k] || local[k] + dl.radius < mins[k]) {
+            mask &= !(1u32 << i);
+        }
+    }
+    mask
+}
+
 fn render_portal_for_item<G: Gpu>(
     renderer: &mut Renderer<G>,
     scene: &SceneDef,
@@ -633,7 +1368,7 @@ fn render_portal_for_item<G: Gpu>(
     lights: &[SceneLight],
     host: &mut impl Host,
 ) -> bool {
-    let Some((plane, verts, indices)) = portal_surface_geometry(renderer, item.source) else {
+    let Some(pg) = portal_surface_geometry(renderer, view, item) else {
         return false;
     };
 
@@ -652,18 +1387,29 @@ fn render_portal_for_item<G: Gpu>(
         })
         .collect();
 
-    let flat = Flat {
-        normal: plane.normal,
-        dist: plane.dist,
+    let first_flat = Flat {
+        normal: pg.orig_plane.normal,
+        dist: pg.orig_plane.dist,
+    };
+    let moved_flat = Flat {
+        normal: pg.moved_plane.normal,
+        dist: pg.moved_plane.dist,
     };
     let trig = |rad: f64| (host.sin(rad), host.cos(rad));
-    let through = look_through(flat, flat, beacons, scene.time, &trig);
+    let through = look_through(first_flat, moved_flat, beacons, scene.time, &trig);
     if !through.found {
         return false;
     }
 
     let portal_range = renderer.catalog.entry(item.shader).material.portal_range;
-    if surface_is_offscreen(view, &verts, &indices, through.mirror, portal_range) {
+    if surface_is_offscreen(
+        view,
+        &pg.model_to_eye,
+        &pg.verts,
+        &pg.indices,
+        through.mirror,
+        portal_range,
+    ) {
         return false;
     }
 
@@ -701,12 +1447,21 @@ fn render_portal_for_item<G: Gpu>(
     true
 }
 
+struct PortalGeom {
+    orig_plane: Plane,
+    moved_plane: Plane,
+    verts: Vec<StreamVertex>,
+    indices: Vec<u16>,
+    model_to_eye: [f32; 16],
+}
+
 fn portal_surface_geometry<G: Gpu>(
     renderer: &Renderer<G>,
-    source: DrawSource,
-) -> Option<(Plane, Vec<StreamVertex>, Vec<u16>)> {
-    match source {
-        DrawSource::WorldSurface(idx) => {
+    view: &ViewParms,
+    item: DrawItem,
+) -> Option<PortalGeom> {
+    let (orig_plane, verts, indices) = match item.source {
+        DrawSource::WorldSurface(idx) | DrawSource::BrushSurface(idx) => {
             let level = renderer.level.as_ref()?;
             let surf = level.surfaces.get(idx)?;
             let WorldGeometry::Mesh { verts, indices } = &surf.geometry else {
@@ -722,7 +1477,7 @@ fn portal_surface_geometry<G: Gpu>(
                     verts[indices[2] as usize].xyz,
                 )
             });
-            Some((plane, verts.clone(), indices.clone()))
+            (plane, verts.clone(), indices.clone())
         }
         DrawSource::Poly(idx) => {
             let poly = renderer.scene.polys.get(idx)?;
@@ -747,8 +1502,46 @@ fn portal_surface_geometry<G: Gpu>(
                 indices.push((i + 1) as u16);
                 indices.push((i + 2) as u16);
             }
-            Some((plane, verts, indices))
+            (plane, verts, indices)
         }
+        _ => return None,
+    };
+
+    if item.entity_num != REFENTITYNUM_WORLD
+        && let Some(ent) = renderer.scene.entities.get(item.entity_num as usize)
+    {
+        let seat = PlacedEntity {
+            origin: ent.origin,
+            axes: ent.axis,
+            scaled: ent.non_normalized_axes,
+        }
+        .seen_from(&view.world_to_eye, view.origin);
+        let a = &ent.axis;
+        let n = orig_plane.normal;
+        let rot_n = [
+            n[0] * a[0][0] + n[1] * a[1][0] + n[2] * a[2][0],
+            n[0] * a[0][1] + n[1] * a[1][1] + n[2] * a[2][1],
+            n[0] * a[0][2] + n[1] * a[1][2] + n[2] * a[2][2],
+        ];
+        let moved = Plane {
+            normal: rot_n,
+            dist: orig_plane.dist + dot(ent.origin, rot_n),
+        };
+        Some(PortalGeom {
+            orig_plane,
+            moved_plane: moved,
+            verts,
+            indices,
+            model_to_eye: seat.to_eye,
+        })
+    } else {
+        Some(PortalGeom {
+            orig_plane,
+            moved_plane: orig_plane,
+            verts,
+            indices,
+            model_to_eye: view.world_to_eye,
+        })
     }
 }
 
@@ -760,12 +1553,13 @@ fn plane_from_points(a: Vec3, b: Vec3, c: Vec3) -> Plane {
 
 fn surface_is_offscreen(
     view: &ViewParms,
+    model_to_eye: &[f32; 16],
     verts: &[StreamVertex],
     indices: &[u16],
     is_mirror: bool,
     portal_range: f32,
 ) -> bool {
-    let mvp = mul_mat4(&view.projection, &view.world_to_eye);
+    let mvp = mul_mat4(&view.projection, model_to_eye);
     let mut point_and = u32::MAX;
 
     for v in verts {
@@ -815,9 +1609,13 @@ fn transform_clip(mvp: &[f32; 16], p: Vec3) -> [f32; 4] {
     ]
 }
 
-fn estimate_surface_size<G: Gpu>(renderer: &Renderer<G>, source: DrawSource) -> (usize, usize) {
+fn estimate_surface_size<G: Gpu>(
+    renderer: &Renderer<G>,
+    entity_num: u32,
+    source: DrawSource,
+) -> (usize, usize) {
     match source {
-        DrawSource::WorldSurface(idx) => {
+        DrawSource::WorldSurface(idx) | DrawSource::BrushSurface(idx) => {
             let Some(surf) = renderer.level.as_ref().and_then(|l| l.surfaces.get(idx)) else {
                 return (0, 0);
             };
@@ -836,6 +1634,57 @@ fn estimate_surface_size<G: Gpu>(renderer: &Renderer<G>, source: DrawSource) -> 
             };
             (poly.verts.len(), poly.verts.len().saturating_sub(2) * 3)
         }
+        DrawSource::Md3Surface { model, lod, surf } => {
+            let Some(entry) = renderer.models.get_index(model) else {
+                return (0, 0);
+            };
+            let ModelKind::Md3 { lods, .. } = &entry.kind else {
+                return (0, 0);
+            };
+            let Some(s) = lods.get(lod).and_then(|l| l.surfaces.get(surf)) else {
+                return (0, 0);
+            };
+            (s.num_verts, s.indices.len())
+        }
+        DrawSource::MdrSurface { model, lod, surf } => {
+            let Some(entry) = renderer.models.get_index(model) else {
+                return (0, 0);
+            };
+            let ModelKind::Mdr { data, .. } = &entry.kind else {
+                return (0, 0);
+            };
+            let Some(s) = data.lods.get(lod).and_then(|l| l.get(surf)) else {
+                return (0, 0);
+            };
+            (s.verts.len(), s.indices.len())
+        }
+        DrawSource::IqmSurface { model, surf } => {
+            let Some(entry) = renderer.models.get_index(model) else {
+                return (0, 0);
+            };
+            let ModelKind::Iqm(iqm) = &entry.kind else {
+                return (0, 0);
+            };
+            let Some(s) = iqm.data.surfaces.get(surf) else {
+                return (0, 0);
+            };
+            (s.num_vertexes, s.num_triangles * 3)
+        }
+        DrawSource::Sprite | DrawSource::RailCore => (4, 6),
+        DrawSource::Lightning => (16, 24),
+        DrawSource::RailRings => {
+            let Some(ent) = renderer.scene.entities.get(entity_num as usize) else {
+                return (4, 6);
+            };
+            let rings = Rings::along(
+                ent.old_origin,
+                ent.origin,
+                renderer.config.rail_segment_length,
+                renderer.config.rail_width as i32,
+            );
+            let n = rings.left.max(1) as usize;
+            (n * 4, n * 6)
+        }
     }
 }
 
@@ -846,10 +1695,11 @@ fn append_surface_to_batch<G: Gpu>(
     source: DrawSource,
     dlight_bits: u32,
     batch: &mut SurfaceBatch,
+    host: &impl Host,
 ) {
     batch.dlight_bits |= dlight_bits;
     match source {
-        DrawSource::WorldSurface(idx) => {
+        DrawSource::WorldSurface(idx) | DrawSource::BrushSurface(idx) => {
             let Some(surf) = renderer.level.as_ref().and_then(|l| l.surfaces.get(idx)) else {
                 return;
             };
@@ -931,7 +1781,283 @@ fn append_surface_to_batch<G: Gpu>(
                 batch.indices.push(base + (i as u16) + 2);
             }
         }
+        DrawSource::Md3Surface { model, lod, surf } => {
+            let Some(entry) = renderer.models.get_index(model) else {
+                return;
+            };
+            let ModelKind::Md3 { lods, .. } = &entry.kind else {
+                return;
+            };
+            let Some(s) = lods.get(lod).and_then(|l| l.surfaces.get(surf)) else {
+                return;
+            };
+            let base = batch.verts.len() as u16;
+            let backlerp = if entity_ctx.old_frame == entity_ctx.frame {
+                0.0
+            } else {
+                entity_ctx.backlerp
+            };
+            let new_base = entity_ctx.frame * s.num_verts;
+            if backlerp == 0.0 {
+                for j in 0..s.num_verts {
+                    let n = s.normal[new_base + j];
+                    batch.verts.push(StreamVertex {
+                        xyz: s.xyz[new_base + j],
+                        st: s.sts[j],
+                        lightmap: s.sts[j],
+                        normal: n,
+                        tangent: s.tangent[new_base + j],
+                        lightdir: n,
+                        color: [1.0; 4],
+                    });
+                }
+            } else {
+                let front = 1.0 - backlerp;
+                let old_base = entity_ctx.old_frame * s.num_verts;
+                for j in 0..s.num_verts {
+                    let p0 = s.xyz[new_base + j];
+                    let p1 = s.xyz[old_base + j];
+                    let n0 = s.normal[new_base + j];
+                    let n1 = s.normal[old_base + j];
+                    let t0 = s.tangent[new_base + j];
+                    let t1 = s.tangent[old_base + j];
+                    let n = plus(times(n0, front), times(n1, backlerp));
+                    batch.verts.push(StreamVertex {
+                        xyz: plus(times(p0, front), times(p1, backlerp)),
+                        st: s.sts[j],
+                        lightmap: s.sts[j],
+                        normal: n,
+                        tangent: [
+                            t0[0] * front + t1[0] * backlerp,
+                            t0[1] * front + t1[1] * backlerp,
+                            t0[2] * front + t1[2] * backlerp,
+                            t0[3],
+                        ],
+                        lightdir: n,
+                        color: [1.0; 4],
+                    });
+                }
+            }
+            batch
+                .indices
+                .extend(s.indices.iter().map(|&i| base.wrapping_add(i)));
+        }
+        DrawSource::MdrSurface { model, lod, surf } => {
+            let Some(entry) = renderer.models.get_index(model) else {
+                return;
+            };
+            let ModelKind::Mdr { data, .. } = &entry.kind else {
+                return;
+            };
+            let Some(s) = data.lods.get(lod).and_then(|l| l.get(surf)) else {
+                return;
+            };
+            let f_new = &data.frames[entity_ctx.frame];
+            let f_old = &data.frames[entity_ctx.old_frame];
+            let backlerp = if entity_ctx.old_frame == entity_ctx.frame {
+                0.0
+            } else {
+                entity_ctx.backlerp
+            };
+            let front = 1.0 - backlerp;
+            let blended: Vec<[[f32; 4]; 3]> = if backlerp == 0.0 {
+                f_new.bones.clone()
+            } else {
+                f_new
+                    .bones
+                    .iter()
+                    .zip(f_old.bones.iter())
+                    .map(|(bn, bo)| {
+                        core::array::from_fn(|r| {
+                            core::array::from_fn(|c| front * bn[r][c] + backlerp * bo[r][c])
+                        })
+                    })
+                    .collect()
+            };
+
+            let base = batch.verts.len() as u16;
+            for v in &s.verts {
+                let mut pos = [0.0f32; 3];
+                let mut nrm = [0.0f32; 3];
+                for w in &v.weights {
+                    let b = &blended[w.bone_index as usize];
+                    for r in 0..3 {
+                        let row = [b[r][0], b[r][1], b[r][2]];
+                        pos[r] += w.weight * (dot(row, w.offset) + b[r][3]);
+                        nrm[r] += w.weight * dot(row, v.normal);
+                    }
+                }
+                let n = unit(nrm);
+                let tan = portal::perpendicular(n);
+                batch.verts.push(StreamVertex {
+                    xyz: pos,
+                    st: v.st,
+                    lightmap: v.st,
+                    normal: n,
+                    tangent: [tan[0], tan[1], tan[2], 1.0],
+                    lightdir: n,
+                    color: [1.0; 4],
+                });
+            }
+            batch
+                .indices
+                .extend(s.indices.iter().map(|&i| base.wrapping_add(i)));
+        }
+        DrawSource::IqmSurface { model, surf } => {
+            let Some(entry) = renderer.models.get_index(model) else {
+                return;
+            };
+            let ModelKind::Iqm(iqm) = &entry.kind else {
+                return;
+            };
+            let backlerp = if entity_ctx.old_frame == entity_ctx.frame {
+                0.0
+            } else {
+                entity_ctx.backlerp
+            };
+            iqm.append_surface(
+                surf,
+                entity_ctx.frame,
+                entity_ctx.old_frame,
+                backlerp,
+                host,
+                &mut batch.verts,
+                &mut batch.indices,
+            );
+        }
+        DrawSource::Sprite => {
+            let Some(ent) = renderer.scene.entities.get(entity_ctx.entity_num as usize) else {
+                return;
+            };
+            let viewer = Viewer::new(view.axis, None, view.is_mirror, None);
+            let quad = viewer.billboard(
+                &Billboard {
+                    centre: ent.origin,
+                    radius: ent.radius,
+                    rotation: ent.rotation,
+                    tint: ent.shader_rgba,
+                },
+                |rad| (host.sin(rad), host.cos(rad)),
+            );
+            push_quad_stamp(
+                batch,
+                quad.origin,
+                quad.left,
+                quad.up,
+                quad.color,
+                quad.st,
+                quad.facing,
+            );
+        }
+        DrawSource::RailCore => {
+            let Some(ent) = renderer.scene.entities.get(entity_ctx.entity_num as usize) else {
+                return;
+            };
+            let ribbon = Ribbon::facing(ent.old_origin, ent.origin, view.origin);
+            let width = renderer.config.rail_core_width as i32 as f32;
+            push_ribbon(batch, &ribbon, width, ent.shader_rgba, view.axis[0]);
+        }
+        DrawSource::RailRings => {
+            let Some(ent) = renderer.scene.entities.get(entity_ctx.entity_num as usize) else {
+                return;
+            };
+            let mut rings = Rings::along(
+                ent.old_origin,
+                ent.origin,
+                renderer.config.rail_segment_length,
+                renderer.config.rail_width as i32,
+            );
+            let full = [
+                f32::from(ent.shader_rgba[0]) / 255.0,
+                f32::from(ent.shader_rgba[1]) / 255.0,
+                f32::from(ent.shader_rgba[2]) / 255.0,
+                f32::from(ent.shader_rgba[3]) / 255.0,
+            ];
+            let picture = [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
+            let facing = minus([0.0; 3], view.axis[0]);
+            while rings.left > 0 {
+                if batch.verts.len() + 4 > BATCH_VERT_LIMIT
+                    || batch.indices.len() + 6 > BATCH_INDEX_LIMIT
+                {
+                    break;
+                }
+                let base = batch.verts.len() as u16;
+                for (corner, uv) in rings.corners.iter().zip(picture.iter()) {
+                    batch.verts.push(StreamVertex {
+                        xyz: *corner,
+                        st: *uv,
+                        lightmap: *uv,
+                        normal: facing,
+                        tangent: [1.0, 0.0, 0.0, 1.0],
+                        lightdir: facing,
+                        color: full,
+                    });
+                }
+                batch.indices.extend_from_slice(&[
+                    base,
+                    base + 1,
+                    base + 3,
+                    base + 3,
+                    base + 1,
+                    base + 2,
+                ]);
+                for corner in &mut rings.corners {
+                    *corner = plus(*corner, rings.step);
+                }
+                rings.left -= 1;
+            }
+        }
+        DrawSource::Lightning => {
+            let Some(ent) = renderer.scene.entities.get(entity_ctx.entity_num as usize) else {
+                return;
+            };
+            let first = Ribbon::facing(ent.origin, ent.old_origin, view.origin);
+            for ribbon in first.strands().take(4) {
+                push_ribbon(batch, &ribbon, 8.0, ent.shader_rgba, view.axis[0]);
+            }
+        }
     }
+}
+
+fn push_ribbon(
+    batch: &mut SurfaceBatch,
+    ribbon: &Ribbon,
+    width: f32,
+    rgba: [u8; 4],
+    view_forward: Vec3,
+) {
+    let across = |at: Vec3, w: f32| plus(at, times(ribbon.side, w));
+    let t = ribbon.length / 256.0;
+    let positions = [
+        across(ribbon.start, width),
+        across(ribbon.start, -width),
+        across(ribbon.end, width),
+        across(ribbon.end, -width),
+    ];
+    let uvs = [[0.0, 0.0], [0.0, 1.0], [t, 0.0], [t, 1.0]];
+    let full = rgba.map(|c| f32::from(c) / 255.0);
+    let dim = [
+        ((f32::from(rgba[0]) * 0.25 * 257.0) as u16) as f32 / 65535.0,
+        ((f32::from(rgba[1]) * 0.25 * 257.0) as u16) as f32 / 65535.0,
+        ((f32::from(rgba[2]) * 0.25 * 257.0) as u16) as f32 / 65535.0,
+        full[3],
+    ];
+    let facing = minus([0.0; 3], view_forward);
+    let base = batch.verts.len() as u16;
+    for i in 0..4 {
+        batch.verts.push(StreamVertex {
+            xyz: positions[i],
+            st: uvs[i],
+            lightmap: uvs[i],
+            normal: facing,
+            tangent: [1.0, 0.0, 0.0, 1.0],
+            lightdir: facing,
+            color: if i == 0 { dim } else { full },
+        });
+    }
+    batch
+        .indices
+        .extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1390,9 +2516,6 @@ fn draw_pass_3d<G: Gpu>(
                     bits |= LitKey::TC_MOD;
                 }
             }
-            if use_fog {
-                bits |= LitKey::FOG;
-            }
 
             let prog = match renderer.device.program_lit(LitKey(bits)) {
                 Ok(p) => p,
@@ -1446,12 +2569,6 @@ fn draw_pass_3d<G: Gpu>(
                 renderer
                     .device
                     .set_uniform_f(prog.uniforms.light_radius, 0.0);
-            }
-
-            if let Some(fv) = fog_vecs
-                && use_fog
-            {
-                upload_fog_uniforms(&mut renderer.device, &prog.uniforms, fv, fog_mask);
             }
 
             if show_lm {

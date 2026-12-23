@@ -29,6 +29,7 @@ pub mod level;
 mod library;
 mod light;
 pub mod material;
+pub mod models;
 mod motion;
 mod noise;
 mod order;

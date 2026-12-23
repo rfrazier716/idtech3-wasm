@@ -24,6 +24,7 @@ use crate::material::compile::{
     AssetFound, AssetQuery, AtlasLayout, FinishSettings, Pass, PassProgram, TextureSlot,
 };
 use crate::material::{Alpha, Color, Mapping, Motion as StageMotion, Wave, WaveShape};
+use crate::models::{ModelStore, SkinStore};
 use crate::motion::{Motion, TABLE_SIZE, Table, Wave as MotionWave};
 use crate::noise::Noise;
 use crate::programs::{
@@ -269,8 +270,8 @@ pub struct Renderer<G: Gpu> {
     pub(crate) level: Option<Level>,
     pub(crate) scene: SceneBuffer,
     external_vis: Option<Vec<u8>>,
-    registered_models: Vec<String>,
-    registered_skins: Vec<String>,
+    pub(crate) models: ModelStore,
+    pub(crate) skins: SkinStore,
 
     overbright_bits: i32,
     identity_light: f32,
@@ -360,8 +361,8 @@ impl<G: Gpu> Renderer<G> {
             level: None,
             scene: SceneBuffer::default(),
             external_vis: None,
-            registered_models: vec![String::new()],
-            registered_skins: vec![String::new()],
+            models: ModelStore::default(),
+            skins: SkinStore::default(),
             overbright_bits,
             identity_light,
             frame_count: 0,
@@ -385,6 +386,8 @@ impl<G: Gpu> Renderer<G> {
         self.level = None;
         self.scene.clear();
         self.external_vis = None;
+        self.models.clear();
+        self.skins.clear();
         self.textures.release(&mut self.device.gpu);
         self.fonts.clear();
         self.device.shutdown();
@@ -427,6 +430,7 @@ impl<G: Gpu> Renderer<G> {
         self.device.forget_all_textures();
         emit_notes(host, &notes);
         self.atlas = atlas;
+        self.models.register_brush_models(level.bmodels.len());
         self.level = Some(level);
         self.scene.has_areamask = false;
         Ok(())
@@ -539,55 +543,74 @@ impl<G: Gpu> Renderer<G> {
     }
 
     pub fn register_model(&mut self, name: &str, host: &mut impl Host) -> i32 {
-        if name.is_empty() {
-            return 0;
-        }
-        if let Some(pos) = self
-            .registered_models
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find(|(_, m)| m.eq_ignore_ascii_case(name))
-            .map(|(i, _)| i)
-        {
-            return pos as i32;
-        }
-        let exists = if let Some(rest) = name.strip_prefix('*') {
-            rest.parse::<usize>()
-                .ok()
-                .zip(self.level.as_ref())
-                .is_some_and(|(idx, lvl)| idx < lvl.bmodels.len())
-        } else {
-            host.read_file(name).is_some()
-        };
-        if !exists {
-            return 0;
-        }
-        let handle = self.registered_models.len() as i32;
-        self.registered_models.push(String::from(name));
+        self.flush_2d_batch(host);
+        let finish = finish_settings(&self.config);
+        let upload = upload_settings(&self.config);
+        let max_tex = self.device.limits.max_texture_size as usize;
+        let (handle, notes) = self.models.register(
+            name,
+            self.level.as_ref(),
+            &self.waves.sin,
+            &self.scripts,
+            &finish,
+            &self.atlas,
+            &mut self.catalog,
+            &mut self.textures,
+            &mut self.device.gpu,
+            max_tex,
+            &self.brightness,
+            upload,
+            self.config.in_game_video,
+            host,
+        );
+        self.device.forget_unit_zero();
+        emit_notes(host, &notes);
         handle
     }
 
     pub fn register_skin(&mut self, name: &str, host: &mut impl Host) -> i32 {
-        if name.is_empty() {
-            return 0;
-        }
-        if let Some(pos) = self
-            .registered_skins
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find(|(_, s)| s.eq_ignore_ascii_case(name))
-            .map(|(i, _)| i)
-        {
-            return pos as i32;
-        }
-        if host.read_file(name).is_none() {
-            return 0;
-        }
-        let handle = self.registered_skins.len() as i32;
-        self.registered_skins.push(String::from(name));
+        self.flush_2d_batch(host);
+        let finish = finish_settings(&self.config);
+        let upload = upload_settings(&self.config);
+        let max_tex = self.device.limits.max_texture_size as usize;
+        let (handle, notes) = self.skins.register(
+            name,
+            &self.scripts,
+            &finish,
+            &self.atlas,
+            &mut self.catalog,
+            &mut self.textures,
+            &mut self.device.gpu,
+            max_tex,
+            &self.brightness,
+            upload,
+            self.config.in_game_video,
+            host,
+        );
+        self.device.forget_unit_zero();
+        emit_notes(host, &notes);
         handle
+    }
+
+    pub fn lerp_tag(
+        &self,
+        handle: i32,
+        start_frame: i32,
+        end_frame: i32,
+        frac: f32,
+        tag_name: &str,
+        host: &impl Host,
+    ) -> Option<formats::model::Placement> {
+        self.models
+            .lerp_tag(handle, start_frame, end_frame, frac, tag_name, host)
+    }
+
+    pub fn model_bounds(&self, handle: i32) -> [Vec3; 2] {
+        self.models.model_bounds(handle, self.level.as_ref())
+    }
+
+    pub(crate) fn identity_light(&self) -> f32 {
+        self.identity_light
     }
 
     pub(crate) fn leave_2d(&mut self) {
@@ -1583,7 +1606,7 @@ fn finish_settings(config: &RenderConfig) -> FinishSettings {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn resolve_asset(
+pub(crate) fn resolve_asset(
     query: AssetQuery<'_>,
     textures: &mut TextureStore,
     gpu: &mut impl Gpu,
