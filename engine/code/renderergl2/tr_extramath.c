@@ -205,6 +205,15 @@ void BoundingSphereOfSpheres(vec3_t origin1, float radius1, vec3_t origin2, floa
 }
 #endif // IDT3_RUST_SPHERES
 
+#ifdef IDT3_RUST_ROUNDUP // idtech3-wasm: the product asks rust/render (binder/src/roundup.rs)
+// Set by renderer_gl2.cmake only; every other build keeps the C body in the #else arm as the reference.
+int idt3_rs_next_power_of_two( int size );
+
+int NextPowerOfTwo(int in)
+{
+	return idt3_rs_next_power_of_two( in );
+}
+#else
 int NextPowerOfTwo(int in)
 {
 	int out;
@@ -214,6 +223,7 @@ int NextPowerOfTwo(int in)
 
 	return out;
 }
+#endif // IDT3_RUST_ROUNDUP
 
 union f32_u {
 	float f;

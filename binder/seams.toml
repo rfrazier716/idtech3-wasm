@@ -2091,3 +2091,10 @@ direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_extramath.c (BoundingSphereOfSpheres, from the shadow grouping in tr_main.c)"]
 pointers = [{ name = "two places read, a place and a reach written", owner = "C caller", lifetime = "call" }]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_next_power_of_two"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_extramath.c (NextPowerOfTwo, from R_CreateImage in tr_image.c)"]
+pointers = []
+removed_by = "6 Renderer, single cutover"
