@@ -125,3 +125,13 @@ int R_LightDirForPoint( vec3_t point, vec3_t lightDir, vec3_t normal, world_t *w
 	idt3_rs_light_toward( grid, point, normal, lightDir );
 	return qtrue;
 }
+
+// The light probe a point is closest to, counted from 1, or 0 for none (also
+// when probes are off).
+int R_CubemapForPoint( vec3_t point ) {
+	if ( !r_cubeMapping->integer || tr.numCubemaps <= 0 ) {
+		return 0;
+	}
+	return idt3_rs_probe_nearest( tr.cubemaps[0].origin, sizeof( cubemap_t ), tr.numCubemaps, point,
+		(float)WORLD_SIZE * (float)WORLD_SIZE );
+}

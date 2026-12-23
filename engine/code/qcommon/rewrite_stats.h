@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 191
+#define REWRITE_SEAM_COUNT 192
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -119,6 +119,7 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_light_add_lamps",
 	"idt3_rs_lights_place",
 	"idt3_rs_lights_near_box",
+	"idt3_rs_probe_nearest",
 	"idt3_rs_sight_new",
 	"idt3_rs_sight_free",
 	"idt3_rs_sight_select",

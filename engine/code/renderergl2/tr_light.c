@@ -489,8 +489,6 @@ int R_LightDirForPoint( vec3_t point, vec3_t lightDir, vec3_t normal, world_t *w
 	return qtrue;
 }
 
-#endif
-
 int R_CubemapForPoint( vec3_t point )
 {
 	int cubemapIndex = -1;
@@ -518,3 +516,5 @@ int R_CubemapForPoint( vec3_t point )
 
 	return cubemapIndex + 1;
 }
+
+#endif // IDT3_C_LIGHTING

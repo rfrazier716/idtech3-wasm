@@ -4,7 +4,7 @@ use alloc::boxed::Box;
 use core::mem::offset_of;
 use core::{array, ptr, slice};
 
-use render::{Lamp, Light, LightGrid, Placement, Sample, Spacing, Vec3, lamps_near_box};
+use render::{Lamp, Light, LightGrid, Placement, Sample, Spacing, Vec3, lamps_near_box, nearest_probe};
 
 /// `idt3_light_layout_t`
 #[repr(C)]
@@ -195,4 +195,23 @@ unsafe fn placement(origin: *const Vec3, axis: *const [Vec3; 3]) -> Placement {
             axis: *axis,
         }
     }
+}
+
+/// `count` probes, the first one's place at `first`, the next ones `stride`
+/// bytes further on each. Returns the nearest to `point`, counted from 1, or 0.
+///
+/// # Safety
+/// `point` can be read, and so can the place of each of the `count` probes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_probe_nearest(
+    first: *const Vec3,
+    stride: usize,
+    count: i32,
+    point: *const Vec3,
+    within: f32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PROBE_NEAREST);
+    let places = (0..usize::try_from(count).unwrap_or(0))
+        .map(|i| unsafe { first.byte_add(i * stride).read_unaligned() });
+    nearest_probe(unsafe { *point }, within, places) as i32
 }

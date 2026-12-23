@@ -224,6 +224,23 @@ pub fn lamps_near_box(bounds: [Vec3; 2], lamps: impl Iterator<Item = (Vec3, f32)
         .fold(0, |bits, (i, _)| bits | 1 << i)
 }
 
+/// Which light probe stands for a point: the nearest one, counted from 1, or 0
+/// when none is nearer than `within` (a squared distance). A tie goes to the
+/// earlier probe; a probe whose place is not a number is never nearer.
+pub fn nearest_probe(point: Vec3, within: f32, probes: impl Iterator<Item = Vec3>) -> usize {
+    let mut shortest = within;
+    let mut nearest = 0;
+    for (i, at) in probes.enumerate() {
+        let way = minus(point, at);
+        let length = dot(way, way);
+        if shortest > length {
+            shortest = length;
+            nearest = i + 1;
+        }
+    }
+    nearest
+}
+
 /// No part above 255, in the same hue.
 fn dimmed(color: Vec3) -> Vec3 {
     let most = color
