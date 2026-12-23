@@ -548,13 +548,14 @@ impl TextureStore {
         gpu.active_texture(0);
         gpu.bind_texture(TexTarget::Texture2D, handle);
         gpu.pixel_unpack_alignment(1);
+        let zeros = vec![0u8; (width as usize) * (height as usize) * 4];
         gpu.tex_image_2d(
             TexTarget::Texture2D,
             0,
             PixelFormat::Rgba8,
             width as i32,
             height as i32,
-            None,
+            Some(&zeros),
         );
         gpu.tex_wrap(TexTarget::Texture2D, wrap, wrap);
         gpu.tex_filters(TexTarget::Texture2D, TexFilter::Linear, TexFilter::Linear);

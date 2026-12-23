@@ -69,6 +69,7 @@ pub trait Host {
     fn sqrt(&self, x: f64) -> f64;
     fn pow(&self, base: f64, exp: f64) -> f64;
     fn powf(&self, base: f32, exp: f32) -> f32;
+    fn log2(&self, x: f64) -> f64;
 }
 
 /// Pure-Rust floor without pulling in libm.
@@ -290,5 +291,25 @@ impl Host for MemoryHost {
 
     fn powf(&self, base: f32, exp: f32) -> f32 {
         self.pow(f64::from(base), f64::from(exp)) as f32
+    }
+
+    fn log2(&self, x: f64) -> f64 {
+        if x <= 0.0 {
+            return f64::NEG_INFINITY;
+        }
+        let mut y = x;
+        let mut k = 0i32;
+        while y >= 2.0 {
+            y *= 0.5;
+            k += 1;
+        }
+        while y < 1.0 {
+            y *= 2.0;
+            k -= 1;
+        }
+        let z = (y - 1.0) / (y + 1.0);
+        let z2 = z * z;
+        let ln_y = 2.0 * z * (1.0 + z2 / 3.0 + z2 * z2 / 5.0 + z2 * z2 * z2 / 7.0);
+        f64::from(k) + ln_y * core::f64::consts::LOG2_E
     }
 }

@@ -11,11 +11,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::brightness::{Brightness, Gamma};
+use crate::decal::{Projection, Room};
 use crate::definition::{LONGEST_PATH, Note, Settings as ParseSettings};
 use crate::device::{CullState, Device, PipelineState, StreamVertex, identity_mat4, ortho_mat4};
 use crate::gpu::{ClearMask, Gpu};
 use crate::host::{Host, LogLevel, RenderFault};
+use crate::level::{Level, LevelLoadOpts};
 use crate::library::{MaterialLibrary, ScriptFault, ScriptSet};
+use crate::light::Light;
 use crate::material::catalog::{Catalog, Handle as MaterialHandle};
 use crate::material::compile::{
     AssetFound, AssetQuery, AtlasLayout, FinishSettings, Pass, PassProgram, TextureSlot,
@@ -27,8 +30,13 @@ use crate::programs::{
     AGEN_PORTAL, AGEN_SPECULAR, CGEN_LIGHTING_DIFFUSE, GenericKey, TCGEN_ENVIRONMENT,
     TCGEN_LIGHTMAP, TCGEN_TEXTURE, TCGEN_VECTOR,
 };
+use crate::scene3d::{
+    SceneBuffer, SceneDef, SceneEntity, SceneLight, ScenePoly, ScenePolyVert, poly_fog_index,
+    render_scene, sample_light_for_point,
+};
 use crate::textures::{FOG_TABLE_LEN, FilterMode, TextureStore, UploadSettings, build_fog_table};
 use crate::typeface::{FontData, TypefaceCache};
+use crate::vector::Vec3;
 
 const SHADER_FILE_LIMIT: usize = 4096;
 const BATCH_VERT_LIMIT: usize = 4000;
@@ -102,6 +110,7 @@ pub struct RenderConfig {
     pub base_gloss: f32,
     pub pbr: bool,
     pub parallax_mapping: bool,
+    pub marks_on_triangle_meshes: bool,
 }
 
 impl Default for RenderConfig {
@@ -172,6 +181,7 @@ impl Default for RenderConfig {
             base_gloss: 0.3,
             pbr: false,
             parallax_mapping: false,
+            marks_on_triangle_meshes: false,
         }
     }
 }
@@ -237,6 +247,12 @@ struct PendingScreenshot {
     height: i32,
 }
 
+/// Decaled fragments returned from [`Renderer::mark_fragments`].
+pub struct MarkOutput {
+    pub points: Vec<Vec3>,
+    pub fragments: Vec<(i32, i32)>,
+}
+
 /// Complete WebGL2 renderer instance owned behind the `refexport_t` seam.
 pub struct Renderer<G: Gpu> {
     pub device: Device<G>,
@@ -250,6 +266,11 @@ pub struct Renderer<G: Gpu> {
     pub fog_table: [f32; FOG_TABLE_LEN],
     pub fonts: TypefaceCache,
     pub atlas: AtlasLayout,
+    pub(crate) level: Option<Level>,
+    pub(crate) scene: SceneBuffer,
+    external_vis: Option<Vec<u8>>,
+    registered_models: Vec<String>,
+    registered_skins: Vec<String>,
 
     overbright_bits: i32,
     identity_light: f32,
@@ -336,6 +357,11 @@ impl<G: Gpu> Renderer<G> {
             fog_table,
             fonts: TypefaceCache::default(),
             atlas,
+            level: None,
+            scene: SceneBuffer::default(),
+            external_vis: None,
+            registered_models: vec![String::new()],
+            registered_skins: vec![String::new()],
             overbright_bits,
             identity_light,
             frame_count: 0,
@@ -356,9 +382,216 @@ impl<G: Gpu> Renderer<G> {
         self.batch_verts.clear();
         self.batch_indices.clear();
         self.batch_shader = None;
+        self.level = None;
+        self.scene.clear();
+        self.external_vis = None;
         self.textures.release(&mut self.device.gpu);
         self.fonts.clear();
         self.device.shutdown();
+    }
+
+    pub fn load_world(&mut self, name: &str, host: &mut impl Host) -> Result<(), RenderFault> {
+        self.flush_2d_batch(host);
+        let bytes = host
+            .read_file(name)
+            .ok_or_else(|| RenderFault::drop_error(format!("RE_LoadWorldMap: {name} not found")))?;
+        let opts = LevelLoadOpts {
+            overbright_bits: self.overbright_bits,
+            map_overbright_bits: self.config.map_overbright_bits,
+            merge_lightmaps: self.config.merge_lightmaps,
+            vertex_light: self.config.vertex_light,
+            fullbright: self.config.fullbright,
+            single_shader: self.config.single_shader,
+            lightmap_mode: self.config.lightmap_only,
+            subdivisions: self.config.subdivisions,
+            max_texture_size: self.device.limits.max_texture_size as usize,
+        };
+        let finish = finish_settings(&self.config);
+        let upload = upload_settings(&self.config);
+        let (level, atlas, notes) = Level::load_map(
+            name,
+            &bytes,
+            self.external_vis.as_deref(),
+            opts,
+            &finish,
+            self.config.in_game_video,
+            upload,
+            &self.brightness,
+            &self.waves.sin,
+            &self.scripts,
+            &mut self.catalog,
+            &mut self.textures,
+            &mut self.device.gpu,
+            host,
+        )?;
+        self.device.forget_all_textures();
+        emit_notes(host, &notes);
+        self.atlas = atlas;
+        self.level = Some(level);
+        self.scene.has_areamask = false;
+        Ok(())
+    }
+
+    pub fn set_world_vis_data(&mut self, vis: Option<&[u8]>) {
+        self.external_vis = vis.map(|v| v.to_vec());
+    }
+
+    pub fn end_registration(&mut self) {
+        self.device.forget_all_textures();
+    }
+
+    pub fn clear_scene(&mut self) {
+        self.scene.clear();
+    }
+
+    pub fn add_ref_entity(&mut self, entity: SceneEntity, host: &mut impl Host) {
+        if self.scene.entities.len() >= 1023 {
+            host.log(
+                LogLevel::Developer,
+                "RE_AddRefEntityToScene: Dropping refEntity, reached MAX_REFENTITIES\n",
+            );
+            return;
+        }
+        if entity.origin.iter().any(|c| c.is_nan()) {
+            return;
+        }
+        self.scene.entities.push(entity);
+    }
+
+    pub fn add_poly(&mut self, h_shader: i32, verts: &[ScenePolyVert], host: &mut impl Host) {
+        if verts.len() < 3 {
+            return;
+        }
+        let (handle, note) = self.catalog.checked_handle(h_shader);
+        if let Some(note) = note {
+            emit_note(host, &note);
+        }
+        let fog_index = poly_fog_index(self.level.as_ref(), verts);
+        self.scene.polys.push(ScenePoly {
+            shader: handle,
+            fog_index,
+            verts: verts.to_vec(),
+        });
+    }
+
+    pub fn add_light(&mut self, origin: Vec3, radius: f32, color: Vec3, additive: bool) {
+        if radius <= 0.0 || self.scene.lights.len() >= 32 {
+            return;
+        }
+        self.scene.lights.push(SceneLight {
+            origin,
+            color,
+            radius,
+            additive,
+        });
+    }
+
+    pub fn light_for_point(&self, point: Vec3) -> Option<Light> {
+        sample_light_for_point(
+            self.level.as_ref(),
+            point,
+            self.config.ambient_scale,
+            self.config.directed_scale,
+        )
+    }
+
+    pub fn render_scene(
+        &mut self,
+        scene: &SceneDef,
+        host: &mut impl Host,
+    ) -> Result<(), RenderFault> {
+        self.flush_2d_batch(host);
+        if self.level.is_none() && (scene.rdflags & crate::scene3d::RDF_NOWORLDMODEL) == 0 {
+            return Err(RenderFault::drop_error("R_RenderScene: NULL worldmodel"));
+        }
+        render_scene(self, scene, host);
+        self.scene.clear();
+        Ok(())
+    }
+
+    pub fn mark_fragments(
+        &mut self,
+        points: &[Vec3],
+        projection: Vec3,
+        max_points: usize,
+        max_fragments: usize,
+    ) -> Option<MarkOutput> {
+        let marked = self.level.as_mut()?.marked.as_mut()?;
+        let proj = Projection::new(points, projection)?;
+        let pieces = marked.project(
+            &proj,
+            self.config.marks_on_triangle_meshes,
+            Room {
+                points: max_points,
+                pieces: max_fragments,
+            },
+        );
+        let points = pieces.points().to_vec();
+        let fragments: Vec<(i32, i32)> = pieces
+            .ranges()
+            .map(|r| (r.start as i32, (r.end - r.start) as i32))
+            .collect();
+        Some(MarkOutput { points, fragments })
+    }
+
+    pub fn get_entity_token(&mut self) -> Option<Vec<u8>> {
+        self.level.as_mut()?.next_entity_token()
+    }
+
+    pub fn register_model(&mut self, name: &str, host: &mut impl Host) -> i32 {
+        if name.is_empty() {
+            return 0;
+        }
+        if let Some(pos) = self
+            .registered_models
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, m)| m.eq_ignore_ascii_case(name))
+            .map(|(i, _)| i)
+        {
+            return pos as i32;
+        }
+        let exists = if let Some(rest) = name.strip_prefix('*') {
+            rest.parse::<usize>()
+                .ok()
+                .zip(self.level.as_ref())
+                .is_some_and(|(idx, lvl)| idx < lvl.bmodels.len())
+        } else {
+            host.read_file(name).is_some()
+        };
+        if !exists {
+            return 0;
+        }
+        let handle = self.registered_models.len() as i32;
+        self.registered_models.push(String::from(name));
+        handle
+    }
+
+    pub fn register_skin(&mut self, name: &str, host: &mut impl Host) -> i32 {
+        if name.is_empty() {
+            return 0;
+        }
+        if let Some(pos) = self
+            .registered_skins
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, s)| s.eq_ignore_ascii_case(name))
+            .map(|(i, _)| i)
+        {
+            return pos as i32;
+        }
+        if host.read_file(name).is_none() {
+            return 0;
+        }
+        let handle = self.registered_skins.len() as i32;
+        self.registered_skins.push(String::from(name));
+        handle
+    }
+
+    pub(crate) fn leave_2d(&mut self) {
+        self.in_2d = false;
     }
 
     pub fn overbright_bits(&self) -> i32 {
@@ -541,6 +774,7 @@ impl<G: Gpu> Renderer<G> {
 
     pub fn end_frame(&mut self, host: &mut impl Host) {
         self.flush_2d_batch(host);
+        self.scene.clear();
 
         if let Some(shot) = self.pending_screenshot.take() {
             self.capture_screenshot(&shot, host);

@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 
 use render::host::{Host, LogLevel, RenderFault};
 use render::renderer::{RenderConfig, Renderer};
+use render::scene3d::{SceneDef, SceneEntity, ScenePolyVert};
 use render::typeface::{FONT_NAME_BYTES, GLYPHS_COUNT, SHADER_NAME_BYTES};
 
 use gl::WebGl2;
@@ -69,6 +70,7 @@ unsafe extern "C" {
     safe fn sqrt(x: f64) -> f64;
     safe fn pow(base: f64, exp: f64) -> f64;
     safe fn powf(base: f32, exp: f32) -> f32;
+    safe fn log2(x: f64) -> f64;
 }
 
 struct CImportHost;
@@ -218,6 +220,10 @@ impl Host for CImportHost {
     fn powf(&self, base: f32, exp: f32) -> f32 {
         powf(base, exp)
     }
+
+    fn log2(&self, x: f64) -> f64 {
+        log2(x)
+    }
 }
 
 /// Fault returned to `tr_rust.c` so `ri.Error` runs outside Rust frames.
@@ -316,11 +322,12 @@ pub struct CfgSnapshot {
     pub base_gloss: f32,
     pub pbr: i32,
     pub parallax_mapping: i32,
+    pub marks_on_triangle_meshes: i32,
     pub texture_mode: [u8; 64],
 }
 
 const _: () =
-    assert!(size_of::<CfgSnapshot>() == 320 && offset_of!(CfgSnapshot, texture_mode) == 256);
+    assert!(size_of::<CfgSnapshot>() == 324 && offset_of!(CfgSnapshot, texture_mode) == 260);
 
 impl CfgSnapshot {
     fn to_config(&self) -> RenderConfig {
@@ -397,9 +404,72 @@ impl CfgSnapshot {
             base_gloss: self.base_gloss,
             pbr: self.pbr != 0,
             parallax_mapping: self.parallax_mapping != 0,
+            marks_on_triangle_meshes: self.marks_on_triangle_meshes != 0,
         }
     }
 }
+
+#[repr(C)]
+pub struct CRefDef {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub fov_x: f32,
+    pub fov_y: f32,
+    pub vieworg: [f32; 3],
+    pub viewaxis: [[f32; 3]; 3],
+    pub time: i32,
+    pub rdflags: i32,
+    pub areamask: [u8; 32],
+    pub text: [[u8; 32]; 8],
+}
+
+#[repr(C)]
+pub struct CRefEntity {
+    pub re_type: i32,
+    pub renderfx: i32,
+    pub h_model: i32,
+    pub lighting_origin: [f32; 3],
+    pub shadow_plane: f32,
+    pub axis: [[f32; 3]; 3],
+    pub non_normalized_axes: i32,
+    pub origin: [f32; 3],
+    pub frame: i32,
+    pub old_origin: [f32; 3],
+    pub old_frame: i32,
+    pub backlerp: f32,
+    pub skin_num: i32,
+    pub custom_skin: i32,
+    pub custom_shader: i32,
+    pub shader_rgba: [u8; 4],
+    pub shader_tex_coord: [f32; 2],
+    pub shader_time: f32,
+    pub radius: f32,
+    pub rotation: f32,
+}
+
+#[repr(C)]
+pub struct CPolyVert {
+    pub xyz: [f32; 3],
+    pub st: [f32; 2],
+    pub modulate: [u8; 4],
+}
+
+#[repr(C)]
+pub struct CMarkFragment {
+    pub first_point: i32,
+    pub num_points: i32,
+}
+
+const _: () = assert!(
+    size_of::<CRefDef>() == 368
+        && offset_of!(CRefDef, text) == 112
+        && size_of::<CRefEntity>() == 140
+        && offset_of!(CRefEntity, shader_rgba) == 116
+        && size_of::<CPolyVert>() == 24
+        && size_of::<CMarkFragment>() == 8
+);
 
 /// Binary layout matching Q3's `glyphInfo_t` and `fontInfo_t`.
 #[repr(C)]
@@ -715,4 +785,303 @@ pub unsafe extern "C" fn idt3_rs_ref_list_shaders(renderer: *const RendererHandl
     let r = unsafe { &(*renderer).0 };
     let mut host = CImportHost;
     r.list_shaders(sorted != 0, &mut host);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_load_world(
+    renderer: *mut RendererHandle,
+    name: *const c_char,
+    fault: *mut CFault,
+) {
+    if renderer.is_null() {
+        return;
+    }
+    let r = unsafe { &mut (*renderer).0 };
+    let mut host = CImportHost;
+    if let Err(err) = r.load_world(unsafe { cstr_str(name) }, &mut host) {
+        CFault::write_fault(fault, err);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_set_vis_data(
+    renderer: *mut RendererHandle,
+    vis: *const u8,
+    len: i32,
+) {
+    if renderer.is_null() {
+        return;
+    }
+    let r = unsafe { &mut (*renderer).0 };
+    if vis.is_null() || len <= 0 {
+        r.set_world_vis_data(None);
+    } else {
+        let bytes = unsafe { slice::from_raw_parts(vis, len as usize) };
+        r.set_world_vis_data(Some(bytes));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_end_registration(renderer: *mut RendererHandle) {
+    if renderer.is_null() {
+        return;
+    }
+    unsafe { (*renderer).0.end_registration() };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_clear_scene(renderer: *mut RendererHandle) {
+    if renderer.is_null() {
+        return;
+    }
+    unsafe { (*renderer).0.clear_scene() };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_add_entity(
+    renderer: *mut RendererHandle,
+    ent: *const CRefEntity,
+) {
+    if renderer.is_null() || ent.is_null() {
+        return;
+    }
+    let e = unsafe { &*ent };
+    let a = e.axis;
+    let cross_01 = [
+        a[0][1] * a[1][2] - a[0][2] * a[1][1],
+        a[0][2] * a[1][0] - a[0][0] * a[1][2],
+        a[0][0] * a[1][1] - a[0][1] * a[1][0],
+    ];
+    let det = a[2][0] * cross_01[0] + a[2][1] * cross_01[1] + a[2][2] * cross_01[2];
+    let scene_ent = SceneEntity {
+        re_type: e.re_type,
+        renderfx: e.renderfx,
+        h_model: e.h_model,
+        lighting_origin: e.lighting_origin,
+        shadow_plane: e.shadow_plane,
+        axis: e.axis,
+        non_normalized_axes: e.non_normalized_axes != 0,
+        origin: e.origin,
+        frame: e.frame,
+        old_origin: e.old_origin,
+        old_frame: e.old_frame,
+        backlerp: e.backlerp,
+        skin_num: e.skin_num,
+        custom_skin: e.custom_skin,
+        custom_shader: e.custom_shader,
+        shader_rgba: e.shader_rgba,
+        shader_tex_coord: e.shader_tex_coord,
+        shader_time: e.shader_time,
+        radius: e.radius,
+        rotation: e.rotation,
+        mirrored: det < 0.0,
+    };
+    let r = unsafe { &mut (*renderer).0 };
+    let mut host = CImportHost;
+    r.add_ref_entity(scene_ent, &mut host);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_add_poly(
+    renderer: *mut RendererHandle,
+    h_shader: i32,
+    num_verts: i32,
+    verts: *const CPolyVert,
+    num_polys: i32,
+) {
+    if renderer.is_null() || verts.is_null() || num_verts < 3 || num_polys <= 0 {
+        return;
+    }
+    let r = unsafe { &mut (*renderer).0 };
+    let mut host = CImportHost;
+    let nv = num_verts as usize;
+    let total = nv.saturating_mul(num_polys as usize);
+    let raw = unsafe { slice::from_raw_parts(verts, total) };
+    let mut converted = Vec::with_capacity(nv);
+    for p in 0..(num_polys as usize) {
+        converted.clear();
+        for v in &raw[p * nv..(p + 1) * nv] {
+            converted.push(ScenePolyVert {
+                xyz: v.xyz,
+                st: v.st,
+                modulate: v.modulate,
+            });
+        }
+        r.add_poly(h_shader, &converted, &mut host);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_add_light(
+    renderer: *mut RendererHandle,
+    org: *const f32,
+    intensity: f32,
+    red: f32,
+    green: f32,
+    blue: f32,
+    additive: i32,
+) {
+    if renderer.is_null() || org.is_null() {
+        return;
+    }
+    let p = unsafe { slice::from_raw_parts(org, 3) };
+    unsafe {
+        (*renderer)
+            .0
+            .add_light([p[0], p[1], p[2]], intensity, [red, green, blue], additive != 0)
+    };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_light_for_point(
+    renderer: *const RendererHandle,
+    point: *const f32,
+    ambient_out: *mut f32,
+    directed_out: *mut f32,
+    dir_out: *mut f32,
+) -> i32 {
+    if renderer.is_null()
+        || point.is_null()
+        || ambient_out.is_null()
+        || directed_out.is_null()
+        || dir_out.is_null()
+    {
+        return 0;
+    }
+    let p = unsafe { slice::from_raw_parts(point, 3) };
+    let Some(light) = (unsafe { (*renderer).0.light_for_point([p[0], p[1], p[2]]) }) else {
+        return 0;
+    };
+    unsafe {
+        slice::from_raw_parts_mut(ambient_out, 3).copy_from_slice(&light.ambient);
+        slice::from_raw_parts_mut(directed_out, 3).copy_from_slice(&light.directed);
+        slice::from_raw_parts_mut(dir_out, 3).copy_from_slice(&light.toward);
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_render_scene(
+    renderer: *mut RendererHandle,
+    fd: *const CRefDef,
+    fault: *mut CFault,
+) {
+    if renderer.is_null() || fd.is_null() {
+        return;
+    }
+    let f = unsafe { &*fd };
+    let scene = SceneDef {
+        x: f.x,
+        y: f.y,
+        width: f.width,
+        height: f.height,
+        fov_x: f.fov_x,
+        fov_y: f.fov_y,
+        vieworg: f.vieworg,
+        viewaxis: f.viewaxis,
+        time: f.time,
+        rdflags: f.rdflags,
+        areamask: f.areamask,
+        text: f.text,
+    };
+    let r = unsafe { &mut (*renderer).0 };
+    let mut host = CImportHost;
+    if let Err(err) = r.render_scene(&scene, &mut host) {
+        CFault::write_fault(fault, err);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_mark_fragments(
+    renderer: *mut RendererHandle,
+    num_points: i32,
+    points: *const [f32; 3],
+    projection: *const f32,
+    max_points: i32,
+    point_buffer: *mut [f32; 3],
+    max_fragments: i32,
+    fragment_buffer: *mut CMarkFragment,
+) -> i32 {
+    if renderer.is_null()
+        || points.is_null()
+        || projection.is_null()
+        || point_buffer.is_null()
+        || fragment_buffer.is_null()
+        || num_points <= 0
+        || max_points <= 0
+        || max_fragments <= 0
+    {
+        return 0;
+    }
+    let pts = unsafe { slice::from_raw_parts(points, num_points as usize) };
+    let pr = unsafe { slice::from_raw_parts(projection, 3) };
+    let r = unsafe { &mut (*renderer).0 };
+    let Some(output) = r.mark_fragments(
+        pts,
+        [pr[0], pr[1], pr[2]],
+        max_points as usize,
+        max_fragments as usize,
+    ) else {
+        return 0;
+    };
+    let n_pts = output.points.len().min(max_points as usize);
+    let n_frags = output.fragments.len().min(max_fragments as usize);
+    unsafe {
+        slice::from_raw_parts_mut(point_buffer, n_pts).copy_from_slice(&output.points[..n_pts]);
+        let dst = slice::from_raw_parts_mut(fragment_buffer, n_frags);
+        for (slot, &(first, count)) in dst.iter_mut().zip(output.fragments.iter().take(n_frags)) {
+            *slot = CMarkFragment {
+                first_point: first,
+                num_points: count,
+            };
+        }
+    }
+    n_frags as i32
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_entity_token(
+    renderer: *mut RendererHandle,
+    buf: *mut u8,
+    size: i32,
+) -> i32 {
+    if renderer.is_null() || buf.is_null() || size <= 0 {
+        return 0;
+    }
+    let r = unsafe { &mut (*renderer).0 };
+    let dst = unsafe { slice::from_raw_parts_mut(buf, size as usize) };
+    let Some(tok) = r.get_entity_token() else {
+        dst[0] = 0;
+        return 0;
+    };
+    let n = tok.len().min((size as usize) - 1);
+    dst[..n].copy_from_slice(&tok[..n]);
+    dst[n] = 0;
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_register_model(
+    renderer: *mut RendererHandle,
+    name: *const c_char,
+) -> i32 {
+    if renderer.is_null() {
+        return 0;
+    }
+    let r = unsafe { &mut (*renderer).0 };
+    let mut host = CImportHost;
+    r.register_model(unsafe { cstr_str(name) }, &mut host)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_ref_register_skin(
+    renderer: *mut RendererHandle,
+    name: *const c_char,
+) -> i32 {
+    if renderer.is_null() {
+        return 0;
+    }
+    let r = unsafe { &mut (*renderer).0 };
+    let mut host = CImportHost;
+    r.register_skin(unsafe { cstr_str(name) }, &mut host)
 }

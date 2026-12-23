@@ -80,7 +80,8 @@ impl LitKey {
     pub const NORMAL_MAP: u8 = 1 << 3;
     pub const SPECULAR_MAP: u8 = 1 << 4;
     pub const DELUXE_MAP: u8 = 1 << 5;
-    pub const FOG: u8 = 1 << 6;
+    pub const FAST_LIGHT: u8 = 1 << 6;
+    pub const FOG: u8 = 1 << 7;
 }
 
 /// Cached uniform locations for a compiled program.
@@ -179,22 +180,30 @@ impl ProgramCache {
         }
         let mut defines = String::new();
         match key.0 & LitKey::LIGHT_MASK {
-            LitKey::LIGHTMAP => defines.push_str("#define USE_LIGHTMAP\n"),
-            LitKey::LIGHT_VECTOR => defines.push_str("#define USE_LIGHT_VECTOR\n"),
-            LitKey::LIGHT_VERTEX => defines.push_str("#define USE_LIGHT_VERTEX\n"),
+            LitKey::LIGHTMAP => defines.push_str("#define USE_LIGHT\n#define USE_LIGHTMAP\n"),
+            LitKey::LIGHT_VECTOR => {
+                defines.push_str("#define USE_LIGHT\n#define USE_LIGHT_VECTOR\n")
+            }
+            LitKey::LIGHT_VERTEX => {
+                defines.push_str("#define USE_LIGHT\n#define USE_LIGHT_VERTEX\n")
+            }
             _ => {}
         }
         if key.0 & LitKey::TC_MOD != 0 {
             defines.push_str("#define USE_TCGEN\n#define USE_TCMOD\n");
         }
-        if key.0 & LitKey::NORMAL_MAP != 0 {
-            defines.push_str("#define USE_NORMALMAP\n");
-        }
-        if key.0 & LitKey::SPECULAR_MAP != 0 {
-            defines.push_str("#define USE_SPECULARMAP\n");
-        }
-        if key.0 & LitKey::DELUXE_MAP != 0 {
-            defines.push_str("#define USE_DELUXEMAP\n");
+        if key.0 & LitKey::FAST_LIGHT != 0 {
+            defines.push_str("#define USE_FAST_LIGHT\n");
+        } else {
+            if key.0 & LitKey::NORMAL_MAP != 0 {
+                defines.push_str("#define USE_NORMALMAP\n");
+            }
+            if key.0 & LitKey::SPECULAR_MAP != 0 {
+                defines.push_str("#define USE_SPECULARMAP\n");
+            }
+            if key.0 & LitKey::DELUXE_MAP != 0 {
+                defines.push_str("#define USE_DELUXEMAP\n");
+            }
         }
         if key.0 & LitKey::FOG != 0 {
             defines.push_str("#define USE_FOG\n");
@@ -546,6 +555,7 @@ uniform mat4 u_ModelMatrix;
 uniform vec4 u_BaseColor;
 uniform vec4 u_VertColor;
 uniform vec3 u_LocalViewOrigin;
+uniform vec3 u_ViewOrigin;
 
 #ifdef USE_TCGEN
 uniform int u_TCGen0;
@@ -564,10 +574,13 @@ uniform vec4 u_DiffuseTexMatrix6;
 uniform vec4 u_DiffuseTexMatrix7;
 #endif
 
+#ifdef USE_DELUXEMAP
+uniform vec4 u_EnableTextures;
+#endif
+
 #ifdef USE_LIGHT_VECTOR
 uniform vec3 u_AmbientLight;
 uniform vec3 u_DirectedLight;
-uniform vec3 u_ModelLightDir;
 uniform vec4 u_LightOrigin;
 uniform float u_LightRadius;
 #endif
@@ -579,13 +592,17 @@ uniform float u_FogEyeT;
 uniform vec4 u_FogColorMask;
 #endif
 
-out vec2 var_DiffuseTex;
-out vec2 var_LightTex;
+out vec4 var_TexCoords;
 out vec4 var_Color;
-out vec3 var_Normal;
+#if defined(USE_LIGHT_VECTOR) && !defined(USE_FAST_LIGHT)
+out vec4 var_ColorAmbient;
+#endif
+#if defined(USE_LIGHT) && !defined(USE_FAST_LIGHT)
+out vec4 var_Normal;
 out vec4 var_Tangent;
-out vec3 var_LightDir;
-out vec3 var_ViewDir;
+out vec4 var_Bitangent;
+out vec4 var_LightDir;
+#endif
 
 #ifdef USE_TCGEN
 vec2 genTexCoords(vec3 pos, vec3 nrm) {
@@ -611,6 +628,11 @@ vec2 applyTexMod(vec2 st, vec3 pos, vec4 m0, vec4 m1) {
     return outSt;
 }
 #endif
+
+float calcLightAttenuation(float point, float normDist) {
+    float attenuation = (0.5 * normDist - 1.5) * point + 1.0;
+    return clamp(attenuation, 0.0, 1.0);
+}
 
 #ifdef USE_FOG
 float calcFog(vec3 pos) {
@@ -641,22 +663,45 @@ void main() {
     tex = applyTexMod(tex, pos, u_DiffuseTexMatrix4, u_DiffuseTexMatrix5);
     tex = applyTexMod(tex, pos, u_DiffuseTexMatrix6, u_DiffuseTexMatrix7);
 #endif
-    var_DiffuseTex = tex;
-    var_LightTex = attr_TexCoord1;
-    var_Normal = mat3(u_ModelMatrix) * nrm;
-    var_Tangent = vec4(mat3(u_ModelMatrix) * attr_Tangent.xyz, attr_Tangent.w);
-    var_ViewDir = u_LocalViewOrigin - pos;
+    var_TexCoords = vec4(tex, attr_TexCoord1);
+
+    vec3 worldPos = (u_ModelMatrix * vec4(pos, 1.0)).xyz;
+    vec3 worldNrm = (u_ModelMatrix * vec4(nrm, 0.0)).xyz;
 
     vec4 color = u_VertColor * attr_Color + u_BaseColor;
-#ifdef USE_LIGHT_VECTOR
-    var_LightDir = u_ModelLightDir;
-#else
-    var_LightDir = attr_LightDirection;
-#endif
-
 #ifdef USE_FOG
     color *= vec4(1.0) - u_FogColorMask * sqrt(clamp(calcFog(pos), 0.0, 1.0));
 #endif
+
+#ifdef USE_LIGHT_VECTOR
+    vec3 L = u_LightOrigin.xyz - worldPos * u_LightOrigin.w;
+  #ifdef USE_FAST_LIGHT
+    float sqrDist = max(dot(L, L), 1e-8);
+    float nl = clamp(dot(normalize(worldNrm), L) / sqrt(sqrDist), 0.0, 1.0);
+    float att = calcLightAttenuation(u_LightOrigin.w, u_LightRadius * u_LightRadius / sqrDist);
+    color.rgb *= u_DirectedLight * (att * nl) + u_AmbientLight;
+  #else
+    var_ColorAmbient = vec4(color.rgb * u_AmbientLight, color.a);
+    color.rgb *= u_DirectedLight;
+    var_LightDir = vec4(L, u_LightRadius * u_LightRadius * u_LightOrigin.w);
+  #endif
+#elif defined(USE_LIGHT) && !defined(USE_FAST_LIGHT)
+    vec3 L = (u_ModelMatrix * vec4(attr_LightDirection, 0.0)).xyz;
+    var_LightDir = vec4(L, 0.0);
+#endif
+
+#if defined(USE_LIGHT) && !defined(USE_FAST_LIGHT)
+  #ifdef USE_DELUXEMAP
+    var_LightDir -= u_EnableTextures.y * var_LightDir;
+  #endif
+    vec3 worldTan = (u_ModelMatrix * vec4(attr_Tangent.xyz, 0.0)).xyz;
+    vec3 worldBit = cross(worldNrm, worldTan) * attr_Tangent.w;
+    vec3 viewDir = u_ViewOrigin - worldPos;
+    var_Normal = vec4(worldNrm, viewDir.x);
+    var_Tangent = vec4(worldTan, viewDir.y);
+    var_Bitangent = vec4(worldBit, viewDir.z);
+#endif
+
     var_Color = color;
 }
 ";
@@ -671,21 +716,34 @@ uniform vec4 u_EnableTextures;
 uniform vec4 u_NormalScale;
 uniform vec4 u_SpecularScale;
 uniform int u_AlphaTest;
-#ifdef USE_LIGHT_VECTOR
-uniform vec3 u_AmbientLight;
-uniform vec3 u_DirectedLight;
+
+in vec4 var_TexCoords;
+in vec4 var_Color;
+#if defined(USE_LIGHT_VECTOR) && !defined(USE_FAST_LIGHT)
+in vec4 var_ColorAmbient;
+#endif
+#if defined(USE_LIGHT) && !defined(USE_FAST_LIGHT)
+in vec4 var_Normal;
+in vec4 var_Tangent;
+in vec4 var_Bitangent;
+in vec4 var_LightDir;
 #endif
 
-in vec2 var_DiffuseTex;
-in vec2 var_LightTex;
-in vec4 var_Color;
-in vec3 var_Normal;
-in vec4 var_Tangent;
-in vec3 var_LightDir;
-in vec3 var_ViewDir;
+float calcLightAttenuation(float point, float normDist) {
+    float attenuation = (0.5 * normDist - 1.5) * point + 1.0;
+    return clamp(attenuation, 0.0, 1.0);
+}
+
+vec3 calcSpecular(vec3 specular, float nh, float eh, float roughness) {
+    float rr = roughness * roughness;
+    float rrrr = rr * rr;
+    float d = (nh * nh) * (rrrr - 1.0) + 1.0;
+    float v = (eh * eh) * (roughness + 0.5) + 1e-8;
+    return specular * (rrrr / (4.0 * d * d * v));
+}
 
 void main() {
-    vec4 diffuse = texture(u_DiffuseMap, var_DiffuseTex);
+    vec4 diffuse = texture(u_DiffuseMap, var_TexCoords.xy);
     float alpha = diffuse.a * var_Color.a;
     if (u_AlphaTest == 1) {
         if (alpha == 0.0) discard;
@@ -695,58 +753,77 @@ void main() {
         if (alpha < 0.5) discard;
     }
 
-    vec3 N = normalize(var_Normal);
-    vec3 V = normalize(var_ViewDir);
-    vec3 L = normalize(var_LightDir);
-
-#ifdef USE_DELUXEMAP
-    if (u_EnableTextures.y > 0.5) {
-        L = normalize(texture(u_DeluxeMap, var_LightTex).xyz * 2.0 - 1.0);
-    }
-#endif
-
-#ifdef USE_NORMALMAP
-    if (u_EnableTextures.x > 0.5) {
-        vec3 T = normalize(var_Tangent.xyz);
-        vec3 B = cross(N, T) * var_Tangent.w;
-        vec3 mapN = texture(u_NormalMap, var_DiffuseTex).xyz * 2.0 - 1.0;
-        mapN.xy *= u_NormalScale.xy;
-        N = normalize(T * mapN.x + B * mapN.y + N * mapN.z);
-    }
-#endif
-
-    vec3 ambientColor = vec3(0.0);
-    vec3 directedColor = vec3(1.0);
+    vec3 lightColor = var_Color.rgb;
 #ifdef USE_LIGHTMAP
-    vec3 lm = texture(u_LightMap, var_LightTex).rgb;
-    float nl = max(dot(N, L), 0.0);
-    if (u_EnableTextures.x > 0.5 || u_EnableTextures.y > 0.5) {
-        float origNL = max(dot(normalize(var_Normal), L), 0.004);
-        directedColor = lm * (nl / origNL);
-    } else {
-        directedColor = lm;
+    lightColor *= texture(u_LightMap, var_TexCoords.zw).rgb;
+#endif
+
+#if defined(USE_LIGHT) && !defined(USE_FAST_LIGHT)
+    vec3 surfNormal = (!gl_FrontFacing ? var_Normal.xyz : -var_Normal.xyz);
+    mat3 tbn = mat3(var_Tangent.xyz, var_Bitangent.xyz, surfNormal);
+    vec3 E = normalize(vec3(var_Normal.w, var_Tangent.w, var_Bitangent.w));
+
+    vec3 L = var_LightDir.xyz;
+  #ifdef USE_DELUXEMAP
+    L += (texture(u_DeluxeMap, var_TexCoords.zw).xyz - vec3(0.5)) * u_EnableTextures.y;
+  #endif
+    float sqrDist = max(dot(L, L), 1e-8);
+    L /= sqrt(sqrDist);
+
+  #ifdef USE_LIGHT_VECTOR
+    float attenuation = calcLightAttenuation(float(var_LightDir.w > 0.0), var_LightDir.w / sqrDist);
+  #else
+    float attenuation = 1.0;
+  #endif
+
+    vec3 N = surfNormal;
+  #ifdef USE_NORMALMAP
+    if (u_EnableTextures.x > 0.5) {
+        vec3 mapN;
+        mapN.xy = (texture(u_NormalMap, var_TexCoords.xy).rg - vec2(0.5)) * u_NormalScale.xy;
+        mapN.z = sqrt(clamp(0.25 - mapN.x * mapN.x - mapN.y * mapN.y, 0.0, 1.0));
+        N = tbn * mapN;
     }
-#elif defined(USE_LIGHT_VECTOR)
+  #endif
+    N = normalize(N);
+
+  #ifndef USE_LIGHT_VECTOR
+    vec3 ambientColor = lightColor;
+    float surfNL = clamp(dot(surfNormal, L), 0.0, 1.0);
+    lightColor *= 0.75;
+    lightColor /= max(surfNL, 0.25);
+    ambientColor = max(ambientColor - lightColor * surfNL, vec3(0.0));
+  #else
+    vec3 ambientColor = var_ColorAmbient.rgb;
+  #endif
+
     float nl = clamp(dot(N, L), 0.0, 1.0);
-    ambientColor = u_AmbientLight;
-    directedColor = u_DirectedLight * nl;
-#elif defined(USE_LIGHT_VERTEX)
-    directedColor = vec3(1.0);
-#endif
+    vec3 H = normalize(L + E);
+    float eh = clamp(dot(E, H), 0.0, 1.0);
+    float nh = clamp(dot(N, H), 0.0, 1.0);
 
-    vec3 lit = diffuse.rgb * (ambientColor + directedColor) * var_Color.rgb;
-
-#ifdef USE_SPECULARMAP
+    vec4 specular = vec4(1.0);
+  #ifdef USE_SPECULARMAP
     if (u_EnableTextures.z > 0.5) {
-        vec4 specSample = texture(u_SpecularMap, var_DiffuseTex);
-        vec3 H = normalize(L + V);
-        float nh = max(dot(N, H), 0.0);
-        float shininess = max(exp2(specSample.a * u_SpecularScale.a * 13.0), 1.0);
-        lit += specSample.rgb * u_SpecularScale.rgb * directedColor * pow(nh, shininess) * 0.25;
+        specular = texture(u_SpecularMap, var_TexCoords.xy);
     }
-#endif
+  #endif
+    specular *= u_SpecularScale;
+    float gloss = specular.a;
+    diffuse.rgb *= vec3(1.0) - specular.rgb;
 
-    out_Color = vec4(lit, alpha);
+    float roughness = 1.0 - gloss;
+    vec3 reflectance = diffuse.rgb;
+  #ifdef USE_LIGHT_VECTOR
+    reflectance += calcSpecular(specular.rgb, nh, eh, roughness) * 0.3;
+  #else
+    reflectance += calcSpecular(specular.rgb, nh, eh, pow(max(roughness, 1e-4), 0.3));
+  #endif
+
+    out_Color = vec4(lightColor * reflectance * (attenuation * nl) + ambientColor * diffuse.rgb, alpha);
+#else
+    out_Color = vec4(diffuse.rgb * lightColor, alpha);
+#endif
 }
 ";
 

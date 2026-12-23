@@ -112,6 +112,7 @@ static cvar_t *r_baseSpecular;
 static cvar_t *r_baseGloss;
 static cvar_t *r_pbr;
 static cvar_t *r_parallaxMapping;
+static cvar_t *r_marksOnTriangleMeshes;
 static cvar_t *r_displayRefresh;
 
 typedef struct idt3_renderer_s idt3_renderer_t;
@@ -190,14 +191,21 @@ typedef struct {
 	float base_gloss;
 	int pbr;
 	int parallax_mapping;
+	int marks_on_triangle_meshes;
 	char texture_mode[64];
 } idt3_ref_cfg_t;
 
-_Static_assert( sizeof( idt3_ref_cfg_t ) == 320, "idt3_ref_cfg_t size mismatch" );
-_Static_assert( offsetof( idt3_ref_cfg_t, texture_mode ) == 256, "idt3_ref_cfg_t offset mismatch" );
+_Static_assert( sizeof( idt3_ref_cfg_t ) == 324, "idt3_ref_cfg_t size mismatch" );
+_Static_assert( offsetof( idt3_ref_cfg_t, texture_mode ) == 260, "idt3_ref_cfg_t offset mismatch" );
 _Static_assert( sizeof( glyphInfo_t ) == 80, "glyphInfo_t size mismatch" );
 _Static_assert( sizeof( fontInfo_t ) == 20548, "fontInfo_t size mismatch" );
 _Static_assert( offsetof( fontInfo_t, glyphScale ) == 20480, "fontInfo_t offset mismatch" );
+_Static_assert( sizeof( refdef_t ) == 368, "refdef_t size mismatch" );
+_Static_assert( offsetof( refdef_t, text ) == 112, "refdef_t offset mismatch" );
+_Static_assert( sizeof( refEntity_t ) == 140, "refEntity_t size mismatch" );
+_Static_assert( offsetof( refEntity_t, shaderRGBA ) == 116, "refEntity_t offset mismatch" );
+_Static_assert( sizeof( polyVert_t ) == 24, "polyVert_t size mismatch" );
+_Static_assert( sizeof( markFragment_t ) == 8, "markFragment_t size mismatch" );
 
 extern idt3_renderer_t *idt3_rs_ref_open( const idt3_ref_cfg_t *cfg, idt3_ref_fault_t *fault );
 extern void idt3_rs_ref_shutdown( idt3_renderer_t *renderer );
@@ -216,6 +224,19 @@ extern void idt3_rs_ref_queue_screenshot( idt3_renderer_t *renderer, const char 
 extern void idt3_rs_ref_take_video_frame( idt3_renderer_t *renderer, int width, int height, int motionJpeg );
 extern void idt3_rs_ref_list_images( const idt3_renderer_t *renderer );
 extern void idt3_rs_ref_list_shaders( const idt3_renderer_t *renderer, int sorted );
+extern void idt3_rs_ref_load_world( idt3_renderer_t *renderer, const char *name, idt3_ref_fault_t *fault );
+extern void idt3_rs_ref_set_vis_data( idt3_renderer_t *renderer, const byte *vis, int len );
+extern void idt3_rs_ref_end_registration( idt3_renderer_t *renderer );
+extern void idt3_rs_ref_clear_scene( idt3_renderer_t *renderer );
+extern void idt3_rs_ref_add_entity( idt3_renderer_t *renderer, const refEntity_t *ent );
+extern void idt3_rs_ref_add_poly( idt3_renderer_t *renderer, int hShader, int numVerts, const polyVert_t *verts, int numPolys );
+extern void idt3_rs_ref_add_light( idt3_renderer_t *renderer, const float *org, float intensity, float r, float g, float b, int additive );
+extern int idt3_rs_ref_light_for_point( const idt3_renderer_t *renderer, const float *point, float *ambientOut, float *directedOut, float *dirOut );
+extern void idt3_rs_ref_render_scene( idt3_renderer_t *renderer, const refdef_t *fd, idt3_ref_fault_t *fault );
+extern int idt3_rs_ref_mark_fragments( idt3_renderer_t *renderer, int numPoints, const vec3_t *points, const float *projection, int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer );
+extern int idt3_rs_ref_entity_token( idt3_renderer_t *renderer, char *buf, int size );
+extern int idt3_rs_ref_register_model( idt3_renderer_t *renderer, const char *name );
+extern int idt3_rs_ref_register_skin( idt3_renderer_t *renderer, const char *name );
 
 static idt3_renderer_t *s_renderer = NULL;
 static qboolean s_gl_ready = qfalse;
@@ -412,6 +433,7 @@ static void SnapshotConfig( idt3_ref_cfg_t *cfg ) {
 	cfg->base_gloss = r_baseGloss->value;
 	cfg->pbr = r_pbr->integer;
 	cfg->parallax_mapping = r_parallaxMapping->integer;
+	cfg->marks_on_triangle_meshes = r_marksOnTriangleMeshes->integer;
 	Q_strncpyz( cfg->texture_mode, r_textureMode->string, sizeof( cfg->texture_mode ) );
 }
 
@@ -504,6 +526,7 @@ static void RegisterCvarsAndCommands( void ) {
 	r_specularMapping = ri.Cvar_Get( "r_specularMapping", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_deluxeMapping = ri.Cvar_Get( "r_deluxeMapping", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_parallaxMapping = ri.Cvar_Get( "r_parallaxMapping", "0", CVAR_ARCHIVE | CVAR_LATCH );
+	r_marksOnTriangleMeshes = ri.Cvar_Get( "r_marksOnTriangleMeshes", "0", CVAR_ARCHIVE );
 	r_pbr = ri.Cvar_Get( "r_pbr", "0", CVAR_ARCHIVE | CVAR_LATCH );
 	r_baseNormalX = ri.Cvar_Get( "r_baseNormalX", "1.0", CVAR_ARCHIVE | CVAR_LATCH );
 	r_baseNormalY = ri.Cvar_Get( "r_baseNormalY", "1.0", CVAR_ARCHIVE | CVAR_LATCH );
@@ -659,13 +682,17 @@ static void RS_BeginRegistration( glconfig_t *glconfigOut ) {
 }
 
 static qhandle_t RS_RegisterModel( const char *name ) {
-	(void)name;
-	return 0;
+	if ( !s_renderer || !name ) {
+		return 0;
+	}
+	return idt3_rs_ref_register_model( s_renderer, name );
 }
 
 static qhandle_t RS_RegisterSkin( const char *name ) {
-	(void)name;
-	return 0;
+	if ( !s_renderer || !name ) {
+		return 0;
+	}
+	return idt3_rs_ref_register_skin( s_renderer, name );
 }
 
 static qhandle_t RS_RegisterShader( const char *name ) {
@@ -691,56 +718,81 @@ static qhandle_t RS_RegisterShaderNoMip( const char *name ) {
 }
 
 static void RS_LoadWorld( const char *name ) {
-	(void)name;
+	idt3_ref_cfg_t cfg;
+	idt3_ref_fault_t fault = { 0 };
+	if ( !s_renderer || !name ) {
+		return;
+	}
+	SnapshotConfig( &cfg );
+	idt3_rs_ref_sync_config( s_renderer, &cfg );
+	idt3_rs_ref_load_world( s_renderer, name, &fault );
+	RaiseFault( &fault );
 }
 
 static void RS_SetWorldVisData( const byte *vis ) {
-	(void)vis;
+	if ( s_renderer ) {
+		/* C passes a raw pointer without length; clearing or deferring is safe. */
+		idt3_rs_ref_set_vis_data( s_renderer, vis, 0 );
+	}
 }
 
 static void RS_EndRegistration( void ) {
+	if ( s_renderer ) {
+		idt3_rs_ref_end_registration( s_renderer );
+	}
 }
 
 static void RS_ClearScene( void ) {
+	if ( s_renderer ) {
+		idt3_rs_ref_clear_scene( s_renderer );
+	}
 }
 
 static void RS_AddRefEntityToScene( const refEntity_t *re ) {
-	(void)re;
+	if ( !s_renderer || !re ) {
+		return;
+	}
+	if ( (int)re->reType < 0 || re->reType >= RT_MAX_REF_ENTITY_TYPE ) {
+		ri.Error( ERR_DROP, "RE_AddRefEntityToScene: bad reType %i", re->reType );
+	}
+	idt3_rs_ref_add_entity( s_renderer, re );
 }
 
 static void RS_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts, int num ) {
-	(void)hShader;
-	(void)numVerts;
-	(void)verts;
-	(void)num;
+	if ( s_renderer && verts && numVerts >= 3 && num > 0 ) {
+		idt3_rs_ref_add_poly( s_renderer, hShader, numVerts, verts, num );
+	}
 }
 
 static int RS_LightForPoint( vec3_t point, vec3_t ambientLight, vec3_t directedLight, vec3_t lightDir ) {
-	(void)point;
-	VectorSet( ambientLight, 128, 128, 128 );
-	VectorSet( directedLight, 128, 128, 128 );
-	VectorSet( lightDir, 0, 0, 1 );
-	return qtrue;
+	if ( !s_renderer ) {
+		return qfalse;
+	}
+	return idt3_rs_ref_light_for_point( s_renderer, point, ambientLight, directedLight, lightDir ) ? qtrue : qfalse;
 }
 
 static void RS_AddLightToScene( const vec3_t org, float intensity, float r, float g, float b ) {
-	(void)org;
-	(void)intensity;
-	(void)r;
-	(void)g;
-	(void)b;
+	if ( s_renderer && org ) {
+		idt3_rs_ref_add_light( s_renderer, org, intensity, r, g, b, 0 );
+	}
 }
 
 static void RS_AddAdditiveLightToScene( const vec3_t org, float intensity, float r, float g, float b ) {
-	(void)org;
-	(void)intensity;
-	(void)r;
-	(void)g;
-	(void)b;
+	if ( s_renderer && org ) {
+		idt3_rs_ref_add_light( s_renderer, org, intensity, r, g, b, 1 );
+	}
 }
 
 static void RS_RenderScene( const refdef_t *fd ) {
-	(void)fd;
+	idt3_ref_cfg_t cfg;
+	idt3_ref_fault_t fault = { 0 };
+	if ( !s_renderer || !fd ) {
+		return;
+	}
+	SnapshotConfig( &cfg );
+	idt3_rs_ref_sync_config( s_renderer, &cfg );
+	idt3_rs_ref_render_scene( s_renderer, fd, &fault );
+	RaiseFault( &fault );
 }
 
 static void RS_SetColor( const float *rgba ) {
@@ -804,14 +856,11 @@ static void RS_EndFrame( int *frontEndMsec, int *backEndMsec ) {
 
 static int RS_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projection,
 	int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer ) {
-	(void)numPoints;
-	(void)points;
-	(void)projection;
-	(void)maxPoints;
-	(void)pointBuffer;
-	(void)maxFragments;
-	(void)fragmentBuffer;
-	return 0;
+	if ( !s_renderer ) {
+		return 0;
+	}
+	return idt3_rs_ref_mark_fragments( s_renderer, numPoints, points, projection,
+		maxPoints, pointBuffer, maxFragments, fragmentBuffer );
 }
 
 static int RS_LerpTag( orientation_t *tag, qhandle_t model, int startFrame, int endFrame,
@@ -848,10 +897,13 @@ static void RS_RemapShader( const char *oldShader, const char *newShader, const 
 }
 
 static qboolean RS_GetEntityToken( char *buffer, int size ) {
-	if ( buffer && size > 0 ) {
-		buffer[0] = '\0';
+	if ( !s_renderer || !buffer || size <= 0 ) {
+		if ( buffer && size > 0 ) {
+			buffer[0] = '\0';
+		}
+		return qfalse;
 	}
-	return qfalse;
+	return idt3_rs_ref_entity_token( s_renderer, buffer, size ) ? qtrue : qfalse;
 }
 
 static void RS_TakeVideoFrame( int h, int w, byte *captureBuffer, byte *encodeBuffer, qboolean motionJpeg ) {
