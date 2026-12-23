@@ -28,6 +28,7 @@ mod motion;
 mod noise;
 mod order;
 mod overbright;
+mod patch;
 mod placement;
 mod portal;
 mod projection;
@@ -63,6 +64,7 @@ pub use motion::{Motion, TABLE_SIZE, Table, Wave};
 pub use noise::Noise;
 pub use order::{draw_order, draw_positions};
 pub use overbright::Overbright;
+pub use patch::{GRID_MAX, GridVertex, PatchGrid, mesh_normals};
 pub use placement::{Camera, Entity, Seat, multiply};
 pub use portal::{
     Beacon, Flat, Stance, Through, Trig, carried, look_through, perpendicular, turned,

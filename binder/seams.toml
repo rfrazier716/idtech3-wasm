@@ -2098,3 +2098,20 @@ direction = "c-to-rust"
 callers = ["engine/code/renderergl2/tr_extramath.c (NextPowerOfTwo, from R_CreateImage in tr_image.c)"]
 pointers = []
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_patch_grid"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_curve.c (R_SubdividePatchToGrid, from ParseMesh in tr_bsp.c on map load)"]
+pointers = [
+  { name = "points", owner = "C caller (control points, width * height srfVert_t)", lifetime = "call; read only" },
+  { name = "ctrl, errors, out_width, out_height", owner = "C caller (stack grid of MAX_GRID_SIZE^2 srfVert_t, error table)", lifetime = "call; written" },
+]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_patch_normals"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_curve.c (MakeMeshNormals, from R_GridInsertColumn and R_GridInsertRow when patches are stitched)"]
+pointers = [{ name = "ctrl", owner = "C caller (stack grid of MAX_GRID_SIZE^2 srfVert_t)", lifetime = "call; normals written" }]
+removed_by = "6 Renderer, single cutover"
