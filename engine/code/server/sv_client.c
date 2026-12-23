@@ -1126,6 +1126,7 @@ Check to see if the client wants a file, open it if needed and start pumping the
 Fill up msg with data, return number of download blocks added
 ==================
 */
+#ifdef IDT3_C_DOWNLOADS // idtech3-wasm: reference only
 int SV_WriteDownloadToClient(client_t *cl, msg_t *msg)
 {
 	int curindex;
@@ -1323,6 +1324,140 @@ int SV_WriteDownloadToClient(client_t *cl, msg_t *msg)
 
 	return 1;
 }
+
+#else // idtech3-wasm: whether a download is served, and the words of a refusal, are rust/server's (server::judge_download, binder/src/download.rs)
+int idt3_rs_sv_download_judge( const char *name, const char *referenced, int allow,
+		const char *gameDir, int gamePaks, const char *missionDir, int missionPaks );
+void idt3_rs_sv_download_words( int code, const char *name, int pure,
+		char *console, int consoleCap, char *message, int messageCap );
+
+int SV_WriteDownloadToClient(client_t *cl, msg_t *msg)
+{
+	int curindex;
+
+	if (!*cl->downloadName)
+		return 0;	// Nothing being downloaded
+
+	if(!cl->download)
+	{
+		char consoleLine[MAX_STRING_CHARS], errorMessage[1024];
+		int denial;
+
+		cl->download = 0;
+
+		// Whether the request may be served is rust/server's (server::judge_download);
+		// the file is opened only when it may.
+#ifndef STANDALONE
+		denial = idt3_rs_sv_download_judge( cl->downloadName, FS_ReferencedPakNames(),
+			sv_allowDownload->integer, BASEGAME, NUM_ID_PAKS, BASETA, NUM_TA_PAKS );
+#else
+		denial = idt3_rs_sv_download_judge( cl->downloadName, FS_ReferencedPakNames(),
+			sv_allowDownload->integer, BASEGAME, NUM_ID_PAKS, NULL, 0 );
+#endif
+		if ( !denial && ( cl->downloadSize = FS_BaseDir_FOpenFileRead( cl->downloadName, &cl->download ) ) < 0 ) {
+			denial = 5;	// not found
+		}
+		if ( denial ) {
+			idt3_rs_sv_download_words( denial, cl->downloadName, sv_pure->integer,
+				consoleLine, sizeof( consoleLine ), errorMessage, sizeof( errorMessage ) );
+			Com_Printf( "clientDownload: %d : %s", (int) (cl - svs.clients), consoleLine );
+
+			MSG_WriteByte( msg, svc_download );
+			MSG_WriteShort( msg, 0 ); // client is expecting block zero
+			MSG_WriteLong( msg, -1 ); // illegal file size
+			MSG_WriteString( msg, errorMessage );
+
+			*cl->downloadName = 0;
+
+			if(cl->download)
+				FS_FCloseFile(cl->download);
+
+			return 1;
+		}
+
+		Com_Printf( "clientDownload: %d : beginning \"%s\"\n", (int) (cl - svs.clients), cl->downloadName );
+
+		// Init
+		cl->downloadCurrentBlock = cl->downloadClientBlock = cl->downloadXmitBlock = 0;
+		cl->downloadCount = 0;
+		cl->downloadEOF = qfalse;
+	}
+
+	// Perform any reads that we need to
+	while (cl->downloadCurrentBlock - cl->downloadClientBlock < MAX_DOWNLOAD_WINDOW &&
+		cl->downloadSize != cl->downloadCount) {
+
+		curindex = (cl->downloadCurrentBlock % MAX_DOWNLOAD_WINDOW);
+
+		if (!cl->downloadBlocks[curindex])
+			cl->downloadBlocks[curindex] = Z_Malloc(MAX_DOWNLOAD_BLKSIZE);
+
+		cl->downloadBlockSize[curindex] = FS_Read( cl->downloadBlocks[curindex], MAX_DOWNLOAD_BLKSIZE, cl->download );
+
+		if (cl->downloadBlockSize[curindex] < 0) {
+			// EOF right now
+			cl->downloadCount = cl->downloadSize;
+			break;
+		}
+
+		cl->downloadCount += cl->downloadBlockSize[curindex];
+
+		// Load in next block
+		cl->downloadCurrentBlock++;
+	}
+
+	// Check to see if we have eof condition and add the EOF block
+	if (cl->downloadCount == cl->downloadSize &&
+		!cl->downloadEOF &&
+		cl->downloadCurrentBlock - cl->downloadClientBlock < MAX_DOWNLOAD_WINDOW) {
+
+		cl->downloadBlockSize[cl->downloadCurrentBlock % MAX_DOWNLOAD_WINDOW] = 0;
+		cl->downloadCurrentBlock++;
+
+		cl->downloadEOF = qtrue;  // We have added the EOF block
+	}
+
+	if (cl->downloadClientBlock == cl->downloadCurrentBlock)
+		return 0; // Nothing to transmit
+
+	// Write out the next section of the file, if we have already reached our window,
+	// automatically start retransmitting
+	if (cl->downloadXmitBlock == cl->downloadCurrentBlock)
+	{
+		// We have transmitted the complete window, should we start resending?
+		if (svs.time - cl->downloadSendTime > 1000)
+			cl->downloadXmitBlock = cl->downloadClientBlock;
+		else
+			return 0;
+	}
+
+	// Send current block
+	curindex = (cl->downloadXmitBlock % MAX_DOWNLOAD_WINDOW);
+
+	MSG_WriteByte( msg, svc_download );
+	MSG_WriteShort( msg, cl->downloadXmitBlock );
+
+	// block zero is special, contains file size
+	if ( cl->downloadXmitBlock == 0 )
+		MSG_WriteLong( msg, cl->downloadSize );
+
+	MSG_WriteShort( msg, cl->downloadBlockSize[curindex] );
+
+	// Write the block
+	if(cl->downloadBlockSize[curindex])
+		MSG_WriteData(msg, cl->downloadBlocks[curindex], cl->downloadBlockSize[curindex]);
+
+	Com_DPrintf( "clientDownload: %d : writing block %d\n", (int) (cl - svs.clients), cl->downloadXmitBlock );
+
+	// Move on to the next block
+	// It will get sent with next snap shot.  The rate will keep us in line.
+	cl->downloadXmitBlock++;
+	cl->downloadSendTime = svs.time;
+
+	return 1;
+}
+
+#endif
 
 /*
 ==================

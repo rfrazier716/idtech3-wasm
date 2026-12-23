@@ -2684,3 +2684,26 @@ pointers = [
   { name = "loaded", owner = "C, FS_LoadedPakPureChecksums static buffer", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_download_judge"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_WriteDownloadToClient)"]
+pointers = [
+  { name = "name", owner = "C, client_t.downloadName", lifetime = "call" },
+  { name = "referenced", owner = "C, FS_ReferencedPakNames static buffer", lifetime = "call" },
+  { name = "game_dir", owner = "C, BASEGAME literal", lifetime = "call" },
+  { name = "mission_dir", owner = "C, BASETA literal, or null", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_download_words"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_WriteDownloadToClient)"]
+pointers = [
+  { name = "name", owner = "C, client_t.downloadName", lifetime = "call" },
+  { name = "console", owner = "C caller's frame", lifetime = "call" },
+  { name = "message", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
