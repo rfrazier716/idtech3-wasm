@@ -2232,3 +2232,50 @@ direction = "c-to-rust"
 callers = ["engine/code/server/sv_main.c (SV_RateMsec)"]
 pointers = [{ name = "line", owner = "C, stack", lifetime = "call" }]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_sectors_clear"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_world.c (SV_ClearWorld)"]
+pointers = [
+  { name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" },
+  { name = "world", owner = "C, stack", lifetime = "call; 6 floats read" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_sectors_file"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_world.c (SV_LinkEntity)"]
+pointers = [
+  { name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" },
+  { name = "bounds", owner = "game QVM memory (entityShared_t absmin, absmax)", lifetime = "call; 6 floats read" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_sectors_unfile"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_world.c (SV_LinkEntity, SV_UnlinkEntity)"]
+pointers = [{ name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" }]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_sectors_count"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_world.c (SV_SectorList_f)"]
+pointers = [{ name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" }]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_sectors_find"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_world.c (SV_AreaEntities)"]
+pointers = [
+  { name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" },
+  { name = "query", owner = "C, stack", lifetime = "call; 6 floats read" },
+  { name = "entities", owner = "game QVM memory (sv.gentities, base and stride from SV_LocateGameData)", lifetime = "call; abs box of each filed entity read" },
+  { name = "list", owner = "C caller (trap_EntitiesInBox buffer in game memory, or engine stack)", lifetime = "call; up to limit ints written" },
+  { name = "overflows", owner = "C, stack", lifetime = "call" },
+]
+removed_by = "7.1 Server host"

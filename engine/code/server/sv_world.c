@@ -61,6 +61,7 @@ them, which prevents having to deal with multiple fragments of a single entity.
 ===============================================================================
 */
 
+#ifdef IDT3_C_SECTORS // idtech3-wasm: reference only
 typedef struct worldSector_s {
 	int		axis;		// -1 = leaf node
 	float	dist;
@@ -195,6 +196,44 @@ void SV_UnlinkEntity( sharedEntity_t *gEnt ) {
 }
 
 
+#else // idtech3-wasm: where entities are filed and which a box finds is rust/server's (server::Sectors, binder/src/sectors.rs)
+
+#include <stddef.h> // idtech3-wasm: offsetof
+
+#define	AREA_NODES	64
+
+typedef struct idt3_sv_sectors_s idt3_sv_sectors_t;
+idt3_sv_sectors_t *idt3_rs_sv_sectors_clear( idt3_sv_sectors_t *index, const float *world );
+void idt3_rs_sv_sectors_file( idt3_sv_sectors_t *index, int number, const float *bounds );
+int idt3_rs_sv_sectors_unfile( idt3_sv_sectors_t *index, int number );
+int idt3_rs_sv_sectors_count( const idt3_sv_sectors_t *index, int sector );
+int idt3_rs_sv_sectors_find( idt3_sv_sectors_t *index, const float *query, const byte *entities,
+	int stride, int offset, int *list, int limit, int *overflows );
+
+static idt3_sv_sectors_t	*sv_sectors;
+
+void SV_SectorList_f( void ) {
+	int		i;
+
+	for ( i = 0 ; i < AREA_NODES ; i++ ) {
+		Com_Printf( "sector %i: %i entities\n", i, idt3_rs_sv_sectors_count( sv_sectors, i ) );
+	}
+}
+
+void SV_ClearWorld( void ) {
+	float	world[6];
+
+	// get world map bounds
+	CM_ModelBounds( CM_InlineModel( 0 ), world, world + 3 );
+	sv_sectors = idt3_rs_sv_sectors_clear( sv_sectors, world );
+}
+
+void SV_UnlinkEntity( sharedEntity_t *gEnt ) {
+	gEnt->r.linked = qfalse;
+	idt3_rs_sv_sectors_unfile( sv_sectors, SV_SvEntityForGentity( gEnt ) - sv.svEntities );
+}
+#endif
+
 /*
 ===============
 SV_LinkEntity
@@ -203,7 +242,9 @@ SV_LinkEntity
 */
 #define MAX_TOTAL_ENT_LEAFS		128
 void SV_LinkEntity( sharedEntity_t *gEnt ) {
+#ifdef IDT3_C_SECTORS // idtech3-wasm: reference only
 	worldSector_t	*node;
+#endif
 	int			leafs[MAX_TOTAL_ENT_LEAFS];
 	int			cluster;
 	int			num_leafs;
@@ -215,9 +256,15 @@ void SV_LinkEntity( sharedEntity_t *gEnt ) {
 
 	ent = SV_SvEntityForGentity( gEnt );
 
+#ifdef IDT3_C_SECTORS // idtech3-wasm: reference only
 	if ( ent->worldSector ) {
 		SV_UnlinkEntity( gEnt );	// unlink from old position
 	}
+#else // idtech3-wasm: unlink from old position
+	if ( idt3_rs_sv_sectors_unfile( sv_sectors, ent - sv.svEntities ) ) {
+		gEnt->r.linked = qfalse;
+	}
+#endif
 
 	// encode the size into the entityState_t for client prediction
 	if ( gEnt->r.bmodel ) {
@@ -332,6 +379,7 @@ void SV_LinkEntity( sharedEntity_t *gEnt ) {
 
 	gEnt->r.linkcount++;
 
+#ifdef IDT3_C_SECTORS // idtech3-wasm: reference only
 	// find the first world sector node that the ent's box crosses
 	node = sv_worldSectors;
 	while (1)
@@ -351,6 +399,10 @@ void SV_LinkEntity( sharedEntity_t *gEnt ) {
 	ent->nextEntityInWorldSector = node->entities;
 	node->entities = ent;
 
+#else // idtech3-wasm: absmin and absmax are adjacent in entityShared_t
+	idt3_rs_sv_sectors_file( sv_sectors, ent - sv.svEntities, gEnt->r.absmin );
+#endif
+
 	gEnt->r.linked = qtrue;
 }
 
@@ -364,6 +416,7 @@ bounds.  This does NOT mean that they actually touch in the case of bmodels.
 ============================================================================
 */
 
+#ifdef IDT3_C_SECTORS // idtech3-wasm: reference only
 typedef struct {
 	const float	*mins;
 	const float	*maxs;
@@ -436,7 +489,21 @@ int SV_AreaEntities( const vec3_t mins, const vec3_t maxs, int *entityList, int 
 
 	return ap.count;
 }
+#else // idtech3-wasm: rust/server walks the sectors
+int SV_AreaEntities( const vec3_t mins, const vec3_t maxs, int *entityList, int maxcount ) {
+	float	query[6];
+	int		count, overflows;
 
+	VectorCopy( mins, query );
+	VectorCopy( maxs, query + 3 );
+	count = idt3_rs_sv_sectors_find( sv_sectors, query, (const byte *)sv.gentities, sv.gentitySize,
+		offsetof( sharedEntity_t, r.absmin ), entityList, maxcount, &overflows );
+	while ( overflows-- > 0 ) {
+		Com_Printf ("SV_AreaEntities: MAXCOUNT\n");
+	}
+	return count;
+}
+#endif
 
 
 //===========================================================================
