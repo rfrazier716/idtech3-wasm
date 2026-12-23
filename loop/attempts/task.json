@@ -1,0 +1,10 @@
+{"title": "Ban listing: what the operator's listbans prints (SV_ListBans_f) answered by rust/server",
+ "behavior": "Server operator commands: ban list console layout and per-kind numbering",
+ "rationale": "The hot legacy functions (huffman increment, COM_ParseExt, VM interpreter) sit in behaviors whose seams are not ready or are already claimed by other slices; this is a small narrow-boundary server-host slice that finishes the ban-list command family (judge/lift/nth/file already Rust), leaving only flushbans' trivial C. Negligible executed-instruction cost; low validation risk.",
+ "check": "harness/checks/ban-listing: C reference arm vs product arm over generated lists, 0 differences over 64618 lines, do-nothing library and 6/6 faults caught",
+ "predicted_progress_delta_pct": 0.0,
+ "review": {
+  "observable": "The operator's console output of listbans: 'Ban #n: addr/subnet' for bans then 'Except #n: ...' for exceptions, each kind numbered from 1, one line each; 'Server is not running.' when down.",
+  "c_structures": "The two C loops with their per-kind counters are gone from the product; C only flattens serverBans into kinds/subnets/address-string arrays and prints lines, while rust/server's listing() takes (kind, address, subnet) tuples and does numbering and layout.",
+  "quirks": "Each kind counts independently regardless of list order; bans always print before exceptions; the loop prints line by line (no MAXPRINTMSG truncation); subnets print as stored (e.g. 0, 129, -1). Covered by harness/checks/ban-listing.",
+  "retired_c": "None as a file; SV_ListBans_f's body is kept under IDT3_C_BANLISTING as reference and no longer linked in the product."}}

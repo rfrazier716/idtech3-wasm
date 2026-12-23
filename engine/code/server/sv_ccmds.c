@@ -1513,6 +1513,7 @@ List all bans and exceptions on console
 ==================
 */
 
+#ifdef IDT3_C_BANLISTING // idtech3-wasm: reference only
 static void SV_ListBans_f(void)
 {
 	int index, count;
@@ -1549,6 +1550,42 @@ static void SV_ListBans_f(void)
 		}
 	}
 }
+#else // idtech3-wasm: the listing's numbering and layout are rust/server's (server::listing)
+void idt3_rs_sv_ban_listing( const int *kinds, const int *subnets, const char *addresses, int stride, int count,
+	char *out, int cap );
+
+static void SV_ListBans_f(void)
+{
+	static int kinds[SERVER_MAXBANS], subnets[SERVER_MAXBANS];
+	static char addresses[SERVER_MAXBANS][NET_ADDRSTRMAXLEN];
+	static char text[SERVER_MAXBANS * ( NET_ADDRSTRMAXLEN + 32 )];
+	char *line, *end;
+	int index;
+
+	// make sure server is running
+	if ( !com_sv_running->integer ) {
+		Com_Printf( "Server is not running.\n" );
+		return;
+	}
+
+	for ( index = 0; index < serverBansCount; index++ ) {
+		kinds[index] = serverBans[index].isexception;
+		subnets[index] = serverBans[index].subnet;
+		Q_strncpyz( addresses[index], NET_AdrToString( serverBans[index].ip ), sizeof( addresses[index] ) );
+	}
+	idt3_rs_sv_ban_listing( kinds, subnets, addresses[0], sizeof( addresses[0] ), serverBansCount, text, sizeof( text ) );
+
+	// one console line at a time, as before
+	for ( line = text; *line; line = end + 1 ) {
+		end = strchr( line, '\n' );
+		if ( !end ) {
+			break;
+		}
+		*end = 0;
+		Com_Printf( "%s\n", line );
+	}
+}
+#endif
 
 /*
 ==================

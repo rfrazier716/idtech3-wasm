@@ -93,6 +93,26 @@ pub fn write_saved_ban(kind: i32, address: &[u8], subnet: i32) -> Vec<u8> {
     line
 }
 
+/// What the operator's `listbans` prints: every ban numbered from 1 as
+/// `Ban #n: address/subnet`, then every exception numbered from 1 as
+/// `Except #n: address/subnet`. Each kind counts on its own, whatever order
+/// the list holds them in. `entries` pairs the kind (`true` for an
+/// exception) with the address text; one line each, newline ended.
+pub fn listing(entries: &[(bool, &[u8], i32)]) -> Vec<Vec<u8>> {
+    let mut lines = Vec::new();
+    for (exception, label) in [(false, "Ban"), (true, "Except")] {
+        let kind = entries.iter().filter(|e| e.0 == exception);
+        for (n, &(_, address, subnet)) in kind.enumerate() {
+            let mut line = Vec::new();
+            let _ = write!(Bytes(&mut line), "{label} #{}: ", n + 1);
+            line.extend_from_slice(address);
+            let _ = writeln!(Bytes(&mut line), "/{subnet}");
+            lines.push(line);
+        }
+    }
+    lines
+}
+
 /// C `atoi`: blanks skipped, one sign, digits up to the first other byte,
 /// wrapping on overflow the way the product's libc does.
 fn leading_number(text: &[u8]) -> i32 {
