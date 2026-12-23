@@ -23,6 +23,13 @@ M2.2, M2.3 and M2.4 are stubbed with binding signatures (§2.6). Building
 them forced six decisions (S1–S6, §2.6); S1 adds `lobby_new`, so the 7.1
 count is **63** after M2.3 and **56** after M2.4 and through M3.12.
 
+**Amended 2026-12-23, audit A1/P4** (frontier, after the M2.1a audit):
+`Facts`, `CLobbyFacts` and the M2.2 `Setting` gain `protocol`
+(`com_protocol`), because `browser.protocol` is `SVC_Info`'s value (the
+legacy 68 in the product) and cannot carry it. The M2.3 text now follows
+S1. The audit's test gaps P1–P3 are part of M2.1b's acceptance. One
+scaffold test is added (14 for M2.1b, 22 ignored in total).
+
 ---
 
 ## 1. Where we are (rechecked 2026-12-23)
@@ -184,13 +191,13 @@ The frontier stubbed M2.1b, M2.2, M2.3 and M2.4 before execution: every
 function the executor writes exists with its binding signature and a
 `todo!()` (Python: `NotImplementedError`) body, and the acceptance tests
 exist as `#[ignore]`d `todo!()` tests. `(cd rust && cargo test)` passes
-(459 pass, 21 ignored), the binder checks for `wasm32-unknown-emscripten`,
+(459 pass, 22 ignored since the A1 amendment), the binder checks for `wasm32-unknown-emscripten`,
 and `./tools/sanity.py` is clean. No product wiring: nothing new is
 exported, no C changed, no seam added.
 
 | Slice | Where | What is stubbed |
 |---|---|---|
-| M2.1b | `rust/server/src/lobby.rs`, block "M2.1b scaffold" | `Lobby::challenge` (`SV_GetChallenge`), `Lobby::authorize_ip` (`SV_AuthorizeIpPacket`), `Lobby::connect` (`SV_DirectConnect` up to `newcl = &temp`), `ban_address` (`Peer` → `bans::Address`); 13 ignored tests (acceptance list). Not yet dispatched: `question()` still has the M2.1a stand-in arm and its pinned tests, which M2.1b replaces, threading `draw` from `packet`. |
+| M2.1b | `rust/server/src/lobby.rs`, block "M2.1b scaffold" | `Lobby::challenge` (`SV_GetChallenge`), `Lobby::authorize_ip` (`SV_AuthorizeIpPacket`), `Lobby::connect` (`SV_DirectConnect` up to `newcl = &temp`), `ban_address` (`Peer` → `bans::Address`); 14 ignored tests (acceptance list, with the A1 protocol test). Not yet dispatched: `question()` still has the M2.1a stand-in arm and its pinned tests, which M2.1b replaces, threading `draw` from `packet`. |
 | M2.2 | `docs/scaffold/connectionless/{drive.rs,check.py,README.md}` | The Rust arm over `server::Lobby` (`Datagram`, `Setting`, `Event`, `read_stream`, `facts`, `print_answer`, `drive`), compiled once against `rust/server` with a throwaway package; the `check.py` steps. Moves to `harness/checks/connectionless/` in M2.2's `[gate]` commit (S5). |
 | M2.3 | `binder/src/lobby.rs` (in `lib.rs` as `mod lobby`) | `idt3_rs_sv_lobby_new`, `idt3_rs_sv_lobby_packet`, `idt3_rs_sv_lobby_clear`, re-pointed `idt3_rs_sv_challenge_answered(lobby, entry, now)` and `idt3_rs_sv_challenge_forget(lobby, peer)`, `draw` (over the existing `idt3_c_ref_rand`), `seats`, `facts`, `deliver`; `repr(C)` `CSeat`, `CAuthorize`, `CLobbyFacts`, `CSpan`, `CText`, `CAnswer`, the `act::*` and `span::*` codes, `TOO_SMALL`. |
 | M2.4 | `rust/server/src/lobby.rs`, block "M2.4 scaffold"; `binder/src/lobby.rs`, section "M2.4" | Server: `BAN_LIMIT`, `BanOrder`, `Spelled`, `BanSeat`, `BanFacts`, `BanFile`, `Bans`, `Lobby::bans`, `Lobby::read_bans`; 8 ignored tests. Binder: `idt3_rs_sv_lobby_bans`, `order::*`, `ban_file::*`, `CSpelled`, `CBanSeat`, `CBanFacts`, `CBans`, the `idt3_c_sv_spell` import (S3), `spell`, `ban_seats`, `deliver_bans`. |
@@ -427,12 +434,16 @@ pub struct Authorize<'a> {            // None in a STANDALONE build
 
 pub struct Facts<'a> {
     pub seats: &'a [Seat<'a>],        // sv_maxclients of them
-    pub browser: listing::Facts<'a>,  // E6a; gamename and protocol come from here
+    pub browser: listing::Facts<'a>,  // E6a; gamename comes from here. Its
+                                      // protocol is SVC_Info's (legacy 68 in the
+                                      // product), never the challenge/connect one
     pub serverinfo: &'a [u8],         // Cvar_InfoString(CVAR_SERVERINFO)
     pub single_player: bool,          // g_gametype == GT_SINGLE_PLAYER || ui_singlePlayerActive
     pub rcon_password: &'a [u8],
     pub min_ping: f32, pub max_ping: f32,   // sv_minPing/sv_maxPing ->value
     pub reconnect_limit: i32,         // E3
+    pub protocol: i32,                // com_protocol->integer (71): challengeResponse,
+                                      // the connect test and its reply (audit A1)
     pub legacy_protocol: i32,         // com_legacyprotocol, 0 without LEGACY_PROTOCOL
     pub from_text: &'a [u8],          // E7
     pub from_lan: bool,               // E6b
@@ -542,7 +553,9 @@ check drives it with `standalone = false`.
   is a <gamename> server\n`), the E1 draw, `Challenges::issue`, then
   either `Act::Authorize` (when `authorize` is `Some`, `!standalone`, the
   peer is IP and not `from_lan`) or `answered` plus `Reply`
-  `challengeResponse <number> <theirs> <protocol>`. `ipAuthorize`: the
+  `challengeResponse <number> <theirs> <protocol>`, where `<protocol>` is
+  `facts.protocol` (`com_protocol`), not `facts.browser.protocol` (audit
+  A1). `ipAuthorize`: the
   sender must match `server` by base address (else the line
   `SV_AuthorizeIpPacket: not from authorize server`), then
   `Challenges::authorized` and the demo/accept/unknown/failed replies
@@ -550,7 +563,9 @@ check drives it with `standalone = false`.
   `argv(3)` is the empty word, as with `Cmd_Argv`).
   `authorize_unreached`. `connect`: the developer line `SVC_DirectConnect
   ()`, the ban test against `facts.bans` (`server::is_banned`), the
-  protocol test with its reply and developer line, the E3 quick reject
+  protocol test (`version` against `facts.protocol`, or
+  `facts.legacy_protocol` for `compat`) with its reply and developer line,
+  the E3 quick reject
   (complaint lines included), the `ip` value (`localhost` for loopback,
   else `from_text`), the userinfo length test and its reply,
   `Info_SetValueForKey` through `netcode::info::set` (any refusal printed
@@ -570,6 +585,20 @@ check drives it with `standalone = false`.
   `timed_out` both ways, and `authorize_unreached` marking the entry
   answered so that a later connect is admitted with the right ping); and
   `ipAuthorize` accept/demo/unknown/failed and a wrong sender.
+- **Acceptance, added by the A1 amendment and the M2.1a audit (P1–P3):**
+  - A1: with `browser.protocol = legacy_protocol = 68` and `protocol =
+    71`, `challengeResponse` carries 71, a connect with 68 is admitted with
+    `compat`, and a connect with 70 gets the reply naming 71.
+  - P1: a squeezed `connect` asserts the **decoded** userinfo in
+    `Act::Connect` (a no-op decode must fail the test, not only the `SV
+    packet` line).
+  - P2: 10 `rcon` and 10 `connect` packets (from distinct addresses, so
+    the address bucket does not interfere) and then a `getinfo` that is
+    still answered. Neither word charges the outbound bucket (E4).
+  - P3: 11 single-player asks from one address, then a non-single-player
+    ask from the same address that is answered (single player is tested
+    before the address bucket), and one test where the listing refuses a
+    key, so its browser note is printed before the reply.
 - **Seams:** 74 → 74.
 - **Decided (both halves, unchanged from the original M2.1):** the name
   is `Lobby`. No `Box<dyn>`. OOB payloads are the text without the
@@ -598,7 +627,8 @@ check drives it with `standalone = false`.
   outbound bucket. Faults
   (≥8) include a wrong challenge entry, a wrong flood bucket, a dropped
   browser field, rcon run on a bad password, and an off-by-one in the
-  route. Add `check.json` (`crates: ["idt3-server"]`,
+  route. The streams include a setting with `protocol` 71 and the browser
+  protocol 68 (audit A1). Add `check.json` (`crates: ["idt3-server"]`,
   `expires: 2027-01-22`) and a README with **the re-rooting pattern
   written down** for M2.4/M3.5/M3.9.
 - **Out of scope:** product wiring and deleting the old checks.
@@ -620,10 +650,13 @@ check drives it with `standalone = false`.
   at shutdown. `challenge_forget` stays (it is called from
   `SV_DropClient` until M3), and so does `challenge_answered`, the
   authorize fallback of `Act::Authorize` (see M2.1). Both are re-pointed
-  at the static `Lobby` (`Lobby::forget`, `Lobby::authorize_unreached`),
-  lose the `book` argument (`challenge_answered(int entry, int now)`) and
-  die with the rest of 7.1 at M3.13. The binder holds the `Lobby` in a
-  static: one owner, no `_new` seam. `C` fills `Facts` as plain values
+  at the `Lobby` (`Lobby::forget`, `Lobby::authorize_unreached`): their
+  pointer argument becomes the lobby (`challenge_answered(lobby, entry,
+  now)`, `challenge_forget(lobby, peer)`), and they die with the rest of
+  7.1 at M3.13. C holds the `Lobby` pointer from `idt3_rs_sv_lobby_new`,
+  as with every other binder-owned state (S1: the guardrails forbid
+  mutable statics). `C` fills `Facts` as plain values
+  (`protocol` = `com_protocol->integer`, separate from the browser's)
   (E6b `from_lan` = `Sys_IsLANAddress`, E7 `from_text` =
   `NET_AdrToString`, `bans` from `serverBans`), reads `Sys_Milliseconds()`
   once per packet (E9), and passes a draw closure that the binder builds

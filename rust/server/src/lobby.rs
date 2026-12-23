@@ -123,6 +123,11 @@ pub struct Facts<'a> {
     pub max_ping: f32,
     /// `sv_reconnectlimit->integer` (E3).
     pub reconnect_limit: i32,
+    /// `com_protocol->integer`: what `challengeResponse` carries and what
+    /// `connect` is judged against. Not `browser.protocol`, which is
+    /// `SVC_Info`'s value (`com_legacyprotocol` when it is above zero, so 68
+    /// in the product while this is 71).
+    pub protocol: i32,
     /// `com_legacyprotocol`; zero without LEGACY_PROTOCOL.
     pub legacy_protocol: i32,
     /// `NET_AdrToString(from)`, which C prints (E7).
@@ -474,6 +479,8 @@ impl Lobby {
     /// address bucket, the outbound bucket, the game-name test, then the E1
     /// draw (exactly two calls of `draw`), `Challenges::issue`, then either
     /// `Act::Authorize` or `answered` plus the `challengeResponse` reply.
+    /// The game name comes from `facts.browser`; the protocol in the reply
+    /// is `facts.protocol` (`com_protocol`), not `facts.browser.protocol`.
     fn challenge(
         &mut self,
         clock: Clock,
@@ -501,7 +508,8 @@ impl Lobby {
     }
 
     /// `SV_DirectConnect` up to `newcl = &temp` (sv_client.c, product arm):
-    /// `SVC_DirectConnect ()`, the ban test, the protocol test, the E3 quick
+    /// `SVC_DirectConnect ()`, the ban test, the protocol test (against
+    /// `facts.protocol`, or `facts.legacy_protocol` for `compat`), the E3 quick
     /// reject, `ip`, the userinfo length test, `Info_SetValueForKey`, and
     /// `Challenges::admit` unless the peer is loopback. Seat choice is M3.2.
     fn connect(
@@ -774,6 +782,7 @@ mod tests {
             min_ping: 0.0,
             max_ping: 0.0,
             reconnect_limit: 0,
+            protocol: 71,
             legacy_protocol: 0,
             from_text: b"10.0.0.5:4000",
             from_lan: false,
@@ -1314,6 +1323,15 @@ mod tests {
     #[test]
     #[ignore = "M2.1b: scaffold, not written yet"]
     fn a_protocol_mismatch_is_answered_with_both_versions() {
+        todo!("M2.1b")
+    }
+
+    #[test]
+    #[ignore = "M2.1b: scaffold, not written yet"]
+    fn with_the_legacy_protocol_set_challenge_and_connect_use_com_protocol() {
+        // Audit A1: facts with browser.protocol = legacy_protocol = 68 and
+        // protocol = 71. challengeResponse carries 71; connect with 68 is
+        // admitted with `compat`; connect with 70 gets the reply naming 71.
         todo!("M2.1b")
     }
 

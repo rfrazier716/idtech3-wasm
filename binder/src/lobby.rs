@@ -78,6 +78,8 @@ pub struct CLobbyFacts {
     min_ping: f32,
     max_ping: f32,
     reconnect_limit: i32,
+    /// `com_protocol->integer`; not `browser.protocol` (audit A1).
+    protocol: i32,
     legacy_protocol: i32,
     /// `NET_AdrToString(from)` (E7).
     from_text: *const c_char,

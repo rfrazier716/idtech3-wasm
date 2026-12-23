@@ -464,6 +464,38 @@ list because M2.1a's claim "a squeezed `connect`" is weaker than it reads.
   wall-clock time in each progress entry. The M2.1a entry records
   neither, although its prompt asked for metering.
 
-**Next.** The frontier amends A1 and P4 in the plan and the scaffold
+**Next (done, see the amendment below).** The frontier amends A1 and P4 in the plan and the scaffold
 (signature only, the same kind of commit as S2). Then M2.1b runs on that
 commit as its base, with P1–P3 added to its acceptance.
+
+### Amendment: audit A1 and P4 (frontier, 2026-12-23)
+
+Signature and text only, the same kind of commit as S2. No M2.1b bodies.
+
+- **A1.** `server::lobby::Facts` gains `pub protocol: i32`
+  (`com_protocol->integer`), `CLobbyFacts` gains `protocol: i32`, and
+  the M2.2 `Setting` gains `pub protocol: i32` (its first field; the rest
+  stays M2.2's). The plan's interface comment now says that the game name
+  comes from `browser`, and that `browser.protocol` is `SVC_Info`'s value
+  (legacy 68 in the product), never the challenge/connect one. The
+  M2.1b scope names `facts.protocol` for `challengeResponse` and the
+  connect test (`facts.legacy_protocol` for `compat`). M2.2's streams
+  must include protocol 71 with a browser protocol of 68.
+- **New scaffold test** (ignored, M2.1b):
+  `with_the_legacy_protocol_set_challenge_and_connect_use_com_protocol`
+  (challengeResponse carries 71, connect 68 → `compat`, connect 70 → the
+  reply naming 71). M2.1b now has 14 scaffold tests, 22 ignored in total.
+- **P4.** The M2.3 text follows S1: C holds the lobby pointer from
+  `lobby_new`, and the re-pointed seams are `challenge_answered(lobby,
+  entry, now)` and `challenge_forget(lobby, peer)`.
+- **P1–P3** are written into M2.1b's acceptance as their own list.
+- **Checks:** `(cd rust && cargo test)` green (`idt3-server` 226 pass, 22
+  ignored), clippy (formats/runtime/server, all targets) 0 warnings, fmt
+  pass, binder `cargo check --locked --target wasm32-unknown-emscripten`
+  ok (one pre-existing `SEAM_COUNT` dead-code warning), `drive.rs`
+  compiled against `rust/server` in a throwaway package,
+  `check-rust-guardrails.py source` ok (340 seams), `./tools/sanity.py`
+  clean. Seams 74, product unchanged.
+- **Metering (P5):** frontier session, Opus 5.5; no loop.db row.
+
+**Next:** M2.1b on this commit as its base.

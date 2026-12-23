@@ -26,10 +26,14 @@ pub struct Datagram {
 /// The settings and seats every following datagram is judged against,
 /// owned, so that `Facts` can borrow them.
 pub struct Setting {
-    // M2.2 fills this from the stream: seats (with sitters), browser facts,
-    // serverinfo, single player, rcon password, ping limits, reconnect
-    // limit, legacy protocol, authorize (standalone, resolved server, game,
-    // strict) and the ban list.
+    /// `com_protocol->integer` (`Facts::protocol`). Set apart from the
+    /// browser facts' protocol, which is `com_legacyprotocol` when that is
+    /// above zero (audit A1); the streams cover both equal and 71 vs 68.
+    pub protocol: i32,
+    // M2.2 adds the rest from the stream: seats (with sitters), browser
+    // facts, serverinfo, single player, rcon password, ping limits,
+    // reconnect limit, legacy protocol, authorize (standalone, resolved
+    // server, game, strict) and the ban list.
 }
 
 /// One step of a stream.
