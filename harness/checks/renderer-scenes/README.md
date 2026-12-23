@@ -1,7 +1,7 @@
 # Renderer scenes: fixed cameras, whole pictures
 
 The renderer is replaced in one cutover at the end of phase 6, and the seeded
-demo gives ten pictures of one map to judge it by. This check draws 55 fixed
+demo gives ten pictures of one map to judge it by. This check draws 56 fixed
 scenes with the product in the browser and compares the pictures.
 
 ```sh
@@ -50,7 +50,7 @@ The exception is marks, where the renderer answers with pieces.
 | `mirror`, `portal-*` | A mirror; a portal into another room that is not visible from here: still, turned, spinning, and too far away |
 | `deform*` | Wave (2), bulge, move, normal, autosprite, autosprite2, text; at two times and from the side |
 | `material*` | 24 small materials: `tcMod`, `tcGen`, `rgbGen`, `alphaGen`, `alphaFunc`, blending, animation, `depthFunc equal`, culling; at two times |
-| `players`, `powerup-shells`, `items`, `detail-levels`, `view-weapon`, `menu-model`, `no-material` | Models: put together by tags, skins, animation between frames, shells, 21 items, levels of detail, the weapon in hand, a model without a world |
+| `players`, `powerup-shells`, `items`, `health-bubbles`, `detail-levels`, `view-weapon`, `menu-model`, `no-material` | Models: put together by tags, skins, animation between frames, shells, 21 items, the four health bubbles large, levels of detail, the weapon in hand, a model without a world |
 | `beams`, `beam`, `rail-rings`, `explosions`, `polys`, `marks`, `lights` | Rail, lightning, 15 sprite effects, polygons, marks on walls, floor and curve, dynamic lights |
 | `flares` | Four flares; see below |
 
@@ -61,7 +61,8 @@ is its own cluster and sees only itself.
 The harness pack defines materials whose pictures it does not have: lava, most
 explosions, lightning, shells, the player's skin. For these the pack gets
 computed pictures, so that the material is really drawn. It does not look like
-OpenArena.
+OpenArena. Health-bubble and envmap pictures are never substituted: they are
+in the pack, and a computed stand-in would hide a missing asset again.
 
 ## Tolerance
 
@@ -84,7 +85,7 @@ scene, look at the pictures and say why.
 
 ## Negative test
 
-A third run has 18 faults, and is compared with `golden.json`. Each
+A third run has 19 faults, and is compared with `golden.json`. Each
 fault has to be noticed, in scenes that contain no other fault, and every scene
 without a fault has to pass.
 
@@ -92,7 +93,7 @@ without a fault has to pass.
 |---|---|
 | Camera | Turned by 2 degrees |
 | Nothing drawn | A scene without any call: a black picture |
-| Models | One of four players 6 units off; one of four missing; one of 21 items missing |
+| Models | One of four players 6 units off; one of four missing; one of 21 items missing; the mega health bubble missing |
 | Mirror, portal | Portal entity missing; portal camera 24 units off |
 | Effects | Rail rings of another color; explosions 0.2 s off; two marks missing; a light missing |
 | Sky | 3 seconds off |

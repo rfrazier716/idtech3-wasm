@@ -103,38 +103,81 @@ def main() -> int:
     add_prefix("sprites/")
     add_prefix("textures/sfx/")
     add("sound/weapons/change.wav")
+    # Player sounds are named by format string (sound/player/<model>/...),
+    # so no closure seed below can see them; sarge is the one player model.
+    add_prefix("sound/player/sarge/")
+    add_prefix("sound/player/footsteps/")  # also format-constructed
 
-    # Dependency closure: shader names referenced by the BSP, then
-    # texture paths referenced by those shaders.
-    bsp_strings = set()
-    for m in maps:
-        bsp = read(idx, f"maps/{m}.bsp") or b""
-        bsp_strings |= set(re.findall(rb"[a-z0-9_/.-]{3,}", bsp.lower()))
-    shader_text = ""
-    for name in list(keep):
+    # Dependency closure. Seeds are every name the kept content can ask
+    # the engine for: BSP strings (map shaders/entities), names embedded
+    # in kept models and skins, and strings in the game modules and menu
+    # files (the cgame registers item/effect shaders and sounds by name;
+    # none of those are in any BSP, which is how the health-bubble
+    # textures stayed out and rendered as white discs in both renderers).
+    # Shader blocks for seeded names contribute their texture refs, and
+    # newly kept models contribute their embedded names, to a fixpoint.
+    shader_blocks: dict[str, list[str]] = {}
+    for name in sorted(idx):
         if name.startswith("scripts/") and name.endswith(".shader"):
             data = read(idx, name)
-            if data:
-                shader_text += data.decode("latin-1").lower() + "\n"
-    # Shader definitions: name -> block; keep textures of shaders the
-    # BSP (or menu/gfx conventions) references, plus all map/clampmap
-    # refs in kept shader files is too much, so scope by BSP strings.
-    blocks = re.split(r"\n(?=[a-z0-9_/.-]+\s*\{)", shader_text)
-    wanted_textures: set[str] = set()
-    for block in blocks:
-        m = re.match(r"([a-z0-9_/.-]+)\s*\{", block)
-        if not m:
-            continue
-        if m.group(1).encode() not in bsp_strings:
-            continue
-        for ref in re.findall(r"(?:map|clampmap|animmap\s+\d+)\s+([a-z0-9_/.-]+)", block):
-            wanted_textures.add(ref)
-    # Direct texture/model/sound paths embedded in the BSP entities.
-    for s in bsp_strings:
-        text = s.decode("latin-1")
-        if text.startswith(("textures/", "models/", "sound/", "env/")):
-            wanted_textures.add(text)
-    missing = [t for t in sorted(wanted_textures) if not add(t)]
+            if not data:
+                continue
+            text = data.decode("latin-1").lower()
+            for block in re.split(r"\n(?=[a-z0-9_/.-]+\s*\{)", text):
+                m = re.match(r"([a-z0-9_/.-]+)\s*\{", block)
+                if m:
+                    shader_blocks.setdefault(m.group(1), []).append(block)
+
+    def seeds_of(name: str) -> set[str]:
+        data = read(idx, name) or b""
+        if name.endswith(".skin"):
+            out = set()
+            for line in data.decode("latin-1").lower().splitlines():
+                parts = [x.strip() for x in line.split(",")]
+                if len(parts) == 2:
+                    out.add(parts[1])
+            return out
+        return {x.decode("latin-1")
+                for x in re.findall(rb"[a-z0-9_/.-]{3,}", data.lower())}
+
+    seeds: set[str] = set()
+    for m in maps:
+        seeds |= seeds_of(f"maps/{m}.bsp")
+    # Shaders named after kept model/sprite/shell/icon prefixes are
+    # registered by path convention even when nothing names them.
+    seeds |= {name for name in shader_blocks if name.startswith(
+        ("models/powerups/", "models/weapons2/", "models/flags/",
+         "models/players/sarge/", "sprites/", "powerups/", "icons/", "gfx/"))}
+    scanned: set[str] = set()
+    wanted: set[str] = set()
+    while True:
+        for name in sorted(keep - scanned):
+            scanned.add(name)
+            if name.endswith((".md3", ".skin", ".cfg", ".menu", ".txt")) \
+                    or name.startswith("vm/"):
+                seeds |= seeds_of(name)
+        for seed in seeds:
+            for block in shader_blocks.get(seed, []):
+                for line in block.splitlines():
+                    parts = line.split()
+                    if not parts:
+                        continue
+                    if parts[0] in ("map", "clampmap") and len(parts) > 1:
+                        wanted.add(parts[1])
+                    elif parts[0] == "animmap" and len(parts) > 2:
+                        wanted |= set(parts[2:])
+                wanted = {w for w in wanted if not w.startswith("$")}
+            seed = seed.lstrip("/")
+            if seed.startswith(("textures/", "models/", "sound/", "env/",
+                                "sprites/", "gfx/", "icons/")):
+                wanted.add(seed)
+        before = len(keep)
+        for ref in sorted(wanted):
+            add(ref)
+        if len(keep) == before:
+            break
+    missing = [t for t in sorted(wanted)
+               if t not in shader_blocks and not add(t)]
 
     out = Path(args.out)
     total = 0
@@ -148,7 +191,7 @@ def main() -> int:
     print(f"harness pack: {out} {out.stat().st_size/1048576:.1f}MB "
           f"({len(keep)} files, {total/1048576:.1f}MB uncompressed)")
     if missing:
-        print(f"unresolved refs ({len(missing)}): " + ", ".join(missing[:10]))
+        print(f"unresolved refs ({len(missing)}): " + ", ".join(missing))
     return 0
 
 

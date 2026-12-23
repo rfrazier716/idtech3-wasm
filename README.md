@@ -120,7 +120,7 @@ validation harness. Verified 2026-12-19, locally and in CI:
   queue drain and post-settle convergence, determinism, and six injected faults.
   Fragments during impairment, reliable overflow, timeouts, and rate limits
   stay `UNKNOWN` in [docs/coverage.md](docs/coverage.md).
-- **Renderer scenes in the gate** (`harness/checks/renderer-scenes/`): 55 fixed
+- **Renderer scenes in the gate** (`harness/checks/renderer-scenes/`): 56 fixed
   scenes on both test maps and a generated one (fog, portals, mirrors, sky,
   deforms, terrain, models, effects), compared with pictures of the C renderer.
 - **The renderer is Rust** (2026-12-23, branch `render-cutover-neon`).

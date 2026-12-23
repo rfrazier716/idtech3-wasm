@@ -98,6 +98,12 @@ def substitutes(pack, materials: set[str], models: set[str]) -> dict[str, bytes]
     out = {}
     for name in sorted(wanted):
         stem = re.sub(r"\.(tga|jpg|png)$", "", name)
+        # Health-bubble and envmap pictures are in the harness pack now;
+        # substituting a computed spot for them would mask exactly the
+        # missing-asset failure the health-bubbles scene exists to catch.
+        if stem.startswith("textures/effects/") and (
+                "helth" in stem or "envmap" in stem):
+            continue
         if any(stem + e in have for e in (".tga", ".jpg", ".png")):
             continue
         tint = zlib.crc32(stem.encode())

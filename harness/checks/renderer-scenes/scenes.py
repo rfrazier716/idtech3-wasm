@@ -276,6 +276,19 @@ def corpus(pack, fault=False) -> list[Scene]:
             s.entity(model=model + ".md3", origin=stage(-165 + 55 * (i % 7), 0, 135 - 50 * (i // 7)),
                      axis=angles(25 * i), fx=MINLIGHT, scale=1.5 if i == 11 else 1.)
     s.camera(stage(0, -200, 85), 90, 0)
+    # Health bubbles large: cross inside sphere, all four sizes. These
+    # rendered as flat white discs in both renderers when the harness
+    # pack lacked textures/effects/*helth*, and no scene noticed because
+    # the golden encoded the fallback. genmap substitutes must not fill
+    # these in (see genmap.substitutes), so a missing texture fails here.
+    s, bad = scene("health-bubbles")
+    for i, size in enumerate(("small", "medium", "large", "mega")):
+        if not (bad and i == 3):
+            for part in ("cross", "sphere"):
+                s.entity(model=f"models/powerups/health/{size}_{part}.md3",
+                         origin=stage(-150 + 100 * i, 0, 60),
+                         axis=angles(90), fx=MINLIGHT, scale=2.)
+    s.camera(stage(0, -210, 60), 90, 0)
     s, bad = scene("detail-levels")
     for i in range(7):
         player(s, tags, stage(-40 + 40 * i, 130 * i - 270, 24), 225)
@@ -370,6 +383,7 @@ FAULTS = {
     "players": "one of four players is 6 units off",
     "powerup-shells": "one of four players is missing",
     "items": "one of 21 items is missing",
+    "health-bubbles": "the mega health bubble is missing",
     "rail-rings": "rail rings have another color",
     "explosions": "animations are 0.2 seconds off",
     "marks": "two marks are missing",

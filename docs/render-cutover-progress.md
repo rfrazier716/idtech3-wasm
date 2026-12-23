@@ -436,3 +436,15 @@ Gate improvement (proposed, exact spec; tolerances unchanged):
    one missing; or extend `items` fault to drop a health model.
 3. PR screenshots must be `--full` and ship left/right C-vs-Rust
    comparisons from checks for human review.
+
+Gate improvement done (2026-12-23, same branch): closure seeds in
+tools/make-harness-pack.py now include kept-model/skin embedded
+names and game-module/menu strings, to a fixpoint; pack 29.6MB to
+44.9MB, 330 files added, none removed, zero R_FindImageFile
+warnings in renderer-scenes. health-bubbles scene added (56
+scenes), genmap substitutes never fill health/envmap pictures, and
+goldens re-recorded: 7 scenes changed (aggressor-fight, beams,
+explosions, fog-above, items, marks, powerup-shells), each now
+encoding real textures; Rust vs C baseline still differs only in
+portal-far (uncorrected C double draw). Left/right comparison
+screenshots in docs/images/compare-*.jpg.
