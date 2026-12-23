@@ -603,6 +603,7 @@ void Info_Print( const char *s ) {
 }
 #endif
 
+#ifdef IDT3_C_PATTERN // idtech3-wasm: reference only
 /*
 ============
 Com_StringContains
@@ -711,7 +712,17 @@ int Com_Filter(char *filter, char *name, int casesensitive)
 	}
 	return qtrue;
 }
+#else // idtech3-wasm: which names a wildcard means is rust/vfs (vfs::matches_name, binder/src/pattern.rs)
+int idt3_rs_pattern_matches( const char *pattern, const char *text, int path );
 
+// Every caller compares without regard to case; only that is answered.
+int Com_Filter(char *filter, char *name, int casesensitive)
+{
+	return idt3_rs_pattern_matches( filter, name, 0 );
+}
+#endif
+
+#ifdef IDT3_C_PATTERN // idtech3-wasm: reference only
 /*
 ============
 Com_FilterPath
@@ -743,6 +754,12 @@ int Com_FilterPath(char *filter, char *name, int casesensitive)
 	new_name[i] = '\0';
 	return Com_Filter(new_filter, new_name, casesensitive);
 }
+#else // idtech3-wasm: rust/vfs
+int Com_FilterPath(char *filter, char *name, int casesensitive)
+{
+	return idt3_rs_pattern_matches( filter, name, 1 );
+}
+#endif
 
 /*
 ================

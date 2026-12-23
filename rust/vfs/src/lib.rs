@@ -29,4 +29,5 @@ pub use listing::Listing;
 pub use mounts::{Candidate, MountId, Mounts, Query, References, Summary};
 pub use pack::{Directory, Extent, Pack, TAIL};
 pub use packed_file::{Damaged, PART, PackedFile, Progress, Request};
+pub use pattern::{matches as path_matches, matches_name};
 pub use server::ServerPack;
