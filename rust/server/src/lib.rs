@@ -19,7 +19,8 @@
 //! number an address asking to connect is given, whether a connect quoting
 //! it is let in) and the browser answers (what a server list is told about
 //! the server and its players when it asks) and pure clients (whether a
-//! client's pk3 report proves it runs what a pure server expects).
+//! client's pk3 report proves it runs what a pure server expects) and
+//! download requests (which pk3s a client may fetch and how a refusal is worded).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -28,6 +29,7 @@ extern crate alloc;
 mod bulletin;
 mod challenges;
 mod clip;
+mod download;
 mod flood;
 mod intake;
 mod link;
@@ -77,6 +79,11 @@ pub use outbox::{KEPT_LENGTH, Outbox, Posted, Stream};
 
 pub use schedule::{
     CLOCK_LIMIT, Clocks, FALLBACK_FPS, Hold, Pace, RING_LIMIT, Run, Tick, spend, wait as tick_wait,
+};
+
+pub use download::{
+    Denial, ID_PAKS, NAME_LIMIT as DOWNLOAD_NAME_LIMIT, Paks, Policy as DownloadPolicy,
+    judge as judge_download, words as download_words,
 };
 
 pub use purity::{Expectation, LOADED_LIMIT, Purity, judge as judge_purity};

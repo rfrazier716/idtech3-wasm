@@ -42,6 +42,7 @@ mod patch;
 mod placement;
 mod portal;
 mod projection;
+mod download;
 mod purity;
 mod rig;
 mod roundup;
