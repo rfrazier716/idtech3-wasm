@@ -661,7 +661,10 @@ Asks rust/server which seats a kick drops (kind 0 kick <handle>, 1 kickall,
 2 kickbots) and drops them
 ==================
 */
-static void SV_KickSeats( int kind, const char *handle ) {
+static qboolean SV_KickSeats( int kind, const char *handle ) {
+	qboolean	refused;
+	qboolean	keep = ( kind & 4 ) != 0;	// idtech3-wasm: kind 4+n asks kind n but drops nobody (the ban commands)
+	kind &= 3;
 	static char	names[MAX_CLIENTS][MAX_NAME_LENGTH];
 	unsigned char	links[MAX_CLIENTS], drop[MAX_CLIENTS];
 	client_t	*cl;
@@ -673,6 +676,7 @@ static void SV_KickSeats( int kind, const char *handle ) {
 			cl->netchan.remoteAddress.type == NA_BOT ? 2 : 3;
 	}
 	told = idt3_rs_sv_kick( kind, handle, names[0], links, i, drop );
+	refused = ( told & 2 ) != 0;
 	if ( told & 1 ) {
 		Com_Printf( "Player %s is not on the server\n", handle );
 	}
@@ -680,11 +684,12 @@ static void SV_KickSeats( int kind, const char *handle ) {
 		Com_Printf( "Cannot kick host player\n" );
 	}
 	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer && i < MAX_CLIENTS; i++, cl++ ) {
-		if ( drop[i] ) {
+		if ( drop[i] && !keep ) {
 			SV_DropClient( cl, "was kicked" );
 			cl->lastPacketTime = svs.time;	// in case there is a funny zombie
 		}
 	}
+	return refused;
 }
 
 /*
@@ -813,10 +818,16 @@ static void SV_Ban_f( void ) {
 		return;
 	}
 
+#ifdef IDT3_C_KICKS // idtech3-wasm: reference only
 	if( cl->netchan.remoteAddress.type == NA_LOOPBACK ) {
 		Com_Printf("Cannot kick host player\n");
 		return;
 	}
+#else // idtech3-wasm: rust/server refuses the host's seat
+	if ( SV_KickSeats( 4 + 3, va( "%i", (int)( cl - svs.clients ) ) ) ) {
+		return;
+	}
+#endif
 
 	// look up the authorize server's IP
 	if ( !svs.authorizeAddress.ip[0] && svs.authorizeAddress.type != NA_BAD ) {
@@ -867,10 +878,16 @@ static void SV_BanNum_f( void ) {
 	if ( !cl ) {
 		return;
 	}
+#ifdef IDT3_C_KICKS // idtech3-wasm: reference only
 	if( cl->netchan.remoteAddress.type == NA_LOOPBACK ) {
 		Com_Printf("Cannot kick host player\n");
 		return;
 	}
+#else // idtech3-wasm: rust/server refuses the host's seat
+	if ( SV_KickSeats( 4 + 3, va( "%i", (int)( cl - svs.clients ) ) ) ) {
+		return;
+	}
+#endif
 
 	// look up the authorize server's IP
 	if ( !svs.authorizeAddress.ip[0] && svs.authorizeAddress.type != NA_BAD ) {
