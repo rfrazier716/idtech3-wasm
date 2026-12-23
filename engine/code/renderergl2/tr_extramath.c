@@ -225,6 +225,21 @@ int NextPowerOfTwo(int in)
 }
 #endif // IDT3_RUST_ROUNDUP
 
+#ifdef IDT3_RUST_HALF // idtech3-wasm: the product asks rust/render (binder/src/half.rs)
+// Set by renderer_gl2.cmake only; every other build keeps the C bodies in the #else arm as the reference.
+uint16_t idt3_rs_float_to_half( float in );
+float idt3_rs_half_to_float( uint16_t in );
+
+uint16_t FloatToHalf(float in)
+{
+	return idt3_rs_float_to_half( in );
+}
+
+float HalfToFloat(uint16_t in)
+{
+	return idt3_rs_half_to_float( in );
+}
+#else
 union f32_u {
 	float f;
 	uint32_t ui;
@@ -271,3 +286,4 @@ float HalfToFloat(uint16_t in)
 
 	return f32.f;
 }
+#endif // IDT3_RUST_HALF

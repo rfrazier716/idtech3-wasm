@@ -20,6 +20,7 @@ mod flare;
 mod fog;
 mod frustum;
 mod guest;
+mod half;
 mod heap;
 mod image;
 mod lettering;

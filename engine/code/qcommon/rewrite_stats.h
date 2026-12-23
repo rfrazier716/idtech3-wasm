@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 197
+#define REWRITE_SEAM_COUNT 199
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -203,6 +203,8 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_next_power_of_two",
 	"idt3_rs_patch_grid",
 	"idt3_rs_patch_normals",
+	"idt3_rs_float_to_half",
+	"idt3_rs_half_to_float",
 };
 
 #endif

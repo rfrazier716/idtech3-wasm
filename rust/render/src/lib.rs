@@ -20,6 +20,7 @@ mod detail;
 mod flare;
 mod fog;
 mod frustum;
+mod half;
 mod lettering;
 mod library;
 mod light;
@@ -55,6 +56,7 @@ pub use detail::{Detail, Lens};
 pub use flare::{Sighting, Viewpoint, sight};
 pub use fog::{Density, Extent, Fog, FogSpot, FogVectors, fog_holding};
 pub use frustum::{Opening, ViewPlane, bounding_planes};
+pub use half::{from_half, to_half};
 pub use lettering::{Glyph, Lettering};
 pub use library::{MaterialLibrary, ScriptFault, ScriptSet};
 pub use light::{
