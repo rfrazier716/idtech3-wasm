@@ -1614,6 +1614,7 @@ void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK ) {
 SV_ClientCommand
 ===============
 */
+#ifdef IDT3_C_INTAKE // idtech3-wasm: reference only
 static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
 	int		seq;
 	const char	*s;
@@ -1663,6 +1664,39 @@ static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
 
 	return qtrue;		// continue procesing
 }
+#else // idtech3-wasm: which reliable commands run is rust/server's (server::Commands, binder/src/snapshot.rs)
+int idt3_rs_sv_command( int lastRun, int number, int now, int guard, int *quietUntil, int *reported );
+
+static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
+	int		seq, verdict, reported = 0;
+	const char	*s;
+
+	seq = MSG_ReadLong( msg );
+	s = MSG_ReadString( msg );
+
+	verdict = idt3_rs_sv_command( cl->lastClientCommand, seq, svs.time,
+		( com_cl_running->integer ? 1 : 0 ) | ( cl->state >= CS_ACTIVE ? 2 : 0 ) | ( sv_floodProtect->integer ? 4 : 0 ),
+		&cl->nextReliableTime, &reported );
+	if ( verdict == 0 ) {
+		return qtrue;
+	}
+
+	Com_DPrintf( "clientCommand: %s : %i : %s\n", cl->name, seq, s );
+
+	if ( verdict == 1 ) {
+		Com_Printf( "Client %s lost %i clientCommands\n", cl->name, reported );
+		SV_DropClient( cl, "Lost reliable commands" );
+		return qfalse;
+	}
+
+	SV_ExecuteClientCommand( cl, s, verdict == 2 ? qtrue : qfalse );
+
+	cl->lastClientCommand = seq;
+	Com_sprintf(cl->lastClientCommandString, sizeof(cl->lastClientCommandString), "%s", s);
+
+	return qtrue;		// continue procesing
+}
+#endif
 
 
 //==================================================================================
@@ -1914,6 +1948,25 @@ USER CMD EXECUTION
 ===========================================================================
 */
 
+#ifndef IDT3_C_INTAKE
+// idtech3-wasm: the head of a client packet, judged by idt3_rs_sv_packet (binder/src/snapshot.rs)
+typedef struct {
+	int			serverId;
+	int			messageAck;
+	int			reliableAck;
+	int			reliableSequence;
+	int			downloading;
+	const char	*lastCommand;
+	int			active;
+	int			gamestateMessage;
+	int			awaitingGamestateAck;
+	int			currentId;
+	int			restartedId;
+} idt3_sv_packet_t;
+
+int idt3_rs_sv_packet( const idt3_sv_packet_t *packet );
+#endif
+
 /*
 ===================
 SV_ExecuteClientMessage
@@ -1923,10 +1976,13 @@ Parse a client packet
 */
 void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 	int			c;
+#ifdef IDT3_C_INTAKE // idtech3-wasm: reference only
 	int			serverId;
+#endif
 
 	MSG_Bitstream(msg);
 
+#ifdef IDT3_C_INTAKE // idtech3-wasm: reference only
 	serverId = MSG_ReadLong( msg );
 	cl->messageAcknowledge = MSG_ReadLong( msg );
 
@@ -1986,6 +2042,55 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 		Com_DPrintf( "%s acknowledged gamestate\n", cl->name );
 		cl->oldServerTime = 0;
 	}
+#else // idtech3-wasm: whether the packet is read on is rust/server's (server::Packet, binder/src/snapshot.rs)
+	{
+		idt3_sv_packet_t packet;
+
+		packet.serverId = MSG_ReadLong( msg );
+		packet.messageAck = cl->messageAcknowledge = MSG_ReadLong( msg );
+		packet.reliableAck = cl->messageAcknowledge < 0 ? 0 : MSG_ReadLong( msg );
+		packet.reliableSequence = cl->reliableSequence;
+		packet.downloading = *cl->downloadName ? 1 : 0;
+		packet.lastCommand = cl->lastClientCommandString;
+		packet.active = cl->state == CS_ACTIVE ? 1 : 0;
+		packet.gamestateMessage = cl->gamestateMessageNum;
+		packet.awaitingGamestateAck = cl->oldServerTime ? 1 : 0;
+		packet.currentId = sv.serverId;
+		packet.restartedId = sv.restartedServerId;
+		if ( cl->messageAcknowledge >= 0 ) {
+			cl->reliableAcknowledge = packet.reliableAck;
+		}
+
+		switch ( idt3_rs_sv_packet( &packet ) ) {
+		case 0:	// usually only hackers create messages like this
+#ifndef NDEBUG
+			SV_DropClient( cl, "DEBUG: illegible client message" );
+#endif
+			return;
+		case 1:
+#ifndef NDEBUG
+			SV_DropClient( cl, "DEBUG: illegible client message" );
+#endif
+			cl->reliableAcknowledge = cl->reliableSequence;
+			return;
+		case 2:
+			Com_DPrintf("%s : ignoring pre map_restart / outdated client message\n", cl->name);
+			return;
+		case 3:
+			Com_DPrintf( "%s : dropped gamestate, resending\n", cl->name );
+			SV_SendClientGameState( cl );
+			return;
+		case 4:
+			return;
+		case 5:
+			break;
+		case 6:
+			Com_DPrintf( "%s acknowledged gamestate\n", cl->name );
+			cl->oldServerTime = 0;
+			break;
+		}
+	}
+#endif
 
 	// read optional clientCommand strings
 	do {

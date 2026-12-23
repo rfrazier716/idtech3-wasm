@@ -2457,3 +2457,23 @@ pointers = [
   { name = "held", owner = "C, leakyBucket_t.burst", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_packet"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_ExecuteClientMessage)"]
+pointers = [
+  { name = "packet", owner = "C, stack idt3_sv_packet_t", lifetime = "call" },
+  { name = "packet.last_command", owner = "C, client_t.lastClientCommandString", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_command"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_ClientCommand)"]
+pointers = [
+  { name = "quiet_until", owner = "C, client_t.nextReliableTime", lifetime = "call" },
+  { name = "reported", owner = "C, stack", lifetime = "call" },
+]
+removed_by = "7.1 Server host"

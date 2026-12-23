@@ -7,7 +7,9 @@
 //! (what the chosen frame is written against and how) and the configstrings
 //! (what a client is told when one changes, and what it is owed on entering)
 //! and liveness (the ping shown for a seat, when silence costs it) and
-//! flood control (how often an address may ask a connectionless question).
+//! flood control (how often an address may ask a connectionless question)
+//! and client packet intake (whether a packet is current, which reliable
+//! commands it carries are run).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -16,6 +18,7 @@ extern crate alloc;
 mod bulletin;
 mod clip;
 mod flood;
+mod intake;
 mod link;
 mod liveness;
 mod pacing;
@@ -32,6 +35,11 @@ pub use bulletin::{
 pub use clip::{ClipError, MAX_ENTITIES, NO_ENTITY, Scene, Shape, Solid, Tally, WORLD_ENTITY};
 
 pub use flood::Bucket;
+
+pub use intake::{
+    Arrival, COMMAND_SPACING, Commands, Generation, Guard, Packet, RELIABLE_WINDOW,
+    Verdict as Intake,
+};
 
 pub use link::{
     Body, Home, KEPT_CLUSTERS, MAX_LEAVES, Placement, SOLID_BMODEL, home, place, settle,

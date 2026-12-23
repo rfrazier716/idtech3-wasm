@@ -385,3 +385,101 @@ pub extern "C" fn idt3_rs_sv_flood(
     *held = bucket.held;
     i32::from(refused)
 }
+
+/// `idt3_sv_packet_t` (`sv_client.c`): the head of a client packet and what
+/// the server knows to judge it.
+#[repr(C)]
+pub struct CPacket {
+    server_id: i32,
+    message_ack: i32,
+    reliable_ack: i32,
+    reliable_sequence: i32,
+    downloading: i32,
+    last_command: *const core::ffi::c_char,
+    active: i32,
+    gamestate_message: i32,
+    awaiting_gamestate_ack: i32,
+    current_id: i32,
+    restarted_id: i32,
+}
+
+/// Whether a client packet is read on (header checks of
+/// SV_ExecuteClientMessage). Returns 0 bad message ack, 1 bad reliable ack,
+/// 2 late (pre map_restart), 3 resend the gamestate, 4 stale, 5 current,
+/// 6 current and the gamestate is acknowledged.
+///
+/// # Safety
+/// `packet` is readable; its `last_command` is a C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_packet(packet: *const CPacket) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_PACKET);
+    let p = unsafe { &*packet };
+    let last_command = unsafe { core::ffi::CStr::from_ptr(p.last_command) }.to_bytes();
+    let judged = server::Packet {
+        server_id: p.server_id,
+        message_ack: p.message_ack,
+        reliable_ack: p.reliable_ack,
+        reliable_sent: p.reliable_sequence,
+        downloading: p.downloading != 0,
+        last_command,
+        active: p.active != 0,
+        gamestate_message: p.gamestate_message,
+        awaiting_gamestate_ack: p.awaiting_gamestate_ack != 0,
+    }
+    .judge(server::Generation {
+        current: p.current_id,
+        restarted: p.restarted_id,
+    });
+    match judged {
+        server::Intake::BadMessageAck => 0,
+        server::Intake::BadReliableAck => 1,
+        server::Intake::Late => 2,
+        server::Intake::Resend => 3,
+        server::Intake::Stale => 4,
+        server::Intake::Current {
+            gamestate_acked: false,
+        } => 5,
+        server::Intake::Current {
+            gamestate_acked: true,
+        } => 6,
+    }
+}
+
+/// What becomes of reliable client command `number` (SV_ClientCommand).
+/// `guard` bits: 1 listen server, 2 client active, 4 sv_floodProtect.
+/// Returns 0 already run, 1 lost (`reported` set to the count to print),
+/// 2 run, 3 run unheeded. Updates `quiet_until` when it runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_command(
+    last_run: i32,
+    number: i32,
+    now: i32,
+    guard: i32,
+    quiet_until: &mut i32,
+    reported: &mut i32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_COMMAND);
+    let mut commands = server::Commands {
+        last_run,
+        quiet_until: *quiet_until,
+    };
+    let arrival = commands.arrive(
+        number,
+        now,
+        server::Guard {
+            listen: guard & 1 != 0,
+            active: guard & 2 != 0,
+            enabled: guard & 4 != 0,
+        },
+    );
+    *quiet_until = commands.quiet_until;
+    match arrival {
+        server::Arrival::Seen => 0,
+        server::Arrival::Lost { reported: count } => {
+            *reported = count;
+            1
+        }
+        server::Arrival::Run { heeded: true } => 2,
+        server::Arrival::Run { heeded: false } => 3,
+    }
+}
