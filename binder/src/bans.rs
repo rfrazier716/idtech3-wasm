@@ -231,3 +231,44 @@ pub unsafe extern "C" fn idt3_rs_sv_ban_file_line(
     out[..n].copy_from_slice(&line[..n]);
     out[n] = 0;
 }
+
+/// What `listbans` prints, as lines of text in `out` (cut to fit `cap`, zero
+/// ended). `kinds[i]` is 1 for an exception; address `i` is the C string at
+/// `addresses + i * stride`.
+///
+/// # Safety
+/// `kinds` points at `count` bytes, `addresses` at `count` strings of
+/// `stride` bytes each, `subnets` at `count` ints, `out` is writable for
+/// `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_ban_listing(
+    kinds: *const i32,
+    subnets: *const i32,
+    addresses: *const core::ffi::c_char,
+    stride: i32,
+    count: i32,
+    out: *mut core::ffi::c_char,
+    cap: i32,
+) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BAN_LISTING);
+    let cap = usize::try_from(cap).unwrap_or(0);
+    if out.is_null() || cap == 0 {
+        return;
+    }
+    let count = usize::try_from(count).unwrap_or(0);
+    let stride = usize::try_from(stride).unwrap_or(0);
+    let mut entries = alloc::vec::Vec::new();
+    if count > 0 && !kinds.is_null() && !subnets.is_null() && !addresses.is_null() {
+        let kinds = unsafe { slice::from_raw_parts(kinds, count) };
+        let subnets = unsafe { slice::from_raw_parts(subnets, count) };
+        for i in 0..count {
+            let text = unsafe { core::ffi::CStr::from_ptr(addresses.add(i * stride)) };
+            entries.push((kinds[i] != 0, text.to_bytes(), subnets[i]));
+        }
+    }
+    let text: alloc::vec::Vec<u8> = server::listing(&entries).concat();
+    let n = text.len().min(cap - 1);
+    let out = unsafe { slice::from_raw_parts_mut(out.cast::<u8>(), n + 1) };
+    out[..n].copy_from_slice(&text[..n]);
+    out[n] = 0;
+}

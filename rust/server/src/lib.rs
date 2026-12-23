@@ -69,7 +69,7 @@ pub use kicks::{Kick, Kicked, Link, Seat as KickSeat, kick};
 
 pub use seats::{Named, by_handle, by_number, plain_name};
 
-pub use banfile::{SAVED_BANS, SavedBan, read_saved_bans, saved_subnet, write_saved_ban};
+pub use banfile::{SAVED_BANS, SavedBan, listing, read_saved_bans, saved_subnet, write_saved_ban};
 pub use bans::{
     Address, Ban, BanVerdict, Family, is_banned, judge, lifted, nth, same_network, swept,
 };
