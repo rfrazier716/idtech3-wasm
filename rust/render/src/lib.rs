@@ -54,7 +54,9 @@ pub use fog::{Density, Extent, Fog, FogSpot, FogVectors, fog_holding};
 pub use frustum::{Opening, ViewPlane, bounding_planes};
 pub use lettering::{Glyph, Lettering};
 pub use library::{MaterialLibrary, ScriptFault, ScriptSet};
-pub use light::{Lamp, Light, LightGrid, Placement, Sample, Spacing, lamps_near_box};
+pub use light::{
+    Lamp, Light, LightGrid, Placement, Sample, Spacing, lamps_near_box, nearest_probe,
+};
 pub use motion::{Motion, TABLE_SIZE, Table, Wave};
 pub use noise::Noise;
 pub use order::{draw_order, draw_positions};

@@ -55,4 +55,9 @@ void	idt3_rs_lights_place( dlight_t *lamps, int numLamps, const float origin[3],
 uint32_t	idt3_rs_lights_near_box( dlight_t *lamps, int numLamps, const float origin[3],
 			const float *axis, const float *bounds );
 
+// The probe nearest to point among count, the first one's place at first and
+// the next ones stride bytes on, counted from 1; 0 if none is nearer than the
+// squared distance within.
+int		idt3_rs_probe_nearest( const float *first, size_t stride, int count, const float point[3], float within );
+
 #endif
