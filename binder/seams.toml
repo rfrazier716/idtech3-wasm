@@ -2847,3 +2847,15 @@ pointers = [
   { name = "used", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_kick"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_ccmds.c (SV_Kick_f, SV_KickAll_f, SV_KickBots_f)"]
+pointers = [
+  { name = "handle", owner = "C, Cmd_Argv buffer", lifetime = "call" },
+  { name = "names", owner = "C caller's frame, copy of the client names", lifetime = "call" },
+  { name = "links", owner = "C caller's frame", lifetime = "call" },
+  { name = "drop", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.1 Server host"

@@ -26,7 +26,8 @@
 //! and the status table (what the operator's `status` command prints)
 //! and the ban list (who is turned away, and how the operator's ban commands change it)
 //! and seat lookup (which player an operator's handle or number names)
-//! and console chat (what the operator's say, tell and sayto put in front of players).
+//! and console chat (what the operator's say, tell and sayto put in front of players)
+//! and kicks (which seats the operator's kick, kickall and kickbots drop).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -40,6 +41,7 @@ mod console;
 mod download;
 mod flood;
 mod intake;
+mod kicks;
 mod link;
 mod listing;
 mod liveness;
@@ -58,6 +60,7 @@ mod status;
 mod vantage;
 
 pub use console::{Address as Chat, LINE as CHAT_LINE, console_line, sayto_seat};
+pub use kicks::{Kick, Kicked, Link, Seat as KickSeat, kick};
 
 pub use seats::{Named, by_handle, by_number, plain_name};
 

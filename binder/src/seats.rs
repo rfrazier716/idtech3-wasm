@@ -140,3 +140,58 @@ pub unsafe extern "C" fn idt3_rs_sv_sayto_seat(
         .collect();
     server::sayto_seat(unsafe { bytes(name) }, &seats).map_or(-1, |seat| seat as i32)
 }
+
+/// Which seats a kick drops. `kind`: 0 `kick <handle>`, 1 `kickall`, 2
+/// `kickbots`. `links[i]`: 0 nobody, 1 the host's own client, 2 a bot, 3
+/// anyone else. Sets `drop[i]` to 1 for each seat to drop; returns 1 when
+/// the handle named no one and 2 when it named the host.
+///
+/// # Safety
+/// `handle` is a NUL-terminated string; `names` points at `count` name
+/// fields of 32 bytes, `links` at `count` bytes and `drop` at `count`
+/// writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_kick(
+    kind: i32,
+    handle: *const c_char,
+    names: *const u8,
+    links: *const u8,
+    count: i32,
+    drop: *mut u8,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_KICK);
+    let count = usize::try_from(count).unwrap_or(0);
+    let (names, links, drop) = unsafe {
+        (
+            slice::from_raw_parts(names, count * NAME_FIELD),
+            slice::from_raw_parts(links, count),
+            slice::from_raw_parts_mut(drop, count),
+        )
+    };
+    let seats: Vec<Option<server::KickSeat>> = names
+        .chunks(NAME_FIELD)
+        .zip(links)
+        .map(|(field, &link)| {
+            let end = field.iter().position(|&b| b == 0).unwrap_or(NAME_FIELD);
+            let link = match link {
+                0 => return None,
+                1 => server::Link::Host,
+                2 => server::Link::Bot,
+                _ => server::Link::Other,
+            };
+            Some((&field[..end], link))
+        })
+        .collect();
+    let handle = unsafe { bytes(handle) };
+    let what = match kind {
+        0 => server::Kick::Handle(handle),
+        1 => server::Kick::Everyone,
+        _ => server::Kick::Bots,
+    };
+    let kicked = server::kick(what, &seats);
+    drop.fill(0);
+    for seat in kicked.drop {
+        drop[seat] = 1;
+    }
+    i32::from(kicked.unknown) + 2 * i32::from(kicked.host)
+}

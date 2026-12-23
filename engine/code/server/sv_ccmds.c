@@ -421,6 +421,7 @@ static void SV_MapRestart_f( void ) {
 
 //===============================================================
 
+#ifdef IDT3_C_KICKS // idtech3-wasm: reference only
 /*
 ==================
 SV_Kick_f
@@ -540,6 +541,100 @@ static void SV_KickAll_f( void ) {
 		cl->lastPacketTime = svs.time; // in case there is a funny zombie
 	}
 }
+
+#else // idtech3-wasm: which seats a kick drops is rust/server's (binder/src/seats.rs)
+int idt3_rs_sv_kick( int kind, const char *handle, const char *names, const unsigned char *links, int count, unsigned char *drop );
+
+/*
+==================
+SV_KickSeats
+
+Asks rust/server which seats a kick drops (kind 0 kick <handle>, 1 kickall,
+2 kickbots) and drops them
+==================
+*/
+static void SV_KickSeats( int kind, const char *handle ) {
+	static char	names[MAX_CLIENTS][MAX_NAME_LENGTH];
+	unsigned char	links[MAX_CLIENTS], drop[MAX_CLIENTS];
+	client_t	*cl;
+	int			i, told;
+
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer && i < MAX_CLIENTS; i++, cl++ ) {
+		Com_Memcpy( names[i], cl->name, MAX_NAME_LENGTH );
+		links[i] = !cl->state ? 0 : cl->netchan.remoteAddress.type == NA_LOOPBACK ? 1 :
+			cl->netchan.remoteAddress.type == NA_BOT ? 2 : 3;
+	}
+	told = idt3_rs_sv_kick( kind, handle, names[0], links, i, drop );
+	if ( told & 1 ) {
+		Com_Printf( "Player %s is not on the server\n", handle );
+	}
+	if ( told & 2 ) {
+		Com_Printf( "Cannot kick host player\n" );
+	}
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer && i < MAX_CLIENTS; i++, cl++ ) {
+		if ( drop[i] ) {
+			SV_DropClient( cl, "was kicked" );
+			cl->lastPacketTime = svs.time;	// in case there is a funny zombie
+		}
+	}
+}
+
+/*
+==================
+SV_Kick_f
+
+Kick a user off of the server
+==================
+*/
+static void SV_Kick_f( void ) {
+	// make sure server is running
+	if ( !com_sv_running->integer ) {
+		Com_Printf( "Server is not running.\n" );
+		return;
+	}
+
+	if ( Cmd_Argc() != 2 ) {
+		Com_Printf ("Usage: kick <player name>\nkick all = kick everyone\nkick allbots = kick all bots\n");
+		return;
+	}
+
+	SV_KickSeats( 0, Cmd_Argv(1) );
+}
+
+/*
+==================
+SV_KickBots_f
+
+Kick all bots off of the server
+==================
+*/
+static void SV_KickBots_f( void ) {
+	// make sure server is running
+	if( !com_sv_running->integer ) {
+		Com_Printf("Server is not running.\n");
+		return;
+	}
+
+	SV_KickSeats( 2, "" );
+}
+
+/*
+==================
+SV_KickAll_f
+
+Kick all users off of the server
+==================
+*/
+static void SV_KickAll_f( void ) {
+	// make sure server is running
+	if( !com_sv_running->integer ) {
+		Com_Printf( "Server is not running.\n" );
+		return;
+	}
+
+	SV_KickSeats( 1, "" );
+}
+#endif
 
 /*
 ==================
