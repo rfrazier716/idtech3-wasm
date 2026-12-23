@@ -395,3 +395,44 @@ scratch under `harness/out/sweep/`.
    `renderer-scenes` (needs the entity record's `shadowPlane` field).
 7. S8 `virtual-clock` wall-clock subcheck fails on this host for every
    build, C included: worth a look at the check's timing assumption.
+
+### Screenshot white discs: root cause + why tests passed (2026-12-23)
+
+The three flat white circles in the aggressor screenshot are health
+powerup bubbles, not smoke. Reproduced at `--map aggressor
+--wait-frames 1200`: the C baseline build renders the identical white
+discs at the same frame. With `--full` (complete OpenArena assets)
+the Rust build renders green health crosses inside translucent
+bubbles. Root cause is asset coverage, not the renderer: smoke
+defaults to the minimal harness pack, which lacks the health-bubble
+textures (`textures/effects/smallhelth`, `mediumhelth`, `megahelth`
+and envmaps; console shows R_FindImageFile warnings), so both
+renderers fall back to the white default texture. The product
+screenshot has been regenerated with `--full`; left/right
+comparisons are in `docs/images/compare-aggressor-*.jpg`.
+
+Why the gate passed this but caught portal-far at 1.14%: portal-far
+was a *difference* between Rust and the C golden/baseline in a
+fixed-camera pixel comparison (tolerance 0.5% of pixels off by >16),
+so it failed. The white discs are *identical* in Rust, C, and the
+golden, because all three load the same harness pack; a differential
+check cannot flag a defect present in its own reference. Coverage:
+`explosions` scene covers smokePuff/shotgunSmokePuff/hasteSmokePuff
+sprites and `items` covers health models, but with harness-pack
+textures missing their goldens encode the white fallback as correct.
+Smoke itself only asserts booted + non-black fraction; it has no
+pixel compare, so the screenshot was never checked against anything.
+Visual inspection missed it because the comparison made was Rust vs
+C at the same frame ("same picture, smoke puffs") — true, and exactly
+why it looked fine; nobody compared against full assets.
+
+Gate improvement (proposed, exact spec; tolerances unchanged):
+1. Add health/effect textures to the harness pack closure in
+   `tools/make-harness-pack.py` (smallhelth/mediumhelth/megahelth,
+   envmap* cross textures, oafx shells), then re-record goldens;
+   `items`/`powerup-shells`/`explosions` then encode real textures.
+2. Add renderer-scenes scene `health-bubbles`: three SPRITE/model
+   health pickups (small/medium/mega) at fixed camera, fault =
+   one missing; or extend `items` fault to drop a health model.
+3. PR screenshots must be `--full` and ship left/right C-vs-Rust
+   comparisons from checks for human review.
