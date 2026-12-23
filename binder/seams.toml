@@ -2149,3 +2149,26 @@ pointers = [
   { name = "out", owner = "C, stack buffer", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_rs_sv_chooser_new"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_snapshot.c (SV_BuildClientSnapshot, once)"]
+pointers = [{ name = "return", owner = "Rust, Box held by C", lifetime = "process" }]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_choose"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_snapshot.c (SV_BuildClientSnapshot)"]
+pointers = [
+  { name = "world", owner = "Rust, handle held by cm_rust.c", lifetime = "process" },
+  { name = "chooser", owner = "Rust, handle held by sv_snapshot.c", lifetime = "process" },
+  { name = "eye", owner = "C, stack", lifetime = "call" },
+  { name = "candidates", owner = "C, static buffer", lifetime = "call" },
+  { name = "numbers", owner = "C, stack buffer", lifetime = "call" },
+  { name = "mask", owner = "C, clientSnapshot_t areabits", lifetime = "call" },
+  { name = "area_bytes", owner = "C, clientSnapshot_t", lifetime = "call" },
+  { name = "point_lookups", owner = "C, stack", lifetime = "call" },
+]
+removed_by = "7.1 Server host"

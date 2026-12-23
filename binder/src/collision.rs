@@ -15,7 +15,7 @@ use formats::bsp::{self, Lump};
 
 /// Opaque collision state held by `cm_rust.c`.
 pub struct World {
-    space: Space,
+    pub(crate) space: Space,
     scratch: Scratch,
     debug_surface: Option<DebugSurface>,
 }
@@ -875,15 +875,7 @@ pub unsafe extern "C" fn idt3_rs_cm_write_area_bits(
     let bytes = world.space.area_bitset_bytes();
     if bytes > 0 && !buffer.is_null() {
         let out = unsafe { core::slice::from_raw_parts_mut(buffer, bytes) };
-        if no_areas != 0 || area == -1 {
-            out.fill(0xFF);
-        } else if area >= 0 {
-            for member in world.space.area_group_members(area as usize) {
-                if let Some(byte) = out.get_mut(member >> 3) {
-                    *byte |= 1 << (member & 7);
-                }
-            }
-        }
+        world.space.mark_joined_areas(area, no_areas != 0, out);
     }
     bytes as i32
 }

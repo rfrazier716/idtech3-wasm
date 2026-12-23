@@ -40,6 +40,7 @@ mod roundup;
 mod shrink;
 mod sight;
 mod sky;
+mod snapshot;
 mod sphere;
 mod sprite;
 mod stats;
