@@ -61,7 +61,7 @@ pub use cull::{Cull, Frame, Frustum, Pose, Stage};
 pub use curve::{CurveView, lines_kept};
 pub use decal::{MarkedWorld, Pieces, Plane, Projection, Room, Shape, Unusable};
 pub use definition::{Definition, Note, Outcome, Settings, Surroundings};
-pub use deform::{Clock, Deform, Wiggle};
+pub use deform::{Clock, Deform, FlatShadow, Wiggle};
 pub use detail::{Detail, Lens};
 pub use flare::{Sighting, Viewpoint, sight};
 pub use fog::{Density, Extent, Fog, FogSpot, FogVectors, fog_holding};

@@ -9,7 +9,7 @@ use crate::beam::{Ribbon, Rings};
 use crate::cull::{Cull, Frame as CullFrame, Frustum, Pose};
 use crate::curve::{CurveView, lines_kept};
 use crate::decal::Plane;
-use crate::deform::{self, Clock, Wiggle};
+use crate::deform::{self, Clock, FlatShadow, Wiggle};
 use crate::detail::{Detail, Lens};
 use crate::device::{CullState, Device, PipelineState, StreamVertex, identity_mat4, mul_mat4};
 use crate::fog::{Extent, Fog, FogSpot, FogVectors, fog_holding};
@@ -1059,7 +1059,10 @@ fn add_entity_surfaces<G: Gpu>(
                             frame == old_frame,
                             ent.non_normalized_axes,
                         );
-                        if cull == Cull::Out || personal_model {
+                        // The viewer's own model is not drawn, but under
+                        // `cg_shadows` 2 and 3 it is lit, and under 3 it
+                        // casts its flat shadow.
+                        if cull == Cull::Out || (personal_model && renderer.config.shadows <= 1) {
                             continue;
                         }
                         let (light, model_light_dir) =
@@ -1089,19 +1092,20 @@ fn add_entity_surfaces<G: Gpu>(
                                 &surf.shaders,
                             );
                             let shader = renderer.catalog.effective(raw_shader);
-                            let sorted_idx = renderer.catalog.entry(shader).sorted_index as u32;
-                            draw_items.push(DrawItem {
-                                sort: pack_sort_key(sorted_idx, entity_num, fog_num, 0),
-                                shader,
+                            push_model_surface(
+                                renderer,
+                                ent,
                                 entity_num,
+                                shader,
                                 fog_num,
-                                dlight_bits: 0,
-                                source: DrawSource::Md3Surface {
+                                personal_model,
+                                DrawSource::Md3Surface {
                                     model: model_idx,
                                     lod,
                                     surf: si,
                                 },
-                            });
+                                draw_items,
+                            );
                         }
                     }
                     ModelKind::Mdr { data, .. } => {
@@ -1128,7 +1132,10 @@ fn add_entity_surfaces<G: Gpu>(
                             frame == old_frame,
                             ent.non_normalized_axes,
                         );
-                        if cull == Cull::Out || personal_model {
+                        // The viewer's own model is not drawn, but under
+                        // `cg_shadows` 2 and 3 it is lit, and under 3 it
+                        // casts its flat shadow.
+                        if cull == Cull::Out || (personal_model && renderer.config.shadows <= 1) {
                             continue;
                         }
                         let lod =
@@ -1159,19 +1166,20 @@ fn add_entity_surfaces<G: Gpu>(
                             let raw_shader =
                                 resolve_model_surface_shader(renderer, ent, &surf.name, &fallback);
                             let shader = renderer.catalog.effective(raw_shader);
-                            let sorted_idx = renderer.catalog.entry(shader).sorted_index as u32;
-                            draw_items.push(DrawItem {
-                                sort: pack_sort_key(sorted_idx, entity_num, fog_num, 0),
-                                shader,
+                            push_model_surface(
+                                renderer,
+                                ent,
                                 entity_num,
+                                shader,
                                 fog_num,
-                                dlight_bits: 0,
-                                source: DrawSource::MdrSurface {
+                                personal_model,
+                                DrawSource::MdrSurface {
                                     model: model_idx,
                                     lod,
                                     surf: si,
                                 },
-                            });
+                                draw_items,
+                            );
                         }
                     }
                     ModelKind::Iqm(iqm) => {
@@ -1204,7 +1212,10 @@ fn add_entity_surfaces<G: Gpu>(
                             frame == old_frame,
                             ent.non_normalized_axes,
                         );
-                        if cull == Cull::Out || personal_model {
+                        // The viewer's own model is not drawn, but under
+                        // `cg_shadows` 2 and 3 it is lit, and under 3 it
+                        // casts its flat shadow.
+                        if cull == Cull::Out || (personal_model && renderer.config.shadows <= 1) {
                             continue;
                         }
                         let (light, model_light_dir) =
@@ -1236,24 +1247,72 @@ fn add_entity_surfaces<G: Gpu>(
                             let raw_shader =
                                 resolve_model_surface_shader(renderer, ent, sname, &fallback);
                             let shader = renderer.catalog.effective(raw_shader);
-                            let sorted_idx = renderer.catalog.entry(shader).sorted_index as u32;
-                            draw_items.push(DrawItem {
-                                sort: pack_sort_key(sorted_idx, entity_num, fog_num, 0),
-                                shader,
+                            push_model_surface(
+                                renderer,
+                                ent,
                                 entity_num,
+                                shader,
                                 fog_num,
-                                dlight_bits: 0,
-                                source: DrawSource::IqmSurface {
+                                personal_model,
+                                DrawSource::IqmSurface {
                                     model: model_idx,
                                     surf: si,
                                 },
-                            });
+                                draw_items,
+                            );
                         }
                     }
                 }
             }
             _ => {}
         }
+    }
+}
+
+/// One surface of a model into the draw list: the surface itself, unless the
+/// model is the viewer's own, and before it, under `cg_shadows 3`, its flat
+/// shadow (models marked `RF_SHADOW_PLANE`, opaque, outside fog).
+/// `cg_shadows 2` asks for stencil shadows, which the C WebGL2 build never
+/// draws (`RB_ShadowTessEnd` is compiled out), so nothing is added for it.
+#[allow(clippy::too_many_arguments)]
+fn push_model_surface<G: Gpu>(
+    renderer: &Renderer<G>,
+    ent: &SceneEntity,
+    entity_num: u32,
+    shader: MaterialHandle,
+    fog_num: usize,
+    personal_model: bool,
+    source: DrawSource,
+    draw_items: &mut Vec<DrawItem>,
+) {
+    let entry = renderer.catalog.entry(shader);
+    if renderer.config.shadows == 3
+        && fog_num == 0
+        && (ent.renderfx & RF_SHADOW_PLANE) != 0
+        && entry.material.sort == sort::OPAQUE
+    {
+        let flat = renderer
+            .catalog
+            .effective(renderer.catalog.builtins().projection_shadow);
+        let sorted_idx = renderer.catalog.entry(flat).sorted_index as u32;
+        draw_items.push(DrawItem {
+            sort: pack_sort_key(sorted_idx, entity_num, 0, 0),
+            shader: flat,
+            entity_num,
+            fog_num: 0,
+            dlight_bits: 0,
+            source,
+        });
+    }
+    if !personal_model {
+        draw_items.push(DrawItem {
+            sort: pack_sort_key(entry.sorted_index as u32, entity_num, fog_num, 0),
+            shader,
+            entity_num,
+            fog_num,
+            dlight_bits: 0,
+            source,
+        });
     }
 }
 
@@ -2910,7 +2969,25 @@ fn apply_deforms<G: Gpu>(
 
     for &deform in deforms {
         match deform {
-            MatDeform::Nothing | MatDeform::Shadow => {}
+            MatDeform::Nothing => {}
+            MatDeform::Shadow => {
+                let floor = renderer
+                    .scene
+                    .entities
+                    .get(entity_ctx.entity_num as usize)
+                    .map_or(0.0, |e| e.shadow_plane);
+                let mut pos: Vec<[f32; 3]> = batch.verts.iter().map(|v| v.xyz).collect();
+                FlatShadow {
+                    axes: entity_ctx.axes,
+                    origin: entity_ctx.origin,
+                    floor,
+                    light: entity_ctx.model_light_dir,
+                }
+                .press(&mut pos);
+                for (v, p) in batch.verts.iter_mut().zip(pos) {
+                    v.xyz = p;
+                }
+            }
             MatDeform::Wave { spread, wave } => {
                 let table = wave
                     .shape
