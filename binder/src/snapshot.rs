@@ -301,3 +301,66 @@ pub unsafe extern "C" fn idt3_rs_sv_report(
         }
     }
 }
+
+/// `idt3_sv_round_t`: when a snapshot went out and when it was acknowledged.
+#[repr(C)]
+pub struct CRound {
+    sent: i32,
+    acked: i32,
+}
+
+/// The ping to show for a seat (SV_CalcPings). `who`: 0 away, 1 bot, 2 person.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_ping(who: i32, rounds: *const CRound, count: i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_PING);
+    let who = match who {
+        0 => server::Occupant::Away,
+        1 => server::Occupant::Bot,
+        _ => server::Occupant::Person,
+    };
+    let rounds: alloc::vec::Vec<server::Round> = if rounds.is_null() {
+        alloc::vec::Vec::new()
+    } else {
+        // SAFETY: C passes `count` rounds it owns for the call.
+        unsafe { core::slice::from_raw_parts(rounds, usize::try_from(count).unwrap_or(0)) }
+            .iter()
+            .map(|r| server::Round {
+                sent: r.sent,
+                acked: r.acked,
+            })
+            .collect()
+    };
+    server::ping(who, &rounds)
+}
+
+/// One seat's silence this frame (SV_CheckTimeouts). `seat`: 0 free,
+/// 1 zombie, 2 joined. Updates `last_heard` and `strikes`; returns 0 keep,
+/// 1 free the zombie, 2 drop for timing out.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_silence(
+    seat: i32,
+    now: i32,
+    timeout: i32,
+    zombie: i32,
+    last_heard: &mut i32,
+    strikes: &mut i32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_SILENCE);
+    let seat = match seat {
+        0 => server::Seat::Free,
+        1 => server::Seat::Zombie,
+        _ => server::Seat::Joined,
+    };
+    let mut silence = server::Silence {
+        last_heard: *last_heard,
+        strikes: *strikes,
+    };
+    let verdict = silence.judge(seat, now, timeout, zombie);
+    *last_heard = silence.last_heard;
+    *strikes = silence.strikes;
+    match verdict {
+        server::Verdict::Keep => 0,
+        server::Verdict::Free => 1,
+        server::Verdict::Drop => 2,
+    }
+}

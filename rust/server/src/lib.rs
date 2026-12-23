@@ -5,7 +5,8 @@
 //! (size, box, areas and clusters of a linked entity) and the game's line of
 //! sight (whether one point may see another) and the snapshot message
 //! (what the chosen frame is written against and how) and the configstrings
-//! (what a client is told when one changes, and what it is owed on entering).
+//! (what a client is told when one changes, and what it is owed on entering)
+//! and liveness (the ping shown for a seat, when silence costs it).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -14,6 +15,7 @@ extern crate alloc;
 mod bulletin;
 mod clip;
 mod link;
+mod liveness;
 mod pacing;
 mod report;
 mod sectors;
@@ -30,6 +32,8 @@ pub use clip::{ClipError, MAX_ENTITIES, NO_ENTITY, Scene, Shape, Solid, Tally, W
 pub use link::{
     Body, Home, KEPT_CLUSTERS, MAX_LEAVES, Placement, SOLID_BMODEL, home, place, settle,
 };
+
+pub use liveness::{NO_PING, Occupant, PATIENCE, Round, Seat, Silence, Verdict, ping};
 
 pub use pacing::{Client, Line, Turn, UDP_IP4_HEADER, UDP_IP6_HEADER};
 
