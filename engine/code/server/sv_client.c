@@ -26,6 +26,60 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 static void SV_CloseDownload( client_t *cl );
 
+#ifndef IDT3_C_CHALLENGES
+// idtech3-wasm: the challenge book is rust/server's (server::Challenges, binder/src/challenges.rs)
+void *idt3_rs_sv_challenges_new( void );
+int idt3_rs_sv_challenge_issue( void *book, const idt3_sv_peer_t *peer, int theirs, int fresh,
+	int now, int *number, int *waitingSince );
+void idt3_rs_sv_challenge_answered( void *book, int entry, int now );
+int idt3_rs_sv_challenge_admit( void *book, const idt3_sv_peer_t *peer, int number, int now,
+	int lan, float minPing, float maxPing, int *entry, int *ping );
+int idt3_rs_sv_challenge_authorized( void *book, int number, int now, int keep,
+	idt3_sv_peer_t *peer, int *theirs );
+void idt3_rs_sv_challenge_forget( void *book, const idt3_sv_peer_t *peer );
+
+void *SV_Challenges( void ) {
+	static void *book;
+
+	if ( !book ) {
+		book = idt3_rs_sv_challenges_new();
+	}
+	return book;
+}
+
+idt3_sv_peer_t SV_Peer( netadr_t adr ) {
+	idt3_sv_peer_t peer;
+
+	Com_Memset( &peer, 0, sizeof( peer ) );
+	peer.kind = adr.type;
+	if ( adr.type == NA_IP ) {
+		Com_Memcpy( peer.address, adr.ip, sizeof( adr.ip ) );
+	} else if ( adr.type == NA_IP6 ) {
+		Com_Memcpy( peer.address, adr.ip6, sizeof( adr.ip6 ) );
+	}
+	peer.port = adr.port;
+	peer.scope = adr.scope_id;
+	return peer;
+}
+
+#ifndef STANDALONE
+static netadr_t SV_PeerAdr( const idt3_sv_peer_t *peer ) {
+	netadr_t adr;
+
+	Com_Memset( &adr, 0, sizeof( adr ) );
+	adr.type = peer->kind;
+	if ( adr.type == NA_IP ) {
+		Com_Memcpy( adr.ip, peer->address, sizeof( adr.ip ) );
+	} else if ( adr.type == NA_IP6 ) {
+		Com_Memcpy( adr.ip6, peer->address, sizeof( adr.ip6 ) );
+	}
+	adr.port = peer->port;
+	adr.scope_id = peer->scope;
+	return adr;
+}
+#endif
+#endif
+
 /*
 =================
 SV_GetChallenge
@@ -53,13 +107,20 @@ v4-only auth server for these new types of connections.
 */
 void SV_GetChallenge(netadr_t from)
 {
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only
 	int		i;
 	int		oldest;
 	int		oldestTime;
+#endif
 	int		oldestClientTime;
 	int		clientChallenge;
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only
 	challenge_t	*challenge;
 	qboolean wasfound = qfalse;
+#else // idtech3-wasm
+	int		entry;
+#endif
+	int		number; // idtech3-wasm: the number issued
 	char *gameName;
 	qboolean gameMismatch;
 
@@ -100,6 +161,7 @@ void SV_GetChallenge(netadr_t from)
 		return;
 	}
 
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only
 	oldest = 0;
 	oldestClientTime = oldestTime = 0x7fffffff;
 
@@ -144,11 +206,24 @@ void SV_GetChallenge(netadr_t from)
 	challenge->challenge = ( ((unsigned int)rand() << 16) ^ (unsigned int)rand() ) ^ svs.time;
 	challenge->wasrefused = qfalse;
 	challenge->time = svs.time;
+	number = challenge->challenge;
+#else // idtech3-wasm: which entry is taken, and the number, are rust/server's
+	{
+		const idt3_sv_peer_t peer = SV_Peer( from );
+		unsigned int fresh;
+
+		clientChallenge = atoi( Cmd_Argv( 1 ) );
+		fresh = (unsigned int)rand() << 16;
+		fresh ^= (unsigned int)rand();
+		entry = idt3_rs_sv_challenge_issue( SV_Challenges(), &peer, clientChallenge, (int)fresh,
+			svs.time, &number, &oldestClientTime );
+	}
+#endif
 
 #ifndef STANDALONE
 	// Drop the authorize stuff if this client is coming in via v6 as the auth server does not support ipv6.
 	// Drop also for addresses coming in on local LAN and for stand-alone games independent from id's assets.
-	if(challenge->adr.type == NA_IP && !com_standalone->integer && !Sys_IsLANAddress(from))
+	if(from.type == NA_IP && !com_standalone->integer && !Sys_IsLANAddress(from)) // idtech3-wasm: the entry holds from
 	{
 		// look up the authorize server's IP
 		if (svs.authorizeAddress.type == NA_BAD)
@@ -189,7 +264,7 @@ void SV_GetChallenge(netadr_t from)
 			// the 0 is for backwards compatibility with obsolete sv_allowanonymous flags
 			// getIpAuthorize <challenge> <IP> <game> 0 <auth-flag>
 			NET_OutOfBandPrint( NS_SERVER, svs.authorizeAddress,
-				"getIpAuthorize %i %i.%i.%i.%i %s 0 %s",  challenge->challenge,
+				"getIpAuthorize %i %i.%i.%i.%i %s 0 %s",  number, // idtech3-wasm
 				from.ip[0], from.ip[1], from.ip[2], from.ip[3], game, sv_strictAuth->string );
 			
 			return;
@@ -197,9 +272,13 @@ void SV_GetChallenge(netadr_t from)
 	}
 #endif
 
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only
 	challenge->pingTime = svs.time;
-	NET_OutOfBandPrint(NS_SERVER, challenge->adr, "challengeResponse %d %d %d",
-			   challenge->challenge, clientChallenge, com_protocol->integer);
+#else // idtech3-wasm
+	idt3_rs_sv_challenge_answered( SV_Challenges(), entry, svs.time );
+#endif
+	NET_OutOfBandPrint(NS_SERVER, from, "challengeResponse %d %d %d", // idtech3-wasm: the entry holds from
+			   number, clientChallenge, com_protocol->integer);
 }
 
 #ifndef STANDALONE
@@ -212,6 +291,7 @@ If we have a challenge adr for that ip, send the
 challengeResponse to it
 ====================
 */
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only
 void SV_AuthorizeIpPacket( netadr_t from ) {
 	int		challenge;
 	int		i;
@@ -276,6 +356,60 @@ void SV_AuthorizeIpPacket( netadr_t from ) {
 	// clear the challenge record so it won't timeout and let them through
 	Com_Memset( challengeptr, 0, sizeof(*challengeptr) );
 }
+#else // idtech3-wasm: which entry the reply is about, and forgetting it, are rust/server's
+void SV_AuthorizeIpPacket( netadr_t from ) {
+	int		challenge;
+	int		theirs;
+	char	*s;
+	char	*r;
+	qboolean	accept;
+	idt3_sv_peer_t	peer;
+	netadr_t	adr;
+
+	if ( !NET_CompareBaseAdr( from, svs.authorizeAddress ) ) {
+		Com_Printf( "SV_AuthorizeIpPacket: not from authorize server\n" );
+		return;
+	}
+
+	challenge = atoi( Cmd_Argv( 1 ) );
+	s = Cmd_Argv( 2 );
+	r = Cmd_Argv( 3 );			// reason
+	accept = !Q_stricmp( s, "accept" );
+
+	// any reply but accept clears the entry so it won't timeout and let them through
+	if ( !idt3_rs_sv_challenge_authorized( SV_Challenges(), challenge, svs.time, accept, &peer, &theirs ) ) {
+		Com_Printf( "SV_AuthorizeIpPacket: challenge not found\n" );
+		return;
+	}
+	adr = SV_PeerAdr( &peer );
+
+	if ( !Q_stricmp( s, "demo" ) ) {
+		// they are a demo client trying to connect to a real server
+		NET_OutOfBandPrint( NS_SERVER, adr, "print\nServer is not a demo server\n" );
+		return;
+	}
+	if ( accept ) {
+		NET_OutOfBandPrint(NS_SERVER, adr,
+			"challengeResponse %d %d %d", challenge, theirs, com_protocol->integer);
+		return;
+	}
+	if ( !Q_stricmp( s, "unknown" ) ) {
+		if (!r) {
+			NET_OutOfBandPrint( NS_SERVER, adr, "print\nAwaiting CD key authorization\n" );
+		} else {
+			NET_OutOfBandPrint( NS_SERVER, adr, "print\n%s\n", r);
+		}
+		return;
+	}
+
+	// authorization failed
+	if (!r) {
+		NET_OutOfBandPrint( NS_SERVER, adr, "print\nSomeone is using this CD Key\n" );
+	} else {
+		NET_OutOfBandPrint( NS_SERVER, adr, "print\n%s\n", r );
+	}
+}
+#endif
 #endif
 
 /*
@@ -400,6 +534,7 @@ void SV_DirectConnect( netadr_t from ) {
 	}
 	Info_SetValueForKey( userinfo, "ip", ip );
 
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only
 	// see if the challenge is valid (LAN clients don't need to challenge)
 	if (!NET_IsLocalAddress(from))
 	{
@@ -450,6 +585,35 @@ void SV_DirectConnect( netadr_t from ) {
 		Com_Printf("Client %i connecting with %i challenge ping\n", i, ping);
 		challengeptr->connected = qtrue;
 	}
+#else // idtech3-wasm: the lookup and the ping refusal are rust/server's
+	// see if the challenge is valid (LAN clients don't need to challenge)
+	if (!NET_IsLocalAddress(from))
+	{
+		const idt3_sv_peer_t peer = SV_Peer( from );
+		int entry, ping;
+
+		switch ( idt3_rs_sv_challenge_admit( SV_Challenges(), &peer, challenge, svs.time,
+				Sys_IsLANAddress( from ), sv_minPing->value, sv_maxPing->value, &entry, &ping ) ) {
+		case 0:
+			NET_OutOfBandPrint( NS_SERVER, from, "print\nNo or bad challenge for your address.\n" );
+			return;
+		case 1:
+			// Return silently, so that error messages written by the server keep being displayed.
+			return;
+		case 2:
+			NET_OutOfBandPrint( NS_SERVER, from, "print\nServer is for high pings only\n" );
+			Com_DPrintf ("Client %i rejected on a too low ping\n", entry);
+			return;
+		case 3:
+			NET_OutOfBandPrint( NS_SERVER, from, "print\nServer is for low pings only\n" );
+			Com_DPrintf ("Client %i rejected on a too high ping\n", entry);
+			return;
+		default:
+			Com_Printf("Client %i connecting with %i challenge ping\n", entry, ping);
+			break;
+		}
+	}
+#endif
 
 	newcl = &temp;
 	Com_Memset (newcl, 0, sizeof(client_t));
@@ -642,13 +806,16 @@ or crashing -- SV_FinalMessage() will handle that
 */
 void SV_DropClient( client_t *drop, const char *reason ) {
 	int		i;
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only
 	challenge_t	*challenge;
+#endif
 	const qboolean isBot = drop->netchan.remoteAddress.type == NA_BOT;
 
 	if ( drop->state == CS_ZOMBIE ) {
 		return;		// already dropped
 	}
 
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only
 	if ( !isBot ) {
 		// see if we already have a challenge for this ip
 		challenge = &svs.challenges[0];
@@ -662,6 +829,13 @@ void SV_DropClient( client_t *drop, const char *reason ) {
 			}
 		}
 	}
+#else // idtech3-wasm: rust/server frees the address's first entry
+	if ( !isBot ) {
+		const idt3_sv_peer_t peer = SV_Peer( drop->netchan.remoteAddress );
+
+		idt3_rs_sv_challenge_forget( SV_Challenges(), &peer );
+	}
+#endif
 
 	// Free all allocated data on the client structure
 	SV_FreeClient(drop);

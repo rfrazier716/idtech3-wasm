@@ -2582,3 +2582,69 @@ pointers = [
   { name = "buf", owner = "C stack, or the bot's guest buffer", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_challenges_new"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_Challenges)"]
+pointers = [{ name = "returned book", owner = "Rust; C keeps it opaque in a static", lifetime = "process" }]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_challenges_clear"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_init.c (SV_Shutdown)"]
+pointers = [{ name = "book", owner = "Rust", lifetime = "process" }]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_challenge_issue"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_GetChallenge)"]
+pointers = [
+  { name = "book", owner = "Rust", lifetime = "process" },
+  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
+  { name = "number", owner = "C, stack", lifetime = "call" },
+  { name = "waiting_since", owner = "C, stack", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_challenge_answered"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_GetChallenge)"]
+pointers = [{ name = "book", owner = "Rust", lifetime = "process" }]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_challenge_admit"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_DirectConnect)"]
+pointers = [
+  { name = "book", owner = "Rust", lifetime = "process" },
+  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
+  { name = "entry", owner = "C, stack", lifetime = "call" },
+  { name = "ping", owner = "C, stack", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_challenge_authorized"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_AuthorizeIpPacket)"]
+pointers = [
+  { name = "book", owner = "Rust", lifetime = "process" },
+  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
+  { name = "theirs", owner = "C, stack", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_challenge_forget"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_DropClient)"]
+pointers = [
+  { name = "book", owner = "Rust", lifetime = "process" },
+  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
+]
+removed_by = "7.1 Server host"

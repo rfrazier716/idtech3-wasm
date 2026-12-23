@@ -15,13 +15,16 @@
 //! them back, how long until the next) and the client settings (what a
 //! userinfo means to the server, what it writes back into it) and the
 //! reliable server commands (which a client is given, when they cost it its
-//! seat, what each sequence number reads back).
+//! seat, what each sequence number reads back) and the challenge book (which
+//! number an address asking to connect is given, whether a connect quoting
+//! it is let in).
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
 mod bulletin;
+mod challenges;
 mod clip;
 mod flood;
 mod intake;
@@ -40,6 +43,10 @@ mod vantage;
 pub use bulletin::{
     BadEntry, Bulletin, ENTRIES, Kind, Notice, Notices, Owed, Reader, SERVER_INFO, SLOTS, Slots,
     Standing,
+};
+
+pub use challenges::{
+    Admission, BOOK, Challenges, Issued, PER_ADDRESS, Peer, PingLimits, Ticket, kind as peer_kind,
 };
 
 pub use clip::{ClipError, MAX_ENTITIES, NO_ENTITY, Scene, Shape, Solid, Tally, WORLD_ENTITY};

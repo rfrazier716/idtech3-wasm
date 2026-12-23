@@ -273,9 +273,16 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SV_OUTBOX_CLEAR: usize = 240;
     pub(crate) const IDT3_RS_SV_OUTBOX_POST: usize = 241;
     pub(crate) const IDT3_RS_SV_OUTBOX_READ: usize = 242;
+    pub(crate) const IDT3_RS_SV_CHALLENGES_NEW: usize = 243;
+    pub(crate) const IDT3_RS_SV_CHALLENGES_CLEAR: usize = 244;
+    pub(crate) const IDT3_RS_SV_CHALLENGE_ISSUE: usize = 245;
+    pub(crate) const IDT3_RS_SV_CHALLENGE_ANSWERED: usize = 246;
+    pub(crate) const IDT3_RS_SV_CHALLENGE_ADMIT: usize = 247;
+    pub(crate) const IDT3_RS_SV_CHALLENGE_AUTHORIZED: usize = 248;
+    pub(crate) const IDT3_RS_SV_CHALLENGE_FORGET: usize = 249;
 }
 
-pub(crate) const SEAM_COUNT: usize = 243;
+pub(crate) const SEAM_COUNT: usize = 250;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.

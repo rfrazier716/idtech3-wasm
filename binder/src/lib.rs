@@ -10,6 +10,7 @@ mod audio;
 mod batch;
 mod brightness;
 mod bulletin;
+mod challenges;
 mod channel;
 mod clip;
 mod collision;

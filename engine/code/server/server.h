@@ -245,7 +245,9 @@ typedef struct {
 	int			nextSnapshotEntities;		// next snapshotEntities to use
 	entityState_t	*snapshotEntities;		// [numSnapshotEntities]
 	int			nextHeartbeatTime;
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only; the book is rust/server's
 	challenge_t	challenges[MAX_CHALLENGES];	// to prevent invalid IPs from connecting
+#endif
 	netadr_t	redirectAddress;			// for rcon return messages
 #ifndef STANDALONE
 	netadr_t	authorizeAddress;			// authorize server address
@@ -413,6 +415,19 @@ int idt3_rs_sv_outbox_read( const void *outbox, int slot, int sequence, char *bu
 void SV_ReliableCommand( const client_t *client, int sequence, char *buf, int size );
 #endif
 void SV_UpdateServerCommandsToClient( client_t *client, msg_t *msg );
+#ifndef IDT3_C_CHALLENGES
+// idtech3-wasm: the challenge book is rust/server's (server::Challenges, binder/src/challenges.rs)
+typedef struct {
+	int				kind;			// netadrtype_t
+	unsigned char	address[16];	// ip (first 4 bytes) or ip6
+	int				port;
+	unsigned int	scope;
+} idt3_sv_peer_t;
+
+void *SV_Challenges( void );
+idt3_sv_peer_t SV_Peer( netadr_t adr );
+void idt3_rs_sv_challenges_clear( void *book );
+#endif
 void SV_WriteFrameToClient (client_t *client, msg_t *msg);
 void SV_SendMessageToClient( msg_t *msg, client_t *client );
 void SV_SendClientMessages( void );
