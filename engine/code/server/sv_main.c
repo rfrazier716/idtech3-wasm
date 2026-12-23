@@ -484,6 +484,7 @@ static leakyBucket_t *SVC_BucketForAddress( netadr_t address, int burst, int per
 SVC_RateLimit
 ================
 */
+#ifdef IDT3_C_FLOOD // idtech3-wasm: reference only
 qboolean SVC_RateLimit( leakyBucket_t *bucket, int burst, int period ) {
 	if ( bucket != NULL ) {
 		int now = Sys_Milliseconds();
@@ -508,6 +509,17 @@ qboolean SVC_RateLimit( leakyBucket_t *bucket, int burst, int period ) {
 
 	return qtrue;
 }
+#else // idtech3-wasm: the bucket's arithmetic is rust/server's (server::Bucket, binder/src/snapshot.rs)
+int idt3_rs_sv_flood( int *lastTime, signed char *held, int now, int burst, int period );
+
+qboolean SVC_RateLimit( leakyBucket_t *bucket, int burst, int period ) {
+	if ( bucket != NULL ) {
+		return idt3_rs_sv_flood( &bucket->lastTime, &bucket->burst, Sys_Milliseconds(), burst, period ) ? qtrue : qfalse;
+	}
+
+	return qtrue;
+}
+#endif
 
 /*
 ================

@@ -2447,3 +2447,13 @@ pointers = [
   { name = "strikes", owner = "C, client_t.timeoutCount", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_flood"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_main.c (SVC_RateLimit)"]
+pointers = [
+  { name = "last_time", owner = "C, leakyBucket_t.lastTime", lifetime = "call" },
+  { name = "held", owner = "C, leakyBucket_t.burst", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
