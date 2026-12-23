@@ -37,6 +37,7 @@ mod rig;
 mod shrink;
 mod sight;
 mod sky;
+mod sphere;
 mod sprite;
 mod stats;
 mod tangent;

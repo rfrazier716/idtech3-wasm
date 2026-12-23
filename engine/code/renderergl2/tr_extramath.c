@@ -163,6 +163,21 @@ void VectorLerp( vec3_t a, vec3_t b, float lerp, vec3_t c)
 	c[2] = a[2] * (1.0f - lerp) + b[2] * lerp;
 }
 
+#ifdef IDT3_RUST_SPHERES // idtech3-wasm: the product asks rust/render for balls (binder/src/sphere.rs)
+// Set by renderer_gl2.cmake only; every other build keeps the C bodies in the #else arm as the reference.
+int idt3_rs_spheres_touch( const float *at1, float radius1, const float *at2, float radius2 );
+void idt3_rs_spheres_around( const float *at1, float radius1, const float *at2, float radius2, float *at, float *radius );
+
+qboolean SpheresIntersect(vec3_t origin1, float radius1, vec3_t origin2, float radius2)
+{
+	return idt3_rs_spheres_touch(origin1, radius1, origin2, radius2) ? qtrue : qfalse;
+}
+
+void BoundingSphereOfSpheres(vec3_t origin1, float radius1, vec3_t origin2, float radius2, vec3_t origin3, float *radius3)
+{
+	idt3_rs_spheres_around(origin1, radius1, origin2, radius2, origin3, radius3);
+}
+#else
 qboolean SpheresIntersect(vec3_t origin1, float radius1, vec3_t origin2, float radius2)
 {
 	float radiusSum = radius1 + radius2;
@@ -188,6 +203,7 @@ void BoundingSphereOfSpheres(vec3_t origin1, float radius1, vec3_t origin2, floa
 	VectorSubtract(origin1, origin2, diff);
 	*radius3 = VectorLength(diff) * 0.5f + MAX(radius1, radius2);
 }
+#endif // IDT3_RUST_SPHERES
 
 int NextPowerOfTwo(int in)
 {

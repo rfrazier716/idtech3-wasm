@@ -4,7 +4,9 @@ use alloc::boxed::Box;
 use core::mem::offset_of;
 use core::{array, ptr, slice};
 
-use render::{Lamp, Light, LightGrid, Placement, Sample, Spacing, Vec3, lamps_near_box, nearest_probe};
+use render::{
+    Lamp, Light, LightGrid, Placement, Sample, Spacing, Vec3, lamps_near_box, nearest_probe,
+};
 
 /// `idt3_light_layout_t`
 #[repr(C)]

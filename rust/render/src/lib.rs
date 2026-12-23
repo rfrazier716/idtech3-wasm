@@ -34,6 +34,7 @@ mod projection;
 mod rig;
 mod shrink;
 mod sky;
+mod sphere;
 mod sprite;
 mod tangent;
 mod vector;
@@ -73,6 +74,7 @@ pub use shrink::{Content, Halver, stretch};
 pub use sky::{
     BatchFull, CloudBatch, CloudCoords, GridSpan, SKY_GRID, SkyPoint, SkyReach, cloud_coords,
 };
+pub use sphere::Ball;
 pub use sprite::{Billboard, Sprite, Viewer};
 pub use tangent::{Uv, VertexFrame, picture_axes};
 pub use vector::Vec3;

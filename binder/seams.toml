@@ -2077,3 +2077,17 @@ pointers = [
   { name = "in, out", owner = "C caller (colour floats)", lifetime = "call; 4 floats read then 4 written; may be the same floats" },
 ]
 removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_spheres_touch"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_extramath.c (SpheresIntersect, from R_AddWorldSurface, R_AddDlightSurface and the shadow grouping in tr_main.c)"]
+pointers = [{ name = "two places", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
+
+[[seam]]
+symbol = "idt3_rs_spheres_around"
+direction = "c-to-rust"
+callers = ["engine/code/renderergl2/tr_extramath.c (BoundingSphereOfSpheres, from the shadow grouping in tr_main.c)"]
+pointers = [{ name = "two places read, a place and a reach written", owner = "C caller", lifetime = "call" }]
+removed_by = "6 Renderer, single cutover"
