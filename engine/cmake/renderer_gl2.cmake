@@ -51,7 +51,8 @@ set_source_files_properties(${SOURCE_DIR}/renderergl2/tr_bsp.c
 # idtech3-wasm: whether two balls touch and the ball around two come from rust/render;
 # tr_extramath.c keeps its C as the reference for builds without this (harness/checks).
 set_source_files_properties(${SOURCE_DIR}/renderergl2/tr_extramath.c
-    PROPERTIES COMPILE_DEFINITIONS IDT3_RUST_SPHERES)
+    PROPERTIES COMPILE_DEFINITIONS "IDT3_RUST_SPHERES;IDT3_RUST_ROUNDUP")
+# idtech3-wasm: the picture size round-up (NextPowerOfTwo) comes from rust/render too (IDT3_RUST_ROUNDUP above).
 
 file(GLOB RENDERER_GL2_SHADER_SOURCES ${SOURCE_DIR}/renderergl2/glsl/*.glsl)
 

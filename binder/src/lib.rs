@@ -34,6 +34,7 @@ mod placement;
 mod portal;
 mod projection;
 mod rig;
+mod roundup;
 mod shrink;
 mod sight;
 mod sky;
