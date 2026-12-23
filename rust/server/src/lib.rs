@@ -17,7 +17,8 @@
 //! reliable server commands (which a client is given, when they cost it its
 //! seat, what each sequence number reads back) and the challenge book (which
 //! number an address asking to connect is given, whether a connect quoting
-//! it is let in).
+//! it is let in) and the browser answers (what a server list is told about
+//! the server and its players when it asks).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -29,6 +30,7 @@ mod clip;
 mod flood;
 mod intake;
 mod link;
+mod listing;
 mod liveness;
 mod moves;
 mod outbox;
@@ -62,6 +64,9 @@ pub use link::{
     Body, Home, KEPT_CLUSTERS, MAX_LEAVES, Placement, SOLID_BMODEL, home, place, settle,
 };
 
+pub use listing::{
+    Answer, CHALLENGE_LIMIT, Facts, ROSTER_ROOM, Sitter, answer_getinfo, answer_getstatus,
+};
 pub use liveness::{NO_PING, Occupant, PATIENCE, Round, Seat, Silence, Verdict, ping};
 
 pub use moves::{Gate, MOST_MOVES, Standing as Mover, count_is_believable, due};

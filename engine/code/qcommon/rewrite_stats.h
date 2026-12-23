@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 250
+#define REWRITE_SEAM_COUNT 252
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -256,6 +256,8 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_challenge_admit",
 	"idt3_rs_sv_challenge_authorized",
 	"idt3_rs_sv_challenge_forget",
+	"idt3_rs_sv_browser_info",
+	"idt3_rs_sv_browser_status",
 };
 
 #endif
