@@ -304,9 +304,10 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SV_BAN_FILE_SUBNET: usize = 271;
     pub(crate) const IDT3_RS_SV_BAN_FILE_LINE: usize = 272;
     pub(crate) const IDT3_RS_SV_MAP_ORDER: usize = 273;
+    pub(crate) const IDT3_RS_SV_MAP_RESTART: usize = 274;
 }
 
-pub(crate) const SEAM_COUNT: usize = 274;
+pub(crate) const SEAM_COUNT: usize = 275;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.

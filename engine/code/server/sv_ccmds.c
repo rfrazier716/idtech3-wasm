@@ -338,6 +338,7 @@ static void SV_Map_f( void ) {
 }
 #endif
 
+#ifdef IDT3_C_MAPRESTART // idtech3-wasm: reference only
 /*
 ================
 SV_MapRestart_f
@@ -346,26 +347,22 @@ Completely restarts a level, but doesn't send a new gamestate to the clients.
 This allows fair starts with variable load times.
 ================
 */
-static void SV_MapRestart_f( void ) {
-	int			i;
-	client_t	*client;
-	char		*denied;
-	qboolean	isBot;
+static qboolean SV_MapRestartOrder( int *delayOut ) {
 	int			delay;
 
 	// make sure we aren't restarting twice in the same frame
 	if ( com_frameTime == sv.serverId ) {
-		return;
+		return qfalse;
 	}
 
 	// make sure server is running
 	if ( !com_sv_running->integer ) {
 		Com_Printf( "Server is not running.\n" );
-		return;
+		return qfalse;
 	}
 
 	if ( sv.restartTime ) {
-		return;
+		return qfalse;
 	}
 
 	if (Cmd_Argc() > 1 ) {
@@ -377,7 +374,7 @@ static void SV_MapRestart_f( void ) {
 	if( delay && !Cvar_VariableValue("g_doWarmup") ) {
 		sv.restartTime = sv.time + delay * 1000;
 		SV_SetConfigstring( CS_WARMUP, va("%i", sv.restartTime) );
-		return;
+		return qfalse;
 	}
 
 	// check for changes in variables that can't just be restarted
@@ -390,6 +387,61 @@ static void SV_MapRestart_f( void ) {
 		Q_strncpyz( mapname, Cvar_VariableString( "mapname" ), sizeof( mapname ) );
 
 		SV_SpawnServer( mapname, qfalse );
+		return qfalse;
+	}
+	*delayOut = delay;
+	return qtrue;
+}
+#else // idtech3-wasm: whether and how the restart runs is rust/server's (server::map_restart, binder/src/seats.rs)
+/*
+================
+SV_MapRestart_f
+
+Completely restarts a level, but doesn't send a new gamestate to the clients.
+This allows fair starts with variable load times.
+================
+*/
+int idt3_rs_sv_map_restart( int sameFrame, int running, int pending, const char *delayArg, int warmup, int changed, int time, int *restartTime, int *delay );
+
+static qboolean SV_MapRestartOrder( int *delayOut ) {
+	int			order, restartTime = 0;
+
+	order = idt3_rs_sv_map_restart( com_frameTime == sv.serverId, com_sv_running->integer, sv.restartTime != 0,
+		Cmd_Argc() > 1 ? Cmd_Argv(1) : NULL,
+		!!Cvar_VariableValue("g_doWarmup"), sv_maxclients->modified || sv_gametype->modified, sv.time, &restartTime, delayOut );
+	switch ( order ) {
+	case 1:
+		Com_Printf( "Server is not running.\n" );
+		return qfalse;
+	case 2:
+		sv.restartTime = restartTime;
+		SV_SetConfigstring( CS_WARMUP, va("%i", sv.restartTime) );
+		return qfalse;
+	case 3: {
+		char	mapname[MAX_QPATH];
+
+		Com_Printf( "variable change -- restarting.\n" );
+		// restart the map the slow way
+		Q_strncpyz( mapname, Cvar_VariableString( "mapname" ), sizeof( mapname ) );
+
+		SV_SpawnServer( mapname, qfalse );
+		return qfalse;
+	}
+	case 4:
+		return qtrue;
+	}
+	return qfalse;
+}
+#endif
+
+static void SV_MapRestart_f( void ) {
+	int			i;
+	client_t	*client;
+	char		*denied;
+	qboolean	isBot;
+	int			delay;
+
+	if ( !SV_MapRestartOrder( &delay ) ) {
 		return;
 	}
 

@@ -29,7 +29,8 @@
 //! and seat lookup (which player an operator's handle or number names)
 //! and console chat (what the operator's say, tell and sayto put in front of players)
 //! and kicks (which seats the operator's kick, kickall and kickbots drop)
-//! and map orders (what map, devmap, spmap and spdevmap ask for besides the level).
+//! and map orders (what map, devmap, spmap and spdevmap ask for besides the level)
+//! and map restarts (whether map_restart waits, restarts in place or respawns).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -107,7 +108,10 @@ pub use status::{
     visible_letters,
 };
 
-pub use orders::{FREE_FOR_ALL, MapOrder, SINGLE_PLAYER, map_order};
+pub use orders::{
+    FREE_FOR_ALL, MapOrder, Restart, RestartAsk, SINGLE_PLAYER, map_order, map_restart,
+    restart_delay,
+};
 pub use outbox::{KEPT_LENGTH, Outbox, Posted, Stream};
 
 pub use schedule::{

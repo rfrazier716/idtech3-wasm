@@ -222,3 +222,48 @@ pub unsafe extern "C" fn idt3_rs_sv_map_order(command: *const c_char, gametype: 
         | i32::from(order.kick_bots) << 2
         | i32::from(order.gametype.is_some()) << 3
 }
+
+/// What `map_restart` does: 0 nothing, 1 not running, 2 put off until
+/// `*restart_time`, 3 spawn the level again, 4 restart in place. `*delay`
+/// is the delay in seconds the operator asked for (5 when none was given).
+///
+/// # Safety
+/// `delay_arg` is null or a C string; `restart_time` and `delay` are writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_map_restart(
+    same_frame: i32,
+    running: i32,
+    pending: i32,
+    delay_arg: *const c_char,
+    warmup: i32,
+    changed: i32,
+    time: i32,
+    restart_time: *mut i32,
+    delay: *mut i32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_MAP_RESTART);
+    if restart_time.is_null() || delay.is_null() {
+        return 0;
+    }
+    let delay_arg = (!delay_arg.is_null()).then(|| unsafe { bytes(delay_arg) });
+    let ask = server::RestartAsk {
+        same_frame: same_frame != 0,
+        running: running != 0,
+        pending: pending != 0,
+        delay: delay_arg,
+        warmup: warmup != 0,
+        changed: changed != 0,
+        time,
+    };
+    unsafe { *delay = server::restart_delay(delay_arg) };
+    match server::map_restart(ask) {
+        server::Restart::Ignored => 0,
+        server::Restart::NotRunning => 1,
+        server::Restart::After(at) => {
+            unsafe { *restart_time = at };
+            2
+        }
+        server::Restart::Respawn => 3,
+        server::Restart::InPlace => 4,
+    }
+}
