@@ -46,6 +46,7 @@ mod placement;
 mod portal;
 mod projection;
 mod purity;
+mod rcon;
 mod rig;
 mod roundup;
 mod seats;

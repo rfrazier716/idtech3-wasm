@@ -8,7 +8,8 @@
 //! (what a client is told when one changes, and what it is owed on entering)
 //! and liveness (the ping shown for a seat, when silence costs it) and
 //! flood control (how often an address may ask a connectionless question,
-//! and which bucket it is held to)
+//! and which bucket it is held to) and the remote console (whether an rcon
+//! packet is obeyed, and which command it runs)
 //! and client packet intake (whether a packet is current, which reliable
 //! commands it carries are run) and client moves (whether a packet's moves
 //! are read, whether the client may be moved, which of them run) and the
@@ -44,6 +45,7 @@ mod moves;
 mod outbox;
 mod pacing;
 mod purity;
+mod rcon;
 mod report;
 mod schedule;
 mod seats;
@@ -103,6 +105,8 @@ pub use download::{
     Denial, ID_PAKS, NAME_LIMIT as DOWNLOAD_NAME_LIMIT, Paks, Policy as DownloadPolicy,
     judge as judge_download, words as download_words,
 };
+
+pub use rcon::{Rcon, RemoteConsole, command as rcon_command};
 
 pub use purity::{Expectation, LOADED_LIMIT, Purity, judge as judge_purity};
 

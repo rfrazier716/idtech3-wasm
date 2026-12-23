@@ -927,6 +927,7 @@ static void SV_FlushRedirect( char *outputbuf ) {
 	NET_OutOfBandPrint( NS_SERVER, svs.redirectAddress, "print\n%s", outputbuf );
 }
 
+#ifdef IDT3_C_RCON // idtech3-wasm: reference only
 /*
 ===============
 SVC_RemoteCommand
@@ -1001,6 +1002,53 @@ static void SVC_RemoteCommand( netadr_t from, msg_t *msg ) {
 
 	Com_EndRedirect ();
 }
+#else // idtech3-wasm: whether rcon is obeyed and what it runs is rust/server's (server::RemoteConsole, binder/src/rcon.rs)
+int idt3_rs_sv_rcon( void *console, const char *line, const char *offered, const char *password,
+	int now, char *command, int size );
+void *idt3_rs_sv_rcon_new( void );
+
+static void *SV_RemoteConsole( void ) {
+	static void *console;
+
+	if ( !console ) {
+		console = idt3_rs_sv_rcon_new();
+	}
+	return console;
+}
+
+static void SVC_RemoteCommand( netadr_t from, msg_t *msg ) {
+	char		remaining[1024];
+#define SV_OUTPUTBUF_LENGTH (1024 - 16)
+	char		sv_outputbuf[SV_OUTPUTBUF_LENGTH];
+	int			verdict;
+
+	if ( SVC_RateLimitAddress( from, 10, 1000 ) ) {
+		Com_DPrintf( "SVC_RemoteCommand: rate limit from %s exceeded, dropping request\n",
+			NET_AdrToString( from ) );
+		return;
+	}
+
+	verdict = idt3_rs_sv_rcon( SV_RemoteConsole(), Cmd_Cmd(), Cmd_Argv(1), sv_rconPassword->string,
+		Sys_Milliseconds(), remaining, sizeof( remaining ) );
+	if ( verdict == 0 ) {
+		Com_DPrintf( "SVC_RemoteCommand: rate limit exceeded, dropping request\n" );
+		return;
+	}
+	Com_Printf( verdict == 3 ? "Rcon from %s: %s\n" : "Bad rcon from %s: %s\n",
+		NET_AdrToString( from ), Cmd_ArgsFrom(2) );
+
+	svs.redirectAddress = from;
+	Com_BeginRedirect( sv_outputbuf, SV_OUTPUTBUF_LENGTH, SV_FlushRedirect );
+	if ( verdict == 1 ) {
+		Com_Printf( "No rconpassword set on the server.\n" );
+	} else if ( verdict == 2 ) {
+		Com_Printf( "Bad rconpassword.\n" );
+	} else {
+		Cmd_ExecuteString( remaining );
+	}
+	Com_EndRedirect();
+}
+#endif
 
 /*
 =================
