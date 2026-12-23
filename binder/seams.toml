@@ -2919,3 +2919,13 @@ pointers = [
   { name = "value", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
+
+[[seam]]
+symbol = "idt3_rs_pattern_matches"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/common.c (Com_Filter, Com_FilterPath)"]
+pointers = [
+  { name = "pattern", owner = "C caller", lifetime = "call" },
+  { name = "text", owner = "C caller", lifetime = "call" },
+]
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"

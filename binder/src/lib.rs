@@ -33,6 +33,7 @@ mod image;
 mod info;
 mod lettering;
 mod light;
+mod pattern;
 mod link;
 mod listing;
 mod material;
