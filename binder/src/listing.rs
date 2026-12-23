@@ -155,7 +155,10 @@ pub unsafe extern "C" fn idt3_rs_sv_browser_status(
 ) -> i32 {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BROWSER_STATUS);
     let seats = unsafe { sitters(seats, count) };
-    let answer =
-        server::answer_getstatus(unsafe { text(challenge) }, unsafe { text(serverinfo) }, &seats);
+    let answer = server::answer_getstatus(
+        unsafe { text(challenge) },
+        unsafe { text(serverinfo) },
+        &seats,
+    );
     unsafe { deliver(answer, out, out_size, notes, notes_size) }
 }
