@@ -33,14 +33,16 @@ pub enum Refused {
 }
 
 /// One pair, with where its text starts (its leading `\`, if any) and ends.
+/// `value` is `None` for a last key with no `\` after it.
 struct Pair<'a> {
     start: usize,
     key: &'a [u8],
-    value: &'a [u8],
+    value: Option<&'a [u8]>,
     end: usize,
 }
 
-fn pairs(info: &[u8]) -> impl Iterator<Item = Pair<'_>> {
+/// Every entry front to back, a dangling last key included.
+fn entries(info: &[u8]) -> impl Iterator<Item = Pair<'_>> {
     let mut at = Some(0);
     core::iter::from_fn(move || {
         let start = at?;
@@ -50,7 +52,12 @@ fn pairs(info: &[u8]) -> impl Iterator<Item = Pair<'_>> {
         }
         let Some(key_len) = info[key_from..].iter().position(|&c| c == b'\\') else {
             at = None;
-            return None;
+            return (key_from < info.len()).then(|| Pair {
+                start,
+                key: &info[key_from..],
+                value: None,
+                end: info.len(),
+            });
         };
         let value_from = key_from + key_len + 1;
         let end = info[value_from..]
@@ -61,9 +68,45 @@ fn pairs(info: &[u8]) -> impl Iterator<Item = Pair<'_>> {
         Some(Pair {
             start,
             key: &info[key_from..value_from - 1],
-            value: &info[value_from..end],
+            value: Some(&info[value_from..end]),
             end,
         })
+    })
+}
+
+/// The complete pairs; a dangling last key is not one.
+fn pairs(info: &[u8]) -> impl Iterator<Item = Pair<'_>> {
+    entries(info).filter(|p| p.value.is_some())
+}
+
+/// Width of the key column when an info string is listed for an operator
+/// (`serverinfo`, `systeminfo`, `dumpuser`, `clientinfo`): shorter keys are
+/// padded with spaces to it, longer ones are shown whole.
+pub const KEY_COLUMN: usize = 20;
+
+/// One line of an info string's listing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed<'a> {
+    pub key: &'a [u8],
+    /// Spaces after the key to fill [`KEY_COLUMN`].
+    pub pad: usize,
+    /// `None` for a last key with no `\` after it: shown as missing, and
+    /// the listing ends there.
+    pub value: Option<&'a [u8]>,
+    /// Where the rest of the string starts, for a caller listing one
+    /// line at a time.
+    pub rest: usize,
+}
+
+/// The listing of `info`, one line per entry in order. Unlike reading, an
+/// empty key between doubled separators is listed like any other, and a
+/// dangling last key is listed too.
+pub fn listing(info: &[u8]) -> impl Iterator<Item = Listed<'_>> {
+    entries(info).map(|p| Listed {
+        key: p.key,
+        pad: KEY_COLUMN.saturating_sub(p.key.len()),
+        value: p.value,
+        rest: p.end,
     })
 }
 
@@ -71,7 +114,8 @@ fn pairs(info: &[u8]) -> impl Iterator<Item = Pair<'_>> {
 pub fn value<'a>(info: &'a [u8], key: &[u8]) -> &'a [u8] {
     pairs(info)
         .find(|p| p.key.eq_ignore_ascii_case(key))
-        .map_or(&[], |p| p.value)
+        .and_then(|p| p.value)
+        .unwrap_or(&[])
 }
 
 /// Removes the first entry for `key`. A key holding `\` removes nothing.
@@ -191,5 +235,34 @@ mod tests {
         assert_eq!(set(&mut info, b"k", b"123456"), Err(Refused::TooLong));
         assert_eq!(value(&info, b"k"), b"");
         assert_eq!(info.len(), LIMIT - 9);
+    }
+
+    #[test]
+    fn listing_pads_keys_and_shows_the_dangling_one() {
+        let info = b"\\a\\1\\\\x\\twentytwocharacterskeys\\\\tail";
+        let lines: Vec<_> = listing(info).collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(
+            (lines[0].key, lines[0].pad, lines[0].value),
+            (&b"a"[..], 19, Some(&b"1"[..]))
+        );
+        assert_eq!(
+            (lines[1].key, lines[1].pad, lines[1].value),
+            (&b""[..], 20, Some(&b"x"[..]))
+        );
+        assert_eq!((lines[2].pad, lines[2].value), (0, Some(&b""[..])));
+        assert_eq!((lines[3].key, lines[3].value), (&b"tail"[..], None));
+        assert_eq!(lines[3].rest, info.len());
+    }
+
+    #[test]
+    fn listing_resumes_from_rest() {
+        let info = b"k\\v\\k2\\v2\\";
+        let first = listing(info).next().unwrap();
+        let second = listing(&info[first.rest..]).next().unwrap();
+        assert_eq!((second.key, second.value), (&b"k2"[..], Some(&b"v2"[..])));
+        assert_eq!(listing(&info[first.rest + second.rest..]).next(), None);
+        assert_eq!(listing(b"").next(), None);
+        assert_eq!(listing(b"\\").next(), None);
     }
 }

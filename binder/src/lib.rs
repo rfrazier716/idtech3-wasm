@@ -30,6 +30,7 @@ mod guest;
 mod half;
 mod heap;
 mod image;
+mod info;
 mod lettering;
 mod light;
 mod link;

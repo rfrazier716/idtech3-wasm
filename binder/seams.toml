@@ -2907,3 +2907,15 @@ pointers = [
   { name = "delay", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_info_line"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/common.c (Info_Print)"]
+pointers = [
+  { name = "info", owner = "C, the cvar info string or client_t.userinfo", lifetime = "call" },
+  { name = "at", owner = "C caller's frame", lifetime = "call" },
+  { name = "key", owner = "C caller's frame", lifetime = "call" },
+  { name = "value", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
