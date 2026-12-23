@@ -2826,3 +2826,24 @@ pointers = [
   { name = "command", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_console_line"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_ccmds.c (SV_ConSay_f, SV_ConTell_f, SV_ConSayto_f)"]
+pointers = [
+  { name = "words", owner = "C, Cmd_Args buffer", lifetime = "call" },
+  { name = "out", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_sayto_seat"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_ccmds.c (SV_ConSayto_f)"]
+pointers = [
+  { name = "name", owner = "C caller's frame", lifetime = "call" },
+  { name = "names", owner = "C caller's frame, copy of the client names", lifetime = "call" },
+  { name = "used", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.1 Server host"

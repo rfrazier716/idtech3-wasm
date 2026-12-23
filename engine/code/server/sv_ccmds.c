@@ -1388,6 +1388,7 @@ static void SV_Status_f( void ) {
 }
 #endif
 
+#ifdef IDT3_C_CONSAY // idtech3-wasm: reference only
 /*
 ==================
 SV_ConSay_f
@@ -1527,6 +1528,112 @@ static void SV_ConSayto_f(void) {
 	SV_SendServerCommand(saytocl, "chat \"%s\"", text);
 }
 
+#else // idtech3-wasm: the console chat line and the seat sayto means are rust/server's (binder/src/seats.rs)
+void idt3_rs_sv_console_line( int kind, const char *words, char *out, int cap );
+int idt3_rs_sv_sayto_seat( const char *name, const char *names, const unsigned char *used, int count );
+
+/*
+==================
+SV_ConSay_f
+==================
+*/
+static void SV_ConSay_f(void) {
+	char	text[1024];
+
+	// make sure server is running
+	if ( !com_sv_running->integer ) {
+		Com_Printf( "Server is not running.\n" );
+		return;
+	}
+
+	if ( Cmd_Argc () < 2 ) {
+		return;
+	}
+
+	idt3_rs_sv_console_line( 0, Cmd_Args(), text, sizeof( text ) );
+	Com_Printf("%s\n", text);
+	SV_SendServerCommand(NULL, "chat \"%s\"", text);
+}
+
+/*
+==================
+SV_ConTell_f
+==================
+*/
+static void SV_ConTell_f(void) {
+	char	text[1024];
+	client_t	*cl;
+
+	// make sure server is running
+	if ( !com_sv_running->integer ) {
+		Com_Printf( "Server is not running.\n" );
+		return;
+	}
+
+	if ( Cmd_Argc() < 3 ) {
+		Com_Printf ("Usage: tell <client number> <text>\n");
+		return;
+	}
+
+	cl = SV_GetPlayerByNum();
+	if ( !cl ) {
+		return;
+	}
+
+	idt3_rs_sv_console_line( 1, Cmd_ArgsFrom(2), text, sizeof( text ) );
+	Com_Printf("%s\n", text);
+	SV_SendServerCommand(cl, "chat \"%s\"", text);
+}
+
+
+/*
+==================
+SV_ConSayto_f
+==================
+*/
+static void SV_ConSayto_f(void) {
+	char		text[1024];
+	client_t	*cl;
+	char		*rawname;
+	char		name[MAX_NAME_LENGTH];
+	static char	names[MAX_CLIENTS][MAX_NAME_LENGTH];
+	unsigned char used[MAX_CLIENTS];
+	int			i, seat;
+
+	// make sure server is running
+	if ( !com_sv_running->integer ) {
+		Com_Printf( "Server is not running.\n" );
+		return;
+	}
+
+	if ( Cmd_Argc() < 3 ) {
+		Com_Printf ("Usage: sayto <player name> <text>\n");
+		return;
+	}
+
+	rawname = Cmd_Argv(1);
+
+	//allowing special characters in the console 
+	//with hex strings for player names
+	Com_FieldStringToPlayerName( name, MAX_NAME_LENGTH, rawname );
+
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer && i < MAX_CLIENTS; i++, cl++ ) {
+		Com_Memcpy( names[i], cl->name, MAX_NAME_LENGTH );
+		used[i] = cl->state != 0;
+	}
+	seat = idt3_rs_sv_sayto_seat( name, names[0], used, i );
+	if ( seat < 0 )
+	{
+		Com_Printf ("No such player name: %s.\n", name);
+		return;
+	}
+
+	idt3_rs_sv_console_line( 2, Cmd_ArgsFrom(2), text, sizeof( text ) );
+	Com_Printf("%s\n", text);
+	SV_SendServerCommand(&svs.clients[seat], "chat \"%s\"", text);
+}
+
+#endif
 
 /*
 ==================

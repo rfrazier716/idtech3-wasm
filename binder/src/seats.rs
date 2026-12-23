@@ -79,3 +79,64 @@ pub unsafe extern "C" fn idt3_rs_sv_player_number(
         Named::Taken(seat) => seat as i32,
     }
 }
+
+/// What the operator's `say` (0), `tell` (1) and `sayto` (2) speak: the
+/// prefix and the typed words, cut to fit `cap`.
+///
+/// # Safety
+/// `words` is a NUL-terminated string; `out` is writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_console_line(
+    kind: i32,
+    words: *const c_char,
+    out: *mut c_char,
+    cap: i32,
+) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_CONSOLE_LINE);
+    let to = match kind {
+        0 => server::Chat::Everyone,
+        1 => server::Chat::Seat,
+        _ => server::Chat::Named,
+    };
+    let mut line = Vec::new();
+    server::console_line(to, unsafe { bytes(words) }, &mut line);
+    let cap = usize::try_from(cap).unwrap_or(0);
+    if cap == 0 {
+        return;
+    }
+    let n = line.len().min(cap - 1);
+    let out = unsafe { slice::from_raw_parts_mut(out.cast::<u8>(), n + 1) };
+    out[..n].copy_from_slice(&line[..n]);
+    out[n] = 0;
+}
+
+/// The seat `sayto` means by a name, or -1.
+///
+/// # Safety
+/// `name` is a NUL-terminated string; `names` points at `count` name
+/// fields of 32 bytes and `used` at `count` flags.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_sayto_seat(
+    name: *const c_char,
+    names: *const u8,
+    used: *const u8,
+    count: i32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_SAYTO_SEAT);
+    let count = usize::try_from(count).unwrap_or(0);
+    let (names, used) = unsafe {
+        (
+            slice::from_raw_parts(names, count * NAME_FIELD),
+            slice::from_raw_parts(used, count),
+        )
+    };
+    let seats: Vec<Option<&[u8]>> = names
+        .chunks(NAME_FIELD)
+        .zip(used)
+        .map(|(field, &used)| {
+            let end = field.iter().position(|&b| b == 0).unwrap_or(NAME_FIELD);
+            (used != 0).then_some(&field[..end])
+        })
+        .collect();
+    server::sayto_seat(unsafe { bytes(name) }, &seats).map_or(-1, |seat| seat as i32)
+}
