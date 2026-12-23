@@ -138,6 +138,7 @@ emcc/em++ scoped to the engine configure.
 | Renderer scenes: fixed cameras twice, golden pictures, 18 faults (`--baseline-dist DIR` compares in full size) | `.venv/bin/python harness/checks/renderer-scenes/check.py --negative-test` |
 | C-renderer baseline (comparison only, never the product) -> `harness/out/c-dist/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build-c-renderer.sh` |
 | Renderer scenes: Rust product vs C baseline, full size | `.venv/bin/python harness/checks/renderer-scenes/check.py --baseline-dist harness/out/c-dist` |
+| Renderer perf: timedemo fps/frame time, product vs C baseline (docs/perf.md) |  |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 
 `--demo` takes a demo name in the loaded pack (default
