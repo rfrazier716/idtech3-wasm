@@ -399,14 +399,17 @@ CONNECTIONLESS COMMANDS
 ==============================================================================
 */
 
+#ifdef IDT3_C_FLOOD // idtech3-wasm: reference only; the book is rust/server's (server::FloodBook)
 // This is deliberately quite large to make it more of an effort to DoS
 #define MAX_BUCKETS			16384
 #define MAX_HASHES			1024
 
 static leakyBucket_t buckets[ MAX_BUCKETS ];
 static leakyBucket_t *bucketHashes[ MAX_HASHES ];
+#endif
 leakyBucket_t outboundLeakyBucket;
 
+#ifdef IDT3_C_FLOOD // idtech3-wasm: reference only
 /*
 ================
 SVC_HashForAddress
@@ -517,6 +520,8 @@ static leakyBucket_t *SVC_BucketForAddress( netadr_t address, int burst, int per
 	return NULL;
 }
 
+#endif
+
 /*
 ================
 SVC_RateLimit
@@ -566,11 +571,33 @@ SVC_RateLimitAddress
 Rate limit for a particular address
 ================
 */
+#ifdef IDT3_C_FLOOD // idtech3-wasm: reference only
 qboolean SVC_RateLimitAddress( netadr_t from, int burst, int period ) {
 	leakyBucket_t *bucket = SVC_BucketForAddress( from, burst, period );
 
 	return SVC_RateLimit( bucket, burst, period );
 }
+#else // idtech3-wasm: which bucket an address is held to is rust/server's (server::FloodBook, binder/src/flood.rs)
+void *idt3_rs_sv_flood_book_new( void );
+int idt3_rs_sv_flood_address( void *book, int kind, const byte *ip, const byte *ip6,
+	int foundAt, int now, int burst, int period );
+
+static void *SV_FloodBook( void ) {
+	static void *book;
+
+	if ( !book ) {
+		book = idt3_rs_sv_flood_book_new();
+	}
+	return book;
+}
+
+qboolean SVC_RateLimitAddress( netadr_t from, int burst, int period ) {
+	int foundAt = Sys_Milliseconds(); // the stock book reads the clock to find the bucket, then again to charge it
+
+	return idt3_rs_sv_flood_address( SV_FloodBook(), from.type, from.ip, from.ip6,
+		foundAt, Sys_Milliseconds(), burst, period ) ? qtrue : qfalse;
+}
+#endif
 
 #ifdef IDT3_C_BROWSER // idtech3-wasm: reference only
 /*

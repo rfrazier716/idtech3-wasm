@@ -31,7 +31,10 @@ pub unsafe extern "C" fn idt3_rs_sv_player_handle(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_PLAYER_HANDLE);
     let count = usize::try_from(count).unwrap_or(0);
     let (names, used) = unsafe {
-        (slice::from_raw_parts(names, count * NAME_FIELD), slice::from_raw_parts(used, count))
+        (
+            slice::from_raw_parts(names, count * NAME_FIELD),
+            slice::from_raw_parts(used, count),
+        )
     };
     let seats: Vec<Option<&[u8]>> = names
         .chunks(NAME_FIELD)
@@ -58,10 +61,11 @@ pub unsafe extern "C" fn idt3_rs_sv_player_number(
     idnum: *mut i32,
 ) -> i32 {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_PLAYER_NUMBER);
-    let used: Vec<bool> = unsafe { slice::from_raw_parts(used, usize::try_from(count).unwrap_or(0)) }
-        .iter()
-        .map(|&u| u != 0)
-        .collect();
+    let used: Vec<bool> =
+        unsafe { slice::from_raw_parts(used, usize::try_from(count).unwrap_or(0)) }
+            .iter()
+            .map(|&u| u != 0)
+            .collect();
     match server::by_number(unsafe { bytes(text) }, &used) {
         Named::NotANumber => -1,
         Named::OutOfRange(n) => {

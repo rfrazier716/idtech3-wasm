@@ -22,11 +22,18 @@ impl Record {
             3 => Family::V6,
             _ => Family::Other,
         };
-        Address { family, bytes: self.bytes }
+        Address {
+            family,
+            bytes: self.bytes,
+        }
     }
 
     fn ban(&self) -> Ban {
-        Ban { address: self.address(), subnet: self.subnet, exception: self.exception != 0 }
+        Ban {
+            address: self.address(),
+            subnet: self.subnet,
+            exception: self.exception != 0,
+        }
     }
 }
 
@@ -37,7 +44,10 @@ unsafe fn entries(list: *const Record, count: i32) -> alloc::vec::Vec<Ban> {
     if list.is_null() {
         return alloc::vec::Vec::new();
     }
-    unsafe { slice::from_raw_parts(list, count) }.iter().map(Record::ban).collect()
+    unsafe { slice::from_raw_parts(list, count) }
+        .iter()
+        .map(Record::ban)
+        .collect()
 }
 
 /// Whether the visitor is turned away.
