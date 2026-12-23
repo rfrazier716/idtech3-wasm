@@ -137,6 +137,7 @@ void SV_SetBrushModel( sharedEntity_t *ent, const char *name ) {
 
 
 
+#ifdef IDT3_C_SIGHT // idtech3-wasm: reference only; the game's line of sight is rust/server's (server::glance, binder/src/vantage.rs)
 /*
 =================
 SV_inPVS
@@ -192,6 +193,15 @@ qboolean SV_inPVSIgnorePortals( const vec3_t p1, const vec3_t p2)
 
 	return qtrue;
 }
+#else // idtech3-wasm: answered by rust/server through CM_GameSees
+qboolean SV_inPVS( const vec3_t p1, const vec3_t p2 ) {
+	return CM_GameSees( p1, p2, qtrue );
+}
+
+qboolean SV_inPVSIgnorePortals( const vec3_t p1, const vec3_t p2 ) {
+	return CM_GameSees( p1, p2, qfalse );
+}
+#endif
 
 
 /*

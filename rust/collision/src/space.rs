@@ -165,6 +165,13 @@ impl Space {
         self.map.as_ref().map(|m| m.visibility.pvs_row(cluster))
     }
 
+    /// Whether the map compiler recorded cluster `target` as potentially
+    /// visible from cluster `eye`, read the way the server reads its rows
+    /// (see `Visibility::lit`). `None` without a map.
+    pub fn cluster_lit(&self, eye: i32, target: i32) -> Option<bool> {
+        self.map.as_ref().map(|m| m.visibility.lit(eye, target))
+    }
+
     /// Whether a viewer at `eye` may see `target`, as the renderer answers
     /// cgame (`trap_R_inPVS`): the clusters recorded by the map compiler, with
     /// no doors closing areas. `None` without a map.
