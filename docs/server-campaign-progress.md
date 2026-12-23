@@ -849,3 +849,79 @@ yet. The Rust arm was not compiled.
 - **Next**: M2.3 [E] on this tip. Its acceptance includes
   `connectionless --negative-test`, and the M2.3 C must perform
   `Act::Authorize` exactly as `drive.rs`'s recipe does.
+
+### M2.3 [E] Lobby into the product (executed, 2026-12-23)
+
+- **Base**: `9ad0c4a` (M2.2 entry). Commits: `2bc8840` (`[M2.3]`, product),
+  `ba7cb12` (`[M2.3][gate]`, three checks retired, coverage row), a
+  `cargo fmt` commit, and this entry.
+- **Model**: claude-sonnet-5-5, one session. No interface defect: the
+  scaffold signatures were filled as written.
+- **What moved**: `binder/src/lobby.rs` is the M2.3 half of the scaffold
+  (`lobby_new/packet/clear`, `challenge_answered(lobby, …)`,
+  `challenge_forget(lobby, …)`, `draw` over `idt3_c_ref_rand`, `seats`,
+  `facts`, `deliver`) and absorbed `route/flood/challenges/listing/rcon.rs`
+  (deleted); `idt3_rs_sv_flood` left `snapshot.rs`. `SV_PacketEvent` fills
+  the facts, reads `Sys_Milliseconds()` once, calls `lobby_packet`, prints
+  the console spans, then performs the act: game traffic to the seat (port
+  fix-up, `SV_Netchan_Process`), `Reply` (`NET_OutOfBandPrint` per `OOB`
+  span), `Connect` (`SV_DirectConnect(from, userinfo, qport, challenge,
+  compat)`), `Rcon` (redirect + `Cmd_ExecuteString`), `Authorize`
+  (`SV_AskAuthority` in `sv_client.c`, drive.rs's recipe). `SV_Shutdown` calls
+  `lobby_clear`, `SV_DropClient` the re-pointed forget. The reference arms
+  are untouched in effect; `server.h` has the C mirror types.
+- **Private-helper changes** (allowed by §2.6, recorded): `facts` takes a
+  third argument `bans: &[Ban]`, because `Facts::bans` is `&[Ban]` and the C
+  records (`Record`) must be converted into storage someone owns; `bans.rs`
+  `entries` is now `pub(crate)` for it. The C rcon performer cuts the
+  command at 1023 bytes with `Q_strcat` into `remaining[1024]`, as the
+  reference does; `Act::Rcon` carries it uncut.
+- **Checks run** (HEAD `ba7cb12` + fmt; tree clean apart from this entry):
+  - `connectionless --negative-test`: **PASS**, 11 streams, 5216 datagrams,
+    0 differences, stub caught, 12 of 12 faults caught.
+  - B0: `cargo test` **478 pass, 0 fail, 8 ignored** (the 8 are M2.4's;
+    +1: `largest_answer_fits_the_host_storage`); `cargo clippy` for
+    `idt3-server` and the binder: no new warning; `check-rust-guardrails.py
+    source` ok; `check-review-triggers.py --range 9ad0c4a`: nothing flagged;
+    `./tools/sanity.py` full: clean.
+  - B1: `build.sh` ok; `check-rust-guardrails.py artifact` ok (wasm
+    2,645,880 of 2,750,000 bytes, 96%: **above the 95% flag**, not shrunk;
+    6 unlinked seams within expiry, see below); `smoke.py` menu and
+    `--map aggressor --wait-frames 1200`: pass.
+  - B2: `corpus.py run --all`: S1–S6 pass; S7 fails only on `portal-far`;
+    S8 fails only on the virtual-clock subcheck (load < 3). `renderer-scenes
+    --negative-test`: 55 of 55, drawn twice identical, all faults noticed.
+  - Acceptance grep for the 14 deleted symbols in `engine/code/server/*.c`:
+    0. `challenge_answered` is called only in `SV_AskAuthority`.
+- **Seam delta**: 74 → **63** (14 deleted, 3 added; `challenge_answered` and
+  `challenge_forget` re-pointed). `idt3_c_ref_rand` gains the caller
+  `binder/src/lobby.rs`.
+- **Surprises**:
+  1. **`SV_GetChallenge` is an empty shell in the product.** The connectionless
+     check extracts from `void SV_GetChallenge(netadr_t from)\n{` to
+     `newcl = &temp;`, so that text must stay and an `#ifdef` cannot open
+     before it (the extracted text would carry an unbalanced `#endif`). The body
+     is wrapped in `#ifdef IDT3_C_CHALLENGES`; the product function does
+     nothing and nobody calls it. Same constraint made `SV_DirectConnect`
+     carry both signatures under `#ifdef IDT3_C_CHALLENGES … #else`. Deleting
+     the shell needs a one-line change to the check's start marker (gate): left
+     for the frontier or M3.13.
+  2. `idt3_rs_sv_ban_is_banned` lost its last C caller (the lobby judges the
+     same records in Rust): marked `unlinked_until = "2027-06-30"`, M2.4
+     deletes it. `check-rust-guardrails artifact` needs `emnm` on PATH
+     (`~/.emsdk/upstream/emscripten`).
+  3. **The S4 sizing pin is a server test, not a binder test**: the binder
+     is wasm-only (`panic_handler` uses `core::arch::wasm32`), it cannot run
+     unit tests. `largest_answer_fits_the_host_storage` (rust/server) pins
+     the arena (32768) and span (256) numbers C defines in `server.h`; the
+     two are kept equal by hand, and `lobby_packet` returns `TOO_SMALL`
+     (C drops the datagram) if they ever drift.
+  4. Coverage lost with the retired checks: the 1023-byte cut of an rcon
+     command and the C that performs the answer are not observed by
+     `connectionless` (its Rust arm is the host; `Cmd_ExecuteString` is
+     stubbed). The corpus does not send rcon. Worth a provisional check when
+     the console moves (M3.9).
+  5. Every game packet now builds the facts (64 seat rows, serverinfo
+     string, cvar reads); correct but a per-packet cost the old route did not
+     pay. Not measured.
+- **Next**: M2.4 [E] ban list ownership, on this tip.
