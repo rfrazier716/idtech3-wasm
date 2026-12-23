@@ -2859,3 +2859,30 @@ pointers = [
   { name = "drop", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_ban_file_read"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_ccmds.c (SV_RehashBans_f)"]
+pointers = [
+  { name = "text", owner = "C, Z_Malloc buffer of the ban file", lifetime = "call" },
+  { name = "out", owner = "C, static line table", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_ban_file_subnet"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_ccmds.c (SV_RehashBans_f)"]
+pointers = []
+removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_ban_file_line"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_ccmds.c (SV_WriteBans)"]
+pointers = [
+  { name = "address", owner = "C, NET_AdrToString static buffer", lifetime = "call" },
+  { name = "out", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.1 Server host"

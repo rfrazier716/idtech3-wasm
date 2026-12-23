@@ -144,3 +144,90 @@ pub unsafe extern "C" fn idt3_rs_sv_ban_nth(
     let list = unsafe { entries(list, count) };
     server::nth(&list, exception != 0, number).map_or(-1, |i| i as i32)
 }
+
+/// One line of the ban file as `idt3_rs_sv_ban_file_read` hands it back:
+/// the address is `text[address..address_end]`.
+#[repr(C)]
+pub struct SavedLine {
+    exception: i32,
+    address: i32,
+    address_end: i32,
+    subnet: i32,
+}
+
+/// Reads the lines of a ban file into `out` (at most `cap`); returns how
+/// many.
+///
+/// # Safety
+/// `text` is null or points at `len` bytes; `out` is writable for `cap`
+/// lines.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_ban_file_read(
+    text: *const u8,
+    len: i32,
+    out: *mut SavedLine,
+    cap: i32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BAN_FILE_READ);
+    let len = usize::try_from(len).unwrap_or(0);
+    let cap = usize::try_from(cap).unwrap_or(0);
+    if text.is_null() || out.is_null() {
+        return 0;
+    }
+    let text = unsafe { slice::from_raw_parts(text, len) };
+    let out = unsafe { slice::from_raw_parts_mut(out, cap) };
+    let mut count = 0;
+    for (slot, line) in out.iter_mut().zip(server::read_saved_bans(text)) {
+        *slot = SavedLine {
+            exception: i32::from(line.exception),
+            address: line.address.start as i32,
+            address_end: line.address.end as i32,
+            subnet: line.subnet,
+        };
+        count += 1;
+    }
+    count
+}
+
+/// The subnet a saved line means for an address of this family (as in
+/// `Record`).
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_sv_ban_file_subnet(family: i32, subnet: i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BAN_FILE_SUBNET);
+    let record = Record {
+        family,
+        bytes: [0; 16],
+        subnet,
+        exception: 0,
+    };
+    server::saved_subnet(record.address().family, subnet)
+}
+
+/// The line that saves one entry, cut to fit `cap` and ended with a zero.
+///
+/// # Safety
+/// `address` is a C string; `out` is writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_ban_file_line(
+    exception: i32,
+    address: *const core::ffi::c_char,
+    subnet: i32,
+    out: *mut core::ffi::c_char,
+    cap: i32,
+) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BAN_FILE_LINE);
+    let cap = usize::try_from(cap).unwrap_or(0);
+    if out.is_null() || cap == 0 {
+        return;
+    }
+    let address = if address.is_null() {
+        &[][..]
+    } else {
+        unsafe { core::ffi::CStr::from_ptr(address) }.to_bytes()
+    };
+    let line = server::write_saved_ban(exception, address, subnet);
+    let n = line.len().min(cap - 1);
+    let out = unsafe { slice::from_raw_parts_mut(out.cast::<u8>(), n + 1) };
+    out[..n].copy_from_slice(&line[..n]);
+    out[n] = 0;
+}
