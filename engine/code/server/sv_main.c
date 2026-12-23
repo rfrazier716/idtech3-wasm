@@ -1060,6 +1060,7 @@ Clients that are in the game can still send
 connectionless packets.
 =================
 */
+#ifdef IDT3_C_ROUTE // idtech3-wasm: reference only
 static void SV_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 	char	*s;
 	char	*c;
@@ -1161,6 +1162,116 @@ void SV_PacketEvent( netadr_t from, msg_t *msg ) {
 	}
 }
 
+#else
+// idtech3-wasm: rust/server routes the packet (server::route, binder/src/route.rs):
+// connectionless or game traffic, which seat, the translated port, whether a
+// question is compressed and which it asks. C reads, prints and runs handlers.
+typedef struct {
+	int				inUse;
+	int				qport;
+	idt3_sv_peer_t	peer;
+} idt3_sv_berth_t;
+
+int idt3_rs_sv_route( const byte *data, int cursize, int maxsize, const idt3_sv_peer_t *from,
+	const idt3_sv_berth_t *seats, int count, int *complaints, int *newPort, int *squeezed );
+int idt3_rs_sv_question( const char *word, int authorizing );
+
+static void SV_ConnectionlessPacket( netadr_t from, msg_t *msg, qboolean squeezed ) {
+	char	*s;
+	char	*c;
+
+	MSG_BeginReadingOOB( msg );
+	MSG_ReadLong( msg );		// skip the -1 marker
+
+	if ( squeezed ) {
+		Huff_Decompress(msg, 12);
+	}
+
+	s = MSG_ReadStringLine( msg );
+	Cmd_TokenizeString( s );
+
+	c = Cmd_Argv(0);
+	Com_DPrintf ("SV packet %s : %s\n", NET_AdrToString(from), c);
+
+#ifndef STANDALONE
+	switch ( idt3_rs_sv_question( c, 1 ) ) {
+#else
+	switch ( idt3_rs_sv_question( c, 0 ) ) {
+#endif
+	case 0: SVC_Status( from ); break;
+	case 1: SVC_Info( from ); break;
+	case 2: SV_GetChallenge( from ); break;
+	case 3: SV_DirectConnect( from ); break;
+#ifndef STANDALONE
+	case 4: SV_AuthorizeIpPacket( from ); break;
+#endif
+	case 5: SVC_RemoteCommand( from, msg ); break;
+	case 6:
+		// if a client starts up a local server, we may see some spurious
+		// server disconnect messages when their new server sees our final
+		// sequenced messages to the old client
+		break;
+	default:
+		Com_DPrintf ("bad connectionless packet from %s:\n%s\n",
+			NET_AdrToString (from), s);
+	}
+}
+
+//============================================================================
+
+/*
+=================
+SV_PacketEvent
+=================
+*/
+void SV_PacketEvent( netadr_t from, msg_t *msg ) {
+	static idt3_sv_berth_t	seats[MAX_CLIENTS];
+	idt3_sv_peer_t			sender;
+	client_t				*cl;
+	int						i, count, seat, complaints, newPort, squeezed;
+
+	count = sv_maxclients->integer < MAX_CLIENTS ? sv_maxclients->integer : MAX_CLIENTS;
+	for ( i = 0, cl = svs.clients; i < count; i++, cl++ ) {
+		seats[i].inUse = cl->state != CS_FREE;
+		seats[i].qport = cl->netchan.qport;
+		seats[i].peer = SV_Peer( cl->netchan.remoteAddress );
+	}
+	sender = SV_Peer( from );
+	seat = idt3_rs_sv_route( msg->data, msg->cursize, msg->maxsize, &sender, seats, count,
+		&complaints, &newPort, &squeezed );
+	if ( seat == -2 ) {
+		SV_ConnectionlessPacket( from, msg, squeezed );
+		return;
+	}
+	while ( complaints-- > 0 ) {
+		Com_Printf ("NET_CompareBaseAdr: bad address type\n");
+	}
+	if ( seat < 0 ) {
+		return;
+	}
+	cl = &svs.clients[seat];
+
+	// the IP port can't be used to differentiate them, because
+	// some address translating routers periodically change UDP
+	// port assignments
+	if ( newPort >= 0 ) {
+		Com_Printf( "SV_PacketEvent: fixing up a translated port\n" );
+		cl->netchan.remoteAddress.port = newPort;
+	}
+
+	// make sure it is a valid, in sequence packet
+	if (SV_Netchan_Process(cl, msg)) {
+		// zombie clients still need to do the Netchan_Process
+		// to make sure they don't need to retransmit the final
+		// reliable message, but they don't do any other processing
+		if (cl->state != CS_ZOMBIE) {
+			cl->lastPacketTime = svs.time;	// don't timeout
+			SV_ExecuteClientMessage( cl, msg );
+		}
+	}
+}
+
+#endif // IDT3_C_ROUTE
 
 /*
 ===================

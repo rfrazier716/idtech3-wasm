@@ -30,7 +30,9 @@
 //! and console chat (what the operator's say, tell and sayto put in front of players)
 //! and kicks (which seats the operator's kick, kickall and kickbots drop)
 //! and map orders (what map, devmap, spmap and spdevmap ask for besides the level)
-//! and map restarts (whether map_restart waits, restarts in place or respawns).
+//! and map restarts (whether map_restart waits, restarts in place or respawns)
+//! and packet routing (which seat a datagram belongs to, which question a
+//! connectionless one asks).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -56,6 +58,7 @@ mod pacing;
 mod purity;
 mod rcon;
 mod report;
+mod route;
 mod schedule;
 mod seats;
 mod sectors;
@@ -122,6 +125,8 @@ pub use download::{
     Denial, ID_PAKS, NAME_LIMIT as DOWNLOAD_NAME_LIMIT, Paks, Policy as DownloadPolicy,
     judge as judge_download, words as download_words,
 };
+
+pub use route::{Occupancy, Question, Route, question, route, squeezed};
 
 pub use rcon::{Rcon, RemoteConsole, command as rcon_command};
 

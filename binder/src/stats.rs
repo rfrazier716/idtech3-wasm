@@ -296,21 +296,23 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SV_FLOOD_BOOK_NEW: usize = 263;
     pub(crate) const IDT3_RS_SV_FLOOD_ADDRESS: usize = 264;
     pub(crate) const IDT3_RS_SV_RCON_NEW: usize = 265;
-    pub(crate) const IDT3_RS_SV_RCON: usize = 266;
-    pub(crate) const IDT3_RS_SV_CONSOLE_LINE: usize = 267;
-    pub(crate) const IDT3_RS_SV_SAYTO_SEAT: usize = 268;
-    pub(crate) const IDT3_RS_SV_KICK: usize = 269;
-    pub(crate) const IDT3_RS_SV_BAN_FILE_READ: usize = 270;
-    pub(crate) const IDT3_RS_SV_BAN_FILE_SUBNET: usize = 271;
-    pub(crate) const IDT3_RS_SV_BAN_FILE_LINE: usize = 272;
-    pub(crate) const IDT3_RS_SV_BAN_LISTING: usize = 273;
-    pub(crate) const IDT3_RS_SV_MAP_ORDER: usize = 274;
-    pub(crate) const IDT3_RS_SV_MAP_RESTART: usize = 275;
-    pub(crate) const IDT3_RS_INFO_LINE: usize = 276;
-    pub(crate) const IDT3_RS_PATTERN_MATCHES: usize = 277;
+    pub(crate) const IDT3_RS_SV_ROUTE: usize = 266;
+    pub(crate) const IDT3_RS_SV_QUESTION: usize = 267;
+    pub(crate) const IDT3_RS_SV_RCON: usize = 268;
+    pub(crate) const IDT3_RS_SV_CONSOLE_LINE: usize = 269;
+    pub(crate) const IDT3_RS_SV_SAYTO_SEAT: usize = 270;
+    pub(crate) const IDT3_RS_SV_KICK: usize = 271;
+    pub(crate) const IDT3_RS_SV_BAN_FILE_READ: usize = 272;
+    pub(crate) const IDT3_RS_SV_BAN_FILE_SUBNET: usize = 273;
+    pub(crate) const IDT3_RS_SV_BAN_FILE_LINE: usize = 274;
+    pub(crate) const IDT3_RS_SV_BAN_LISTING: usize = 275;
+    pub(crate) const IDT3_RS_SV_MAP_ORDER: usize = 276;
+    pub(crate) const IDT3_RS_SV_MAP_RESTART: usize = 277;
+    pub(crate) const IDT3_RS_INFO_LINE: usize = 278;
+    pub(crate) const IDT3_RS_PATTERN_MATCHES: usize = 279;
 }
 
-pub(crate) const SEAM_COUNT: usize = 278;
+pub(crate) const SEAM_COUNT: usize = 280;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.
