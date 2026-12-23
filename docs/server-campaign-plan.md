@@ -30,6 +30,14 @@ legacy 68 in the product) and cannot carry it. The M2.3 text now follows
 S1. The audit's test gaps P1–P3 are part of M2.1b's acceptance. One
 scaffold test is added (14 for M2.1b, 22 ignored in total).
 
+**Amended 2026-12-23, M2.2 D1** (frontier, deciding the M2.2 escalation on
+`campaign-wip/M2.2` 8fa8662): the M2.2 scaffold's `facts(setting,
+datagram)` cannot lend `&[Seat<'a>]` from an owned `Setting` (a seat
+borrows its sitter's name). Decided: `seat_views(&Setting) -> Vec<Seat>`
+is built per datagram by the caller and passed to `facts(setting, seats,
+datagram)`, as C fills the seat list per call. The rest of the M2.2 check
+design is in M2.2's **Decided (D1–D5)** below.
+
 ---
 
 ## 1. Where we are (rechecked 2026-12-23)
@@ -198,7 +206,7 @@ exported, no C changed, no seam added.
 | Slice | Where | What is stubbed |
 |---|---|---|
 | M2.1b | `rust/server/src/lobby.rs`, block "M2.1b scaffold" | `Lobby::challenge` (`SV_GetChallenge`), `Lobby::authorize_ip` (`SV_AuthorizeIpPacket`), `Lobby::connect` (`SV_DirectConnect` up to `newcl = &temp`), `ban_address` (`Peer` → `bans::Address`); 14 ignored tests (acceptance list, with the A1 protocol test). Not yet dispatched: `question()` still has the M2.1a stand-in arm and its pinned tests, which M2.1b replaces, threading `draw` from `packet`. |
-| M2.2 | `docs/scaffold/connectionless/{drive.rs,check.py,README.md}` | The Rust arm over `server::Lobby` (`Datagram`, `Setting`, `Event`, `read_stream`, `facts`, `print_answer`, `drive`), compiled once against `rust/server` with a throwaway package; the `check.py` steps. Moves to `harness/checks/connectionless/` in M2.2's `[gate]` commit (S5). |
+| M2.2 | `docs/scaffold/connectionless/{drive.rs,check.py,README.md}` | The Rust arm over `server::Lobby` (`Datagram`, `Setting`, `Event`, `read_stream`, `seat_views` (D1), `facts`, `print_answer`, `drive`), compiled once against `rust/server` with a throwaway package; the `check.py` steps. Moves to `harness/checks/connectionless/` in M2.2's `[gate]` commit (S5). |
 | M2.3 | `binder/src/lobby.rs` (in `lib.rs` as `mod lobby`) | `idt3_rs_sv_lobby_new`, `idt3_rs_sv_lobby_packet`, `idt3_rs_sv_lobby_clear`, re-pointed `idt3_rs_sv_challenge_answered(lobby, entry, now)` and `idt3_rs_sv_challenge_forget(lobby, peer)`, `draw` (over the existing `idt3_c_ref_rand`), `seats`, `facts`, `deliver`; `repr(C)` `CSeat`, `CAuthorize`, `CLobbyFacts`, `CSpan`, `CText`, `CAnswer`, the `act::*` and `span::*` codes, `TOO_SMALL`. |
 | M2.4 | `rust/server/src/lobby.rs`, block "M2.4 scaffold"; `binder/src/lobby.rs`, section "M2.4" | Server: `BAN_LIMIT`, `BanOrder`, `Spelled`, `BanSeat`, `BanFacts`, `BanFile`, `Bans`, `Lobby::bans`, `Lobby::read_bans`; 8 ignored tests. Binder: `idt3_rs_sv_lobby_bans`, `order::*`, `ban_file::*`, `CSpelled`, `CBanSeat`, `CBanFacts`, `CBans`, the `idt3_c_sv_spell` import (S3), `spell`, `ban_seats`, `deliver_bans`. |
 
@@ -631,9 +639,47 @@ check drives it with `standalone = false`.
   protocol 68 (audit A1). Add `check.json` (`crates: ["idt3-server"]`,
   `expires: 2027-01-22`) and a README with **the re-rooting pattern
   written down** for M2.4/M3.5/M3.9.
+- **Decided (D1–D5, frontier, 2026-12-23, after the WIP escalation on
+  `campaign-wip/M2.2` 8fa8662):**
+  - **D1, seat rows.** `seat_views(&Setting) -> Vec<Seat<'_>>`, then
+    `facts(setting, &seats, datagram)`. `Setting` owns its rows (names as
+    `Vec<u8>`). The scaffold signature was a real defect: no safe body
+    could have satisfied it.
+  - **D2, the Rust arm is the host.** `drive.rs` performs every `Act` as
+    the M2.3 C will: it sends replies, applies `Act::Game`'s port to its
+    own seat rows, runs `Act::Rcon` under a redirect (the flush is
+    `print\n<output>`), and carries out `Act::Authorize` with the plan's
+    recipe (resolve with the stubbed resolver, print, fall back through
+    `authorize_unreached` and send `response`, or send `ask`). The
+    scaffold's `Event::Unreached` is dropped: the fallback is the recipe's
+    own branch, so the check proves the recipe against `SV_GetChallenge`
+    itself. `svs.authorizeAddress` is host state that a `setting` resets
+    and a successful resolve sets.
+  - **D3, what is compared.** Observable effects only, per datagram:
+    console lines (with the developer flag), then the other effects in
+    order (`send`, `game`, `connect`, `exec`), then the draw count. Lines
+    and network effects are separate channels (M2.1b audit), so C's
+    send-before-`Com_DPrintf` order on the protocol and ping refusals is
+    not a divergence. Seat ports after a fix-up are compared through the
+    later packets that route by them.
+  - **D4, connect datagrams are squeezed by C.** The stock server
+    Huffman-decodes any datagram whose bytes 4–10 read `connect`. A stream
+    marks such a packet `squeeze=HEX` (the text); `check.py` turns it into
+    bytes once with `driver.c squeeze`, which is `NET_OutOfBandData`'s
+    `Huff_Compress(msg, 12)`. Both arms then read the same bytes. Some raw
+    `connect` datagrams stay raw on purpose (both decode them as garbage).
+  - **D5, builds, faults, mutants.** A stream's first line is `build
+    authorize` or `build standalone`; the C reference is built with and
+    without `STANDALONE`, and the Rust arm sets `Facts::authorize` to
+    `None` for `standalone`. Faults live in `drive.rs` (they spoil inputs
+    or acts, never `rust/server`); the do-nothing stand-in is `driver.c`
+    with `stub.c`. The Q1–Q6 mutants are source mutations of
+    `rust/server/src/lobby.rs`, run by the frontier and recorded in the
+    progress doc (not a gate step).
 - **Out of scope:** product wiring and deleting the old checks.
 - **Acceptance:** `--negative-test` passes, every fault is caught, and a
-  do-nothing `Lobby` fails. It must agree with `packet-routing`,
+  do-nothing `Lobby` fails. Every surviving mutant of the M2.1b audit
+  (Q1–Q6) fails the check, unless it is shown equivalent. It must agree with `packet-routing`,
   `flood-book` and `remote-console` on the current product (all four
   green on the same build).
 - **Seams:** 74.

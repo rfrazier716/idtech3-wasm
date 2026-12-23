@@ -768,3 +768,21 @@ exception.
 **Defect status:** one defect (D1). M2.1b's audit findings Q1–Q6 are covered
 by the stream cases above, but none has been shown to fail under its mutant
 yet. The Rust arm was not compiled.
+
+### Escalation E-M2.2 decided (frontier, 2026-12-23)
+
+- **D1 is a real interface defect.** `Facts::seats` is `&'a [Seat<'a>]`
+  and `Sitter::name` is `&'a [u8]`, so an owned `Setting` cannot lend the
+  seat list without borrowing from itself. Decided as the executor
+  proposed: `seat_views(&Setting) -> Vec<Seat>` built per datagram, and
+  `facts(setting, seats, datagram)`. Plan amended (header, §2.6 table,
+  M2.2 **Decided (D1–D5)**). The executor did not work around it, which
+  is what §2.6 asks.
+- **Further decisions made with it (D2–D5, plan M2.2):** the Rust arm is
+  the host and performs every act, including the `Act::Authorize` recipe
+  (so `Event::Unreached` is dropped); only observable effects are compared,
+  per channel; connect datagrams are squeezed once by C's `Huff_Compress`;
+  streams pick the `STANDALONE` or authorize build. The WIP generator is
+  kept and reworked to that format.
+- **Split:** not taken as separate slices. M2.2 stays one frontier slice
+  with commits in the order the WIP proposed (Rust arm, C arm, gate).

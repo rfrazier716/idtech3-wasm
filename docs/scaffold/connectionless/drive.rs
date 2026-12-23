@@ -11,7 +11,7 @@
 //! Moves to `harness/checks/connectionless/drive.rs` in M2.2's `[gate]`
 //! commit. Signatures are the scaffold; bodies are M2.2's.
 use server::Peer;
-use server::lobby::{Answer, Clock, Facts, Lobby};
+use server::lobby::{Answer, Clock, Facts, Lobby, Seat};
 
 /// One datagram as the stream gives it.
 pub struct Datagram {
@@ -59,9 +59,19 @@ pub fn read_stream(text: &str) -> Vec<Event> {
     todo!("M2.2")
 }
 
-/// The `Facts` a setting describes for one datagram.
-pub fn facts<'a>(setting: &'a Setting, datagram: &'a Datagram) -> Facts<'a> {
-    let _ = (setting, datagram);
+/// The seat rows of a setting as the lobby reads them, built per datagram
+/// by the caller (amendment D1: `Seat` borrows its sitter's name, so an
+/// owned `Setting` cannot lend `&[Seat]` itself; C fills the same list per
+/// call from live memory).
+pub fn seat_views(setting: &Setting) -> Vec<Seat<'_>> {
+    let _ = setting;
+    todo!("M2.2")
+}
+
+/// The `Facts` a setting describes for one datagram, over the seat rows
+/// `seat_views` built (amendment D1).
+pub fn facts<'a>(setting: &'a Setting, seats: &'a [Seat<'a>], datagram: &'a Datagram) -> Facts<'a> {
+    let _ = (setting, seats, datagram);
     todo!("M2.2")
 }
 
