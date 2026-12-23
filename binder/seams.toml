@@ -2131,3 +2131,10 @@ callers = ["engine/code/renderergl2/tr_extramath.c (HalfToFloat, declared in tr_
 pointers = []
 removed_by = "6 Renderer, single cutover"
 unlinked_until = "2027-03-01"
+
+[[seam]]
+symbol = "idt3_rs_block_checksum"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/cm_rust.c (CM_LoadMap)"]
+pointers = [{ name = "data", owner = "C, FS_ReadFile buffer", lifetime = "call" }]
+removed_by = "7.2 Client host and network channel"

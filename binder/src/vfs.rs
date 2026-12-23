@@ -648,3 +648,16 @@ pub unsafe extern "C" fn idt3_rs_fs_server_pack(
     }
     if fs.has_pack(pack.checksum) { 1 } else { 2 }
 }
+
+/// The checksum a map file is known by (`Com_BlockChecksum` of
+/// `qcommon/md4.c`), asked by `cm_rust.c` when a map loads. A negative
+/// length counts as none.
+///
+/// # Safety
+/// `data` is readable for `length` bytes, or `length` is at most 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_block_checksum(data: *const u8, length: i32) -> u32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_BLOCK_CHECKSUM);
+    let data = unsafe { bytes(data, usize::try_from(length).unwrap_or(0)) };
+    vfs::block_checksum(data.iter().copied())
+}

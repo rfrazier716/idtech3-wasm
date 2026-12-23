@@ -616,6 +616,13 @@ sections `world`, `synth`, and `capsule`. The comparison is of printed values,
 equal without a tolerance. Open: the queries are generated, on real and
 synthetic maps; none were recorded from a game.
 
+Map checksum (attempt `2026-12-23-claude-opus-d62c7a`): the checksum
+`CM_LoadMap` reports (`Com_BlockChecksum`, MD4 folded to 32 bits) is answered by
+`vfs::block_checksum`, the same function as the pk3 checksums, now over bytes;
+`md4.c` has left the product. Check
+[harness/checks/map-checksum/](../harness/checks/map-checksum/README.md): 3,975
+checksums including 72 maps, 0 differences; a stub and 5 faults caught.
+
 **5.3 Sound** (order 5)
 
 - [x] A tap below the sound API records resolved channel, gain, and
