@@ -726,6 +726,8 @@ pointers = [
     { name = "buffer", owner = "C caller", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+# CM_WriteAreaBits lost its only product caller to rust/server (snapshot selection); the linker drops it.
+unlinked_until = "2027-03-01"
 
 [[seam]]
 symbol = "idt3_rs_cm_debug_surface_build"
