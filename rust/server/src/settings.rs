@@ -128,7 +128,7 @@ pub fn read(userinfo: &mut Vec<u8>, line: &Line) -> Settings {
 }
 
 /// C's `atoi` as the reference build's libc has it (overflow wraps).
-fn number(text: &[u8]) -> i32 {
+pub(crate) fn number(text: &[u8]) -> i32 {
     let mut rest = text
         .iter()
         .skip_while(|c| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))

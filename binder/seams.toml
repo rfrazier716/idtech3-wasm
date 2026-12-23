@@ -2674,3 +2674,13 @@ pointers = [
   { name = "notes", owner = "C, static browserNotes", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
+
+[[seam]]
+symbol = "idt3_rs_sv_purity"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_client.c (SV_VerifyPaks_f)"]
+pointers = [
+  { name = "words", owner = "C, stack array of Cmd_Argv static buffers", lifetime = "call" },
+  { name = "loaded", owner = "C, FS_LoadedPakPureChecksums static buffer", lifetime = "call" },
+]
+removed_by = "7.1 Server host"
