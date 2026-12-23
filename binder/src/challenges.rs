@@ -18,7 +18,7 @@ pub struct CPeer {
 }
 
 impl CPeer {
-    fn peer(&self) -> Peer {
+    pub(crate) fn peer(&self) -> Peer {
         Peer {
             kind: u8::try_from(self.kind).unwrap_or(0),
             address: self.address,

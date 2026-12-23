@@ -13,7 +13,11 @@ unsafe fn give(parts: &[&[u8]], pad: usize, out: *mut c_char, cap: usize) {
     let out = unsafe { core::slice::from_raw_parts_mut(out.cast::<u8>(), cap) };
     let room = cap - 1;
     let mut n = 0;
-    for &b in parts.iter().flat_map(|p| p.iter()).chain(core::iter::repeat_n(&b' ', pad)) {
+    for &b in parts
+        .iter()
+        .flat_map(|p| p.iter())
+        .chain(core::iter::repeat_n(&b' ', pad))
+    {
         if n == room {
             break;
         }
