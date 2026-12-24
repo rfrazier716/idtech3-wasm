@@ -865,7 +865,8 @@ fn write_vec3(p: *mut f32, v: [f32; 3]) {
 /// `world` is the binder's boxed view for this adapter call;
 /// pointers are readable vec3s or null; `out` is writable.
 #[allow(clippy::too_many_arguments)]
-pub unsafe fn idt3_rs_sv_bot_trace(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_bot_trace(
     world: *mut c_void,
     start: *const f32,
     mins: *const f32,
@@ -875,6 +876,7 @@ pub unsafe fn idt3_rs_sv_bot_trace(
     contentmask: i32,
     out: *mut CBotTrace,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_TRACE);
     let trace = world_mut(world).trace(
         read_vec3(start),
         read_vec3(mins),
@@ -889,7 +891,8 @@ pub unsafe fn idt3_rs_sv_bot_trace(
 /// # Safety
 /// As `idt3_rs_sv_bot_trace`.
 #[allow(clippy::too_many_arguments)]
-pub unsafe fn idt3_rs_sv_bot_entity_trace(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_bot_entity_trace(
     world: *mut c_void,
     start: *const f32,
     mins: *const f32,
@@ -899,6 +902,7 @@ pub unsafe fn idt3_rs_sv_bot_entity_trace(
     contentmask: i32,
     out: *mut CBotTrace,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_ENTITY_TRACE);
     let trace = world_mut(world).entity_trace(
         read_vec3(start),
         read_vec3(mins),
@@ -912,23 +916,36 @@ pub unsafe fn idt3_rs_sv_bot_entity_trace(
 
 /// # Safety
 /// As `idt3_rs_sv_bot_trace`.
-pub unsafe fn idt3_rs_sv_bot_point_contents(world: *mut c_void, point: *const f32) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_bot_point_contents(
+    world: *mut c_void,
+    point: *const f32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_POINT_CONTENTS);
     world_mut(world).point_contents(read_vec3(point))
 }
 
 /// # Safety
 /// As `idt3_rs_sv_bot_trace`.
-pub unsafe fn idt3_rs_sv_bot_in_pvs(world: *mut c_void, p1: *const f32, p2: *const f32) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_bot_in_pvs(
+    world: *mut c_void,
+    p1: *const f32,
+    p2: *const f32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_IN_PVS);
     i32::from(world_mut(world).in_pvs(read_vec3(p1), read_vec3(p2)))
 }
 
 /// # Safety
 /// `buffer` is writable for `size` bytes.
-pub unsafe fn idt3_rs_sv_bot_bsp_entity_data(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_bot_bsp_entity_data(
     world: *mut c_void,
     buffer: *mut c_char,
     size: i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_BSP_ENTITY_DATA);
     let data = world_mut(world).bsp_entity_data();
     let n = data.len().min(size.max(0) as usize);
     unsafe {
@@ -942,7 +959,8 @@ pub unsafe fn idt3_rs_sv_bot_bsp_entity_data(
 
 /// # Safety
 /// As `idt3_rs_sv_bot_trace`; outputs are writable vec3s.
-pub unsafe fn idt3_rs_sv_bot_model_bounds(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_bot_model_bounds(
     world: *mut c_void,
     modelnum: i32,
     angles: *const f32,
@@ -950,6 +968,7 @@ pub unsafe fn idt3_rs_sv_bot_model_bounds(
     maxs: *mut f32,
     origin: *mut f32,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_MODEL_BOUNDS);
     let (lo, hi, org) = world_mut(world).model_bounds(modelnum, read_vec3(angles));
     write_vec3(mins, lo);
     write_vec3(maxs, hi);
@@ -1159,11 +1178,13 @@ fn no_host(out: *mut CAnswer) -> i32 {
 ///
 /// # Safety
 /// `e` came from `idt3_rs_console_new`; `facts`/`out` valid.
-pub unsafe fn idt3_rs_sv_host_init(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_host_init(
     e: *mut ConsoleEngine,
     facts: *const CLifecycleFacts,
     out: *mut CAnswer,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_INIT);
     let e = unsafe { &mut *e };
     if e.host_mut().is_none() {
         let console = e.take_console();
@@ -1189,12 +1210,14 @@ pub unsafe fn idt3_rs_sv_host_init(
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`; `message` is a C string.
-pub unsafe fn idt3_rs_sv_host_shutdown(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_host_shutdown(
     e: *mut ConsoleEngine,
     message: *const c_char,
     facts: *const CLifecycleFacts,
     out: *mut CAnswer,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_SHUTDOWN);
     let e = unsafe { &mut *e };
     let Some(host) = host_of(e) else {
         return no_host(out);
@@ -1210,12 +1233,14 @@ pub unsafe fn idt3_rs_sv_host_shutdown(
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
-pub unsafe fn idt3_rs_sv_host_frame(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_host_frame(
     e: *mut ConsoleEngine,
     msec: i32,
     external: *const CFrameExternal,
     out: *mut CAnswer,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_FRAME);
     let e = unsafe { &mut *e };
     let Some(host) = host_of(e) else {
         return no_host(out);
@@ -1248,7 +1273,12 @@ pub unsafe fn idt3_rs_sv_host_frame(
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
-pub unsafe fn idt3_rs_sv_host_frame_msec(e: *mut ConsoleEngine, out: *mut CAnswer) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_host_frame_msec(
+    e: *mut ConsoleEngine,
+    out: *mut CAnswer,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_FRAME_MSEC);
     let e = unsafe { &mut *e };
     let Some(host) = host_of(e) else {
         // Before SV_Init, sv_fps is null and C answers 1.
@@ -1270,7 +1300,8 @@ pub unsafe fn idt3_rs_sv_host_frame_msec(e: *mut ConsoleEngine, out: *mut CAnswe
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`; `packet` readable for `length`.
-pub unsafe fn idt3_rs_sv_host_packet_event(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_host_packet_event(
     e: *mut ConsoleEngine,
     from: *const CPeer,
     packet: *const u8,
@@ -1278,6 +1309,7 @@ pub unsafe fn idt3_rs_sv_host_packet_event(
     external: *const CPacketExternal,
     out: *mut CAnswer,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_PACKET_EVENT);
     let e = unsafe { &mut *e };
     let Some(host) = host_of(e) else {
         return no_host(out);
@@ -1333,7 +1365,12 @@ pub unsafe fn idt3_rs_sv_host_packet_event(
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
-pub unsafe fn idt3_rs_sv_host_send_queued(e: *mut ConsoleEngine, out: *mut CAnswer) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_host_send_queued(
+    e: *mut ConsoleEngine,
+    out: *mut CAnswer,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_SEND_QUEUED);
     let e = unsafe { &mut *e };
     let Some(host) = host_of(e) else {
         return no_host(out);
@@ -1352,7 +1389,12 @@ pub unsafe fn idt3_rs_sv_host_send_queued(e: *mut ConsoleEngine, out: *mut CAnsw
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
-pub unsafe fn idt3_rs_sv_host_game_command(e: *mut ConsoleEngine, out: *mut CAnswer) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_host_game_command(
+    e: *mut ConsoleEngine,
+    out: *mut CAnswer,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_GAME_COMMAND);
     let e = unsafe { &mut *e };
     let Some(host) = host_of(e) else {
         return no_host(out);
@@ -1370,7 +1412,10 @@ pub unsafe fn idt3_rs_sv_host_game_command(e: *mut ConsoleEngine, out: *mut CAns
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
-pub unsafe fn idt3_rs_sv_host_shutdown_game_progs(e: *mut ConsoleEngine, out: *mut CAnswer) -> i32 {
+#[unsafe(no_mangle)]
+#[rustfmt::skip]
+pub unsafe extern "C" fn idt3_rs_sv_host_shutdown_game_progs(e: *mut ConsoleEngine, out: *mut CAnswer) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_SHUTDOWN_GAME_PROGS);
     let e = unsafe { &mut *e };
     let Some(host) = host_of(e) else {
         return no_host(out);
@@ -1414,11 +1459,13 @@ fn load_space(host: &mut Host) {
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
-pub unsafe fn idt3_rs_sv_host_resume(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_host_resume(
     e: *mut ConsoleEngine,
     result: *const CResume,
     out: *mut CAnswer,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_RESUME);
     let e = unsafe { &mut *e };
     let pending_operator = e.take_pending_operator();
     let Some(host) = host_of(e) else {

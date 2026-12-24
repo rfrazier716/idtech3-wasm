@@ -25,6 +25,7 @@
 #include "../botlib/be_ai_goal.h"
 #include "../botlib/be_ai_move.h"
 #include "sv_harness.h"
+#include "sv_rust.h" /* idtech3-wasm: M3.11 observer shapes */
 
 extern botlib_export_t	*botlib_export;
 
@@ -130,6 +131,7 @@ static qboolean TakeFault( fault_t kind ) {
 	return qtrue;
 }
 
+#ifndef IDT3_RUST_SERVER
 // Faults go to a bot in play: nothing much can go wrong for a dead one.
 static qboolean BotInPlay( int client ) {
 	const client_t *cl = &svs.clients[client];
@@ -137,6 +139,23 @@ static qboolean BotInPlay( int client ) {
 	return cl->state == CS_ACTIVE && cl->netchan.remoteAddress.type == NA_BOT
 		&& SV_GameClientNum( client )->pm_type == PM_NORMAL;
 }
+#else
+/* The host's bots-in-play list from the last entity-fault
+ * verdict, for the usercmd fault (M3.11). */
+static int botsInPlay[MAX_CLIENTS];
+static int botsInPlayCount;
+
+static qboolean BotInPlay( int client ) {
+	int i;
+
+	for ( i = 0; i < botsInPlayCount; i++ ) {
+		if ( botsInPlay[i] == client ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+#endif
 
 // Called by botlib for every random number.
 int BotLib_Rand( void ) {
@@ -185,7 +204,13 @@ static qboolean ValidHandle( intptr_t h ) {
 	return h > 0 && h < MAX_HANDLES;
 }
 
-static void ObserveBot( intptr_t *args, intptr_t ret ) {
+static void *GuestPtr( const unsigned char *guest, unsigned int mask,
+	intptr_t ptr ) {
+	return (void *)( guest + ( (unsigned int)ptr & mask ) );
+}
+
+static void ObserveBot( intptr_t *args, intptr_t ret,
+	const unsigned char *guest, unsigned int mask ) {
 	bot_goal_t goal;
 
 	switch ( args[0] ) {
@@ -194,7 +219,7 @@ static void ObserveBot( intptr_t *args, intptr_t ret ) {
 		break;
 	case BOTLIB_AI_INIT_MOVE_STATE:
 		if ( ValidHandle( args[1] ) ) {
-			hm.moveClient[args[1]] = ( (bot_initmove_t *)VMA( 2 ) )->client;
+			hm.moveClient[args[1]] = ( (bot_initmove_t *)GuestPtr( guest, mask, args[2] ) )->client;
 		}
 		break;
 	case BOTLIB_AI_CHOOSE_LTG_ITEM:
@@ -205,12 +230,12 @@ static void ObserveBot( intptr_t *args, intptr_t ret ) {
 		}
 		break;
 	case BOTLIB_AI_PUSH_GOAL:
-		GoalLine( "push", args[1], VMA( 2 ) );
+		GoalLine( "push", args[1], GuestPtr( guest, mask, args[2] ) );
 		break;
 	case BOTLIB_AI_MOVE_TO_GOAL:
 		if ( ValidHandle( args[2] ) ) {
-			const bot_moveresult_t *r = VMA( 1 );
-			int key[4] = { ( (bot_goal_t *)VMA( 3 ) )->areanum, r->traveltype, r->failure, r->blocked };
+			const bot_moveresult_t *r = GuestPtr( guest, mask, args[1] );
+			int key[4] = { ( (bot_goal_t *)GuestPtr( guest, mask, args[3] ) )->areanum, r->traveltype, r->failure, r->blocked };
 
 			if ( memcmp( key, hm.moveKey[args[2]], sizeof( key ) ) ) {
 				memcpy( hm.moveKey[args[2]], key, sizeof( key ) );
@@ -252,6 +277,7 @@ static void TrapAdd( stream_t *s, const intptr_t *args, intptr_t ret ) {
 	s->hash = Harness_Hash( s->hash, &ret, sizeof( ret ) );
 }
 
+#ifndef IDT3_RUST_SERVER
 intptr_t Harness_MatchGameTrap( intptr_t *args ) {
 	intptr_t ret;
 
@@ -264,10 +290,12 @@ intptr_t Harness_MatchGameTrap( intptr_t *args ) {
 	}
 	if ( hm.on ) {
 		TrapAdd( &hm.gameTraps, args, ret );
-		ObserveBot( args, ret );
+		ObserveBot( args, ret, currentVM->dataBase,
+			currentVM->dataMask );
 	}
 	return ret;
 }
+#endif
 
 #ifndef DEDICATED
 extern intptr_t CL_CgameSystemCalls( intptr_t *args );
@@ -324,6 +352,7 @@ intptr_t Harness_MatchCgameTrap( intptr_t *args ) {
 }
 #endif
 
+#ifndef IDT3_RUST_SERVER
 static void PlayerLine( int num, const char *sep ) {
 	const client_t *cl = &svs.clients[num];
 	const playerState_t *ps = SV_GameClientNum( num );
@@ -390,11 +419,14 @@ static void Snapshot( void ) {
 	fprintf( hm.out, "]}\n" );
 }
 
+#endif /* !IDT3_RUST_SERVER */
+
 static void PrintStream( const char *name, stream_t *s ) {
 	fprintf( hm.out, "\"%s\":[%i,\"%016llx\"],", name, s->count, (unsigned long long)s->hash );
 	memset( s, 0, sizeof( *s ) );
 }
 
+#ifndef IDT3_RUST_SERVER
 // After the game has run one server tick.
 void Harness_MatchTick( void ) {
 	uint64_t players = 0, entities = 0;
@@ -441,6 +473,187 @@ void Harness_MatchTick( void ) {
 	if ( hm.tick % SNAP_TICKS == 0 ) {
 		Snapshot();
 	}
+	if ( hm.tick >= hm.ticks ) {
+		fprintf( hm.out, "{\"t\":\"summary\",\"ticks\":%i,\"cmds\":%i,\"goals\":%i,\"moves\":%i,"
+			"\"weapons\":%i,\"sounds\":%i}\n", hm.tick, hm.totals[TOTAL_CMD], hm.totals[TOTAL_GOAL],
+			hm.totals[TOTAL_MOVE], hm.totals[TOTAL_WEAPON], hm.totals[TOTAL_SOUND] );
+		fclose( hm.out );
+		hm.out = NULL;
+		hm.on = qfalse;
+		Harness_NetTick( NULL, hm.tick );
+		Com_Printf( "HARNESS_MATCH_DONE ticks=%i\n", hm.tick );
+	}
+}
+#endif /* !IDT3_RUST_SERVER */
+
+/*
+ * The argument-driven observers (M3.11): the Rust host calls
+ * these through the binder in both builds; flag off nothing
+ * calls them and the C server's call sites above serve the
+ * ledger. Bodies only format and fprintf once open; fault
+ * verdicts are explicit values.
+ */
+
+int idt3_c_sv_harness_game_trap( const int *args, int ret,
+	const unsigned char *guest, unsigned int mask ) {
+	intptr_t wide[16];
+	int i;
+
+	if ( !On() ) {
+		return -1;
+	}
+	for ( i = 0; i < 16; i++ ) {
+		wide[i] = args[i];
+	}
+	TrapAdd( &hm.gameTraps, wide, ret );
+	ObserveBot( wide, ret, guest, mask );
+	/* The spoil-goal verdict: the host performs it through
+	 * idt3_c_bot_spoil_goal (the adapter mechanics) after
+	 * this returns. C spoiled before TrapAdd and disarmed
+	 * only when the areas differed; both are recorded
+	 * divergences. */
+	if ( args[0] == BOTLIB_AI_CHOOSE_LTG_ITEM && ret
+		&& TakeFault( FAULT_GOAL ) ) {
+		return args[1];
+	}
+	return -1;
+}
+
+void idt3_c_sv_harness_usercmd( int seat, idt3_sv_usercmd_t *cmd ) {
+	usercmd_t c;
+
+	if ( !On() ) {
+		return;
+	}
+	Com_Memset( &c, 0, sizeof( c ) );
+	c.serverTime = cmd->server_time;
+	c.angles[0] = cmd->angles[0];
+	c.angles[1] = cmd->angles[1];
+	c.angles[2] = cmd->angles[2];
+	c.buttons = cmd->buttons;
+	c.weapon = cmd->weapon;
+	c.forwardmove = cmd->forward_move;
+	c.rightmove = cmd->right_move;
+	c.upmove = cmd->up_move;
+	Harness_MatchUsercmd( seat, &c );
+	cmd->server_time = c.serverTime;
+	cmd->angles[0] = c.angles[0];
+	cmd->angles[1] = c.angles[1];
+	cmd->angles[2] = c.angles[2];
+	cmd->buttons = c.buttons;
+	cmd->weapon = c.weapon;
+	cmd->forward_move = c.forwardmove;
+	cmd->right_move = c.rightmove;
+	cmd->up_move = c.upmove;
+}
+
+int idt3_c_sv_harness_entity_fault( const int *bots, int count ) {
+#ifdef IDT3_RUST_SERVER
+	int i;
+
+	botsInPlayCount = count < MAX_CLIENTS ? count : MAX_CLIENTS;
+	for ( i = 0; i < botsInPlayCount; i++ ) {
+		botsInPlay[i] = bots[i];
+	}
+#endif
+	if ( !On() || count <= 0 ) {
+		return -1;
+	}
+	/* C took the fault in Harness_MatchTick after tick++;
+	 * the host asks before its tick call, so the tick being
+	 * settled is hm.tick + 1. */
+	if ( hm.fault == FAULT_ENTITY && hm.tick + 1 >= hm.faultTick ) {
+		hm.fault = FAULT_NONE;
+		Com_Printf( "HARNESS_MATCH_FAULT tick=%i\n", hm.tick + 1 );
+		return bots[0];
+	}
+	return -1;
+}
+
+#ifdef IDT3_RUST_SERVER
+static void SnapshotRows( const idt3_sv_harness_tick_t *tick ) {
+	const char *sep = "";
+	int i;
+
+	fprintf( hm.out, "{\"t\":\"snap\",\"tick\":%i,\"time\":%i,\"gameMemory\":\"%016llx\","
+		"\"cgameMemory\":\"%016llx\",\"players\":[", hm.tick, tick->time,
+		(unsigned long long)tick->game_memory_hash,
+		(unsigned long long)HashGuest( hm.cgame ) );
+	for ( i = 0; i < tick->player_count; i++ ) {
+		const idt3_sv_harness_player_t *ps = &tick->players[i];
+		int j;
+
+		fprintf( hm.out, "%s{\"c\":%i,\"bot\":%i,\"state\":%i,\"ping\":%i,"
+			"\"origin\":[%.3f,%.3f,%.3f],\"velocity\":[%.3f,%.3f,%.3f],\"angles\":[%.3f,%.3f,%.3f],"
+			"\"pmType\":%i,\"pmFlags\":%i,\"ground\":%i,\"weapon\":%i,\"weaponState\":%i,\"eFlags\":%i,",
+			sep, ps->seat, ps->bot, ps->state, ps->ping,
+			ps->origin[0], ps->origin[1], ps->origin[2],
+			ps->velocity[0], ps->velocity[1], ps->velocity[2],
+			ps->angles[0], ps->angles[1], ps->angles[2],
+			ps->pm_type, ps->pm_flags, ps->ground_entity, ps->weapon,
+			ps->weapon_state, ps->e_flags );
+#define ROW( name, field ) \
+		fprintf( hm.out, "\"" name "\":[" ); \
+		for ( j = 0; j < 16; j++ ) fprintf( hm.out, j ? ",%i" : "%i", ps->field[j] ); \
+		fprintf( hm.out, "]" )
+		ROW( "stats", stats );
+		fprintf( hm.out, "," );
+		ROW( "persistant", persistant );
+		fprintf( hm.out, "," );
+		ROW( "ammo", ammo );
+		fprintf( hm.out, "," );
+		ROW( "powerups", powerups );
+#undef ROW
+		fprintf( hm.out, "}" );
+		sep = ",";
+	}
+	fprintf( hm.out, "],\"entities\":[" );
+	sep = "";
+	for ( i = 0; i < tick->entity_count; i++ ) {
+		const idt3_sv_harness_entity_t *e = &tick->entities[i];
+
+		fprintf( hm.out, "%s{\"id\":%i,\"eType\":%i,\"eFlags\":%i,\"origin\":[%.3f,%.3f,%.3f],"
+			"\"trType\":%i,\"trTime\":%i,\"trBase\":[%.3f,%.3f,%.3f],\"trDelta\":[%.3f,%.3f,%.3f],"
+			"\"other\":%i,\"model\":%i,\"event\":%i,\"weapon\":%i,\"powerups\":%i,"
+			"\"svFlags\":%i,\"contents\":%i,\"owner\":%i}",
+			sep, e->id, e->e_type, e->e_flags,
+			e->origin[0], e->origin[1], e->origin[2],
+			e->tr_type, e->tr_time,
+			e->tr_base[0], e->tr_base[1], e->tr_base[2],
+			e->tr_delta[0], e->tr_delta[1], e->tr_delta[2],
+			e->other_entity, e->model_index, e->event, e->weapon,
+			e->powerups, e->sv_flags, e->contents, e->owner );
+		sep = ",";
+	}
+	fprintf( hm.out, "]}\n" );
+}
+#endif /* IDT3_RUST_SERVER */
+
+void idt3_c_sv_harness_tick( const idt3_sv_harness_tick_t *tick ) {
+	if ( !On() ) {
+		return;
+	}
+	hm.tick++;
+	Harness_NetTick( hm.out, hm.tick );
+	fprintf( hm.out, "{\"t\":\"tick\",\"tick\":%i,\"time\":%i,\"players\":\"%016llx\",\"entities\":\"%016llx\",",
+		hm.tick, tick->time,
+		(unsigned long long)tick->players_hash,
+		(unsigned long long)tick->entities_hash );
+	PrintStream( "gameTraps", &hm.gameTraps );
+	PrintStream( "cgameTraps", &hm.cgameTraps );
+	PrintStream( "packets", &hm.packets );
+	PrintStream( "refEntities", &hm.refEntities );
+	fprintf( hm.out, "\"packetBytes\":%i,\"botRng\":%u,\"scenes\":%i,"
+		"\"viewOrg\":[%.3f,%.3f,%.3f],\"viewForward\":[%.4f,%.4f,%.4f]}\n",
+		hm.packetBytes, hm.botRng, hm.scenes,
+		hm.viewOrg[0], hm.viewOrg[1], hm.viewOrg[2],
+		hm.viewForward[0], hm.viewForward[1], hm.viewForward[2] );
+	hm.packetBytes = hm.scenes = 0;
+#ifdef IDT3_RUST_SERVER
+	if ( hm.tick % SNAP_TICKS == 0 ) {
+		SnapshotRows( tick );
+	}
+#endif
 	if ( hm.tick >= hm.ticks ) {
 		fprintf( hm.out, "{\"t\":\"summary\",\"ticks\":%i,\"cmds\":%i,\"goals\":%i,\"moves\":%i,"
 			"\"weapons\":%i,\"sounds\":%i}\n", hm.tick, hm.totals[TOTAL_CMD], hm.totals[TOTAL_GOAL],

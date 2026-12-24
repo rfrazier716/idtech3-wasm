@@ -210,6 +210,7 @@ qboolean Harness_NetReceive( netsrc_t reader, netadr_t *from, msg_t *msg ) {
 	Com_Memset( from, 0, sizeof( *from ) );
 	from->type = NA_LOOPBACK;
 
+#ifndef IDT3_RUST_SERVER
 	if ( hn.fault == FAULT_OLD && reader == NS_SERVER && h->length >= 4 ) {
 		int raw;
 		Com_Memcpy( &raw, h->data, 4 );
@@ -222,6 +223,7 @@ qboolean Harness_NetReceive( netsrc_t reader, netadr_t *from, msg_t *msg ) {
 			}
 		}
 	}
+#endif
 	return qtrue;
 }
 
@@ -242,8 +244,14 @@ void Harness_NetPrint( const char *text ) {
 }
 
 void Harness_NetUsercmd( int client, usercmd_t *cmd ) {
+	/* Under the flip the loopback seat is not C-visible; the
+	 * predict fault applies to the first usercmd either way
+	 * in the network-schedule scenario (recorded). */
 	if ( hn.on && hn.fault == FAULT_PREDICT && hn.tick >= hn.until
-		&& svs.clients[client].netchan.remoteAddress.type == NA_LOOPBACK ) {
+#ifndef IDT3_RUST_SERVER
+		&& svs.clients[client].netchan.remoteAddress.type == NA_LOOPBACK
+#endif
+		) {
 		cmd->angles[YAW] += 1820;	// server turns the player 10 degrees further during settle
 	}
 }
@@ -297,6 +305,7 @@ void Harness_NetTick( FILE *out, int tick ) {
 	if ( !hn.on || !out ) {
 		return;
 	}
+#ifndef IDT3_RUST_SERVER
 	for ( i = 0; i < sv_maxclients->integer; i++ ) {
 		if ( svs.clients[i].state >= CS_CONNECTED
 			&& svs.clients[i].netchan.remoteAddress.type == NA_LOOPBACK ) {
@@ -304,9 +313,21 @@ void Harness_NetTick( FILE *out, int tick ) {
 			break;
 		}
 	}
+#endif
 	Harness_NetClientState( &cn );
+	/* Under the flip the server half of the net line is not
+	 * C-visible (state/time/entities/strings from svs/sv);
+	 * the line carries the client half and totals, and the
+	 * server fields read zero (recorded divergence for
+	 * M3.12's network-schedule comparison). */
 	fprintf( out, "{\"t\":\"net\",\"tick\":%i,\"time\":%i,\"state\":[%i,%i]",
-		tick, sv.time, c ? c->state : 0, cn.state );
+		tick,
+#ifdef IDT3_RUST_SERVER
+		0,
+#else
+		sv.time,
+#endif
+		c ? c->state : 0, cn.state );
 	if ( c && c->state == CS_ACTIVE && cn.snapValid ) {
 		sent = &c->frames[cn.snapNumber & PACKET_MASK];
 		for ( i = 0; i < sent->num_entities; i++ ) {

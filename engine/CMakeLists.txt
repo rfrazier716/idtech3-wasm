@@ -22,6 +22,11 @@ option(BUILD_STANDALONE "Build binaries for standalone games" OFF)
 # behind renderergl2/tr_rust.c). ON builds the C renderergl2 instead: a baseline
 # for harness comparisons only (tools/build-c-renderer.sh), never the product.
 option(IDT3_C_RENDERER "Build the C renderergl2 (comparison baseline only)" OFF)
+# idtech3-wasm: the server host flip (M3.11). OFF (default) builds the C
+# server; ON drops the nine C server files and the Rust host serves
+# behind sv_rust.c's SV_* wrappers. Both servers link behind the flag
+# (plan D6); seams are true in both builds.
+option(IDT3_RUST_SERVER "Build the Rust server host (flip, M3.11)" OFF)
 
 option(USE_RENDERER_DLOPEN "Dynamically load the renderer(s)" ON)
 option(USE_OPENAL "OpenAL audio" ON)

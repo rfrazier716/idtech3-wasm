@@ -44,19 +44,37 @@ set(SYSTEM_SOURCES
     ${SYSTEM_PLATFORM_SOURCES}
 )
 
+# idtech3-wasm: the flip (M3.11). sv_rust.c (shim), sv_bot_rust.c
+# (botlib adapter) and the harness observers are always compiled;
+# under IDT3_RUST_SERVER the nine C server files leave the build
+# and the define is scoped to the kept files, never global, so
+# reference-arm extraction text never sees it.
 set(SERVER_SOURCES
-    ${SOURCE_DIR}/server/sv_bot.c
-    ${SOURCE_DIR}/server/sv_client.c
-    ${SOURCE_DIR}/server/sv_ccmds.c
-    ${SOURCE_DIR}/server/sv_game.c
+    ${SOURCE_DIR}/server/sv_rust.c
+    ${SOURCE_DIR}/server/sv_bot_rust.c
     ${SOURCE_DIR}/server/sv_harness.c # idtech3-wasm: live-match ledger for harness/checks/bot-match
     ${SOURCE_DIR}/server/sv_net_harness.c # idtech3-wasm: seeded loopback impairment for harness/checks/network-schedule
-    ${SOURCE_DIR}/server/sv_init.c
-    ${SOURCE_DIR}/server/sv_main.c
-    ${SOURCE_DIR}/server/sv_net_chan.c
-    ${SOURCE_DIR}/server/sv_snapshot.c
-    ${SOURCE_DIR}/server/sv_world.c
 )
+if(NOT IDT3_RUST_SERVER)
+    list(APPEND SERVER_SOURCES
+        ${SOURCE_DIR}/server/sv_bot.c
+        ${SOURCE_DIR}/server/sv_client.c
+        ${SOURCE_DIR}/server/sv_ccmds.c
+        ${SOURCE_DIR}/server/sv_game.c
+        ${SOURCE_DIR}/server/sv_init.c
+        ${SOURCE_DIR}/server/sv_main.c
+        ${SOURCE_DIR}/server/sv_net_chan.c
+        ${SOURCE_DIR}/server/sv_snapshot.c
+        ${SOURCE_DIR}/server/sv_world.c
+    )
+else()
+    set_source_files_properties(
+        ${SOURCE_DIR}/server/sv_rust.c
+        ${SOURCE_DIR}/server/sv_bot_rust.c
+        ${SOURCE_DIR}/server/sv_harness.c
+        ${SOURCE_DIR}/server/sv_net_harness.c
+        PROPERTIES COMPILE_DEFINITIONS IDT3_RUST_SERVER)
+endif()
 
 # idtech3-wasm: off in normal play, so small matters more than fast
 set_source_files_properties(${SOURCE_DIR}/server/sv_harness.c ${SOURCE_DIR}/server/sv_net_harness.c PROPERTIES COMPILE_OPTIONS "-Oz")

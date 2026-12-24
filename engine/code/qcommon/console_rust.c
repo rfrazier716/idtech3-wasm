@@ -24,6 +24,14 @@ static idt3_console_t *Console( void ) {
 	return console;
 }
 
+/* The console Engine for the server host shim (sv_rust.c).
+ * C-internal: both shims are C, so this is not a seam. */
+idt3_console_t *idt3_c_console_engine( void ) {
+	return Console();
+}
+
+void SV_RustOperator( void );
+
 // Prints what the last call said, then raises its error if it had one.
 static void Settle( void ) {
 	const char *text;
@@ -346,6 +354,15 @@ void Cmd_ExecuteString( const char *text ) {
 	case 1:
 		Settle();
 		function();
+		return;
+	case 4:
+		/* An operator command on the Rust server host
+		 * (M3.11): settle, then the shim builds the
+		 * externals and re-enters through resume kind 6.
+		 * Unreachable flag-off: no operator handler is
+		 * registered without the host. */
+		Settle();
+		SV_RustOperator();
 		return;
 	case 3: {
 		char name[MAX_QPATH];

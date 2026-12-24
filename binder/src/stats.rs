@@ -260,9 +260,24 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_CBUF_INSERT: usize = 227;
     pub(crate) const IDT3_RS_CBUF_NEXT: usize = 228;
     pub(crate) const IDT3_RS_CBUF_NOTE_NOW: usize = 229;
+    pub(crate) const IDT3_RS_SV_HOST_INIT: usize = 230;
+    pub(crate) const IDT3_RS_SV_HOST_SHUTDOWN: usize = 231;
+    pub(crate) const IDT3_RS_SV_HOST_FRAME: usize = 232;
+    pub(crate) const IDT3_RS_SV_HOST_FRAME_MSEC: usize = 233;
+    pub(crate) const IDT3_RS_SV_HOST_PACKET_EVENT: usize = 234;
+    pub(crate) const IDT3_RS_SV_HOST_SEND_QUEUED: usize = 235;
+    pub(crate) const IDT3_RS_SV_HOST_GAME_COMMAND: usize = 236;
+    pub(crate) const IDT3_RS_SV_HOST_SHUTDOWN_GAME_PROGS: usize = 237;
+    pub(crate) const IDT3_RS_SV_HOST_RESUME: usize = 238;
+    pub(crate) const IDT3_RS_SV_BOT_TRACE: usize = 239;
+    pub(crate) const IDT3_RS_SV_BOT_ENTITY_TRACE: usize = 240;
+    pub(crate) const IDT3_RS_SV_BOT_POINT_CONTENTS: usize = 241;
+    pub(crate) const IDT3_RS_SV_BOT_IN_PVS: usize = 242;
+    pub(crate) const IDT3_RS_SV_BOT_BSP_ENTITY_DATA: usize = 243;
+    pub(crate) const IDT3_RS_SV_BOT_MODEL_BOUNDS: usize = 244;
 }
 
-pub(crate) const SEAM_COUNT: usize = 230;
+pub(crate) const SEAM_COUNT: usize = 245;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.
