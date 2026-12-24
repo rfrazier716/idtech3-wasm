@@ -1131,6 +1131,28 @@ N frames with a fake engine, and asserts on invariants.
   scope, or carve the determinism leg out of this acceptance by name.
   Not decided here.
 - **Seams:** 56, now all unreferenced by the product.
+- **Tooling direction (Ryan, 2026-12-24; progress entry same
+  date):** snappiness instrumentation (per-session old/new
+  assignment, never mid-match; harness seed-deterministic,
+  deployed drawn at connect; synthetic/AI users first, same
+  summary schema for future human sessions; client ring buffer
+  to percentiles, one summary payload per match; server frame
+  p50/p95/p99, input-to-snapshot latency, prediction correction
+  distribution and above-tolerance rate at 1/8/32 units,
+  prediction misses, time to first snapshot; interleaved
+  flag-off/flag-on same seed, ratios with raw ms) and a replay
+  input farming tool (extract input tapes to a DB, spawn N
+  clients injecting tapes; goal is a realish human-shaped-input
+  scenario for load/feel/snappiness, not 1:1 single-player
+  matching; a demo carries only the recording client's
+  usercmds/playerstate plus snapshot entity states, so other
+  players are reconstructed approximately and labeled as such;
+  spawner composes N tapes from different replays or
+  time-shifted into one seeded match). Shaped as tooling slices
+  T1 extractor, T2 tape DB schema, T3 N-client injector, T4
+  snappiness instrumentation, landing alongside or after M3.12.
+  Recording this direction does not approve the M3.11 flip
+  verdict or an M3.12 start; both still wait on Ryan.
 
 #### M3.13 [E] Deletion and proof
 

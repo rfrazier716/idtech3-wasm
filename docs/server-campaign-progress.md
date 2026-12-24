@@ -4848,3 +4848,63 @@ both explained (the `idt3_c_sv_spell` seam name by design;
 **Next:** verdict to Ryan. M3.12 flag on and corpus (G4
 determinism decision needed before acceptance as written),
 M3.13 deletion (old seams 56 -> 0).
+
+### Ryan direction: snappiness instrumentation and replay input farming (2026-12-24)
+
+Ryan direction from main chat, Dec 24 morning CST, recorded for the
+campaign record and M3.12 shaping. This does **not** approve the
+M3.11 flip verdict or an M3.12 start; those still wait on Ryan. It
+is design/tooling direction to fold in when he gives the verdict,
+shaped below as tooling slices that can land alongside or after
+M3.12 once Ryan approves the flip.
+
+**1. Snappiness instrumentation, per-session assignment.** Old vs
+new assignment is per session, never changed mid-match. In the
+harness it is deterministic by seed; deployed it is drawn at
+connect. Synthetic/AI users first since there is no player base;
+the same summary schema serves synthetic and future human sessions
+so real players join the same comparison. Client-side ring buffer
+aggregated to percentiles, one summary payload per match, no
+per-frame traffic. Metrics: server frame time p50/p95/p99,
+input-to-snapshot latency, prediction correction magnitude
+distribution, above-tolerance correction rate at 1/8/32 game
+units, prediction miss count, time to first snapshot. Interleaved
+flag-off/flag-on runs, same seed, ratios with raw ms.
+
+**2. Replay input farming tool.** A tool that extracts a replay
+into user input streams, dumps them into a DB, and powers a
+multiplayer tool that spawns N clients and injects an input stream
+into each. The goal is explicitly **not** 1:1 matching the
+single-player game; the goal is a realish gameplay scenario with
+human-shaped inputs for load/feel/snappiness measurement. On
+Ryan's question of whether a replay carries all players' inputs or
+only what our client can see: a Q3 demo is the server-to-client
+snapshot stream for the recording client, so it carries the local
+player's usercmds/playerstate and entity states for entities in
+that client's snapshots, not other players' raw usercmds. Other
+players can only be reconstructed approximately from entity
+trajectories. So the DB stores local-player input tapes extracted
+per replay, plus optionally reconstructed pseudo-inputs for other
+visible players labeled as reconstructed, and the multiplayer
+spawner composes N tapes (different replays or time-shifted) into
+one seeded match.
+
+**Tooling slices (alongside or after M3.12, post-verdict):**
+
+- T1 extractor: replay/demo in, local-player input tape out
+  (usercmd stream with timing), plus optional reconstructed
+  pseudo-inputs for other visible players, labeled reconstructed.
+- T2 tape DB schema: stored tapes with provenance (source replay,
+  local vs reconstructed), composable by reference.
+- T3 N-client injector: spawns N clients into one seeded match,
+  each driven by a tape (different replays or time-shifted),
+  feeding the snappiness summary schema above.
+- T4 snappiness instrumentation: per-session assignment
+  (seed-deterministic in harness, drawn at connect deployed),
+  client ring buffer to percentiles, one summary payload per
+  match, interleaved flag-off/flag-on same-seed comparison with
+  ratios and raw ms.
+
+**Next:** unchanged. Verdict to Ryan on the M3.11 flip; M3.12
+flag on and corpus (G4 decision needed); M3.13 deletion. The
+tooling slices above start only once Ryan approves the flip.

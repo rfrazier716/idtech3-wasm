@@ -162,6 +162,15 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   raise step, or rate cvar corrections. Runtime gained a
   `collision` dev-dependency for the dry run's synthetic
   map (arbiter-approved shape).
+- Ryan direction (2026-12-24, progress entry same date):
+  snappiness instrumentation with per-session old/new assignment
+  (seed-deterministic in harness, drawn at connect deployed,
+  synthetic users first, one percentile summary payload per
+  match) and a replay input farming tool (demo carries only the
+  recording client's usercmds; other players reconstructed and
+  labeled; N-client injector composes tapes into one seeded
+  match). Shaped as tooling slices T1-T4 alongside/after M3.12.
+  This does not approve the M3.11 verdict or M3.12 start.
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 bot dry run + transcript, M3.9a/b operator commands, M3.10 spawn [F],
