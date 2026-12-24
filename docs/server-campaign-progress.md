@@ -4022,3 +4022,20 @@ gate edits.
 
 **Next:** the five M3.9b `[gate]` re-roots, each its
 own commit.
+
+## M3.9b gate: kicks re-rooted crates-native
+
+`kicks` re-rooted per the scaffold fault table:
+reference extraction untouched (`IDT3_C_KICKS` to the
+product arm), `faults.c`/`stub.c` deleted, `drive.rs`
+asks `operator_orders` and performs effects as the host
+does (drops logged with reason, zombie stamps after),
+`crates: ["idt3-server"]`, expires 2027-01-22. Faults
+8 -> 10, volume 4000 main / 1000 faults unchanged.
+Result: 26423 lines (10504 seats dropped, 195 not
+running), 0 differences; empty-outcome stand-in caught;
+faults 10/10 caught; PASS. The driver lookup copy's
+host-libc `atoi` needs no wrapping stand-in: generated
+numeric handles are small. Seams 56.
+
+**Next:** kicknum gate re-root.
