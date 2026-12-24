@@ -66,7 +66,108 @@ use runtime::server_host::{
 use server::Peer;
 
 use crate::console::Engine as ConsoleEngine;
-use crate::lobby::CPeer;
+
+/// An address as C hands it over (`idt3_sv_peer_t` in `server.h`).
+/// Moved here from `binder/src/lobby.rs` at M3.13: the host entries
+/// are its only remaining user.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CPeer {
+    pub(crate) kind: i32,
+    pub(crate) address: [u8; 16],
+    pub(crate) port: i32,
+    pub(crate) scope: u32,
+}
+
+impl CPeer {
+    pub(crate) fn from_parts(kind: i32, bytes: [u8; 16], port: i32, scope: u32) -> Self {
+        CPeer {
+            kind,
+            address: bytes,
+            port,
+            scope,
+        }
+    }
+
+    pub(crate) fn peer(&self) -> Peer {
+        Peer {
+            kind: u8::try_from(self.kind).unwrap_or(0),
+            address: self.address,
+            port: self.port as u16,
+            scope: self.scope,
+        }
+    }
+
+    pub(crate) fn of(peer: &Peer) -> Self {
+        CPeer {
+            kind: i32::from(peer.kind),
+            address: peer.address,
+            port: i32::from(peer.port),
+            scope: peer.scope,
+        }
+    }
+}
+
+/// `NET_ADDRSTRMAXLEN`.
+const ADDRESS_TEXT: usize = 48;
+
+/// `idt3_sv_spelled_t`: an address C read and spells. `family`:
+/// 0 other, 1 loopback, 2 IPv4, 3 IPv6.
+#[repr(C)]
+struct CSpelled {
+    family: i32,
+    bytes: [u8; 16],
+    /// `NET_AdrToString`, NUL-terminated.
+    text: [u8; ADDRESS_TEXT],
+}
+
+unsafe extern "C" {
+    /// `NET_StringToAdr(text, &adr, NA_UNSPEC)` then
+    /// `NET_AdrToString(adr)` (defined in `sv_rust.c`). Returns 0
+    /// when the text does not read. A rust-to-c seam,
+    /// `removed_by = "7.2 Client host and network channel"`;
+    /// cannot raise (`Sys_StringToSockaddr` only prints).
+    fn idt3_c_sv_spell(text: *const c_char, out: *mut CSpelled) -> i32;
+}
+
+/// The address an `idt3_sv_spelled_t` holds.
+fn address_of(c: &CSpelled) -> server::Address {
+    let family = match c.family {
+        1 => server::Family::Loopback,
+        2 => server::Family::V4,
+        3 => server::Family::V6,
+        _ => server::Family::Other,
+    };
+    server::Address {
+        family,
+        bytes: c.bytes,
+    }
+}
+
+/// The NUL-terminated text of a fixed buffer.
+fn spelling(buffer: &[u8; ADDRESS_TEXT]) -> &[u8] {
+    let end = buffer.iter().position(|&b| b == 0).unwrap_or(ADDRESS_TEXT);
+    &buffer[..end]
+}
+
+/// The resolver the ban commands are given, over
+/// [`idt3_c_sv_spell`]. Moved here from `binder/src/lobby.rs`
+/// at M3.13 with the seam declaration.
+fn spell_address(text: &[u8]) -> Option<server::lobby::Spelled> {
+    let mut c_text = Vec::with_capacity(text.len() + 1);
+    c_text.extend_from_slice(text);
+    c_text.push(0);
+    let mut spelled = CSpelled {
+        family: 0,
+        bytes: [0; 16],
+        text: [0; ADDRESS_TEXT],
+    };
+    let read = unsafe { idt3_c_sv_spell(c_text.as_ptr().cast(), &mut spelled) };
+    (read != 0).then(|| server::lobby::Spelled {
+        address: address_of(&spelled),
+        text: spelling(&spelled.text).to_vec(),
+    })
+}
 
 // ---------------------------------------------------------------------
 // Answer shape: every entry fills one of these. Texts and console
@@ -929,10 +1030,7 @@ impl Engine for CEngine {
         unsafe { idt3_c_bot_debug_polygon_delete(id) }
     }
     fn spell(&mut self, text: &[u8]) -> Option<server::lobby::Spelled> {
-        // The one declaration of the seam lives in
-        // `lobby.rs`; a second extern block here redeclared
-        // it with a distinct local struct type.
-        crate::lobby::spell(text)
+        spell_address(text)
     }
     fn classify(&mut self, peer: &Peer) -> (Vec<u8>, bool, bool) {
         let peer = CPeer::of(peer);

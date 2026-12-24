@@ -48,7 +48,6 @@ void		CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t
 
 byte		*CM_ClusterPVS (int cluster);
 qboolean	CM_InViewPVS( const vec3_t eye, const vec3_t target ); // idtech3-wasm: trap_R_inPVS
-qboolean	CM_GameSees( const vec3_t eye, const vec3_t target, qboolean doors ); // idtech3-wasm: trap_InPVS
 
 int			CM_PointLeafnum( const vec3_t p );
 

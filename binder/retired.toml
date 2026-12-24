@@ -462,3 +462,55 @@ check = "server-lifecycle"
 source = "engine/code/qcommon/cmd.c"
 slice = "8.1 Cvars, commands, console, UI host, cinematics"
 check = "server-lifecycle"
+
+# The C server host (M3.13): the Rust host in rust/runtime +
+# rust/server serves behind sv_rust.c's SV_* wrappers. The kept C
+# (sv_rust.c, sv_bot_rust.c, sv_harness.c, sv_net_harness.c) is not
+# retired. sv_rankings.c is not listed: it was never in the build or
+# the reference map (it includes a rankings SDK that is not in the
+# tree), so there is nothing to retire.
+
+[[retired]]
+source = "engine/code/server/sv_bot.c"
+slice = "7.1 Server host"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/server/sv_client.c"
+slice = "7.1 Server host"
+check = "server-lifecycle"
+
+[[retired]]
+source = "engine/code/server/sv_ccmds.c"
+slice = "7.1 Server host"
+check = "server-lifecycle"
+
+[[retired]]
+source = "engine/code/server/sv_game.c"
+slice = "7.1 Server host"
+check = "qvm-traps"
+
+[[retired]]
+source = "engine/code/server/sv_init.c"
+slice = "7.1 Server host"
+check = "server-lifecycle"
+
+[[retired]]
+source = "engine/code/server/sv_main.c"
+slice = "7.1 Server host"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/server/sv_net_chan.c"
+slice = "7.1 Server host"
+check = "network-schedule"
+
+[[retired]]
+source = "engine/code/server/sv_snapshot.c"
+slice = "7.1 Server host"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/server/sv_world.c"
+slice = "7.1 Server host"
+check = "bot-match"

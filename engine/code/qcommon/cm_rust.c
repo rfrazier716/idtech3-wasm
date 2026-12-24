@@ -281,22 +281,6 @@ qboolean CM_InViewPVS( const vec3_t eye, const vec3_t target ) {
 	return sees ? qtrue : qfalse;
 }
 
-// idtech3-wasm: the game's trap_InPVS / trap_InPVSIgnorePortals (SV_inPVS,
-// SV_inPVSIgnorePortals), answered by rust/server in one crossing.
-qboolean CM_GameSees( const vec3_t eye, const vec3_t target, qboolean doors ) {
-	int lookups = 0;
-	int no_areas = cm_noAreas ? cm_noAreas->integer : 0;
-	int sees = idt3_rs_sv_sees( EnsureWorld(), eye, target, doors, no_areas, &lookups );
-
-	if ( sees == -1 ) {
-		Com_Error( ERR_DROP, "CM_LeafCluster: bad number" );
-	} else if ( sees < 0 ) {
-		Com_Error( ERR_DROP, "area >= cm.numAreas" );
-	}
-	c_pointcontents += lookups;
-	return sees ? qtrue : qfalse;
-}
-
 int CM_PointLeafnum( const vec3_t p ) {
 	idt3_cm_effort_t eff;
 	int leaf = idt3_rs_cm_point_leaf( EnsureWorld(), p, &eff );
