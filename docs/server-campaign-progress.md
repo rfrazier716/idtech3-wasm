@@ -1745,3 +1745,72 @@ reproduced. Recorded in `docs/campaign-state.md`.
 
 **Seams:** 56 → 56. **Next:** M3.3 fill [E], after arbiter
 approval of this scaffold.
+
+### M3.3: world fill (executed, 2026-12-24)
+
+Base `f403188` (M3.3 scaffold, arbiter-approved). All scaffold
+bodies filled, no signature changed, no product wiring, no
+C/binder/gate edits, seams 56.
+
+**What moved.** `rust/server/src/world.rs`: the guest entity
+view (word reads/writes at base + number * stride + offset,
+outside the slice reads zero and writes drop, past `count`
+reads what is there), `body`/`solid_shape`/`reach` field
+composition mirroring the binder arms, and the `Server` world
+methods composing the decision modules: `clear_world` (world
+model bounds or `WorldError::NoWorldModel`), `link_entity`
+(unfile first, clearing guest `r.linked` only when filed, as
+sv_world.c:440; `link::place` + `link::home`; `s.solid`, abs
+box, areas and clusters written even when no leaf is touched;
+crowded count reported only on the filed path, past C's
+outside-world return; `linkcount` bumped and filed only when
+a leaf was touched), `unlink_entity`, `area_entities`
+(membership by the guest abs box at query time), `trace` /
+`clip_to_entity` / `point_contents` over `clip::Scene` with
+the guest view supplying the entity closures and the tally
+returned in `Probe`, `in_pvs` / `in_pvs_ignore_portals` over
+`vantage::glance`. `EntityData::footprint` filled in
+`server.rs`. `EntityData::linked` tracks the filed state
+(link/unlink maintain it; `clear_world` leaves it, per the
+arbiter ruling), which can differ from the guest flag after a
+clear-then-relink-outside sequence, exactly as C's flag can.
+
+**Tests.** The 9 scaffold acceptance tests un-ignored and
+passing as written, over a synthetic BSP (four leaves,
+clusters 0-2, areas 0-1, a wall brush, inline model 1) and a
+sentinel-filled guest array at base 64, stride 1024. Two
+fixture facts worth recording: with a map loaded every abs
+box touches some leaf, solid ones included, so the
+outside-world path is the no-map case (an entity in the solid
+leaf files with areas [-1, -1] and no clusters; pinned in the
+outside-world test); and the capsule handle (254) is rejected
+unless the map defines more submodels than it (the C quirk in
+`collision`), so the fixture pads its model lump to 255.
+
+**Dry run.** `dry_run_sector_counts` now carries the recorded
+C expectation with provenance: worktree `dist/` at `f403188`,
+smoke harness, `+map aggressor`, `+wait 600`, `+sectorlist`
+on 2026-12-24; 37 entities filed, sectors 0-30 nonzero as
+recorded, 31-63 empty; console log
+`harness/out/sectorlist-aggressor.log` on the campaign host.
+The assertion stays ignored, re-named for M3.7: the filed set
+is whatever the game QVM spawned and linked, and the dry run
+has no game until M3.7, so no honest comparison exists yet.
+No collision dev-dependency was added, since nothing in the
+test can use it before then.
+
+**Checks run:** `(cd rust && cargo test)` pass (idt3-server
+279, 0 ignored; runtime dry run 2 pass, 4 ignored, the
+sector-count test among them under its M3.7 name);
+`cargo clippy -p idt3-server -p idt3-runtime --all-targets`
+clean; `cargo fmt --check` clean;
+`check-rust-guardrails.py source` ok;
+`check-review-triggers.py --range f403188` (sv_world.c,
+sv_game.c) 1 finding: private `write_word(bytes: &mut [u8])`
+in world.rs, the guest-memory write primitive behind
+`GuestEntityMut`; no public C-shaped API, same class as the
+M2 lobby console findings. `./tools/sanity.py` full clean.
+Seams 56. No M3.3 `todo!()` left in world.rs or server.rs.
+
+**Seams:** 56 -> 56. **Next:** M3.4 scaffold [E] client
+intake.

@@ -287,13 +287,32 @@ fn dry_run_seat_lifecycle() {
 }
 
 /// M3.3 acceptance in the dry run, written against the scaffold
-/// signatures. The sector-count expectation must come from a C
-/// run of the same map (`sectorlist` in a smoke console log, plan
-/// M3.3): no such recording exists yet, so recording it is a
-/// named TODO for the fill executor, and no numbers are invented
-/// here.
+/// signatures. The sector-count expectation below was recorded
+/// from the C product on 2026-12-24: the worktree `dist/` build
+/// at campaign base `f403188` (product unchanged by the M3.3
+/// scaffold), booted through the smoke harness with
+/// `+map aggressor`, `+wait 600`, `+sectorlist`; the console
+/// log is `harness/out/sectorlist-aggressor.log` on the
+/// campaign host. 37 entities filed across sectors 0-30,
+/// sectors 31-63 empty (`SV_SectorList_f` prints all 64; the
+/// sector index itself has 31).
+///
+/// The assertion cannot run yet: the filed set is whatever the
+/// game QVM spawned and linked, and the dry run has no game
+/// until M3.7 loads the real QVM. Linking a synthetic guest
+/// array here would compare against a set the C run never had.
+/// M3.7 unblocks it: spawn aggressor through the real game,
+/// link every spawned entity from the guest array into a
+/// `collision::Space` loaded with the same map (runtime has no
+/// collision dependency yet; adding one as a dev-dependency is
+/// arbiter-approved), and assert the per-sector counts equal
+/// this recording.
+const SECTORLIST_AGGRESSOR: [usize; 31] = [
+    3, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 4, 0, 0, 6, 2, 0, 0, 0, 2, 5, 0, 1, 4, 0, 0, 3, 1, 0, 4, 0,
+];
+
 #[test]
-#[ignore = "M3.3 fill: linking and sector counts vs recorded C expectation"]
+#[ignore = "M3.7: real QVM spawn, then sector counts vs recorded C sectorlist"]
 fn dry_run_sector_counts() {
     let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
     host.server_mut().resize(0, 1024);
@@ -310,15 +329,8 @@ fn dry_run_sector_counts() {
     let mut memory = vec![0u8; layout.stride * layout.count];
     let _guest = server::GuestEntities::new(&mut memory, layout);
 
-    // TODO(M3.3 fill): load the same map the C recording came
-    // from into a `collision::Space` (runtime has no collision
-    // dependency yet; adding one as a dev-dependency for this
-    // test, or host glue that owns the borrowed world, is the
-    // fill's call to flag), `clear_world`, link every spawned
-    // entity from the guest array, and assert the per-sector
-    // counts equal the recorded `sectorlist` expectation
-    // committed with the test.
-    todo!("M3.3 fill: sector counts vs recorded C expectation")
+    assert_eq!(SECTORLIST_AGGRESSOR.iter().sum::<usize>(), 37);
+    todo!("M3.7: spawn aggressor, link spawned entities, compare sector counts")
 }
 
 #[test]

@@ -6,7 +6,7 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.3 scaffold on M3.2 fill `7147b7d`).
+  `git log -1` (M3.3 fill on M3.3 scaffold `f403188`).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
@@ -34,23 +34,23 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   (`connect_client`/`drop_client`/`enter_world`/`update_userinfo`,
   effects performed in C's order, console lines returned in
   `SeatOutcome`). Remaining `todo!()` bodies name M3.4/M3.6/M3.7/
-  M3.10. M3.3 scaffold: `rust/server/src/world.rs` (guest entity
-  view `GuestEntities`/`GuestLayout`/`EntityFields::SHARED`,
-  `Collision` probe bundle, `Server` world methods, 9 ignored
-  acceptance tests), `EntityData` full design in `server.rs`
-  (areas/clusters recorded at link, M3.6 baseline and
-  snapshot-counter placeholders), dry-run sector-count test
-  rewritten against the signatures with the C `sectorlist`
-  recording as a named fill TODO. No host glue this slice: world
-  methods are domain; the host assembles `Collision` and settles
-  tallies from M3.7.
+  M3.10. M3.3 filled: `rust/server/src/world.rs` (guest entity
+  view over the guest slice, `Server` world methods composing
+  `sectors`/`link`/`clip`/`vantage`, 9 acceptance tests
+  passing), `EntityData::footprint` in `server.rs`. Dry-run
+  sector counts: C `sectorlist` expectation recorded
+  2026-12-24 (aggressor, 37 filed, sectors 0-30) and committed
+  in `rust/runtime/tests/server_host.rs`; the assertion stays
+  ignored until M3.7 spawns through the real QVM. No host glue
+  yet: the host assembles `Collision` and settles tallies from
+  M3.7.
 - Open design finding (M3.1b): `Engine::fs_write` has no
   open-for-write service in the architecture list; where a write
   handle comes from is undecided until M3.7/M3.9b. Also
   `send_queued`'s engine ask (packet-delay queue ownership) is
   M3.4/M3.11.
-- Next: **M3.3 fill** [E] world: linking, sectors, traces, PVS,
-  after arbiter approval of the M3.3 scaffold.
+- Next: **M3.4 scaffold** [E] client intake: netchan wrapper,
+  messages, moves, reliable commands, gamestate.
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 remaining traps, M3.9a/b operator commands, M3.10 spawn [F],

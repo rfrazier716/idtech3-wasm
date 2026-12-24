@@ -424,7 +424,12 @@ impl EntityData {
     /// (`sight::Footprint`). M3.6 is the caller; the conversion
     /// is named here so the two cluster lists cannot drift.
     pub fn footprint(&self) -> crate::sight::Footprint {
-        todo!("M3.3: EntityData::footprint")
+        crate::sight::Footprint {
+            areas: self.areas,
+            clusters: self.clusters,
+            cluster_count: self.cluster_count,
+            last_cluster: self.last_cluster,
+        }
     }
 }
 
