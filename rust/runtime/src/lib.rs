@@ -6,6 +6,7 @@
 extern crate alloc;
 
 pub mod buffer;
+pub mod client_host;
 pub mod commands;
 pub mod console;
 pub mod cvars;
@@ -19,6 +20,7 @@ pub mod tokens;
 pub use netcode::transport;
 
 pub use buffer::Reading;
+pub use client_host::ClientHost;
 pub use commands::{Builtin, Handler};
 pub use console::{Console, Outcome};
 pub use cvars::{Cvars, GuestCopy, Range, flag};

@@ -1,0 +1,13 @@
+[package]
+name = "idt3-client"
+version = "0.0.0"
+description = "Client domain state: session, snapshots, configstrings, downloads, demo, browser, input"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "client"
+
+[dependencies]
+netcode = { package = "idt3-netcode", path = "../netcode" }

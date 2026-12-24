@@ -387,3 +387,33 @@ Punch-list disposition:
 
 Arbiter verdict: M5.3 accepted after punch-list records and volume
 floors. Next is M5.4 client-host scaffold.
+
+### M5.4 Client-host scaffold (2026-12-24)
+
+Arbiter scaffold landed: `rust/client` domain crate (`no_std`,
+`forbid(unsafe_code)`, netcode-only dependency until abi/formats are
+actually used), `runtime::ClientHost` composition root with cgame
+guest, retained-service, input-service, and raising-request shapes,
+expected flip crossings with later owners, fake transport/cgame/
+services in `rust/runtime/tests/client_host.rs`, and ignored
+acceptance tests naming M6.1 through M6.6. No product wiring and no C
+changes. Crossing delta none: 310 seams, 97 retired.
+
+Retained-service owners are in the scaffold signatures: UI/console/
+cinematic 8.1, voice 8.3, AVI 8.4, renderer/audio/platform Phase 9.
+Server-browser state is owned by `rust/client`; retained UI reads it
+through `ClientHost::browser_entries`, with endpoint identity and
+spelling from transport facts. Cbot injection enters through
+`ClientCore::inject_usercmd`, never through a second transport.
+
+Interface defects named before fill: none blocking. `abi`/`formats`
+are sanctioned client dependencies but intentionally not declared
+until a body uses them, so clippy stays warning-free.
+
+Checks run: cargo test for `idt3-client` and `idt3-runtime` pass,
+clippy on both crates with `-D warnings` pass, guardrails source pass
+(15 crates, 35 edges, client in no_std and unsafe-forbidden lists),
+sanity --quick clean, binder cargo check for wasm32-unknown-unknown
+pass. Native binder check fails on pre-existing wasm32 layout
+assertions and is not the binder check shape. Next: M5 audit, then
+M6.1 executor fill.
