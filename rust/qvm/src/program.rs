@@ -17,6 +17,14 @@ pub struct Program {
 }
 
 impl Program {
+    /// No instructions: the unloaded module's program.
+    pub fn empty() -> Self {
+        Program {
+            words: Vec::new(),
+            starts: Vec::new(),
+        }
+    }
+
     /// Decodes and verifies `count` instructions of a module's code segment.
     /// What follows them is padding.
     pub fn load(code: &[u8], count: u32) -> Result<Self, LoadError> {

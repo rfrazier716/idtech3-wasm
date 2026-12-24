@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Download requests check: the product's SV_WriteDownloadToClient, which asks rust/server
-(server::judge_download and download_words, through binder/src/download.rs), against
-the reference body kept under IDT3_C_DOWNLOADS in sv_client.c.
+"""Download requests check: the first download round for a name a
+client asked for, settled through server::Server's download round
+(drive.rs, a generated Cargo package over rust/server and
+rust/netcode, never the binder), against the reference
+SV_WriteDownloadToClient kept under IDT3_C_DOWNLOADS in sv_client.c.
 
-Extracts both bodies from sv_client.c, builds driver.c around each with emcc, runs the
-same generated first calls of a download through both (names on and off a referenced list
-read like a console line, id and Team Arena paks, every sv_allowDownload switch, pure or not,
-files that exist or not, more than 1024 names) and compares the answer, the console and the
-state left in the client. --negative-test also shows a library that does nothing and each
-fault (faults.c) is caught.
+The C reference (driver.c) generates the requests (referenced and
+unreferenced pk3s, id and Team Arena paks, downloads disabled, pure
+and not, names cut at the path limit, a referenced list past the
+token limit), runs the first write through the reference body,
+prints the return, the client fields and the console/message log,
+and writes the stream the Rust arm reads. Both arms print the same
+text, byte for byte.
+
+--negative-test also runs a domain that does nothing and each fault
+(drive.rs) is caught.
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -20,55 +27,76 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 SOURCE = ROOT / "engine" / "code" / "server" / "sv_client.c"
-FAULTS = range(1, 9)
 FAULT_CASES = 1500
 REFERENCE_START = "#ifdef IDT3_C_DOWNLOADS"
 PRODUCT_START = "#else // idtech3-wasm: whether a download is served"
+STUB = 1000
 
 
 def environment():
-    """PATH with emcc and cargo; the gate does not source emsdk for checks."""
-    extra = [Path.home() / ".cargo" / "bin"]
-    for emsdk in (Path.home() / ".emsdk", Path.home() / "workspace" / "emsdk"):
-        extra += [emsdk, emsdk / "upstream" / "emscripten"]
+    """PATH with cargo; the gate does not source emsdk for checks."""
     env = dict(os.environ)
-    env["PATH"] = os.pathsep.join([*map(str, extra), env["PATH"]])
+    env["PATH"] = os.pathsep.join([str(Path.home() / ".cargo" / "bin"), env["PATH"]])
     return env
 
 
-def bodies(out: Path) -> tuple[Path, Path]:
-    """The reference and product SV_WriteDownloadToClient, each in its own file."""
+def reference_body(out: Path) -> Path:
+    """The reference SV_WriteDownloadToClient, extracted exactly as
+    before the re-root: from the IDT3_C_DOWNLOADS guard to the
+    product arm."""
     text = SOURCE.read_text()
     start = text.index(REFERENCE_START)
     middle = text.index(PRODUCT_START, start)
-    end = text.rindex("\n#endif", middle, text.index("SV_SendQueuedMessages", middle)) + 1
-    reference, product = out / "reference.c", out / "product.c"
+    reference = out / "reference.c"
     reference.write_text(text[text.index("\n", start) + 1:middle])
-    product.write_text(text[text.index("\n", middle) + 1:end])
-    return reference, product
+    return reference
 
 
-def build(out: Path, name: str, body: Path, sources, env, flags=()) -> Path:
-    module = out / f"{name}.js"
+def build_c(out: Path, body: Path, env) -> list:
+    binary = out / "c"
     subprocess.run(
-        ["emcc", "-O2", "-DNDEBUG", "-w", f'-DIMPL="{body}"',
-         str(HERE / "driver.c"), *map(str, sources), *flags,
-         "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
-         "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
+        ["cc", "-O2", "-DNDEBUG", "-w", f'-DIMPL="{body}"',
+         str(HERE / "driver.c"), "-o", str(binary)],
         env=env, check=True)
-    return module
+    return [str(binary)]
 
 
-def run(module: Path, cases: int, fault=0) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(cases)],
-                       capture_output=True, text=True)
-    if r.returncode or not r.stdout.endswith("done\n"):
-        raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
-    return r.stdout.splitlines()
+def build_rust(out: Path, env) -> list:
+    """A generated Cargo package over rust/server and rust/netcode
+    (material-parse pattern), never the binder."""
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+server = {{ package = "idt3-server", path = "{ROOT / 'rust' / 'server'}" }}
+netcode = {{ package = "idt3-netcode", path = "{ROOT / 'rust' / 'netcode'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet", "--manifest-path",
+                    str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return [str(package / "target" / "release" / "drive")]
+
+
+def run(program: list, args: list[str]) -> list[str]:
+    r = subprocess.run([*program, *args], capture_output=True)
+    text = r.stdout.decode("latin-1")
+    if r.returncode or not text.endswith("done\n"):
+        raise SystemExit(f"{program[0]} {args} failed:\n{text[-800:]}{r.stderr.decode('latin-1')[-2000:]}")
+    return text.splitlines()
 
 
 def differences(expected: list[str], got: list[str]) -> list[str]:
-    found = [f"{a}  !=  {b}" for a, b in zip(expected, got) if a != b]
+    found = [f"{a[:120]}  !=  {b[:120]}" for a, b in zip(expected, got) if a != b]
     if len(expected) != len(got):
         found.append(f"{len(expected)} lines != {len(got)} lines")
     return found
@@ -88,35 +116,40 @@ def main() -> int:
     args = ap.parse_args()
     out, env = args.out.resolve(), environment()
     out.mkdir(parents=True, exist_ok=True)
+    stream = out / "download-requests.stream"
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    reference, product = bodies(out)
-    with ThreadPoolExecutor(3) as pool:
-        c = pool.submit(build, out, "c", reference, [], env)
-        rust = pool.submit(build, out, "rust", product,
-                           [HERE / "faults.c", out / "rust" / "libidt3_binder.a"],
-                           env, ["-Wl,--wrap=idt3_rs_sv_download_judge", "-Wl,--wrap=idt3_rs_sv_download_words"])
-        stub = pool.submit(build, out, "stub", product, [HERE / "stub.c"], env)
-        c, rust, stub = c.result(), rust.result(), stub.result()
+    body = reference_body(out)
+    with ThreadPoolExecutor(2) as pool:
+        c = pool.submit(build_c, out, body, env)
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
 
-        expected, got = pool.map(lambda module: run(module, args.cases), (c, rust))
-        found = differences(expected, got)
-        print(f"{len(expected) - 1} lines ({outcomes(expected)}), {len(found)} differences")
-        for line in found[:10]:
-            print("  ", line)
-        ok = not found
+    expected = run(c, [str(stream), str(args.cases)])
+    got = run(rust, [str(stream)])
+    found = differences(expected, got)
+    print(f"{args.cases} requests ({outcomes(expected)}), {len(found)} differences")
+    for line in found[:10]:
+        print("  ", line)
+    ok = not found
 
-        if args.negative_test:
-            reference_lines = run(c, FAULT_CASES)
-            nothing = run(stub, FAULT_CASES)
-            caught = bool(differences(reference_lines, nothing))
-            ok &= caught
-            print("negative test, library that does nothing:", "caught" if caught else "MISSED")
-            results = pool.map(lambda fault: run(rust, FAULT_CASES, fault), FAULTS)
-            missed = [f for f, r in zip(FAULTS, results) if not differences(reference_lines, r)]
-            print(f"negative test, faults: {len(FAULTS) - len(missed)} of {len(FAULTS)} caught"
-                  + (f", missed {missed}" if missed else ""))
-            ok &= not missed
+    if args.negative_test:
+        fault_stream = out / "download-requests-faults.stream"
+        reference_lines = run(c, [str(fault_stream), str(FAULT_CASES)])
+        faults = int(subprocess.run([*rust, "--faults"], capture_output=True,
+                                     check=True).stdout)
+        nothing = run(rust, [str(fault_stream), str(STUB)])
+        caught = bool(differences(reference_lines, nothing))
+        ok &= caught
+        print("negative test, domain that does nothing:", "caught" if caught else "MISSED")
+        with ThreadPoolExecutor(4) as pool:
+            spoiled = list(pool.map(
+                lambda f: differences(reference_lines,
+                                      run(rust, [str(fault_stream), str(f)])),
+                range(1, faults + 1)))
+        missed = [f for f, found in enumerate(spoiled, 1) if not found]
+        print(f"negative test, faults: {faults - len(missed)} of {faults} caught"
+              + (f", missed {missed}" if missed else ""))
+        ok &= not missed
     print("DOWNLOAD REQUESTS CHECK:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

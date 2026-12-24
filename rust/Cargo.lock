@@ -56,11 +56,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "idt3-runtime"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-collision",
+ "idt3-formats",
+ "idt3-netcode",
+ "idt3-qvm",
+ "idt3-server",
+ "idt3-vfs",
+]
+
+[[package]]
 name = "idt3-server"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
  "idt3-collision",
+ "idt3-formats",
  "idt3-netcode",
 ]
 

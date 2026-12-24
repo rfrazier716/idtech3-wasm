@@ -1075,10 +1075,15 @@ corpus comes before declaring further slices complete.
 
 **7.1 Server host** (order 7)
 
-- [ ] A deterministic bot match gives matching state on every tick,
-      including tick order and reentrancy.
-- [ ] Covers entity linking, area queries, and snapshot selection
-      (visibility and rate).
+- [x] A deterministic bot match gives matching state on every tick,
+      including tick order and reentrancy. (M3.12 corpus S1-S6 pass
+      against the locked goldens with the Rust host serving; M3.13
+      deleted the C server and the 56 decision-helper seams, seams
+      366 -> 310, retired 88 -> 97.)
+- [x] Covers entity linking, area queries, and snapshot selection
+      (visibility and rate). (Same corpus and bot-match ledger
+      evidence; `rust/server` world/sectors/clip/vantage own the
+      answers, the binder modules are deleted.)
 
 **7.2 Client host and network channel** (order 8)
 

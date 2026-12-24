@@ -1,11 +1,12 @@
 /*
  * Status table: what the server console prints for the operator's status command
- * (SV_Status_f). Built once around the reference body (the IDT3_C_STATUS body of
- * sv_ccmds.c) and once around the product's, which asks rust/server through
- * idt3_rs_sv_status_head and idt3_rs_sv_status_line. check.py extracts both bodies;
- * IMPL names the one to include. Every printed byte has to be equal.
+ * (SV_Status_f). Built around the reference body (the IDT3_C_STATUS body of
+ * sv_ccmds.c, extracted by check.py; IMPL names it). It generates the server
+ * states from a fixed seed, prints the reference console, and writes each case
+ * to the stream the Rust arm (drive.rs, over rust/server's operator
+ * composition) reads. Every printed byte has to be equal.
  *
- * usage: driver FAULT CASES
+ * usage: driver STREAM CASES
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,7 +36,6 @@ static struct { client_t *clients; } svs = { clients };
 static struct { int integer; char *string; } running, maxclients, mapname,
 	*com_sv_running = &running, *sv_maxclients = &maxclients, *sv_mapname = &mapname;
 
-int hostFault;
 static char log_[65536];
 
 static void Com_Printf( const char *fmt, ... ) {
@@ -86,14 +86,23 @@ static void make_name( char *name, size_t size ) {
 	}
 }
 
+static void write_hex( FILE *stream, const char *text ) {
+	const unsigned char *s = (const unsigned char *)text;
+	if ( !*s ) {
+		fputs( "-", stream );
+		return;
+	}
+	for ( ; *s; s++ ) fprintf( stream, "%02x", *s );
+}
+
 int main( int argc, char **argv ) {
 	static const char *addresses[] = { "bot", "loopback", "10.0.0.1:27960", "192.168.100.200:65535",
 		"[::1]:27960", "[fe80:1234:5678:9abc:def0:1234:5678:9abc]:27960",
 		"[1234:5678:9abc:def0:1234:5678:9abc:def0]:2796", "1.2.3.4:5", "" };
 	static const char *maps[] = { "oa_dm1", "aggressor", "", "a_very_long_map_name_for_the_table" };
 	int cases, c, i;
+	FILE *stream = fopen( argv[1], "w" );
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 	cases = argc > 2 ? atoi( argv[2] ) : 2000;
 	for ( c = 0; c < cases; c++ ) {
 		running.integer = !chance( 5 );
@@ -109,10 +118,23 @@ int main( int argc, char **argv ) {
 			strcpy( cl->netchan.remoteAddress.text, pick( addresses, 9 ) );
 			players[i].persistant[PERS_SCORE] = number();
 		}
+		fprintf( stream, "case %d %d ", running.integer, maxclients.integer );
+		write_hex( stream, mapname.string );
+		fputc( '\n', stream );
+		for ( i = 0; i < MAX_CLIENTS; i++ ) {
+			client_t *cl = &clients[i];
+			fprintf( stream, "seat %d %d %d %d ", (int)cl->state, cl->ping, cl->rate,
+				players[i].persistant[PERS_SCORE] );
+			write_hex( stream, cl->name );
+			fputc( ' ', stream );
+			write_hex( stream, cl->netchan.remoteAddress.text );
+			fputc( '\n', stream );
+		}
 		log_[0] = 0;
 		SV_Status_f();
 		printf( "%d:\n%s", c, log_ );
 	}
+	fclose( stream );
 	printf( "done\n" );
 	return 0;
 }

@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Seat lookup check: the product's SV_GetPlayerByHandle and SV_GetPlayerByNum, which ask
-rust/server (server::by_handle and by_number, through binder/src/seats.rs), against the
-reference bodies kept under IDT3_C_SEATS in sv_ccmds.c.
+"""Seat lookup check: which player an operator means, asked of
+server::Server::player_by_handle and player_by_number (drive.rs, a generated
+Cargo package over rust/server, never the binder), against the reference
+SV_GetPlayerByHandle and SV_GetPlayerByNum kept under IDT3_C_SEATS in
+sv_ccmds.c.
 
-Extracts both functions from sv_ccmds.c and Q_CleanStr, Q_IsColorString and Q_stricmpn from
-q_shared.c; builds driver.c around them twice (with and without -DIDT3_C_SEATS) and runs the
-same generated seatings and arguments through both: names with color codes, case, unprintable
-bytes, numbers that wrap, the empty string, the server not running. The console and the chosen
-seat are compared byte for byte. --negative-test also shows a library that does nothing and
-each fault (faults.c) is caught.
-"""
+The C reference (driver.c) generates the seatings and arguments (names with
+color codes, case, unprintable bytes, numbers that wrap, the empty string,
+the server not running), runs them through the reference bodies, prints the
+console and the chosen seat, and writes the stream the Rust arm reads. Both
+arms print the same text, byte for byte.
+
+--negative-test also runs a domain that does nothing and each fault
+(drive.rs) is caught."""
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -20,22 +24,20 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 SERVER = ROOT / "engine" / "code" / "server"
-FAULTS = range(1, 10)
 FAULT_CASES = 150
+STUB = 1000
 
 
 def environment():
-    """PATH with emcc and cargo; the gate does not source emsdk for checks."""
-    extra = [Path.home() / ".cargo" / "bin"]
-    for emsdk in (Path.home() / ".emsdk", Path.home() / "workspace" / "emsdk"):
-        extra += [emsdk, emsdk / "upstream" / "emscripten"]
+    """PATH with cargo; the gate does not source emsdk for checks."""
     env = dict(os.environ)
-    env["PATH"] = os.pathsep.join([*map(str, extra), env["PATH"]])
+    env["PATH"] = os.pathsep.join([str(Path.home() / ".cargo" / "bin"), env["PATH"]])
     return env
 
 
 def regions(out: Path) -> dict[str, Path]:
-    """The C regions the driver includes, each in its own file."""
+    """The C regions the driver includes, extracted exactly as before
+    the re-root, each in its own file."""
     ccmds = (SERVER / "sv_ccmds.c").read_text()
     start = ccmds.index("static client_t *SV_GetPlayerByHandle")
     end = ccmds.index("//=====", ccmds.index("static client_t *SV_GetPlayerByNum"))
@@ -52,29 +54,50 @@ def regions(out: Path) -> dict[str, Path]:
     return paths
 
 
-def build(out: Path, name: str, parts, sources, env, flags=()) -> Path:
-    module = out / f"{name}.js"
-    defines = [f'-D{k}="{v}"' for k, v in parts.items()]
-    defines.append(f'-DSEATS_H="{SERVER / "sv_seats.h"}"')
+def build_c(out: Path, env, flags) -> list:
+    binary = out / "c"
     subprocess.run(
-        ["emcc", "-O2", "-DNDEBUG", "-w", *defines,
-         str(HERE / "driver.c"), *map(str, sources), *flags,
-         "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
-         "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
+        ["cc", "-O2", "-DNDEBUG", "-w", *flags,
+         str(HERE / "driver.c"), "-o", str(binary)],
         env=env, check=True)
-    return module
+    return [str(binary)]
 
 
-def run(module: Path, cases: int, fault=0) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(cases)],
-                       capture_output=True, text=True)
-    if r.returncode or not r.stdout.endswith("done\n"):
-        raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
-    return r.stdout.splitlines()
+def build_rust(out: Path, env) -> list:
+    """A generated Cargo package over rust/server (material-parse
+    pattern), never the binder."""
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+server = {{ package = "idt3-server", path = "{ROOT / 'rust' / 'server'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet", "--manifest-path",
+                    str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return [str(package / "target" / "release" / "drive")]
+
+
+def run(program: list, args: list[str]) -> list[str]:
+    r = subprocess.run([*program, *args], capture_output=True)
+    text = r.stdout.decode("latin-1")
+    if r.returncode or not text.endswith("done\n"):
+        raise SystemExit(f"{program[0]} {args} failed:\n{text[-800:]}{r.stderr.decode('latin-1')[-2000:]}")
+    return text.splitlines()
 
 
 def differences(expected: list[str], got: list[str]) -> list[str]:
-    found = [f"{a}  !=  {b}" for a, b in zip(expected, got) if a != b]
+    found = [f"{a[:120]}  !=  {b[:120]}" for a, b in zip(expected, got) if a != b]
     if len(expected) != len(got):
         found.append(f"{len(expected)} lines != {len(got)} lines")
     return found
@@ -82,7 +105,8 @@ def differences(expected: list[str], got: list[str]) -> list[str]:
 
 def outcomes(lines: list[str]) -> str:
     count = lambda text: sum(text in line for line in lines)
-    return (f"{sum(l.startswith(('0.', '1.')) is False and ' handle ' in l and not l.endswith(': -1') for l in lines)} handles found, "
+    found = sum(" handle " in l and not l.endswith(": -1") for l in lines)
+    return (f"{found} handles found, "
             f"{count('is not on the server')} not found, {count('Bad slot number')} not numbers, "
             f"{count('Bad client slot')} out of range, {count('is not active')} empty seats")
 
@@ -95,35 +119,43 @@ def main() -> int:
     args = ap.parse_args()
     out, env = args.out.resolve(), environment()
     out.mkdir(parents=True, exist_ok=True)
+    stream = out / "seat-lookup.stream"
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    parts = {k: str(v) for k, v in regions(out).items()}
-    with ThreadPoolExecutor(3) as pool:
-        c = pool.submit(build, out, "c", parts, [], env, ["-DIDT3_C_SEATS"])
-        wraps = [f"-Wl,--wrap=idt3_rs_sv_player_{n}" for n in ("handle", "number")]
-        rust = pool.submit(build, out, "rust", parts,
-                           [HERE / "faults.c", out / "rust" / "libidt3_binder.a"], env, wraps)
-        stub = pool.submit(build, out, "stub", parts, [HERE / "stub.c"], env)
-        c, rust, stub = c.result(), rust.result(), stub.result()
+    parts = regions(out)
+    c_flags = [f'-D{k}="{v}"' for k, v in parts.items()]
+    c_flags.append(f'-DSEATS_H="{SERVER / "sv_seats.h"}"')
+    c_flags.append("-DIDT3_C_SEATS")
+    with ThreadPoolExecutor(2) as pool:
+        c = pool.submit(build_c, out, env, c_flags)
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
 
-        expected, got = pool.map(lambda module: run(module, args.cases), (c, rust))
-        found = differences(expected, got)
-        print(f"{len(expected) - 1} lines ({outcomes(expected)}), {len(found)} differences")
-        for line in found[:10]:
-            print("  ", line)
-        ok = not found
+    expected = run(c, [str(stream), str(args.cases)])
+    got = run(rust, [str(stream)])
+    found = differences(expected, got)
+    print(f"{len(expected) - 1} lines ({outcomes(expected)}), {len(found)} differences")
+    for line in found[:10]:
+        print("  ", line)
+    ok = not found
 
-        if args.negative_test:
-            reference_lines = run(c, FAULT_CASES)
-            nothing = run(stub, FAULT_CASES)
-            caught = bool(differences(reference_lines, nothing))
-            ok &= caught
-            print("negative test, library that does nothing:", "caught" if caught else "MISSED")
-            results = pool.map(lambda fault: run(rust, FAULT_CASES, fault), FAULTS)
-            missed = [f for f, r in zip(FAULTS, results) if not differences(reference_lines, r)]
-            print(f"negative test, faults: {len(FAULTS) - len(missed)} of {len(FAULTS)} caught"
-                  + (f", missed {missed}" if missed else ""))
-            ok &= not missed
+    if args.negative_test:
+        fault_stream = out / "seat-lookup-faults.stream"
+        reference_lines = run(c, [str(fault_stream), str(FAULT_CASES)])
+        faults = int(subprocess.run([*rust, "--faults"], capture_output=True,
+                                     check=True).stdout)
+        nothing = run(rust, [str(fault_stream), str(STUB)])
+        caught = bool(differences(reference_lines, nothing))
+        ok &= caught
+        print("negative test, domain that does nothing:", "caught" if caught else "MISSED")
+        with ThreadPoolExecutor(4) as pool:
+            spoiled = list(pool.map(
+                lambda f: differences(reference_lines,
+                                      run(rust, [str(fault_stream), str(f)])),
+                range(1, faults + 1)))
+        missed = [f for f, found in enumerate(spoiled, 1) if not found]
+        print(f"negative test, faults: {faults - len(missed)} of {faults} caught"
+              + (f", missed {missed}" if missed else ""))
+        ok &= not missed
     print("SEAT LOOKUP CHECK:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

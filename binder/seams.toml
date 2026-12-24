@@ -160,6 +160,7 @@ pointers = [
     { name = "to", owner = "C caller", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-06-30"  # MSG_ReadDeltaUsercmdKey lost its last product caller when the C server retired (M3.13); the Rust host reads usercmds itself. Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_msg_write_entity"
@@ -706,6 +707,7 @@ pointers = [
     { name = "error", owner = "C caller", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-06-30"  # CM_ModelBounds lost its last product caller when the C server retired (M3.13). Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_cm_entity_string"
@@ -826,6 +828,7 @@ pointers = [
     { name = "error", owner = "C caller", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-06-30"  # CM_AdjustAreaPortalState lost its last product caller when the C server retired (M3.13). Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_cm_areas_connected"
@@ -837,6 +840,7 @@ pointers = [
     { name = "error", owner = "C caller", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-06-30"  # CM_AreasConnected lost its last product caller when the C server retired (M3.13). Retire or re-link by then.
 
 [[seam]]
 symbol = "idt3_rs_cm_write_area_bits"
@@ -1348,816 +1352,17 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# Cannot raise: Sys_StringToSockaddr only prints on failure (plan S3), so no longjmp crosses Rust.
 [[seam]]
-symbol = "idt3_rs_sv_chooser_new"
+symbol = "idt3_c_sv_spell"
 kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_snapshot.c (SV_BuildClientSnapshot, once)"]
-pointers = [{ name = "return", owner = "Rust, Box held by C", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_choose"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_snapshot.c (SV_BuildClientSnapshot)"]
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (spell_address)"]
 pointers = [
-  { name = "world", owner = "Rust, handle held by cm_rust.c", lifetime = "process" },
-  { name = "chooser", owner = "Rust, handle held by sv_snapshot.c", lifetime = "process" },
-  { name = "eye", owner = "C, stack", lifetime = "call" },
-  { name = "candidates", owner = "C, static buffer", lifetime = "call" },
-  { name = "numbers", owner = "C, stack buffer", lifetime = "call" },
-  { name = "mask", owner = "C, clientSnapshot_t areabits", lifetime = "call" },
-  { name = "area_bytes", owner = "C, clientSnapshot_t", lifetime = "call" },
-  { name = "point_lookups", owner = "C, stack", lifetime = "call" },
+  { name = "text", owner = "Rust, NUL-terminated copy of one address argument", lifetime = "call" },
+  { name = "out", owner = "Rust, stack CSpelled", lifetime = "call" },
 ]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_turn"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_snapshot.c (SV_SendClientMessages)"]
-pointers = [{ name = "turn", owner = "C, stack", lifetime = "call" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_wait"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_RateMsec)"]
-pointers = [{ name = "line", owner = "C, stack", lifetime = "call" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_sectors_clear"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_world.c (SV_ClearWorld)"]
-pointers = [
-  { name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" },
-  { name = "world", owner = "C, stack", lifetime = "call; 6 floats read" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_sectors_file"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_world.c (SV_LinkEntity)"]
-pointers = [
-  { name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" },
-  { name = "bounds", owner = "game QVM memory (entityShared_t absmin, absmax)", lifetime = "call; 6 floats read" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_sectors_unfile"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_world.c (SV_LinkEntity, SV_UnlinkEntity)"]
-pointers = [{ name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_sectors_count"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_world.c (SV_SectorList_f)"]
-pointers = [{ name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_sectors_find"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_world.c (SV_AreaEntities)"]
-pointers = [
-  { name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" },
-  { name = "query", owner = "C, stack", lifetime = "call; 6 floats read" },
-  { name = "entities", owner = "game QVM memory (sv.gentities, base and stride from SV_LocateGameData)", lifetime = "call; abs box of each filed entity read" },
-  { name = "list", owner = "C caller (trap_EntitiesInBox buffer in game memory, or engine stack)", lifetime = "call; up to limit ints written" },
-  { name = "overflows", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_trace"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_world.c (SV_Trace)"]
-pointers = [
-  { name = "world", owner = "Rust, handle held by cm_rust.c", lifetime = "process" },
-  { name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" },
-  { name = "ents", owner = "C, stack (layout of sv.gentities)", lifetime = "call" },
-  { name = "ents.base", owner = "game QVM memory (sv.gentities, base and stride from SV_LocateGameData)", lifetime = "call; fields of filed entities and the pass entity read" },
-  { name = "rules", owner = "C, stack", lifetime = "call" },
-  { name = "start, mins, maxs, end", owner = "C caller (game QVM memory for trap_Trace, or engine stack)", lifetime = "call; 3 floats each read" },
-  { name = "out", owner = "C caller (game QVM memory for trap_Trace, or engine stack)", lifetime = "call; one trace_t written" },
-  { name = "effort, error, overflows", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_contact"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_world.c (SV_ClipToEntity)"]
-pointers = [
-  { name = "world", owner = "Rust, handle held by cm_rust.c", lifetime = "process" },
-  { name = "ents", owner = "C, stack (layout of sv.gentities)", lifetime = "call" },
-  { name = "ents.base", owner = "game QVM memory (sv.gentities)", lifetime = "call; fields of one entity read" },
-  { name = "rules", owner = "C, stack", lifetime = "call" },
-  { name = "start, mins, maxs, end", owner = "C caller (bot import, engine stack)", lifetime = "call; 3 floats each read" },
-  { name = "out", owner = "C caller", lifetime = "call; one trace_t written" },
-  { name = "effort, error", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_contents"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_world.c (SV_PointContents)"]
-pointers = [
-  { name = "world", owner = "Rust, handle held by cm_rust.c", lifetime = "process" },
-  { name = "index", owner = "Rust, handle held by sv_world.c", lifetime = "process" },
-  { name = "ents", owner = "C, stack (layout of sv.gentities)", lifetime = "call" },
-  { name = "ents.base", owner = "game QVM memory (sv.gentities)", lifetime = "call; fields of filed entities read" },
-  { name = "point", owner = "C caller (game QVM memory for trap_PointContents, or engine stack)", lifetime = "call; 3 floats read" },
-  { name = "effort, error, overflows", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_link"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_world.c (SV_LinkEntity)"]
-pointers = [
-  { name = "world", owner = "Rust, handle held by cm_rust.c", lifetime = "process" },
-  { name = "body", owner = "C, stack (copies of the entity's size, contents, origin, angles)", lifetime = "call" },
-  { name = "out", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_sees"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/cm_rust.c (CM_GameSees, for SV_inPVS and SV_inPVSIgnorePortals in sv_game.c)"]
-pointers = [
-  { name = "world", owner = "Rust, handle held by cm_rust.c", lifetime = "process" },
-  { name = "eye", owner = "C or game VM memory (VMA), three floats", lifetime = "call" },
-  { name = "target", owner = "C or game VM memory (VMA), three floats", lifetime = "call" },
-  { name = "lookups", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_report"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_snapshot.c (SV_WriteSnapshotToClient)"]
-pointers = [
-  { name = "msg", owner = "C, stack msg_t and its buffer in SV_SendClientSnapshot", lifetime = "call" },
-  { name = "report", owner = "C, stack", lifetime = "call" },
-  { name = "report.areas", owner = "C, clientSnapshot_t areabits", lifetime = "call" },
-  { name = "report.ring", owner = "C, svs.snapshotEntities", lifetime = "call" },
-  { name = "report.baselines", owner = "C, sv.svEntities baselines, read with a stride", lifetime = "call" },
-  { name = "report.now.ps", owner = "C, clientSnapshot_t", lifetime = "call" },
-  { name = "report.acknowledgedFrame.ps", owner = "C, clientSnapshot_t", lifetime = "call" },
-  { name = "bad_number", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_cs_new"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_init.c (SV_Board, once)"]
-pointers = [{ name = "return", owner = "Rust, Box held by sv_init.c", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_cs_wipe"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_init.c (SV_ClearServer)"]
-pointers = [{ name = "board", owner = "Rust, handle held by sv_init.c", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_cs_seat"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_init.c (SV_SeatConfigstrings, for SV_DirectConnect in sv_client.c)"]
-pointers = [{ name = "board", owner = "Rust, handle held by sv_init.c", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_cs_post"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_init.c (SV_SetConfigstring)"]
-pointers = [
-  { name = "board", owner = "Rust, handle held by sv_init.c", lifetime = "process" },
-  { name = "text", owner = "C caller or game QVM memory (trap_SetConfigstring)", lifetime = "call; read up to its terminator" },
-  { name = "readers", owner = "C, stack", lifetime = "call" },
-  { name = "tell", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_cs_read"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_init.c (SV_GetConfigstring, SV_Configstring for the gamestate in sv_client.c and sv_net_harness.c)"]
-pointers = [
-  { name = "board", owner = "Rust, handle held by sv_init.c", lifetime = "process" },
-  { name = "buf", owner = "C caller (game QVM memory for trap_GetConfigstring, or a zone buffer in sv_init.c)", lifetime = "call; up to size bytes written" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_cs_settle"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_init.c (SV_UpdateConfigstrings)"]
-pointers = [
-  { name = "board", owner = "Rust, handle held by sv_init.c", lifetime = "process" },
-  { name = "due", owner = "C, stack", lifetime = "call; up to MAX_CONFIGSTRINGS ints written" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_cs_notice"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_init.c (SV_SendConfigstring)"]
-pointers = [
-  { name = "board", owner = "Rust, handle held by sv_init.c", lifetime = "process" },
-  { name = "buf", owner = "C, stack", lifetime = "call; up to size bytes written" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ping"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_CalcPings)"]
-pointers = [{ name = "rounds", owner = "C, the client's frames copied to the stack", lifetime = "call" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_silence"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_CheckTimeouts)"]
-pointers = [
-  { name = "last_heard", owner = "C, client_t.lastPacketTime", lifetime = "call" },
-  { name = "strikes", owner = "C, client_t.timeoutCount", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_flood"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SVC_RateLimit)"]
-pointers = [
-  { name = "last_time", owner = "C, leakyBucket_t.lastTime", lifetime = "call" },
-  { name = "held", owner = "C, leakyBucket_t.burst", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_packet"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_ExecuteClientMessage)"]
-pointers = [
-  { name = "packet", owner = "C, stack idt3_sv_packet_t", lifetime = "call" },
-  { name = "packet.last_command", owner = "C, client_t.lastClientCommandString", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_command"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_ClientCommand)"]
-pointers = [
-  { name = "quiet_until", owner = "C, client_t.nextReliableTime", lifetime = "call" },
-  { name = "reported", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_move_count"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_UserMove)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_move_gate"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_UserMove)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_move_due"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_UserMove)"]
-pointers = [
-  { name = "times", owner = "C, stack int[MAX_PACKET_USERCMDS]", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_tick"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_Frame)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_spend"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_Frame)"]
-pointers = [{ name = "banked", owner = "C, server_t.timeResidual", lifetime = "call" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_hold"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_Frame)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_tick_wait"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_FrameMsec, from Com_Frame)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_userinfo"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_UserinfoChanged)"]
-pointers = [
-  { name = "userinfo", owner = "C, client_t.userinfo", lifetime = "call" },
-  { name = "address", owner = "C, NET_AdrToString static buffer or literal", lifetime = "call" },
-  { name = "line", owner = "C, stack idt3_sv_userline_t", lifetime = "call" },
-  { name = "name", owner = "C, client_t.name", lifetime = "call" },
-  { name = "out", owner = "C, stack idt3_sv_settings_t", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_outbox_new"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_Outbox)"]
-pointers = [{ name = "returned outbox", owner = "Rust; C keeps it opaque in a static", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_outbox_clear"
-kind = "seam"
-direction = "c-to-rust"
-callers = [
-  "engine/code/server/sv_client.c (SV_DirectConnect)",
-  "engine/code/server/sv_init.c (SV_Startup, SV_ChangeMaxClients)",
-]
-pointers = [{ name = "outbox", owner = "Rust", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_outbox_post"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_AddServerCommand)"]
-pointers = [
-  { name = "outbox", owner = "Rust", lifetime = "process" },
-  { name = "sequence", owner = "C, client_t.reliableSequence", lifetime = "call" },
-  { name = "text", owner = "C, SV_SendServerCommand's message buffer", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_outbox_read"
-kind = "seam"
-direction = "c-to-rust"
-callers = [
-  "engine/code/server/sv_main.c (SV_ReliableCommand, from SV_AddServerCommand, SV_UpdateServerCommandsToClient, SV_UserMove, SV_Netchan_Decode)",
-  "engine/code/server/sv_bot.c (SV_BotGetConsoleMessage)",
-]
-pointers = [
-  { name = "outbox", owner = "Rust", lifetime = "process" },
-  { name = "buf", owner = "C stack, or the bot's guest buffer", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenges_new"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_Challenges)"]
-pointers = [{ name = "returned book", owner = "Rust; C keeps it opaque in a static", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenges_clear"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_init.c (SV_Shutdown)"]
-pointers = [{ name = "book", owner = "Rust", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenge_issue"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_GetChallenge)"]
-pointers = [
-  { name = "book", owner = "Rust", lifetime = "process" },
-  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
-  { name = "number", owner = "C, stack", lifetime = "call" },
-  { name = "waiting_since", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenge_answered"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_GetChallenge)"]
-pointers = [{ name = "book", owner = "Rust", lifetime = "process" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenge_admit"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_DirectConnect)"]
-pointers = [
-  { name = "book", owner = "Rust", lifetime = "process" },
-  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
-  { name = "entry", owner = "C, stack", lifetime = "call" },
-  { name = "ping", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenge_authorized"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_AuthorizeIpPacket)"]
-pointers = [
-  { name = "book", owner = "Rust", lifetime = "process" },
-  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
-  { name = "theirs", owner = "C, stack", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_challenge_forget"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_DropClient)"]
-pointers = [
-  { name = "book", owner = "Rust", lifetime = "process" },
-  { name = "peer", owner = "C, stack idt3_sv_peer_t", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_browser_info"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SVC_Info)"]
-pointers = [
-  { name = "challenge", owner = "C, Cmd_Argv static buffer", lifetime = "call" },
-  { name = "facts", owner = "C, stack idt3_sv_facts_t with cvar strings", lifetime = "call" },
-  { name = "seats", owner = "C, stack idt3_sv_sitter_t array naming client_t.name", lifetime = "call" },
-  { name = "out", owner = "C, static browserAnswer", lifetime = "call" },
-  { name = "notes", owner = "C, static browserNotes", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_browser_status"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SVC_Status)"]
-pointers = [
-  { name = "challenge", owner = "C, Cmd_Argv static buffer", lifetime = "call" },
-  { name = "serverinfo", owner = "C, Cvar_InfoString static buffer", lifetime = "call" },
-  { name = "seats", owner = "C, stack idt3_sv_sitter_t array naming client_t.name", lifetime = "call" },
-  { name = "out", owner = "C, static browserAnswer", lifetime = "call" },
-  { name = "notes", owner = "C, static browserNotes", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_purity"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_VerifyPaks_f)"]
-pointers = [
-  { name = "words", owner = "C, stack array of Cmd_Argv static buffers", lifetime = "call" },
-  { name = "loaded", owner = "C, FS_LoadedPakPureChecksums static buffer", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_download_judge"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_WriteDownloadToClient)"]
-pointers = [
-  { name = "name", owner = "C, client_t.downloadName", lifetime = "call" },
-  { name = "referenced", owner = "C, FS_ReferencedPakNames static buffer", lifetime = "call" },
-  { name = "game_dir", owner = "C, BASEGAME literal", lifetime = "call" },
-  { name = "mission_dir", owner = "C, BASETA literal, or null", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_download_words"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_WriteDownloadToClient)"]
-pointers = [
-  { name = "name", owner = "C, client_t.downloadName", lifetime = "call" },
-  { name = "console", owner = "C caller's frame", lifetime = "call" },
-  { name = "message", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_status_head"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_Status_f)"]
-pointers = [
-  { name = "map", owner = "C, sv_mapname cvar string", lifetime = "call" },
-  { name = "out", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_status_line"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_Status_f)"]
-pointers = [
-  { name = "name", owner = "C, client_t.name", lifetime = "call" },
-  { name = "address", owner = "C, NET_AdrToString static buffer", lifetime = "call" },
-  { name = "out", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_is_banned"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_IsBanned)"]
-pointers = [
-  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_judge"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_AddBanToList)"]
-pointers = [
-  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
-  { name = "gone", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_lift"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_DelBanFromList)"]
-pointers = [
-  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
-  { name = "gone", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_nth"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_DelBanFromList)"]
-pointers = [
-  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_player_handle"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_GetPlayerByHandle)"]
-pointers = [
-  { name = "handle", owner = "C, Cmd_Argv(1)", lifetime = "call" },
-  { name = "names", owner = "C, static copy of client_t.name per seat", lifetime = "call" },
-  { name = "used", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_player_number"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_GetPlayerByNum)"]
-pointers = [
-  { name = "text", owner = "C, Cmd_Argv(1)", lifetime = "call" },
-  { name = "used", owner = "C caller's frame", lifetime = "call" },
-  { name = "idnum", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_flood_book_new"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_FloodBook)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_flood_address"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SVC_RateLimitAddress)"]
-pointers = [
-  { name = "book", owner = "Rust, idt3_rs_sv_flood_book_new (held by SV_FloodBook for the process)", lifetime = "process" },
-  { name = "ip", owner = "C caller's frame, netadr_t.ip", lifetime = "call" },
-  { name = "ip6", owner = "C caller's frame, netadr_t.ip6", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_rcon_new"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_RemoteConsole)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_route"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_PacketEvent)"]
-pointers = [
-  { name = "data", owner = "C, the received message buffer (maxsize bytes)", lifetime = "call" },
-  { name = "from", owner = "C caller's frame", lifetime = "call" },
-  { name = "seats", owner = "C, SV_PacketEvent static buffer", lifetime = "call" },
-  { name = "complaints, new_port, squeezed", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_question"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SV_ConnectionlessPacket)"]
-pointers = [{ name = "word", owner = "C, Cmd_Argv buffer", lifetime = "call" }]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_rcon"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_main.c (SVC_RemoteCommand)"]
-pointers = [
-  { name = "console", owner = "Rust, idt3_rs_sv_rcon_new (held by SV_RemoteConsole for the process)", lifetime = "process" },
-  { name = "line", owner = "C, Cmd_Cmd buffer", lifetime = "call" },
-  { name = "offered", owner = "C, Cmd_Argv buffer", lifetime = "call" },
-  { name = "password", owner = "C, sv_rconPassword cvar string", lifetime = "call" },
-  { name = "command", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_console_line"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_ConSay_f, SV_ConTell_f, SV_ConSayto_f)"]
-pointers = [
-  { name = "words", owner = "C, Cmd_Args buffer", lifetime = "call" },
-  { name = "out", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_sayto_seat"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_ConSayto_f)"]
-pointers = [
-  { name = "name", owner = "C caller's frame", lifetime = "call" },
-  { name = "names", owner = "C caller's frame, copy of the client names", lifetime = "call" },
-  { name = "used", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_kick"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_Kick_f, SV_KickAll_f, SV_KickBots_f, SV_KickNum_f, SV_Ban_f, SV_BanNum_f)"]
-pointers = [
-  { name = "handle", owner = "C, Cmd_Argv buffer", lifetime = "call" },
-  { name = "names", owner = "C caller's frame, copy of the client names", lifetime = "call" },
-  { name = "links", owner = "C caller's frame", lifetime = "call" },
-  { name = "drop", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_file_read"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_RehashBans_f)"]
-pointers = [
-  { name = "text", owner = "C, Z_Malloc buffer of the ban file", lifetime = "call" },
-  { name = "out", owner = "C, static line table", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_file_subnet"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_RehashBans_f)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_file_line"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_WriteBans)"]
-pointers = [
-  { name = "address", owner = "C, NET_AdrToString static buffer", lifetime = "call" },
-  { name = "out", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_listing"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_ListBans_f)"]
-pointers = [
-  { name = "kinds, subnets, addresses", owner = "C, SV_ListBans_f static buffers", lifetime = "call" },
-  { name = "out", owner = "C, SV_ListBans_f static buffer", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_map_order"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_Map_f)"]
-pointers = [
-  { name = "command", owner = "C, Cmd_Argv buffer", lifetime = "call" },
-  { name = "gametype", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_map_restart"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_MapRestartOrder)"]
-pointers = [
-  { name = "delay_arg", owner = "C, Cmd_Argv buffer", lifetime = "call" },
-  { name = "restart_time", owner = "C caller's frame", lifetime = "call" },
-  { name = "delay", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
+removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_info_line"
@@ -3170,5 +2375,893 @@ symbol = "__multi3"
 kind = "contract"
 direction = "rust-to-c"
 callers = ["rust/render through binder/src/renderer.rs (128-bit products)"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+# The console: cvars, commands and the command buffer (rust/runtime) through
+# binder/src/console.rs, called by engine/code/qcommon/console_rust.c, which keeps
+# the Cvar_*/Cmd_*/Cbuf_* names. They exist because C engine code still reads cvars
+# and runs commands; each goes with its last C caller (client host 7.2, the rest
+# of C at 9). Rust calls nothing back: output and errors are returned values.
+
+[[seam]]
+symbol = "idt3_rs_console_new"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned console", owner = "Rust; C keeps it opaque in console_rust.c", lifetime = "the process" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_console_output"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned text", owner = "Rust", lifetime = "the next console call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_console_fault"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "kind", owner = "C caller's frame", lifetime = "call" },
+    { name = "returned text", owner = "Rust", lifetime = "the next console call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_init"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_get"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name, value", owner = "C caller", lifetime = "call" },
+    { name = "returned cvar_t", owner = "Rust; a mirror record engine code reads and writes", lifetime = "the process" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_set"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name, value", owner = "C caller", lifetime = "call" },
+    { name = "returned cvar_t", owner = "Rust; a mirror record engine code reads and writes", lifetime = "the process" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_set_safe"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name, value", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_find"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+    { name = "returned cvar_t", owner = "Rust; a mirror record engine code reads and writes", lifetime = "the process" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_register"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "guest", owner = "C, a vmCvar_t in guest memory", lifetime = "call" },
+    { name = "name, value", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_update"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "guest", owner = "C, a vmCvar_t in guest memory", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_reset_cheats"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_check_range"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "cvar", owner = "Rust, one of its mirror records", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_describe"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "cvar", owner = "Rust, one of its mirror records", lifetime = "call" },
+    { name = "description", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_restart"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_info"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned info string", owner = "Rust, a fixed buffer", lifetime = "the next call of the same kind" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_archive"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned text", owner = "Rust", lifetime = "the next call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_name"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned name", owner = "Rust", lifetime = "the next name call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cvar_modified_flags"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned flags", owner = "Rust; engine code reads and clears bits (cvar_modifiedFlags)", lifetime = "the process" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_init"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_add"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_set_completion"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_remove"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_remove_guest"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_completion"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "name", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_name"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned name", owner = "Rust", lifetime = "the next name call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_tokenize"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "line", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_argc"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_argv"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned word", owner = "Rust, the fixed words buffer; engine code may write into it", lifetime = "the next tokenize" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_args"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned text", owner = "Rust, a fixed buffer", lifetime = "the next call of the same kind" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_line"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "returned line", owner = "Rust, a fixed buffer", lifetime = "the next call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_sanitize"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = []
+removed_by = "9 Emscripten removal"
+unlinked_until = "2027-06-30"  # the console sanitize call lost its last product caller when the C server retired (M3.13). Retire or re-link by then.
+
+[[seam]]
+symbol = "idt3_rs_cmd_execute"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "line", owner = "C caller", lifetime = "call" },
+    { name = "function, file, quiet", owner = "C caller's frame", lifetime = "call" },
+    { name = "file (returned)", owner = "Rust, a fixed buffer", lifetime = "the next execute" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cmd_exec_file"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "file, contents", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cbuf_add"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "text", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cbuf_insert"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "text", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cbuf_next"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "reading", owner = "C caller's frame (one Cbuf_Execute)", lifetime = "call" },
+    { name = "returned line", owner = "Rust, a fixed buffer", lifetime = "the next call" },
+]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_cbuf_note_now"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/console_rust.c"]
+pointers = [
+    { name = "text", owner = "C caller", lifetime = "call" },
+]
+removed_by = "9 Emscripten removal"
+
+# The server host flip (M3.11): 42 crossings from the scaffold
+# audit. Host entries c-to-rust; engine services, botlib
+# adapter calls and harness observers rust-to-c under their
+# cannot-raise preconditions or capture rules
+# (docs/architecture.md, Server host); botlib world callbacks
+# c-to-rust over the boxed view valid for one adapter call.
+
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
+[[seam]]
+symbol = "idt3_rs_sv_host_init"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_rust.c (the shim) (SV_Init)"]
+pointers = [
+    { name = "e", owner = "C, the console Engine (console_rust.c)", lifetime = "process" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+    { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
+    { name = "facts", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
+[[seam]]
+symbol = "idt3_rs_sv_host_shutdown"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_rust.c (the shim) (SV_Shutdown)"]
+pointers = [
+    { name = "e", owner = "C, the console Engine (console_rust.c)", lifetime = "process" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+    { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
+    { name = "facts", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
+[[seam]]
+symbol = "idt3_rs_sv_host_frame"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_rust.c (the shim) (SV_Frame)"]
+pointers = [
+    { name = "e", owner = "C, the console Engine (console_rust.c)", lifetime = "process" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+    { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
+    { name = "external", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
+[[seam]]
+symbol = "idt3_rs_sv_host_frame_msec"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_rust.c (the shim) (SV_FrameMsec)"]
+pointers = [
+    { name = "e", owner = "C, the console Engine (console_rust.c)", lifetime = "process" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+    { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
+[[seam]]
+symbol = "idt3_rs_sv_host_packet_event"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_rust.c (the shim) (SV_PacketEvent)"]
+pointers = [
+    { name = "e", owner = "C, the console Engine (console_rust.c)", lifetime = "process" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+    { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
+    { name = "from", owner = "C caller's frame", lifetime = "call" },
+    { name = "packet", owner = "C, the datagram buffer", lifetime = "call" },
+    { name = "external", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
+[[seam]]
+symbol = "idt3_rs_sv_host_send_queued"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_rust.c (the shim) (SV_SendQueuedPackets)"]
+pointers = [
+    { name = "e", owner = "C, the console Engine (console_rust.c)", lifetime = "process" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+    { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
+[[seam]]
+symbol = "idt3_rs_sv_host_game_command"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_rust.c (the shim) (SV_GameCommand)"]
+pointers = [
+    { name = "e", owner = "C, the console Engine (console_rust.c)", lifetime = "process" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+    { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
+[[seam]]
+symbol = "idt3_rs_sv_host_shutdown_game_progs"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_rust.c (the shim) (SV_ShutdownGameProgs)"]
+pointers = [
+    { name = "e", owner = "C, the console Engine (console_rust.c)", lifetime = "process" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+    { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
+[[seam]]
+symbol = "idt3_rs_sv_host_resume"
+kind = "contract"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_rust.c (the shim) (the request/resume loop)"]
+pointers = [
+    { name = "e", owner = "C, the console Engine (console_rust.c)", lifetime = "process" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+    { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
+    { name = "result", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_milliseconds"
+kind = "contract"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_send_packet"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "peer", owner = "Rust caller's frame", lifetime = "call" },
+    { name = "packet", owner = "Rust", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_netchan_setup"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "peer", owner = "Rust caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_netchan_transmit"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "message", owner = "Rust", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_netchan_transmit_next_fragment"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "size", owner = "Rust caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_netchan_process"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "packet", owner = "Rust", lifetime = "call" },
+    { name = "message", owner = "Rust buffer the shim copies into", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_fs_open_read"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "name", owner = "Rust", lifetime = "call" },
+    { name = "length", owner = "Rust caller's frame", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_fs_read"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "buffer", owner = "Rust", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_fs_write"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "bytes", owner = "Rust", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_fs_open_write"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "name", owner = "Rust", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_fs_seek"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = []
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_fs_file_list"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "path", owner = "Rust", lifetime = "call" },
+    { name = "extension", owner = "Rust", lifetime = "call" },
+    { name = "arena", owner = "Rust buffer the shim copies into", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_fs_close"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = []
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_fs_checksums"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "returned text", owner = "C, FS static storage", lifetime = "the next FS call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
+[[seam]]
+symbol = "idt3_c_sv_classify"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "peer", owner = "Rust caller's frame", lifetime = "call" },
+    { name = "text", owner = "Rust buffer the shim copies into", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
+[[seam]]
+symbol = "idt3_c_bot_trap"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "world", owner = "Rust, boxed view for the adapter call", lifetime = "call" },
+    { name = "returned answer", owner = "C, adapter-static storage", lifetime = "the next adapter call" },
+    { name = "args", owner = "Rust caller's frame", lifetime = "call" },
+    { name = "guest", owner = "Rust, the game allocation", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
+[[seam]]
+symbol = "idt3_c_bot_setup"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "world", owner = "Rust, boxed view for the adapter call", lifetime = "call" },
+    { name = "returned answer", owner = "C, adapter-static storage", lifetime = "the next adapter call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
+[[seam]]
+symbol = "idt3_c_bot_shutdown"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "world", owner = "Rust, boxed view for the adapter call", lifetime = "call" },
+    { name = "returned answer", owner = "C, adapter-static storage", lifetime = "the next adapter call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
+[[seam]]
+symbol = "idt3_c_bot_load_map"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "world", owner = "Rust, boxed view for the adapter call", lifetime = "call" },
+    { name = "returned answer", owner = "C, adapter-static storage", lifetime = "the next adapter call" },
+    { name = "name", owner = "Rust", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
+[[seam]]
+symbol = "idt3_c_bot_debug_polygon_create"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "points", owner = "Rust", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
+[[seam]]
+symbol = "idt3_c_bot_debug_polygon_delete"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = []
+removed_by = "8.2 Bots"
+
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
+[[seam]]
+symbol = "idt3_rs_sv_bot_trace"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
+pointers = [
+    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
+    { name = "start/mins/maxs/end", owner = "C, botlib frames", lifetime = "call" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
+[[seam]]
+symbol = "idt3_rs_sv_bot_entity_trace"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
+pointers = [
+    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
+    { name = "start/mins/maxs/end", owner = "C, botlib frames", lifetime = "call" },
+    { name = "out", owner = "C caller's frame", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
+[[seam]]
+symbol = "idt3_rs_sv_bot_point_contents"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
+pointers = [
+    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
+[[seam]]
+symbol = "idt3_rs_sv_bot_in_pvs"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
+pointers = [
+    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
+[[seam]]
+symbol = "idt3_rs_sv_bot_bsp_entity_data"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
+pointers = [
+    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
+    { name = "buffer", owner = "C, adapter-static storage", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
+[[seam]]
+symbol = "idt3_rs_sv_bot_model_bounds"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
+pointers = [
+    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
+]
+removed_by = "8.2 Bots"
+
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
+[[seam]]
+symbol = "idt3_c_sv_harness_tick"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "tick", owner = "Rust caller's frame", lifetime = "call" },
+    { name = "players/entities", owner = "Rust", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
+[[seam]]
+symbol = "idt3_c_sv_harness_game_trap"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "args", owner = "Rust caller's frame", lifetime = "call" },
+    { name = "guest", owner = "Rust, the game allocation", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
+[[seam]]
+symbol = "idt3_c_sv_harness_usercmd"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "cmd", owner = "Rust caller's frame, mutated in place", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
+[[seam]]
+symbol = "idt3_c_bot_spoil_goal"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = []
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
+[[seam]]
+symbol = "idt3_c_sv_harness_entity_fault"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "bots", owner = "Rust", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
+[[seam]]
+symbol = "idt3_c_sv_transcript"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = [
+    { name = "args", owner = "Rust caller's frame", lifetime = "call" },
+    { name = "guest", owner = "Rust, the game allocation", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"
+
+# cannot-raise: platform math (musl), pure function of its arguments.
+[[seam]]
+symbol = "atan2"
+kind = "contract"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (trap facts)"]
 pointers = []
 removed_by = "9 Emscripten removal"

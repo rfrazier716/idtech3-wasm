@@ -45,6 +45,14 @@ impl Writer<'_> {
                 self.overflowed = !self.put_compressed(value, count);
                 if !self.overflowed {
                     self.size = self.bit / 8 + 1;
+                    // A bitstream ending byte-aligned counts one byte
+                    // no write touched; it must not go out as whatever
+                    // the caller's buffer held.
+                    if self.bit.is_multiple_of(8)
+                        && let Some(trailing) = self.data.get_mut(self.size - 1)
+                    {
+                        *trailing = 0;
+                    }
                 }
             }
         }

@@ -1,10 +1,11 @@
 /*
  * Kicks: which seats the operator's kick, kickall and kickbots drop (SV_Kick_f, SV_KickAll_f,
- * SV_KickBots_f). Built once around the reference bodies (IDT3_C_KICKS in sv_ccmds.c) and once
- * around the product's, which ask rust/server through idt3_rs_sv_kick. check.py extracts both;
- * IMPL names the one to include. The console and the clients dropped, in order, have to be equal.
+ * SV_KickBots_f). Built around the reference bodies (IDT3_C_KICKS in sv_ccmds.c, extracted by
+ * check.py; IMPL names the file). Generates the rooms and commands, runs them through the
+ * reference, prints the console and the clients dropped in order, and writes the stream the
+ * Rust arm (drive.rs, server::Server::operator_orders) reads. Both arms print the same text.
  *
- * usage: driver FAULT CASES
+ * usage: driver STREAM CASES
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +27,6 @@ static struct { client_t *clients; int time; } svs = { clients, 777 };
 static struct { int integer; } running, maxclients,
 	*com_sv_running = &running, *sv_maxclients = &maxclients;
 
-int hostFault;
 static char log_[262144];
 static int argc_;
 static char argv1[64];
@@ -142,10 +142,22 @@ static void ask_for( char *dest, const char *name ) {
 	strcpy( dest, plain );
 }
 
-int main( int argc, char **argv ) {
-	int cases, c, i;
+static void write_hex( FILE *stream, const char *text ) {
+	const unsigned char *p = (const unsigned char *)text;
+	if ( !*p ) {
+		fprintf( stream, " -" );
+		return;
+	}
+	fprintf( stream, " " );
+	for ( ; *p; p++ ) fprintf( stream, "%02x", *p );
+}
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
+int main( int argc, char **argv ) {
+	int cases, c, i, command;
+	FILE *stream;
+
+	stream = fopen( argv[1], "w" );
+	if ( !stream ) return 1;
 	cases = argc > 2 ? atoi( argv[2] ) : 2000;
 	for ( c = 0; c < cases; c++ ) {
 		running.integer = !chance( 5 );
@@ -167,9 +179,18 @@ int main( int argc, char **argv ) {
 		} else {
 			make_name( argv1, sizeof( argv1 ) );
 		}
+		command = (int)( next32() % 3 );
+		fprintf( stream, "case %d %d %d %d", running.integer, maxclients.integer, argc_, command );
+		write_hex( stream, argv1 );
+		fprintf( stream, "\n" );
+		for ( i = 0; i < MAX_CLIENTS; i++ ) {
+			fprintf( stream, "seat %d %d", clients[i].state, (int)clients[i].netchan.remoteAddress.type );
+			write_hex( stream, clients[i].name );
+			fprintf( stream, "\n" );
+		}
 		for ( i = 0; i < MAX_CLIENTS; i++ ) clients[i].lastPacketTime = 0;
 		log_[0] = 0;
-		switch ( next32() % 3 ) {
+		switch ( command ) {
 		case 0: SV_Kick_f(); break;
 		case 1: SV_KickAll_f(); break;
 		default: SV_KickBots_f(); break;
@@ -177,6 +198,7 @@ int main( int argc, char **argv ) {
 		for ( i = 0; i < MAX_CLIENTS; i++ ) if ( clients[i].lastPacketTime ) Com_Printf( "zombie %d %d\n", i, clients[i].lastPacketTime );
 		printf( "%d:\n%s", c, log_ );
 	}
+	fclose( stream );
 	printf( "done\n" );
 	return 0;
 }

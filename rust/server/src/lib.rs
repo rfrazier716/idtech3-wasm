@@ -28,11 +28,14 @@
 //! and the ban file (how the ban list is saved and read back)
 //! and seat lookup (which player an operator's handle or number names)
 //! and console chat (what the operator's say, tell and sayto put in front of players)
+//! and operator commands (status, info, dumpuser, chat, sectorlist, heartbeat, killserver)
 //! and kicks (which seats the operator's kick, kickall and kickbots drop)
 //! and map orders (what map, devmap, spmap and spdevmap ask for besides the level)
 //! and map restarts (whether map_restart waits, restarts in place or respawns)
 //! and packet routing (which seat a datagram belongs to, which question a
-//! connectionless one asks).
+//! connectionless one asks) and the connectionless lobby (what a
+//! connectionless datagram is answered with, through one owner of the flood,
+//! outbound, challenge and rcon state).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -46,12 +49,16 @@ mod clip;
 mod console;
 mod download;
 mod flood;
+mod frame;
 mod intake;
 mod kicks;
+mod lifecycle;
 mod link;
 mod listing;
 mod liveness;
+pub mod lobby;
 mod moves;
+mod operator;
 mod orders;
 mod outbox;
 mod pacing;
@@ -62,10 +69,14 @@ mod route;
 mod schedule;
 mod seats;
 mod sectors;
+mod server;
 mod settings;
 mod sight;
 mod status;
+mod ucmds;
 mod vantage;
+mod wire;
+mod world;
 
 pub use console::{Address as Chat, LINE as CHAT_LINE, console_line, sayto_seat};
 pub use kicks::{Kick, Kicked, Link, Seat as KickSeat, kick};
@@ -103,12 +114,18 @@ pub use listing::{
     Answer, CHALLENGE_LIMIT, Facts, ROSTER_ROOM, Sitter, answer_getinfo, answer_getstatus,
 };
 pub use liveness::{NO_PING, Occupant, PATIENCE, Round, Seat, Silence, Verdict, ping};
+pub use lobby::Lobby;
 
 pub use moves::{Gate, MOST_MOVES, Standing as Mover, count_is_believable, due};
 
 pub use status::{
     ADDRESS_COLUMN, NAME_COLUMN, PING_SHOWN, Presence, Sitting, status_head, status_line,
     visible_letters,
+};
+
+pub use operator::{
+    OperatorEffect, OperatorFacts, OperatorOutcome, OrderEffect, OrderFacts, OrderOutcome,
+    PlayerLookup, map_file_name,
 };
 
 pub use orders::{
@@ -148,3 +165,39 @@ pub use sight::{
 };
 
 pub use vantage::{Blind, Doors, Glance, glance};
+
+pub use frame::{
+    AREA_BYTES, BuiltSnapshot, ComposedSnapshot, FinishPlan, FrameAction, FrameEffect, FrameFacts,
+    FramePlan, HeartbeatFacts, MAX_SNAPSHOT_ENTITIES, RateFacts, RateWait, SeatTurn, SendPlan,
+    SnapshotFacts, SnapshotFault, SnapshotWorld, TimeoutOutcome,
+};
+
+pub use server::{
+    ConnectFacts, ConnectOutcome, ConnectStep, DOWNLOAD_BLOCK_SIZE, DOWNLOAD_PATH_LIMIT,
+    DOWNLOAD_WINDOW, DownloadBlock, DropStep, EntityData, EntityRing, GameVerdict, SeatDownload,
+    SeatEffect, SeatOccupant, SeatPurity, SeatReliable, SeatSettings, SeatSlot, SeatSnapshot,
+    SeatState, SeatTiming, SeatVoice, Server, ServerClocks, SnapshotFrame, SnapshotRing,
+    UserinfoFacts, UserinfoOutcome, VOICE_DATA_LIMIT, VOICE_QUEUE, VOICE_SEATS, VoicePacket,
+};
+
+pub use lifecycle::BoundMaxClients;
+pub use ucmds::{DownloadOpen, DownloadWrite, UcmdStep};
+
+/// The usercmd type seats and intake carry (`usercmd_t`),
+/// re-exported so the host names it without a new crate edge.
+pub use abi::UserCmd;
+
+pub use wire::{
+    CommandItem, DECODE_START, ENCODE_START, Gamestate, IntakeFacts, ItemStep, MAX_MESSAGE,
+    MessageCursor, MessageStep, MoveStep, NextTransmit, Outgoing, PostStep, QueuedMessage,
+    SeatNetchan, TransmitStep, VOICE_DIRECT, VOICE_SPATIAL, clc, svc,
+};
+
+pub use world::{
+    Collision, EntityFields, GuestEntities, GuestEntity, GuestEntityMut, GuestLayout, LinkReport,
+    PlayerLayout, Probe, SVF_CAPSULE, WorldError,
+};
+
+/// The collision world snapshot choice borrows, re-exported
+/// so the host names it without a new crate edge.
+pub use collision::Space;

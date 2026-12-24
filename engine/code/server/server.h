@@ -335,10 +335,12 @@ struct leakyBucket_s {
 	leakyBucket_t *prev, *next;
 };
 
+#ifdef IDT3_C_FLOOD // idtech3-wasm: reference only; the buckets are rust/server's (server::Lobby)
 extern leakyBucket_t outboundLeakyBucket;
 
 qboolean SVC_RateLimit( leakyBucket_t *bucket, int burst, int period );
 qboolean SVC_RateLimitAddress( netadr_t from, int burst, int period );
+#endif
 
 void SV_FinalMessage (char *message);
 void QDECL SV_SendServerCommand( client_t *cl, const char *fmt, ...) Q_PRINTF_FUNC(2, 3);
@@ -377,9 +379,13 @@ void SV_SpawnServer( char *server, qboolean killBots );
 //
 void SV_GetChallenge(netadr_t from);
 
+#ifdef IDT3_C_CHALLENGES // idtech3-wasm: reference only
 void SV_DirectConnect( netadr_t from );
+#else // idtech3-wasm: the lobby judged the connect (server::Lobby::packet); this continues it
+void SV_DirectConnect( netadr_t from, const char *userinfo, int qport, int challenge, qboolean compat );
+#endif
 
-#ifndef STANDALONE
+#if !defined(STANDALONE) && defined(IDT3_C_CHALLENGES) // idtech3-wasm: reference only
 void SV_AuthorizeIpPacket( netadr_t from );
 #endif
 
@@ -407,16 +413,10 @@ void SV_Heartbeat_f( void );
 // sv_snapshot.c
 //
 void SV_AddServerCommand( client_t *client, const char *cmd );
-#ifndef IDT3_C_OUTBOX
-// idtech3-wasm: the reliable command texts are rust/server's (server::Outbox, binder/src/outbox.rs)
-void *SV_Outbox( void );
-void idt3_rs_sv_outbox_clear( void *outbox, int slot );
-int idt3_rs_sv_outbox_read( const void *outbox, int slot, int sequence, char *buf, int size );
-void SV_ReliableCommand( const client_t *client, int sequence, char *buf, int size );
-#endif
-void SV_UpdateServerCommandsToClient( client_t *client, msg_t *msg );
-#ifndef IDT3_C_CHALLENGES
-// idtech3-wasm: the challenge book is rust/server's (server::Challenges, binder/src/challenges.rs)
+// idtech3-wasm: the peer and spelled-address shapes the Rust server
+// host crosses with (binder/src/server_host.rs; layouts asserted
+// there). The lobby/outbox decision-helper types that used to sit
+// here left at M3.13 with their seams.
 typedef struct {
 	int				kind;			// netadrtype_t
 	unsigned char	address[16];	// ip (first 4 bytes) or ip6
@@ -424,10 +424,13 @@ typedef struct {
 	unsigned int	scope;
 } idt3_sv_peer_t;
 
-void *SV_Challenges( void );
-idt3_sv_peer_t SV_Peer( netadr_t adr );
-void idt3_rs_sv_challenges_clear( void *book );
-#endif
+// an address C read, and how it spells it (NET_AdrToString)
+typedef struct {
+	int				family;		// 0 other, 1 loopback, 2 IPv4, 3 IPv6
+	unsigned char	bytes[16];
+	char			text[NET_ADDRSTRMAXLEN];
+} idt3_sv_spelled_t;
+
 void SV_WriteFrameToClient (client_t *client, msg_t *msg);
 void SV_SendMessageToClient( msg_t *msg, client_t *client );
 void SV_SendClientMessages( void );

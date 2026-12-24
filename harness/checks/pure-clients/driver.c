@@ -1,11 +1,12 @@
 /*
  * Pure clients: what a server does with a client's "cp" report under sv_pure.
- * Built once around the reference SV_VerifyPaks_f (the IDT3_C_PURITY body of
- * sv_client.c) and once around the product's body, which asks rust/server through
- * idt3_rs_sv_purity. check.py extracts both bodies from sv_client.c; IMPL names
- * the one to include. Every line has to be equal.
+ * Built around the reference SV_VerifyPaks_f (the IDT3_C_PURITY body of
+ * sv_client.c, extracted by check.py; IMPL names the file to include). It
+ * generates the cases, writes each one to the stream the Rust arm (drive.rs,
+ * over rust/server's Server::verify_paks) reads, and prints what the
+ * reference does with the client. Every printed line has to be equal.
  *
- * usage: driver FAULT CASES
+ * usage: driver STREAM CASES
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +27,6 @@ typedef struct {
 static struct { int checksumFeed, checksumFeedServerId; } sv;
 static struct { int integer; } pureCvar, *sv_pure = &pureCvar;
 
-int hostFault;
 
 /* the world one case sets up */
 static char line[65536];
@@ -127,14 +127,29 @@ static void make_case( void ) {
 	put( " %i", count );
 }
 
+static void put_hex( FILE *stream, const char *text ) {
+	if ( !*text ) {
+		fputs( "-", stream );
+		return;
+	}
+	for ( ; *text; text++ ) fprintf( stream, "%02x", (unsigned char)*text );
+}
+
 int main( int argc, char **argv ) {
 	int cases, i;
 	client_t cl;
+	FILE *stream = fopen( argv[1], "w" );
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 	cases = argc > 2 ? atoi( argv[2] ) : 2000;
 	for ( i = 0; i < cases; i++ ) {
 		make_case();
+		fprintf( stream, "case %d %d %d %d %d %d %d ", sv_pure->integer,
+			sv.checksumFeed, sv.checksumFeedServerId, inPak[0], pakSum[0],
+			inPak[1], pakSum[1] );
+		put_hex( stream, loaded );
+		fputc( ' ', stream );
+		put_hex( stream, line );
+		fputc( '\n', stream );
 		Cmd_TokenizeString( line );
 		memset( &cl, 0, sizeof( cl ) );
 		strcpy( cl.name, "player" );
@@ -146,6 +161,7 @@ int main( int argc, char **argv ) {
 		printf( "%d: gotCP=%d pure=%d snap=%d state=%d sent=%d dropped=%d ignored=%d\n", i,
 			cl.gotCP, cl.pureAuthentic, cl.lastSnapshotTime, cl.state, sent, dropped, ignored );
 	}
+	fclose( stream );
 	printf( "done\n" );
 	return 0;
 }

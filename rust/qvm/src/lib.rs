@@ -17,11 +17,13 @@ extern crate alloc;
 mod activation;
 mod fault;
 mod memory;
+mod module;
 mod opcode;
 mod program;
 
 pub use activation::{Activation, Exit};
 pub use fault::{Fault, LoadError};
 pub use memory::GuestMemory;
+pub use module::{Module, ModuleError};
 pub use opcode::{Opcode, OperandKind};
 pub use program::Program;

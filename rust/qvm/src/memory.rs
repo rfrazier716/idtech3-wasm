@@ -29,6 +29,37 @@ impl<'a> GuestMemory<'a> {
         })
     }
 
+    /// Addressable size (a power of two).
+    pub fn host_size(&self) -> u32 {
+        self.mask + 1
+    }
+
+    /// One byte at a guest address, masked as `VMA` masks a
+    /// guest pointer (`dataBase + (value & dataMask)`,
+    /// vm.c:784). Host trap dispatch reads and writes guest
+    /// strings and buffers through these; the guest's own
+    /// accesses use the crate-private paths below.
+    pub fn host_byte(&self, address: u32) -> u8 {
+        self.read::<1>(address)[0]
+    }
+
+    pub fn set_host_byte(&mut self, address: u32, value: u8) {
+        self.write(address, [value]);
+    }
+
+    /// The addressable guest bytes as one slice, guard excluded.
+    /// Trap dispatch's world view (`server::GuestEntities`)
+    /// borrows the guest this way; offsets into it are already
+    /// masked, as `VMA` masks a guest pointer.
+    pub fn host_data(&self) -> &[u8] {
+        &self.bytes[..self.mask as usize + 1]
+    }
+
+    pub fn host_data_mut(&mut self) -> &mut [u8] {
+        let size = self.host_size() as usize;
+        &mut self.bytes[..size]
+    }
+
     #[inline(always)]
     pub(crate) fn read<const N: usize>(&self, address: u32) -> [u8; N] {
         const { assert!(N <= GUARD) };

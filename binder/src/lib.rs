@@ -7,37 +7,21 @@
 extern crate alloc;
 
 mod audio;
-mod bans;
-mod bulletin;
-mod challenges;
 mod channel;
-mod clip;
 mod collision;
-mod download;
-mod flood;
+mod console;
 mod gl;
 mod guest;
 mod heap;
 mod info;
 #[cfg(feature = "legacy-renderer")]
 mod legacy;
-mod link;
-mod listing;
 mod message;
-mod outbox;
 mod pattern;
-mod purity;
-mod rcon;
 mod renderer;
-mod route;
-mod seats;
-mod sectors;
-mod snapshot;
+mod server_host;
 mod stats;
-mod status;
 mod tokens;
-mod userinfo;
-mod vantage;
 mod vfs;
 
 // Unwinding would run through C frames.

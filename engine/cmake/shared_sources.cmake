@@ -5,9 +5,8 @@ include(utils/disable_warnings)
 
 set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/cm_rust.c # idtech3-wasm: replaces cm_load.c, cm_patch.c, cm_polylib.c, cm_test.c, cm_trace.c
-    ${SOURCE_DIR}/qcommon/cmd.c
     ${SOURCE_DIR}/qcommon/common.c
-    ${SOURCE_DIR}/qcommon/cvar.c
+    ${SOURCE_DIR}/qcommon/console_rust.c # idtech3-wasm: replaces cvar.c and cmd.c
     ${SOURCE_DIR}/qcommon/files.c # idtech3-wasm: rust/vfs replaces parts of it, unzip.c and ioapi.c
     # idtech3-wasm: md4.c and md5.c left; rust/vfs checksums maps and packs and hashes the client key
     ${SOURCE_DIR}/qcommon/msg_rust.c # idtech3-wasm: replaces msg.c and huffman.c
@@ -45,18 +44,16 @@ set(SYSTEM_SOURCES
     ${SYSTEM_PLATFORM_SOURCES}
 )
 
+# idtech3-wasm: the server host is Rust (M3.13). sv_rust.c (shim),
+# sv_bot_rust.c (botlib adapter) and the harness observers are the
+# kept C; the nine C server files (sv_bot, sv_client, sv_ccmds,
+# sv_game, sv_init, sv_main, sv_net_chan, sv_snapshot, sv_world)
+# are retired in binder/retired.toml and stay as reference only.
 set(SERVER_SOURCES
-    ${SOURCE_DIR}/server/sv_bot.c
-    ${SOURCE_DIR}/server/sv_client.c
-    ${SOURCE_DIR}/server/sv_ccmds.c
-    ${SOURCE_DIR}/server/sv_game.c
+    ${SOURCE_DIR}/server/sv_rust.c
+    ${SOURCE_DIR}/server/sv_bot_rust.c
     ${SOURCE_DIR}/server/sv_harness.c # idtech3-wasm: live-match ledger for harness/checks/bot-match
     ${SOURCE_DIR}/server/sv_net_harness.c # idtech3-wasm: seeded loopback impairment for harness/checks/network-schedule
-    ${SOURCE_DIR}/server/sv_init.c
-    ${SOURCE_DIR}/server/sv_main.c
-    ${SOURCE_DIR}/server/sv_net_chan.c
-    ${SOURCE_DIR}/server/sv_snapshot.c
-    ${SOURCE_DIR}/server/sv_world.c
 )
 
 # idtech3-wasm: off in normal play, so small matters more than fast

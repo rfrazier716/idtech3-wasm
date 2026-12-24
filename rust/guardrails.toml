@@ -81,6 +81,14 @@ path = "tools/check"
 deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "runtime"]
 std = true
 
+# M3.8 bot dry run, never shipped: host-links real botlib and the
+# adapter against the server host; nothing may depend on it.
+[crate.bot-dry-run]
+path = "harness/bot-dry-run"
+deps = ["runtime", "server", "collision", "vfs"]
+std = true
+unsafe = true
+
 # Crates that must not appear in any Cargo.lock, not even through another
 # crate or with a row in DEPENDENCIES.md, which has the reasons. `*` matches
 # anything; `_` and `-` are the same.
@@ -113,6 +121,16 @@ banned = [
 # out of release). Do not bump this per harness hook; if an attempt
 # approaches the ceiling, flag it in the summary instead of shrinking
 # harness code to fit.
+# Raised to 2,900,000 on 2026-12-24 by Ryan decision ("Raise budget
+# to 2.9M and merge") at the M3 milestone audit, punch 1. Growth
+# accounting: pre-flip baseline 2,651,896; flag-on 2,854,513; after
+# M3.13 deletion 2,852,191. Deletion recovered only 2,322 bytes
+# because the deleted binder modules were already dead-stripped
+# flag-on; the Rust server host is about 194k larger than the C
+# server it replaced. This is a recorded decision, not loosening by
+# stealth: no check, golden, or fault count changed with it. Real
+# size discipline returns at Phase 9 (Emscripten removal, harness
+# compiled out of release), per the 2026-12-20 relaxation above.
 [size]
-"ioquake3.wasm" = 2750000
+"ioquake3.wasm" = 2900000
 "ioquake3.js" = 270000

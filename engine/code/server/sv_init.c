@@ -892,7 +892,7 @@ void SV_Shutdown( char *finalmsg ) {
 	}
 	Com_Memset( &svs, 0, sizeof( svs ) );
 #ifndef IDT3_C_CHALLENGES
-	idt3_rs_sv_challenges_clear( SV_Challenges() ); // idtech3-wasm: a zeroed book holds no entry
+	idt3_rs_sv_lobby_clear( SV_Lobby() ); // idtech3-wasm: a zeroed book holds no entry (the buckets survive, E4)
 #endif
 
 	Cvar_Set( "sv_running", "0" );

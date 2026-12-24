@@ -11,5 +11,6 @@ name = "server"
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../abi" }
+formats = { package = "idt3-formats", path = "../formats" }
 collision = { package = "idt3-collision", path = "../collision" }
 netcode = { package = "idt3-netcode", path = "../netcode" }

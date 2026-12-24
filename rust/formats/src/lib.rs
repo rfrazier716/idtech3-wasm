@@ -12,3 +12,4 @@ pub mod model;
 pub mod script;
 pub mod tokens;
 pub mod wav;
+pub mod words;

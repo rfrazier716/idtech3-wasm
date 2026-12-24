@@ -22,6 +22,9 @@ option(BUILD_STANDALONE "Build binaries for standalone games" OFF)
 # behind renderergl2/tr_rust.c). ON builds the C renderergl2 instead: a baseline
 # for harness comparisons only (tools/build-c-renderer.sh), never the product.
 option(IDT3_C_RENDERER "Build the C renderergl2 (comparison baseline only)" OFF)
+# idtech3-wasm: the server host is Rust (M3.13 deletion); the nine C
+# server files are retired (binder/retired.toml) and sv_rust.c's SV_*
+# wrappers serve callers (binder rule 8).
 
 option(USE_RENDERER_DLOPEN "Dynamically load the renderer(s)" ON)
 option(USE_OPENAL "OpenAL audio" ON)

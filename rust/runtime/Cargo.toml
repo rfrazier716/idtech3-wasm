@@ -1,0 +1,20 @@
+[package]
+name = "idt3-runtime"
+version = "0.0.0"
+description = "Composition root: the console (cvars, commands, command buffer), later frame order and trap routing"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "runtime"
+
+[dependencies]
+abi = { package = "idt3-abi", path = "../abi" }
+collision = { package = "idt3-collision", path = "../collision" }
+qvm = { package = "idt3-qvm", path = "../qvm" }
+formats = { package = "idt3-formats", path = "../formats" }
+netcode = { package = "idt3-netcode", path = "../netcode" }
+server = { package = "idt3-server", path = "../server" }
+vfs = { package = "idt3-vfs", path = "../vfs" }
+

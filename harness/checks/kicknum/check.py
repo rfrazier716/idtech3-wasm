@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Kick by number check: the product's SV_KickNum_f (kicknum, clientkick), which asks
-rust/server (server::kick, Kick::Seat, through binder/src/seats.rs) whether the numbered seat
-is dropped, against the reference body kept under IDT3_C_KICKS in sv_ccmds.c.
+"""Kick by number check: kicknum and clientkick composed by
+server::Server::operator_orders (drive.rs, a generated Cargo package over
+rust/server, never the binder), against the reference SV_KickNum_f kept
+under IDT3_C_KICKS in sv_ccmds.c.
 
-Extracts the kick bodies and SV_KickNum_f from sv_ccmds.c, builds driver.c around them twice
-with emcc (with IDT3_C_KICKS: the reference; without: the product, linked to the Rust library),
-runs the same generated rooms and arguments through both (the host's seat, bots, empty seats,
-bad numbers, the server not running) and compares the console, the clients dropped and the
-zombie stamps. --negative-test also shows a library that does nothing and each fault
-(faults.c) is caught.
-"""
+The C reference (driver.c) generates the rooms and arguments (the host's
+seat, bots, empty seats, bad numbers, the server not running), runs them
+through the reference body, prints the console, the clients dropped and
+the zombie stamps, and writes the stream the Rust arm reads. Both arms
+print the same text, byte for byte.
+
+--negative-test also runs an empty outcome and each fault (drive.rs) is
+caught."""
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -20,25 +23,24 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 SOURCE = ROOT / "engine" / "code" / "server" / "sv_ccmds.c"
-FAULTS = range(1, 7)
-FAULT_CASES = 1000
 KICKS_START = "#ifdef IDT3_C_KICKS // idtech3-wasm: reference only"
 KICKS_PRODUCT = "#else // idtech3-wasm: which seats a kick drops"
 KICKNUM_START = "static void SV_KickNum_f( void ) {"
+FAULT_CASES = 1000
+STUB = 1000
 
 
 def environment():
-    """PATH with emcc and cargo; the gate does not source emsdk for checks."""
-    extra = [Path.home() / ".cargo" / "bin"]
-    for emsdk in (Path.home() / ".emsdk", Path.home() / "workspace" / "emsdk"):
-        extra += [emsdk, emsdk / "upstream" / "emscripten"]
+    """PATH with cargo; the gate does not source emsdk for checks."""
     env = dict(os.environ)
-    env["PATH"] = os.pathsep.join([*map(str, extra), env["PATH"]])
+    env["PATH"] = os.pathsep.join([str(Path.home() / ".cargo" / "bin"), env["PATH"]])
     return env
 
 
-def body(out: Path) -> Path:
-    """The kick region (both halves) and SV_KickNum_f, in one file; IDT3_C_KICKS picks."""
+def reference_body(out: Path) -> Path:
+    """The kick region (both halves) and SV_KickNum_f, extracted
+    exactly as before the re-root; IDT3_C_KICKS picks the
+    reference half at compile time."""
     text = SOURCE.read_text()
     start = text.index(KICKS_START)
     end = text.index("\n#endif", text.index(KICKS_PRODUCT, start)) + len("\n#endif\n")
@@ -46,32 +48,56 @@ def body(out: Path) -> Path:
     num_end = text.index("\n}\n", num) + len("\n}\n")
     if "IDT3_C_KICKS" not in text[num:num_end]:
         raise SystemExit("SV_KickNum_f keeps no IDT3_C_KICKS reference")
-    path = out / "kicknum.c"
-    path.write_text(text[start:end] + "\n" + text[num:num_end])
-    return path
+    reference = out / "reference.c"
+    reference.write_text(text[start:end] + "\n" + text[num:num_end])
+    return reference
 
 
-def build(out: Path, name: str, impl: Path, sources, env, flags=()) -> Path:
-    module = out / f"{name}.js"
+def build_c(out: Path, env, flags) -> list:
+    binary = out / "c"
     subprocess.run(
-        ["emcc", "-O2", "-DNDEBUG", "-w", f'-DIMPL="{impl}"',
-         str(HERE / "driver.c"), *map(str, sources), *flags,
-         "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
-         "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
+        ["cc", "-O2", "-DNDEBUG", "-w", *flags,
+         str(HERE / "driver.c"), "-o", str(binary)],
         env=env, check=True)
-    return module
+    return [str(binary)]
 
 
-def run(module: Path, cases: int, fault=0) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(cases)],
-                       capture_output=True, text=True)
-    if r.returncode or not r.stdout.endswith("done\n"):
-        raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
-    return r.stdout.splitlines()
+def build_rust(out: Path, env) -> list:
+    """A generated Cargo package over rust/server (material-parse
+    pattern), never the binder."""
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+server = {{ package = "idt3-server", path = "{ROOT / 'rust' / 'server'}" }}
+formats = {{ package = "idt3-formats", path = "{ROOT / 'rust' / 'formats'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet", "--manifest-path",
+                    str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return [str(package / "target" / "release" / "drive")]
+
+
+def run(program: list, args: list[str]) -> list[str]:
+    r = subprocess.run([*program, *args], capture_output=True)
+    text = r.stdout.decode("latin-1")
+    if r.returncode or not text.endswith("done\n"):
+        raise SystemExit(f"{program[0]} {args} failed:\n{text[-800:]}{r.stderr.decode('latin-1')[-2000:]}")
+    return text.splitlines()
 
 
 def differences(expected: list[str], got: list[str]) -> list[str]:
-    found = [f"{a}  !=  {b}" for a, b in zip(expected, got) if a != b]
+    found = [f"{a[:120]}  !=  {b[:120]}" for a, b in zip(expected, got) if a != b]
     if len(expected) != len(got):
         found.append(f"{len(expected)} lines != {len(got)} lines")
     return found
@@ -79,9 +105,8 @@ def differences(expected: list[str], got: list[str]) -> list[str]:
 
 def outcomes(lines: list[str]) -> str:
     dropped = sum(line.startswith("drop ") for line in lines)
-    host = sum(line == "Cannot kick host player" for line in lines)
-    bad = sum(line.startswith(("Bad ", "Client ", "Usage")) for line in lines)
-    return f"{dropped} seats dropped, {host} host refusals, {bad} bad numbers or usage"
+    stopped = sum(line == "Server is not running." for line in lines)
+    return f"{dropped} seats dropped, {stopped} not running"
 
 
 def main() -> int:
@@ -92,35 +117,40 @@ def main() -> int:
     args = ap.parse_args()
     out, env = args.out.resolve(), environment()
     out.mkdir(parents=True, exist_ok=True)
+    stream = out / "kicknum.stream"
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    impl = body(out)
-    with ThreadPoolExecutor(3) as pool:
-        c = pool.submit(build, out, "c", impl, [], env, ["-DIDT3_C_KICKS"])
-        rust = pool.submit(build, out, "rust", impl,
-                           [HERE / "faults.c", out / "rust" / "libidt3_binder.a"],
-                           env, ["-Wl,--wrap=idt3_rs_sv_kick"])
-        stub = pool.submit(build, out, "stub", impl, [HERE / "stub.c"], env)
-        c, rust, stub = c.result(), rust.result(), stub.result()
+    c_flags = [f'-DIMPL="{reference_body(out)}"', "-DIDT3_C_KICKS"]
+    with ThreadPoolExecutor(2) as pool:
+        c = pool.submit(build_c, out, env, c_flags)
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
 
-        expected, got = pool.map(lambda module: run(module, args.cases), (c, rust))
-        found = differences(expected, got)
-        print(f"{len(expected) - 1} lines ({outcomes(expected)}), {len(found)} differences")
-        for line in found[:10]:
-            print("  ", line)
-        ok = not found
+    expected = run(c, [str(stream), str(args.cases)])
+    got = run(rust, [str(stream)])
+    found = differences(expected, got)
+    print(f"{len(expected) - 1} lines ({outcomes(expected)}), {len(found)} differences")
+    for line in found[:10]:
+        print("  ", line)
+    ok = not found
 
-        if args.negative_test:
-            reference_lines = run(c, FAULT_CASES)
-            nothing = run(stub, FAULT_CASES)
-            caught = bool(differences(reference_lines, nothing))
-            ok &= caught
-            print("negative test, library that does nothing:", "caught" if caught else "MISSED")
-            results = pool.map(lambda fault: run(rust, FAULT_CASES, fault), FAULTS)
-            missed = [f for f, r in zip(FAULTS, results) if not differences(reference_lines, r)]
-            print(f"negative test, faults: {len(FAULTS) - len(missed)} of {len(FAULTS)} caught"
-                  + (f", missed {missed}" if missed else ""))
-            ok &= not missed
+    if args.negative_test:
+        fault_stream = out / "kicknum-faults.stream"
+        reference_lines = run(c, [str(fault_stream), str(FAULT_CASES)])
+        faults = int(subprocess.run([*rust, "--faults"], capture_output=True,
+                                     check=True).stdout)
+        nothing = run(rust, [str(fault_stream), str(STUB)])
+        caught = bool(differences(reference_lines, nothing))
+        ok &= caught
+        print("negative test, empty outcome:", "caught" if caught else "MISSED")
+        with ThreadPoolExecutor(4) as pool:
+            spoiled = list(pool.map(
+                lambda f: differences(reference_lines,
+                                      run(rust, [str(fault_stream), str(f)])),
+                range(1, faults + 1)))
+        missed = [f for f, found in enumerate(spoiled, 1) if not found]
+        print(f"negative test, faults: {faults - len(missed)} of {faults} caught"
+              + (f", missed {missed}" if missed else ""))
+        ok &= not missed
     print("KICKNUM CHECK:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
