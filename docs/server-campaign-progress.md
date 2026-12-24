@@ -2423,3 +2423,85 @@ unchanged.
 **Seams:** 56 -> 56. **Next:** M3.5 fill [E] after arbiter
 approval of this scaffold, gate re-roots in `[gate]`
 commits with the fault tables above.
+
+### M3.5 fill: client commands (executed, 2026-12-24)
+
+Base `bcb034a` (M3.5 scaffold, arbiter-approved). Bodies
+filled against the scaffold signatures; no product, C, or
+binder change; seams 56. The gate re-roots and the voip
+packet path follow in their own commits.
+
+**Domain** (`rust/server/src/ucmds.rs`). `verify_paks`
+settles stale (developer line, nothing changes), authentic
+(`got_cp`, `authentic` 1), and unpure (`got_cp`, `authentic`
+0, active with the snapshot clock cleared, `SnapshotNow`
+effect, then the drop with C's reason byte-exact).
+`reset_purity`, the download commands (`begin` closes the
+old download first and keeps the name cut to 63, `nextdl`
+acknowledges, completes on the zero-size block with the
+non-developer completed line, and drops `broken download`
+on a wrong block, `stopdl` aborts with its developer line,
+`donedl` resends the gamestate unless active), and
+`voice_command` (leading digit, `atoi`, range-checked
+ignore/unignore, muteall/unmuteall, silence otherwise) are
+filled. Download opening judges through `download::judge`
+and composes refusals whole (console line prefixed with
+the seat number, block-zero message with the
+`lastClientCommand` long, size -1, refusal text, `svc_EOF`,
+name cleared, file never opened); a missing file at settle
+is the `Missing` refusal. Block writing reads ahead while
+the window has room, buffers the EOF block, retransmits
+from the client block after a second unacknowledged, and
+composes one block message (file size on block 0 only).
+The negative read count ends the read-ahead with the count
+forced to the size and the negative size kept in the block,
+as C stores it. `SV_CloseDownload`'s shape is kept: name
+and handle go, buffered bytes go, block sizes and counters
+keep stale values.
+
+**Host** (`server_host/mod.rs`). `execute_ucmd` dispatches
+the table: `cp` returns early and silent when not pure, as
+C does, else builds the expectation from the facts and
+`fs_checksums`; `nextdl`'s block is `atoi`; effects perform
+in order, a drop is a full `drop_client` after the
+`SnapshotNow` named no-op (M3.6), a gamestate resend is
+`send_client_gamestate`. `send_download_message` judges and
+opens around `fs_open_read`, reads through `fs_read`, and
+transmits only through the M3.4 wrapper;
+`send_download_messages` rounds every seat in index order
+and counts refusals and blocks as C's return value does.
+One scaffold gap, decided at the host layer rather than
+contorted in the domain: `DownloadOpen::Ready` carries no
+effects, so the `beginning` line has no domain channel;
+the host prints it byte-exact when its open settles, which
+is where C prints it relative to the first block.
+
+**Plan text.** M3.5's scope no longer says `voip` stays
+reported-only: `USE_VOIP` defaults on in this build, the
+command is live, and the packet path lands in the
+`[M3.4][amend]` commit beside this slice.
+
+**Tests.** The 18 scaffold acceptance tests are un-ignored
+and passing: 14 domain (each ucmd, refusals composed and
+decoded with the codec, missing file, read-ahead window
+and EOF, retransmit) and 4 dry-run (cp/vdr through
+reliable commands including the not-pure silence, download
+flow begin/write/next/done with every transmit in the fake
+engine's record, refusal and stopdl, voip command).
+
+**Checks run.** `(cd rust && cargo test)`: 560 pass, 0
+fail, 4 ignored (542/22 at the scaffold; the 18 un-ignored
+are the delta). `cargo clippy -p idt3-server -p
+idt3-runtime --all-targets`: clean. `cargo fmt --check`:
+clean. `check-rust-guardrails.py source`: ok.
+`check-review-triggers.py --range bcb034a` (sv_client.c):
+1 finding, explained: `send_download_messages` matches
+`SV_SendDownloadMessages`, the architecture-fixed host
+entry the scaffold already explained; the domain crate
+matches 1 of 16 (`close_download`, a private helper naming
+the C operation it settles). `./tools/sanity.py` full:
+clean, 10 of 10. `rg -c "7.1 Server host"
+binder/seams.toml`: 56, unchanged.
+
+**Seams:** 56 -> 56. **Next:** `[M3.4][amend]` voip packet
+path, then the two `[M3.5][gate]` re-roots.

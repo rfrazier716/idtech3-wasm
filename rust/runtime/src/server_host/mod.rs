@@ -15,9 +15,6 @@ use alloc::vec::Vec;
 
 use server::lobby::{Act, Authorize, Clock, Connect, Facts as LobbyFacts, Line, Seat as LobbySeat};
 
-// M3.5 scaffold: the download and ucmd step types are named
-// by the stubbed bodies' design; the fill uses them.
-#[allow(unused_imports)]
 use server::{
     ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, GameVerdict,
     IntakeFacts, ItemStep, MessageStep, MoveStep, NextTransmit, Peer, PostStep, SeatEffect,
@@ -1004,11 +1001,93 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// `execute_client_command` is the only caller.
     pub fn execute_ucmd(
         &mut self,
-        _seat: usize,
-        _argv: &[Vec<u8>],
-        _facts: &IntakeFacts,
+        seat: usize,
+        argv: &[Vec<u8>],
+        facts: &IntakeFacts,
     ) -> Result<SeatOutcome, Fault> {
-        todo!("M3.5: ucmds table bodies")
+        let step = match argv.first().map(Vec::as_slice) {
+            Some(b"cp") => {
+                // Not pure: silent, as C returns before any
+                // pk3 lookup (sv_client.c:1685).
+                if !facts.pure {
+                    return Ok(SeatOutcome {
+                        seat: Some(seat),
+                        step: Step::Done,
+                        console: Vec::new(),
+                    });
+                }
+                let checksums = self.engine.fs_checksums();
+                let expected = server::Expectation {
+                    game: facts.purity_game,
+                    loaded: &checksums.loaded,
+                    feed: facts.checksum_feed,
+                    feed_server_id: facts.feed_server_id,
+                };
+                let words: Vec<&[u8]> = argv[1..].iter().map(Vec::as_slice).collect();
+                self.server.verify_paks(seat, &words, &expected)
+            }
+            Some(b"vdr") => self.server.reset_purity(seat),
+            Some(b"download") => {
+                let name = argv.get(1).map(Vec::as_slice).unwrap_or(&[]);
+                self.server.begin_download(seat, name)
+            }
+            Some(b"nextdl") => {
+                let block = crate::number::atoi(argv.get(1).map(Vec::as_slice).unwrap_or(&[]));
+                self.server.next_download(seat, block, facts.now)
+            }
+            Some(b"stopdl") => self.server.stop_download(seat),
+            Some(b"donedl") => self.server.done_download(seat),
+            Some(b"voip") => self.server.voice_command(seat, argv),
+            // The table in execute_client_command is the only
+            // caller, so no other name arrives; one that did
+            // would be ignored, as an unknown ucmd is.
+            _ => {
+                return Ok(SeatOutcome {
+                    seat: Some(seat),
+                    step: Step::Done,
+                    console: Vec::new(),
+                });
+            }
+        };
+        let mut console = Vec::new();
+        let step = self.perform_ucmd(seat, step, facts, &mut console)?;
+        Ok(SeatOutcome {
+            seat: Some(seat),
+            step,
+            console,
+        })
+    }
+
+    /// Performs one judged client command's effects in C's
+    /// order, then its arm: a drop is a full `drop_client`
+    /// (the snapshot effect before it is the named M3.6
+    /// no-op in `perform`), a gamestate resend is
+    /// `send_client_gamestate`.
+    fn perform_ucmd(
+        &mut self,
+        seat: usize,
+        step: UcmdStep,
+        facts: &IntakeFacts,
+        console: &mut Vec<Line>,
+    ) -> Result<Step, Fault> {
+        match step {
+            UcmdStep::Done { effects } => {
+                self.perform(effects, console)?;
+                Ok(Step::Done)
+            }
+            UcmdStep::Drop { reason, effects } => {
+                self.perform(effects, console)?;
+                let outcome = self.drop_client(seat, &reason)?;
+                console.extend(outcome.console);
+                Ok(outcome.step)
+            }
+            UcmdStep::ResendGamestate { effects } => {
+                self.perform(effects, console)?;
+                let outcome = self.send_client_gamestate(seat, facts.checksum_feed)?;
+                console.extend(outcome.console);
+                Ok(outcome.step)
+            }
+        }
     }
 
     /// Sends one seat its next download block
@@ -1022,10 +1101,136 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// (rate pacing) is M3.6's.
     pub fn send_download_message(
         &mut self,
-        _seat: usize,
-        _facts: &IntakeFacts,
+        seat: usize,
+        facts: &IntakeFacts,
     ) -> Result<SeatOutcome, Fault> {
-        todo!("M3.5: download writing")
+        Ok(self.download_round(seat, facts)?.0)
+    }
+
+    /// One seat's download round, and whether a message went
+    /// out (C's return value: a refusal and a block both
+    /// count, idle does not).
+    fn download_round(
+        &mut self,
+        seat: usize,
+        facts: &IntakeFacts,
+    ) -> Result<(SeatOutcome, bool), Fault> {
+        let mut console = Vec::new();
+        let idle = |console| {
+            (
+                SeatOutcome {
+                    seat: Some(seat),
+                    step: Step::Done,
+                    console,
+                },
+                false,
+            )
+        };
+        {
+            let slot = &self.server.seats()[seat];
+            if slot.state == SeatState::Free || slot.download.name.is_empty() {
+                return Ok(idle(console));
+            }
+        }
+        // Judge and open, when the file is not open yet. The
+        // policy is built only then, as C reads the cvars and
+        // the referenced list only on the first call.
+        if self.server.seats()[seat].download.handle.is_none() {
+            let checksums = self.engine.fs_checksums();
+            let policy = server::DownloadPolicy {
+                referenced: &checksums.referenced,
+                allow: facts.allow_download,
+                pure: facts.pure,
+                game: server::Paks {
+                    dir: facts.game_dir,
+                    count: facts.game_paks,
+                },
+                mission: facts
+                    .mission_paks
+                    .map(|(dir, count)| server::Paks { dir, count }),
+            };
+            match self.server.download_open_step(seat, &policy) {
+                DownloadOpen::Ready => {}
+                DownloadOpen::Refused { effects, message } => {
+                    self.perform(effects, &mut console)?;
+                    let step = self.transmit_message(seat, message)?;
+                    return Ok((
+                        SeatOutcome {
+                            seat: Some(seat),
+                            step,
+                            console,
+                        },
+                        true,
+                    ));
+                }
+                DownloadOpen::Open { name } => {
+                    let opened = self
+                        .engine
+                        .fs_open_read(&name)
+                        .map(|(handle, len)| (handle.raw(), len as i32));
+                    match self.server.settle_download_open(seat, opened, facts.pure) {
+                        DownloadOpen::Ready => {
+                            // `clientDownload: %d : beginning
+                            // "%s"` (sv_client.c:1340), printed
+                            // here because Ready carries no
+                            // effects and the host opened it.
+                            let mut text = alloc::vec![];
+                            text.extend_from_slice(b"clientDownload: ");
+                            text.extend_from_slice(alloc::format!("{seat}").as_bytes());
+                            text.extend_from_slice(b" : beginning \"");
+                            text.extend_from_slice(&name);
+                            text.extend_from_slice(b"\"\n");
+                            console.push(Line {
+                                developer: false,
+                                text,
+                            });
+                        }
+                        DownloadOpen::Refused { effects, message } => {
+                            self.perform(effects, &mut console)?;
+                            let step = self.transmit_message(seat, message)?;
+                            return Ok((
+                                SeatOutcome {
+                                    seat: Some(seat),
+                                    step,
+                                    console,
+                                },
+                                true,
+                            ));
+                        }
+                        DownloadOpen::Open { .. } => {
+                            unreachable!("settle answers Ready or Refused")
+                        }
+                    }
+                }
+            }
+        }
+        // Write one block, reading through the engine. The
+        // fields split so the read closure borrows the engine
+        // while the domain settles the seat.
+        let write = {
+            let ServerHost { server, engine, .. } = self;
+            server.write_download_block(seat, facts.now, &mut |handle, buffer| {
+                engine.fs_read(FileHandle::new(handle), buffer) as i32
+            })
+        };
+        match write {
+            DownloadWrite::Idle { effects } => {
+                self.perform(effects, &mut console)?;
+                Ok(idle(console))
+            }
+            DownloadWrite::Block { effects, message } => {
+                self.perform(effects, &mut console)?;
+                let step = self.transmit_message(seat, message)?;
+                Ok((
+                    SeatOutcome {
+                        seat: Some(seat),
+                        step,
+                        console,
+                    },
+                    true,
+                ))
+            }
+        }
     }
 
     /// One round of download messages to every seat that
@@ -1037,9 +1242,26 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// come back `RaiseDrop`, as the wrapper judges it).
     pub fn send_download_messages(
         &mut self,
-        _facts: &IntakeFacts,
+        facts: &IntakeFacts,
     ) -> Result<DownloadOutcome, Fault> {
-        todo!("M3.5: download writing")
+        let mut sent = 0;
+        let mut console = Vec::new();
+        let mut step = Step::Done;
+        for seat in 0..self.server.seats().len() {
+            let (outcome, went) = self.download_round(seat, facts)?;
+            if went {
+                sent += 1;
+            }
+            console.extend(outcome.console);
+            if step == Step::Done {
+                step = outcome.step;
+            }
+        }
+        Ok(DownloadOutcome {
+            sent,
+            console,
+            step,
+        })
     }
 
     /// Sends a seat its gamestate (`SV_SendClientGameState`

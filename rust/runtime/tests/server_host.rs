@@ -805,50 +805,270 @@ fn dry_run_queued_message_waits_behind_fragments() {
     assert_eq!(host.engine().transmitted.len(), 2);
 }
 
-// M3.5 acceptance in the dry run, written against the scaffold
-// signatures: the fill removes `#[ignore]` and writes the
-// bodies; the assertions sketched in each comment are the
-// acceptance list. Commands arrive as reliable client commands
-// through `execute_client_message`, as a client's do.
+// M3.5 acceptance in the dry run: commands arrive as reliable
+// client commands through `execute_client_message`, as a
+// client's do.
+
+/// Decodes one transmitted download message (the wrapper's
+/// trailing `svc_EOF` byte sits past the composed message).
+fn decode_download(message: &[u8]) -> (i32, Option<i32>, i32, Vec<u8>) {
+    let mut reader = netcode::Reader {
+        data: message,
+        framing: netcode::Framing::Compressed,
+        bit: 0,
+        position: 0,
+    };
+    let _last = reader.long().unwrap();
+    assert_eq!(reader.byte(), Some(server::svc::DOWNLOAD as u8));
+    let block = i32::from(reader.short().unwrap());
+    let size = if block == 0 {
+        Some(reader.long().unwrap())
+    } else {
+        None
+    };
+    if size == Some(-1) {
+        let text = reader.text(netcode::TextEnd::Terminator).collect();
+        return (block, size, -1, text);
+    }
+    let block_size = i32::from(reader.short().unwrap());
+    let mut data = Vec::new();
+    for _ in 0..block_size.max(0) {
+        data.push(reader.byte().unwrap_or(0));
+    }
+    (block, size, block_size, data)
+}
 
 #[test]
-#[ignore = "M3.5 fill: ucmds table bodies"]
 fn dry_run_cp_and_vdr_settle_the_purity_verdict() {
-    // Pure facts and a scripted checksums service: an honest
-    // cp settles authentic, vdr resets it, a stale cp prints
-    // its developer line, an unpure cp drops with C's reason
-    // after the snapshot effect. Not pure: cp is silent and
-    // changes nothing.
-    todo!()
+    let mut host = primed_host(vec![GameCall::ClientDisconnect { seat: 1 }]);
+    host.engine_mut().checksums.loaded = b"111 -222 333 ".to_vec();
+    let connect = connect_facts(b"127.0.0.1:27960");
+    let intake = server::IntakeFacts {
+        pure: true,
+        ..intake_facts()
+    };
+    let count = 777 ^ 111 ^ -222 ^ 333 ^ 3;
+    let honest = format!("cp 30 111 -222 @ 111 -222 333 {count}");
+    let outcome = host
+        .execute_client_message(1, &command_message(1, honest.as_bytes()), &intake, &connect)
+        .expect("cp");
+    assert_eq!(outcome.step, Step::Done);
+    assert!(host.server().seats()[1].purity.got_cp);
+    assert_eq!(host.server().seats()[1].purity.authentic, 1);
+
+    host.execute_client_message(1, &command_message(2, b"vdr"), &intake, &connect)
+        .expect("vdr");
+    assert!(!host.server().seats()[1].purity.got_cp);
+    assert_eq!(host.server().seats()[1].purity.authentic, 0);
+
+    // A stale report prints its developer line and changes
+    // nothing.
+    let stale = format!("cp 29 111 -222 @ 111 -222 333 {count}");
+    let outcome = host
+        .execute_client_message(1, &command_message(3, stale.as_bytes()), &intake, &connect)
+        .expect("stale cp");
+    assert!(
+        outcome.console.iter().any(|line| line.developer
+            && line.text == b"ignoring outdated cp command from client Tester\n")
+    );
+    assert!(!host.server().seats()[1].purity.got_cp);
+
+    // An unpure report drops the seat, game disconnect
+    // included, after the snapshot effect (the M3.6 no-op).
+    let unpure = format!("cp 30 999 -222 @ 111 -222 333 {count}");
+    let outcome = host
+        .execute_client_message(1, &command_message(4, unpure.as_bytes()), &intake, &connect)
+        .expect("unpure cp");
+    assert_eq!(outcome.step, Step::Done);
+    assert_eq!(host.server().seats()[1].state, SeatState::Zombie);
+    assert!(host.server().seats()[1].purity.got_cp);
+    assert_eq!(host.server().seats()[1].purity.authentic, 0);
+    assert_eq!(host.server().seats()[1].timing.last_snapshot_at, 0);
+    assert!(host.game().script.is_empty(), "{:?}", host.game().calls);
+
+    // Not pure: cp is silent and changes nothing.
+    let mut host = primed_host(vec![]);
+    host.server_mut().seats_mut()[1].purity.authentic = 7;
+    let intake = intake_facts();
+    let outcome = host
+        .execute_client_message(1, &command_message(1, honest.as_bytes()), &intake, &connect)
+        .expect("cp not pure");
+    assert_eq!(host.server().seats()[1].purity.authentic, 7);
+    assert!(!host.server().seats()[1].purity.got_cp);
+    assert_eq!(host.server().seats()[1].state, SeatState::Primed);
+    assert!(
+        outcome
+            .console
+            .iter()
+            .all(|line| line.text.starts_with(b"clientCommand: ")),
+        "{:?}",
+        outcome.console
+    );
 }
 
 #[test]
-#[ignore = "M3.5 fill: download writing"]
 fn dry_run_download_flow_begin_write_next_done() {
-    // download names the file; send_download_message opens it
-    // through the fake FS and transmits block 0 (with the file
-    // size) through the wrapper; nextdl acknowledges each
-    // block; the EOF block completes with its line and the
-    // handle closes in the fake engine; donedl resends the
-    // gamestate. Every transmit is in `transmitted`, none
-    // bypasses the wrapper.
-    todo!()
+    let mut host = primed_host(vec![]);
+    let file: Vec<u8> = (0..2500).map(|i| (i % 251) as u8).collect();
+    host.engine_mut()
+        .files
+        .insert(b"baseoa/map-exists.pk3".to_vec(), file.clone());
+    host.engine_mut().checksums.referenced = b"baseoa/map-exists".to_vec();
+    let connect = connect_facts(b"127.0.0.1:27960");
+    let intake = intake_facts();
+
+    host.execute_client_message(
+        1,
+        &command_message(1, b"download baseoa/map-exists.pk3"),
+        &intake,
+        &connect,
+    )
+    .expect("download");
+    assert_eq!(
+        host.server().seats()[1].download.name,
+        b"baseoa/map-exists.pk3"
+    );
+    assert!(host.engine().transmitted.is_empty(), "nothing opens yet");
+
+    // Block 0, with the file size, through the wrapper; the
+    // beginning line is the host's.
+    let outcome = host.send_download_message(1, &intake).expect("write");
+    assert!(outcome.console.iter().any(|line| !line.developer
+        && line.text == b"clientDownload: 1 : beginning \"baseoa/map-exists.pk3\"\n"));
+    assert_eq!(host.engine().transmitted.len(), 1);
+    let (seat, bytes) = &host.engine().transmitted[0];
+    assert_eq!(*seat, 1);
+    let (block, size, block_size, data) = decode_download(bytes);
+    assert_eq!((block, size, block_size), (0, Some(2500), 1024));
+    assert_eq!(data, file[..1024]);
+
+    // Acknowledge each block; the next write sends the next.
+    let mut sequence = 1;
+    for ack in 0..3 {
+        sequence += 1;
+        let text = format!("nextdl {ack}");
+        host.execute_client_message(
+            1,
+            &command_message(sequence, text.as_bytes()),
+            &intake,
+            &connect,
+        )
+        .expect("nextdl");
+        host.send_download_message(1, &intake).expect("write");
+        let (_, bytes) = host.engine().transmitted.last().unwrap();
+        let (block, _, block_size, _) = decode_download(bytes);
+        assert_eq!(block, ack + 1);
+        assert_eq!(block_size, [1024, 452, 0][ack as usize]);
+    }
+    // Acknowledging the EOF block completes the download:
+    // its line, the name cleared, the handle closed.
+    sequence += 1;
+    let outcome = host
+        .execute_client_message(
+            1,
+            &command_message(sequence, b"nextdl 3"),
+            &intake,
+            &connect,
+        )
+        .expect("nextdl eof");
+    assert!(outcome.console.iter().any(|line| !line.developer
+        && line.text == b"clientDownload: 1 : file \"baseoa/map-exists.pk3\" completed\n"));
+    assert!(host.server().seats()[1].download.name.is_empty());
+    assert!(host.engine().open.is_empty(), "handle closed");
+
+    // donedl resends the gamestate through the wrapper.
+    sequence += 1;
+    let before = host.engine().transmitted.len();
+    let outcome = host
+        .execute_client_message(1, &command_message(sequence, b"donedl"), &intake, &connect)
+        .expect("donedl");
+    assert!(
+        outcome
+            .console
+            .iter()
+            .any(|line| line.developer && line.text == b"clientDownload: Tester Done\n")
+    );
+    assert_eq!(host.engine().transmitted.len(), before + 1);
+    assert_eq!(host.server().seats()[1].state, SeatState::Primed);
+    assert!(host.game().calls.is_empty());
 }
 
 #[test]
-#[ignore = "M3.5 fill: download writing"]
 fn dry_run_download_refusal_and_stopdl() {
-    // An unreferenced name transmits the block-zero refusal
-    // and opens nothing; stopdl mid-download prints the
-    // aborted line and closes the handle.
-    todo!()
+    let mut host = primed_host(vec![]);
+    host.engine_mut()
+        .files
+        .insert(b"baseoa/map-exists.pk3".to_vec(), vec![7u8; 100]);
+    let connect = connect_facts(b"127.0.0.1:27960");
+    let intake = intake_facts();
+
+    // Unreferenced: the block-zero refusal transmits, and
+    // nothing opens.
+    host.execute_client_message(
+        1,
+        &command_message(1, b"download other/map.pk3"),
+        &intake,
+        &connect,
+    )
+    .expect("download");
+    let outcome = host.send_download_message(1, &intake).expect("refusal");
+    assert!(outcome.console.iter().any(|line| !line.developer
+        && line.text
+            == b"clientDownload: 1 : \"other/map.pk3\" is not referenced and cannot be downloaded.\n"));
+    assert_eq!(host.engine().transmitted.len(), 1);
+    let (_, bytes) = &host.engine().transmitted[0];
+    let (block, size, _, text) = decode_download(bytes);
+    assert_eq!((block, size), (0, Some(-1)));
+    assert_eq!(
+        text,
+        b"File \"other/map.pk3\" is not referenced and cannot be downloaded."
+    );
+    assert_eq!(host.engine().next_handle, 0, "nothing opened");
+    assert!(host.server().seats()[1].download.name.is_empty());
+
+    // A servable download, stopped mid-flight: the aborted
+    // line and the handle closed.
+    host.engine_mut().checksums.referenced = b"baseoa/map-exists".to_vec();
+    host.execute_client_message(
+        1,
+        &command_message(2, b"download baseoa/map-exists.pk3"),
+        &intake,
+        &connect,
+    )
+    .expect("download");
+    host.send_download_message(1, &intake).expect("write");
+    assert_eq!(host.engine().open.len(), 1);
+    let outcome = host
+        .execute_client_message(1, &command_message(3, b"stopdl"), &intake, &connect)
+        .expect("stopdl");
+    assert!(outcome.console.iter().any(|line| line.developer
+        && line.text == b"clientDownload: 1 : file \"baseoa/map-exists.pk3\" aborted\n"));
+    assert!(host.engine().open.is_empty(), "handle closed");
+    assert!(host.server().seats()[1].download.name.is_empty());
 }
 
 #[test]
-#[ignore = "M3.5 fill: ucmds table bodies"]
 fn dry_run_voip_command_sets_ignore_and_mute() {
-    // voip ignore/unignore/muteall/unmuteall settle the seat's
-    // voice state and never reach the game; the command is
-    // live in this build (USE_VOIP defined).
-    todo!()
+    let mut host = primed_host(vec![]);
+    let connect = connect_facts(b"127.0.0.1:27960");
+    let intake = intake_facts();
+    for (sequence, text) in [
+        (1, b"voip ignore 2".as_slice()),
+        (2, b"voip muteall".as_slice()),
+    ] {
+        host.execute_client_message(1, &command_message(sequence, text), &intake, &connect)
+            .expect("voip");
+    }
+    let voice = &host.server().seats()[1].voice;
+    assert!(voice.ignore[2] && voice.muted_all);
+    for (sequence, text) in [
+        (3, b"voip unignore 2".as_slice()),
+        (4, b"voip unmuteall".as_slice()),
+    ] {
+        host.execute_client_message(1, &command_message(sequence, text), &intake, &connect)
+            .expect("voip");
+    }
+    let voice = &host.server().seats()[1].voice;
+    assert!(!voice.ignore[2] && !voice.muted_all);
+    assert!(host.game().calls.is_empty(), "never reaches the game");
 }

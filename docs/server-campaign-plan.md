@@ -1010,9 +1010,14 @@ N frames with a fake engine, and asserts on invariants.
 #### M3.5 [E] Client commands: downloads, purity, ucmds table
 
 - **Scope:** the `ucmds` table (`userinfo`, `disconnect`, `cp`, `vdr`,
-  `download`, `nextdl`, `stopdl`, `donedl`, `voip` stays reported-only
-  per `USE_VOIP` in the web build), `SV_WriteDownloadToClient`, and
-  `SV_VerifyPaks_f`, using the `purity`/`download` modules.
+  `download`, `nextdl`, `stopdl`, `donedl`, `voip`),
+  `SV_WriteDownloadToClient`, and `SV_VerifyPaks_f`, using the
+  `purity`/`download` modules. (Amended at the M3.5 fill: the
+  premise that `voip` stays reported-only was wrong for this
+  build, where `USE_VOIP` defaults on (engine/CMakeLists.txt:32);
+  the `voip` command is live, and the voice packet path
+  (`SV_UserVoip`) lands in the `[M3.4][amend]` commit beside
+  this slice.)
 - **Gate:** re-root `pure-clients` and `download-requests` onto the Rust
   owner (M2.2 pattern).
 - **Acceptance:** B0. Both checks pass `--negative-test`, with the
