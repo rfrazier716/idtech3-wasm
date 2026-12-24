@@ -662,27 +662,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 command,
             }),
             Act::Authorize(pending) => {
-                // Scaffold defect, flagged for the arbiter:
-                // `ask_authority`'s signature carries no sender
-                // peer, so it cannot address the fallback
-                // `challengeResponse` C sends to `from`
-                // (sv_client.c:134). It marks the entry
-                // answered and prints; the response send stays
-                // here, where `from` is in hand, in C's order
-                // (mark, then send). Proposed amendment: add
-                // `from: Peer` to `ask_authority` and move this
-                // send inside it.
-                let fallback = pending.timed_out
-                    || facts
-                        .authorize
-                        .map(|auth| auth.server.is_none())
-                        .unwrap_or(true);
-                let response = pending.response.clone();
-                let outcome = self.ask_authority(pending, facts)?;
+                let outcome = self.ask_authority(from, pending, facts)?;
                 console.extend(outcome.console);
-                if fallback {
-                    self.send_oob(from, &response);
-                }
                 outcome.step
             }
             Act::Game { seat, new_port } => {
@@ -1051,10 +1032,15 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// The authorize-server ask (`SV_AskAuthority`,
     /// sv_client.c:87): send the ask out-of-band, and answer
     /// the challenge at once when the entry was already
-    /// answered or the wait timed out. Performed from
-    /// `packet_event`'s authorize act.
+    /// answered or the wait timed out, sending the fallback
+    /// `challengeResponse` to `from` after marking the entry
+    /// answered, in C's order (sv_client.c:134). Performed
+    /// from `packet_event`'s authorize act. (M3.4 amendment:
+    /// `from` joined the signature so the fallback send lives
+    /// here, not at the call site.)
     pub fn ask_authority(
         &mut self,
+        from: Peer,
         pending: server::lobby::Pending,
         facts: &PacketFacts<'_>,
     ) -> Result<PacketOutcome, Fault> {
@@ -1064,9 +1050,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // it in `svs.authorizeAddress`, printing the
         // resolution; the host has no resolver service, so the
         // caller owns resolving and caching, and `None` here
-        // is C's still-`NA_BAD` after a failed resolve. The
-        // fallback response send is `packet_event`'s, for the
-        // scaffold-defect reason recorded there.
+        // is C's still-`NA_BAD` after a failed resolve.
         let mut console = Vec::new();
         let server = facts.authorize.and_then(|auth| auth.server);
         match server {
@@ -1100,10 +1084,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
         // Let them in: the entry is marked answered at server
         // time (`idt3_rs_sv_challenge_answered`), then the
-        // caller sends `pending.response` to the sender.
+        // fallback `challengeResponse` goes to the sender
+        // (sv_client.c:134), in that order.
         self.server
             .lobby_mut()
             .authorize_unreached(pending.entry, facts.clock.server_time);
+        self.send_oob(from, &pending.response);
         Ok(PacketOutcome {
             step: Step::Done,
             console,

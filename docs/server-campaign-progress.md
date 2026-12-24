@@ -2221,3 +2221,19 @@ matches 0 of 4. `./tools/sanity.py` full: clean, 10 of 10.
 **Seams:** 56 -> 56. **Next:** M3.5 scaffold [E] client
 commands (downloads, purity, ucmds table), after arbiter
 approval of M3.4.
+
+### M3.4 amendment: `ask_authority` takes the sender (2026-12-24)
+
+Base `9ca8f11` (M3.4 complete and audited). The scaffold
+defect M3.4 flagged is closed as proposed: `ask_authority`
+gains `from: Peer`, and the fallback `challengeResponse`
+send moves inside it, after `authorize_unreached` marks the
+entry answered, in C's order (sv_client.c:134). The
+`packet_event` authorize arm no longer spells the fallback
+judgment a second time. Behavior is byte-identical: same
+console lines, same mark-then-send order, same OOB framing
+through `send_oob`; existing tests pass unchanged. No
+product, C, binder, or gate files touched.
+
+**Seams:** 56 -> 56. **Next:** M3.5 scaffold [E] client
+commands (downloads, purity, ucmds table).
