@@ -172,29 +172,53 @@ def ensure_goldens(root: Path, trusted: Path, baseline_sha: str, pack: Path,
     return dirs
 
 
+def record_source(session: str, spec: dict, refdist: Path,
+                  maindist: Path) -> Path:
+    """Which dist a session records from, by golden_source.
+
+    "t0-reference" is the frozen reference; "main-v<N>" is the
+    current tree's dist/ at corpus_version N. Anything else is
+    an error, never a silent reference recording: at the v3
+    bump the label moved main-v2 -> main-v3 while this check
+    still matched the exact string "main-v2", so S2-S8 routed
+    to the frozen reference, which has no harness_match tap
+    (sv_harness.c HARNESS_MATCH_DONE never prints there), and
+    recording ffa failed as "the match did not finish"."""
+    source = spec.get("golden_source", "t0-reference")
+    if source == "t0-reference":
+        return refdist
+    if source.startswith("main-"):
+        return maindist
+    raise GoldenError(
+        f"{session}: unknown golden_source {source!r}; "
+        f"expected 't0-reference' or 'main-v<N>'")
+
+
 def record_all(root: Path, pack: Path, python: str, build,
                timeout: int, check_repeat: bool = True) -> dict:
     """Operator: record every session once into the cache and write
     harness/corpus/goldens.lock in the working tree. t0-reference
-    sessions record from the frozen reference; main-v2 sessions from
-    the current tree's dist/ (build main first; the lock records the
-    commit). With check_repeat, record twice and refuse a lock that
-    does not repeat."""
+    sessions record from the frozen reference; main-v<N> sessions
+    from the current tree's dist/ (build main first; the lock
+    records the commit). With check_repeat, record twice and
+    refuse a lock that does not repeat."""
     corpus, _ = load(root)
     sha = git(root, "rev-parse", "HEAD").stdout.strip()
     ref = gate.load_reference(root, sha, allow_worktree=True)
     refdist = reference_dist(root, sha, build, allow_worktree=True)
     maindist = root / "dist"
-    if any(spec.get("golden_source") == "main-v2"
-           for spec in corpus["sessions"].values()) and not (
+    # Validate every source before recording anything, so an
+    # unknown label fails here, not as a session timeout.
+    srcs = {session: record_source(session, spec, refdist, maindist)
+            for session, spec in corpus["sessions"].items()}
+    if maindist in srcs.values() and not (
             maindist / "ioquake3.wasm").exists():
         raise GoldenError("no dist/ioquake3.wasm: build main before "
-                          "recording main-v2 goldens")
+                          "recording main goldens")
     sessions = {}
     sources = {}
     for session, spec in corpus["sessions"].items():
-        src = maindist if spec.get("golden_source") == "main-v2" \
-            else refdist
+        src = srcs[session]
         sources[session] = spec.get("golden_source", "t0-reference")
         golden = golden_dir(root, corpus, session)
         shutil.rmtree(golden, ignore_errors=True)

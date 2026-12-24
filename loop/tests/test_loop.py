@@ -1842,6 +1842,32 @@ id = "S1"
 """
 
 
+class RecordSourceTest(unittest.TestCase):
+    """golden_source routing: the v3 bump regression."""
+
+    def test_main_label_records_from_main_dist(self):
+        from loop import corpus
+        ref, main = Path("/ref"), Path("/main")
+        for label in ("main-v2", "main-v3"):
+            self.assertEqual(
+                corpus.record_source(
+                    "ffa", {"golden_source": label}, ref, main),
+                main)
+        self.assertEqual(
+            corpus.record_source("demo", {}, ref, main), ref)
+        self.assertEqual(
+            corpus.record_source(
+                "demo", {"golden_source": "t0-reference"}, ref, main),
+            ref)
+
+    def test_unknown_source_is_an_error_not_the_reference(self):
+        from loop import corpus
+        with self.assertRaises(corpus.GoldenError):
+            corpus.record_source(
+                "ffa", {"golden_source": "mainv3"},
+                Path("/ref"), Path("/main"))
+
+
 class CorpusGateTest(GateIntegrityTest):
     """Corpus mode: every candidate against t0 goldens, never main."""
 

@@ -5761,3 +5761,97 @@ above. S8 untouched. M4.3 audit not started.
 
 **Next:** S7 corpus bump/re-record (Ryan approved), then
 M4.3 final audit and hand-off.
+
+### M4.3 prep: corpus v3 bump, re-record failure RCA and fix (2026-12-24)
+
+Ryan approved the S7 bump ("yea S7 is fine"), then directed
+the RCA: "figure out what diff introduced this... rewind
+to the commit where we started... binary search... five
+commits." The first four whole-corpus record attempts
+failed recording ffa: bot-match "the match did not finish",
+HARNESS_MATCH_DONE never printed, goldens.lock untouched
+(git diff empty throughout; verified before trusting it,
+no restore needed). S8 unchanged.
+
+Known-good evidence, honestly: corpus RECORD last passed
+at corpus_version 2, recorded from main bb09a7f and locked
+in eaf8247 (2026-12-22, "v2 goldens recorded once from
+main bb09a7f and locked"). No whole-corpus record ran on
+the merged tree (9172199) or any m4-closeout commit
+before this bump; M3.12/M3.13/M4.1 ran corpus RUN and
+standalone checks, not record. So "passed before the
+merge" is true only for v2 record at bb09a7f.
+
+Bisect (label in corpus.toml vs routing code in
+loop/corpus.py, exact failing invocation whole-corpus
+record; ffa session record standalone passed at every
+step, 49s bot-match, golden same):
+
+| Candidate | corpus_version / golden_source | Routing | Verdict |
+|---|---|---|---|
+| 9172199 merge | 2 / main-v2 x7 | == "main-v2" -> main dist | good shape |
+| 1837624 M4.1 | 2 / main-v2 | same | good shape |
+| 9bc8487 M4.1b | 2 / main-v2 | same | good shape |
+| 8bd7b99 M4.2 | 2 / main-v2 | same | good shape |
+| 6241a19 M4.3 prep | 2 / main-v2 | same | good shape |
+| uncommitted bump | 3 / main-v3 x7 | == "main-v2" fails -> reference dist | FIRST BAD |
+| uncommitted + fix | 3 / main-v3 | main-* -> main dist | pass |
+
+First bad change is my own uncommitted corpus.toml edit
+renaming golden_source main-v2 -> main-v3 in seven
+sessions, against loop/corpus.py record_all matching the
+exact string "main-v2" (lines 188/196 at 6241a19) and
+routing everything else to the frozen reference dist.
+Instrumented record_all proved it: ffa dist was
+loop/.gate-cache/reference-dist before the fix and
+idtech3-m4-closeout/dist after. The reference predates
+the harness_match tap, so hm.tick never reaches hm.ticks
+and HARNESS_MATCH_DONE (sv_harness.c:504) never prints;
+the match plays (deaths in console) and bot-match times
+out at 240s. Corpus.toml already documented this failure
+shape for builds without the tap. No committed commit
+introduced it; the merge and M4.1/M4.2/prep commits are
+clean on this axis.
+
+Fix, harness-change audit four points: (a) what changed:
+loop/corpus.py gains record_source(session, spec, refdist,
+maindist): "t0-reference" -> reference, "main-*" -> main
+dist, anything else GoldenError; record_all validates
+every session's source before recording anything and
+routes through it. (b) Why it tightens: unknown labels
+previously fell through silently to the reference, the
+exact failure above; they now fail immediately naming
+the session and label, before any recording. No session,
+channel, tolerance, golden, or timeout changed; S2-S8
+still record from main dist by design (golden_source
+main-v3, main_recorded_commit in the lock), S1 from the
+frozen reference. (c) Negative evidence: new unit test
+test_unknown_source_is_an_error_not_the_reference;
+test_main_label_records_from_main_dist pins main-v2 and
+main-v3 routing. (d) Positive evidence: instrumented
+record_all then recorded every session twice with
+repeat-identical fingerprints (demo 20s, ffa 86s,
+ffa-shouse 54s, ctf 133s, lifecycle 42s, netsched 29s,
+scenes 21s, synthvm 34s, each twice), LOCK corpus_version
+3 pack be71a6f9...; corpus.py verify all goldens match
+goldens.lock; corpus.py run S7 pass 21s.
+
+Re-record provenance: corpus_version 2 -> 3, pack_sha256
+7a04b4af... (stale pre-expansion, 1148 files) ->
+be71a6f996a7d70ecef4f2685c97874cfd5049f3d2bf7f2bb27df035258c2f30
+(current, 1478 files, identity printed by renderer-scenes
+check), main_recorded_commit bb09a7f -> 6241a19 (dist
+rebuilt there, wasm efa072c8...), reference pin unchanged
+3dc8c9bf. Golden hashes changed only where the pack or
+build legitimately moved them: demo ledger+screenshots
+(reference engine, new pack), qvm-traps report,
+network-schedule summary, scenes golden (55 -> 56
+scenes, portal-far included and passing against the new
+golden; committed renderer-scenes golden already 56/56).
+ffa, ffa-shouse, ctf, lifecycle, synthvm golden hashes
+identical to v2. Reason recorded in corpus.toml/README
+and the commit message per corpus discipline.
+
+**Next:** M4.3 final audit and hand-off; punch 3
+acceptance for remaining divergences. Corpus S7 bump
+done, not pending.

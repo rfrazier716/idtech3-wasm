@@ -1,37 +1,37 @@
 {
-  "corpus_version": 2,
+  "corpus_version": 3,
   "reference_commit": "3dc8c9bf75aeb454255520851594981061374d54",
   "reference_wasm_sha256": "633c10fdee4c3b75775322ae538aae90ec950aa0ee8b3b84267c8338c812d499",
-  "main_recorded_commit": "bb09a7f9f8138d7d661f8e0e6df31c86647d1f3e",
-  "main_wasm_sha256": "a3f6eaed0d1b5c694367b836123ef523aa45bcf1b604885ff3908039d6b250ae",
+  "main_recorded_commit": "6241a190ad59be60b2e93679e4ea4d403b14d8e6",
+  "main_wasm_sha256": "efa072c8eff24d686653c6aaa4db296cb52cb5874c1010f3485d870dd1a9a43f",
   "golden_sources": {
     "demo": "t0-reference",
-    "ffa": "main-v2",
-    "ffa-shouse": "main-v2",
-    "ctf": "main-v2",
-    "lifecycle": "main-v2",
-    "netsched": "main-v2",
-    "scenes": "main-v2",
-    "synthvm": "main-v2"
+    "ffa": "main-v3",
+    "ffa-shouse": "main-v3",
+    "ctf": "main-v3",
+    "lifecycle": "main-v3",
+    "netsched": "main-v3",
+    "scenes": "main-v3",
+    "synthvm": "main-v3"
   },
-  "pack_sha256": "7a04b4afe9b8b786cccd829433b4f43d508838cf1b5572329b44f0e07775abdb",
+  "pack_sha256": "be71a6f996a7d70ecef4f2685c97874cfd5049f3d2bf7f2bb27df035258c2f30",
   "sessions": {
     "demo": {
-      "ledger.jsonl": "90085ea4fa4084e66186624b5b867b5e13720c527bb90eb0921b8701aecc2c43",
-      "screenshots/seeded-00030.jpg": "4fe496633e6fd99974ae01b22383dcbefcc8dfa803743697a328f1ea15b939e9",
-      "screenshots/seeded-00060.jpg": "34253adf1e8c19695a0cd9e2485bf6f4a05ddf4271f9881ea824b53d7233d4f2",
-      "screenshots/seeded-00090.jpg": "e1e2b33288301e8ade4216f4d2b0d6da88d0fa5bac89d66ee5bba483e285d534",
-      "screenshots/seeded-00120.jpg": "1ae03596287a4ebf70a249f16bab397dea55ce4c944417a3e71ce732027aa5e4",
-      "screenshots/seeded-00150.jpg": "cdc33afefc8cecd6fdb48b55d4a33c37afc49d06bc6989dcfd8568d05b4e0cdb",
-      "screenshots/seeded-00180.jpg": "8bdd2a704204f1582c27d74ddf30a7556fcfb48c5015dc67df2eb38dfd3e64d1",
-      "screenshots/seeded-00210.jpg": "cb956d0dd4c3796828c5fe40251e5644f5ee528dcb7f93fcf1eec721060f00eb",
-      "screenshots/seeded-00240.jpg": "fedc54e15b2fb556603126ed93ada738b196d08369ae020a8f220c22cfa1564e",
-      "screenshots/seeded-00270.jpg": "a9b1ee99c41ccc999b714430624997915f853830d1081f76b2ff6900a1e4c6b3",
-      "screenshots/seeded-00300.jpg": "5c6e296e3fb732f7a655df2f217d3445f3b4b860545bac71a43d52e2c7e892c8"
+      "ledger.jsonl": "f573b0cd30c6d18d650fb1bcd6b547d12245df9ef81967dffc529d549b9fec59",
+      "screenshots/seeded-00030.jpg": "01341ef66f64a3d2d5141bce71c3eb77c0495a3a2801243c6fa387b55e280649",
+      "screenshots/seeded-00060.jpg": "6c19850dcfa4ee8105d37043ce31cbe87c513a30b5181c66733049ea1e005300",
+      "screenshots/seeded-00090.jpg": "4245aad9dc2f73c30b650c4919a2f48382378a1741661c709332c1249fd941d0",
+      "screenshots/seeded-00120.jpg": "965aed2cd86ac418162271340fa64fb7a3973c6eb0b4c3910481fbef9bdf0f79",
+      "screenshots/seeded-00150.jpg": "d0930e97815e252448085f1966be403a71c7d2def77f97eb0be6424615b596dd",
+      "screenshots/seeded-00180.jpg": "40565742ce5f5a793889533b4680a16d0c47b8b9631824b88f193b76f1e451ea",
+      "screenshots/seeded-00210.jpg": "063cb4b2af86b20e73735006288c08cc758ba5f757b3f9b91efba6f4867dd5fd",
+      "screenshots/seeded-00240.jpg": "0df810193e65d5a1f874c36fd87d202cf6feeba47dc25b5b060c9856386909f6",
+      "screenshots/seeded-00270.jpg": "99884af7deca705c0c9c87eb2bdb9bf24d7b5cc442eb584a45f790f9066f0b3c",
+      "screenshots/seeded-00300.jpg": "72dc15753d1e3c248aabb09274f22100e6246c36b6f1b74bfcb6bd9295b77f3b"
     },
     "ffa": {
       "golden.json": "2408ea70ca13d43c085c0e02ca3372fbe2a9f702c6c028f0254b08f4c753da27",
-      "qvm-traps-game-report.json": "4ab3814e60e591151c31a79b8bd5bcfd1f91936978c9dc90f80c264735b399ac",
+      "qvm-traps-game-report.json": "fc59d8105131ab085994ddc4c5814761df541bbca527e4d9a2d6b3e7999bd176",
       "qvm-traps-game-summary.json": "7057cac486742eb02f8ebf7850edc3c606f6dfcad7bded1356b0b08f31a2837f"
     },
     "ffa-shouse": {
@@ -45,10 +45,10 @@
       "golden-tick30.json": "46fb4f5240dfe2799e79412ff4187e8266be4e294fc97b6cd672115d3db9160d"
     },
     "netsched": {
-      "network-schedule-summary.json": "97ac90857d1e9668f4a8bb54afb6cf9a78092f80a7563ee010554bdda372b28f"
+      "network-schedule-summary.json": "70f5fdd052ea4a13d01493b20cdc1af0192eec809299db82cac5426762dcde0e"
     },
     "scenes": {
-      "golden.json": "5d3a68ba6e6bf58ecabb161cf7d30c165f24fe8d8b7be9b72a800f015a2ff9b6"
+      "golden.json": "4f60ec8a1438bbef55c238a28c9ec3dd1bf089945e6e6afaf4ae274a3954cf5e"
     },
     "synthvm": {
       "qvm-opcodes-summary.json": "347f46d7155aac2f76dfde429cf9f88bc5946c7f9d26de5075b7c21e070945fe",

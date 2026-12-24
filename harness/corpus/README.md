@@ -11,10 +11,15 @@ the whole corpus twice (determinism).
 Golden source, honestly: S1 is a true t0 golden, recorded from the
 frozen all-C reference (`loop/reference.json`, 2026-12-19). The
 S2-S8 harness taps were added after that reference was frozen, so
-those sessions cannot run on it; their v2 goldens were recorded
-once from main HEAD at `corpus_version = 2` and locked
-(`golden_source` in `corpus.toml`, `main_recorded_commit` in the
-lock). Candidates are judged against that fixed point, not moving
+those sessions cannot run on it; their goldens were recorded
+once from main HEAD at `corpus_version = 2` and locked, then
+re-recorded whole-corpus at `corpus_version = 3` (2026-12-24,
+Ryan approved) because S7's v2 golden was the pre-expansion
+55-scene set against the stale pack while the current pack
+carries 1478 files and 56 scenes (`golden_source` in
+`corpus.toml` is `main-v3`, `main_recorded_commit` in the
+lock; the label is load-bearing in loop/corpus.py
+record_source, which rejects unknown sources). Candidates are judged against that fixed point, not moving
 main. True t0 for S2-S8 needs an operator decision: backport the
 taps onto the reference commit, or move the reference pin.
 
@@ -85,7 +90,7 @@ path; the path itself is always printed.
 
 `verify` never re-records. `verify --ensure` delegates to
 `python3 -m loop corpus verify` (`ensure_goldens`): t0 sessions
-re-record from the reference and must reproduce the lock, main-v2
+re-record from the reference and must reproduce the lock, main-recorded
 sessions cannot be restored that way (restore the cache, or move
 the golden deliberately).
 

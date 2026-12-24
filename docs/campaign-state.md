@@ -10,8 +10,9 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Milestone: M3 complete and merged. M4 closeout running:
   M4.1 full check run and M4.1b defect disposition done,
   M4.2 screenshots/status docs done (progress entry), next
-  M4.3 final audit and hand-off. Corpus S7 bump is a Ryan
-  decision, pending; do not bump it in M4.2/M4.3 without him.
+  M4.3 final audit and hand-off. Corpus S7 bump done 2026-12-24 with Ryan approval:
+  corpus_version 3, whole-corpus re-record, pack pinned
+  be71a6f9 (progress entry with RCA/bisect).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
 - Seams (`removed_by = "7.1 Server host"`): **0** (M3.13 deleted
