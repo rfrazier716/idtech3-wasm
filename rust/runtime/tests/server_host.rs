@@ -525,14 +525,17 @@ fn packet_facts<'a>(
 }
 
 /// Snapshot facts for the dry run: unmetered loopback seats,
-/// no padding, game running.
+/// no padding. The dry run loads no map until M3.7, so the
+/// game is not running and snapshot choice is skipped, as C
+/// leaves it for the error-shutdown message; the message
+/// still composes and transmits through the wrapper.
 fn snapshot_facts() -> server::SnapshotFacts<'static> {
     server::SnapshotFacts {
         now_ms: 10_000,
         pad_packets: 0,
         server_flags: 0,
         no_areas: false,
-        game_running: true,
+        game_running: false,
         rate: server::RateFacts {
             max_rate: 0,
             min_rate: 0,
@@ -983,7 +986,9 @@ fn dry_run_cp_and_vdr_settle_the_purity_verdict() {
     assert!(!host.server().seats()[1].purity.got_cp);
 
     // An unpure report drops the seat, game disconnect
-    // included, after the snapshot effect (the M3.6 no-op).
+    // included, after the snapshot is sent where the
+    // effect arises (M3.6): one message through the
+    // wrapper, to the seat, before the drop settles it.
     let unpure = format!("cp 30 999 -222 @ 111 -222 333 {count}");
     let outcome = host
         .execute_client_message(
@@ -1000,6 +1005,14 @@ fn dry_run_cp_and_vdr_settle_the_purity_verdict() {
     assert_eq!(host.server().seats()[1].purity.authentic, 0);
     assert_eq!(host.server().seats()[1].timing.last_snapshot_at, 0);
     assert!(host.game().script.is_empty(), "{:?}", host.game().calls);
+    let snapshots: Vec<_> = host
+        .engine()
+        .transmitted
+        .iter()
+        .filter(|(seat, _)| *seat == 1)
+        .collect();
+    assert_eq!(snapshots.len(), 1, "{:?}", host.engine().transmitted);
+    assert!(!snapshots[0].1.is_empty());
 
     // Not pure: cp is silent and changes nothing.
     let mut host = primed_host(vec![]);

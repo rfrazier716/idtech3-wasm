@@ -37,15 +37,53 @@
 
 use alloc::vec::Vec;
 
-use collision::Space;
+use collision::{Space, Vec3};
 
 use crate::bulletin::Reader as BulletinReader;
-use crate::challenges::Peer;
+use crate::challenges::{Peer, kind as peer_kind};
 use crate::lobby::Line;
-use crate::report::Basis;
+use crate::pacing::{Client as PaceClient, Line as PaceLine, Turn};
+use crate::report::{self, Basis, Client as ReportClient, Frame as ReportFrame, Header, Span};
 use crate::schedule::Hold;
-use crate::server::{SeatEffect, Server};
+use crate::server::{SeatEffect, SeatOccupant, SeatState, Server};
+use crate::sight::{Audience, Entity as SightEntity, Picker, Portal, Refusal, Viewer};
+use crate::wire::Outgoing;
 use crate::world::{GuestEntities, PlayerLayout};
+
+/// `SVF_NOCLIENT` (g_public.h:32): never sent to anyone.
+const SVF_NOCLIENT: i32 = 0x0000_0001;
+/// `SVF_CLIENTMASK` (g_public.h:36): sent to the clients
+/// whose bit `singleClient` sets.
+const SVF_CLIENTMASK: i32 = 0x0000_0002;
+/// `SVF_BROADCAST` (g_public.h:39): sent to everyone the
+/// audience admits, wherever they are.
+const SVF_BROADCAST: i32 = 0x0000_0020;
+/// `SVF_PORTAL` (g_public.h:40): a second view from
+/// `s.origin2` merges into the snapshot.
+const SVF_PORTAL: i32 = 0x0000_0040;
+/// `SVF_SINGLECLIENT` (g_public.h:43): only the client
+/// `singleClient` names.
+const SVF_SINGLECLIENT: i32 = 0x0000_0100;
+/// `SVF_NOTSINGLECLIENT` (g_public.h:48): everyone but the
+/// client `singleClient` names.
+const SVF_NOTSINGLECLIENT: i32 = 0x0000_0800;
+
+/// The baseline an entity with no recorded one deltas
+/// against: the null state, as a fresh `svEntity_t` holds.
+const NO_BASELINE: abi::EntityState = [abi::Word::from_u32(0); 52];
+
+fn console(developer: bool, text: Vec<u8>) -> SeatEffect {
+    SeatEffect::Console(Line { developer, text })
+}
+
+/// `name` followed by `tail`, the shape of C's per-client
+/// snapshot prints.
+fn named(name: &[u8], tail: &[u8]) -> Vec<u8> {
+    let mut text = Vec::with_capacity(name.len() + tail.len());
+    text.extend_from_slice(name);
+    text.extend_from_slice(tail);
+    text
+}
 
 /// Entities one snapshot may hold (`MAX_SNAPSHOT_ENTITIES`,
 /// qcommon.h). Picks past the limit are silently dropped in
@@ -354,8 +392,11 @@ impl Server {
     /// listen server needs far fewer). Spawn (M3.10) decides
     /// when; the stored counter resets with the ring, as a
     /// fresh allocation reads.
-    pub fn resize_snapshot_entities(&mut self, _max_clients: usize, _dedicated: bool) {
-        todo!("M3.6: entity-state ring sizing")
+    pub fn resize_snapshot_entities(&mut self, max_clients: usize, dedicated: bool) {
+        let frames = if dedicated { 32 } else { 4 };
+        self.entity_ring.states =
+            alloc::vec![NO_BASELINE; max_clients * frames * MAX_SNAPSHOT_ENTITIES];
+        self.entity_ring.stored = 0;
     }
 
     /// Builds one seat's snapshot into its retained frame
@@ -371,11 +412,169 @@ impl Server {
     /// does. The viewer's own entity is never chosen.
     pub fn build_client_snapshot(
         &mut self,
-        _seat: usize,
-        _world: &mut SnapshotWorld<'_>,
-        _facts: &SnapshotFacts<'_>,
+        seat: usize,
+        world: &mut SnapshotWorld<'_>,
+        facts: &SnapshotFacts<'_>,
     ) -> Result<BuiltSnapshot, SnapshotFault> {
-        todo!("M3.6: snapshot build")
+        // `sv.snapshotCounter++` (sv_snapshot.c:634): bumped
+        // even for a seat that builds nothing, as C bumps it
+        // before the zombie return.
+        self.clocks.snapshot_counter = self.clocks.snapshot_counter.wrapping_add(1);
+        let sequence = self.seats()[seat].netchan.outgoing_sequence;
+        {
+            let frame = self.seats_mut()[seat].snapshot.ring.frame_mut(sequence);
+            frame.areas = [0; AREA_BYTES];
+            frame.entities.count = 0;
+        }
+        let slot = &self.seats()[seat];
+        if slot.state == SeatState::Zombie
+            || slot.occupant == SeatOccupant::Nobody
+            || seat >= world.players.count
+        {
+            // No guest entity, or a zombie: the empty frame
+            // stands, player state and area byte count left
+            // as the slot last held them (sv_snapshot.c:646).
+            return Ok(BuiltSnapshot {
+                entities: Vec::new(),
+                effects: Vec::new(),
+            });
+        }
+        let player = world.guest.player_state(world.players, seat);
+        self.seats_mut()[seat]
+            .snapshot
+            .ring
+            .frame_mut(sequence)
+            .player = player;
+        // `ps.clientNum` (word 35) names the viewer's own
+        // entity, which is never chosen.
+        let client_num = player[35].as_i32();
+        if !(0..abi::DEFAULT_ENTITY_CAPACITY as i32).contains(&client_num) {
+            return Err(SnapshotFault::BadClientNum(client_num));
+        }
+        if !facts.game_running {
+            // The error-shutdown message: no choice, the area
+            // mask all ones, the span empty at the ring's
+            // next store (sv_snapshot.c:678). The area byte
+            // count is left as the frame held it, as C
+            // leaves `areabytes` on this path.
+            let first = self.entity_ring.stored;
+            let frame = self.seats_mut()[seat].snapshot.ring.frame_mut(sequence);
+            frame.areas = [0xFF; AREA_BYTES];
+            frame.entities = Span { first, count: 0 };
+            return Ok(BuiltSnapshot {
+                entities: Vec::new(),
+                effects: Vec::new(),
+            });
+        }
+        // The eye: `ps.origin` (words 5-7) raised by
+        // `ps.viewheight` (word 41).
+        let eye = Vec3([
+            player[5].as_f32(),
+            player[6].as_f32(),
+            player[7].as_f32() + player[41].as_i32() as f32,
+        ]);
+        let mut effects = Vec::new();
+        let mut candidates = Vec::new();
+        for number in 0..world.guest.count() {
+            if !world.guest.entity(number).linked() {
+                continue;
+            }
+            if world.guest.entity(number).number() != number as i32 {
+                effects.push(console(true, b"FIXING ENT->S.NUMBER!!!\n".to_vec()));
+                world.guest.entity_mut(number).set_number(number as i32);
+            }
+            let entity = world.guest.entity(number);
+            let flags = entity.sv_flags();
+            let state = entity.state();
+            // A portal's surface is `s.origin` (words 23-25),
+            // its camera `s.origin2` (words 26-28), its range
+            // `s.generic1` (word 51); broadcast entities
+            // never open theirs, which `sight` keeps.
+            let portal = (flags & SVF_PORTAL != 0).then(|| Portal {
+                at: Vec3([state[23].as_f32(), state[24].as_f32(), state[25].as_f32()]),
+                camera: Vec3([state[26].as_f32(), state[27].as_f32(), state[28].as_f32()]),
+                range: state[51].as_i32(),
+            });
+            candidates.push(SightEntity {
+                number: number as u16,
+                hidden: flags & SVF_NOCLIENT != 0,
+                broadcast: flags & SVF_BROADCAST != 0,
+                audience: Audience {
+                    only: flags & SVF_SINGLECLIENT != 0,
+                    all_but: flags & SVF_NOTSINGLECLIENT != 0,
+                    mask: flags & SVF_CLIENTMASK != 0,
+                    value: entity.single_client(),
+                },
+                footprint: self
+                    .entities
+                    .get(number)
+                    .map(|data| data.footprint())
+                    .unwrap_or_default(),
+                portal,
+            });
+        }
+        let mut mask = [0u8; AREA_BYTES];
+        let mut picker = Picker::new();
+        let (numbers, area_bytes) = {
+            let picked = picker
+                .pick(
+                    world.space,
+                    facts.no_areas,
+                    Viewer {
+                        eye,
+                        client: client_num,
+                    },
+                    &candidates,
+                    MAX_SNAPSHOT_ENTITIES,
+                    &mut mask,
+                )
+                .map_err(|refusal| match refusal {
+                    Refusal::MaskedClientOver31 => SnapshotFault::MaskedClientOver31,
+                    Refusal::AreaOutOfRange => SnapshotFault::AreaOutOfRange,
+                    Refusal::BadLeaf => SnapshotFault::BadLeaf,
+                })?;
+            (picked.numbers.to_vec(), picked.area_bytes)
+        };
+        // Copy the chosen states into the shared ring in
+        // ascending order; the frame names the span.
+        let first = self.entity_ring.stored;
+        if !numbers.is_empty() && self.entity_ring.states.is_empty() {
+            // Spawn sizes the ring before any snapshot
+            // builds; an unsized ring has nowhere to copy to,
+            // which is the wrap's sequencing defect, not a
+            // routine path.
+            return Err(SnapshotFault::RingWrapped);
+        }
+        let mut copied = 0i32;
+        for &number in &numbers {
+            let state = world.guest.entity(usize::from(number)).state();
+            let len = self.entity_ring.states.len() as i32;
+            let at = self.entity_ring.stored.rem_euclid(len) as usize;
+            self.entity_ring.states[at] = state;
+            self.entity_ring.stored = self.entity_ring.stored.wrapping_add(1);
+            copied += 1;
+            if self.entity_ring.stored >= 0x7FFF_FFFE {
+                let frame = self.seats_mut()[seat].snapshot.ring.frame_mut(sequence);
+                frame.areas = mask;
+                frame.area_bytes = area_bytes;
+                frame.entities = Span {
+                    first,
+                    count: copied,
+                };
+                return Err(SnapshotFault::RingWrapped);
+            }
+        }
+        let frame = self.seats_mut()[seat].snapshot.ring.frame_mut(sequence);
+        frame.areas = mask;
+        frame.area_bytes = area_bytes;
+        frame.entities = Span {
+            first,
+            count: copied,
+        };
+        Ok(BuiltSnapshot {
+            entities: numbers,
+            effects,
+        })
     }
 
     /// Composes one seat's snapshot message from its retained
@@ -388,11 +587,104 @@ impl Server {
     /// one path.
     pub fn compose_snapshot(
         &mut self,
-        _seat: usize,
-        _world: &mut SnapshotWorld<'_>,
-        _facts: &SnapshotFacts<'_>,
+        seat: usize,
+        world: &mut SnapshotWorld<'_>,
+        facts: &SnapshotFacts<'_>,
     ) -> Result<ComposedSnapshot, SnapshotFault> {
-        todo!("M3.6: snapshot composition")
+        let built = self.build_client_snapshot(seat, world, facts)?;
+        let mut effects = built.effects;
+        if self.seats()[seat].is_bot() {
+            // Bots build and send nothing: no reliable
+            // commands are marked sent and the voice queue
+            // is not drained (sv_snapshot.c:788).
+            return Ok(ComposedSnapshot {
+                message: Vec::new(),
+                basis: Basis::Nothing,
+                build_only: true,
+                effects,
+            });
+        }
+        let slot = &self.seats()[seat];
+        let sequence = slot.netchan.outgoing_sequence;
+        let delta = slot.snapshot.delta_message;
+        let name = slot.name.clone();
+        let last_client_command = slot.reliable.last_client_command;
+        let active = slot.state == SeatState::Active;
+        let rate_delayed = slot.snapshot.rate_delayed;
+        let old_server_time = slot.timing.old_server_time;
+        let (player, areas, area_bytes, span) = {
+            let frame = slot.snapshot.ring.frame(sequence);
+            (frame.player, frame.areas, frame.area_bytes, frame.entities)
+        };
+        let (ack_player, ack_span) = {
+            let frame = slot.snapshot.ring.frame(delta);
+            (frame.player, frame.entities)
+        };
+        let mut out = Outgoing::new();
+        out.long(last_client_command);
+        self.write_server_commands(seat, &mut out);
+        let mut result = Ok(Basis::Nothing);
+        out.with_writer(|writer| {
+            result = report::write(
+                writer,
+                &ReportClient {
+                    acknowledged: delta,
+                    sequence,
+                    active,
+                    rate_delayed,
+                },
+                &Header {
+                    // `sv.time + oldServerTime`: the shift a
+                    // client that has not acknowledged a
+                    // restart is told time by.
+                    time: self.clocks.map_time.wrapping_add(old_server_time),
+                    server_flags: facts.server_flags,
+                    areas: &areas[..area_bytes.min(AREA_BYTES)],
+                    padding: facts.pad_packets,
+                },
+                &self.entity_ring.view(),
+                ReportFrame {
+                    player: &player,
+                    entities: span,
+                },
+                ReportFrame {
+                    player: &ack_player,
+                    entities: ack_span,
+                },
+                |number| match self.entities.get(number.index()) {
+                    Some(data) => &data.baseline,
+                    None => &NO_BASELINE,
+                },
+            );
+        });
+        let basis = result.map_err(|bad| SnapshotFault::BadNumber(bad.0))?;
+        match basis {
+            Basis::TooOld => effects.push(console(
+                true,
+                named(&name, b": Delta request from out of date packet.\n"),
+            )),
+            Basis::Overwritten => effects.push(console(
+                true,
+                named(&name, b": Delta request from out of date entities.\n"),
+            )),
+            Basis::Nothing | Basis::Frame(_) => {}
+        }
+        self.write_voice(seat, &mut out);
+        let message = if out.overflowed() {
+            effects.push(console(
+                false,
+                named(b"WARNING: msg overflowed for ", &named(&name, b"\n")),
+            ));
+            Vec::new()
+        } else {
+            out.bytes().to_vec()
+        };
+        Ok(ComposedSnapshot {
+            message,
+            basis,
+            build_only: false,
+            effects,
+        })
     }
 
     /// Records a composed message in the seat's retained
@@ -432,8 +724,30 @@ impl Server {
     /// size and stamp are the netchan mirror's, updated at
     /// every transmit the wrapper performs, fragments
     /// included.
-    pub fn rate_msec(&self, _seat: usize, _facts: &SnapshotFacts<'_>) -> RateWait {
-        todo!("M3.6: rate wait")
+    pub fn rate_msec(&self, seat: usize, facts: &SnapshotFacts<'_>) -> RateWait {
+        let slot = &self.seats()[seat];
+        let ipv6 = matches!(
+            slot.occupant,
+            SeatOccupant::Client(peer) if peer.kind == peer_kind::IP6
+        );
+        let line = PaceLine {
+            rate: slot.settings.rate,
+            max_rate: facts.rate.max_rate,
+            min_rate: facts.rate.min_rate,
+            timescale: facts.rate.timescale,
+            ipv6,
+        };
+        RateWait {
+            wait: line.wait(
+                slot.netchan.last_sent_size,
+                facts.now_ms.wrapping_sub(slot.netchan.last_sent_at),
+            ),
+            // The corrections C writes back into the cvars
+            // before metering (sv_main.c:1610); the line
+            // itself never meters below 1000 either way.
+            correct_max_rate: facts.rate.max_rate != 0 && facts.rate.max_rate < 1000,
+            correct_min_rate: facts.rate.min_rate != 0 && facts.rate.min_rate < 1000,
+        }
     }
 
     /// Whose turn it is to be sent a snapshot
@@ -443,8 +757,60 @@ impl Server {
     /// skipped seats; sending and clock-stamping are the
     /// host's, through [`Server::compose_snapshot`] and the
     /// wrapper.
-    pub fn send_client_messages(&mut self, _facts: &SnapshotFacts<'_>) -> SendPlan {
-        todo!("M3.6: send round decisions")
+    pub fn send_client_messages(&mut self, facts: &SnapshotFacts<'_>) -> SendPlan {
+        let mut turns = Vec::new();
+        let mut correct_max_rate = false;
+        let mut correct_min_rate = false;
+        for seat in 0..self.seats().len() {
+            let slot = &self.seats()[seat];
+            if slot.state == SeatState::Free {
+                continue;
+            }
+            let unmetered = match slot.occupant {
+                SeatOccupant::Client(peer) if peer.kind == peer_kind::LOOPBACK => true,
+                SeatOccupant::Client(_) => {
+                    facts.rate.lan_force_rate && facts.lan.get(seat).copied().unwrap_or(false)
+                }
+                SeatOccupant::Bot | SeatOccupant::Nobody => false,
+            };
+            let turn = PaceClient {
+                since_snapshot: self
+                    .clocks
+                    .server_time
+                    .wrapping_sub(slot.timing.last_snapshot_at),
+                interval: slot.settings.snapshot_msec,
+                timescale: facts.rate.timescale,
+                downloading: slot.download.is_open(),
+                backlog: slot.netchan.fragmenting || !slot.netchan.queue.is_empty(),
+                unmetered,
+            }
+            .turn();
+            let send = match turn {
+                Turn::Skip => false,
+                Turn::Delayed => {
+                    self.seats_mut()[seat].snapshot.rate_delayed = true;
+                    false
+                }
+                Turn::Send => {
+                    self.seats_mut()[seat].snapshot.rate_delayed = false;
+                    true
+                }
+                Turn::Meter => {
+                    let wait = self.rate_msec(seat, facts);
+                    correct_max_rate |= wait.correct_max_rate;
+                    correct_min_rate |= wait.correct_min_rate;
+                    let send = wait.wait <= 0;
+                    self.seats_mut()[seat].snapshot.rate_delayed = !send;
+                    send
+                }
+            };
+            turns.push(SeatTurn { seat, send });
+        }
+        SendPlan {
+            turns,
+            correct_max_rate,
+            correct_min_rate,
+        }
     }
 
     /// The ping shown for every seat (`SV_CalcPings` over
@@ -535,55 +901,655 @@ impl From<Line> for FrameEffect {
 
 #[cfg(test)]
 mod tests {
-    // Acceptance tests for the M3.6 fill. Each is ignored
-    // until the body it names lands; deleting one is a defect
-    // report, not an edit.
+    // Acceptance tests for the M3.6 fill, commit 1
+    // (snapshot build/compose/rate/send-round). The frame,
+    // ping, and timeout tests stay ignored for commit 2;
+    // deleting one is a defect report, not an edit.
+    use super::*;
+    use crate::server::VoicePacket;
+    use crate::world::{EntityFields, GuestLayout, PlayerLayout};
+    use alloc::vec;
+    use collision::Space;
+
+    const ENTITIES: usize = 320;
+    const PLAYERS_AT: usize = ENTITIES * 1024;
+
+    fn memory() -> Vec<u8> {
+        vec![0; PLAYERS_AT + 8 * 512]
+    }
+
+    fn put(memory: &mut [u8], at: usize, value: i32) {
+        memory[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    /// A linked guest entity with the given audience flags.
+    fn entity(memory: &mut [u8], number: usize, flags: i32, single: i32) {
+        let f = EntityFields::SHARED;
+        let at = number * 1024;
+        put(memory, at + f.number, number as i32);
+        put(memory, at + f.linked, 1);
+        put(memory, at + f.sv_flags, flags);
+        put(memory, at + f.single_client, single);
+    }
+
+    /// `s.origin`/`s.origin2`/`s.generic1` for a portal.
+    fn portal(memory: &mut [u8], number: usize, at: [f32; 3], camera: [f32; 3], range: i32) {
+        let base = number * 1024;
+        for i in 0..3 {
+            put(memory, base + (23 + i) * 4, at[i].to_bits() as i32);
+            put(memory, base + (26 + i) * 4, camera[i].to_bits() as i32);
+        }
+        put(memory, base + 51 * 4, range);
+    }
+
+    /// Seat `seat`'s player state: client number, eye origin,
+    /// view height.
+    fn player(memory: &mut [u8], seat: usize, client: i32, origin: [f32; 3]) {
+        let at = PLAYERS_AT + seat * 512;
+        put(memory, at + 35 * 4, client);
+        for (i, component) in origin.iter().enumerate() {
+            put(memory, at + (5 + i) * 4, component.to_bits() as i32);
+        }
+        put(memory, at + 41 * 4, 26);
+    }
+
+    fn footprint(server: &mut Server, number: usize, area: i32, cluster: i32) {
+        let data = &mut server.entities_mut()[number];
+        data.linked = true;
+        data.areas = [area, -1];
+        data.clusters[0] = cluster;
+        data.cluster_count = 1;
+    }
+
+    fn server() -> Server {
+        let mut server = Server::new();
+        server.resize(8, ENTITIES);
+        server.resize_snapshot_entities(8, true);
+        server.clocks_mut().server_time = 10_000;
+        server.clocks_mut().map_time = 5_000;
+        server
+    }
+
+    fn seat(server: &mut Server, index: usize, state: SeatState) {
+        let slot = &mut server.seats_mut()[index];
+        slot.state = state;
+        slot.occupant = SeatOccupant::Client(Peer {
+            kind: peer_kind::IP,
+            address: [127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            port: 27960,
+            scope: 0,
+        });
+        slot.name = b"Tester".to_vec();
+        slot.settings.rate = 25_000;
+        slot.settings.snapshot_msec = 50;
+    }
+
+    fn facts() -> SnapshotFacts<'static> {
+        SnapshotFacts {
+            now_ms: 10_000,
+            pad_packets: 0,
+            server_flags: 0,
+            no_areas: false,
+            game_running: true,
+            rate: RateFacts {
+                max_rate: 0,
+                min_rate: 0,
+                timescale: 1.0,
+                lan_force_rate: false,
+            },
+            lan: &[false; 8],
+        }
+    }
+
+    fn world<'a>(memory: &'a mut [u8], space: &'a Space) -> SnapshotWorld<'a> {
+        SnapshotWorld {
+            guest: GuestEntities::new(
+                memory,
+                GuestLayout {
+                    base: 0,
+                    stride: 1024,
+                    count: ENTITIES,
+                    fields: EntityFields::SHARED,
+                },
+            ),
+            players: PlayerLayout {
+                base: PLAYERS_AT,
+                stride: 512,
+                count: 8,
+            },
+            space,
+        }
+    }
+
+    fn build(
+        server: &mut Server,
+        memory: &mut [u8],
+        space: &Space,
+    ) -> Result<BuiltSnapshot, SnapshotFault> {
+        server.build_client_snapshot(0, &mut world(memory, space), &facts())
+    }
 
     #[test]
-    #[ignore = "M3.6 fill: snapshot build"]
     fn entity_choice_sets_match_c_rules() {
-        // Linked entities only; SVF_NOCLIENT never; single,
-        // not-single, and mask audiences; broadcast always and
-        // never opens its portal; PVS cluster and joined-area
-        // gates; portal recursion with range; the viewer's own
-        // entity excluded; dedup across portal views; the
-        // 256 limit drops in traversal order; the final set
-        // ascending. Zombie and entity-less seats build empty.
-        todo!("M3.6: entity choice sets")
+        // The synthetic map (world tests): clusters 0 and 1
+        // see all, cluster 2 sees only cluster 1; areas 0
+        // (x 0..128), 1 (x 128..512).
+        let space = crate::world::tests::map();
+
+        // Audience, hidden, broadcast, unlinked, own entity.
+        // Eye in cluster 0, which sees every cluster.
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        let mut mem = memory();
+        player(&mut mem, 0, 0, [64.0, 0.0, 0.0]);
+        entity(&mut mem, 0, 0, 0); // the viewer's own
+        footprint(&mut srv, 0, 0, 0);
+        entity(&mut mem, 1, 0, 0);
+        footprint(&mut srv, 1, 0, 0);
+        entity(&mut mem, 2, SVF_NOCLIENT, 0);
+        footprint(&mut srv, 2, 0, 0);
+        entity(&mut mem, 3, SVF_SINGLECLIENT, 0);
+        footprint(&mut srv, 3, 0, 0);
+        entity(&mut mem, 4, SVF_SINGLECLIENT, 1);
+        footprint(&mut srv, 4, 0, 0);
+        entity(&mut mem, 5, SVF_NOTSINGLECLIENT, 1);
+        footprint(&mut srv, 5, 0, 0);
+        entity(&mut mem, 6, SVF_NOTSINGLECLIENT, 0);
+        footprint(&mut srv, 6, 0, 0);
+        entity(&mut mem, 7, SVF_CLIENTMASK, 0b1);
+        footprint(&mut srv, 7, 0, 0);
+        entity(&mut mem, 8, SVF_CLIENTMASK, 0b10);
+        footprint(&mut srv, 8, 0, 0);
+        entity(&mut mem, 9, SVF_BROADCAST, 0);
+        footprint(&mut srv, 9, 1, 2);
+        entity(&mut mem, 10, 0, 0);
+        footprint(&mut srv, 10, 0, 0);
+        put(&mut mem, 10 * 1024 + EntityFields::SHARED.linked, 0);
+        let built = build(&mut srv, &mut mem, &space).unwrap();
+        assert_eq!(built.entities, vec![1, 3, 5, 7, 9]);
+        assert!(built.effects.is_empty());
+        // The retained frame names the span just stored, and
+        // the ring counter advanced by the chosen count.
+        let frame = srv.seats()[0].snapshot.ring.frame(1);
+        assert_eq!(frame.entities, Span { first: 0, count: 5 });
+        assert_eq!(srv.entity_ring().stored, 5);
+        assert_eq!(frame.player[35].as_i32(), 0);
+
+        // PVS gate: eye in cluster 2 sees cluster 1 only.
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        let mut mem = memory();
+        player(&mut mem, 0, 0, [320.0, 0.0, 0.0]);
+        entity(&mut mem, 1, 0, 0);
+        footprint(&mut srv, 1, 1, 1);
+        entity(&mut mem, 2, 0, 0);
+        footprint(&mut srv, 2, 1, 2);
+        entity(&mut mem, 3, 0, 0);
+        footprint(&mut srv, 3, 0, 0);
+        entity(&mut mem, 4, SVF_BROADCAST, 0);
+        footprint(&mut srv, 4, 0, 0);
+        let built = build(&mut srv, &mut mem, &space).unwrap();
+        assert_eq!(built.entities, vec![1, 4]);
+
+        // Portal recursion: the camera in cluster 0 adds
+        // what the eye in cluster 2 cannot see, once.
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        let mut mem = memory();
+        player(&mut mem, 0, 0, [320.0, 0.0, 0.0]);
+        entity(&mut mem, 5, SVF_PORTAL, 0);
+        footprint(&mut srv, 5, 1, 1);
+        portal(&mut mem, 5, [320.0, 0.0, 0.0], [64.0, 0.0, 0.0], 0);
+        entity(&mut mem, 6, 0, 0);
+        footprint(&mut srv, 6, 0, 0);
+        entity(&mut mem, 7, SVF_NOCLIENT, 0);
+        footprint(&mut srv, 7, 0, 0);
+        let built = build(&mut srv, &mut mem, &space).unwrap();
+        assert_eq!(built.entities, vec![5, 6]);
+
+        // A ranged portal far from the eye does not open.
+        portal(&mut mem, 5, [64.0, 0.0, 0.0], [64.0, 0.0, 0.0], 10);
+        let built = build(&mut srv, &mut mem, &space).unwrap();
+        assert_eq!(built.entities, vec![5]);
+
+        // A broadcast portal never opens its view.
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        let mut mem = memory();
+        player(&mut mem, 0, 0, [320.0, 0.0, 0.0]);
+        entity(&mut mem, 5, SVF_PORTAL | SVF_BROADCAST, 0);
+        footprint(&mut srv, 5, 1, 1);
+        portal(&mut mem, 5, [320.0, 0.0, 0.0], [64.0, 0.0, 0.0], 0);
+        entity(&mut mem, 6, 0, 0);
+        footprint(&mut srv, 6, 0, 0);
+        let built = build(&mut srv, &mut mem, &space).unwrap();
+        assert_eq!(built.entities, vec![5]);
+
+        // The 256 limit drops in traversal order.
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        let mut mem = memory();
+        player(&mut mem, 0, 0, [64.0, 0.0, 0.0]);
+        for number in 1..=300 {
+            entity(&mut mem, number, SVF_BROADCAST, 0);
+            footprint(&mut srv, number, 0, 0);
+        }
+        let built = build(&mut srv, &mut mem, &space).unwrap();
+        assert_eq!(built.entities.len(), MAX_SNAPSHOT_ENTITIES);
+        assert_eq!(built.entities.first(), Some(&1));
+        assert_eq!(built.entities.last(), Some(&256));
+
+        // A wrong guest number is fixed and reported.
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        let mut mem = memory();
+        player(&mut mem, 0, 0, [64.0, 0.0, 0.0]);
+        entity(&mut mem, 3, 0, 0);
+        footprint(&mut srv, 3, 0, 0);
+        put(&mut mem, 3 * 1024, 99);
+        let built = build(&mut srv, &mut mem, &space).unwrap();
+        assert_eq!(built.entities, vec![3]);
+        assert_eq!(
+            built.effects,
+            vec![console(true, b"FIXING ENT->S.NUMBER!!!\n".to_vec())]
+        );
+        assert_eq!(
+            world(&mut mem, &space).guest.entity(3).number(),
+            3,
+            "the guest word is fixed"
+        );
+
+        // Zombie and entity-less seats build empty; the
+        // counter still bumps.
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Zombie);
+        let mut mem = memory();
+        player(&mut mem, 0, 0, [64.0, 0.0, 0.0]);
+        entity(&mut mem, 1, SVF_BROADCAST, 0);
+        footprint(&mut srv, 1, 0, 0);
+        let built = build(&mut srv, &mut mem, &space).unwrap();
+        assert!(built.entities.is_empty());
+        assert_eq!(srv.clocks().snapshot_counter, 1);
+        srv.seats_mut()[0].state = SeatState::Active;
+        srv.seats_mut()[0].occupant = SeatOccupant::Nobody;
+        let built = build(&mut srv, &mut mem, &space).unwrap();
+        assert!(built.entities.is_empty());
+
+        // Game not running: no choice, mask all ones.
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        let mut mem = memory();
+        player(&mut mem, 0, 0, [64.0, 0.0, 0.0]);
+        entity(&mut mem, 1, SVF_BROADCAST, 0);
+        footprint(&mut srv, 1, 0, 0);
+        let stopped = SnapshotFacts {
+            game_running: false,
+            ..facts()
+        };
+        let built = srv
+            .build_client_snapshot(0, &mut world(&mut mem, &space), &stopped)
+            .unwrap();
+        assert!(built.entities.is_empty());
+        assert_eq!(srv.seats()[0].snapshot.ring.frame(1).areas, [0xFF; 32]);
+
+        // Refusals are values: bad client number, masked
+        // client past 31, eye in no leaf.
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        let mut mem = memory();
+        player(&mut mem, 0, 1024, [64.0, 0.0, 0.0]);
+        assert_eq!(
+            build(&mut srv, &mut mem, &space),
+            Err(SnapshotFault::BadClientNum(1024))
+        );
+        player(&mut mem, 0, 32, [64.0, 0.0, 0.0]);
+        entity(&mut mem, 1, SVF_CLIENTMASK, -1);
+        footprint(&mut srv, 1, 0, 0);
+        assert_eq!(
+            build(&mut srv, &mut mem, &space),
+            Err(SnapshotFault::MaskedClientOver31)
+        );
+        player(&mut mem, 0, 0, [64.0, 0.0, 0.0]);
+        let nowhere = Space::default();
+        assert_eq!(
+            build(&mut srv, &mut mem, &nowhere),
+            Err(SnapshotFault::BadLeaf)
+        );
+
+        // Ring sizing: dedicated keeps 32 frames a seat,
+        // local 4, each of 256 states; the counter resets.
+        let mut srv = server();
+        assert_eq!(srv.entity_ring().states.len(), 8 * 32 * 256);
+        srv.resize_snapshot_entities(8, false);
+        assert_eq!(srv.entity_ring().states.len(), 8 * 4 * 256);
+        assert_eq!(srv.entity_ring().stored, 0);
+    }
+
+    fn compose_at(
+        server: &mut Server,
+        memory: &mut [u8],
+        space: &Space,
+        sequence: i32,
+        delta: i32,
+    ) -> ComposedSnapshot {
+        server.seats_mut()[0].netchan.outgoing_sequence = sequence;
+        server.seats_mut()[0].snapshot.delta_message = delta;
+        server
+            .compose_snapshot(0, &mut world(memory, space), &facts())
+            .unwrap()
     }
 
     #[test]
-    #[ignore = "M3.6 fill: snapshot composition"]
     fn delta_basis_fallbacks() {
-        // No acknowledgement or not active: full resend.
-        // Acknowledgement 29+ messages old: too old, developer
-        // line, full resend. Acknowledged span overwritten in
-        // the shared ring: developer line, full resend.
-        // Otherwise delta against the acknowledged frame, age
-        // byte wrapping as C cuts it.
-        todo!("M3.6: delta basis fallback")
+        let space = crate::world::tests::map();
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        let mut mem = memory();
+        player(&mut mem, 0, 0, [64.0, 0.0, 0.0]);
+        entity(&mut mem, 1, SVF_BROADCAST, 0);
+        footprint(&mut srv, 1, 0, 0);
+
+        // No acknowledgement: full resend.
+        let composed = compose_at(&mut srv, &mut mem, &space, 9, -1);
+        assert_eq!(composed.basis, Basis::Nothing);
+        // Acknowledged one back: delta against it.
+        let composed = compose_at(&mut srv, &mut mem, &space, 10, 9);
+        assert_eq!(composed.basis, Basis::Frame(1));
+        // Not active: full resend whatever was acknowledged.
+        srv.seats_mut()[0].state = SeatState::Primed;
+        let composed = compose_at(&mut srv, &mut mem, &space, 11, 10);
+        assert_eq!(composed.basis, Basis::Nothing);
+        srv.seats_mut()[0].state = SeatState::Active;
+        // 29 messages old: too old, developer line, resend.
+        let composed = compose_at(&mut srv, &mut mem, &space, 38, 9);
+        assert_eq!(composed.basis, Basis::TooOld);
+        assert!(composed.effects.contains(&console(
+            true,
+            b"Tester: Delta request from out of date packet.\n".to_vec()
+        )));
+        // Acknowledged span overwritten in the shared ring.
+        srv.resize_snapshot_entities(1, false);
+        let composed = compose_at(&mut srv, &mut mem, &space, 40, -1);
+        assert_eq!(composed.basis, Basis::Nothing);
+        srv.entity_ring_mut().stored = 2000;
+        let composed = compose_at(&mut srv, &mut mem, &space, 41, 40);
+        assert_eq!(composed.basis, Basis::Overwritten);
+        assert!(composed.effects.contains(&console(
+            true,
+            b"Tester: Delta request from out of date entities.\n".to_vec()
+        )));
     }
 
     #[test]
-    #[ignore = "M3.6 fill: snapshot composition"]
     fn snapshot_byte_composition_order() {
-        // lastClientCommand long, reliable commands oldest
-        // first, snapshot body, voice packets within half the
-        // room left, wrapper svc_EOF last. Overflow clears
-        // the message and warns. A downloading seat's voice
-        // queue drains unsent. Bot seats build and send
-        // nothing.
-        todo!("M3.6: snapshot byte order")
+        let space = crate::world::tests::map();
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        srv.seats_mut()[0].reliable.last_client_command = 77;
+        let mut mem = memory();
+        player(&mut mem, 0, 0, [64.0, 0.0, 0.0]);
+        entity(&mut mem, 1, SVF_BROADCAST, 0);
+        footprint(&mut srv, 1, 0, 0);
+        srv.post_server_command(0, b"print \"one\"\n");
+        srv.post_server_command(0, b"print \"two\"\n");
+        srv.seats_mut()[0].voice.queue.push_back(VoicePacket {
+            sender: 1,
+            generation: 2,
+            sequence: 3,
+            frames: 4,
+            flags: 0,
+            data: vec![9, 8, 7],
+        });
+        let composed = compose_at(&mut srv, &mut mem, &space, 9, -1);
+        assert!(!composed.build_only);
+        // Decode the head: lastClientCommand long, reliable
+        // commands oldest first, then the snapshot body.
+        let mut reader = netcode::Reader {
+            data: &composed.message,
+            framing: netcode::Framing::Compressed,
+            bit: 0,
+            position: 0,
+        };
+        assert_eq!(reader.long(), Some(77));
+        assert_eq!(reader.byte(), Some(5)); // svc_serverCommand
+        assert_eq!(reader.long(), Some(1));
+        let text: Vec<u8> = reader.text(netcode::TextEnd::Terminator).collect();
+        assert_eq!(text, b"print \"one\"\n".to_vec());
+        assert_eq!(reader.byte(), Some(5));
+        assert_eq!(reader.long(), Some(2));
+        let text: Vec<u8> = reader.text(netcode::TextEnd::Terminator).collect();
+        assert_eq!(text, b"print \"two\"\n".to_vec());
+        assert_eq!(reader.byte(), Some(7)); // svc_snapshot
+        assert_eq!(srv.seats()[0].reliable.sent, 2);
+        assert!(srv.seats()[0].voice.queue.is_empty(), "voice written");
+        let with_voice = composed.message.len();
+
+        // Without queued voice the same snapshot is shorter:
+        // voice rides after the body, inside the message.
+        let composed = compose_at(&mut srv, &mut mem, &space, 10, -1);
+        assert!(composed.message.len() < with_voice);
+
+        // A voice packet past half the room left stays
+        // queued, and the one behind it with it.
+        srv.seats_mut()[0].voice.queue.push_back(VoicePacket {
+            sender: 1,
+            generation: 2,
+            sequence: 4,
+            frames: 4,
+            flags: 0,
+            data: vec![0; 9000],
+        });
+        let composed = compose_at(&mut srv, &mut mem, &space, 11, -1);
+        assert!(!composed.message.is_empty());
+        assert_eq!(srv.seats()[0].voice.queue.len(), 1);
+
+        // A downloading seat's voice queue drains unsent.
+        srv.seats_mut()[0].download.name = b"pak0.pk3".to_vec();
+        let composed = compose_at(&mut srv, &mut mem, &space, 12, -1);
+        assert!(!composed.message.is_empty());
+        assert!(srv.seats()[0].voice.queue.is_empty());
+        srv.seats_mut()[0].download.name.clear();
+
+        // Overflow clears the message and warns; padding
+        // past the message size is the honest way there.
+        let padded = SnapshotFacts {
+            pad_packets: 200_000,
+            ..facts()
+        };
+        srv.seats_mut()[0].netchan.outgoing_sequence = 13;
+        let composed = srv
+            .compose_snapshot(0, &mut world(&mut mem, &space), &padded)
+            .unwrap();
+        assert!(composed.message.is_empty());
+        assert!(composed.effects.contains(&console(
+            false,
+            b"WARNING: msg overflowed for Tester\n".to_vec()
+        )));
+
+        // Bot seats build and send nothing: reliable
+        // commands unmarked, voice queue untouched, the
+        // retained frame still built.
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        srv.seats_mut()[0].occupant = SeatOccupant::Bot;
+        srv.post_server_command(0, b"print \"bot\"\n");
+        srv.seats_mut()[0].voice.queue.push_back(VoicePacket {
+            sender: 1,
+            generation: 2,
+            sequence: 3,
+            frames: 4,
+            flags: 0,
+            data: vec![1],
+        });
+        let composed = compose_at(&mut srv, &mut mem, &space, 9, -1);
+        assert!(composed.build_only);
+        assert!(composed.message.is_empty());
+        assert_eq!(srv.seats()[0].reliable.sent, 0);
+        assert_eq!(srv.seats()[0].voice.queue.len(), 1);
+        assert_eq!(srv.seats()[0].snapshot.ring.frame(9).entities.count, 1);
     }
 
     #[test]
-    #[ignore = "M3.6 fill: rate"]
     fn rate_msec_rounding_and_corrections() {
-        // Header by address family, limits clamped and raised
-        // in C's order, nonzero limits under 1000 corrected
-        // and reported, timescale truncation, wait never
-        // negative, fragment sends restamp size and time.
-        todo!("M3.6: rate msec rounding")
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        srv.seats_mut()[0].settings.rate = 10_000;
+        srv.seats_mut()[0].netchan.last_sent_size = 1000;
+        srv.seats_mut()[0].netchan.last_sent_at = 10_000;
+        // IPv4 header 28: (1000 + 28) * 1000 / 10000 = 102.
+        let wait = srv.rate_msec(0, &facts());
+        assert_eq!(wait.wait, 102);
+        assert!(!wait.correct_max_rate && !wait.correct_min_rate);
+        // Elapsed time counts against it, never below zero.
+        let later = SnapshotFacts {
+            now_ms: 10_050,
+            ..facts()
+        };
+        assert_eq!(srv.rate_msec(0, &later).wait, 52);
+        let much_later = SnapshotFacts {
+            now_ms: 99_000,
+            ..facts()
+        };
+        assert_eq!(srv.rate_msec(0, &much_later).wait, 0);
+        // IPv6 header 48: (1000 + 48) * 1000 / 10000 = 104.
+        if let SeatOccupant::Client(peer) = &mut srv.seats_mut()[0].occupant {
+            peer.kind = peer_kind::IP6;
+        }
+        assert_eq!(srv.rate_msec(0, &facts()).wait, 104);
+        if let SeatOccupant::Client(peer) = &mut srv.seats_mut()[0].occupant {
+            peer.kind = peer_kind::IP;
+        }
+        // Limits clamp then raise, in C's order; nonzero
+        // limits under 1000 are corrected and reported.
+        let limited = SnapshotFacts {
+            rate: RateFacts {
+                max_rate: 5000,
+                min_rate: 0,
+                timescale: 1.0,
+                lan_force_rate: false,
+            },
+            ..facts()
+        };
+        assert_eq!(srv.rate_msec(0, &limited).wait, 205);
+        let raised = SnapshotFacts {
+            rate: RateFacts {
+                max_rate: 5000,
+                min_rate: 20_000,
+                timescale: 1.0,
+                lan_force_rate: false,
+            },
+            ..facts()
+        };
+        assert_eq!(srv.rate_msec(0, &raised).wait, 51);
+        let corrected = SnapshotFacts {
+            rate: RateFacts {
+                max_rate: 500,
+                min_rate: 10,
+                timescale: 1.0,
+                lan_force_rate: false,
+            },
+            ..facts()
+        };
+        let wait = srv.rate_msec(0, &corrected);
+        assert!(wait.correct_max_rate && wait.correct_min_rate);
+        assert_eq!(wait.wait, 1028, "metered at the corrected 1000");
+        // Timescale truncates the scaled rate.
+        let slow = SnapshotFacts {
+            rate: RateFacts {
+                timescale: 0.5,
+                ..facts().rate
+            },
+            ..facts()
+        };
+        assert_eq!(srv.rate_msec(0, &slow).wait, 205);
+        // A fragment send restamps size and time on the
+        // mirror rate reads.
+        srv.seats_mut()[0]
+            .netchan
+            .note_fragment_sent(false, 512, 10_000);
+        assert_eq!(srv.seats()[0].netchan.last_sent_size, 512);
+        assert_eq!(srv.seats()[0].netchan.last_sent_at, 10_000);
+        assert_eq!(srv.rate_msec(0, &facts()).wait, 54);
+    }
+
+    #[test]
+    fn send_round_turns_and_rate_delayed() {
+        let mut srv = server();
+        // Seat 0 stays free and absent. The rest are due
+        // (last snapshot 100ms ago, interval 50) unless
+        // named otherwise.
+        for index in 1..8 {
+            seat(&mut srv, index, SeatState::Active);
+            srv.seats_mut()[index].timing.last_snapshot_at = 9_900;
+        }
+        srv.seats_mut()[1].timing.last_snapshot_at = 9_990; // not due
+        srv.seats_mut()[2].download.name = b"pak0.pk3".to_vec();
+        srv.seats_mut()[3].netchan.fragmenting = true; // backlog
+        if let SeatOccupant::Client(peer) = &mut srv.seats_mut()[4].occupant {
+            peer.kind = peer_kind::LOOPBACK;
+        }
+        srv.seats_mut()[4].snapshot.rate_delayed = true;
+        // Seat 5 meters clear; seat 6's line is still full.
+        srv.seats_mut()[6].netchan.last_sent_size = 10_000;
+        srv.seats_mut()[6].netchan.last_sent_at = 9_999;
+        // Seat 7 is LAN with forced rate: unmetered.
+        srv.seats_mut()[7].netchan.last_sent_size = 10_000;
+        srv.seats_mut()[7].netchan.last_sent_at = 9_999;
+        let round = SnapshotFacts {
+            rate: RateFacts {
+                max_rate: 500,
+                min_rate: 0,
+                timescale: 1.0,
+                lan_force_rate: true,
+            },
+            lan: &[false, false, false, false, false, false, false, true],
+            ..facts()
+        };
+        let plan = srv.send_client_messages(&round);
+        assert_eq!(
+            plan.turns,
+            vec![
+                SeatTurn {
+                    seat: 1,
+                    send: false
+                },
+                SeatTurn {
+                    seat: 2,
+                    send: false
+                },
+                SeatTurn {
+                    seat: 3,
+                    send: false
+                },
+                SeatTurn {
+                    seat: 4,
+                    send: true
+                },
+                SeatTurn {
+                    seat: 5,
+                    send: true
+                },
+                SeatTurn {
+                    seat: 6,
+                    send: false
+                },
+                SeatTurn {
+                    seat: 7,
+                    send: true
+                },
+            ]
+        );
+        assert!(plan.correct_max_rate, "metered seats asked");
+        assert!(!plan.correct_min_rate);
+        assert!(srv.seats()[3].snapshot.rate_delayed, "backlog");
+        assert!(!srv.seats()[4].snapshot.rate_delayed, "cleared on send");
+        assert!(!srv.seats()[5].snapshot.rate_delayed, "cleared on send");
+        assert!(srv.seats()[6].snapshot.rate_delayed, "metered skip");
+        assert!(!srv.seats()[1].snapshot.rate_delayed, "not due: untouched");
+        assert!(
+            !srv.seats()[2].snapshot.rate_delayed,
+            "downloading: untouched"
+        );
     }
 
     #[test]
@@ -620,27 +1586,21 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.6 fill: frame body"]
-    fn send_round_turns_and_rate_delayed() {
-        // Not due, downloading, backlog, unmetered, and
-        // metered seats in one round; rate_delayed set on
-        // backlog and metered skips, cleared on send; seat
-        // order preserved; free seats absent.
-        todo!("M3.6: send round turns")
-    }
-
-    #[test]
-    #[ignore = "M3.6 fill: snapshot build"]
+    #[ignore = "M3.6: ledger carries entity hashes only, no snapshot entity set"]
     fn snapshot_entity_set_matches_c_ledger_sample() {
-        // Provenance, recorded before the fill asserts
-        // anything: a C ledger sample of the same seed from
-        // the pre-flip build (harness/out, bot-match seed
-        // 1337), frame N's entity set read from the ledger's
-        // snapshot record, compared against the dry run's
-        // chosen set for the same frame. No bytes are
-        // invented here; if the ledger does not carry the
-        // set, the fill records the sample first and names
-        // the file in the progress entry.
+        // Provenance checked 2026-12-24 before asserting
+        // anything: the pre-flip C ledger sample on the host
+        // (harness/out/bot-match/run1.jsonl, seed 1337,
+        // 2400 ticks) carries per-tick hashes only
+        // (`entities`, `players`, `packets` are 64-bit
+        // hashes, sv_harness.c), never a snapshot's chosen
+        // entity set, and no other recorded ledger on the
+        // host carries one either. Comparing the dry run's
+        // chosen set against C therefore needs a recording
+        // that names the set: the harness observer surface
+        // (M3.7) or the flip comparison (M3.12). No bytes
+        // are invented here; this stays ignored until one
+        // of those records the set.
         todo!("M3.6: ledger entity set")
     }
 }

@@ -2802,3 +2802,132 @@ named for the C entries they replace at the flip
 compose the decision modules, they do not port the C
 functions. The `calc_pings` mutable-world flag is the guest
 ping write, which is the point of the signature.
+
+### M3.6 fill commit 1: snapshot build, compose, rate, send round (executed, 2026-12-24)
+
+Base `f088b82` (M3.6 scaffold). No product, C, binder, or
+gate touched; seams 56. The frame/schedule half
+(`begin_frame`/`tick_clocks`/`finish_frame`, `calc_pings`,
+`check_timeouts`, `frame_msec`, `heartbeat_due`,
+`post_configstring`, host `frame`/`send_queued`, the
+600-frame dry run) is commit 2 and stays `todo!()`.
+
+**Domain** (`rust/server/src/frame.rs`).
+`resize_snapshot_entities` sizes the shared ring (seats x
+32 x 256 dedicated, seats x 4 x 256 local, counter reset).
+`build_client_snapshot` bumps the snapshot counter even
+for a seat that builds nothing, clears the retained
+frame's areas and entity count, and returns the empty
+frame for a zombie or entity-less seat with player state
+and area byte count left as the slot held them, as C
+leaves them (sv_snapshot.c:646). Otherwise it copies the
+player state out of the guest, refuses a `ps.clientNum`
+outside the entity capacity, skips choice with an all-ones
+area mask when the game is not running, and picks with
+`sight::Picker` over linked guest entities: audience from
+`r.svFlags`/`r.singleClient`, footprint from
+`EntityData`, portal surface/camera/range from
+`s.origin`/`s.origin2`/`s.generic1`, the viewer's own
+entity excluded by the picker, a wrong `s.number` fixed
+in the guest with C's developer line. Chosen states copy
+into the shared ring ascending; the frame names the span.
+An unsized ring with entities to copy is `RingWrapped`,
+the sequencing defect spawn sizing exists to prevent.
+`compose_snapshot` builds first, returns build-only for a
+bot seat (reliable commands unmarked, voice queue
+undrained, sv_snapshot.c:788), and otherwise writes C's
+order: `lastClientCommand` long, reliable commands, the
+`report` body delta'd against `deltaMessage` (too-old at
+29+ and overwritten-span fallbacks carry C's developer
+lines), queued voice within half the room left, overflow
+clearing the message with C's warning. Snapshot time is
+`map_time + oldServerTime`. `rate_msec` meters over
+`pacing::Line` from the netchan mirror's last-sent size
+and stamp, IPv6 header by peer kind, corrections for
+nonzero limits under 1000 reported for the host to write
+back. `send_client_messages` decides turns over
+`pacing::Client` (not due, downloading, backlog,
+loopback/LAN-forced unmetered, metered through
+`rate_msec`), settles `rate_delayed` on skips and clears
+it on sends, and aggregates the corrections; stamping
+`last_snapshot_at` stays the frame's, as C stamps after
+the send returns.
+
+**Guest views** (`world.rs`): `GuestEntity::state()` (the
+52-word `s`), `GuestEntities::player_state()` (117
+words), `GuestEntityMut::set_number()` for the number
+fix. `write_player_ping` stays `todo!()` for commit 2's
+ping calculation. The world tests' synthetic map is
+shared with the frame tests (`pub(crate)`) rather than
+duplicated.
+
+**Host** (`server_host/mod.rs`): `send_client_snapshot`
+composes in the domain, performs the effects, transmits
+through the M3.4 wrapper (`transmit_message`, which
+records the frame and stamps the last-sent mirror), and
+sends nothing for a bot. Snapshot faults map to the
+raises C made (drop for bad client number, masked client
+past 31, area out of range, bad leaf; fatal for a bad
+wire number and the ring wrap). `SnapshotNow` is
+intercepted in `perform_ucmd` in effect order and sent
+before the unpure drop; a raise from it ends the command
+before the drop, as C's longjmp did. The dry run's
+snapshot facts now say the game is not running (no map
+loads until M3.7, so choice is skipped as C leaves the
+error-shutdown message) and the unpure test asserts the
+snapshot message actually transmits to the seat before
+the drop settles it.
+
+**Tests.** Five acceptance tests un-ignored and passing:
+entity choice sets (audience filters, hidden, broadcast,
+unlinked, own entity, PVS gate, portal recursion and
+range, broadcast portal, 256 limit in traversal order,
+number fix, zombie/entity-less empty, game-not-running
+mask, refusal values, ring sizing), delta basis
+fallbacks (none, frame, not active, 29+ too old,
+overwritten span, both developer lines), byte
+composition order (decoded head: command long, reliable
+commands oldest first, snapshot body; voice after the
+body, half-room queueing, downloading drain, overflow
+clear and warning, bot build-only), rate rounding and
+corrections (headers by family, clamp-then-raise,
+sub-1000 corrections, timescale truncation, fragment
+restamp), send-round turns and `rate_delayed`. The
+ledger entity-set test stays ignored with the blocker
+recorded in it: the pre-flip C ledger sample on the host
+(`harness/out/bot-match/run1.jsonl`, seed 1337, 2400
+ticks) carries per-tick hashes only (`entities`,
+`players`, `packets`), never a snapshot's chosen entity
+set, and no other recorded ledger carries one; it
+unblocks when the harness observer (M3.7) or the flip
+comparison (M3.12) records the set. No bytes invented.
+
+**Checks run** (B0): `(cd rust && cargo test)` 570
+passed, 8 ignored (was 565/13; the five un-ignored
+acceptance tests are the delta, the remaining ignored
+are commit 2's three, the ledger test, and the dry run's
+four). `cargo clippy -p idt3-server -p idt3-runtime
+--all-targets` clean, `cargo fmt --check` clean,
+`check-rust-guardrails.py source` ok (323 seams, 56 of
+them 7.1), `./tools/sanity.py` full clean.
+Review triggers (3 findings, explained): the name matches
+are the scaffold signatures deliberately named for the C
+entries they replace at the flip
+(`build_client_snapshot`/`rate_msec`/
+`send_client_messages`/`send_client_snapshot`); the
+bodies compose the decision modules, they do not port the
+C functions. The `MAX_SNAPSHOT_ENTITIES` array finding is
+the ring sizing multiplication, not a fixed array.
+
+**Decisions not pre-made, for the arbiter.** (1) An
+unsized entity ring at build time is `RingWrapped`; spawn
+(M3.10) sizing before any build makes it unreachable in
+the product. (2) `send_client_snapshot` does not stamp
+`last_snapshot_at`; the send round's stamp is commit 2's
+frame, matching C's caller-side stamp and keeping
+`SnapshotNow`'s cleared clock cleared. (3) The dry-run
+snapshot fixture says game-not-running until a map loads
+(M3.7); choice itself is covered by the domain tests over
+the synthetic map.
+
+**Next:** M3.6 fill commit 2 (frame/schedule).

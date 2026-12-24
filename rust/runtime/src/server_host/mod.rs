@@ -18,8 +18,8 @@ use server::lobby::{Act, Authorize, Clock, Connect, Facts as LobbyFacts, Line, S
 use server::{
     ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, FrameFacts,
     GameVerdict, IntakeFacts, ItemStep, MessageStep, MoveStep, NextTransmit, Peer, PostStep,
-    SeatEffect, SeatOccupant, SeatState, Server, Sitter, SnapshotFacts, SnapshotWorld,
-    TransmitStep, UcmdStep, UserinfoFacts, UserinfoOutcome,
+    SeatEffect, SeatOccupant, SeatState, Server, Sitter, SnapshotFacts, SnapshotFault,
+    SnapshotWorld, TransmitStep, UcmdStep, UserinfoFacts, UserinfoOutcome,
 };
 
 use crate::tokens::Tokens;
@@ -549,11 +549,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 SeatEffect::MessageAcked { seat, message, now } => {
                     self.server.note_message_acked(seat, message, now);
                 }
-                // `SnapshotNow` is performed by
+                // `SnapshotNow` is intercepted by
                 // `perform_ucmd`, the only path that produces
                 // it, where the snapshot world is in hand; it
-                // never reaches here. The unpure drop that
-                // follows it is M3.5's.
+                // never reaches here.
                 SeatEffect::SnapshotNow { .. }
                 | SeatEffect::ClearUserinfo { .. }
                 | SeatEffect::BotFree { .. }
@@ -639,11 +638,34 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// `SnapshotNow` effect and each seat of the send round.
     pub fn send_client_snapshot(
         &mut self,
-        _seat: usize,
-        _world: &mut SnapshotWorld<'_>,
-        _facts: &SnapshotFacts<'_>,
+        seat: usize,
+        world: &mut SnapshotWorld<'_>,
+        facts: &SnapshotFacts<'_>,
     ) -> Result<SeatOutcome, Fault> {
-        todo!("M3.6: snapshot send")
+        let composed = self
+            .server
+            .compose_snapshot(seat, world, facts)
+            .map_err(snapshot_fault)?;
+        let mut console = Vec::new();
+        self.perform(composed.effects, &mut console)?;
+        if composed.build_only {
+            // A bot builds and sends nothing; stamping its
+            // snapshot clock is the send round's, as C stamps
+            // after `SV_SendClientSnapshot` returns
+            // (sv_snapshot.c:953), so the `SnapshotNow` path
+            // leaves the cleared clock cleared.
+            return Ok(SeatOutcome {
+                seat: Some(seat),
+                step: Step::Done,
+                console,
+            });
+        }
+        let step = self.transmit_message(seat, composed.message)?;
+        Ok(SeatOutcome {
+            seat: Some(seat),
+            step,
+            console,
+        })
     }
 
     /// `SV_PacketEvent` (sv_main.c:1063 product arm): the lobby
@@ -1152,33 +1174,65 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         seat: usize,
         step: UcmdStep,
         facts: &IntakeFacts,
-        _snapshot: &mut SnapshotContext<'_, '_, '_>,
+        snapshot: &mut SnapshotContext<'_, '_, '_>,
         console: &mut Vec<Line>,
     ) -> Result<Step, Fault> {
-        // The snapshot world and facts are threaded now so
-        // the interface is settled; the fill intercepts
-        // `SnapshotNow` here and sends through
-        // `send_client_snapshot` before the drop. Until then
-        // it is the named no-op in `perform`, as it was
-        // through M3.5.
+        // `SnapshotNow` is intercepted here, where the
+        // snapshot world is in hand, and sent through
+        // `send_client_snapshot` in effect order, before the
+        // drop that follows it (sv_client.c:1705). A raise
+        // from the snapshot ends the command, as C's longjmp
+        // ended it before the drop ran.
         match step {
             UcmdStep::Done { effects } => {
-                self.perform(effects, console)?;
+                if let Some(step) = self.perform_with_snapshot(effects, snapshot, console)? {
+                    return Ok(step);
+                }
                 Ok(Step::Done)
             }
             UcmdStep::Drop { reason, effects } => {
-                self.perform(effects, console)?;
+                if let Some(step) = self.perform_with_snapshot(effects, snapshot, console)? {
+                    return Ok(step);
+                }
                 let outcome = self.drop_client(seat, &reason)?;
                 console.extend(outcome.console);
                 Ok(outcome.step)
             }
             UcmdStep::ResendGamestate { effects } => {
-                self.perform(effects, console)?;
+                if let Some(step) = self.perform_with_snapshot(effects, snapshot, console)? {
+                    return Ok(step);
+                }
                 let outcome = self.send_client_gamestate(seat, facts.checksum_feed)?;
                 console.extend(outcome.console);
                 Ok(outcome.step)
             }
         }
+    }
+
+    /// Performs effects in order, sending any `SnapshotNow`
+    /// where it arises. Returns the step a snapshot transmit
+    /// stopped at (an oversize raise), which ends the
+    /// command; `None` when every effect performed.
+    fn perform_with_snapshot(
+        &mut self,
+        effects: Vec<SeatEffect>,
+        snapshot: &mut SnapshotContext<'_, '_, '_>,
+        console: &mut Vec<Line>,
+    ) -> Result<Option<Step>, Fault> {
+        for effect in effects {
+            match effect {
+                SeatEffect::SnapshotNow { seat } => {
+                    let outcome =
+                        self.send_client_snapshot(seat, snapshot.world, &snapshot.facts)?;
+                    console.extend(outcome.console);
+                    if outcome.step != Step::Done {
+                        return Ok(Some(outcome.step));
+                    }
+                }
+                other => self.perform(alloc::vec![other], console)?,
+            }
+        }
+        Ok(None)
     }
 
     /// Sends one seat its next download block
@@ -1512,6 +1566,28 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// [`EngineRequest`] (M3.10 owns the sequences).
     pub fn resume(&mut self, _result: ResumeResult) -> Step {
         todo!("M3.10: spawn and lifecycle state machine")
+    }
+}
+
+/// A snapshot fault as the raise C made for it, returned
+/// after Rust has unwound: drops for the choice refusals,
+/// fatal for the wire number and the ring wrap.
+fn snapshot_fault(fault: SnapshotFault) -> Fault {
+    match fault {
+        SnapshotFault::BadClientNum(_) => {
+            Fault::Drop(String::from("SV_SvEntityForGentity: bad gEnt"))
+        }
+        SnapshotFault::MaskedClientOver31 => {
+            Fault::Drop(String::from("SVF_CLIENTMASK: clientNum >= 32"))
+        }
+        SnapshotFault::AreaOutOfRange => Fault::Drop(String::from("area >= cm.numAreas")),
+        SnapshotFault::BadLeaf => Fault::Drop(String::from("CM_LeafArea: bad number")),
+        SnapshotFault::BadNumber(number) => Fault::Fatal(alloc::format!(
+            "MSG_WriteDeltaEntity: Bad entity number: {number}"
+        )),
+        SnapshotFault::RingWrapped => {
+            Fault::Fatal(String::from("svs.nextSnapshotEntities wrapped"))
+        }
     }
 }
 

@@ -282,7 +282,7 @@ impl GuestEntity<'_> {
     /// reads `r.currentOrigin`, a different field; C's
     /// snapshot candidate reads `s.origin`.
     pub fn state(&self) -> abi::EntityState {
-        todo!("M3.6: guest entity state copy")
+        core::array::from_fn(|i| abi::Word::from_u32(u32::from_le_bytes(word(self.bytes, i * 4))))
     }
 
     pub fn body(&self) -> Body {
@@ -352,6 +352,13 @@ impl GuestEntityMut<'_> {
         for (i, component) in value.iter().enumerate() {
             write_word(self.bytes, offset + 4 * i, component.to_le_bytes());
         }
+    }
+
+    /// `ent->s.number = e`, the snapshot build's fix for a
+    /// guest entity whose number disagrees with its index
+    /// (sv_snapshot.c:566).
+    pub fn set_number(&mut self, number: i32) {
+        self.set_int(self.fields.number, number);
     }
 
     /// `gEnt->s.solid = home.solid` (sv_world.c:453).
@@ -691,7 +698,7 @@ impl Server {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     // Acceptance tests for the M3.3 fill, contracts in each
     // test's comment. Fixtures follow the `clip` and `vantage`
     // tests: a real `Space` loaded from synthetic BSP lumps, and
@@ -715,7 +722,7 @@ mod tests {
     /// clusters 0 and 1 see all, cluster 2 sees only cluster 1.
     /// The world model bounds x -256..512, y/z -256..256, which
     /// is the box `clear_world` builds the sectors for.
-    fn map() -> Space {
+    pub(crate) fn map() -> Space {
         let mut lumps: [Vec<u8>; 17] = core::array::from_fn(|_| Vec::new());
         lumps[0] = b"{\"classname\" \"worldspawn\"}\n\0".to_vec();
         // One shader: surface flags 0x10, contents SOLID.
@@ -1567,8 +1574,13 @@ impl GuestEntities<'_> {
     /// retained frame; the guest original stays the game's.
     /// Reads outside the slice read as zero, as entity reads
     /// do.
-    pub fn player_state(&self, _layout: PlayerLayout, _seat: usize) -> abi::PlayerState {
-        todo!("M3.6: guest player state copy")
+    pub fn player_state(&self, layout: PlayerLayout, seat: usize) -> abi::PlayerState {
+        let bytes = seat
+            .checked_mul(layout.stride)
+            .and_then(|at| layout.base.checked_add(at))
+            .and_then(|at| self.memory.get(at..))
+            .unwrap_or(&[]);
+        core::array::from_fn(|i| abi::Word::from_u32(u32::from_le_bytes(word(bytes, i * 4))))
     }
 
     /// Writes the shown ping into seat `seat`'s guest player
