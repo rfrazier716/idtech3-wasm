@@ -76,11 +76,12 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open design finding: `send_queued`'s engine ask (packet-delay
   queue ownership) is M3.4/M3.11. The `fs_write` opener finding
   closed in the M3.7 scaffold (`fs_open_write` service).
-- Next: **M3.9a gate re-roots** (fill landed: operator
-  bodies + host dispatch, 607 tests; status-table,
-  seat-lookup, console-chat re-root crates-native in
-  `[gate]` commits per the scaffold fault tables, then
-  M3.9b scaffold). M3.8
+- Next: **M3.9b scaffold** (kicks, bans by number, map
+  orders, restart). M3.9a complete: operator bodies + host
+  dispatch (607 tests), status-table/seat-lookup/
+  console-chat re-rooted crates-native in `[gate]` commits
+  (faults 8->10, 9->11, 8->10; volumes preserved;
+  stand-ins caught; expires 2027-01-22). M3.8
   done: bot dry run host-linked in `harness/bot-dry-run/`
   (real botlib + adapter, angelyss on aggressor, 1200
   frames, 1200 usercmds, 1016 units traveled, no fault;

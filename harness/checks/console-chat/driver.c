@@ -1,11 +1,12 @@
 /*
  * Console chat: what the operator's say, tell and sayto speak (SV_ConSay_f, SV_ConTell_f,
- * SV_ConSayto_f). Built once around the reference bodies (IDT3_C_CONSAY in sv_ccmds.c) and
- * once around the product's, which ask rust/server through idt3_rs_sv_console_line and
- * idt3_rs_sv_sayto_seat. check.py extracts both; IMPL names the one to include. The console,
- * the commands sent to players and who they were sent to have to be equal.
+ * SV_ConSayto_f). Built around the reference bodies (IDT3_C_CONSAY in sv_ccmds.c,
+ * extracted by check.py; IMPL names them). It generates the commands from a fixed seed,
+ * prints the reference console and the commands sent seat by seat, and writes each case
+ * to the stream the Rust arm (drive.rs, over rust/server's operator composition) reads.
+ * The console, the commands sent to players and who they were sent to have to be equal.
  *
- * usage: driver FAULT CASES
+ * usage: driver STREAM CASES
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +26,6 @@ static struct { client_t *clients; } svs = { clients };
 static struct { int integer; } running, maxclients,
 	*com_sv_running = &running, *sv_maxclients = &maxclients;
 
-int hostFault;
 static char log_[262144];
 static int argc_;
 static char argv1[64], argsText[1100], restText[1100], scratch[1100];
@@ -43,23 +43,95 @@ static char *Cmd_Argv( int i ) { return i == 1 ? argv1 : (char *)""; }
 static char *Cmd_Args( void ) { strcpy( scratch, argsText ); return scratch; }
 static char *Cmd_ArgsFrom( int i ) { strcpy( scratch, restText ); return scratch; }
 static void SV_SendServerCommand( client_t *cl, const char *fmt, ... ) {
+	/* SV_SendServerCommand (sv_main.c): a composed command longer than
+	 * 1022 bytes is not sent at all; a NULL client broadcasts to every
+	 * seat under the limit in order. */
 	char buf[1100];
 	va_list ap;
+	int j;
 	va_start( ap, fmt );
 	vsnprintf( buf, sizeof( buf ), fmt, ap );
 	va_end( ap );
-	Com_Printf( "to %d: %s\n", cl ? (int)( cl - clients ) : -1, buf );
+	if ( strlen( buf ) > 1022 ) return;
+	if ( cl ) {
+		Com_Printf( "to %d: %s\n", (int)( cl - clients ), buf );
+		return;
+	}
+	for ( j = 0; j < maxclients.integer; j++ ) {
+		Com_Printf( "to %d: %s\n", j, buf );
+	}
+}
+static int wrapping_atoi( const char *s ) {
+	/* The product's atoi wraps at 32 bits (the wasm libc); native glibc
+	 * atoi clamps through strtol. */
+	int n = 0, sign = 1;
+	while ( *s == ' ' || *s == '\t' || *s == '\n' ) s++;
+	if ( *s == '-' ) { sign = -1; s++; }
+	else if ( *s == '+' ) s++;
+	for ( ; *s >= '0' && *s <= '9'; s++ ) n = n * 10 + (*s - '0');
+	return sign * n;
 }
 static client_t *SV_GetPlayerByNum( void ) {
+	/* SV_GetPlayerByNum (sv_ccmds.c), word for word. */
 	const char *s = argv1;
-	int n = atoi( s );
-	if ( n >= 0 && n < maxclients.integer && clients[n].state ) return &clients[n];
-	Com_Printf( "no such client %s\n", s );
-	return NULL;
+	int i, idnum;
+	if ( !running.integer ) return NULL;
+	if ( argc_ < 2 ) {
+		Com_Printf( "No player specified.\n" );
+		return NULL;
+	}
+	for ( i = 0; s[i]; i++ ) {
+		if ( s[i] < '0' || s[i] > '9' ) {
+			Com_Printf( "Bad slot number: %s\n", s );
+			return NULL;
+		}
+	}
+	idnum = wrapping_atoi( s );
+	if ( idnum < 0 || idnum >= maxclients.integer ) {
+		Com_Printf( "Bad client slot: %i\n", idnum );
+		return NULL;
+	}
+	if ( !clients[idnum].state ) {
+		Com_Printf( "Client %i is not active\n", idnum );
+		return NULL;
+	}
+	return &clients[idnum];
 }
-static void Com_FieldStringToPlayerName( char *name, int len, const char *raw ) {
-	strncpy( name, raw, len - 1 );
-	name[len - 1] = 0;
+static int hex_str_to_int( const char *str ) {
+	/* Com_HexStrToInt (q_shared.c). */
+	int i, n = 0, len;
+	if ( !( str[0] == '0' && str[1] == 'x' && str[2] ) ) return -1;
+	len = (int)strlen( str );
+	for ( i = 2; i < len; i++ ) {
+		char digit = (char)tolower( (unsigned char)str[i] );
+		n *= 16;
+		if ( digit >= '0' && digit <= '9' ) digit = (char)( digit - '0' );
+		else if ( digit >= 'a' && digit <= 'f' ) digit = (char)( digit - 'a' + 10 );
+		else return -1;
+		n += digit;
+	}
+	return n;
+}
+static void Com_FieldStringToPlayerName( char *name, int length, const char *rawname ) {
+	/* Com_FieldStringToPlayerName (common.c), word for word. */
+	char hex[5];
+	int i, ch;
+	for ( i = 0; *rawname && i + 1 <= length; rawname++, i++ ) {
+		if ( *rawname == '\\' ) {
+			strncpy( hex, rawname + 1, sizeof( hex ) - 1 );
+			hex[sizeof( hex ) - 1] = 0;
+			ch = hex_str_to_int( hex );
+			if ( ch > -1 ) {
+				name[i] = (char)ch;
+				rawname += 4;
+			} else {
+				name[i] = *rawname;
+			}
+		} else {
+			name[i] = *rawname;
+		}
+	}
+	name[i] = '\0';
 }
 static int Q_stricmp( const char *a, const char *b ) {
 	for ( ; *a && toupper( (unsigned char)*a ) == toupper( (unsigned char)*b ); a++, b++ );
@@ -107,7 +179,7 @@ static void make_name( char *name, size_t size ) {
 	for ( i = 0; i < n; i++ ) strncat( name, pick( bits, 17 ), size - strlen( name ) - 1 );
 }
 
-static void make_words( char *words, size_t size ) {
+static void make_words( char *words, size_t size, int long_to ) {
 	static const char *bits[] = { "hello", " ", "\"", "\"\"", "^1red", "a", "%s %d", "\\", "\xe9", "x y z",
 		"say \"quoted\"", "0123456789" };
 	int n = (int)( next32() % 7 ), i;
@@ -115,8 +187,8 @@ static void make_words( char *words, size_t size ) {
 	if ( chance( 50 ) ) strcat( words, "\"" );
 	for ( i = 0; i < n; i++ ) strncat( words, pick( bits, 12 ), size - strlen( words ) - 1 );
 	if ( chance( 50 ) ) strcat( words, "\"" );
-	if ( chance( 3 ) ) {	/* long, still within what the console can hold */
-		while ( strlen( words ) < 900 ) strcat( words, "abcdefghij" );
+	if ( chance( 3 ) ) {	/* long; say words reach past the send limit */
+		while ( (int)strlen( words ) < long_to ) strcat( words, "abcdefghij" );
 	}
 }
 
@@ -130,10 +202,19 @@ static void ask_for( char *dest, const char *name ) {
 	strcpy( dest, plain );
 }
 
-int main( int argc, char **argv ) {
-	int cases, c, i;
+static void write_hex( FILE *stream, const char *text ) {
+	const unsigned char *s = (const unsigned char *)text;
+	if ( !*s ) {
+		fputs( "-", stream );
+		return;
+	}
+	for ( ; *s; s++ ) fprintf( stream, "%02x", *s );
+}
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
+int main( int argc, char **argv ) {
+	int cases, c, i, command;
+	FILE *stream = fopen( argv[1], "w" );
+
 	cases = argc > 2 ? atoi( argv[2] ) : 2000;
 	for ( c = 0; c < cases; c++ ) {
 		running.integer = !chance( 5 );
@@ -144,8 +225,8 @@ int main( int argc, char **argv ) {
 			make_name( clients[i].name, sizeof( clients[i].name ) );
 		}
 		argc_ = (int)( next32() % 5 );
-		make_words( argsText, sizeof( argsText ) );
-		make_words( restText, sizeof( restText ) );
+		make_words( argsText, sizeof( argsText ), 1005 );
+		make_words( restText, sizeof( restText ), 900 );
 		if ( chance( 60 ) ) {
 			ask_for( argv1, clients[next32() % MAX_CLIENTS].name );
 		} else if ( chance( 50 ) ) {
@@ -153,14 +234,28 @@ int main( int argc, char **argv ) {
 		} else {
 			make_name( argv1, sizeof( argv1 ) );
 		}
+		command = (int)( next32() % 3 );
+		fprintf( stream, "case %d %d %d %d ", running.integer, maxclients.integer, argc_, command );
+		write_hex( stream, argv1 );
+		fputc( ' ', stream );
+		write_hex( stream, argsText );
+		fputc( ' ', stream );
+		write_hex( stream, restText );
+		fputc( '\n', stream );
+		for ( i = 0; i < MAX_CLIENTS; i++ ) {
+			fprintf( stream, "seat %d ", clients[i].state );
+			write_hex( stream, clients[i].name );
+			fputc( '\n', stream );
+		}
 		log_[0] = 0;
-		switch ( next32() % 3 ) {
+		switch ( command ) {
 		case 0: SV_ConSay_f(); break;
 		case 1: SV_ConTell_f(); break;
 		default: SV_ConSayto_f(); break;
 		}
 		printf( "%d:\n%s", c, log_ );
 	}
+	fclose( stream );
 	printf( "done\n" );
 	return 0;
 }

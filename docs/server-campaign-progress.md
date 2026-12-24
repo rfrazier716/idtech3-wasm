@@ -3754,3 +3754,49 @@ differences; do-nothing stand-in caught; faults 11 of 11
 caught. Seams 56.
 
 **Next:** console-chat `[gate]` re-root.
+
+## M3.9a gate: console-chat re-rooted crates-native; M3.9a complete
+
+Reference extraction untouched (`IDT3_C_CONSAY` bodies of
+sv_ccmds.c, same markers); `driver.c` generates the same
+commands from the same seed, prints the reference console
+and the commands sent seat by seat, and writes the stream;
+`drive.rs` over `rust/server` + `rust/formats` asks the
+operator composition and expands broadcast posts to every
+seat under the limit. `faults.c`/`stub.c` deleted,
+`crates: ["idt3-server"]`, expires 2027-01-22. Volume
+unchanged: 4000 cases main, 1000 under faults/stand-in.
+Faults 8 -> 10 per the scaffold table (1-8 mapped, 9
+oversize posted, 10 broadcast narrowed); stand-in is the
+empty outcome.
+
+Harness corrections, recorded in the README; reference
+extraction untouched by all: the send, by-number lookup
+and hex-decode stand-ins are now faithful (1022-byte
+refusal and broadcast expansion, product refusal wording
+through a wrapping `atoi`, `\0xXX` decoding), where the old
+driver simplified them because the check covered only the
+chat line and sayto seat; and long `say` words now reach
+past the send limit (1005 bytes against 900) so the
+refusal and fault 9 are exercised. Seed, case count and
+every other generated shape unchanged.
+
+**Check:** `console-chat/check.py --negative-test` PASS:
+13761 lines (6276 chats sent, 198 not running), 0
+differences; do-nothing stand-in caught; faults 10 of 10
+caught.
+
+**M3.9a complete.** Commits: fill `67492b4`, gate
+status-table `6d1a05b`, gate seat-lookup `ae0f605`, gate
+console-chat (this commit). Final B0: `cargo test` 607
+passed, 0 failed, 2 ignored; clippy
+server+runtime+formats clean; fmt clean; guardrails
+source ok (323 seams, 56 at 7.1); review-triggers
+`--range d8853d9` 2 findings explained in the fill entry;
+sanity full clean, 10 of 10; seams 56. All three checks
+pass `--negative-test` with stand-ins caught (status
+10/10, seat-lookup 11/11, console-chat 10/10), volumes
+preserved (4000/1000, 400/150 sequences, 4000/1000).
+
+**Next:** M3.9b scaffold (kicks, bans by number, map
+orders, restart).
