@@ -102,11 +102,18 @@ pub struct SeatReliable {
     pub next_at: i32,
 }
 
-/// Snapshot bookkeeping hooks. The retained frames C kept in
-/// `frames[PACKET_BACKUP]` are M3.6's design (with [`SnapshotRing`]);
-/// only the scalar hooks the lifecycle touches are named here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Snapshot bookkeeping: the scalar hooks the lifecycle
+/// touches, plus the retained frames C kept in
+/// `frames[PACKET_BACKUP]` (M3.6 design). The ring is
+/// per-seat because delta basis, acknowledgement, and ping
+/// are per-seat; the entity states the frames point into are
+/// shared ([`EntityRing`] on [`Server`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SeatSnapshot {
+    /// The last [`report::KEPT_FRAMES`] frames, indexed by
+    /// outgoing sequence modulo the ring, as C indexes
+    /// `frames[netchan.outgoingSequence & PACKET_MASK]`.
+    pub ring: SnapshotRing,
     /// Frame the last usercmd message named (`deltaMessage`); -1 on
     /// entering the world.
     pub delta_message: i32,
@@ -596,20 +603,71 @@ impl EntityData {
     }
 }
 
-/// One kept snapshot frame's identity. Placeholder until M3.6 designs
-/// what the ring actually retains for delta encoding.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// One retained snapshot frame (`clientSnapshot_t`,
+/// server.h:119): what a later snapshot delta-encodes
+/// against, and what ping calculation reads. The player state
+/// is an owned copy (117 words, 468 bytes) taken from the
+/// guest at build time, exactly as C copies `*ps` into the
+/// frame; the entity states are not copied here, only named
+/// by span into the shared [`EntityRing`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotFrame {
-    pub number: i32,
-    pub time: i32,
+    /// Visible-area mask bytes the frame was built with,
+    /// already inverted for the renderer.
+    pub areas: [u8; crate::frame::AREA_BYTES],
+    /// How many of `areas` the map uses (`areabytes`).
+    pub area_bytes: usize,
+    /// The player state as the guest held it at build time.
+    pub player: abi::PlayerState,
+    /// The frame's entity states in the shared ring,
+    /// ascending by entity number.
+    pub entities: crate::report::Span,
+    /// Server time the message went out (`messageSent`).
+    pub sent: i32,
+    /// Server time the client acknowledged it
+    /// (`messageAcked`); -1 until it does, and a message
+    /// number of 0 or less is not an acknowledgement.
+    pub acked: i32,
+    /// Message size in bytes (`messageSize`), recorded for
+    /// rate dropping as C records it.
+    pub size: i32,
 }
 
-/// The snapshot ring: frames kept so later snapshots can delta against
-/// them. M3.6 owns retention and contents; the skeleton only holds the
-/// frames in order.
-#[derive(Clone, Debug, Default)]
+impl Default for SnapshotFrame {
+    fn default() -> Self {
+        SnapshotFrame {
+            areas: [0; crate::frame::AREA_BYTES],
+            area_bytes: 0,
+            player: [abi::Word::default(); 117],
+            entities: crate::report::Span { first: 0, count: 0 },
+            sent: 0,
+            acked: -1,
+            size: 0,
+        }
+    }
+}
+
+/// A seat's retained frames: [`report::KEPT_FRAMES`] of them,
+/// indexed by outgoing sequence modulo the ring. A frame is
+/// overwritten when its slot comes round again; the delta
+/// basis rules in `report` decide whether the acknowledged
+/// frame is still usable, so nothing here invalidates
+/// eagerly. Seat preparation zeroes the ring with the rest
+/// of the slot, as C zeroes the `client_t`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotRing {
     frames: Vec<SnapshotFrame>,
+}
+
+impl Default for SnapshotRing {
+    fn default() -> Self {
+        SnapshotRing {
+            frames: alloc::vec![
+                SnapshotFrame::default();
+                crate::report::KEPT_FRAMES as usize
+            ],
+        }
+    }
 }
 
 impl SnapshotRing {
@@ -617,13 +675,67 @@ impl SnapshotRing {
         Self::default()
     }
 
+    /// The frame a message number names
+    /// (`frames[number & PACKET_MASK]`).
+    pub fn frame(&self, number: i32) -> &SnapshotFrame {
+        &self.frames[(number & (crate::report::KEPT_FRAMES - 1)) as usize]
+    }
+
+    pub fn frame_mut(&mut self, number: i32) -> &mut SnapshotFrame {
+        &mut self.frames[(number & (crate::report::KEPT_FRAMES - 1)) as usize]
+    }
+
     pub fn frames(&self) -> &[SnapshotFrame] {
         &self.frames
     }
+}
 
-    pub fn is_empty(&self) -> bool {
-        self.frames.is_empty()
+/// The shared ring of copied entity states
+/// (`svs.snapshotEntities`): every seat's frames point into
+/// it by span, and a span is overwritten when the counter
+/// wraps past it, which `report` detects. Sized at spawn
+/// ([`Server::resize_snapshot_entities`]); empty until then.
+#[derive(Clone, Debug, Default)]
+pub struct EntityRing {
+    pub states: Vec<abi::EntityState>,
+    /// How many states were ever stored
+    /// (`svs.nextSnapshotEntities`); the next goes at this
+    /// count, modulo the ring size.
+    pub stored: i32,
+}
+
+impl EntityRing {
+    /// The `report` view of the ring.
+    pub fn view(&self) -> crate::report::Ring<'_> {
+        crate::report::Ring {
+            states: &self.states,
+            stored: self.stored,
+        }
     }
+}
+
+/// The server's clocks, as C keeps them across `svs` and
+/// `sv`: server time runs across maps, map time restarts,
+/// and the residual banks frame time between ticks. Spawn
+/// (M3.10) initializes them; the frame (M3.6) advances them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ServerClocks {
+    /// `svs.time`: timeouts, pings, and snapshot stamps read
+    /// it; the schedule hold restarts the map before it wraps.
+    pub server_time: i32,
+    /// `sv.time`: the game frame's clock.
+    pub map_time: i32,
+    /// `sv.timeResidual`: banked frame milliseconds.
+    pub residual: i32,
+    /// `sv.restartTime`: when a pending `map_restart` is due
+    /// on the map clock; 0 is none.
+    pub restart_at: i32,
+    /// `sv.snapshotCounter`: bumped per snapshot built,
+    /// against double-adding entities through portals.
+    pub snapshot_counter: i32,
+    /// `svs.nextHeartbeatTime`: when the next master
+    /// heartbeat is due; armed in the past to send at once.
+    pub next_heartbeat: i32,
 }
 
 /// The domain state of one server. Constructed empty; spawn (M3.10)
@@ -636,7 +748,10 @@ pub struct Server {
     bulletin: Bulletin,
     /// Reliable server commands, per seat.
     outbox: Outbox,
-    snapshots: SnapshotRing,
+    /// The shared entity-state ring frames point into.
+    pub(crate) entity_ring: EntityRing,
+    /// Server and map clocks.
+    pub(crate) clocks: ServerClocks,
     /// The sector index of the current map; empty until spawn resets it
     /// for the world box.
     pub(crate) sectors: Sectors,
@@ -674,12 +789,20 @@ impl Server {
         &mut self.outbox
     }
 
-    pub fn snapshots(&self) -> &SnapshotRing {
-        &self.snapshots
+    pub fn entity_ring(&self) -> &EntityRing {
+        &self.entity_ring
     }
 
-    pub fn snapshots_mut(&mut self) -> &mut SnapshotRing {
-        &mut self.snapshots
+    pub fn entity_ring_mut(&mut self) -> &mut EntityRing {
+        &mut self.entity_ring
+    }
+
+    pub fn clocks(&self) -> &ServerClocks {
+        &self.clocks
+    }
+
+    pub fn clocks_mut(&mut self) -> &mut ServerClocks {
+        &mut self.clocks
     }
 
     pub fn sectors(&self) -> &Sectors {

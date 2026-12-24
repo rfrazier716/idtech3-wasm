@@ -48,6 +48,7 @@ mod clip;
 mod console;
 mod download;
 mod flood;
+mod frame;
 mod intake;
 mod kicks;
 mod link;
@@ -157,12 +158,18 @@ pub use sight::{
 
 pub use vantage::{Blind, Doors, Glance, glance};
 
+pub use frame::{
+    AREA_BYTES, BuiltSnapshot, ComposedSnapshot, FinishPlan, FrameAction, FrameEffect, FrameFacts,
+    FramePlan, HeartbeatFacts, MAX_SNAPSHOT_ENTITIES, RateFacts, RateWait, SeatTurn, SendPlan,
+    SnapshotFacts, SnapshotFault, SnapshotWorld, TimeoutOutcome,
+};
+
 pub use server::{
     ConnectFacts, ConnectOutcome, ConnectStep, DOWNLOAD_BLOCK_SIZE, DOWNLOAD_PATH_LIMIT,
-    DOWNLOAD_WINDOW, DownloadBlock, DropStep, EntityData, GameVerdict, SeatDownload, SeatEffect,
-    SeatOccupant, SeatPurity, SeatReliable, SeatSettings, SeatSlot, SeatSnapshot, SeatState,
-    SeatTiming, SeatVoice, Server, SnapshotFrame, SnapshotRing, UserinfoFacts, UserinfoOutcome,
-    VOICE_DATA_LIMIT, VOICE_QUEUE, VOICE_SEATS, VoicePacket,
+    DOWNLOAD_WINDOW, DownloadBlock, DropStep, EntityData, EntityRing, GameVerdict, SeatDownload,
+    SeatEffect, SeatOccupant, SeatPurity, SeatReliable, SeatSettings, SeatSlot, SeatSnapshot,
+    SeatState, SeatTiming, SeatVoice, Server, ServerClocks, SnapshotFrame, SnapshotRing,
+    UserinfoFacts, UserinfoOutcome, VOICE_DATA_LIMIT, VOICE_QUEUE, VOICE_SEATS, VoicePacket,
 };
 
 pub use ucmds::{DownloadOpen, DownloadWrite, UcmdStep};
@@ -179,5 +186,9 @@ pub use wire::{
 
 pub use world::{
     Collision, EntityFields, GuestEntities, GuestEntity, GuestEntityMut, GuestLayout, LinkReport,
-    Probe, SVF_CAPSULE, WorldError,
+    PlayerLayout, Probe, SVF_CAPSULE, WorldError,
 };
+
+/// The collision world snapshot choice borrows, re-exported
+/// so the host names it without a new crate edge.
+pub use collision::Space;

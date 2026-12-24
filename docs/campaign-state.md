@@ -6,9 +6,8 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.5 complete: fill, the `[M3.4][amend]`
-  voice packet path, and the two `[gate]` re-roots, on
-  scaffold `bcb034a`).
+  `git log -1` (M3.6 scaffold on M3.5 complete at
+  `1f810e9`).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
@@ -79,10 +78,20 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   handle comes from is undecided until M3.7/M3.9b. Also
   `send_queued`'s engine ask (packet-delay queue ownership) is
   M3.4/M3.11.
-- Next: **M3.6 scaffold** snapshots/frame. The snapshot
-  body owns `SeatEffect::SnapshotNow` and calls
-  `Server::write_voice`; snapshots transmit through the
-  M3.4 wrapper, never around it. Open findings carried
+- Next: **M3.6 fill** against the scaffold in
+  `rust/server/src/frame.rs`: per-seat retained frames
+  (owned player-state copies, spans into the shared
+  `EntityRing`), `ServerClocks`, domain
+  build/compose/rate/send-round/pings/timeouts/
+  begin-tick-finish signatures, host
+  frame/frame_msec/send_client_snapshot/send_queued.
+  `send_queued` verdict: queued netchan messages plus
+  download pacing, no new crossing; the packet-delay
+  queue stays inside `NET_SendPacket`. Fill split:
+  snapshot-build commit, then frame/schedule commit.
+  `SnapshotNow` is intercepted in `perform_ucmd` (world
+  threaded via `SnapshotContext`); snapshots transmit
+  through the M3.4 wrapper, never around it. Open findings carried
   from M3.5: `FS_FileIsInPAK` has no engine service, so
   `purity_game` arrives in the facts until the FS surface
   grows; `Engine::fs_read` cannot report a negative count,

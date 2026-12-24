@@ -84,8 +84,11 @@ pub trait Engine {
     /// `Netchan_TransmitNextFragment` on seat `seat`'s channel.
     /// Cannot raise: no raise in the body; sends under the same
     /// address precondition as [`Engine::send_packet`]. Returns
-    /// whether unsent fragments remain.
-    fn netchan_transmit_next_fragment(&mut self, seat: usize) -> bool;
+    /// whether unsent fragments remain and the packet size
+    /// sent, which the rate mirror stamps (M3.6 scaffold: the
+    /// M3.4 shape returned only the flag, and `SV_RateMsec`
+    /// reads `lastSentSize` after a fragment send).
+    fn netchan_transmit_next_fragment(&mut self, seat: usize) -> (bool, usize);
 
     /// `Netchan_Process` on seat `seat`'s channel. Cannot raise:
     /// verdicts are return values; the body only prints (the
@@ -124,6 +127,15 @@ pub trait Engine {
     /// `FS_FCloseFile`. Cannot raise: closing a handle the host owns;
     /// no error path.
     fn fs_close(&mut self, file: FileHandle);
+
+    /// `SV_BotFrame` through the botlib adapter
+    /// (`idt3_c_bot_start_frame`, architecture.md Botlib):
+    /// bots think at map time `time`. Cannot raise under the
+    /// adapter's capture rule: `PRT_EXIT` is recorded and
+    /// checked after the call, and no hunk marks are set
+    /// while botlib runs (M3.10 sequencing). The frame calls
+    /// it where C does; the adapter itself lands at M3.7.
+    fn bot_frame(&mut self, time: i32);
 
     /// `FS_LoadedPakChecksums` and `FS_ReferencedPakChecksums`, copied
     /// out as owned strings. Cannot raise: pure queries over the

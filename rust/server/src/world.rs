@@ -274,6 +274,17 @@ impl GuestEntity<'_> {
 
     /// The fields linking decides from (`link::Body`,
     /// sv_world.c:443).
+    /// The entity state as the guest holds it
+    /// (`sharedEntity_t.s`, the first 52 words): snapshot
+    /// build copies it into the shared ring, and portal
+    /// choice reads `s.origin`/`s.origin2`/`s.generic1`
+    /// (words 23-28 and 51) from it. Note `origin()` above
+    /// reads `r.currentOrigin`, a different field; C's
+    /// snapshot candidate reads `s.origin`.
+    pub fn state(&self) -> abi::EntityState {
+        todo!("M3.6: guest entity state copy")
+    }
+
     pub fn body(&self) -> Body {
         Body {
             brush: self.bmodel(),
@@ -1534,5 +1545,37 @@ mod tests {
         view.entity_mut(1000).set_solid(1);
         view.entity_mut(usize::MAX).set_linked(true);
         assert_eq!(guest(&mut memory).entity(2).solid(), 0x1234_5678);
+    }
+}
+
+/// Where the guest's player states are: `LocateGameData`'s
+/// client base and stride (`SV_GameClientNum`, sv_game.c:54)
+/// as offsets into the same guest slice the entities view.
+/// The layout rides beside [`GuestEntities`] rather than
+/// holding its own slice, so entities and player states can
+/// never be read from two different guest memories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayerLayout {
+    pub base: usize,
+    pub stride: usize,
+    pub count: usize,
+}
+
+impl GuestEntities<'_> {
+    /// Seat `seat`'s player state copied out of the guest
+    /// (117 words). Snapshot build stores the copy in the
+    /// retained frame; the guest original stays the game's.
+    /// Reads outside the slice read as zero, as entity reads
+    /// do.
+    pub fn player_state(&self, _layout: PlayerLayout, _seat: usize) -> abi::PlayerState {
+        todo!("M3.6: guest player state copy")
+    }
+
+    /// Writes the shown ping into seat `seat`'s guest player
+    /// state (`ps->ping`, word 16 of `playerState_t` in
+    /// netcode's field table), as ping calculation does for
+    /// a person. Writes outside the slice are dropped.
+    pub fn write_player_ping(&mut self, _layout: PlayerLayout, _seat: usize, _ping: i32) {
+        todo!("M3.6: guest player ping write")
     }
 }

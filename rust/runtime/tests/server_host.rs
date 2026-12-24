@@ -29,6 +29,8 @@ struct FakeEngine {
     process_verdicts: Vec<bool>,
     /// Scripted `netchan_transmit_next_fragment` remains flags.
     fragment_remains: Vec<bool>,
+    /// Bot frame times, in order (M3.6).
+    bot_frames: Vec<i32>,
     files: BTreeMap<Vec<u8>, Vec<u8>>,
     open: BTreeMap<u32, (Vec<u8>, usize)>,
     next_handle: u32,
@@ -49,12 +51,16 @@ impl Engine for FakeEngine {
         self.transmitted.push((seat, message.to_vec()));
     }
 
-    fn netchan_transmit_next_fragment(&mut self, _seat: usize) -> bool {
+    fn netchan_transmit_next_fragment(&mut self, _seat: usize) -> (bool, usize) {
         if self.fragment_remains.is_empty() {
-            false
+            (false, 0)
         } else {
-            self.fragment_remains.remove(0)
+            (self.fragment_remains.remove(0), 512)
         }
+    }
+
+    fn bot_frame(&mut self, time: i32) {
+        self.bot_frames.push(time);
     }
 
     fn netchan_process(&mut self, _seat: usize, packet: &[u8], message: &mut Vec<u8>) -> bool {
@@ -361,9 +367,22 @@ fn dry_run_sector_counts() {
 }
 
 #[test]
-#[ignore = "M3.6: frame body over 600 frames with one bot"]
+#[ignore = "M3.6 fill: frame body over 600 frames with one bot"]
 fn dry_run_six_hundred_frames() {
-    todo!("M3.6: snapshots, rate, schedule, liveness, the frame body")
+    // Written against the M3.6 scaffold signatures; the fill
+    // removes #[ignore] and writes the body. One bot seat
+    // active, a synthetic map and guest slice with the bot's
+    // entity linked, fake game scripted for 600
+    // GAME_RUN_FRAME calls at 50ms ticks (sv_fps 20).
+    // Asserts: frame(50, facts, world) 600 times runs 600
+    // ticks in order; the bot frame runs once per frame at
+    // the dedicated point; the bot's snapshot builds each
+    // send round and transmits nothing; a second human seat
+    // receives snapshots through the wrapper whose decoded
+    // entity set matches the built set; send_queued drains
+    // a queued message behind fragments at the rate wait;
+    // frame_msec answers from the float setting.
+    todo!("M3.6: 600-frame dry run")
 }
 
 #[test]
@@ -501,7 +520,59 @@ fn packet_facts<'a>(
         authorize: None,
         connect,
         intake,
+        snapshot: snapshot_facts(),
     }
+}
+
+/// Snapshot facts for the dry run: unmetered loopback seats,
+/// no padding, game running.
+fn snapshot_facts() -> server::SnapshotFacts<'static> {
+    server::SnapshotFacts {
+        now_ms: 10_000,
+        pad_packets: 0,
+        server_flags: 0,
+        no_areas: false,
+        game_running: true,
+        rate: server::RateFacts {
+            max_rate: 0,
+            min_rate: 0,
+            timescale: 1.0,
+            lan_force_rate: true,
+        },
+        lan: &[true, true, true, true],
+    }
+}
+
+fn snapshot_context() -> runtime::server_host::SnapshotContext<'static, 'static, 'static> {
+    runtime::server_host::SnapshotContext {
+        facts: snapshot_facts(),
+        world: snapshot_world(),
+    }
+}
+
+/// A snapshot world over a zeroed guest slice and an empty
+/// map, leaked for the test's lifetime so call sites stay
+/// one line. The fill's 600-frame run builds a real one.
+fn snapshot_world() -> &'static mut server::SnapshotWorld<'static> {
+    let memory: &'static mut [u8] = Box::leak(vec![0u8; 1 << 16].into_boxed_slice());
+    let space: &'static server::Space = Box::leak(Box::new(server::Space::default()));
+    Box::leak(Box::new(server::SnapshotWorld {
+        guest: server::GuestEntities::new(
+            memory,
+            server::GuestLayout {
+                base: 0,
+                stride: 1024,
+                count: 64,
+                fields: server::EntityFields::SHARED,
+            },
+        ),
+        players: server::PlayerLayout {
+            base: 0,
+            stride: 1024,
+            count: 64,
+        },
+        space,
+    }))
 }
 
 /// M3.4 acceptance in the dry run, written against the scaffold
@@ -528,7 +599,7 @@ fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
     let mut packet = vec![0xff, 0xff, 0xff, 0xff];
     packet.extend_from_slice(b"getinfo abc");
     let outcome = host
-        .packet_event(peer(27960), &packet, &facts, &mut draw)
+        .packet_event(peer(27960), &packet, &facts, snapshot_world(), &mut draw)
         .expect("getinfo");
     assert_eq!(outcome.step, Step::Done);
     assert_eq!(host.engine().sent.len(), 1);
@@ -555,7 +626,7 @@ fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
     let mut packet = vec![1, 0, 0, 0, 0x57, 0x04]; // sequence, qport 1111
     packet.extend_from_slice(&move_message(&[100, 150]));
     let outcome = host
-        .packet_event(peer(27960), &packet, &facts, &mut draw)
+        .packet_event(peer(27960), &packet, &facts, snapshot_world(), &mut draw)
         .expect("seat packet");
     assert_eq!(outcome.step, Step::Done);
     assert_eq!(host.server().seats()[1].state, SeatState::Active);
@@ -568,7 +639,7 @@ fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
     host.server_mut().seats_mut()[1].state = SeatState::Zombie;
     host.server_mut().seats_mut()[1].timing.last_packet_at = 5;
     let outcome = host
-        .packet_event(peer(27960), &packet, &facts, &mut draw)
+        .packet_event(peer(27960), &packet, &facts, snapshot_world(), &mut draw)
         .expect("zombie packet");
     assert_eq!(outcome.step, Step::Done);
     assert_eq!(host.server().seats()[1].timing.last_packet_at, 5);
@@ -578,7 +649,7 @@ fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
     host.server_mut().seats_mut()[1].state = SeatState::Active;
     host.engine_mut().process_verdicts = vec![false];
     let outcome = host
-        .packet_event(peer(27960), &packet, &facts, &mut draw)
+        .packet_event(peer(27960), &packet, &facts, snapshot_world(), &mut draw)
         .expect("refused packet");
     assert_eq!(outcome.step, Step::Done);
     assert_eq!(host.game().calls.len(), 2);
@@ -627,7 +698,13 @@ fn dry_run_moves_enter_the_world_and_think_in_order() {
     // First move enters (ClientBegin), the due moves think
     // oldest first; the entering move does not think.
     let outcome = host
-        .execute_client_message(1, &move_message(&[100, 150, 200]), &intake, &connect)
+        .execute_client_message(
+            1,
+            &move_message(&[100, 150, 200]),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
         .expect("moves");
     assert_eq!(outcome.seat, Some(1));
     assert_eq!(host.server().seats()[1].state, SeatState::Active);
@@ -653,6 +730,7 @@ fn dry_run_userinfo_command_updates_seat_and_tells_game() {
             &command_message(1, b"userinfo \"\\name\\Renamed\\rate\\25000\""),
             &intake,
             &connect,
+            &mut snapshot_context(),
         )
         .expect("userinfo");
     assert_eq!(outcome.seat, Some(1));
@@ -682,7 +760,7 @@ fn dry_run_disconnect_command_drops_the_seat() {
         w.put(1, 8);
     });
     let outcome = host
-        .execute_client_message(1, &message, &intake, &connect)
+        .execute_client_message(1, &message, &intake, &connect, &mut snapshot_context())
         .expect("disconnect");
     assert_eq!(outcome.seat, Some(1));
     assert_eq!(host.server().seats()[1].state, SeatState::Zombie);
@@ -699,7 +777,13 @@ fn dry_run_unknown_command_reaches_game_only_when_heeded() {
     // Heeded: the game is consulted with the tokenized,
     // sanitized argv set.
     let outcome = host
-        .execute_client_message(1, &command_message(1, b"say hello;drop"), &intake, &connect)
+        .execute_client_message(
+            1,
+            &command_message(1, b"say hello;drop"),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
         .expect("unknown heeded");
     assert_eq!(outcome.seat, Some(1));
     assert_eq!(
@@ -711,7 +795,13 @@ fn dry_run_unknown_command_reaches_game_only_when_heeded() {
     // unheeded: ignored with its developer line, no game
     // call.
     let outcome = host
-        .execute_client_message(1, &command_message(2, b"say again"), &intake, &connect)
+        .execute_client_message(
+            1,
+            &command_message(2, b"say again"),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
         .expect("unknown unheeded");
     assert_eq!(host.game().calls.len(), 1);
     assert!(outcome.console.iter().any(|line| line.developer
@@ -851,14 +941,26 @@ fn dry_run_cp_and_vdr_settle_the_purity_verdict() {
     let count = 777 ^ 111 ^ -222 ^ 333 ^ 3;
     let honest = format!("cp 30 111 -222 @ 111 -222 333 {count}");
     let outcome = host
-        .execute_client_message(1, &command_message(1, honest.as_bytes()), &intake, &connect)
+        .execute_client_message(
+            1,
+            &command_message(1, honest.as_bytes()),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
         .expect("cp");
     assert_eq!(outcome.step, Step::Done);
     assert!(host.server().seats()[1].purity.got_cp);
     assert_eq!(host.server().seats()[1].purity.authentic, 1);
 
-    host.execute_client_message(1, &command_message(2, b"vdr"), &intake, &connect)
-        .expect("vdr");
+    host.execute_client_message(
+        1,
+        &command_message(2, b"vdr"),
+        &intake,
+        &connect,
+        &mut snapshot_context(),
+    )
+    .expect("vdr");
     assert!(!host.server().seats()[1].purity.got_cp);
     assert_eq!(host.server().seats()[1].purity.authentic, 0);
 
@@ -866,7 +968,13 @@ fn dry_run_cp_and_vdr_settle_the_purity_verdict() {
     // nothing.
     let stale = format!("cp 29 111 -222 @ 111 -222 333 {count}");
     let outcome = host
-        .execute_client_message(1, &command_message(3, stale.as_bytes()), &intake, &connect)
+        .execute_client_message(
+            1,
+            &command_message(3, stale.as_bytes()),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
         .expect("stale cp");
     assert!(
         outcome.console.iter().any(|line| line.developer
@@ -878,7 +986,13 @@ fn dry_run_cp_and_vdr_settle_the_purity_verdict() {
     // included, after the snapshot effect (the M3.6 no-op).
     let unpure = format!("cp 30 999 -222 @ 111 -222 333 {count}");
     let outcome = host
-        .execute_client_message(1, &command_message(4, unpure.as_bytes()), &intake, &connect)
+        .execute_client_message(
+            1,
+            &command_message(4, unpure.as_bytes()),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
         .expect("unpure cp");
     assert_eq!(outcome.step, Step::Done);
     assert_eq!(host.server().seats()[1].state, SeatState::Zombie);
@@ -892,7 +1006,13 @@ fn dry_run_cp_and_vdr_settle_the_purity_verdict() {
     host.server_mut().seats_mut()[1].purity.authentic = 7;
     let intake = intake_facts();
     let outcome = host
-        .execute_client_message(1, &command_message(1, honest.as_bytes()), &intake, &connect)
+        .execute_client_message(
+            1,
+            &command_message(1, honest.as_bytes()),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
         .expect("cp not pure");
     assert_eq!(host.server().seats()[1].purity.authentic, 7);
     assert!(!host.server().seats()[1].purity.got_cp);
@@ -923,6 +1043,7 @@ fn dry_run_download_flow_begin_write_next_done() {
         &command_message(1, b"download baseoa/map-exists.pk3"),
         &intake,
         &connect,
+        &mut snapshot_context(),
     )
     .expect("download");
     assert_eq!(
@@ -953,6 +1074,7 @@ fn dry_run_download_flow_begin_write_next_done() {
             &command_message(sequence, text.as_bytes()),
             &intake,
             &connect,
+            &mut snapshot_context(),
         )
         .expect("nextdl");
         host.send_download_message(1, &intake).expect("write");
@@ -970,6 +1092,7 @@ fn dry_run_download_flow_begin_write_next_done() {
             &command_message(sequence, b"nextdl 3"),
             &intake,
             &connect,
+            &mut snapshot_context(),
         )
         .expect("nextdl eof");
     assert!(outcome.console.iter().any(|line| !line.developer
@@ -981,7 +1104,13 @@ fn dry_run_download_flow_begin_write_next_done() {
     sequence += 1;
     let before = host.engine().transmitted.len();
     let outcome = host
-        .execute_client_message(1, &command_message(sequence, b"donedl"), &intake, &connect)
+        .execute_client_message(
+            1,
+            &command_message(sequence, b"donedl"),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
         .expect("donedl");
     assert!(
         outcome
@@ -1010,6 +1139,7 @@ fn dry_run_download_refusal_and_stopdl() {
         &command_message(1, b"download other/map.pk3"),
         &intake,
         &connect,
+        &mut snapshot_context(),
     )
     .expect("download");
     let outcome = host.send_download_message(1, &intake).expect("refusal");
@@ -1035,12 +1165,19 @@ fn dry_run_download_refusal_and_stopdl() {
         &command_message(2, b"download baseoa/map-exists.pk3"),
         &intake,
         &connect,
+        &mut snapshot_context(),
     )
     .expect("download");
     host.send_download_message(1, &intake).expect("write");
     assert_eq!(host.engine().open.len(), 1);
     let outcome = host
-        .execute_client_message(1, &command_message(3, b"stopdl"), &intake, &connect)
+        .execute_client_message(
+            1,
+            &command_message(3, b"stopdl"),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
         .expect("stopdl");
     assert!(outcome.console.iter().any(|line| line.developer
         && line.text == b"clientDownload: 1 : file \"baseoa/map-exists.pk3\" aborted\n"));
@@ -1057,8 +1194,14 @@ fn dry_run_voip_command_sets_ignore_and_mute() {
         (1, b"voip ignore 2".as_slice()),
         (2, b"voip muteall".as_slice()),
     ] {
-        host.execute_client_message(1, &command_message(sequence, text), &intake, &connect)
-            .expect("voip");
+        host.execute_client_message(
+            1,
+            &command_message(sequence, text),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
+        .expect("voip");
     }
     let voice = &host.server().seats()[1].voice;
     assert!(voice.ignore[2] && voice.muted_all);
@@ -1066,8 +1209,14 @@ fn dry_run_voip_command_sets_ignore_and_mute() {
         (3, b"voip unignore 2".as_slice()),
         (4, b"voip unmuteall".as_slice()),
     ] {
-        host.execute_client_message(1, &command_message(sequence, text), &intake, &connect)
-            .expect("voip");
+        host.execute_client_message(
+            1,
+            &command_message(sequence, text),
+            &intake,
+            &connect,
+            &mut snapshot_context(),
+        )
+        .expect("voip");
     }
     let voice = &host.server().seats()[1].voice;
     assert!(!voice.ignore[2] && !voice.muted_all);
@@ -1104,7 +1253,7 @@ fn dry_run_voice_packet_relays_and_speex_is_skipped() {
         w.put(server::clc::EOF as u32, 8);
     });
     let outcome = host
-        .execute_client_message(1, &message, &intake, &connect)
+        .execute_client_message(1, &message, &intake, &connect, &mut snapshot_context())
         .expect("voice packet");
     assert_eq!(outcome.step, Step::Done);
     let queue = &host.server().seats()[2].voice.queue;

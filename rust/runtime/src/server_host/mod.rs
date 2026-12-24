@@ -16,10 +16,10 @@ use alloc::vec::Vec;
 use server::lobby::{Act, Authorize, Clock, Connect, Facts as LobbyFacts, Line, Seat as LobbySeat};
 
 use server::{
-    ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, GameVerdict,
-    IntakeFacts, ItemStep, MessageStep, MoveStep, NextTransmit, Peer, PostStep, SeatEffect,
-    SeatOccupant, SeatState, Server, Sitter, TransmitStep, UcmdStep, UserinfoFacts,
-    UserinfoOutcome,
+    ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, FrameFacts,
+    GameVerdict, IntakeFacts, ItemStep, MessageStep, MoveStep, NextTransmit, Peer, PostStep,
+    SeatEffect, SeatOccupant, SeatState, Server, Sitter, SnapshotFacts, SnapshotWorld,
+    TransmitStep, UcmdStep, UserinfoFacts, UserinfoOutcome,
 };
 
 use crate::tokens::Tokens;
@@ -86,6 +86,9 @@ pub struct PacketFacts<'a> {
     pub connect: &'a ConnectFacts<'a>,
     /// What a seat packet's intake is judged with.
     pub intake: &'a IntakeFacts,
+    /// What a snapshot sent from inside intake (the unpure
+    /// drop's `SnapshotNow`) is judged with (M3.6).
+    pub snapshot: SnapshotFacts<'a>,
 }
 
 /// How one datagram settled at the host: the step for the shim
@@ -106,6 +109,35 @@ pub struct DownloadOutcome {
     pub sent: usize,
     pub console: Vec<Line>,
     pub step: Step,
+}
+
+/// How one frame settled: the step for the shim (a hold or
+/// killserver comes back as its request), the console lines
+/// it printed in order, and how many game ticks ran.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameOutcome {
+    pub step: Step,
+    pub console: Vec<Line>,
+    pub ticks: i32,
+}
+
+/// The snapshot world and the facts it is judged with,
+/// bundled for the intake path: a snapshot can be sent from
+/// inside a client command (the unpure drop), so the world
+/// travels with the packet.
+pub struct SnapshotContext<'a, 'w, 'g> {
+    pub facts: SnapshotFacts<'a>,
+    pub world: &'w mut SnapshotWorld<'g>,
+}
+
+/// Plain values `send_queued` is judged with: what download
+/// rounds need, what rate pacing needs, and `sv_dlRate`
+/// (0 is unpaced, as C reads it).
+#[derive(Clone, Copy, Debug)]
+pub struct QueuedFacts<'a> {
+    pub intake: &'a IntakeFacts,
+    pub snapshot: &'a SnapshotFacts<'a>,
+    pub dl_rate: i32,
 }
 
 /// Where a command's output is redirected (`redirect_t`): nowhere, to
@@ -192,10 +224,13 @@ pub struct ServerHost<E: Engine, G: Game> {
     /// run asserts on this; the harness observer (M3.7) is the
     /// product's version of the same record.
     traps: Vec<Trap>,
-    /// When the next master heartbeat is due (`svs.nextHeartbeatTime`);
-    /// seat lifecycle effects arm it (M3.2), the frame sends it
-    /// (M3.6), spawn initializes it (M3.10).
-    next_heartbeat: i32,
+    /// When the next download round may go (`dlNextRound`,
+    /// sv_main.c:1638): `send_queued` paces download rounds
+    /// by `sv_dlRate` against it. The queues it paces are
+    /// the domain's; only this stamp is the host's, as C
+    /// keeps it in a static.
+    #[allow(dead_code)] // read by the M3.6 fill's send_queued
+    dl_next_round: i32,
     /// The tokenized client command the game is being consulted
     /// with (`Cmd_Argv` after `Cmd_TokenizeString`), set by
     /// `execute_client_command` before `GAME_CLIENT_COMMAND`
@@ -210,7 +245,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             engine,
             game,
             traps: Vec::new(),
-            next_heartbeat: 0,
+            dl_next_round: 0,
             command_argv: Vec::new(),
         }
     }
@@ -253,7 +288,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             engine,
             game,
             traps,
-            next_heartbeat: _,
+            dl_next_round: _,
             command_argv: _,
         } = self;
         let mut dispatch = Dispatch {
@@ -264,9 +299,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         game.call(&mut dispatch, call)
     }
 
-    /// When the next master heartbeat is due.
+    /// When the next master heartbeat is due
+    /// (`svs.nextHeartbeatTime`, in the domain clocks).
     pub fn next_heartbeat(&self) -> i32 {
-        self.next_heartbeat
+        self.server.clocks().next_heartbeat
     }
 
     /// The tokenized client command under consultation.
@@ -490,7 +526,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 SeatEffect::Heartbeat => {
                     // `SV_Heartbeat_f` only arms the clock
                     // (sv_ccmds.c:2004); the frame sends it (M3.6).
-                    self.next_heartbeat = -9999999;
+                    self.server.clocks_mut().next_heartbeat = -9999999;
                 }
                 SeatEffect::FreeNetchanQueue { seat } => {
                     self.server.free_netchan_queue(seat);
@@ -510,12 +546,17 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         self.engine.fs_close(FileHandle::new(handle));
                     }
                 }
-                // The snapshot body is M3.6; the unpure drop
-                // that follows this effect is M3.5's.
+                SeatEffect::MessageAcked { seat, message, now } => {
+                    self.server.note_message_acked(seat, message, now);
+                }
+                // `SnapshotNow` is performed by
+                // `perform_ucmd`, the only path that produces
+                // it, where the snapshot world is in hand; it
+                // never reaches here. The unpure drop that
+                // follows it is M3.5's.
                 SeatEffect::SnapshotNow { .. }
                 | SeatEffect::ClearUserinfo { .. }
                 | SeatEffect::BotFree { .. }
-                | SeatEffect::MessageAcked { .. }
                 | SeatEffect::UsercmdObserved { .. } => {}
             }
         }
@@ -566,14 +607,43 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         todo!("M3.10: spawn and lifecycle state machine")
     }
 
-    /// `SV_Frame` (M3.6 frame body, M3.10 sequencing).
-    pub fn frame(&mut self, _msec: i32) -> Step {
+    /// `SV_Frame` (M3.6 frame body, M3.10 sequencing):
+    /// begin, ping calculation, the bot frame at its named
+    /// point, one `GAME_RUN_FRAME` per tick at the tick's
+    /// map time (index-based, no reference held across the
+    /// call), then finish: timeout drops performed as full
+    /// drops, snapshot sends composed in the domain and
+    /// transmitted through the M3.4 wrapper, the heartbeat
+    /// sent out-of-band to the resolved masters. A snapshot
+    /// fault or game fault comes back as the raise C made.
+    pub fn frame(
+        &mut self,
+        _msec: i32,
+        _facts: &FrameFacts<'_>,
+        _world: &mut SnapshotWorld<'_>,
+    ) -> Result<FrameOutcome, Fault> {
         todo!("M3.6: snapshots, rate, schedule, liveness, the frame body")
     }
 
-    /// `SV_FrameMsec` (M3.6).
-    pub fn frame_msec(&self) -> i32 {
-        todo!("M3.6: schedule owns the frame interval")
+    /// `SV_FrameMsec` (M3.6): milliseconds until the next
+    /// frame is due, from the setting's float value and the
+    /// banked residual.
+    pub fn frame_msec(&self, fps_value: Option<f32>) -> i32 {
+        self.server.frame_msec(fps_value)
+    }
+
+    /// Sends one seat its snapshot now
+    /// (`SV_SendClientSnapshot`): compose in the domain,
+    /// record the frame, transmit through the wrapper. A
+    /// bot seat builds and sends nothing. This performs the
+    /// `SnapshotNow` effect and each seat of the send round.
+    pub fn send_client_snapshot(
+        &mut self,
+        _seat: usize,
+        _world: &mut SnapshotWorld<'_>,
+        _facts: &SnapshotFacts<'_>,
+    ) -> Result<SeatOutcome, Fault> {
+        todo!("M3.6: snapshot send")
     }
 
     /// `SV_PacketEvent` (sv_main.c:1063 product arm): the lobby
@@ -595,6 +665,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         from: Peer,
         packet: &[u8],
         facts: &PacketFacts<'_>,
+        world: &mut SnapshotWorld<'_>,
         draw: &mut impl FnMut() -> i32,
     ) -> Result<PacketOutcome, Fault> {
         // The seat views the lobby judges against, built per
@@ -710,6 +781,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                             &message,
                             facts.intake,
                             facts.connect,
+                            &mut SnapshotContext {
+                                facts: facts.snapshot,
+                                world,
+                            },
                         )?;
                         console.extend(outcome.console);
                         outcome.step
@@ -737,6 +812,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         message: &[u8],
         facts: &IntakeFacts,
         connect: &ConnectFacts<'_>,
+        snapshot: &mut SnapshotContext<'_, '_, '_>,
     ) -> Result<SeatOutcome, Fault> {
         let mut console = Vec::new();
         let mut cursor = match self.server.begin_client_message(seat, message, facts) {
@@ -812,8 +888,14 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         developer: true,
                         text,
                     });
-                    let outcome =
-                        self.execute_client_command(seat, &item.text, item.heeded, facts, connect)?;
+                    let outcome = self.execute_client_command(
+                        seat,
+                        &item.text,
+                        item.heeded,
+                        facts,
+                        connect,
+                        snapshot,
+                    )?;
                     console.extend(outcome.console);
                     // Recorded after execution, zombie or not,
                     // as C records it (sv_client.c:2066): a
@@ -926,6 +1008,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         heeded: bool,
         facts: &IntakeFacts,
         connect: &ConnectFacts<'_>,
+        snapshot: &mut SnapshotContext<'_, '_, '_>,
     ) -> Result<SeatOutcome, Fault> {
         // `Cmd_TokenizeString` (sv_client.c:1963): the argv
         // the game reads through its traps from M3.7.
@@ -943,7 +1026,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             b"cp" | b"vdr" | b"download" | b"nextdl" | b"stopdl" | b"donedl" | b"voip" => {
                 let argv: Vec<Vec<u8>> =
                     (0..words.count()).map(|n| words.arg(n).to_vec()).collect();
-                return self.execute_ucmd(seat, &argv, facts);
+                return self.execute_ucmd(seat, &argv, facts, snapshot);
             }
             _ => {}
         }
@@ -1004,6 +1087,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         seat: usize,
         argv: &[Vec<u8>],
         facts: &IntakeFacts,
+        snapshot: &mut SnapshotContext<'_, '_, '_>,
     ) -> Result<SeatOutcome, Fault> {
         let step = match argv.first().map(Vec::as_slice) {
             Some(b"cp") => {
@@ -1050,7 +1134,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
         };
         let mut console = Vec::new();
-        let step = self.perform_ucmd(seat, step, facts, &mut console)?;
+        let step = self.perform_ucmd(seat, step, facts, snapshot, &mut console)?;
         Ok(SeatOutcome {
             seat: Some(seat),
             step,
@@ -1060,16 +1144,23 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
 
     /// Performs one judged client command's effects in C's
     /// order, then its arm: a drop is a full `drop_client`
-    /// (the snapshot effect before it is the named M3.6
-    /// no-op in `perform`), a gamestate resend is
-    /// `send_client_gamestate`.
+    /// with the `SnapshotNow` effect sent before it through
+    /// [`ServerHost::send_client_snapshot`] (M3.6), a
+    /// gamestate resend is `send_client_gamestate`.
     fn perform_ucmd(
         &mut self,
         seat: usize,
         step: UcmdStep,
         facts: &IntakeFacts,
+        _snapshot: &mut SnapshotContext<'_, '_, '_>,
         console: &mut Vec<Line>,
     ) -> Result<Step, Fault> {
+        // The snapshot world and facts are threaded now so
+        // the interface is settled; the fill intercepts
+        // `SnapshotNow` here and sends through
+        // `send_client_snapshot` before the drop. Until then
+        // it is the named no-op in `perform`, as it was
+        // through M3.5.
         match step {
             UcmdStep::Done { effects } => {
                 self.perform(effects, console)?;
@@ -1291,7 +1382,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// is the domain's, the engine service carries the bytes.
     /// Oversize comes back as `RaiseDrop` with C's text.
     pub fn transmit_message(&mut self, seat: usize, message: Vec<u8>) -> Result<Step, Fault> {
-        match self.server.prepare_transmit(seat, message) {
+        let now = self.server.clocks().server_time;
+        self.server.record_message(seat, message.len() as i32, now);
+        let now_ms = self.engine.milliseconds();
+        match self.server.prepare_transmit(seat, message, now_ms) {
             TransmitStep::Send { bytes } => {
                 self.engine.netchan_transmit(seat, &bytes);
                 Ok(Step::Done)
@@ -1307,10 +1401,11 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// (`SV_Netchan_TransmitNextFragment`); true when
     /// something went out. Rate pacing around it is M3.6's.
     pub fn transmit_next_fragment(&mut self, seat: usize) -> bool {
-        match self.server.next_transmit(seat) {
+        let now_ms = self.engine.milliseconds();
+        match self.server.next_transmit(seat, now_ms) {
             NextTransmit::Fragment => {
-                let remains = self.engine.netchan_transmit_next_fragment(seat);
-                self.server.note_fragment_sent(seat, remains);
+                let (remains, size) = self.engine.netchan_transmit_next_fragment(seat);
+                self.server.note_fragment_sent(seat, remains, size, now_ms);
                 true
             }
             NextTransmit::Send { bytes } => {
@@ -1388,12 +1483,18 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         })
     }
 
-    /// `SV_SendQueuedPackets`: drains the packet-delay queue. The
-    /// queue lives on the C side of `NET_SendPacket` today, so what
-    /// this entry asks the engine for is an M3.4/M3.11 decision; the
-    /// shape is fixed here, the body is not improvised.
-    pub fn send_queued(&mut self) {
-        todo!("M3.4/M3.11: packet-delay queue ownership")
+    /// `SV_SendQueuedPackets` (M3.6 verdict): one round of
+    /// queued netchan messages and fragments, rate-paced per
+    /// seat, then download rounds paced by `sv_dlRate`
+    /// against `dl_next_round`. The queues are already the
+    /// domain's (M3.4 wrapper, M3.5 downloads); the packet-
+    /// delay queue is inside `NET_SendPacket` and stays
+    /// behind the `send_packet` service, so this entry asks
+    /// the engine for nothing new and adds no crossing.
+    /// Returns milliseconds until it expects to be called
+    /// next, as C returns `timeVal`.
+    pub fn send_queued(&mut self, _facts: &QueuedFacts<'_>) -> Result<i32, Fault> {
+        todo!("M3.6: queued messages and download pacing")
     }
 
     /// `SV_GameCommand`: a console command forwarded to the game

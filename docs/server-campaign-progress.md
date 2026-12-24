@@ -2683,3 +2683,122 @@ faults 10 of 10 caught; PASS. Seams 56, unchanged.
 
 **Next:** M3.6 scaffold (snapshots/frame), per
 campaign-state.
+
+### M3.6 scaffold: snapshots, rate, schedule, liveness, frame (interface only, 2026-12-24)
+
+Base `1f810e9` (M3.5 complete). No product, C, binder, or
+gate touched; seams 56. The decision modules already own the
+judgments (`sight` picks, `report` writes and chooses the
+basis, `pacing` turns and waits, `schedule` ticks and holds,
+`liveness` pings and judges silence); this scaffold is the
+composition shape over them, in new `rust/server/src/frame.rs`
+plus the state redesign in `server.rs`.
+
+**State.** The M3.1 placeholder ring on `Server` is replaced
+by C's actual split. Per seat, `SeatSnapshot.ring` retains
+32 frames (`frames[PACKET_BACKUP]`): owned player-state copy
+(117 words, 468 bytes, read from the guest through the view
+at build time), entity span into the shared ring, area mask,
+sent/acked stamps, message size. On `Server`, `EntityRing`
+is `svs.snapshotEntities` plus its stored counter, sized at
+spawn (`resize_snapshot_entities`: seats x 32 x 256
+dedicated, seats x 4 x 256 local), and `ServerClocks` holds
+server/map time, residual, restart time, snapshot counter,
+and next heartbeat (moved off the host; lifecycle arming
+writes the domain clock now). Entity numbers are chosen
+ascending and deduplicated by `sight::Picker`; no eager
+invalidation: a frame slot is overwritten when its sequence
+comes round, and `report::Basis` decides at write time
+whether the acknowledged frame is too old (29+ messages) or
+its span overwritten. `record_message` and
+`note_message_acked` land as scaffold bodies (stamps, not
+judgment) so every composed message records its frame and
+intake acknowledgements stamp theirs, keeping existing
+tests green; the host's `transmit_message` records before
+the wrapper, as `SV_SendMessageToClient` does.
+
+**Domain signatures** (all `todo!()` naming M3.6):
+`build_client_snapshot` (Picker over linked guest entities;
+audience from `r.svFlags`/`r.singleClient`, footprint from
+`EntityData`, portal from `s.origin`/`s.origin2`/
+`s.generic1` via new `GuestEntity::state`), `compose_snapshot`
+(lastClientCommand long, reliable commands, report body,
+voice, overflow clear; bot seats build-only),
+`rate_msec`, `send_client_messages` (decisions only),
+`calc_pings` (guest ping write through new
+`GuestPlayers` layout view), `check_timeouts`,
+`begin_frame`/`tick_clocks`/`finish_frame` (host interleaves
+`GAME_RUN_FRAME` per tick, index-based), `frame_msec`,
+`heartbeat_due`, `post_configstring`. Facts are plain
+values: `SnapshotFacts` (now_ms, pad, server flags,
+no-areas, game running, rate limits/timescale/lan-force,
+per-seat LAN), `FrameFacts` (killserver, running, pause,
+fps int+float, dedicated, timeouts, changed info texts,
+heartbeat masters/message). Rate and pacing inputs the
+mirror lacked are added: `SeatNetchan.last_sent_size/at`,
+stamped at every wrapper transmit; `prepare_transmit`/
+`next_transmit`/`note_fragment_sent` take `now_ms`, and
+`Engine::netchan_transmit_next_fragment` now returns the
+packet size too, because `SV_RateMsec` reads `lastSentSize`
+after a fragment send and the mirror cannot otherwise know
+it. `Engine::bot_frame` is named (adapter lands M3.7) so
+the frame's bot points are settled: listen server before
+the hold check at map time plus residual, dedicated after
+ping calculation at map time.
+
+**Host signatures.** `frame(msec, facts, world) ->
+FrameOutcome`, `frame_msec(fps_value)`,
+`send_client_snapshot(seat, world, facts)`,
+`send_queued(facts) -> i32`. `SnapshotWorld` bundles guest
+entities, player layout, and collision space per entry;
+`SnapshotContext` threads it through packet intake so the
+unpure drop's `SnapshotNow` can be performed where it
+arises (fill intercepts in `perform_ucmd`; until then the
+named no-op, as through M3.5).
+
+**send_queued verdict.** Not the packet-delay queue: that
+lives inside `NET_SendPacket` and stays behind the
+`send_packet` service. `SV_SendQueuedPackets` is queued
+netchan messages/fragments (domain queue since M3.4,
+rate-paced per seat) plus download rounds paced by
+`sv_dlRate` against `dlNextRound` (now a host field). It
+asks the engine for nothing new and adds no crossing;
+return is C's `timeVal`.
+
+**Tests.** Nine ignored acceptance tests in `frame.rs`
+(entity choice sets, delta basis fallback, byte composition
+order, rate rounding/corrections, ping calc, timeout drops,
+tick counts at fps values, send-round turns, ledger entity
+set with provenance named: pre-flip C ledger sample, seed
+1337, no invented bytes) and the dry run's 600-frame test
+rewritten against the signatures. Existing suite stays
+green: 565 passed, 13 ignored.
+
+**Decisions not pre-made, for the arbiter.** (1) Frame hold
+and killserver return `FrameAction`; how the host maps them
+to request sequences is M3.10's shutdown-plus-map shape,
+named in the plan but not designed here. (2) Heartbeat
+master resolution and legacy message choice stay with the
+caller, as authorize resolution does. (3) `post_configstring`
+readers are caller-built; the trap caller is M3.7.
+
+**Fill split recommendation.** Two commits against this
+scaffold: snapshot-build first (`build_client_snapshot`,
+`compose_snapshot`, `rate_msec`, `send_client_messages`,
+guest state/player views, host snapshot send), then
+frame/schedule (`begin_frame`/`tick_clocks`/`finish_frame`,
+`calc_pings`, `check_timeouts`, `frame_msec`, `send_queued`,
+host frame). The seam between them is `send_client_messages`
+decisions versus host sends, already in the signatures.
+
+**Next:** M3.6 fill.
+
+Review triggers (3 findings, explained): the name matches are
+the host entries and domain composition points deliberately
+named for the C entries they replace at the flip
+(`frame`/`frame_msec`/`send_client_snapshot`/`packet_event`,
+`build_client_snapshot`/`rate_msec`/`send_client_messages`/
+`calc_pings`/`check_timeouts`/`frame_msec`); the bodies
+compose the decision modules, they do not port the C
+functions. The `calc_pings` mutable-world flag is the guest
+ping write, which is the point of the signature.

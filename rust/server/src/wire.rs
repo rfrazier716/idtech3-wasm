@@ -129,6 +129,13 @@ pub struct SeatNetchan {
     /// Whole messages waiting, oldest first
     /// (`netchan_start_queue`).
     pub queue: VecDeque<QueuedMessage>,
+    /// Mirror of `netchan.lastSentSize`: bytes of the last
+    /// packet handed to the channel, fragments included.
+    /// Rate metering reads it (M3.6).
+    pub last_sent_size: i32,
+    /// Mirror of `netchan.lastSentTime`: `Sys_Milliseconds`
+    /// when that packet went out.
+    pub last_sent_at: i32,
 }
 
 impl Default for SeatNetchan {
@@ -137,6 +144,8 @@ impl Default for SeatNetchan {
             outgoing_sequence: 1,
             fragmenting: false,
             queue: VecDeque::new(),
+            last_sent_size: 0,
+            last_sent_at: 0,
         }
     }
 }
@@ -193,7 +202,9 @@ impl SeatNetchan {
     /// the sequence; a fragmented one (at least
     /// `netcode::channel::FRAGMENT_SIZE`) sets `fragmenting`
     /// and keeps its sequence until the last fragment goes.
-    pub fn note_transmitted(&mut self, length: usize) {
+    pub fn note_transmitted(&mut self, length: usize, now_ms: i32) {
+        self.last_sent_size = length as i32;
+        self.last_sent_at = now_ms;
         if length >= netcode::channel::FRAGMENT_SIZE {
             self.fragmenting = true;
         } else {
@@ -206,7 +217,9 @@ impl SeatNetchan {
     /// fragment that finishes the message clears `fragmenting`
     /// and advances the sequence, including the empty final
     /// fragment of a message that ended on a fragment boundary.
-    pub fn note_fragment_sent(&mut self, remains: bool) {
+    pub fn note_fragment_sent(&mut self, remains: bool, size: usize, now_ms: i32) {
+        self.last_sent_size = size as i32;
+        self.last_sent_at = now_ms;
         if !remains {
             self.fragmenting = false;
             self.outgoing_sequence = self.outgoing_sequence.wrapping_add(1);
@@ -655,7 +668,12 @@ impl Server {
     /// length against [`MAX_MESSAGE`] before anything is
     /// queued or sent, queues behind unsent fragments, or
     /// encodes and returns it ready for the engine service.
-    pub fn prepare_transmit(&mut self, seat: usize, mut message: Vec<u8>) -> TransmitStep {
+    pub fn prepare_transmit(
+        &mut self,
+        seat: usize,
+        mut message: Vec<u8>,
+        now_ms: i32,
+    ) -> TransmitStep {
         message.push(svc::EOF as u8);
         if message.len() > MAX_MESSAGE {
             return TransmitStep::Oversize {
@@ -683,7 +701,7 @@ impl Server {
             let command = slot.reliable.last_client_command_text.clone();
             slot.netchan.encode(challenge, &command, &mut message);
         }
-        slot.netchan.note_transmitted(message.len());
+        slot.netchan.note_transmitted(message.len(), now_ms);
         TransmitStep::Send { bytes: message }
     }
 
@@ -691,7 +709,7 @@ impl Server {
     /// one is unfinished, else the oldest queued message
     /// encoded at pop time, else idle
     /// (`SV_Netchan_TransmitNextFragment`).
-    pub fn next_transmit(&mut self, seat: usize) -> NextTransmit {
+    pub fn next_transmit(&mut self, seat: usize, now_ms: i32) -> NextTransmit {
         let slot = &mut self.seats_mut()[seat];
         if slot.netchan.fragmenting {
             return NextTransmit::Fragment;
@@ -705,14 +723,16 @@ impl Server {
             slot.netchan
                 .encode(challenge, &queued.client_command, &mut message);
         }
-        slot.netchan.note_transmitted(message.len());
+        slot.netchan.note_transmitted(message.len(), now_ms);
         NextTransmit::Send { bytes: message }
     }
 
     /// Records one engine fragment send in the seat's mirror;
     /// see [`SeatNetchan::note_fragment_sent`].
-    pub fn note_fragment_sent(&mut self, seat: usize, remains: bool) {
-        self.seats_mut()[seat].netchan.note_fragment_sent(remains);
+    pub fn note_fragment_sent(&mut self, seat: usize, remains: bool, size: usize, now_ms: i32) {
+        self.seats_mut()[seat]
+            .netchan
+            .note_fragment_sent(remains, size, now_ms);
     }
 
     /// Frees the seat's queued messages
@@ -1637,36 +1657,36 @@ mod wire_tests {
         let mut server = seat_server(false);
         server.seats_mut()[1].netchan.fragmenting = true;
         assert_eq!(
-            server.prepare_transmit(1, b"first".to_vec()),
+            server.prepare_transmit(1, b"first".to_vec(), 0),
             TransmitStep::Queued
         );
         assert_eq!(
-            server.prepare_transmit(1, b"second".to_vec()),
+            server.prepare_transmit(1, b"second".to_vec(), 0),
             TransmitStep::Queued
         );
         // Fragments first, then the queue oldest first, each
         // with its svc_EOF appended.
-        assert_eq!(server.next_transmit(1), NextTransmit::Fragment);
-        server.note_fragment_sent(1, false);
+        assert_eq!(server.next_transmit(1, 0), NextTransmit::Fragment);
+        server.note_fragment_sent(1, false, 0, 0);
         assert_eq!(
-            server.next_transmit(1),
+            server.next_transmit(1, 0),
             NextTransmit::Send {
                 bytes: b"first\x08".to_vec()
             }
         );
         assert_eq!(
-            server.next_transmit(1),
+            server.next_transmit(1, 0),
             NextTransmit::Send {
                 bytes: b"second\x08".to_vec()
             }
         );
-        assert_eq!(server.next_transmit(1), NextTransmit::Idle);
+        assert_eq!(server.next_transmit(1, 0), NextTransmit::Idle);
         // Freeing the queue drops what waits, fragmenting or not.
         server.seats_mut()[1].netchan.fragmenting = true;
-        server.prepare_transmit(1, b"dropped".to_vec());
+        server.prepare_transmit(1, b"dropped".to_vec(), 0);
         server.free_netchan_queue(1);
-        server.note_fragment_sent(1, false);
-        assert_eq!(server.next_transmit(1), NextTransmit::Idle);
+        server.note_fragment_sent(1, false, 0, 0);
+        assert_eq!(server.next_transmit(1, 0), NextTransmit::Idle);
     }
 
     #[test]
@@ -1676,12 +1696,12 @@ mod wire_tests {
         server.seats_mut()[1].reliable.last_client_command_text = b"first command".to_vec();
         let message = encode_input();
         assert_eq!(
-            server.prepare_transmit(1, message.clone()),
+            server.prepare_transmit(1, message.clone(), 0),
             TransmitStep::Queued
         );
         server.seats_mut()[1].reliable.last_client_command_text = b"second command".to_vec();
-        server.note_fragment_sent(1, false);
-        let NextTransmit::Send { bytes } = server.next_transmit(1) else {
+        server.note_fragment_sent(1, false, 0, 0);
+        let NextTransmit::Send { bytes } = server.next_transmit(1, 0) else {
             panic!("queued message sends");
         };
         // Encoded against the snapshot, at the sequence the
@@ -1700,7 +1720,7 @@ mod wire_tests {
         // MAX_MESSAGE bytes plus the appended svc_EOF is one
         // past what Netchan_Transmit carries.
         assert_eq!(
-            server.prepare_transmit(1, vec![0u8; MAX_MESSAGE]),
+            server.prepare_transmit(1, vec![0u8; MAX_MESSAGE], 0),
             TransmitStep::Oversize {
                 length: MAX_MESSAGE + 1
             }
@@ -1708,7 +1728,7 @@ mod wire_tests {
         assert!(server.seats()[1].netchan.queue.is_empty());
         assert_eq!(server.seats()[1].netchan.outgoing_sequence, 1);
         // One byte less fits exactly, EOF included.
-        match server.prepare_transmit(1, vec![0u8; MAX_MESSAGE - 1]) {
+        match server.prepare_transmit(1, vec![0u8; MAX_MESSAGE - 1], 0) {
             TransmitStep::Send { bytes } => assert_eq!(bytes.len(), MAX_MESSAGE),
             other => panic!("fits: {other:?}"),
         }
@@ -1718,18 +1738,18 @@ mod wire_tests {
     fn fragment_mirror_advances_sequence_only_after_last_fragment() {
         let mut netchan = SeatNetchan::new();
         assert_eq!(netchan.outgoing_sequence, 1);
-        netchan.note_transmitted(netcode::channel::FRAGMENT_SIZE - 1);
+        netchan.note_transmitted(netcode::channel::FRAGMENT_SIZE - 1, 0);
         assert_eq!(netchan.outgoing_sequence, 2);
         assert!(!netchan.fragmenting);
         // A fragmented message keeps its sequence across every
         // fragment, including the empty final one.
-        netchan.note_transmitted(netcode::channel::FRAGMENT_SIZE);
+        netchan.note_transmitted(netcode::channel::FRAGMENT_SIZE, 0);
         assert!(netchan.fragmenting);
         assert_eq!(netchan.outgoing_sequence, 2);
-        netchan.note_fragment_sent(true);
+        netchan.note_fragment_sent(true, 0, 0);
         assert!(netchan.fragmenting);
         assert_eq!(netchan.outgoing_sequence, 2);
-        netchan.note_fragment_sent(false);
+        netchan.note_fragment_sent(false, 0, 0);
         assert!(!netchan.fragmenting);
         assert_eq!(netchan.outgoing_sequence, 3);
     }
