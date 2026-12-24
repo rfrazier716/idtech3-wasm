@@ -4101,3 +4101,25 @@ single player), 0 differences; plain-map stand-in
 caught; faults 10/10 caught; PASS. Seams 56.
 
 **Next:** map-restart gate re-root.
+
+## M3.9b gate: map-restart re-rooted crates-native; slice complete
+
+`map-restart` re-rooted per the scaffold fault table:
+reference extraction untouched (`IDT3_C_MAPRESTART`
+region, reference arm compiled with `-fwrapv` so its
+restart-time arithmetic wraps as the wasm build's did),
+`faults.c`/`stub.c` deleted, `drive.rs` asks
+`operator_orders` and performs effects as C logs them,
+`crates: ["idt3-server"]`, expires 2027-01-22. Faults
+8 -> 10, volume 600 main / 300 faults unchanged.
+Result: 1533 lines (51 respawns, 161 delayed, 150 in
+place), 0 differences; ignored stand-in caught; faults
+10/10 caught; PASS. Seams 56.
+
+M3.9b complete: fill plus five `[gate]` re-roots
+(kicks 8->10, kicknum 6->8, bannum 6->8, map-orders
+8->10, map-restart 8->10; volumes preserved; stand-ins
+and every fault caught; expires 2027-01-22).
+
+**Next:** M3.10 frontier scaffold (spawn and lifecycle
+state machine).

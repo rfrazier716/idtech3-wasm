@@ -76,11 +76,12 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open design finding: `send_queued`'s engine ask (packet-delay
   queue ownership) is M3.4/M3.11. The `fs_write` opener finding
   closed in the M3.7 scaffold (`fs_open_write` service).
-- Next: **M3.9b `[gate]` re-roots** (kicks 8->10,
-  kicknum 6->8, bannum 6->8, map-orders 8->10,
-  map-restart 8->10 faults; volumes preserved; expires
-  2027-01-22; tables in the scaffold progress entry),
-  then M3.10 frontier scaffold. M3.9b fill landed:
+- Next: **M3.10 frontier scaffold** (spawn and
+  lifecycle state machine). M3.9b complete: fill plus
+  five `[gate]` re-roots (kicks 8->10, kicknum 6->8,
+  bannum 6->8, map-orders 8->10, map-restart 8->10;
+  volumes preserved; stand-ins and every fault caught;
+  expires 2027-01-22). M3.9b fill landed:
   `operator_orders` second entry filled over
   `kicks`/`orders` decisions, host `perform_orders`
   (drops with zombie stamp, spawn/restart as requests,
