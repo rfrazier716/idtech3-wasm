@@ -20,6 +20,14 @@ use server::{ConnectFacts, Peer, SeatState, UserinfoFacts};
 struct FakeEngine {
     now: i32,
     sent: Vec<(Address, Vec<u8>)>,
+    /// Messages handed to `netchan_transmit`, by seat, in order.
+    transmitted: Vec<(usize, Vec<u8>)>,
+    /// Scripted `netchan_process` verdicts; each accepted
+    /// packet's payload is the packet itself past a four-byte
+    /// sequence, as the service contract normalizes it.
+    process_verdicts: Vec<bool>,
+    /// Scripted `netchan_transmit_next_fragment` remains flags.
+    fragment_remains: Vec<bool>,
     files: BTreeMap<Vec<u8>, Vec<u8>>,
     open: BTreeMap<u32, (Vec<u8>, usize)>,
     next_handle: u32,
@@ -34,14 +42,29 @@ impl Engine for FakeEngine {
         self.sent.push((*to, packet.to_vec()));
     }
 
-    fn netchan_transmit(&mut self, _seat: usize, _message: &[u8]) {}
-
-    fn netchan_transmit_next_fragment(&mut self, _seat: usize) -> bool {
-        false
+    fn netchan_transmit(&mut self, seat: usize, message: &[u8]) {
+        self.transmitted.push((seat, message.to_vec()));
     }
 
-    fn netchan_process(&mut self, _seat: usize, _packet: &[u8]) -> bool {
-        true
+    fn netchan_transmit_next_fragment(&mut self, _seat: usize) -> bool {
+        if self.fragment_remains.is_empty() {
+            false
+        } else {
+            self.fragment_remains.remove(0)
+        }
+    }
+
+    fn netchan_process(&mut self, _seat: usize, packet: &[u8], message: &mut Vec<u8>) -> bool {
+        let accepted = if self.process_verdicts.is_empty() {
+            true
+        } else {
+            self.process_verdicts.remove(0)
+        };
+        if accepted {
+            message.clear();
+            message.extend_from_slice(packet.get(4..).unwrap_or(&[]));
+        }
+        accepted
     }
 
     fn fs_open_read(&mut self, name: &[u8]) -> Option<(FileHandle, usize)> {
@@ -170,6 +193,7 @@ fn connect_facts<'a>(address_text: &'a [u8]) -> ConnectFacts<'a> {
         private_clients: 0,
         private_password: b"",
         local: false,
+        from_text: b"127.0.0.1:27960",
         userinfo: UserinfoFacts {
             unthrottled: false,
             address_text,
@@ -244,7 +268,7 @@ fn dry_run_seat_lifecycle() {
     );
 
     // Entering the world takes the seat Active and begins the game.
-    let outcome = host.enter_world(1, None).expect("enter");
+    let outcome = host.enter_world(1, None, false).expect("enter");
     assert_eq!(outcome.seat, Some(1));
     assert_eq!(host.server().seats()[1].state, SeatState::Active);
 
@@ -349,4 +373,61 @@ fn dry_run_real_qvm() {
 #[ignore = "M3.7: drop inside a trap re-enters with ClientDisconnect"]
 fn dry_run_drop_inside_a_trap() {
     todo!("M3.7: nested call_game from trap dispatch")
+}
+
+/// M3.4 acceptance in the dry run, written against the scaffold
+/// signatures: the fill removes `#[ignore]` and writes the
+/// bodies; the assertions sketched in each comment are the
+/// contract. Client packets are composed with the `netcode`
+/// codec in the fill, as a real client composes them; server
+/// messages are decoded back with the codec and compared by
+/// value, never by invented byte streams.
+#[test]
+#[ignore = "M3.4 fill"]
+fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
+    todo!(
+        "M3.4: getinfo reply framed OOB; seat packet processes and executes; zombie processes only"
+    )
+}
+
+#[test]
+#[ignore = "M3.4 fill"]
+fn dry_run_gamestate_transmits_and_primes_the_seat() {
+    todo!("M3.4: gamestate message decodes: reliable first, configstrings, baselines, seat, feed")
+}
+
+#[test]
+#[ignore = "M3.4 fill"]
+fn dry_run_moves_enter_the_world_and_think_in_order() {
+    todo!("M3.4: primed seat enters on first move, ClientBegin then ClientThink per due move")
+}
+
+#[test]
+#[ignore = "M3.4 fill"]
+fn dry_run_userinfo_command_updates_seat_and_tells_game() {
+    todo!("M3.4: userinfo ucmd rereads settings and calls ClientUserinfoChanged")
+}
+
+#[test]
+#[ignore = "M3.4 fill"]
+fn dry_run_disconnect_command_drops_the_seat() {
+    todo!("M3.4: disconnect ucmd drops with reason disconnected; packet ends at zombie")
+}
+
+#[test]
+#[ignore = "M3.4 fill"]
+fn dry_run_unknown_command_reaches_game_only_when_heeded() {
+    todo!("M3.4: unknown command calls ClientCommand with argv set; flood-unheeded is ignored")
+}
+
+#[test]
+#[ignore = "M3.4 fill"]
+fn dry_run_reliable_overflow_drops_with_pending_list() {
+    todo!("M3.4: 65th unacknowledged command prints pending list and drops the seat")
+}
+
+#[test]
+#[ignore = "M3.4 fill"]
+fn dry_run_queued_message_waits_behind_fragments() {
+    todo!("M3.4: transmit while fragmenting queues; transmit_next_fragment drains in order")
 }

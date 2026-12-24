@@ -13,10 +13,10 @@ mod game;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use server::lobby::{Connect, Line};
+use server::lobby::{Authorize, Clock, Connect, Line};
 use server::{
-    ConnectFacts, ConnectOutcome, ConnectStep, DropStep, GameVerdict, Peer, Posted, SeatEffect,
-    SeatState, Server, Stream, UserinfoFacts, UserinfoOutcome,
+    ConnectFacts, ConnectOutcome, ConnectStep, DropStep, GameVerdict, IntakeFacts, Peer,
+    SeatEffect, Server, UserinfoFacts, UserinfoOutcome,
 };
 
 use crate::output::Fault;
@@ -34,6 +34,61 @@ pub use game::{Game, GameAnswer, GameCall, Trap, TrapAnswer, TrapSink};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatOutcome {
     pub seat: Option<usize>,
+    pub step: Step,
+    pub console: Vec<Line>,
+}
+
+/// Plain values one datagram is judged against, read by the
+/// host entry's caller from the runtime console and the spawn
+/// state: the lobby's facts minus the seat views (the host
+/// builds those from its own seats, with `scores` for the
+/// browser answers), what a connect needs, and what intake
+/// needs. Never cvar pointers.
+#[derive(Clone, Copy, Debug)]
+pub struct PacketFacts<'a> {
+    /// The clock read once for this packet (`Sys_Milliseconds`
+    /// and `svs.time`).
+    pub clock: Clock,
+    /// What the browser answers describe.
+    pub browser: server::Facts<'a>,
+    /// Each seat's score for the browser answers, by seat
+    /// index (`persistant[PERS_SCORE]`, read from the guest by
+    /// the caller until trap dispatch owns it, M3.7); seats
+    /// past the end read as zero.
+    pub scores: &'a [i32],
+    /// `Cvar_InfoString(CVAR_SERVERINFO)`.
+    pub serverinfo: &'a [u8],
+    /// `g_gametype == GT_SINGLE_PLAYER || ui_singlePlayerActive`.
+    pub single_player: bool,
+    /// `sv_rconPassword->string`.
+    pub rcon_password: &'a [u8],
+    /// `sv_minPing` and `sv_maxPing` (`->value`).
+    pub min_ping: f32,
+    pub max_ping: f32,
+    /// `sv_reconnectlimit->integer`.
+    pub reconnect_limit: i32,
+    /// `com_protocol->integer`.
+    pub protocol: i32,
+    /// `com_legacyprotocol`; zero without LEGACY_PROTOCOL.
+    pub legacy_protocol: i32,
+    /// `NET_AdrToString(from)`, host-spelled (E7).
+    pub from_text: &'a [u8],
+    /// `Sys_IsLANAddress(from)`, computed by the caller.
+    pub from_lan: bool,
+    /// `None` in a STANDALONE build.
+    pub authorize: Option<Authorize<'a>>,
+    /// What a connect the lobby lets in is judged with.
+    pub connect: &'a ConnectFacts<'a>,
+    /// What a seat packet's intake is judged with.
+    pub intake: &'a IntakeFacts,
+}
+
+/// How one datagram settled at the host: the step for the shim
+/// (an rcon command comes back as `RunCommand`, an oversize
+/// transmit as `RaiseDrop`) and the console lines it printed,
+/// in order, lobby lines first as C prints them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PacketOutcome {
     pub step: Step,
     pub console: Vec<Line>,
 }
@@ -62,7 +117,13 @@ pub enum EngineRequest {
     /// `Hunk_Clear`: frees under live pointers.
     HunkClear,
     /// Rcon / operator command execution under a redirect.
-    RunCommand { redirect: Redirect },
+    /// (M3.4 scaffold amendment: the command text rides along;
+    /// the M3.1 shape named only the redirect, which the rcon
+    /// act cannot be performed from.)
+    RunCommand {
+        redirect: Redirect,
+        command: Vec<u8>,
+    },
     /// `Com_Error(ERR_DROP)` after Rust has unwound.
     RaiseDrop(String),
     /// `Com_Error(ERR_FATAL)` after Rust has unwound.
@@ -120,6 +181,11 @@ pub struct ServerHost<E: Engine, G: Game> {
     /// seat lifecycle effects arm it (M3.2), the frame sends it
     /// (M3.6), spawn initializes it (M3.10).
     next_heartbeat: i32,
+    /// The tokenized client command the game is being consulted
+    /// with (`Cmd_Argv` after `Cmd_TokenizeString`), set by
+    /// `execute_client_command` before `GAME_CLIENT_COMMAND`
+    /// and read by the argv traps from M3.7.
+    command_argv: Vec<Vec<u8>>,
 }
 
 impl<E: Engine, G: Game> ServerHost<E, G> {
@@ -130,6 +196,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             game,
             traps: Vec::new(),
             next_heartbeat: 0,
+            command_argv: Vec::new(),
         }
     }
 
@@ -172,6 +239,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             game,
             traps,
             next_heartbeat: _,
+            command_argv: _,
         } = self;
         let mut dispatch = Dispatch {
             server,
@@ -184,6 +252,11 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// When the next master heartbeat is due.
     pub fn next_heartbeat(&self) -> i32 {
         self.next_heartbeat
+    }
+
+    /// The tokenized client command under consultation.
+    pub fn command_argv(&self) -> &[Vec<u8>] {
+        &self.command_argv
     }
 
     // Seat lifecycle orchestration (M3.2 scaffold): the domain runs
@@ -207,7 +280,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         loop {
             match self.server.begin_connect(from, connect.clone(), now, facts) {
                 ConnectStep::Refused { effects } => {
-                    self.perform(effects, &mut console);
+                    self.perform(effects, &mut console)?;
                     return Ok(SeatOutcome {
                         seat: None,
                         step: Step::Done,
@@ -229,10 +302,11 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 }
                 ConnectStep::AskGame { seat, reconnect } => {
                     if reconnect {
-                        // `Com_Printf("%s:reconnect\n", ...)`
-                        // (sv_client.c:595); the address spelling
-                        // the host supplied is the one available.
-                        let mut text = facts.userinfo.address_text.to_vec();
+                        // `Com_Printf("%s:reconnect\n",
+                        // NET_AdrToString(from))` (sv_client.c:595):
+                        // the from-spelling, not the userinfo
+                        // stamp that reads `localhost` locally.
+                        let mut text = facts.from_text.to_vec();
                         text.extend_from_slice(b":reconnect\n");
                         console.push(Line {
                             developer: false,
@@ -254,16 +328,16 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     {
                         ConnectOutcome::Refused { effects, .. }
                         | ConnectOutcome::Connected { effects, .. } => {
-                            self.perform(effects, &mut console);
+                            self.perform(effects, &mut console)?;
                         }
                         ConnectOutcome::DropThenFinish {
                             reason, effects, ..
                         } => {
-                            self.perform(effects, &mut console);
+                            self.perform(effects, &mut console)?;
                             let outcome = self.drop_client(seat, &reason)?;
                             console.extend(outcome.console);
                             let effects = self.server.finish_connect_after_drop(seat, now);
-                            self.perform(effects, &mut console);
+                            self.perform(effects, &mut console)?;
                         }
                     }
                     return Ok(SeatOutcome {
@@ -290,10 +364,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             DropStep::AskGame { effects, .. } => {
                 // The broadcast print precedes the game call, as in
                 // C (sv_client.c:817).
-                self.perform(effects, &mut console);
+                self.perform(effects, &mut console)?;
                 self.call_game(GameCall::ClientDisconnect { seat })?;
                 let effects = self.server.finish_drop(seat, reason);
-                self.perform(effects, &mut console);
+                self.perform(effects, &mut console)?;
                 Ok(SeatOutcome {
                     seat: Some(seat),
                     step: Step::Done,
@@ -303,12 +377,26 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
     }
 
-    /// Enters a primed seat into the world, then calls
-    /// `GAME_CLIENT_BEGIN`.
-    pub fn enter_world(&mut self, seat: usize, cmd: Option<&[u8]>) -> Result<SeatOutcome, Fault> {
+    /// Enters a primed seat into the world, resends the
+    /// configstrings it is owed, then calls
+    /// `GAME_CLIENT_BEGIN` (`SV_ClientEnterWorld`,
+    /// sv_client.c:944). `hides_server_info` is the guest
+    /// entity's `SVF_NOSERVERINFO`, read by the caller until
+    /// trap dispatch owns the guest view (M3.7). The resend
+    /// itself is M3.4's fill: `perform` posts
+    /// `Server::owed_configstring_commands` for the
+    /// `ResendConfigstrings` effect, which needs this flag
+    /// threaded to it.
+    pub fn enter_world(
+        &mut self,
+        seat: usize,
+        cmd: Option<server::UserCmd>,
+        hides_server_info: bool,
+    ) -> Result<SeatOutcome, Fault> {
+        let _ = hides_server_info;
         let mut console = Vec::new();
         let effects = self.server.enter_world(seat, cmd);
-        self.perform(effects, &mut console);
+        self.perform(effects, &mut console)?;
         self.call_game(GameCall::ClientBegin { seat })?;
         Ok(SeatOutcome {
             seat: Some(seat),
@@ -328,9 +416,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     ) -> Result<SeatOutcome, Fault> {
         let mut console = Vec::new();
         match self.server.update_userinfo(seat, userinfo, facts) {
-            UserinfoOutcome::Updated { effects } => self.perform(effects, &mut console),
+            UserinfoOutcome::Updated { effects } => self.perform(effects, &mut console)?,
             UserinfoOutcome::Drop { reason, effects } => {
-                self.perform(effects, &mut console);
+                self.perform(effects, &mut console)?;
                 let outcome = self.drop_client(seat, &reason)?;
                 console.extend(outcome.console);
             }
@@ -345,11 +433,22 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
 
     /// Performs domain effects in C's order. Console lines are
     /// collected for the outcome; sends and outbox posts happen as
-    /// they arise. Effects whose service lands in a later slice
-    /// (download close M3.5, netchan queue M3.4, configstring
-    /// resend M3.4, bot guest marks M3.7) are named no-ops until
-    /// then; the domain state they concern is already settled.
-    fn perform(&mut self, effects: Vec<SeatEffect>, console: &mut Vec<Line>) {
+    /// they arise. A post that overflows drops its seat, game
+    /// disconnect included, so performing can consult the game
+    /// and fail with its fault (M3.4 scaffold: the signature
+    /// carries that now; the overflow body lands in the fill).
+    /// Effects whose service lands in a later slice (download
+    /// close M3.5, bot guest marks M3.7, frame acknowledgement
+    /// recording M3.6, the usercmd observer M3.7) are named
+    /// no-ops until then; the domain state they concern is
+    /// already settled. `ClearUserinfo` is a permanent no-op:
+    /// `SV_SetUserinfo` posts no configstring (sv_init.c:290),
+    /// and the domain already cleared userinfo and name.
+    /// `Reply` payloads are framed out-of-band by the fill
+    /// (`NET_OutOfBandPrint`: four 0xff bytes, then the text,
+    /// net_chan.c:467); until then they go out as the domain
+    /// spelled them, as M3.2 left them.
+    fn perform(&mut self, effects: Vec<SeatEffect>, console: &mut Vec<Line>) -> Result<(), Fault> {
         for effect in effects {
             match effect {
                 SeatEffect::Console(line) => console.push(line),
@@ -358,10 +457,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 }
                 SeatEffect::Broadcast(command) => {
                     for seat in 0..self.server.seats().len() {
-                        self.post(seat, &command);
+                        self.post(seat, &command, console)?;
                     }
                 }
-                SeatEffect::ToSeat { seat, command } => self.post(seat, &command),
+                SeatEffect::ToSeat { seat, command } => self.post(seat, &command, console)?,
                 SeatEffect::Heartbeat => {
                     // `SV_Heartbeat_f` only arms the clock
                     // (sv_ccmds.c:2004); the frame sends it (M3.6).
@@ -371,30 +470,39 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 | SeatEffect::FreeNetchanQueue { .. }
                 | SeatEffect::ClearUserinfo { .. }
                 | SeatEffect::ResendConfigstrings { .. }
-                | SeatEffect::BotFree { .. } => {}
+                | SeatEffect::BotFree { .. }
+                | SeatEffect::MessageAcked { .. }
+                | SeatEffect::UsercmdObserved { .. } => {}
             }
         }
+        Ok(())
     }
 
-    /// Posts one reliable command to a seat through the outbox,
-    /// moving its sequence as `SV_AddServerCommand` does. The
-    /// overflow drop is M3.4's sequencing surface; the sequence
-    /// still moves here so the disconnect that follows is kept.
-    fn post(&mut self, seat: usize, command: &[u8]) {
+    /// Posts one reliable command to a seat. The fill replaces
+    /// this body with `Server::post_server_command` and, on
+    /// overflow, prints the pending list into `console` and
+    /// drops the seat (`Server command overflow`), returning
+    /// the drop's console lines in order. Until then the
+    /// sequence still moves on overflow so the disconnect that
+    /// follows is kept, as M3.2 left it.
+    fn post(&mut self, seat: usize, command: &[u8], _console: &mut Vec<Line>) -> Result<(), Fault> {
         let stream = {
             let slot = &self.server.seats()[seat];
-            Stream {
-                primed: slot.state >= SeatState::Primed,
+            server::Stream {
+                primed: slot.state >= server::SeatState::Primed,
                 sequence: slot.reliable.sequence,
                 acknowledged: slot.reliable.acknowledge,
                 gamestate_lost: slot.reliable.gamestate_message == -1,
             }
         };
         let posted = self.server.outbox_mut().post(seat, stream, command);
-        if let Posted::Kept(sequence) | Posted::Overflow(sequence) | Posted::Lost(sequence) = posted
+        if let server::Posted::Kept(sequence)
+        | server::Posted::Overflow(sequence)
+        | server::Posted::Lost(sequence) = posted
         {
             self.server.seats_mut()[seat].reliable.sequence = sequence;
         }
+        Ok(())
     }
 
     // Host entries: the shapes `binder/src/server_host.rs` will call
@@ -420,10 +528,122 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         todo!("M3.6: schedule owns the frame interval")
     }
 
-    /// `SV_PacketEvent` (M3.4 intake; connectionless routing already
-    /// lives in the lobby).
-    pub fn packet_event(&mut self, _from: &Address, _packet: &[u8]) -> Step {
-        todo!("M3.4: client intake")
+    /// `SV_PacketEvent` (sv_main.c:1063 product arm): the lobby
+    /// answers the datagram, console lines first, then the act
+    /// is performed in C's order. A reply goes out framed
+    /// out-of-band; a connect goes through `connect_client`;
+    /// rcon comes back as `RunCommand` under a packet redirect;
+    /// an authorize ask goes through `ask_authority`; game
+    /// traffic takes the translated port, runs
+    /// `Engine::netchan_process`, and, unless the seat is a
+    /// zombie (which processes only, so its final reliable
+    /// message can retransmit), stamps the last packet time
+    /// and executes the message. (M3.4 scaffold amendment: the
+    /// M3.1 shape took an address and returned a bare `Step`;
+    /// the lobby needs the peer, the facts, and the draw, and
+    /// the caller needs the console lines.)
+    pub fn packet_event(
+        &mut self,
+        _from: Peer,
+        _packet: &[u8],
+        _facts: &PacketFacts<'_>,
+        _draw: &mut impl FnMut() -> i32,
+    ) -> Result<PacketOutcome, Fault> {
+        todo!("M3.4: SV_PacketEvent orchestration")
+    }
+
+    /// Executes one decoded client message for a seat
+    /// (`SV_ExecuteClientMessage`): the domain judges the head
+    /// and each item, this host consults the game between
+    /// items (userinfo changed, client command, enter world,
+    /// think), drops where the domain says drop, and resends
+    /// the gamestate where it says resend, all in packet
+    /// order.
+    pub fn execute_client_message(
+        &mut self,
+        _seat: usize,
+        _message: &[u8],
+        _facts: &IntakeFacts,
+        _connect: &ConnectFacts<'_>,
+    ) -> Result<SeatOutcome, Fault> {
+        todo!("M3.4: SV_ExecuteClientMessage orchestration")
+    }
+
+    /// Executes one reliable client command
+    /// (`SV_ExecuteClientCommand`, sv_client.c:1958), also the
+    /// bot code's entry (sv_bot.c:426, M3.7): tokenize, run
+    /// the engine's own commands (`userinfo` and `disconnect`
+    /// here, the rest through `execute_ucmd`, M3.5), and pass
+    /// an unknown command to the game when `heeded`, the game
+    /// is running, and the seat is primed or active; an
+    /// unheeded unknown is ignored with its developer line.
+    pub fn execute_client_command(
+        &mut self,
+        _seat: usize,
+        _text: &[u8],
+        _heeded: bool,
+        _facts: &IntakeFacts,
+        _connect: &ConnectFacts<'_>,
+    ) -> Result<SeatOutcome, Fault> {
+        todo!("M3.4: SV_ExecuteClientCommand dispatch")
+    }
+
+    /// The engine client commands beyond `userinfo` and
+    /// `disconnect` (`cp`, `vdr`, `download`, `nextdl`,
+    /// `stopdl`, `donedl`; `voip` is reported-only without
+    /// `USE_VOIP`): M3.5 designs and fills these bodies. The
+    /// dispatch shape is fixed here so M3.4's fill does not
+    /// improvise it.
+    pub fn execute_ucmd(
+        &mut self,
+        _seat: usize,
+        _name: &[u8],
+        _text: &[u8],
+        _facts: &IntakeFacts,
+    ) -> Result<SeatOutcome, Fault> {
+        todo!("M3.5: ucmds table bodies")
+    }
+
+    /// Sends a seat its gamestate (`SV_SendClientGameState`
+    /// through `SV_SendMessageToClient`): compose in the
+    /// domain, record the frame, transmit through the
+    /// wrapper. An oversize gamestate comes back as
+    /// `RaiseDrop`, as `Netchan_Transmit` raised it.
+    pub fn send_client_gamestate(
+        &mut self,
+        _seat: usize,
+        _checksum_feed: i32,
+    ) -> Result<SeatOutcome, Fault> {
+        todo!("M3.4: SV_SendClientGameState orchestration")
+    }
+
+    /// Sends one composed message to a seat through the
+    /// wrapper (`SV_SendMessageToClient`, sv_snapshot.c:756):
+    /// the frame record is M3.6's ring, the transmit decision
+    /// is the domain's, the engine service carries the bytes.
+    /// Oversize comes back as `RaiseDrop` with C's text.
+    pub fn transmit_message(&mut self, _seat: usize, _message: Vec<u8>) -> Result<Step, Fault> {
+        todo!("M3.4: SV_SendMessageToClient orchestration")
+    }
+
+    /// Sends the next fragment or queued message for a seat
+    /// (`SV_Netchan_TransmitNextFragment`); true when
+    /// something went out. Rate pacing around it is M3.6's.
+    pub fn transmit_next_fragment(&mut self, _seat: usize) -> bool {
+        todo!("M3.4: SV_Netchan_TransmitNextFragment orchestration")
+    }
+
+    /// The authorize-server ask (`SV_AskAuthority`,
+    /// sv_client.c:87): send the ask out-of-band, and answer
+    /// the challenge at once when the entry was already
+    /// answered or the wait timed out. Performed from
+    /// `packet_event`'s authorize act.
+    pub fn ask_authority(
+        &mut self,
+        _pending: server::lobby::Pending,
+        _facts: &PacketFacts<'_>,
+    ) -> Result<PacketOutcome, Fault> {
+        todo!("M3.4: SV_AskAuthority orchestration")
     }
 
     /// `SV_SendQueuedPackets`: drains the packet-delay queue. The

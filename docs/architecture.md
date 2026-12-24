@@ -130,7 +130,7 @@ enum EngineRequest {
     FsRestart,               // FS_Restart / FS_ConditionalRestart
     CmLoadMap,               // CM_LoadMap: raises on a bad map
     HunkClear,               // Hunk_Clear: frees under live pointers
-    RunCommand { redirect }, // rcon / operator command execution
+    RunCommand { redirect, command }, // rcon / operator command execution
     RaiseDrop(msg),          // Com_Error(ERR_DROP) after unwind
     RaiseFatal(msg),         // Com_Error(ERR_FATAL) after unwind
 }
@@ -181,7 +181,7 @@ into it at M3.11.
 | `idt3_c_sv_send_packet` | `NET_SendPacket` (`net_chan.c:422`) | `NA_BAD`/`NA_BOT` return early and loopback is handled in C, so `Sys_SendPacket`'s bad-address `Com_Error` (`net_ip.c:656`) is unreachable for the address kinds the host holds (IP, IP6, broadcast, multicast6, loopback, bot). Precondition: address kind is one of those. The `sv_packetdelay` queue allocates with `S_Malloc`; zone exhaustion there raises, as it does everywhere in C, and is accepted as the allocator class, not a service defect |
 | `idt3_c_sv_netchan_transmit` | `Netchan_Transmit` (`net_chan.c:181`) | its only raise is `length > MAX_MSGLEN` (`net_chan.c:189`); precondition: the host checks the length in Rust first and turns an oversize message into `RaiseDrop` itself, preserving the `ERR_DROP` semantics without the longjmp |
 | `idt3_c_sv_netchan_transmit_next_fragment` | `Netchan_TransmitNextFragment` (`net_chan.c:157`) | no raise in the body; sends through `NET_SendPacket` under the same address precondition |
-| `idt3_c_sv_netchan_process` | `Netchan_Process` (`net_chan.c:212`) | verdicts are return values; the body only prints |
+| `idt3_c_sv_netchan_process` | `Netchan_Process` (`net_chan.c:212`) | verdicts are return values; the body only prints. Returns the assembled payload after the netchan header with the verdict (M3.4: a verdict alone loses the message intake reads) |
 | `idt3_c_sv_fs_open_read` | `FS_FOpenFileRead` (`files_rust.c:222`) | raises only on a NULL filename, an uninitialized filesystem, or reopening a pak for `uniqueFILE` (`files_rust.c:151,172,228`). Preconditions: non-NULL name from Rust, host runs only after FS init, and `uniqueFILE` is always false; downloads read through the shared handle in chunks |
 | `idt3_c_sv_fs_read` | `FS_Read` | reads into a Rust-owned buffer through a handle from `fs_open_read`; a short read is a return value |
 | `idt3_c_sv_fs_write` | `FS_Write` | writes from a Rust-owned buffer through a valid handle; needed by the game FS traps and the ban file |

@@ -1814,3 +1814,149 @@ Seams 56. No M3.3 `todo!()` left in world.rs or server.rs.
 
 **Seams:** 56 -> 56. **Next:** M3.4 scaffold [E] client
 intake.
+
+### M3.4 scaffold: client intake (interface only, 2026-12-24)
+
+Base `5de9110` (M3.3 fill, audited). Interface design only:
+binding signatures, `todo!()` bodies naming M3.4 (and M3.5 for
+the ucmd bodies), ignored acceptance tests. No behavior
+implemented, no product wiring, no C, no binder, no gate
+files. The fill may land as two commits (netchan and
+gamestate, then message and move intake) against this one
+scaffold.
+
+**Domain** (new `rust/server/src/wire.rs`). `SeatNetchan` is
+the full design replacing the placeholder: `outgoing_sequence`
+mirror (1 at setup, net_chan.c:95), `fragmenting` mirror, and
+the queued whole messages (`VecDeque<QueuedMessage>`, each
+with the `lastClientCommandString` snapshot from queue time,
+sv_net_chan.c:248). Encode/decode are pure functions on it:
+encode key is the low byte of `challenge ^ outgoing_sequence`,
+XOR from byte 4, evolving over the last client command string
+(portable bytes, shift `i & 1`, index wraps at the terminator;
+the `reliableAcknowledge` long C reads is not in the key);
+decode key is `challenge ^ serverId ^ messageAcknowledge`,
+XOR from byte 12, evolving over the acknowledged reliable
+command text the caller reads from the outbox. Both are
+`compat`-only, as `LEGACY_PROTOCOL` gates them in C.
+`prepare_transmit` appends `svc_EOF`, checks
+`MAX_MESSAGE` (16384) before queueing or sending, and returns
+`Send`/`Queued`/`Oversize`; oversize is the host's
+`RaiseDrop` with C's text, so the `netchan_transmit`
+precondition holds by construction. `next_transmit` is
+fragment, else oldest queued encoded at pop time, else idle.
+Reliable numbers stay on `SeatReliable`, texts in `Outbox`;
+`post_server_command` surfaces the overflow drop with the
+pending list, `write_server_commands` resends
+acknowledged+1..=sequence and marks sent. `Outgoing` is the
+composition buffer (codec writer state) gamestate and M3.6
+snapshots share. Intake is phase-split like M3.2:
+`begin_client_message` judges the head through
+`intake::Packet` and records acknowledgements,
+`next_client_item` yields reliable commands (sequence/flood
+through `intake::Commands`) then the moves (count, usercmd
+key = checksum feed XOR message acknowledgement XOR acked
+command `text_key`, delta decode through
+`netcode::command::read`, gate/due through the moves module),
+`finish_client_command` records after execution, `note_think`
+records the last usercmd. `build_gamestate` composes
+reliable-first, configstrings from the bulletin, baselines
+through `netcode::entity::write`, seat number, checksum feed.
+`owed_configstring_commands` settles the bulletin debt for
+entering the world.
+
+**Host** (`server_host/mod.rs`, `engine.rs`, `game.rs`).
+`packet_event` orchestration, `execute_client_message`,
+`execute_client_command` (userinfo/disconnect here, unknown
+to the game when heeded, `execute_ucmd` named for M3.5),
+`send_client_gamestate`, `transmit_message`,
+`transmit_next_fragment`, `ask_authority`: all `todo!()`
+naming their slice. `GameCall::ClientThink` and
+`ClientCommand` added; the tokenized argv is host state
+(`command_argv`) set before the call. `perform`/`post` now
+return `Result<(), Fault>` so an overflow post can drop its
+seat through the game; their bodies are M3.2's, with the fill
+points named. `Reply` OOB framing, `FreeNetchanQueue`, and
+`ResendConfigstrings` performing are named fill work;
+`ClearUserinfo` is a permanent no-op (`SV_SetUserinfo` posts
+no configstring, sv_init.c:290).
+
+**Signature amendments to earlier scaffolds (flagged).**
+(1) `Engine::netchan_process` gains a `message: &mut Vec<u8>`
+out parameter: the M3.1 verdict-only shape lost the assembled
+packet intake reads. The service contract now normalizes to
+payload-after-header. (2) `EngineRequest::RunCommand` gains
+`command: Vec<u8>`: redirect alone cannot perform rcon.
+(3) `packet_event` takes `Peer`, `PacketFacts`, and the draw
+closure and returns `PacketOutcome` (step plus console
+lines); the M3.1 address-and-`Step` shape could not feed the
+lobby or return its lines. (4) `ConnectFacts` gains
+`from_text`; `enter_world` takes `Option<UserCmd>` (domain
+and host, host also `hides_server_info`);
+`SeatSlot::last_usercmd` is `abi::UserCmd`, not bytes.
+`SeatEffect` gains `MessageAcked` (M3.6 frame input) and
+`UsercmdObserved` (harness observer input). M3.2 tests were
+updated only where these signatures forced it (facts
+construction, enter-world command type and assertions in
+substance unchanged); the dry-run fake engine records
+netchan transmits and scripts process/fragment verdicts.
+Architecture.md carries amendments (1) and (2); the crossing
+count is unchanged at 33.
+
+**M3.2 open items, closed.** (a) Reconnect spelling:
+`ConnectFacts::from_text` is `NET_AdrToString(from)`, and
+`connect_client` prints the reconnect line from it, byte-exact
+for local peers where the userinfo stamp reads `localhost`.
+This is the one behavior change in the scaffold, and it is
+the item's fix. (b) Bot-seat scan complaint: it cannot
+occur. `NET_CompareBaseAdrMask` prints `bad address type`
+only when both address types are equal and neither is
+loopback, IP, or IP6 (net_ip.c:402-426); a connect arrives
+from a socket (IP, IP6, or loopback) and a bot seat is
+`NA_BOT`, so the types differ and the comparison returns
+false before any print. The domain reproducing nothing is
+exact; an ignored acceptance test pins it.
+
+**Design answers.** XOR keys live on the seat (challenge,
+outgoing-sequence mirror, last client command text) and in
+the outbox (acknowledged command text); nothing else holds
+key material. Queued whole messages are Rust-owned in the
+seat; unsent fragments stay C-side behind the engine
+services until 7.2, with the mirror deciding queue-vs-send
+and transmit-next. Reliable sequence/ack state is
+`SeatReliable`; texts are `Outbox`. Parsing boundary:
+`netcode` codec owns bit layout and delta formats, `wire`
+owns value order and judgment, composing the existing
+intake/moves/outbox/bulletin modules without changing them;
+no defect found in those APIs. One boundary the fill must
+respect: the outgoing-sequence mirror is exact only if every
+transmit goes through the wrapper (snapshot M3.6, downloads
+M3.5, final message), which the host surface now enforces by
+shape.
+
+**Tests.** 20 ignored domain tests in `wire.rs` and 8 ignored
+dry-run tests. The netchan golden byte stream is not
+recorded yet and no bytes are invented: provenance plan is
+in the wire tests (compile the C encode/decode arms
+standalone in the fill, commit the driver's output as the
+fixture with its invocation).
+
+**Checks run.** `(cd rust && cargo test)`: 514 pass, 0 fail,
+32 ignored (20 wire, 8 dry-run M3.4, 4 earlier placeholders).
+`cargo clippy -p idt3-server -p idt3-runtime --all-targets`:
+clean. `cargo fmt --check`: clean after formatting the two
+crates. `python3 tools/check-rust-guardrails.py source`: ok.
+`./tools/sanity.py` full: clean, 10 of 10.
+`rg -c "7.1 Server host" binder/seams.toml`: 56, unchanged.
+Review triggers (`--range 5de9110`, sv_net_chan.c,
+sv_client.c, sv_main.c, sv_snapshot.c): 7 findings,
+explained. The six host names matching C are the
+architecture-fixed host entries and their orchestration
+methods, named for the call sites they replace; the domain
+crate matches 0 of 30. The `&mut` message parameters are the
+in-place legacy XOR and the composition buffer, as C mutates
+`msg_t` in place; the `MAX_MESSAGE` array is the message
+buffer itself. State is grouped by meaning, not mirrored.
+
+**Seams:** 56 -> 56. **Next:** M3.4 fill [E], after arbiter
+approval of this scaffold.

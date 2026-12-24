@@ -40,6 +40,16 @@ pub enum GameCall {
     ClientUserinfoChanged { seat: usize },
     /// `GAME_CLIENT_DISCONNECT`.
     ClientDisconnect { seat: usize },
+    /// `GAME_CLIENT_THINK` (M3.4): the move is already recorded
+    /// as the seat's last usercmd, where the usercmd trap
+    /// reads it (M3.7).
+    ClientThink { seat: usize },
+    /// `GAME_CLIENT_COMMAND` (M3.4): an unknown reliable
+    /// client command the game heeds. The tokenized argv is
+    /// host state set before the call
+    /// (`ServerHost::command_argv`), where the argv traps read
+    /// it (M3.7), as C tokenizes into `Cmd_Argv` first.
+    ClientCommand { seat: usize },
     /// `GAME_RUN_FRAME`.
     RunFrame { time: i32 },
     /// `GAME_SHUTDOWN`.

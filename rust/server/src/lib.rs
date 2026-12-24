@@ -70,6 +70,7 @@ mod settings;
 mod sight;
 mod status;
 mod vantage;
+mod wire;
 mod world;
 
 pub use console::{Address as Chat, LINE as CHAT_LINE, console_line, sayto_seat};
@@ -157,9 +158,18 @@ pub use vantage::{Blind, Doors, Glance, glance};
 
 pub use server::{
     ConnectFacts, ConnectOutcome, ConnectStep, DropStep, EntityData, GameVerdict, SeatDownload,
-    SeatEffect, SeatNetchan, SeatOccupant, SeatPurity, SeatReliable, SeatSettings, SeatSlot,
-    SeatSnapshot, SeatState, SeatTiming, Server, SnapshotFrame, SnapshotRing, UserinfoFacts,
-    UserinfoOutcome,
+    SeatEffect, SeatOccupant, SeatPurity, SeatReliable, SeatSettings, SeatSlot, SeatSnapshot,
+    SeatState, SeatTiming, Server, SnapshotFrame, SnapshotRing, UserinfoFacts, UserinfoOutcome,
+};
+
+/// The usercmd type seats and intake carry (`usercmd_t`),
+/// re-exported so the host names it without a new crate edge.
+pub use abi::UserCmd;
+
+pub use wire::{
+    CommandItem, DECODE_START, ENCODE_START, Gamestate, IntakeFacts, ItemStep, MAX_MESSAGE,
+    MessageCursor, MessageStep, MoveStep, NextTransmit, Outgoing, PostStep, QueuedMessage,
+    SeatNetchan, TransmitStep, clc, svc,
 };
 
 pub use world::{

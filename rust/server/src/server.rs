@@ -19,6 +19,7 @@ use crate::lobby::{Connect, Line, Lobby};
 use crate::outbox::Outbox;
 use crate::sectors::Sectors;
 use crate::settings::{self, Line as SettingsLine};
+use crate::wire::SeatNetchan;
 
 /// Where a seat is in its lifecycle (`clientState_t`, server.h:119).
 /// Declaration order is C's, so `>= Connected` comparisons carry over.
@@ -135,12 +136,6 @@ pub struct SeatPurity {
     pub got_cp: bool,
 }
 
-/// Netchan state placeholder: M3.4 designs the wrapper (sequences,
-/// fragment queue) over the `Engine` netchan services, which are
-/// keyed by seat index. Named here so the seat is its owner.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SeatNetchan {}
-
 /// One seat slot: what C kept in `client_t` outside the guest,
 /// grouped by meaning. Seats are named by index into
 /// [`Server::seats`] everywhere, never by reference held across a
@@ -176,9 +171,10 @@ pub struct SeatSlot {
     pub download: SeatDownload,
     pub purity: SeatPurity,
     pub netchan: SeatNetchan,
-    /// The last usercmd received, as bytes until M3.4 designs the
-    /// type (`lastUsercmd`); zeroed on entering without one.
-    pub last_usercmd: Vec<u8>,
+    /// The last usercmd received (`lastUsercmd`); zeroed on
+    /// entering without one. The game reads it through the
+    /// usercmd trap (M3.7).
+    pub last_usercmd: abi::UserCmd,
 }
 
 impl SeatSlot {
@@ -212,6 +208,11 @@ pub struct ConnectFacts<'a> {
     /// `NET_IsLocalAddress(from)`: a local connect that finds the
     /// server full of non-bots raises instead of being refused.
     pub local: bool,
+    /// `NET_AdrToString(from)`, host-spelled (E7): the reconnect
+    /// line prints it byte-exact (sv_client.c:595), where the
+    /// userinfo stamp reads `localhost` for a local client.
+    /// M3.4 closes the M3.2 spelling divergence with this field.
+    pub from_text: &'a [u8],
     /// What userinfo reading needs (address stamp, rate, fps).
     pub userinfo: UserinfoFacts<'a>,
 }
@@ -264,6 +265,17 @@ pub enum SeatEffect {
     /// Release the bot seat's game-side marks (`SV_BotFreeClient`'s
     /// `SVF_BOT` clear; state and name are domain work).
     BotFree { seat: usize },
+    /// A client packet acknowledged message `message` at server
+    /// time `now` (`frames[messageAcknowledge & PACKET_MASK]
+    /// .messageAcked`, sv_client.c:2248). The retained frames
+    /// are M3.6's design; intake names the event so ping
+    /// calculation has its input.
+    MessageAcked { seat: usize, message: i32, now: i32 },
+    /// A move is about to be thought with
+    /// (`Harness_MatchUsercmd`, sv_client.c:2085): the harness
+    /// usercmd observer's input, fed by the host (M3.7 wires
+    /// the observer service; observers feed nothing back).
+    UsercmdObserved { seat: usize, cmd: abi::UserCmd },
 }
 
 /// How far a connect got before the game must be asked.
@@ -861,16 +873,13 @@ impl Server {
     /// usercmd taken from `cmd` (zeroed when `None`). Returns the
     /// effects to perform before the host calls
     /// `GAME_CLIENT_BEGIN`.
-    pub fn enter_world(&mut self, seat: usize, cmd: Option<&[u8]>) -> Vec<SeatEffect> {
+    pub fn enter_world(&mut self, seat: usize, cmd: Option<abi::UserCmd>) -> Vec<SeatEffect> {
         let name = self.seats[seat].name.clone();
         let slot = &mut self.seats[seat];
         slot.state = SeatState::Active;
         slot.snapshot.delta_message = -1;
         slot.timing.last_snapshot_at = 0;
-        match cmd {
-            Some(cmd) => slot.last_usercmd = cmd.to_vec(),
-            None => slot.last_usercmd.iter_mut().for_each(|byte| *byte = 0),
-        }
+        slot.last_usercmd = cmd.unwrap_or_default();
         alloc::vec![
             console(
                 true,
@@ -1014,6 +1023,7 @@ mod seat_tests {
             private_clients,
             private_password,
             local,
+            from_text: b"127.0.0.1:27960",
             userinfo: userinfo_facts(),
         }
     }
@@ -1404,7 +1414,11 @@ mod seat_tests {
         server.seats_mut()[seat].state = SeatState::Primed;
         server.seats_mut()[seat].snapshot.delta_message = 9;
         server.seats_mut()[seat].timing.last_snapshot_at = 500;
-        let effects = server.enter_world(seat, Some(b"usercmd-bytes"));
+        let cmd = abi::UserCmd {
+            server_time: 1234,
+            ..Default::default()
+        };
+        let effects = server.enter_world(seat, Some(cmd));
         assert_eq!(
             effects,
             vec![
@@ -1419,10 +1433,10 @@ mod seat_tests {
         assert_eq!(slot.state, SeatState::Active);
         assert_eq!(slot.snapshot.delta_message, -1);
         assert_eq!(slot.timing.last_snapshot_at, 0);
-        assert_eq!(slot.last_usercmd, b"usercmd-bytes");
+        assert_eq!(slot.last_usercmd, cmd);
         // No command zeroes the last usercmd.
         server.enter_world(seat, None);
-        assert!(server.seats()[seat].last_usercmd.iter().all(|&b| b == 0));
+        assert_eq!(server.seats()[seat].last_usercmd, abi::UserCmd::default());
     }
 
     #[test]

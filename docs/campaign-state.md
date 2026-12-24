@@ -18,10 +18,11 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open items: **G4** same-seed determinism failure (pre-existing,
   M2 audit): needs a decision before M3.12 acceptance can pass as
   written, and before M4. P5 metering is operator tooling, open.
-  From the M3.2 audit, owner M3.4 intake, both must be resolved
-  or ledgered as accepted divergences before the M3.11 flip: the
-  reconnect console line prints localhost for local peers, and
-  the bot-seat scan complaint was not reproduced.
+  The two M3.2 audit items are closed in the M3.4 scaffold: the
+  reconnect line takes `ConnectFacts::from_text`
+  (`NET_AdrToString(from)`), and the bot-seat scan complaint
+  cannot occur (types differ, net_ip.c:402 returns before the
+  print; proof in the M3.4 progress entry).
 - Wasm size budget: not a concern for this campaign (2026-12-23
   direction); do not shrink code to fit it.
 - Scaffold locations: M3.1b `rust/server/src/server.rs` (`Server`),
@@ -43,14 +44,25 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   in `rust/runtime/tests/server_host.rs`; the assertion stays
   ignored until M3.7 spawns through the real QVM. No host glue
   yet: the host assembles `Collision` and settles tallies from
-  M3.7.
+  M3.7. M3.4 scaffold: `rust/server/src/wire.rs`
+  (`SeatNetchan`, `Outgoing`, intake steps, gamestate),
+  host intake surface in `server_host/mod.rs`
+  (`packet_event`/`execute_client_message`/
+  `execute_client_command`/`send_client_gamestate`/
+  `transmit_message`/`transmit_next_fragment`/`ask_authority`,
+  `execute_ucmd` named for M3.5).
 - Open design finding (M3.1b): `Engine::fs_write` has no
   open-for-write service in the architecture list; where a write
   handle comes from is undecided until M3.7/M3.9b. Also
   `send_queued`'s engine ask (packet-delay queue ownership) is
   M3.4/M3.11.
-- Next: **M3.4 scaffold** [E] client intake: netchan wrapper,
-  messages, moves, reliable commands, gamestate.
+- Next: **M3.4 fill** [E] client intake, after arbiter approval
+  of the scaffold. Fill may land as two commits (netchan and
+  gamestate, then message and move intake) against the one
+  scaffold in `rust/server/src/wire.rs` plus the host surface in
+  `server_host/mod.rs`. Golden byte stream for the netchan
+  round-trip is recorded from the C reference in the fill;
+  provenance plan is in the wire tests.
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 remaining traps, M3.9a/b operator commands, M3.10 spawn [F],

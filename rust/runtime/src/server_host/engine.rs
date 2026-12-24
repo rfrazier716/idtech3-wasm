@@ -88,9 +88,16 @@ pub trait Engine {
     fn netchan_transmit_next_fragment(&mut self, seat: usize) -> bool;
 
     /// `Netchan_Process` on seat `seat`'s channel. Cannot raise:
-    /// verdicts are return values; the body only prints. Returns
-    /// whether the packet was accepted as current.
-    fn netchan_process(&mut self, seat: usize, packet: &[u8]) -> bool;
+    /// verdicts are return values; the body only prints (the
+    /// showpackets/showdrop log stays on the C side). Returns
+    /// whether the packet was accepted as current; when it was,
+    /// `message` holds the payload after the netchan header
+    /// (starting at `serverId`), assembled across fragments
+    /// when the packet completed one. The binder shim
+    /// normalizes C's in-place assembly to that shape at M3.11.
+    /// (M3.4 scaffold amendment: the M3.1 shape returned only
+    /// the verdict and lost the message intake reads.)
+    fn netchan_process(&mut self, seat: usize, packet: &[u8], message: &mut Vec<u8>) -> bool;
 
     /// `FS_FOpenFileRead`. Raises only on a NULL filename, an
     /// uninitialized filesystem, or reopening a pak for `uniqueFILE`.
