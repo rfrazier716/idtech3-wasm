@@ -53,6 +53,14 @@ datagram transport) behind the embedding API.
 
 ## Server host
 
+Current crossing disposition after the server campaign is in
+`docs/client-campaign-plan.md` §3. Where the M3-era `removed_by`
+statements below say 7.2 for every server-host entry, service, or
+observer, plan §3 supersedes them: eight host entries and fifteen
+services delete/internalize in 7.2, `game_command` retags 8.1, bot
+goal-spoil retags 8.2, and the remaining harness observers retag
+Phase 9.
+
 The server host is the M3 cutover of `engine/code/server/sv_*.c` into
 Rust, built in crate slices (M3.2–M3.9) behind one flip (M3.11–M3.13)
 following the renderer precedent; M3.13 deleted the flag, the nine
@@ -345,3 +353,82 @@ the exact trap transcript (M3.7/M3.8 fixtures), botlib behavior
 and M3.12 corpus run can judge. An acceptance item the dry run
 cannot reach yet is recorded as an ignored test naming the slice
 that unblocks it, never silently dropped.
+
+## Client host and transport
+
+The client host is the 7.2 cutover of `cl_main.c`, `cl_parse.c`,
+`cl_input.c`, `cl_net_chan.c`, `cl_cgame.c`, `cl_scrn.c`, and
+`cl_keys.c`, plus the product paths in `net_chan.c`, `net_ip.c`,
+`msg_rust.c`, and the frame-order/packet-routing paths in `common.c`,
+into Rust behind one flip. `docs/client-campaign-plan.md` carries the binding rules,
+slice acceptance, deletion set, retained-service owners, and crossing
+ledger. Where this section and the plan disagree, the plan wins and
+the disagreement is an escalation.
+
+### Ownership
+
+- `rust/client` is the domain state: connection/session state,
+  snapshot ring and parse state, configstrings, reliable commands
+  both ways, downloads, demo state, server-browser state, key/button
+  state, bindings needed by input, usercmd generation, and client
+  timing state. It stays `no_std` with `forbid(unsafe_code)` and only
+  the sanctioned deps `abi`, `netcode`, and `formats`. Prediction
+  movement stays in the cgame guest; the host moves commands, snapshot
+  state, and timing inputs, not physics.
+- `runtime::ClientHost` is the composition root: cgame VM ownership,
+  trap routing, frame order with `ServerHost`, transport intake, and
+  renderer/audio/UI/console/cinematic retained-service calls. Settings
+  arrive as plain values through the runtime console API, never as
+  `cvar_t *`.
+- The binder is the C ABI and nothing else: pointer lifetimes,
+  `repr(C)` layouts, and span/arena marshaling. No decisions live in
+  the binder.
+- Guest memory stays guest memory. Snapshot entities and player state
+  are read and written through `abi` views where the protocol or guest
+  owns them; Rust does not mirror `clientActive_t`,
+  `clientConnection_t`, or `clientStatic_t` field by field.
+
+### Errors and requests
+
+No longjmp crosses a Rust frame. Errors are values. A C operation that
+may raise, or that re-enters the client at the top level, is returned
+as a request and performed by the shim with no Rust frame live, then
+resumed with the result. Direct Rust-to-C services must be unable to
+raise under a stated precondition, with that justification copied into
+`binder/seams.toml` when the symbol lands.
+
+### Transport
+
+Engine and game code see unreliable, unordered datagrams addressed to
+an opaque endpoint. In-memory transport serves lockstep tests, native
+UDP serves standalone use, and a browser datagram callback serves an
+unordered/unreliable WebRTC DataChannel. Signaling and portal
+integration are outside the engine contract.
+
+The adapter supplies endpoint identity, display spelling, local/LAN
+classification, optional IP facts for legacy ban/status behavior,
+maximum datagram size, and explicit capabilities for broadcast,
+multicast, discovery, master-server, and authorize-server
+reachability. Engine code does not parse socket addresses. Qport,
+challenge numbers, sequencing, fragments, reliable commands, rate
+limiting, and snapshot delta state are engine protocol, not transport
+behavior. Send outcomes are explicit, and an adapter must not silently
+add ordering, retransmission, reliability, or truncation.
+
+Loopback/listen-server traffic is an in-memory adapter endpoint, not a
+special protocol mode. Demo playback is a client input source with
+stock demo semantics, not a transport adapter.
+
+### Retained services
+
+UI host, console, and cinematics remain 8.1; botlib remains 8.2; VoIP
+and Mumble remain 8.3; AVI remains 8.4; platform, filesystem shim,
+collision shim, sound glue, renderer shim, `sv_rust.c` request/
+observer shim, and harness observers remain Phase 9 unless the
+campaign plan names an earlier owner. Retained `cl_ui.c` reads
+server-browser state through an explicit `ClientHost` service, with
+address facts from transport, not `net_ip.c`.
+Interleaved calls from deleted client files move behind explicit
+retained services before deletion. The flip evidence lists every such
+service and its later owner; nothing is dropped because it was
+interleaved.
