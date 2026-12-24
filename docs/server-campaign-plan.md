@@ -1132,7 +1132,10 @@ N frames with a fake engine, and asserts on invariants.
   Not decided here.
 - **Seams:** 56, now all unreferenced by the product.
 - **Tooling direction (Ryan, 2026-12-24; progress entry same
-  date):** snappiness instrumentation (per-session old/new
+  date) — TABLED (Ryan, Dec 24 08:02 CST: "Tbh let's table this
+  whole idea and go back to the merge decision"):** parked, not
+  active direction, does not gate M3.12. Recorded substance:
+  snappiness instrumentation (per-session old/new
   assignment, never mid-match; harness seed-deterministic,
   deployed drawn at connect; synthetic/AI users first, same
   summary schema for future human sessions; client ring buffer
@@ -1150,9 +1153,9 @@ N frames with a fake engine, and asserts on invariants.
   spawner composes N tapes from different replays or
   time-shifted into one seeded match). Shaped as tooling slices
   T1 extractor, T2 tape DB schema, T3 N-client injector, T4
-  snappiness instrumentation, landing alongside or after M3.12.
-  Recording this direction does not approve the M3.11 flip
-  verdict or an M3.12 start; both still wait on Ryan.
+  snappiness instrumentation. All tabled; they start only if Ryan
+  revives them. The live decision is only the M3.11 flip verdict
+  plus G4; M3.12 does not start until Ryan approves.
 
 #### M3.13 [E] Deletion and proof
 

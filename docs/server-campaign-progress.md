@@ -4849,14 +4849,18 @@ both explained (the `idt3_c_sv_spell` seam name by design;
 determinism decision needed before acceptance as written),
 M3.13 deletion (old seams 56 -> 0).
 
-### Ryan direction: snappiness instrumentation and replay input farming (2026-12-24)
+### Ryan direction: snappiness instrumentation and replay input farming (2026-12-24) — TABLED
 
 Ryan direction from main chat, Dec 24 morning CST, recorded for the
 campaign record and M3.12 shaping. This does **not** approve the
-M3.11 flip verdict or an M3.12 start; those still wait on Ryan. It
-is design/tooling direction to fold in when he gives the verdict,
-shaped below as tooling slices that can land alongside or after
-M3.12 once Ryan approves the flip.
+M3.11 flip verdict or an M3.12 start; those still wait on Ryan.
+
+**Tabled (Ryan, Dec 24 08:02 CST):** "Tbh let's table this whole
+idea and go back to the merge decision." The T1-T4 tooling slices
+below are parked, not active direction, and do not gate M3.12. The
+recorded substance stays for if Ryan revives it. The live decision
+is only the M3.11 flip verdict plus G4; M3.12 does not start until
+Ryan approves.
 
 **1. Snappiness instrumentation, per-session assignment.** Old vs
 new assignment is per session, never changed mid-match. In the
@@ -4889,7 +4893,7 @@ visible players labeled as reconstructed, and the multiplayer
 spawner composes N tapes (different replays or time-shifted) into
 one seeded match.
 
-**Tooling slices (alongside or after M3.12, post-verdict):**
+**Tooling slices T1-T4 (tabled/parked, not active, do not gate M3.12):**
 
 - T1 extractor: replay/demo in, local-player input tape out
   (usercmd stream with timing), plus optional reconstructed
@@ -4905,6 +4909,6 @@ one seeded match.
   match, interleaved flag-off/flag-on same-seed comparison with
   ratios and raw ms.
 
-**Next:** unchanged. Verdict to Ryan on the M3.11 flip; M3.12
-flag on and corpus (G4 decision needed); M3.13 deletion. The
-tooling slices above start only once Ryan approves the flip.
+**Next:** unchanged. Verdict to Ryan on the M3.11 flip plus G4;
+M3.12 flag on and corpus only once Ryan approves; M3.13 deletion.
+The tabled tooling slices above start only if Ryan revives them.
