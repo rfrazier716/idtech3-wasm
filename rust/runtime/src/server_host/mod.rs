@@ -198,6 +198,12 @@ pub enum EngineRequest {
     /// (sv_net_harness.c:76). M3.10 scaffold addition;
     /// per-tick observer calls stay services.
     ObserverSetup,
+    /// `NET_JoinMulticast6` at startup (sv_init.c:400):
+    /// socket work the shim performs; it only prints on
+    /// failure, but it is not an engine service, so it
+    /// rides a request like its leave twin. M3.10 fill
+    /// amendment: the scaffold table omitted it.
+    JoinMulticast,
     /// `NET_LeaveMulticast6` (sv_init.c:868).
     /// M3.10 scaffold addition.
     LeaveMulticast,
@@ -422,13 +428,40 @@ pub struct ServerHost<E: Engine, G: Game> {
     pending_trap: Option<traps::PendingTrap>,
     /// The lifecycle sequence in flight between
     /// requests (M3.10 scaffold; lifecycle.rs).
-    #[allow(dead_code)] // M3.10 scaffold: read by the fill
     pending_sequence: Option<PendingSequence>,
     /// Facts the running spawn settled, kept so frame
     /// and trap facts derive from spawn state instead
-    /// of arriving piecemeal (M3.10 scaffold).
-    #[allow(dead_code)] // M3.10 scaffold: read by the fill
+    /// of arriving piecemeal (M3.10 scaffold). Also the
+    /// pending sequence's facts: `resume` takes no
+    /// facts argument, so the entry settles them here.
     spawn_facts: Option<LifecycleFacts>,
+    /// `svs.initialized`: startup ran and shutdown has
+    /// not cleared it (sv_init.c:372, :896).
+    initialized: bool,
+    /// `com_sv_running` as this host settled it.
+    running: bool,
+    /// A game module is loaded (`gvm != NULL`).
+    game_loaded: bool,
+    /// `sv.state == SS_LOADING`.
+    loading: bool,
+    /// `sv.restarting` during an in-place restart.
+    restarting: bool,
+    /// `sv.serverId` / `sv.restartedServerId` /
+    /// `sv.checksumFeed` (sv_init.c:602-604).
+    server_id: i32,
+    restarted_server_id: i32,
+    checksum_feed: i32,
+    /// `svs.snapFlagServerBit`, toggled per spawn and
+    /// in-place restart (SNAPFLAG_SERVERCOUNT = 4).
+    snap_flag: i32,
+    /// The map the running spawn loaded (`mapname`).
+    map_name: Vec<u8>,
+    /// Cvar writes the running sequence made, in C's
+    /// order, riding one `RunCommand` at completion
+    /// (lifecycle.rs outcome contract). The host
+    /// console already holds the values; the command
+    /// text is for the shim's console at the flip.
+    pending_commands: Vec<u8>,
 }
 
 impl<E: Engine, G: Game> ServerHost<E, G> {
@@ -450,6 +483,17 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             pending_trap: None,
             pending_sequence: None,
             spawn_facts: None,
+            initialized: false,
+            running: false,
+            game_loaded: false,
+            loading: false,
+            restarting: false,
+            server_id: 0,
+            restarted_server_id: 0,
+            checksum_feed: 0,
+            snap_flag: 0,
+            map_name: Vec::new(),
+            pending_commands: Vec::new(),
         }
     }
 
@@ -711,6 +755,17 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             pending_trap,
             pending_sequence: _,
             spawn_facts: _,
+            initialized: _,
+            running: _,
+            game_loaded: _,
+            loading: _,
+            restarting: _,
+            server_id: _,
+            restarted_server_id: _,
+            checksum_feed: _,
+            snap_flag: _,
+            map_name: _,
+            pending_commands: _,
         } = self;
         let mut dispatch = traps::Dispatch {
             server,
@@ -1055,12 +1110,133 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     // from M3.11. Bodies name their owning slices.
 
     /// `SV_Init` (sv_init.c:747): operator commands,
-    /// cvar registration as console writes, botlib
-    /// init through the adapter lifecycle service,
-    /// `rehashbans` as a command request. M3.10
-    /// scaffold signature; fill implements.
-    pub fn init(&mut self, _facts: &LifecycleFacts) -> LifecycleOutcome {
-        todo!("M3.10 fill: SV_Init")
+    /// cvar registration, bot cvars, `rehashbans` as a
+    /// command request (`Cbuf_AddText`, sv_init.c:831).
+    /// `SV_BotInitBotLib` is import-table wiring in the
+    /// adapter, not a host call: botlib setup proper
+    /// runs inside `GAME_INIT` through the
+    /// `BOTLIB_SETUP` trap service, as C calls it.
+    pub fn init(&mut self, facts: &LifecycleFacts) -> LifecycleOutcome {
+        let mut console = Vec::new();
+        if self.pending_sequence.is_some() {
+            return Self::raise_outcome(
+                Fault::Fatal(alloc::string::String::from(
+                    "SV_Init: lifecycle sequence in progress",
+                )),
+                console,
+            );
+        }
+        self.spawn_facts = Some(facts.clone());
+        self.register_operator_commands(facts.dedicated, false);
+        // Cvar registration in C's order (sv_init.c:753-830,
+        // bot cvars sv_bot.c:485-518). Flags are C's;
+        // `MASTER_SERVER_NAME` is master.quake3arena.com
+        // (qcommon.h), MAX_MASTER_SERVERS is 5.
+        use crate::cvars::flag;
+        let serverinfo = flag::SERVERINFO;
+        let systeminfo = flag::SYSTEMINFO;
+        let archive = flag::ARCHIVE;
+        let rom = flag::ROM;
+        let latch = flag::LATCH;
+        let temp = flag::TEMP;
+        let cheat = flag::CHEAT;
+        let registrations: &[(&[u8], &[u8], u32)] = &[
+            (b"dmflags", b"0", serverinfo),
+            (b"fraglimit", b"20", serverinfo),
+            (b"timelimit", b"0", serverinfo),
+            (b"g_gametype", b"0", serverinfo | latch),
+            (b"sv_keywords", b"", serverinfo),
+            (b"mapname", b"nomap", serverinfo | rom),
+            (b"sv_privateClients", b"0", serverinfo),
+            (b"sv_hostname", b"noname", serverinfo | archive),
+            (b"sv_maxclients", b"8", serverinfo | latch),
+            (b"sv_minRate", b"0", archive | serverinfo),
+            (b"sv_maxRate", b"0", archive | serverinfo),
+            (b"sv_dlRate", b"100", archive | serverinfo),
+            (b"sv_minPing", b"0", archive | serverinfo),
+            (b"sv_maxPing", b"0", archive | serverinfo),
+            (b"sv_floodProtect", b"1", archive | serverinfo),
+            (b"sv_cheats", b"1", systeminfo | rom),
+            (b"sv_serverid", b"0", systeminfo | rom),
+            (b"sv_pure", b"1", systeminfo),
+            (b"sv_voip", b"1", latch),
+            (b"sv_voipProtocol", b"opus", systeminfo | rom),
+            (b"sv_paks", b"", systeminfo | rom),
+            (b"sv_pakNames", b"", systeminfo | rom),
+            (b"sv_referencedPaks", b"", systeminfo | rom),
+            (b"sv_referencedPakNames", b"", systeminfo | rom),
+            (b"rconPassword", b"", temp),
+            (b"sv_privatePassword", b"", temp),
+            (b"sv_fps", b"20", temp),
+            (b"sv_timeout", b"200", temp),
+            (b"sv_zombietime", b"2", temp),
+            (b"nextmap", b"", temp),
+            (b"sv_allowDownload", b"0", serverinfo),
+            (b"sv_dlURL", b"", serverinfo | archive),
+            (b"sv_master1", b"master.quake3arena.com", 0),
+            (b"sv_master2", b"directory.ioquake3.org", 0),
+            (b"sv_master3", b"", archive),
+            (b"sv_master4", b"", archive),
+            (b"sv_master5", b"", archive),
+            (b"sv_reconnectlimit", b"3", 0),
+            (b"sv_showloss", b"0", 0),
+            (b"sv_padPackets", b"0", 0),
+            (b"sv_killserver", b"0", 0),
+            (b"sv_mapChecksum", b"", rom),
+            (b"sv_lanForceRate", b"1", archive),
+            (b"sv_strictAuth", b"1", archive),
+            (b"sv_banFile", b"serverbans.dat", archive),
+            // Bot cvars (SV_BotInitCvars).
+            (b"bot_enable", b"1", 0),
+            (b"bot_developer", b"0", cheat),
+            (b"bot_debug", b"0", cheat),
+            (b"bot_maxdebugpolys", b"2", 0),
+            (b"bot_groundonly", b"1", 0),
+            (b"bot_reachability", b"0", 0),
+            (b"bot_visualizejumppads", b"0", cheat),
+            (b"bot_forceclustering", b"0", 0),
+            (b"bot_forcereachability", b"0", 0),
+            (b"bot_forcewrite", b"0", 0),
+            (b"bot_aasoptimize", b"0", 0),
+            (b"bot_saveroutingcache", b"0", 0),
+            (b"bot_thinktime", b"100", cheat),
+            (b"bot_reloadcharacters", b"0", 0),
+            (b"bot_testichat", b"0", 0),
+            (b"bot_testrchat", b"0", 0),
+            (b"bot_testsolid", b"0", cheat),
+            (b"bot_testclusters", b"0", cheat),
+            (b"bot_fastchat", b"0", 0),
+            (b"bot_nochat", b"0", 0),
+            (b"bot_pause", b"0", cheat),
+            (b"bot_report", b"0", cheat),
+            (b"bot_grapple", b"0", 0),
+            (b"bot_rocketjump", b"1", 0),
+            (b"bot_challenge", b"0", 0),
+            (b"bot_minplayers", b"0", 0),
+            (b"bot_interbreedchar", b"", cheat),
+            (b"bot_interbreedbots", b"10", cheat),
+            (b"bot_interbreedcycle", b"20", cheat),
+            (b"bot_interbreedwrite", b"", cheat),
+        ];
+        for (name, value, flags) in registrations {
+            if let Err(fault) = self
+                .console
+                .cvars
+                .get(name, value, *flags, &mut self.console.out)
+            {
+                self.drain_console_out(&mut console);
+                return Self::raise_outcome(fault, console);
+            }
+        }
+        self.drain_console_out(&mut console);
+        self.populate_trap_facts(facts);
+        LifecycleOutcome {
+            step: Step::Request(EngineRequest::RunCommand {
+                redirect: Redirect::None,
+                command: b"rehashbans\n".to_vec(),
+            }),
+            console,
+        }
     }
 
     /// `SV_SpawnServer` (sv_init.c:517): the stage
@@ -1070,20 +1246,144 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// M3.10 scaffold signature; fill implements.
     pub fn spawn(
         &mut self,
-        _map: &[u8],
-        _order: MapOrder,
-        _kind: SpawnKind,
-        _facts: &LifecycleFacts,
+        map: &[u8],
+        order: MapOrder,
+        kind: SpawnKind,
+        facts: &LifecycleFacts,
     ) -> LifecycleOutcome {
-        todo!("M3.10 fill: SV_SpawnServer")
+        let mut console = Vec::new();
+        if self.pending_sequence.is_some() {
+            return Self::raise_outcome(
+                Fault::Fatal(alloc::string::String::from(
+                    "SV_SpawnServer: lifecycle sequence in progress",
+                )),
+                console,
+            );
+        }
+        self.spawn_facts = Some(facts.clone());
+        self.pending_commands.clear();
+        // The map order's writes before the spawn
+        // (SV_Map_f, sv_ccmds.c:321-332): gametype, and
+        // single-player warmup off with eight latched
+        // seats. A respawn writes none of them.
+        if kind == SpawnKind::Ordered {
+            if let Some(gametype) = order.gametype {
+                self.cvar_set(
+                    b"g_gametype",
+                    &alloc::format!("{gametype}").into_bytes(),
+                    &mut console,
+                );
+            }
+            if order.single_player {
+                self.cvar_set(b"g_doWarmup", b"0", &mut console);
+                self.cvar_set(b"sv_maxclients", b"8", &mut console);
+            }
+        }
+        self.pending_sequence = Some(PendingSequence::Spawn {
+            map: map.to_vec(),
+            order,
+            kind,
+            stage: SpawnStage::ShutdownOldGame,
+            checksum: None,
+        });
+        // ShutdownOldGame, then the banner, then stop at
+        // CL_MapLoading (sv_init.c:525-532).
+        if let Err(fault) = self.shutdown_game_progs_inner(&mut console) {
+            self.pending_sequence = None;
+            return Self::raise_outcome(fault, console);
+        }
+        Self::lc_line(
+            &mut console,
+            b"------ Server Initialization ------\n".to_vec(),
+        );
+        let mut banner = b"Server: ".to_vec();
+        banner.extend_from_slice(map);
+        banner.push(b'\n');
+        Self::lc_line(&mut console, banner);
+        self.set_spawn_stage(SpawnStage::ClientMapLoading);
+        LifecycleOutcome {
+            step: Step::Request(EngineRequest::ClientMapLoading),
+            console,
+        }
     }
 
     /// In-place `map_restart` (sv_ccmds.c:436): no
     /// requests, one entry call. The shim calls this
     /// after unwinding from `EngineRequest::MapRestart`.
     /// M3.10 scaffold signature; fill implements.
-    pub fn map_restart(&mut self, _delay: i32, _facts: &LifecycleFacts) -> LifecycleOutcome {
-        todo!("M3.10 fill: map_restart in place")
+    pub fn map_restart(&mut self, delay: i32, facts: &LifecycleFacts) -> LifecycleOutcome {
+        let mut console = Vec::new();
+        if self.pending_sequence.is_some() {
+            return Self::raise_outcome(
+                Fault::Fatal(alloc::string::String::from(
+                    "SV_MapRestart_f: lifecycle sequence in progress",
+                )),
+                console,
+            );
+        }
+        if !self.running && !facts.running {
+            Self::lc_line(&mut console, b"Server is not running.\n".to_vec());
+            return LifecycleOutcome {
+                step: Step::Done,
+                console,
+            };
+        }
+        self.spawn_facts = Some(facts.clone());
+        self.pending_commands.clear();
+        // Retag (sv_ccmds.c:449-462).
+        self.snap_flag ^= 4;
+        self.server_id = facts.frame_time;
+        self.cvar_set(
+            b"sv_serverid",
+            &alloc::format!("{}", facts.frame_time).into_bytes(),
+            &mut console,
+        );
+        let restart_at = self.server.clocks().restart_at;
+        for slot in self.server.seats_mut() {
+            if slot.state == SeatState::Primed {
+                slot.timing.old_server_time = restart_at;
+            }
+        }
+        // RestartGame (sv_ccmds.c:468-471): SS_LOADING,
+        // restarting, shutdown(restart), module restart
+        // in place, init(restart). No requests.
+        self.loading = true;
+        self.restarting = true;
+        self.populate_trap_facts(facts);
+        let restarted = (|| -> Result<(), Fault> {
+            if self.game_loaded {
+                self.call_game(GameCall::Shutdown { restart: true })?;
+                self.drain_trap_lines(&mut console);
+                self.game.restart()?;
+                self.located = None;
+                self.entity_parse.1 = 0;
+                self.call_game(GameCall::Init {
+                    level_time: self.server.clocks().map_time,
+                    random_seed: facts.milliseconds,
+                    restart: true,
+                })?;
+                self.drain_trap_lines(&mut console);
+            }
+            // Settle: three frames, no bot frame
+            // (sv_ccmds.c:474-479), then SS_GAME.
+            self.settle_frames(&mut console, false, 3)?;
+            Ok(())
+        })();
+        self.loading = false;
+        self.restarting = false;
+        if let Err(fault) = restarted {
+            return Self::raise_outcome(fault, console);
+        }
+        self.populate_trap_facts(facts);
+        // ReconnectSeats, then one last frame
+        // (sv_ccmds.c:485-524).
+        if let Err(fault) = self.reconnect_seats(&mut console, false, Some(delay)) {
+            return Self::raise_outcome(fault, console);
+        }
+        if let Err(fault) = self.settle_frames(&mut console, false, 1) {
+            return Self::raise_outcome(fault, console);
+        }
+        self.finish_outcome(console)
     }
 
     /// `SV_Shutdown(finalmsg)` (sv_init.c:863): the
@@ -1091,8 +1391,37 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// this after unwinding from
     /// `EngineRequest::Shutdown`. M3.10 scaffold
     /// signature; fill implements.
-    pub fn shutdown(&mut self, _final_message: &[u8], _facts: &LifecycleFacts) -> LifecycleOutcome {
-        todo!("M3.10 fill: SV_Shutdown")
+    pub fn shutdown(&mut self, final_message: &[u8], facts: &LifecycleFacts) -> LifecycleOutcome {
+        let mut console = Vec::new();
+        if self.pending_sequence.is_some() {
+            return Self::raise_outcome(
+                Fault::Fatal(alloc::string::String::from(
+                    "SV_Shutdown: lifecycle sequence in progress",
+                )),
+                console,
+            );
+        }
+        // Not running: return at once (sv_init.c:864).
+        if !self.running && !facts.running {
+            return LifecycleOutcome {
+                step: Step::Done,
+                console,
+            };
+        }
+        self.spawn_facts = Some(facts.clone());
+        self.pending_commands.clear();
+        let mut banner = b"----- Server Shutdown (".to_vec();
+        banner.extend_from_slice(final_message);
+        banner.extend_from_slice(b") -----\n");
+        Self::lc_line(&mut console, banner);
+        self.pending_sequence = Some(PendingSequence::Shutdown {
+            final_message: final_message.to_vec(),
+            stage: ShutdownStage::FinalMessage,
+        });
+        LifecycleOutcome {
+            step: Step::Request(EngineRequest::LeaveMulticast),
+            console,
+        }
     }
 
     /// `SV_Frame` (M3.6 frame body, M3.10 sequencing):
@@ -2686,12 +3015,397 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
     }
 
+    // Lifecycle helpers (M3.10 fill): the stage bodies
+    // `resume` advances, in C's order. Console lines are
+    // `Line`s like every entry's; cvar writes settle in
+    // the host console at once and ride
+    // `pending_commands` to the completion outcome.
+
+    fn lc_line(console: &mut Vec<Vec<u8>>, text: Vec<u8>) {
+        console.push(text);
+    }
+
+    fn drain_console_out(&mut self, console: &mut Vec<Vec<u8>>) {
+        console.extend(self.console.out.take());
+    }
+
+    /// Trap-printed lines into a lifecycle console.
+    fn drain_trap_lines(&mut self, console: &mut Vec<Vec<u8>>) {
+        console.extend(core::mem::take(&mut self.trap_console));
+    }
+
+    /// `Line`s from a seat operation into a lifecycle
+    /// console (developer flag is the frame's concern;
+    /// lifecycle lines are plain text).
+    fn merge_lines(console: &mut Vec<Vec<u8>>, lines: Vec<Line>) {
+        console.extend(lines.into_iter().map(|line| line.text));
+    }
+
+    /// One `Cvar_Set`: settled in the host console now
+    /// (later stages read it back), and queued as
+    /// command text for the shim's console at sequence
+    /// completion, in order.
+    fn cvar_set(&mut self, name: &[u8], value: &[u8], console: &mut Vec<Vec<u8>>) {
+        self.console
+            .cvars
+            .set(name, Some(value), true, &mut self.console.out);
+        if name == b"sv_running" {
+            // `com_sv_running` is the same cvar under
+            // its C variable name (common.c); the host
+            // console holds both spellings settled.
+            self.console
+                .cvars
+                .set(b"com_sv_running", Some(value), true, &mut self.console.out);
+        }
+        self.drain_console_out(console);
+        self.pending_commands.extend_from_slice(b"set ");
+        self.pending_commands.extend_from_slice(name);
+        self.pending_commands.push(b' ');
+        if value.iter().any(|b| *b == b' ' || *b == b'"') {
+            self.pending_commands.push(b'"');
+            self.pending_commands.extend_from_slice(value);
+            self.pending_commands.push(b'"');
+        } else {
+            self.pending_commands.extend_from_slice(value);
+        }
+        self.pending_commands.push(b'\n');
+    }
+
+    /// Sequence completion: the queued cvar writes ride
+    /// one `RunCommand`, as frame corrections do; the
+    /// sequence is already settled, so the shim does
+    /// not resume after it.
+    fn finish_outcome(&mut self, console: Vec<Vec<u8>>) -> LifecycleOutcome {
+        let commands = core::mem::take(&mut self.pending_commands);
+        LifecycleOutcome {
+            step: if commands.is_empty() {
+                Step::Done
+            } else {
+                Step::Request(EngineRequest::RunCommand {
+                    redirect: Redirect::None,
+                    command: commands,
+                })
+            },
+            console,
+        }
+    }
+
+    fn raise_outcome(fault: Fault, console: Vec<Vec<u8>>) -> LifecycleOutcome {
+        LifecycleOutcome {
+            step: Step::Request(match fault {
+                Fault::Drop(text) => EngineRequest::RaiseDrop(text),
+                Fault::Fatal(text) => EngineRequest::RaiseFatal(text),
+            }),
+            console,
+        }
+    }
+
+    fn set_spawn_stage(&mut self, stage: SpawnStage) {
+        if let Some(PendingSequence::Spawn { stage: at, .. }) = &mut self.pending_sequence {
+            *at = stage;
+        }
+    }
+
+    fn lifecycle_facts(&self) -> LifecycleFacts {
+        self.spawn_facts.clone().unwrap_or(LifecycleFacts {
+            dedicated: false,
+            running: self.running,
+            max_clients: self.server.seats().len() as i32,
+            max_clients_modified: false,
+            frame_time: 0,
+            milliseconds: 0,
+            checksum_rand: [0, 0],
+            pure: false,
+            bot_enable: true,
+            killserver: 0,
+            error_entered: false,
+            trig: |_| (0.0, 1.0),
+            atan2: |_, _| 0.0,
+            real_time: 0,
+            real_time_fields: [0; 9],
+        })
+    }
+
+    /// `SV_ShutdownGameProgs` body (sv_game.c:870):
+    /// shutdown call, module unload, located layout
+    /// forgotten. No-op with no game.
+    fn shutdown_game_progs_inner(&mut self, console: &mut Vec<Vec<u8>>) -> Result<(), Fault> {
+        if !self.game_loaded {
+            return Ok(());
+        }
+        self.call_game(GameCall::Shutdown { restart: false })?;
+        self.drain_trap_lines(console);
+        self.game.unload();
+        self.game_loaded = false;
+        self.located = None;
+        Ok(())
+    }
+
+    /// Settle frames: `GAME_RUN_FRAME` at the map clock,
+    /// the bot frame at the same time when `bot`, then
+    /// both clocks +100 (sv_init.c:619-625).
+    fn settle_frames(
+        &mut self,
+        console: &mut Vec<Vec<u8>>,
+        bot: bool,
+        count: i32,
+    ) -> Result<(), Fault> {
+        for _ in 0..count {
+            let time = self.server.clocks().map_time;
+            self.call_game(GameCall::RunFrame { time })?;
+            self.drain_trap_lines(console);
+            if bot {
+                self.call_game(GameCall::BotAiStartFrame { time })?;
+                self.drain_trap_lines(console);
+            }
+            let clocks = self.server.clocks_mut();
+            clocks.map_time = clocks.map_time.wrapping_add(100);
+            clocks.server_time = clocks.server_time.wrapping_add(100);
+        }
+        Ok(())
+    }
+
+    /// The reconnect walk shared by spawn
+    /// (sv_init.c:633-678) and in-place restart
+    /// (sv_ccmds.c:485-518). `restart_delay` names the
+    /// restart form: `map_restart` command first,
+    /// denial line naming the delay, every accepted
+    /// seat enters the world. Spawn form: humans go
+    /// `CS_CONNECTED`, bots go active and begin.
+    fn reconnect_seats(
+        &mut self,
+        console: &mut Vec<Vec<u8>>,
+        kill_bots: bool,
+        restart_delay: Option<i32>,
+    ) -> Result<(), Fault> {
+        for seat in self.server.connected_seats() {
+            if self.server.seats()[seat].state < SeatState::Connected {
+                continue;
+            }
+            let is_bot = self.server.seats()[seat].is_bot();
+            if restart_delay.is_some() {
+                let mut lines = Vec::new();
+                self.post(seat, b"map_restart\n", &mut lines)?;
+                Self::merge_lines(console, lines);
+                if self.server.seats()[seat].state < SeatState::Connected {
+                    continue;
+                }
+            } else if kill_bots && is_bot {
+                let outcome = self.drop_client(seat, b"")?;
+                Self::merge_lines(console, outcome.console);
+                continue;
+            }
+            let was_active = self.server.seats()[seat].state == SeatState::Active;
+            let last_cmd = self.server.seats()[seat].last_usercmd;
+            let answer = self.call_game(GameCall::ClientConnect {
+                seat,
+                first_time: false,
+                is_bot,
+            })?;
+            self.drain_trap_lines(console);
+            match answer {
+                GameAnswer::Refused(reason) => {
+                    let outcome = self.drop_client(seat, &reason)?;
+                    Self::merge_lines(console, outcome.console);
+                    if let Some(delay) = restart_delay {
+                        Self::lc_line(
+                            console,
+                            alloc::format!(
+                                "SV_MapRestart_f({delay}): dropped client {seat} - denied!\n"
+                            )
+                            .into_bytes(),
+                        );
+                    }
+                }
+                _ => {
+                    if let Some(_delay) = restart_delay {
+                        let hides = self.seat_hides_server_info(seat);
+                        let outcome = self.enter_world(
+                            seat,
+                            if was_active { Some(last_cmd) } else { None },
+                            hides,
+                        )?;
+                        Self::merge_lines(console, outcome.console);
+                    } else if is_bot {
+                        let slot = &mut self.server.seats_mut()[seat];
+                        slot.state = SeatState::Active;
+                        slot.snapshot.delta_message = -1;
+                        slot.timing.last_snapshot_at = 0;
+                        // `ent->s.number = i` (sv_init.c:668).
+                        if let (Some(located), Some(guest)) = (self.located, self.game.guest_mut())
+                        {
+                            let at = located.entities.base
+                                + seat * located.entities.stride
+                                + located.entities.fields.number;
+                            guest.set_word(at as u32, seat as i32);
+                        }
+                        self.call_game(GameCall::ClientBegin { seat })?;
+                        self.drain_trap_lines(console);
+                    } else {
+                        self.server.seats_mut()[seat].state = SeatState::Connected;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// PublishInfo (sv_init.c:686-724): pak cvars, touch
+    /// the client qvms under pure, systeminfo and
+    /// serverinfo configstrings. `SS_GAME` is the
+    /// caller's next settle.
+    fn publish_info(&mut self, facts: &LifecycleFacts, console: &mut Vec<Vec<u8>>) {
+        let checksums = self.engine.fs_checksums();
+        if facts.pure {
+            self.cvar_set(b"sv_paks", &checksums.loaded, console);
+            if checksums.loaded.is_empty() {
+                Self::lc_line(
+                    console,
+                    b"WARNING: sv_pure set but no PK3 files loaded\n".to_vec(),
+                );
+            }
+            self.cvar_set(b"sv_pakNames", &checksums.loaded_names, console);
+            for name in [&b"vm/cgame.qvm"[..], &b"vm/ui.qvm"[..]] {
+                if let Some((file, _len)) = self.engine.fs_open_read(name) {
+                    self.engine.fs_close(file);
+                }
+            }
+        } else {
+            self.cvar_set(b"sv_paks", b"", console);
+            self.cvar_set(b"sv_pakNames", b"", console);
+        }
+        self.cvar_set(b"sv_referencedPaks", &checksums.referenced, console);
+        self.cvar_set(
+            b"sv_referencedPakNames",
+            &checksums.referenced_names,
+            console,
+        );
+        let systeminfo =
+            self.console
+                .cvars
+                .info_string(flag::SYSTEMINFO, true, &mut self.console.out);
+        self.drain_console_out(console);
+        let serverinfo =
+            self.console
+                .cvars
+                .info_string(flag::SERVERINFO, false, &mut self.console.out);
+        self.drain_console_out(console);
+        // Still SS_LOADING: entries change only, the
+        // gamestate carries them (live = false).
+        let readers: Vec<Reader> = (0..self.server.seats().len())
+            .map(|_| Reader {
+                standing: Standing::Away,
+                hides_server_info: false,
+            })
+            .collect();
+        let _ = self
+            .server
+            .post_configstring(1, &systeminfo, false, &readers);
+        let _ = self
+            .server
+            .post_configstring(0, &serverinfo, false, &readers);
+    }
+
+    /// `SV_FinalMessage` (sv_init.c:833): twice, ignoring
+    /// rate; print and disconnect to every connected
+    /// non-loopback seat, forced snapshot per seat.
+    /// The snapshot needs the world the host holds
+    /// (located guest, collision space); without it the
+    /// posts still go, as they are the message.
+    fn final_message(&mut self, message: &[u8], console: &mut Vec<Vec<u8>>) -> Result<(), Fault> {
+        let facts = self.lifecycle_facts();
+        for _ in 0..2 {
+            for seat in self.server.connected_seats() {
+                let loopback = matches!(
+                    self.server.seats()[seat].occupant,
+                    SeatOccupant::Client(peer) if peer.kind == server::peer_kind::LOOPBACK
+                );
+                if !loopback {
+                    let mut print = b"print \"".to_vec();
+                    print.extend_from_slice(message);
+                    print.extend_from_slice(b"\n\"\n");
+                    let mut disconnect = b"disconnect \"".to_vec();
+                    disconnect.extend_from_slice(message);
+                    disconnect.push(b'"');
+                    let mut lines = Vec::new();
+                    self.post(seat, &print, &mut lines)?;
+                    self.post(seat, &disconnect, &mut lines)?;
+                    Self::merge_lines(console, lines);
+                }
+                self.server.seats_mut()[seat].timing.last_snapshot_at = 0;
+                self.forced_snapshot(seat, &facts, console)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One forced snapshot for the final message, when
+    /// the host holds the world to build it from.
+    fn forced_snapshot(
+        &mut self,
+        seat: usize,
+        facts: &LifecycleFacts,
+        console: &mut Vec<Vec<u8>>,
+    ) -> Result<(), Fault> {
+        let (Some(located), Some(space)) = (self.located, self.space.as_ref()) else {
+            return Ok(());
+        };
+        let Some(guest) = self.game.guest_mut() else {
+            return Ok(());
+        };
+        // Split borrows: guest from the game, space and
+        // server from their fields. The world borrows
+        // the guest slice; the snapshot call borrows
+        // the rest of the host, so compose through the
+        // domain and transmit here rather than calling
+        // `send_client_snapshot` (which would re-borrow
+        // the game field the guest came from).
+        let snapshot_facts = SnapshotFacts {
+            now_ms: facts.milliseconds,
+            pad_packets: 0,
+            server_flags: self.snap_flag as u32,
+            no_areas: self.trap_facts.no_areas,
+            game_running: !self.loading,
+            rate: server::RateFacts {
+                max_rate: self.console.cvars.integer(b"sv_maxRate"),
+                min_rate: self.console.cvars.integer(b"sv_minRate"),
+                timescale: 1.0,
+                lan_force_rate: self.console.cvars.integer(b"sv_lanForceRate") != 0,
+            },
+            lan: &[],
+        };
+        let composed = {
+            let mut world = SnapshotWorld {
+                guest: server::GuestEntities::new(guest.data_mut(), located.entities),
+                players: located.players,
+                space,
+            };
+            self.server
+                .compose_snapshot(seat, &mut world, &snapshot_facts)
+                .map_err(snapshot_fault)?
+        };
+        let mut lines = Vec::new();
+        self.perform(composed.effects, &mut lines)?;
+        Self::merge_lines(console, lines);
+        if !composed.build_only {
+            let _step = self.transmit_message(seat, composed.message)?;
+        }
+        Ok(())
+    }
+
     /// `SV_ShutdownGameProgs` (sv_game.c:870): game
     /// shutdown call, module unload; no-op with no
     /// game. Also spawn's first stage and shutdown's
     /// teardown stage. M3.10 scaffold signature.
     pub fn shutdown_game_progs(&mut self) -> LifecycleOutcome {
-        todo!("M3.10 fill: SV_ShutdownGameProgs")
+        let mut console = Vec::new();
+        match self.shutdown_game_progs_inner(&mut console) {
+            Ok(()) => LifecycleOutcome {
+                step: Step::Done,
+                console,
+            },
+            Err(fault) => Self::raise_outcome(fault, console),
+        }
     }
 
     /// Continues the pending sequence after the shim
@@ -2699,8 +3413,375 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// does not match the pending stage, or a resume
     /// with nothing pending, is `RaiseFatal` (shim
     /// bug), never a guess. M3.10 scaffold signature.
-    pub fn resume(&mut self, _result: ResumeResult) -> LifecycleOutcome {
-        todo!("M3.10 fill: resume pending sequence")
+    pub fn resume(&mut self, result: ResumeResult) -> LifecycleOutcome {
+        let mut console = Vec::new();
+        let Some(pending) = self.pending_sequence.clone() else {
+            return Self::raise_outcome(
+                Fault::Fatal(alloc::string::String::from(
+                    "SV_Resume: no lifecycle sequence in progress",
+                )),
+                console,
+            );
+        };
+        let facts = self.lifecycle_facts();
+        match pending {
+            PendingSequence::Spawn {
+                map,
+                order,
+                kind,
+                stage,
+                checksum,
+            } => {
+                if !lifecycle::resume_matches(&stage, &result) {
+                    // Shim bug: keep the sequence so the
+                    // right result can still land.
+                    return Self::raise_outcome(
+                        Fault::Fatal(alloc::string::String::from(
+                            "SV_Resume: result does not match the pending spawn stage",
+                        )),
+                        console,
+                    );
+                }
+                if let ResumeResult::Failed(message) = &result {
+                    // The request raised shim-side (bad map
+                    // at CM_LoadMap is ERR_DROP); the
+                    // sequence ends where C's longjmp left
+                    // it: old game shut down, seats as they
+                    // were, server not running.
+                    self.pending_sequence = None;
+                    self.running = false;
+                    self.loading = false;
+                    return Self::raise_outcome(
+                        Fault::Drop(String::from_utf8_lossy(message).into_owned()),
+                        console,
+                    );
+                }
+                match stage {
+                    SpawnStage::ClientMapLoading => {
+                        self.set_spawn_stage(SpawnStage::ClientShutdownAll);
+                        LifecycleOutcome {
+                            step: Step::Request(EngineRequest::ClientShutdownAll),
+                            console,
+                        }
+                    }
+                    SpawnStage::ClientShutdownAll => {
+                        self.set_spawn_stage(SpawnStage::HunkClear);
+                        LifecycleOutcome {
+                            step: Step::Request(EngineRequest::HunkClear),
+                            console,
+                        }
+                    }
+                    SpawnStage::HunkClear => {
+                        // PrepareLevel (sv_init.c:541-586).
+                        // No hunk mark is set from here to
+                        // Finish: the botlib precondition.
+                        let effective_max = if order.single_player {
+                            8
+                        } else {
+                            facts.max_clients
+                        };
+                        let mut joined = false;
+                        if !facts.running && !self.running {
+                            // SV_Startup (sv_init.c:370).
+                            if self.initialized {
+                                self.pending_sequence = None;
+                                return Self::raise_outcome(
+                                    Fault::Fatal(alloc::string::String::from(
+                                        "SV_Startup: svs.initialized",
+                                    )),
+                                    console,
+                                );
+                            }
+                            let bound = self.server.startup(effective_max, facts.dedicated);
+                            if let Some(write) = bound.write {
+                                self.cvar_set(
+                                    b"sv_maxclients",
+                                    &alloc::format!("{write}").into_bytes(),
+                                    &mut console,
+                                );
+                            }
+                            self.initialized = true;
+                            self.running = true;
+                            if self.console.cvars.integer(b"sv_killserver") != 0 {
+                                self.cvar_set(b"sv_killserver", b"0", &mut console);
+                            }
+                            self.cvar_set(b"sv_running", b"1", &mut console);
+                            joined = true;
+                        } else if facts.max_clients_modified {
+                            let bound = self
+                                .server
+                                .change_max_clients(effective_max, facts.dedicated);
+                            if let Some(write) = bound.write {
+                                self.cvar_set(
+                                    b"sv_maxclients",
+                                    &alloc::format!("{write}").into_bytes(),
+                                    &mut console,
+                                );
+                            }
+                        }
+                        // Snapshot entities on the hunk,
+                        // counter reset (sv_init.c:559).
+                        let seats = self.server.seats().len();
+                        self.server.resize_snapshot_entities(seats, facts.dedicated);
+                        self.snap_flag ^= 4;
+                        self.cvar_set(b"nextmap", b"map_restart 0", &mut console);
+                        let map_time = self.server.clocks().map_time;
+                        for seat in self.server.connected_seats() {
+                            self.server.seats_mut()[seat].timing.old_server_time = map_time;
+                        }
+                        self.server.clear_level();
+                        self.cvar_set(b"cl_paused", b"0", &mut console);
+                        self.checksum_feed =
+                            (((facts.checksum_rand[0] << 16) ^ facts.checksum_rand[1]) as i32)
+                                ^ facts.milliseconds;
+                        self.map_name = map.clone();
+                        if joined {
+                            self.set_spawn_stage(SpawnStage::PrepareLevel);
+                            return LifecycleOutcome {
+                                step: Step::Request(EngineRequest::JoinMulticast),
+                                console,
+                            };
+                        }
+                        self.set_spawn_stage(SpawnStage::FsRestart);
+                        LifecycleOutcome {
+                            step: Step::Request(EngineRequest::FsRestart {
+                                checksum_feed: self.checksum_feed,
+                            }),
+                            console,
+                        }
+                    }
+                    SpawnStage::PrepareLevel => {
+                        // JoinMulticast done; FS restart next.
+                        self.set_spawn_stage(SpawnStage::FsRestart);
+                        LifecycleOutcome {
+                            step: Step::Request(EngineRequest::FsRestart {
+                                checksum_feed: self.checksum_feed,
+                            }),
+                            console,
+                        }
+                    }
+                    SpawnStage::FsRestart => {
+                        self.set_spawn_stage(SpawnStage::CmLoadMap);
+                        LifecycleOutcome {
+                            step: Step::Request(EngineRequest::CmLoadMap { map }),
+                            console,
+                        }
+                    }
+                    SpawnStage::CmLoadMap => {
+                        let ResumeResult::MapLoaded {
+                            checksum: loaded,
+                            entity_string,
+                        } = result
+                        else {
+                            unreachable!("resume_matches checked");
+                        };
+                        if let Some(PendingSequence::Spawn { checksum, .. }) =
+                            &mut self.pending_sequence
+                        {
+                            *checksum = Some(loaded);
+                        }
+                        self.entity_parse = (entity_string, 0);
+                        // InitGame writes (sv_init.c:595-616),
+                        // then observer setup shim-side
+                        // before the game loads.
+                        self.cvar_set(b"mapname", &map, &mut console);
+                        self.cvar_set(
+                            b"sv_mapChecksum",
+                            &alloc::format!("{loaded}").into_bytes(),
+                            &mut console,
+                        );
+                        self.server_id = facts.frame_time;
+                        self.restarted_server_id = facts.frame_time;
+                        self.cvar_set(
+                            b"sv_serverid",
+                            &alloc::format!("{}", facts.frame_time).into_bytes(),
+                            &mut console,
+                        );
+                        if let Some(space) = self.space.as_ref() {
+                            let _ = self.server.clear_world(space);
+                        }
+                        self.loading = true;
+                        self.populate_trap_facts(&facts);
+                        self.set_spawn_stage(SpawnStage::InitGame);
+                        let _ = checksum;
+                        LifecycleOutcome {
+                            step: Step::Request(EngineRequest::ObserverSetup),
+                            console,
+                        }
+                    }
+                    SpawnStage::InitGame => {
+                        // SV_InitGameProgs + settle +
+                        // baselines + reconnect + publish
+                        // (sv_init.c:613-727).
+                        let spawned = (|| -> Result<(), Fault> {
+                            // bot_enable latch (sv_game.c:943).
+                            self.cvar_set(
+                                b"bot_enable",
+                                if facts.bot_enable { b"1" } else { b"0" },
+                                &mut console,
+                            );
+                            let image = match self.engine.fs_open_read(b"vm/qagame.qvm") {
+                                Some((file, len)) => {
+                                    let mut bytes = alloc::vec![0u8; len];
+                                    let read = self.engine.fs_read(file, &mut bytes);
+                                    bytes.truncate(read);
+                                    self.engine.fs_close(file);
+                                    bytes
+                                }
+                                None => {
+                                    return Err(Fault::Fatal(alloc::string::String::from(
+                                        "VM_Create on game failed",
+                                    )));
+                                }
+                            };
+                            self.game.load(&image)?;
+                            self.game_loaded = true;
+                            self.located = None;
+                            self.populate_trap_facts(&facts);
+                            self.call_game(GameCall::Init {
+                                level_time: self.server.clocks().map_time,
+                                random_seed: facts.milliseconds,
+                                restart: false,
+                            })?;
+                            self.drain_trap_lines(&mut console);
+                            self.settle_frames(&mut console, true, 3)?;
+                            // Baselines from the located guest.
+                            if let (Some(located), Some(guest)) =
+                                (self.located, self.game.guest_mut())
+                            {
+                                let mut entities =
+                                    server::GuestEntities::new(guest.data_mut(), located.entities);
+                                self.server.create_baselines(&mut entities);
+                            }
+                            self.reconnect_seats(&mut console, order.kick_bots, None)?;
+                            self.settle_frames(&mut console, true, 1)?;
+                            self.publish_info(&facts, &mut console);
+                            Ok(())
+                        })();
+                        if let Err(fault) = spawned {
+                            self.pending_sequence = None;
+                            self.loading = false;
+                            return Self::raise_outcome(fault, console);
+                        }
+                        self.loading = false;
+                        self.running = true;
+                        self.populate_trap_facts(&facts);
+                        // Heartbeat now (sv_init.c:725):
+                        // arm in the past; the frame sends.
+                        self.server.clocks_mut().next_heartbeat = -9999999;
+                        self.set_spawn_stage(SpawnStage::Finish);
+                        LifecycleOutcome {
+                            step: Step::Request(EngineRequest::HunkSetMark),
+                            console,
+                        }
+                    }
+                    SpawnStage::Finish => {
+                        self.pending_sequence = None;
+                        Self::lc_line(
+                            &mut console,
+                            b"-----------------------------------\n".to_vec(),
+                        );
+                        // sv_cheats after an ordered spawn
+                        // only (SV_Map_f); a respawn writes
+                        // none (M3.9b flag, closed here).
+                        if kind == SpawnKind::Ordered {
+                            self.cvar_set(
+                                b"sv_cheats",
+                                if order.cheats { b"1" } else { b"0" },
+                                &mut console,
+                            );
+                        }
+                        self.finish_outcome(console)
+                    }
+                    SpawnStage::ShutdownOldGame
+                    | SpawnStage::SettleAndBaseline
+                    | SpawnStage::ReconnectSeats
+                    | SpawnStage::PublishInfo => Self::raise_outcome(
+                        Fault::Fatal(alloc::string::String::from(
+                            "SV_Resume: spawn stage waits for no result",
+                        )),
+                        console,
+                    ),
+                }
+            }
+            PendingSequence::Shutdown {
+                final_message,
+                stage,
+            } => {
+                if let ResumeResult::Failed(message) = &result {
+                    self.pending_sequence = None;
+                    return Self::raise_outcome(
+                        Fault::Drop(String::from_utf8_lossy(message).into_owned()),
+                        console,
+                    );
+                }
+                if matches!(result, ResumeResult::MapLoaded { .. }) {
+                    return Self::raise_outcome(
+                        Fault::Fatal(alloc::string::String::from(
+                            "SV_Resume: result does not match the pending shutdown stage",
+                        )),
+                        console,
+                    );
+                }
+                match stage {
+                    ShutdownStage::FinalMessage => {
+                        // Final message, then master
+                        // shutdown request (sv_init.c:868-878).
+                        // Operator-command removal is a
+                        // no-op in C (#if 0, sv_ccmds.c:2201).
+                        if !facts.error_entered
+                            && let Err(fault) = self.final_message(&final_message, &mut console)
+                        {
+                            self.pending_sequence = None;
+                            return Self::raise_outcome(fault, console);
+                        }
+                        self.pending_sequence = Some(PendingSequence::Shutdown {
+                            final_message,
+                            stage: ShutdownStage::Teardown,
+                        });
+                        LifecycleOutcome {
+                            step: Step::Request(EngineRequest::MasterShutdown),
+                            console,
+                        }
+                    }
+                    ShutdownStage::Teardown => {
+                        if let Err(fault) = self.shutdown_game_progs_inner(&mut console) {
+                            self.pending_sequence = None;
+                            return Self::raise_outcome(fault, console);
+                        }
+                        self.server.clear_all();
+                        self.initialized = false;
+                        self.running = false;
+                        self.loading = false;
+                        self.cvar_set(b"sv_running", b"0", &mut console);
+                        self.cvar_set(b"ui_singlePlayerActive", b"0", &mut console);
+                        Self::lc_line(&mut console, b"---------------------------\n".to_vec());
+                        if facts.killserver == 2 {
+                            self.pending_sequence = None;
+                            return self.finish_outcome(console);
+                        }
+                        self.pending_sequence = Some(PendingSequence::Shutdown {
+                            final_message,
+                            stage: ShutdownStage::ClientDisconnect,
+                        });
+                        LifecycleOutcome {
+                            step: Step::Request(EngineRequest::ClientDisconnect),
+                            console,
+                        }
+                    }
+                    ShutdownStage::ClientDisconnect => {
+                        self.pending_sequence = None;
+                        self.finish_outcome(console)
+                    }
+                }
+            }
+            PendingSequence::Restart { .. } => Self::raise_outcome(
+                Fault::Fatal(alloc::string::String::from(
+                    "SV_Resume: restart waits for no result",
+                )),
+                console,
+            ),
+        }
     }
 
     /// Settles trap facts from spawn state plus the
@@ -2709,8 +3790,28 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// from the shim's read, max clients / live /
     /// loading / dedicated from the settled spawn.
     /// Replaces piecemeal `set_trap_facts` at entries.
-    pub fn populate_trap_facts(&mut self, _facts: &LifecycleFacts) {
-        todo!("M3.10 fill: trap facts from spawn state")
+    pub fn populate_trap_facts(&mut self, facts: &LifecycleFacts) {
+        let serverinfo =
+            self.console
+                .cvars
+                .info_string(flag::SERVERINFO, false, &mut self.console.out);
+        let warnings = self.console.out.take();
+        self.trap_console.extend(warnings);
+        self.trap_facts.max_clients = if self.server.seats().is_empty() {
+            facts.max_clients
+        } else {
+            self.server.seats().len() as i32
+        };
+        // `live` is SS_GAME or restarting (configstring
+        // posts broadcast); loading is SS_LOADING.
+        self.trap_facts.live = (self.running && !self.loading) || self.restarting;
+        self.trap_facts.loading = self.loading;
+        self.trap_facts.dedicated = facts.dedicated;
+        self.trap_facts.trig = facts.trig;
+        self.trap_facts.atan2 = facts.atan2;
+        self.trap_facts.real_time = facts.real_time;
+        self.trap_facts.real_time_fields = facts.real_time_fields;
+        self.trap_facts.serverinfo = serverinfo;
     }
 }
 

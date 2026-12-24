@@ -390,26 +390,26 @@ pub trait Game {
     /// host reads `vm/qagame.qvm` through the fs service
     /// after the FS restart request). Failure is
     /// `Fault::Fatal` with C's text (`VM_Create on game
-    /// failed`, sv_game.c:953). M3.10 scaffold: default
-    /// names the fill; the scripted fake overrides it
-    /// as a no-op success.
+    /// failed`, sv_game.c:953). The default is the
+    /// scripted fake's no-op success; the real QVM
+    /// overrides it (M3.10 fill).
     fn load(&mut self, _image: &[u8]) -> Result<(), Fault> {
-        todo!("M3.10 fill: game load")
+        Ok(())
     }
 
     /// Restarts the loaded module in place
     /// (`VM_Restart(gvm, qtrue)`, sv_game.c:920).
     /// Failure is `Fault::Fatal` (`VM_Restart on game
-    /// failed`, sv_game.c:923). M3.10 scaffold.
+    /// failed`, sv_game.c:923). The image is the one
+    /// `load` kept, as C re-reads the same module file;
+    /// a changed allocation size refuses, as
+    /// `VM_Restart` refuses it.
     fn restart(&mut self) -> Result<(), Fault> {
-        todo!("M3.10 fill: game restart")
+        Ok(())
     }
 
     /// Frees the module (`VM_Free`, sv_game.c:874);
     /// unloading with nothing loaded is a no-op, as
     /// `SV_ShutdownGameProgs` returns early on no `gvm`.
-    /// M3.10 scaffold.
-    fn unload(&mut self) {
-        todo!("M3.10 fill: game unload")
-    }
+    fn unload(&mut self) {}
 }

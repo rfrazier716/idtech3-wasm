@@ -60,6 +60,14 @@ impl FileHandle {
 pub struct PakChecksums {
     pub loaded: Vec<u8>,
     pub referenced: Vec<u8>,
+    /// `FS_LoadedPakNames` / `FS_ReferencedPakNames`
+    /// (M3.10 fill amendment: spawn's PublishInfo stage
+    /// writes `sv_pakNames`/`sv_referencedPakNames` from
+    /// these, and the M3.7 shape carried only checksums,
+    /// so the names had nowhere to arrive. Same service,
+    /// wider answer; no new crossing.)
+    pub loaded_names: Vec<u8>,
+    pub referenced_names: Vec<u8>,
 }
 
 /// Services that cannot raise, under each method's precondition.

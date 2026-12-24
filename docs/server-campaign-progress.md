@@ -4328,3 +4328,85 @@ replace (init/shutdown/shutdown_game_progs/startup/
 change_max_clients); create_baselines takes the guest
 view mutably because it writes s.number back, as
 SV_CreateBaseline does.
+
+## M3.10 fill: spawn and lifecycle state machine
+
+Fill complete. Domain lifecycle bodies
+(`clear_level`/`startup`/`change_max_clients`/
+`create_baselines`/`clear_all`/`connected_seats`),
+host entries `init`/`spawn`/`map_restart`/`shutdown`/
+`shutdown_game_progs`/`resume`/`populate_trap_facts`,
+`Game::load`/`restart`/`unload` (QvmGame keeps the
+image for in-place restart; unload clears the loaded
+flag; fake defaults are no-op success). All 10
+acceptance tests un-ignored and passing, plus a
+real-QVM dry-run leg
+(`dry_run_spawn_restart_map_change_shutdown_real_qvm`:
+init -> spawn -> match frames -> map_restart -> map
+change -> shutdown over dist/baseoa, 10288 traps,
+skips cleanly when assets absent). 627 passed, 0
+failed, 2 ignored (transcript fixture,
+snapshot-ledger sample). Clippy server+runtime+qvm
+clean, fmt clean, guardrails source ok, sanity full
+clean, seams 56, no M3.10 `todo!()` left.
+
+Sequences as scaffolded: spawn stops at
+ClientMapLoading, ClientShutdownAll, HunkClear,
+(JoinMulticast on startup), FsRestart, CmLoadMap,
+ObserverSetup, HunkSetMark, then the cvar writes ride
+one RunCommand; respawn writes no `sv_cheats`, ordered
+spawn writes it after (M3.9b flag closed in behavior,
+asserted). Botlib no-marks holds by construction:
+HunkClear before InitGame, HunkSetMark after, asserted
+by request order in the spawn test. Shutdown stops at
+LeaveMulticast, MasterShutdown, ClientDisconnect
+(suppressed at killserver 2); not-running shutdown is
+Done with no lines. In-place restart runs in one
+entry with no requests. Every `EngineRequest` variant
+is exercised by a named test with an exhaustive match
+(no wildcard), per plan acceptance.
+
+Amendments recorded: `EngineRequest::JoinMulticast`
+added (NET_JoinMulticast6 at startup had no request
+or service; shim-internal, crossings stay 36);
+`PakChecksums` gains loaded/referenced pak names
+(PublishInfo writes sv_pakNames/sv_referencedPakNames;
+same fs_checksums service, wider answer);
+`resume_matches` accepts `Failed` at any request
+stage (the scaffold table matched it as a mismatch at
+CmLoadMap, where a bad map is exactly that answer);
+`sv_running` writes also settle the `com_sv_running`
+spelling in the host console (same cvar in C).
+`SV_BotInitBotLib` is adapter import wiring, not a
+host call; botlib setup runs inside GAME_INIT through
+the BOTLIB_SETUP trap service. Operator-command
+removal at shutdown is C's no-op (#if 0).
+
+Adapter raise verified unreachable: dispatch
+`classify`'s Botlib set is exactly the adapter
+switch's 134 cases (parsed `gameImport_t` against
+`sv_bot_rust.c` 2026-12-24; host-answered 209-211 are
+Core, everything else faults as Unknown before any
+adapter call), so `sv_bot_rust.c:851`'s default
+`Com_Error` cannot be reached through dispatch.
+
+Transcript verdict: attempted assessment, still
+blocked, blocker sharpened in the ignored test.
+Spawn inputs now match in principle; the recorder
+scenario (listen client usercmd stream, two bot add
+times, browser FS contents) is not reproducible in
+the dry run. Assigned to M3.12's corpus ledger. No
+bytes invented.
+
+Review triggers: 9 findings, explained: lifecycle
+entry names deliberately match the C entries they
+replace (init/shutdown/final_message/startup/
+change_max_clients); the `console: &mut Vec<Vec<u8>>`
+outputs are the lifecycle outcome's console shape
+from the scaffold; `create_baselines` takes the
+guest view mutably because it writes s.number back,
+as SV_CreateBaseline does.
+
+**Next:** M3.11 flip behind flag [F] (escalate
+verdict to Ryan). Pre-flip baseline dist is built
+from this tip at harness/out/pre-flip-dist.

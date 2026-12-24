@@ -147,7 +147,14 @@ pub enum TrapOwner {
     Unknown,
 }
 
-/// Assigns a trap number to its owner. Botlib ranges are the
+/// Assigns a trap number to its owner. The Botlib set is
+/// exactly the adapter switch's case set (134 cases,
+/// verified 2026-12-24 by parsing `gameImport_t` against
+/// `sv_bot_rust.c`): dispatch owns the range check, so
+/// the adapter's default `Com_Error` (sv_bot_rust.c:851)
+/// is unreachable, and numbers outside every set fault
+/// here as `Unknown` before any adapter call. Botlib
+/// ranges are the
 /// `gameImport_t` blocks (g_public.h:233-383) minus the three
 /// host-answered cases; a gap inside a block (212-299,
 /// 319-399, 424-499, past 581) is `Unknown`, as C's switch
@@ -2163,10 +2170,7 @@ mod tests {
             }
         }
         fn fs_checksums(&mut self) -> PakChecksums {
-            PakChecksums {
-                loaded: Vec::new(),
-                referenced: Vec::new(),
-            }
+            PakChecksums::default()
         }
         fn bot_trap(&mut self, _world: &mut dyn BotWorld, trap: &Trap) -> BotTrapAnswer {
             self.bot_traps.push(trap.number);
@@ -2932,27 +2936,24 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.8: trap transcript fixture needs spawn-matched inputs"]
+    #[ignore = "M3.12: trap transcript fixture needs the recorder scenario"]
     fn first_thousand_traps_match_c_recording() {
-        // Blocker, exact (sharpened M3.8):
-        // harness/checks/qvm-traps/record.py records the C
-        // transcript from a headless-browser scenario: a
-        // live local (listen) server on aggressor with
-        // bots Angelyss + Beret. Matching its first 1000
-        // traps needs inputs the dry run does not have:
-        // spawn sequencing (cvar state at GAME_INIT,
-        // sv_mapChecksum, configstrings, entity parse
-        // order), the listen client's connect/begin and
-        // its usercmd stream, two bots added at the
-        // scenario's times, and FS contents as the browser
-        // mounts them. Real botlib now runs host-linked
-        // (harness/bot-dry-run), so botlib is no longer
-        // the blocker; spawn sequencing (M3.10) is. No
-        // transcript exists on the host yet; comparing
-        // before M3.10 would compare different games, not
-        // dispatch. Assigned: record at M3.10 when spawn
-        // inputs match, or M3.12's corpus ledger covers it.
-        todo!("M3.8: fixture recorded from C build, same seed; provenance in fixture")
+        // Blocker, exact (sharpened M3.10): spawn
+        // sequencing landed, so cvar state, checksum,
+        // configstrings, and entity parse order now
+        // match the C recorder's inputs in principle.
+        // What the dry run still cannot reproduce is the
+        // recorder scenario itself
+        // (harness/checks/qvm-traps/record.py): a live
+        // listen server whose local client connects,
+        // begins, and streams usercmds, two bots added
+        // at the scenario's times, and FS contents as
+        // the browser mounts them. Recording a fixture
+        // from different inputs would compare different
+        // games, not dispatch. Assigned to M3.12, whose
+        // corpus ledger covers the same trap stream
+        // through the flip; no bytes invented.
+        todo!("M3.12: fixture recorded from C build, same seed; provenance in fixture")
     }
 
     /// EntityFields::SHARED against the C headers. Values

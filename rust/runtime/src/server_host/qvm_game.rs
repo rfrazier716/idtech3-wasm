@@ -35,6 +35,15 @@ use crate::output::Fault;
 /// sequencing decides when the image is read.
 pub struct QvmGame {
     module: Module,
+    /// The image `load` read, kept for the in-place
+    /// restart (`VM_Restart` re-reads the module file;
+    /// the host holds the bytes instead, M3.10).
+    image: Vec<u8>,
+    /// Whether a module is loaded (`gvm != NULL`).
+    /// Unload clears it; the allocation stays, as
+    /// nothing may call into it until the next load
+    /// replaces it.
+    loaded: bool,
 }
 
 /// One suspended or running activation on the call stack.
@@ -53,13 +62,18 @@ impl QvmGame {
     pub fn load(image: &[u8]) -> Result<Self, ModuleError> {
         Ok(QvmGame {
             module: Module::load(image)?,
+            image: image.to_vec(),
+            loaded: true,
         })
     }
 
     /// Map-restart reload (`VM_Restart`): data re-initialized
     /// in the same allocation, or refused.
     pub fn restart(&mut self, image: &[u8]) -> Result<(), ModuleError> {
-        self.module.restart(image)
+        self.module.restart(image)?;
+        self.image = image.to_vec();
+        self.loaded = true;
+        Ok(())
     }
 
     /// Guest allocation bytes, for the harness guest hash and
@@ -277,7 +291,35 @@ impl Game for QvmGame {
     }
 
     fn guest_mut(&mut self) -> Option<&mut dyn GuestAccess> {
-        Some(self)
+        if self.loaded { Some(self) } else { None }
+    }
+
+    fn load(&mut self, image: &[u8]) -> Result<(), Fault> {
+        // `VM_Create` failure is ERR_FATAL with this
+        // text (sv_game.c:953), whatever the image's
+        // defect was.
+        self.module = Module::load(image)
+            .map_err(|_| Fault::Fatal(alloc::string::String::from("VM_Create on game failed")))?;
+        self.image = image.to_vec();
+        self.loaded = true;
+        Ok(())
+    }
+
+    fn restart(&mut self) -> Result<(), Fault> {
+        if !self.loaded {
+            return Err(Fault::Fatal(alloc::string::String::from(
+                "VM_Restart on game failed",
+            )));
+        }
+        let image = self.image.clone();
+        self.module
+            .restart(&image)
+            .map_err(|_| Fault::Fatal(alloc::string::String::from("VM_Restart on game failed")))
+    }
+
+    fn unload(&mut self) {
+        self.loaded = false;
+        self.image.clear();
     }
 }
 

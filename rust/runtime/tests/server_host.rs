@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 use runtime::output::Fault;
 use runtime::server_host::{
     Address, AuthorizeAddress, BotTrapAnswer, BotWorld, Engine, EngineRequest, FileHandle, FsSeek,
-    FsWriteMode, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick,
-    OperatorHostFacts, PakChecksums, ServerHost, Step, Trap, TrapSink, TrapStep,
+    FsWriteMode, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick, LifecycleFacts,
+    LifecycleOutcome, OperatorHostFacts, PakChecksums, ResumeResult, ServerHost, SpawnKind, Step,
+    Trap, TrapSink, TrapStep,
 };
 use server::lobby::Connect;
 use server::{ConnectFacts, Peer, SeatState, UserinfoFacts};
@@ -839,6 +840,111 @@ fn dry_run_real_qvm() {
         "dry_run_real_qvm: {} traps, {} console lines",
         host.traps().len(),
         lines.len()
+    );
+}
+
+/// M3.10 dry-run leg over the real QVM: spawn through
+/// the lifecycle state machine (requests answered as
+/// the shim answers them), match frames, in-place
+/// map_restart, map change spawn, shutdown. Skips
+/// cleanly when dist assets are absent.
+#[test]
+fn dry_run_spawn_restart_map_change_shutdown_real_qvm() {
+    let Some((qvm, bsp)) = harness_assets() else {
+        eprintln!("dry_run_spawn_real_qvm: dist/baseoa/harness.pk3 absent, skipping");
+        return;
+    };
+    let Some(mut host) = real_qvm_host() else {
+        eprintln!("dry_run_spawn_real_qvm: assets unusable, skipping");
+        return;
+    };
+    // The spawn sequence reads the game image through
+    // the fs service, as the shim's FS would serve it.
+    host.engine_mut()
+        .files
+        .insert(b"vm/qagame.qvm".to_vec(), qvm);
+    let mut space = server::Space::default();
+    space
+        .load(&bsp, &mut collision::Scratch::default())
+        .expect("bsp loads");
+    let entity_text = space.entity_bytes().expect("entity text").to_vec();
+
+    let facts = |running: bool| LifecycleFacts {
+        dedicated: true,
+        running,
+        max_clients: 8,
+        max_clients_modified: false,
+        frame_time: 4242,
+        milliseconds: 1337,
+        checksum_rand: [3, 5],
+        pure: false,
+        bot_enable: true,
+        killserver: 0,
+        error_entered: false,
+        trig: |angle| (angle.sin(), angle.cos()),
+        atan2: |y, x| y.atan2(x),
+        real_time: 0,
+        real_time_fields: [0; 9],
+    };
+    let order = server::MapOrder {
+        single_player: false,
+        cheats: false,
+        kick_bots: true,
+        gametype: None,
+    };
+    // Drive one lifecycle outcome as the shim does.
+    fn drive(
+        host: &mut ServerHost<FakeEngine, runtime::server_host::QvmGame>,
+        mut outcome: LifecycleOutcome,
+        entity_text: &[u8],
+    ) -> LifecycleOutcome {
+        loop {
+            match outcome.step.clone() {
+                Step::Done => return outcome,
+                Step::Request(EngineRequest::CmLoadMap { .. }) => {
+                    outcome = host.resume(ResumeResult::MapLoaded {
+                        checksum: -412133527,
+                        entity_string: entity_text.to_vec(),
+                    });
+                }
+                Step::Request(EngineRequest::RunCommand { .. }) => return outcome,
+                Step::Request(EngineRequest::RaiseDrop(text) | EngineRequest::RaiseFatal(text)) => {
+                    panic!("lifecycle raised: {text}")
+                }
+                Step::Request(_) => outcome = host.resume(ResumeResult::Completed),
+            }
+        }
+    }
+
+    let outcome = host.init(&facts(false));
+    drive(&mut host, outcome, &entity_text);
+    let outcome = host.spawn(b"aggressor", order, SpawnKind::Ordered, &facts(false));
+    drive(&mut host, outcome, &entity_text);
+    assert!(host.located().is_some(), "spawn located game data");
+    assert!(!host.traps().is_empty(), "spawn dispatched traps");
+    assert_eq!(host.server().seats().len(), 8);
+    // Match frames.
+    for tick in 1..=10 {
+        host.call_game(GameCall::RunFrame {
+            time: 400 + tick * 50,
+        })
+        .expect("match frame");
+    }
+    // In-place restart over the real module.
+    let outcome = host.map_restart(0, &facts(true));
+    drive(&mut host, outcome, &entity_text);
+    assert!(host.located().is_some(), "restart re-located game data");
+    // Map change: spawn again while running.
+    let outcome = host.spawn(b"aggressor", order, SpawnKind::Ordered, &facts(true));
+    drive(&mut host, outcome, &entity_text);
+    assert!(host.located().is_some());
+    // Shutdown frees the seats.
+    let outcome = host.shutdown(b"Server quit", &facts(true));
+    drive(&mut host, outcome, &entity_text);
+    assert!(host.server().seats().is_empty());
+    eprintln!(
+        "dry_run_spawn_real_qvm: {} traps dispatched",
+        host.traps().len()
     );
 }
 

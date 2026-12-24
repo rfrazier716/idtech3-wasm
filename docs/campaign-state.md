@@ -76,13 +76,20 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open design finding: `send_queued`'s engine ask (packet-delay
   queue ownership) is M3.4/M3.11. The `fs_write` opener finding
   closed in the M3.7 scaffold (`fs_open_write` service).
-- Next: **M3.10 fill** (spawn/shutdown/restart
-  sequences; scaffold landed: lifecycle.rs stage
-  tables, request amendments, longjmp audit, AAS
-  checksum resolved as whole-file CM_LoadMap
-  checksum, respawn sv_cheats fact in
-  OrderEffect::Spawn). Transcript fixture attempt
-  in fill, else M3.12 ledger. M3.9b complete: fill plus
+- Next: **M3.11 flip behind flag [F]** (escalate
+  verdict to Ryan; pre-flip baseline dist built from
+  the M3.10 tip at harness/out/pre-flip-dist).
+  M3.10 complete: spawn/shutdown/restart sequences
+  filled, every EngineRequest exercised, real-QVM
+  dry run spawn -> match -> map_restart -> map change
+  -> shutdown passing (10288 traps), adapter default
+  raise verified unreachable (classify set == adapter
+  134 cases), transcript fixture assigned to M3.12
+  corpus ledger (recorder scenario not reproducible
+  in dry run), 627 tests, seams 56. Amendments:
+  JoinMulticast request, PakChecksums names,
+  resume_matches accepts Failed, sv_running alias
+  settled. M3.9b complete: fill plus
   five `[gate]` re-roots (kicks 8->10, kicknum 6->8,
   bannum 6->8, map-orders 8->10, map-restart 8->10;
   volumes preserved; stand-ins and every fault caught;
