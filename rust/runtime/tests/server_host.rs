@@ -23,8 +23,9 @@ struct FakeEngine {
     /// Messages handed to `netchan_transmit`, by seat, in order.
     transmitted: Vec<(usize, Vec<u8>)>,
     /// Scripted `netchan_process` verdicts; each accepted
-    /// packet's payload is the packet itself past a four-byte
-    /// sequence, as the service contract normalizes it.
+    /// packet's payload is the packet itself past the
+    /// four-byte sequence and two-byte qport, as the service
+    /// contract normalizes it.
     process_verdicts: Vec<bool>,
     /// Scripted `netchan_transmit_next_fragment` remains flags.
     fragment_remains: Vec<bool>,
@@ -62,7 +63,7 @@ impl Engine for FakeEngine {
         };
         if accepted {
             message.clear();
-            message.extend_from_slice(packet.get(4..).unwrap_or(&[]));
+            message.extend_from_slice(packet.get(6..).unwrap_or(&[]));
         }
         accepted
     }
@@ -375,6 +376,125 @@ fn dry_run_drop_inside_a_trap() {
     todo!("M3.7: nested call_game from trap dispatch")
 }
 
+fn intake_facts() -> server::IntakeFacts {
+    server::IntakeFacts {
+        now: 10_000,
+        generation: server::Generation {
+            current: 30,
+            restarted: 20,
+        },
+        checksum_feed: 777,
+        pure: false,
+        flood_protect: true,
+        listen: false,
+        game_running: true,
+        drop_illegible: false,
+    }
+}
+
+/// A client packet payload as the netchan service normalizes
+/// it: header longs, then items, compressed framing.
+fn client_message(items: impl FnOnce(&mut netcode::Writer<'_>)) -> Vec<u8> {
+    let mut data = vec![0u8; 4096];
+    let mut writer = netcode::Writer {
+        data: &mut data,
+        framing: netcode::Framing::Compressed,
+        bit: 0,
+        size: 0,
+        overflowed: false,
+    };
+    writer.put(30, 32);
+    writer.put(50, 32);
+    writer.put(0, 32);
+    items(&mut writer);
+    let size = writer.size;
+    data.truncate(size);
+    data
+}
+
+fn command_message(sequence: i32, text: &[u8]) -> Vec<u8> {
+    client_message(|w| {
+        w.put(server::clc::CLIENT_COMMAND as u32, 8);
+        w.put(sequence as u32, 32);
+        w.text(text);
+        w.put(server::clc::EOF as u32, 8);
+    })
+}
+
+fn move_message(times: &[i32]) -> Vec<u8> {
+    let facts = intake_facts();
+    client_message(|w| {
+        w.put(server::clc::MOVE as u32, 8);
+        w.put(times.len() as u32, 8);
+        let key = facts.checksum_feed ^ 50 ^ netcode::command::text_key(b"");
+        let mut old = server::UserCmd::default();
+        for &server_time in times {
+            let cmd = server::UserCmd {
+                server_time,
+                ..server::UserCmd::default()
+            };
+            netcode::command::write(w, key, &old, &cmd);
+            old = cmd;
+        }
+    })
+}
+
+/// A host with seat 1 primed and named, as after a gamestate.
+fn primed_host(script: Vec<GameCall>) -> ServerHost<FakeEngine, FakeGame> {
+    let game = FakeGame {
+        script,
+        ..FakeGame::default()
+    };
+    let mut host = ServerHost::new(FakeEngine::default(), game);
+    host.server_mut().resize(4, 1024);
+    let slot = &mut host.server_mut().seats_mut()[1];
+    slot.state = SeatState::Primed;
+    slot.name = b"Tester".to_vec();
+    slot.occupant = server::SeatOccupant::Client(peer(27960));
+    slot.qport = 1111;
+    host
+}
+
+fn packet_facts<'a>(
+    connect: &'a ConnectFacts<'a>,
+    intake: &'a server::IntakeFacts,
+) -> runtime::server_host::PacketFacts<'a> {
+    runtime::server_host::PacketFacts {
+        clock: server::lobby::Clock {
+            ms: 10_000,
+            server_time: 10_000,
+        },
+        browser: server::Facts {
+            gamename: b"baseoa",
+            protocol: 71,
+            hostname: b"test server",
+            mapname: b"aggressor",
+            private_seats: 0,
+            gametype: 0,
+            pure: 0,
+            needpass: 0,
+            voice: b"",
+            min_ping: 0,
+            max_ping: 0,
+            game: b"",
+        },
+        scores: &[],
+        serverinfo: b"\\sv_hostname\\test server",
+        single_player: false,
+        rcon_password: b"",
+        min_ping: 0.0,
+        max_ping: 0.0,
+        reconnect_limit: 0,
+        protocol: 71,
+        legacy_protocol: 0,
+        from_text: b"127.0.0.1:27960",
+        from_lan: true,
+        authorize: None,
+        connect,
+        intake,
+    }
+}
+
 /// M3.4 acceptance in the dry run, written against the scaffold
 /// signatures: the fill removes `#[ignore]` and writes the
 /// bodies; the assertions sketched in each comment are the
@@ -383,11 +503,76 @@ fn dry_run_drop_inside_a_trap() {
 /// messages are decoded back with the codec and compared by
 /// value, never by invented byte streams.
 #[test]
-#[ignore = "M3.4 fill"]
 fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
-    todo!(
-        "M3.4: getinfo reply framed OOB; seat packet processes and executes; zombie processes only"
-    )
+    let mut host = primed_host(vec![
+        GameCall::ClientBegin { seat: 1 },
+        GameCall::ClientThink { seat: 1 },
+    ]);
+    let connect = connect_facts(b"127.0.0.1:27960");
+    let intake = intake_facts();
+    let facts = packet_facts(&connect, &intake);
+    let mut draw = || 4242;
+
+    // A connectionless getinfo is answered out-of-band:
+    // four 0xff bytes, then the infoResponse text, and the
+    // SV packet line is the console's.
+    let mut packet = vec![0xff, 0xff, 0xff, 0xff];
+    packet.extend_from_slice(b"getinfo abc");
+    let outcome = host
+        .packet_event(peer(27960), &packet, &facts, &mut draw)
+        .expect("getinfo");
+    assert_eq!(outcome.step, Step::Done);
+    assert_eq!(host.engine().sent.len(), 1);
+    let (to, payload) = &host.engine().sent[0];
+    assert_eq!(to.port, 27960);
+    assert_eq!(&payload[..4], &[0xff, 0xff, 0xff, 0xff]);
+    assert!(
+        payload[4..].starts_with(
+            b"infoResponse
+"
+        ),
+        "{:?}",
+        String::from_utf8_lossy(payload)
+    );
+    assert!(outcome.console.iter().any(|line| line.developer
+        && line.text
+            == b"SV packet 127.0.0.1:27960 : getinfo
+"));
+
+    // Seat traffic: the fake channel strips the sequence
+    // and qport and accepts; the primed seat enters on its
+    // first move and thinks with the due one, and the last
+    // packet time is stamped.
+    let mut packet = vec![1, 0, 0, 0, 0x57, 0x04]; // sequence, qport 1111
+    packet.extend_from_slice(&move_message(&[100, 150]));
+    let outcome = host
+        .packet_event(peer(27960), &packet, &facts, &mut draw)
+        .expect("seat packet");
+    assert_eq!(outcome.step, Step::Done);
+    assert_eq!(host.server().seats()[1].state, SeatState::Active);
+    assert_eq!(host.server().seats()[1].timing.last_packet_at, 10_000);
+    assert!(host.game().script.is_empty(), "{:?}", host.game().calls);
+
+    // A zombie seat processes only: the channel still sees
+    // the packet, nothing executes, no game call, and the
+    // last packet time is not stamped.
+    host.server_mut().seats_mut()[1].state = SeatState::Zombie;
+    host.server_mut().seats_mut()[1].timing.last_packet_at = 5;
+    let outcome = host
+        .packet_event(peer(27960), &packet, &facts, &mut draw)
+        .expect("zombie packet");
+    assert_eq!(outcome.step, Step::Done);
+    assert_eq!(host.server().seats()[1].timing.last_packet_at, 5);
+    assert_eq!(host.game().calls.len(), 2);
+
+    // A packet the channel refuses executes nothing.
+    host.server_mut().seats_mut()[1].state = SeatState::Active;
+    host.engine_mut().process_verdicts = vec![false];
+    let outcome = host
+        .packet_event(peer(27960), &packet, &facts, &mut draw)
+        .expect("refused packet");
+    assert_eq!(outcome.step, Step::Done);
+    assert_eq!(host.game().calls.len(), 2);
 }
 
 #[test]
@@ -422,27 +607,108 @@ fn dry_run_gamestate_transmits_and_primes_the_seat() {
 }
 
 #[test]
-#[ignore = "M3.4 fill"]
 fn dry_run_moves_enter_the_world_and_think_in_order() {
-    todo!("M3.4: primed seat enters on first move, ClientBegin then ClientThink per due move")
+    let mut host = primed_host(vec![
+        GameCall::ClientBegin { seat: 1 },
+        GameCall::ClientThink { seat: 1 },
+        GameCall::ClientThink { seat: 1 },
+    ]);
+    let connect = connect_facts(b"127.0.0.1:27960");
+    let intake = intake_facts();
+    // First move enters (ClientBegin), the due moves think
+    // oldest first; the entering move does not think.
+    let outcome = host
+        .execute_client_message(1, &move_message(&[100, 150, 200]), &intake, &connect)
+        .expect("moves");
+    assert_eq!(outcome.seat, Some(1));
+    assert_eq!(host.server().seats()[1].state, SeatState::Active);
+    assert_eq!(host.server().seats()[1].last_usercmd.server_time, 200);
+    // Entering the world resets the delta base, as
+    // SV_ClientEnterWorld does.
+    assert_eq!(host.server().seats()[1].snapshot.delta_message, -1);
+    assert!(host.game().script.is_empty(), "{:?}", host.game().calls);
+    assert!(outcome.console.iter().any(|line| line.developer
+        && line.text
+            == b"Going from CS_PRIMED to CS_ACTIVE for Tester
+"));
 }
 
 #[test]
-#[ignore = "M3.4 fill"]
 fn dry_run_userinfo_command_updates_seat_and_tells_game() {
-    todo!("M3.4: userinfo ucmd rereads settings and calls ClientUserinfoChanged")
+    let mut host = primed_host(vec![GameCall::ClientUserinfoChanged { seat: 1 }]);
+    let connect = connect_facts(b"127.0.0.1:27960");
+    let intake = intake_facts();
+    let outcome = host
+        .execute_client_message(
+            1,
+            &command_message(1, b"userinfo \"\\name\\Renamed\\rate\\25000\""),
+            &intake,
+            &connect,
+        )
+        .expect("userinfo");
+    assert_eq!(outcome.seat, Some(1));
+    assert_eq!(host.server().seats()[1].name, b"Renamed");
+    assert_eq!(host.server().seats()[1].reliable.last_client_command, 1);
+    assert!(host.game().script.is_empty(), "{:?}", host.game().calls);
+    assert!(outcome.console.iter().any(|line| {
+        line.developer
+            && line
+                .text
+                .starts_with(b"clientCommand: Tester : 1 : userinfo ")
+    }));
 }
 
 #[test]
-#[ignore = "M3.4 fill"]
 fn dry_run_disconnect_command_drops_the_seat() {
-    todo!("M3.4: disconnect ucmd drops with reason disconnected; packet ends at zombie")
+    let mut host = primed_host(vec![GameCall::ClientDisconnect { seat: 1 }]);
+    let connect = connect_facts(b"127.0.0.1:27960");
+    let intake = intake_facts();
+    // A move after the disconnect in the same packet is not
+    // read: the packet ends at the zombie.
+    let message = client_message(|w| {
+        w.put(server::clc::CLIENT_COMMAND as u32, 8);
+        w.put(1, 32);
+        w.text(b"disconnect");
+        w.put(server::clc::MOVE as u32, 8);
+        w.put(1, 8);
+    });
+    let outcome = host
+        .execute_client_message(1, &message, &intake, &connect)
+        .expect("disconnect");
+    assert_eq!(outcome.seat, Some(1));
+    assert_eq!(host.server().seats()[1].state, SeatState::Zombie);
+    assert_eq!(host.server().seats()[1].reliable.last_client_command, 1);
+    assert!(host.game().script.is_empty(), "{:?}", host.game().calls);
 }
 
 #[test]
-#[ignore = "M3.4 fill"]
 fn dry_run_unknown_command_reaches_game_only_when_heeded() {
-    todo!("M3.4: unknown command calls ClientCommand with argv set; flood-unheeded is ignored")
+    let mut host = primed_host(vec![GameCall::ClientCommand { seat: 1 }]);
+    host.server_mut().seats_mut()[1].state = SeatState::Active;
+    let connect = connect_facts(b"127.0.0.1:27960");
+    let intake = intake_facts();
+    // Heeded: the game is consulted with the tokenized,
+    // sanitized argv set.
+    let outcome = host
+        .execute_client_message(1, &command_message(1, b"say hello;drop"), &intake, &connect)
+        .expect("unknown heeded");
+    assert_eq!(outcome.seat, Some(1));
+    assert_eq!(
+        host.command_argv(),
+        [b"say".to_vec(), b"hello drop".to_vec()]
+    );
+    assert!(host.game().script.is_empty(), "{:?}", host.game().calls);
+    // Inside the flood second the next unknown command is
+    // unheeded: ignored with its developer line, no game
+    // call.
+    let outcome = host
+        .execute_client_message(1, &command_message(2, b"say again"), &intake, &connect)
+        .expect("unknown unheeded");
+    assert_eq!(host.game().calls.len(), 1);
+    assert!(outcome.console.iter().any(|line| line.developer
+        && line.text
+            == b"client text ignored for Tester: say
+"));
 }
 
 #[test]

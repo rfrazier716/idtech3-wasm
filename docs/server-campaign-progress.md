@@ -2075,3 +2075,149 @@ place as C mutates `msg_t`; no public C-shaped API.
 
 **Seams:** 56 -> 56. **Next:** M3.4 fill commit 2 [E]
 message and move intake.
+
+### M3.4 fill commit 2: message and move intake (2026-12-24)
+
+Base `91cd36e` (M3.4 fill commit 1, arbiter approved).
+Message and move intake half; M3.4 is complete. No product,
+C, binder, or gate files touched.
+
+**Domain** (`rust/server/src/wire.rs`).
+`begin_client_message` records `messageAcknowledge` before
+judging, never reads or records the reliable acknowledgement
+past a negative message acknowledgement, forces it to the
+sequence on the out-of-window path, and settles through
+`intake::Packet`: illegible ignored or dropped
+(`DEBUG: illegible client message`, `drop_illegible`), late
+pre-restart and dropped-gamestate developer lines byte-exact,
+stale silent, current clearing `oldServerTime` with its line
+only from the current generation. `next_client_item` reads
+reliable commands first (seen skipped inside the step with
+no line, as the product arm returns before printing; lost
+drops with `clientCommand:` and `Client %s lost %i
+clientCommands` lines and the reported count; flood through
+`intake::Commands`, every run command restarting the second)
+then the moves: delta base recorded before the count is
+judged, unbelievable counts warned (`cmdCount < 1` /
+`cmdCount > MAX_PACKET_USERCMDS`) and run nothing, key =
+checksum feed XOR message acknowledgement XOR acked command
+`text_key`, delta decode through `netcode::command::read`,
+`MessageAcked` named whatever the pure gate says, gate and
+due mask through the moves module (resend with its developer
+line, ignore, enter-then-drop, idle clearing the delta base,
+run oldest first with the entering move counting as run).
+Bad bytes, voip included without `USE_VOIP`, warn
+`WARNING: bad command byte for client %i` and end the
+packet; EOF and an exhausted packet end silently; a zombie
+seat ends it. `finish_client_command` records sequence and
+text (cut at 1023) after execution. `note_think` records
+the last usercmd unconditionally and names
+`UsercmdObserved`. Command text reads as `MSG_ReadString`:
+portable bytes, 1023 kept, the crossing byte consumed.
+
+**Host** (`server_host/mod.rs`). `packet_event` builds the
+lobby seat views per datagram (`SV_LobbyFacts` shape:
+occupancy, peer, qport, sitter with scores), prints the
+lobby lines first, then performs the act in C's order:
+reply payloads framed out-of-band, connect through
+`connect_client`, rcon as `RunCommand` under a packet
+redirect, authorize through `ask_authority`, game traffic
+taking the translated port, `Engine::netchan_process`, the
+legacy decode, zombie processing only, last-packet stamp,
+then `execute_client_message`. `Reply` effects now frame
+through the same `send_oob` (four 0xff bytes, then the
+text); every OOB send in the host goes through it.
+`execute_client_message` orchestrates head and items in
+packet order: drops, gamestate resends through the wrapper,
+the `clientCommand:` developer line for each running
+command, recording after execution even when the command
+zombied the seat, moves entering before the drop or the
+thinks, each think recorded then consulted while active.
+`execute_client_command` tokenizes, runs `userinfo` and
+`disconnect` here, routes the rest of the ucmds table to
+`execute_ucmd` (M3.5 `todo!()`), and passes unknown
+commands to the game only when heeded, the game is running,
+and the seat is primed or active, argv sanitized and set in
+`command_argv` first; unheeded unknowns print
+`client text ignored for %s: %s`. `ask_authority` sends the
+`getIpAuthorize` ask out-of-band with its developer line,
+or marks the entry answered at server time
+(`authorize_unreached`, the `challenge_answered` path) with
+C's unresolved or timed-out line. Every transmit still goes
+through the M3.4 wrapper; no bypass was created for
+M3.5/M3.6 to inherit, and campaign-state now names that
+rule for both slices.
+
+**Defect flagged (scaffold signature).** `ask_authority`
+takes `Pending` and `PacketFacts` but no sender peer, so it
+cannot address the fallback `challengeResponse` C sends to
+`from` (sv_client.c:134), and `PacketFacts` carries only
+the sender's spelling. Behavior is exact end to end:
+`ask_authority` marks the entry answered and prints, and
+`packet_event`, which holds `from`, sends the response
+after it in C's order (mark, then send). Proposed amendment
+for the arbiter: add `from: Peer` to `ask_authority` and
+move the send inside it; the fallback judgment is currently
+spelled in both places. No signature was improvised.
+
+**Decisions not pre-made, flagged.** (1) The authorize
+server's address arrives resolved in the facts; C resolves
+`authorize.quake3arena.com` once, caches it, and prints the
+resolution (sv_client.c:104). The host has no resolver
+service, so the caller owns resolving and caching and
+`None` is C's still-`NA_BAD` after a failed resolve; the
+`Resolving ...` and resolved lines are the caller's to
+print at M3.11 wiring. (2) Entering through intake passes
+`hides_server_info: false`: the flag is the guest entity's
+`SVF_NOSERVERINFO` and no guest view exists until M3.7, so
+configstring resend on enter includes server info until
+then. (3) On the debug illegible path the reliable
+acknowledgement is forced to the sequence in the domain
+before the host drops, where C forces it after
+`SV_DropClient` returns (sv_client.c:2462); the zombie's
+kept acknowledgement differs by the drop's own posts, and
+nothing reads it. (4) An exhausted packet ends silently
+where C's -1 byte falls to the bad-byte warning only when
+it is not EOF; the codec's end is the packet's end, and the
+scaffold's `ItemStep::End` names exhaustion as ending.
+(5) The dry-run fake channel now strips sequence and qport
+(six bytes) before the payload, as the service contract
+normalizes payload-after-header; it stripped four before,
+which no test had exercised.
+
+**Tests.** 13 un-ignored and passing: 8 wire (illegible
+drop vs ignore with acknowledgement recording, stale and
+late gamestate with resend and acknowledgement clearing,
+seen/lost/flood command judgment with both lines, move
+count warnings, pure gate resend/drop/ignore/idle, due
+moves with entering counting as run and the acked-text key,
+bad byte including voip, reconnect past bot seats silent)
+and 5 dry-run (packet event: getinfo OOB-framed, seat
+traffic entering and thinking, zombie processes only,
+refused packet executes nothing; moves enter and think in
+order; userinfo updates and tells the game; disconnect
+drops and ends the packet at the zombie; unknown command
+reaches the game only when heeded, argv sanitized).
+Remaining ignored: 4, all M3.5+ placeholders by name:
+`dry_run_sector_counts` (M3.7), `dry_run_six_hundred_frames`
+(M3.6), `dry_run_real_qvm` (M3.7), `dry_run_drop_inside_a_trap`
+(M3.7). No M3.4 `todo!()` remains; the M3.5 ucmd `todo!()`
+and the `send_queued` M3.4/M3.11 named decision stay.
+
+**Checks run.** `(cd rust && cargo test)`: 542 pass, 0
+fail, 4 ignored (529/17 at commit 1; the 13 un-ignored are
+the delta). `cargo clippy -p idt3-server -p idt3-runtime
+--all-targets`: clean. `cargo fmt --check`: clean.
+`check-rust-guardrails.py source`: ok.
+`check-review-triggers.py --range 91cd36e` (sv_client.c,
+sv_main.c, sv_net_chan.c): 1 finding, explained: the four
+host names matching C (`packet_event`,
+`execute_client_message`, `execute_client_command`,
+`ask_authority`) are the architecture-fixed host entries
+named for the call sites they replace; the domain crate
+matches 0 of 4. `./tools/sanity.py` full: clean, 10 of 10.
+`rg -c "7.1 Server host" binder/seams.toml`: 56, unchanged.
+
+**Seams:** 56 -> 56. **Next:** M3.5 scaffold [E] client
+commands (downloads, purity, ucmds table), after arbiter
+approval of M3.4.

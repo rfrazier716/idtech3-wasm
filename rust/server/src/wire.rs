@@ -6,10 +6,9 @@
 //! `SV_AddServerCommand`), and the gamestate message
 //! (`SV_SendClientGameState`).
 //!
-//! Signatures are binding. The netchan wrapper, reliable posting,
-//! and gamestate half is filled (M3.4 commit 1); message and move
-//! intake bodies are `todo!()` naming M3.4 commit 2, and their
-//! acceptance tests stay ignored until then.
+//! Signatures are binding. Filled by M3.4: the netchan wrapper,
+//! reliable posting, and gamestate (commit 1), and message and
+//! move intake (commit 2).
 //!
 //! Ownership, decided here:
 //!
@@ -42,7 +41,7 @@ use abi::{DEFAULT_ENTITY_CAPACITY, EntityNum, UserCmd};
 use netcode::{Framing, Reader, Writer, entity};
 
 use crate::bulletin::{Reader as BulletinReader, Standing};
-use crate::intake::Generation;
+use crate::intake::{Arrival, Commands, Generation, Guard, Packet, Verdict};
 use crate::lobby::Line;
 use crate::outbox::{Posted, Stream};
 use crate::server::{SeatEffect, SeatState, Server};
@@ -878,8 +877,94 @@ impl Server {
         message: &[u8],
         facts: &IntakeFacts,
     ) -> MessageStep {
-        let _ = (seat, message, facts);
-        todo!("M3.4: SV_ExecuteClientMessage head")
+        let mut reader = MessageCursor::default().reader(message);
+        // `MSG_ReadLong` past the end reads -1 (msg.c).
+        let server_id = reader.long().unwrap_or(-1);
+        let message_ack = reader.long().unwrap_or(-1);
+        // Recorded before any judgment, as C records it
+        // (sv_client.c:2439), even on the paths that drop the
+        // packet unread.
+        self.seats_mut()[seat].snapshot.message_acknowledge = message_ack;
+        // A negative message acknowledgement never reads the
+        // reliable one (the product arm substitutes 0 and does
+        // not record it, sv_client.c:2504).
+        let reliable_ack = if message_ack < 0 {
+            0
+        } else {
+            let ack = reader.long().unwrap_or(-1);
+            self.seats_mut()[seat].reliable.acknowledge = ack;
+            ack
+        };
+        let slot = &self.seats()[seat];
+        let verdict = Packet {
+            server_id,
+            message_ack,
+            reliable_ack,
+            reliable_sent: slot.reliable.sequence,
+            downloading: slot.download.open,
+            last_command: &slot.reliable.last_client_command_text,
+            active: slot.state == SeatState::Active,
+            gamestate_message: slot.reliable.gamestate_message,
+            awaiting_gamestate_ack: slot.timing.old_server_time != 0,
+        }
+        .judge(facts.generation);
+        let name = slot.name.clone();
+        match verdict {
+            Verdict::BadMessageAck | Verdict::BadReliableAck => {
+                if matches!(verdict, Verdict::BadReliableAck) {
+                    // Taken to have acknowledged everything, so
+                    // the resend loop cannot run away
+                    // (sv_client.c:2462). C sets this after the
+                    // debug drop returns; the drop rewinds the
+                    // sequence to the acknowledgement it finds,
+                    // so the host drops first and this value is
+                    // what the seat keeps either way.
+                    let sequence = self.seats()[seat].reliable.sequence;
+                    self.seats_mut()[seat].reliable.acknowledge = sequence;
+                }
+                if facts.drop_illegible {
+                    MessageStep::Drop {
+                        reason: b"DEBUG: illegible client message".to_vec(),
+                        effects: Vec::new(),
+                    }
+                } else {
+                    MessageStep::Ignored {
+                        effects: Vec::new(),
+                    }
+                }
+            }
+            Verdict::Late => MessageStep::Ignored {
+                effects: alloc::vec![console(
+                    true,
+                    joined(&[
+                        &name,
+                        b" : ignoring pre map_restart / outdated client message\n",
+                    ]),
+                )],
+            },
+            Verdict::Resend => MessageStep::ResendGamestate {
+                effects: alloc::vec![console(
+                    true,
+                    joined(&[&name, b" : dropped gamestate, resending\n"]),
+                )],
+            },
+            Verdict::Stale => MessageStep::Ignored {
+                effects: Vec::new(),
+            },
+            Verdict::Current { gamestate_acked } => {
+                let mut effects = Vec::new();
+                if gamestate_acked {
+                    self.seats_mut()[seat].timing.old_server_time = 0;
+                    effects.push(console(
+                        true,
+                        joined(&[&name, b" acknowledged gamestate\n"]),
+                    ));
+                }
+                let mut cursor = MessageCursor::default();
+                cursor.keep(&reader);
+                MessageStep::Read { cursor, effects }
+            }
+        }
     }
 
     /// Reads the next item of a client packet from `cursor`:
@@ -897,8 +982,230 @@ impl Server {
         cursor: &mut MessageCursor,
         facts: &IntakeFacts,
     ) -> ItemStep {
-        let _ = (seat, message, cursor, facts);
-        todo!("M3.4: SV_ClientCommand and SV_UserMove")
+        // A zombie seat ends the packet: the disconnect
+        // command's aftermath (sv_client.c:2562). The host
+        // stops calling then; this keeps the step total.
+        if self.seats()[seat].state == SeatState::Zombie {
+            return ItemStep::End {
+                effects: Vec::new(),
+            };
+        }
+        let mut reader = cursor.reader(message);
+        loop {
+            // `MSG_ReadByte` past the end reads -1, which C's
+            // loop treats as neither EOF nor a command and
+            // falls through to the bad-byte warning only when
+            // it is not EOF; an exhausted packet here is the
+            // codec's end, and the packet simply ends.
+            let Some(byte) = reader.byte() else {
+                cursor.keep(&reader);
+                return ItemStep::End {
+                    effects: Vec::new(),
+                };
+            };
+            match i32::from(byte) {
+                clc::EOF => {
+                    cursor.keep(&reader);
+                    return ItemStep::End {
+                        effects: Vec::new(),
+                    };
+                }
+                clc::CLIENT_COMMAND => {
+                    let sequence = reader.long().unwrap_or(-1);
+                    let text = read_string(&mut reader);
+                    let slot = &self.seats()[seat];
+                    let mut commands = Commands {
+                        last_run: slot.reliable.last_client_command,
+                        quiet_until: slot.reliable.next_at,
+                    };
+                    let arrival = commands.arrive(
+                        sequence,
+                        facts.now,
+                        Guard {
+                            listen: facts.listen,
+                            active: slot.state >= SeatState::Active,
+                            enabled: facts.flood_protect,
+                        },
+                    );
+                    match arrival {
+                        // Already run: skipped inside the step,
+                        // no developer line (the product arm
+                        // returns before printing,
+                        // sv_client.c:2056).
+                        Arrival::Seen => continue,
+                        Arrival::Lost { reported } => {
+                            cursor.keep(&reader);
+                            let name = self.seats()[seat].name.clone();
+                            return ItemStep::Drop {
+                                reason: b"Lost reliable commands".to_vec(),
+                                effects: alloc::vec![
+                                    console(
+                                        true,
+                                        joined(&[
+                                            b"clientCommand: ",
+                                            &name,
+                                            b" : ",
+                                            itoa(sequence).as_slice(),
+                                            b" : ",
+                                            &text,
+                                            b"\n",
+                                        ]),
+                                    ),
+                                    console(
+                                        false,
+                                        joined(&[
+                                            b"Client ",
+                                            &name,
+                                            b" lost ",
+                                            itoa(reported).as_slice(),
+                                            b" clientCommands\n",
+                                        ]),
+                                    ),
+                                ],
+                            };
+                        }
+                        Arrival::Run { heeded } => {
+                            // Every run command restarts the
+                            // flood second, heeded or not
+                            // (sv_client.c:2062); the sequence
+                            // and text record only after
+                            // execution, in
+                            // `finish_client_command`.
+                            self.seats_mut()[seat].reliable.next_at = commands.quiet_until;
+                            cursor.keep(&reader);
+                            return ItemStep::Command(CommandItem {
+                                sequence,
+                                text,
+                                heeded,
+                            });
+                        }
+                    }
+                }
+                clc::MOVE | clc::MOVE_NO_DELTA => {
+                    let step = self.read_moves(seat, &mut reader, byte as i32 == clc::MOVE, facts);
+                    cursor.keep(&reader);
+                    return ItemStep::Moves(step);
+                }
+                // Voip bytes included: without `USE_VOIP` they
+                // are not skipped, and the warning is the whole
+                // answer (sv_client.c:2571).
+                _ => {
+                    cursor.keep(&reader);
+                    return ItemStep::BadByte {
+                        effects: alloc::vec![console(
+                            false,
+                            joined(&[
+                                b"WARNING: bad command byte for client ",
+                                itoa(seat as i32).as_slice(),
+                                b"\n",
+                            ]),
+                        )],
+                    };
+                }
+            }
+        }
+    }
+
+    /// The moves half of a packet (`SV_UserMove`,
+    /// sv_client.c:2208): delta base recorded, count judged,
+    /// moves delta-decoded under the key, frame
+    /// acknowledgement named, then the pure gate and the due
+    /// mask through the moves module.
+    fn read_moves(
+        &mut self,
+        seat: usize,
+        reader: &mut Reader<'_>,
+        delta: bool,
+        facts: &IntakeFacts,
+    ) -> MoveStep {
+        let message_ack = self.seats()[seat].snapshot.message_acknowledge;
+        self.seats_mut()[seat].snapshot.delta_message = if delta { message_ack } else { -1 };
+        // `MSG_ReadByte` past the end reads -1: not believable,
+        // warned as `cmdCount < 1`.
+        let count = reader.byte().map(i32::from).unwrap_or(-1);
+        if !crate::moves::count_is_believable(count) {
+            return MoveStep::Ignore {
+                effects: alloc::vec![console(
+                    false,
+                    if count < 1 {
+                        b"cmdCount < 1\n".to_vec()
+                    } else {
+                        b"cmdCount > MAX_PACKET_USERCMDS\n".to_vec()
+                    },
+                )],
+            };
+        }
+        let acknowledge = self.seats()[seat].reliable.acknowledge;
+        let key = facts.checksum_feed
+            ^ message_ack
+            ^ netcode::command::text_key(self.outbox().read(seat, acknowledge));
+        let mut cmds = Vec::with_capacity(count as usize);
+        let mut old = UserCmd::default();
+        for _ in 0..count {
+            let cmd = netcode::command::read(reader, key, &old);
+            cmds.push(cmd);
+            old = cmd;
+        }
+        // The frame acknowledgement is recorded whatever the
+        // gate says (sv_client.c:2248).
+        let acked = SeatEffect::MessageAcked {
+            seat,
+            message: message_ack,
+            now: facts.now,
+        };
+        let slot = &self.seats()[seat];
+        let gate = crate::moves::Standing {
+            pure_server: facts.pure,
+            authentic: slot.purity.authentic != 0,
+            sent_checksums: slot.purity.got_cp,
+            active: slot.state == SeatState::Active,
+            primed: slot.state == SeatState::Primed,
+        }
+        .gate();
+        match gate {
+            crate::moves::Gate::Resend => MoveStep::ResendGamestate {
+                effects: alloc::vec![
+                    acked,
+                    console(
+                        true,
+                        joined(&[
+                            &slot.name.clone(),
+                            b": didn't get cp command, resending gamestate\n",
+                        ]),
+                    ),
+                ],
+            },
+            crate::moves::Gate::Ignore => MoveStep::Ignore {
+                effects: alloc::vec![acked],
+            },
+            crate::moves::Gate::Drop { enter } => MoveStep::Drop {
+                enter: enter.then(|| cmds[0]),
+                reason: b"Cannot validate pure client!".to_vec(),
+                effects: alloc::vec![acked],
+            },
+            crate::moves::Gate::Idle => {
+                self.seats_mut()[seat].snapshot.delta_message = -1;
+                MoveStep::Idle {
+                    effects: alloc::vec![acked],
+                }
+            }
+            crate::moves::Gate::Run { enter } => {
+                let times: Vec<i32> = cmds.iter().map(|cmd| cmd.server_time).collect();
+                let due =
+                    crate::moves::due(&times, self.seats()[seat].last_usercmd.server_time, enter);
+                let think = cmds
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| due & (1 << i) != 0)
+                    .map(|(_, cmd)| *cmd)
+                    .collect();
+                MoveStep::Run {
+                    enter: enter.then(|| cmds[0]),
+                    think,
+                    effects: alloc::vec![acked],
+                }
+            }
+        }
     }
 
     /// Records a reliable client command as run, after the
@@ -906,8 +1213,11 @@ impl Server {
     /// C's `Com_sprintf` into `lastClientCommandString` cuts
     /// it.
     pub fn finish_client_command(&mut self, seat: usize, sequence: i32, text: &[u8]) {
-        let _ = (seat, sequence, text);
-        todo!("M3.4: lastClientCommand recording")
+        let slot = &mut self.seats_mut()[seat];
+        slot.reliable.last_client_command = sequence;
+        // `Com_sprintf` into `lastClientCommandString`
+        // (`MAX_STRING_CHARS`, server.h:153).
+        slot.reliable.last_client_command_text = text[..text.len().min(1023)].to_vec();
     }
 
     /// Records a move as the seat's last usercmd before the
@@ -916,9 +1226,46 @@ impl Server {
     /// active, and the harness usercmd observer is named in
     /// effects for the host to feed.
     pub fn note_think(&mut self, seat: usize, cmd: UserCmd) -> Vec<SeatEffect> {
-        let _ = (seat, cmd);
-        todo!("M3.4: SV_ClientThink recording")
+        // The observer is named before the recording, as C
+        // calls `Harness_MatchUsercmd` first
+        // (sv_client.c:2085); the recording itself is
+        // unconditional, the game call is the host's state
+        // check.
+        self.seats_mut()[seat].last_usercmd = cmd;
+        alloc::vec![SeatEffect::UsercmdObserved { seat, cmd }]
     }
+}
+
+/// One console line as an effect.
+fn console(developer: bool, text: Vec<u8>) -> SeatEffect {
+    SeatEffect::Console(Line { developer, text })
+}
+
+/// A decimal integer as bytes, as `%i` prints it.
+fn itoa(value: i32) -> Vec<u8> {
+    alloc::format!("{value}").into_bytes()
+}
+
+/// `MSG_ReadString` (msg.c:447): portable bytes to the
+/// terminator or the message end, cut at 1023 kept; the
+/// byte that crosses the cut is consumed and
+/// the rest of the string is left unread, as C leaves it.
+fn read_string(reader: &mut Reader<'_>) -> Vec<u8> {
+    let mut text = Vec::new();
+    while let Some(byte) = reader.byte() {
+        if byte == 0 {
+            break;
+        }
+        if text.len() >= 1023 {
+            break;
+        }
+        text.push(if byte > 127 || byte == b'%' {
+            b'.'
+        } else {
+            byte
+        });
+    }
+    text
 }
 
 /// One pending-list line, `cmd %5d: %s\n` (sv_main.c:216).
@@ -1369,53 +1716,509 @@ mod wire_tests {
         );
     }
 
-    // M3.4 commit 2 acceptance (message and move intake):
-    // ignored until that fill; names state the behavior.
+    // M3.4 commit 2 acceptance (message and move intake).
+    // Packets are composed with the netcode codec as a client
+    // composes them; assertions are on the judged steps,
+    // recorded state, and byte-exact console lines.
+
+    fn intake_facts() -> IntakeFacts {
+        IntakeFacts {
+            now: 10_000,
+            generation: Generation {
+                current: 30,
+                restarted: 20,
+            },
+            checksum_feed: 777,
+            pure: false,
+            flood_protect: true,
+            listen: false,
+            game_running: true,
+            drop_illegible: false,
+        }
+    }
+
+    /// A client packet: the three header longs, then whatever
+    /// `items` writes, compressed framing throughout.
+    fn client_packet(
+        server_id: i32,
+        message_ack: i32,
+        reliable_ack: i32,
+        items: impl FnOnce(&mut Writer<'_>),
+    ) -> Vec<u8> {
+        let mut data = alloc::vec![0u8; 4096];
+        let mut writer = Writer {
+            data: &mut data,
+            framing: Framing::Compressed,
+            bit: 0,
+            size: 0,
+            overflowed: false,
+        };
+        writer.put(server_id as u32, 32);
+        writer.put(message_ack as u32, 32);
+        writer.put(reliable_ack as u32, 32);
+        items(&mut writer);
+        let size = writer.size;
+        data.truncate(size);
+        data
+    }
+
+    fn command_item(writer: &mut Writer<'_>, sequence: i32, text: &[u8]) {
+        writer.put(clc::CLIENT_COMMAND as u32, 8);
+        writer.put(sequence as u32, 32);
+        writer.text(text);
+    }
+
+    /// Moves as a client writes them: delta key from the
+    /// facts and acknowledgements the seat will record, delta
+    /// chained from the null command.
+    fn move_items(
+        writer: &mut Writer<'_>,
+        facts: &IntakeFacts,
+        message_ack: i32,
+        acked_text: &[u8],
+        cmds: &[UserCmd],
+    ) {
+        writer.put(clc::MOVE as u32, 8);
+        writer.put(cmds.len() as u32, 8);
+        let key = facts.checksum_feed ^ message_ack ^ netcode::command::text_key(acked_text);
+        let mut old = UserCmd::default();
+        for cmd in cmds {
+            netcode::command::write(writer, key, &old, cmd);
+            old = *cmd;
+        }
+    }
+
+    fn cmd_at(server_time: i32) -> UserCmd {
+        UserCmd {
+            server_time,
+            ..UserCmd::default()
+        }
+    }
+
+    fn begin(server: &mut Server, packet: &[u8], facts: &IntakeFacts) -> MessageCursor {
+        match server.begin_client_message(1, packet, facts) {
+            MessageStep::Read { cursor, .. } => cursor,
+            other => panic!("packet reads on: {other:?}"),
+        }
+    }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn illegible_acknowledgements_drop_or_ignore_the_packet() {
-        todo!("M3.4: negative messageAck and out-of-window reliableAck, debug drop vs ignore")
+        let facts = intake_facts();
+        // Negative messageAck: ignored in release, the
+        // reliable acknowledgement untouched; dropped in a
+        // debug build with C's reason.
+        let packet = client_packet(30, -1, 5, |_| {});
+        let mut server = seat_server(false);
+        server.seats_mut()[1].reliable.acknowledge = 3;
+        assert_eq!(
+            server.begin_client_message(1, &packet, &facts),
+            MessageStep::Ignored { effects: vec![] }
+        );
+        assert_eq!(server.seats()[1].snapshot.message_acknowledge, -1);
+        assert_eq!(server.seats()[1].reliable.acknowledge, 3);
+        let debug = IntakeFacts {
+            drop_illegible: true,
+            ..facts
+        };
+        assert_eq!(
+            server.begin_client_message(1, &packet, &debug),
+            MessageStep::Drop {
+                reason: b"DEBUG: illegible client message".to_vec(),
+                effects: vec![],
+            }
+        );
+        // Out-of-window reliableAck, ahead and a whole window
+        // behind: ignored, acknowledgement forced to the
+        // sequence.
+        for ack in [101, 36] {
+            let mut server = seat_server(false);
+            server.seats_mut()[1].reliable.sequence = 100;
+            let packet = client_packet(30, 50, ack, |_| {});
+            assert_eq!(
+                server.begin_client_message(1, &packet, &facts),
+                MessageStep::Ignored { effects: vec![] }
+            );
+            assert_eq!(server.seats()[1].reliable.acknowledge, 100);
+            assert_eq!(server.seats()[1].snapshot.message_acknowledge, 50);
+        }
+        // In-window edge reads on.
+        let mut server = seat_server(false);
+        server.seats_mut()[1].reliable.sequence = 100;
+        let packet = client_packet(30, 50, 37, |w| w.put(clc::EOF as u32, 8));
+        assert!(matches!(
+            server.begin_client_message(1, &packet, &facts),
+            MessageStep::Read { .. }
+        ));
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn stale_gamestate_packet_resends_gamestate() {
-        todo!("M3.4: other serverId, not active, ack past gamestate message resends")
+        let facts = intake_facts();
+        // Another generation, not active, acknowledged past
+        // the gamestate message: resend, with the developer
+        // line.
+        let mut server = seat_server(false);
+        server.seats_mut()[1].reliable.gamestate_message = 40;
+        let packet = client_packet(5, 41, 0, |_| {});
+        assert_eq!(
+            server.begin_client_message(1, &packet, &facts),
+            MessageStep::ResendGamestate {
+                effects: vec![console(
+                    true,
+                    b"Tester : dropped gamestate, resending\n".to_vec(),
+                )],
+            }
+        );
+        // Not yet past it: stale, silent.
+        let packet = client_packet(5, 40, 0, |_| {});
+        assert_eq!(
+            server.begin_client_message(1, &packet, &facts),
+            MessageStep::Ignored { effects: vec![] }
+        );
+        // Active: stale even past it.
+        server.seats_mut()[1].state = SeatState::Active;
+        let packet = client_packet(5, 41, 0, |_| {});
+        assert_eq!(
+            server.begin_client_message(1, &packet, &facts),
+            MessageStep::Ignored { effects: vec![] }
+        );
+        // Between the restart and now: late, with its line,
+        // and late wins over resend.
+        server.seats_mut()[1].state = SeatState::Primed;
+        let packet = client_packet(25, 41, 0, |_| {});
+        assert_eq!(
+            server.begin_client_message(1, &packet, &facts),
+            MessageStep::Ignored {
+                effects: vec![console(
+                    true,
+                    b"Tester : ignoring pre map_restart / outdated client message\n".to_vec(),
+                )],
+            }
+        );
+        // Downloading reads on in any generation; the
+        // gamestate acknowledgement clears old server time
+        // only from the current one.
+        server.seats_mut()[1].download.open = true;
+        server.seats_mut()[1].timing.old_server_time = 9000;
+        let packet = client_packet(5, 41, 0, |w| w.put(clc::EOF as u32, 8));
+        assert!(matches!(
+            server.begin_client_message(1, &packet, &facts),
+            MessageStep::Read { .. }
+        ));
+        assert_eq!(server.seats()[1].timing.old_server_time, 9000);
+        let packet = client_packet(30, 42, 0, |w| w.put(clc::EOF as u32, 8));
+        match server.begin_client_message(1, &packet, &facts) {
+            MessageStep::Read { effects, .. } => assert_eq!(
+                effects,
+                vec![console(true, b"Tester acknowledged gamestate\n".to_vec())]
+            ),
+            other => panic!("current reads on: {other:?}"),
+        }
+        assert_eq!(server.seats()[1].timing.old_server_time, 0);
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn client_command_seen_lost_and_flood_judgment() {
-        todo!("M3.4: seen skipped, lost drops with reported count, flood unheeds")
+        let facts = intake_facts();
+        let mut server = seat_server(false);
+        server.seats_mut()[1].state = SeatState::Active;
+        server.seats_mut()[1].reliable.last_client_command = 4;
+        // Seen (4) skipped inside the step; the next (5) runs
+        // heeded and restarts the flood second.
+        let packet = client_packet(30, 50, 0, |w| {
+            command_item(w, 4, b"say old");
+            command_item(w, 5, b"say hi");
+            w.put(clc::EOF as u32, 8);
+        });
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert_eq!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Command(CommandItem {
+                sequence: 5,
+                text: b"say hi".to_vec(),
+                heeded: true,
+            })
+        );
+        assert_eq!(server.seats()[1].reliable.next_at, facts.now + 1000);
+        // Recording happens only on finish.
+        assert_eq!(server.seats()[1].reliable.last_client_command, 4);
+        server.finish_client_command(1, 5, b"say hi");
+        assert_eq!(server.seats()[1].reliable.last_client_command, 5);
+        assert_eq!(
+            server.seats()[1].reliable.last_client_command_text,
+            b"say hi"
+        );
+        // Inside the second, the next command runs unheeded
+        // and restarts the second anyway.
+        let packet = client_packet(30, 51, 0, |w| {
+            command_item(w, 6, b"say again");
+            w.put(clc::EOF as u32, 8);
+        });
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert_eq!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Command(CommandItem {
+                sequence: 6,
+                text: b"say again".to_vec(),
+                heeded: false,
+            })
+        );
+        assert_eq!(server.seats()[1].reliable.next_at, facts.now + 1000);
+        server.finish_client_command(1, 6, b"say again");
+        // A gap drops, with both lines byte-exact and the
+        // reported count the gap plus two.
+        let packet = client_packet(30, 52, 0, |w| {
+            command_item(w, 9, b"say lost");
+            w.put(clc::EOF as u32, 8);
+        });
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert_eq!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Drop {
+                reason: b"Lost reliable commands".to_vec(),
+                effects: vec![
+                    console(true, b"clientCommand: Tester : 9 : say lost\n".to_vec()),
+                    console(false, b"Client Tester lost 4 clientCommands\n".to_vec()),
+                ],
+            }
+        );
+        // Flood protection spares a listen server and a seat
+        // not yet active.
+        for (listen, state) in [(true, SeatState::Active), (false, SeatState::Primed)] {
+            let mut server = seat_server(false);
+            server.seats_mut()[1].state = state;
+            server.seats_mut()[1].reliable.next_at = facts.now + 5000;
+            let packet = client_packet(30, 50, 0, |w| {
+                command_item(w, 1, b"say hi");
+                w.put(clc::EOF as u32, 8);
+            });
+            let facts = IntakeFacts { listen, ..facts };
+            let mut cursor = begin(&mut server, &packet, &facts);
+            assert!(matches!(
+                server.next_client_item(1, &packet, &mut cursor, &facts),
+                ItemStep::Command(CommandItem { heeded: true, .. })
+            ));
+        }
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn unbelievable_move_count_is_ignored_with_warning() {
-        todo!("M3.4: count 0 and 33 warn cmdCount lines and run nothing")
+        let facts = intake_facts();
+        for (count, line) in [
+            (0u32, &b"cmdCount < 1\n"[..]),
+            (33, b"cmdCount > MAX_PACKET_USERCMDS\n"),
+        ] {
+            let mut server = seat_server(false);
+            server.seats_mut()[1].state = SeatState::Active;
+            let packet = client_packet(30, 50, 0, |w| {
+                w.put(clc::MOVE as u32, 8);
+                w.put(count, 8);
+            });
+            let mut cursor = begin(&mut server, &packet, &facts);
+            assert_eq!(
+                server.next_client_item(1, &packet, &mut cursor, &facts),
+                ItemStep::Moves(MoveStep::Ignore {
+                    effects: vec![console(false, line.to_vec())],
+                })
+            );
+            // The delta base was recorded before the count was
+            // judged, as C records it.
+            assert_eq!(server.seats()[1].snapshot.delta_message, 50);
+        }
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn pure_gate_resends_drops_or_ignores_moves() {
-        todo!("M3.4: no cp active resends, primed enters then drops, waiting ignores")
+        let facts = IntakeFacts {
+            pure: true,
+            ..intake_facts()
+        };
+        let packet = client_packet(30, 50, 0, |w| {
+            move_items(w, &facts, 50, b"", &[cmd_at(100), cmd_at(150)])
+        });
+        // No cp yet, active: resend the gamestate, run
+        // nothing, developer line after the frame ack.
+        let mut server = seat_server(false);
+        server.seats_mut()[1].state = SeatState::Active;
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert_eq!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Moves(MoveStep::ResendGamestate {
+                effects: vec![
+                    SeatEffect::MessageAcked {
+                        seat: 1,
+                        message: 50,
+                        now: facts.now,
+                    },
+                    console(
+                        true,
+                        b"Tester: didn't get cp command, resending gamestate\n".to_vec(),
+                    ),
+                ],
+            })
+        );
+        // No cp yet, primed: ignored, no line.
+        let mut server = seat_server(false);
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert_eq!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Moves(MoveStep::Ignore {
+                effects: vec![SeatEffect::MessageAcked {
+                    seat: 1,
+                    message: 50,
+                    now: facts.now,
+                }],
+            })
+        );
+        // Cp sent and failed, primed: enters on the first
+        // move, then drops.
+        server.seats_mut()[1].purity.got_cp = true;
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert_eq!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Moves(MoveStep::Drop {
+                enter: Some(cmd_at(100)),
+                reason: b"Cannot validate pure client!".to_vec(),
+                effects: vec![SeatEffect::MessageAcked {
+                    seat: 1,
+                    message: 50,
+                    now: facts.now,
+                }],
+            })
+        );
+        // Cp accepted: the moves run.
+        server.seats_mut()[1].purity.authentic = 1;
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert!(matches!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Moves(MoveStep::Run { .. })
+        ));
+        // Not pure, not in the game: idle, delta base
+        // cleared.
+        let facts = intake_facts();
+        let mut server = seat_server(false);
+        server.seats_mut()[1].state = SeatState::Connected;
+        let packet = client_packet(30, 50, 0, |w| {
+            move_items(w, &facts, 50, b"", &[cmd_at(100)])
+        });
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert!(matches!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Moves(MoveStep::Idle { .. })
+        ));
+        assert_eq!(server.seats()[1].snapshot.delta_message, -1);
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn due_moves_run_oldest_first_and_skip_duplicates() {
-        todo!("M3.4: due mask through moves::due; enter move counts as run")
+        let facts = intake_facts();
+        // Primed: the first move enters and counts as run;
+        // duplicates are skipped. (Pre-restart times are
+        // `moves::due`'s own unit tests; a step back in time
+        // does not survive the delta codec, in C either.)
+        let mut server = seat_server(false);
+        let cmds = [cmd_at(100), cmd_at(100), cmd_at(150), cmd_at(200)];
+        let packet = client_packet(30, 50, 0, |w| move_items(w, &facts, 50, b"", &cmds));
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert_eq!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Moves(MoveStep::Run {
+                enter: Some(cmd_at(100)),
+                think: vec![cmd_at(150), cmd_at(200)],
+                effects: vec![SeatEffect::MessageAcked {
+                    seat: 1,
+                    message: 50,
+                    now: facts.now,
+                }],
+            })
+        );
+        // Active with the last run at 150: only newer moves
+        // are due, and note_think records each before the
+        // game thinks.
+        let mut server = seat_server(false);
+        server.seats_mut()[1].state = SeatState::Active;
+        server.seats_mut()[1].last_usercmd = cmd_at(150);
+        let cmds = [cmd_at(100), cmd_at(150), cmd_at(200)];
+        let packet = client_packet(30, 50, 0, |w| move_items(w, &facts, 50, b"", &cmds));
+        let mut cursor = begin(&mut server, &packet, &facts);
+        let ItemStep::Moves(MoveStep::Run { enter, think, .. }) =
+            server.next_client_item(1, &packet, &mut cursor, &facts)
+        else {
+            panic!("moves run");
+        };
+        assert_eq!(enter, None);
+        assert_eq!(think, vec![cmd_at(200)]);
+        assert_eq!(
+            server.note_think(1, think[0]),
+            vec![SeatEffect::UsercmdObserved {
+                seat: 1,
+                cmd: cmd_at(200),
+            }]
+        );
+        assert_eq!(server.seats()[1].last_usercmd, cmd_at(200));
+        // The key carries the acknowledged command's text:
+        // the same moves written against another acked text
+        // do not decode to the same times.
+        let mut server = seat_server(false);
+        server.seats_mut()[1].state = SeatState::Active;
+        server.outbox_mut().post(
+            1,
+            Stream {
+                primed: true,
+                sequence: 0,
+                acknowledged: 0,
+                gamestate_lost: false,
+            },
+            b"print \"hi\"\n",
+        );
+        server.seats_mut()[1].reliable.sequence = 1;
+        server.seats_mut()[1].reliable.acknowledge = 1;
+        let packet = client_packet(30, 50, 1, |w| {
+            move_items(w, &facts, 50, b"print \"hi\"\n", &[cmd_at(100)])
+        });
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert!(matches!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Moves(MoveStep::Run { think, .. }) if think == vec![cmd_at(100)]
+        ));
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn bad_command_byte_warns_and_ends_packet() {
-        todo!("M3.4: WARNING line byte-exact; voip bytes warn without USE_VOIP")
+        let facts = intake_facts();
+        // Voip bytes warn without USE_VOIP, as any other
+        // unknown byte does; the line names the seat.
+        for byte in [clc::VOIP_SPEEX, clc::VOIP_OPUS, 99] {
+            let mut server = seat_server(false);
+            server.seats_mut()[1].state = SeatState::Active;
+            let packet = client_packet(30, 50, 0, |w| w.put(byte as u32, 8));
+            let mut cursor = begin(&mut server, &packet, &facts);
+            assert_eq!(
+                server.next_client_item(1, &packet, &mut cursor, &facts),
+                ItemStep::BadByte {
+                    effects: vec![console(
+                        false,
+                        b"WARNING: bad command byte for client 1\n".to_vec(),
+                    )],
+                }
+            );
+        }
+        // EOF and an exhausted packet end silently.
+        for packet in [
+            client_packet(30, 50, 0, |w| w.put(clc::EOF as u32, 8)),
+            client_packet(30, 50, 0, |_| {}),
+        ] {
+            let mut server = seat_server(false);
+            let mut cursor = begin(&mut server, &packet, &facts);
+            assert_eq!(
+                server.next_client_item(1, &packet, &mut cursor, &facts),
+                ItemStep::End { effects: vec![] }
+            );
+        }
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn reconnect_scan_over_bot_seats_prints_no_complaint() {
         // M3.2 open item (b), closed by reading: the complaint
         // in NET_CompareBaseAdrMask (net_ip.c:426) prints only
@@ -1425,9 +2228,44 @@ mod wire_tests {
         // seat is NA_BOT: the types differ and the comparison
         // returns false at net_ip.c:402 before any print. The
         // scan therefore prints nothing per bot seat, and the
-        // domain reproducing nothing is exact. The fill
-        // asserts a reconnect past bot seats yields AskGame
-        // with no console effect.
-        todo!("M3.4: reconnect past bot seats is silent, as C is")
+        // domain reproducing nothing is exact.
+        let mut server = Server::new();
+        server.resize(4, 0);
+        let bot = server.allocate_bot(1000).expect("bot seat");
+        assert!(server.seats()[bot].is_bot());
+        let from = crate::challenges::Peer {
+            kind: crate::challenges::kind::IP,
+            address: [127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            port: 27960,
+            scope: 0,
+        };
+        let connect = crate::lobby::Connect {
+            userinfo: b"\\name\\Tester".to_vec(),
+            qport: 1111,
+            challenge: 4242,
+            compat: false,
+        };
+        let facts = crate::server::ConnectFacts {
+            private_clients: 0,
+            private_password: b"",
+            local: false,
+            from_text: b"127.0.0.1:27960",
+            userinfo: crate::server::UserinfoFacts {
+                unthrottled: false,
+                address_text: b"127.0.0.1:27960",
+                fps: 20,
+            },
+        };
+        // Past the bot seat, the connect is asked of the game
+        // with no console effect anywhere in the step: the
+        // AskGame step carries no effects at all, and no
+        // complaint was recorded on any seat.
+        match server.begin_connect(from, connect, 2000, &facts) {
+            crate::server::ConnectStep::AskGame { seat, reconnect } => {
+                assert_ne!(seat, bot);
+                assert!(!reconnect);
+            }
+            other => panic!("connect asked of the game: {other:?}"),
+        }
     }
 }

@@ -6,7 +6,7 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.4 fill commit 1 on scaffold `cfe49e5`).
+  `git log -1` (M3.4 complete, two fill commits on scaffold `cfe49e5`).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
@@ -34,8 +34,8 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   orchestration in `server_host/mod.rs`
   (`connect_client`/`drop_client`/`enter_world`/`update_userinfo`,
   effects performed in C's order, console lines returned in
-  `SeatOutcome`). Remaining `todo!()` bodies name M3.4/M3.6/M3.7/
-  M3.10. M3.3 filled: `rust/server/src/world.rs` (guest entity
+  `SeatOutcome`). Remaining `todo!()` bodies name M3.5/M3.6/M3.7/
+  M3.10 (and `send_queued`, M3.4/M3.11). M3.3 filled: `rust/server/src/world.rs` (guest entity
   view over the guest slice, `Server` world methods composing
   `sectors`/`link`/`clip`/`vantage`, 9 acceptance tests
   passing), `EntityData::footprint` in `server.rs`. Dry-run
@@ -44,28 +44,32 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   in `rust/runtime/tests/server_host.rs`; the assertion stays
   ignored until M3.7 spawns through the real QVM. No host glue
   yet: the host assembles `Collision` and settles tallies from
-  M3.7. M3.4 scaffold: `rust/server/src/wire.rs`
-  (`SeatNetchan`, `Outgoing`, intake steps, gamestate),
-  host intake surface in `server_host/mod.rs`
+  M3.7. M3.4 filled: `rust/server/src/wire.rs`
+  (`SeatNetchan`, `Outgoing`, intake steps, gamestate) and
+  host intake in `server_host/mod.rs`
   (`packet_event`/`execute_client_message`/
   `execute_client_command`/`send_client_gamestate`/
-  `transmit_message`/`transmit_next_fragment`/`ask_authority`,
-  `execute_ucmd` named for M3.5).
+  `transmit_message`/`transmit_next_fragment`/`ask_authority`;
+  `execute_ucmd` stays `todo!()` naming M3.5). Every transmit
+  goes through the M3.4 wrapper (`prepare_transmit`/
+  `next_transmit`): the outgoing-sequence mirror is exact
+  only under that rule, and M3.5 downloads and M3.6
+  snapshots must not bypass it. Every OOB send goes through
+  `send_oob` framing. One scaffold defect flagged in the
+  M3.4 progress entry: `ask_authority` has no sender peer,
+  so the fallback response send lives in `packet_event`
+  pending an arbiter signature amendment.
 - Open design finding (M3.1b): `Engine::fs_write` has no
   open-for-write service in the architecture list; where a write
   handle comes from is undecided until M3.7/M3.9b. Also
   `send_queued`'s engine ask (packet-delay queue ownership) is
   M3.4/M3.11.
-- Next: **M3.4 fill commit 2** [E] message and move intake
-  (`begin_client_message`, `next_client_item`,
-  `finish_client_command`, `note_think`, host
-  `packet_event`/`execute_client_message`/
-  `execute_client_command`/`ask_authority`, `Reply` OOB
-  framing), against the same scaffold. Commit 1 (netchan
-  wrapper, reliable posting, gamestate) is filled and its 15
-  acceptance tests pass; 8 wire and 5 dry-run M3.4 tests stay
-  ignored for commit 2. The netchan golden is recorded from
-  the C reference; provenance is in the wire tests.
+- Next: **M3.5 scaffold** [E] client commands: downloads,
+  purity, ucmds table (`cp`, `vdr`, `download`, `nextdl`,
+  `stopdl`, `donedl`; `voip` reported-only), gate re-root of
+  `pure-clients` and `download-requests` with fault mapping
+  (G1 lesson). Downloads transmit through the M3.4 wrapper,
+  never around it.
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 remaining traps, M3.9a/b operator commands, M3.10 spawn [F],

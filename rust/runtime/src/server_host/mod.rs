@@ -13,11 +13,14 @@ mod game;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use server::lobby::{Authorize, Clock, Connect, Line};
+use server::lobby::{Act, Authorize, Clock, Connect, Facts as LobbyFacts, Line, Seat as LobbySeat};
 use server::{
-    ConnectFacts, ConnectOutcome, ConnectStep, DropStep, GameVerdict, IntakeFacts, NextTransmit,
-    Peer, PostStep, SeatEffect, Server, TransmitStep, UserinfoFacts, UserinfoOutcome,
+    ConnectFacts, ConnectOutcome, ConnectStep, DropStep, GameVerdict, IntakeFacts, ItemStep,
+    MessageStep, MoveStep, NextTransmit, Peer, PostStep, SeatEffect, SeatOccupant, SeatState,
+    Server, Sitter, TransmitStep, UserinfoFacts, UserinfoOutcome,
 };
+
+use crate::tokens::Tokens;
 
 use crate::output::Fault;
 
@@ -443,10 +446,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// already settled. `ClearUserinfo` is a permanent no-op:
     /// `SV_SetUserinfo` posts no configstring (sv_init.c:290),
     /// and the domain already cleared userinfo and name.
-    /// `Reply` payloads are framed out-of-band by the M3.4
-    /// commit 2 fill (`NET_OutOfBandPrint`: four 0xff bytes,
-    /// then the text, net_chan.c:467); until then they go out
-    /// as the domain spelled them, as M3.2 left them.
+    /// `Reply` payloads are framed out-of-band
+    /// (`NET_OutOfBandPrint`: four 0xff bytes, then the text,
+    /// net_chan.c:467), as every OOB send in this host is.
     fn perform(&mut self, effects: Vec<SeatEffect>, console: &mut Vec<Line>) -> Result<(), Fault> {
         self.perform_resending(effects, console, false)
     }
@@ -465,7 +467,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             match effect {
                 SeatEffect::Console(line) => console.push(line),
                 SeatEffect::Reply { to, payload } => {
-                    self.engine.send_packet(&address_of(to), &payload);
+                    self.send_oob(to, &payload);
                 }
                 SeatEffect::Broadcast(command) => {
                     for seat in 0..self.server.seats().len() {
@@ -520,6 +522,16 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
     }
 
+    /// One out-of-band datagram (`NET_OutOfBandPrint`,
+    /// net_chan.c:467): four 0xff bytes, then the text exactly
+    /// as spelled. Every OOB send goes through here, so the
+    /// framing exists once.
+    fn send_oob(&mut self, to: Peer, payload: &[u8]) {
+        let mut framed = alloc::vec![0xff, 0xff, 0xff, 0xff];
+        framed.extend_from_slice(payload);
+        self.engine.send_packet(&address_of(to), &framed);
+    }
+
     // Host entries: the shapes `binder/src/server_host.rs` will call
     // from M3.11. Bodies name their owning slices.
 
@@ -559,12 +571,155 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// the caller needs the console lines.)
     pub fn packet_event(
         &mut self,
-        _from: Peer,
-        _packet: &[u8],
-        _facts: &PacketFacts<'_>,
-        _draw: &mut impl FnMut() -> i32,
+        from: Peer,
+        packet: &[u8],
+        facts: &PacketFacts<'_>,
+        draw: &mut impl FnMut() -> i32,
     ) -> Result<PacketOutcome, Fault> {
-        todo!("M3.4: SV_PacketEvent orchestration")
+        // The seat views the lobby judges against, built per
+        // datagram as C fills them (`SV_LobbyFacts`,
+        // sv_main.c:966): occupancy and peer for routing, the
+        // sitter for the browser answers.
+        // Names are cloned out first: the sitter views borrow
+        // them while the lobby mutates inside the server.
+        let names: Vec<Vec<u8>> = self
+            .server
+            .seats()
+            .iter()
+            .map(|slot| slot.name.clone())
+            .collect();
+        let seats: Vec<LobbySeat<'_>> = self
+            .server
+            .seats()
+            .iter()
+            .enumerate()
+            .map(|(index, slot)| LobbySeat {
+                in_use: slot.state != SeatState::Free,
+                peer: match slot.occupant {
+                    SeatOccupant::Client(peer) => peer,
+                    // `NA_BOT` (1 in the engine's numbering):
+                    // never matches a socket sender, which is
+                    // what routing needs of it.
+                    SeatOccupant::Bot => Peer {
+                        kind: 1,
+                        ..Peer::default()
+                    },
+                    SeatOccupant::Nobody => Peer::default(),
+                },
+                qport: slot.qport,
+                last_connect_time: slot.timing.connected_at,
+                sitter: Sitter {
+                    present: slot.state >= SeatState::Connected,
+                    bot: slot.is_bot(),
+                    score: if slot.state >= SeatState::Connected {
+                        facts.scores.get(index).copied().unwrap_or(0)
+                    } else {
+                        0
+                    },
+                    ping: slot.timing.ping,
+                    name: &names[index],
+                },
+            })
+            .collect();
+        let lobby_facts = LobbyFacts {
+            seats: &seats,
+            browser: facts.browser,
+            serverinfo: facts.serverinfo,
+            single_player: facts.single_player,
+            rcon_password: facts.rcon_password,
+            min_ping: facts.min_ping,
+            max_ping: facts.max_ping,
+            reconnect_limit: facts.reconnect_limit,
+            protocol: facts.protocol,
+            legacy_protocol: facts.legacy_protocol,
+            from_text: facts.from_text,
+            from_lan: facts.from_lan,
+            authorize: facts.authorize,
+        };
+        let answer = self
+            .server
+            .lobby_mut()
+            .packet(facts.clock, &from, packet, &lobby_facts, draw);
+        // The console lines first, in order, then the act
+        // (sv_main.c:1096).
+        let mut console = answer.console;
+        let step = match answer.act {
+            Act::Drop => Step::Done,
+            Act::Reply { to, oob } => {
+                for payload in &oob {
+                    self.send_oob(to, payload);
+                }
+                Step::Done
+            }
+            Act::Connect(connect) => {
+                let outcome =
+                    self.connect_client(from, connect, facts.clock.server_time, facts.connect)?;
+                console.extend(outcome.console);
+                outcome.step
+            }
+            Act::Rcon { command } => Step::Request(EngineRequest::RunCommand {
+                redirect: Redirect::Packet(address_of(from)),
+                command,
+            }),
+            Act::Authorize(pending) => {
+                // Scaffold defect, flagged for the arbiter:
+                // `ask_authority`'s signature carries no sender
+                // peer, so it cannot address the fallback
+                // `challengeResponse` C sends to `from`
+                // (sv_client.c:134). It marks the entry
+                // answered and prints; the response send stays
+                // here, where `from` is in hand, in C's order
+                // (mark, then send). Proposed amendment: add
+                // `from: Peer` to `ask_authority` and move this
+                // send inside it.
+                let fallback = pending.timed_out
+                    || facts
+                        .authorize
+                        .map(|auth| auth.server.is_none())
+                        .unwrap_or(true);
+                let response = pending.response.clone();
+                let outcome = self.ask_authority(pending, facts)?;
+                console.extend(outcome.console);
+                if fallback {
+                    self.send_oob(from, &response);
+                }
+                outcome.step
+            }
+            Act::Game { seat, new_port } => {
+                if let Some(port) = new_port
+                    && let SeatOccupant::Client(peer) = &mut self.server.seats_mut()[seat].occupant
+                {
+                    peer.port = port;
+                }
+                let mut message = Vec::new();
+                if self.engine.netchan_process(seat, packet, &mut message) {
+                    // The legacy decode half of
+                    // `SV_Netchan_Process` (sv_net_chan.c:270),
+                    // after the channel accepted the packet.
+                    self.server.decode_client_packet(seat, &mut message);
+                    // A zombie processes only, so its final
+                    // reliable message can retransmit
+                    // (sv_main.c:1118).
+                    if self.server.seats()[seat].state != SeatState::Zombie {
+                        self.server.seats_mut()[seat].timing.last_packet_at =
+                            facts.clock.server_time;
+                        let outcome = self.execute_client_message(
+                            seat,
+                            &message,
+                            facts.intake,
+                            facts.connect,
+                        )?;
+                        console.extend(outcome.console);
+                        outcome.step
+                    } else {
+                        Step::Done
+                    }
+                } else {
+                    Step::Done
+                }
+            }
+        };
+        Ok(PacketOutcome { step, console })
     }
 
     /// Executes one decoded client message for a seat
@@ -576,12 +731,181 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// order.
     pub fn execute_client_message(
         &mut self,
-        _seat: usize,
-        _message: &[u8],
-        _facts: &IntakeFacts,
-        _connect: &ConnectFacts<'_>,
+        seat: usize,
+        message: &[u8],
+        facts: &IntakeFacts,
+        connect: &ConnectFacts<'_>,
     ) -> Result<SeatOutcome, Fault> {
-        todo!("M3.4: SV_ExecuteClientMessage orchestration")
+        let mut console = Vec::new();
+        let mut cursor = match self.server.begin_client_message(seat, message, facts) {
+            MessageStep::Ignored { effects } => {
+                self.perform(effects, &mut console)?;
+                return Ok(SeatOutcome {
+                    seat: Some(seat),
+                    step: Step::Done,
+                    console,
+                });
+            }
+            MessageStep::Drop { reason, effects } => {
+                self.perform(effects, &mut console)?;
+                let outcome = self.drop_client(seat, &reason)?;
+                console.extend(outcome.console);
+                return Ok(SeatOutcome {
+                    seat: Some(seat),
+                    step: outcome.step,
+                    console,
+                });
+            }
+            MessageStep::ResendGamestate { effects } => {
+                self.perform(effects, &mut console)?;
+                let outcome = self.send_client_gamestate(seat, facts.checksum_feed)?;
+                console.extend(outcome.console);
+                return Ok(SeatOutcome {
+                    seat: Some(seat),
+                    step: outcome.step,
+                    console,
+                });
+            }
+            MessageStep::Read { cursor, effects } => {
+                self.perform(effects, &mut console)?;
+                cursor
+            }
+        };
+        loop {
+            match self
+                .server
+                .next_client_item(seat, message, &mut cursor, facts)
+            {
+                ItemStep::End { effects } | ItemStep::BadByte { effects } => {
+                    self.perform(effects, &mut console)?;
+                    break;
+                }
+                ItemStep::Drop { reason, effects } => {
+                    self.perform(effects, &mut console)?;
+                    let outcome = self.drop_client(seat, &reason)?;
+                    console.extend(outcome.console);
+                    return Ok(SeatOutcome {
+                        seat: Some(seat),
+                        step: outcome.step,
+                        console,
+                    });
+                }
+                ItemStep::Command(item) => {
+                    // `clientCommand: %s : %i : %s`
+                    // (sv_client.c:2056), printed for every
+                    // command that runs or drops the seat; the
+                    // domain carries it in the drop effects,
+                    // and the running command's line is spelled
+                    // here from the item it judged.
+                    let name = self.server.seats()[seat].name.clone();
+                    let mut text = alloc::vec![];
+                    text.extend_from_slice(b"clientCommand: ");
+                    text.extend_from_slice(&name);
+                    text.extend_from_slice(b" : ");
+                    text.extend_from_slice(alloc::format!("{}", item.sequence).as_bytes());
+                    text.extend_from_slice(b" : ");
+                    text.extend_from_slice(&item.text);
+                    text.push(b'\n');
+                    console.push(Line {
+                        developer: true,
+                        text,
+                    });
+                    let outcome =
+                        self.execute_client_command(seat, &item.text, item.heeded, facts, connect)?;
+                    console.extend(outcome.console);
+                    // Recorded after execution, zombie or not,
+                    // as C records it (sv_client.c:2066): a
+                    // gamestate the handler sent still
+                    // acknowledges the previous command.
+                    self.server
+                        .finish_client_command(seat, item.sequence, &item.text);
+                    if self.server.seats()[seat].state == SeatState::Zombie {
+                        return Ok(SeatOutcome {
+                            seat: Some(seat),
+                            step: outcome.step,
+                            console,
+                        });
+                    }
+                }
+                ItemStep::Moves(step) => {
+                    let step = self.perform_moves(seat, step, facts, &mut console)?;
+                    return Ok(SeatOutcome {
+                        seat: Some(seat),
+                        step,
+                        console,
+                    });
+                }
+            }
+        }
+        Ok(SeatOutcome {
+            seat: Some(seat),
+            step: Step::Done,
+            console,
+        })
+    }
+
+    /// Performs one judged move batch in C's order
+    /// (`SV_UserMove` after the gate): effects, entering the
+    /// world before the drop or the thinks, each think
+    /// recorded then consulted while the seat stays active
+    /// (`SV_ClientThink`, sv_client.c:2084).
+    fn perform_moves(
+        &mut self,
+        seat: usize,
+        step: MoveStep,
+        facts: &IntakeFacts,
+        console: &mut Vec<Line>,
+    ) -> Result<Step, Fault> {
+        match step {
+            MoveStep::ResendGamestate { effects } => {
+                self.perform(effects, console)?;
+                let outcome = self.send_client_gamestate(seat, facts.checksum_feed)?;
+                console.extend(outcome.console);
+                Ok(outcome.step)
+            }
+            MoveStep::Ignore { effects } | MoveStep::Idle { effects } => {
+                self.perform(effects, console)?;
+                Ok(Step::Done)
+            }
+            MoveStep::Drop {
+                enter,
+                reason,
+                effects,
+            } => {
+                self.perform(effects, console)?;
+                if let Some(cmd) = enter {
+                    // `hides_server_info` is the guest
+                    // entity's `SVF_NOSERVERINFO`; no guest
+                    // view exists until M3.7, so entering
+                    // through intake resends server info.
+                    // Flagged in the progress entry.
+                    let outcome = self.enter_world(seat, Some(cmd), false)?;
+                    console.extend(outcome.console);
+                }
+                let outcome = self.drop_client(seat, &reason)?;
+                console.extend(outcome.console);
+                Ok(outcome.step)
+            }
+            MoveStep::Run {
+                enter,
+                think,
+                effects,
+            } => {
+                self.perform(effects, console)?;
+                if let Some(cmd) = enter {
+                    let outcome = self.enter_world(seat, Some(cmd), false)?;
+                    console.extend(outcome.console);
+                }
+                for cmd in think {
+                    let effects = self.server.note_think(seat, cmd);
+                    self.perform(effects, console)?;
+                    if self.server.seats()[seat].state == SeatState::Active {
+                        self.call_game(GameCall::ClientThink { seat })?;
+                    }
+                }
+                Ok(Step::Done)
+            }
+        }
     }
 
     /// Executes one reliable client command
@@ -594,13 +918,61 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// unheeded unknown is ignored with its developer line.
     pub fn execute_client_command(
         &mut self,
-        _seat: usize,
-        _text: &[u8],
-        _heeded: bool,
-        _facts: &IntakeFacts,
-        _connect: &ConnectFacts<'_>,
+        seat: usize,
+        text: &[u8],
+        heeded: bool,
+        facts: &IntakeFacts,
+        connect: &ConnectFacts<'_>,
     ) -> Result<SeatOutcome, Fault> {
-        todo!("M3.4: SV_ExecuteClientCommand dispatch")
+        // `Cmd_TokenizeString` (sv_client.c:1963): the argv
+        // the game reads through its traps from M3.7.
+        let mut words = Tokens::default();
+        words.split(text, false);
+        let name = words.arg(0).to_vec();
+        // The engine's own commands run heeded or not
+        // (sv_client.c:1965).
+        match name.as_slice() {
+            b"userinfo" => {
+                let userinfo = words.arg(1).to_vec();
+                return self.update_userinfo(seat, &userinfo, &connect.userinfo);
+            }
+            b"disconnect" => return self.drop_client(seat, b"disconnected"),
+            b"cp" | b"vdr" | b"download" | b"nextdl" | b"stopdl" | b"donedl" => {
+                return self.execute_ucmd(seat, &name, text, facts);
+            }
+            _ => {}
+        }
+        // Unknown: to the game when heeded, the game is
+        // running, and the seat is primed or active, with the
+        // argv sanitized first (sv_client.c:1974); unheeded,
+        // ignored with its developer line. A heeded unknown
+        // that reaches no game is silent, as C is.
+        let mut console = Vec::new();
+        if heeded {
+            let state = self.server.seats()[seat].state;
+            if facts.game_running && matches!(state, SeatState::Primed | SeatState::Active) {
+                words.sanitize();
+                self.command_argv = (0..words.count()).map(|n| words.arg(n).to_vec()).collect();
+                self.call_game(GameCall::ClientCommand { seat })?;
+            }
+        } else {
+            let seat_name = self.server.seats()[seat].name.clone();
+            let mut line = alloc::vec![];
+            line.extend_from_slice(b"client text ignored for ");
+            line.extend_from_slice(&seat_name);
+            line.extend_from_slice(b": ");
+            line.extend_from_slice(&name);
+            line.push(b'\n');
+            console.push(Line {
+                developer: true,
+                text: line,
+            });
+        }
+        Ok(SeatOutcome {
+            seat: Some(seat),
+            step: Step::Done,
+            console,
+        })
     }
 
     /// The engine client commands beyond `userinfo` and
@@ -683,10 +1055,59 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// `packet_event`'s authorize act.
     pub fn ask_authority(
         &mut self,
-        _pending: server::lobby::Pending,
-        _facts: &PacketFacts<'_>,
+        pending: server::lobby::Pending,
+        facts: &PacketFacts<'_>,
     ) -> Result<PacketOutcome, Fault> {
-        todo!("M3.4: SV_AskAuthority orchestration")
+        // `SV_AskAuthority` (sv_client.c:87). The authorize
+        // server's address arrives resolved in the facts: C
+        // resolves `authorize.quake3arena.com` once and caches
+        // it in `svs.authorizeAddress`, printing the
+        // resolution; the host has no resolver service, so the
+        // caller owns resolving and caching, and `None` here
+        // is C's still-`NA_BAD` after a failed resolve. The
+        // fallback response send is `packet_event`'s, for the
+        // scaffold-defect reason recorded there.
+        let mut console = Vec::new();
+        let server = facts.authorize.and_then(|auth| auth.server);
+        match server {
+            None => {
+                console.push(Line {
+                    developer: false,
+                    text: b"Couldn't resolve auth server address\n".to_vec(),
+                });
+            }
+            Some(_) if pending.timed_out => {
+                console.push(Line {
+                    developer: true,
+                    text: b"authorize server timed out\n".to_vec(),
+                });
+            }
+            Some(peer) => {
+                let mut line = alloc::vec![];
+                line.extend_from_slice(b"sending getIpAuthorize for ");
+                line.extend_from_slice(facts.from_text);
+                line.push(b'\n');
+                console.push(Line {
+                    developer: true,
+                    text: line,
+                });
+                self.send_oob(peer, &pending.ask);
+                return Ok(PacketOutcome {
+                    step: Step::Done,
+                    console,
+                });
+            }
+        }
+        // Let them in: the entry is marked answered at server
+        // time (`idt3_rs_sv_challenge_answered`), then the
+        // caller sends `pending.response` to the sender.
+        self.server
+            .lobby_mut()
+            .authorize_unreached(pending.entry, facts.clock.server_time);
+        Ok(PacketOutcome {
+            step: Step::Done,
+            console,
+        })
     }
 
     /// `SV_SendQueuedPackets`: drains the packet-delay queue. The
