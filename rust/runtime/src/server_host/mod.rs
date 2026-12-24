@@ -160,6 +160,18 @@ pub struct QueuedFacts<'a> {
     pub dl_rate: i32,
 }
 
+/// What one `send_queued` round settled: C's `timeVal`, the
+/// console lines the download rounds printed, and a raise
+/// step a download transmit stopped at. The plain `i32`
+/// return dropped the lines and the rate cvar corrections
+/// (punch 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueuedOutcome {
+    pub time_val: i32,
+    pub console: Vec<Line>,
+    pub step: Step,
+}
+
 /// Where a command's output is redirected (`redirect_t`): nowhere, to
 /// a seat's console, or back to the packet's sender (rcon).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -400,6 +412,7 @@ pub struct FrameExternal {
     pub cl_paused: bool,
     pub heartbeat_public: bool,
     pub masters: Vec<Peer>,
+    pub master_names: Vec<Vec<u8>>,
     pub heartbeat_message: Vec<u8>,
     pub serverinfo: Option<Vec<u8>>,
     pub systeminfo: Option<Vec<u8>>,
@@ -1790,15 +1803,34 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
         if finish.heartbeat_due {
             // `NET_OutOfBandPrint` heartbeat to each resolved
-            // master (sv_main.c:368). C's "Sending heartbeat
-            // to %s" line names the master cvar string, which
-            // the facts do not carry; resolution and naming
-            // stay with the caller, as the scaffold decided.
+            // master (sv_main.c:368), with C's "Sending
+            // heartbeat to %s" line naming the master cvar
+            // string once per master (sv_main.c:359): a
+            // master resolving to both families is named
+            // once and sent to twice (punch 3).
             let mut payload = alloc::vec![];
             payload.extend_from_slice(b"heartbeat ");
             payload.extend_from_slice(facts.heartbeat.message);
             payload.push(b'\n');
-            for master in facts.heartbeat.masters {
+            let mut named: Option<&[u8]> = None;
+            for (index, master) in facts.heartbeat.masters.iter().enumerate() {
+                let name = facts
+                    .heartbeat
+                    .master_names
+                    .get(index)
+                    .copied()
+                    .unwrap_or(b"");
+                if named != Some(name) {
+                    let mut line = alloc::vec![];
+                    line.extend_from_slice(b"Sending heartbeat to ");
+                    line.extend_from_slice(name);
+                    line.push(b'\n');
+                    console.push(Line {
+                        developer: false,
+                        text: line,
+                    });
+                    named = Some(name);
+                }
                 self.send_oob(*master, &payload);
             }
         }
@@ -2261,7 +2293,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     // `Harness_MatchUsercmd` before recording
                     // (sv_client.c:2085): its fault mutation
                     // is what the seat records and thinks with.
-                    self.engine.harness_usercmd(seat, &mut cmd);
+                    let loopback = matches!(
+                        self.server.seats()[seat].occupant,
+                        server::SeatOccupant::Client(peer)
+                            if peer.kind == server::peer_kind::LOOPBACK
+                    );
+                    self.engine.harness_usercmd(seat, loopback, &mut cmd);
                     let effects = self.server.note_think(seat, cmd);
                     self.perform(effects, console)?;
                     if self.server.seats()[seat].state == SeatState::Active {
@@ -2618,7 +2655,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let write = {
             let ServerHost { server, engine, .. } = self;
             server.write_download_block(seat, facts.now, &mut |handle, buffer| {
-                engine.fs_read(FileHandle::new(handle), buffer) as i32
+                engine.fs_read(FileHandle::new(handle), buffer)
             })
         };
         match write {
@@ -2810,7 +2847,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// the engine for nothing new and adds no crossing.
     /// Returns milliseconds until it expects to be called
     /// next, as C returns `timeVal`.
-    pub fn send_queued(&mut self, facts: &QueuedFacts<'_>) -> Result<i32, Fault> {
+    pub fn send_queued(&mut self, facts: &QueuedFacts<'_>) -> Result<QueuedOutcome, Fault> {
         // `SV_SendQueuedPackets` (sv_main.c:1635): queued
         // netchan messages first, then download rounds.
         // Returns milliseconds until it expects to be called
@@ -2819,14 +2856,23 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // `SV_SendQueuedMessages` (sv_client.c:1435): one
         // round per seat, rate-paced; the shortest wait
         // until a seat may send again. Rate cvar corrections
-        // have no ride back in this entry's plain return;
-        // the send round's corrections cover the same cvars.
+        // ride back as in the send round (sv_main.c:1610,
+        // punch 3).
+        let mut console = Vec::new();
+        let mut step = Step::Done;
         let mut queued_wait = -1;
         for seat in 0..self.server.seats().len() {
             if self.server.seats()[seat].state == SeatState::Free {
                 continue;
             }
-            let mut next = self.server.rate_msec(seat, facts.snapshot).wait;
+            let rate = self.server.rate_msec(seat, facts.snapshot);
+            if rate.correct_max_rate {
+                self.set_cvar_forced(b"sv_MaxRate", b"1000", &mut console);
+            }
+            if rate.correct_min_rate {
+                self.set_cvar_forced(b"sv_minRate", b"1000", &mut console);
+            }
+            let mut next = rate.wait;
             if next == 0 {
                 next = if self.transmit_next_fragment(seat) {
                     self.server.rate_msec(seat, facts.snapshot).wait
@@ -2850,6 +2896,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 }
             } else {
                 let outcome = self.send_download_messages(facts.intake)?;
+                console.extend(outcome.console);
+                if step == Step::Done {
+                    step = outcome.step;
+                }
                 if outcome.sent > 0 {
                     let delta = self.engine.milliseconds().wrapping_sub(dl_start);
                     let mut delay = 1000i32
@@ -2870,10 +2920,21 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     }
                 }
             }
-        } else if self.send_download_messages(facts.intake)?.sent > 0 {
-            time_val = 0;
+        } else {
+            let outcome = self.send_download_messages(facts.intake)?;
+            console.extend(outcome.console);
+            if step == Step::Done {
+                step = outcome.step;
+            }
+            if outcome.sent > 0 {
+                time_val = 0;
+            }
         }
-        Ok(time_val)
+        Ok(QueuedOutcome {
+            time_val,
+            console,
+            step,
+        })
     }
 
     /// `SV_GameCommand` (sv_game.c:967): a console command
@@ -3097,7 +3158,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     if let Some((handle, len)) = self.engine.fs_open_read(&path) {
                         let mut bytes = alloc::vec![0u8; len];
                         let read = self.engine.fs_read(handle, &mut bytes);
-                        bytes.truncate(read);
+                        bytes.truncate(read.max(0) as usize);
                         self.engine.fs_close(handle);
                         let mut resolve = |text: &[u8]| self.engine.spell(text);
                         self.server.lobby_mut().read_bans(&bytes, &mut resolve);
@@ -3986,7 +4047,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                                 Some((file, len)) => {
                                     let mut bytes = alloc::vec![0u8; len];
                                     let read = self.engine.fs_read(file, &mut bytes);
-                                    bytes.truncate(read);
+                                    bytes.truncate(read.max(0) as usize);
                                     self.engine.fs_close(file);
                                     bytes
                                 }
@@ -4336,6 +4397,11 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     pub fn frame_entry(&mut self, msec: i32, ext: &FrameExternal) -> Result<FrameOutcome, Fault> {
         let lan = self.seat_lan();
         let now_ms = self.engine.milliseconds();
+        let master_names: Vec<&[u8]> = ext
+            .master_names
+            .iter()
+            .map(|name| name.as_slice())
+            .collect();
         let facts = FrameFacts {
             snapshot: self.snapshot_facts(now_ms, &lan),
             killserver: self.cvar_int(b"sv_killserver") != 0,
@@ -4353,6 +4419,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             heartbeat: server::HeartbeatFacts {
                 public: ext.heartbeat_public,
                 masters: &ext.masters,
+                master_names: &master_names,
                 message: &ext.heartbeat_message,
             },
         };
@@ -4369,7 +4436,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     }
 
     /// `SV_SendQueuedPackets` as the binder entry runs it.
-    pub fn send_queued_entry(&mut self) -> Result<i32, Fault> {
+    pub fn send_queued_entry(&mut self) -> Result<QueuedOutcome, Fault> {
         let lan = self.seat_lan();
         let now_ms = self.engine.milliseconds();
         let ext = PacketExternal {

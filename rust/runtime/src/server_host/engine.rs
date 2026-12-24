@@ -149,10 +149,15 @@ pub trait Engine {
     /// path or the divergence is accepted and recorded.
     fn fs_open_read(&mut self, name: &[u8]) -> Option<(FileHandle, usize)>;
 
-    /// `FS_Read`. Cannot raise: reads into a Rust-owned buffer through
-    /// a handle from [`Engine::fs_open_read`]; a short read is a
-    /// return value, the count actually read.
-    fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> usize;
+    /// `FS_Read` (files.c:1528). Cannot raise: reads into a
+    /// Rust-owned buffer through a handle from
+    /// [`Engine::fs_open_read`]; the count is signed because
+    /// the packed arm returns `unzReadCurrentFile`'s negative
+    /// error verbatim (files.c:1571), and C's download loop
+    /// stores that negative block size (sv_client.c:1373).
+    /// Clamping it to zero here hid the EOF shape from the
+    /// domain, which already judges it (punch 3).
+    fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> i32;
 
     /// `FS_Write`. Cannot raise: writes from a Rust-owned buffer
     /// through a valid handle; needed by the game FS traps and the
@@ -272,7 +277,12 @@ pub trait Engine {
     /// caller records the mutated cmd. This is the one
     /// observer that feeds back, by design of the fault
     /// checks.
-    fn harness_usercmd(&mut self, seat: usize, cmd: &mut server::UserCmd);
+    /// `loopback` is the seat occupant's peer kind: the
+    /// network-schedule predict fault is a loopback-seat
+    /// fault and must not reach a remote or bot seat
+    /// (punch 3); the bot usercmd fault and the ledger
+    /// recording apply regardless.
+    fn harness_usercmd(&mut self, seat: usize, loopback: bool, cmd: &mut server::UserCmd);
 
     /// Which bot seat the entity fault spoils this tick, if
     /// any (`FAULT_ENTITY`, sv_harness.c:408): the observer

@@ -92,7 +92,7 @@ impl Engine for FakeEngine {
         Some((FileHandle::new(raw), len))
     }
 
-    fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> usize {
+    fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> i32 {
         let Some((name, pos)) = self.open.get_mut(&file.raw()) else {
             return 0;
         };
@@ -100,7 +100,7 @@ impl Engine for FakeEngine {
         let n = buffer.len().min(data.len().saturating_sub(*pos));
         buffer[..n].copy_from_slice(&data[*pos..*pos + n]);
         *pos += n;
-        n
+        n as i32
     }
 
     fn fs_write(&mut self, _file: FileHandle, bytes: &[u8]) -> usize {
@@ -160,7 +160,7 @@ impl Engine for FakeEngine {
 
     fn bot_spoil_goal(&mut self, _handle: i32) {}
 
-    fn harness_usercmd(&mut self, _seat: usize, _cmd: &mut server::UserCmd) {}
+    fn harness_usercmd(&mut self, _seat: usize, _loopback: bool, _cmd: &mut server::UserCmd) {}
 
     fn harness_entity_fault(&mut self, _bots_in_play: &[usize]) -> Option<usize> {
         None
@@ -668,6 +668,7 @@ fn dry_run_six_hundred_frames() {
         heartbeat: server::HeartbeatFacts {
             public: false,
             masters: &[],
+            master_names: &[],
             message: b"QuakeArena-1",
         },
     };
@@ -742,7 +743,7 @@ fn dry_run_six_hundred_frames() {
             snapshot: &snapshot,
             dl_rate: 0,
         };
-        host.send_queued(&queued).expect("send_queued")
+        host.send_queued(&queued).expect("send_queued").time_val
     };
     let wait = send_queued(&mut host);
     assert!(wait > 0, "the wait after a fragment: {wait}");

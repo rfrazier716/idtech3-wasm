@@ -394,7 +394,7 @@ static void AuthorizeState( idt3_sv_authorize_state_t *out,
  * passed. Only a dedicated-2 server heartbeats; the host
  * decides timing, the shim only resolves.
  */
-static int ResolveMasters( idt3_sv_peer_t *masters, int now ) {
+static int ResolveMasters( idt3_sv_peer_t *masters, const char **names, int now ) {
 	int count = 0;
 	int netenabled = Cvar_VariableIntegerValue( "net_enabled" );
 	int i;
@@ -442,6 +442,7 @@ static int ResolveMasters( idt3_sv_peer_t *masters, int now ) {
 		for ( family = 0; family < 2; family++ ) {
 			if ( master_address[i][family].type != NA_BAD
 				&& count < MAX_MASTER_SERVERS ) {
+				names[count] = sv_master[i]->string;
 				masters[count++] =
 					PeerOf( master_address[i][family] );
 			}
@@ -537,6 +538,7 @@ static void PerformRunCommand( const idt3_sv_answer_t *answer,
 
 static void MasterShutdown( void ) {
 	idt3_sv_peer_t masters[MAX_MASTER_SERVERS];
+	const char *names[MAX_MASTER_SERVERS];
 	int count;
 	int i;
 	int round;
@@ -544,7 +546,7 @@ static void MasterShutdown( void ) {
 	if ( !com_dedicated || com_dedicated->integer != 2 ) {
 		return;
 	}
-	count = ResolveMasters( masters, Sys_Milliseconds() );
+	count = ResolveMasters( masters, names, Sys_Milliseconds() );
 	for ( round = 0; round < 2; round++ ) {
 		for ( i = 0; i < count; i++ ) {
 			NET_OutOfBandPrint( NS_SERVER, AdrOf( &masters[i] ),
@@ -756,7 +758,7 @@ void SV_Frame( int msec ) {
 	external.heartbeat_public = external.dedicated == 2;
 	if ( external.heartbeat_public ) {
 		external.master_count = ResolveMasters( external.masters,
-			Sys_Milliseconds() );
+			external.master_names, Sys_Milliseconds() );
 	}
 	external.heartbeat_message =
 		com_gamename

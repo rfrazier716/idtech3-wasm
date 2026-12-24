@@ -293,6 +293,11 @@ pub struct HeartbeatFacts<'a> {
     pub public: bool,
     /// The resolved masters, in `sv_master` order.
     pub masters: &'a [Peer],
+    /// The `sv_master` cvar string each resolved master came
+    /// from, aligned with `masters` (a master resolving to
+    /// both families appears twice): C's heartbeat line
+    /// names it once per master (sv_main.c:359, punch 3).
+    pub master_names: &'a [&'a [u8]],
     /// The heartbeat text, legacy or current as the caller
     /// chose it (`HEARTBEAT_FOR_MASTER` and kin).
     pub message: &'a [u8],
@@ -1271,6 +1276,7 @@ mod tests {
             heartbeat: HeartbeatFacts {
                 public: false,
                 masters: &[],
+                master_names: &[],
                 message: b"QuakeArena-1",
             },
         }
@@ -2026,6 +2032,7 @@ mod tests {
         let public = HeartbeatFacts {
             public: true,
             masters: &[],
+            master_names: &[],
             message: b"QuakeArena-1",
         };
         srv.clocks_mut().next_heartbeat = 10_050;

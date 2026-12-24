@@ -2082,7 +2082,7 @@ Also called by bot code
 ==================
 */
 void SV_ClientThink (client_t *cl, usercmd_t *cmd) {
-	Harness_MatchUsercmd( cl - svs.clients, cmd ); // idtech3-wasm: bot-match ledger, off in normal play
+	Harness_MatchUsercmd( cl - svs.clients, cl->netchan.remoteAddress.type == NA_LOOPBACK, cmd ); // idtech3-wasm: bot-match ledger, off in normal play
 	cl->lastUsercmd = *cmd;
 
 	if ( cl->state != CS_ACTIVE ) {

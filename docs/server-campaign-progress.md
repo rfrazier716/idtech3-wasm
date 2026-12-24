@@ -5902,3 +5902,74 @@ verdicts, punch-3 six items and unlinked-seam decisions
 stall, never lower threshold); (4) wasm size discipline
 Phase 9. Server campaign closes on merge.
 
+### Punch 3 disposition fixes (2026-12-24, branch punch3-fixes)
+
+Ryan: "Agree with your points, fix what we can now or push
+into 7.2 for ones that need it"; S8 carry, threshold
+untouched, test a real build later. Base main tip
+`9b74ec1`. Four of the six fixed now; two named as 7.2
+plan scope in campaign-state (not progress carry):
+client-redirect RunCommand output (needs remote
+client/transport; rcon/redirect catching scenario) and
+packet-external pak counts 0/NULL (needs pure server
+plus client missing a referenced pak; refusal wording
+and pak list scenario). S8 untouched.
+
+1. `Engine::fs_read` negative count. C evidence:
+   `FS_Read` files.c:1528, packed arm returns
+   `unzReadCurrentFile`'s negative error verbatim
+   (files.c:1571); the download loop forces EOF on a
+   negative count (sv_client.c:1373) and the EOF block
+   overwrites the negative size with 0 at the same
+   index. The binder clamped negative to 0, so a failing
+   packed read buffered zero-size blocks until the
+   window filled and never EOFed. Fix: `fs_read` answers
+   `i32` end to end, binder passes negative through.
+   Guest trap still answers 0 and leaves memory
+   untouched on a failing read, as C (sv_game.c:338).
+   Negative tests: traps fixture failing read (sentinel
+   unchanged, answer 0); domain
+   `download_negative_read_forces_eof` (EOF forced,
+   count=size, one block). First test draft asserted
+   the negative size on the wire and failed; C evidence
+   above shows the EOF overwrite, test corrected to C.
+2. Predict fault loopback check. The network-schedule
+   predict fault applied to the first usercmd of any
+   seat (sv_net_harness.c, recorded). Fix: the host
+   names the seat occupant's peer kind through
+   `Engine::harness_usercmd(seat, loopback, cmd)`; bot
+   trap seats answer false; the C harness applies
+   FAULT_PREDICT only when loopback. Bot usercmd fault
+   and ledger recording unchanged. This tightens fault
+   scope to its scenario; no check, golden, or fault
+   count changed.
+3. Heartbeat master name. C prints "Sending heartbeat
+   to %s" naming the sv_master cvar string once per
+   master (sv_main.c:359), sending to both families.
+   Facts carried only resolved peers. Fix: master names
+   aligned with resolved peers shim to binder to
+   `HeartbeatFacts::master_names`; host prints the line
+   once per distinct consecutive name before its sends.
+4. send_queued lines and corrections. The plain i32
+   return dropped download-round console lines, a
+   transmit raise step, and rate cvar corrections
+   (sv_main.c:1610). Fix: `QueuedOutcome { time_val,
+   console, step }`; corrections applied as in the send
+   round; binder fills the answer with lines and step.
+
+Checks: cargo test idt3-runtime + idt3-server pass
+(45 + 26 + 344, 2 ignored); clippy touched crates
+--all-targets clean; fmt clean; binder check and
+clippy wasm32-unknown-emscripten clean; guardrails
+source ok (310 seams, 97 retired); sanity clean
+(shared CARGO_TARGET_DIR; host disk at 100% broke the
+first sanity cargo-test on ENOSPC, rerun clean).
+Changed harness C files pass gcc -fsyntax-only;
+sv_rust.c native layout asserts fail on 64-bit as
+expected (wasm32 layout), sv_client.c is out of the
+product build and its caller was updated for source
+consistency. Not run: full dist build and
+network-schedule negative test (host disk full);
+arbiter to run before merge. No harness check, golden,
+or corpus file changed. Not merged; arbiter verdict
+first.

@@ -238,11 +238,11 @@ void Harness_NetPrint( const char *text ) {
 	}
 }
 
-void Harness_NetUsercmd( int client, usercmd_t *cmd ) {
-	/* The loopback seat is not C-visible; the
-	 * predict fault applies to the first usercmd either way
-	 * in the network-schedule scenario (recorded). */
-	if ( hn.on && hn.fault == FAULT_PREDICT && hn.tick >= hn.until
+void Harness_NetUsercmd( int client, qboolean loopback, usercmd_t *cmd ) {
+	/* The predict fault is a loopback-seat fault: it must
+	 * not reach a remote or bot seat (punch 3). The host
+	 * names the seat's peer kind; C never sees the seat. */
+	if ( hn.on && loopback && hn.fault == FAULT_PREDICT && hn.tick >= hn.until
 		) {
 		cmd->angles[YAW] += 1820;	// server turns the player 10 degrees further during settle
 	}
@@ -380,7 +380,7 @@ int Harness_NetTick( FILE *out, int tick,
 qboolean Harness_NetSend( netsrc_t from, int length, const void *data ) { return qfalse; }
 qboolean Harness_NetReceive( netsrc_t reader, netadr_t *from, msg_t *msg ) { return qfalse; }
 void Harness_NetPrint( const char *text ) {}
-void Harness_NetUsercmd( int client, usercmd_t *cmd ) {}
+void Harness_NetUsercmd( int client, qboolean loopback, usercmd_t *cmd ) {}
 int Harness_NetTick( FILE *out, int tick,
 		const idt3_sv_harness_tick_t *server, int *faultValue ) {
 	(void)out; (void)tick; (void)server; (void)faultValue;

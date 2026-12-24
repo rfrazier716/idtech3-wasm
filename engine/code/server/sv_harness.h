@@ -2,7 +2,7 @@
 #ifndef SV_HARNESS_H
 #define SV_HARNESS_H
 
-void		Harness_MatchUsercmd( int client, usercmd_t *cmd );
+void		Harness_MatchUsercmd( int client, qboolean loopback, usercmd_t *cmd );
 uint64_t	Harness_Hash( uint64_t h, const void *data, size_t len );
 
 // sv_net_harness.c + cl_harness.c
@@ -23,7 +23,7 @@ typedef struct {
 
 void		Harness_NetClientState( harnessClientNet_t *out );
 void		Harness_NetPrint( const char *text );
-void		Harness_NetUsercmd( int client, usercmd_t *cmd );
+void		Harness_NetUsercmd( int client, qboolean loopback, usercmd_t *cmd );
 struct idt3_sv_harness_tick_s;
 int		Harness_NetTick( FILE *out, int tick,
 			const struct idt3_sv_harness_tick_s *server,
