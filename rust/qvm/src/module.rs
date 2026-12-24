@@ -17,8 +17,12 @@
 //! - Guest data size is `dataLength + litLength + bssLength`
 //!   rounded up to a power of two; the allocation is that plus
 //!   the [`GuestMemory`] guard. Initialized data and literals are
-//!   copied in, the rest zero. Only the first `dataLength` bytes
-//!   are byte-swapped by word; literals are not (vm.c:475-482).
+//!   copied in verbatim, the rest zero. C then runs `LittleLong`
+//!   over the data segment's words (vm.c:478), which is the
+//!   identity on the little-endian hosts this runs on; the
+//!   segment is stored little-endian. (An earlier fill reversed
+//!   the words and the real-QVM dry run caught it: vmMain
+//!   jumped through a byte-swapped function pointer.)
 //! - The code segment is verified by [`Program::load`] with the
 //!   header instruction count.
 //!
@@ -155,8 +159,9 @@ impl Header {
     }
 
     /// The initial guest allocation for `size` addressable bytes:
-    /// data and literals copied in, the first `dataLength` bytes
-    /// word-swapped, the rest (bss, rounding, guard) zero.
+    /// data and literals copied in verbatim (see the module
+    /// docs on `LittleLong`), the rest (bss, rounding, guard)
+    /// zero.
     fn allocation(&self, image: &[u8], size: usize) -> Result<Vec<u8>, ModuleError> {
         let initialized = self
             .data_length
@@ -174,15 +179,6 @@ impl Header {
         }
         let mut data = alloc::vec![0; GuestMemory::allocation(size as u32)];
         data[..source.len()].copy_from_slice(source);
-        // Byte-swap the longs of the data segment only, in
-        // 4-byte steps over `dataLength` (vm.c:478): a trailing
-        // partial word swaps with the zero bytes behind it,
-        // exactly as C swaps the allocation's bytes.
-        let mut at = 0;
-        while at < self.data_length as usize {
-            data[at..at + 4].reverse();
-            at += 4;
-        }
         Ok(data)
     }
 }
@@ -320,8 +316,9 @@ mod tests {
 
     #[test]
     fn loads_ver1_and_ver2_images_with_c_data_rules() {
-        // Data words swap, literals do not, bss and rounding
-        // are zero, size rounds up to a power of two.
+        // Data and literals copy verbatim (LittleLong is the
+        // identity here), bss and rounding are zero, size
+        // rounds up to a power of two.
         let data = [1, 2, 3, 4, 5, 6, 7, 8];
         let lit = [9, 10, 11, 12];
         for magic in [MAGIC, MAGIC_VER2] {
@@ -334,7 +331,7 @@ mod tests {
                 Module::load(&image(magic, &code(), 2, &data, &lit, 20, jtrg)).expect("loads");
             // 8 + 4 + 20 = 32, already a power of two.
             assert_eq!(module.memory_size(), 32);
-            assert_eq!(&module.data()[..8], &[4, 3, 2, 1, 8, 7, 6, 5]);
+            assert_eq!(&module.data()[..8], &data);
             assert_eq!(&module.data()[8..12], &lit);
             assert!(module.data()[12..].iter().all(|&b| b == 0));
             assert_eq!(module.data().len(), GuestMemory::allocation(32));
@@ -342,11 +339,11 @@ mod tests {
         // Rounding: 8 + 4 + 21 = 33 rounds to 64.
         let module = Module::load(&image(MAGIC, &code(), 2, &data, &lit, 21, &[])).unwrap();
         assert_eq!(module.memory_size(), 64);
-        // A trailing partial data word swaps with the zeros
-        // behind it (vm.c:478 steps over the whole segment).
+        // A trailing partial data word copies as-is, zeros
+        // behind it.
         let module =
             Module::load(&image(MAGIC, &code(), 2, &[1, 2, 3, 4, 5, 6], &[], 0, &[])).unwrap();
-        assert_eq!(&module.data()[..8], &[4, 3, 2, 1, 0, 0, 6, 5]);
+        assert_eq!(&module.data()[..8], &[1, 2, 3, 4, 5, 6, 0, 0]);
     }
 
     #[test]
@@ -400,12 +397,12 @@ mod tests {
         module
             .restart(&image(MAGIC, &code(), 2, &[5, 6, 7, 8], &[], 28, &[]))
             .expect("restart");
-        assert_eq!(&module.data()[..4], &[8, 7, 6, 5]);
+        assert_eq!(&module.data()[..4], &[5, 6, 7, 8]);
         // Changed size: refused, running module untouched.
         assert_eq!(
             module.restart(&image(MAGIC, &code(), 2, &[1, 2, 3, 4], &[], 60, &[])),
             Err(ModuleError::SizeChanged { was: 32, now: 64 })
         );
-        assert_eq!(&module.data()[..4], &[8, 7, 6, 5]);
+        assert_eq!(&module.data()[..4], &[5, 6, 7, 8]);
     }
 }

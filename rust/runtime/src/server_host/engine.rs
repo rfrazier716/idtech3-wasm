@@ -263,6 +263,17 @@ pub trait Engine {
     /// where its raise crosses no Rust frame
     /// (architecture.md, Harness observers).
     fn harness_tick(&mut self, tick: &HarnessTick);
+
+    /// `BotImport_DebugPolygonCreate` in the adapter
+    /// (`idt3_c_bot_debug_polygon_create`, sv_bot_rust.c):
+    /// debug-draw state only, answers the polygon id or 0.
+    /// Pulled forward with the remainder traps in M3.7
+    /// commit 2; whether it is its own crossing or rides
+    /// the adapter count settles at the flip audit.
+    fn bot_debug_polygon_create(&mut self, color: i32, points: &[[f32; 3]]) -> i32;
+
+    /// `BotImport_DebugPolygonDelete` in the adapter.
+    fn bot_debug_polygon_delete(&mut self, id: i32);
 }
 
 /// Write modes of `FS_FOpenFileByMode` (`fsMode_t`,

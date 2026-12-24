@@ -3326,3 +3326,122 @@ parameter is the outcome-collection pattern. Crossings
 
 **Next:** M3.7 fill commit 2 (botlib adapter C, observer
 services, dry-run legs).
+
+## M3.7 fill commit 2 (2026-12-24): botlib adapter, observers, dry-run legs
+
+**Botlib adapter.** `engine/code/server/sv_bot_rust.c`
+(856 lines) is not wired into the product build; CMake
+and binder are untouched. Its switch mirrors the 137
+botlib cases in `sv_game.c` minus the 3 host-answered
+ones (209/210/211), generated from the C cases verbatim
+with `return X;` rewritten to answer-as-value. The ABI
+is `idt3_c_bot_trap(world, args, guest, mask)` plus
+setup/shutdown/load-map/init/spoil-goal/debug-polygon
+entries; the answer struct is adapter-static, valid
+until the next call, and carries the value, a captured
+`PRT_EXIT` as text (red `Exit: %s`, as C formats it
+before raising), and up to 64 captured
+`BotClientCommand`s (1024 bytes each; truncation and
+the queue bound are recorded divergences, C ran each
+command at once unbounded). Import callbacks
+(trace/entity-trace/point-contents/PVS/BSP data/model
+bounds) go to Rust `idt3_rs_sv_bot_*` over an opaque
+world view valid only for the call; memory, FS, and
+debug line/polygon stay C-side as in `sv_bot.c`.
+`HunkAlloc` asserts the no-marks precondition instead
+of raising (M3.10 spawn owns it). Compile-checked
+standalone with product-like flags (`cc -c -std=gnu99
+-Wall -Wimplicit -Wshadow -Wstrict-prototypes
+-Wformat=2 -Werror-implicit-function-declaration
+-fno-strict-aliasing -DBOTLIB -DFLOATING_POINT
+-DUSE_VOIP -Iengine/code`): clean, 8 `idt3_c_bot_*`
+symbols. Spoil-goal mechanics mirror the harness
+without its fault decision; the last-goal tracking
+cadence (C updates it on every CHOOSE_LTG_ITEM with a
+nonzero return, fault or not) settles with harness
+wiring at the flip, flagged in the file.
+
+**Observer tick.** `ServerHost::observer_tick` runs
+after each RunFrame: entity fault first (bots in play
+are Active bot seats with guest pm_type PM_NORMAL; the
+verdict's velocity bump lands before hashing, as C),
+then the tick rows and hashes (players FNV-1a over
+468-byte playerStates of seats at or past Connected,
+entities s then r over linked entities, guest hash
+over addressable data). Rows are built every tick; the
+binder decides what to print. Usercmd and game-trap
+observers landed in commit 1.
+
+**Slice-boundary decision, flagged.** The brief left
+the M3.8 remainder traps on the C default arm, but a
+real GAME_INIT cannot run that way: the first failure
+was trap 102 (TRAP_STRNCPY), then trap 22
+(G_GET_SERVERINFO). All 12 TRAP_* (100-111) and all 10
+remainder G_ traps are therefore implemented here;
+61 traps classify Core and no number classifies
+Remainder (the variant and arm remain). M3.8 keeps the
+1200-frame bot dry run and the full transcript
+fixture. Remainder notes: send-console-command appends
+to the trap console for the caller to execute after
+the call (C executes at once inside the trap; dispatch
+has no command buffer until M3.9); debug polygons go
+through two new Engine services
+(`bot_debug_polygon_create/delete`), and whether they
+are their own crossings or ride the adapter count is
+flagged in `engine.rs` for the flip audit, so crossings
+stay 36 in docs until then; atan2 joins trig as a
+facts function pointer, default wrong until M3.10.
+
+**Defects caught by the real QVM.** (1) Commit 1's
+`Module` reversed every data-segment word; C's
+`LittleLong` pass is identity on little-endian hosts,
+so the segment copies verbatim. The synthetic module
+tests had encoded the wrong expectation and now pin
+the verbatim copy. (2) `VMA(0)` is NULL
+(`VM_ArgPtr`, vm.c:772), not the guest base: the game
+registers sv_cheats and gamename with a NULL copy, and
+writing the handle at guest base corrupted the cvar
+table until a later update faulted. Cvar register and
+AngleVectors now honor NULL pointer args. (3) The
+sector test's C recording was a listen server; with
+the local client connected the filed total is exact
+(37) and every sector matches except the client's
+spawn sector, which is seed-dependent and C's seed
+(Com_Milliseconds) was not recorded. The test asserts
+exactly that shape instead of pretending the spawn
+sector is reproducible.
+
+**Dry-run verdicts.** `dry_run_real_qvm` and
+`dry_run_sector_counts` are un-ignored and pass
+against `dist/baseoa/harness.pk3` on the host (real
+qagame.qvm, aggressor BSP; both skip cleanly when the
+assets are absent): GAME_INIT, client connect/begin,
+600 RunFrame ticks at 50ms, sector counts as above.
+Botlib and FS answer fakes in the dry run, so bot
+behavior is not yet exercised; that is M3.8's
+1200-frame leg once the adapter is host-linked.
+
+**Transcript.** `first_thousand_traps_match_c_recording`
+stays ignored with the exact blocker in the test: the
+C recorder's scenario inputs (spawn sequencing, cvar
+state, FS contents, real botlib, client connect)
+cannot be reproduced until M3.10 spawn sequencing
+lands, so a comparison now would compare different
+games, not dispatch. No transcript exists on the host
+yet; no bytes were invented.
+
+**Tests.** Remainder/TRAP family test added.
+Remaining ignored: `first_thousand_traps_match_c_recording`,
+`snapshot_entity_set_matches_c_ledger_sample`.
+
+**Checks run** (B0): `(cd rust && cargo test)` 595
+passed, 2 ignored. Clippy server+runtime+qvm
+--all-targets clean, fmt clean, guardrails source ok
+(323 seams, 56 of them 7.1), sanity full clean,
+adapter standalone compile clean (above). Review
+triggers `--range 3e5f869`: nothing flagged. Crossings
+36 in docs (debug-polygon question flagged), seams 56.
+
+**Next:** M3.8 (1200-frame bot dry run with the adapter
+host-linked, full transcript fixture; remainder traps
+already landed here).

@@ -195,8 +195,18 @@ pub fn classify(number: i32) -> TrapOwner {
         | G_REAL_TIME
         | BOTLIB_GET_SNAPSHOT_ENTITY
         | BOTLIB_GET_CONSOLE_MESSAGE
-        | BOTLIB_USER_COMMAND => TrapOwner::Core,
-        G_SEND_CONSOLE_COMMAND
+        | BOTLIB_USER_COMMAND
+        // The TRAP_* math/memory family was M3.8 remainder
+        // in the scaffold table; the real-QVM dry run pulled
+        // it into M3.7 commit 2 because GAME_INIT itself
+        // calls TRAP_STRNCPY (trap 102) before spawning.
+        | TRAP_FIRST..=TRAP_LAST => TrapOwner::Core,
+        // The M3.8 remainder family, pulled into M3.7
+        // commit 2 for the same reason as TRAP_*: the real
+        // GAME_INIT calls G_GET_SERVERINFO before spawning,
+        // and the rest are the same size. M3.8 keeps the
+        // 1200-frame bot dry run and the full transcript.
+        | G_SEND_CONSOLE_COMMAND
         | G_GET_SERVERINFO
         | G_SET_BRUSH_MODEL
         | G_ADJUST_AREA_PORTAL_STATE
@@ -205,8 +215,7 @@ pub fn classify(number: i32) -> TrapOwner {
         | G_ENTITY_CONTACTCAPSULE
         | G_DEBUG_POLYGON_CREATE
         | G_DEBUG_POLYGON_DELETE
-        | G_SNAPVECTOR
-        | TRAP_FIRST..=TRAP_LAST => TrapOwner::Remainder,
+        | G_SNAPVECTOR => TrapOwner::Core,
         200..=208 | 300..=318 | 400..=423 | 500..=581 => TrapOwner::Botlib,
         _ => TrapOwner::Unknown,
     }
@@ -263,6 +272,10 @@ pub struct TrapFacts {
     /// a turning brush; the host entry sets the real pair
     /// before any game call that can trace (M3.10 wiring).
     pub trig: fn(f64) -> (f64, f64),
+    /// Platform `atan2` for `TRAP_ATAN2`, same provenance
+    /// as `trig`; the default answers zero, wrong until the
+    /// host entry sets the real one (M3.10 wiring).
+    pub atan2: fn(f64, f64) -> f64,
     /// `Com_RealTime`'s answer at entry time: epoch seconds
     /// and the nine `qtime_t` fields (common.c:769). M3.7
     /// fill amendment: no engine service carries wall time,
@@ -286,6 +299,7 @@ impl Default for TrapFacts {
             no_areas: false,
             rules: Rules::default(),
             trig: |_| (0.0, 1.0),
+            atan2: |_, _| 0.0,
             real_time: 0,
             real_time_fields: [0; 9],
             serverinfo: Vec::new(),
@@ -938,15 +952,22 @@ impl<E: Engine> Dispatch<'_, E> {
                     &mut self.console.out,
                 )?;
                 self.drain_console();
-                guest.set_word(at, handle as i32);
-                guest.set_word(at.wrapping_add(4), -1);
-                let mut copy = GuestCopy {
-                    handle: handle as i32,
-                    modification_count: -1,
-                    ..GuestCopy::default()
-                };
-                if self.console.cvars.update(&mut copy, None)? {
-                    write_cvar_copy(guest, at, &copy);
+                // VMA(0) is NULL (VM_ArgPtr, vm.c:772): a
+                // NULL copy registers without a guest copy
+                // (cvar.c:1376), it does not write at the
+                // guest base. The real game registers
+                // sv_cheats and gamename that way.
+                if at != 0 {
+                    guest.set_word(at, handle as i32);
+                    guest.set_word(at.wrapping_add(4), -1);
+                    let mut copy = GuestCopy {
+                        handle: handle as i32,
+                        modification_count: -1,
+                        ..GuestCopy::default()
+                    };
+                    if self.console.cvars.update(&mut copy, None)? {
+                        write_cvar_copy(guest, at, &copy);
+                    }
                 }
                 answer(0)
             }
@@ -1459,6 +1480,294 @@ impl<E: Engine> Dispatch<'_, E> {
                     answer(0)
                 }
             }
+
+            G_SEND_CONSOLE_COMMAND => {
+                // Cbuf_ExecuteText (sv_game.c:332): the text
+                // joins the trap console for the caller to
+                // execute after the call; dispatch has no
+                // command buffer of its own until M3.9.
+                // Recorded divergence: C executes at once,
+                // inside the trap.
+                let text = self.string_arg(trap, 2, guest);
+                self.line(text);
+                answer(0)
+            }
+            G_GET_SERVERINFO => {
+                if trap.arg(2) < 1 {
+                    return Err(Fault::Drop(format!(
+                        "SV_GetServerinfo: bufferSize == {}",
+                        trap.arg(2)
+                    )));
+                }
+                let text = self.facts.serverinfo.clone();
+                guest.write_buffer(trap.arg(1) as u32, trap.arg(2), &text, BufferFill::Strncpyz);
+                answer(0)
+            }
+            G_SET_BRUSH_MODEL => {
+                // SV_SetBrushModel (sv_game.c:112): modelindex
+                // from "*N", bounds from the submodel, bmodel
+                // set, contents -1, then link.
+                let number = self.entity_number(trap.arg(1), guest)?;
+                let name = self.string_arg(trap, 2, guest);
+                if name.first() != Some(&b'*') {
+                    return Err(Fault::Drop(format!(
+                        "SV_SetBrushModel: {} isn't a brush model",
+                        String::from_utf8_lossy(&name)
+                    )));
+                }
+                let index: i32 = String::from_utf8_lossy(&name[1..])
+                    .trim()
+                    .parse()
+                    .unwrap_or(0);
+                if let (Some(located), Some(space)) = (*self.located, (*self.space).as_ref()) {
+                    let bounds = space
+                        .submodel_handle(index)
+                        .ok()
+                        .and_then(|handle| space.bounds_of(handle).ok());
+                    let fields = located.entities.fields;
+                    let base = located.entities.base as u32
+                        + number as u32 * located.entities.stride as u32;
+                    guest.set_word(base + fields.modelindex as u32, index);
+                    if let Some(bounds) = bounds {
+                        guest.set_vec3(base + fields.mins as u32, bounds.mins.0);
+                        guest.set_vec3(base + fields.maxs as u32, bounds.maxs.0);
+                    }
+                    guest.set_word(base + fields.bmodel as u32, 1);
+                    guest.set_word(base + fields.contents as u32, -1);
+                    let mut entities = GuestEntities::new(guest.data_mut(), located.entities);
+                    self.server.link_entity(&mut entities, space, number);
+                }
+                answer(0)
+            }
+            G_ADJUST_AREA_PORTAL_STATE => {
+                let number = self.entity_number(trap.arg(1), guest)?;
+                let areas = self
+                    .server
+                    .entities()
+                    .get(number)
+                    .map(|data| data.areas)
+                    .unwrap_or([-1, -1]);
+                if areas[1] != -1
+                    && let Some(space) = (*self.space).as_mut()
+                {
+                    let _ = space.set_area_portal(areas[0], areas[1], trap.arg(2) != 0);
+                }
+                answer(0)
+            }
+            G_AREAS_CONNECTED => {
+                let connected = match (*self.space).as_ref() {
+                    Some(space) => space
+                        .are_areas_joined(trap.arg(1), trap.arg(2), self.facts.no_areas)
+                        .unwrap_or(false),
+                    None => true,
+                };
+                answer(i32::from(connected))
+            }
+            G_ENTITY_CONTACT | G_ENTITY_CONTACTCAPSULE => {
+                // SV_EntityContact (sv_game.c:228): a zero-move
+                // sweep of the box against the entity alone;
+                // startsolid is the answer.
+                let mins = guest.vec3(trap.arg(1) as u32);
+                let maxs = guest.vec3(trap.arg(2) as u32);
+                let number = self.entity_number(trap.arg(3), guest)?;
+                let mut world = self.world(guest);
+                let (Some(located), Some(space)) = (world.located, world.space.as_deref_mut())
+                else {
+                    return answer(0);
+                };
+                let entities = GuestEntities::new(world.guest, located.entities);
+                let mut collision = Collision {
+                    space,
+                    scratch: world.scratch,
+                    rules: world.rules,
+                    trig: &world.trig,
+                };
+                let sweep = Sweep {
+                    start: Vec3([0.0; 3]),
+                    end: Vec3([0.0; 3]),
+                    bounds: collision::Bounds {
+                        mins: Vec3(mins),
+                        maxs: Vec3(maxs),
+                    },
+                    mask: -1,
+                    capsule: trap.number == G_ENTITY_CONTACTCAPSULE,
+                };
+                let probe =
+                    world
+                        .server
+                        .clip_to_entity(&entities, &mut collision, sweep, number as i32);
+                match probe {
+                    Ok(probe) => answer(i32::from(probe.value.start_solid)),
+                    Err(error) => Err(world_fault(error)),
+                }
+            }
+            G_DEBUG_POLYGON_CREATE => {
+                let count = trap.arg(2).clamp(0, 128) as usize;
+                let at = trap.arg(3) as u32;
+                let points: Vec<[f32; 3]> =
+                    (0..count).map(|i| guest.vec3(at + i as u32 * 12)).collect();
+                answer(self.engine.bot_debug_polygon_create(trap.arg(1), &points))
+            }
+            G_DEBUG_POLYGON_DELETE => {
+                self.engine.bot_debug_polygon_delete(trap.arg(1));
+                answer(0)
+            }
+            G_SNAPVECTOR => {
+                // Q_SnapVector: round each component to the
+                // nearest integer, halves away from zero as
+                // the C cast sequence does.
+                let at = trap.arg(1) as u32;
+                let value = guest.vec3(at);
+                let snapped = value.map(|component| {
+                    if component >= 0.0 {
+                        floor_f32(component + 0.5)
+                    } else {
+                        ceil_f32(component - 0.5)
+                    }
+                });
+                guest.set_vec3(at, snapped);
+                answer(0)
+            }
+            // TRAP_* math/memory (sv_game.c:813-853), pulled
+            // forward from M3.8: GAME_INIT calls them.
+            // Pointer args mask per byte, as VMA does; a
+            // negative length is C's size_t wrap, refused
+            // here by treating it as zero where C would
+            // scribble the guest (undefined either way).
+            100 => {
+                // TRAP_MEMSET
+                let (at, value, len) = (trap.arg(1) as u32, trap.arg(2) as u8, trap.arg(3));
+                for i in 0..len.max(0) as u32 {
+                    guest.set_byte(at.wrapping_add(i), value);
+                }
+                answer(0)
+            }
+            101 => {
+                // TRAP_MEMCPY: byte-wise forward, as memcpy
+                // on overlapping guest ranges behaves here.
+                let (dst, src, len) = (trap.arg(1) as u32, trap.arg(2) as u32, trap.arg(3));
+                for i in 0..len.max(0) as u32 {
+                    let byte = guest.byte(src.wrapping_add(i));
+                    guest.set_byte(dst.wrapping_add(i), byte);
+                }
+                answer(0)
+            }
+            102 => {
+                // TRAP_STRNCPY: strncpy pads with zeros to
+                // the full length; answers the dest word.
+                let (dst, src, len) = (trap.arg(1) as u32, trap.arg(2) as u32, trap.arg(3));
+                let mut ended = false;
+                for i in 0..len.max(0) as u32 {
+                    let byte = if ended {
+                        0
+                    } else {
+                        guest.byte(src.wrapping_add(i))
+                    };
+                    if byte == 0 {
+                        ended = true;
+                    }
+                    guest.set_byte(dst.wrapping_add(i), byte);
+                }
+                answer(trap.arg(1))
+            }
+            103 => {
+                answer(((self.facts.trig)(f64::from(trap.float_arg(1))).0 as f32).to_bits() as i32)
+            }
+            104 => {
+                answer(((self.facts.trig)(f64::from(trap.float_arg(1))).1 as f32).to_bits() as i32)
+            }
+            105 => answer(
+                ((self.facts.atan2)(f64::from(trap.float_arg(1)), f64::from(trap.float_arg(2)))
+                    as f32)
+                    .to_bits() as i32,
+            ),
+            106 => answer(collision::square_root(trap.float_arg(1)).to_bits() as i32),
+            107 => {
+                // TRAP_MATRIXMULTIPLY (q_math.c:919), read
+                // whole before writing, as C's out may alias.
+                let read = |guest: &dyn GuestAccess, at: u32| -> [[f32; 3]; 3] {
+                    core::array::from_fn(|row| {
+                        core::array::from_fn(|col| guest.float(at + (row * 3 + col) as u32 * 4))
+                    })
+                };
+                let a = read(guest, trap.arg(1) as u32);
+                let b = read(guest, trap.arg(2) as u32);
+                let out = trap.arg(3) as u32;
+                for (row, a_row) in a.iter().enumerate() {
+                    for col in 0..3 {
+                        let value =
+                            a_row[0] * b[0][col] + a_row[1] * b[1][col] + a_row[2] * b[2][col];
+                        guest.set_float(out + (row * 3 + col) as u32 * 4, value);
+                    }
+                }
+                answer(0)
+            }
+            108 => {
+                // TRAP_ANGLEVECTORS (q_math.c:941). VMA is
+                // never NULL in the trap path, so a zero arg
+                // writes at the guest base, as C does.
+                let angles = guest.vec3(trap.arg(1) as u32);
+                let turn = |degrees: f32| {
+                    let radians = f64::from(degrees) * (core::f64::consts::PI * 2.0 / 360.0);
+                    let (s, c) = (self.facts.trig)(radians);
+                    (s as f32, c as f32)
+                };
+                let (sy, cy) = turn(angles[1]);
+                let (sp, cp) = turn(angles[0]);
+                let (sr, cr) = turn(angles[2]);
+                // VMA(0) is NULL and AngleVectors checks each
+                // out pointer (q_math.c:956).
+                if trap.arg(2) != 0 {
+                    guest.set_vec3(trap.arg(2) as u32, [cp * cy, cp * sy, -sp]);
+                }
+                if trap.arg(3) != 0 {
+                    guest.set_vec3(
+                        trap.arg(3) as u32,
+                        [-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp],
+                    );
+                }
+                if trap.arg(4) != 0 {
+                    guest.set_vec3(
+                        trap.arg(4) as u32,
+                        [cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp],
+                    );
+                }
+                answer(0)
+            }
+            109 => {
+                // TRAP_PERPENDICULARVECTOR (q_math.c:979):
+                // project the smallest axis onto the plane,
+                // normalize.
+                let src = guest.vec3(trap.arg(2) as u32);
+                let mut pos = 0;
+                let mut minelem = 1.0f32;
+                for (i, &value) in src.iter().enumerate() {
+                    if value.abs() < minelem {
+                        pos = i;
+                        minelem = value.abs();
+                    }
+                }
+                let mut temp = [0.0f32; 3];
+                temp[pos] = 1.0;
+                let dot = temp[0] * src[0] + temp[1] * src[1] + temp[2] * src[2];
+                let mut dst = [
+                    temp[0] - dot * src[0],
+                    temp[1] - dot * src[1],
+                    temp[2] - dot * src[2],
+                ];
+                let length =
+                    collision::square_root(dst[0] * dst[0] + dst[1] * dst[1] + dst[2] * dst[2]);
+                if length != 0.0 {
+                    for value in &mut dst {
+                        *value /= length;
+                    }
+                }
+                guest.set_vec3(trap.arg(1) as u32, dst);
+                answer(0)
+            }
+            110 => answer(floor_f32(trap.float_arg(1)).to_bits() as i32),
+            111 => answer(ceil_f32(trap.float_arg(1)).to_bits() as i32),
+
             _ => Err(Fault::Drop(format!(
                 "Bad game system trap: {}",
                 trap.number
@@ -1713,6 +2022,37 @@ impl<E: Engine> Dispatch<'_, E> {
     }
 }
 
+/// `floor` for the trap path (core has none): exact for
+/// every finite f32, identity for inf/NaN as C's floor is.
+fn floor_f32(value: f32) -> f32 {
+    if !value.is_finite() || value == 0.0 {
+        return value;
+    }
+    let truncated = (value as i64) as f32;
+    if value < 0.0 && truncated != value {
+        truncated - 1.0
+    } else if value.abs() >= 8388608.0 {
+        value
+    } else {
+        truncated
+    }
+}
+
+/// `ceil`, as [`floor_f32`].
+fn ceil_f32(value: f32) -> f32 {
+    if !value.is_finite() || value == 0.0 {
+        return value;
+    }
+    let truncated = (value as i64) as f32;
+    if value > 0.0 && truncated != value {
+        truncated + 1.0
+    } else if value.abs() >= 8388608.0 {
+        value
+    } else {
+        truncated
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1860,6 +2200,10 @@ mod tests {
             None
         }
         fn harness_tick(&mut self, _tick: &crate::server_host::engine::HarnessTick) {}
+        fn bot_debug_polygon_create(&mut self, _color: i32, _points: &[[f32; 3]]) -> i32 {
+            0
+        }
+        fn bot_debug_polygon_delete(&mut self, _id: i32) {}
     }
 
     struct Fixture {
@@ -1984,7 +2328,7 @@ mod tests {
             Err(Fault::Drop(String::from("boom")))
         );
         // Unknown and remainder numbers take the default arm.
-        for bad in [46, 99, 112, 212, 582, -1, number::G_SNAPVECTOR] {
+        for bad in [46, 99, 112, 212, 582, -1] {
             assert_eq!(
                 fx.run(Trap::new(bad, &[])),
                 Err(Fault::Drop(format!("Bad game system trap: {bad}"))),
@@ -2475,8 +2819,8 @@ mod tests {
             (500, TrapOwner::Botlib),
             (581, TrapOwner::Botlib),
             (582, TrapOwner::Unknown),
-            (100, TrapOwner::Remainder),
-            (111, TrapOwner::Remainder),
+            (100, TrapOwner::Core),
+            (111, TrapOwner::Core),
             (112, TrapOwner::Unknown),
         ] {
             assert_eq!(classify(n), owner, "{n}");
@@ -2519,9 +2863,88 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.7: trap transcript fixture"]
+    fn remainder_and_trap_family_traps() {
+        let mut fx = Fixture::new();
+        fx.facts.serverinfo = b"\\mapname\\aggressor".to_vec();
+        fx.facts.atan2 = |y, x| y.atan2(x);
+        // Serverinfo from facts, zero-filled.
+        fx.guest.write_bytes(1000, &[0xaa; 32]);
+        fx.run(Trap::new(number::G_GET_SERVERINFO, &[1000, 32]))
+            .unwrap();
+        assert_eq!(fx.text(1000), b"\\mapname\\aggressor");
+        assert_eq!(
+            fx.run(Trap::new(number::G_GET_SERVERINFO, &[1000, 0])),
+            Err(Fault::Drop(String::from(
+                "SV_GetServerinfo: bufferSize == 0"
+            )))
+        );
+        // Snapvector rounds halves away from zero.
+        fx.guest.set_vec3(1100, [1.5, -1.5, 2.4]);
+        fx.run(Trap::new(number::G_SNAPVECTOR, &[1100])).unwrap();
+        assert_eq!(fx.guest.vec3(1100), [2.0, -2.0, 2.0]);
+        // Send console command joins the trap console.
+        fx.put(1200, b"map_restart 0");
+        fx.run(Trap::new(number::G_SEND_CONSOLE_COMMAND, &[0, 1200]))
+            .unwrap();
+        assert_eq!(fx.lines.last().unwrap(), b"map_restart 0");
+        // Debug polygon through the engine service.
+        assert_eq!(
+            fx.run(Trap::new(number::G_DEBUG_POLYGON_CREATE, &[1, 0, 1300]))
+                .unwrap(),
+            0
+        );
+        fx.run(Trap::new(number::G_DEBUG_POLYGON_DELETE, &[0]))
+            .unwrap();
+        // TRAP_* memory: memset, memcpy, strncpy padding.
+        fx.run(Trap::new(100, &[2000, 0x5a, 4])).unwrap();
+        assert_eq!(&fx.guest.data()[2000..2004], &[0x5a; 4]);
+        fx.run(Trap::new(101, &[2100, 2000, 4])).unwrap();
+        assert_eq!(&fx.guest.data()[2100..2104], &[0x5a; 4]);
+        fx.put(2200, b"hi");
+        fx.guest.write_bytes(2300, &[0xaa; 8]);
+        assert_eq!(fx.run(Trap::new(102, &[2300, 2200, 8])).unwrap(), 2300);
+        assert_eq!(&fx.guest.data()[2300..2308], b"hi\0\0\0\0\0\0");
+        // TRAP_* math through the facts' trig pair.
+        let sin = fx
+            .run(Trap::new(
+                103,
+                &[(core::f32::consts::FRAC_PI_2).to_bits() as i32],
+            ))
+            .unwrap();
+        assert_eq!(f32::from_bits(sin as u32), 1.0);
+        let sqrt = fx.run(Trap::new(106, &[9.0f32.to_bits() as i32])).unwrap();
+        assert_eq!(f32::from_bits(sqrt as u32), 3.0);
+        let floor = fx
+            .run(Trap::new(110, &[(-1.5f32).to_bits() as i32]))
+            .unwrap();
+        assert_eq!(f32::from_bits(floor as u32), -2.0);
+        let ceil = fx
+            .run(Trap::new(111, &[(-1.5f32).to_bits() as i32]))
+            .unwrap();
+        assert_eq!(f32::from_bits(ceil as u32), -1.0);
+        // AngleVectors with NULL outs writes only forward.
+        fx.guest.set_vec3(2400, [0.0, 90.0, 0.0]);
+        fx.guest.write_bytes(2500, &[0xaa; 12]);
+        fx.run(Trap::new(108, &[2400, 2500, 0, 0])).unwrap();
+        let forward = fx.guest.vec3(2500);
+        assert!(forward[0].abs() < 0.001 && (forward[1] - 1.0).abs() < 0.001);
+        assert_eq!(fx.guest.byte(0), 0, "NULL out did not write guest base");
+    }
+
+    #[test]
+    #[ignore = "M3.8: trap transcript fixture needs spawn-matched inputs"]
     fn first_thousand_traps_match_c_recording() {
-        todo!("M3.7: fixture recorded from C build, same seed; provenance in fixture")
+        // Blocker, exact: harness/checks/qvm-traps/record.py
+        // records the C transcript from a headless-browser
+        // scenario whose inputs (spawn sequencing, cvar
+        // state, FS contents, real botlib, client connect)
+        // the dry run cannot reproduce until M3.10 spawn
+        // sequencing lands; comparing the first 1000 traps
+        // before then would compare different games, not
+        // dispatch. No transcript exists on the host yet.
+        // M3.8 records the fixture once spawn inputs match,
+        // or M3.12's corpus ledger covers it.
+        todo!("M3.8: fixture recorded from C build, same seed; provenance in fixture")
     }
 
     /// EntityFields::SHARED against the C headers. Values

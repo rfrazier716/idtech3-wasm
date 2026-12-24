@@ -318,6 +318,13 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         self.space = Some(space);
     }
 
+    /// The spawn entity text `G_GET_ENTITY_TOKEN` walks
+    /// (`CM_EntityString`, set at spawn in M3.10; the dry
+    /// run sets it from the map it loaded).
+    pub fn set_entity_parse(&mut self, text: Vec<u8>) {
+        self.entity_parse = (text, 0);
+    }
+
     pub fn set_trap_facts(&mut self, facts: traps::TrapFacts) {
         self.trap_facts = facts;
     }
@@ -347,6 +354,150 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             + seat as u32 * located.entities.stride as u32
             + located.entities.fields.sv_flags as u32;
         guest.word(at) & 0x200 != 0
+    }
+
+    /// The ledger observer after one tick (`Harness_MatchTick`,
+    /// sv_harness.c:399, called after GAME_RUN_FRAME in
+    /// sv_main.c:1526): the entity fault verdict first
+    /// (velocity[0] += 8 on the chosen bot in play, before
+    /// hashing, as C mutates), then hashes and snapshot rows
+    /// over the same guest bytes C reads. Without located
+    /// guest data the hashes are zero and rows carry seat
+    /// state only; the binder's observer is off unless the
+    /// ledger is open, so the call is unconditional here.
+    fn observer_tick(&mut self, time: i32) {
+        fn hash(mut h: u64, bytes: &[u8]) -> u64 {
+            for &byte in bytes {
+                h = (h ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+            h
+        }
+        let located = self.located;
+        let bots_in_play: Vec<usize> = match (located, self.game.guest_mut()) {
+            (Some(located), Some(guest)) => self
+                .server
+                .seats()
+                .iter()
+                .enumerate()
+                .filter(|(seat, slot)| {
+                    slot.state == SeatState::Active
+                        && slot.occupant == SeatOccupant::Bot
+                        && guest.word(
+                            located.players.base as u32
+                                + *seat as u32 * located.players.stride as u32
+                                + 4,
+                        ) == 0
+                })
+                .map(|(seat, _)| seat)
+                .collect(),
+            _ => Vec::new(),
+        };
+        if let (Some(located), Some(seat)) =
+            (located, self.engine.harness_entity_fault(&bots_in_play))
+            && let Some(guest) = self.game.guest_mut()
+        {
+            let at = located.players.base as u32 + seat as u32 * located.players.stride as u32 + 32;
+            let velocity = guest.float(at);
+            guest.set_float(at, velocity + 8.0);
+        }
+        let mut tick = HarnessTick {
+            time,
+            ..HarnessTick::default()
+        };
+        if let (Some(located), Some(guest)) = (located, self.game.guest_mut()) {
+            let data = guest.data_mut();
+            let word = |data: &[u8], at: usize| -> i32 {
+                let at = at & (data.len() - 1);
+                i32::from_le_bytes([
+                    data[at],
+                    data[(at + 1) & (data.len() - 1)],
+                    data[(at + 2) & (data.len() - 1)],
+                    data[(at + 3) & (data.len() - 1)],
+                ])
+            };
+            let float = |data: &[u8], at: usize| f32::from_bits(word(data, at) as u32);
+            let vec3 = |data: &[u8], at: usize| {
+                [float(data, at), float(data, at + 4), float(data, at + 8)]
+            };
+            let array = |data: &[u8], at: usize| -> [i32; 16] {
+                core::array::from_fn(|i| word(data, at + i * 4))
+            };
+            for (seat, slot) in self.server.seats().iter().enumerate() {
+                if slot.state < SeatState::Connected {
+                    continue;
+                }
+                let base = located.players.base + seat * located.players.stride;
+                let mask = data.len() - 1;
+                let start = base & mask;
+                // Player state is 468 bytes; the guest is a
+                // power of two at least that large in play,
+                // and the wrap keeps a synthetic guest safe.
+                let mut bytes = [0u8; 468];
+                for (i, byte) in bytes.iter_mut().enumerate() {
+                    *byte = data[(start + i) & mask];
+                }
+                tick.players_hash = hash(tick.players_hash, &bytes);
+                tick.players.push(HarnessPlayer {
+                    seat,
+                    bot: slot.occupant == SeatOccupant::Bot,
+                    state: slot.state as i32,
+                    ping: word(data, base + 452),
+                    origin: vec3(data, base + 20),
+                    velocity: vec3(data, base + 32),
+                    angles: vec3(data, base + 152),
+                    pm_type: word(data, base + 4),
+                    pm_flags: word(data, base + 12),
+                    ground_entity: word(data, base + 68),
+                    weapon: word(data, base + 144),
+                    weapon_state: word(data, base + 148),
+                    e_flags: word(data, base + 104),
+                    stats: array(data, base + 184),
+                    persistant: array(data, base + 248),
+                    ammo: array(data, base + 376),
+                    powerups: array(data, base + 312),
+                });
+            }
+            for id in 0..located.entities.count {
+                let base = located.entities.base + id * located.entities.stride;
+                if word(data, base + located.entities.fields.linked) == 0 {
+                    continue;
+                }
+                let mask = data.len() - 1;
+                let start = base & mask;
+                let mut bytes = [0u8; 516];
+                for (i, byte) in bytes.iter_mut().enumerate() {
+                    *byte = data[(start + i) & mask];
+                }
+                tick.entities_hash = hash(tick.entities_hash, &bytes[..208]);
+                tick.entities_hash = hash(tick.entities_hash, &bytes[208..]);
+                tick.entities.push(HarnessEntity {
+                    id,
+                    e_type: word(data, base + 4),
+                    e_flags: word(data, base + 8),
+                    origin: vec3(data, base + located.entities.fields.origin),
+                    tr_type: word(data, base + 12),
+                    tr_time: word(data, base + 16),
+                    tr_base: vec3(data, base + 24),
+                    tr_delta: vec3(data, base + 36),
+                    other_entity: word(data, base + 140),
+                    model_index: word(data, base + 160),
+                    event: word(data, base + 180),
+                    weapon: word(data, base + 192),
+                    powerups: word(data, base + 188),
+                    sv_flags: word(data, base + located.entities.fields.sv_flags),
+                    contents: word(data, base + located.entities.fields.contents),
+                    owner: word(data, base + located.entities.fields.owner),
+                });
+            }
+            let mut guest_hash = 0xcbf29ce484222325u64;
+            for chunk in data.as_chunks::<4>().0 {
+                let word = u64::from(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+                guest_hash = (guest_hash ^ word).wrapping_mul(0x100000001b3);
+                guest_hash ^= guest_hash >> 32;
+            }
+            tick.game_memory_hash = guest_hash;
+        }
+        self.engine.harness_tick(&tick);
     }
 
     fn drain_trap_console(&mut self, console: &mut Vec<Line>) {
@@ -848,6 +999,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             let time = self.server.tick_clocks(plan.tick_ms);
             self.call_game(GameCall::RunFrame { time })?;
             self.drain_trap_console(&mut console);
+            self.observer_tick(time);
         }
         let finish = self.server.finish_frame(facts);
         self.perform(finish.timeouts.effects, &mut console)?;

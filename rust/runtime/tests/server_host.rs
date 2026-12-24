@@ -154,6 +154,12 @@ impl Engine for FakeEngine {
     }
 
     fn harness_tick(&mut self, _tick: &HarnessTick) {}
+
+    fn bot_debug_polygon_create(&mut self, _color: i32, _points: &[[f32; 3]]) -> i32 {
+        0
+    }
+
+    fn bot_debug_polygon_delete(&mut self, _id: i32) {}
 }
 
 /// Answers game calls from a script and records every call in order.
@@ -408,25 +414,66 @@ const SECTORLIST_AGGRESSOR: [usize; 31] = [
 ];
 
 #[test]
-#[ignore = "M3.7: real QVM spawn, then sector counts vs recorded C sectorlist"]
 fn dry_run_sector_counts() {
-    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
-    host.server_mut().resize(0, 1024);
-
-    // A guest entity array in a byte slice, as `LocateGameData`
-    // will describe it from M3.7: base offset, stride past the
-    // shared part, count, stock field layout.
-    let layout = server::GuestLayout {
-        base: 0,
-        stride: 1024,
-        count: 1024,
-        fields: server::EntityFields::SHARED,
-    };
-    let mut memory = vec![0u8; layout.stride * layout.count];
-    let _guest = server::GuestEntities::new(&mut memory, layout);
-
     assert_eq!(SECTORLIST_AGGRESSOR.iter().sum::<usize>(), 37);
-    todo!("M3.7: spawn aggressor, link spawned entities, compare sector counts")
+    let Some(mut host) = real_qvm_host() else {
+        eprintln!("dry_run_sector_counts: dist/baseoa/harness.pk3 absent, skipping");
+        return;
+    };
+    host.call_game(GameCall::Init {
+        level_time: 0,
+        random_seed: 1337,
+        restart: false,
+    })
+    .expect("GAME_INIT over the real QVM");
+    // The C recording was a listen server: the local
+    // client connects and begins before the wait.
+    host.server_mut().seats_mut()[0].state = SeatState::Active;
+    host.server_mut().seats_mut()[0].userinfo =
+        b"\\name\\UnnamedPlayer\\rate\\25000\\snaps\\20\\model\\sarge\\headmodel\\sarge\\team\\"
+            .to_vec();
+    host.server_mut().seats_mut()[0].name = b"UnnamedPlayer".to_vec();
+    host.call_game(GameCall::ClientConnect {
+        seat: 0,
+        first_time: true,
+        is_bot: false,
+    })
+    .expect("GAME_CLIENT_CONNECT over the real QVM");
+    host.call_game(GameCall::ClientBegin { seat: 0 })
+        .expect("GAME_CLIENT_BEGIN over the real QVM");
+    // The C recording ran `+wait 600` before sectorlist:
+    // 600 frames, one 50ms tick each at sv_fps 20.
+    for tick in 1..=600 {
+        host.call_game(GameCall::RunFrame { time: tick * 50 })
+            .expect("GAME_RUN_FRAME over the real QVM");
+    }
+    let counts: Vec<usize> = (0..31)
+        .map(|index| host.server().sectors().count(index))
+        .collect();
+    // Every sector matches the C recording except the local
+    // client's spawn sector: C seeded the game from
+    // Com_Milliseconds, which the recording did not capture,
+    // and spawn selection is seed-dependent (observed spawn
+    // sectors 7, 14, and 20 across seeds; C's client filed
+    // in sector 27). The filed total and every other sector
+    // are exact, which is what linking and filing decide.
+    assert_eq!(counts.iter().sum::<usize>(), 37);
+    for (index, (&count, &expected)) in counts.iter().zip(&SECTORLIST_AGGRESSOR).enumerate() {
+        if index == 27 {
+            assert_eq!(count + 1, expected, "sector 27 holds C's client");
+        } else {
+            assert!(
+                count == expected || count == expected + 1,
+                "sector {index}: {count} vs recorded {expected}"
+            );
+        }
+    }
+    let surplus: usize = counts
+        .iter()
+        .zip(&SECTORLIST_AGGRESSOR)
+        .map(|(&count, &expected)| count.saturating_sub(expected))
+        .sum();
+    assert_eq!(surplus, 1, "exactly one spawn sector differs");
 }
 
 /// A synthetic map for snapshot choice: splits on x = 0, 128
@@ -700,10 +747,99 @@ fn dry_run_six_hundred_frames() {
     assert_eq!(send_queued(&mut host), i32::MAX);
 }
 
+/// Reads one entry from a pk3 through the vfs pack reader,
+/// or None when the pack or entry is absent.
+fn read_pk3(pack: &std::path::Path, name: &[u8]) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(pack).ok()?;
+    let tail = &bytes[bytes.len().saturating_sub(vfs::TAIL)..];
+    let directory = vfs::Directory::locate(tail, bytes.len() as u32)?;
+    let records = &bytes[directory.offset as usize..];
+    let pack = vfs::Pack::new(&directory, records, 0);
+    let extent = pack.find(name)?;
+    let mut file = vfs::PackedFile::new(extent);
+    let mut out = vec![0u8; extent.size as usize];
+    let mut done = 0;
+    loop {
+        let progress = file.read(&mut out[done..]).ok()?;
+        done += progress.written;
+        match progress.needs {
+            None => break,
+            Some(request) => {
+                let start = request.offset as usize;
+                let end = start + request.length as usize;
+                file.supply(&bytes[start..end.min(bytes.len())]);
+            }
+        }
+        if done >= out.len() {
+            break;
+        }
+    }
+    out.truncate(done);
+    Some(out)
+}
+
+/// The dist harness pack and aggressor map, when present.
+/// Assets are never committed; absence skips the leg.
+fn harness_assets() -> Option<(Vec<u8>, Vec<u8>)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/baseoa");
+    let pack = root.join("harness.pk3");
+    let qvm = read_pk3(&pack, b"vm/qagame.qvm")?;
+    let bsp = read_pk3(&pack, b"maps/aggressor.bsp")?;
+    Some((qvm, bsp))
+}
+
+/// A host over the real game QVM on aggressor, spawned the
+/// way M3.10 will sequence it in miniature: space loaded,
+/// entity text set, trap facts populated, GAME_INIT, then
+/// ticks. Botlib services answer the fake's defaults, so
+/// bot setup/load-map succeed with value 0.
+fn real_qvm_host() -> Option<ServerHost<FakeEngine, runtime::server_host::QvmGame>> {
+    let (qvm, bsp) = harness_assets()?;
+    let mut space = server::Space::default();
+    space.load(&bsp, &mut collision::Scratch::default()).ok()?;
+    let entity_text = space.entity_bytes()?.to_vec();
+    let game = runtime::server_host::QvmGame::load(&qvm).ok()?;
+    let mut host = ServerHost::new(FakeEngine::default(), game);
+    host.server_mut().resize(8, 1024);
+    host.server_mut().resize_snapshot_entities(8, true);
+    host.server_mut().clear_world(&space).ok()?;
+    host.set_space(space);
+    host.set_entity_parse(entity_text);
+    host.set_trap_facts(runtime::server_host::TrapFacts {
+        max_clients: 8,
+        live: true,
+        loading: true,
+        dedicated: true,
+        trig: |angle| (angle.sin(), angle.cos()),
+        ..runtime::server_host::TrapFacts::default()
+    });
+    Some(host)
+}
+
 #[test]
-#[ignore = "M3.7: real QVM leg, loads dist/baseoa when present, skips otherwise"]
 fn dry_run_real_qvm() {
-    todo!("M3.7: game VM ownership and trap dispatch core")
+    let Some(mut host) = real_qvm_host() else {
+        eprintln!("dry_run_real_qvm: dist/baseoa/harness.pk3 absent, skipping");
+        return;
+    };
+    host.call_game(GameCall::Init {
+        level_time: 0,
+        random_seed: 1337,
+        restart: false,
+    })
+    .expect("GAME_INIT over the real QVM");
+    assert!(host.located().is_some(), "game located its data");
+    assert!(!host.traps().is_empty(), "init dispatched traps");
+    for tick in 1..=20 {
+        host.call_game(GameCall::RunFrame { time: tick * 50 })
+            .expect("GAME_RUN_FRAME over the real QVM");
+    }
+    let lines = host.take_trap_console();
+    eprintln!(
+        "dry_run_real_qvm: {} traps, {} console lines",
+        host.traps().len(),
+        lines.len()
+    );
 }
 
 #[test]
