@@ -76,10 +76,17 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open design finding: `send_queued`'s engine ask (packet-delay
   queue ownership) is M3.4/M3.11. The `fs_write` opener finding
   closed in the M3.7 scaffold (`fs_open_write` service).
-- Next: **M3.8** (1200-frame bot dry run with the adapter
-  host-linked, full transcript fixture; the remainder and
-  TRAP_* traps already landed in M3.7 commit 2 because a
-  real GAME_INIT needs them). M3.7 commit 2 filled:
+- Next: **M3.9a** operator commands I scaffold. M3.8
+  done: bot dry run host-linked in `harness/bot-dry-run/`
+  (real botlib + adapter, angelyss on aggressor, 1200
+  frames, 1200 usercmds, 1016 units traveled, no fault;
+  README there carries the run command and the
+  sv_mapChecksum discrepancy M3.10 must explain: AAS
+  recorded -412133527 vs computed 675546089, product
+  loads the pair). `ServerHost::game_command` landed
+  (M3.7 todo). Transcript fixture blocked on M3.10 spawn
+  inputs (blocker sharpened in the ignored test), or
+  M3.12 corpus ledger. M3.7 commit 2 filled:
   `sv_bot_rust.c` adapter (not in the product build,
   compile-checked standalone), observer tick, real-QVM
   and sector-count dry runs passing against dist/baseoa

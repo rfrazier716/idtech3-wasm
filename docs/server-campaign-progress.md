@@ -3445,3 +3445,75 @@ triggers `--range 3e5f869`: nothing flagged. Crossings
 **Next:** M3.8 (1200-frame bot dry run with the adapter
 host-linked, full transcript fixture; remainder traps
 already landed here).
+
+## M3.8: bot dry run host-linked, transcript blocker sharpened (2026-12-24)
+
+**Trap dispatch.** No `todo!()` in trap dispatch paths:
+`grep -rn todo! rust/runtime/src/server_host/traps.rs`
+finds only the ignored transcript fixture test. The
+remainder and TRAP_* traps landed in M3.7 commit 2, so
+M3.8's remaining acceptance was the 1200-frame bot dry
+run and the transcript verdict.
+
+**Bot dry run.** `harness/bot-dry-run/` is a test-only
+binary crate outside the rust workspace and the product
+build. Its `build.rs` compiles real botlib, the adapter
+`sv_bot_rust.c`, `q_shared.c`, `q_math.c`, and `stubs.c`
+(the smallest honest Com_/FS_/Z_/Hunk_/Cvar_ surface: FS
+over one extracted pack directory, zone/hunk over
+malloc, a tiny cvar table, `Com_Error` aborts, seeded
+`BotLib_Rand`). The Rust side implements `Engine` with
+fake services and real botlib through the adapter FFI,
+plus the `idt3_rs_sv_bot_*` world callbacks over
+dispatch's `BotWorld` (the fat pointer rides in a box
+whose address is the C world token, valid for the
+call's span). Sequence in miniature: console cvars
+force-set as spawn does (`bot_enable`, `mapname`,
+`sv_mapChecksum`), GAME_INIT (botlib setup + AAS load),
+20 start frames (addbot refuses until AAS-initialized),
+`addbot angelyss 4 free 0` through the new
+`ServerHost::game_command`, then 1200 frames of
+BOTAI_START_FRAME + GAME_RUN_FRAME at 50 ms, draining
+`G_SEND_CONSOLE_COMMAND` text after each call. Absent
+pack or AAS skips cleanly with the blocker named;
+README.md carries the run command.
+
+**Verdict (host, dist/baseoa/harness.pk3):** bot seat 0
+(Angelyss) active from the first frame after addbot and
+still Active after 1200 frames; 896,556 traps dispatched,
+644,334 of them botlib-range; 1,200 usercmds thought;
+max travel 1016.2 units from spawn origin
+(160, 80, 328.125) to (-103.7, 604.7, 143.1). No fault.
+
+**Defects found and fixed.** (1) `ServerHost::game_command`
+was still the M3.7 `todo!()`; it now tokenizes into the
+argv the argv traps read and calls GAME_CONSOLE_COMMAND,
+answering the claimed verdict (`SV_GameCommand`,
+sv_game.c:967). (2) Botlib trace callbacks pass NULL
+mins/maxs; the dry run's callback guards null to zeros
+(the binder's M3.11 callbacks need the same guard).
+
+**Checksum discrepancy, flagged for M3.10.** The AAS
+header's recorded BSP checksum for aggressor is
+-412133527 (unscrambled per AAS_DData); the CM lump
+checksum computed over the harness BSP is 675546089,
+verified against C `Com_BlockChecksum` compiled
+standalone, and over the pak1-maps BSP it is 1729764969.
+Neither matches, yet the product loads this AAS/BSP
+pair (harness/out/bot-match). The dry run presents the
+recorded value so botlib validates and loads as in the
+product; explaining which checksum spawn actually
+presents is M3.10's, and the flip corpus will catch a
+wrong answer either way.
+
+**Transcript.** Still blocked, blocker sharpened in the
+ignored test: real botlib is no longer missing (this
+slice), spawn sequencing is. The C recorder's scenario
+is a listen server with a local client and two bots;
+matching its first 1000 traps needs spawn cvar/config
+state, the listen client's connect and usercmd stream,
+and bot add times, none of which exist before M3.10.
+Assigned to M3.10 (record when spawn inputs match) or
+M3.12's corpus ledger. No bytes invented.
+
+**Next:** M3.9a operator commands I scaffold.

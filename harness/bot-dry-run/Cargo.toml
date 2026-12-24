@@ -1,0 +1,18 @@
+[package]
+name = "bot-dry-run"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Test-only binary (M3.8): host-links the botlib adapter
+# (engine/code/server/sv_bot_rust.c) and real botlib against
+# the Rust server host, outside the product build and the
+# rust workspace. See README.md.
+
+[workspace]
+
+[dependencies]
+runtime = { package = "idt3-runtime", path = "../../rust/runtime" }
+server = { package = "idt3-server", path = "../../rust/server" }
+collision = { package = "idt3-collision", path = "../../rust/collision" }
+vfs = { package = "idt3-vfs", path = "../../rust/vfs" }

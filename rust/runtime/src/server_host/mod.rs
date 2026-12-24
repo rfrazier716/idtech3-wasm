@@ -2049,10 +2049,21 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         Ok(time_val)
     }
 
-    /// `SV_GameCommand`: a console command forwarded to the game
-    /// (M3.7 trap/command surface, M3.9 operator commands).
-    pub fn game_command(&mut self, _command: &[u8]) -> Step {
-        todo!("M3.7: game VM ownership and trap dispatch core")
+    /// `SV_GameCommand` (sv_game.c:967): a console command
+    /// forwarded to the game, tokenized into the argv the
+    /// argv traps read, answering whether the game claimed
+    /// it. The caller gates on the server running a game
+    /// (`sv.state == SS_GAME`), as C does. Landed in M3.8:
+    /// the M3.7 todo survived its slice, and the bot dry
+    /// run reaches `addbot` only through here.
+    pub fn game_command(&mut self, command: &[u8]) -> Result<bool, Fault> {
+        let mut words = Tokens::default();
+        words.split(command, false);
+        self.command_argv = (0..words.count()).map(|n| words.arg(n).to_vec()).collect();
+        match self.call_game(GameCall::ConsoleCommand)? {
+            GameAnswer::Claimed(claimed) => Ok(claimed),
+            _ => Ok(false),
+        }
     }
 
     /// `SV_ShutdownGameProgs` (M3.10).

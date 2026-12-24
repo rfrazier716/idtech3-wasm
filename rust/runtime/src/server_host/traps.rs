@@ -2934,16 +2934,24 @@ mod tests {
     #[test]
     #[ignore = "M3.8: trap transcript fixture needs spawn-matched inputs"]
     fn first_thousand_traps_match_c_recording() {
-        // Blocker, exact: harness/checks/qvm-traps/record.py
-        // records the C transcript from a headless-browser
-        // scenario whose inputs (spawn sequencing, cvar
-        // state, FS contents, real botlib, client connect)
-        // the dry run cannot reproduce until M3.10 spawn
-        // sequencing lands; comparing the first 1000 traps
-        // before then would compare different games, not
-        // dispatch. No transcript exists on the host yet.
-        // M3.8 records the fixture once spawn inputs match,
-        // or M3.12's corpus ledger covers it.
+        // Blocker, exact (sharpened M3.8):
+        // harness/checks/qvm-traps/record.py records the C
+        // transcript from a headless-browser scenario: a
+        // live local (listen) server on aggressor with
+        // bots Angelyss + Beret. Matching its first 1000
+        // traps needs inputs the dry run does not have:
+        // spawn sequencing (cvar state at GAME_INIT,
+        // sv_mapChecksum, configstrings, entity parse
+        // order), the listen client's connect/begin and
+        // its usercmd stream, two bots added at the
+        // scenario's times, and FS contents as the browser
+        // mounts them. Real botlib now runs host-linked
+        // (harness/bot-dry-run), so botlib is no longer
+        // the blocker; spawn sequencing (M3.10) is. No
+        // transcript exists on the host yet; comparing
+        // before M3.10 would compare different games, not
+        // dispatch. Assigned: record at M3.10 when spawn
+        // inputs match, or M3.12's corpus ledger covers it.
         todo!("M3.8: fixture recorded from C build, same seed; provenance in fixture")
     }
 

@@ -81,6 +81,14 @@ path = "tools/check"
 deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "runtime"]
 std = true
 
+# M3.8 bot dry run, never shipped: host-links real botlib and the
+# adapter against the server host; nothing may depend on it.
+[crate.bot-dry-run]
+path = "harness/bot-dry-run"
+deps = ["runtime", "server", "collision", "vfs"]
+std = true
+unsafe = true
+
 # Crates that must not appear in any Cargo.lock, not even through another
 # crate or with a row in DEPENDENCIES.md, which has the reasons. `*` matches
 # anything; `_` and `-` are the same.
