@@ -123,7 +123,6 @@ def main() -> int:
 
     parts = regions(out)
     c_flags = [f'-D{k}="{v}"' for k, v in parts.items()]
-    c_flags.append(f'-DSEATS_H="{SERVER / "sv_seats.h"}"')
     c_flags.append("-DIDT3_C_SEATS")
     with ThreadPoolExecutor(2) as pool:
         c = pool.submit(build_c, out, env, c_flags)

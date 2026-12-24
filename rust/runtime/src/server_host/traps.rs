@@ -2032,6 +2032,11 @@ impl<E: Engine> TrapSink for Dispatch<'_, E> {
             .transcript_after_call(call, value, depth, guest.data());
     }
 
+    fn top_exit(&mut self, call: GameCall, value: i32, guest: &dyn GuestAccess) {
+        self.engine
+            .transcript_after_call(call, value, 1, guest.data());
+    }
+
     fn nested_done(
         &mut self,
         _call: GameCall,

@@ -5,12 +5,15 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/server-campaign-progress.md`; design is in
 `docs/architecture.md` (Server host).
 
-- Branch: `server-cutover-campaign`, merging to `main` on Ryan
-  approval (2026-12-24). Base: see `git log -1`.
-- Milestone: M3 complete (14 slices), audited pass with punch
-  list at `6b5e3e8`; size budget raised to 2,900,000 by Ryan
-  decision and branch merged. M4 is the next campaign, not
-  started here.
+- Branch: `m4-closeout` off `main` (server campaign merged
+  2026-12-24 as `9172199`). Base: see `git log -1`.
+- Milestone: M3 complete and merged. M4 closeout running:
+  M4.1 full check run and M4.1b defect disposition done,
+  M4.2 screenshots/status docs done (progress entry), M4.3 final audit
+  PASS with punch list (progress entry); merge to main
+  is Ryan's, then 7.2 fresh chat. Corpus S7 bump done 2026-12-24 with Ryan approval:
+  corpus_version 3, whole-corpus re-record, pack pinned
+  be71a6f9 (progress entry with RCA/bisect).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
 - Seams (`removed_by = "7.1 Server host"`): **0** (M3.13 deleted

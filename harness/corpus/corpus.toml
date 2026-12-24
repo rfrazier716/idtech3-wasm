@@ -11,7 +11,12 @@
 # sessions cannot run on it at all ("match did not finish": no
 # harness_match tap). Their v2 goldens were recorded once from main
 # HEAD at corpus_version 2 and locked; candidates are judged against
-# that fixed point, not against moving main. Moving them to a true t0
+# that fixed point, not against moving main. corpus_version 3
+# (2026-12-24, Ryan approved): S7's v2 golden was the pre-expansion
+# 55-scene set against the stale pack; the pack expanded to 1478
+# files (56 scenes) on main via PR #8, so v3 re-records every
+# session whole-corpus from m4-closeout 6241a19 with pack
+# sha256 be71a6f9... pinned in goldens.lock. Moving them to a true t0
 # needs an operator decision: backport the taps onto the reference
 # commit, or move the reference pin. Until then golden_source says
 # which is which, per session.
@@ -20,7 +25,7 @@
 # run `python3 -m loop corpus record`, and commit goldens.lock with it.
 # Nothing ever re-records goldens from a Rust build.
 
-corpus_version = 2
+corpus_version = 3
 
 [budgets]
 # Seconds of wall time. Watched (recorded per step), not yet enforced;
@@ -42,7 +47,7 @@ samples = 10              # state + screenshot sample every 30 frames
 channels = ["state", "sound", "screenshots"]
 
 [sessions.ffa]
-golden_source = "main-v2"
+golden_source = "main-v3"
 # S2: bot match on aggressor plus the qvm-traps game transcript.
 # Golden: bot-match golden.json (semantic milestones) and the
 # qvm-traps game report + trap/export count summary (counts exact,
@@ -53,7 +58,7 @@ channels = ["entities", "usercmds", "bot-goals", "game-trap-trace",
             "packets"]
 
 [sessions.ffa-shouse]
-golden_source = "main-v2"
+golden_source = "main-v3"
 # S3: bot-match-maps shouse match only (oa_shouse, skills 1/2/4/5);
 # aggressor-4242 and the negative tests stay in the sweep.
 id = "S3"
@@ -62,14 +67,14 @@ channels = ["entities", "usercmds", "bot-goals", "game-trap-trace",
             "packets"]
 
 [sessions.ctf]
-golden_source = "main-v2"
+golden_source = "main-v3"
 # S4: CTF match on oa_ctf2.
 id = "S4"
 replaces = ["ctf-match"]
 channels = ["flag-events", "scores", "entities"]
 
 [sessions.lifecycle]
-golden_source = "main-v2"
+golden_source = "main-v3"
 # S5: server lifecycle (restart, intermission, map change, kick, vote,
 # follow) and the sv_fps 30 phase; both goldens.
 id = "S5"
@@ -77,7 +82,7 @@ replaces = ["server-lifecycle"]
 channels = ["server-events", "configstrings"]
 
 [sessions.netsched]
-golden_source = "main-v2"
+golden_source = "main-v3"
 # S6: loss/delay/reorder/dup schedule. Golden is a summary of the
 # validate() stats and event counts (counts exact, floats within a
 # small tolerance), on top of the check's own assertions.
@@ -86,14 +91,14 @@ replaces = ["network-schedule"]
 channels = ["decoded-snapshots", "prediction-misses"]
 
 [sessions.scenes]
-golden_source = "main-v2"
+golden_source = "main-v3"
 # S7: fixed-camera renderer scenes, perceptual picture diff.
 id = "S7"
 replaces = ["renderer-scenes"]
 channels = ["pictures"]
 
 [sessions.synthvm]
-golden_source = "main-v2"
+golden_source = "main-v3"
 # S8: synthetic QVMs. Golden summaries hold result counts and hashes
 # of the deterministic outputs of both checks.
 id = "S8"

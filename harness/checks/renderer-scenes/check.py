@@ -10,6 +10,7 @@
                                 pictures in full size
 """
 import argparse
+import hashlib
 import base64
 import io
 import json
@@ -92,12 +93,31 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def pack_identity(path: Path) -> str:
+    """File count and sha256 of the harness pack, so a stale
+    pack names itself in the log instead of failing as seven
+    texture scenes (M4.1: pre-expansion pack, 1148 files,
+    against the current 1478)."""
+    with zipfile.ZipFile(path) as pack:
+        count = len(pack.namelist())
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return f"{count} files, sha256 {digest}"
+
+
+def image_warnings(console) -> int:
+    """R_FindImageFile warnings: a pack missing cgame-named
+    textures warns once per missing image (101 in M4.1)."""
+    return sum("R_FindImageFile" in line for line in console)
+
+
 def draw(run: str, dist: Path, out: Path, args, fault=False) -> dict:
     """{scene: (picture, number of mark pieces)}"""
     started = time.time()
     folder = out / run
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
+    identity = pack_identity(dist / "baseoa/harness.pk3")
+    print(f"{run}: harness pack {identity}", flush=True)
     with zipfile.ZipFile(dist / "baseoa/harness.pk3") as pack:
         corpus = scenes.corpus(pack, fault)
         if args.only:
@@ -111,6 +131,13 @@ def draw(run: str, dist: Path, out: Path, args, fault=False) -> dict:
         extra_files=[(f, "/baseoa", str(folder / f)) for f in ("scenes.pk3", "scenes.cfg")],
         stop_when=lambda con, _: any("HARNESS_SCENES_DONE" in x for x in con[-5:]))
     (folder / "console.log").write_text("\n".join(console))
+    warnings = image_warnings(console)
+    print(f"{run}: {warnings} R_FindImageFile warnings", flush=True)
+    if warnings and not fault:
+        raise SystemExit(
+            f"{run}: {warnings} R_FindImageFile warnings; the harness "
+            f"pack ({identity}) is missing textures the scenes name, "
+            f"see {folder}/console.log")
     marks = {}
     for line in console:
         if "HARNESS_SCENE scenes/" in line:

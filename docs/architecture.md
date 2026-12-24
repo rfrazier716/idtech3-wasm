@@ -57,7 +57,7 @@ The server host is the M3 cutover of `engine/code/server/sv_*.c` into
 Rust, built in crate slices (M3.2–M3.9) behind one flip (M3.11–M3.13)
 following the renderer precedent; M3.13 deleted the flag, the nine
 C files from the build, and the decision-helper seams. This section
-is the design those slices built against; `docs/server-campaign-plan.md` §2 and §3 carry
+is the current shape those slices built; `docs/server-campaign-plan.md` §2 and §3 carry
 the binding rules and per-slice acceptance. Where this section and the
 plan disagree, the plan wins and the disagreement is an escalation.
 
@@ -79,8 +79,7 @@ plan disagree, the plan wins and the disagreement is an escalation.
   holds the `Engine` trait object (below) for services that cannot
   raise.
 - `binder/src/server_host.rs` is the C ABI and nothing else: pointer
-  lifetimes, `repr(C)` layouts, and span/arena marshaling in the style
-  style. No decisions live in the binder.
+  lifetimes, `repr(C)` layouts, and span/arena marshaling. No decisions live in the binder.
 - `rust/server` stays `no_std` with `forbid(unsafe_code)` and only the
   deps `abi`, `collision`, `netcode`, `formats`. Settings are read
   through the `runtime` console API as plain values, never `cvar_t *`.
@@ -183,7 +182,7 @@ into it at M3.11.
 | `idt3_c_sv_netchan_transmit` | `Netchan_Transmit` (`net_chan.c:181`) | its only raise is `length > MAX_MSGLEN` (`net_chan.c:189`); precondition: the host checks the length in Rust first and turns an oversize message into `RaiseDrop` itself, preserving the `ERR_DROP` semantics without the longjmp |
 | `idt3_c_sv_netchan_transmit_next_fragment` | `Netchan_TransmitNextFragment` (`net_chan.c:157`) | no raise in the body; sends through `NET_SendPacket` under the same address precondition |
 | `idt3_c_sv_netchan_process` | `Netchan_Process` (`net_chan.c:212`) | verdicts are return values; the body only prints. Returns the assembled payload after the netchan header with the verdict (M3.4: a verdict alone loses the message intake reads) |
-| `idt3_c_sv_fs_open_read` | `FS_FOpenFileRead` (`files_rust.c:222`) | raises only on a NULL filename, an uninitialized filesystem, or reopening a pak for `uniqueFILE` (`files_rust.c:151,172,228`). Preconditions: non-NULL name from Rust, host runs only after FS init, and `uniqueFILE` is always false; downloads read through the shared handle in chunks |
+| `idt3_c_sv_fs_open_read` | `FS_FOpenFileRead` (`files_rust.c:222`) | raises only on a NULL filename, an uninitialized filesystem, or reopening a pak for `uniqueFILE` (`files_rust.c:151,172,228`). Preconditions: non-NULL name from Rust, host runs only after FS init, and `uniqueFILE` is always true in the shim (the host may hold several opens of one file; M3.11), so the reopen raise is the one precondition the shim owns |
 | `idt3_c_sv_fs_read` | `FS_Read` | reads into a Rust-owned buffer through a handle from `fs_open_read`; a short read is a return value |
 | `idt3_c_sv_fs_write` | `FS_Write` | writes from a Rust-owned buffer through a valid handle; needed by the game FS traps and the ban file |
 | `idt3_c_sv_fs_open_write` | `FS_FOpenFileWrite_HomeData` / `FS_FOpenFileAppend_HomeData` (files.c:905, :926) | added M3.7 (closes the M3.1b opener finding): the game FS trap's write modes and the ban file need it and nothing else covers them. Failure is a zero handle. Precondition: the host refuses path names `FS_CreatePath` would raise on (files.c:594) in Rust first, as `Fault::Fatal` |
@@ -247,7 +246,7 @@ host passes into the call; they mutate nothing:
 debug-polygon imports stay in C inside the adapter file; they are not
 seams.
 
-`sv_bot_rust.c` design (M3.7 scaffold, fill writes it): the adapter
+`sv_bot_rust.c` as built (M3.7): the adapter
 holds the `botlib_export` pointer and the import table
 (`SV_BotInitBotLib`, sv_bot.c:525) with the read-only imports
 replaced by the six callbacks above, each taking the shared-view
@@ -310,14 +309,14 @@ between the verdict and the tick hash, so it crosses separately),
 and `atan2` (platform math, beside `sin`/`cos`). That is above
 the plan's early 25-32 estimate because FS is eight services
 rather than one and botlib lifecycle is counted separately from
-the trap adapter; the count is exact so the M3.11 fill can be
+the trap adapter; the count is exact and the M3.11 fill was
 audited against it. Against that, M3.13 deletes the 56
 decision-helper seams, so the server ledger falls by 14 net and
 what remains is host entries, non-raising services, the botlib
 contract, and observers — each with a later `removed_by`. The
 full table with justifications is in the M3.11 scaffold progress
-entry; `seams.toml` entries land in the fill commit that adds
-the symbols (binder rule 9), not the scaffold.
+entry; the `seams.toml` entries landed with the symbols in the
+M3.11 fill (binder rule 9), each with a cannot-raise note.
 
 ### Host dry run
 

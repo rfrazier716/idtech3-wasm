@@ -170,7 +170,19 @@ fn main() {
                             out.write_all(b"print: ").unwrap();
                             out.write_all(&line.text).unwrap();
                         }
-                        OrderEffect::Spawn { map, order } => {
+                        OrderEffect::Spawn {
+                            map,
+                            order,
+                            respawn,
+                        } => {
+                            // The map family is never the
+                            // map_restart respawn path: C writes
+                            // sv_cheats after these spawns
+                            // (log_spawn logs it), where a respawn
+                            // writes none. Asserting the field
+                            // keeps that distinction checked, not
+                            // pattern-matched away.
+                            assert!(!respawn, "map family spawn is not a respawn");
                             log_spawn(&mut out, &map, order, fault)
                         }
                         other => panic!("map family only prints and spawns: {other:?}"),

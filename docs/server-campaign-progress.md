@@ -5394,3 +5394,511 @@ carry to M4 as the audit directed.
 Merge: `server-cutover-campaign` merged to `main` with a merge
 commit per Ryan approval, no rebase or force-push. M4 and the
 next campaign were not started by this merge.
+
+### M4.1 full check run (2026-12-24, branch m4-closeout)
+
+One build on main tip `9172199` (merge, budget 2,900,000 per
+Ryan decision), fresh worktree `idtech3-m4-closeout`, branch
+`m4-closeout` off main. Build: `./tools/build.sh` ok;
+ioquake3.wasm 2,851,806 of 2,900,000, ioquake3.js 228,353.
+Every invocation under `timeout`. Harness pack and full pak
+set symlinked into dist/baseoa; reference map built with
+`tools/build-reference-map.sh` (fresh-worktree prerequisite:
+first guardrails-artifact and tools-unittest runs failed only
+on the missing reference.map, both pass after).
+
+| Check | Verdict |
+|---|---|
+| cargo test (rust/) | pass, 629 passed, 0 failed, 2 ignored |
+| clippy idt3-server + idt3-runtime --all-targets | clean |
+| clippy binder release wasm32-unknown-emscripten | clean apart from 2 pre-existing warnings (punch 6) |
+| cargo fmt --check rust/ and binder/ | clean |
+| guardrails source | ok, 310 seams, 97 retired, 7.1 count 0 |
+| guardrails artifact | ok, 189 exported / 121 imported, retired gone, 10 unlinked within expiry, size ok, 445 host imports |
+| sanity full | clean 10 of 10 |
+| tools unittest | pass, 116 tests OK (2 skipped) |
+| review-triggers --range 06b5f69 | 35 findings, review prompts explained in slice entries, proves nothing |
+| smoke menu | pass, 62,667 bytes, non-black 0.039 |
+| smoke --map aggressor --wait-frames 1200 | pass, 95,156 bytes, 0.821 |
+| smoke --timedemo --wait-frames 600 | pass, 113,141 bytes, 0.754 |
+| smoke --seeded-playback --seed 1337 --samples 20 | pass |
+| smoke --full | pass (after pak symlinks) |
+| corpus run --all | S1-S6 pass; S7 scenes FAIL portal-far only (mean 0.55, 1.53%); S8 synthvm FAIL virtual-clock wall-clock only (max delta 18ms) |
+| loop corpus verify | pass, 8 of 8 match goldens.lock |
+
+Negative tests, every check whose crates touch
+idt3-server/runtime/qvm/netcode, plus renderer-scenes.
+Crates-native checks run per their check.json sweep_commands
+(no --dist); qvm-traps per its record.py sweep commands.
+
+| Check | Verdict |
+|---|---|
+| ban-file, ban-list, ban-listing, bannum | pass |
+| bot-match, bot-match-maps, ctf-match | pass, determinism legs included, no carve-out |
+| connectionless, console-chat, download-requests | pass |
+| info-listing, kicknum, kicks | pass |
+| map-restart, pure-clients, status-table | pass |
+| network-schedule, qvm-opcodes, server-lifecycle | pass |
+| qvm-traps (test_table, ui, cgame, game) | pass |
+| map-orders | FAIL, gate rot: drive.rs pattern missing `respawn` field added M3.10, check not re-run since |
+| seat-lookup | FAIL, gate rot: driver includes engine/code/server/sv_seats.h, deleted M3.13 |
+| snapshot-codec | FAIL, C against Rust 294 differences in text hashes, 41,891 cases |
+| qvm-runtime | FAIL, replay game event 3534 returned 1 vs recorded 0, both C and Rust arms |
+| virtual-clock | FAIL, S8 known: normal play wall-clock subcheck only; live, demo, seed-sensitivity, negative legs pass |
+| renderer-scenes | FAIL, 49 of 56 golden pictures match (plan expected 55/55); drawn twice 56 of 56 identical; differing: aggressor-fight, fog-above, powerup-shells, items, health-bubbles, beams, explosions; portal-far not among them |
+
+Classification: S7 portal-far and S8 virtual-clock are the
+known failures, unchanged in scope (corpus). Anything else
+blocks M4 per plan, so the following escalate to the arbiter
+as new defects, none fixed here and no harness loosened:
+map-orders and seat-lookup gate rot (harness fixes need the
+4-point record), snapshot-codec 294 text differences,
+qvm-runtime replay mismatch in both arms (recorded
+transcript stale against this build, or environment), and
+renderer-scenes 49/56 against the plan's 55/55 expectation
+(corpus scenes still fails only portal-far, so the check's
+golden set and the corpus set disagree in scope).
+
+Audit punch status: 3 carried divergences still recorded,
+not exercised, not confirmed harmless, carry to M4.3/7.2
+with scenarios or explicit acceptance. 4 expiries unchanged:
+re-rooted checks 2027-01-22, 10 unlinked seams 2027-06-30;
+renew/retire/relink decision still owed before those dates.
+6 binder clippy warnings remain: stats SEAM_COUNT dead code
+and one collapsible-if, fix or allow with reason at M4.
+
+**Next:** arbiter verdict on the escalated failures, then
+M4.2. M4.2 not started.
+
+### M4.1b defect disposition (2026-12-24, branch m4-closeout)
+
+Arbiter verdicts on the six M4.1 escalations, Ryan harness
+rule binding (4-point record per harness/check change, never
+loosen). Every invocation under `timeout`. Dist rebuilt with
+the fixes below (ioquake3.wasm 2,851,737); harness pack
+rebuilt at HEAD (44.9MB, 1478 files) replacing the stale
+symlink (see renderer-scenes).
+
+| Check | Verdict |
+|---|---|
+| map-orders | fixed, gate rot; PASS 3628 lines 0 diffs, stand-in caught, faults 10/10, volume 600/300 unchanged |
+| seat-lookup | fixed, gate rot; PASS 40328 lines 0 diffs, stand-in caught, faults 11/11, volume 400/150 unchanged |
+| snapshot-codec | Rust defect fixed; PASS 50260 cases 10 demos, C against Rust 0 differences, stub 38494 diffs, flipped-bit 179/179 |
+| qvm-runtime | Rust observer defect fixed; PASS differential 18597 cases 0 failures, replay ui/cgame/game both arms final memory identical, stub and wrong-arg mutants caught |
+| renderer-scenes | not a regression, stale pack; PASS drawn twice 56/56 identical, golden 56/56, faults noticed, 0 R_FindImageFile warnings |
+| virtual-clock | known S8, record only, unchanged |
+
+1. map-orders. What C did: SV_Map_f spawns and writes
+sv_cheats after; only map_restart's changed-cvars respawn
+writes none (operator.rs Spawn.respawn, M3.10). Harness
+before: drive.rs matched Spawn without the respawn field
+added M3.10, so the check did not compile and had not run
+since. New shape: drive destructures respawn and asserts
+it false for the map family, keeping the sv_cheats
+distinction checked rather than pattern-matched away.
+Evidence not loosened: same 3628 lines as the M3.9b record
+(537 spawned, 134 cheats, 212 single player), 0 diffs,
+stand-in caught, 10/10 faults, volume unchanged. The
+weakened form (respawn: _ ignored) would pass a domain
+that mislabels map spawns as respawns; not shipped.
+
+2. seat-lookup. What C did: SV_GetPlayerByHandle/Num
+reference bodies under IDT3_C_SEATS (sv_ccmds.c:43,134)
+name neither idt3_rs_sv_player_* seam; only the
+non-reference arm called them, declared in sv_seats.h.
+Harness before: driver.c included SEATS_H and check.py
+passed its path; M3.13 deleted the header with the seams,
+so the C arm did not compile. New shape: include and flag
+removed, comment records why; reference extraction
+untouched. Evidence: same 40328 lines and outcome counts
+as M3.9a (3404 found, 6559 not found, 4623 not numbers,
+2148 out of range, 1258 empty), 0 diffs, stand-in caught,
+11/11 faults, volume unchanged. Nothing the reference
+arm used was removed; the declarations were dead weight.
+
+3. snapshot-codec. Rust defect, not harness: M3.12 capped
+netcode text_key at 32 bytes (ececcdf, correct for usercmd
+key derivation, wire.rs callers), but the binder seam
+behind MSG_HashKey(string, maxlen) forwarded to the same
+function, so maxlen past 32 silently truncated where C
+hashes up to maxlen (msg.c:558-570, shim msg_rust.c
+already applies maxlen). All 294 diffs were text-section
+cases with min(len, maxlen) past 32; predicted set equals
+actual set exactly. Fix: split hash_key (every byte given,
+generic contract) from text_key (32-byte cap, caller
+derivation); binder calls hash_key. Unit test pins both
+semantics. Driver Below(2000) untouched; narrowing it
+would have loosened the check to hide a contract break.
+Product impact was nil (every real call site passes 32);
+the interface contract is restored. PASS above.
+
+4. qvm-runtime. Neither stale transcript nor environment:
+the Rust transcript observer synthesized ret 0 for
+top-level game calls (mod.rs, from 8e29176 M3.12),
+discarding the raw vmMain word; BOTAI_START_FRAME returns
+qtrue (g_main.c:232, ai_main.c:1401) and all 21 recorded
+BOTAI rets were the synthesized 0. Both QVM arms agreed
+through the whole transcript (25922 traps, final memory
+identical); only the recording lied. C VM_Call hands the
+actual return to VM_Transcript_AfterCall (vm.c:902-907).
+Fix: TrapSink::top_exit carries the raw word at depth 1
+(nested already faithful), Dispatch forwards it, host
+synthesis deleted; a fault records no ret, as C's longjmp
+records none. This also un-flattens connect-refusal
+denial pointers and non-bool console verdicts. Tests pin
+raw 42 and refusal pointer 4. Replay check unchanged and
+strictly harder; re-recording from the rebuilt dist
+replays clean both arms, PASS above. Not loosened:
+ignoring BOTAI ret in replay.mjs was rejected.
+
+5. renderer-scenes. Not a regression: the 7 differing
+scenes are exactly bdeaf83's set (6 texture scenes plus
+new health-bubbles, 55 to 56, goldens re-recorded 56/56
+on main via PR #8). The M4.1 worktree symlinked the
+server-campaign pack (29.6MB, 1148 files, pre-expansion,
+sha matching goldens.lock pack_sha256), so cgame-named
+textures were missing, 101 R_FindImageFile warnings, and
+output matched the old white-fallback golden essentially
+exactly. Merge 9172199 brought no renderer changes.
+Disposition: no golden re-recorded (committed golden is
+current and provenanced); pack rebuilt at HEAD with
+tools/make-harness-pack.py (44.9MB, 1478 files), rerun
+PASS 56/56 golden, 56/56 identical, faults noticed, 0
+warnings. Plan expectation corrected 55/55 to 56/56.
+Escalated, not decided here: corpus S7 golden is still
+the pre-expansion 55-scene set, so with the correct pack
+S7 fails portal-far plus health-bubbles scope plus the 6
+texture scenes against a stale golden; bumping
+corpus_version and re-recording S7/pack_sha256 is the
+operator decision corpus.toml reserves. The M4.1
+"portal-far only" scope held only because stale pack
+matched stale golden. Harness gap noted: nothing pins
+pack identity for renderer-scenes; a hash/file-count or
+zero-warning assertion would self-diagnose this class.
+
+6. virtual-clock: known S8 wall-clock subcheck only,
+unchanged, record only.
+
+Checks: cargo test 630 passed 0 failed 2 ignored (629
+plus the hash_key test); clippy idt3-netcode +
+idt3-runtime --all-targets clean; fmt clean; guardrails
+source ok (310 seams, 97 retired); sanity clean. Affected
+checks --negative-test PASS as tabled. M4.2 not started.
+
+**Next:** arbiter/Ryan on corpus S7 bump; then M4.2.
+
+### M4.2 screenshots and status docs (2026-12-24, branch m4-closeout)
+
+Left/right screenshots per campaign convention, labeled honestly:
+flag comparison is impossible post-deletion (the flag is gone), so
+left is the pre-flip baseline dist (C server, wasm 2,651,896, from
+the server-campaign worktree harness/out/pre-flip-dist) and right
+is the current build (Rust server, dist wasm 2,851,737). Both ran
+the same current harness pack (the baseline copy symlinks this
+worktree harness.pk3; its original pack symlink was the stale
+pre-expansion pack, so pack identity is held constant and only the
+engine differs), same smoke settings (800x600, picmip 2, effects
+off), every invocation under timeout:
+
+- docs/images/compare-server-menu.jpg: smoke menu, wait 240.
+  Both pass, non-black 0.104 both. Bytes differ (menu animation
+  phase), picture same.
+- docs/images/compare-server-aggressor.jpg: smoke --map aggressor
+  --wait-frames 1200. Both pass, non-black 0.821 both.
+- docs/images/compare-server-bot-match.jpg: aggressor, fixedtime
+  50, harness_seed 1337, addbot angelyss 4 + beret 3, wait 1200.
+  The two 800x600 frames are byte-identical (md5 b24a7a82 both);
+  console agrees (Beret railed by Angelyss, scores 1/0).
+- docs/images/compare-server-status.jpg: same match, status then
+  toggleconsole. One divergence found by the screenshot, new:
+  the status address column prints bot for bot seats in C and
+  blank in Rust (console logs agree otherwise). Recorded in the
+  punch 3 table below; not fixed here (operator facts spelling
+  is a behavior change for M4.3/7.2 disposition, not docs).
+
+Each compare image is 968x388, at most 75 KB, no game data beyond
+the rendered OpenArena scene the other docs/images already carry.
+
+Status docs: README gains the server-is-Rust status bullet with
+bot-match/status images and the honest left/right caption, Next
+points at M4.3 then 7.2/8.2/9, renderer scenes 55 -> 56, wasm
+and pack sizes current. architecture.md Server host tense is
+current truth (uniqueFILE always true in the shim, adapter as
+built, seams landed with cannot-raise notes). AGENTS.md Layout
+names the server-host crossing and Commands gains connectionless,
+operator, download/purity, and ban check rows with their expiry.
+coverage.md gains the carried-divergences row. campaign-state
+top bullets name m4-closeout, M4.1/M4.1b/M4.2 done, M4.3 next,
+corpus S7 bump pending Ryan (not bumped here).
+
+Audit punch 3, carried divergences with catching scenarios.
+None exercised by the corpus, none confirmed harmless; each
+carries to M4.3 explicit acceptance or 7.2 with its scenario:
+
+| Divergence | Catching scenario |
+|---|---|
+| client-redirect RunCommand output prints to console instead of the seat | rcon/redirect command from a remote client (7.2 transport); check the seat receives the output |
+| packet-external pak counts 0/NULL (purity facts from shim) | pure server (sv_pure 1) with a client missing a referenced pak; refusal wording and pak list |
+| heartbeat line cannot name the master | dedicated server with sv_master set; console heartbeat line vs C |
+| send_queued dropped download lines and rate cvar corrections | rate-limited download round (sv_dlRate) crossing a correction; console lines during send_queued |
+| Engine::fs_read cannot report a negative count | game FS trap read on a failing handle; negative return to guest |
+| predict fault without the loopback check | network-schedule fault injection from a non-loopback seat (7.2) |
+| status address column blank for bots (found M4.2) | status with a bot seat; one-line console compare, cheapest to fix |
+
+Audit punch 4, expiry decisions proposed (not applied; M4.3 or
+Ryan ratifies, dates are proposals):
+
+- 14 crates-native checks expire 2027-01-22 (ban-file, ban-list,
+  ban-listing, bannum, connectionless, console-chat,
+  download-requests, kicknum, kicks, map-orders, map-restart,
+  pure-clients, seat-lookup, status-table). Proposal: renew to
+  2027-07-22 at M4.3. They are permanent gate checks with
+  stand-ins and fault counts at or above pre-root; expiry exists
+  to force re-justification, and six months matches the unlinked
+  seam horizon so both come due together. Retiring any of them
+  would drop fault coverage the campaign paid for; no check is
+  proposed for retirement.
+- 10 unlinked seams expire 2027-06-30 (nine from M3.13 caller
+  deletion plus cmd_sanitize; one further seam carries
+  2027-03-01). Proposal: decide at 7.2 campaign start, retire
+  by default. Their last product callers left with the C server;
+  relink only if the client host or transport design names a
+  caller, otherwise delete the seam and the binder symbol before
+  2027-06-30 so guardrails never fail on schedule. The
+  2027-03-01 seam gets the same decision earlier, at M4.3.
+
+Audit punch 6 closed: binder clippy is clean. Collapsible-if in
+renderer.rs list_files applied as clippy suggested; SEAM_COUNT
+dead-code warning fixed by use, not allow: stats::guard now
+debug_asserts seam < SEAM_COUNT, so the generated count is the
+bound the guard checks. No allow attributes added.
+
+Checks: binder clippy release wasm32-unknown-emscripten clean
+(no warnings); binder fmt --check clean; guardrails source ok
+(310 seams, 97 retired); cargo test rust/ 630 passed, 0 failed,
+2 ignored (unchanged; binder-only code touched). Sanity full
+clean. Corpus S7 not bumped (Ryan decision
+pending). M4.3 not started.
+
+**Next:** M4.3 final audit and hand-off; punch 3 acceptance,
+punch 4 ratification, and corpus S7 bump are its decisions.
+
+### M4.3 prep fixes (2026-12-24, branch m4-closeout)
+
+Three punch items applied ahead of the M4.3 audit; S7 corpus
+bump follows in its own commit (Ryan approved 2026-12-24:
+"yea S7 is fine" on the bump/re-record recommendation).
+
+1. Status address column (punch 3, found M4.2). C evidence:
+   `NET_AdrToString` answers "bot" for `NA_BOT`
+   (engine/code/qcommon/net_ip.c:469-470) and the retired
+   `SV_Status_f` printed that spelling in the address
+   column. The domain already carried it (operator facts
+   doc: "bot seats included as C spells NA_BOT", domain
+   test seated a bot with address "bot"); the host facts
+   builder in `operator_entry` mapped only
+   `SeatOccupant::Client` through classify and spelled
+   every other occupant empty, so bot seats printed blank.
+   Fix: `SeatOccupant::Bot` spells b"bot" in
+   `operator_entry`; Nobody stays empty. New dry-run test
+   `status_address_column_spells_bot_for_a_bot_seat`
+   asserts the whole status output byte-exact (map line,
+   heads, bot row with ^7bot in the address column,
+   trailing blank). status-table --negative-test rerun:
+   45083 lines, 0 differences, stand-in caught, faults
+   10 of 10 caught, PASS (unchanged; the check drives the
+   domain, whose facts already spelled bot).
+
+2. Punch 4 expiry renewals, as proposed in M4.2 and now
+   applied. The 14 crates-native checks (ban-file,
+   ban-list, ban-listing, bannum, connectionless,
+   console-chat, download-requests, kicknum, kicks,
+   map-orders, map-restart, pure-clients, seat-lookup,
+   status-table) renew expires 2027-01-22 -> 2027-07-22.
+   Record: they are permanent gate checks, stand-ins and
+   fault counts at or above pre-root; expiry forces
+   re-justification, six months matches the unlinked-seam
+   horizon so both come due together; none retired, no
+   fault or volume change. The one seam carrying
+   unlinked_until 2027-03-01 (CM_WriteAreaBits,
+   removed_by 7.2; last product caller left with the C
+   server) gets its decision recorded here, earlier than
+   the rest as proposed: decide at 7.2 campaign start,
+   retire by default, relink only if the client host or
+   transport design names a caller, otherwise delete seam
+   and binder symbol before 2027-03-01. The other 9
+   unlinked seams (2027-06-30) carry to the same 7.2
+   decision; no date changed for any seam.
+
+3. Renderer-scenes pack identity (M4.1 harness gap),
+   small enough to land. Harness-change record, four
+   points: (a) what changed: check.py prints pack
+   identity (file count + sha256 of dist/baseoa/
+   harness.pk3) at every draw and fails a non-fault run
+   with any R_FindImageFile warning, naming the count,
+   the pack identity, and the console log; fault runs
+   report the count but do not fail on it. (b) Why it
+   tightens: M4.1's stale pre-expansion pack (1148
+   files, 101 warnings) failed as seven texture scenes;
+   it now fails at the first draw as a pack problem with
+   its identity in the message. No scene, tolerance,
+   golden, or fault changed. (c) Negative evidence:
+   image_warnings counts a synthetic console (2 of 3
+   lines) correctly; the assertion only adds a failure
+   path, it cannot pass a run that previously failed.
+   (d) Positive evidence: renderer-scenes
+   --negative-test PASS on the current pack: identity
+   1478 files, sha256 be71a6f996a7d70ecef4f2685c97874c
+   fd5049f3d2bf7f2bb27df035258c2f30, 0 warnings in all
+   three draws, drawn twice 56 of 56 identical, golden
+   56 of 56, every fault noticed.
+
+Checks: cargo test 631 passed (630 + the status test),
+0 failed, 2 ignored; sanity full clean (10 of 10);
+guardrails source ok (310 seams, 97 retired);
+status-table and renderer-scenes negative tests PASS
+above. S8 untouched. M4.3 audit not started.
+
+**Next:** S7 corpus bump/re-record (Ryan approved), then
+M4.3 final audit and hand-off.
+
+### M4.3 prep: corpus v3 bump, re-record failure RCA and fix (2026-12-24)
+
+Ryan approved the S7 bump ("yea S7 is fine"), then directed
+the RCA: "figure out what diff introduced this... rewind
+to the commit where we started... binary search... five
+commits." The first four whole-corpus record attempts
+failed recording ffa: bot-match "the match did not finish",
+HARNESS_MATCH_DONE never printed, goldens.lock untouched
+(git diff empty throughout; verified before trusting it,
+no restore needed). S8 unchanged.
+
+Known-good evidence, honestly: corpus RECORD last passed
+at corpus_version 2, recorded from main bb09a7f and locked
+in eaf8247 (2026-12-22, "v2 goldens recorded once from
+main bb09a7f and locked"). No whole-corpus record ran on
+the merged tree (9172199) or any m4-closeout commit
+before this bump; M3.12/M3.13/M4.1 ran corpus RUN and
+standalone checks, not record. So "passed before the
+merge" is true only for v2 record at bb09a7f.
+
+Bisect (label in corpus.toml vs routing code in
+loop/corpus.py, exact failing invocation whole-corpus
+record; ffa session record standalone passed at every
+step, 49s bot-match, golden same):
+
+| Candidate | corpus_version / golden_source | Routing | Verdict |
+|---|---|---|---|
+| 9172199 merge | 2 / main-v2 x7 | == "main-v2" -> main dist | good shape |
+| 1837624 M4.1 | 2 / main-v2 | same | good shape |
+| 9bc8487 M4.1b | 2 / main-v2 | same | good shape |
+| 8bd7b99 M4.2 | 2 / main-v2 | same | good shape |
+| 6241a19 M4.3 prep | 2 / main-v2 | same | good shape |
+| uncommitted bump | 3 / main-v3 x7 | == "main-v2" fails -> reference dist | FIRST BAD |
+| uncommitted + fix | 3 / main-v3 | main-* -> main dist | pass |
+
+First bad change is my own uncommitted corpus.toml edit
+renaming golden_source main-v2 -> main-v3 in seven
+sessions, against loop/corpus.py record_all matching the
+exact string "main-v2" (lines 188/196 at 6241a19) and
+routing everything else to the frozen reference dist.
+Instrumented record_all proved it: ffa dist was
+loop/.gate-cache/reference-dist before the fix and
+idtech3-m4-closeout/dist after. The reference predates
+the harness_match tap, so hm.tick never reaches hm.ticks
+and HARNESS_MATCH_DONE (sv_harness.c:504) never prints;
+the match plays (deaths in console) and bot-match times
+out at 240s. Corpus.toml already documented this failure
+shape for builds without the tap. No committed commit
+introduced it; the merge and M4.1/M4.2/prep commits are
+clean on this axis.
+
+Fix, harness-change audit four points: (a) what changed:
+loop/corpus.py gains record_source(session, spec, refdist,
+maindist): "t0-reference" -> reference, "main-*" -> main
+dist, anything else GoldenError; record_all validates
+every session's source before recording anything and
+routes through it. (b) Why it tightens: unknown labels
+previously fell through silently to the reference, the
+exact failure above; they now fail immediately naming
+the session and label, before any recording. No session,
+channel, tolerance, golden, or timeout changed; S2-S8
+still record from main dist by design (golden_source
+main-v3, main_recorded_commit in the lock), S1 from the
+frozen reference. (c) Negative evidence: new unit test
+test_unknown_source_is_an_error_not_the_reference;
+test_main_label_records_from_main_dist pins main-v2 and
+main-v3 routing. (d) Positive evidence: instrumented
+record_all then recorded every session twice with
+repeat-identical fingerprints (demo 20s, ffa 86s,
+ffa-shouse 54s, ctf 133s, lifecycle 42s, netsched 29s,
+scenes 21s, synthvm 34s, each twice), LOCK corpus_version
+3 pack be71a6f9...; corpus.py verify all goldens match
+goldens.lock; corpus.py run S7 pass 21s.
+
+Re-record provenance: corpus_version 2 -> 3, pack_sha256
+7a04b4af... (stale pre-expansion, 1148 files) ->
+be71a6f996a7d70ecef4f2685c97874cfd5049f3d2bf7f2bb27df035258c2f30
+(current, 1478 files, identity printed by renderer-scenes
+check), main_recorded_commit bb09a7f -> 6241a19 (dist
+rebuilt there, wasm efa072c8...), reference pin unchanged
+3dc8c9bf. Golden hashes changed only where the pack or
+build legitimately moved them: demo ledger+screenshots
+(reference engine, new pack), qvm-traps report,
+network-schedule summary, scenes golden (55 -> 56
+scenes, portal-far included and passing against the new
+golden; committed renderer-scenes golden already 56/56).
+ffa, ffa-shouse, ctf, lifecycle, synthvm golden hashes
+identical to v2. Reason recorded in corpus.toml/README
+and the commit message per corpus discipline.
+
+**Next:** M4.3 final audit and hand-off; punch 3
+acceptance for remaining divergences. Corpus S7 bump
+done, not pending.
+
+### M4.3 final audit and hand-off (2026-12-24, fresh auditor)
+
+Verdict: PASS with punch list. Merge-ready; merge itself
+is Ryan's (not done here). Auditor did not build M4;
+claims spot-checked against the tree, not only docs.
+
+Verified: M4.1 1837624 docs-only full-run table; M4.1b
+9bc8487 gate/hash/transcript fixes in diff; M4.2 8bd7b99
+four compare images present, punch 3/4/6 tables;
+6241a19 status bot spelling byte-exact against
+net_ip.c:469-470 (read at source), 14 check.json expiries
+2027-07-22 counted, CM_WriteAreaBits 2027-03-01 decision
+recorded, pack-identity assertion with 4-point record;
+cb7c780 corpus v3: record_source routes t0-reference /
+main-* / unknown GoldenError with unit tests, routing
+validated before recording, goldens.lock diff shows
+ffa/ffa-shouse/ctf/lifecycle/synthvm hashes identical to
+v2, scenes/demo/qvm-traps/netsched moved with provenance
+(pack be71a6f9, 1478 files), reference pin unchanged.
+Corpus verify rerun by auditor: all sessions match
+goldens.lock. Cargo test rerun: 631 passed, 0 failed,
+2 ignored. Sanity clean. Guardrails source ok: 310
+seams, 97 retired, 7.1 Server host entries zero (only a
+comment mentions 7.1). dist wasm 2,851,997 against
+2,900,000 budget. git merge-tree origin/main HEAD clean,
+no conflicts expected; branch diff vs main 43 files,
++811/-121. S8 virtual-clock known failure unchanged;
+no fix approved or applied.
+
+Punch 3 disposition: status-bot fixed in prep. Remaining
+six carried divergences are NOT accepted as harmless;
+each carries explicitly to 7.2 with its catching
+scenario from the M4.2 table (client-redirect output,
+packet-external pak counts, heartbeat master name,
+send_queued download lines, fs_read negative count,
+predict fault loopback). 7.2 plan must disposition each.
+
+Punch list: (1) merge m4-closeout to main (Ryan);
+(2) 7.2 entry: fresh chat, Ryan approves plan/flip
+verdicts, punch-3 six items and unlinked-seam decisions
+(CM_WriteAreaBits before 2027-03-01, nine more before
+2027-06-30, retire by default) in plan scope;
+(3) S8 virtual-clock fix needs Ryan approval (inject
+stall, never lower threshold); (4) wasm size discipline
+Phase 9. Server campaign closes on merge.
+

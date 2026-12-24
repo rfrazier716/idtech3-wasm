@@ -161,7 +161,7 @@ fails.
 - **B2 (behavior path touched):** B1 + `python3 tools/corpus.py run --all`.
   Expected: S1–S6 pass, S7 fails only on `portal-far`, S8 fails only on the
   virtual-clock subcheck. Also `renderer-scenes/check.py --negative-test`
-  must give 55/55. If the stale-oracle sanity failure shows up,
+  must give 56/56 (55/55 when written; bdeaf83 added health-bubbles and re-recorded goldens on main). If the stale-oracle sanity failure shows up,
   `rm -rf harness/oracles` (see memory).
 
 ### 2.4 Escalation triggers: stop, commit WIP to a side branch `campaign-wip/<slice>`, record in progress doc, hand back to frontier
@@ -1195,7 +1195,7 @@ progress doc:
   run with `--negative-test`. This includes `connectionless`, the re-rooted
   ones, `bot-match`, `bot-match-maps`, `server-lifecycle`, `ctf-match`,
   `network-schedule`, `snapshot-codec`, `qvm-runtime` and `qvm-traps`.
-- `renderer-scenes --negative-test` (55/55).
+- `renderer-scenes --negative-test` (56/56; 55/55 when written, bdeaf83).
 
 **Known failures carried forward** (recheck that they are still the only
 ones): S7 `portal-far`, S8 virtual-clock wall-clock. Anything else

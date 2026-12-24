@@ -36,7 +36,10 @@ flag in the summary if you approach the ceiling. Principle and status:
   (transition-only FFI). The renderer is Rust since the cutover
   (`binder/src/renderer.rs` behind `renderergl2/tr_rust.c`); the
   pre-cutover renderer seams live in `binder/src/legacy/` for the
-  slice checks only (`binder/legacy-seams.toml`). `binder/build.sh` builds it and is called by
+  slice checks only (`binder/legacy-seams.toml`). The server host
+  crosses in `binder/src/server_host.rs` behind `sv_rust.c` /
+  `sv_bot_rust.c` (42 crossings, nine C server files retired).
+  `binder/build.sh` builds it and is called by
   the engine build scripts; rustc is pinned in
   `binder/rust-toolchain.toml`. Findings: `docs/fix-plan.md` 2.2. Rules:
   `binder/README.md`; every C/Rust crossing is listed in
@@ -143,6 +146,10 @@ emcc/em++ scoped to the engine configure.
 | Server lifecycle: mid-match restart, intermission, map change, kick, vote, spectator follow, `sv_fps 30` multi-tick, goldens, 16 faults | `.venv/bin/python harness/checks/server-lifecycle/check.py --negative-test` |
 | CTF team match: `g_gametype 4` on `oa_ctf2`, teams, flag carry/drop/return/capture, `CS_SCORES1/2`, golden, 16 faults | `.venv/bin/python harness/checks/ctf-match/check.py --negative-test` |
 | Network schedule: loss, delay, reorder, duplicates, prediction misses, six faults | `.venv/bin/python harness/checks/network-schedule/check.py --negative-test` |
+| Connectionless lobby: routing, challenges, rcon, bans judgment vs C reference arms | `.venv/bin/python harness/checks/connectionless/check.py --negative-test` |
+| Operator commands: status, seat lookup, chat, kicks, ban-by-number, map orders/restart vs C bodies (crates-native, expires 2027-01-22) | `.venv/bin/python harness/checks/status-table/check.py --negative-test` (likewise seat-lookup, console-chat, kicks, kicknum, bannum, map-orders, map-restart) |
+| Downloads and purity vs C bodies (crates-native, expires 2027-01-22) | `.venv/bin/python harness/checks/download-requests/check.py --negative-test` (likewise pure-clients) |
+| Ban list, ban file, ban listing over Lobby::bans (crates-native, expires 2027-01-22) | `.venv/bin/python harness/checks/ban-list/check.py --negative-test` (likewise ban-file, ban-listing) |
 | Renderer scenes: fixed cameras twice, golden pictures, 18 faults (`--baseline-dist DIR` compares in full size) | `.venv/bin/python harness/checks/renderer-scenes/check.py --negative-test` |
 | C-renderer baseline (comparison only, never the product) -> `harness/out/c-dist/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build-c-renderer.sh` |
 | Renderer scenes: Rust product vs C baseline, full size | `.venv/bin/python harness/checks/renderer-scenes/check.py --baseline-dist harness/out/c-dist` |

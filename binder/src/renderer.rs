@@ -118,10 +118,10 @@ impl Host for CImportHost {
         let mut out = Vec::with_capacity(count as usize);
         for i in 0..(count as usize) {
             let p = unsafe { *list.add(i) };
-            if !p.is_null() {
-                if let Ok(s) = unsafe { CStr::from_ptr(p) }.to_str() {
-                    out.push(String::from(s));
-                }
+            if !p.is_null()
+                && let Ok(s) = unsafe { CStr::from_ptr(p) }.to_str()
+            {
+                out.push(String::from(s));
             }
         }
         unsafe { idt3_c_ref_free_file_list(list) };
