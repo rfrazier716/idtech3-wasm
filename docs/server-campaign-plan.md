@@ -48,6 +48,18 @@ into **M2.4a** (the owned list, `Lobby::bans`/`read_bans`, the three
 re-rooted checks; product unchanged, seams 63) and **M2.4b** (the product,
 63 → 56) (D3). No public signature changes. See M2.4's **Decided** below.
 
+**Amended 2026-12-23, M3.1a** (arbiter-approved; M3 plan approved the
+same day): M3.1 is split into **M3.1a** (docs: architecture Server host
+section, exact seam list, `docs/campaign-state.md`) and **M3.1b**
+(scaffold code with fake-engine/fake-game dry-run harness). The stale
+55 seam counts in the M3 slice texts are corrected to **56** (S1's
+`lobby_new`); M3.13 deletes 56. M3.1's seam list is filled in with exact
+names and a count of **34** new crossings at the flip. M3.12 records its
+intersection with the pre-existing G4 same-seed determinism failure.
+Direction recorded 2026-12-23: the Wasm size budget is not a concern
+for this campaign, superseding the flag-and-keep-going treatment in
+§2.4 and §7 D6 for M3 (the text stays; do not shrink code to fit).
+
 ---
 
 ## 1. Where we are (rechecked 2026-12-23)
@@ -860,7 +872,7 @@ Goal: `runtime::ServerHost` owns the frame loop, seats (`client_t`),
 product, with a linker-map proof and `retired.toml`. **7.1 seams go to 0.**
 The method follows the renderer precedent: **build in crate slices, one
 cutover**. M3.2–M3.9 do not change the product, so their seam count stays
-at 55. They are validated by crate tests plus a native **host dry run**:
+at 56. They are validated by crate tests plus a native **host dry run**:
 a `runtime` integration test that loads `dist/baseoa` QVMs when they are
 present and skips otherwise (assets are never committed), runs spawn and
 N frames with a fake engine, and asserts on invariants.
@@ -915,7 +927,39 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. It compiles with `todo!()` bodies only where later
   slices are named. `docs/architecture.md` describes ownership, borrows,
   errors and requests. The new seam list is written down with a count.
-- **Seams:** 55 (none added yet; declared in docs only).
+- **Seams:** 56 (none added yet; declared in docs only).
+- **New crossings at the flip (exact names, count 34; design and
+  cannot-raise justifications in `docs/architecture.md`, Server host):**
+  - Host entries, c-to-rust, `removed_by = "7.2 Client host and network
+    channel"` (10): `idt3_rs_sv_host_init`, `idt3_rs_sv_host_shutdown`,
+    `idt3_rs_sv_host_frame`, `idt3_rs_sv_host_frame_msec`,
+    `idt3_rs_sv_host_packet_event`, `idt3_rs_sv_host_send_queued`,
+    `idt3_rs_sv_host_game_command`, `idt3_rs_sv_host_bot_frame`,
+    `idt3_rs_sv_host_shutdown_game_progs`, `idt3_rs_sv_host_resume`.
+  - Engine services, rust-to-c (10): `idt3_c_sv_milliseconds`
+    (`removed_by = "9 Emscripten removal"`); `idt3_c_sv_send_packet`,
+    `idt3_c_sv_netchan_transmit`,
+    `idt3_c_sv_netchan_transmit_next_fragment`,
+    `idt3_c_sv_netchan_process`, `idt3_c_sv_fs_open_read`,
+    `idt3_c_sv_fs_read`, `idt3_c_sv_fs_write`, `idt3_c_sv_fs_close`,
+    `idt3_c_sv_fs_checksums` (all `removed_by = "7.2 Client host and
+    network channel"`). Each carries a stated precondition under which
+    it cannot raise (length pre-check for netchan transmit, address
+    kinds for send, non-NULL/initialized/`uniqueFILE = false` for FS).
+  - Botlib adapter and lifecycle, rust-to-c, `removed_by = "8.2 Bots"`
+    (5): `idt3_c_bot_trap`, `idt3_c_bot_setup`, `idt3_c_bot_shutdown`,
+    `idt3_c_bot_start_frame`, `idt3_c_bot_load_map`. Botlib can raise
+    (`BotImport_Print` `PRT_EXIT`, `sv_bot.c:163`); the adapter captures
+    the exit as a value and the host raises `RaiseDrop` after unwinding.
+  - Botlib read-only callbacks, c-to-rust, `removed_by = "8.2 Bots"`
+    (6): `idt3_rs_sv_bot_trace`, `idt3_rs_sv_bot_entity_trace`,
+    `idt3_rs_sv_bot_point_contents`, `idt3_rs_sv_bot_in_pvs`,
+    `idt3_rs_sv_bot_bsp_entity_data`, `idt3_rs_sv_bot_model_bounds`.
+  - Harness observers, rust-to-c, `removed_by = "7.2 Client host and
+    network channel"` (3): `idt3_c_sv_harness_tick`,
+    `idt3_c_sv_harness_game_trap`, `idt3_c_sv_harness_usercmd`.
+    Observer setup happens C-side during spawn (its open can raise,
+    `sv_harness.c:108`); the per-tick calls only format and write.
 
 #### M3.2 [E] Seats: connect, enter, drop
 
@@ -930,7 +974,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. Unit tests cover each lifecycle transition and
   reason string against `sv_client.c`, and the host dry run connects a bot
   seat.
-- **Seams:** 55.
+- **Seams:** 56.
 
 #### M3.3 [E] World: linking, sectors, traces, PVS
 
@@ -945,7 +989,7 @@ N frames with a fake engine, and asserts on invariants.
   the sector counts match `sectorlist` from a C run of the same map
   (record that once from a smoke console log and commit the expectation
   into the test).
-- **Seams:** 55.
+- **Seams:** 56.
 
 #### M3.4 [E] Client intake: netchan wrapper, messages, moves, reliable commands, gamestate
 
@@ -961,7 +1005,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. Round-trip tests encode in Rust, decode with the
   netcode codec, and compare to a golden byte stream recorded once from
   the C build (a test fixture, not a gate golden).
-- **Seams:** 55.
+- **Seams:** 56.
 
 #### M3.5 [E] Client commands: downloads, purity, ucmds table
 
@@ -973,7 +1017,7 @@ N frames with a fake engine, and asserts on invariants.
   owner (M2.2 pattern).
 - **Acceptance:** B0. Both checks pass `--negative-test`, with the
   do-nothing stand-in failing.
-- **Seams:** 55 (the old ones die at M3.13).
+- **Seams:** 56 (the old ones die at M3.13).
 
 #### M3.6 [E] Snapshots, rate, schedule, liveness, the frame body
 
@@ -984,7 +1028,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. The host dry run runs 600 frames with one bot.
   Snapshot bytes for frame N decode to the same entity set as a C ledger
   sample of the same seed.
-- **Seams:** 55.
+- **Seams:** 56.
 
 #### M3.7 [F] Game VM ownership and trap dispatch core
 
@@ -1002,7 +1046,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. The host dry run spawns `oa_dm1`-class maps from
   `dist/` without `todo!()` traps hit. The trap transcript of the first
   1000 traps matches a C recording of the same seed (fixture).
-- **Seams:** 55.
+- **Seams:** 56.
 
 #### M3.8 [E] Remaining game traps
 
@@ -1014,7 +1058,7 @@ N frames with a fake engine, and asserts on invariants.
   (`grep -c todo! rust/runtime/src/server_host/traps*.rs` is 0). The host
   dry run with bots runs 1200 frames, and the full trap transcript
   matches the C fixture.
-- **Seams:** 55.
+- **Seams:** 56.
 
 #### M3.9a [E] Operator commands I: status, seat lookup, chat
 
@@ -1024,7 +1068,7 @@ N frames with a fake engine, and asserts on invariants.
   `ServerHost`.
 - **Gate:** re-root `status-table`, `seat-lookup`, `console-chat`.
 - **Acceptance:** B0. The three checks pass `--negative-test`.
-- **Seams:** 55.
+- **Seams:** 56.
 
 #### M3.9b [E] Operator commands II: kicks, bans by number, map orders, restart
 
@@ -1034,7 +1078,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Gate:** re-root `kicks`, `kicknum`, `bannum`, `map-orders`,
   `map-restart`.
 - **Acceptance:** B0. The five checks pass `--negative-test`.
-- **Seams:** 55.
+- **Seams:** 56.
 
 #### M3.10 [F] Spawn and lifecycle state machine
 
@@ -1047,7 +1091,7 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B0. Every `EngineRequest` kind is exercised by a test.
   The audit grep (no rust→C import reaches `Com_Error`) is written into
   the progress doc.
-- **Seams:** 55.
+- **Seams:** 56.
 
 #### M3.11 [F] The flip behind a build flag
 
@@ -1060,8 +1104,8 @@ N frames with a fake engine, and asserts on invariants.
 - **Acceptance:** B1 with the flag **off**: no behavior change, and the
   corpus is not needed. Smoke menu/map/timedemo pass with the flag **on**,
   and the seeded playback self-check passes with the flag on.
-- **Seams:** 55 for 7.1, plus about 25–32 new host/service/botlib/observer
-  crossings. The exact number comes from M3.1, each tagged 7.2, 8.2 or 9.
+- **Seams:** 56 for 7.1, plus the 34 new host/service/botlib/observer
+  crossings named in M3.1, each tagged 7.2, 8.2 or 9.
 
 #### M3.12 [F] Flag on by default; corpus green
 
@@ -1072,7 +1116,16 @@ N frames with a fake engine, and asserts on invariants.
   `bot-match-maps`, `server-lifecycle`, `ctf-match` and
   `network-schedule` pass `--negative-test`, and
   `smoke.py --seeded-playback --seed 1337 --samples 20` passes.
-- **Seams:** 55, now all unreferenced by the product.
+- **G4 intersection (recorded M3.1a):** the `--negative-test` leg above
+  includes the same-seed determinism leg that G4 (M2 audit) shows
+  failing pre-existing on `bot-match`, `bot-match-maps`, `ctf-match`,
+  and `server-lifecycle` on every build back to baseline; only
+  `network-schedule` is deterministic. The corpus leg is unaffected
+  (it runs `--single-run`). M3.12 therefore cannot pass as written
+  until G4 is decided: fix it, accept it as a known failure with that
+  scope, or carve the determinism leg out of this acceptance by name.
+  Not decided here.
+- **Seams:** 56, now all unreferenced by the product.
 
 #### M3.13 [E] Deletion and proof
 
@@ -1091,7 +1144,7 @@ N frames with a fake engine, and asserts on invariants.
   sum of `removed_by = "7.1 Server host"` in `seams.toml` is
   **0**. `nm`/link map shows no `SV_*` from `sv_main.o`,
   `sv_client.o`, etc.
-- **Seams:** **→ 0** (deletes the 55).
+- **Seams:** **→ 0** (deletes the 56).
 
 ---
 
@@ -1143,7 +1196,7 @@ decisions, and the merge recommendation.
 
 **Seam trajectory (7.1 group):** 74 → 74 (M2.1a–2.2) → 63 (M2.3, M2.4a) → 56
 (M2.4b) → 56 (M3.1–3.12, product unchanged until the flip) → **0** (M3.13).
-(Scaffold S1 added `lobby_new`; the M3 slice texts below still say 55.)
+(Scaffold S1 added `lobby_new`; the M3 slice texts were corrected to 56 in M3.1a.)
 The new crossings at M3.11 (about 25–32, fixed exactly by M3.1) are all of
 the kinds allowed by §2.5 (host entry, a service that cannot raise,
 botlib contract, harness observer), each with a later `removed_by`. The

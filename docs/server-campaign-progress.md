@@ -1364,3 +1364,50 @@ M3.1 [F] may start on that commit. G4 goes on the decision list for Ryan.
 
 **Metering (P5):** frontier audit session, Opus 5.5, 00:37–01:15 UTC;
 no loop.db row.
+
+### M3.1a: host architecture docs (executed, 2026-12-23)
+
+Docs-only first half of M3.1, per the approved M3 plan; M3.1b is the
+scaffold code. Base `75321e5`.
+
+**Decided and written down.** `docs/architecture.md` gains a Server
+host section: `server::Server` domain state, `runtime::ServerHost`
+composition, thin `binder/src/server_host.rs`; guest entities stay in
+guest memory behind `abi` views; nested game calls are recursion
+through `call_game` with split borrows and index-based naming; errors
+are values, raising C operations return as `Step`/`EngineRequest`
+with `resume`. The crossing list is exact: **34** new crossings at the
+flip (10 host entries, 10 engine services, 5 botlib
+adapter/lifecycle, 6 botlib read-only callbacks, 3 harness
+observers), each named in plan M3.1 with its later `removed_by`
+(7.2 / 8.2 / 9) and each engine service carrying a cannot-raise
+justification with its precondition. The host dry run is designed
+around a fake `Engine` and a scripted fake game behind `call_game`,
+with its coverage limits stated per slice. `docs/campaign-state.md`
+is the one-page pointer for briefs. Plan amendments: M3 seam counts
+corrected 55 → 56, M3.12's G4 intersection recorded (not decided),
+and the 2026-12-23 direction that the Wasm size budget is not a
+concern for this campaign.
+
+**Design findings (services that can raise).** Botlib is not a plain
+cannot-raise service: `BotImport_Print` raises `ERR_DROP` on
+`PRT_EXIT` (`sv_bot.c:163`) and `BotImport_HunkAlloc` raises with
+marks set (`sv_bot.c:309`). The adapter captures the exit as a value;
+the host turns it into `RaiseDrop` after unwinding, and no-marks is a
+spawn-sequencing precondition. Harness observer setup can raise on
+open (`sv_harness.c:108`, `sv_net_harness.c:76`), so setup moves
+C-side into the spawn request sequence and only the per-tick calls
+are services. FS reads raise on NULL/uninitialized/`uniqueFILE` pak
+reopen (`files_rust.c:151,172,228`), so the FS services carry those
+as preconditions. `NET_SendPacket` is safe only because its early
+returns make `Sys_SendPacket`'s bad-address raise (`net_ip.c:656`)
+unreachable for the host's address kinds; the packet-delay queue's
+`S_Malloc` zone-exhaustion raise is accepted as the allocator class.
+
+**Checks run.** `./tools/sanity.py` full: clean.
+`python3 tools/check-rust-guardrails.py source`: ok (323 seams).
+`rg -c '7.1 Server host' binder/seams.toml`: 56, unchanged.
+`wc -l docs/campaign-state.md`: 36 (limit 60).
+
+**Seams:** 56 → 56 (docs only). **Next:** M3.1b [F] scaffold code,
+after arbiter audit of this diff.
