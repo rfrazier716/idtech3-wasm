@@ -48,6 +48,15 @@ fn values_of_every_size() {
 }
 
 #[test]
+fn a_byte_aligned_message_sends_a_zero_trailing_byte() {
+    // Eight raw bits fill one byte exactly; size still counts a second
+    // byte, which no write touched. It goes out as zero, not as
+    // whatever the buffer held (message() fills it with 0xaa).
+    let data = message(|out| (0..8).for_each(|_| out.put(1, 1)));
+    assert_eq!(data, [0xff, 0]);
+}
+
+#[test]
 fn a_full_message_stays_as_it_is() {
     let mut data = [0; 8];
     let mut out = writer(&mut data);

@@ -169,6 +169,13 @@ void MSG_WriteBits( msg_t *msg, int value, int bits ) {
 			}
 		}
 		msg->cursize = (msg->bit >> 3) + 1;
+		// idtech3-wasm: when the bitstream ends byte-aligned, cursize
+		// includes one byte no write ever touched; it went out as
+		// whatever the caller's buffer held (G4: the last byte of
+		// some snapshot packets differed run to run). Send zero.
+		if ( ( msg->bit & 7 ) == 0 && msg->cursize <= msg->maxsize ) {
+			msg->data[msg->cursize - 1] = 0;
+		}
 	}
 }
 
