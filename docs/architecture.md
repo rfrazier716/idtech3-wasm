@@ -289,19 +289,34 @@ already live on the C side of `NET_SendPacket` and stay there.
 
 ### Crossing count
 
-The flip adds 36 crossings: 9 host entries, 13 engine services,
-4 botlib adapter/lifecycle services, 6 botlib callbacks, and
-4 harness observers. The M3.7 scaffold amended the earlier 33:
-FS gained open-write, seek, and file-list for the game FS traps
-(+3), botlib start-frame turned out to be a game trap on the
-adapter rather than a lifecycle service (-1), and the goal-spoil
-fault needs its own observer service (+1). That is above the
-plan's early 25-32 estimate because FS is eight services rather
-than one and botlib lifecycle is counted separately from the trap
-adapter; the count is exact so M3.11 can be audited against it. Against that, M3.13 deletes the 56
-decision-helper seams, so the server ledger falls by 23 net and what
-remains is host entries, non-raising services, the botlib contract,
-and observers — each with a later `removed_by`.
+The flip adds 42 crossings: 9 host entries, 15 engine services,
+4 botlib adapter/lifecycle services, 2 debug-polygon services,
+6 botlib callbacks, 5 harness observers, and `atan2`. The M3.7
+scaffold amended the earlier 33: FS gained open-write, seek, and
+file-list for the game FS traps (+3), botlib start-frame turned
+out to be a game trap on the adapter rather than a lifecycle
+service (-1), and the goal-spoil fault needs its own observer
+service (+1), for 36. The M3.11 scaffold audit amended 36 to 42,
+each addition a linker symbol the earlier count had folded into
+a neighbor: `netchan_setup` (no service carried
+`Netchan_Setup`; peer/qport/challenge are host state at connect
+settle), `classify` (address spelling plus LAN/local
+classification for seats the shim cannot see), the two
+debug-polygon services (own symbols in the adapter, so own
+entries by binder rule 9), `harness_entity_fault` (inside
+`Harness_MatchTick` in C, but the host must mutate guest memory
+between the verdict and the tick hash, so it crosses separately),
+and `atan2` (platform math, beside `sin`/`cos`). That is above
+the plan's early 25-32 estimate because FS is eight services
+rather than one and botlib lifecycle is counted separately from
+the trap adapter; the count is exact so the M3.11 fill can be
+audited against it. Against that, M3.13 deletes the 56
+decision-helper seams, so the server ledger falls by 14 net and
+what remains is host entries, non-raising services, the botlib
+contract, and observers — each with a later `removed_by`. The
+full table with justifications is in the M3.11 scaffold progress
+entry; `seams.toml` entries land in the fill commit that adds
+the symbols (binder rule 9), not the scaffold.
 
 ### Host dry run
 

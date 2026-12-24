@@ -91,6 +91,28 @@ pub trait Engine {
     /// longjmp (M3.4 owns the check).
     fn netchan_transmit(&mut self, seat: usize, message: &[u8]);
 
+    /// `Netchan_Setup(NS_SERVER, &cl->netchan, from, qport,
+    /// challenge, compat)` (sv_client.c:685): the C channel for
+    /// a seat the game just accepted. Added at the M3.11
+    /// scaffold: the flip audit found no service carried the
+    /// setup, and the shim's per-seat `netchan_t` array cannot
+    /// be initialized from transmit/process alone (peer, qport,
+    /// and challenge are host state at settle). Cannot raise:
+    /// setup only zeroes and stamps the channel. The host calls
+    /// it when a connect settles connected (and on reconnect
+    /// reuse), before any transmit or process for the seat;
+    /// bot seats never get a channel. Default is the dry-run
+    /// fakes' no-op; the binder overrides it.
+    fn netchan_setup(
+        &mut self,
+        _seat: usize,
+        _peer: &server::Peer,
+        _qport: i32,
+        _challenge: i32,
+        _compat: bool,
+    ) {
+    }
+
     /// `Netchan_TransmitNextFragment` on seat `seat`'s channel.
     /// Cannot raise: no raise in the body; sends under the same
     /// address precondition as [`Engine::send_packet`]. Returns

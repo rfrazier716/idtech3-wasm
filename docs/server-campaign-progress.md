@@ -4410,3 +4410,263 @@ as SV_CreateBaseline does.
 **Next:** M3.11 flip behind flag [F] (escalate
 verdict to Ryan). Pre-flip baseline dist is built
 from this tip at harness/out/pre-flip-dist.
+
+### M3.11 [F] Flip behind a build flag — scaffold (2026-12-24)
+
+Base `75cf209` (M3.10 fill), verified clean first. Design and
+binding signatures only: flag default off, no behavior change,
+seams still 56, no C touched, no `seams.toml` entry yet (binder
+rule 9: entries land in the fill commit that adds the symbols,
+with `tools/gen-rewrite-stats.py` re-run there; scaffold entry
+functions carry no `no_mangle`, plan §2.6 S6). What landed:
+`binder/src/server_host.rs` (answer/facts shapes, `CEngine`
+todo impl, bot callbacks, nine host entries, all bodies
+`todo!()` naming the fill), `Engine::netchan_setup` signature
+in runtime (default no-op for the fakes), and the binder
+console `Outcome::Operator` arm answering unclaimed until the
+fill runs it on the host — which also repairs the binder build,
+broken since M3.9a added the arm (non-exhaustive match; B0
+never checked the binder, the fill check list below adds it).
+
+#### Crossing audit: 36 -> 42
+
+Every linker symbol that will cross, with direction,
+`removed_by`, and the cannot-raise justification or capture
+rule the fill copies into `seams.toml`. Additions over the
+M3.7 count are marked +; each was folded into a neighbor
+before and is its own symbol in fact.
+
+Host entries, c-to-rust, `7.2 Client host and network channel`
+(call sites verified 2026-12-24; the shim defines the `SV_*`
+names under the flag, so callers stay untouched, binder
+rule 8):
+
+| Symbol | Replaces | Call sites |
+|---|---|---|
+| `idt3_rs_sv_host_init` | `SV_Init` | common.c:2906 |
+| `idt3_rs_sv_host_shutdown` | `SV_Shutdown` | common.c:313,327,339,360,387,2449,3428; cl_main.c:1745; sys_main.c:770 |
+| `idt3_rs_sv_host_frame` | `SV_Frame` | common.c:3417; cl_main.c:1750 |
+| `idt3_rs_sv_host_frame_msec` | `SV_FrameMsec` | common.c:3341 |
+| `idt3_rs_sv_host_packet_event` | `SV_PacketEvent` | common.c:2220 |
+| `idt3_rs_sv_host_send_queued` | `SV_SendQueuedPackets` | common.c:3371 |
+| `idt3_rs_sv_host_game_command` | `SV_GameCommand` | console_rust.c:377 (cmd.c:803 is the reference arm) |
+| `idt3_rs_sv_host_shutdown_game_progs` | `SV_ShutdownGameProgs` | common.c:1712 |
+| `idt3_rs_sv_host_resume` | — (new; spawn/shutdown/restart re-enter through it, kinds 3-5, so the count stays nine) | the shim |
+
+No other `SV_*` symbol is referenced outside `engine/code/server/`
+(grep 2026-12-24: only the seven qcommon.h declarations above,
+plus `SV_inPVS`/`SV_inPVSIgnorePortals`/`SV_BotFrame`
+declarations with no outside caller). `svs`/`sv` have no outside
+reader; the harness files are the only kept C that read them,
+and they become argument-driven under the flag (below).
+
+Engine services, rust-to-c, `7.2` unless noted; justifications
+are architecture.md's table, plus:
+
+- `idt3_c_sv_milliseconds` (`9 Emscripten removal`),
+  `idt3_c_sv_send_packet`, `idt3_c_sv_netchan_transmit`,
+  `idt3_c_sv_netchan_transmit_next_fragment`,
+  `idt3_c_sv_netchan_process`, `idt3_c_sv_fs_open_read`,
+  `idt3_c_sv_fs_read`, `idt3_c_sv_fs_write`,
+  `idt3_c_sv_fs_open_write`, `idt3_c_sv_fs_seek`,
+  `idt3_c_sv_fs_file_list`, `idt3_c_sv_fs_close`,
+  `idt3_c_sv_fs_checksums` — as architecture.md. Two fill
+  verdicts pinned here: `fs_open_read` always opens
+  `uniqueFILE=qtrue` (the game trap's arm; a download's
+  sequential chunk reads are unaffected, and the shared-position
+  divergence engine.rs flagged disappears), and
+  `fs_checksums` is one symbol answering four queries by index
+  (loaded/referenced checksums and names).
+- + `idt3_c_sv_netchan_setup`: `Netchan_Setup` (sv_client.c:685)
+  only zeroes and stamps the shim's per-seat `netchan_t`;
+  cannot raise. No earlier service carried it, and the shim
+  cannot infer peer/qport/challenge at first transmit. Host
+  calls it at connect settle (fill wires the call and the
+  fakes record it).
+- + `idt3_c_sv_classify`: `NET_AdrToString` spelling plus
+  `Sys_IsLANAddress`/`NET_IsLocalAddress` flags for a peer.
+  Pure formatting/classification, cannot raise. Needed because
+  operator addresses and per-seat LAN flags name seats only
+  Rust can see; the shim supplies spelling/classification only
+  for the packet sender. (The existing `idt3_c_sv_spell` seam
+  is the ban resolver, text to peer; its definition moves from
+  `sv_ccmds.c` to the shim under the flag, same symbol.)
+
+Botlib, `8.2 Bots`: adapter/lifecycle `idt3_c_bot_trap`,
+`idt3_c_bot_setup`, `idt3_c_bot_shutdown`, `idt3_c_bot_load_map`
+(capture rule: `PRT_EXIT` and `BotClientCommand` captured as
+values, no-marks precondition asserted); + debug-polygon
+`idt3_c_bot_debug_polygon_create`,
+`idt3_c_bot_debug_polygon_delete` (own symbols in the adapter,
+so own entries; debug-draw state only, cannot raise — the
+M3.7 flag settles here, they are crossings, not adapter
+count); callbacks c-to-rust `idt3_rs_sv_bot_trace`,
+`idt3_rs_sv_bot_entity_trace`, `idt3_rs_sv_bot_point_contents`,
+`idt3_rs_sv_bot_in_pvs`, `idt3_rs_sv_bot_bsp_entity_data`,
+`idt3_rs_sv_bot_model_bounds` (read-only world view, valid
+only during the adapter call; null mins/maxs guard from M3.8).
+`idt3_c_bot_init` is not a crossing: the shim calls it C-to-C
+after host init, in C's order (sv_init.c:824-828).
+`bot_enable`/`botlib_export` definitions move to the shim
+under the flag (they live in `sv_bot.c` today; the adapter
+only externs them).
+
+Harness observers, rust-to-c, `7.2` (setup stays a spawn
+request, shim-side, where its raise crosses no Rust frame;
+per-call bodies only format and `fprintf` once open, fault
+returns are explicit values):
+`idt3_c_sv_harness_tick`, `idt3_c_sv_harness_game_trap`,
+`idt3_c_sv_harness_usercmd`, `idt3_c_bot_spoil_goal`, and
++ `idt3_c_sv_harness_entity_fault` (the verdict half of
+`Harness_MatchTick`'s entity fault; the host mutates guest
+velocity between verdict and tick hash, as C mutates before
+hashing, so it cannot ride the tick call).
+
+Platform: + `atan2`, rust-to-c, `9 Emscripten removal`, beside
+`sin`/`cos`. `BanAuthorize` and heartbeat masters stay
+binder/shim facts, no crossing (M3.9b ruling). Console,
+collision, and the packet draw ride existing seams
+(`idt3_rs_cmd_*`/`idt3_rs_cvar_*`, `idt3_rs_cm_*` via
+`CM_RustWorld`, `idt3_c_ref_rand`).
+
+#### Shim and wiring design (fill, mechanical)
+
+- `engine/code/server/sv_rust.c` (+ header) always compiled.
+  Flag off it defines only the `idt3_c_sv_*` services (unique
+  names, referencing `Netchan_*`/`FS_*`/`NET_*` that exist
+  either way); flag on it also defines the `SV_*` wrappers,
+  `bot_enable`/`botlib_export`, and `idt3_c_sv_spell`. It owns
+  the per-seat `netchan_t` array (MAX_CLIENTS), the
+  authorize/master resolution caches, and the request loop:
+  print answer lines in order, perform the request with no
+  Rust frame live, resume, repeat until done; raises become
+  `Com_Error` after return. It gets the console pointer from a
+  C-internal accessor added to `console_rust.c`/`.h`.
+- `sv_bot_rust.c` always compiled (adapter symbols are unique);
+  `sv_harness.c`/`sv_net_harness.c` gain the
+  `idt3_c_sv_harness_*` definitions always, with bodies
+  `#ifdef IDT3_RUST_SERVER` argument-driven vs today's
+  `svs`/`sv`/`gvm` reads. The packet/net observers stay C-side
+  of `NET_SendPacket` untouched.
+- CMake: `option(IDT3_RUST_SERVER ... OFF)` in
+  `engine/CMakeLists.txt`; `engine/cmake/shared_sources.cmake`
+  keeps `sv_rust.c`, `sv_bot_rust.c`, `sv_harness.c`,
+  `sv_net_harness.c` always, and under the flag drops
+  `sv_bot.c`, `sv_client.c`, `sv_ccmds.c`, `sv_game.c`,
+  `sv_init.c`, `sv_main.c`, `sv_net_chan.c`, `sv_snapshot.c`,
+  `sv_world.c` (`sv_rankings.c` is already unlisted). The
+  define goes on the four kept files via source properties,
+  not globally, so reference-arm extraction text never sees
+  it. `tools/build.sh` maps `IDT3_RUST_SERVER=1` to
+  `-DIDT3_RUST_SERVER=ON`. No binder feature: both servers
+  link behind the flag (plan D6), so `seams.toml` stays true
+  in both builds and the artifact check passes either way.
+- Console sharing: host inside the binder console `Engine`,
+  one `runtime::Console` moved into the host at init, console
+  entries reach it through an accessor, `settle()` (cvar
+  mirror) after every host entry. Operator registration on the
+  shared console; `cmd_execute` Operator arm runs
+  `server_host::operator`. Interleaving verdict: registration
+  order is C's — operator names at `SV_Init` (host init),
+  foreign engine commands whenever C adds them, first handler
+  wins with the console's warning, exactly as today. One
+  defect to fix in fill: `ServerHost::init` registers with
+  `standalone=false` hardcoded; standalone is a shim fact
+  (`com_standalone`) and rides `CLifecycleFacts` or the init
+  call.
+- Facts: shim supplies externals only (scaffold structs);
+  binder reads the rest from the shared console and spawn
+  state through runtime `packet_entry`/`frame_entry` wrappers
+  the fill adds, building `PacketFacts`/`FrameFacts` and the
+  `SnapshotWorld` internally (guest and located are host
+  fields; the dry-run shapes cannot be built by the binder —
+  interface defect found by this audit, fix shape named).
+  Collision `Space` clones from the binder collision `World`
+  into the host at the `CmLoadMap` resume.
+- `send_queued` answer shape carries a raise request, closing
+  the M3.6 plain-return flag at the ABI; download console
+  lines and rate corrections still have no ride (risk below).
+
+#### Baseline plan (before any wiring commit)
+
+From the M3.10 tip, in a clean worktree so the campaign tree
+is untouched:
+
+```bash
+git worktree add ../pre-flip 75cf209
+cd ../pre-flip
+source ~/.emsdk/emsdk_env.sh
+./tools/build.sh
+mkdir -p harness/out/pre-flip-dist/baseoa
+cp -r dist/* harness/out/pre-flip-dist/
+ln -sf "$PWD/dist/baseoa/harness.pk3" harness/out/pre-flip-dist/baseoa/harness.pk3
+```
+
+(Assets: `dist/baseoa/harness.pk3` must exist first —
+`./tools/fetch-assets.sh && python3 tools/make-harness-pack.py`
+in the campaign tree.) Record the wasm size there and at each
+fill build (`ls -l dist/ioquake3.wasm`); budget is not binding
+(Ryan, 2026-12-23) but the number is recorded. B1 flag off:
+`./tools/build.sh`, `python3 tools/check-rust-guardrails.py
+artifact`, `.venv/bin/python harness/smoke.py`,
+`.venv/bin/python harness/smoke.py --map aggressor
+--wait-frames 1200`. Flag on: `IDT3_RUST_SERVER=1
+./tools/build.sh`, same artifact check, smoke menu,
+`--map aggressor --wait-frames 1200`, `--timedemo
+--wait-frames 600`, `--seeded-playback --seed 1337
+--samples 20`. Corpus is M3.12, not here.
+
+#### Known divergence risks and what catches them
+
+- `send_queued` dropped download lines / rate corrections
+  (M3.6): download-heavy corpus scenario and console ledger;
+  rate cvars corrected in the send round cover the same names.
+- Spoil-goal cadence (M3.7): adapter updates last-goal only
+  when the observer asks, C on every `CHOOSE_LTG_ITEM` with a
+  nonzero return. Caught by goal-fault negative test
+  (`bot-match --negative-test` fault leg) at M3.12.
+- Observer rows built every tick vs every 20th (M3.7): ledger
+  bytes identical if rows match; snapshot line at tick 20
+  cadence in bot-match ledger catches drift.
+- Final-message snapshot only when a world is located
+  (M3.10): shutdown-during-load scenario; server-lifecycle
+  ledger.
+- Heartbeat line cannot name the master (M3.6): dedicated
+  heartbeat console text; smoke with `dedicated 2` or accept
+  and record.
+- `FS_FileIsInPAK` purity facts from shim (M3.5): pure-server
+  connect in corpus S-scenarios; wrong pk3 answer drops the
+  client visibly.
+- Captured bot commands capped 64 x 1024 (M3.7 adapter):
+  bot-match ledger trap stream.
+- Trap transcript / snapshot entity set fixtures still
+  ignored: M3.12 corpus ledger is their first real comparison.
+
+#### Fill check list (binding)
+
+1. Baseline dist built and size recorded before wiring.
+2. B0 plus binder check/clippy for
+   `wasm32-unknown-emscripten` (the M3.9a breakage class).
+3. `seams.toml`: 42 entries with the justifications above,
+   `gen-rewrite-stats.py` re-run, sanity clean.
+4. B1 flag off (no behavior change; corpus not needed) and
+   flag-on smoke menu/map/timedemo + seeded playback, per
+   plan acceptance. Verdict escalates to Ryan.
+5. Layout asserts both sides for every `repr(C)` shape here
+   and `idt3_bot_answer_t`/`idt3_bot_trace_t` in the adapter.
+6. `netchan_setup` called at connect settle, fakes record it,
+   dry-run test asserts order before first transmit/process.
+
+**Next:** M3.11 fill [F], then verdict to Ryan. M3.12 flag on
+and corpus (G4 decision needed), M3.13 deletion.
+
+Checks run (scaffold): cargo test 627 passed, 0 failed, 2 ignored;
+clippy server+runtime clean, binder check/clippy for
+wasm32-unknown-emscripten clean apart from two pre-existing
+warnings (stats SEAM_COUNT, one collapsible-if); fmt clean both
+trees; guardrails source ok (323 seams, 56 at 7.1);
+review-triggers --range 75cf209 nothing flagged; sanity full
+clean, 10 of 10. Entry/callback functions keep the Rust ABI
+until the fill exports them (M2.3 scaffold precedent:
+gen-rewrite-stats fails on extern-C idt3_rs_* without a seams
+entry, and seams entries land with the symbols).

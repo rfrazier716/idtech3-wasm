@@ -76,9 +76,12 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open design finding: `send_queued`'s engine ask (packet-delay
   queue ownership) is M3.4/M3.11. The `fs_write` opener finding
   closed in the M3.7 scaffold (`fs_open_write` service).
-- Next: **M3.11 flip behind flag [F]** (escalate
-  verdict to Ryan; pre-flip baseline dist built from
-  the M3.10 tip at harness/out/pre-flip-dist).
+- Next: **M3.11 flip fill [F]** (scaffold landed:
+  binder/src/server_host.rs signatures, crossings 42,
+  console sharing and shim design in the progress entry;
+  escalate verdict to Ryan; pre-flip baseline dist built
+  from the M3.10 tip 75cf209 at harness/out/pre-flip-dist
+  before wiring).
   M3.10 complete: spawn/shutdown/restart sequences
   filled, every EngineRequest exercised, real-QVM
   dry run spawn -> match -> map_restart -> map change

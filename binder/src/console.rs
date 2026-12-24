@@ -855,6 +855,13 @@ pub unsafe extern "C" fn idt3_rs_cmd_execute(
     e.settle();
     match outcome {
         Outcome::Done => 0,
+        // Operator commands register only on the server host's
+        // shared console (M3.11 fill runs them there through
+        // `server_host::operator`); until then no name carries
+        // the handler and this arm is unreachable. Answering
+        // unclaimed keeps the flag-off product byte-identical:
+        // `sv_ccmds.c` registers its own foreign commands.
+        Outcome::Operator(_) => 2,
         Outcome::Foreign(n) => {
             unsafe { *function = e.commands.get(n).copied() };
             1

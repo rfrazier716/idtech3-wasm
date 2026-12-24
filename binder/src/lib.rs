@@ -28,6 +28,7 @@ mod purity;
 mod renderer;
 mod seats;
 mod sectors;
+mod server_host;
 mod snapshot;
 mod stats;
 mod status;
