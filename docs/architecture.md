@@ -185,6 +185,9 @@ into it at M3.11.
 | `idt3_c_sv_fs_open_read` | `FS_FOpenFileRead` (`files_rust.c:222`) | raises only on a NULL filename, an uninitialized filesystem, or reopening a pak for `uniqueFILE` (`files_rust.c:151,172,228`). Preconditions: non-NULL name from Rust, host runs only after FS init, and `uniqueFILE` is always false; downloads read through the shared handle in chunks |
 | `idt3_c_sv_fs_read` | `FS_Read` | reads into a Rust-owned buffer through a handle from `fs_open_read`; a short read is a return value |
 | `idt3_c_sv_fs_write` | `FS_Write` | writes from a Rust-owned buffer through a valid handle; needed by the game FS traps and the ban file |
+| `idt3_c_sv_fs_open_write` | `FS_FOpenFileWrite_HomeData` / `FS_FOpenFileAppend_HomeData` (files.c:905, :926) | added M3.7 (closes the M3.1b opener finding): the game FS trap's write modes and the ban file need it and nothing else covers them. Failure is a zero handle. Precondition: the host refuses path names `FS_CreatePath` would raise on (files.c:594) in Rust first, as `Fault::Fatal` |
+| `idt3_c_sv_fs_seek` | `FS_Seek` (files.c:1650) | added M3.7 for `G_FS_SEEK`. Precondition: origin validated in Rust; a bad origin is `Fault::Fatal` with C's text instead of the raise at files.c:1713 |
+| `idt3_c_sv_fs_file_list` | `FS_GetFileList` (files.c:2413) | added M3.7 for `G_FS_GETFILELIST`; names copied out, guest buffer packing is dispatch's |
 | `idt3_c_sv_fs_close` | `FS_FCloseFile` | closing a handle the host owns; no error path |
 | `idt3_c_sv_fs_checksums` | `FS_LoadedPakChecksums`, `FS_ReferencedPakChecksums`, `FS_FileIsInPAK`, `FS_ComparePaks` (`files_rust.c:302,632,708`) | pure queries over the mounted search paths under the same non-NULL and initialized preconditions; results are copied out as spans before returning |
 
@@ -219,10 +222,19 @@ differently; neither is a plain `Engine` method.
 Botlib stays C (`removed_by = "8.2 Bots"` for everything in this
 subsection). The game trap range for bots goes through one adapter
 seam, `idt3_c_bot_trap(n, args, guest_base, mask)`, implemented in
-the new `engine/code/server/sv_bot_rust.c`, which also owns botlib
-setup, shutdown, frame, and map load behind four lifecycle services
-(`idt3_c_bot_setup`, `idt3_c_bot_shutdown`, `idt3_c_bot_start_frame`,
-`idt3_c_bot_load_map`) under the capture rule above. Botlib's
+the new `engine/code/server/sv_bot_rust.c` (written in the M3.7
+fill; design below), which also owns botlib setup, shutdown, and
+map load behind three lifecycle services (`idt3_c_bot_setup`,
+`idt3_c_bot_shutdown`, `idt3_c_bot_load_map`) under the capture
+rule above. There is no start-frame lifecycle service:
+`BOTLIB_START_FRAME` is a game trap and rides the adapter, and
+`SV_BotFrame` is a game call (`BOTAI_START_FRAME`, sv_bot.c:434),
+not a botlib call — the M3.6 frame body's `Engine::bot_frame`
+step re-routes to `call_game` in the M3.7 fill and the service is
+deleted (it was never in the crossing count). Three `BOTLIB_*`
+traps never reach the adapter because the host answers them:
+`GET_SNAPSHOT_ENTITY`, `GET_CONSOLE_MESSAGE`, and `USER_COMMAND`
+(sv_bot.c:571, :629; sv_game.c:478). Botlib's
 read-only world queries call back into Rust over a shared view the
 host passes into the call; they mutate nothing:
 
@@ -234,27 +246,59 @@ host passes into the call; they mutate nothing:
 debug-polygon imports stay in C inside the adapter file; they are not
 seams.
 
+`sv_bot_rust.c` design (M3.7 scaffold, fill writes it): the adapter
+holds the `botlib_export` pointer and the import table
+(`SV_BotInitBotLib`, sv_bot.c:525) with the read-only imports
+replaced by the six callbacks above, each taking the shared-view
+pointer the host passed into the current adapter call. The view is
+an opaque host pointer valid only for that call; callbacks cast it
+back in the binder and answer from the domain world and guest
+layout. `BotImport_Print` captures `PRT_EXIT` (message recorded,
+returned as a value; other types print as C does).
+`BotClientCommand` captures `(client, command)` into a queue the
+adapter returns with the call; the host runs each as a nested
+`GAME_CLIENT_COMMAND` before answering the trap. That is
+order-exact because every `EA_*` body ends with its
+`BotClientCommand` call (be_ea.c:51-137): nothing in botlib runs
+after it within the trap. `HunkAlloc` asserts no hunk marks are
+set (the M3.10 spawn sequencing precondition) instead of raising.
+Lifecycle services share the capture rule and return the same
+answer shape as the trap adapter.
+
 ### Harness observers
 
 The ledger writer `sv_harness.c`/`sv_net_harness.c` stays C, because
 the corpus goldens depend on its bytes. Its reads of `svs`/`sv`/`gvm`
-become arguments the Rust host passes through three observer services
+become arguments the Rust host passes through observer services
 (`idt3_c_sv_harness_tick`, `idt3_c_sv_harness_game_trap`,
-`idt3_c_sv_harness_usercmd`, `removed_by = "7.2 Client host and
-network channel"`), set up as described above. Observers only
-observe: nothing they return feeds back into host decisions, and the
-ledger stays byte-identical across the flip. The packet and net
-observers already live on the C side of `NET_SendPacket` and stay
-there.
+`idt3_c_sv_harness_usercmd`, plus `idt3_c_bot_spoil_goal` for the
+goal fault, `removed_by = "7.2 Client host and network channel"`),
+set up as described above. The game-trap observer fires after
+dispatch with the trap words and return value, as
+`Harness_MatchGameTrap` does (sv_harness.c:255); a faulting trap is
+never observed. Hashes (players, entities, guest memory) are
+computed host-side over the same bytes C hashes and passed as
+values; snapshot rows arrive as plain structs. One correction to
+the earlier text: observers do feed back, through the ledger's
+fault injection — usercmd yaw, entity velocity, goal spoil, packet
+loss (sv_harness.c:124). Those four are explicit return values the
+host applies at the same points C mutates, never hidden state; with
+faults off the observers only observe and the ledger stays
+byte-identical across the flip. The packet and net observers
+already live on the C side of `NET_SendPacket` and stay there.
 
 ### Crossing count
 
-The flip adds 33 crossings: 9 host entries, 10 engine services,
-5 botlib adapter/lifecycle services, 6 botlib callbacks, and
-3 harness observers. That is above the plan's early 25–32 estimate
-because FS is five services rather than one and botlib lifecycle is
-counted separately from the trap adapter; the count is exact so
-M3.11 can be audited against it. Against that, M3.13 deletes the 56
+The flip adds 36 crossings: 9 host entries, 13 engine services,
+4 botlib adapter/lifecycle services, 6 botlib callbacks, and
+4 harness observers. The M3.7 scaffold amended the earlier 33:
+FS gained open-write, seek, and file-list for the game FS traps
+(+3), botlib start-frame turned out to be a game trap on the
+adapter rather than a lifecycle service (-1), and the goal-spoil
+fault needs its own observer service (+1). That is above the
+plan's early 25-32 estimate because FS is eight services rather
+than one and botlib lifecycle is counted separately from the trap
+adapter; the count is exact so M3.11 can be audited against it. Against that, M3.13 deletes the 56
 decision-helper seams, so the server ledger falls by 23 net and what
 remains is host entries, non-raising services, the botlib contract,
 and observers — each with a later `removed_by`.

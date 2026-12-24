@@ -12,6 +12,8 @@
 
 use alloc::vec::Vec;
 
+use super::game::{GuestAccess, Trap};
+
 /// The kinds of address the host holds. `NA_BAD` is deliberately not
 /// representable: it is the kind whose send path can raise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,12 +119,41 @@ pub trait Engine {
 
     /// `FS_Write`. Cannot raise: writes from a Rust-owned buffer
     /// through a valid handle; needed by the game FS traps and the
-    /// ban file. Note (M3.1b finding): the architecture's service
-    /// list has no open-for-write counterpart, so where a write
-    /// handle comes from is undecided until M3.7/M3.9b; this method
-    /// is scaffolded as listed and the opener is an open question,
-    /// not something to improvise around.
+    /// ban file. The opener is [`Engine::fs_open_write`]
+    /// (M3.7 scaffold decision, closing the M3.1b finding).
     fn fs_write(&mut self, file: FileHandle, bytes: &[u8]) -> usize;
+
+    /// `FS_FOpenFileWrite_HomeData` / `FS_FOpenFileAppend_HomeData`
+    /// (files.c:905, :926), the write arms of
+    /// `FS_FOpenFileByMode` (files.c:4331). Needed by the game
+    /// `G_FS_FOPEN_FILE` trap in write modes and by the ban
+    /// file write (M3.9b); nothing else covers them, so this
+    /// service is added at M3.7 and the crossing count rises
+    /// by one (architecture.md, Crossing count). Cannot raise
+    /// under the initialized precondition: failure is a zero
+    /// handle, returned as `None`. Path refusal
+    /// (`FS_CreatePath`, files.c:594) raises `ERR_FATAL` on a
+    /// path the game chose; the host checks the name against
+    /// the same refusal rules in Rust first and turns a
+    /// refused name into `Fault::Fatal` itself, preserving
+    /// the semantics without the longjmp.
+    fn fs_open_write(&mut self, name: &[u8], mode: FsWriteMode) -> Option<FileHandle>;
+
+    /// `FS_Seek` (files.c:1650). Its raises are the
+    /// uninitialized filesystem and a bad origin
+    /// (`ERR_FATAL`, files.c:1713); preconditions: initialized,
+    /// and the host validates `origin` first, turning a bad
+    /// one into `Fault::Fatal` with C's text. Returns C's
+    /// return value (`fseek` result, or the offset on the pak
+    /// path).
+    fn fs_seek(&mut self, file: FileHandle, offset: i32, origin: FsSeek) -> i32;
+
+    /// `FS_GetFileList` (files.c:2413): names under `path`
+    /// matching `extension`, copied out. Cannot raise under
+    /// the initialized precondition; the guest buffer packing
+    /// (names that fit, count truncated at the first that does
+    /// not, files.c:2426) is dispatch's job over this list.
+    fn fs_file_list(&mut self, path: &[u8], extension: &[u8]) -> Vec<Vec<u8>>;
 
     /// `FS_FCloseFile`. Cannot raise: closing a handle the host owns;
     /// no error path.
@@ -142,4 +173,249 @@ pub trait Engine {
     /// mounted search paths under the same initialized precondition
     /// as [`Engine::fs_open_read`].
     fn fs_checksums(&mut self) -> PakChecksums;
+
+    /// One botlib-range game trap through the adapter seam
+    /// `idt3_c_bot_trap(n, args, guest_base, mask)`
+    /// (architecture.md, Botlib; `sv_bot_rust.c` written in
+    /// the M3.7 fill). The adapter rebuilds the C argument
+    /// block from `trap`, masking guest pointers with
+    /// `guest`'s size, and calls the `botlib_export` entry
+    /// the number names. Read-only world queries botlib makes
+    /// during the call go to `world`, the shared view the host
+    /// passes in; they mutate nothing. Cannot raise under the
+    /// capture rule: `PRT_EXIT` is captured into
+    /// [`BotTrapAnswer::exit`] instead of raising
+    /// (sv_bot.c:163), `BotClientCommand` calls are captured
+    /// into [`BotTrapAnswer::client_commands`] for the host
+    /// to run before answering the trap, and `HunkAlloc`'s
+    /// raise is unreachable because no hunk marks are set
+    /// while botlib runs (M3.10 sequencing; the adapter
+    /// asserts it).
+    fn bot_trap(
+        &mut self,
+        world: &mut dyn BotWorld,
+        trap: &Trap,
+        guest: &mut dyn GuestAccess,
+    ) -> BotTrapAnswer;
+
+    /// `SV_BotLibSetup` (sv_bot.c:446) through
+    /// `idt3_c_bot_setup`: basegame libvar, then
+    /// `BotLibSetup`. Same capture rule as
+    /// [`Engine::bot_trap`]. The answer's value is C's return.
+    fn bot_setup(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer;
+
+    /// `SV_BotLibShutdown` (sv_bot.c:467) through
+    /// `idt3_c_bot_shutdown`.
+    fn bot_shutdown(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer;
+
+    /// `BotLibLoadMap` through `idt3_c_bot_load_map`: the map
+    /// name the game passed `BOTLIB_LOAD_MAP`, or the spawn
+    /// sequence's. Same capture rule.
+    fn bot_load_map(&mut self, world: &mut dyn BotWorld, name: &[u8]) -> BotTrapAnswer;
+
+    /// Harness observer for one dispatched game trap, called
+    /// after dispatch with the return value
+    /// (`Harness_MatchGameTrap`, sv_harness.c:255). The C
+    /// observer hashes `args[0..10]` and the return, then
+    /// reads guest structs for the bot lines; `guest` is that
+    /// read access. Returns the goal-spoil fault action when
+    /// the ledger's fault injection fires on this trap
+    /// (`SpoilGoal`, sv_harness.c:236), which the host
+    /// performs through [`Engine::bot_spoil_goal`] before
+    /// the trap answers — C spoils between dispatch and
+    /// hashing, and the hash does not cover the goal, so the
+    /// observable order is the same. Off (no ledger) this is
+    /// a no-op returning `None`, as `On()` gates C's.
+    fn harness_game_trap(&mut self, trap: &Trap, ret: i32, guest: &dyn GuestAccess) -> Option<i32>;
+
+    /// Performs the goal-spoil fault in the adapter
+    /// (`SpoilGoal`'s botlib calls, sv_harness.c:236): the
+    /// bot goes for what the last bot chose instead. Observer
+    /// surface only; removed with the ledger at 7.2.
+    fn bot_spoil_goal(&mut self, handle: i32);
+
+    /// Harness observer for one usercmd about to be thought
+    /// (`Harness_MatchUsercmd`, sv_harness.c:150), called
+    /// where `SV_ClientThink` calls it: before the seat's
+    /// last usercmd is recorded. The fault injection mutates
+    /// `cmd` in place (one degree of yaw), as C does; the
+    /// caller records the mutated cmd. This is the one
+    /// observer that feeds back, by design of the fault
+    /// checks.
+    fn harness_usercmd(&mut self, seat: usize, cmd: &mut server::UserCmd);
+
+    /// Which bot seat the entity fault spoils this tick, if
+    /// any (`FAULT_ENTITY`, sv_harness.c:408): the observer
+    /// decides from its fault state, the host applies
+    /// `velocity[0] += 8` in guest memory before building
+    /// the tick arguments, as C mutates before hashing.
+    /// `bots_in_play` is the host's `BotInPlay` list
+    /// (sv_harness.c:134: active bot seat, `PM_NORMAL`).
+    fn harness_entity_fault(&mut self, bots_in_play: &[usize]) -> Option<usize>;
+
+    /// Harness observer for one finished server tick
+    /// (`Harness_MatchTick`, sv_harness.c:399): the ledger
+    /// line and, every 20 ticks, the snapshot line. Everything
+    /// C read from `svs`/`sv`/`gvm` arrives in `tick`; the
+    /// packet/cgame/ref-entity streams stay C-side, fed by
+    /// their existing observers. Setup (opening the ledger)
+    /// is not a service: it happens C-side during spawn,
+    /// where its raise crosses no Rust frame
+    /// (architecture.md, Harness observers).
+    fn harness_tick(&mut self, tick: &HarnessTick);
+}
+
+/// Write modes of `FS_FOpenFileByMode` (`fsMode_t`,
+/// q_shared.h:786); read mode is [`Engine::fs_open_read`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FsWriteMode {
+    Write,
+    Append,
+    AppendSync,
+}
+
+/// Seek origins (`FS_SEEK_*`); validated by the host before
+/// the service call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FsSeek {
+    Set,
+    Cur,
+    End,
+}
+
+/// What one botlib call answered, captures included. The host
+/// settles captures before answering the trap: `exit` becomes
+/// `Fault::Drop` with the captured text (`Exit: %s` with the
+/// color prefix, sv_bot.c:163), each client command runs as
+/// a nested game call in order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BotTrapAnswer {
+    pub value: i32,
+    pub exit: Option<Vec<u8>>,
+    pub client_commands: Vec<(usize, Vec<u8>)>,
+}
+
+/// The read-only world botlib queries during a call
+/// (`BotImport_*`, sv_bot.c:175-258), implemented by trap
+/// dispatch over the domain world and the guest layout.
+/// Nothing here mutates host state; the trace tally settles
+/// into the dispatch counters as `SV_SettleClip` settles it.
+pub trait BotWorld {
+    /// `BotImport_Trace`: `SV_Trace` with capsule off.
+    fn trace(
+        &mut self,
+        start: [f32; 3],
+        mins: [f32; 3],
+        maxs: [f32; 3],
+        end: [f32; 3],
+        pass_entity: i32,
+        content_mask: i32,
+    ) -> BspTrace;
+
+    /// `BotImport_EntityTrace`: `SV_ClipToEntity`.
+    fn entity_trace(
+        &mut self,
+        start: [f32; 3],
+        mins: [f32; 3],
+        maxs: [f32; 3],
+        end: [f32; 3],
+        entity: i32,
+        content_mask: i32,
+    ) -> BspTrace;
+
+    /// `BotImport_PointContents`: `SV_PointContents(point, -1)`.
+    fn point_contents(&mut self, point: [f32; 3]) -> i32;
+
+    /// `BotImport_inPVS`.
+    fn in_pvs(&mut self, p1: [f32; 3], p2: [f32; 3]) -> bool;
+
+    /// `BotImport_BSPEntityData`: the map entity string
+    /// (`CM_EntityString`), copied out; the adapter keeps it
+    /// alive for botlib's pointer.
+    fn bsp_entity_data(&mut self) -> Vec<u8>;
+
+    /// `BotImport_BSPModelMinsMaxsOrigin`: inline model
+    /// bounds, expanded to a cube when rotated (sv_bot.c:237).
+    fn model_bounds(&mut self, model: i32, angles: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]);
+}
+
+/// `bsp_trace_t` as botlib reads it (sv_bot.c:178): the fields
+/// `BotImport_Trace` copies, with the zeroed ones named so
+/// the adapter writes them explicitly.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BspTrace {
+    pub all_solid: bool,
+    pub start_solid: bool,
+    pub fraction: f32,
+    pub end_pos: [f32; 3],
+    pub plane_dist: f32,
+    pub plane_normal: [f32; 3],
+    pub plane_sign_bits: u8,
+    pub plane_type: u8,
+    pub surface_flags: i32,
+    pub entity: i32,
+}
+
+/// One tick as the ledger observer reads it
+/// (`Harness_MatchTick` + `Snapshot`, sv_harness.c:355-454).
+/// Hashes are computed by the host over the same bytes C
+/// hashes: player states of connected seats in seat order,
+/// linked entities' `s` then `r` in entity order, and the
+/// whole addressable guest memory by word (`HashGuest`,
+/// sv_harness.c:80). `players`/`entities` are the snapshot
+/// line's rows, present every tick and printed every 20th,
+/// as C builds them only then — the fill may build them
+/// lazily on the same cadence.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HarnessTick {
+    /// `sv.time`.
+    pub time: i32,
+    pub players_hash: u64,
+    pub entities_hash: u64,
+    pub game_memory_hash: u64,
+    pub players: Vec<HarnessPlayer>,
+    pub entities: Vec<HarnessEntity>,
+}
+
+/// One `PlayerLine` row (sv_harness.c:327).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HarnessPlayer {
+    pub seat: usize,
+    pub bot: bool,
+    pub state: i32,
+    pub ping: i32,
+    pub origin: [f32; 3],
+    pub velocity: [f32; 3],
+    pub angles: [f32; 3],
+    pub pm_type: i32,
+    pub pm_flags: i32,
+    pub ground_entity: i32,
+    pub weapon: i32,
+    pub weapon_state: i32,
+    pub e_flags: i32,
+    pub stats: [i32; 16],
+    pub persistant: [i32; 16],
+    pub ammo: [i32; 16],
+    pub powerups: [i32; 16],
+}
+
+/// One snapshot entity row (sv_harness.c:377).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HarnessEntity {
+    pub id: usize,
+    pub e_type: i32,
+    pub e_flags: i32,
+    pub origin: [f32; 3],
+    pub tr_type: i32,
+    pub tr_time: i32,
+    pub tr_base: [f32; 3],
+    pub tr_delta: [f32; 3],
+    pub other_entity: i32,
+    pub model_index: i32,
+    pub event: i32,
+    pub weapon: i32,
+    pub powerups: i32,
+    pub sv_flags: i32,
+    pub contents: i32,
+    pub owner: i32,
 }

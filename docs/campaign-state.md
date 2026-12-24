@@ -6,15 +6,15 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.6 complete, fill commits 1-2 on the
-  M3.6 scaffold `f088b82`).
+  `git log -1` (M3.7 scaffold on M3.6 fill `abb19f6`; fill next
+  after arbiter approval).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
 - Seams (`removed_by = "7.1 Server host"`): **56** now, 56 through
-  M3.12, **0** at M3.13. The flip (M3.11) adds 33 new crossings
-  (9 host entries, 10 engine services, 5 botlib adapter/lifecycle,
-  6 botlib callbacks, 3 harness observers), each tagged 7.2, 8.2,
+  M3.12, **0** at M3.13. The flip (M3.11) adds 36 new crossings
+  (9 host entries, 13 engine services, 4 botlib adapter/lifecycle,
+  6 botlib callbacks, 4 harness observers; amended M3.7), each tagged 7.2, 8.2,
   or 9; exact names in plan M3.1 and architecture.md.
 - Open items: **G4** same-seed determinism failure (pre-existing,
   M2 audit): needs a decision before M3.12 acceptance can pass as
@@ -73,14 +73,16 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   faults) and `download-requests` (8 -> 10) are re-rooted
   crates-native in `[gate]` commits, case volume unchanged
   (6000, 1500 under faults), expires 2027-01-22.
-- Open design finding (M3.1b): `Engine::fs_write` has no
-  open-for-write service in the architecture list; where a write
-  handle comes from is undecided until M3.7/M3.9b. Also
-  `send_queued`'s engine ask (packet-delay queue ownership) is
-  M3.4/M3.11.
-- Next: **M3.7 frontier scaffold** (game VM ownership and
-  trap dispatch core, botlib adapter `sv_bot_rust.c`,
-  observer import). M3.6 filled: domain frame/schedule in
+- Open design finding: `send_queued`'s engine ask (packet-delay
+  queue ownership) is M3.4/M3.11. The `fs_write` opener finding
+  closed in the M3.7 scaffold (`fs_open_write` service).
+- Next: **M3.7 fill** after arbiter approval of the scaffold
+  (trap table 39 core / 20 M3.8 / botlib adapter range in the
+  progress entry; `qvm::Module`, `QvmGame`, `traps.rs`
+  dispatch state, nested-call protocol, engine amendments).
+  Fill also writes `sv_bot_rust.c`, deletes `Engine::bot_frame`
+  (re-routed to `GameCall::BotAiStartFrame`), and records the
+  first-1000 trap transcript fixture from a C run. M3.6 filled: domain frame/schedule in
   `rust/server/src/frame.rs` (`calc_pings` with guest ping
   write, `check_timeouts`, `begin_frame`/`tick_clocks`/
   `finish_frame`, `frame_msec`, `heartbeat_due`,

@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 
 use runtime::output::Fault;
 use runtime::server_host::{
-    Address, Engine, FileHandle, Game, GameAnswer, GameCall, PakChecksums, ServerHost, Step, Trap,
-    TrapSink,
+    Address, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode, Game, GameAnswer,
+    GameCall, GuestAccess, GuestBytes, HarnessTick, PakChecksums, ServerHost, Step, Trap, TrapSink,
+    TrapStep,
 };
 use server::lobby::Connect;
 use server::{ConnectFacts, Peer, SeatState, UserinfoFacts};
@@ -106,12 +107,69 @@ impl Engine for FakeEngine {
     fn fs_checksums(&mut self) -> PakChecksums {
         self.checksums.clone()
     }
+
+    // M3.7 scaffold services: recorded defaults until the
+    // fill's acceptance tests script them.
+    fn fs_open_write(&mut self, name: &[u8], _mode: FsWriteMode) -> Option<FileHandle> {
+        self.next_handle += 1;
+        let raw = self.next_handle;
+        self.files.entry(name.to_vec()).or_default();
+        self.open.insert(raw, (name.to_vec(), 0));
+        Some(FileHandle::new(raw))
+    }
+
+    fn fs_seek(&mut self, _file: FileHandle, _offset: i32, _origin: FsSeek) -> i32 {
+        0
+    }
+
+    fn fs_file_list(&mut self, _path: &[u8], _extension: &[u8]) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+
+    fn bot_trap(
+        &mut self,
+        _world: &mut dyn BotWorld,
+        _trap: &Trap,
+        _guest: &mut dyn GuestAccess,
+    ) -> BotTrapAnswer {
+        BotTrapAnswer::default()
+    }
+
+    fn bot_setup(&mut self, _world: &mut dyn BotWorld) -> BotTrapAnswer {
+        BotTrapAnswer::default()
+    }
+
+    fn bot_shutdown(&mut self, _world: &mut dyn BotWorld) -> BotTrapAnswer {
+        BotTrapAnswer::default()
+    }
+
+    fn bot_load_map(&mut self, _world: &mut dyn BotWorld, _name: &[u8]) -> BotTrapAnswer {
+        BotTrapAnswer::default()
+    }
+
+    fn harness_game_trap(
+        &mut self,
+        _trap: &Trap,
+        _ret: i32,
+        _guest: &dyn GuestAccess,
+    ) -> Option<i32> {
+        None
+    }
+
+    fn bot_spoil_goal(&mut self, _handle: i32) {}
+
+    fn harness_usercmd(&mut self, _seat: usize, _cmd: &mut server::UserCmd) {}
+
+    fn harness_entity_fault(&mut self, _bots_in_play: &[usize]) -> Option<usize> {
+        None
+    }
+
+    fn harness_tick(&mut self, _tick: &HarnessTick) {}
 }
 
 /// Answers game calls from a script and records every call in order.
 /// A call the script does not expect next is a test failure, which is
 /// what makes call order assertable.
-#[derive(Default)]
 struct FakeGame {
     script: Vec<GameCall>,
     calls: Vec<GameCall>,
@@ -119,6 +177,20 @@ struct FakeGame {
     traps_on_next_call: Vec<Trap>,
     /// Denial text for the next `ClientConnect`, when scripted.
     refuse_next_connect: Option<Vec<u8>>,
+    /// Guest memory traps read and write (M3.7).
+    guest: GuestBytes,
+}
+
+impl Default for FakeGame {
+    fn default() -> Self {
+        FakeGame {
+            script: Vec::new(),
+            calls: Vec::new(),
+            traps_on_next_call: Vec::new(),
+            refuse_next_connect: None,
+            guest: GuestBytes::new(1 << 16),
+        }
+    }
 }
 
 impl Game for FakeGame {
@@ -128,7 +200,14 @@ impl Game for FakeGame {
         self.script.remove(0);
         self.calls.push(call);
         for trap in std::mem::take(&mut self.traps_on_next_call) {
-            sink.dispatch(trap)?;
+            // The nested-call protocol (M3.7): a trap may ask
+            // for a nested game call; the fake runs it against
+            // its own script, then reports completion.
+            let mut step = sink.dispatch(&trap, &mut self.guest)?;
+            while let TrapStep::Nested(nested) = step {
+                let answer = self.call(sink, nested);
+                step = sink.nested_done(nested, answer, &mut self.guest)?;
+            }
         }
         if matches!(call, GameCall::ClientConnect { .. })
             && let Some(reason) = self.refuse_next_connect.take()
@@ -159,10 +238,7 @@ fn dry_run_constructs_and_plays_the_script() {
             GameCall::ClientDisconnect { seat: 0 },
             GameCall::Shutdown { restart: false },
         ],
-        traps_on_next_call: vec![Trap {
-            number: 0,
-            seat: None,
-        }],
+        traps_on_next_call: vec![Trap::new(0, &[])],
         ..FakeGame::default()
     };
     let mut host = ServerHost::new(FakeEngine::default(), game);
@@ -178,13 +254,7 @@ fn dry_run_constructs_and_plays_the_script() {
     // during Init was recorded by the host.
     assert_eq!(host.game().calls.len(), 7);
     assert!(host.game().script.is_empty());
-    assert_eq!(
-        host.traps(),
-        [Trap {
-            number: 0,
-            seat: None
-        }]
-    );
+    assert_eq!(host.traps(), [Trap::new(0, &[])]);
     assert!(host.engine().sent.is_empty());
 }
 

@@ -3045,3 +3045,173 @@ flag is the guest ping write, which is the point of the
 signature.
 
 **Next:** M3.7 frontier scaffold.
+
+### M3.7 scaffold: game VM ownership and trap dispatch core (interface only, 2026-12-24)
+
+Base `abb19f6` (M3.6 fill complete). One scaffold commit;
+no product wiring, no C changes (`sv_bot_rust.c` is fill),
+no binder or gate edits, seams 56. A different executor
+fills after arbiter approval; M3.8 takes the remainder.
+
+**Trap table.** 58 non-botlib cases in `SV_GameSystemCalls`
+(sv_game.c:303): 46 `G_*` and 12 `TRAP_*`. Core is 39: the
+plan's families counted individually (cvars 5, argv 2, fs 6,
+configstrings 2, userinfo 2, trace 2 with capsule, PVS 2)
+plus the three host-answered `BOTLIB_*` cases that never
+reach botlib. Remainder is 20 for M3.8. Every other
+`BOTLIB_*` number goes to the adapter seam whole; gaps in
+the `gameImport_t` blocks are the C default arm
+(`Bad game system trap`, sv_game.c:858), as are
+`TRAP_TESTPRINTINT/FLOAT` (112/113, no case).
+
+| Trap | Number | C case | Owner |
+|---|---|---|---|
+| G_PRINT | 0 | sv_game.c:305 | core |
+| G_ERROR | 1 | sv_game.c:308 | core |
+| G_MILLISECONDS | 2 | sv_game.c:311 | core |
+| G_CVAR_REGISTER | 3 | sv_game.c:313 | core |
+| G_CVAR_UPDATE | 4 | sv_game.c:316 | core |
+| G_CVAR_SET | 5 | sv_game.c:319 | core |
+| G_CVAR_VARIABLE_INTEGER_VALUE | 6 | sv_game.c:322 | core |
+| G_CVAR_VARIABLE_STRING_BUFFER | 7 | sv_game.c:324 | core |
+| G_ARGC | 8 | sv_game.c:327 | core |
+| G_ARGV | 9 | sv_game.c:329 | core |
+| G_FS_FOPEN_FILE | 10 | sv_game.c:336 | core |
+| G_FS_READ | 11 | sv_game.c:338 | core |
+| G_FS_WRITE | 12 | sv_game.c:341 | core |
+| G_FS_FCLOSE_FILE | 13 | sv_game.c:344 | core |
+| G_LOCATE_GAME_DATA | 15 | sv_game.c:352 | core |
+| G_DROP_CLIENT | 16 | sv_game.c:355 | core |
+| G_SEND_SERVER_COMMAND | 17 | sv_game.c:358 | core |
+| G_SET_CONFIGSTRING | 18 | sv_game.c:389 | core |
+| G_GET_CONFIGSTRING | 19 | sv_game.c:392 | core |
+| G_GET_USERINFO | 20 | sv_game.c:395 | core |
+| G_SET_USERINFO | 21 | sv_game.c:398 | core |
+| G_TRACE | 24 | sv_game.c:373 | core |
+| G_POINT_CONTENTS | 25 | sv_game.c:379 | core |
+| G_IN_PVS | 26 | sv_game.c:384 | core |
+| G_IN_PVS_IGNORE_PORTALS | 27 | sv_game.c:386 | core |
+| G_LINKENTITY | 30 | sv_game.c:361 | core |
+| G_UNLINKENTITY | 31 | sv_game.c:364 | core |
+| G_ENTITIES_IN_BOX | 32 | sv_game.c:367 | core |
+| G_BOT_ALLOCATE_CLIENT | 34 | sv_game.c:410 | core |
+| G_BOT_FREE_CLIENT | 35 | sv_game.c:412 | core |
+| G_GET_USERCMD | 36 | sv_game.c:416 | core |
+| G_GET_ENTITY_TOKEN | 37 | sv_game.c:419 | core |
+| G_FS_GETFILELIST | 38 | sv_game.c:347 | core |
+| G_REAL_TIME | 41 | sv_game.c:437 | core |
+| G_TRACECAPSULE | 43 | sv_game.c:376 | core |
+| G_FS_SEEK | 45 | sv_game.c:349 | core |
+| BOTLIB_GET_SNAPSHOT_ENTITY | 209 | sv_game.c:474 | core |
+| BOTLIB_GET_CONSOLE_MESSAGE | 210 | sv_game.c:476 | core |
+| BOTLIB_USER_COMMAND | 211 | sv_game.c:478 | core |
+| G_SEND_CONSOLE_COMMAND | 14 | sv_game.c:332 | M3.8 |
+| G_GET_SERVERINFO | 22 | sv_game.c:401 | M3.8 |
+| G_SET_BRUSH_MODEL | 23 | sv_game.c:381 | M3.8 |
+| G_ADJUST_AREA_PORTAL_STATE | 28 | sv_game.c:404 | M3.8 |
+| G_AREAS_CONNECTED | 29 | sv_game.c:407 | M3.8 |
+| G_ENTITY_CONTACT | 33 | sv_game.c:369 | M3.8 |
+| G_DEBUG_POLYGON_CREATE | 39 | sv_game.c:432 | M3.8 |
+| G_DEBUG_POLYGON_DELETE | 40 | sv_game.c:434 | M3.8 |
+| G_SNAPVECTOR | 42 | sv_game.c:439 | M3.8 |
+| G_ENTITY_CONTACTCAPSULE | 44 | sv_game.c:371 | M3.8 |
+| TRAP_MEMSET | 100 | sv_game.c:814 | M3.8 |
+| TRAP_MEMCPY | 101 | sv_game.c:818 | M3.8 |
+| TRAP_STRNCPY | 102 | sv_game.c:822 | M3.8 |
+| TRAP_SIN | 103 | sv_game.c:826 | M3.8 |
+| TRAP_COS | 104 | sv_game.c:829 | M3.8 |
+| TRAP_ATAN2 | 105 | sv_game.c:832 | M3.8 |
+| TRAP_SQRT | 106 | sv_game.c:835 | M3.8 |
+| TRAP_MATRIXMULTIPLY | 107 | sv_game.c:838 | M3.8 |
+| TRAP_ANGLEVECTORS | 108 | sv_game.c:842 | M3.8 |
+| TRAP_PERPENDICULARVECTOR | 109 | sv_game.c:846 | M3.8 |
+| TRAP_FLOOR | 110 | sv_game.c:850 | M3.8 |
+| TRAP_CEIL | 111 | sv_game.c:853 | M3.8 |
+| BOTLIB_* (200-208, 300-319, 400-423, 500-583, with gaps) | range | sv_game.c:445-812 | adapter |
+
+**Design.** `runtime` gains `abi`, `collision`, and `qvm`
+dependencies (all guardrails-sanctioned; `collision` moves
+from dev-dependency because `TrapFacts` carries `Rules` and
+the host owns the probe `Scratch`). `qvm::Module` loads a
+whole `.qvm` image under `VM_LoadQVM`'s rules (magic,
+segment validation, pow2 data allocation, data-only word
+byteswap, jump targets dropped); `GuestMemory` gains masked
+host byte accessors, which it lacked — trap dispatch had no
+way to read a guest string (API gap, not a defect in what
+exists). `QvmGame` owns the module and drives an activation
+stack; `Trap` carries number plus 15 argument words;
+`GuestAccess` is the masked guest view dispatch touches,
+with `BufferFill` naming the zero-fill rule per trap
+(`Q_strncpyz` fills, `*buf = 0` does not).
+
+**Reentrancy.** Dispatch cannot call the game: the game is
+borrowed by `Game::call` while dispatch holds split borrows
+of everything else. A trap needing a nested call
+(`G_DROP_CLIENT` disconnect, `BOTLIB_USER_COMMAND` think,
+captured `BotClientCommand`) returns `TrapStep::Nested`;
+the game runs a fresh activation below the suspended trap's
+stack top and reports through `TrapSink::nested_done`,
+which finishes the trap in C's order. Pending state is
+`PendingTrap`, named by seat index. `G_ERROR` at any depth
+is `Fault::Drop`, unwinding every activation, becoming
+`RaiseDrop` at the host entry. The fake game implements the
+same protocol against its script.
+
+**LocateGameData.** `LocatedData` holds entity and player
+layouts as guest offsets with `EntityFields::SHARED`. The
+fill verifies the field offsets against the C `offsetof`
+values the binder arms receive today (`SV_GentityLayout`,
+sv_world.c:853), recorded with provenance in a test.
+
+**Engine surface amendments.** `fs_write` opener decided:
+`fs_open_write` added (game FS write modes and the M3.9b
+ban file need it; nothing else covers them), plus
+`fs_seek` and `fs_file_list` for the core FS traps, each
+with its cannot-raise precondition. Botlib adapter and
+lifecycle services (`bot_trap`, `bot_setup`, `bot_shutdown`,
+`bot_load_map`) take a `BotWorld` shared view and return
+captures (`PRT_EXIT` as value, `BotClientCommand` queue);
+`BOTLIB_START_FRAME` rides the adapter and `SV_BotFrame` is
+a game call (`GameCall::BotAiStartFrame`), so the M3.6
+`Engine::bot_frame` service is deleted in the fill.
+Harness observers: game-trap (after dispatch, with return
+value; goal-spoil action returned), usercmd (mutates the
+cmd, as the fault does), entity-fault query, and tick with
+host-computed hashes and snapshot rows replacing the
+`svs`/`sv`/`gvm` reads. Crossing count 33 -> 36
+(architecture.md). `sv_bot_rust.c` design is in
+architecture.md, Botlib.
+
+**Bot allocate/free.** `G_BOT_ALLOCATE_CLIENT` is the
+domain `allocate_bot` (M3.2) plus the guest writes C makes
+(`gentity->s.number`, sv_bot.c:58) and `-1` when full.
+`G_BOT_FREE_CLIENT` is not `free_client`: C sets state
+free, clears the name, and clears `SVF_BOT` in the guest
+(sv_bot.c:74), raising `ERR_DROP` on a bad number; the
+fill adds that domain operation rather than reusing the
+download/voice free.
+
+**Tests.** Ignored acceptance: qvm module load/restart (3),
+QvmGame nesting/error/refusal (3), core trap families (11
+in traps.rs, including the first-1000 transcript fixture,
+whose provenance is a C recording at the same seed — named
+TODO for the fill, no invented transcript). Existing
+ignored dry-run placeholders (`dry_run_real_qvm`,
+`dry_run_sector_counts`, `dry_run_drop_inside_a_trap`,
+snapshot entity set) stay for the fill.
+
+**Checks run** (B0): `(cd rust && cargo test)` 574
+passed, 21 ignored (was 574/4; 17 new scaffold tests).
+`cargo clippy -p idt3-server -p idt3-runtime -p idt3-qvm
+--all-targets` clean, `cargo fmt --check` clean,
+`check-rust-guardrails.py source` ok (323 seams, 56 of
+them 7.1), `./tools/sanity.py` full clean. Review triggers
+(2 findings, explained): `harness_usercmd` takes
+`&mut UserCmd` because the fault injection mutates it, as
+C does; `GuestAccess::bytes` fills an out slice because
+guest reads land in caller buffers. The `BotWorld` name
+matches are the callback surface deliberately named for
+the `BotImport_*` entries it replaces. Binder and rust
+lock files updated for the runtime dependency changes.
+
+**Next:** arbiter approval, then M3.7 fill.

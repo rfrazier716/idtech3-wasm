@@ -9,6 +9,8 @@
 
 mod engine;
 mod game;
+mod qvm_game;
+mod traps;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -27,8 +29,15 @@ use crate::tokens::Tokens;
 
 use crate::output::Fault;
 
-pub use engine::{Address, AddressKind, Engine, FileHandle, PakChecksums};
-pub use game::{Game, GameAnswer, GameCall, Trap, TrapAnswer, TrapSink};
+pub use engine::{
+    Address, AddressKind, BotTrapAnswer, BotWorld, BspTrace, Engine, FileHandle, FsSeek,
+    FsWriteMode, HarnessEntity, HarnessPlayer, HarnessTick, PakChecksums,
+};
+pub use game::{
+    BufferFill, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, Trap, TrapSink, TrapStep,
+};
+pub use qvm_game::QvmGame;
+pub use traps::{LocatedData, PendingTrap, TrapFacts, TrapOwner, classify};
 
 /// How a seat operation settled at the host: the seat it concerned
 /// (when one was chosen), the step for the shim (a fatal local
@@ -195,25 +204,6 @@ pub enum ResumeResult {
     Failed(Vec<u8>),
 }
 
-/// Trap dispatch while a game call is suspended: records every trap
-/// so order and arguments are assertable, and answers zero until
-/// M3.7/M3.8 implement the trap surface. Holds split borrows of the
-/// host's fields, never the game itself.
-struct Dispatch<'a, E: Engine> {
-    #[allow(dead_code)]
-    server: &'a mut Server,
-    #[allow(dead_code)]
-    engine: &'a mut E,
-    traps: &'a mut Vec<Trap>,
-}
-
-impl<E: Engine> TrapSink for Dispatch<'_, E> {
-    fn dispatch(&mut self, trap: Trap) -> Result<TrapAnswer, Fault> {
-        self.traps.push(trap);
-        Ok(TrapAnswer { value: 0 })
-    }
-}
-
 /// The composition root. Fields are separate so borrows split across
 /// a game call: the game is borrowed while [`Dispatch`] holds the
 /// server, the engine, and the trap log.
@@ -236,6 +226,31 @@ pub struct ServerHost<E: Engine, G: Game> {
     /// `execute_client_command` before `GAME_CLIENT_COMMAND`
     /// and read by the argv traps from M3.7.
     command_argv: Vec<Vec<u8>>,
+    /// The runtime console trap dispatch reads and writes
+    /// cvars through (M3.7). At the flip the binder shares
+    /// one console between the console entries and this host
+    /// (M3.11 wiring); until then the dry run's is its own.
+    console: crate::console::Console,
+    /// Where the game located its arrays, once
+    /// `G_LOCATE_GAME_DATA` fires (M3.7).
+    located: Option<traps::LocatedData>,
+    /// Entity spawn text and parse offset for the entity
+    /// token trap; spawn fills it (M3.10).
+    entity_parse: (Vec<u8>, usize),
+    /// The collision world trap probes borrow. The product's
+    /// stays owned by `cm_rust.c` and arrives through the
+    /// binder accessor at the flip (M3.11); the dry run
+    /// installs a synthetic map here.
+    space: Option<server::Space>,
+    scratch: collision::Scratch,
+    /// Plain values the next game call's traps are judged
+    /// with; entries set them before calling (M3.7 fill).
+    trap_facts: traps::TrapFacts,
+    /// Console lines traps printed during the last game
+    /// call, in order, for the entry to return.
+    trap_console: Vec<Vec<u8>>,
+    /// A trap suspended on a nested game call (M3.7).
+    pending_trap: Option<traps::PendingTrap>,
 }
 
 impl<E: Engine, G: Game> ServerHost<E, G> {
@@ -247,6 +262,14 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             traps: Vec::new(),
             dl_next_round: 0,
             command_argv: Vec::new(),
+            console: crate::console::Console::new(),
+            located: None,
+            entity_parse: (Vec::new(), 0),
+            space: None,
+            scratch: collision::Scratch::default(),
+            trap_facts: traps::TrapFacts::default(),
+            trap_console: Vec::new(),
+            pending_trap: None,
         }
     }
 
@@ -279,9 +302,35 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         &self.traps
     }
 
-    /// Enters the game module. Nested calls from trap dispatch (a
-    /// trap dropping a client) land with the QVM activation machinery
-    /// in M3.7; the split-field borrow shape they need is this one.
+    pub fn console(&self) -> &crate::console::Console {
+        &self.console
+    }
+
+    pub fn console_mut(&mut self) -> &mut crate::console::Console {
+        &mut self.console
+    }
+
+    pub fn located(&self) -> Option<traps::LocatedData> {
+        self.located
+    }
+
+    pub fn set_space(&mut self, space: server::Space) {
+        self.space = Some(space);
+    }
+
+    pub fn set_trap_facts(&mut self, facts: traps::TrapFacts) {
+        self.trap_facts = facts;
+    }
+
+    /// Console lines the last game call's traps printed.
+    pub fn take_trap_console(&mut self) -> Vec<Vec<u8>> {
+        core::mem::take(&mut self.trap_console)
+    }
+
+    /// Enters the game module. The split-field borrow shape:
+    /// the game is borrowed by the call, dispatch holds
+    /// everything else, and nested calls ride the
+    /// `TrapStep::Nested` protocol (see `game.rs`).
     pub fn call_game(&mut self, call: GameCall) -> Result<GameAnswer, Fault> {
         let ServerHost {
             server,
@@ -289,12 +338,29 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             game,
             traps,
             dl_next_round: _,
-            command_argv: _,
+            command_argv,
+            console,
+            located,
+            entity_parse,
+            space,
+            scratch,
+            trap_facts,
+            trap_console,
+            pending_trap,
         } = self;
-        let mut dispatch = Dispatch {
+        let mut dispatch = traps::Dispatch {
             server,
             engine,
+            console,
             traps,
+            command_argv,
+            located,
+            entity_parse,
+            space,
+            scratch,
+            facts: trap_facts,
+            console_lines: trap_console,
+            pending: pending_trap,
         };
         game.call(&mut dispatch, call)
     }
@@ -370,7 +436,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         is_bot: false,
                     })?;
                     let verdict = match answer {
-                        GameAnswer::Done => GameVerdict::Accepted,
+                        GameAnswer::Done | GameAnswer::Claimed(_) => GameVerdict::Accepted,
                         GameAnswer::Refused(reason) => GameVerdict::Refused(reason),
                     };
                     match self
