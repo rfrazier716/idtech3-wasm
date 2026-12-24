@@ -13,12 +13,27 @@ mod game;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use server::Server;
+use server::lobby::{Connect, Line};
+use server::{ConnectFacts, Peer, Server, UserinfoFacts};
 
 use crate::output::Fault;
 
 pub use engine::{Address, AddressKind, Engine, FileHandle, PakChecksums};
 pub use game::{Game, GameAnswer, GameCall, Trap, TrapAnswer, TrapSink};
+
+/// How a seat operation settled at the host: the seat it concerned
+/// (when one was chosen), the step for the shim (a fatal local
+/// connect comes back as `RaiseFatal`), and the console lines the
+/// operation printed, in order. Send and outbox effects are
+/// performed by the host as they arise, interleaved with game calls
+/// in C's order; console lines are returned because printing them
+/// is the caller's console, not an engine service.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatOutcome {
+    pub seat: Option<usize>,
+    pub step: Step,
+    pub console: Vec<Line>,
+}
 
 /// Where a command's output is redirected (`redirect_t`): nowhere, to
 /// a seat's console, or back to the packet's sender (rcon).
@@ -98,6 +113,10 @@ pub struct ServerHost<E: Engine, G: Game> {
     /// run asserts on this; the harness observer (M3.7) is the
     /// product's version of the same record.
     traps: Vec<Trap>,
+    /// When the next master heartbeat is due (`svs.nextHeartbeatTime`);
+    /// seat lifecycle effects arm it (M3.2), the frame sends it
+    /// (M3.6), spawn initializes it (M3.10).
+    next_heartbeat: i32,
 }
 
 impl<E: Engine, G: Game> ServerHost<E, G> {
@@ -107,6 +126,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             engine,
             game,
             traps: Vec::new(),
+            next_heartbeat: 0,
         }
     }
 
@@ -148,6 +168,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             engine,
             game,
             traps,
+            next_heartbeat: _,
         } = self;
         let mut dispatch = Dispatch {
             server,
@@ -155,6 +176,56 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             traps,
         };
         game.call(&mut dispatch, call)
+    }
+
+    /// When the next master heartbeat is due.
+    pub fn next_heartbeat(&self) -> i32 {
+        self.next_heartbeat
+    }
+
+    // Seat lifecycle orchestration (M3.2 scaffold): the domain runs
+    // to each game consultation, this host makes the call naming the
+    // seat by index (no reference held across it), performs effects
+    // in C's order, and settles. A `Fault` from the game (G_ERROR)
+    // propagates for the entry to raise after unwinding.
+
+    /// Connects a client the lobby let in: seat choice, the
+    /// only-bots eviction drop when it arises, `GAME_CLIENT_CONNECT`
+    /// (first time, not a bot), and settling, including the
+    /// overlong-userinfo drop-then-finish path. `now` is `svs.time`.
+    pub fn connect_client(
+        &mut self,
+        _from: Peer,
+        _connect: Connect,
+        _now: i32,
+        _facts: &ConnectFacts<'_>,
+    ) -> Result<SeatOutcome, Fault> {
+        todo!("M3.2: seats: connect, enter, drop")
+    }
+
+    /// Drops a seat with `reason`: effects before the game call,
+    /// `GAME_CLIENT_DISCONNECT`, then finishing effects. Dropping a
+    /// zombie is a no-op outcome.
+    pub fn drop_client(&mut self, _seat: usize, _reason: &[u8]) -> Result<SeatOutcome, Fault> {
+        todo!("M3.2: seats: connect, enter, drop")
+    }
+
+    /// Enters a primed seat into the world, then calls
+    /// `GAME_CLIENT_BEGIN`.
+    pub fn enter_world(&mut self, _seat: usize, _cmd: Option<&[u8]>) -> Result<SeatOutcome, Fault> {
+        todo!("M3.2: seats: connect, enter, drop")
+    }
+
+    /// Replaces a seat's userinfo, drops it first if the read says
+    /// so, and calls `GAME_CLIENT_USERINFO_CHANGED` either way, as
+    /// C does (sv_client.c:1885).
+    pub fn update_userinfo(
+        &mut self,
+        _seat: usize,
+        _userinfo: &[u8],
+        _facts: &UserinfoFacts<'_>,
+    ) -> Result<SeatOutcome, Fault> {
+        todo!("M3.2: seats: connect, enter, drop")
     }
 
     // Host entries: the shapes `binder/src/server_host.rs` will call

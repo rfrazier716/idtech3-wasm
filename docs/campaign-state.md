@@ -6,7 +6,7 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.1b scaffold commit on `3c10322`).
+  `git log -1` (M3.2 scaffold commit on `9f4bab4`).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
@@ -20,18 +20,24 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   written, and before M4. P5 metering is operator tooling, open.
 - Wasm size budget: not a concern for this campaign (2026-12-23
   direction); do not shrink code to fit it.
-- Scaffold locations (M3.1b): `rust/server/src/server.rs` (`Server`,
-  seat/entity/snapshot placeholders), `rust/runtime/src/server_host/`
-  (`ServerHost`, `Engine`, `Step`/`EngineRequest`, `Game`/`call_game`),
-  dry run in `rust/runtime/tests/server_host.rs` (fake engine/game;
-  5 ignored tests naming M3.2/M3.3/M3.6/M3.7). Host-entry bodies are
+- Scaffold locations: M3.1b `rust/server/src/server.rs` (`Server`),
+  `rust/runtime/src/server_host/` (`ServerHost`, `Engine`,
+  `Step`/`EngineRequest`, `Game`/`call_game`), dry run in
+  `rust/runtime/tests/server_host.rs`. M3.2 scaffold: seat design and
+  phase-split lifecycle methods in `rust/server/src/server.rs`
+  (`SeatSlot`, `ConnectStep`/`ConnectOutcome`/`DropStep`,
+  `SeatEffect`), host orchestration in `server_host/mod.rs`
+  (`connect_client`/`drop_client`/`enter_world`/`update_userinfo`),
+  15 ignored acceptance tests in `server.rs`, dry-run seat test
+  rewritten against the signatures (still ignored). Bodies are
   `todo!()` naming their owning slices.
 - Open design finding (M3.1b): `Engine::fs_write` has no
   open-for-write service in the architecture list; where a write
   handle comes from is undecided until M3.7/M3.9b. Also
   `send_queued`'s engine ask (packet-delay queue ownership) is
   M3.4/M3.11.
-- Next slice: **M3.2** [E] seats: connect, enter, drop.
+- Next: **M3.2 fill** [E] seats: connect, enter, drop, after
+  arbiter approval of the scaffold diff.
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 remaining traps, M3.9a/b operator commands, M3.10 spawn [F],

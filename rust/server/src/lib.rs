@@ -154,4 +154,9 @@ pub use sight::{
 
 pub use vantage::{Blind, Doors, Glance, glance};
 
-pub use server::{EntityData, SeatSlot, SeatState, Server, SnapshotFrame, SnapshotRing};
+pub use server::{
+    ConnectFacts, ConnectOutcome, ConnectStep, DropStep, EntityData, GameVerdict, SeatDownload,
+    SeatEffect, SeatNetchan, SeatOccupant, SeatPurity, SeatReliable, SeatSettings, SeatSlot,
+    SeatSnapshot, SeatState, SeatTiming, Server, SnapshotFrame, SnapshotRing, UserinfoFacts,
+    UserinfoOutcome,
+};

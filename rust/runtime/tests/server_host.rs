@@ -9,9 +9,11 @@ use std::collections::BTreeMap;
 
 use runtime::output::Fault;
 use runtime::server_host::{
-    Address, Engine, FileHandle, Game, GameAnswer, GameCall, PakChecksums, ServerHost, Trap,
+    Address, Engine, FileHandle, Game, GameAnswer, GameCall, PakChecksums, ServerHost, Step, Trap,
     TrapSink,
 };
+use server::lobby::Connect;
+use server::{ConnectFacts, Peer, SeatState, UserinfoFacts};
 
 /// Recorded sends, a scripted clock, in-memory FS.
 #[derive(Default)]
@@ -83,6 +85,8 @@ struct FakeGame {
     calls: Vec<GameCall>,
     /// Traps to dispatch into the host on the next call.
     traps_on_next_call: Vec<Trap>,
+    /// Denial text for the next `ClientConnect`, when scripted.
+    refuse_next_connect: Option<Vec<u8>>,
 }
 
 impl Game for FakeGame {
@@ -93,6 +97,11 @@ impl Game for FakeGame {
         self.calls.push(call);
         for trap in std::mem::take(&mut self.traps_on_next_call) {
             sink.dispatch(trap)?;
+        }
+        if matches!(call, GameCall::ClientConnect { .. })
+            && let Some(reason) = self.refuse_next_connect.take()
+        {
+            return Ok(GameAnswer::Refused(reason));
         }
         Ok(GameAnswer::Done)
     }
@@ -147,10 +156,135 @@ fn dry_run_constructs_and_plays_the_script() {
     assert!(host.engine().sent.is_empty());
 }
 
+fn peer(port: u16) -> Peer {
+    Peer {
+        kind: server::peer_kind::IP,
+        address: [127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        port,
+        scope: 0,
+    }
+}
+
+fn connect_facts<'a>(address_text: &'a [u8]) -> ConnectFacts<'a> {
+    ConnectFacts {
+        private_clients: 0,
+        private_password: b"",
+        local: false,
+        userinfo: UserinfoFacts {
+            unthrottled: false,
+            address_text,
+            fps: 20,
+        },
+    }
+}
+
+fn connect(userinfo: &[u8], qport: i32) -> Connect {
+    Connect {
+        userinfo: userinfo.to_vec(),
+        qport,
+        challenge: 4242,
+        compat: false,
+    }
+}
+
+/// M3.2 acceptance in the dry run, written against the scaffold
+/// signatures: the fill executor removes `#[ignore]` and fills
+/// bodies; the assertions are the contract.
 #[test]
-#[ignore = "M3.2: seat lifecycle over the fake game, incl. connect refuse"]
+#[ignore = "M3.2 fill: seat lifecycle over the fake game, incl. connect refuse"]
 fn dry_run_seat_lifecycle() {
-    todo!("M3.2: seats: connect, enter, drop")
+    let game = FakeGame {
+        script: vec![
+            GameCall::ClientConnect {
+                seat: 1,
+                first_time: true,
+                is_bot: false,
+            },
+            GameCall::ClientBegin { seat: 1 },
+            GameCall::ClientUserinfoChanged { seat: 1 },
+            GameCall::ClientDisconnect { seat: 1 },
+            GameCall::ClientConnect {
+                seat: 1,
+                first_time: true,
+                is_bot: false,
+            },
+        ],
+        ..FakeGame::default()
+    };
+    let mut host = ServerHost::new(FakeEngine::default(), game);
+    host.server_mut().resize(4, 0);
+
+    // A bot seat allocates active at once, with no game call.
+    let bot = host.server_mut().allocate_bot(1000).expect("free slot");
+    assert_eq!(host.server().seats()[bot].state, SeatState::Active);
+    assert!(host.server().seats()[bot].is_bot());
+    assert!(host.game().calls.is_empty());
+
+    // A client the lobby let in connects into the next seat; the
+    // game accepts, the reply goes out, the seat is Connected.
+    let facts = connect_facts(b"127.0.0.1:27960");
+    let outcome = host
+        .connect_client(
+            peer(27960),
+            connect(b"\\name\\Tester\\rate\\25000", 1111),
+            1000,
+            &facts,
+        )
+        .expect("connect");
+    assert_eq!(outcome.seat, Some(1));
+    assert_eq!(outcome.step, Step::Done);
+    assert_eq!(host.server().seats()[1].state, SeatState::Connected);
+    assert_eq!(host.server().seats()[1].name, b"Tester");
+    assert!(
+        host.engine()
+            .sent
+            .iter()
+            .any(|(_, payload)| payload.windows(15).any(|w| w == b"connectResponse")),
+        "connectResponse sent: {:?}",
+        host.engine().sent
+    );
+
+    // Entering the world takes the seat Active and begins the game.
+    let outcome = host.enter_world(1, None).expect("enter");
+    assert_eq!(outcome.seat, Some(1));
+    assert_eq!(host.server().seats()[1].state, SeatState::Active);
+
+    // A userinfo change is read and reported to the game.
+    let outcome = host
+        .update_userinfo(1, b"\\name\\Renamed\\rate\\25000", &facts.userinfo)
+        .expect("userinfo");
+    assert_eq!(outcome.seat, Some(1));
+    assert_eq!(host.server().seats()[1].name, b"Renamed");
+
+    // Dropping zombies the seat; the game heard the disconnect.
+    let outcome = host.drop_client(1, b"disconnected").expect("drop");
+    assert_eq!(outcome.seat, Some(1));
+    assert_eq!(host.server().seats()[1].state, SeatState::Zombie);
+
+    // The game refuses the next connect with a reason; the seat
+    // stays free and the reason is replied byte-exact.
+    host.game_mut().refuse_next_connect = Some(b"no room for testers".to_vec());
+    host.server_mut().release_zombie(1);
+    let outcome = host
+        .connect_client(
+            peer(27961),
+            connect(b"\\name\\Tester\\rate\\25000", 2222),
+            2000,
+            &facts,
+        )
+        .expect("refused connect");
+    assert_eq!(host.server().seats()[1].state, SeatState::Free);
+    assert!(
+        host.engine().sent.iter().any(|(_, payload)| payload
+            .windows(21)
+            .any(|w| w == b"print\nno room for testers\n")),
+        "refusal replied: {:?}",
+        host.engine().sent
+    );
+    let _ = outcome;
+
+    // Every scripted game call arrived, in order.
+    assert!(host.game().script.is_empty(), "{:?}", host.game().calls);
 }
 
 #[test]

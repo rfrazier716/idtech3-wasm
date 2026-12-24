@@ -34,6 +34,10 @@ pub enum GameCall {
     },
     /// `GAME_CLIENT_BEGIN`.
     ClientBegin { seat: usize },
+    /// `GAME_CLIENT_USERINFO_CHANGED` (added M3.2: the M3.1 table
+    /// missed it; `SV_UpdateUserinfo_f` calls it after every
+    /// userinfo replacement, drop or not).
+    ClientUserinfoChanged { seat: usize },
     /// `GAME_CLIENT_DISCONNECT`.
     ClientDisconnect { seat: usize },
     /// `GAME_RUN_FRAME`.

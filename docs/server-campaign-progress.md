@@ -1476,3 +1476,97 @@ binder/seams.toml`: 56, unchanged.
 
 **Seams:** 56 → 56 (scaffold only). **Next:** M3.2 [E] seats,
 after arbiter audit of this diff.
+
+### M3.2 scaffold: seats (interface only, 2026-12-24)
+
+Base `9f4bab4` (M3.1 complete and audited). Scaffold executor only:
+binding signatures, `todo!()` bodies, ignored acceptance tests. No
+behavior filled, no product wiring, no C, no binder, no gate files.
+
+**Reference arms.** `SV_DirectConnect` at sv_client.c:440 is the
+`IDT3_C_CHALLENGES` reference arm (ban, protocol, quick-reject,
+challenge, ping judgment); the product arm at :571 continues what
+`Lobby::connect` let in, receiving the checked userinfo, qport,
+challenge, and compat. Seat choice onward is this slice. The same
+split holds in `SV_DropClient` (:773 reference challenge sweep,
+product calls `Lobby::forget`) and `SV_UserinfoChanged` (:1733
+reference, :1838 product over the `settings` module).
+
+**Seat design** (`rust/server/src/server.rs`, `SeatSlot` grouped by
+meaning, not a `client_t` mirror): state (C enum order, so
+`>= Connected` carries), occupant (`Nobody`/`Client(Peer)`/`Bot`;
+residue stays in freed and game-refused slots as in C), qport,
+challenge, compat, userinfo, name, and grouped settings, timing,
+reliable, snapshot, download, purity, and netchan hooks. Omitted
+with reasons in the type's doc comment: `gentity` (index is the
+entity number), reliable texts (Outbox), `csUpdated` (Bulletin),
+download buffers and VoIP queues (M3.5 / no USE_VOIP), retained
+snapshot frames (M3.6), netchan queue pointers (M3.4).
+`rust/server/src/seats.rs` (operator seat lookup) is untouched.
+
+**Phase split.** The domain never calls the game or the engine.
+`begin_connect` runs seat choice (reconnect reuse, private slots,
+full, only-bots eviction, local-full fatal) and preparation to the
+game consultation; `settle_connect` takes the verdict.
+`begin_drop`/`finish_drop` split around `GAME_CLIENT_DISCONNECT`
+so the broadcast print precedes the game call as in C.
+`enter_world` returns effects before `GAME_CLIENT_BEGIN`.
+Effects are values (`SeatEffect`: console, OOB reply, broadcast,
+to-seat, heartbeat, close-download, free-netchan-queue,
+clear-userinfo, resend-configstrings, bot-free), performed by the
+host in C's order. Private-slot and reconnect facts arrive as
+plain values in `ConnectFacts`/`UserinfoFacts` (cvars read by the
+host from the runtime console; address spelled by the host, E7).
+
+**Quirks the signatures carry.** Reconnect reuses the slot with no
+game disconnect (C's is commented out, sv_client.c:598) and the
+slot is zeroed, so the old address/challenge do not survive. A
+game-refused seat stays `Free` with prepared residue (:712). An
+accepted connect whose userinfo read drops the seat still gets
+`connectResponse` and state `Connected` after the drop (:706),
+hence `ConnectOutcome::DropThenFinish` plus
+`finish_connect_after_drop`. A local connect to a full server of
+non-bots is `ERR_FATAL` (:649), returned as
+`ConnectStep::FatalLocal` for the host to raise after unwinding;
+full of bots evicts the last seat (:645) via
+`ConnectStep::EvictBot`, and the host retries `begin_connect`.
+Bots drop straight to `Free`, humans to zombie (:822); zombie
+release is `release_zombie` (when is M3.6's silence judgment).
+
+**Host glue** (`server_host/mod.rs`): `connect_client`,
+`drop_client`, `enter_world`, `update_userinfo` returning
+`SeatOutcome` (seat, `Step`, console lines), seat named by index,
+no reference across `call_game`; `next_heartbeat` field added for
+the heartbeat effect. One M3.1 gap filled: `GameCall` had no
+`GAME_CLIENT_USERINFO_CHANGED`; added as `ClientUserinfoChanged`
+(sv_client.c:1885 calls it after every userinfo replacement, drop
+or not). Flagged for arbiter audit as a scaffold-surface change
+outside the slice's named files.
+
+**Tests.** 15 ignored acceptance tests in `server.rs` (connect
+accept/refuse/full/local-fatal/evict/private/reconnect, drop
+reason/zombie-idempotent/bot-free/zombie-release, enter world,
+userinfo change/overlong, heartbeat edges), names stating the
+behavior. Dry-run `dry_run_seat_lifecycle` rewritten against the
+signatures (bot allocate, connect accept, enter, userinfo, drop,
+game refuse with byte-exact reply), still ignored; the fake game
+gained a scripted connect refusal.
+
+**Review triggers** (`--range 9f4bab4`, sv_client.c, 2 findings,
+explained): `free_client`, `userinfo_changed`, and `drop_client`
+name the C operations they phase-split; bodies are `todo!()` and
+the state is grouped, not mirrored. No 1:1 port.
+
+**Checks run.** `(cd rust && cargo test)`: pass, 0 fail
+(`idt3-server` 255 pass, 15 ignored; dry run 1 pass, 5 ignored).
+`cargo clippy -p idt3-server -p idt3-runtime --all-targets`:
+clean. `cargo fmt --check`: clean.
+`python3 tools/check-rust-guardrails.py source`: ok.
+`./tools/sanity.py` full: clean. `rg -c '7.1 Server host'
+binder/seams.toml`: 56, unchanged.
+
+**Seams:** 56 → 56 (scaffold only). **Next:** M3.2 fill, after
+arbiter approval of this scaffold diff. Open questions for the
+arbiter: the `ClientUserinfoChanged` addition above; whether
+`SeatOutcome` returning console lines (rather than the host
+printing them) is the shape later slices should keep.
