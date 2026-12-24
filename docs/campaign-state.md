@@ -5,13 +5,14 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/server-campaign-progress.md`; design is in
 `docs/architecture.md` (Server host).
 
-- Branch: `m4-closeout` off `main` (server campaign merged
-  2026-12-24 as `9172199`). Base: see `git log -1`.
-- Milestone: M3 complete and merged. M4 closeout running:
+- Branch: `main`. Server campaign merged 2026-12-24 as
+  `9172199`; M4 closeout merged 2026-12-24 as `436a778`
+  (Ryan authorized). Base: see `git log -1`.
+- Milestone: M3 complete and merged. M4 closeout complete and merged:
   M4.1 full check run and M4.1b defect disposition done,
   M4.2 screenshots/status docs done (progress entry), M4.3 final audit
-  PASS with punch list (progress entry); merge to main
-  is Ryan's, then 7.2 fresh chat. Corpus S7 bump done 2026-12-24 with Ryan approval:
+  PASS with punch list (progress entry); merged to main
+  2026-12-24 as `436a778`, then 7.2 fresh chat. Corpus S7 bump done 2026-12-24 with Ryan approval:
   corpus_version 3, whole-corpus re-record, pack pinned
   be71a6f9 (progress entry with RCA/bisect).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
