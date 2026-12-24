@@ -43,3 +43,60 @@ packet-external pak signature, plus a do-nothing stand-in. Fault count
 and case volume never drop. A fault that only changes a known-failure
 signature still counts as caught only when check.py distinguishes it from
 the named known failure.
+
+## Implementation (M5.3 fill)
+
+Four scenario families, ten scripted clients, virtual clock only, seed
+`0x5eed1337c0de0001`:
+
+- Dedicated: heartbeat to a master endpoint with no local seat, four
+  remote clients (challenge, squeezed connect, gamestate, enter),
+  usercmds under delay/reorder/duplication, twenty 50 ms snapshot frames
+  (`rate`/`snaps` cadence 20/5/9/20), duplicated reliable command run
+  once, download refusal, packet-external paks, rcon wrong/correct,
+  client-redirect model, reliable overflow (65 game-posted server
+  commands), timeout, and reconnect from the same endpoint.
+- Listen: one loopback client (no challenge, `ip\localhost`, unthrottled
+  rate) plus two remotes, all active with snapshots.
+- Fragments: a 2600-byte configstring makes the gamestate fragment;
+  fragment 1300 is dropped, fragment 2600 arrives early
+  (`MissedFragment`, nothing delivered), a duplicate is `Stale`, and the
+  gamestate resend assembles exactly once with a duplicated middle
+  fragment.
+- Pure: honest `cp` accepted; wrong-checksum client dropped on first
+  move with the `Unpure Client...` disconnect and broadcast.
+
+Clean-run case volume: 474 datagrams scheduled and delivered, 1 dropped,
+2 duplicated, 2 reordered, 2 delayed, 73 frames, 15 legs, 11 faults,
+2 known failures. Impairment is named per datagram in the schedule;
+faults spoil an input, act, or schedule entry (dropped redundant move
+packet, dropped final fragment, skipped reliable sequence, spoiled
+rate, keepalive during timeout, wrong reconnect challenge, honest `cp`
+from the wrong client, servable download request, spoiled rcon
+password, packet-redirect target, C-correct pak facts), never a printed
+verdict.
+
+Snapshot parsing is protocol-level: header, areamask, player delta
+against the retained frame, and the entity terminator. The synthetic
+world links no guest entities, so entity-delta parsing is not claimed.
+
+Two legs model the current shim explicitly because no crates-native
+producer/fact source exists yet:
+
+- Client-redirect: no Rust producer of `Redirect::Client(seat)` was
+  found; the request shape is performed through a faithful model of
+  `PerformRunCommand` in `sv_rust.c` (packet redirect captures output
+  OOB; client redirect falls through to `Cmd_ExecuteString` and prints
+  to the console). M6.1 proves reachability or deletes the scaffolding.
+- Packet-external paks: intake facts model the shim
+  (`game_dir` = current dir, `game_paks = 0`, mission NULL/0), so
+  `baseq3/pak0.pk3` and `missionpack/pak2.pk3` are served instead of
+  refused as id/Team Arena paks. The signature fault supplies C-correct
+  facts (`baseq3`, 9, `missionpack`, 4) and the refusals appear.
+
+Named interface defect found by this fill, for M6.1: the host download
+policy reads referenced pak names from `PakChecksums.referenced`, but
+the binder fills that field from `FS_ReferencedPakChecksums()` and puts
+names in `referenced_names`. The drive fake follows the field the host
+reads (the dry-run convention) so the pak-count known failure is
+isolated; the product field mismatch is not fixed here.

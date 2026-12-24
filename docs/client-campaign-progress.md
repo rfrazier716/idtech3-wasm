@@ -279,3 +279,58 @@ scenario fill is the executor slice.
 Next: M5.3 executor fill. Gate rule applies: C-correct expectations,
 named known failures until M6.1, faults and stub caught, no golden, no
 case-volume or fault-count drop.
+
+### M5.3 Remote and N-client harness fill (2026-12-24)
+
+Executor fill landed in `harness/checks/remote-clients/drive.rs`
+(crates-native over `runtime`/`server`/`netcode`, fake engine with real
+per-seat netcode channels, permissive recording fake game, scripted
+protocol clients over the in-memory transport contract), plus README
+implementation notes and exact `docs/coverage.md` rows. No product code,
+no binder crossings, no corpus/golden changes; `check.py`/`check.json`
+unchanged, so no four-point gate record is owed. Crossing delta: none;
+310 seams, 97 retired.
+
+Scenario family: dedicated (heartbeat, four remotes, usercmd impairment,
+snapshot/rate cadence, packet duplication, download refusal,
+packet-external paks, rcon, client-redirect model, reliable overflow,
+timeout, reconnect), listen (loopback plus two remotes), fragments
+(2600-byte configstring gamestate under drop/reorder/duplicate, resend
+recovery), pure (honest accepted, wrong dropped with C wording).
+Virtual clock only, seed `0x5eed1337c0de0001`. Clean-run case volume:
+10 clients, 4 scenarios, 474 datagrams scheduled/delivered, 1 dropped,
+2 duplicated, 2 reordered, 2 delayed, 73 frames, 15 legs, 11 faults,
+2 known failures. Snapshot cadence over twenty 50 ms frames:
+20/5/9/20 (snaps 20, snaps 5, rate 1000, rate 25000). Snapshot parsing
+is protocol-level (header, areamask, player delta, entity terminator);
+the synthetic world links no guest entities.
+
+Known failures, exact signatures, C-correct expectations unchanged:
+`known-failure client-redirect output-to-console-not-seat` and
+`known-failure packet-external-paks counts-zero-null`. Both model the
+current shim explicitly (no crates-native `Redirect::Client` producer
+found; packet-external intake facts `game_paks = 0`, mission NULL/0,
+current game dir), documented in the check README. Their signature
+faults spoil the redirect target to packet and supply C-correct pak
+facts respectively, and both are caught.
+
+Divergence/defect named for M6.1: host download policy reads referenced
+pak names from `PakChecksums.referenced`, but the binder fills that
+field from `FS_ReferencedPakChecksums()` and puts names in
+`referenced_names`. The drive fake follows the field the host reads so
+the pak-count known failure is isolated; product code untouched.
+
+Checks run (`.venv` absent, `python3` used and recorded):
+
+- `python3 harness/checks/remote-clients/check.py --negative-test`:
+  pass, 15 legs pass, 2 known failures named; stub and all 11 faults
+  caught (sequencing, fragments, reliable, rate, timeout, reconnect,
+  pure, download, rcon, client-redirect-signature,
+  packet-external-paks-signature).
+- `cargo fmt --manifest-path rust/Cargo.toml --all --check`: pass.
+- `python3 tools/check-rust-guardrails.py source`: pass, 310 seams,
+  97 retired, `remote-clients` in checks-have-teeth.
+- `./tools/sanity.py`: clean.
+- `git diff --check`: pass.
+
+Next: arbiter audit of M5.3, then M5.4 client-host scaffold.
