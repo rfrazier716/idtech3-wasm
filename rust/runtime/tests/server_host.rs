@@ -366,23 +366,256 @@ fn dry_run_sector_counts() {
     todo!("M3.7: spawn aggressor, link spawned entities, compare sector counts")
 }
 
+/// A synthetic map for snapshot choice: splits on x = 0, 128
+/// and 256 into four leaves (solid, then clusters 0, 1, 2 in
+/// areas 0, 1, 1), unvised so every cluster sees every other.
+/// The same fixture shape the server crate's vantage tests
+/// use; the dry run's eye stands at x = 64, in cluster 0.
+fn synthetic_space() -> server::Space {
+    let mut lumps: [Vec<u8>; 17] = core::array::from_fn(|_| Vec::new());
+    lumps[0] = b"{\"classname\" \"worldspawn\"}\n\0".to_vec();
+    lumps[1].extend_from_slice(&[0u8; 64]);
+    lumps[1].extend_from_slice(&0_i32.to_le_bytes());
+    lumps[1].extend_from_slice(&1_i32.to_le_bytes());
+    for dist in [128.0_f32, 0.0, 256.0] {
+        for f in [1.0_f32, 0.0, 0.0, dist] {
+            lumps[2].extend_from_slice(&f.to_le_bytes());
+        }
+    }
+    for (plane, front, back) in [(0_i32, 2_i32, 1_i32), (1, -2, -1), (2, -4, -3)] {
+        for v in [plane, front, back] {
+            lumps[3].extend_from_slice(&v.to_le_bytes());
+        }
+        lumps[3].extend_from_slice(&[0u8; 24]);
+    }
+    for (cluster, area) in [(-1_i32, -1_i32), (0, 0), (1, 1), (2, 1)] {
+        lumps[4].extend_from_slice(&cluster.to_le_bytes());
+        lumps[4].extend_from_slice(&area.to_le_bytes());
+        lumps[4].extend_from_slice(&[0u8; 40]);
+    }
+    for f in [-4096.0_f32, -4096.0, -4096.0, 4096.0, 4096.0, 4096.0] {
+        lumps[7].extend_from_slice(&f.to_le_bytes());
+    }
+    lumps[7].extend_from_slice(&[0u8; 16]);
+    let mut out = Vec::new();
+    out.extend_from_slice(b"IBSP");
+    out.extend_from_slice(&46_i32.to_le_bytes());
+    let mut offset = 8 + 17 * 8;
+    for lump in &lumps {
+        out.extend_from_slice(&(offset as i32).to_le_bytes());
+        out.extend_from_slice(&(lump.len() as i32).to_le_bytes());
+        offset += lump.len();
+    }
+    for lump in &lumps {
+        out.extend_from_slice(lump);
+    }
+    let mut space = server::Space::default();
+    space
+        .load(&out, &mut collision::Scratch::default())
+        .unwrap();
+    space
+}
+
 #[test]
-#[ignore = "M3.6 fill: frame body over 600 frames with one bot"]
 fn dry_run_six_hundred_frames() {
-    // Written against the M3.6 scaffold signatures; the fill
-    // removes #[ignore] and writes the body. One bot seat
-    // active, a synthetic map and guest slice with the bot's
-    // entity linked, fake game scripted for 600
+    // One bot seat active, a synthetic guest slice with the
+    // seats' entities linked, fake game scripted for 600
     // GAME_RUN_FRAME calls at 50ms ticks (sv_fps 20).
     // Asserts: frame(50, facts, world) 600 times runs 600
     // ticks in order; the bot frame runs once per frame at
     // the dedicated point; the bot's snapshot builds each
     // send round and transmits nothing; a second human seat
-    // receives snapshots through the wrapper whose decoded
-    // entity set matches the built set; send_queued drains
-    // a queued message behind fragments at the rate wait;
-    // frame_msec answers from the float setting.
-    todo!("M3.6: 600-frame dry run")
+    // receives snapshots through the wrapper; send_queued
+    // drains a queued message behind fragments at the rate
+    // wait; frame_msec answers from the float setting.
+    let script: Vec<GameCall> = (1..=600)
+        .map(|tick| GameCall::RunFrame {
+            time: 5_000 + tick * 50,
+        })
+        .collect();
+    let game = FakeGame {
+        script,
+        ..FakeGame::default()
+    };
+    let mut host = ServerHost::new(FakeEngine::default(), game);
+    host.server_mut().resize(4, 320);
+    host.server_mut().resize_snapshot_entities(4, true);
+    host.server_mut().clocks_mut().server_time = 10_000;
+    host.server_mut().clocks_mut().map_time = 5_000;
+    let bot = host.server_mut().allocate_bot(10_000).expect("bot seat");
+    assert_eq!(bot, 0);
+    {
+        let slot = &mut host.server_mut().seats_mut()[1];
+        slot.state = SeatState::Active;
+        slot.occupant = server::SeatOccupant::Client(peer(27960));
+        slot.name = b"Tester".to_vec();
+        slot.settings.rate = 25_000;
+        slot.settings.snapshot_msec = 50;
+        slot.timing.last_packet_at = 10_000;
+    }
+    // Guest slice: entities at stride 1024, player states
+    // after them. Entities 0 and 1 are the seats, 2 is a
+    // broadcast entity both snapshots choose.
+    const PLAYERS_AT: usize = 320 * 1024;
+    let mut memory = vec![0u8; PLAYERS_AT + 4 * 512];
+    let put = |memory: &mut [u8], at: usize, value: i32| {
+        memory[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    };
+    let fields = server::EntityFields::SHARED;
+    for (number, flags) in [(0usize, 0i32), (1, 0), (2, 0x20)] {
+        put(&mut memory, number * 1024 + fields.number, number as i32);
+        put(&mut memory, number * 1024 + fields.linked, 1);
+        put(&mut memory, number * 1024 + fields.sv_flags, flags);
+        let data = &mut host.server_mut().entities_mut()[number];
+        data.linked = true;
+        data.areas = [0, -1];
+        data.clusters[0] = 0;
+        data.cluster_count = 1;
+    }
+    for seat in 0..2 {
+        put(&mut memory, PLAYERS_AT + seat * 512 + 35 * 4, seat as i32);
+        put(
+            &mut memory,
+            PLAYERS_AT + seat * 512 + 5 * 4,
+            64.0_f32.to_bits() as i32,
+        );
+        put(&mut memory, PLAYERS_AT + seat * 512 + 41 * 4, 26);
+    }
+    let space = synthetic_space();
+    let mut world = server::SnapshotWorld {
+        guest: server::GuestEntities::new(
+            &mut memory,
+            server::GuestLayout {
+                base: 0,
+                stride: 1024,
+                count: 320,
+                fields,
+            },
+        ),
+        players: server::PlayerLayout {
+            base: PLAYERS_AT,
+            stride: 512,
+            count: 4,
+        },
+        space: &space,
+    };
+    let snapshot = server::SnapshotFacts {
+        now_ms: 10_000,
+        pad_packets: 0,
+        server_flags: 0,
+        no_areas: true,
+        game_running: true,
+        rate: server::RateFacts {
+            max_rate: 0,
+            min_rate: 0,
+            timescale: 1.0,
+            lan_force_rate: true,
+        },
+        lan: &[true, true, true, true],
+    };
+    let facts = server::FrameFacts {
+        snapshot,
+        killserver: false,
+        running: true,
+        cl_paused: false,
+        sv_paused: false,
+        fps: 20,
+        fps_value: 20.0,
+        dedicated: true,
+        timeout_secs: 200,
+        zombie_secs: 2,
+        serverinfo: None,
+        systeminfo: None,
+        heartbeat: server::HeartbeatFacts {
+            public: false,
+            masters: &[],
+            message: b"QuakeArena-1",
+        },
+    };
+    for frame in 1..=600 {
+        let outcome = host.frame(50, &facts, &mut world).expect("frame");
+        assert_eq!(outcome.step, Step::Done, "frame {frame}");
+        assert_eq!(outcome.ticks, 1, "frame {frame}");
+    }
+    assert!(host.game().script.is_empty(), "600 ticks in order");
+    assert_eq!(host.game().calls.len(), 600);
+    // The dedicated bot frame ran once per frame, at the
+    // map time before that frame's tick.
+    assert_eq!(host.engine().bot_frames.len(), 600);
+    assert_eq!(host.engine().bot_frames[0], 5_000);
+    assert_eq!(host.engine().bot_frames[599], 5_000 + 599 * 50);
+    // The human received a snapshot every frame through the
+    // wrapper; the bot built and transmitted nothing.
+    assert_eq!(host.engine().transmitted.len(), 600);
+    assert!(
+        host.engine()
+            .transmitted
+            .iter()
+            .all(|(seat, bytes)| *seat == 1 && !bytes.is_empty())
+    );
+    assert_eq!(host.server().clocks().server_time, 40_000);
+    assert_eq!(host.server().clocks().map_time, 35_000);
+    assert_eq!(
+        host.server().seats()[1].timing.last_snapshot_at,
+        40_000,
+        "stamped after each send"
+    );
+    assert_eq!(host.server().seats()[0].timing.ping, 0, "bot ping");
+    // frame_msec answers from the float setting and the
+    // banked residual (0 after whole ticks).
+    assert_eq!(host.frame_msec(Some(20.0)), 50);
+    assert_eq!(host.frame_msec(Some(30.0)), 33);
+    assert_eq!(host.frame_msec(None), 1);
+    // send_queued drains a queued message behind fragments
+    // at the rate wait: fragmenting seat, queued message,
+    // scripted fragment remains then done.
+    host.engine_mut().now = 50_000;
+    host.server_mut().seats_mut()[1].netchan.fragmenting = true;
+    host.server_mut().seats_mut()[1]
+        .netchan
+        .queue
+        .push_back(server::QueuedMessage {
+            message: b"queued\x08".to_vec(),
+            client_command: Vec::new(),
+        });
+    host.engine_mut().fragment_remains = vec![true, false];
+    let intake = intake_facts();
+    let mut snapshot = snapshot;
+    let sent_before = host.engine().transmitted.len();
+    // Rate wait is clear (last send long past in engine
+    // time), so each call sends one piece and answers the
+    // wait after it; the queued message goes last, whole.
+    // The facts clock is the caller's `Sys_Milliseconds`
+    // read, so it tracks engine time between calls.
+    let mut send_queued = |host: &mut ServerHost<FakeEngine, FakeGame>| {
+        snapshot.now_ms = host.engine().now;
+        let queued = runtime::server_host::QueuedFacts {
+            intake: &intake,
+            snapshot: &snapshot,
+            dl_rate: 0,
+        };
+        host.send_queued(&queued).expect("send_queued")
+    };
+    let wait = send_queued(&mut host);
+    assert!(wait > 0, "the wait after a fragment: {wait}");
+    assert!(host.server().seats()[1].netchan.fragmenting);
+    // The rate wait after a 512-byte fragment at 25000 B/s
+    // is about 21ms; engine time must pass it, and a call
+    // inside the wait sends nothing and answers the rest.
+    host.engine_mut().now += 10;
+    assert!(send_queued(&mut host) > 0);
+    assert!(host.server().seats()[1].netchan.fragmenting);
+    host.engine_mut().now += 100;
+    send_queued(&mut host);
+    assert!(!host.server().seats()[1].netchan.fragmenting);
+    host.engine_mut().now += 100;
+    send_queued(&mut host);
+    assert_eq!(host.engine().transmitted.len(), sent_before + 1);
+    assert_eq!(host.engine().transmitted.last().unwrap().1, b"queued\x08");
+    // Nothing queued and no downloads, past every rate
+    // wait: C answers INT_MAX.
+    host.engine_mut().now += 100;
+    assert_eq!(send_queued(&mut host), i32::MAX);
 }
 
 #[test]

@@ -16,10 +16,11 @@ use alloc::vec::Vec;
 use server::lobby::{Act, Authorize, Clock, Connect, Facts as LobbyFacts, Line, Seat as LobbySeat};
 
 use server::{
-    ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, FrameFacts,
-    GameVerdict, IntakeFacts, ItemStep, MessageStep, MoveStep, NextTransmit, Peer, PostStep,
-    SeatEffect, SeatOccupant, SeatState, Server, Sitter, SnapshotFacts, SnapshotFault,
-    SnapshotWorld, TransmitStep, UcmdStep, UserinfoFacts, UserinfoOutcome,
+    ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, FrameAction,
+    FrameEffect, FrameFacts, GameVerdict, IntakeFacts, ItemStep, MessageStep, MoveStep,
+    NextTransmit, Peer, PostStep, SeatEffect, SeatOccupant, SeatState, Server, Sitter,
+    SnapshotFacts, SnapshotFault, SnapshotWorld, TransmitStep, UcmdStep, UserinfoFacts,
+    UserinfoOutcome,
 };
 
 use crate::tokens::Tokens;
@@ -229,7 +230,6 @@ pub struct ServerHost<E: Engine, G: Game> {
     /// by `sv_dlRate` against it. The queues it paces are
     /// the domain's; only this stamp is the host's, as C
     /// keeps it in a static.
-    #[allow(dead_code)] // read by the M3.6 fill's send_queued
     dl_next_round: i32,
     /// The tokenized client command the game is being consulted
     /// with (`Cmd_Argv` after `Cmd_TokenizeString`), set by
@@ -617,11 +617,163 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// fault or game fault comes back as the raise C made.
     pub fn frame(
         &mut self,
-        _msec: i32,
-        _facts: &FrameFacts<'_>,
-        _world: &mut SnapshotWorld<'_>,
+        msec: i32,
+        facts: &FrameFacts<'_>,
+        world: &mut SnapshotWorld<'_>,
     ) -> Result<FrameOutcome, Fault> {
-        todo!("M3.6: snapshots, rate, schedule, liveness, the frame body")
+        let mut console = Vec::new();
+        // Cvar corrections ride back as one command request
+        // for the shim, in C's order; the frame itself ticks
+        // with the corrected values already settled in the
+        // domain, as C ticks after writing them.
+        let mut commands: Vec<u8> = Vec::new();
+        let plan = self.server.begin_frame(msec, facts);
+        // A listen server's bot frame runs before the hold
+        // check and the configstring settle (sv_main.c:1448),
+        // so it goes before the first tell effect; a
+        // dedicated server's runs after ping calculation.
+        let mut listen_bot_at = if facts.dedicated {
+            None
+        } else {
+            plan.bot_frame_at
+        };
+        for effect in plan.effects {
+            match effect {
+                FrameEffect::Seat(effect) => self.perform(alloc::vec![effect], &mut console)?,
+                FrameEffect::SetPaused(paused) => {
+                    commands.extend_from_slice(if paused {
+                        b"set sv_paused \"1\"\n"
+                    } else {
+                        b"set sv_paused \"0\"\n"
+                    });
+                }
+                FrameEffect::CorrectFps => {
+                    commands.extend_from_slice(b"set sv_fps \"10\"\n");
+                }
+                FrameEffect::CorrectTimescale(value) => {
+                    commands
+                        .extend_from_slice(alloc::format!("set timescale {value:.6}\n").as_bytes());
+                }
+                FrameEffect::TellConfigstring { entry, seats } => {
+                    if let Some(at) = listen_bot_at.take() {
+                        self.engine.bot_frame(at);
+                    }
+                    let lines: Vec<Vec<u8>> = self
+                        .server
+                        .bulletin()
+                        .notices(entry)
+                        .map(|notices| notices.map(|notice| notice.line()).collect())
+                        .unwrap_or_default();
+                    for seat in seats {
+                        for line in &lines {
+                            self.post(seat, line, &mut console)?;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(at) = listen_bot_at.take() {
+            self.engine.bot_frame(at);
+        }
+        let request = |commands: Vec<u8>| {
+            if commands.is_empty() {
+                Step::Done
+            } else {
+                Step::Request(EngineRequest::RunCommand {
+                    redirect: Redirect::None,
+                    command: commands,
+                })
+            }
+        };
+        match plan.action {
+            FrameAction::Run => {}
+            FrameAction::Hold(server::Hold::Restart) => {
+                commands.extend_from_slice(b"map_restart 0\n");
+                return Ok(FrameOutcome {
+                    step: request(commands),
+                    console,
+                    ticks: 0,
+                });
+            }
+            // Killserver and the wrap holds are shutdown-plus-
+            // map sequences M3.10 owns (the map name is not in
+            // the facts); the frame names them and runs no
+            // tick, as the scaffold decided.
+            FrameAction::KillServer
+            | FrameAction::NotRunning
+            | FrameAction::Paused
+            | FrameAction::Hold(_) => {
+                return Ok(FrameOutcome {
+                    step: request(commands),
+                    console,
+                    ticks: 0,
+                });
+            }
+        }
+        self.server.calc_pings(world);
+        if facts.dedicated
+            && let Some(at) = plan.bot_frame_at
+        {
+            self.engine.bot_frame(at);
+        }
+        for _ in 0..plan.ticks {
+            let time = self.server.tick_clocks(plan.tick_ms);
+            self.call_game(GameCall::RunFrame { time })?;
+        }
+        let finish = self.server.finish_frame(facts);
+        self.perform(finish.timeouts.effects, &mut console)?;
+        for seat in &finish.timeouts.dropped {
+            let outcome = self.drop_client(*seat, b"timed out")?;
+            console.extend(outcome.console);
+            // Free at once, no zombie wait (sv_main.c:1336).
+            self.server.release_zombie(*seat);
+        }
+        if finish.sends.correct_max_rate {
+            commands.extend_from_slice(b"set sv_MaxRate \"1000\"\n");
+        }
+        if finish.sends.correct_min_rate {
+            commands.extend_from_slice(b"set sv_minRate \"1000\"\n");
+        }
+        for turn in &finish.sends.turns {
+            if !turn.send
+                || finish.timeouts.dropped.contains(&turn.seat)
+                || self.server.seats()[turn.seat].state == SeatState::Free
+            {
+                continue;
+            }
+            let outcome = self.send_client_snapshot(turn.seat, world, &facts.snapshot)?;
+            console.extend(outcome.console);
+            if outcome.step != Step::Done {
+                // The raise C made inside the transmit; the
+                // snapshot clock stamp after it is not reached.
+                return Ok(FrameOutcome {
+                    step: outcome.step,
+                    console,
+                    ticks: plan.ticks,
+                });
+            }
+            let now = self.server.clocks().server_time;
+            self.server.seats_mut()[turn.seat].timing.last_snapshot_at = now;
+        }
+        if finish.heartbeat_due {
+            // `NET_OutOfBandPrint` heartbeat to each resolved
+            // master (sv_main.c:368). C's "Sending heartbeat
+            // to %s" line names the master cvar string, which
+            // the facts do not carry; resolution and naming
+            // stay with the caller, as the scaffold decided.
+            let mut payload = alloc::vec![];
+            payload.extend_from_slice(b"heartbeat ");
+            payload.extend_from_slice(facts.heartbeat.message);
+            payload.push(b'\n');
+            for master in facts.heartbeat.masters {
+                self.send_oob(*master, &payload);
+            }
+        }
+        Ok(FrameOutcome {
+            step: request(commands),
+            console,
+            ticks: plan.ticks,
+        })
     }
 
     /// `SV_FrameMsec` (M3.6): milliseconds until the next
@@ -1547,8 +1699,70 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// the engine for nothing new and adds no crossing.
     /// Returns milliseconds until it expects to be called
     /// next, as C returns `timeVal`.
-    pub fn send_queued(&mut self, _facts: &QueuedFacts<'_>) -> Result<i32, Fault> {
-        todo!("M3.6: queued messages and download pacing")
+    pub fn send_queued(&mut self, facts: &QueuedFacts<'_>) -> Result<i32, Fault> {
+        // `SV_SendQueuedPackets` (sv_main.c:1635): queued
+        // netchan messages first, then download rounds.
+        // Returns milliseconds until it expects to be called
+        // next, C's `timeVal`.
+        let mut time_val = i32::MAX;
+        // `SV_SendQueuedMessages` (sv_client.c:1435): one
+        // round per seat, rate-paced; the shortest wait
+        // until a seat may send again. Rate cvar corrections
+        // have no ride back in this entry's plain return;
+        // the send round's corrections cover the same cvars.
+        let mut queued_wait = -1;
+        for seat in 0..self.server.seats().len() {
+            if self.server.seats()[seat].state == SeatState::Free {
+                continue;
+            }
+            let mut next = self.server.rate_msec(seat, facts.snapshot).wait;
+            if next == 0 {
+                next = if self.transmit_next_fragment(seat) {
+                    self.server.rate_msec(seat, facts.snapshot).wait
+                } else {
+                    -1
+                };
+            }
+            if next >= 0 && (queued_wait == -1 || queued_wait > next) {
+                queued_wait = next;
+            }
+        }
+        if queued_wait >= 0 {
+            time_val = queued_wait;
+        }
+        if facts.dl_rate != 0 {
+            let dl_start = self.engine.milliseconds();
+            let delta = self.dl_next_round.wrapping_sub(dl_start);
+            if delta > 0 {
+                if delta < time_val {
+                    time_val = delta + 1;
+                }
+            } else {
+                let outcome = self.send_download_messages(facts.intake)?;
+                if outcome.sent > 0 {
+                    let delta = self.engine.milliseconds().wrapping_sub(dl_start);
+                    let mut delay = 1000i32
+                        .wrapping_mul(outcome.sent as i32)
+                        .wrapping_mul(server::DOWNLOAD_BLOCK_SIZE as i32)
+                        / facts.dl_rate.wrapping_mul(1024);
+                    if delay <= delta + 1 {
+                        if time_val > 2 {
+                            time_val = 2;
+                        }
+                        self.dl_next_round = dl_start.wrapping_add(delta).wrapping_add(1);
+                    } else {
+                        self.dl_next_round = dl_start.wrapping_add(delay);
+                        delay -= delta;
+                        if delay < time_val {
+                            time_val = delay;
+                        }
+                    }
+                }
+            }
+        } else if self.send_download_messages(facts.intake)?.sent > 0 {
+            time_val = 0;
+        }
+        Ok(time_val)
     }
 
     /// `SV_GameCommand`: a console command forwarded to the game

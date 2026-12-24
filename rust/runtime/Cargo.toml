@@ -14,3 +14,6 @@ formats = { package = "idt3-formats", path = "../formats" }
 netcode = { package = "idt3-netcode", path = "../netcode" }
 server = { package = "idt3-server", path = "../server" }
 vfs = { package = "idt3-vfs", path = "../vfs" }
+
+[dev-dependencies]
+collision = { package = "idt3-collision", path = "../collision" }

@@ -1587,7 +1587,16 @@ impl GuestEntities<'_> {
     /// state (`ps->ping`, word 16 of `playerState_t` in
     /// netcode's field table), as ping calculation does for
     /// a person. Writes outside the slice are dropped.
-    pub fn write_player_ping(&mut self, _layout: PlayerLayout, _seat: usize, _ping: i32) {
-        todo!("M3.6: guest player ping write")
+    pub fn write_player_ping(&mut self, layout: PlayerLayout, seat: usize, ping: i32) {
+        let Some(at) = seat
+            .checked_mul(layout.stride)
+            .and_then(|at| layout.base.checked_add(at))
+            .and_then(|at| at.checked_add(16 * 4))
+        else {
+            return;
+        };
+        if let Some(word) = self.memory.get_mut(at..at + 4) {
+            word.copy_from_slice(&ping.to_le_bytes());
+        }
     }
 }

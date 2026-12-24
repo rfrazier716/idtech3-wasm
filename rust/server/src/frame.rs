@@ -1,7 +1,7 @@
-//! Snapshots, rate, schedule, liveness, and the frame body (M3.6
-//! scaffold: binding signatures, `todo!()` bodies, ignored
-//! acceptance tests; the fill may split snapshot-build from
-//! frame/schedule against this shape).
+//! Snapshots, rate, schedule, liveness, and the frame body
+//! (M3.6, filled in two commits against the scaffold shape:
+//! snapshot build/compose/rate/send-round, then
+//! frame/schedule/pings/timeouts).
 //!
 //! Composition, as the stock server keeps it (`sv_snapshot.c`
 //! product arm and `SV_Frame`/`SV_RateMsec`/`SV_CalcPings`/
@@ -39,12 +39,13 @@ use alloc::vec::Vec;
 
 use collision::{Space, Vec3};
 
-use crate::bulletin::Reader as BulletinReader;
+use crate::bulletin::{Reader as BulletinReader, Standing};
 use crate::challenges::{Peer, kind as peer_kind};
+use crate::liveness::{self, Occupant, Round, Seat as SilenceSeat, Silence, Verdict};
 use crate::lobby::Line;
 use crate::pacing::{Client as PaceClient, Line as PaceLine, Turn};
 use crate::report::{self, Basis, Client as ReportClient, Frame as ReportFrame, Header, Span};
-use crate::schedule::Hold;
+use crate::schedule::{self, Clocks as ScheduleClocks, Hold, Pace, Tick};
 use crate::server::{SeatEffect, SeatOccupant, SeatState, Server};
 use crate::sight::{Audience, Entity as SightEntity, Picker, Portal, Refusal, Viewer};
 use crate::wire::Outgoing;
@@ -818,15 +819,80 @@ impl Server {
     /// trips), stored on the seat and written into the guest
     /// player state for a person, as C writes `ps->ping`.
     /// Away and bot seats show 999 and 0 and are not written.
-    pub fn calc_pings(&mut self, _world: &mut SnapshotWorld<'_>) {
-        todo!("M3.6: ping calculation")
+    pub fn calc_pings(&mut self, world: &mut SnapshotWorld<'_>) {
+        for seat in 0..self.seats().len() {
+            let slot = &self.seats()[seat];
+            // `SV_CalcPings` (sv_main.c:1208): not active or no
+            // guest entity shows 999, a bot 0, a person the mean
+            // of acknowledged round trips. Only a person's ping
+            // is written into the guest player state.
+            let who = if slot.state != SeatState::Active || seat >= world.players.count {
+                Occupant::Away
+            } else if slot.occupant == SeatOccupant::Bot {
+                Occupant::Bot
+            } else {
+                Occupant::Person
+            };
+            let rounds: Vec<Round> = slot
+                .snapshot
+                .ring
+                .frames()
+                .iter()
+                .map(|frame| Round {
+                    sent: frame.sent,
+                    acked: frame.acked,
+                })
+                .collect();
+            let shown = liveness::ping(who, &rounds);
+            self.seats_mut()[seat].timing.ping = shown;
+            if who == Occupant::Person {
+                world.guest.write_player_ping(world.players, seat, shown);
+            }
+        }
     }
 
     /// Judges every seat's silence (`SV_CheckTimeouts` over
     /// `liveness::Silence`): zombie release, timeout strikes,
     /// and the drop list. See [`TimeoutOutcome`].
-    pub fn check_timeouts(&mut self, _facts: &FrameFacts<'_>) -> TimeoutOutcome {
-        todo!("M3.6: timeout judgment")
+    pub fn check_timeouts(&mut self, facts: &FrameFacts<'_>) -> TimeoutOutcome {
+        let now = self.clocks.server_time;
+        let mut outcome = TimeoutOutcome {
+            freed: Vec::new(),
+            dropped: Vec::new(),
+            effects: Vec::new(),
+        };
+        for seat in 0..self.seats().len() {
+            let slot = &self.seats()[seat];
+            let standing = match slot.state {
+                SeatState::Free => SilenceSeat::Free,
+                SeatState::Zombie => SilenceSeat::Zombie,
+                _ => SilenceSeat::Joined,
+            };
+            let mut silence = Silence {
+                last_heard: slot.timing.last_packet_at,
+                strikes: slot.timing.timeout_strikes,
+            };
+            let verdict = silence.judge(standing, now, facts.timeout_secs, facts.zombie_secs);
+            let slot = &mut self.seats_mut()[seat];
+            slot.timing.last_packet_at = silence.last_heard;
+            slot.timing.timeout_strikes = silence.strikes;
+            match verdict {
+                Verdict::Keep => {}
+                Verdict::Free => {
+                    // The zombie developer line, byte-exact
+                    // (sv_main.c:1310), then the seat frees.
+                    outcome.effects.push(console(
+                        true,
+                        alloc::format!("Going from CS_ZOMBIE to CS_FREE for client {seat}\n")
+                            .into_bytes(),
+                    ));
+                    self.release_zombie(seat);
+                    outcome.freed.push(seat);
+                }
+                Verdict::Drop => outcome.dropped.push(seat),
+            }
+        }
+        outcome
     }
 
     /// Everything before the tick loop (`SV_Frame` down to
@@ -835,8 +901,119 @@ impl Server {
     /// listen-server bot frame point, the schedule hold, and
     /// the serverinfo/systeminfo configstring settle through
     /// the bulletin. See [`FramePlan`].
-    pub fn begin_frame(&mut self, _msec: i32, _facts: &FrameFacts<'_>) -> FramePlan {
-        todo!("M3.6: frame head")
+    pub fn begin_frame(&mut self, msec: i32, facts: &FrameFacts<'_>) -> FramePlan {
+        let mut effects = Vec::new();
+        let plan = |action, ticks, tick_ms, bot_frame_at, effects| FramePlan {
+            action,
+            ticks,
+            tick_ms,
+            bot_frame_at,
+            effects,
+        };
+        // The menu kills the server with this cvar
+        // (sv_main.c:1402); the shutdown sequence is M3.10's.
+        if facts.killserver {
+            return plan(FrameAction::KillServer, 0, 1, None, effects);
+        }
+        if !facts.running {
+            return plan(FrameAction::NotRunning, 0, 1, None, effects);
+        }
+        // Pause only with at most one non-bot seat connected
+        // (`SV_CheckPaused`, sv_main.c:1331). A cleared
+        // `cl_paused` leaves `sv_paused` as it stands, as C
+        // returns before touching it.
+        if facts.cl_paused {
+            let connected = self
+                .seats()
+                .iter()
+                .filter(|slot| {
+                    slot.state >= SeatState::Connected && slot.occupant != SeatOccupant::Bot
+                })
+                .count();
+            if connected > 1 {
+                if facts.sv_paused {
+                    effects.push(FrameEffect::SetPaused(false));
+                }
+            } else {
+                if !facts.sv_paused {
+                    effects.push(FrameEffect::SetPaused(true));
+                }
+                return plan(FrameAction::Paused, 0, 1, None, effects);
+            }
+        }
+        if facts.fps < 1 {
+            effects.push(FrameEffect::CorrectFps);
+        }
+        let pace = Pace {
+            fps: facts.fps,
+            timescale: facts.snapshot.rate.timescale,
+        };
+        let tick_ms = match pace.tick() {
+            Tick::Lasts(ms) => ms,
+            Tick::Floored(corrected) => {
+                effects.push(FrameEffect::CorrectTimescale(corrected));
+                1
+            }
+        };
+        self.clocks.residual = self.clocks.residual.wrapping_add(msec);
+        // A listen server runs the bot frame before the hold
+        // check, at map time plus the banked residual
+        // (sv_main.c:1448); a dedicated server runs it after
+        // ping calculation, at map time, and only when the
+        // frame ticks.
+        let listen_bot_at = if facts.dedicated {
+            None
+        } else {
+            Some(self.clocks.map_time.wrapping_add(self.clocks.residual))
+        };
+        let hold = ScheduleClocks {
+            server: self.clocks.server_time,
+            map: self.clocks.map_time,
+            restart_at: self.clocks.restart_at,
+            ring_next: self.entity_ring.stored,
+            ring_size: self.entity_ring.states.len() as i32,
+        }
+        .hold();
+        if hold != Hold::Go {
+            if hold == Hold::Restart {
+                self.clocks.restart_at = 0;
+            }
+            return plan(FrameAction::Hold(hold), 0, tick_ms, listen_bot_at, effects);
+        }
+        // Changed info texts settle as configstrings, in C's
+        // order (sv_main.c:1497). Readers are built from seat
+        // state as `SV_SetConfigstring` builds them
+        // (sv_init.c:237); the guest `SVF_NOSERVERINFO` flag
+        // is not in the domain, so no seat hides serverinfo
+        // here until trap dispatch owns the guest view (M3.7).
+        let readers: Vec<BulletinReader> = self
+            .seats()
+            .iter()
+            .map(|slot| BulletinReader {
+                standing: match slot.state {
+                    SeatState::Primed => Standing::Loading,
+                    SeatState::Active => Standing::Present,
+                    _ => Standing::Away,
+                },
+                hides_server_info: false,
+            })
+            .collect();
+        for (entry, text) in [(0usize, facts.serverinfo), (1usize, facts.systeminfo)] {
+            if let Some(text) = text
+                && let Ok(Some(seats)) = self.post_configstring(entry, text, true, &readers)
+                && !seats.is_empty()
+            {
+                effects.push(FrameEffect::TellConfigstring { entry, seats });
+            }
+        }
+        let run = schedule::spend(self.clocks.residual, tick_ms);
+        self.clocks.residual = run.banked;
+        let bot_frame_at = if facts.dedicated {
+            Some(self.clocks.map_time)
+        } else {
+            listen_bot_at
+        };
+        plan(FrameAction::Run, run.ticks, tick_ms, bot_frame_at, effects)
     }
 
     /// Advances both clocks by one tick and returns the map
@@ -844,15 +1021,28 @@ impl Server {
     /// per tick, then `GAME_RUN_FRAME` with the returned
     /// time, index-based, holding no reference across the
     /// call.
-    pub fn tick_clocks(&mut self, _tick_ms: i32) -> i32 {
-        todo!("M3.6: tick clocks")
+    pub fn tick_clocks(&mut self, tick_ms: i32) -> i32 {
+        self.clocks.server_time = self.clocks.server_time.wrapping_add(tick_ms);
+        self.clocks.map_time = self.clocks.map_time.wrapping_add(tick_ms);
+        self.clocks.map_time
     }
 
     /// Everything after the tick loop: timeouts, the send
     /// round, and the heartbeat verdict, in C's order. See
     /// [`FinishPlan`].
-    pub fn finish_frame(&mut self, _facts: &FrameFacts<'_>) -> FinishPlan {
-        todo!("M3.6: frame tail")
+    pub fn finish_frame(&mut self, facts: &FrameFacts<'_>) -> FinishPlan {
+        // C's order (sv_main.c:1534): timeouts, the send
+        // round's decisions, the heartbeat verdict. The host
+        // performs drops before sends, so a dropped seat's
+        // turn in the plan is skipped there.
+        let timeouts = self.check_timeouts(facts);
+        let sends = self.send_client_messages(&facts.snapshot);
+        let heartbeat_due = self.heartbeat_due(&facts.heartbeat);
+        FinishPlan {
+            timeouts,
+            sends,
+            heartbeat_due,
+        }
     }
 
     /// Milliseconds until the next frame is due
@@ -860,8 +1050,11 @@ impl Server {
     /// residual). `None` is C's null `sv_fps`, which answers
     /// 1; the product always has the cvar, so the arm exists
     /// only to keep C's shape honest.
-    pub fn frame_msec(&self, _fps_value: Option<f32>) -> i32 {
-        todo!("M3.6: frame interval")
+    pub fn frame_msec(&self, fps_value: Option<f32>) -> i32 {
+        match fps_value {
+            Some(fps) => schedule::wait(fps, self.clocks.residual),
+            None => 1,
+        }
     }
 
     /// Whether a master heartbeat goes out now, settling the
@@ -870,8 +1063,16 @@ impl Server {
     /// itself is the host's OOB path to the resolved
     /// masters). Arming from seat lifecycle effects sets the
     /// due time in the past, as C arms it.
-    pub fn heartbeat_due(&mut self, _facts: &HeartbeatFacts<'_>) -> bool {
-        todo!("M3.6: heartbeat gate")
+    pub fn heartbeat_due(&mut self, facts: &HeartbeatFacts<'_>) -> bool {
+        // `SV_MasterHeartbeat`'s gate (sv_main.c:292): only a
+        // public server, only when due; the next due time
+        // settles before any master is resolved or sent to,
+        // so an empty master list still re-arms.
+        if !facts.public || self.clocks.server_time < self.clocks.next_heartbeat {
+            return false;
+        }
+        self.clocks.next_heartbeat = self.clocks.server_time.wrapping_add(300_000);
+        true
     }
 
     /// Posts a changed configstring entry and names the
@@ -882,12 +1083,22 @@ impl Server {
     /// already expects.
     pub fn post_configstring(
         &mut self,
-        _entry: usize,
-        _text: &[u8],
-        _live: bool,
-        _readers: &[BulletinReader],
+        entry: usize,
+        text: &[u8],
+        live: bool,
+        readers: &[BulletinReader],
     ) -> Result<Option<Vec<usize>>, crate::bulletin::BadEntry> {
-        todo!("M3.6: configstring settle")
+        // The bulletin answers with a slot mask; the frame
+        // names seats in slot order, as `SV_SetConfigstring`
+        // tells them (sv_init.c:249).
+        Ok(self
+            .bulletin_mut()
+            .post(entry, text, live, readers)?
+            .map(|tell| {
+                (0..crate::bulletin::SLOTS)
+                    .filter(|seat| tell >> seat & 1 != 0)
+                    .collect()
+            }))
     }
 }
 
@@ -1018,6 +1229,28 @@ mod tests {
                 count: 8,
             },
             space,
+        }
+    }
+
+    fn frame_facts() -> FrameFacts<'static> {
+        FrameFacts {
+            snapshot: facts(),
+            killserver: false,
+            running: true,
+            cl_paused: false,
+            sv_paused: false,
+            fps: 20,
+            fps_value: 20.0,
+            dedicated: true,
+            timeout_secs: 200,
+            zombie_secs: 2,
+            serverinfo: None,
+            systeminfo: None,
+            heartbeat: HeartbeatFacts {
+                public: false,
+                masters: &[],
+                message: b"QuakeArena-1",
+            },
         }
     }
 
@@ -1553,27 +1786,108 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.6 fill: liveness"]
     fn ping_calculation_and_guest_write() {
         // Away 999, bot 0, person the mean of acknowledged
         // round trips capped at 999, none acknowledged 999;
         // only a person's ping is written to the guest.
-        todo!("M3.6: ping calculation")
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        seat(&mut srv, 1, SeatState::Active);
+        srv.seats_mut()[1].occupant = SeatOccupant::Bot;
+        seat(&mut srv, 2, SeatState::Primed);
+        seat(&mut srv, 3, SeatState::Active);
+        // Seat 0: acknowledged rounds 50 and 100, one
+        // unacknowledged; the mean is 75.
+        for (number, sent, acked) in [(1, 100, 150), (2, 200, 300), (3, 300, -1)] {
+            let frame = srv.seats_mut()[0].snapshot.ring.frame_mut(number);
+            frame.sent = sent;
+            frame.acked = acked;
+        }
+        // Seat 3: a round trip past the cap.
+        let frame = srv.seats_mut()[3].snapshot.ring.frame_mut(1);
+        frame.sent = 0;
+        frame.acked = 5000;
+        let space = crate::world::tests::map();
+        let mut mem = memory();
+        // Guest ping words start at a sentinel only a person
+        // overwrites.
+        for index in 0..4 {
+            put(&mut mem, PLAYERS_AT + index * 512 + 16 * 4, 777);
+        }
+        srv.calc_pings(&mut world(&mut mem, &space));
+        assert_eq!(srv.seats()[0].timing.ping, 75);
+        assert_eq!(srv.seats()[1].timing.ping, 0, "bot");
+        assert_eq!(srv.seats()[2].timing.ping, 999, "away");
+        assert_eq!(srv.seats()[3].timing.ping, 999, "capped");
+        let guest_ping = |mem: &[u8], index: usize| {
+            i32::from_le_bytes(
+                mem[PLAYERS_AT + index * 512 + 16 * 4..PLAYERS_AT + index * 512 + 16 * 4 + 4]
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        assert_eq!(guest_ping(&mem, 0), 75, "person written");
+        assert_eq!(guest_ping(&mem, 1), 777, "bot not written");
+        assert_eq!(guest_ping(&mem, 2), 777, "away not written");
+        assert_eq!(guest_ping(&mem, 3), 999, "capped person written");
     }
 
     #[test]
-    #[ignore = "M3.6 fill: liveness"]
     fn timeout_drops_and_zombie_release() {
         // Silence past the timeout drops on the sixth
         // consecutive frame, not before; any heard frame
         // forgets the strikes; a zombie past its time frees
         // with the developer line; a last-heard time from the
         // future clamps to now.
-        todo!("M3.6: timeout drops")
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        seat(&mut srv, 1, SeatState::Zombie);
+        seat(&mut srv, 2, SeatState::Active);
+        // Server time is 10_000; seat 0 last heard long past
+        // the 200s timeout, seat 1 past the 2s zombie time,
+        // seat 2 heard from the future.
+        srv.seats_mut()[0].timing.last_packet_at = -500_000;
+        srv.seats_mut()[1].timing.last_packet_at = 7_999;
+        srv.seats_mut()[2].timing.last_packet_at = 99_000;
+        let facts = frame_facts();
+        for round in 1..=5 {
+            let outcome = srv.check_timeouts(&facts);
+            assert!(outcome.dropped.is_empty(), "round {round}: not yet");
+            if round == 1 {
+                assert_eq!(outcome.freed, vec![1]);
+                assert_eq!(srv.seats()[1].state, SeatState::Free);
+                assert_eq!(
+                    outcome.effects,
+                    vec![console(
+                        true,
+                        b"Going from CS_ZOMBIE to CS_FREE for client 1\n".to_vec()
+                    )]
+                );
+                assert_eq!(
+                    srv.seats()[2].timing.last_packet_at,
+                    10_000,
+                    "future clamps to now"
+                );
+            }
+        }
+        assert_eq!(srv.seats()[0].timing.timeout_strikes, 5);
+        // A heard frame forgets the strikes.
+        srv.seats_mut()[0].timing.last_packet_at = 10_000;
+        assert!(srv.check_timeouts(&facts).dropped.is_empty());
+        assert_eq!(srv.seats()[0].timing.timeout_strikes, 0);
+        // Silent again: the sixth consecutive frame drops.
+        srv.seats_mut()[0].timing.last_packet_at = -500_000;
+        for _ in 0..5 {
+            assert!(srv.check_timeouts(&facts).dropped.is_empty());
+        }
+        let outcome = srv.check_timeouts(&facts);
+        assert_eq!(outcome.dropped, vec![0]);
+        // The domain names the drop; freeing is the host's,
+        // after the full drop, so the seat still stands.
+        assert_eq!(srv.seats()[0].state, SeatState::Active);
     }
 
     #[test]
-    #[ignore = "M3.6 fill: frame body"]
     fn frame_tick_counts_at_fps_values() {
         // Banked time runs whole ticks only, remainder stays
         // banked; fps 20/30/60 tick lengths truncate as
@@ -1582,7 +1896,150 @@ mod tests {
         // hold actions run no tick; pause only with at most
         // one non-bot seat; frame_msec waits from the float
         // setting, not the tick length.
-        todo!("M3.6: frame tick counts")
+        let mut srv = server();
+        let facts = frame_facts();
+        // fps 20: 50ms ticks; 120 banked runs 2, banks 20.
+        let plan = srv.begin_frame(120, &facts);
+        assert_eq!(plan.action, FrameAction::Run);
+        assert_eq!((plan.ticks, plan.tick_ms), (2, 50));
+        assert_eq!(srv.clocks().residual, 20);
+        assert_eq!(plan.bot_frame_at, Some(5_000), "dedicated: map time");
+        // The bank carries: 30 more completes a tick.
+        let plan = srv.begin_frame(30, &facts);
+        assert_eq!(plan.ticks, 1);
+        assert_eq!(srv.clocks().residual, 0);
+        // tick_clocks advances both clocks, returns map time.
+        assert_eq!(srv.tick_clocks(50), 5_050);
+        assert_eq!(srv.clocks().server_time, 10_050);
+        // fps 30 ticks at 33, fps 60 at 16 (truncated).
+        let plan = srv.begin_frame(99, &FrameFacts { fps: 30, ..facts });
+        assert_eq!((plan.ticks, plan.tick_ms), (3, 33));
+        let plan = srv.begin_frame(32, &FrameFacts { fps: 60, ..facts });
+        assert_eq!((plan.ticks, plan.tick_ms), (2, 16));
+        // fps below 1 corrects to 10 and says so.
+        let plan = srv.begin_frame(100, &FrameFacts { fps: 0, ..facts });
+        assert_eq!((plan.ticks, plan.tick_ms), (1, 100));
+        assert!(plan.effects.contains(&FrameEffect::CorrectFps));
+        // A timescale under a millisecond floors and corrects.
+        let mut slow = facts;
+        slow.snapshot.rate.timescale = 0.01;
+        let plan = srv.begin_frame(3, &slow);
+        assert_eq!((plan.ticks, plan.tick_ms), (3, 1));
+        assert!(plan.effects.contains(&FrameEffect::CorrectTimescale(0.02)));
+        // Killserver and not-running run nothing.
+        let plan = srv.begin_frame(
+            50,
+            &FrameFacts {
+                killserver: true,
+                ..facts
+            },
+        );
+        assert_eq!((plan.action, plan.ticks), (FrameAction::KillServer, 0));
+        let plan = srv.begin_frame(
+            50,
+            &FrameFacts {
+                running: false,
+                ..facts
+            },
+        );
+        assert_eq!((plan.action, plan.ticks), (FrameAction::NotRunning, 0));
+        // Holds run no tick; a pending restart clears.
+        srv.clocks_mut().restart_at = 5_050;
+        let plan = srv.begin_frame(50, &facts);
+        assert_eq!(plan.action, FrameAction::Hold(Hold::Restart));
+        assert_eq!(plan.ticks, 0);
+        assert_eq!(srv.clocks().restart_at, 0);
+        assert_eq!(plan.bot_frame_at, None, "dedicated bot waits for ticks");
+        srv.clocks_mut().server_time = crate::schedule::CLOCK_LIMIT + 1;
+        let plan = srv.begin_frame(50, &facts);
+        assert_eq!(plan.action, FrameAction::Hold(Hold::ClockWraps));
+        srv.clocks_mut().server_time = 10_050;
+        // A listen server names the bot frame before the hold,
+        // at map time plus residual.
+        srv.clocks_mut().restart_at = 5_050;
+        let plan = srv.begin_frame(
+            50,
+            &FrameFacts {
+                dedicated: false,
+                ..facts
+            },
+        );
+        assert_eq!(plan.action, FrameAction::Hold(Hold::Restart));
+        assert_eq!(plan.bot_frame_at, Some(5_050 + 150));
+        // Pause: one non-bot seat pauses and sets the cvar;
+        // two do not, and clear it.
+        seat(&mut srv, 0, SeatState::Active);
+        let paused = FrameFacts {
+            cl_paused: true,
+            ..facts
+        };
+        let plan = srv.begin_frame(50, &paused);
+        assert_eq!(plan.action, FrameAction::Paused);
+        assert!(plan.effects.contains(&FrameEffect::SetPaused(true)));
+        seat(&mut srv, 1, SeatState::Active);
+        srv.seats_mut()[1].occupant = SeatOccupant::Bot;
+        let plan = srv.begin_frame(50, &paused);
+        assert_eq!(plan.action, FrameAction::Paused, "a bot does not count");
+        seat(&mut srv, 2, SeatState::Connected);
+        let plan = srv.begin_frame(
+            50,
+            &FrameFacts {
+                sv_paused: true,
+                ..paused
+            },
+        );
+        assert_eq!(plan.action, FrameAction::Run);
+        assert!(plan.effects.contains(&FrameEffect::SetPaused(false)));
+        // frame_msec waits from the float setting: fps 30
+        // waits 33, not the 33ms tick by coincidence of
+        // truncation, and a fractional setting counts.
+        srv.clocks_mut().residual = 10;
+        assert_eq!(srv.frame_msec(Some(30.0)), 23);
+        assert_eq!(srv.frame_msec(Some(7.5)), 123);
+        assert_eq!(srv.frame_msec(Some(20.0)), 40);
+        assert_eq!(srv.frame_msec(None), 1);
+        srv.clocks_mut().residual = 60;
+        assert_eq!(srv.frame_msec(Some(20.0)), 0);
+        // Heartbeat gate: public and due settles the next.
+        let public = HeartbeatFacts {
+            public: true,
+            masters: &[],
+            message: b"QuakeArena-1",
+        };
+        srv.clocks_mut().next_heartbeat = 10_050;
+        assert!(!srv.heartbeat_due(&HeartbeatFacts {
+            public: false,
+            ..public
+        }));
+        assert!(srv.heartbeat_due(&public));
+        assert_eq!(srv.clocks().next_heartbeat, 310_050);
+        assert!(!srv.heartbeat_due(&public), "not due again yet");
+        // Changed info texts settle and name present seats.
+        let plan = srv.begin_frame(
+            0,
+            &FrameFacts {
+                serverinfo: Some(b"\\sv_hostname\\test"),
+                ..facts
+            },
+        );
+        assert!(plan.effects.contains(&FrameEffect::TellConfigstring {
+            entry: 0,
+            seats: vec![0, 1],
+        }));
+        // Unchanged text tells nobody.
+        let plan = srv.begin_frame(
+            0,
+            &FrameFacts {
+                serverinfo: Some(b"\\sv_hostname\\test"),
+                ..facts
+            },
+        );
+        assert!(
+            !plan
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, FrameEffect::TellConfigstring { .. }))
+        );
     }
 
     #[test]

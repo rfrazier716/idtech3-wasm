@@ -2931,3 +2931,117 @@ snapshot fixture says game-not-running until a map loads
 the synthetic map.
 
 **Next:** M3.6 fill commit 2 (frame/schedule).
+
+### M3.6 fill commit 2: frame, schedule, pings, timeouts, send_queued (executed, 2026-12-24)
+
+Base `e00e816` (M3.6 fill commit 1, arbiter approved). No
+product, C, binder, or gate touched; seams 56. This closes
+M3.6; no M3.6 `todo!()` remains outside the ledger test.
+
+**Domain** (`rust/server/src/frame.rs`, guest write in
+`world.rs`). `calc_pings` judges each seat over
+`liveness::ping` and the retained frames' round trips
+(away 999, bot 0, person the acknowledged mean capped at
+999), stores the shown ping, and writes only a person's
+into the guest player state (`ps->ping`, word 16, through
+`GuestEntities::write_player_ping`). `check_timeouts`
+judges silence over `liveness::Silence` at server time:
+zombie release frees the seat with C's developer line
+byte-exact, timeout drops are named for the host (sixth
+consecutive silent frame), last-heard clamping and strikes
+settle in the domain. `begin_frame` runs C's head in order:
+killserver, not-running, pause (at most one non-bot seat;
+a cleared `cl_paused` leaves `sv_paused` standing, as C
+returns before touching it), fps and timescale correction
+effects, banking `msec` into the residual, the listen
+bot-frame point (map time plus residual, named even on a
+hold), the schedule hold (a pending restart clears), the
+serverinfo/systeminfo configstring settle through
+`post_configstring`, and `schedule::spend` for the tick
+count. `tick_clocks` advances both clocks and returns map
+time; `finish_frame` is timeouts, send-round decisions,
+heartbeat verdict, in C's order. `frame_msec` waits from
+the float setting over the residual (`None` answers 1).
+`heartbeat_due` is the public-and-due gate, settling the
+next due time (+300s) before any send, so an empty master
+list still re-arms. `post_configstring` posts through the
+bulletin and names told seats in slot order.
+
+**Host** (`server_host/mod.rs`). `frame` performs frame
+effects in order (the listen bot frame before the first
+configstring tell, as C runs it before the settle),
+`calc_pings`, the dedicated bot frame at map time, one
+`GAME_RUN_FRAME` per tick at the tick's map time
+(index-based, no reference across the call), then finish:
+timeout drops as full `drop_client("timed out")` freed at
+once, snapshot sends through the M3.4 wrapper with
+`last_snapshot_at` stamped after each send (bot build-only
+included, a transmit raise stops before the stamp, as C's
+longjmp did), heartbeat OOB to the resolved masters.
+`send_queued` is `SV_SendQueuedMessages` rate-paced per
+seat through `rate_msec` and the wrapper's fragment path,
+then download rounds paced by `sv_dlRate` against
+`dl_next_round` with C's arithmetic, returning `timeVal`
+(`INT_MAX` when idle).
+
+**Decisions not pre-made, for the arbiter.** (1) Cvar
+corrections (pause, fps, timescale, rate) ride back as
+one `RunCommand` request after the frame's work; the
+domain already ticked with corrected values. Killserver
+and clock/ring wrap holds name the action and run no
+tick with `Step::Done`: the shutdown-plus-map sequence is
+M3.10's and the map name is not in the facts. A pending
+`map_restart` returns C's exact `map_restart 0` command.
+(2) The heartbeat console line (`Sending heartbeat to
+%s`) cannot be printed: the master name is not in the
+facts, only resolved peers; resolution and naming stay
+the caller's. (3) Begin-frame configstring readers are
+built from seat state with `hides_server_info: false`:
+the guest `SVF_NOSERVERINFO` flag is not in the domain
+until trap dispatch owns the guest view (M3.7), so a
+present seat hiding serverinfo would be told entry 0.
+(4) `send_queued`'s plain `i32` return cannot carry
+download rounds' console lines, a transmit-raise step, or
+rate cvar corrections; all three are dropped there (the
+frame's send round covers the rate cvars). (5) Runtime
+gained a `collision` dev-dependency so the dry run loads
+a synthetic BSP map for snapshot choice (the shape the
+sector-count test already named arbiter-approved);
+`rust/Cargo.lock` updated, binder lock untouched (dev
+only, guardrails source ok).
+
+**Tests.** Three domain acceptance tests un-ignored and
+passing: ping calculation and guest write (away/bot/
+person/capped, only a person written), timeout drops and
+zombie release (sixth frame, strikes forgotten, zombie
+line byte-exact, future clamp), frame tick counts at fps
+values (banking, 20/30/60 truncation, fps correction,
+timescale flooring, holds, pause counting, `frame_msec`
+float wait, heartbeat gate, info settle). The dry run's
+600-frame test passes as written: 600 frames at 50ms run
+600 `GAME_RUN_FRAME` ticks in order, dedicated bot frame
+once per frame at pre-tick map time, bot builds and
+transmits nothing, human receives 600 snapshots through
+the wrapper, `send_queued` drains fragments then the
+queued message at the rate wait and answers `INT_MAX`
+idle, `frame_msec` from the float setting. Remaining
+ignored (4, all M3.7 placeholders):
+`snapshot_entity_set_matches_c_ledger_sample`,
+`dry_run_sector_counts`, `dry_run_real_qvm`,
+`dry_run_drop_inside_a_trap`.
+
+**Checks run** (B0): `(cd rust && cargo test)` 574
+passed, 4 ignored (was 570/8). `cargo clippy -p
+idt3-server -p idt3-runtime --all-targets` clean,
+`cargo fmt --check` clean, `check-rust-guardrails.py
+source` ok (323 seams, 56 of them 7.1), `./tools/sanity.py`
+full clean. Review triggers (3 findings, explained): the
+name matches are the scaffold signatures deliberately
+named for the C entries they replace at the flip
+(`frame`/`calc_pings`/`check_timeouts`/`frame_msec`); the
+bodies compose `schedule`/`liveness`/`pacing`, they do
+not port the C functions. The `calc_pings` mutable-world
+flag is the guest ping write, which is the point of the
+signature.
+
+**Next:** M3.7 frontier scaffold.

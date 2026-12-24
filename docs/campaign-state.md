@@ -6,8 +6,8 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.6 fill commit 1 on the M3.6 scaffold
-  `f088b82`).
+  `git log -1` (M3.6 complete, fill commits 1-2 on the
+  M3.6 scaffold `f088b82`).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
@@ -78,33 +78,34 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   handle comes from is undecided until M3.7/M3.9b. Also
   `send_queued`'s engine ask (packet-delay queue ownership) is
   M3.4/M3.11.
-- Next: **M3.6 fill commit 2** (frame/schedule): domain
-  `calc_pings`/`check_timeouts`/`begin_frame`/`tick_clocks`/
-  `finish_frame`/`frame_msec`/`heartbeat_due`/
-  `post_configstring`, guest `write_player_ping`, host
-  `frame`/`send_queued`, the 600-frame dry run. Commit 1
-  landed snapshot build/compose/rate/send-round in
-  `rust/server/src/frame.rs` (Picker over linked guest
-  entities, ring spans, report body delta'd against the
-  acknowledged frame, voice, overflow clear, bot
-  build-only), guest `state()`/`player_state()`/
-  `set_number()` in `world.rs`, host
-  `send_client_snapshot` through the M3.4 wrapper with
-  `SnapshotNow` intercepted in `perform_ucmd`. The send
-  round settles `rate_delayed`; stamping
-  `last_snapshot_at` is the frame's (commit 2), as C stamps
-  after `SV_SendClientSnapshot` returns, so `SnapshotNow`
-  leaves the cleared clock cleared. Ledger entity-set
-  test stays ignored: the pre-flip ledger
-  (`harness/out/bot-match/run1.jsonl`, seed 1337) carries
-  per-tick entity hashes only, no chosen set; it unblocks
-  when the harness observer (M3.7) or flip comparison
-  (M3.12) records the set. Open findings carried from
-  M3.5: `FS_FileIsInPAK` has no engine service, so
-  `purity_game` arrives in the facts until the FS surface
-  grows; `Engine::fs_read` cannot report a negative count,
-  so the domain's negative-read path is unreachable from
-  the host today.
+- Next: **M3.7 frontier scaffold** (game VM ownership and
+  trap dispatch core, botlib adapter `sv_bot_rust.c`,
+  observer import). M3.6 filled: domain frame/schedule in
+  `rust/server/src/frame.rs` (`calc_pings` with guest ping
+  write, `check_timeouts`, `begin_frame`/`tick_clocks`/
+  `finish_frame`, `frame_msec`, `heartbeat_due`,
+  `post_configstring`), host `frame`/`send_queued` in
+  `server_host/mod.rs`, 600-frame dry run passing (one bot
+  + one human, dedicated bot point, snapshots through the
+  wrapper, send_queued fragment/queue drain at rate wait).
+  Remaining ignored tests are only M3.7 placeholders:
+  `snapshot_entity_set_matches_c_ledger_sample` (ledger
+  hashes only, unblocks M3.7 observer or M3.12 flip),
+  `dry_run_sector_counts`, `dry_run_real_qvm`,
+  `dry_run_drop_inside_a_trap`. Open findings carried:
+  `FS_FileIsInPAK` has no engine service (`purity_game`
+  arrives in facts); `Engine::fs_read` cannot report a
+  negative count; frame cvar corrections ride back as one
+  `RunCommand` request, killserver/wrap holds name the
+  action with no tick (shutdown-plus-map is M3.10's, map
+  name not in facts); heartbeat console line cannot name
+  the master (resolution/naming caller's); begin-frame
+  configstring readers cannot see guest
+  `SVF_NOSERVERINFO` until M3.7; `send_queued`'s plain
+  return cannot carry download console lines, a transmit
+  raise step, or rate cvar corrections. Runtime gained a
+  `collision` dev-dependency for the dry run's synthetic
+  map (arbiter-approved shape).
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 remaining traps, M3.9a/b operator commands, M3.10 spawn [F],
