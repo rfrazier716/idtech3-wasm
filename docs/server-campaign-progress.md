@@ -5469,3 +5469,120 @@ and one collapsible-if, fix or allow with reason at M4.
 
 **Next:** arbiter verdict on the escalated failures, then
 M4.2. M4.2 not started.
+
+### M4.1b defect disposition (2026-12-24, branch m4-closeout)
+
+Arbiter verdicts on the six M4.1 escalations, Ryan harness
+rule binding (4-point record per harness/check change, never
+loosen). Every invocation under `timeout`. Dist rebuilt with
+the fixes below (ioquake3.wasm 2,851,737); harness pack
+rebuilt at HEAD (44.9MB, 1478 files) replacing the stale
+symlink (see renderer-scenes).
+
+| Check | Verdict |
+|---|---|
+| map-orders | fixed, gate rot; PASS 3628 lines 0 diffs, stand-in caught, faults 10/10, volume 600/300 unchanged |
+| seat-lookup | fixed, gate rot; PASS 40328 lines 0 diffs, stand-in caught, faults 11/11, volume 400/150 unchanged |
+| snapshot-codec | Rust defect fixed; PASS 50260 cases 10 demos, C against Rust 0 differences, stub 38494 diffs, flipped-bit 179/179 |
+| qvm-runtime | Rust observer defect fixed; PASS differential 18597 cases 0 failures, replay ui/cgame/game both arms final memory identical, stub and wrong-arg mutants caught |
+| renderer-scenes | not a regression, stale pack; PASS drawn twice 56/56 identical, golden 56/56, faults noticed, 0 R_FindImageFile warnings |
+| virtual-clock | known S8, record only, unchanged |
+
+1. map-orders. What C did: SV_Map_f spawns and writes
+sv_cheats after; only map_restart's changed-cvars respawn
+writes none (operator.rs Spawn.respawn, M3.10). Harness
+before: drive.rs matched Spawn without the respawn field
+added M3.10, so the check did not compile and had not run
+since. New shape: drive destructures respawn and asserts
+it false for the map family, keeping the sv_cheats
+distinction checked rather than pattern-matched away.
+Evidence not loosened: same 3628 lines as the M3.9b record
+(537 spawned, 134 cheats, 212 single player), 0 diffs,
+stand-in caught, 10/10 faults, volume unchanged. The
+weakened form (respawn: _ ignored) would pass a domain
+that mislabels map spawns as respawns; not shipped.
+
+2. seat-lookup. What C did: SV_GetPlayerByHandle/Num
+reference bodies under IDT3_C_SEATS (sv_ccmds.c:43,134)
+name neither idt3_rs_sv_player_* seam; only the
+non-reference arm called them, declared in sv_seats.h.
+Harness before: driver.c included SEATS_H and check.py
+passed its path; M3.13 deleted the header with the seams,
+so the C arm did not compile. New shape: include and flag
+removed, comment records why; reference extraction
+untouched. Evidence: same 40328 lines and outcome counts
+as M3.9a (3404 found, 6559 not found, 4623 not numbers,
+2148 out of range, 1258 empty), 0 diffs, stand-in caught,
+11/11 faults, volume unchanged. Nothing the reference
+arm used was removed; the declarations were dead weight.
+
+3. snapshot-codec. Rust defect, not harness: M3.12 capped
+netcode text_key at 32 bytes (ececcdf, correct for usercmd
+key derivation, wire.rs callers), but the binder seam
+behind MSG_HashKey(string, maxlen) forwarded to the same
+function, so maxlen past 32 silently truncated where C
+hashes up to maxlen (msg.c:558-570, shim msg_rust.c
+already applies maxlen). All 294 diffs were text-section
+cases with min(len, maxlen) past 32; predicted set equals
+actual set exactly. Fix: split hash_key (every byte given,
+generic contract) from text_key (32-byte cap, caller
+derivation); binder calls hash_key. Unit test pins both
+semantics. Driver Below(2000) untouched; narrowing it
+would have loosened the check to hide a contract break.
+Product impact was nil (every real call site passes 32);
+the interface contract is restored. PASS above.
+
+4. qvm-runtime. Neither stale transcript nor environment:
+the Rust transcript observer synthesized ret 0 for
+top-level game calls (mod.rs, from 8e29176 M3.12),
+discarding the raw vmMain word; BOTAI_START_FRAME returns
+qtrue (g_main.c:232, ai_main.c:1401) and all 21 recorded
+BOTAI rets were the synthesized 0. Both QVM arms agreed
+through the whole transcript (25922 traps, final memory
+identical); only the recording lied. C VM_Call hands the
+actual return to VM_Transcript_AfterCall (vm.c:902-907).
+Fix: TrapSink::top_exit carries the raw word at depth 1
+(nested already faithful), Dispatch forwards it, host
+synthesis deleted; a fault records no ret, as C's longjmp
+records none. This also un-flattens connect-refusal
+denial pointers and non-bool console verdicts. Tests pin
+raw 42 and refusal pointer 4. Replay check unchanged and
+strictly harder; re-recording from the rebuilt dist
+replays clean both arms, PASS above. Not loosened:
+ignoring BOTAI ret in replay.mjs was rejected.
+
+5. renderer-scenes. Not a regression: the 7 differing
+scenes are exactly bdeaf83's set (6 texture scenes plus
+new health-bubbles, 55 to 56, goldens re-recorded 56/56
+on main via PR #8). The M4.1 worktree symlinked the
+server-campaign pack (29.6MB, 1148 files, pre-expansion,
+sha matching goldens.lock pack_sha256), so cgame-named
+textures were missing, 101 R_FindImageFile warnings, and
+output matched the old white-fallback golden essentially
+exactly. Merge 9172199 brought no renderer changes.
+Disposition: no golden re-recorded (committed golden is
+current and provenanced); pack rebuilt at HEAD with
+tools/make-harness-pack.py (44.9MB, 1478 files), rerun
+PASS 56/56 golden, 56/56 identical, faults noticed, 0
+warnings. Plan expectation corrected 55/55 to 56/56.
+Escalated, not decided here: corpus S7 golden is still
+the pre-expansion 55-scene set, so with the correct pack
+S7 fails portal-far plus health-bubbles scope plus the 6
+texture scenes against a stale golden; bumping
+corpus_version and re-recording S7/pack_sha256 is the
+operator decision corpus.toml reserves. The M4.1
+"portal-far only" scope held only because stale pack
+matched stale golden. Harness gap noted: nothing pins
+pack identity for renderer-scenes; a hash/file-count or
+zero-warning assertion would self-diagnose this class.
+
+6. virtual-clock: known S8 wall-clock subcheck only,
+unchanged, record only.
+
+Checks: cargo test 630 passed 0 failed 2 ignored (629
+plus the hash_key test); clippy idt3-netcode +
+idt3-runtime --all-targets clean; fmt clean; guardrails
+source ok (310 seams, 97 retired); sanity clean. Affected
+checks --negative-test PASS as tabled. M4.2 not started.
+
+**Next:** arbiter/Ryan on corpus S7 bump; then M4.2.

@@ -40,7 +40,11 @@ static void Q_strncpyz( char *d, const char *s, int n ) { strncpy( d, s, n ); d[
 static int Q_stricmp( const char *s1, const char *s2 );
 #include QSHARED
 static int Q_stricmp( const char *s1, const char *s2 ) { return Q_stricmpn( s1, s2, 99999 ); }
-#include SEATS_H
+/* No sv_seats.h: it declared the deleted idt3_rs_sv_player_* seams,
+ * which only the non-reference arm called. With IDT3_C_SEATS defined
+ * (check.py) the extracted region is the C reference body and names
+ * neither seam, so the include was dead weight that rotted when
+ * M3.13 deleted the header with the seams. */
 /* The product's atoi wraps at 32 bits (the wasm libc); native glibc atoi
  * clamps through strtol, so a 20-digit handle would read -1 here and the
  * wrapped value in the product. The reference arm reads through the

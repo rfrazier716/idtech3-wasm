@@ -201,7 +201,9 @@ pub unsafe extern "C" fn idt3_rs_msg_read_text(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_msg_text_key(text: *const u8, len: usize) -> i32 {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MSG_TEXT_KEY);
-    command::text_key(unsafe { core::slice::from_raw_parts(text, len) })
+    // msg_rust.c already applied MSG_HashKey's maxlen; the
+    // generic hash counts every byte it is handed.
+    command::hash_key(unsafe { core::slice::from_raw_parts(text, len) })
 }
 
 /// # Safety

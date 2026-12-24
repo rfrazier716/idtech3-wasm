@@ -953,15 +953,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             queue: Vec::new(),
             unobserved: Vec::new(),
         };
+        // The transcript ret is recorded inside the call, at
+        // the raw vmMain return (TrapSink::top_exit), as C's
+        // VM_Call records it; a fault records no ret. Nothing
+        // is synthesized here from the mapped answer.
         let result = game.call(&mut dispatch, call);
         drop(dispatch);
-        if let Some(guest) = game.guest_mut() {
-            let value = match &result {
-                Ok(GameAnswer::Claimed(claimed)) => *claimed as i32,
-                _ => 0,
-            };
-            engine.transcript_after_call(call, value, 1, guest.data());
-        }
         if result.is_err() {
             // A fault unwinds every activation; no pending
             // trap survives it, as C's longjmp left none.

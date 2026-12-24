@@ -419,6 +419,16 @@ pub trait TrapSink {
     ) {
     }
 
+    /// The outermost call has returned its raw vmMain word
+    /// (transcript observer, depth 1). C's VM_Call hands the
+    /// actual return to VM_Transcript_AfterCall (vm.c:902-907);
+    /// synthesizing 0 here recorded BOTAI_START_FRAME's qtrue
+    /// as 0 and would flatten a connect refusal's denial
+    /// pointer and a non-bool console verdict the same way
+    /// (M4.1 qvm-runtime). A faulting call never reaches this:
+    /// C's longjmp records no ret, and neither does the host.
+    fn top_exit(&mut self, _call: GameCall, _value: i32, _guest: &dyn GuestAccess) {}
+
     fn nested_done(
         &mut self,
         _call: GameCall,

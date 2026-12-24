@@ -198,10 +198,14 @@ impl QvmGame {
             match exit {
                 Exit::Return(value) => {
                     let done = stack.pop().expect("the returning frame");
-                    if !stack.is_empty() {
+                    {
                         let memory = GuestMemory::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
-                        sink.nested_exit(done.call, value.as_i32(), stack.len() + 1, &memory);
+                        if stack.is_empty() {
+                            sink.top_exit(done.call, value.as_i32(), &memory);
+                        } else {
+                            sink.nested_exit(done.call, value.as_i32(), stack.len() + 1, &memory);
+                        }
                     }
                     let answer = self.answer(done.call, value.as_i32());
                     let Some(parent) = stack.last_mut() else {
@@ -461,6 +465,7 @@ mod tests {
         steps: Vec<TrapStep>,
         nested: Vec<(GameCall, Result<GameAnswer, Fault>)>,
         nested_answer: i32,
+        exits: Vec<(GameCall, i32)>,
     }
 
     impl TrapSink for ScriptSink {
@@ -481,6 +486,10 @@ mod tests {
         ) -> Result<TrapStep, Fault> {
             self.nested.push((call, answer));
             Ok(TrapStep::Answer(self.nested_answer))
+        }
+
+        fn top_exit(&mut self, call: GameCall, value: i32, _guest: &dyn GuestAccess) {
+            self.exits.push((call, value));
         }
     }
 
@@ -543,6 +552,9 @@ mod tests {
             sink.nested,
             vec![(GameCall::ClientDisconnect { seat: 0 }, Ok(GameAnswer::Done))]
         );
+        // The transcript ret is the raw vmMain word (42), not
+        // the mapped answer flattened to 0 (M4.1 qvm-runtime).
+        assert_eq!(sink.exits, vec![(GameCall::RunFrame { time: 100 }, 42)]);
     }
 
     #[test]
@@ -631,6 +643,10 @@ mod tests {
             )
             .expect("connect");
         assert_eq!(answer, GameAnswer::Refused(b"nope".to_vec()));
+        // The refusal's raw word is the denial pointer (4),
+        // recorded verbatim for the transcript.
+        assert_eq!(sink.exits.len(), 1);
+        assert_eq!(sink.exits[0].1, 4);
         // Console command verdict is the return word's truth.
         let code = [(Enter, 64), (Const, 1), (Leave, 64)];
         let mut game = QvmGame::load(&image(&code, b"")).expect("loads");
