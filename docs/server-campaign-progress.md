@@ -2620,3 +2620,66 @@ PASS. Seams 56, unchanged.
 
 **Next:** the `[M3.5][gate]` re-root of
 `download-requests`.
+
+### M3.5 gate: download-requests re-rooted crates-native (executed, 2026-12-24)
+
+Per plan §2.2 and the scaffold's fault-mapping table. Only
+`harness/checks/download-requests/` touched (plus the
+campaign-state update riding this commit); the reference-arm
+extraction (`IDT3_C_DOWNLOADS` body of sv_client.c) is
+unchanged; no fault class or case volume lost.
+`crates` stays `["idt3-server"]`, `expires` 2027-01-22
+(was 2027-06-30).
+
+**Shape.** `driver.c` keeps the case generator (same seed,
+same stream), builds natively with `cc` around the
+reference body, writes each case (name, referenced list,
+allow flags, pure flag, hex) to a stream, and prints the
+reference return, client fields, and console/message log.
+`drive.rs` (generated Cargo package over `rust/server` and
+`rust/netcode`, never the binder) reads the stream, settles
+each request as the host does (`begin_download`,
+`download_open_step`, the fake open, `settle_download_open`,
+one `write_download_block` at time 5000 with a read that
+fills 7s and never ends), prints the `beginning` line as
+the host prints it, decodes the composed message with the
+netcode reader (skipping the wrapper's leading long and
+trailing `svc_EOF`), and prints the same lines.
+`faults.c` and `stub.c` are deleted; the faults are input
+and print spoils in `drive.rs`, and its stand-in mode
+(domain never called, ret 0, name left, zeroes, no log) is
+the do-nothing answer.
+
+**Harness corrections, recorded.** The two driver defines
+the arbiter allowed correcting in this commit:
+`svc_download` 7 -> 6 and `MAX_DOWNLOAD_WINDOW` 8 -> 48
+(the fake read never ends, so the window stops the
+read-ahead and the printed count/current block depend on
+it). Two more, found by the re-root and recorded in the
+README: the `MSG_WriteString` stand-in logged the raw
+string where the real one portable-izes on the wire, so it
+now logs the portable form the composed message carries;
+and the generator's referenced-list buffers (4096) overflow
+on the past-the-token-limit shape (~4200 bytes), tolerated
+by the emcc build and a segfault natively, so both are
+8192 with the generated cases unchanged. One header field
+is modeled in `drive.rs`: the reference assigns the open's
+return to `downloadSize`, leaving `size=-1` for a missing
+file where the domain seat keeps 0; the drive prints -1.
+
+**Faults 8 -> 10, volume unchanged.** Main run 6000 cases,
+faults and stand-in 1500, as before. The eight binder fault
+classes map to policy/print spoils (switch ignored, Team
+Arena downloadable, pak8 downloadable, UDP limit ignored,
+list ignored, wrong advice, Team Arena worded as id,
+console suffix cut to 7 bytes; README carries the table);
+two new print spoils (refusal size printed 0, beginning
+line lost) take the count to 10.
+
+**Evidence.** `python3 harness/checks/download-requests/
+check.py --negative-test`: 6000 requests (193 served, 5807
+refused), 0 differences; domain that does nothing caught;
+faults 10 of 10 caught; PASS. Seams 56, unchanged.
+
+**Next:** M3.6 scaffold (snapshots/frame), per
+campaign-state.

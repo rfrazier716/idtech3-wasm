@@ -6,8 +6,9 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.5 scaffold on the M3.4 amendment `ca32b83`;
-  M3.4 complete, two fill commits on scaffold `cfe49e5`).
+  `git log -1` (M3.5 complete: fill, the `[M3.4][amend]`
+  voice packet path, and the two `[gate]` re-roots, on
+  scaffold `bcb034a`).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
@@ -35,7 +36,7 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   orchestration in `server_host/mod.rs`
   (`connect_client`/`drop_client`/`enter_world`/`update_userinfo`,
   effects performed in C's order, console lines returned in
-  `SeatOutcome`). Remaining `todo!()` bodies name M3.5/M3.6/M3.7/
+  `SeatOutcome`). Remaining `todo!()` bodies name M3.6/M3.7/
   M3.10 (and `send_queued`, M3.4/M3.11). M3.3 filled: `rust/server/src/world.rs` (guest entity
   view over the guest slice, `Server` world methods composing
   `sectors`/`link`/`clip`/`vantage`, 9 acceptance tests
@@ -50,40 +51,43 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   host intake in `server_host/mod.rs`
   (`packet_event`/`execute_client_message`/
   `execute_client_command`/`send_client_gamestate`/
-  `transmit_message`/`transmit_next_fragment`/`ask_authority`;
-  `execute_ucmd` stays `todo!()` naming M3.5). Every transmit
+  `transmit_message`/`transmit_next_fragment`/`ask_authority`).
+  Every transmit
   goes through the M3.4 wrapper (`prepare_transmit`/
   `next_transmit`): the outgoing-sequence mirror is exact
-  only under that rule, and M3.5 downloads and M3.6
-  snapshots must not bypass it. Every OOB send goes through
+  only under that rule, and M3.6 snapshots must not bypass
+  it (M3.5 downloads transmit through it). Every OOB send goes through
   `send_oob` framing. The M3.4 scaffold defect is closed
   by amendment `ca32b83`: `ask_authority` takes `from: Peer`
   and the fallback `challengeResponse` send lives inside it.
-  M3.5 scaffold: `rust/server/src/ucmds.rs` (ucmd steps,
-  download open/write steps, all `todo!()`), full
-  `SeatDownload`/`SeatPurity`/`SeatVoice` state in
-  `server.rs`, host `execute_ucmd` dispatch and
-  `send_download_message(s)` stubbed, 18 ignored acceptance
-  tests. Gate re-root design with fault tables is in the
-  M3.5 progress entry (pure-clients 6 -> 8 faults,
-  download-requests 8 -> 10, case volume unchanged,
-  expires 2027-01-22 per plan §2.2).
+  M3.5 filled: `rust/server/src/ucmds.rs` (purity settling,
+  download begin/next/stop/done, the open/write round, the
+  `voip` command) and host `execute_ucmd` plus
+  `send_download_message(s)` in `server_host/mod.rs`;
+  `SeatEffect::SnapshotNow` is a named host no-op until the
+  M3.6 snapshot body. `voip` is live in this build
+  (`USE_VOIP` defaults on), so the voice packet path landed
+  as an `[M3.4][amend]` commit: speex skipped, opus relayed
+  to recipient seat queues (`SeatVoice::queue`), and
+  `Server::write_voice` composes queued packets into a
+  snapshot message for M3.6 to call. `pure-clients` (6 -> 8
+  faults) and `download-requests` (8 -> 10) are re-rooted
+  crates-native in `[gate]` commits, case volume unchanged
+  (6000, 1500 under faults), expires 2027-01-22.
 - Open design finding (M3.1b): `Engine::fs_write` has no
   open-for-write service in the architecture list; where a write
   handle comes from is undecided until M3.7/M3.9b. Also
   `send_queued`'s engine ask (packet-delay queue ownership) is
   M3.4/M3.11.
-- Next: **M3.5 fill** [E] client commands after arbiter
-  approval of the scaffold: fill `ucmds.rs` and the host
-  stubs, re-root `pure-clients` and `download-requests` in
-  `[gate]` commits per the fault tables in the progress
-  entry. Downloads transmit through the M3.4 wrapper, never
-  around it. Open findings from the scaffold: `voip` is
-  live in this build (`USE_VOIP` defined), so the voice
-  packet path (`SV_UserVoip`) is unowned and M3.4 intake
-  treats its bytes as bad; `FS_FileIsInPAK` has no engine
-  service, so `purity_game` arrives in the facts;
-  `Engine::fs_read` cannot report a negative count.
+- Next: **M3.6 scaffold** snapshots/frame. The snapshot
+  body owns `SeatEffect::SnapshotNow` and calls
+  `Server::write_voice`; snapshots transmit through the
+  M3.4 wrapper, never around it. Open findings carried
+  from M3.5: `FS_FileIsInPAK` has no engine service, so
+  `purity_game` arrives in the facts until the FS surface
+  grows; `Engine::fs_read` cannot report a negative count,
+  so the domain's negative-read path is unreachable from
+  the host today.
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 remaining traps, M3.9a/b operator commands, M3.10 spawn [F],

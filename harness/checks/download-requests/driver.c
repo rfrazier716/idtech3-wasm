@@ -1,12 +1,15 @@
 /*
- * Download requests: what a server does when a client asks for a file
- * (SV_WriteDownloadToClient, the first call of a download). Built once around the
- * reference body (the IDT3_C_DOWNLOADS body of sv_client.c) and once around the
- * product's, which asks rust/server through idt3_rs_sv_download_judge and
- * idt3_rs_sv_download_words. check.py extracts both bodies; IMPL names the one to
- * include. Every printed line has to be equal.
+ * Download requests: the first SV_WriteDownloadToClient call for a name a
+ * client asked for. Built around the reference body (the IDT3_C_DOWNLOADS
+ * body of sv_client.c, extracted by check.py; IMPL names the file to
+ * include), with stand-ins for the filesystem (a name containing "exists"
+ * is a 3000-byte file that reads forever), the message writers and the
+ * console. It generates the cases, writes each one to the stream the Rust
+ * arm (drive.rs, over rust/server's download round) reads, and prints the
+ * return, the client fields it leaves and every console/message call.
+ * Every printed line has to be equal.
  *
- * usage: driver FAULT CASES
+ * usage: driver STREAM CASES
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +24,7 @@ typedef struct { int unused; } msg_t;
 #define MAX_STRING_CHARS 1024
 #define MAX_STRING_TOKENS 1024
 #define BIG_INFO_STRING 8192
-#define MAX_DOWNLOAD_WINDOW 8
+#define MAX_DOWNLOAD_WINDOW 48
 #define MAX_DOWNLOAD_BLKSIZE 1024
 #define BASEGAME "baseq3"
 #define BASETA "missionpack"
@@ -29,7 +32,7 @@ typedef struct { int unused; } msg_t;
 #define NUM_TA_PAKS 4
 #define DLF_ENABLE 1
 #define DLF_NO_UDP 4
-#define svc_download 7
+#define svc_download 6
 
 typedef struct {
 	char name[32];
@@ -46,8 +49,7 @@ static client_t clients[4];
 static struct { int time; client_t *clients; } svs = { 0, clients };
 static struct { int integer; } allowCvar, pureCvar, *sv_allowDownload = &allowCvar, *sv_pure = &pureCvar;
 
-int hostFault;
-static char referenced[4096];
+static char referenced[8192];
 static char log_[16384];
 static int cmd_argc;
 static char *cmd_argv[MAX_STRING_TOKENS];
@@ -73,7 +75,16 @@ static void Com_DPrintf( const char *fmt, ... ) { }
 static void MSG_WriteByte( void *m, int v ) { logf_( "byte %d\n", v ); }
 static void MSG_WriteShort( void *m, int v ) { logf_( "short %d\n", v ); }
 static void MSG_WriteLong( void *m, int v ) { logf_( "long %d\n", v ); }
-static void MSG_WriteString( void *m, const char *s ) { logf_( "string[%s]\n", s ); }
+static void MSG_WriteString( void *m, const char *s ) {
+	/* MSG_WriteString portable-izes on the wire (bytes above 127 and '%'
+	 * become '.'); the log shows what the wire carries. */
+	char buf[4096];
+	size_t i;
+	for ( i = 0; s[i] && i < sizeof( buf ) - 1; i++ )
+		buf[i] = (unsigned char)s[i] > 127 || s[i] == '%' ? '.' : s[i];
+	buf[i] = 0;
+	logf_( "string[%s]\n", buf );
+}
 static void MSG_WriteData( void *m, const void *d, int n ) { logf_( "data %d\n", n ); }
 static void *Z_Malloc( int n ) { return calloc( 1, n ); }
 static const char *FS_ReferencedPakNames( void ) { return referenced; }
@@ -181,7 +192,7 @@ static void make_case( char *name, size_t size ) {
 	static const char *stems[] = { "pak0", "pak3", "pak8", "pak9", "pak4", "PAK1", "map-exists", "mapfoo", "exists", "x/y" };
 	static const char *exts[] = { ".pk3", ".pk3", ".pk3", ".PK3", ".Pk3", ".zip", "", ".pk3.txt", "." };
 	static const char *seps[] = { " ", "  ", "\n", " /* c */ ", " /*c*/", "\t" };
-	char list[4096] = "", tokens[8][128];
+	char list[8192] = "", tokens[8][128];
 	int count = (int)( next32() % 8 ), i;
 
 	for ( i = 0; i < count; i++ ) {
@@ -208,10 +219,18 @@ static void make_case( char *name, size_t size ) {
 	if ( chance( 10 ) ) strcat( name, "\xe9" );
 }
 
+static void put_hex( FILE *stream, const char *text ) {
+	if ( !*text ) {
+		fputs( "-", stream );
+		return;
+	}
+	for ( ; *text; text++ ) fprintf( stream, "%02x", (unsigned char)*text );
+}
+
 int main( int argc, char **argv ) {
 	int cases, i;
+	FILE *stream = fopen( argv[1], "w" );
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 	cases = argc > 2 ? atoi( argv[2] ) : 2000;
 	for ( i = 0; i < cases; i++ ) {
 		client_t *cl = &clients[1];
@@ -226,6 +245,11 @@ int main( int argc, char **argv ) {
 		sv_allowDownload->integer = flags[next32() % 12];
 		sv_pure->integer = chance( 50 );
 		svs.time = 5000;
+		fprintf( stream, "case %d %d ", sv_allowDownload->integer, sv_pure->integer );
+		put_hex( stream, name );
+		fputc( ' ', stream );
+		put_hex( stream, referenced );
+		fputc( '\n', stream );
 		opened = closed = 0;
 		log_[0] = 0;
 		ret = SV_WriteDownloadToClient( cl, NULL );
@@ -233,6 +257,7 @@ int main( int argc, char **argv ) {
 			name, sv_allowDownload->integer, sv_pure->integer, ret, cl->downloadName, cl->download,
 			cl->downloadSize, cl->downloadCount, opened, closed, cl->downloadCurrentBlock, cl->downloadEOF, log_ );
 	}
+	fclose( stream );
 	printf( "done\n" );
 	return 0;
 }
