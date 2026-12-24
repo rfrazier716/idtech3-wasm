@@ -20,10 +20,10 @@ IDT3_PRODUCT_BUILD=1 binder/build.sh build/rust
 # Scoped emcc/em++: cmake 4.2.3 fails compiler detection via emcmake alone,
 # and a global CC=emcc would poison host tools (lburg). After a failed
 # configure, rm -rf build before retrying.
-# idtech3-wasm: IDT3_RUST_SERVER=1 builds the Rust server host (M3.11 flip).
-RUST_SERVER_FLAG=OFF
-if [ "${IDT3_RUST_SERVER:-0}" = "1" ]; then
-    RUST_SERVER_FLAG=ON
+# idtech3-wasm: Rust server host default since M3.12; IDT3_RUST_SERVER=0 builds C server.
+RUST_SERVER_FLAG=ON
+if [ "${IDT3_RUST_SERVER:-1}" = "0" ]; then
+    RUST_SERVER_FLAG=OFF
 fi
 emcmake cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER=emcc -DCMAKE_CXX_COMPILER=em++ \

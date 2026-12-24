@@ -51,6 +51,10 @@ impl<'a> GuestMemory<'a> {
     /// Trap dispatch's world view (`server::GuestEntities`)
     /// borrows the guest this way; offsets into it are already
     /// masked, as `VMA` masks a guest pointer.
+    pub fn host_data(&self) -> &[u8] {
+        &self.bytes[..self.mask as usize + 1]
+    }
+
     pub fn host_data_mut(&mut self) -> &mut [u8] {
         let size = self.host_size() as usize;
         &mut self.bytes[..size]

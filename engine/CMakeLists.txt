@@ -26,7 +26,7 @@ option(IDT3_C_RENDERER "Build the C renderergl2 (comparison baseline only)" OFF)
 # server; ON drops the nine C server files and the Rust host serves
 # behind sv_rust.c's SV_* wrappers. Both servers link behind the flag
 # (plan D6); seams are true in both builds.
-option(IDT3_RUST_SERVER "Build the Rust server host (flip, M3.11)" OFF)
+option(IDT3_RUST_SERVER "Build the Rust server host (flip M3.11, default on M3.12)" ON)
 
 option(USE_RENDERER_DLOPEN "Dynamically load the renderer(s)" ON)
 option(USE_OPENAL "OpenAL audio" ON)

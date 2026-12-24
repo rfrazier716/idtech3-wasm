@@ -658,6 +658,7 @@ fn dry_run_six_hundred_frames() {
         fps: 20,
         fps_value: 20.0,
         dedicated: true,
+        bot_enable: true,
         timeout_secs: 200,
         zombie_secs: 2,
         serverinfo: None,

@@ -358,6 +358,13 @@ impl GuestAccess for qvm::GuestMemory<'_> {
     fn data_mut(&mut self) -> &mut [u8] {
         self.host_data_mut()
     }
+
+    fn data(&self) -> &[u8] {
+        // Without this the trait default empty slice gave
+        // the harness observer mask 0 and move lines never
+        // emitted (M3.12 corpus coverage).
+        self.host_data()
+    }
 }
 
 /// The host side of a game call: traps arrive here while the game

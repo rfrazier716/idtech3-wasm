@@ -71,7 +71,7 @@ const SVF_NOTSINGLECLIENT: i32 = 0x0000_0800;
 
 /// The baseline an entity with no recorded one deltas
 /// against: the null state, as a fresh `svEntity_t` holds.
-const NO_BASELINE: abi::EntityState = [abi::Word::from_u32(0); 52];
+pub(crate) const NO_BASELINE: abi::EntityState = [abi::Word::from_u32(0); 52];
 
 fn console(developer: bool, text: Vec<u8>) -> SeatEffect {
     SeatEffect::Console(Line { developer, text })
@@ -321,6 +321,11 @@ pub struct FrameFacts<'a> {
     /// `com_dedicated != 0`: decides which side of the tick
     /// loop the bot frame runs on, and at what time.
     pub dedicated: bool,
+    /// bot_enable != 0: SV_BotFrame returns at once
+    /// without it (sv_bot.c:435); running the bot frame
+    /// against an unsetup botlib printed BotStartFrame
+    /// errors every frame in scenes (M3.12).
+    pub bot_enable: bool,
     /// `sv_timeout` and `sv_zombietime`, seconds.
     pub timeout_secs: i32,
     pub zombie_secs: i32,
@@ -398,6 +403,17 @@ impl Server {
         self.entity_ring.states =
             alloc::vec![NO_BASELINE; max_clients * frames * MAX_SNAPSHOT_ENTITIES];
         self.entity_ring.stored = 0;
+        // Retained per-seat frames name spans into the old
+        // ring; with the counter reset, report::Ring::still_holds
+        // would judge a stale span held and delta the new
+        // map against the old one (M3.12 scenes crash:
+        // ET_ITEM with a brush modelindex). Invalidate every
+        // seat basis at spawn; first snapshot is un-deltaed.
+        for slot in self.seats_mut() {
+            slot.snapshot.ring = crate::server::SnapshotRing::new();
+            slot.snapshot.delta_message = -1;
+            slot.snapshot.message_acknowledge = -1;
+        }
     }
 
     /// Builds one seat's snapshot into its retained frame
@@ -964,7 +980,7 @@ impl Server {
         // (sv_main.c:1448); a dedicated server runs it after
         // ping calculation, at map time, and only when the
         // frame ticks.
-        let listen_bot_at = if facts.dedicated {
+        let listen_bot_at = if facts.dedicated || !facts.bot_enable {
             None
         } else {
             Some(self.clocks.map_time.wrapping_add(self.clocks.residual))
@@ -1011,8 +1027,10 @@ impl Server {
         }
         let run = schedule::spend(self.clocks.residual, tick_ms);
         self.clocks.residual = run.banked;
-        let bot_frame_at = if facts.dedicated {
+        let bot_frame_at = if facts.dedicated && facts.bot_enable {
             Some(self.clocks.map_time)
+        } else if facts.dedicated {
+            None
         } else {
             listen_bot_at
         };
@@ -1245,6 +1263,7 @@ mod tests {
             fps: 20,
             fps_value: 20.0,
             dedicated: true,
+            bot_enable: true,
             timeout_secs: 200,
             zombie_secs: 2,
             serverinfo: None,

@@ -599,7 +599,6 @@ mod tests {
                 "cm-load",
                 "observer",
                 "hunk-mark",
-                "run-command",
             ]
         );
         // Checksum feed: ((3 << 16) ^ 5) ^ 1337.
@@ -609,18 +608,12 @@ mod tests {
         assert!(requests.contains(&EngineRequest::CmLoadMap {
             map: b"aggressor".to_vec(),
         }));
-        // Ordered spawn writes sv_cheats after, in the
-        // final command text; banner closed the spawn.
-        let Step::Request(EngineRequest::RunCommand { command, .. }) = &final_outcome.step else {
-            panic!(
-                "final outcome is the cvar RunCommand: {:?}",
-                final_outcome.step
-            );
-        };
-        let text = String::from_utf8_lossy(command);
-        assert!(text.contains("set sv_cheats 1\n"), "{text}");
-        assert!(text.contains("set sv_mapChecksum -412133527\n"), "{text}");
-        assert!(text.contains("set sv_serverid 4242\n"), "{text}");
+        // Cvar writes settle in the shared console; no
+        // RunCommand replays them (M3.12 scenes loop).
+        assert_eq!(final_outcome.step, Step::Done);
+        assert_eq!(host.console().cvars.integer(b"sv_cheats"), 1);
+        assert_eq!(host.console().cvars.integer(b"sv_mapChecksum"), -412133527);
+        assert_eq!(host.console().cvars.integer(b"sv_serverid"), 4242);
         assert!(
             final_outcome
                 .console
@@ -713,7 +706,7 @@ mod tests {
                 _ => "other",
             })
             .collect();
-        assert_eq!(kinds, vec!["leave", "master", "disconnect", "run-command"]);
+        assert_eq!(kinds, vec!["leave", "master", "disconnect"]);
         // Final message twice: the human seat's reliable
         // sequence advanced by print+disconnect per round.
         // Seats are freed and the array emptied by clear.

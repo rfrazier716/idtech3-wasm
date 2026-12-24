@@ -9,11 +9,17 @@ use crate::{Reader, Writer};
 
 /// Key material from the last server command both sides know.
 ///
+/// Only the first 32 bytes count (MSG_HashKey maxlen at both
+/// call sites, cl_input.c:870 and sv_client.c:2240); hashing the
+/// whole command made every changed usercmd field decode as
+/// garbage once the acknowledged command ran long (M3.12 corpus).
 /// Characters that the format replaces in transit count as their replacement.
 pub fn text_key(text: &[u8]) -> i32 {
-    let sum = (119..).zip(text).fold(0i32, |sum, (factor, &byte)| {
-        sum.wrapping_add(i32::from(portable(byte)).wrapping_mul(factor))
-    });
+    let sum = (119..)
+        .zip(&text[..text.len().min(32)])
+        .fold(0i32, |sum, (factor, &byte)| {
+            sum.wrapping_add(i32::from(portable(byte)).wrapping_mul(factor))
+        });
     sum ^ (sum >> 10) ^ (sum >> 20)
 }
 
@@ -85,5 +91,18 @@ pub fn read(input: &mut Reader, key: i32, from: &UserCmd) -> UserCmd {
         up: movement(value(from.up.into(), 8)),
         buttons: value(from.buttons, 16),
         weapon: value(from.weapon.into(), 8) as u8,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::text_key;
+
+    #[test]
+    fn text_key_counts_only_the_first_32_bytes() {
+        let long = b"cs 0 serverinfo a very long command text here";
+        assert!(long.len() > 32);
+        assert_eq!(text_key(long), text_key(&long[..32]));
+        assert_ne!(text_key(long), text_key(&long[..31]));
     }
 }

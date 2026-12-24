@@ -122,6 +122,9 @@ impl Server {
     /// entity the domain has no slot for is skipped
     /// rather than grown into, as spawn sizes both.
     pub fn create_baselines(&mut self, guest: &mut GuestEntities<'_>) {
+        for entity in self.entities_mut() {
+            entity.baseline = crate::frame::NO_BASELINE;
+        }
         let count = guest.count().min(self.entities().len());
         for number in 1..count {
             if !guest.entity(number).linked() {

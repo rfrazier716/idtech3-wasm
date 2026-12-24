@@ -364,6 +364,12 @@ pub struct Dispatch<'a, E: Engine> {
     pub scratch: &'a mut Scratch,
     pub facts: &'a TrapFacts,
     pub console_lines: &'a mut Vec<Vec<u8>>,
+    /// Commands G_SEND_CONSOLE_COMMAND asked to execute
+    /// (Cbuf_ExecuteText, sv_game.c:332); the host flushes
+    /// them as a RunCommand request after the entry, since
+    /// no Rust frame may live while they run. Printing them
+    /// instead left vstr nextmap unexecuted (M3.12 lifecycle).
+    pub console_commands: &'a mut Vec<Vec<u8>>,
     pub pending: &'a mut Option<PendingTrap>,
     /// Whether to record dispatched traps; see the host's
     /// `record_traps`.
@@ -1505,14 +1511,15 @@ impl<E: Engine> Dispatch<'_, E> {
             }
 
             G_SEND_CONSOLE_COMMAND => {
-                // Cbuf_ExecuteText (sv_game.c:332): the text
-                // joins the trap console for the caller to
-                // execute after the call; dispatch has no
-                // command buffer of its own until M3.9.
-                // Recorded divergence: C executes at once,
-                // inside the trap.
+                // Cbuf_ExecuteText (sv_game.c:332): queued
+                // for the host to execute after the entry
+                // (see Dispatch::console_commands). C
+                // executes at once inside the trap; the
+                // one-entry delay is recorded.
                 let text = self.string_arg(trap, 2, guest);
-                self.line(text);
+                if !text.is_empty() {
+                    self.console_commands.push(text);
+                }
                 answer(0)
             }
             G_GET_SERVERINFO => {
@@ -2240,6 +2247,7 @@ mod tests {
         scratch: Scratch,
         facts: TrapFacts,
         lines: Vec<Vec<u8>>,
+        commands: Vec<Vec<u8>>,
         pending: Option<PendingTrap>,
         guest: GuestBytes,
     }
@@ -2265,6 +2273,7 @@ mod tests {
                     ..TrapFacts::default()
                 },
                 lines: Vec::new(),
+                commands: Vec::new(),
                 pending: None,
                 guest: GuestBytes::new(1 << 16),
             }
@@ -2283,6 +2292,7 @@ mod tests {
                 scratch: &mut self.scratch,
                 facts: &self.facts,
                 console_lines: &mut self.lines,
+                console_commands: &mut self.commands,
                 pending: &mut self.pending,
                 record_traps: true,
                 queue: Vec::new(),
@@ -2309,6 +2319,7 @@ mod tests {
                 scratch: &mut self.scratch,
                 facts: &self.facts,
                 console_lines: &mut self.lines,
+                console_commands: &mut self.commands,
                 pending: &mut self.pending,
                 record_traps: true,
                 queue: Vec::new(),
@@ -2688,6 +2699,7 @@ mod tests {
             scratch: &mut fx.scratch,
             facts: &fx.facts,
             console_lines: &mut fx.lines,
+            console_commands: &mut fx.commands,
             pending: &mut fx.pending,
             record_traps: true,
             queue: Vec::new(),
@@ -2907,11 +2919,11 @@ mod tests {
         fx.guest.set_vec3(1100, [1.5, -1.5, 2.4]);
         fx.run(Trap::new(number::G_SNAPVECTOR, &[1100])).unwrap();
         assert_eq!(fx.guest.vec3(1100), [2.0, -2.0, 2.0]);
-        // Send console command joins the trap console.
+        // Send console command queues for execution.
         fx.put(1200, b"map_restart 0");
         fx.run(Trap::new(number::G_SEND_CONSOLE_COMMAND, &[0, 1200]))
             .unwrap();
-        assert_eq!(fx.lines.last().unwrap(), b"map_restart 0");
+        assert_eq!(fx.commands.last().unwrap(), b"map_restart 0");
         // Debug polygon through the engine service.
         assert_eq!(
             fx.run(Trap::new(number::G_DEBUG_POLYGON_CREATE, &[1, 0, 1300]))

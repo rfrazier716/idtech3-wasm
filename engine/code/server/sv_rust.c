@@ -549,6 +549,7 @@ static void MasterShutdown( void ) {
  * Answers the final value (IDT3_STEP_VALUE) or 0.
  */
 static int Settle( idt3_sv_answer_t *answer ) {
+	int spawned = 0;
 	for ( ;; ) {
 		char text[MAX_STRING_CHARS];
 		idt3_sv_resume_t resume;
@@ -556,6 +557,19 @@ static int Settle( idt3_sv_answer_t *answer ) {
 
 		PrintLines( answer );
 		if ( answer->step == IDT3_STEP_DONE ) {
+			if ( spawned ) {
+				/* SV_SpawnServer clears these
+				 * (sv_init.c:350, :616); without it
+				 * map_restart always reads changed
+				 * and respawns instead of restarting
+				 * in place (M3.12 lifecycle). */
+				if ( sv_maxclients ) {
+					sv_maxclients->modified = qfalse;
+				}
+				if ( sv_gametype ) {
+					sv_gametype->modified = qfalse;
+				}
+			}
 			return 0;
 		}
 		if ( answer->step == IDT3_STEP_VALUE ) {
@@ -619,6 +633,7 @@ static int Settle( idt3_sv_answer_t *answer ) {
 			resume.facts = &facts;
 			break;
 		case IDT3_REQ_SPAWN:
+			spawned = 1;
 			resume.kind = 3;
 			resume.text = text;
 			resume.number = answer->number;

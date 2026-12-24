@@ -47,7 +47,6 @@ pub use qvm_game::QvmGame;
 pub use traps::{LocatedData, PendingTrap, TrapFacts, TrapOwner, classify};
 
 /// How a seat operation settled at the host: the seat it concerned
-/// (when one was chosen), the step for the shim (a fatal local
 /// connect comes back as `RaiseFatal`), and the console lines the
 /// operation printed, in order. Send and outbox effects are
 /// performed by the host as they arise, interleaved with game calls
@@ -108,7 +107,6 @@ pub struct PacketFacts<'a> {
     pub snapshot: SnapshotFacts<'a>,
 }
 
-/// How one datagram settled at the host: the step for the shim
 /// (an rcon command comes back as `RunCommand`, an oversize
 /// transmit as `RaiseDrop`) and the console lines it printed,
 /// in order, lobby lines first as C prints them.
@@ -120,7 +118,6 @@ pub struct PacketOutcome {
 
 /// How one round of download messages settled
 /// (`SV_SendDownloadMessages`): blocks sent, console lines in
-/// seat order, and the step for the shim.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DownloadOutcome {
     pub sent: usize,
@@ -128,7 +125,6 @@ pub struct DownloadOutcome {
     pub step: Step,
 }
 
-/// How one frame settled: the step for the shim (a hold or
 /// killserver comes back as its request), the console lines
 /// it printed in order, and how many game ticks ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,7 +171,6 @@ pub enum Redirect {
 
 /// A C operation that may raise, or that re-enters the server at the
 /// top level. The state machine returns it as a request and no Rust
-/// frame is live while the shim performs it; the shim then calls
 /// [`ServerHost::resume`] with the result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineRequest {
@@ -199,14 +194,12 @@ pub enum EngineRequest {
     /// `Hunk_SetMark` at the end of spawn
     /// (sv_init.c:727). M3.10 scaffold addition.
     HunkSetMark,
-    /// Harness observer setup, shim-side during spawn:
     /// ledger open may raise `ERR_FATAL`
     /// (sv_harness.c:108), net schedule likewise
     /// (sv_net_harness.c:76). M3.10 scaffold addition;
     /// per-tick observer calls stay services.
     ObserverSetup,
     /// `NET_JoinMulticast6` at startup (sv_init.c:400):
-    /// socket work the shim performs; it only prints on
     /// failure, but it is not an engine service, so it
     /// rides a request like its leave twin. M3.10 fill
     /// amendment: the scaffold table omitted it.
@@ -216,7 +209,6 @@ pub enum EngineRequest {
     LeaveMulticast,
     /// `SV_MasterShutdown` (sv_init.c:878): heartbeat
     /// to masters with the down state; resolution and
-    /// sends are the shim's, as heartbeat's are.
     /// M3.10 scaffold addition.
     MasterShutdown,
     /// `CL_Disconnect(qfalse)` at shutdown end
@@ -356,7 +348,6 @@ pub struct OperatorHostFacts<'a> {
 }
 
 /// How one operator command settled at the host: the step
-/// for the shim (`killserver` comes back as
 /// `EngineRequest::Shutdown`) and the console lines it
 /// printed, in order, overflow-drop lines interleaved
 /// where their post arose.
@@ -366,7 +357,6 @@ pub struct OperatorHostOutcome {
     pub console: Vec<Line>,
 }
 
-/// What the shim supplies for one datagram that the host
 /// cannot read from its console or spawn state (M3.11
 /// entry wrappers): the sender's spelling and
 /// classification (E7), the authorize resolution and its
@@ -392,8 +382,6 @@ pub struct PacketExternal {
     pub mission_paks: Option<(&'static [u8], usize)>,
 }
 
-/// The authorize state the shim resolved for one packet:
-/// resolution and its cache stay shim-side
 /// (`svs.authorizeAddress`); the game directory and
 /// strictness text are console reads the wrapper makes.
 #[derive(Clone, Copy, Debug)]
@@ -402,8 +390,6 @@ pub struct AuthorizeExternal {
     pub server: Option<Peer>,
 }
 
-/// What the shim supplies for one frame: resolved masters
-/// in `sv_master` order (resolution and cache shim-side),
 /// the heartbeat text the caller chose, and the info
 /// strings when their modified flags are set (the wrapper
 /// clears the flags after the frame, as C clears
@@ -419,9 +405,7 @@ pub struct FrameExternal {
     pub systeminfo: Option<Vec<u8>>,
 }
 
-/// What the shim supplies for one operator command: the
 /// frame-clock comparison and the modified pair are C
-/// records the shim reads; scores and spelled addresses
 /// the wrapper reads from the guest and the seats.
 #[derive(Clone, Copy, Debug)]
 pub struct OperatorExternal {
@@ -431,14 +415,12 @@ pub struct OperatorExternal {
 }
 
 /// How far a host entry got: finished, or stopped at a request for
-/// the shim to perform. The shim loops on `Request` until `Done`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     Done,
     Request(EngineRequest),
 }
 
-/// What the shim reports back after performing an [`EngineRequest`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResumeResult {
     Completed,
@@ -507,6 +489,9 @@ pub struct ServerHost<E: Engine, G: Game> {
     /// Console lines traps printed during the last game
     /// call, in order, for the entry to return.
     trap_console: Vec<Vec<u8>>,
+    /// G_SEND_CONSOLE_COMMAND texts awaiting execution as
+    /// a RunCommand request (see Dispatch::console_commands).
+    trap_commands: Vec<Vec<u8>>,
     /// A trap suspended on a nested game call (M3.7).
     pending_trap: Option<traps::PendingTrap>,
     /// The lifecycle sequence in flight between
@@ -543,7 +528,6 @@ pub struct ServerHost<E: Engine, G: Game> {
     /// order, riding one `RunCommand` at completion
     /// (lifecycle.rs outcome contract). The host
     /// console already holds the values; the command
-    /// text is for the shim's console at the flip.
     pending_commands: Vec<u8>,
 }
 
@@ -564,6 +548,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             scratch: collision::Scratch::default(),
             trap_facts: traps::TrapFacts::default(),
             trap_console: Vec::new(),
+            trap_commands: Vec::new(),
             pending_trap: None,
             pending_sequence: None,
             spawn_facts: None,
@@ -867,6 +852,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             scratch,
             trap_facts,
             trap_console,
+            trap_commands,
             pending_trap,
             pending_sequence: _,
             spawn_facts: _,
@@ -894,6 +880,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             scratch,
             facts: trap_facts,
             console_lines: trap_console,
+            console_commands: trap_commands,
             pending: pending_trap,
             record_traps: *record_traps,
             queue: Vec::new(),
@@ -974,7 +961,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         });
                     }
                     // `Netchan_Setup` before the game sees
-                    // the seat (sv_client.c:685): the shim's
                     // per-seat channel is stamped here, before
                     // any transmit or process for the seat.
                     self.engine.netchan_setup(
@@ -1368,7 +1354,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
 
     /// `SV_SpawnServer` (sv_init.c:517): the stage
     /// sequence in lifecycle.rs, stopping at request
-    /// stages for the shim. The shim calls this after
     /// unwinding from an `EngineRequest::Spawn`.
     /// M3.10 scaffold signature; fill implements.
     pub fn spawn(
@@ -1435,7 +1420,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     }
 
     /// In-place `map_restart` (sv_ccmds.c:436): no
-    /// requests, one entry call. The shim calls this
     /// after unwinding from `EngineRequest::MapRestart`.
     /// M3.10 scaffold signature; fill implements.
     pub fn map_restart(&mut self, delay: i32, facts: &LifecycleFacts) -> LifecycleOutcome {
@@ -1514,7 +1498,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     }
 
     /// `SV_Shutdown(finalmsg)` (sv_init.c:863): the
-    /// stage sequence in lifecycle.rs. The shim calls
     /// this after unwinding from
     /// `EngineRequest::Shutdown`. M3.10 scaffold
     /// signature; fill implements.
@@ -1572,7 +1555,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // routing them through a `set` command request was
         // refused for `timescale` every frame (M3.11 live
         // defect). They settle in the shared console here, in
-        // C's order, and the shim's settle mirrors them. Only
         // `map_restart` still rides back as a command request.
         let mut commands: Vec<u8> = Vec::new();
         let plan = self.server.begin_frame(msec, facts);
@@ -1651,7 +1633,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             // tick, as the scaffold decided.
             // M3.10 scaffold: killserver is the shutdown
             // sequence plus clearing the cvar, in C's
-            // order (sv_main.c:1402-1405); the shim
             // re-enters through `shutdown` after unwind.
             FrameAction::KillServer => {
                 self.set_cvar_forced(b"sv_killserver", b"0", &mut console);
@@ -1735,6 +1716,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             payload.push(b'\n');
             for master in facts.heartbeat.masters {
                 self.send_oob(*master, &payload);
+            }
+        }
+        for text in core::mem::take(&mut self.trap_commands) {
+            commands.extend_from_slice(&text);
+            if text.last() != Some(&10) {
+                commands.push(10);
             }
         }
         Ok(FrameOutcome {
@@ -3312,7 +3299,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 })
             }
             // Engine commands and script reads are the
-            // shim's to perform; the line rides back whole.
             ConsoleOutcome::Foreign(_) | ConsoleOutcome::ReadScript { .. } => {
                 Ok(OperatorHostOutcome {
                     step: Step::Request(EngineRequest::RunCommand {
@@ -3351,31 +3337,20 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         console.extend(lines.into_iter().map(|line| line.text));
     }
 
-    /// One `Cvar_Set`: settled in the host console now
-    /// (later stages read it back), and queued as
-    /// command text for the shim's console at sequence
-    /// completion, in order.
+    /// One `Cvar_Set`: settled in the shared console now
+    /// (later stages read it back). No command text
+    /// rides to the shim: replaying writes as set
+    /// commands refused ROM cvars and latched-variable
+    /// restarts looped spawn in scenes (M3.12).
     fn cvar_set(&mut self, name: &[u8], value: &[u8], console: &mut Vec<Vec<u8>>) {
         self.console
             .cvars
             .set(name, Some(value), true, &mut self.console.out);
         self.drain_console_out(console);
-        self.pending_commands.extend_from_slice(b"set ");
-        self.pending_commands.extend_from_slice(name);
-        self.pending_commands.push(b' ');
-        if value.iter().any(|b| *b == b' ' || *b == b'"') {
-            self.pending_commands.push(b'"');
-            self.pending_commands.extend_from_slice(value);
-            self.pending_commands.push(b'"');
-        } else {
-            self.pending_commands.extend_from_slice(value);
-        }
-        self.pending_commands.push(b'\n');
     }
 
     /// Sequence completion: the queued cvar writes ride
     /// one `RunCommand`, as frame corrections do; the
-    /// sequence is already settled, so the shim does
     /// not resume after it.
     fn finish_outcome(&mut self, console: Vec<Vec<u8>>) -> LifecycleOutcome {
         let commands = core::mem::take(&mut self.pending_commands);
@@ -3457,7 +3432,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             let time = self.server.clocks().map_time;
             self.call_game(GameCall::RunFrame { time })?;
             self.drain_trap_lines(console);
-            if bot {
+            if bot && self.cvar_int(b"bot_enable") != 0 {
                 self.call_game(GameCall::BotAiStartFrame { time })?;
                 self.drain_trap_lines(console);
             }
@@ -3711,10 +3686,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
     }
 
-    /// Continues the pending sequence after the shim
     /// performed an [`EngineRequest`]; a result that
     /// does not match the pending stage, or a resume
-    /// with nothing pending, is `RaiseFatal` (shim
     /// bug), never a guess. M3.10 scaffold signature.
     pub fn resume(&mut self, result: ResumeResult) -> LifecycleOutcome {
         let mut console = Vec::new();
@@ -3746,7 +3719,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     );
                 }
                 if let ResumeResult::Failed(message) = &result {
-                    // The request raised shim-side (bad map
                     // at CM_LoadMap is ERR_DROP); the
                     // sequence ends where C's longjmp left
                     // it: old game shut down, seats as they
@@ -3885,7 +3857,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         }
                         self.entity_parse = (entity_string, 0);
                         // InitGame writes (sv_init.c:595-616),
-                        // then observer setup shim-side
                         // before the game loads.
                         self.cvar_set(b"mapname", &map, &mut console);
                         self.cvar_set(
@@ -4087,7 +4058,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
     }
 
-    // spawn state, externals from the shim. The binder
     // entries call these; the dry run keeps calling the
     // fact-taking entries directly.
 
@@ -4283,6 +4253,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             fps: self.cvar_int(b"sv_fps"),
             fps_value: self.console.cvars.value(b"sv_fps"),
             dedicated: ext.dedicated != 0,
+            bot_enable: self.cvar_int(b"bot_enable") != 0,
             timeout_secs: self.cvar_int(b"sv_timeout"),
             zombie_secs: self.cvar_int(b"sv_zombietime"),
             serverinfo: ext.serverinfo.as_deref(),
