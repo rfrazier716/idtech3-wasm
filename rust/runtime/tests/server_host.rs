@@ -1771,7 +1771,6 @@ fn dry_run_voice_packet_relays_and_speex_is_skipped() {
 // the console, and fallthrough to the game. Ignored until
 // the fill; assertions are the acceptance shape.
 #[test]
-#[ignore = "M3.9a fill"]
 fn operator_commands_register_and_dispatch() {
     let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
     host.register_operator_commands(true);
@@ -1796,7 +1795,6 @@ fn operator_commands_register_and_dispatch() {
 }
 
 #[test]
-#[ignore = "M3.9a fill"]
 fn operator_chat_names_register_only_when_dedicated() {
     let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
     host.register_operator_commands(false);
@@ -1812,7 +1810,6 @@ fn operator_chat_names_register_only_when_dedicated() {
 }
 
 #[test]
-#[ignore = "M3.9a fill"]
 fn unclaimed_lines_fall_through_to_the_game() {
     let game = FakeGame {
         script: vec![GameCall::ConsoleCommand],
@@ -1820,9 +1817,13 @@ fn unclaimed_lines_fall_through_to_the_game() {
     };
     let mut host = ServerHost::new(FakeEngine::default(), game);
     host.register_operator_commands(true);
-    // com_sv_running set through the console cvars by the fill
-    // test setup; the line is no operator command, so the
-    // game sees it exactly once.
+    // The server is running; the line is no operator
+    // command, so the game sees it exactly once.
+    let console = host.console_mut();
+    console
+        .cvars
+        .get(b"com_sv_running", b"1", 0, &mut console.out)
+        .expect("running cvar");
     let facts = OperatorHostFacts {
         scores: &[],
         addresses: &[],

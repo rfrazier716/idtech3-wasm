@@ -40,6 +40,36 @@ impl Tokens {
         self.starts.len()
     }
 
+    /// Words already split, as a caller that tokenized
+    /// elsewhere hands them over: each word is kept whole,
+    /// spaces and quotes included, cut at its first zero
+    /// byte, and the line is the words joined by single
+    /// spaces. At most [`MAX_WORDS`] words are kept, and
+    /// words past the storage room are cut.
+    pub fn from_words(words: &[&[u8]]) -> Self {
+        let mut tokens = Self::default();
+        let mut out = 0;
+        for word in words.iter().take(MAX_WORDS) {
+            let word = &word[..word.iter().position(|&c| c == 0).unwrap_or(word.len())];
+            if out >= STORAGE {
+                break;
+            }
+            tokens.starts.push(out);
+            let room = STORAGE - out - 1;
+            let kept = word.len().min(room);
+            tokens.storage[out..out + kept].copy_from_slice(&word[..kept]);
+            out += kept;
+            tokens.storage[out] = 0;
+            out += 1;
+            if !tokens.line.is_empty() {
+                tokens.line.push(b' ');
+            }
+            tokens.line.extend_from_slice(word);
+        }
+        tokens.line.truncate(LINE - 1);
+        tokens
+    }
+
     /// Word `n`, empty past the last.
     pub fn arg(&self, n: usize) -> &[u8] {
         match self.starts.get(n) {
@@ -218,5 +248,15 @@ mod tests {
     fn at_most_1024_words() {
         let line = b"x ".repeat(2000);
         assert_eq!(words(&line, false).len(), MAX_WORDS);
+    }
+
+    #[test]
+    fn words_handed_over_whole_stay_whole() {
+        let tokens = Tokens::from_words(&[b"say", b"\"hello all\"", b"x y"]);
+        assert_eq!(tokens.count(), 3);
+        assert_eq!(tokens.arg(1), b"\"hello all\"");
+        assert_eq!(tokens.args(), b"\"hello all\" x y");
+        assert_eq!(tokens.args_from(2), b"x y");
+        assert_eq!(tokens.line(), b"say \"hello all\" x y");
     }
 }

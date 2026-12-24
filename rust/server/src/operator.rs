@@ -56,12 +56,17 @@
 //!   (cut to `MAX_NAME_LENGTH - 1` bytes) before the plain
 //!   name match, and quotes the decoded name on a miss.
 
+use alloc::format;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use formats::words::Tokens;
 
+use crate::console::{self, Address};
 use crate::lobby::Line;
-use crate::server::Server;
+use crate::seats::{self, Named};
+use crate::server::{SeatState, Server};
+use crate::status::{self, Presence, Sitting};
 
 /// Plain values one operator command is judged with, read by
 /// the host from the runtime console and the guest. Never
@@ -131,7 +136,131 @@ pub enum PlayerLookup {
     Refused(Vec<Line>),
 }
 
+/// The commands this slice answers, lower-case; matching
+/// ignores ASCII case as the command list does.
+const COMMANDS: [&[u8]; 10] = [
+    b"heartbeat",
+    b"status",
+    b"serverinfo",
+    b"systeminfo",
+    b"dumpuser",
+    b"sectorlist",
+    b"killserver",
+    b"say",
+    b"tell",
+    b"sayto",
+];
+
+/// `MAX_CLIENTS`: lookup and sayto scans cap here, as the
+/// product arms' name tables do.
+const MAX_CLIENTS: usize = 64;
+
+/// `MAX_NAME_LENGTH - 1`: the decoded sayto name is cut here.
+const NAME_CUT: usize = 31;
+
+/// A composed server command longer than this is not sent
+/// at all (`SV_SendServerCommand`, sv_main.c:243).
+const COMMAND_LIMIT: usize = 1022;
+
+fn print(text: Vec<u8>) -> OperatorEffect {
+    OperatorEffect::Print(Line {
+        developer: false,
+        text,
+    })
+}
+
+fn outcome(effects: Vec<OperatorEffect>) -> Option<OperatorOutcome> {
+    Some(OperatorOutcome { effects })
+}
+
+fn not_running() -> Option<OperatorOutcome> {
+    outcome(vec![print(b"Server is not running.\n".to_vec())])
+}
+
+/// One info string listed as `Info_Print` lists it: the key
+/// padded to 20 columns, a space, then the value, or
+/// `MISSING VALUE` for a dangling last key (common.c:546).
+fn info_listing(info: &[u8], out: &mut Vec<u8>) {
+    for listed in netcode::info::listing(info) {
+        out.extend_from_slice(listed.key);
+        out.resize(out.len() + listed.pad + 1, b' ');
+        match listed.value {
+            Some(value) => out.extend_from_slice(value),
+            None => out.extend_from_slice(b"MISSING VALUE"),
+        }
+        out.push(b'\n');
+        if listed.value.is_none() {
+            break;
+        }
+    }
+}
+
+/// `Com_HexStrToInt` over the four bytes after a backslash
+/// (q_shared.c:702, read through a 5-byte buffer in
+/// `Com_FieldStringToPlayerName`, common.c:3903): `0x` and
+/// one or two hex digits, nothing else.
+fn hex_escape(rest: &[u8]) -> Option<u8> {
+    let hex = &rest[..rest.len().min(4)];
+    if hex.len() < 3 || hex[0] != b'0' || hex[1] != b'x' {
+        return None;
+    }
+    let mut value = 0u8;
+    for &digit in &hex[2..] {
+        let digit = match digit {
+            b'0'..=b'9' => digit - b'0',
+            b'a'..=b'f' => digit - b'a' + 10,
+            b'A'..=b'F' => digit - b'A' + 10,
+            _ => return None,
+        };
+        value = value * 16 + digit;
+    }
+    Some(value)
+}
+
+/// `Com_FieldStringToPlayerName`: `\0xXX` escapes decode to
+/// the byte they name, a backslash that opens no escape
+/// stays, and the result is cut to `MAX_NAME_LENGTH - 1`
+/// bytes. A decoded zero ends the name, as it ends the C
+/// string the match and the miss line read.
+fn decode_name(raw: &[u8]) -> Vec<u8> {
+    let mut name = Vec::new();
+    let mut rest = raw;
+    while !rest.is_empty() && name.len() < NAME_CUT {
+        if rest[0] == b'\\'
+            && let Some(byte) = hex_escape(&rest[1..])
+        {
+            if byte == 0 {
+                break;
+            }
+            name.push(byte);
+            // The escape is five bytes wide in the raw
+            // name however many digits it carried.
+            rest = &rest[rest.len().min(5)..];
+            continue;
+        }
+        name.push(rest[0]);
+        rest = &rest[1..];
+    }
+    name
+}
+
 impl Server {
+    /// Seats a command may scan: the seat limit, clamped to
+    /// the seats there are.
+    fn scan(&self, seat_limit: usize) -> usize {
+        seat_limit.min(self.seats().len())
+    }
+
+    /// Occupied seats' names under the lookup cap, `None`
+    /// for a free seat, as the decision modules ask.
+    fn seat_names(&self, seat_limit: usize) -> Vec<Option<&[u8]>> {
+        let scan = self.scan(seat_limit).min(MAX_CLIENTS);
+        self.seats()[..scan]
+            .iter()
+            .map(|seat| (seat.state != SeatState::Free).then_some(&seat.name[..]))
+            .collect()
+    }
+
     /// One operator command line, tokenized as the console
     /// tokenized it (`Cmd_Argv`/`Cmd_Args`/`Cmd_ArgsFrom`
     /// over [`Tokens`]). `None` when the name is not one of
@@ -146,8 +275,148 @@ impl Server {
         line: &Tokens,
         facts: &OperatorFacts<'_>,
     ) -> Option<OperatorOutcome> {
-        let _ = (line, facts);
-        todo!("M3.9a: operator commands I")
+        let name = line.arg(0);
+        let command = COMMANDS
+            .iter()
+            .find(|known| known.eq_ignore_ascii_case(name))?;
+        match *command {
+            b"heartbeat" => {
+                self.clocks_mut().next_heartbeat = -9_999_999;
+                outcome(Vec::new())
+            }
+            b"killserver" => outcome(vec![OperatorEffect::KillServer]),
+            b"sectorlist" => {
+                let mut text = Vec::new();
+                for sector in 0..64 {
+                    text.extend_from_slice(
+                        format!(
+                            "sector {sector}: {} entities\n",
+                            self.sectors().count(sector)
+                        )
+                        .as_bytes(),
+                    );
+                }
+                outcome(vec![print(text)])
+            }
+            _ if !facts.running => not_running(),
+            b"status" => {
+                let mut effects = Vec::new();
+                let mut head = Vec::new();
+                status::status_head(facts.map_name, &mut head);
+                effects.push(print(head));
+                for seat in 0..self.scan(facts.seat_limit) {
+                    let slot = &self.seats()[seat];
+                    if slot.state == SeatState::Free {
+                        continue;
+                    }
+                    let presence = match slot.state {
+                        SeatState::Connected => Presence::Connecting,
+                        SeatState::Zombie => Presence::Leaving,
+                        _ => Presence::Playing {
+                            ping: slot.timing.ping,
+                        },
+                    };
+                    let mut row = Vec::new();
+                    status::status_line(
+                        &Sitting {
+                            seat: seat as i32,
+                            score: facts.scores.get(seat).copied().unwrap_or(0),
+                            presence,
+                            name: &slot.name,
+                            address: facts.addresses.get(seat).copied().unwrap_or(&[]),
+                            rate: slot.settings.rate,
+                        },
+                        &mut row,
+                    );
+                    effects.push(print(row));
+                }
+                effects.push(print(b"\n".to_vec()));
+                outcome(effects)
+            }
+            b"serverinfo" | b"systeminfo" => {
+                let (heading, info): (&[u8], &[u8]) = if *command == b"serverinfo" {
+                    (b"Server info settings:\n", facts.serverinfo)
+                } else {
+                    (b"System info settings:\n", facts.systeminfo)
+                };
+                let mut text = heading.to_vec();
+                info_listing(info, &mut text);
+                outcome(vec![print(text)])
+            }
+            b"dumpuser" => {
+                if line.count() != 2 {
+                    return outcome(vec![print(b"Usage: dumpuser <userid>\n".to_vec())]);
+                }
+                match self.player_by_handle(Some(line.arg(1)), true, facts.seat_limit) {
+                    PlayerLookup::Refused(lines) => {
+                        outcome(lines.into_iter().map(OperatorEffect::Print).collect())
+                    }
+                    PlayerLookup::Seat(seat) => {
+                        let mut text = b"userinfo\n--------\n".to_vec();
+                        info_listing(&self.seats()[seat].userinfo.clone(), &mut text);
+                        outcome(vec![print(text)])
+                    }
+                }
+            }
+            b"say" => {
+                if line.count() < 2 {
+                    return outcome(Vec::new());
+                }
+                outcome(self.chat(Address::Everyone, None, &line.args()))
+            }
+            b"tell" => {
+                if line.count() < 3 {
+                    return outcome(vec![print(
+                        b"Usage: tell <client number> <text>\n".to_vec(),
+                    )]);
+                }
+                match self.player_by_number(Some(line.arg(1)), true, facts.seat_limit) {
+                    PlayerLookup::Refused(lines) => {
+                        outcome(lines.into_iter().map(OperatorEffect::Print).collect())
+                    }
+                    PlayerLookup::Seat(seat) => {
+                        outcome(self.chat(Address::Seat, Some(seat), &line.args_from(2)))
+                    }
+                }
+            }
+            b"sayto" => {
+                if line.count() < 3 {
+                    return outcome(vec![print(b"Usage: sayto <player name> <text>\n".to_vec())]);
+                }
+                let name = decode_name(line.arg(1));
+                match console::sayto_seat(&name, &self.seat_names(facts.seat_limit)) {
+                    None => {
+                        let mut text = b"No such player name: ".to_vec();
+                        text.extend_from_slice(&name);
+                        text.extend_from_slice(b".\n");
+                        outcome(vec![print(text)])
+                    }
+                    Some(seat) => {
+                        outcome(self.chat(Address::Named, Some(seat), &line.args_from(2)))
+                    }
+                }
+            }
+            _ => unreachable!("the table above is the match"),
+        }
+    }
+
+    /// The chat effects in C's order: the console line
+    /// printed, then `chat "<line>"` posted, unless the
+    /// composed command exceeds the send limit, which
+    /// refuses the post whole and never the print.
+    fn chat(&self, to: Address, seat: Option<usize>, words: &[u8]) -> Vec<OperatorEffect> {
+        let mut line = Vec::new();
+        console::console_line(to, words, &mut line);
+        let mut printed = line.clone();
+        printed.push(b'\n');
+        let mut effects = vec![print(printed)];
+        let mut command = b"chat \"".to_vec();
+        command.extend_from_slice(&line);
+        command.push(b'"');
+        if command.len() <= COMMAND_LIMIT {
+            effects.push(OperatorEffect::Post { seat, command });
+        }
+        effects
     }
 
     /// `SV_GetPlayerByHandle`: `handle` is `Cmd_Argv(1)`,
@@ -159,8 +428,27 @@ impl Server {
         running: bool,
         seat_limit: usize,
     ) -> PlayerLookup {
-        let _ = (handle, running, seat_limit);
-        todo!("M3.9a: operator commands I")
+        if !running {
+            return PlayerLookup::Refused(Vec::new());
+        }
+        let Some(handle) = handle else {
+            return PlayerLookup::Refused(vec![Line {
+                developer: false,
+                text: b"No player specified.\n".to_vec(),
+            }]);
+        };
+        match seats::by_handle(handle, &self.seat_names(seat_limit)) {
+            Some(seat) => PlayerLookup::Seat(seat),
+            None => {
+                let mut text = b"Player ".to_vec();
+                text.extend_from_slice(handle);
+                text.extend_from_slice(b" is not on the server\n");
+                PlayerLookup::Refused(vec![Line {
+                    developer: false,
+                    text,
+                }])
+            }
+        }
     }
 
     /// `SV_GetPlayerByNum`: `text` is `Cmd_Argv(1)`, `None`
@@ -172,8 +460,41 @@ impl Server {
         running: bool,
         seat_limit: usize,
     ) -> PlayerLookup {
-        let _ = (text, running, seat_limit);
-        todo!("M3.9a: operator commands I")
+        if !running {
+            return PlayerLookup::Refused(Vec::new());
+        }
+        let Some(text) = text else {
+            return PlayerLookup::Refused(vec![Line {
+                developer: false,
+                text: b"No player specified.\n".to_vec(),
+            }]);
+        };
+        let scan = self.scan(seat_limit).min(MAX_CLIENTS);
+        let occupied: Vec<bool> = self.seats()[..scan]
+            .iter()
+            .map(|seat| seat.state != SeatState::Free)
+            .collect();
+        let refused = |text: Vec<u8>| {
+            PlayerLookup::Refused(vec![Line {
+                developer: false,
+                text,
+            }])
+        };
+        match seats::by_number(text, &occupied) {
+            Named::Taken(seat) => PlayerLookup::Seat(seat),
+            Named::NotANumber => {
+                let mut line = b"Bad slot number: ".to_vec();
+                line.extend_from_slice(text);
+                line.push(b'\n');
+                refused(line)
+            }
+            Named::OutOfRange(number) => {
+                refused(format!("Bad client slot: {number}\n").into_bytes())
+            }
+            Named::Empty(number) => {
+                refused(format!("Client {number} is not active\n").into_bytes())
+            }
+        }
     }
 }
 
@@ -232,7 +553,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9a fill"]
     fn status_rows_for_seat_states() {
         let mut server = seated();
         let scores = [12, 0, -3, 0];
@@ -250,7 +570,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9a fill"]
     fn not_running_answers_before_usage() {
         let mut server = seated();
         let mut f = facts(&[], &[]);
@@ -281,7 +600,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9a fill"]
     fn lookup_refusal_lines() {
         let server = seated();
         assert_eq!(
@@ -327,7 +645,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9a fill"]
     fn dumpuser_and_info_listings() {
         let mut server = seated();
         let f = facts(&[], &[]);
@@ -335,8 +652,8 @@ mod tests {
             .operator_command(&tokens(b"dumpuser angelyss"), &f)
             .unwrap();
         let text = printed(&outcome);
-        assert!(text.starts_with(b"userinfo\n--------\nname                "));
-        assert!(text.ends_with(b"dangling            MISSING VALUE\n"));
+        assert!(text.starts_with(b"userinfo\n--------\nname                 "));
+        assert!(text.ends_with(b"dangling             MISSING VALUE\n"));
         let outcome = server.operator_command(&tokens(b"dumpuser"), &f).unwrap();
         assert_eq!(printed(&outcome), b"Usage: dumpuser <userid>\n");
         let outcome = server
@@ -345,14 +662,13 @@ mod tests {
         assert_eq!(printed(&outcome), b"Usage: dumpuser <userid>\n");
         let outcome = server.operator_command(&tokens(b"serverinfo"), &f).unwrap();
         assert!(
-            printed(&outcome).starts_with(b"Server info settings:\nsv_hostname         test\n")
+            printed(&outcome).starts_with(b"Server info settings:\nsv_hostname          test\n")
         );
         let outcome = server.operator_command(&tokens(b"systeminfo"), &f).unwrap();
-        assert!(printed(&outcome).starts_with(b"System info settings:\ntimescale           1\n"));
+        assert!(printed(&outcome).starts_with(b"System info settings:\ntimescale            1\n"));
     }
 
     #[test]
-    #[ignore = "M3.9a fill"]
     fn say_prints_then_broadcasts_chat() {
         let mut server = seated();
         let f = facts(&[], &[]);
@@ -373,7 +689,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9a fill"]
     fn tell_and_sayto_target_one_seat() {
         let mut server = seated();
         let f = facts(&[], &[]);
@@ -404,7 +719,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9a fill"]
     fn oversize_chat_prints_but_is_not_posted() {
         let mut server = seated();
         let f = facts(&[], &[]);
@@ -422,7 +736,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9a fill"]
     fn unknown_names_are_not_ours() {
         let mut server = seated();
         let f = facts(&[], &[]);

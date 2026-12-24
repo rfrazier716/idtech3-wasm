@@ -3645,3 +3645,61 @@ sanity full clean; seams 56.
 
 **Next:** M3.9a fill (bodies, un-ignore 11 tests, three
 `[gate]` re-root commits per the tables above).
+
+## M3.9a fill: operator commands I bodies
+
+Base `d8853d9` (scaffold). Domain bodies in
+`rust/server/src/operator.rs`, host registration/dispatch
+in `server_host/mod.rs`, 11 acceptance tests un-ignored.
+Seams 56, no product/C/binder/gate edits in this commit;
+the three `[gate]` re-roots follow as their own commits.
+
+**What landed.** `operator_command` composes the decision
+modules untouched: status head/rows/trailing blank over
+`status`, info listings over `netcode::info::listing`,
+dumpuser through `player_by_handle`, chat over
+`console_line`/`sayto_seat` with the print-then-post order
+and the 1022-byte composed-command refusal on the post
+only, sectorlist from the sector counts, heartbeat arming
+the domain clock, killserver as the shutdown request.
+Lookup refusals are the C lines, silent when not running.
+Sayto hex escapes decode as `Com_FieldStringToPlayerName`
+does (four bytes after the backslash through
+`Com_HexStrToInt`, five raw bytes consumed, cut at 31, a
+decoded zero ends the name). Host: registration in table
+order with chat names dedicated-only and re-registration
+silent (C's static guard; a foreign-held name still warns
+and keeps its handler), facts from the console cvars
+(running, map, seat limit, info strings with their
+warnings printed first), effects performed in order with
+broadcast posts to every seat under the limit and overflow
+drops interleaved, console fallthrough registered, cvars,
+then the game when running. Foreign and script-read
+outcomes ride back as a `RunCommand` request for the shim,
+the only shape the outcome carries for work outside Rust.
+
+**Scaffold defects found and fixed.** (1) The info-listing
+acceptance assertions were one space short: `Info_Print`
+pads the key to 20 columns and prints a space after it
+(common.c:546), so values start at column 21; the fill is
+byte-exact to C and the four assertions gained the space.
+(2) The console-chat gate drive cannot express the
+driver's raw `Cmd_Args`/`Cmd_ArgsFrom` text through
+`Tokens::split` (quotes and spacing would re-tokenize), so
+`formats::words::Tokens::from_words` lands here: words
+handed over whole stay whole. One new test; 607 passed,
+2 ignored after it.
+
+**Checks (B0).** `cargo test` 607 passed, 0 failed, 2
+ignored (the transcript and ledger fixtures); clippy
+server+runtime+formats `--all-targets` clean; fmt clean;
+guardrails source ok (323 seams, 56 at 7.1);
+review-triggers `--range d8853d9` 2 findings, explained:
+the `print` effect helper's name coincides with
+`Info_Print`, and `info_listing` composes into an `out`
+buffer as the other composition helpers do; sanity full
+clean, 10 of 10; seams 56.
+
+**Next:** the three M3.9a `[gate]` re-roots
+(status-table, seat-lookup, console-chat), then M3.9b
+scaffold.

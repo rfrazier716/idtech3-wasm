@@ -20,14 +20,16 @@ use server::lobby::{Act, Authorize, Clock, Connect, Facts as LobbyFacts, Line, S
 use server::{
     ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, FrameAction,
     FrameEffect, FrameFacts, GameVerdict, IntakeFacts, ItemStep, MessageStep, MoveStep,
-    NextTransmit, Peer, PostStep, SeatEffect, SeatOccupant, SeatState, Server, Sitter,
-    SnapshotFacts, SnapshotFault, SnapshotWorld, TransmitStep, UcmdStep, UserinfoFacts,
-    UserinfoOutcome,
+    NextTransmit, OperatorEffect, OperatorFacts, Peer, PostStep, SeatEffect, SeatOccupant,
+    SeatState, Server, Sitter, SnapshotFacts, SnapshotFault, SnapshotWorld, TransmitStep, UcmdStep,
+    UserinfoFacts, UserinfoOutcome,
 };
 
-use crate::tokens::Tokens;
-
+use crate::commands::Handler;
+use crate::console::Outcome as ConsoleOutcome;
+use crate::cvars::flag;
 use crate::output::Fault;
+use crate::tokens::Tokens;
 
 pub use engine::{
     Address, AddressKind, BotTrapAnswer, BotWorld, BspTrace, Engine, FileHandle, FsSeek,
@@ -2127,8 +2129,24 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// does). Completion functions (`sayto` player names)
     /// stay outside Rust, as `Command::completion` is.
     pub fn register_operator_commands(&mut self, dedicated: bool) {
-        let _ = dedicated;
-        todo!("M3.9a: operator commands I")
+        for (index, name) in OPERATOR_COMMANDS.iter().enumerate() {
+            if index >= 7 && !dedicated {
+                continue;
+            }
+            // A second registration is C's static guard: the
+            // names are already ours and nothing warns. A
+            // name somebody else holds warns and keeps its
+            // first handler, as `Cmd_AddCommand` does.
+            if self
+                .console
+                .commands
+                .find(name)
+                .is_some_and(|command| command.handler == Handler::Operator(index))
+            {
+                continue;
+            }
+            self.console.add_command(name, Handler::Operator(index));
+        }
     }
 
     /// Runs operator command `op` (an [`OPERATOR_COMMANDS`]
@@ -2146,8 +2164,71 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         op: usize,
         facts: &OperatorHostFacts<'_>,
     ) -> Result<OperatorHostOutcome, Fault> {
-        let _ = (op, facts);
-        todo!("M3.9a: operator commands I")
+        if op >= OPERATOR_COMMANDS.len() {
+            return Err(Fault::Fatal(alloc::format!(
+                "operator command index {op} is not registered"
+            )));
+        }
+        let mut console = Vec::new();
+        let running = self.console.cvars.integer(b"com_sv_running") != 0;
+        let map_name = self.console.cvars.string(b"sv_mapname").to_vec();
+        let seat_limit = self.console.cvars.integer(b"sv_maxclients").max(0) as usize;
+        let serverinfo =
+            self.console
+                .cvars
+                .info_string(flag::SERVERINFO, false, &mut self.console.out);
+        let systeminfo =
+            self.console
+                .cvars
+                .info_string(flag::SYSTEMINFO, true, &mut self.console.out);
+        // Warnings the info strings raised print before the
+        // command's own lines, where C prints them.
+        for text in self.console.out.take() {
+            console.push(Line {
+                developer: false,
+                text,
+            });
+        }
+        let domain_facts = OperatorFacts {
+            running,
+            map_name: &map_name,
+            seat_limit,
+            scores: facts.scores,
+            addresses: facts.addresses,
+            serverinfo: &serverinfo,
+            systeminfo: &systeminfo,
+        };
+        let Some(outcome) = self
+            .server
+            .operator_command(&self.console.tokens, &domain_facts)
+        else {
+            return Err(Fault::Fatal(alloc::format!(
+                "operator command {} is not the domain's",
+                String::from_utf8_lossy(OPERATOR_COMMANDS[op])
+            )));
+        };
+        let mut step = Step::Done;
+        for effect in outcome.effects {
+            match effect {
+                OperatorEffect::Print(line) => console.push(line),
+                OperatorEffect::Post { seat, command } => match seat {
+                    Some(seat) => self.post(seat, &command, &mut console)?,
+                    None => {
+                        // Broadcast: every seat under the
+                        // limit in order, free ones included;
+                        // the outbox refuses unprimed seats.
+                        let seats = seat_limit.min(self.server.seats().len());
+                        for seat in 0..seats {
+                            self.post(seat, &command, &mut console)?;
+                        }
+                    }
+                },
+                OperatorEffect::KillServer => {
+                    step = Step::Request(EngineRequest::Shutdown(b"killserver".to_vec()));
+                }
+            }
+        }
+        Ok(OperatorHostOutcome { step, console })
     }
 
     /// One console line end to end (cmd.c
@@ -2163,8 +2244,52 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         line: &[u8],
         facts: &OperatorHostFacts<'_>,
     ) -> Result<OperatorHostOutcome, Fault> {
-        let _ = (line, facts);
-        todo!("M3.9a: operator commands I")
+        let outcome = self.console.execute(line);
+        let mut console: Vec<Line> = self
+            .console
+            .out
+            .take()
+            .into_iter()
+            .map(|text| Line {
+                developer: false,
+                text,
+            })
+            .collect();
+        match outcome {
+            ConsoleOutcome::Operator(op) => {
+                let mut ran = self.operator_command(op, facts)?;
+                console.append(&mut ran.console);
+                Ok(OperatorHostOutcome {
+                    step: ran.step,
+                    console,
+                })
+            }
+            ConsoleOutcome::Done => Ok(OperatorHostOutcome {
+                step: Step::Done,
+                console,
+            }),
+            ConsoleOutcome::Unclaimed => {
+                if self.console.cvars.integer(b"com_sv_running") != 0 {
+                    self.game_command(line)?;
+                    self.drain_trap_console(&mut console);
+                }
+                Ok(OperatorHostOutcome {
+                    step: Step::Done,
+                    console,
+                })
+            }
+            // Engine commands and script reads are the
+            // shim's to perform; the line rides back whole.
+            ConsoleOutcome::Foreign(_) | ConsoleOutcome::ReadScript { .. } => {
+                Ok(OperatorHostOutcome {
+                    step: Step::Request(EngineRequest::RunCommand {
+                        redirect: Redirect::None,
+                        command: line.to_vec(),
+                    }),
+                    console,
+                })
+            }
+        }
     }
 
     /// `SV_ShutdownGameProgs` (M3.10).
