@@ -15,6 +15,9 @@ pub enum Handler {
     Foreign(usize),
     /// Nobody here: a guest handles it (it is listed for completion).
     Guest,
+    /// The server host's operator commands (M3.9a); the value
+    /// indexes `server_host::OPERATOR_COMMANDS`.
+    Operator(usize),
     /// The console itself.
     Builtin(Builtin),
 }

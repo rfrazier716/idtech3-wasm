@@ -3517,3 +3517,131 @@ Assigned to M3.10 (record when spawn inputs match) or
 M3.12's corpus ledger. No bytes invented.
 
 **Next:** M3.9a operator commands I scaffold.
+
+## M3.9a scaffold: operator commands I (status, seat lookup, chat)
+
+Base `7ff9665` (M3.8 complete). Scope per plan M3.9a:
+`status`, `serverinfo`, `systeminfo`, `dumpuser`, `say`,
+`tell`, `sayto`, `sectorlist`, `heartbeat`, `killserver`
+(request-based), registered as runtime console commands on
+`ServerHost`; gate re-roots `status-table`, `seat-lookup`,
+`console-chat` in the fill. Seams 56, no product/C/binder/
+gate edits in the scaffold.
+
+**Where it lives.** New domain module
+`rust/server/src/operator.rs`: command composition over
+`Server` seats/clocks/sectors, asking the existing decision
+modules (`status` layout, `seats` lookup, `console` chat
+line) untouched. Not `console.rs`: that is the chat-line
+decision, as `status.rs` is the table layout; composition
+over live state is `ucmds.rs`'s shape. Signatures:
+`Server::operator_command(&Tokens, &OperatorFacts) ->
+Option<OperatorOutcome>` (`None` = not ours, host offers
+the game), `player_by_handle` / `player_by_number ->
+PlayerLookup` (shared with M3.9b), ordered
+`OperatorEffect::{Print, Post, KillServer}` so overflow
+drop lines interleave where their post arose. Facts are
+plain values: running, map name, seat limit, guest scores,
+caller-spelled addresses (E7), serverinfo/systeminfo
+texts. Host: `OPERATOR_COMMANDS` table (registration
+order, chat names dedicated-only), `Handler::Operator` +
+console `Outcome::Operator`, `register_operator_commands`,
+`operator_command`, `console_command` (cmd.c fallthrough:
+registered, cvars, then `SV_GameCommand`), and
+`EngineRequest::Shutdown(Vec<u8>)` for `killserver`
+(M3.10 owns the sequence). 8 ignored domain acceptance
+tests + 3 ignored host dry-run tests; bodies `todo!()`
+naming M3.9a.
+
+**C facts the design rests on.** Running check precedes
+usage lines everywhere except `heartbeat` (arms
+`nextHeartbeatTime = -9999999` only), `sectorlist` (64
+lines regardless) and `killserver` (always shuts down).
+Lookup refusal is silent when not running. Chat prints
+then posts `chat "<line>"`; `SV_SendServerCommand`
+refuses a composed command over 1022 bytes whole, print
+included in neither refusal nor post; broadcast posts to
+every seat under the limit, free included. `sayto`
+decodes `\0xXX` hex escapes (`Com_FieldStringToPlayerName`)
+before the plain-name match and quotes the decoded name
+on a miss. Info listings ride `netcode::info::listing`
+(`Info_Print` shape, dangling key = MISSING VALUE).
+
+**Gate fault tables (fill re-roots crates-native, M3.5
+pattern: reference extraction untouched, `drive.rs` over
+`rust/server` operator composition, `faults.c`/`stub.c`
+deleted, `crates: ["idt3-server"]`, expires 2027-01-22).**
+Volumes preserved: status-table 4000 main / 1000 fault,
+seat-lookup 400 / 150, console-chat 4000 / 1000. Driver
+`MAX_CLIENTS 16` in status-table/console-chat is the
+generated shape (maxclients capped there in both arms),
+not a wrong product define; no M3.5-style correction
+needed, and the drive keeps the same generation cap.
+Stand-ins: empty `OperatorOutcome` (status, console-chat),
+always-`Refused` empty lookup (seat-lookup); each must
+fail against the reference.
+
+status-table faults 8 -> 10 (1-8 mapped, 9-10 new):
+| # | faults.c class | drive fault |
+|---|---|---|
+| 1 | map not named | facts `map_name` empty |
+| 2 | leaving shown as connecting | zombie seat state fed Connected |
+| 3 | primed shown as connecting | primed seat state fed Connected |
+| 4 | leading color dropped | name stripped of leading color code |
+| 5 | seats counted from one | printed seat numbers +1 |
+| 6 | rate column wrong | rate fact fed ping |
+| 7 | ping cap one lower | ping fact capped at 9998 |
+| 8 | line cut | printed lines cut at 60 bytes |
+| 9 | new: not-running line suppressed | running fact forced true |
+| 10 | new: trailing blank dropped | final blank line removed on print |
+
+seat-lookup faults 9 -> 11 (1-9 mapped, 10-11 new):
+| # | faults.c class | drive fault |
+|---|---|---|
+| 1 | names matched by first three letters | handle cut to 3 bytes |
+| 2 | last seat unseen (handle) | seat limit one short for handle |
+| 3 | empty handle names nobody | empty handle refused |
+| 4 | last match, not first | duplicate-name answer moved to last |
+| 5 | number that misses not tried as name | numeric miss refused outright |
+| 6 | last seat out of range (number) | seat limit one short for number |
+| 7 | sign accepted | leading `-` stripped |
+| 8 | empty seat worded as out of range | refusal line swapped |
+| 9 | wrong number quoted | quoted number +1 on print |
+| 10 | new: miss line names nobody | handle blanked in miss line |
+| 11 | new: no-player line dropped | refusal lines emptied |
+
+console-chat faults 8 -> 10 (1-8 mapped, 9-10 new):
+| # | faults.c class | drive fault |
+|---|---|---|
+| 1 | quote dropped, last byte kept | words pre-stripped of leading quote |
+| 2 | tell speaks as say | tell line prefix swapped on print/post |
+| 3 | sayto speaks as tell | sayto line prefix swapped on print/post |
+| 4 | line cut | printed/posted line cut at 60 bytes |
+| 5 | last seat cannot be named | seat limit one short for sayto |
+| 6 | empty seats named | free seats fed occupied names |
+| 7 | sayto off by one | post seat +1 |
+| 8 | no such player becomes first | miss posted to seat 0 |
+| 9 | new: oversize chat posted | 1022-byte refusal skipped |
+| 10 | new: broadcast narrowed | broadcast post seat set to first seat |
+
+**Decisions not pre-made.** (1) Scores/addresses arrive
+as host facts (PacketFacts precedent); reading score from
+guest `persistant[PERS_SCORE]` inside the host is possible
+once located data is trusted there, fill may keep facts.
+(2) `Handler::Operator`/`Outcome::Operator` are new
+console shapes; binder wiring at M3.11 decides how foreign
+and operator outcomes interleave with client/ui commands.
+(3) Sayto decoded-name cut at 31 bytes and hex-parse edge
+cases (`Com_HexStrToInt` on short/non-hex escapes) are
+fill-verified against common.c, defect-flag if the shape
+cannot express them.
+
+**Checks (B0, scaffold):** `cargo test` 595 passed, 0
+failed, 13 ignored (was 595/2; +11 acceptance tests);
+clippy server+runtime `--all-targets` clean; fmt clean;
+guardrails source ok (323 seams, 56 at 7.1);
+review-triggers `--range 7ff9665` nothing flagged;
+sanity full clean; seams 56.
+
+**Next:** M3.9a fill (bodies, un-ignore 11 tests, three
+`[gate]` re-root commits per the tables above).

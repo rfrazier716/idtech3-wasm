@@ -23,6 +23,10 @@ pub enum Outcome {
     Done,
     /// Run this engine command; the line's words are current.
     Foreign(usize),
+    /// Run this operator command on the server host (M3.9a);
+    /// the value indexes `server_host::OPERATOR_COMMANDS` and
+    /// the line's words are current in `tokens`.
+    Operator(usize),
     /// Nobody here knows the line.
     Unclaimed,
     /// `exec`: read this file and hand it to [`Console::exec_file`].
@@ -146,6 +150,7 @@ impl Console {
         let name = self.tokens.arg(0).to_vec();
         match self.commands.take_for_run(&name) {
             Some(Handler::Foreign(f)) => return Outcome::Foreign(f),
+            Some(Handler::Operator(op)) => return Outcome::Operator(op),
             Some(Handler::Builtin(b)) => return self.builtin(b),
             Some(Handler::Guest) | None => {}
         }

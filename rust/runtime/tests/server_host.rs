@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 
 use runtime::output::Fault;
 use runtime::server_host::{
-    Address, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode, Game, GameAnswer,
-    GameCall, GuestAccess, GuestBytes, HarnessTick, PakChecksums, ServerHost, Step, Trap, TrapSink,
-    TrapStep,
+    Address, BotTrapAnswer, BotWorld, Engine, EngineRequest, FileHandle, FsSeek, FsWriteMode, Game,
+    GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick, OperatorHostFacts, PakChecksums,
+    ServerHost, Step, Trap, TrapSink, TrapStep,
 };
 use server::lobby::Connect;
 use server::{ConnectFacts, Peer, SeatState, UserinfoFacts};
@@ -1765,4 +1765,68 @@ fn dry_run_voice_packet_relays_and_speex_is_skipped() {
         host.engine().transmitted.is_empty(),
         "queued for the snapshot"
     );
+}
+
+// M3.9a operator commands I: registration, dispatch through
+// the console, and fallthrough to the game. Ignored until
+// the fill; assertions are the acceptance shape.
+#[test]
+#[ignore = "M3.9a fill"]
+fn operator_commands_register_and_dispatch() {
+    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    host.register_operator_commands(true);
+    host.register_operator_commands(true); // idempotent
+    let facts = OperatorHostFacts {
+        scores: &[],
+        addresses: &[],
+    };
+    // Not running (no cvars set): status answers so, and the
+    // game is never offered the line.
+    let outcome = host.console_command(b"status", &facts).expect("status");
+    assert_eq!(outcome.step, Step::Done);
+    assert_eq!(outcome.console.len(), 1);
+    assert_eq!(outcome.console[0].text, b"Server is not running.\n");
+    assert!(host.game().calls.is_empty());
+    // killserver comes back as the shutdown request.
+    let outcome = host.console_command(b"killserver", &facts).expect("kill");
+    assert_eq!(
+        outcome.step,
+        Step::Request(EngineRequest::Shutdown(b"killserver".to_vec()))
+    );
+}
+
+#[test]
+#[ignore = "M3.9a fill"]
+fn operator_chat_names_register_only_when_dedicated() {
+    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    host.register_operator_commands(false);
+    let facts = OperatorHostFacts {
+        scores: &[],
+        addresses: &[],
+    };
+    // say is unregistered and the server is not running, so
+    // nobody claims it and the game is not offered it.
+    let outcome = host.console_command(b"say hi", &facts).expect("say");
+    assert_eq!(outcome.step, Step::Done);
+    assert!(host.game().calls.is_empty());
+}
+
+#[test]
+#[ignore = "M3.9a fill"]
+fn unclaimed_lines_fall_through_to_the_game() {
+    let game = FakeGame {
+        script: vec![GameCall::ConsoleCommand],
+        ..FakeGame::default()
+    };
+    let mut host = ServerHost::new(FakeEngine::default(), game);
+    host.register_operator_commands(true);
+    // com_sv_running set through the console cvars by the fill
+    // test setup; the line is no operator command, so the
+    // game sees it exactly once.
+    let facts = OperatorHostFacts {
+        scores: &[],
+        addresses: &[],
+    };
+    let _ = host.console_command(b"addbot angelyss", &facts);
+    assert_eq!(host.game().calls, vec![GameCall::ConsoleCommand]);
 }

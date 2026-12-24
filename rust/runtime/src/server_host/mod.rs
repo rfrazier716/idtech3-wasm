@@ -181,10 +181,62 @@ pub enum EngineRequest {
         redirect: Redirect,
         command: Vec<u8>,
     },
+    /// `SV_Shutdown(reason)` (M3.9a `killserver`): drops
+    /// every seat, shuts the game down and may re-enter at
+    /// the top level, so it runs with no Rust frame live;
+    /// M3.10 owns the sequence behind it.
+    Shutdown(Vec<u8>),
     /// `Com_Error(ERR_DROP)` after Rust has unwound.
     RaiseDrop(String),
     /// `Com_Error(ERR_FATAL)` after Rust has unwound.
     RaiseFatal(String),
+}
+
+/// The operator commands this host registers (M3.9a), in
+/// `SV_AddOperatorCommands` order (sv_ccmds.c:2140) for the
+/// slice's names; the index is the `Handler::Operator`
+/// value. `say`/`tell`/`sayto` register only when
+/// dedicated, as C registers them (:2180). M3.9b appends
+/// its names; indexes already handed out never move.
+pub const OPERATOR_COMMANDS: [&[u8]; 10] = [
+    b"heartbeat",
+    b"status",
+    b"serverinfo",
+    b"systeminfo",
+    b"dumpuser",
+    b"sectorlist",
+    b"killserver",
+    b"say",
+    b"tell",
+    b"sayto",
+];
+
+/// Plain values one operator command needs that the host
+/// cannot read itself: guest scores and caller-spelled
+/// addresses (E7). Running, map name, seat limit and the
+/// info strings come from the host's own console cvars
+/// (`com_sv_running`, `sv_mapname`, `sv_maxclients`,
+/// `Cvar_InfoString`/`_Big` over `flag::SERVERINFO`/
+/// `SYSTEMINFO`), as plain values, never cvar pointers.
+#[derive(Clone, Copy, Debug)]
+pub struct OperatorHostFacts<'a> {
+    /// Each seat's score by index
+    /// (`persistant[PERS_SCORE]`); past the end, zero.
+    pub scores: &'a [i32],
+    /// Each seat's address, spelled by the caller
+    /// (`NET_AdrToString`); past the end, empty.
+    pub addresses: &'a [&'a [u8]],
+}
+
+/// How one operator command settled at the host: the step
+/// for the shim (`killserver` comes back as
+/// `EngineRequest::Shutdown`) and the console lines it
+/// printed, in order, overflow-drop lines interleaved
+/// where their post arose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OperatorHostOutcome {
+    pub step: Step,
+    pub console: Vec<Line>,
 }
 
 /// How far a host entry got: finished, or stopped at a request for
@@ -2064,6 +2116,55 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             GameAnswer::Claimed(claimed) => Ok(claimed),
             _ => Ok(false),
         }
+    }
+
+    /// `SV_AddOperatorCommands` for this slice's names
+    /// (M3.9a): registers [`OPERATOR_COMMANDS`] on the
+    /// host's console as `Handler::Operator`, chat names
+    /// only when `dedicated`. Idempotent as C's static
+    /// guard is: a name already listed keeps its first
+    /// handler (the console warns, as `Cmd_AddCommand`
+    /// does). Completion functions (`sayto` player names)
+    /// stay outside Rust, as `Command::completion` is.
+    pub fn register_operator_commands(&mut self, dedicated: bool) {
+        let _ = dedicated;
+        todo!("M3.9a: operator commands I")
+    }
+
+    /// Runs operator command `op` (an [`OPERATOR_COMMANDS`]
+    /// index, from `console::Outcome::Operator`) against
+    /// the console's current tokens: builds the domain
+    /// facts from the console cvars and `facts`, asks
+    /// `Server::operator_command`, and performs its effects
+    /// in order (prints collected, posts through the outbox
+    /// sequencing with overflow drops, `killserver` as the
+    /// shutdown request). A name the domain does not claim
+    /// is a host bug, not a fallthrough: registration and
+    /// the domain table are the same list.
+    pub fn operator_command(
+        &mut self,
+        op: usize,
+        facts: &OperatorHostFacts<'_>,
+    ) -> Result<OperatorHostOutcome, Fault> {
+        let _ = (op, facts);
+        todo!("M3.9a: operator commands I")
+    }
+
+    /// One console line end to end (cmd.c
+    /// `Cmd_ExecuteString` order): the console runs it
+    /// (builtins, cvars, foreign and operator commands);
+    /// when nobody claims it and the server is running, the
+    /// game is offered it (`SV_GameCommand`, through
+    /// [`ServerHost::game_command`]); still unclaimed is
+    /// the caller's (client game, ui, forward). Console
+    /// output the line printed rides back in order.
+    pub fn console_command(
+        &mut self,
+        line: &[u8],
+        facts: &OperatorHostFacts<'_>,
+    ) -> Result<OperatorHostOutcome, Fault> {
+        let _ = (line, facts);
+        todo!("M3.9a: operator commands I")
     }
 
     /// `SV_ShutdownGameProgs` (M3.10).
