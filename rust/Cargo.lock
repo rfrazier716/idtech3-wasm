@@ -61,6 +61,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-formats",
  "idt3-netcode",
+ "idt3-server",
  "idt3-vfs",
 ]
 

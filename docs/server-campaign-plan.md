@@ -895,7 +895,7 @@ N frames with a fake engine, and asserts on invariants.
     `RaiseFatal(msg)`, plus `resume(result)`.
   - The final list of C→Rust host entries (expected:
     `init`, `shutdown`, `frame`, `frame_msec`, `packet_event`,
-    `send_queued`, `game_command`, `bot_frame`, `shutdown_game_progs`, `resume`).
+    `send_queued`, `game_command`, `shutdown_game_progs`, `resume`).
   - The list of rust→C services, each with a "cannot raise" justification.
   - The botlib callback set.
 - **Pre-made inside M3.1, not to be revisited by later slices:**
@@ -928,13 +928,13 @@ N frames with a fake engine, and asserts on invariants.
   slices are named. `docs/architecture.md` describes ownership, borrows,
   errors and requests. The new seam list is written down with a count.
 - **Seams:** 56 (none added yet; declared in docs only).
-- **New crossings at the flip (exact names, count 34; design and
+- **New crossings at the flip (exact names, count 33; design and
   cannot-raise justifications in `docs/architecture.md`, Server host):**
   - Host entries, c-to-rust, `removed_by = "7.2 Client host and network
-    channel"` (10): `idt3_rs_sv_host_init`, `idt3_rs_sv_host_shutdown`,
+    channel"` (9): `idt3_rs_sv_host_init`, `idt3_rs_sv_host_shutdown`,
     `idt3_rs_sv_host_frame`, `idt3_rs_sv_host_frame_msec`,
     `idt3_rs_sv_host_packet_event`, `idt3_rs_sv_host_send_queued`,
-    `idt3_rs_sv_host_game_command`, `idt3_rs_sv_host_bot_frame`,
+    `idt3_rs_sv_host_game_command`,
     `idt3_rs_sv_host_shutdown_game_progs`, `idt3_rs_sv_host_resume`.
   - Engine services, rust-to-c (10): `idt3_c_sv_milliseconds`
     (`removed_by = "9 Emscripten removal"`); `idt3_c_sv_send_packet`,

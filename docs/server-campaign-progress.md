@@ -1411,3 +1411,68 @@ unreachable for the host's address kinds; the packet-delay queue's
 
 **Seams:** 56 → 56 (docs only). **Next:** M3.1b [F] scaffold code,
 after arbiter audit of this diff.
+
+### M3.1b: host architecture skeleton (executed, 2026-12-23)
+
+Scaffold code for the M3.1a design; no product wiring, nothing
+exported to C, no binder change beyond the `Cargo.lock` edge for
+runtime's new `server` dependency. `rust/server/src/server.rs`:
+`Server` owns the `Lobby`, configstrings (`Bulletin`), reliable
+outbox (`Outbox`), snapshot ring, entity sectors (`Sectors`, empty
+until spawn resets it), seat slots, and per-entity data indexed by
+entity number. `SeatSlot`/`SeatState`, `EntityData`, and
+`SnapshotRing` are minimal placeholders naming M3.2, M3.3, and M3.6.
+`rust/runtime/src/server_host/`: `Engine` trait (the architecture's
+ten services, each doc-commented with its cannot-raise precondition;
+honest `Address`/`AddressKind` with `NA_BAD` unrepresentable, opaque
+`FileHandle`, netchan methods named by seat index), `Step` /
+`EngineRequest` / `ResumeResult`, the `Game`/`TrapSink` boundary,
+and `ServerHost` with split fields so borrows split across
+`call_game`, which records every dispatched trap. Host-entry bodies
+are `todo!()` naming M3.4/M3.6/M3.7/M3.10. Dry run in
+`rust/runtime/tests/server_host.rs`: fake engine (recorded sends,
+scripted clock, in-memory FS) and scripted fake game; one passing
+test plays init/connect/begin/frame/frame/disconnect/shutdown in
+script order and asserts the recorded trap; five ignored tests name
+M3.2 (seat lifecycle), M3.3 (sector counts), M3.6 (600 frames), and
+M3.7 (real QVM leg, drop-inside-a-trap). Runtime stays `no_std` with
+`forbid(unsafe_code)`; no `qvm` dependency yet.
+
+**Bot frame.** Verified: `SV_BotFrame` is called only inside the
+server (`sv_init.c:622,679`, `sv_main.c:1448,1512`); `cl_main.c:163`
+is a declaration with no call. The `bot_frame` host entry is
+unnecessary because `host_frame` covers it, so architecture.md and
+the plan now list 33 crossings with 9 host entries (was 34/10).
+
+**Design findings.** (1) `Engine::fs_write` has no open-for-write
+service in the architecture list, so where a write handle comes from
+(game FS traps, ban file) is undecided until M3.7/M3.9b; scaffolded
+as listed, not improvised around. (2) `send_queued` drains the
+packet-delay queue that lives on the C side of `NET_SendPacket`
+today; what it asks the engine for is an M3.4/M3.11 decision.
+(3) `fs_checksums` returns both checksum strings and
+`FS_ComparePaks`/`FS_FileIsInPAK` are answered in Rust from them
+(purity, M3.5), keeping the one-service shape. (4) Nested
+`call_game` from trap dispatch (drop-inside-a-trap) needs the QVM
+activation machinery and lands in M3.7; the split-field borrow shape
+it needs is in place and the dry-run test is ignored naming M3.7.
+(5) `Redirect` and `ResumeResult` shapes were not pre-made:
+`Redirect::{None, Client(seat), Packet(Address)}`,
+`ResumeResult::{Completed, Failed(text)}`.
+
+**Review triggers** (`--range 3c10322`, 3 findings, explained): the
+host-entry method names match C because the architecture names the
+entries after the `SV_*` call sites they replace; `lobby`/`outbox`
+accessors name the owned fields; `fs_read` takes `&mut [u8]` because
+reading into a caller buffer is the service. No 1:1 port: bodies are
+`todo!()` and state is not mirrored field by field.
+
+**Checks run.** `(cd rust && cargo test)`: 489 pass, 0 fail,
+5 ignored (the dry-run placeholders). `cargo clippy -p idt3-server
+-p idt3-runtime --all-targets`: clean. `cargo fmt --all --check`:
+clean. `python3 tools/check-rust-guardrails.py source`: ok.
+`./tools/sanity.py` full: clean. `rg -c '7.1 Server host'
+binder/seams.toml`: 56, unchanged.
+
+**Seams:** 56 → 56 (scaffold only). **Next:** M3.2 [E] seats,
+after arbiter audit of this diff.

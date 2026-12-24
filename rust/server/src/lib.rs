@@ -65,6 +65,7 @@ mod route;
 mod schedule;
 mod seats;
 mod sectors;
+mod server;
 mod settings;
 mod sight;
 mod status;
@@ -152,3 +153,5 @@ pub use sight::{
 };
 
 pub use vantage::{Blind, Doors, Glance, glance};
+
+pub use server::{EntityData, SeatSlot, SeatState, Server, SnapshotFrame, SnapshotRing};

@@ -12,6 +12,7 @@ pub mod console;
 pub mod cvars;
 pub mod number;
 pub mod output;
+pub mod server_host;
 pub mod tokens;
 
 pub use buffer::Reading;
@@ -19,3 +20,4 @@ pub use commands::{Builtin, Handler};
 pub use console::{Console, Outcome};
 pub use cvars::{Cvars, GuestCopy, Range, flag};
 pub use output::{Fault, Output};
+pub use server_host::ServerHost;

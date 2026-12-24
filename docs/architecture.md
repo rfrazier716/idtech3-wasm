@@ -143,7 +143,7 @@ sequences of these steps in C's order, and that order is behavior.
 
 ### Host entries (C to Rust)
 
-Ten entries, all in `binder/src/server_host.rs`, all debt with
+Nine entries, all in `binder/src/server_host.rs`, all debt with
 `removed_by = "7.2 Client host and network channel"`. Each replaces
 the named C call sites at the M3.11 flip; until then the C server
 keeps running and none of these exist in the product.
@@ -157,12 +157,14 @@ keeps running and none of these exist in the product.
 | `idt3_rs_sv_host_packet_event` | `SV_PacketEvent` | `common.c:2220` |
 | `idt3_rs_sv_host_send_queued` | `SV_SendQueuedPackets` | `common.c:3371` |
 | `idt3_rs_sv_host_game_command` | `SV_GameCommand` | `console_rust.c:377` (product), `cmd.c:803` (reference arm) |
-| `idt3_rs_sv_host_bot_frame` | `SV_BotFrame` | `cl_main.c:163` (declared), called from the client frame |
 | `idt3_rs_sv_host_shutdown_game_progs` | `SV_ShutdownGameProgs` | `common.c:1712` |
 | `idt3_rs_sv_host_resume` | — (new) | the C shim, after performing an `EngineRequest` |
 
 Every entry returns a `Step` (or a plain value for `frame_msec` and
-`send_queued`); the shim loops on `Request` until `Done`.
+`send_queued`); the shim loops on `Request` until `Done`. There is no
+bot-frame entry: `SV_BotFrame` is called only inside the server
+(`sv_init.c:622,679`, `sv_main.c:1448,1512`; `cl_main.c:163` declares
+it and never calls it), so `host_frame` covers it (M3.1b).
 
 ### Engine services (Rust to C)
 
@@ -247,13 +249,13 @@ there.
 
 ### Crossing count
 
-The flip adds 34 crossings: 10 host entries, 10 engine services,
+The flip adds 33 crossings: 9 host entries, 10 engine services,
 5 botlib adapter/lifecycle services, 6 botlib callbacks, and
 3 harness observers. That is above the plan's early 25–32 estimate
 because FS is five services rather than one and botlib lifecycle is
 counted separately from the trap adapter; the count is exact so
 M3.11 can be audited against it. Against that, M3.13 deletes the 56
-decision-helper seams, so the server ledger falls by 22 net and what
+decision-helper seams, so the server ledger falls by 23 net and what
 remains is host entries, non-raising services, the botlib contract,
 and observers — each with a later `removed_by`.
 
