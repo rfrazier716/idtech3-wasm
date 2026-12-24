@@ -371,7 +371,7 @@ mod tests {
             self.open.insert(raw, (name.to_vec(), 0));
             Some((FileHandle::new(raw), len))
         }
-        fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> usize {
+        fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> i32 {
             let Some((name, pos)) = self.open.get_mut(&file.raw()) else {
                 return 0;
             };
@@ -379,7 +379,7 @@ mod tests {
             let n = buffer.len().min(data.len().saturating_sub(*pos));
             buffer[..n].copy_from_slice(&data[*pos..*pos + n]);
             *pos += n;
-            n
+            n as i32
         }
         fn fs_write(&mut self, _file: FileHandle, bytes: &[u8]) -> usize {
             bytes.len()
@@ -421,7 +421,7 @@ mod tests {
             None
         }
         fn bot_spoil_goal(&mut self, _handle: i32) {}
-        fn harness_usercmd(&mut self, _seat: usize, _cmd: &mut server::UserCmd) {}
+        fn harness_usercmd(&mut self, _seat: usize, _loopback: bool, _cmd: &mut server::UserCmd) {}
         fn harness_entity_fault(&mut self, _bots: &[usize]) -> Option<usize> {
             None
         }

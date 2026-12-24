@@ -128,6 +128,7 @@ typedef struct {
 	int cl_paused;
 	int heartbeat_public;
 	idt3_sv_peer_t masters[5];
+	const char *master_names[5];
 	int master_count;
 	const char *heartbeat_message;
 	const char *serverinfo;

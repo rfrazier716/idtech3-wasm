@@ -59,7 +59,7 @@ playback compare in the gate (`demo088-test1`).
 | Behavior | Status | Exercised by | Not exercised |
 |---|---|---|---|
 | Machine gun, shotgun, grenade and rocket launcher, lightning gun, railgun, plasma gun | PARTIAL | `bot-match`: held by a player in the recorded match | Each shot of each weapon on its own |
-| Server host carried divergences (audit punch 3, M4.2) | PARTIAL | Recorded, not exercised by the corpus, not confirmed harmless; table with catching scenarios in the M4.2 progress entry | client-redirect output to console instead of seat; packet-external pak counts 0/NULL; heartbeat line cannot name the master; send_queued dropped download lines/rate corrections; fs_read cannot report a negative count; predict fault without loopback check; status address column blank for bots where C prints bot (found M4.2 screenshots) |
+| Server host carried divergences (audit punch 3, M4.2) | PARTIAL | Recorded, not exercised by the corpus, not confirmed harmless; table with catching scenarios in the M4.2 progress entry | client-redirect output to console instead of seat and packet-external pak counts 0/NULL carry as named 7.2 scope (campaign-state); heartbeat master name, send_queued download lines/rate corrections, fs_read negative count, and predict-fault loopback check fixed 2026-12-24 on punch3-fixes; status address column fixed in M4.3 prep |
 | Gauntlet, BFG, grapple, the Team Arena weapons | UNKNOWN | | |
 | Health, armor, ammo, weapon pickup and respawn | PARTIAL | `bot-match` | |
 | Powerups, holdable items | UNKNOWN | | No player carried one in the recorded match |

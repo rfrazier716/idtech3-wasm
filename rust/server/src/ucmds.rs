@@ -490,8 +490,9 @@ impl Server {
             if read_count < 0 {
                 // EOF right now: the count is forced to the
                 // size and the block is not counted
-                // (sv_client.c:1373); its size keeps the
-                // negative count C stored.
+                // (sv_client.c:1373); the EOF block below
+                // overwrites the negative size with 0 at
+                // this index, as C does.
                 download.blocks[index].data.clear();
                 download.count = download.size;
                 break;
@@ -1070,6 +1071,33 @@ mod tests {
                 effects: Vec::new()
             }
         );
+    }
+
+    #[test]
+    fn download_negative_read_forces_eof() {
+        // Punch 3: FS_Read's packed arm can answer negative
+        // (files.c:1571); C forces EOF on it (sv_client.c:1373)
+        // and the EOF block then overwrites the negative size
+        // with 0 at the same index, as here. Clamped to 0 at
+        // the interface, the read instead buffered zero-size
+        // blocks until the window filled and never EOFed.
+        let mut server = server();
+        server.begin_download(1, b"baseoa/map.pk3");
+        server.settle_download_open(1, Some((5, 2500)), true);
+        let mut read = |_handle: u32, _buffer: &mut [u8]| -> i32 { -5 };
+        let step = server.write_download_block(1, 10_000, &mut read);
+        let DownloadWrite::Block { message, .. } = step else {
+            panic!("block: {step:?}");
+        };
+        let (_, op, block, size, block_size, data) = decode(&message);
+        assert_eq!(
+            (op, block, size, block_size),
+            (svc::DOWNLOAD, 0, Some(2500), 0)
+        );
+        assert!(data.is_empty());
+        assert_eq!(server.seats()[1].download.count, 2500);
+        assert!(server.seats()[1].download.eof);
+        assert_eq!(server.seats()[1].download.current_block, 1);
     }
 
     #[test]

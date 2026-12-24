@@ -157,14 +157,14 @@ int BotLib_Rand( void ) {
 	return (int)( hm.botRng >> 16 ) & 0x7fff;
 }
 
-void Harness_MatchUsercmd( int client, usercmd_t *cmd ) {
+void Harness_MatchUsercmd( int client, qboolean loopback, usercmd_t *cmd ) {
 	if ( !On() ) {
 		return;
 	}
 	if ( hm.fault == FAULT_USERCMD && BotInPlay( client ) && TakeFault( FAULT_USERCMD ) ) {
 		cmd->angles[YAW] += 182;	// one degree
 	}
-	Harness_NetUsercmd( client, cmd );
+	Harness_NetUsercmd( client, loopback, cmd );
 	hm.totals[TOTAL_CMD]++;
 	fprintf( hm.out, "{\"t\":\"cmd\",\"c\":%i,\"time\":%i,\"angles\":[%i,%i,%i],"
 		"\"move\":[%i,%i,%i],\"buttons\":%i,\"weapon\":%i}\n",
@@ -362,7 +362,7 @@ int idt3_c_sv_harness_game_trap( const int *args, int ret,
 	return -1;
 }
 
-void idt3_c_sv_harness_usercmd( int seat, idt3_sv_usercmd_t *cmd ) {
+void idt3_c_sv_harness_usercmd( int seat, int loopback, idt3_sv_usercmd_t *cmd ) {
 	usercmd_t c;
 
 	if ( !On() ) {
@@ -378,7 +378,7 @@ void idt3_c_sv_harness_usercmd( int seat, idt3_sv_usercmd_t *cmd ) {
 	c.forwardmove = cmd->forward_move;
 	c.rightmove = cmd->right_move;
 	c.upmove = cmd->up_move;
-	Harness_MatchUsercmd( seat, &c );
+	Harness_MatchUsercmd( seat, loopback != 0, &c );
 	cmd->server_time = c.serverTime;
 	cmd->angles[0] = c.angles[0];
 	cmd->angles[1] = c.angles[1];

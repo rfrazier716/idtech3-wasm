@@ -1504,7 +1504,7 @@ impl<E: Engine> Dispatch<'_, E> {
                     return answer(0);
                 };
                 let mut cmd = read_usercmd(guest, trap.arg(2) as u32);
-                self.engine.harness_usercmd(seat, &mut cmd);
+                self.engine.harness_usercmd(seat, false, &mut cmd);
                 self.server.note_think(seat, cmd);
                 if self.server.seats()[seat].state == SeatState::Active {
                     self.queue.push(PendingTrap::UserCommand { seat });
@@ -1914,7 +1914,15 @@ impl<E: Engine> Dispatch<'_, E> {
             if read {
                 let mut buffer = alloc::vec![0u8; chunk];
                 let n = self.engine.fs_read(file, &mut buffer);
-                guest.write_bytes(at.wrapping_add(done as u32), &buffer[..n.min(chunk)]);
+                // A negative packed-arm error (files.c:1571)
+                // writes nothing and ends the transfer, as
+                // C's single FS_Read left the buffer alone;
+                // the trap still answers 0 (sv_game.c:338).
+                if n <= 0 {
+                    break;
+                }
+                let n = (n as usize).min(chunk);
+                guest.write_bytes(at.wrapping_add(done as u32), &buffer[..n]);
                 if n < chunk {
                     break;
                 }
@@ -2130,7 +2138,8 @@ mod tests {
         observed: Vec<(i32, i32)>,
         spoil: Option<i32>,
         spoiled: Vec<i32>,
-        usercmds: Vec<usize>,
+        usercmds: Vec<(usize, bool)>,
+        fail_read: bool,
     }
 
     impl Engine for FakeEngine {
@@ -2158,14 +2167,17 @@ mod tests {
             self.open.insert(handle, (data, 0));
             Some((FileHandle::new(handle), len))
         }
-        fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> usize {
+        fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> i32 {
+            if self.fail_read {
+                return -5;
+            }
             let Some((data, at)) = self.open.get_mut(&file.raw()) else {
                 return 0;
             };
             let n = buffer.len().min(data.len().saturating_sub(*at));
             buffer[..n].copy_from_slice(&data[*at..*at + n]);
             *at += n;
-            n
+            n as i32
         }
         fn fs_write(&mut self, file: FileHandle, bytes: &[u8]) -> usize {
             let Some((data, at)) = self.open.get_mut(&file.raw()) else {
@@ -2247,8 +2259,8 @@ mod tests {
         fn bot_spoil_goal(&mut self, handle: i32) {
             self.spoiled.push(handle);
         }
-        fn harness_usercmd(&mut self, seat: usize, _cmd: &mut server::UserCmd) {
-            self.usercmds.push(seat);
+        fn harness_usercmd(&mut self, seat: usize, loopback: bool, _cmd: &mut server::UserCmd) {
+            self.usercmds.push((seat, loopback));
         }
         fn harness_entity_fault(&mut self, _bots: &[usize]) -> Option<usize> {
             None
@@ -2488,6 +2500,19 @@ mod tests {
         fx.run(Trap::new(number::G_FS_READ, &[2000, 3, handle]))
             .unwrap();
         assert_eq!(&fx.guest.data()[2000..2003], b"abc");
+        // Punch 3 negative: a failing packed read answers
+        // the trap 0 as C does (sv_game.c:338) and leaves
+        // guest memory untouched; the negative count itself
+        // reaches the download domain through fs_read.
+        fx.engine.fail_read = true;
+        fx.guest.write_bytes(2050, &[0xaa; 4]);
+        assert_eq!(
+            fx.run(Trap::new(number::G_FS_READ, &[2050, 4, handle]))
+                .unwrap(),
+            0
+        );
+        assert_eq!(&fx.guest.data()[2050..2054], &[0xaa; 4]);
+        fx.engine.fail_read = false;
         // Seek cur/end/set origins are 0/1/2.
         fx.run(Trap::new(number::G_FS_SEEK, &[handle, -1, 0]))
             .unwrap();

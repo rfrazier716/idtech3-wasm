@@ -342,6 +342,7 @@ pub struct CFrameExternal {
     pub cl_paused: i32,
     pub heartbeat_public: i32,
     pub masters: [CPeer; 5],
+    pub master_names: [*const c_char; 5],
     pub master_count: i32,
     pub heartbeat_message: *const c_char,
     pub serverinfo: *const c_char,
@@ -464,7 +465,7 @@ unsafe extern "C" {
     fn idt3_c_bot_debug_polygon_create(color: i32, count: i32, points: *const f32) -> i32;
     fn idt3_c_bot_debug_polygon_delete(id: i32);
     fn idt3_c_sv_harness_game_trap(args: *const i32, ret: i32, guest: *const u8, mask: u32) -> i32;
-    fn idt3_c_sv_harness_usercmd(seat: i32, cmd: *mut CUserCmd);
+    fn idt3_c_sv_harness_usercmd(seat: i32, loopback: i32, cmd: *mut CUserCmd);
     fn idt3_c_sv_harness_entity_fault(bots: *const i32, count: i32) -> i32;
     fn idt3_c_sv_harness_tick(tick: *const CHarnessTick, fault_value: *mut i32) -> i32;
     fn idt3_c_sv_transcript(
@@ -728,10 +729,12 @@ impl Engine for CEngine {
         let file = unsafe { idt3_c_sv_fs_open_read(name.as_ptr().cast(), &mut length) };
         (file != 0).then(|| (FileHandle::new(file), length.max(0) as usize))
     }
-    fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> usize {
+    fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> i32 {
         let read =
             unsafe { idt3_c_sv_fs_read(file.raw(), buffer.as_mut_ptr(), buffer.len() as i32) };
-        (read.max(0) as usize).min(buffer.len())
+        // Negative passes through (packed-arm error,
+        // files.c:1571); only an over-long count is cut.
+        read.min(buffer.len() as i32)
     }
     fn fs_write(&mut self, file: FileHandle, bytes: &[u8]) -> usize {
         let written = unsafe { idt3_c_sv_fs_write(file.raw(), bytes.as_ptr(), bytes.len() as i32) };
@@ -832,7 +835,7 @@ impl Engine for CEngine {
     fn bot_spoil_goal(&mut self, handle: i32) {
         unsafe { idt3_c_bot_spoil_goal(handle) }
     }
-    fn harness_usercmd(&mut self, seat: usize, cmd: &mut server::UserCmd) {
+    fn harness_usercmd(&mut self, seat: usize, loopback: bool, cmd: &mut server::UserCmd) {
         let mut c = CUserCmd {
             server_time: cmd.server_time,
             angles: cmd.angles,
@@ -842,7 +845,7 @@ impl Engine for CEngine {
             right_move: cmd.right,
             up_move: cmd.up,
         };
-        unsafe { idt3_c_sv_harness_usercmd(seat as i32, &mut c) }
+        unsafe { idt3_c_sv_harness_usercmd(seat as i32, i32::from(loopback), &mut c) }
         cmd.server_time = c.server_time;
         cmd.angles = c.angles;
         cmd.buttons = c.buttons;
@@ -1492,6 +1495,10 @@ pub unsafe extern "C" fn idt3_rs_sv_host_frame(
             .iter()
             .map(CPeer::peer)
             .collect(),
+        master_names: ext.master_names[..(ext.master_count.max(0) as usize).min(5)]
+            .iter()
+            .map(|name| unsafe { c_bytes(*name) }.to_vec())
+            .collect(),
         heartbeat_message: unsafe { c_bytes(ext.heartbeat_message) }.to_vec(),
         serverinfo: (!ext.serverinfo.is_null())
             .then(|| unsafe { c_bytes(ext.serverinfo) }.to_vec()),
@@ -1622,11 +1629,11 @@ pub unsafe extern "C" fn idt3_rs_sv_host_send_queued(
         unsafe { *out = answer };
         return STEP_VALUE;
     };
-    let (step, value) = match host.host.send_queued_entry() {
-        Ok(time_val) => (Step::Done, Some(time_val)),
-        Err(fault) => (fault_step(fault), None),
+    let (step, console, value) = match host.host.send_queued_entry() {
+        Ok(outcome) => (outcome.step, outcome.console, Some(outcome.time_val)),
+        Err(fault) => (fault_step(fault), Vec::new(), None),
     };
-    let step = fill_answer(host, out, step, Vec::new(), value);
+    let step = fill_answer(host, out, step, console, value);
     e.settle();
     step
 }
@@ -1698,7 +1705,7 @@ fn load_space(host: &mut Host) {
     };
     let mut bytes = alloc::vec![0u8; len];
     let read = engine.fs_read(file, &mut bytes);
-    bytes.truncate(read);
+    bytes.truncate(read.max(0) as usize);
     engine.fs_close(file);
     let mut space = server::Space::default();
     if space

@@ -40,6 +40,21 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   (`NET_AdrToString(from)`), and the bot-seat scan complaint
   cannot occur (types differ, net_ip.c:402 returns before the
   print; proof in the M3.4 progress entry).
+- 7.2 named scope (punch 3 remainder, Ryan 2026-12-24:
+  fix what we can now, push into 7.2 what needs it; the
+  other four fixed on branch punch3-fixes, progress entry
+  same date). Two items are 7.2 plan scope, not progress
+  carry: (1) client-redirect RunCommand output prints to
+  the console instead of the seat; fixing it needs the
+  remote client and transport 7.2 builds, catching
+  scenario an rcon/redirect command from a remote client
+  with the seat receiving the output. (2) packet-external
+  pak counts 0/NULL in purity facts from the shim; fixing
+  it needs a pure server with a client missing a
+  referenced pak, catching scenario sv_pure 1 refusal
+  wording and pak list against C. The 7.2 plan must name
+  a slice for each. S8 virtual-clock: threshold untouched,
+  test against a real build later (Ryan 2026-12-24).
 - Wasm size budget: not a concern for this campaign (2026-12-23
   direction); do not shrink code to fit it.
 - Scaffold locations: M3.1b `rust/server/src/server.rs` (`Server`),
