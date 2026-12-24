@@ -73,9 +73,12 @@ is a design smell to flag, not quietly add.
   valid only during the call; shared layouts carry size and offset
   assertions on both sides.
 - Slice 3 later adds `idt3_rs_cbot_load_map` for AAS bytes, same
-  `removed_by`. Slice 2 later adds one structured correction print
-  in `engine/code/cgame/cg_predict.c`, used only by an instrumented
-  cgame QVM built for measurement runs.
+  `removed_by`. Slice 2 adds one structured correction print in
+  `engine/code/cgame/cg_predict.c` (`cg_showmiss 2`), used only by an
+  instrumented vendored cgame QVM built for measurement runs; the
+  check identity-patches the built QVM's game-version string
+  (`baseq3-1` to `baseoa-1`) before injection. Both are on the
+  removability deletion list.
 - Workspace, runtime dependency, guardrails, CMake source-list,
   seam-ledger, generated rewrite-stats, and documentation entries
   naming cbot.
@@ -124,7 +127,7 @@ passes Rust tests and guardrails, and passes the relevant
 bot-match/corpus subset. Extra deletion needs are scope-changing
 defects.
 
-### Slice 2: correction measurement
+### Slice 2: correction measurement (2a done, 2b pending)
 
 Stock cgame only prints `Prediction miss` above a threshold, so its
 prints are censored and carry no denominator. Measurement uses

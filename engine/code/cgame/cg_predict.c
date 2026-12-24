@@ -415,6 +415,9 @@ void CG_PredictPlayerState( void ) {
 	qboolean	moved;
 	usercmd_t	oldestCmd;
 	usercmd_t	latestCmd;
+	// idtech3-wasm: cbot correction measurement (cg_showmiss 2)
+	qboolean	usedNextSnap;
+	int		replayed;
 
 	cg.hyperspace = qfalse;	// will be set if touching a trigger_teleport
 
@@ -479,7 +482,8 @@ void CG_PredictPlayerState( void ) {
 	// the server time is beyond our current cg.time,
 	// because predicted player positions are going to 
 	// be ahead of everything else anyway
-	if ( cg.nextSnap && !cg.nextFrameTeleport && !cg.thisFrameTeleport ) {
+	usedNextSnap = ( cg.nextSnap && !cg.nextFrameTeleport && !cg.thisFrameTeleport );
+	if ( usedNextSnap ) {
 		cg.predictedPlayerState = cg.nextSnap->ps;
 		cg.physicsTime = cg.nextSnap->serverTime;
 	} else {
@@ -501,6 +505,7 @@ void CG_PredictPlayerState( void ) {
 
 	// run cmds
 	moved = qfalse;
+	replayed = 0;
 	for ( cmdNum = current - CMD_BACKUP + 1 ; cmdNum <= current ; cmdNum++ ) {
 		// get the command
 		trap_GetUserCmd( cmdNum, &cg_pmove.cmd );
@@ -531,8 +536,25 @@ void CG_PredictPlayerState( void ) {
 			if ( cg.thisFrameTeleport ) {
 				// a teleport will not cause an error decay
 				VectorClear( cg.predictedError );
-				if ( cg_showmiss.integer ) {
+				if ( cg_showmiss.integer == 1 ) {
 					CG_Printf( "PredictionTeleport\n" );
+				}
+				// idtech3-wasm: every comparison is a sample at
+				// cg_showmiss 2; a teleport compares without mover
+				// adjustment and decays no error, so len is the
+				// raw origin distance and teleport=1 marks it.
+				if ( cg_showmiss.integer == 2 ) {
+					VectorSubtract( oldPlayerState.origin,
+						cg.predictedPlayerState.origin, delta );
+					CG_Printf( "CBOT_CORRECTION len=%f cmd_time=%i "
+						"snap_time=%i replay=%i next_snap=%i "
+						"teleport=1 ground=%i mover=%i\n",
+						VectorLength( delta ),
+						oldPlayerState.commandTime, cg.physicsTime,
+						replayed, usedNextSnap ? 1 : 0,
+						cg.predictedPlayerState.groundEntityNum,
+						( cg.predictedPlayerState.groundEntityNum != ENTITYNUM_NONE
+							&& cg.predictedPlayerState.groundEntityNum != ENTITYNUM_WORLD ) ? 1 : 0 );
 				}
 				cg.thisFrameTeleport = qfalse;
 			} else {
@@ -540,15 +562,34 @@ void CG_PredictPlayerState( void ) {
 				CG_AdjustPositionForMover( cg.predictedPlayerState.origin, 
 				cg.predictedPlayerState.groundEntityNum, cg.physicsTime, cg.oldTime, adjusted, cg.predictedPlayerState.viewangles, new_angles);
 
-				if ( cg_showmiss.integer ) {
+				if ( cg_showmiss.integer == 1 ) {
 					if (!VectorCompare( oldPlayerState.origin, adjusted )) {
 						CG_Printf("prediction error\n");
 					}
 				}
 				VectorSubtract( oldPlayerState.origin, adjusted, delta );
 				len = VectorLength( delta );
+				// idtech3-wasm: cbot correction measurement. Stock
+				// prints below are censored at len > 0.1 with no
+				// denominator; cg_showmiss 2 emits every comparison
+				// so a harness scrape gets the full distribution.
+				// replay is the commands already replayed from the
+				// seed snapshot to reach the comparison point this
+				// frame (how far prediction had to run to compare).
+				// Stock prints in this branch are gated to
+				// cg_showmiss 1 so mode 2 lines stay scrapeable.
+				if ( cg_showmiss.integer == 2 ) {
+					CG_Printf( "CBOT_CORRECTION len=%f cmd_time=%i "
+						"snap_time=%i replay=%i next_snap=%i "
+						"teleport=0 ground=%i mover=%i\n",
+						len, oldPlayerState.commandTime, cg.physicsTime,
+						replayed, usedNextSnap ? 1 : 0,
+						cg.predictedPlayerState.groundEntityNum,
+						( cg.predictedPlayerState.groundEntityNum != ENTITYNUM_NONE
+							&& cg.predictedPlayerState.groundEntityNum != ENTITYNUM_WORLD ) ? 1 : 0 );
+				}
 				if ( len > 0.1 ) {
-					if ( cg_showmiss.integer ) {
+					if ( cg_showmiss.integer == 1 ) {
 						CG_Printf("Prediction miss: %f\n", len);
 					}
 					if ( cg_errorDecay.integer ) {
@@ -560,7 +601,7 @@ void CG_PredictPlayerState( void ) {
 						if ( f < 0 ) {
 							f = 0;
 						}
-						if ( f > 0 && cg_showmiss.integer ) {
+						if ( f > 0 && cg_showmiss.integer == 1 ) {
 							CG_Printf("Double prediction decay: %f\n", f);
 						}
 						VectorScale( cg.predictedError, f, cg.predictedError );
@@ -582,6 +623,7 @@ void CG_PredictPlayerState( void ) {
 		}
 
 		Pmove (&cg_pmove);
+		replayed++;
 
 		moved = qtrue;
 
@@ -592,7 +634,7 @@ void CG_PredictPlayerState( void ) {
 		//CG_CheckChangedPredictableEvents(&cg.predictedPlayerState);
 	}
 
-	if ( cg_showmiss.integer > 1 ) {
+	if ( cg_showmiss.integer > 2 ) {
 		CG_Printf( "[%i : %i] ", cg_pmove.cmd.serverTime, cg.time );
 	}
 

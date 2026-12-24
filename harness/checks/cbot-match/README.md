@@ -81,3 +81,58 @@ switched. The shim now selects the layout by game directory, and
 cbot additionally treats a zero bitmask with a weapon in hand as
 owning that weapon. The shots and weapon-switch assertions are what
 caught it; the inert slice could not.
+
+## Correction measurement (slice 2a)
+
+`check.py --correction` measures prediction correction with an
+instrumented vendored cgame guest. Stock cgame prints
+`Prediction miss` only above 0.1 units, censored with no denominator,
+so the vendored cgame source carries a `cg_showmiss 2` print in
+`cg_predict.c` emitting every correction comparison as one structured
+line: correction length, comparison command time, seed snapshot time,
+replay depth (commands already replayed from the seed snapshot to
+reach the comparison point), whether the newer snapshot seeded
+prediction, teleport flag, ground entity, and mover flag. Teleport
+samples stay in the denominator and are split out; their length is
+the raw origin distance with no mover adjustment or error decay.
+Stock prints in the comparison branch are gated to `cg_showmiss 1`
+so mode 2 lines stay scrapeable; modes 0 and 1 are unchanged. No
+trap, protocol, or movement logic changes. Samples are deduplicated
+by comparison point (`cmd_time`, `snap_time`) because prediction
+runs per rendered frame and the same comparison can print twice when
+frame pacing varies.
+
+The guest is the baseq3 vendored cgame QVM the product build emits
+(`dist/baseq3/vm/cgame.qvm`, q3lcc/q3asm), injected as
+`baseoa/vm/cgame.qvm` with `sv_pure 0` for measurement runs only;
+stock gameplay keeps the stock OpenArena guest. Two adaptations are
+recorded honestly. The vendored guest identifies as `baseq3-1` and
+the OpenArena server as `baseoa-1`, so the check patches that one
+same-length identity string in the built QVM before injection. The
+missionpack guest is not used because it requires `ui/hud.txt`,
+which the harness pack does not carry. Compatibility gate, seed
+1337, 1200 ticks, `cg_showmiss 1`: stock and identity-patched
+vendored guests produced identical behavior metrics (1194 usercmds,
+distance 8593, 24 places, 76 ammunition spent, 14 weapon switches)
+and 5 prediction misses above 0.1 in both.
+
+Correction legs set the same cvars in the exec config
+(`cg_showmiss`, `harness_net`, `harness_net_off`): clean
+(`harness_net_off 1`), determinism re-run, `cg_showmiss 0` negative
+(zero samples must fail the instrument-validity assertion for that
+named reason), and impaired (seeded loopback schedule
+`200 150 250 2 2` over ticks 200-1000, the network-schedule
+schedule), which must shift the distribution upward. The check
+asserts instrument validity and impairment direction, not
+old-versus-new server agreement; that comparison is slice 2b.
+
+Measured on the current build, seed 1337, 1200 ticks: clean
+n=1210, median 0, p90 0, p99 0.0162, max 924.34 (teleport/respawn
+samples), rates above 0.1/1/8/32 units 0.58%/0.50%/0.41%/0.33%,
+next-snapshot seeding 1195/1210, teleport 10, mover 2, replay
+depth 0 for 1196 samples. Impaired: n=1220, median 0, p90 0.0239,
+p99 19.00, rates 5.25%/2.54%/1.72%/0.90%, next-snapshot seeding
+874/1220, replay depth 6+ for 619 samples. Determinism is
+distribution-level (denominator within 5%, p99 and rate-above-1
+within tolerance, max equal), because comparison points vary with
+rendered-frame pacing while the server ledger stays byte-identical.

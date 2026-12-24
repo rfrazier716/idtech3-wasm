@@ -23,6 +23,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -69,8 +70,12 @@ PLAYER = [
 ]
 
 
-def script(map_name: str, ticks: int) -> str:
+def script(map_name: str, ticks: int, cfg_cvars: dict | None = None) -> str:
     lines = [f"set {k} {v}" for k, v in SERVER.items()]
+    for key, value in (cfg_cvars or {}).items():
+        if isinstance(value, str) and " " in value:
+            value = f'"{value}"'
+        lines.append(f"set {key} {value}")
     lines += [f"map {map_name}", "wait 5"]
     for name, skill in BOTS:
         lines += [f"addbot {name} {skill}", "wait 5"]
@@ -89,11 +94,13 @@ def free_port() -> int:
 
 def play(name: str, dist: Path, out: Path, args, ticks: int,
          cbot: int, fault: str = "none", map_name: str = "aggressor",
-         seed: int | None = None) -> tuple[list[str], list[str]]:
+         seed: int | None = None, cgame_qvm: Path | None = None,
+         extra_cvars: dict | None = None,
+         cfg_cvars: dict | None = None) -> tuple[list[str], list[str]]:
     """Play one match; returns (ledger lines, console lines)."""
     started = time.time()
     cfg = out / "cbot-match.cfg"
-    cfg.write_text(script(map_name, ticks))
+    cfg.write_text(script(map_name, ticks, cfg_cvars))
     cmds = [f"+set {k} {v}" for k, v in STARTUP.items()]
     # The same cvars in every leg: guests hold cvar numbers, and one
     # more cvar would shift them between legs.
@@ -106,13 +113,23 @@ def play(name: str, dist: Path, out: Path, args, ticks: int,
              "+set cl_cbot_seed 0",
              "+set cl_cbot_debug 1",
              f"+set harness_cbot_fault {fault}"]
+    for key, value in (extra_cvars or {}).items():
+        if isinstance(value, str) and " " in value:
+            value = f'"{value}"'
+        cmds.append(f"+set {key} {value}")
     cmds.append("+exec cbot-match.cfg")
     files = {LEDGER: b""}
+    extra_files = [("cbot-match.cfg", "/baseoa", str(cfg))]
+    if cgame_qvm is not None:
+        # Loose MEMFS file at the guest path; sv_pure 0 in SERVER, so
+        # the measurement guest replaces the pack's stock cgame.
+        extra_files.append(("baseoa/vm/cgame.qvm", "/baseoa/vm",
+                            str(cgame_qvm)))
     smoke.PORT = free_port()
     console, _ = smoke.run_engine(
         SimpleNamespace(browser="firefox", full=False, timeout=args.timeout),
         cmds, dist, memfs_out=files,
-        extra_files=[("cbot-match.cfg", "/baseoa", str(cfg))],
+        extra_files=extra_files,
         stop_when=lambda con, _: any("HARNESS_MATCH_DONE" in x for x in con))
     (out / f"{name}.log").write_text("\n".join(console))
     (out / f"{name}.jsonl").write_bytes(files[LEDGER])
@@ -299,6 +316,206 @@ def report(name: str, m: dict) -> None:
         f"{k}={v}" for k, v in m.items()), flush=True)
 
 
+# --- Slice 2a: prediction-correction measurement -------------------
+# Stock cgame prints "Prediction miss" only above 0.1 units, censored
+# with no denominator. The vendored cgame built by the product build
+# (dist/baseq3/vm/cgame.qvm, q3lcc/q3asm) carries a cg_showmiss 2
+# print emitting every correction comparison; measurement runs inject
+# it as baseoa/vm/cgame.qvm with sv_pure 0. Stock gameplay keeps the
+# stock guest. The vendored guest identifies as baseq3-1 and the
+# OpenArena server as baseoa-1, so the check patches that one
+# same-length identity string before injection; the missionpack
+# guest is not used because it requires ui/hud.txt, which the
+# harness pack does not carry. Compatibility gate (slice 2a): stock
+# vs identity-patched vendored, seed 1337, 1200 ticks, identical
+# behavior metrics and 5 prediction misses above 0.1 in both.
+
+CORRECTION_TICKS = 1200
+CORRECTION_RE = re.compile(
+    r"CBOT_CORRECTION len=([0-9.eE+-]+) cmd_time=(-?\d+) "
+    r"snap_time=(-?\d+) replay=(-?\d+) next_snap=([01]) "
+    r"teleport=([01]) ground=(-?\d+) mover=([01])")
+
+
+def instrumented_cgame(dist: Path, out: Path) -> Path:
+    """The vendored cgame QVM from the product build, identity-patched
+    for the OpenArena server. Fails named if the build did not emit
+    it or it lacks the correction print."""
+    candidates = [dist / "baseq3/vm/cgame.qvm",
+                  ROOT / "build/Release/baseq3/vm/cgame.qvm"]
+    source = next((p for p in candidates if p.exists()), None)
+    if source is None:
+        raise SystemExit(
+            "no vendored cgame.qvm in dist/baseq3/vm or build/Release/"
+            "baseq3/vm; build the product (tools/build.sh) first")
+    blob = source.read_bytes()
+    if b"CBOT_CORRECTION" not in blob:
+        raise SystemExit(
+            f"{source} lacks the CBOT_CORRECTION print; rebuild the "
+            "vendored cgame QVM from current source")
+    if blob.count(b"baseq3-1\x00") == 1:
+        blob = blob.replace(b"baseq3-1\x00", b"baseoa-1\x00")
+    elif b"baseoa-1\x00" not in blob:
+        raise SystemExit(f"{source}: game identity string not found")
+    target = out / "instrumented-cgame.qvm"
+    target.write_bytes(blob)
+    return target
+
+
+def parse_corrections(console: list[str]) -> list[dict]:
+    """Samples deduplicated by comparison point (cmd_time, snap_time),
+    first occurrence kept. Prediction runs per rendered frame, so the
+    same comparison can print more than once when frame pacing varies;
+    the denominator is distinct comparison points, which is what makes
+    same-seed runs comparable."""
+    samples = []
+    seen = set()
+    for line in console:
+        m = CORRECTION_RE.search(line)
+        if not m:
+            continue
+        sample = {
+            "len": float(m.group(1)), "cmd_time": int(m.group(2)),
+            "snap_time": int(m.group(3)), "replay": int(m.group(4)),
+            "next_snap": int(m.group(5)), "teleport": int(m.group(6)),
+            "ground": int(m.group(7)), "mover": int(m.group(8))}
+        key = (sample["cmd_time"], sample["snap_time"])
+        if key in seen:
+            continue
+        seen.add(key)
+        samples.append(sample)
+    return samples
+
+
+def _percentile(sorted_values: list[float], q: float) -> float:
+    if not sorted_values:
+        return 0.0
+    index = min(len(sorted_values) - 1,
+                int(q * len(sorted_values)))
+    return sorted_values[index]
+
+
+def correction_stats(samples: list[dict]) -> dict:
+    """Distribution over every comparison. Teleport samples are
+    counted in the denominator and split out; their len is the raw
+    origin distance with no mover adjustment or error decay."""
+    lengths = sorted(s["len"] for s in samples)
+    n = len(samples)
+
+    def rate(threshold: float) -> float:
+        return round(sum(1 for v in lengths if v > threshold) / n, 4) if n else 0.0
+
+    def split(key: str) -> dict:
+        return {v: sum(1 for s in samples if s[key] == v) for v in (0, 1)}
+
+    replay_buckets = {"0": 0, "1-2": 0, "3-5": 0, "6+": 0}
+    for s in samples:
+        r = s["replay"]
+        replay_buckets["0" if r == 0 else "1-2" if r <= 2
+                       else "3-5" if r <= 5 else "6+"] += 1
+    return {
+        "n": n,
+        "median": round(_percentile(lengths, 0.5), 4),
+        "p90": round(_percentile(lengths, 0.9), 4),
+        "p99": round(_percentile(lengths, 0.99), 4),
+        "max": round(lengths[-1], 4) if lengths else 0.0,
+        "rate_gt_0.1": rate(0.1), "rate_gt_1": rate(1),
+        "rate_gt_8": rate(8), "rate_gt_32": rate(32),
+        "next_snap": split("next_snap"), "teleport": split("teleport"),
+        "mover": split("mover"), "replay_buckets": replay_buckets,
+    }
+
+
+def correction_errors(samples: list[dict], ticks_wanted: int) -> list[str]:
+    """Instrument validity, not old/new agreement. A comparison
+    happens most frames once snapshots flow, so the denominator must
+    be a substantial fraction of ticks; zero means the instrumented
+    guest or cg_showmiss 2 never engaged."""
+    if not samples:
+        return ["no CBOT_CORRECTION samples; instrumented cgame or "
+                "cg_showmiss 2 did not engage"]
+    if len(samples) < ticks_wanted // 4:
+        return [f"only {len(samples)} correction samples in "
+                f"{ticks_wanted} ticks; denominator too small"]
+    return []
+
+
+def run_correction(dist: Path, out: Path, args) -> list[str]:
+    errors = []
+    qvm = instrumented_cgame(dist, out)
+    # Same cvar set in every correction leg: guests hold cvar numbers.
+    base = {"cg_showmiss": 2, "harness_net_off": 1,
+            "harness_net": f"{args.seed} 200 1000 200 150 250 2 2 none"}
+
+    def leg(name: str, ticks: int, **overrides) -> list[dict]:
+        cvars = {**base, **overrides}
+        # Correction cvars go in the exec config, not URL startup
+        # args: the quoted harness_net schedule does not survive
+        # smoke.py URL argument encoding in this cmd list.
+        _, console = play(name, dist, out, args, ticks, cbot=1,
+                          cgame_qvm=qvm, cfg_cvars=cvars)
+        samples = parse_corrections(console)
+        print(f"  {name} correction: {correction_stats(samples)}",
+              flush=True)
+        return samples
+
+    clean = leg("correction-clean", CORRECTION_TICKS)
+    errors += [f"correction-clean: {e}" for e in
+               correction_errors(clean, CORRECTION_TICKS)]
+    clean_stats = correction_stats(clean)
+
+    if args.negative_test:
+        # Determinism is distribution-level: prediction runs per
+        # rendered frame, so comparison points vary with frame
+        # pacing even when the server ledger is byte-identical.
+        # The distribution must repeat: denominator within 5%,
+        # percentiles and threshold rates within tolerance.
+        again = leg("correction-clean-again", CORRECTION_TICKS)
+        again_stats = correction_stats(again)
+        deterministic = (
+            abs(again_stats["n"] - clean_stats["n"])
+            <= max(10, clean_stats["n"] // 20)
+            and abs(again_stats["p99"] - clean_stats["p99"]) <= 0.01
+            and abs(again_stats["rate_gt_1"]
+                    - clean_stats["rate_gt_1"]) <= 0.002
+            and again_stats["max"] == clean_stats["max"])
+        print("correction same seed twice:",
+              "distribution repeats" if deterministic else "DIFFERENT")
+        if not deterministic:
+            errors.append(
+                f"correction distribution not deterministic: "
+                f"{clean_stats} vs {again_stats}")
+
+        # Negative: cg_showmiss 0 must yield zero samples and the
+        # instrument-validity assertion must fail for that reason.
+        silent = leg("correction-showmiss0", SHORT_TICKS, cg_showmiss=0)
+        noticed = correction_errors(silent, SHORT_TICKS)
+        print(f"  showmiss0: {noticed}")
+        if silent or not any("no CBOT_CORRECTION samples" in e
+                             for e in noticed):
+            errors.append("negative test, showmiss0: zero-sample "
+                          "assertion did not fail for its named reason")
+
+        # Impairment must shift the distribution upward: seeded
+        # loopback loss/delay/reorder (network-schedule schedule)
+        # makes prediction replay older snapshots, so large
+        # corrections get more frequent, not less.
+        impaired = leg("correction-impaired", CORRECTION_TICKS,
+                       harness_net_off=0)
+        errors += [f"correction-impaired: {e}" for e in
+                   correction_errors(impaired, CORRECTION_TICKS)]
+        impaired_stats = correction_stats(impaired)
+        if not (impaired_stats["rate_gt_1"] > clean_stats["rate_gt_1"]
+                or impaired_stats["p90"] > clean_stats["p90"]):
+            errors.append(
+                "impairment did not shift correction distribution "
+                f"upward: clean rate>1 {clean_stats['rate_gt_1']} "
+                f"p90 {clean_stats['p90']}, impaired "
+                f"rate>1 {impaired_stats['rate_gt_1']} "
+                f"p90 {impaired_stats['p90']}")
+    return errors
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
@@ -307,6 +524,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--negative-test", action="store_true")
+    ap.add_argument("--correction", action="store_true",
+                    help="slice 2a correction measurement legs only")
     args = ap.parse_args()
     if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
             and shutil.which("xvfb-run")):
@@ -318,6 +537,13 @@ def main() -> int:
     dist, out = Path(args.dist).resolve(), Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     errors = []
+
+    if args.correction:
+        errors += run_correction(dist, out, args)
+        for e in errors:
+            print("FAIL:", e, file=sys.stderr)
+        print("CBOT CORRECTION CHECK:", "FAIL" if errors else "PASS")
+        return 1 if errors else 0
 
     on, console = play("cbot-on", dist, out, args, TICKS, cbot=1)
     if not any("CBOT active map=maps/aggressor.bsp" in x for x in console):
