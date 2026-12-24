@@ -255,3 +255,7 @@ no EPERM skip output. The loopback, configured-service, broadcast,
 endpoint-stability, oversize-inbound, and max-datagram legs therefore
 executed where UDP `sendto` is permitted. The existing host checkout
 and loop processes were not touched.
+
+Arbiter verdict: M5.2 accepted. The amendment fixed the honest-capability
+defect, local checks passed, and the UDP loopback legs executed on the
+GCP host with no EPERM skip. Next is M5.3 remote and N-client harness.
