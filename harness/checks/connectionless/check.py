@@ -417,8 +417,11 @@ def random_stream(seed: int, build: str) -> Stream:
                    rng.randrange(-5, 30), rng.randrange(0, 999), rng.choice(["alpha", "bot", "^1red", "x"]))
             seats.append((p, q))
         for _ in range(rng.choice([0, 1, 2])):
-            s.ban(rng.choice([v4(10, 0, 0, 0), v4(192, 168, 0, 0), v6(0), LOOPBACK]),
-                  rng.choice([8, 24, 32, 64, 128, -1]), rng.choice([0, 0, 1]))
+            # subnets valid for the family: the lobby owns the list and a saved
+            # list repairs the others (M2.4b)
+            who, subnets = rng.choice([(v4(10, 0, 0, 0), [8, 24, 32]), (v4(192, 168, 0, 0), [8, 24, 32]),
+                                       (v6(0), [64, 128]), (LOOPBACK, [8, 24, 32, 64, 128, -1])])
+            s.ban(who, rng.choice(subnets), rng.choice([0, 0, 1]))
 
     def sender():
         kind = rng.random()

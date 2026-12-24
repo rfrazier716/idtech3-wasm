@@ -7,7 +7,9 @@
 //! usage: drive STREAM [FAULT]      drive --faults
 //! A fault spoils one thing on the way in or out. 0 changes nothing. The
 //! do-nothing stand-in is `driver.c` built with `stub.c`, not a fault here.
-use server::lobby::{Act, Answer, Authorize, Clock, Facts, Lobby, Seat};
+use server::lobby::{
+    Act, Answer, Authorize, BanFacts, BanOrder, Clock, Facts, Lobby, Seat, Spelled,
+};
 use server::{Address, Ban, Family, Peer, Sitter, peer_kind};
 
 /// `AUTHORIZE_SERVER_NAME`, `PORT_AUTHORIZE` and `BASEGAME` (qcommon.h,
@@ -362,7 +364,6 @@ pub fn facts<'a>(setting: &'a Setting, seats: &'a [Seat<'a>], datagram: &'a Data
             game,
             strict: &setting.strict,
         }),
-        bans: &setting.bans,
     }
 }
 
@@ -463,6 +464,36 @@ impl Draws {
     }
 }
 
+/// Replaces the lobby's ban list with a setting's (the reference driver
+/// resets `serverBans` at each setting): `flushbans`, then a saved ban file
+/// whose address of line `i` is the number `i`, which the host resolves to
+/// the setting's address. Saved subnets are repaired by family (the
+/// rehash's rule), so the stream's subnets are valid for their family.
+fn seed_bans(lobby: &mut Lobby, bans: &[Ban]) {
+    let running = BanFacts {
+        running: true,
+        ban_file: false,
+        seats: &[],
+    };
+    lobby.bans(BanOrder::Flush, &[b"flushbans"], &running, &mut |_| None);
+    let mut file = String::new();
+    for (index, ban) in bans.iter().enumerate() {
+        file.push_str(&format!(
+            "{} {} {}\n",
+            u8::from(ban.exception),
+            index,
+            ban.subnet
+        ));
+    }
+    lobby.read_bans(file.as_bytes(), &mut |text| {
+        let index: usize = std::str::from_utf8(text).ok()?.parse().ok()?;
+        Some(Spelled {
+            address: bans[index].address,
+            text: Vec::new(),
+        })
+    });
+}
+
 /// Runs a stream through one `Lobby`, spoiled by `fault`.
 pub fn drive(events: &[Event], fault: u32) -> String {
     let mut out = String::new();
@@ -475,7 +506,10 @@ pub fn drive(events: &[Event], fault: u32) -> String {
     let mut number = 0;
     for event in events {
         match event {
-            Event::Set(s) => setting = s.clone(),
+            Event::Set(s) => {
+                setting = s.clone();
+                seed_bans(&mut lobby, &setting.bans);
+            }
             Event::Rand(values) => draws.queued = values.iter().copied().collect(),
             // `SV_DropClient` forgets only for a client that is not a bot.
             Event::Forget(p) if p.kind != KIND_BOT => lobby.forget(*p),
