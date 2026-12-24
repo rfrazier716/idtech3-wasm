@@ -310,6 +310,12 @@ impl Outgoing {
         self.overflowed = writer.overflowed;
     }
 
+    /// `MSG_WriteData`: raw bytes at the current bit position
+    /// (download blocks, M3.5).
+    pub fn data(&mut self, bytes: &[u8]) {
+        self.with_writer(|writer| writer.bytes(bytes));
+    }
+
     /// `MSG_WriteByte`.
     pub fn byte(&mut self, value: i32) {
         self.with_writer(|writer| writer.put(value as u32, 8));
@@ -412,6 +418,25 @@ pub struct IntakeFacts {
     /// `SV_ExecuteClientMessage`); a release build only ignores
     /// them.
     pub drop_illegible: bool,
+    /// `sv_allowDownload` (M3.5 downloads).
+    pub allow_download: i32,
+    /// `sv.checksumFeedServerId`: the generation the checksum
+    /// feed was made for (M3.5 purity).
+    pub feed_server_id: i32,
+    /// The pure checksums of the pk3s holding `vm/cgame.qvm`
+    /// and `vm/ui.qvm` (`FS_FileIsInPAK`, sv_client.c:1688);
+    /// `None` when either is not in a pk3. The caller supplies
+    /// them: the engine's checksums service carries only the
+    /// loaded and referenced lists, which cannot answer which
+    /// pk3 holds a file (M3.5 scaffold finding).
+    pub purity_game: Option<(i32, i32)>,
+    /// The game's own id paks (`BASEGAME`, `NUM_ID_PAKS`;
+    /// build constants, M3.5 downloads).
+    pub game_dir: &'static [u8],
+    pub game_paks: usize,
+    /// The Team Arena paks (`BASETA`, `NUM_TA_PAKS`); `None`
+    /// in a STANDALONE build.
+    pub mission_paks: Option<(&'static [u8], usize)>,
 }
 
 /// How a client packet's head settled
@@ -901,7 +926,7 @@ impl Server {
             message_ack,
             reliable_ack,
             reliable_sent: slot.reliable.sequence,
-            downloading: slot.download.open,
+            downloading: slot.download.is_open(),
             last_command: &slot.reliable.last_client_command_text,
             active: slot.state == SeatState::Active,
             gamestate_message: slot.reliable.gamestate_message,
@@ -1734,6 +1759,12 @@ mod wire_tests {
             listen: false,
             game_running: true,
             drop_illegible: false,
+            allow_download: 1,
+            feed_server_id: 30,
+            purity_game: Some((111, -222)),
+            game_dir: b"baseoa",
+            game_paks: 9,
+            mission_paks: Some((b"missionpack", 4)),
         }
     }
 
@@ -1899,7 +1930,7 @@ mod wire_tests {
         // Downloading reads on in any generation; the
         // gamestate acknowledgement clears old server time
         // only from the current one.
-        server.seats_mut()[1].download.open = true;
+        server.seats_mut()[1].download.name = b"baseoa/map.pk3".to_vec();
         server.seats_mut()[1].timing.old_server_time = 9000;
         let packet = client_packet(5, 41, 0, |w| w.put(clc::EOF as u32, 8));
         assert!(matches!(

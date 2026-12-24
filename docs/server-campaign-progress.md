@@ -2237,3 +2237,189 @@ product, C, binder, or gate files touched.
 
 **Seams:** 56 -> 56. **Next:** M3.5 scaffold [E] client
 commands (downloads, purity, ucmds table).
+
+### M3.5 scaffold: client commands (interface only, 2026-12-24)
+
+Base `ca32b83` (M3.4 amendment). Interface design only: no
+bodies filled, no product wiring, no harness edits, seams
+56. A different executor fills after arbiter approval, gate
+re-roots in their own `[gate]` commits.
+
+**Domain** (`rust/server/src/ucmds.rs`, new; state in
+`server.rs`). `SeatDownload` is the full design: name (cut
+to 63), opaque engine handle, size, count, the three block
+counters, 48 buffered blocks with C's stale sizes kept
+beside the bytes, EOF flag, send clock. `SeatPurity` keeps
+its two fields with the verdict rules documented.
+`SeatVoice` is new: mute-all plus the 64-seat ignore list.
+`UcmdStep::{Done, Drop, ResendGamestate}` carries effects
+in C's order. Methods, all `todo!()`: `verify_paks`
+(`cp`, over `purity::judge`; unpure settles active +
+snapshot clock cleared, `SnapshotNow` effect, then drop
+with C's reason), `reset_purity` (`vdr`),
+`begin_download` / `next_download` / `stop_download` /
+`done_download`, `voice_command`, and download writing in
+three steps around the host's engine services:
+`download_open_step` (judge over `download::judge`, refusal
+message composed whole), `settle_download_open` (missing
+file is the `Missing` refusal; success prints `beginning`
+and zeroes counters), `write_download_block` (read-ahead
+through a host closure, EOF block, one-second retransmit,
+one composed block message). Every message is composed
+bytes for the M3.4 wrapper; nothing transmits around it.
+`SeatEffect::CloseDownload` now carries the handle (domain
+state settles before the host performs it), and
+`SeatEffect::SnapshotNow` names the unpure snapshot whose
+body is M3.6. `Outgoing::data` (`MSG_WriteData`) is
+implemented, a composition primitive beside `byte`/`short`.
+`IntakeFacts` gains the ucmd facts: `allow_download`,
+`feed_server_id`, `purity_game`, game/mission pak dirs and
+counts as plain values.
+
+**Host** (`server_host/mod.rs`). `execute_ucmd` takes the
+tokenized `argv` and the intake facts; dispatch is
+documented on the stub (`cp` builds the expectation from
+facts + `fs_checksums`, early return when not pure;
+`nextdl` block is `atoi`; drop and gamestate arms perform
+through `drop_client` / `send_client_gamestate`).
+`send_download_message` / `send_download_messages` +
+`DownloadOutcome` are stubbed for download writing; rate
+pacing around them is M3.6. The `ucmds` table in
+`execute_client_command` now routes `voip` too, and
+`perform` closes download handles through `fs_close`
+(`SnapshotNow` is a named no-op until M3.6). The dry-run
+fake engine answers scripted checksums.
+
+**Findings flagged, not contorted around.**
+
+1. **`voip` is live, not reported-only.** The plan's premise
+   is wrong for this build: `USE_VOIP` defaults on
+   (engine/CMakeLists.txt:32) and the product target's
+   flags carry `-DUSE_VOIP`, so `SV_Voip_f`
+   (sv_client.c:1914) is in the `ucmds` table and
+   `SV_UserVoip` (sv_client.c:2304) handles the voice
+   packets. The scaffold designs the command state
+   (`SeatVoice`) and routes the command. The packet path
+   is unowned: M3.4 intake treats the voip bytes as bad
+   command bytes under the same wrong premise. Arbiter
+   owns where `SV_UserVoip` lands; it is not M3.5 scope
+   as briefed.
+2. **`FS_FileIsInPAK` has no engine service.** The
+   checksums service carries loaded/referenced lists,
+   which cannot say which pk3 holds `vm/cgame.qvm`. The
+   caller supplies `purity_game` in the facts until the
+   FS surface grows (M3.7/M3.11 wiring decision).
+3. **`Engine::fs_read` cannot report C's negative count.**
+   The domain read closure returns `i32` and handles the
+   negative end-of-read-ahead case (sv_client.c:1373);
+   the service returns `usize`, so that path is
+   unreachable from the host today.
+4. **No download rate in the C path.** `sv_dlRate` is
+   registered (sv_init.c:766) and read nowhere in
+   downloads; pacing is `SV_RateMsec` over the seat rate,
+   M3.6. Chunk sizing is the window/block constants.
+
+**Gate re-root design (fill, `[gate]` commits; G1 rule).**
+Pattern is M2.2/M2.4a crates-native: `driver.c` keeps the
+case generator (same seed, same stream) and the reference
+arm extraction (`IDT3_C_PURITY` / `IDT3_C_DOWNLOADS`,
+unchanged); the product-arm extraction and binder link go;
+a generated Cargo package runs `drive.rs` over
+`rust/server` (download-requests also `rust/netcode`, to
+decode the composed message for the printed log), never
+the binder. `faults.c` and `stub.c` are deleted in the
+gate commit; faults move into `drive.rs` as input/output
+spoiling (ban-list pattern), `drive --faults` prints the
+count, and the do-nothing stand-in is drive's `STUB` mode.
+`check.json` keeps `crates: ["idt3-server"]` and sets
+`expires: "2027-01-22"` per plan §2.2, replacing the
+current 2027-06-30: the plan wins, and expiry (hence the
+renew-or-retire decision) comes sooner. Case volume is
+unchanged both checks: 6000 cases, 1500 under faults and
+the stand-in.
+
+`pure-clients`: 6 faults before, 8 after. The stream
+carries per case: pure flag, feed, feed server id, in-pak
+flags and pak sums, loaded list, the `cp` line. Drive
+settles a primed seat (authentic 7, snapshot clock 1234,
+name `player`, as the driver does) through `verify_paks`
+and prints the driver's line (`gotCP`, `pure`, `snap`,
+`state`, `sent` = `SnapshotNow` effects, `dropped`,
+`ignored` = stale line). Stand-in: domain never called;
+print the untouched seat, `ignored` 1 when pure (the old
+stub library read every report as stale), 0 when not.
+
+| # | faults.c class | drive.rs fault |
+|---|---|---|
+| 1 | stale reports judged (`feedServerId` forced low) | expectation `feed_server_id = i32::MIN` |
+| 2 | game outside a pk3 accepted (`inPaks = 1`) | expectation `game = Some((cgame, ui))` from the stream |
+| 3 | server's pk3 list ignored (`loaded = ""`) | expectation `loaded` empty |
+| 4 | wrong feed (`feed ^= 1`) | expectation `feed ^= 1` |
+| 5 | closing count lost (`count--`) | last word dropped when more than 4 |
+| 6 | cgame and ui swapped | expectation `game` pair swapped |
+| 7 | new: verdict inverted on print | printed `pure` 1<->0 when judged |
+| 8 | new: stale line miscounted | printed `ignored` flipped when pure |
+
+`download-requests`: 8 faults before, 10 after. Scope
+stays the first call. The stream carries per case: name,
+referenced list, allow flags, pure flag. Drive runs
+`begin_download`, `download_open_step`, a fake open
+(exists in the name: handle 5, size 3000, as the driver),
+`settle_download_open`, and one `write_download_block`
+whose read closure fills 1024 bytes of 7 and returns the
+full count, exactly the driver's `FS_Read`; it prints the
+driver's header line (name, allow, pure, ret, left name,
+handle, size, count, opened, closed, current block, eof)
+and log lines, decoding the composed message with the
+netcode reader. Stand-in: domain never called; print
+ret 0, the name left, zeroes elsewhere, no log. Two
+driver defines are wrong against the product and the gate
+commit corrects them (check harness, not the reference
+arm): `svc_download` 7 -> 6 (qcommon.h:291) and
+`MAX_DOWNLOAD_WINDOW` 8 -> 48 (qcommon.h:187; the fake
+read never ends, so the window is what stops read-ahead
+and the printed count/current block depend on it).
+Flagged for the arbiter: without those two corrections
+the arms cannot agree, because the domain carries the
+true constants.
+
+| # | faults.c class | drive.rs fault |
+|---|---|---|
+| 1 | switch ignored (`allow \|= 1`) | policy `allow \|= ENABLE` |
+| 2 | Team Arena paks downloadable (`missionDir = 0`) | policy `mission = None` |
+| 3 | pak8 downloadable (`gamePaks = 8`) | policy game count 8 |
+| 4 | UDP limit ignored (`allow &= ~4`) | policy `allow &= !NO_UDP` |
+| 5 | list ignored (`referenced = ""`) | policy `referenced` empty |
+| 6 | wrong advice when disabled (`pure` flipped) | pure fact flipped |
+| 7 | Team Arena worded as id (code 3 -> 2) | printed refusal text/console spoiled to the id wording |
+| 8 | console line cut (cap 8) | printed console text cut to 7 bytes |
+| 9 | new: refusal size printed 0 | decoded size -1 printed as 0 |
+| 10 | new: beginning line lost | `beginning` print suppressed |
+
+**Tests.** 18 ignored acceptance tests added: 14 domain
+(each ucmd, download begin/next/stop/done, purity
+accept/stale/refuse, voip, refusals, missing file, block
+window/EOF, retransmit) and 4 dry-run (cp/vdr, download
+flow through the wrapper, refusal + stopdl, voip).
+Existing tests pass unchanged apart from the
+`IntakeFacts` constructions gaining the new fields and
+one wire test naming a download by name instead of the
+placeholder flag.
+
+**Checks run.** `(cd rust && cargo test)`: 542 pass, 0
+fail, 22 ignored (542/4 at the amendment; the 18 new
+ignored are the delta). `cargo clippy -p idt3-server -p
+idt3-runtime --all-targets`: clean. `cargo fmt --check`:
+clean. `check-rust-guardrails.py source`: ok.
+`check-review-triggers.py --range ca32b83` (sv_client.c):
+1 finding, explained: `send_download_messages` matches
+`SV_SendDownloadMessages`, an architecture-fixed host
+entry named for the call site it replaces, as
+`packet_event` was in M3.4; the domain crate matches 0
+of 12. `./tools/sanity.py` full: clean, 10 of 10.
+`rg -c "7.1 Server host" binder/seams.toml`: 56,
+unchanged.
+
+**Seams:** 56 -> 56. **Next:** M3.5 fill [E] after arbiter
+approval of this scaffold, gate re-roots in `[gate]`
+commits with the fault tables above.

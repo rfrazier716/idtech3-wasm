@@ -32,6 +32,8 @@ struct FakeEngine {
     files: BTreeMap<Vec<u8>, Vec<u8>>,
     open: BTreeMap<u32, (Vec<u8>, usize)>,
     next_handle: u32,
+    /// What `fs_checksums` answers (M3.5 purity/downloads).
+    checksums: PakChecksums,
 }
 
 impl Engine for FakeEngine {
@@ -96,7 +98,7 @@ impl Engine for FakeEngine {
     }
 
     fn fs_checksums(&mut self) -> PakChecksums {
-        PakChecksums::default()
+        self.checksums.clone()
     }
 }
 
@@ -389,6 +391,12 @@ fn intake_facts() -> server::IntakeFacts {
         listen: false,
         game_running: true,
         drop_illegible: false,
+        allow_download: 1,
+        feed_server_id: 30,
+        purity_game: Some((111, -222)),
+        game_dir: b"baseoa",
+        game_paks: 9,
+        mission_paks: Some((b"missionpack", 4)),
     }
 }
 
@@ -795,4 +803,52 @@ fn dry_run_queued_message_waits_behind_fragments() {
         )))
     );
     assert_eq!(host.engine().transmitted.len(), 2);
+}
+
+// M3.5 acceptance in the dry run, written against the scaffold
+// signatures: the fill removes `#[ignore]` and writes the
+// bodies; the assertions sketched in each comment are the
+// acceptance list. Commands arrive as reliable client commands
+// through `execute_client_message`, as a client's do.
+
+#[test]
+#[ignore = "M3.5 fill: ucmds table bodies"]
+fn dry_run_cp_and_vdr_settle_the_purity_verdict() {
+    // Pure facts and a scripted checksums service: an honest
+    // cp settles authentic, vdr resets it, a stale cp prints
+    // its developer line, an unpure cp drops with C's reason
+    // after the snapshot effect. Not pure: cp is silent and
+    // changes nothing.
+    todo!()
+}
+
+#[test]
+#[ignore = "M3.5 fill: download writing"]
+fn dry_run_download_flow_begin_write_next_done() {
+    // download names the file; send_download_message opens it
+    // through the fake FS and transmits block 0 (with the file
+    // size) through the wrapper; nextdl acknowledges each
+    // block; the EOF block completes with its line and the
+    // handle closes in the fake engine; donedl resends the
+    // gamestate. Every transmit is in `transmitted`, none
+    // bypasses the wrapper.
+    todo!()
+}
+
+#[test]
+#[ignore = "M3.5 fill: download writing"]
+fn dry_run_download_refusal_and_stopdl() {
+    // An unreferenced name transmits the block-zero refusal
+    // and opens nothing; stopdl mid-download prints the
+    // aborted line and closes the handle.
+    todo!()
+}
+
+#[test]
+#[ignore = "M3.5 fill: ucmds table bodies"]
+fn dry_run_voip_command_sets_ignore_and_mute() {
+    // voip ignore/unignore/muteall/unmuteall settle the seat's
+    // voice state and never reach the game; the command is
+    // live in this build (USE_VOIP defined).
+    todo!()
 }

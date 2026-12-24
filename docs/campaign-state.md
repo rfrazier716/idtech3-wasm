@@ -6,7 +6,8 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.4 complete, two fill commits on scaffold `cfe49e5`).
+  `git log -1` (M3.5 scaffold on the M3.4 amendment `ca32b83`;
+  M3.4 complete, two fill commits on scaffold `cfe49e5`).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
@@ -55,21 +56,34 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   `next_transmit`): the outgoing-sequence mirror is exact
   only under that rule, and M3.5 downloads and M3.6
   snapshots must not bypass it. Every OOB send goes through
-  `send_oob` framing. One scaffold defect flagged in the
-  M3.4 progress entry: `ask_authority` has no sender peer,
-  so the fallback response send lives in `packet_event`
-  pending an arbiter signature amendment.
+  `send_oob` framing. The M3.4 scaffold defect is closed
+  by amendment `ca32b83`: `ask_authority` takes `from: Peer`
+  and the fallback `challengeResponse` send lives inside it.
+  M3.5 scaffold: `rust/server/src/ucmds.rs` (ucmd steps,
+  download open/write steps, all `todo!()`), full
+  `SeatDownload`/`SeatPurity`/`SeatVoice` state in
+  `server.rs`, host `execute_ucmd` dispatch and
+  `send_download_message(s)` stubbed, 18 ignored acceptance
+  tests. Gate re-root design with fault tables is in the
+  M3.5 progress entry (pure-clients 6 -> 8 faults,
+  download-requests 8 -> 10, case volume unchanged,
+  expires 2027-01-22 per plan §2.2).
 - Open design finding (M3.1b): `Engine::fs_write` has no
   open-for-write service in the architecture list; where a write
   handle comes from is undecided until M3.7/M3.9b. Also
   `send_queued`'s engine ask (packet-delay queue ownership) is
   M3.4/M3.11.
-- Next: **M3.5 scaffold** [E] client commands: downloads,
-  purity, ucmds table (`cp`, `vdr`, `download`, `nextdl`,
-  `stopdl`, `donedl`; `voip` reported-only), gate re-root of
-  `pure-clients` and `download-requests` with fault mapping
-  (G1 lesson). Downloads transmit through the M3.4 wrapper,
-  never around it.
+- Next: **M3.5 fill** [E] client commands after arbiter
+  approval of the scaffold: fill `ucmds.rs` and the host
+  stubs, re-root `pure-clients` and `download-requests` in
+  `[gate]` commits per the fault tables in the progress
+  entry. Downloads transmit through the M3.4 wrapper, never
+  around it. Open findings from the scaffold: `voip` is
+  live in this build (`USE_VOIP` defined), so the voice
+  packet path (`SV_UserVoip`) is unowned and M3.4 intake
+  treats its bytes as bad; `FS_FileIsInPAK` has no engine
+  service, so `purity_game` arrives in the facts;
+  `Engine::fs_read` cannot report a negative count.
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 remaining traps, M3.9a/b operator commands, M3.10 spawn [F],

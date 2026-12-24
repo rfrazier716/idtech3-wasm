@@ -14,10 +14,15 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use server::lobby::{Act, Authorize, Clock, Connect, Facts as LobbyFacts, Line, Seat as LobbySeat};
+
+// M3.5 scaffold: the download and ucmd step types are named
+// by the stubbed bodies' design; the fill uses them.
+#[allow(unused_imports)]
 use server::{
-    ConnectFacts, ConnectOutcome, ConnectStep, DropStep, GameVerdict, IntakeFacts, ItemStep,
-    MessageStep, MoveStep, NextTransmit, Peer, PostStep, SeatEffect, SeatOccupant, SeatState,
-    Server, Sitter, TransmitStep, UserinfoFacts, UserinfoOutcome,
+    ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, GameVerdict,
+    IntakeFacts, ItemStep, MessageStep, MoveStep, NextTransmit, Peer, PostStep, SeatEffect,
+    SeatOccupant, SeatState, Server, Sitter, TransmitStep, UcmdStep, UserinfoFacts,
+    UserinfoOutcome,
 };
 
 use crate::tokens::Tokens;
@@ -94,6 +99,16 @@ pub struct PacketFacts<'a> {
 pub struct PacketOutcome {
     pub step: Step,
     pub console: Vec<Line>,
+}
+
+/// How one round of download messages settled
+/// (`SV_SendDownloadMessages`): blocks sent, console lines in
+/// seat order, and the step for the shim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadOutcome {
+    pub sent: usize,
+    pub console: Vec<Line>,
+    pub step: Step,
 }
 
 /// Where a command's output is redirected (`redirect_t`): nowhere, to
@@ -491,7 +506,16 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         self.post(seat, &command, console)?;
                     }
                 }
-                SeatEffect::CloseDownload { .. }
+                SeatEffect::CloseDownload { handle, .. } => {
+                    // The domain state is already settled; only
+                    // the file close is the engine's (M3.5).
+                    if let Some(handle) = handle {
+                        self.engine.fs_close(FileHandle::new(handle));
+                    }
+                }
+                // The snapshot body is M3.6; the unpure drop
+                // that follows this effect is M3.5's.
+                SeatEffect::SnapshotNow { .. }
                 | SeatEffect::ClearUserinfo { .. }
                 | SeatEffect::BotFree { .. }
                 | SeatEffect::MessageAcked { .. }
@@ -893,7 +917,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// (`SV_ExecuteClientCommand`, sv_client.c:1958), also the
     /// bot code's entry (sv_bot.c:426, M3.7): tokenize, run
     /// the engine's own commands (`userinfo` and `disconnect`
-    /// here, the rest through `execute_ucmd`, M3.5), and pass
+    /// here, the rest of the `ucmds` table through
+    /// `execute_ucmd`, M3.5), and pass
     /// an unknown command to the game when `heeded`, the game
     /// is running, and the seat is primed or active; an
     /// unheeded unknown is ignored with its developer line.
@@ -918,8 +943,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 return self.update_userinfo(seat, &userinfo, &connect.userinfo);
             }
             b"disconnect" => return self.drop_client(seat, b"disconnected"),
-            b"cp" | b"vdr" | b"download" | b"nextdl" | b"stopdl" | b"donedl" => {
-                return self.execute_ucmd(seat, &name, text, facts);
+            b"cp" | b"vdr" | b"download" | b"nextdl" | b"stopdl" | b"donedl" | b"voip" => {
+                let argv: Vec<Vec<u8>> =
+                    (0..words.count()).map(|n| words.arg(n).to_vec()).collect();
+                return self.execute_ucmd(seat, &argv, facts);
             }
             _ => {}
         }
@@ -957,19 +984,62 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     }
 
     /// The engine client commands beyond `userinfo` and
-    /// `disconnect` (`cp`, `vdr`, `download`, `nextdl`,
-    /// `stopdl`, `donedl`; `voip` is reported-only without
-    /// `USE_VOIP`): M3.5 designs and fills these bodies. The
-    /// dispatch shape is fixed here so M3.4's fill does not
-    /// improvise it.
+    /// `disconnect`: the rest of the `ucmds` table
+    /// (sv_client.c:1934). `argv` is the tokenized command,
+    /// name first. Dispatch, decided by the M3.5 scaffold:
+    /// `cp` builds the purity expectation from `facts` and
+    /// the engine's checksums service and calls
+    /// `Server::verify_paks`, returning early with no lines
+    /// when not pure, as C does (sv_client.c:1685); `vdr`
+    /// calls `reset_purity`; `download`, `nextdl`, `stopdl`,
+    /// and `donedl` call the domain download commands (the
+    /// `nextdl` block number is `atoi` of its argument, the
+    /// `download` name its first argument or empty); `voip`
+    /// calls `voice_command` — the web build defines
+    /// `USE_VOIP`, so it is live, not reported-only. Effects
+    /// perform in order; a `UcmdStep::Drop` is a full
+    /// `drop_client`, a `ResendGamestate` is
+    /// `send_client_gamestate` at `facts.checksum_feed`.
+    /// No other name reaches here: the table in
+    /// `execute_client_command` is the only caller.
     pub fn execute_ucmd(
         &mut self,
         _seat: usize,
-        _name: &[u8],
-        _text: &[u8],
+        _argv: &[Vec<u8>],
         _facts: &IntakeFacts,
     ) -> Result<SeatOutcome, Fault> {
         todo!("M3.5: ucmds table bodies")
+    }
+
+    /// Sends one seat its next download block
+    /// (`SV_WriteDownloadToClient` as `SV_SendDownloadMessages`
+    /// drives it, sv_client.c:1462): judge and open through
+    /// the domain steps around `Engine::fs_open_read`, read
+    /// through `Engine::fs_read`, and transmit the composed
+    /// message through the M3.4 wrapper, never around it.
+    /// The outcome's seat is `seat`; an idle seat sends
+    /// nothing and prints nothing. When the frame calls this
+    /// (rate pacing) is M3.6's.
+    pub fn send_download_message(
+        &mut self,
+        _seat: usize,
+        _facts: &IntakeFacts,
+    ) -> Result<SeatOutcome, Fault> {
+        todo!("M3.5: download writing")
+    }
+
+    /// One round of download messages to every seat that
+    /// wants one (`SV_SendDownloadMessages`,
+    /// sv_client.c:1456): seats in index order, each through
+    /// [`ServerHost::send_download_message`]; returns how
+    /// many blocks went out (C's `numDLs`), the console lines
+    /// in order, and the step (an oversize transmit would
+    /// come back `RaiseDrop`, as the wrapper judges it).
+    pub fn send_download_messages(
+        &mut self,
+        _facts: &IntakeFacts,
+    ) -> Result<DownloadOutcome, Fault> {
+        todo!("M3.5: download writing")
     }
 
     /// Sends a seat its gamestate (`SV_SendClientGameState`

@@ -120,20 +120,134 @@ pub struct SeatSnapshot {
     pub rate_delayed: bool,
 }
 
-/// Download state placeholder: M3.5 designs it (name, size, blocks,
-/// EOF, ack times). Only whether a download is open is named now,
-/// because freeing a seat must close it (sv_client.c:743).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SeatDownload {
-    pub open: bool,
+/// Blocks kept ahead of the client's acknowledgement
+/// (`MAX_DOWNLOAD_WINDOW`, qcommon.h:187).
+pub const DOWNLOAD_WINDOW: usize = 48;
+/// Bytes read per download block (`MAX_DOWNLOAD_BLKSIZE`,
+/// qcommon.h:189).
+pub const DOWNLOAD_BLOCK_SIZE: usize = 1024;
+/// Longest download name kept (`MAX_QPATH`, q_shared.h:64; the
+/// name is cut to one byte less, as `Q_strncpyz` cuts it).
+pub const DOWNLOAD_PATH_LIMIT: usize = 64;
+
+/// One buffered download block (`downloadBlocks` /
+/// `downloadBlockSize`, server.h:165). The size is kept beside
+/// the bytes because C keeps it: a zero size is the EOF block,
+/// and a stale size outlives the close that frees the bytes
+/// (`SV_CloseDownload` clears neither, sv_client.c:988), which
+/// `nextdl` still reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DownloadBlock {
+    pub size: i32,
+    pub data: Vec<u8>,
 }
 
-/// Purity placeholder: M3.5 owns the judgment; gamestate (M3.4)
-/// resets both fields (sv_client.c:866).
+/// A seat's download (`SV_BeginDownload_f` /
+/// `SV_WriteDownloadToClient`, sv_client.c:1075, :1094; M3.5
+/// design). A non-empty `name` is a download wanted or running,
+/// exactly C's test (`*cl->downloadName`); `handle` is the open
+/// file's opaque engine handle, `None` until the first write
+/// opens it and after any close. The domain never interprets
+/// the handle: the host opens, reads, and closes through its
+/// `Engine` services and hands the raw value in and out.
+/// Block numbers are C's three counters: `current_block` read
+/// ahead, `client_block` awaiting acknowledgement,
+/// `xmit_block` next to send. Rate pacing around the sends is
+/// M3.6 (`SV_RateMsec` over the seat's `settings.rate`);
+/// `sv_dlRate` is read nowhere in the download path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatDownload {
+    /// `downloadName`, cut to [`DOWNLOAD_PATH_LIMIT`] - 1.
+    pub name: Vec<u8>,
+    /// `download`, the open file's opaque handle.
+    pub handle: Option<u32>,
+    /// `downloadSize`, total bytes; set when the file opens.
+    pub size: i32,
+    /// `downloadCount`, bytes read into blocks so far.
+    pub count: i32,
+    /// `downloadClientBlock`, last block awaiting ack.
+    pub client_block: i32,
+    /// `downloadCurrentBlock`, next block to read.
+    pub current_block: i32,
+    /// `downloadXmitBlock`, next block to send.
+    pub xmit_block: i32,
+    /// The [`DOWNLOAD_WINDOW`] buffered blocks, by block number
+    /// modulo the window.
+    pub blocks: Vec<DownloadBlock>,
+    /// `downloadEOF`: the zero-size EOF block is buffered.
+    pub eof: bool,
+    /// `downloadSendTime`: last ack or send, server time; the
+    /// retransmit window judges silence from it.
+    pub send_time: i32,
+}
+
+impl Default for SeatDownload {
+    fn default() -> Self {
+        SeatDownload {
+            name: Vec::new(),
+            handle: None,
+            size: 0,
+            count: 0,
+            client_block: 0,
+            current_block: 0,
+            xmit_block: 0,
+            blocks: alloc::vec![DownloadBlock::default(); DOWNLOAD_WINDOW],
+            eof: false,
+            send_time: 0,
+        }
+    }
+}
+
+impl SeatDownload {
+    /// A download is wanted or running (`*cl->downloadName`).
+    pub fn is_open(&self) -> bool {
+        !self.name.is_empty()
+    }
+}
+
+/// A seat's purity verdict (`pureAuthentic` / `gotCP`,
+/// server.h:181; M3.5 design). Gamestate resets both
+/// (sv_client.c:866), `vdr` resets both (sv_client.c:1719),
+/// and a judged `cp` sets `got_cp` with `authentic` 1 or 0
+/// (sv_client.c:1697). The judgment itself is
+/// `purity::judge`; move intake reads both fields (M3.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SeatPurity {
     pub authentic: i32,
     pub got_cp: bool,
+}
+
+/// Seats a voice ignore list can name (`MAX_CLIENTS`,
+/// q_shared.h:64).
+pub const VOICE_SEATS: usize = 64;
+
+/// A seat's voice-command state (`SV_Voip_f`, sv_client.c:1914;
+/// M3.5 design). The web build defines `USE_VOIP`
+/// (engine/CMakeLists.txt:32, on by default; the product
+/// target's flags carry `-DUSE_VOIP`), so the `voip` command
+/// is live, not reported-only as the plan had it: `ignore` /
+/// `unignore` name a seat, `muteall` / `unmuteall` set
+/// `muted_all`. Whether the seat takes voice at all is
+/// `settings.voice` (`hasVoip`). The queued voice packets
+/// (`voipPacket`, freed in `SV_FreeClient`, sv_client.c:745)
+/// and the packet path (`SV_UserVoip`, sv_client.c:2304) are
+/// not designed here: intake treats the voip bytes as bad
+/// command bytes today (M3.4), which the arbiter owns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeatVoice {
+    /// `muteAllVoip`.
+    pub muted_all: bool,
+    /// `ignoreVoipFromClient`, by seat index.
+    pub ignore: [bool; VOICE_SEATS],
+}
+
+impl Default for SeatVoice {
+    fn default() -> Self {
+        SeatVoice {
+            muted_all: false,
+            ignore: [false; VOICE_SEATS],
+        }
+    }
 }
 
 /// One seat slot: what C kept in `client_t` outside the guest,
@@ -145,8 +259,8 @@ pub struct SeatPurity {
 /// `gentity` (the entity number is the seat index; guest state stays
 /// in guest memory), `reliableCommands` texts ([`Outbox`] owns them),
 /// `csUpdated` ([`Bulletin`] owns what a seat is owed),
-/// `downloadBlocks` buffers and the VoIP queues (M3.5 / no `USE_VOIP`
-/// in the web build), `frames[PACKET_BACKUP]` (M3.6 designs the
+/// the VoIP packet queues (`SV_UserVoip` is unowned; see
+/// [`SeatVoice`]), `frames[PACKET_BACKUP]` (M3.6 designs the
 /// retained frames), and the netchan fragment-queue pointers (M3.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SeatSlot {
@@ -170,6 +284,7 @@ pub struct SeatSlot {
     pub snapshot: SeatSnapshot,
     pub download: SeatDownload,
     pub purity: SeatPurity,
+    pub voice: SeatVoice,
     pub netchan: SeatNetchan,
     /// The last usercmd received (`lastUsercmd`); zeroed on
     /// entering without one. The game reads it through the
@@ -251,8 +366,20 @@ pub enum SeatEffect {
     /// Send a heartbeat to the master soon (`SV_Heartbeat_f` only
     /// arms `nextHeartbeatTime`; the host owns that clock).
     Heartbeat,
-    /// Close the seat's download (`SV_CloseDownload`, M3.5).
-    CloseDownload { seat: usize },
+    /// Close the seat's download file (`SV_CloseDownload`,
+    /// sv_client.c:988). The domain state is already settled
+    /// (name and handle taken); the host closes `handle`
+    /// through its engine service when one was open. (M3.5
+    /// scaffold: the handle rides the effect, because freeing
+    /// a seat settles the state before the host performs it.)
+    CloseDownload { seat: usize, handle: Option<u32> },
+    /// Send the seat a snapshot now (`SV_SendClientSnapshot`
+    /// on the unpure drop, sv_client.c:1705), before the drop
+    /// that follows it. The snapshot body is M3.6; until then
+    /// the host performs this as a named no-op, and the seat
+    /// state C sets first (active, snapshot clock cleared) is
+    /// already settled in the domain.
+    SnapshotNow { seat: usize },
     /// Free the seat's queued netchan fragments
     /// (`SV_Netchan_FreeQueue`, M3.4).
     FreeNetchanQueue { seat: usize },
@@ -788,10 +915,11 @@ impl Server {
     /// download closed, netchan queue freed, as effects. Does not
     /// change the seat's state.
     pub fn free_client(&mut self, seat: usize) -> Vec<SeatEffect> {
-        self.seats[seat].download.open = false;
+        let handle = self.seats[seat].download.handle.take();
+        self.seats[seat].download.name.clear();
         alloc::vec![
             SeatEffect::FreeNetchanQueue { seat },
-            SeatEffect::CloseDownload { seat },
+            SeatEffect::CloseDownload { seat, handle },
         ]
     }
 

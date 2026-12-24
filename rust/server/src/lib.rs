@@ -69,6 +69,7 @@ mod server;
 mod settings;
 mod sight;
 mod status;
+mod ucmds;
 mod vantage;
 mod wire;
 mod world;
@@ -157,10 +158,14 @@ pub use sight::{
 pub use vantage::{Blind, Doors, Glance, glance};
 
 pub use server::{
-    ConnectFacts, ConnectOutcome, ConnectStep, DropStep, EntityData, GameVerdict, SeatDownload,
-    SeatEffect, SeatOccupant, SeatPurity, SeatReliable, SeatSettings, SeatSlot, SeatSnapshot,
-    SeatState, SeatTiming, Server, SnapshotFrame, SnapshotRing, UserinfoFacts, UserinfoOutcome,
+    ConnectFacts, ConnectOutcome, ConnectStep, DOWNLOAD_BLOCK_SIZE, DOWNLOAD_PATH_LIMIT,
+    DOWNLOAD_WINDOW, DownloadBlock, DropStep, EntityData, GameVerdict, SeatDownload, SeatEffect,
+    SeatOccupant, SeatPurity, SeatReliable, SeatSettings, SeatSlot, SeatSnapshot, SeatState,
+    SeatTiming, SeatVoice, Server, SnapshotFrame, SnapshotRing, UserinfoFacts, UserinfoOutcome,
+    VOICE_SEATS,
 };
+
+pub use ucmds::{DownloadOpen, DownloadWrite, UcmdStep};
 
 /// The usercmd type seats and intake carry (`usercmd_t`),
 /// re-exported so the host names it without a new crate edge.
