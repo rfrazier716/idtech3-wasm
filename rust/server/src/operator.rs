@@ -262,7 +262,16 @@ pub enum OrderEffect {
     /// and re-enter, so the host returns it as a request
     /// and M3.10 owns the sequence. `map` is the typed
     /// name cut to `MAX_QPATH - 1` bytes, as C saves it.
-    Spawn { map: Vec<u8>, order: MapOrder },
+    /// `respawn` is the `map_restart` changed-cvars path:
+    /// C writes no `sv_cheats` around a respawn spawn
+    /// where a plain `map` writes it after (M3.10
+    /// scaffold amendment closing the M3.9b flag; the
+    /// all-false order alone could not say it).
+    Spawn {
+        map: Vec<u8>,
+        order: MapOrder,
+        respawn: bool,
+    },
     /// The in-place `map_restart` sequence (snap flag,
     /// server id, game restart, settle frames, every seat
     /// reconnects and re-enters, denied seats dropped with
@@ -832,6 +841,7 @@ impl Server {
                 order_outcome(vec![OrderEffect::Spawn {
                     map: saved_map_name(map),
                     order: orders::map_order(name, orders.gametype),
+                    respawn: false,
                 }])
             }
             b"map_restart" => {
@@ -869,6 +879,7 @@ impl Server {
                                 kick_bots: false,
                                 gametype: None,
                             },
+                            respawn: true,
                         },
                     ]),
                     Restart::InPlace => order_outcome(vec![OrderEffect::RestartInPlace {
@@ -1429,6 +1440,7 @@ mod tests {
                     kick_bots: true,
                     gametype: Some(orders::SINGLE_PLAYER),
                 },
+                respawn: false,
             }]
         );
         // Plain map out of single player goes back to

@@ -384,4 +384,32 @@ pub trait Game {
     fn guest_mut(&mut self) -> Option<&mut dyn GuestAccess> {
         None
     }
+
+    /// Loads the game module from its image bytes
+    /// (`VM_Create("qagame", ...)`, sv_game.c:951; the
+    /// host reads `vm/qagame.qvm` through the fs service
+    /// after the FS restart request). Failure is
+    /// `Fault::Fatal` with C's text (`VM_Create on game
+    /// failed`, sv_game.c:953). M3.10 scaffold: default
+    /// names the fill; the scripted fake overrides it
+    /// as a no-op success.
+    fn load(&mut self, _image: &[u8]) -> Result<(), Fault> {
+        todo!("M3.10 fill: game load")
+    }
+
+    /// Restarts the loaded module in place
+    /// (`VM_Restart(gvm, qtrue)`, sv_game.c:920).
+    /// Failure is `Fault::Fatal` (`VM_Restart on game
+    /// failed`, sv_game.c:923). M3.10 scaffold.
+    fn restart(&mut self) -> Result<(), Fault> {
+        todo!("M3.10 fill: game restart")
+    }
+
+    /// Frees the module (`VM_Free`, sv_game.c:874);
+    /// unloading with nothing loaded is a no-op, as
+    /// `SV_ShutdownGameProgs` returns early on no `gvm`.
+    /// M3.10 scaffold.
+    fn unload(&mut self) {
+        todo!("M3.10 fill: game unload")
+    }
 }

@@ -4123,3 +4123,208 @@ and every fault caught; expires 2027-01-22).
 
 **Next:** M3.10 frontier scaffold (spawn and lifecycle
 state machine).
+
+## M3.10 scaffold: spawn and lifecycle state machine
+
+Interface design only; fill is a different executor.
+New `rust/runtime/src/server_host/lifecycle.rs`
+(`LifecycleFacts`, `SpawnKind`, `SpawnStage`,
+`RestartStage`, `ShutdownStage`, `PendingSequence`,
+`LifecycleOutcome`, binding stage/request table
+`spawn_request`, `resume_matches`) and domain
+`rust/server/src/lifecycle.rs` (`clear_level`,
+`startup`, `change_max_clients`, `create_baselines`,
+`clear_all`, `connected_seats`, all `todo!()` naming
+the fill). Host entries `init`/`spawn`/`map_restart`/
+`shutdown`/`shutdown_game_progs`/`resume`/
+`populate_trap_facts` signed, bodies `todo!()`.
+`Game` gains `load`/`restart`/`unload` with scaffold
+defaults. 10 new ignored acceptance tests (7 host
+sequence, 3 domain): 616 passed, 12 ignored (was
+616/2). Clippy server+runtime clean, fmt clean,
+guardrails source ok, seams 56.
+
+Shim contract: entries stop at request stages, no Rust
+frame live while the shim performs; `resume` advances
+the pending sequence. `Spawn`/`Shutdown`/`MapRestart`
+requests are re-entries: the shim calls the matching
+host entry after the current entry unwound (C nested
+`SV_SpawnServer` inside `Cbuf`; Rust unwinds first).
+Frame `killserver` now returns
+`Shutdown("Server was killed")` plus the
+`sv_killserver 0` write, C's order (sv_main.c:1402).
+
+Request amendments (shim-internal, no new crossings;
+the resume entry is the counted crossing):
+`FsRestart { checksum_feed }`, `CmLoadMap { map }`
+with `ResumeResult::MapLoaded { checksum,
+entity_string }`, `Spawn { kind }`, and new
+`ClientShutdownAll`, `HunkSetMark`, `ObserverSetup`,
+`LeaveMulticast`, `MasterShutdown`,
+`ClientDisconnect`. `OrderEffect::Spawn` gains
+`respawn: bool`, closing the M3.9b flag in scaffold
+shape: respawn writes no `sv_cheats`, ordered spawn
+writes it after, per the order.
+
+### Spawn sequence (sv_init.c:517-740)
+
+| Stage | C | Stops at |
+|---|---|---|
+| ShutdownOldGame | SV_ShutdownGameProgs :525 | — (G_ERROR = RaiseDrop) |
+| ClientMapLoading | banner :527, CL_MapLoading :532 | request |
+| ClientShutdownAll | CL_ShutdownAll :535 | request |
+| HunkClear | Hunk_Clear :538 | request |
+| PrepareLevel | CM_ClearMap, startup/change-maxclients, pak refs, ring size, server bit, nextmap, oldServerTime, SV_ClearServer, cl_paused :541-586 | — (already-initialized = RaiseFatal :372) |
+| FsRestart | checksum feed, FS_Restart :589 | request |
+| CmLoadMap | CM_LoadMap :592 | request, MapLoaded resume |
+| InitGame | mapname/sv_mapChecksum/sv_serverid, SV_ClearWorld, SS_LOADING, observer setup, SV_InitGameProgs/GAME_INIT :595-616 | ObserverSetup request first |
+| SettleAndBaseline | 3x GAME_RUN_FRAME+BOTAI_START_FRAME, +100 clocks :619-625; SV_CreateBaseline :321 | — |
+| ReconnectSeats | killBots drop, GAME_CLIENT_CONNECT refusal drop, human CS_CONNECTED, bot active+BEGIN :633-678; one settle frame :681 | — |
+| PublishInfo | pure/referenced pak cvars, touch qvms, systeminfo/serverinfo configstrings, SS_GAME :686-724 | — |
+| Finish | heartbeat, Hunk_SetMark :727, dedicated renderer restart :729, banner :737; sv_cheats after (Ordered only) | HunkSetMark request |
+
+Botlib no-marks precondition holds by construction:
+`Hunk_Clear` at stage 4, marks set only at Finish,
+botlib setup/load run inside `GAME_INIT` (InitGame)
+through the trap adapter capture rule. Fill asserts
+stage order in a test; adapter assert stays.
+
+In-place restart (sv_ccmds.c:436-525): Retag (server
+bit, server id, primed oldServerTime) -> RestartGame
+(SS_LOADING, SV_RestartGameProgs, VM_Restart failure
+RaiseFatal sv_game.c:923) -> Settle (3 frames, no bot
+frame, SS_GAME) -> ReconnectSeats (map_restart
+command, connect, denial drop naming delay, enter
+world) -> one frame. No requests.
+
+Shutdown (sv_init.c:863-907): not-running returns;
+FinalMessage (banner, LeaveMulticast request, final
+message twice ignoring rate unless error entered,
+loopback skipped) -> Teardown (operator commands off,
+MasterShutdown request, game progs, clear, free seats,
+lobby clear, sv_running/ui writes, banner) ->
+ClientDisconnect request unless sv_killserver == 2.
+
+Init (sv_init.c:747): operator commands, cvar
+registration as console writes, botlib init via
+adapter lifecycle, `rehashbans` command request.
+Intermission is game-driven (configstrings/commands);
+no host stage. `sv_killserver` is the frame path
+above plus shutdown's disconnect suppression.
+
+### Longjmp audit (plan acceptance grep)
+
+`Com_Error` longjmps only for ERR_DISCONNECT /
+ERR_SERVERDISCONNECT / ERR_DROP / ERR_NEED_CD
+(common.c:323,336,356) to `abortframe`, set in
+`Com_Init` (common.c:2717, fatal) and `Com_Frame`
+(common.c:3315, drop returns). ERR_FATAL never
+longjmps: shutdown then `Sys_Error`. Binder catch
+point: the shim performs requests and raises
+`RaiseDrop`/`RaiseFatal` only after the host entry
+returned, so the longjmp crosses shim/C frames only,
+landing in Com_Frame/Com_Init as in C. Every
+server-reachable raise, classified:
+
+- Converted to values in Rust (domain/host/dispatch):
+  sv_game.c:59,117,121,253,283,309 (G_ERROR),858;
+  sv_init.c:112,157,160,240,253,256,282,303,306
+  (configstring/userinfo index and buffer checks);
+  sv_snapshot.c:278,337,437,583,585,587,644,696;
+  sv_bot.c:81 (free-bot bad number); net_chan.c:189
+  (oversize checked in Rust first); files.c:594,619
+  (path refusal pre-checked), 1713/1734 (seek origin
+  validated); vm.c:1041 (guest block-copy bounds in
+  qvm crate). RaiseDrop/RaiseFatal preserved per site.
+- Captured as values in the adapter: sv_bot.c:163
+  PRT_EXIT; sv_bot_rust.c:851 bad bot trap (host
+  classifies before the adapter call in the fill;
+  flagged: today the adapter still raises, unreachable
+  once dispatch owns the range check — fill verifies).
+- Precondition-unreachable services: sv_bot.c:309
+  HunkAlloc marks (spawn order above); net_ip.c:656
+  bad address kind (type excludes NA_BAD);
+  files.c uninitialized/NULL-handle family (428-440,
+  708-1763: initialized + owned-handle preconditions
+  in engine.rs).
+- Shim-side requests (raise crosses no Rust frame):
+  cm_load.c lump/load family (96-689) behind
+  CmLoadMap; FS restart internals behind FsRestart;
+  sv_harness.c:108 and sv_net_harness.c:76,79,84
+  behind ObserverSetup; CL_MapLoading/CL_ShutdownAll/
+  CL_Disconnect, Hunk_Clear/SetMark, multicast and
+  master shutdown behind their requests.
+- RaiseFatal values: sv_init.c:372 startup
+  re-entry; sv_game.c:923 VM_Restart, :953 VM_Create;
+  sv_client.c:649 local-connect full (seat lifecycle,
+  already a value since M3.2).
+- Allocator class, accepted everywhere in C:
+  common.c zone/hunk exhaustion (903-1905) reachable
+  through any C allocation the shim or adapter makes;
+  not a service defect (architecture.md).
+
+No rust->C import reaches `Com_Error` except through
+the classes above: direct services are
+precondition-guarded, raising operations are
+requests, game/botlib raises are captured values.
+
+### AAS checksum verdict (M3.8 flag resolved)
+
+Spawn presents the whole-file checksum:
+`CM_LoadMap` sets `*checksum =
+LittleLong(Com_BlockChecksum(buf, length))`
+(cm_load.c:621), spawn writes it to `sv_mapChecksum`
+(sv_init.c:596), botlib compares the AAS header
+against `atoi(sv_mapChecksum)` (be_aas_file.c:385).
+The M3.8 dry run computed `CM_Checksum` (cm_load.c:
+545, eleven-lump checksum), which has no callers in
+the tree. Verified numerically 2026-12-24: MD4 block
+checksum (md4.c, digest words XORed) over
+`maps/aggressor.bsp` in harness.pk3 (777072 bytes)
+is -412133527, exactly the AAS-recorded value; over
+pak1-maps.pk3's aggressor (858824 bytes) it is
+-940891678, a different map build the harness does
+not load. No discrepancy remains; the fill's spawn
+writes the MapLoaded checksum and the bot dry run
+can drop its recorded-value substitution when next
+touched (not this slice: harness untouched).
+
+### TrapFacts population
+
+`populate_trap_facts` settles from spawn state:
+max_clients/live/loading/dedicated from the settled
+spawn, trig/atan2 as binder-supplied musl function
+pointers in `LifecycleFacts` (never host libm; the
+product's trig is musl's and the corpus reads it),
+real_time/fields read shim-side per entry. Wall time
+is the one nondeterministic fact and C already fed
+it to the game; the harness virtual clock pins
+milliseconds and real time together. G4 unchanged:
+no new nondeterminism, same-seed ledger differences
+remain Ryan's decision before M3.12.
+
+### Transcript fixture verdict
+
+Spawn inputs are matchable once the fill lands
+(spawn sequence, cvar state, FS contents via
+FsRestart, real botlib, listen-client connect), so
+the first-1000-traps fixture is unblocked in
+principle. Recording it needs the C recorder's exact
+scenario (listen server, local client usercmd stream,
+two bot add times) reproduced in the dry run; that
+is fill work if it fits the dry-run leg, else M3.12
+corpus ledger covers it. Scaffold verdict: attempt
+in fill, do not block M3.10 acceptance on it (plan
+acceptance is B0 + every request exercised + this
+audit). No bytes invented.
+
+**Next:** M3.10 fill (spawn/shutdown/restart
+sequences, dry run spawn -> match -> map_restart ->
+map change -> shutdown).
+
+Review triggers: 3 findings, explained: lifecycle
+entry names deliberately match the C entries they
+replace (init/shutdown/shutdown_game_progs/startup/
+change_max_clients); create_baselines takes the guest
+view mutably because it writes s.number back, as
+SV_CreateBaseline does.

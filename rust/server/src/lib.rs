@@ -52,6 +52,7 @@ mod flood;
 mod frame;
 mod intake;
 mod kicks;
+mod lifecycle;
 mod link;
 mod listing;
 mod liveness;
@@ -179,6 +180,7 @@ pub use server::{
     UserinfoFacts, UserinfoOutcome, VOICE_DATA_LIMIT, VOICE_QUEUE, VOICE_SEATS, VoicePacket,
 };
 
+pub use lifecycle::BoundMaxClients;
 pub use ucmds::{DownloadOpen, DownloadWrite, UcmdStep};
 
 /// The usercmd type seats and intake carry (`usercmd_t`),

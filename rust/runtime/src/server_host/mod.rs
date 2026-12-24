@@ -9,6 +9,7 @@
 
 mod engine;
 mod game;
+mod lifecycle;
 mod qvm_game;
 mod traps;
 
@@ -37,6 +38,10 @@ pub use engine::{
 };
 pub use game::{
     BufferFill, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, Trap, TrapSink, TrapStep,
+};
+pub use lifecycle::{
+    LifecycleFacts, LifecycleOutcome, PendingSequence, RestartStage, ShutdownStage, SpawnKind,
+    SpawnStage, resume_matches, spawn_request,
 };
 pub use qvm_game::QvmGame;
 pub use traps::{LocatedData, PendingTrap, TrapFacts, TrapOwner, classify};
@@ -167,14 +172,44 @@ pub enum Redirect {
 /// [`ServerHost::resume`] with the result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineRequest {
-    /// `CL_MapLoading`: may drop to menu.
+    /// `CL_MapLoading`: may drop to menu (sv_init.c:532).
     ClientMapLoading,
-    /// `FS_Restart` / `FS_ConditionalRestart`.
-    FsRestart,
-    /// `CM_LoadMap`: raises on a bad map.
-    CmLoadMap,
-    /// `Hunk_Clear`: frees under live pointers.
+    /// `CL_ShutdownAll(qfalse)` (sv_init.c:535).
+    /// M3.10 scaffold addition.
+    ClientShutdownAll,
+    /// `FS_Restart(checksum_feed)` (sv_init.c:590).
+    /// M3.10 scaffold: the feed rides along; the M3.1
+    /// shape named neither it nor the map below.
+    FsRestart { checksum_feed: i32 },
+    /// `CM_LoadMap(maps/<map>.bsp)` (sv_init.c:592):
+    /// raises `ERR_DROP` on a bad map. The resume
+    /// result is [`ResumeResult::MapLoaded`].
+    CmLoadMap { map: Vec<u8> },
+    /// `Hunk_Clear`: frees under live pointers
+    /// (sv_init.c:538). After it no hunk mark is set,
+    /// the botlib precondition (lifecycle.rs).
     HunkClear,
+    /// `Hunk_SetMark` at the end of spawn
+    /// (sv_init.c:727). M3.10 scaffold addition.
+    HunkSetMark,
+    /// Harness observer setup, shim-side during spawn:
+    /// ledger open may raise `ERR_FATAL`
+    /// (sv_harness.c:108), net schedule likewise
+    /// (sv_net_harness.c:76). M3.10 scaffold addition;
+    /// per-tick observer calls stay services.
+    ObserverSetup,
+    /// `NET_LeaveMulticast6` (sv_init.c:868).
+    /// M3.10 scaffold addition.
+    LeaveMulticast,
+    /// `SV_MasterShutdown` (sv_init.c:878): heartbeat
+    /// to masters with the down state; resolution and
+    /// sends are the shim's, as heartbeat's are.
+    /// M3.10 scaffold addition.
+    MasterShutdown,
+    /// `CL_Disconnect(qfalse)` at shutdown end
+    /// (sv_init.c:905), suppressed when
+    /// `sv_killserver == 2`. M3.10 scaffold addition.
+    ClientDisconnect,
     /// Rcon / operator command execution under a redirect.
     /// (M3.4 scaffold amendment: the command text rides along;
     /// the M3.1 shape named only the redirect, which the rcon
@@ -193,7 +228,11 @@ pub enum EngineRequest {
     /// family and the `map_restart` respawn): raises on a
     /// bad map and re-enters, so it runs with no Rust
     /// frame live; M3.10 owns the sequence behind it.
-    Spawn { map: Vec<u8>, order: MapOrder },
+    Spawn {
+        map: Vec<u8>,
+        order: MapOrder,
+        kind: SpawnKind,
+    },
     /// The in-place `map_restart` sequence (M3.9b):
     /// game restart, settle frames, seats reconnect and
     /// re-enter, denied seats dropped naming `delay`.
@@ -319,6 +358,16 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResumeResult {
     Completed,
+    /// `CM_LoadMap` finished: the whole-file checksum
+    /// (cm_load.c:621) spawn writes to `sv_mapChecksum`
+    /// and botlib checks the AAS header against
+    /// (be_aas_file.c:385), and the map entity string
+    /// (`CM_EntityString`) the entity-token trap walks.
+    /// M3.10 scaffold addition.
+    MapLoaded {
+        checksum: i32,
+        entity_string: Vec<u8>,
+    },
     /// The request failed in a way the state machine must hear about
     /// as a value rather than a raise, with the reason text.
     Failed(Vec<u8>),
@@ -371,6 +420,15 @@ pub struct ServerHost<E: Engine, G: Game> {
     trap_console: Vec<Vec<u8>>,
     /// A trap suspended on a nested game call (M3.7).
     pending_trap: Option<traps::PendingTrap>,
+    /// The lifecycle sequence in flight between
+    /// requests (M3.10 scaffold; lifecycle.rs).
+    #[allow(dead_code)] // M3.10 scaffold: read by the fill
+    pending_sequence: Option<PendingSequence>,
+    /// Facts the running spawn settled, kept so frame
+    /// and trap facts derive from spawn state instead
+    /// of arriving piecemeal (M3.10 scaffold).
+    #[allow(dead_code)] // M3.10 scaffold: read by the fill
+    spawn_facts: Option<LifecycleFacts>,
 }
 
 impl<E: Engine, G: Game> ServerHost<E, G> {
@@ -390,6 +448,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             trap_facts: traps::TrapFacts::default(),
             trap_console: Vec::new(),
             pending_trap: None,
+            pending_sequence: None,
+            spawn_facts: None,
         }
     }
 
@@ -649,6 +709,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             trap_facts,
             trap_console,
             pending_trap,
+            pending_sequence: _,
+            spawn_facts: _,
         } = self;
         let mut dispatch = traps::Dispatch {
             server,
@@ -992,14 +1054,45 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     // Host entries: the shapes `binder/src/server_host.rs` will call
     // from M3.11. Bodies name their owning slices.
 
-    /// `SV_Init` (M3.10).
-    pub fn init(&mut self) -> Step {
-        todo!("M3.10: spawn and lifecycle state machine")
+    /// `SV_Init` (sv_init.c:747): operator commands,
+    /// cvar registration as console writes, botlib
+    /// init through the adapter lifecycle service,
+    /// `rehashbans` as a command request. M3.10
+    /// scaffold signature; fill implements.
+    pub fn init(&mut self, _facts: &LifecycleFacts) -> LifecycleOutcome {
+        todo!("M3.10 fill: SV_Init")
     }
 
-    /// `SV_Shutdown` (M3.10).
-    pub fn shutdown(&mut self) -> Step {
-        todo!("M3.10: spawn and lifecycle state machine")
+    /// `SV_SpawnServer` (sv_init.c:517): the stage
+    /// sequence in lifecycle.rs, stopping at request
+    /// stages for the shim. The shim calls this after
+    /// unwinding from an `EngineRequest::Spawn`.
+    /// M3.10 scaffold signature; fill implements.
+    pub fn spawn(
+        &mut self,
+        _map: &[u8],
+        _order: MapOrder,
+        _kind: SpawnKind,
+        _facts: &LifecycleFacts,
+    ) -> LifecycleOutcome {
+        todo!("M3.10 fill: SV_SpawnServer")
+    }
+
+    /// In-place `map_restart` (sv_ccmds.c:436): no
+    /// requests, one entry call. The shim calls this
+    /// after unwinding from `EngineRequest::MapRestart`.
+    /// M3.10 scaffold signature; fill implements.
+    pub fn map_restart(&mut self, _delay: i32, _facts: &LifecycleFacts) -> LifecycleOutcome {
+        todo!("M3.10 fill: map_restart in place")
+    }
+
+    /// `SV_Shutdown(finalmsg)` (sv_init.c:863): the
+    /// stage sequence in lifecycle.rs. The shim calls
+    /// this after unwinding from
+    /// `EngineRequest::Shutdown`. M3.10 scaffold
+    /// signature; fill implements.
+    pub fn shutdown(&mut self, _final_message: &[u8], _facts: &LifecycleFacts) -> LifecycleOutcome {
+        todo!("M3.10 fill: SV_Shutdown")
     }
 
     /// `SV_Frame` (M3.6 frame body, M3.10 sequencing):
@@ -1097,10 +1190,19 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             // map sequences M3.10 owns (the map name is not in
             // the facts); the frame names them and runs no
             // tick, as the scaffold decided.
-            FrameAction::KillServer
-            | FrameAction::NotRunning
-            | FrameAction::Paused
-            | FrameAction::Hold(_) => {
+            // M3.10 scaffold: killserver is the shutdown
+            // sequence plus clearing the cvar, in C's
+            // order (sv_main.c:1402-1405); the shim
+            // re-enters through `shutdown` after unwind.
+            FrameAction::KillServer => {
+                commands.extend_from_slice(b"set sv_killserver 0\n");
+                return Ok(FrameOutcome {
+                    step: Step::Request(EngineRequest::Shutdown(b"Server was killed".to_vec())),
+                    console,
+                    ticks: 0,
+                });
+            }
+            FrameAction::NotRunning | FrameAction::Paused | FrameAction::Hold(_) => {
                 return Ok(FrameOutcome {
                     step: request(commands),
                     console,
@@ -2394,8 +2496,17 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 OrderEffect::BanAuthorize { seat } => {
                     self.ban_authorize(seat, authorize, console);
                 }
-                OrderEffect::Spawn { map, order } => {
-                    return Ok(Step::Request(EngineRequest::Spawn { map, order }));
+                OrderEffect::Spawn {
+                    map,
+                    order,
+                    respawn,
+                } => {
+                    let kind = if respawn {
+                        SpawnKind::Respawn
+                    } else {
+                        SpawnKind::Ordered
+                    };
+                    return Ok(Step::Request(EngineRequest::Spawn { map, order, kind }));
                 }
                 OrderEffect::RestartInPlace { delay } => {
                     return Ok(Step::Request(EngineRequest::MapRestart { delay }));
@@ -2575,15 +2686,31 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
     }
 
-    /// `SV_ShutdownGameProgs` (M3.10).
-    pub fn shutdown_game_progs(&mut self) -> Step {
-        todo!("M3.10: spawn and lifecycle state machine")
+    /// `SV_ShutdownGameProgs` (sv_game.c:870): game
+    /// shutdown call, module unload; no-op with no
+    /// game. Also spawn's first stage and shutdown's
+    /// teardown stage. M3.10 scaffold signature.
+    pub fn shutdown_game_progs(&mut self) -> LifecycleOutcome {
+        todo!("M3.10 fill: SV_ShutdownGameProgs")
     }
 
-    /// Continues the state machine after the shim performed an
-    /// [`EngineRequest`] (M3.10 owns the sequences).
-    pub fn resume(&mut self, _result: ResumeResult) -> Step {
-        todo!("M3.10: spawn and lifecycle state machine")
+    /// Continues the pending sequence after the shim
+    /// performed an [`EngineRequest`]; a result that
+    /// does not match the pending stage, or a resume
+    /// with nothing pending, is `RaiseFatal` (shim
+    /// bug), never a guess. M3.10 scaffold signature.
+    pub fn resume(&mut self, _result: ResumeResult) -> LifecycleOutcome {
+        todo!("M3.10 fill: resume pending sequence")
+    }
+
+    /// Settles trap facts from spawn state plus the
+    /// entry's plain values (M3.10 scaffold): trig and
+    /// atan2 from the binder's musl pair, real time
+    /// from the shim's read, max clients / live /
+    /// loading / dedicated from the settled spawn.
+    /// Replaces piecemeal `set_trap_facts` at entries.
+    pub fn populate_trap_facts(&mut self, _facts: &LifecycleFacts) {
+        todo!("M3.10 fill: trap facts from spawn state")
     }
 }
 
