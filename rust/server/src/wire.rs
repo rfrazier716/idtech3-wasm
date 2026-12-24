@@ -44,7 +44,7 @@ use crate::bulletin::{Reader as BulletinReader, Standing};
 use crate::intake::{Arrival, Commands, Generation, Guard, Packet, Verdict};
 use crate::lobby::Line;
 use crate::outbox::{Posted, Stream};
-use crate::server::{SeatEffect, SeatState, Server};
+use crate::server::{SeatEffect, SeatState, Server, VOICE_DATA_LIMIT, VOICE_QUEUE, VoicePacket};
 
 /// Longest message a channel carries (`MAX_MSGLEN`,
 /// qcommon.h:184). `Netchan_Transmit` raises `ERR_DROP` past it;
@@ -72,7 +72,15 @@ pub mod svc {
     pub const DOWNLOAD: i32 = 6;
     pub const SNAPSHOT: i32 = 7;
     pub const EOF: i32 = 8;
+    pub const VOIP_SPEEX: i32 = 9;
+    pub const VOIP_OPUS: i32 = 10;
 }
+
+/// Voice packet flags (`VOIP_SPATIAL` / `VOIP_DIRECT`,
+/// q_shared.h:965): spatialized, or addressed to the
+/// recipient by name in the packet's recipient bits.
+pub const VOICE_SPATIAL: i32 = 0x01;
+pub const VOICE_DIRECT: i32 = 0x02;
 
 /// Client-to-server message ops (`clc_ops_e`, qcommon.h:306).
 pub mod clc {
@@ -366,11 +374,18 @@ impl Outgoing {
 /// Where reading a client packet stands: the codec reader's
 /// bit and byte position, carried between intake steps because
 /// the host consults the game between items and no reference
-/// into the packet is held across that call.
+/// into the packet is held across that call. `stage` is where
+/// in `SV_ExecuteClientMessage`'s fixed order the packet
+/// stands: 0 while reliable commands may still come, 1 after
+/// the legacy speex voice packet was skipped, 2 after the
+/// opus voice packet was relayed; past stage 0 only the
+/// moves, `clc_EOF`, or a bad byte may follow
+/// (sv_client.c:2562).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MessageCursor {
     pub bit: usize,
     pub position: usize,
+    pub stage: u8,
 }
 
 impl MessageCursor {
@@ -437,6 +452,10 @@ pub struct IntakeFacts {
     /// The Team Arena paks (`BASETA`, `NUM_TA_PAKS`); `None`
     /// in a STANDALONE build.
     pub mission_paks: Option<(&'static [u8], usize)>,
+    /// Voice is enabled on this server (`sv_voip != 0`):
+    /// relayed voice packets are queued only then
+    /// (`SV_ShouldIgnoreVoipSender`, sv_client.c:2293).
+    pub voip: bool,
 }
 
 /// How a client packet's head settled
@@ -548,8 +567,9 @@ pub enum ItemStep {
         reason: Vec<u8>,
         effects: Vec<SeatEffect>,
     },
-    /// A command byte that is none of the above, voip bytes
-    /// included in a build without `USE_VOIP`: the
+    /// A command byte that is none of the above at this
+    /// point in the packet's fixed order (a second voice
+    /// packet, a command after voice): the
     /// `WARNING: bad command byte for client %i` line is in
     /// effects and the packet ends.
     BadByte { effects: Vec<SeatEffect> },
@@ -995,6 +1015,8 @@ impl Server {
     /// Reads the next item of a client packet from `cursor`:
     /// reliable commands (sequence and flood judged through
     /// `intake::Commands`, text read with the codec), then
+    /// the voice packets (legacy speex skipped, opus relayed
+    /// to the recipients' queues, `SV_UserVoip`), then
     /// the moves (count, key, delta decode through
     /// `netcode::command::read`, gate and due through the
     /// moves module). The usercmd key is the checksum feed
@@ -1016,6 +1038,9 @@ impl Server {
             };
         }
         let mut reader = cursor.reader(message);
+        // Console lines a voice relay produced, carried into
+        // the next step's effects in C's order.
+        let mut pending: Vec<SeatEffect> = Vec::new();
         loop {
             // `MSG_ReadByte` past the end reads -1, which C's
             // loop treats as neither EOF nor a command and
@@ -1024,18 +1049,30 @@ impl Server {
             // codec's end, and the packet simply ends.
             let Some(byte) = reader.byte() else {
                 cursor.keep(&reader);
-                return ItemStep::End {
-                    effects: Vec::new(),
-                };
+                return ItemStep::End { effects: pending };
             };
             match i32::from(byte) {
                 clc::EOF => {
                     cursor.keep(&reader);
-                    return ItemStep::End {
-                        effects: Vec::new(),
-                    };
+                    return ItemStep::End { effects: pending };
                 }
-                clc::CLIENT_COMMAND => {
+                // Legacy speex voice is skipped whole, then
+                // opus voice is relayed, each at most once
+                // and only after the reliable commands, in
+                // C's fixed order (sv_client.c:2562). The
+                // relay's console lines ride the next step's
+                // effects, in order.
+                clc::VOIP_SPEEX if cursor.stage == 0 => {
+                    cursor.stage = 1;
+                    pending.extend(self.read_voice(seat, &mut reader, true, facts));
+                    continue;
+                }
+                clc::VOIP_OPUS if cursor.stage <= 1 => {
+                    cursor.stage = 2;
+                    pending.extend(self.read_voice(seat, &mut reader, false, facts));
+                    continue;
+                }
+                clc::CLIENT_COMMAND if cursor.stage == 0 => {
                     let sequence = reader.long().unwrap_or(-1);
                     let text = read_string(&mut reader);
                     let slot = &self.seats()[seat];
@@ -1107,27 +1144,170 @@ impl Server {
                     }
                 }
                 clc::MOVE | clc::MOVE_NO_DELTA => {
-                    let step = self.read_moves(seat, &mut reader, byte as i32 == clc::MOVE, facts);
+                    let mut step =
+                        self.read_moves(seat, &mut reader, byte as i32 == clc::MOVE, facts);
+                    if !pending.is_empty() {
+                        let effects = match &mut step {
+                            MoveStep::ResendGamestate { effects }
+                            | MoveStep::Ignore { effects }
+                            | MoveStep::Idle { effects }
+                            | MoveStep::Drop { effects, .. }
+                            | MoveStep::Run { effects, .. } => effects,
+                        };
+                        pending.append(effects);
+                        *effects = pending;
+                    }
                     cursor.keep(&reader);
                     return ItemStep::Moves(step);
                 }
-                // Voip bytes included: without `USE_VOIP` they
-                // are not skipped, and the warning is the whole
-                // answer (sv_client.c:2571).
+                // Anything else at this stage: the warning
+                // is the whole answer (sv_client.c:2583).
                 _ => {
                     cursor.keep(&reader);
-                    return ItemStep::BadByte {
-                        effects: alloc::vec![console(
-                            false,
-                            joined(&[
-                                b"WARNING: bad command byte for client ",
-                                itoa(seat as i32).as_slice(),
-                                b"\n",
-                            ]),
-                        )],
-                    };
+                    pending.push(console(
+                        false,
+                        joined(&[
+                            b"WARNING: bad command byte for client ",
+                            itoa(seat as i32).as_slice(),
+                            b"\n",
+                        ]),
+                    ));
+                    return ItemStep::BadByte { effects: pending };
                 }
             }
+        }
+    }
+
+    /// One voice packet (`SV_UserVoip`, sv_client.c:2304):
+    /// the header and payload are read whatever happens to
+    /// them, so the packet stays in step. Legacy speex
+    /// (`ignore_data`) is skipped whole. Opus is relayed to
+    /// every active seat that takes voice, is not the
+    /// sender, has not muted or ignored the sender, and is
+    /// addressed spatially or by the recipient bits, while
+    /// the sender is not downloading; a full queue prints
+    /// C's line and the packet is dropped for that seat. The
+    /// queued packets are values on the recipients' seats;
+    /// the snapshot writer sends them through the wrapper
+    /// with the snapshot message (M3.6), as C does.
+    fn read_voice(
+        &mut self,
+        seat: usize,
+        reader: &mut Reader<'_>,
+        ignore_data: bool,
+        facts: &IntakeFacts,
+    ) -> Vec<SeatEffect> {
+        let generation = reader.byte().map(i32::from).unwrap_or(-1);
+        let sequence = reader.long().unwrap_or(-1);
+        let frames = reader.byte().map(i32::from).unwrap_or(-1);
+        let mut recips = [0u8; 8];
+        for byte in &mut recips {
+            *byte = reader.byte().unwrap_or(0);
+        }
+        let flags = reader.byte().map(i32::from).unwrap_or(-1);
+        let packetsize = reader.short().map(i32::from).unwrap_or(-1);
+        if reader.exhausted() {
+            return Vec::new(); // short/invalid packet, bail
+        }
+        if packetsize > VOICE_DATA_LIMIT as i32 {
+            // Overlarge: skipped whole, then bail, so the
+            // rest of the packet still reads in step.
+            for _ in 0..packetsize {
+                let _ = reader.byte();
+            }
+            return Vec::new();
+        }
+        if packetsize < 0 {
+            // C would memcpy a negative length; that is
+            // undefined, so the packet is dropped instead.
+            return Vec::new();
+        }
+        let mut data = Vec::with_capacity(packetsize as usize);
+        for _ in 0..packetsize {
+            data.push(reader.byte().unwrap_or(0));
+        }
+        if ignore_data || !facts.voip || !self.seats()[seat].settings.voice {
+            return Vec::new();
+        }
+        if !self.seats()[seat].download.name.is_empty() {
+            // No voice while the sender downloads, for anyone
+            // (the check sits in C's recipient loop; the
+            // answer is the same for every recipient).
+            return Vec::new();
+        }
+        let mut effects = Vec::new();
+        for recipient in 0..self.seats().len() {
+            let slot = &self.seats()[recipient];
+            if slot.state != SeatState::Active
+                || recipient == seat
+                || !slot.settings.voice
+                || slot.voice.muted_all
+                || slot.voice.ignore.get(seat).copied().unwrap_or(false)
+            {
+                continue;
+            }
+            let mut flags = flags;
+            if recips[recipient >> 3] & (1 << (recipient & 7)) != 0 {
+                flags |= VOICE_DIRECT;
+            } else {
+                flags &= !VOICE_DIRECT;
+            }
+            if flags & (VOICE_SPATIAL | VOICE_DIRECT) == 0 {
+                continue;
+            }
+            if slot.voice.queue.len() >= VOICE_QUEUE {
+                effects.push(console(
+                    false,
+                    joined(&[
+                        b"Too many VoIP packets queued for client #",
+                        itoa(recipient as i32).as_slice(),
+                        b"\n",
+                    ]),
+                ));
+                continue;
+            }
+            self.seats_mut()[recipient]
+                .voice
+                .queue
+                .push_back(VoicePacket {
+                    sender: seat,
+                    generation,
+                    sequence,
+                    frames,
+                    flags,
+                    data: data.clone(),
+                });
+        }
+        effects
+    }
+
+    /// Writes the seat's queued voice packets into a
+    /// snapshot message under composition
+    /// (`SV_WriteVoipToClient`, sv_snapshot.c:715), oldest
+    /// first, while their payloads fit in half the message
+    /// room left. A downloading seat's queue is drained
+    /// unsent, as C frees it. The snapshot body (M3.6)
+    /// calls this; the message then transmits through the
+    /// M3.4 wrapper like every other.
+    pub fn write_voice(&mut self, seat: usize, out: &mut Outgoing) {
+        let downloading = !self.seats()[seat].download.name.is_empty();
+        let mut total = 0usize;
+        while let Some(packet) = self.seats()[seat].voice.queue.front().cloned() {
+            if !downloading {
+                total += packet.data.len();
+                if total > (MAX_MESSAGE - out.size()) / 2 {
+                    break;
+                }
+                out.byte(svc::VOIP_OPUS);
+                out.short(packet.sender as i32);
+                out.byte(packet.generation);
+                out.long(packet.sequence);
+                out.byte(packet.frames);
+                out.short(packet.data.len() as i32);
+                out.with_writer(|writer| writer.put(packet.flags as u32, 2));
+                out.data(&packet.data);
+            }
+            self.seats_mut()[seat].voice.queue.pop_front();
         }
     }
 
@@ -1765,6 +1945,7 @@ mod wire_tests {
             game_dir: b"baseoa",
             game_paks: 9,
             mission_paks: Some((b"missionpack", 4)),
+            voip: true,
         }
     }
 
@@ -2215,12 +2396,251 @@ mod wire_tests {
         ));
     }
 
+    fn voice_item(writer: &mut Writer<'_>, op: i32, flags: u8, recips: [u8; 8], data: &[u8]) {
+        writer.put(op as u32, 8);
+        writer.put(3, 8); // generation
+        writer.put(4242, 32); // sequence
+        writer.put(2, 8); // frames
+        for byte in recips {
+            writer.put(u32::from(byte), 8);
+        }
+        writer.put(u32::from(flags), 8);
+        writer.put(data.len() as u32, 16);
+        for byte in data {
+            writer.put(u32::from(*byte), 8);
+        }
+    }
+
+    /// Sender seat 1 active with voice; seat 2 a recipient;
+    /// seat 3 ignores the sender; seat 0 only primed.
+    fn voice_server() -> Server {
+        let mut server = seat_server(false);
+        for seat in 0..4 {
+            let slot = &mut server.seats_mut()[seat];
+            slot.settings.voice = true;
+            slot.state = SeatState::Active;
+        }
+        server.seats_mut()[0].state = SeatState::Primed;
+        server.seats_mut()[3].voice.ignore[1] = true;
+        server
+    }
+
+    #[test]
+    fn opus_voice_relays_to_addressed_recipients_only() {
+        let facts = intake_facts();
+        let mut server = voice_server();
+        // Direct to seat 2 by recipient bit; seat 3 ignores
+        // the sender, seat 0 is not active, the sender never
+        // hears itself.
+        let packet = client_packet(30, 50, 0, |w| {
+            voice_item(w, clc::VOIP_OPUS, 0, [0b100, 0, 0, 0, 0, 0, 0, 0], b"opus!");
+            w.put(clc::EOF as u32, 8);
+        });
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert_eq!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::End { effects: vec![] }
+        );
+        let queue = &server.seats()[2].voice.queue;
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].sender, 1);
+        assert_eq!(queue[0].generation, 3);
+        assert_eq!(queue[0].sequence, 4242);
+        assert_eq!(queue[0].frames, 2);
+        assert_eq!(queue[0].flags, VOICE_DIRECT);
+        assert_eq!(queue[0].data, b"opus!");
+        for seat in [0, 1, 3] {
+            assert!(server.seats()[seat].voice.queue.is_empty(), "seat {seat}");
+        }
+        // Spatial reaches seat 2 without the direct bit;
+        // unaddressed (no spatial, no recipient bit) reaches
+        // nobody.
+        for (flags, recips, want) in [(1u8, [0u8; 8], 2usize), (0, [0; 8], 2)] {
+            let packet = client_packet(30, 50, 0, |w| {
+                voice_item(w, clc::VOIP_OPUS, flags, recips, b"x");
+                w.put(clc::EOF as u32, 8);
+            });
+            let mut cursor = begin(&mut server, &packet, &facts);
+            server.next_client_item(1, &packet, &mut cursor, &facts);
+            assert_eq!(server.seats()[2].voice.queue.len(), want);
+        }
+        assert_eq!(server.seats()[2].voice.queue[1].flags, VOICE_SPATIAL);
+    }
+
+    #[test]
+    fn speex_is_skipped_and_voice_keeps_packet_order() {
+        let facts = intake_facts();
+        let mut server = voice_server();
+        // Speex skipped whole, opus relayed, then the moves
+        // still read: C's fixed order in one packet.
+        let packet = client_packet(30, 50, 0, |w| {
+            voice_item(w, clc::VOIP_SPEEX, 1, [0; 8], b"old");
+            voice_item(w, clc::VOIP_OPUS, 1, [0; 8], b"new");
+            move_items(w, &facts, 50, b"", &[cmd_at(100)]);
+        });
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert!(matches!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::Moves(MoveStep::Run { .. })
+        ));
+        assert_eq!(server.seats()[2].voice.queue.len(), 1);
+        assert_eq!(server.seats()[2].voice.queue[0].data, b"new");
+
+        // A second opus, and a command after voice, are bad
+        // bytes.
+        for packet in [
+            client_packet(30, 50, 0, |w| {
+                voice_item(w, clc::VOIP_OPUS, 1, [0; 8], b"a");
+                voice_item(w, clc::VOIP_OPUS, 1, [0; 8], b"b");
+            }),
+            client_packet(30, 50, 0, |w| {
+                voice_item(w, clc::VOIP_OPUS, 1, [0; 8], b"a");
+                command_item(w, 1, b"say hi");
+            }),
+        ] {
+            let mut cursor = begin(&mut server, &packet, &facts);
+            assert!(matches!(
+                server.next_client_item(1, &packet, &mut cursor, &facts),
+                ItemStep::BadByte { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn voice_is_dropped_when_disabled_muted_downloading_or_overlarge() {
+        let facts = intake_facts();
+        let packet = client_packet(30, 50, 0, |w| {
+            voice_item(w, clc::VOIP_OPUS, 1, [0; 8], b"hi");
+            w.put(clc::EOF as u32, 8);
+        });
+        // Server voice off, sender without voice, sender
+        // downloading: read and dropped, packet in step.
+        for (facts, setup) in [
+            (
+                IntakeFacts {
+                    voip: false,
+                    ..facts
+                },
+                0,
+            ),
+            (facts, 1),
+            (facts, 2),
+        ] {
+            let mut server = voice_server();
+            match setup {
+                1 => server.seats_mut()[1].settings.voice = false,
+                2 => server.seats_mut()[1].download.name = b"map.pk3".to_vec(),
+                _ => {}
+            }
+            let mut cursor = begin(&mut server, &packet, &facts);
+            assert_eq!(
+                server.next_client_item(1, &packet, &mut cursor, &facts),
+                ItemStep::End { effects: vec![] }
+            );
+            assert!(server.seats()[2].voice.queue.is_empty(), "setup {setup}");
+        }
+        // Recipient muted all.
+        let mut server = voice_server();
+        server.seats_mut()[2].voice.muted_all = true;
+        let mut cursor = begin(&mut server, &packet, &facts);
+        server.next_client_item(1, &packet, &mut cursor, &facts);
+        assert!(server.seats()[2].voice.queue.is_empty());
+        // Overlarge: skipped whole, the EOF after it still
+        // ends the packet cleanly.
+        let mut server = voice_server();
+        let big = alloc::vec![9u8; VOICE_DATA_LIMIT + 1];
+        let packet = client_packet(30, 50, 0, |w| {
+            voice_item(w, clc::VOIP_OPUS, 1, [0; 8], &big);
+            w.put(clc::EOF as u32, 8);
+        });
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert_eq!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::End { effects: vec![] }
+        );
+        assert!(server.seats()[2].voice.queue.is_empty());
+        // A full queue prints C's line and drops the packet
+        // for that seat; the line rides the step's effects.
+        let mut server = voice_server();
+        for _ in 0..VOICE_QUEUE {
+            server.seats_mut()[2].voice.queue.push_back(VoicePacket {
+                sender: 1,
+                generation: 0,
+                sequence: 0,
+                frames: 0,
+                flags: VOICE_SPATIAL,
+                data: alloc::vec![1],
+            });
+        }
+        let packet = client_packet(30, 50, 0, |w| {
+            voice_item(w, clc::VOIP_OPUS, 1, [0; 8], b"hi");
+            w.put(clc::EOF as u32, 8);
+        });
+        let mut cursor = begin(&mut server, &packet, &facts);
+        assert_eq!(
+            server.next_client_item(1, &packet, &mut cursor, &facts),
+            ItemStep::End {
+                effects: vec![console(
+                    false,
+                    b"Too many VoIP packets queued for client #2\n".to_vec(),
+                )],
+            }
+        );
+        assert_eq!(server.seats()[2].voice.queue.len(), VOICE_QUEUE);
+    }
+
+    #[test]
+    fn write_voice_composes_queued_packets_and_drains_downloading() {
+        let mut server = voice_server();
+        server.seats_mut()[2].voice.queue.push_back(VoicePacket {
+            sender: 1,
+            generation: 3,
+            sequence: 4242,
+            frames: 2,
+            flags: VOICE_DIRECT,
+            data: b"opus!".to_vec(),
+        });
+        let mut out = Outgoing::new();
+        server.write_voice(2, &mut out);
+        assert!(server.seats()[2].voice.queue.is_empty());
+        let mut reader = Reader {
+            data: out.bytes(),
+            framing: Framing::Compressed,
+            bit: 0,
+            position: 0,
+        };
+        assert_eq!(reader.byte(), Some(svc::VOIP_OPUS as u8));
+        assert_eq!(reader.short(), Some(1));
+        assert_eq!(reader.byte(), Some(3));
+        assert_eq!(reader.long(), Some(4242));
+        assert_eq!(reader.byte(), Some(2));
+        assert_eq!(reader.short(), Some(5));
+        assert_eq!(reader.take(2), VOICE_DIRECT as u32);
+        let data: Vec<u8> = (0..5).map(|_| reader.byte().unwrap()).collect();
+        assert_eq!(data, b"opus!");
+        // Downloading: drained unsent.
+        server.seats_mut()[2].download.name = b"map.pk3".to_vec();
+        server.seats_mut()[2].voice.queue.push_back(VoicePacket {
+            sender: 1,
+            generation: 0,
+            sequence: 0,
+            frames: 0,
+            flags: VOICE_SPATIAL,
+            data: b"x".to_vec(),
+        });
+        let mut out = Outgoing::new();
+        server.write_voice(2, &mut out);
+        assert_eq!(out.size(), 0);
+        assert!(server.seats()[2].voice.queue.is_empty());
+    }
+
     #[test]
     fn bad_command_byte_warns_and_ends_packet() {
         let facts = intake_facts();
-        // Voip bytes warn without USE_VOIP, as any other
-        // unknown byte does; the line names the seat.
-        for byte in [clc::VOIP_SPEEX, clc::VOIP_OPUS, 99] {
+        // An unknown byte warns; the line names the seat.
+        // (Voice bytes in their stage are read, not warned:
+        // see the voice tests below.)
+        for byte in [99, 0] {
             let mut server = seat_server(false);
             server.seats_mut()[1].state = SeatState::Active;
             let packet = client_packet(30, 50, 0, |w| w.put(byte as u32, 8));

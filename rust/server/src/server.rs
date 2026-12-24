@@ -221,24 +221,48 @@ pub struct SeatPurity {
 /// q_shared.h:64).
 pub const VOICE_SEATS: usize = 64;
 
-/// A seat's voice-command state (`SV_Voip_f`, sv_client.c:1914;
-/// M3.5 design). The web build defines `USE_VOIP`
-/// (engine/CMakeLists.txt:32, on by default; the product
-/// target's flags carry `-DUSE_VOIP`), so the `voip` command
-/// is live, not reported-only as the plan had it: `ignore` /
-/// `unignore` name a seat, `muteall` / `unmuteall` set
-/// `muted_all`. Whether the seat takes voice at all is
-/// `settings.voice` (`hasVoip`). The queued voice packets
-/// (`voipPacket`, freed in `SV_FreeClient`, sv_client.c:745)
-/// and the packet path (`SV_UserVoip`, sv_client.c:2304) are
-/// not designed here: intake treats the voip bytes as bad
-/// command bytes today (M3.4), which the arbiter owns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Voice packets queued for one seat (`VOIP_QUEUE_LENGTH`,
+/// server.h:37).
+pub const VOICE_QUEUE: usize = 64;
+/// Largest voice packet relayed (`voipServerPacket_t.data`,
+/// server.h:46); a larger one is skipped whole and dropped.
+pub const VOICE_DATA_LIMIT: usize = 4000;
+
+/// One queued voice packet (`voipServerPacket_t`,
+/// server.h:39): what `SV_UserVoip` relays to a recipient
+/// and `SV_WriteVoipToClient` writes into its snapshot
+/// message (M3.6 calls the writer). `flags` carries the
+/// per-recipient `VOIP_DIRECT` bit as C sets it in the
+/// relay loop; `data` is the opus payload, unexamined.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoicePacket {
+    pub sender: usize,
+    pub generation: i32,
+    pub sequence: i32,
+    pub frames: i32,
+    pub flags: i32,
+    pub data: Vec<u8>,
+}
+
+/// A seat's voice state (`SV_Voip_f`, sv_client.c:1914;
+/// `SV_UserVoip`, sv_client.c:2304). The web build defines
+/// `USE_VOIP` (engine/CMakeLists.txt:32, on by default; the
+/// product target's flags carry `-DUSE_VOIP`), so the
+/// `voip` command and the voice packet path are live, not
+/// reported-only as the plan had it: `ignore` / `unignore`
+/// name a seat, `muteall` / `unmuteall` set `muted_all`,
+/// and relayed packets queue here for the snapshot writer.
+/// Whether the seat takes voice at all is `settings.voice`
+/// (`hasVoip`). The queue is freed with the seat
+/// (`SV_FreeClient`, sv_client.c:745).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatVoice {
     /// `muteAllVoip`.
     pub muted_all: bool,
     /// `ignoreVoipFromClient`, by seat index.
     pub ignore: [bool; VOICE_SEATS],
+    /// `voipPacket` queue, oldest first.
+    pub queue: alloc::collections::VecDeque<VoicePacket>,
 }
 
 impl Default for SeatVoice {
@@ -246,6 +270,7 @@ impl Default for SeatVoice {
         SeatVoice {
             muted_all: false,
             ignore: [false; VOICE_SEATS],
+            queue: alloc::collections::VecDeque::new(),
         }
     }
 }
@@ -259,8 +284,7 @@ impl Default for SeatVoice {
 /// `gentity` (the entity number is the seat index; guest state stays
 /// in guest memory), `reliableCommands` texts ([`Outbox`] owns them),
 /// `csUpdated` ([`Bulletin`] owns what a seat is owed),
-/// the VoIP packet queues (`SV_UserVoip` is unowned; see
-/// [`SeatVoice`]), `frames[PACKET_BACKUP]` (M3.6 designs the
+/// `frames[PACKET_BACKUP]` (M3.6 designs the
 /// retained frames), and the netchan fragment-queue pointers (M3.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SeatSlot {
@@ -917,6 +941,9 @@ impl Server {
     pub fn free_client(&mut self, seat: usize) -> Vec<SeatEffect> {
         let handle = self.seats[seat].download.handle.take();
         self.seats[seat].download.name.clear();
+        // The queued voice packets are freed with the seat
+        // (`SV_FreeClient`, sv_client.c:745).
+        self.seats[seat].voice.queue.clear();
         alloc::vec![
             SeatEffect::FreeNetchanQueue { seat },
             SeatEffect::CloseDownload { seat, handle },

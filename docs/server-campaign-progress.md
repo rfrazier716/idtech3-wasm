@@ -2505,3 +2505,77 @@ binder/seams.toml`: 56, unchanged.
 
 **Seams:** 56 -> 56. **Next:** `[M3.4][amend]` voip packet
 path, then the two `[M3.5][gate]` re-roots.
+
+### M3.4 amendment: voice packet path (executed, 2026-12-24)
+
+Base the M3.5 fill. The plan's premise that `voip` stays
+reported-only was wrong for this build (`USE_VOIP` defaults
+on, engine/CMakeLists.txt:32), so M3.4 intake treating the
+voice bytes as bad command bytes was a defect the M3.5
+scaffold flagged and the arbiter ruled into this amendment.
+No product, C, or binder change; seams 56.
+
+**Intake** (`rust/server/src/wire.rs`). `MessageCursor`
+gains `stage`, where in `SV_ExecuteClientMessage`'s fixed
+order the packet stands: reliable commands, then legacy
+speex voice skipped whole (`ignoreData` qtrue,
+sv_client.c:2567), then opus voice relayed (`ignoreData`
+qfalse, :2575), then the moves. A second voice packet or
+a command after voice is a bad byte, as in C. `read_voice`
+is `SV_UserVoip` (sv_client.c:2304): header and payload
+read whatever happens to them so the packet stays in step,
+a short packet bails, an overlarge one (past the 4000-byte
+`voipServerPacket_t.data`) is skipped whole and dropped,
+and opus relays to every active seat that takes voice, is
+not the sender, has not muted or ignored the sender, and
+is addressed spatially or by the recipient bits, while the
+sender is not downloading. Server voice off
+(`IntakeFacts::voip`, `sv_voip`) or a sender without voice
+drops the packet after reading it. A full recipient queue
+(64) prints `Too many VoIP packets queued for client #%d`
+and drops the packet for that seat; the line rides the
+next step's effects in C's order. One divergence from
+undefined behavior, recorded: a negative `packetsize`
+would memcpy a negative length in C; here the packet is
+dropped after its header.
+
+**Queue and writer.** Relayed packets are values on the
+recipients' seats (`SeatVoice::queue` of `VoicePacket`,
+per-recipient `VOICE_DIRECT` bit set as C sets it in the
+relay loop), freed with the seat in `free_client`
+(`SV_FreeClient`, sv_client.c:745). `Server::write_voice`
+is `SV_WriteVoipToClient` (sv_snapshot.c:715): queued
+packets composed into a snapshot message under
+composition, oldest first, while their payloads fit in
+half the room left; a downloading seat's queue drains
+unsent. The snapshot body (M3.6) calls it, and the message
+transmits through the M3.4 wrapper like every other, so
+no voice byte bypasses the wrapper. This is C's shape
+(queue, then piggyback on the snapshot), not an immediate
+standalone transmit.
+
+**Tests.** Four domain tests (relay to addressed
+recipients only with direct/spatial flags, speex skipped
+and packet order kept through the moves, disabled/muted/
+downloading/overlarge/full-queue drops with the queue-full
+line, `write_voice` composition decoded with the codec
+and the downloading drain) and one dry-run test (speex
+skipped, opus relayed through `execute_client_message`,
+nothing transmitted yet). The M3.4 bad-byte test no longer
+counts voice bytes as bad in their stage.
+
+**Checks run.** `(cd rust && cargo test)`: 565 pass, 0
+fail, 4 ignored (560/4 at the M3.5 fill; five new tests).
+`cargo clippy -p idt3-server -p idt3-runtime
+--all-targets`: clean. `cargo fmt --check`: clean.
+`check-rust-guardrails.py source`: ok.
+`check-review-triggers.py --range 1038d8e` (sv_client.c):
+1 finding, explained: `write_voice` takes `out: &mut
+Outgoing`, the message under composition, as gamestate
+and snapshot composition already do; it is not a C-shaped
+output parameter. `./tools/sanity.py` full: clean, 10 of
+10. `rg -c "7.1 Server host" binder/seams.toml`: 56,
+unchanged.
+
+**Seams:** 56 -> 56. **Next:** the two `[M3.5][gate]`
+re-roots, `pure-clients` then `download-requests`.

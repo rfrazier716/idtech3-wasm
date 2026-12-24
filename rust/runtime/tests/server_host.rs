@@ -397,6 +397,7 @@ fn intake_facts() -> server::IntakeFacts {
         game_dir: b"baseoa",
         game_paks: 9,
         mission_paks: Some((b"missionpack", 4)),
+        voip: true,
     }
 }
 
@@ -1071,4 +1072,49 @@ fn dry_run_voip_command_sets_ignore_and_mute() {
     let voice = &host.server().seats()[1].voice;
     assert!(!voice.ignore[2] && !voice.muted_all);
     assert!(host.game().calls.is_empty(), "never reaches the game");
+}
+
+#[test]
+fn dry_run_voice_packet_relays_and_speex_is_skipped() {
+    let mut host = primed_host(vec![]);
+    for seat in [1, 2] {
+        let slot = &mut host.server_mut().seats_mut()[seat];
+        slot.state = SeatState::Active;
+        slot.settings.voice = true;
+    }
+    let connect = connect_facts(b"127.0.0.1:27960");
+    let intake = intake_facts();
+    let voice = |w: &mut netcode::Writer<'_>, op: i32, data: &[u8]| {
+        w.put(op as u32, 8);
+        w.put(3, 8);
+        w.put(4242, 32);
+        w.put(2, 8);
+        for _ in 0..8 {
+            w.put(0, 8);
+        }
+        w.put(1, 8); // spatial
+        w.put(data.len() as u32, 16);
+        for byte in data {
+            w.put(u32::from(*byte), 8);
+        }
+    };
+    let message = client_message(|w| {
+        voice(w, server::clc::VOIP_SPEEX, b"old");
+        voice(w, server::clc::VOIP_OPUS, b"opus!");
+        w.put(server::clc::EOF as u32, 8);
+    });
+    let outcome = host
+        .execute_client_message(1, &message, &intake, &connect)
+        .expect("voice packet");
+    assert_eq!(outcome.step, Step::Done);
+    let queue = &host.server().seats()[2].voice.queue;
+    assert_eq!(queue.len(), 1, "speex skipped, opus relayed");
+    assert_eq!(queue[0].sender, 1);
+    assert_eq!(queue[0].data, b"opus!");
+    assert_eq!(queue[0].flags, server::VOICE_SPATIAL);
+    assert!(host.game().calls.is_empty());
+    assert!(
+        host.engine().transmitted.is_empty(),
+        "queued for the snapshot"
+    );
 }

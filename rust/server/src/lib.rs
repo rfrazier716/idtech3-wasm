@@ -162,7 +162,7 @@ pub use server::{
     DOWNLOAD_WINDOW, DownloadBlock, DropStep, EntityData, GameVerdict, SeatDownload, SeatEffect,
     SeatOccupant, SeatPurity, SeatReliable, SeatSettings, SeatSlot, SeatSnapshot, SeatState,
     SeatTiming, SeatVoice, Server, SnapshotFrame, SnapshotRing, UserinfoFacts, UserinfoOutcome,
-    VOICE_SEATS,
+    VOICE_DATA_LIMIT, VOICE_QUEUE, VOICE_SEATS, VoicePacket,
 };
 
 pub use ucmds::{DownloadOpen, DownloadWrite, UcmdStep};
@@ -174,7 +174,7 @@ pub use abi::UserCmd;
 pub use wire::{
     CommandItem, DECODE_START, ENCODE_START, Gamestate, IntakeFacts, ItemStep, MAX_MESSAGE,
     MessageCursor, MessageStep, MoveStep, NextTransmit, Outgoing, PostStep, QueuedMessage,
-    SeatNetchan, TransmitStep, clc, svc,
+    SeatNetchan, TransmitStep, VOICE_DIRECT, VOICE_SPATIAL, clc, svc,
 };
 
 pub use world::{
