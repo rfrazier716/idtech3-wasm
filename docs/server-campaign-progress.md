@@ -5115,3 +5115,155 @@ recorder API by design.
 
 **Next:** M3.13 deletion (old seams 56 -> 0), then
 milestone audit, then merge by Ryan. T1-T4 remain tabled.
+
+### M3.13: deletion and proof (2026-12-24)
+
+Approved Dec 24: M3.12 and M3.13, then merge (merge is
+the operator's). Commits: `f91b2cb` flag and source deletion;
+`45a9235` seams, binder modules, retired entries; this
+commit docs and proof. Seams: `removed_by = "7.1 Server
+host"` 56 -> **0**; total 366 -> 310; c-to-rust 245 -> 189;
+rust-to-c 121 unchanged; retired 88 -> 97.
+
+Deletion inventory:
+
+- Flag: `IDT3_RUST_SERVER` gone from the CMake option,
+  `tools/build.sh` env mapping, `shared_sources.cmake`
+  conditional, `binder/seams.toml`, `binder/src/server_host.rs`
+  docs, and the kept C. The nine C server files (sv_bot,
+  sv_client, sv_ccmds, sv_game, sv_init, sv_main, sv_net_chan,
+  sv_snapshot, sv_world) leave the build permanently; kept
+  unconditionally: sv_rust.c, sv_bot_rust.c, sv_harness.c,
+  sv_net_harness.c. Their `IDT3_RUST_SERVER` ifdefs resolved to
+  the Rust arm, dead C arm deleted (326 lines in commit 1).
+- Binder modules deleted (13): bulletin, clip, download,
+  link, lobby, outbox, purity, seats, sectors, snapshot,
+  status, userinfo, vantage. No-caller proof: every symbol
+  they exported was one of the 56 deleted seams; grep of the
+  56 symbols over engine/, binder/, rust/, harness/, tools/
+  found C callers only in the nine retired files, plus
+  `idt3_rs_sv_sees` in cm_rust.c (`CM_GameSees`, whose only
+  caller was sv_game.c; glue and declarations deleted with
+  it), declarations in server.h/sv_seats.h (trimmed/deleted),
+  and generated rewrite_stats.h (regenerated). Internal Rust
+  callers: clip -> sectors/collision, snapshot/link/vantage
+  -> collision, all deleted or kept accordingly;
+  server_host -> lobby::CPeer and lobby::spell, moved into
+  server_host.rs (their only remaining user) with the
+  `idt3_c_sv_spell` seam declaration; seam callers updated,
+  lobby `draw` dropped from `idt3_c_ref_rand`. server.h keeps
+  only `idt3_sv_peer_t` and `idt3_sv_spelled_t` of the old
+  lobby/outbox types; sv_seats.h deleted (only includer was
+  the retired sv_ccmds.c); sv_rust.h and sv_harness.h stay
+  (kept files include them).
+- Retired: the nine files whole-file in binder/retired.toml,
+  slice `7.1 Server host`, checks bot-match (sv_bot, sv_main,
+  sv_snapshot, sv_world), server-lifecycle (sv_client,
+  sv_ccmds, sv_init), qvm-traps (sv_game), network-schedule
+  (sv_net_chan). sv_rankings.c verdict: keep, not retired. It
+  is in no source list, nothing references it, it includes a
+  rankings SDK absent from the tree, and it is absent from
+  both the product and reference linker maps, so a retired
+  entry would fail the reference-presence proof. Recorded in
+  retired.toml.
+- Unlinked seams: the 15 host/bot seams lost
+  `unlinked_until = "2027-01-22"` (always linked now; the
+  guardrail requires linked-or-expiry and they are linked).
+  Five seams whose last product caller left with the C server
+  gained `unlinked_until = "2027-06-30"` with the reason in
+  the comment, the cm_leaf_info precedent:
+  idt3_rs_msg_read_command (MSG_ReadDeltaUsercmdKey),
+  idt3_rs_cm_model_bounds, idt3_rs_cm_adjust_area_portal,
+  idt3_rs_cm_areas_connected, idt3_rs_cmd_sanitize. At M3.11
+  these were deliberately left unmarked so flag-off
+  regressions stayed visible; flag-off no longer exists, so
+  the expiry form is the honest record. 10 unlinked within
+  expiry in total.
+
+Proof: `./tools/build-reference-map.sh` ran clean (reference
+3dc8c9b, build/reference.map rewritten). Linker map
+build/ioquake3.map: zero objects from the nine retired files
+(and sv_rankings), and the only `SV_*` symbols in the product
+are the nine sv_rust.c wrappers (SV_Init, SV_Shutdown,
+SV_Frame, SV_FrameMsec, SV_PacketEvent, SV_SendQueuedPackets,
+SV_GameCommand, SV_ShutdownGameProgs, SV_RustOperator), each
+defined in sv_rust.c.o. Guardrails artifact: seams declared
+189 exported / 121 imported ok; retired C gone, 97 entries,
+10 unlinked within expiry, ok; host imports 445 ok; **size
+fails**: wasm 2,852,191 of 2,750,000, 102,191 over (JS
+228,353 of 270,000 ok). Escalation, not a fix in this slice:
+the deleted binder modules were already dead-stripped in the
+flag-on build, so deletion recovered only 2,322 bytes from
+2,854,513; the Rust host is simply ~194k larger than the C
+server it replaced (flag-off was 2,658,091). The budget does
+not bind this campaign (2026-12-23 direction, plan 2.4:
+flag and keep going, do not shrink to fit), and raising
+rust/guardrails.toml would loosen a gate, so the number goes
+to the milestone audit as a budget decision. No
+golden was re-recorded; no harness/check file, fault, volume,
+or golden changed (`git diff --name-only 08637a6 -- harness/
+loop/ goldens.lock` is empty).
+
+Harness audit (standing rule, 4-point record for the kept
+harness C edits in commit 1). What C did: flag-off,
+sv_harness.c read svs/sv/gvm directly (Harness_MatchTick,
+Harness_MatchGameTrap, PlayerLine/Snapshot, BotInPlay over
+svs.clients) and sv_net_harness.c read the loopback
+client_t in Harness_NetTick, applying delta/reliable faults
+to it. What the harness did before this slice: flag-on (the
+M3.12 default, corpus-green), none of that code was compiled
+or reachable; the argument-driven observers
+(idt3_c_sv_harness_*) and the observer-struct server half in
+Harness_NetTick served the ledger, and `c` in Harness_NetTick
+was always NULL because its only assignment was in the
+flag-off scan. New shape: the flag-off arms are deleted, so
+the compiled code is byte-for-byte the arm the M3.12 corpus
+ran; the two `if (c && ...)` blocks are deleted as
+unreachable (c provably NULL), removing the last reads of
+svs.snapshotEntities/SV_Configstring/SV_GameClientNum from
+the net harness. Evidence it did not loosen: wasm size after
+commit 1 was identical to the M3.12 flag-on build
+(2,854,513); corpus S1-S6 pass against the locked goldens
+with S6 netsched summary same; bot-match --negative-test
+passes with goal/entity/usercmd/packet faults all noticed
+and the golden same; no check script, fault count, case
+volume, or golden changed. The weakened stand-in (observer
+fields omitted) is the M3.11 shape that failed S2/S6, and it
+is not what shipped.
+
+Checks, all under `timeout`: build `./tools/build.sh` ok
+(wasm 2,852,191, JS 228,353); cargo test 629 passed, 0
+failed, 2 ignored (same as M3.12); clippy idt3-server +
+idt3-runtime `--all-targets` clean; binder check and clippy
+`--release --target wasm32-unknown-emscripten` clean apart
+from the two pre-existing warnings (stats SEAM_COUNT,
+collapsible-if); fmt `--check` clean both trees; guardrails
+source ok (310 seams, 97 retired), artifact as above (size
+only); sanity full clean, 10 of 10; review-triggers
+`--range 08637a6` one finding, the moved `peer` method and
+`idt3_c_sv_spell` names matching C by design (verbatim move
+from lobby.rs). Smoke: menu pass (62,614 bytes, non-black
+0.039), `--map aggressor --wait-frames 1200` pass (94,799,
+0.820), `--timedemo --wait-frames 600` pass (113,141,
+0.754), `--seeded-playback --seed 1337 --samples 20` pass,
+diffs 0.000. Determinism spot: bot-match `--negative-test`
+pass, same seed twice identical (2,400 ticks, 16,471 lines),
+golden same, goal noticed tick 441 (injected 400), entity
+400, usercmd 401, packet 401. Corpus `python3
+tools/corpus.py run --all`, full 8 sessions: S1 demo pass
+(34s), S2 ffa pass (88s), S3 ffa-shouse pass (59s), S4 ctf
+pass (138s), S5 lifecycle pass (45s), S6 netsched pass
+(30s), S7 scenes FAIL only known portal-far (mean 0.55,
+1.53% off by more than 8, same numbers as M3.12), S8
+synthvm FAIL only known virtual-clock subcheck (max delta
+18ms < 130ms).
+
+Docs: coverage.md server-browser row updated for the deleted
+binder lobby; fix-plan 7.1 checkboxes ticked (corpus and
+ledger evidence above); binder/README.md gains the server
+host in current state; architecture.md Server host tense
+updated; campaign-state next is milestone audit, then merge. T1-T4 remain tabled. Left undone, by design:
+milestone audit, merge, the size-budget decision, and the
+10 unlinked seams' retire-or-relink by 2027-06-30.
+
+**Next:** milestone audit, then merge.

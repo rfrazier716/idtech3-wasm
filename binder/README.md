@@ -41,13 +41,14 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   trap handler or `Com_Error`, so no Rust frame is live when C may `longjmp`.
   The state of a call is an opaque struct in the shim's own frame: an error
   that jumps past the frame needs no cleanup, and nested calls are separate.
-  C still allocates guest memory and keeps direct access to it, until the
-  server host is replaced (7.1). Rust borrows it only while the guest runs.
+  C still allocates guest memory and keeps direct access to it for the
+  client/cgame modules; the server host (7.1, done) owns its guest
+  layout in Rust. Rust borrows guest memory only while the guest runs.
 - **Message codec** (`src/message.rs`, called by
   `engine/code/qcommon/msg_rust.c`). C keeps `msg_t` and the buffer and lends
   them for one call. The shim keeps the `MSG_*` and `Huff_*` names, raises
-  errors, and prints `cl_shownet` output from what Rust reports. It goes when
-  the server and client hosts no longer use `msg_t` (7.1, 7.2).
+  errors, and prints `cl_shownet` output from what Rust reports. The server host no longer uses it (7.1, done); it goes when the
+  client host no longer uses `msg_t` (7.2).
 - **Renderer** (`src/renderer.rs` and `src/gl.rs`, called by
   `engine/code/renderergl2/tr_rust.c`). The whole renderer is `rust/render`
   behind `refexport_t`: `tr_rust.c` fills the table with thin functions that
@@ -65,6 +66,15 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   turns the feature on only for stand-alone drivers (`harness/checks/`
   compare those slices with their C through them) and for the C-renderer
   baseline (`tools/build-c-renderer.sh`). They go with those checks.
+- **Server host** (`src/server_host.rs`, called by
+  `engine/code/server/sv_rust.c`). The nine `SV_*` host entries and
+  the `idt3_c_sv_*` engine services behind `runtime::ServerHost`;
+  the C server retired at M3.13 and the 56 decision-helper seams
+  and their binder modules (snapshot, sectors, clip, link, vantage,
+  bulletin, outbox, userinfo, seats, status, download, purity,
+  lobby) are deleted. What crosses is host entries, cannot-raise
+  engine services, botlib callbacks, and harness observers, all
+  debt for 7.2/8.2/9.
 - **Heap** (`src/heap.rs`). Rust allocates with C's `malloc` and `free`, the
   only calls from Rust to C. Decoded guest code lives there, owned by Rust,
   and is freed through `vm_t.destroy`. The codec allocates only for the

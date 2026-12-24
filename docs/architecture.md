@@ -55,8 +55,9 @@ datagram transport) behind the embedding API.
 
 The server host is the M3 cutover of `engine/code/server/sv_*.c` into
 Rust, built in crate slices (M3.2–M3.9) behind one flip (M3.11–M3.13)
-following the renderer precedent. This section is the design those
-slices build against; `docs/server-campaign-plan.md` §2 and §3 carry
+following the renderer precedent; M3.13 deleted the flag, the nine
+C files from the build, and the decision-helper seams. This section
+is the design those slices built against; `docs/server-campaign-plan.md` §2 and §3 carry
 the binding rules and per-slice acceptance. Where this section and the
 plan disagree, the plan wins and the disagreement is an escalation.
 
@@ -71,7 +72,7 @@ plan disagree, the plan wins and the disagreement is an escalation.
   download, status, kicks, orders, bulletin, outbox, report) become
   pieces `Server` calls directly instead of C calling them through
   decision-helper seams. Those 56 seams (`removed_by = "7.1 Server
-  host"`) die at M3.13.
+  host"`) died at M3.13 (count 56 -> 0, total 366 -> 310).
 - `runtime::ServerHost` is the composition root: it owns `Server`, the
   game VM, frame order, trap routing, the spawn/packet state machine,
   and operator commands registered as `runtime` console commands. It
@@ -79,7 +80,7 @@ plan disagree, the plan wins and the disagreement is an escalation.
   raise.
 - `binder/src/server_host.rs` is the C ABI and nothing else: pointer
   lifetimes, `repr(C)` layouts, and span/arena marshaling in the style
-  of `binder/src/lobby.rs`. No decisions live in the binder.
+  style. No decisions live in the binder.
 - `rust/server` stays `no_std` with `forbid(unsafe_code)` and only the
   deps `abi`, `collision`, `netcode`, `formats`. Settings are read
   through the `runtime` console API as plain values, never `cvar_t *`.
@@ -144,9 +145,9 @@ sequences of these steps in C's order, and that order is behavior.
 ### Host entries (C to Rust)
 
 Nine entries, all in `binder/src/server_host.rs`, all debt with
-`removed_by = "7.2 Client host and network channel"`. Each replaces
-the named C call sites at the M3.11 flip; until then the C server
-keeps running and none of these exist in the product.
+`removed_by = "7.2 Client host and network channel"`. Each replaced
+the named C call sites at the M3.11 flip; since M3.13 they are the
+only server.
 
 | Entry | Replaces | Call sites |
 |---|---|---|

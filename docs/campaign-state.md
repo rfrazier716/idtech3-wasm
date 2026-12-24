@@ -11,13 +11,21 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
-- Seams (`removed_by = "7.1 Server host"`): **56** now, 56 through
-  M3.12, **0** at M3.13. The flip (M3.11) added 42 new crossings
-  (9 host entries, 15 engine services, 4 botlib adapter/lifecycle,
-  2 debug-polygon, 6 botlib callbacks, 5 harness observers, atan2),
-  each tagged 7.2, 8.2, or 9; total seams 366 (transcript observer seam added M3.12), 245 c-to-rust,
-  88 retired. The 15 new c-to-rust seams carry
-  `unlinked_until = "2027-01-22"` (dead-stripped flag-off).
+- Seams (`removed_by = "7.1 Server host"`): **0** (M3.13 deleted
+  the 56; total 366 -> 310, c-to-rust 245 -> 189, retired
+  88 -> 97). The flip (M3.11) added 42 crossings (9 host entries,
+  15 engine services, 4 botlib adapter/lifecycle, 2 debug-polygon,
+  6 botlib callbacks, 5 harness observers, atan2), each tagged
+  7.2, 8.2, or 9. The 15 host/bot c-to-rust seams lost their
+  `unlinked_until` at M3.13 (always linked); five seams whose last
+  product caller left with the C server gained
+  `unlinked_until = "2027-06-30"` (10 unlinked within expiry).
+- Wasm size: 2,852,191 after deletion, 102,191 over the
+  2,750,000 budget; artifact guardrails fail on size only. The
+  deleted binder modules were already dead-stripped flag-on, so
+  deletion recovered only 2,322 bytes. Budget does not bind this
+  campaign (2026-12-23); the number is the audit's call,
+  not a reason to shrink or to raise the budget unilaterally.
 - Open items: **G4** same-seed determinism is fixed and
   cherry-picked (`7f6198c`, M3.12 progress entry); the
   carve-out retired and determinism legs pass without it.
@@ -79,13 +87,12 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open design finding: `send_queued`'s engine ask (packet-delay
   queue ownership) is M3.4/M3.11. The `fs_write` opener finding
   closed in the M3.7 scaffold (`fs_open_write` service).
-- Next: **M3.13 deletion** (M3.12 complete 2026-12-24:
-  flag `IDT3_RUST_SERVER` default ON, corpus S1-S6 pass,
-  S7 only portal-far, S8 only virtual-clock, negative
-  tests and seeded playback pass without G4 carve-out,
-  wasm flag-on 2,854,513 / flag-off 2,658,091; harness
-  audit in the progress entry). Then milestone audit,
-  then merge by Ryan.
+- Next: **milestone audit**, then merge (M3.13
+  deletion complete 2026-12-24: flag gone, nine C server
+  files retired, 13 binder modules and 56 seams deleted;
+  M3.12 corpus S1-S6 pass, S7 only portal-far, S8 only
+  virtual-clock, G4 carve-out retired; harness audit and
+  size-budget escalation in the M3.13 progress entry).
   M3.10 complete: spawn/shutdown/restart sequences
   filled, every EngineRequest exercised, real-QVM
   dry run spawn -> match -> map_restart -> map change
