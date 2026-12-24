@@ -34,7 +34,7 @@ use crate::tokens::Tokens;
 
 pub use engine::{
     Address, AddressKind, BotTrapAnswer, BotWorld, BspTrace, Engine, FileHandle, FsSeek,
-    FsWriteMode, HarnessEntity, HarnessPlayer, HarnessTick, PakChecksums,
+    FsWriteMode, HarnessEntity, HarnessNet, HarnessPlayer, HarnessTick, PakChecksums,
 };
 pub use game::{
     BufferFill, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, Trap, TrapSink, TrapStep,
@@ -752,6 +752,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     bot: slot.occupant == SeatOccupant::Bot,
                     state: slot.state as i32,
                     ping: word(data, base + 452),
+                    command_time: word(data, base),
+                    viewheight: word(data, base + 164),
                     origin: vec3(data, base + 20),
                     velocity: vec3(data, base + 32),
                     angles: vec3(data, base + 152),
@@ -807,7 +809,69 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
             tick.game_memory_hash = guest_hash;
         }
-        self.engine.harness_tick(&tick);
+        // The loopback seat's network half (sv_net_harness.c
+        // Harness_NetTick): first connected loopback seat, its
+        // retained frames hashed slot by slot, configstrings
+        // hashed entry by entry with the empty string for
+        // unset, reliable counters from the seat.
+        for (seat, slot) in self.server.seats().iter().enumerate() {
+            let SeatOccupant::Client(peer) = slot.occupant else {
+                continue;
+            };
+            if slot.state < SeatState::Connected || peer.kind != 2 {
+                continue;
+            }
+            let mut net = HarnessNet {
+                present: true,
+                seat,
+                state: slot.state as i32,
+                reliable_sequence: slot.reliable.sequence,
+                reliable_acknowledge: slot.reliable.acknowledge,
+                last_client_command: slot.reliable.last_client_command,
+                ..HarnessNet::default()
+            };
+            let ring = self.server.entity_ring();
+            for (index, frame) in slot.snapshot.ring.frames().iter().enumerate() {
+                net.frame_counts[index] = frame.entities.count;
+                let mut h = 0u64;
+                if !ring.states.is_empty() {
+                    for i in 0..frame.entities.count {
+                        let at = (i64::from(frame.entities.first) + i64::from(i))
+                            .rem_euclid(ring.states.len() as i64)
+                            as usize;
+                        for word in ring.states[at] {
+                            h = hash(h, &word.as_i32().to_le_bytes());
+                        }
+                    }
+                }
+                net.frame_hashes[index] = h;
+            }
+            let mut strings = 0u64;
+            for entry in 0..1024 {
+                // MAX_CONFIGSTRINGS
+                let text = self.server.bulletin().entry(entry).unwrap_or(&[]);
+                strings = hash(strings, text);
+                strings = hash(strings, &[0]);
+            }
+            net.strings_hash = strings;
+            tick.net = net;
+            break;
+        }
+        let net_seat = tick.net.present.then_some(tick.net.seat);
+        let (fault, fault_value) = self.engine.harness_tick(&tick);
+        if let Some(seat) = net_seat {
+            match fault {
+                // Delta fault: basis rewound to the last
+                // outgoing sequence (sv_net_harness.c).
+                1 => self.server.seats_mut()[seat].snapshot.delta_message = fault_value,
+                // Reliable fault: acknowledge everything sent.
+                2 => {
+                    let slot = &mut self.server.seats_mut()[seat];
+                    slot.reliable.acknowledge = slot.reliable.acknowledge.max(slot.reliable.sent);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// One forced cvar write (`Cvar_Set`) on the shared
@@ -868,6 +932,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             map_name: _,
             pending_commands: _,
         } = self;
+        if let Some(guest) = game.guest_mut() {
+            engine.transcript_before_call(call, 1, guest.data());
+        }
         let mut dispatch = traps::Dispatch {
             server,
             engine,
@@ -887,6 +954,14 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             unobserved: Vec::new(),
         };
         let result = game.call(&mut dispatch, call);
+        drop(dispatch);
+        if let Some(guest) = game.guest_mut() {
+            let value = match &result {
+                Ok(GameAnswer::Claimed(claimed)) => *claimed as i32,
+                _ => 0,
+            };
+            engine.transcript_after_call(call, value, 1, guest.data());
+        }
         if result.is_err() {
             // A fault unwinds every activation; no pending
             // trap survives it, as C's longjmp left none.
@@ -1055,6 +1130,14 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let mut console = Vec::new();
         let effects = self.server.enter_world(seat, cmd);
         self.perform_resending(effects, &mut console, hides_server_info)?;
+        // The seat entity number is written before the begin call
+        // (sv_client.c:958), a between-call guest write.
+        if let (Some(located), Some(guest)) = (self.located, self.game.guest_mut()) {
+            let at = located.entities.base
+                + seat * located.entities.stride
+                + located.entities.fields.number;
+            guest.set_word(at as u32, seat as i32);
+        }
         self.call_game(GameCall::ClientBegin { seat })?;
         self.drain_trap_console(&mut console);
         Ok(SeatOutcome {
@@ -1466,6 +1549,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 self.call_game(GameCall::Shutdown { restart: true })?;
                 self.drain_trap_lines(&mut console);
                 self.game.restart()?;
+                if let Some(guest) = self.game.guest_mut() {
+                    let data = guest.data().to_vec();
+                    self.engine.transcript_load(&data, true);
+                }
                 self.located = None;
                 self.entity_parse.1 = 0;
                 self.call_game(GameCall::Init {
@@ -3413,6 +3500,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
         self.call_game(GameCall::Shutdown { restart: false })?;
         self.drain_trap_lines(console);
+        if let Some(guest) = self.game.guest_mut() {
+            let data = guest.data().to_vec();
+            self.engine.transcript_free(&data);
+        }
         self.game.unload();
         self.game_loaded = false;
         self.located = None;
@@ -3910,6 +4001,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                             };
                             self.game.load(&image)?;
                             self.game_loaded = true;
+                            if let Some(guest) = self.game.guest_mut() {
+                                let data = guest.data().to_vec();
+                                self.engine.transcript_load(&data, false);
+                            }
                             self.located = None;
                             self.populate_trap_facts(&facts);
                             self.call_game(GameCall::Init {

@@ -90,6 +90,35 @@ pub enum GameCall {
     BotAiStartFrame { time: i32 },
 }
 
+impl GameCall {
+    /// Export id, argument words, and arity as vmMain
+    /// receives them (g_public.h gameExport_t), for the
+    /// transcript observer.
+    pub fn export(self) -> (i32, [i32; 3], usize) {
+        match self {
+            GameCall::Init {
+                level_time,
+                random_seed,
+                restart,
+            } => (0, [level_time, random_seed, restart as i32], 3),
+            GameCall::Shutdown { restart } => (1, [restart as i32, 0, 0], 1),
+            GameCall::ClientConnect {
+                seat,
+                first_time,
+                is_bot,
+            } => (2, [seat as i32, first_time as i32, is_bot as i32], 3),
+            GameCall::ClientBegin { seat } => (3, [seat as i32, 0, 0], 1),
+            GameCall::ClientUserinfoChanged { seat } => (4, [seat as i32, 0, 0], 1),
+            GameCall::ClientDisconnect { seat } => (5, [seat as i32, 0, 0], 1),
+            GameCall::ClientCommand { seat } => (6, [seat as i32, 0, 0], 1),
+            GameCall::ClientThink { seat } => (7, [seat as i32, 0, 0], 1),
+            GameCall::RunFrame { time } => (8, [time, 0, 0], 1),
+            GameCall::ConsoleCommand => (9, [0, 0, 0], 0),
+            GameCall::BotAiStartFrame { time } => (10, [time, 0, 0], 1),
+        }
+    }
+}
+
 /// What a game call answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GameAnswer {
@@ -377,6 +406,19 @@ pub trait TrapSink {
     /// is `G_ERROR` inside the nested call: dispatch may
     /// propagate it (the usual path) or settle first, as C's
     /// longjmp would skip the settling.
+    /// A nested game call is about to enter / has returned
+    /// (transcript observer; depth is the activation depth,
+    /// outermost 1).
+    fn nested_enter(&mut self, _call: GameCall, _depth: usize, _guest: &dyn GuestAccess) {}
+    fn nested_exit(
+        &mut self,
+        _call: GameCall,
+        _value: i32,
+        _depth: usize,
+        _guest: &dyn GuestAccess,
+    ) {
+    }
+
     fn nested_done(
         &mut self,
         _call: GameCall,

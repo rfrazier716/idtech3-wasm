@@ -25,6 +25,7 @@
 #include "../botlib/be_ai_goal.h"
 #include "../botlib/be_ai_move.h"
 #include "sv_harness.h"
+#include "../qcommon/vm_transcript.h"
 #include "sv_rust.h" /* idtech3-wasm: M3.11 observer shapes */
 
 extern botlib_export_t	*botlib_export;
@@ -436,7 +437,7 @@ void Harness_MatchTick( void ) {
 		return;
 	}
 	hm.tick++;
-	Harness_NetTick( hm.out, hm.tick );
+	Harness_NetTick( hm.out, hm.tick, NULL, NULL );
 	if ( hm.fault == FAULT_ENTITY ) {
 		for ( i = 0; i < sv_maxclients->integer; i++ ) {
 			if ( BotInPlay( i ) && TakeFault( FAULT_ENTITY ) ) {
@@ -480,7 +481,7 @@ void Harness_MatchTick( void ) {
 		fclose( hm.out );
 		hm.out = NULL;
 		hm.on = qfalse;
-		Harness_NetTick( NULL, hm.tick );
+		Harness_NetTick( NULL, hm.tick, NULL, NULL );
 		Com_Printf( "HARNESS_MATCH_DONE ticks=%i\n", hm.tick );
 	}
 }
@@ -629,12 +630,14 @@ static void SnapshotRows( const idt3_sv_harness_tick_t *tick ) {
 }
 #endif /* IDT3_RUST_SERVER */
 
-void idt3_c_sv_harness_tick( const idt3_sv_harness_tick_t *tick ) {
+int idt3_c_sv_harness_tick( const idt3_sv_harness_tick_t *tick,
+		int *faultValue ) {
+	int fault;
 	if ( !On() ) {
-		return;
+		return 0;
 	}
 	hm.tick++;
-	Harness_NetTick( hm.out, hm.tick );
+	fault = Harness_NetTick( hm.out, hm.tick, tick, faultValue );
 	fprintf( hm.out, "{\"t\":\"tick\",\"tick\":%i,\"time\":%i,\"players\":\"%016llx\",\"entities\":\"%016llx\",",
 		hm.tick, tick->time,
 		(unsigned long long)tick->players_hash,
@@ -661,7 +664,56 @@ void idt3_c_sv_harness_tick( const idt3_sv_harness_tick_t *tick ) {
 		fclose( hm.out );
 		hm.out = NULL;
 		hm.on = qfalse;
-		Harness_NetTick( NULL, hm.tick );
+		Harness_NetTick( NULL, hm.tick, NULL, NULL );
 		Com_Printf( "HARNESS_MATCH_DONE ticks=%i\n", hm.tick );
+	}
+	return fault;
+}
+
+/* Transcript observer fed from the Rust QVM/host (M3.12):
+ * the recorder reads a vm_t; the Rust game module presents
+ * the same fields through this stand-in. Kinds: 0 load,
+ * 1 free, 2 before call, 3 after call, 4 before trap,
+ * 5 after trap. Inactive unless harness_transcript names
+ * qagame, exactly as the C VM path. */
+void idt3_c_sv_transcript( int kind, int callnum, const int *args,
+	int arity, int value, int depth,
+	const unsigned char *guest, unsigned int mask ) {
+	static vm_t vm;
+	static char name[] = "qagame";
+	intptr_t trapArgs[16];
+	int i;
+
+	if ( !vmTranscriptActive ) {
+		return;
+	}
+	Q_strncpyz( vm.name, name, sizeof( vm.name ) );
+	vm.dataBase = (byte *)guest;
+	vm.dataMask = (int)mask;
+	vm.callLevel = depth > 0 ? depth : 1;
+	switch ( kind ) {
+	case 0:
+		VM_Transcript_OnLoad( &vm, arity ? qtrue : qfalse );
+		break;
+	case 1:
+		VM_Transcript_OnFree( &vm );
+		break;
+	case 2:
+		VM_Transcript_BeforeCall( &vm, callnum, args, arity );
+		break;
+	case 3:
+		VM_Transcript_AfterCall( &vm, callnum, value );
+		break;
+	case 4:
+	case 5:
+		for ( i = 0; i < 16; i++ ) {
+			trapArgs[i] = args ? args[i] : 0;
+		}
+		if ( kind == 4 ) {
+			VM_Transcript_BeforeTrap( &vm, trapArgs );
+		} else {
+			VM_Transcript_AfterTrap( &vm, trapArgs, value );
+		}
+		break;
 	}
 }

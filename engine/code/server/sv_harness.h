@@ -27,6 +27,9 @@ typedef struct {
 void		Harness_NetClientState( harnessClientNet_t *out );
 void		Harness_NetPrint( const char *text );
 void		Harness_NetUsercmd( int client, usercmd_t *cmd );
-void		Harness_NetTick( FILE *out, int tick );
+struct idt3_sv_harness_tick_s;
+int		Harness_NetTick( FILE *out, int tick,
+			const struct idt3_sv_harness_tick_s *server,
+			int *faultValue );
 
 #endif

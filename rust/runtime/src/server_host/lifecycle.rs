@@ -425,7 +425,9 @@ mod tests {
         fn harness_entity_fault(&mut self, _bots: &[usize]) -> Option<usize> {
             None
         }
-        fn harness_tick(&mut self, _tick: &HarnessTick) {}
+        fn harness_tick(&mut self, _tick: &HarnessTick) -> (i32, i32) {
+            (0, 0)
+        }
         fn bot_debug_polygon_create(&mut self, _color: i32, _points: &[[f32; 3]]) -> i32 {
             0
         }

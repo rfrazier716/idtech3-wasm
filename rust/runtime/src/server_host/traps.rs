@@ -1001,11 +1001,15 @@ impl<E: Engine> Dispatch<'_, E> {
             }
             G_CVAR_SET => {
                 let name = self.string_arg(trap, 1, guest);
-                let value = self.string_arg(trap, 2, guest);
+                // VMA(0) is NULL: Cvar_Set2 resets to the
+                // default (cvar.c:534), it does not set the
+                // empty string. The game resets the team
+                // client-number cvars this way.
+                let value = (trap.arg(2) != 0).then(|| self.string_arg(trap, 2, guest));
                 let result =
                     self.console
                         .cvars
-                        .set_safe(&name, Some(&value), &mut self.console.out);
+                        .set_safe(&name, value.as_deref(), &mut self.console.out);
                 self.drain_console();
                 result?;
                 answer(0)
@@ -1941,7 +1945,7 @@ fn write_cvar_copy(guest: &mut dyn GuestAccess, at: u32, copy: &GuestCopy) {
 /// allsolid 0, startsolid 4, fraction 8, endpos 12, plane
 /// normal 24, dist 36, type 40, signbits 41, surfaceFlags 44,
 /// contents 48, entityNum 52). The pad bytes at 42-43 are
-/// left as they were, as C's struct copy leaves its pad.
+/// zero, as in C's memset trace struct copy.
 fn write_trace(guest: &mut dyn GuestAccess, at: u32, trace: &Trace) {
     guest.set_word(at, trace.all_solid as i32);
     guest.set_word(at.wrapping_add(4), trace.start_solid as i32);
@@ -1951,6 +1955,8 @@ fn write_trace(guest: &mut dyn GuestAccess, at: u32, trace: &Trace) {
     guest.set_float(at.wrapping_add(36), trace.plane.dist);
     guest.set_byte(at.wrapping_add(40), trace.plane.plane_type);
     guest.set_byte(at.wrapping_add(41), trace.plane.sign_mask);
+    guest.set_byte(at.wrapping_add(42), 0);
+    guest.set_byte(at.wrapping_add(43), 0);
     guest.set_word(at.wrapping_add(44), trace.surface_flags);
     guest.set_word(at.wrapping_add(48), trace.contents);
     guest.set_word(at.wrapping_add(52), trace.entity_num);
@@ -1992,6 +1998,7 @@ impl<E: Engine> TrapSink for Dispatch<'_, E> {
         if self.record_traps {
             self.traps.push(*trap);
         }
+        self.engine.transcript_before_trap(trap, guest.data());
         let step = match classify(trap.number) {
             TrapOwner::Core => self.core(trap, guest),
             TrapOwner::Botlib => self.botlib(trap, guest),
@@ -2004,6 +2011,7 @@ impl<E: Engine> TrapSink for Dispatch<'_, E> {
         }?;
         match step {
             TrapStep::Answer(value) => {
+                self.engine.transcript_after_trap(trap, value, guest.data());
                 self.observe(trap, value, guest);
                 Ok(step)
             }
@@ -2012,6 +2020,16 @@ impl<E: Engine> TrapSink for Dispatch<'_, E> {
                 Ok(step)
             }
         }
+    }
+
+    fn nested_enter(&mut self, call: GameCall, depth: usize, guest: &dyn GuestAccess) {
+        self.engine
+            .transcript_before_call(call, depth, guest.data());
+    }
+
+    fn nested_exit(&mut self, call: GameCall, value: i32, depth: usize, guest: &dyn GuestAccess) {
+        self.engine
+            .transcript_after_call(call, value, depth, guest.data());
     }
 
     fn nested_done(
@@ -2036,6 +2054,8 @@ impl<E: Engine> TrapSink for Dispatch<'_, E> {
         if let TrapStep::Answer(value) = step
             && let Some(trap) = self.unobserved.pop()
         {
+            self.engine
+                .transcript_after_trap(&trap, value, guest.data());
             self.observe(&trap, value, guest);
         }
         Ok(step)
@@ -2228,7 +2248,9 @@ mod tests {
         fn harness_entity_fault(&mut self, _bots: &[usize]) -> Option<usize> {
             None
         }
-        fn harness_tick(&mut self, _tick: &crate::server_host::engine::HarnessTick) {}
+        fn harness_tick(&mut self, _tick: &crate::server_host::engine::HarnessTick) -> (i32, i32) {
+            (0, 0)
+        }
         fn bot_debug_polygon_create(&mut self, _color: i32, _points: &[[f32; 3]]) -> i32 {
             0
         }

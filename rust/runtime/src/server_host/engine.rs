@@ -292,7 +292,38 @@ pub trait Engine {
     /// is not a service: it happens C-side during spawn,
     /// where its raise crosses no Rust frame
     /// (architecture.md, Harness observers).
-    fn harness_tick(&mut self, tick: &HarnessTick);
+    /// Ledger tick; returns the network-schedule fault to
+    /// apply to the loopback seat (0 none, 1 delta basis,
+    /// 2 reliable acknowledge) and its value, as the C
+    /// harness applied it to the client record.
+    fn harness_tick(&mut self, tick: &HarnessTick) -> (i32, i32) {
+        let _ = tick;
+        (0, 0)
+    }
+
+    /// QVM trap transcript observer (vm_transcript.c),
+    /// fed from the Rust QVM/host boundaries flag-on;
+    /// inactive unless harness_transcript names qagame.
+    /// Default no-op for fakes.
+    fn transcript_load(&mut self, _guest: &[u8], _restart: bool) {}
+    fn transcript_free(&mut self, _guest: &[u8]) {}
+    fn transcript_before_call(
+        &mut self,
+        _call: super::game::GameCall,
+        _depth: usize,
+        _guest: &[u8],
+    ) {
+    }
+    fn transcript_after_call(
+        &mut self,
+        _call: super::game::GameCall,
+        _value: i32,
+        _depth: usize,
+        _guest: &[u8],
+    ) {
+    }
+    fn transcript_before_trap(&mut self, _trap: &Trap, _guest: &[u8]) {}
+    fn transcript_after_trap(&mut self, _trap: &Trap, _value: i32, _guest: &[u8]) {}
 
     /// `BotImport_DebugPolygonCreate` in the adapter
     /// (`idt3_c_bot_debug_polygon_create`, sv_bot_rust.c):
@@ -441,6 +472,28 @@ pub struct HarnessTick {
     pub game_memory_hash: u64,
     pub players: Vec<HarnessPlayer>,
     pub entities: Vec<HarnessEntity>,
+    /// The loopback seat's network half (network-schedule
+    /// ledger), absent when no loopback seat is connected.
+    pub net: HarnessNet,
+}
+
+/// The server half of one network-schedule ledger line: the
+/// loopback seat's state, its retained snapshot frames (count
+/// and entity hash per ring slot, so the C side can pick the
+/// frame the client's snapNumber names), the configstring
+/// hash, and the reliable counters C read from the client
+/// record (sv_net_harness.c Harness_NetTick).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HarnessNet {
+    pub present: bool,
+    pub seat: usize,
+    pub state: i32,
+    pub frame_counts: [i32; 32],
+    pub frame_hashes: [u64; 32],
+    pub strings_hash: u64,
+    pub reliable_sequence: i32,
+    pub reliable_acknowledge: i32,
+    pub last_client_command: i32,
 }
 
 /// One `PlayerLine` row (sv_harness.c:327).
@@ -450,6 +503,8 @@ pub struct HarnessPlayer {
     pub bot: bool,
     pub state: i32,
     pub ping: i32,
+    pub command_time: i32,
+    pub viewheight: i32,
     pub origin: [f32; 3],
     pub velocity: [f32; 3],
     pub angles: [f32; 3],

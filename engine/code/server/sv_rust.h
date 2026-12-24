@@ -170,6 +170,8 @@ typedef struct {
 	int bot;
 	int state;
 	int ping;
+	int command_time;
+	int viewheight;
 	float origin[3];
 	float velocity[3];
 	float angles[3];
@@ -204,7 +206,22 @@ typedef struct {
 	int owner;
 } idt3_sv_harness_entity_t;
 
+/* The loopback seat's network half for the network-schedule
+ * ledger (sv_net_harness.c): retained frame counts/hashes by
+ * ring slot, configstring hash, reliable counters. */
 typedef struct {
+	int present;
+	int seat;
+	int state;
+	int frame_counts[32];
+	unsigned long long frame_hashes[32];
+	unsigned long long strings_hash;
+	int reliable_sequence;
+	int reliable_acknowledge;
+	int last_client_command;
+} idt3_sv_harness_net_t;
+
+typedef struct idt3_sv_harness_tick_s {
 	int time;
 	unsigned long long players_hash;
 	unsigned long long entities_hash;
@@ -213,6 +230,7 @@ typedef struct {
 	int player_count;
 	const idt3_sv_harness_entity_t *entities;
 	int entity_count;
+	idt3_sv_harness_net_t net;
 } idt3_sv_harness_tick_t;
 
 /* The nine host entries (C to Rust). */
@@ -246,6 +264,14 @@ idt3_console_t *idt3_c_console_engine( void );
  * flag-off, where no operator handler is registered.
  */
 void SV_RustOperator( void );
+
+/* Harness observer access to the shim netchans (M3.12
+ * network-schedule ledger): incoming sequence for the net
+ * line, outgoing for the delta fault, and the old-packet
+ * fault rewinding the loopback channel. C-internal. */
+int idt3_c_sv_netchan_incoming( int seat );
+int idt3_c_sv_netchan_outgoing( int seat );
+void idt3_c_sv_netchan_rewind_loopback( int sequence );
 
 /* Botlib adapter entries (sv_bot_rust.c). */
 void idt3_c_bot_init( void );

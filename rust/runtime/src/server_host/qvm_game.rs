@@ -198,6 +198,11 @@ impl QvmGame {
             match exit {
                 Exit::Return(value) => {
                     let done = stack.pop().expect("the returning frame");
+                    if !stack.is_empty() {
+                        let memory = GuestMemory::new(self.module.data_mut())
+                            .expect("module allocation is a power of two plus guard");
+                        sink.nested_exit(done.call, value.as_i32(), stack.len() + 1, &memory);
+                    }
                     let answer = self.answer(done.call, value.as_i32());
                     let Some(parent) = stack.last_mut() else {
                         return Ok(answer);
@@ -266,6 +271,11 @@ impl QvmGame {
             }
             TrapStep::Nested(call) => {
                 stack.last_mut().expect("the suspended frame").trap = Some((trap, stack_top));
+                {
+                    let memory = GuestMemory::new(self.module.data_mut())
+                        .expect("module allocation is a power of two plus guard");
+                    _sink.nested_enter(call, stack.len() + 1, &memory);
+                }
                 let nested = self.enter(call, stack_top)?;
                 stack.push(nested);
                 Ok(())
@@ -359,7 +369,11 @@ impl GuestAccess for QvmGame {
         &mut self.module.data_mut()[..size]
     }
     fn data(&self) -> &[u8] {
-        if self.loaded { self.guest_data() } else { &[] }
+        if self.loaded {
+            &self.guest_data()[..self.size() as usize]
+        } else {
+            &[]
+        }
     }
 }
 

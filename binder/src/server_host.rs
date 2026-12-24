@@ -62,7 +62,7 @@ use core::ffi::{CStr, c_char, c_void};
 use runtime::ServerHost;
 use runtime::server_host::{
     Address, AddressKind, AuthorizeAddress, AuthorizeExternal, BotTrapAnswer, BotWorld, BspTrace,
-    Engine, EngineRequest, FileHandle, FrameExternal, FsSeek, FsWriteMode, GuestAccess,
+    Engine, EngineRequest, FileHandle, FrameExternal, FsSeek, FsWriteMode, GameCall, GuestAccess,
     HarnessTick, LifecycleFacts, OperatorExternal, PacketExternal, PakChecksums, QvmGame, Redirect,
     ResumeResult, SpawnKind, Step, Trap,
 };
@@ -368,7 +368,17 @@ unsafe extern "C" {
     fn idt3_c_sv_harness_game_trap(args: *const i32, ret: i32, guest: *const u8, mask: u32) -> i32;
     fn idt3_c_sv_harness_usercmd(seat: i32, cmd: *mut CUserCmd);
     fn idt3_c_sv_harness_entity_fault(bots: *const i32, count: i32) -> i32;
-    fn idt3_c_sv_harness_tick(tick: *const CHarnessTick);
+    fn idt3_c_sv_harness_tick(tick: *const CHarnessTick, fault_value: *mut i32) -> i32;
+    fn idt3_c_sv_transcript(
+        kind: i32,
+        callnum: i32,
+        args: *const i32,
+        arity: i32,
+        value: i32,
+        depth: i32,
+        guest: *const u8,
+        mask: u32,
+    );
     fn idt3_c_ref_rand() -> i32;
     safe fn sin(x: f64) -> f64;
     safe fn cos(x: f64) -> f64;
@@ -426,6 +436,21 @@ pub struct CHarnessTick {
     pub player_count: i32,
     pub entities: *const CHarnessEntity,
     pub entity_count: i32,
+    pub net: CHarnessNet,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct CHarnessNet {
+    pub present: i32,
+    pub seat: i32,
+    pub state: i32,
+    pub frame_counts: [i32; 32],
+    pub frame_hashes: [u64; 32],
+    pub strings_hash: u64,
+    pub reliable_sequence: i32,
+    pub reliable_acknowledge: i32,
+    pub last_client_command: i32,
 }
 
 #[repr(C)]
@@ -435,6 +460,8 @@ pub struct CHarnessPlayer {
     pub bot: i32,
     pub state: i32,
     pub ping: i32,
+    pub command_time: i32,
+    pub viewheight: i32,
     pub origin: [f32; 3],
     pub velocity: [f32; 3],
     pub angles: [f32; 3],
@@ -471,7 +498,7 @@ pub struct CHarnessEntity {
     pub owner: i32,
 }
 
-const _: () = assert!(core::mem::size_of::<CHarnessPlayer>() == 332);
+const _: () = assert!(core::mem::size_of::<CHarnessPlayer>() == 340);
 const _: () = assert!(core::mem::size_of::<CHarnessEntity>() == 88);
 const _: () = assert!(core::mem::size_of::<CAnswer>() == 68);
 const _: () = assert!(core::mem::size_of::<CLifecycleFacts>() == 92);
@@ -731,7 +758,7 @@ impl Engine for CEngine {
         let seat = unsafe { idt3_c_sv_harness_entity_fault(bots.as_ptr(), bots.len() as i32) };
         usize::try_from(seat).ok()
     }
-    fn harness_tick(&mut self, tick: &HarnessTick) {
+    fn harness_tick(&mut self, tick: &HarnessTick) -> (i32, i32) {
         let players: Vec<CHarnessPlayer> = tick
             .players
             .iter()
@@ -740,6 +767,8 @@ impl Engine for CEngine {
                 bot: i32::from(p.bot),
                 state: p.state,
                 ping: p.ping,
+                command_time: p.command_time,
+                viewheight: p.viewheight,
                 origin: p.origin,
                 velocity: p.velocity,
                 angles: p.angles,
@@ -786,8 +815,113 @@ impl Engine for CEngine {
             player_count: players.len() as i32,
             entities: entities.as_ptr(),
             entity_count: entities.len() as i32,
+            net: CHarnessNet {
+                present: i32::from(tick.net.present),
+                seat: tick.net.seat as i32,
+                state: tick.net.state,
+                frame_counts: tick.net.frame_counts,
+                frame_hashes: tick.net.frame_hashes,
+                strings_hash: tick.net.strings_hash,
+                reliable_sequence: tick.net.reliable_sequence,
+                reliable_acknowledge: tick.net.reliable_acknowledge,
+                last_client_command: tick.net.last_client_command,
+            },
         };
-        unsafe { idt3_c_sv_harness_tick(&c) }
+        let mut fault_value = 0;
+        let fault = unsafe { idt3_c_sv_harness_tick(&c, &mut fault_value) };
+        (fault, fault_value)
+    }
+    fn transcript_load(&mut self, guest: &[u8], restart: bool) {
+        unsafe {
+            idt3_c_sv_transcript(
+                0,
+                0,
+                core::ptr::null(),
+                restart as i32,
+                0,
+                0,
+                guest.as_ptr(),
+                guest.len().saturating_sub(1) as u32,
+            )
+        }
+    }
+    fn transcript_free(&mut self, guest: &[u8]) {
+        unsafe {
+            idt3_c_sv_transcript(
+                1,
+                0,
+                core::ptr::null(),
+                0,
+                0,
+                0,
+                guest.as_ptr(),
+                guest.len().saturating_sub(1) as u32,
+            )
+        }
+    }
+    fn transcript_before_call(&mut self, call: GameCall, depth: usize, guest: &[u8]) {
+        let (id, args, arity) = call.export();
+        unsafe {
+            idt3_c_sv_transcript(
+                2,
+                id,
+                args.as_ptr(),
+                arity as i32,
+                0,
+                depth as i32,
+                guest.as_ptr(),
+                guest.len().saturating_sub(1) as u32,
+            )
+        }
+    }
+    fn transcript_after_call(&mut self, call: GameCall, value: i32, depth: usize, guest: &[u8]) {
+        let (id, _, _) = call.export();
+        unsafe {
+            idt3_c_sv_transcript(
+                3,
+                id,
+                core::ptr::null(),
+                0,
+                value,
+                depth as i32,
+                guest.as_ptr(),
+                guest.len().saturating_sub(1) as u32,
+            )
+        }
+    }
+    fn transcript_before_trap(&mut self, trap: &Trap, guest: &[u8]) {
+        let mut args = [0i32; 16];
+        args[0] = trap.number;
+        args[1..].copy_from_slice(&trap.args);
+        unsafe {
+            idt3_c_sv_transcript(
+                4,
+                trap.number,
+                args.as_ptr(),
+                0,
+                0,
+                0,
+                guest.as_ptr(),
+                guest.len().saturating_sub(1) as u32,
+            )
+        }
+    }
+    fn transcript_after_trap(&mut self, trap: &Trap, value: i32, guest: &[u8]) {
+        let mut args = [0i32; 16];
+        args[0] = trap.number;
+        args[1..].copy_from_slice(&trap.args);
+        unsafe {
+            idt3_c_sv_transcript(
+                5,
+                trap.number,
+                args.as_ptr(),
+                0,
+                value,
+                0,
+                guest.as_ptr(),
+                guest.len().saturating_sub(1) as u32,
+            )
+        }
     }
     fn bot_debug_polygon_create(&mut self, color: i32, points: &[[f32; 3]]) -> i32 {
         unsafe {

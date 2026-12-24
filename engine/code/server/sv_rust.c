@@ -42,7 +42,7 @@ _Static_assert( sizeof( idt3_sv_resume_t ) == 28,
 	"resume layout is shared with binder/src/server_host.rs" );
 _Static_assert( sizeof( idt3_sv_usercmd_t ) == 24,
 	"usercmd layout is shared with binder/src/server_host.rs" );
-_Static_assert( sizeof( idt3_sv_harness_player_t ) == 332,
+_Static_assert( sizeof( idt3_sv_harness_player_t ) == 340,
 	"harness player layout is shared with binder/src/server_host.rs" );
 _Static_assert( sizeof( idt3_sv_harness_entity_t ) == 88,
 	"harness entity layout is shared with binder/src/server_host.rs" );
@@ -88,6 +88,23 @@ static netadr_t AdrOf( const idt3_sv_peer_t *peer ) {
  * services answer failure as a value where C raised. */
 
 static netchan_t sv_netchans[MAX_CLIENTS];
+
+int idt3_c_sv_netchan_incoming( int seat ) {
+	return sv_netchans[seat].incomingSequence;
+}
+
+int idt3_c_sv_netchan_outgoing( int seat ) {
+	return sv_netchans[seat].outgoingSequence;
+}
+
+void idt3_c_sv_netchan_rewind_loopback( int sequence ) {
+	int i;
+	for ( i = 0; i < MAX_CLIENTS; i++ ) {
+		if ( sv_netchans[i].remoteAddress.type == NA_LOOPBACK ) {
+			sv_netchans[i].incomingSequence = sequence;
+		}
+	}
+}
 
 int idt3_c_sv_milliseconds( void ) {
 	return Sys_Milliseconds();
