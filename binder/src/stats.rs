@@ -220,9 +220,10 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SV_BOT_BSP_ENTITY_DATA: usize = 187;
     pub(crate) const IDT3_RS_SV_BOT_MODEL_BOUNDS: usize = 188;
     pub(crate) const IDT3_RS_CBOT_DECIDE: usize = 189;
+    pub(crate) const IDT3_RS_CBOT_LOAD_MAP: usize = 190;
 }
 
-pub(crate) const SEAM_COUNT: usize = 190;
+pub(crate) const SEAM_COUNT: usize = 191;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.

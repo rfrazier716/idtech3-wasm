@@ -10,15 +10,23 @@
 //! produced.
 //!
 //! Slice 1b steers toward visible goals, fights visible enemies,
-//! and roams when neither is available. It has no map knowledge
-//! beyond the [`World`] sweeps and visibility answers for the
-//! current frame: no AAS routing yet (slice 3), no entity-lump
-//! goals, and no memory of entities the snapshot stopped showing
-//! except a brief last-seen pursuit and goal blacklist.
+//! and roams when neither is available. Slice 3 adds AAS-graph-lite
+//! navigation ([`nav`]): when the host offers a parseable `.aas`
+//! plus the BSP entity lump, goals are routed over reachabilities
+//! with entity-lump item/spawn/roam goals and nominal respawn
+//! memory. Missing or invalid AAS, or the `no-nav` fault, falls
+//! back to slice 1 steering. Combat still decides only from the
+//! snapshot; navigation knowledge is map data a player could load,
+//! not server state.
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod nav;
+
 extern crate alloc;
+
+use alloc::vec::Vec;
+use nav::{GoalKind as MapGoalKind, Nav, Reach};
 
 /// Player movement types, as the snapshot reports them (`pm_type`).
 pub mod movement {
@@ -115,6 +123,9 @@ pub enum Fault {
     /// Move and aim but never fire or switch weapon: the shots
     /// assertion must fail.
     Blind,
+    /// Load navigation for area scoring but steer as slice 1:
+    /// the area-coverage assertion must fail.
+    NoNav,
 }
 
 /// The entity number a sweep reports for the world itself.
@@ -319,6 +330,44 @@ struct Goal {
     progress_at: i32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RouteGoal {
+    origin: [f32; 3],
+    /// Index into the nav goals, when the goal came from there.
+    goal_index: Option<usize>,
+    until: i32,
+    best_distance: f32,
+    progress_at: i32,
+}
+
+/// Navigation diagnostics for the host debug print and check.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NavDiagnostics {
+    pub areas_total: u32,
+    pub areas_visited: u32,
+    pub travel_mask: u32,
+    pub goal_arrivals: u32,
+    /// A parsed graph is loaded.
+    pub loaded: bool,
+    /// Routing is actively steering (loaded and not no-nav).
+    pub routing: bool,
+    pub goal_origin: [f32; 3],
+    pub waypoint: [f32; 3],
+    pub route_step: u32,
+    pub route_steps: u32,
+}
+
+/// What one `load_map` call produced, for the host debug print.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NavLoad {
+    pub loaded: bool,
+    pub areas: u32,
+    pub goals: u32,
+    /// `Some(true/false)` when an expected BSP checksum was
+    /// supplied; mismatch is a warning, never a gate.
+    pub checksum_match: Option<bool>,
+}
+
 /// The bot. State is seeded and deterministic: no wall clock, no
 /// engine randomness, no iteration order surprises.
 #[derive(Clone, Debug, PartialEq)]
@@ -327,9 +376,28 @@ pub struct Cbot {
     rng: u64,
     decisions: u64,
     fault: Fault,
-    /// Whether AAS navigation data was offered for the current map.
-    /// Slice 1 records the fact only; routing arrives in slice 3.
-    nav_offered: bool,
+    /// Parsed AAS graph plus entity-lump goals for the current
+    /// map, when the host offered a valid file.
+    nav: Option<Nav>,
+    /// Distinct AAS areas entered since reset, for coverage
+    /// diagnostics. Recorded even under the no-nav fault, so the
+    /// fallback leg is scored by the same point-to-area lookup.
+    visited: Vec<bool>,
+    visited_count: u32,
+    /// Bitmask of travel types actually followed, by type number.
+    travel_mask: u32,
+    /// Routed goals reached since reset.
+    goal_arrivals: u32,
+    /// Current route: reachability steps and the step being
+    /// followed, plus the goal they serve.
+    route: Vec<Reach>,
+    route_step: usize,
+    route_waypoint: [f32; 3],
+    route_goal: Option<RouteGoal>,
+    route_repath_at: i32,
+    /// Map goals that proved unreachable recently (origin, until).
+    nav_blacklist: [([f32; 3], i32); 8],
+    nav_blacklist_next: usize,
     goal: Option<Goal>,
     /// Recently abandoned item entities and when they may be
     /// chosen again, so an unreachable visible item cannot wedge
@@ -370,7 +438,18 @@ impl Cbot {
             rng: 0,
             decisions: 0,
             fault: Fault::None,
-            nav_offered: false,
+            nav: None,
+            visited: Vec::new(),
+            visited_count: 0,
+            travel_mask: 0,
+            goal_arrivals: 0,
+            route: Vec::new(),
+            route_step: 0,
+            route_waypoint: [0.0; 3],
+            route_goal: None,
+            route_repath_at: 0,
+            nav_blacklist: [([0.0; 3], 0); 8],
+            nav_blacklist_next: 0,
             goal: None,
             blacklist: [(-1, 0); 8],
             blacklist_next: 0,
@@ -408,7 +487,18 @@ impl Cbot {
         // below moves it before the first draw.
         self.rng = seed;
         self.decisions = 0;
-        self.nav_offered = false;
+        // Map data survives a seed reset; coverage and route
+        // state do not. A map change goes through load_map.
+        self.visited = alloc::vec![false; self.nav.as_ref().map_or(0, |nav| nav.area_count())];
+        self.visited_count = 0;
+        self.travel_mask = 0;
+        self.goal_arrivals = 0;
+        self.route.clear();
+        self.route_step = 0;
+        self.route_goal = None;
+        self.route_repath_at = 0;
+        self.nav_blacklist = [([0.0; 3], 0); 8];
+        self.nav_blacklist_next = 0;
         self.goal = None;
         self.blacklist = [(-1, 0); 8];
         self.blacklist_next = 0;
@@ -441,7 +531,22 @@ impl Cbot {
     }
 
     pub fn nav_offered(&self) -> bool {
-        self.nav_offered
+        self.nav.is_some()
+    }
+
+    pub fn nav_diagnostics(&self) -> NavDiagnostics {
+        NavDiagnostics {
+            areas_total: self.nav.as_ref().map_or(0, |nav| nav.area_count() as u32),
+            areas_visited: self.visited_count,
+            travel_mask: self.travel_mask,
+            goal_arrivals: self.goal_arrivals,
+            loaded: self.nav.is_some(),
+            routing: self.nav.is_some() && self.fault != Fault::NoNav,
+            goal_origin: self.route_goal.map_or([0.0; 3], |goal| goal.origin),
+            waypoint: self.route_waypoint,
+            route_step: self.route_step as u32,
+            route_steps: self.route.len() as u32,
+        }
     }
 
     pub fn set_fault(&mut self, fault: Fault) {
@@ -452,12 +557,39 @@ impl Cbot {
         self.fault
     }
 
-    /// Offers one map's navigation data. Slice 1 stores nothing:
-    /// the entity lump is the host's to keep until the parser lands,
-    /// and `aas` is `None` when the file is missing or withheld.
-    pub fn load_map(&mut self, aas: Option<&[u8]>, entity_lump: &[u8]) {
-        let _ = entity_lump;
-        self.nav_offered = aas.is_some_and(|bytes| !bytes.is_empty());
+    /// Offers one map's navigation data. `aas` is `None` when the
+    /// file is missing or withheld; an unparseable file is treated
+    /// the same. Either way slice 1 steering remains. A checksum
+    /// mismatch against `expected_checksum` (0 = unknown) is
+    /// reported in the result, not gated on.
+    pub fn load_map(
+        &mut self,
+        aas: Option<&[u8]>,
+        entity_lump: &[u8],
+        expected_checksum: i32,
+    ) -> NavLoad {
+        self.nav = aas.and_then(|bytes| Nav::parse(bytes, entity_lump));
+        self.visited = alloc::vec![false; self.nav.as_ref().map_or(0, |nav| nav.area_count())];
+        self.visited_count = 0;
+        self.travel_mask = 0;
+        self.goal_arrivals = 0;
+        self.route.clear();
+        self.route_step = 0;
+        self.route_goal = None;
+        self.route_repath_at = 0;
+        match &self.nav {
+            Some(nav) => NavLoad {
+                loaded: true,
+                areas: nav.area_count() as u32,
+                goals: nav.goals.len() as u32,
+                checksum_match: if expected_checksum != 0 {
+                    Some(nav.bsp_checksum == expected_checksum)
+                } else {
+                    None
+                },
+            },
+            None => NavLoad::default(),
+        }
     }
 
     /// One draw from the seeded stream (SplitMix64).
@@ -535,6 +667,7 @@ impl Cbot {
             });
         }
 
+        self.record_area(view.me.origin);
         let eye = eye_of(view);
         let enemy = self.pick_enemy(view, world, eye);
         if let Some(enemy) = enemy {
@@ -555,15 +688,21 @@ impl Cbot {
         // instrument spends its life dead instead of driving.
         let cornered = enemy
             .as_ref()
-            .is_some_and(|e| length(sub(e.origin, view.me.origin)) < 260.0);
-        let (move_dir, look) = if let Some(enemy) = enemy.as_ref() {
-            if view.me.health >= 40 || cornered {
-                self.combat_motion(view, world, enemy, chosen_weapon, now)
+            .is_some_and(|e| length(sub(e.origin, view.me.origin)) < 180.0);
+        // With navigation, movement keeps touring while firing;
+        // range-holding combat motion only takes over close up.
+        // Otherwise every visible enemy parks the instrument in
+        // one room and coverage dies.
+        let routing = self.nav.is_some() && self.fault != Fault::NoNav;
+        let (move_dir, look, up_override) = if let Some(enemy) = enemy.as_ref() {
+            if (view.me.health >= 40 && !routing) || cornered {
+                let (dir, look) = self.combat_motion(view, world, enemy, chosen_weapon, now);
+                (dir, look, None)
             } else {
-                let (dir, _) = self.goal_motion(view, world, now);
+                let (dir, _, up) = self.goal_motion(view, world, now);
                 let eye = eye_of(view);
                 let center = add(enemy.origin, [0.0, 0.0, 10.0]);
-                (dir, angles_to(eye, center))
+                (dir, angles_to(eye, center), up)
             }
         } else {
             self.goal_motion(view, world, now)
@@ -573,7 +712,8 @@ impl Cbot {
         let (forward, right, up) = if self.fault == Fault::Still {
             (0, 0, 0)
         } else {
-            move_axes(move_dir, look[1], self.jump_until > now)
+            let (forward, right, jump_up) = move_axes(move_dir, look[1], self.jump_until > now);
+            (forward, right, up_override.unwrap_or(jump_up))
         };
         Some(Intent {
             view_angles: look,
@@ -758,7 +898,13 @@ impl Cbot {
         view: &FrameView<'_>,
         world: &mut dyn World,
         now: i32,
-    ) -> ([f32; 3], [f32; 3]) {
+    ) -> ([f32; 3], [f32; 3], Option<i8>) {
+        if self.nav.is_some()
+            && self.fault != Fault::NoNav
+            && let Some(motion) = self.nav_motion(view, world, now)
+        {
+            return motion;
+        }
         self.refresh_goal(view, world, now);
         let goal = self.goal.expect("refresh_goal always leaves a goal");
         let to_goal = sub(goal.origin, view.me.origin);
@@ -787,7 +933,298 @@ impl Cbot {
         let pitch =
             ((-(goal.origin[2] - view.me.origin[2]) * 0.06) + self.roam_pitch).clamp(-38.0, 38.0);
         let look = [pitch, yaw_of(steered), 0.0];
-        (steered, look)
+        (steered, look, None)
+    }
+
+    fn record_area(&mut self, origin: [f32; 3]) {
+        let Some(nav) = &self.nav else { return };
+        let area = nav.point_area(origin);
+        if area > 0
+            && let Some(slot) = self.visited.get_mut(area as usize)
+            && !*slot
+        {
+            *slot = true;
+            self.visited_count += 1;
+        }
+    }
+
+    /// Routed movement: follow reachability steps toward a map
+    /// goal chosen by utility, route cost, and unvisited areas on
+    /// the path, so the instrument tours the map instead of
+    /// pacing one room. `None` when no route is available this
+    /// frame; the caller falls back to slice 1 steering.
+    fn nav_motion(
+        &mut self,
+        view: &FrameView<'_>,
+        world: &mut dyn World,
+        now: i32,
+    ) -> Option<([f32; 3], [f32; 3], Option<i8>)> {
+        self.watch_stuck(view, now);
+        // Arrival, expiry, and progress checks on the route goal.
+        if let Some(mut goal) = self.route_goal {
+            let distance = length(sub(goal.origin, view.me.origin));
+            if distance < goal.best_distance - 40.0 {
+                goal.best_distance = distance;
+                goal.progress_at = now;
+            }
+            if length2(sub(goal.origin, view.me.origin)) < 64.0
+                && (goal.origin[2] - view.me.origin[2]).abs() < 96.0
+            {
+                self.goal_arrivals += 1;
+                if let Some(index) = goal.goal_index
+                    && let Some(nav) = &mut self.nav
+                    && let Some(map_goal) = nav.goals.get_mut(index)
+                {
+                    // Nominal respawn memory, with a floor
+                    // so touring rotates instead of camping
+                    // a 5-second weapon cycle.
+                    map_goal.available_at = now + map_goal.respawn_ms.max(25_000);
+                }
+                self.route_goal = None;
+                self.route.clear();
+                self.route_step = 0;
+            } else if now >= goal.until || now - goal.progress_at > 9000 {
+                self.nav_blacklist[self.nav_blacklist_next] = (goal.origin, now + 20000);
+                self.nav_blacklist_next = (self.nav_blacklist_next + 1) % self.nav_blacklist.len();
+                self.route_goal = None;
+                self.route.clear();
+                self.route_step = 0;
+            } else {
+                self.route_goal = Some(goal);
+            }
+        }
+        if self.route_goal.is_none() {
+            if !self.pick_route(view, now) {
+                return None;
+            }
+            self.route_repath_at = now + 4000;
+        } else if now >= self.route_repath_at {
+            // Repath to the same goal from wherever we are; picking
+            // a fresh goal every few seconds would wander forever
+            // and arrive nowhere.
+            self.repath_route(view);
+            self.route_repath_at = now + 4000;
+        }
+        let goal = self.route_goal?;
+        // Advance past steps whose end we have reached.
+        while self.route_step < self.route.len() {
+            let step = self.route[self.route_step];
+            let to_end = length2(sub(step.end, view.me.origin));
+            let area_here = self
+                .nav
+                .as_ref()
+                .map_or(0, |nav| nav.point_area(view.me.origin));
+            let passed = dot2(sub(view.me.origin, step.end), sub(step.end, step.start)) > 0.0
+                && to_end < 160.0;
+            if to_end < 64.0 || area_here == step.area || passed {
+                if step.travel >= 0 && step.travel < 32 {
+                    self.travel_mask |= 1u32 << step.travel;
+                }
+                self.route_step += 1;
+            } else {
+                break;
+            }
+        }
+        let (waypoint, travel) = if self.route_step < self.route.len() {
+            let step = self.route[self.route_step];
+            // Head for the step start first when it is not yet
+            // close: reachability start/end points are where the
+            // travel maneuver begins and lands.
+            let to_start = length2(sub(step.start, view.me.origin));
+            if to_start > 64.0 && length2(sub(step.end, view.me.origin)) > to_start {
+                (step.start, nav::travel::WALK)
+            } else if step.travel == nav::travel::WALK
+                && self.route_step + 1 < self.route.len()
+                && length2(sub(step.end, view.me.origin)) < 220.0
+            {
+                // Corner-cutting lookahead along the route, as
+                // botlib's BotAddToTarget does: aim at the next
+                // crossing instead of stopping at this one.
+                (self.route[self.route_step + 1].start, step.travel)
+            } else {
+                (step.end, step.travel)
+            }
+        } else {
+            (goal.origin, nav::travel::WALK)
+        };
+        self.route_waypoint = waypoint;
+        let to_waypoint = sub(waypoint, view.me.origin);
+        let mut dir = normalize2(to_waypoint);
+        if length2(dir) < 0.01 {
+            dir = yaw_dir(view.me.view_angles[1]);
+        }
+        if now < self.recovery_until {
+            dir = if self.recovery_back {
+                scale(yaw_dir(self.recovery_yaw), -1.0)
+            } else {
+                yaw_dir(self.recovery_yaw)
+            };
+        }
+        let steered = self.steer(view, world, dir, now, goal.origin);
+        // Travel-type actions.
+        let mut up_override = None;
+        match travel {
+            nav::travel::JUMP
+            | nav::travel::BARRIER_JUMP
+            | nav::travel::WATER_JUMP
+            | nav::travel::DOUBLE_JUMP
+            | nav::travel::RAMP_JUMP
+            | nav::travel::STRAFE_JUMP => {
+                if length2(to_waypoint) < 150.0 {
+                    self.request_jump(view, now);
+                }
+            }
+            nav::travel::CROUCH => {
+                // Negative up is crouch in the usercmd.
+                up_override = Some(-127);
+            }
+            nav::travel::SWIM => {
+                up_override = Some(if to_waypoint[2] > 24.0 {
+                    127
+                } else if to_waypoint[2] < -24.0 {
+                    -127
+                } else {
+                    0
+                });
+            }
+            _ => {}
+        }
+        if goal.origin[2] - view.me.origin[2] > 42.0
+            && length2(sub(goal.origin, view.me.origin)) < 190.0
+            && travel == nav::travel::WALK
+        {
+            self.request_jump(view, now);
+        }
+        self.maybe_jump(view, now, false);
+        let pitch = ((-(waypoint[2] - view.me.origin[2]) * 0.06) + self.roam_pitch * 0.4)
+            .clamp(-38.0, 38.0);
+        let look = [pitch, yaw_of(steered), 0.0];
+        Some((steered, look, up_override))
+    }
+
+    /// Recomputes the route to the current goal from the current
+    /// area. Keeps the old route when no new one exists.
+    fn repath_route(&mut self, view: &FrameView<'_>) {
+        let (Some(nav), Some(goal)) = (&self.nav, self.route_goal) else {
+            return;
+        };
+        let from = nav.fuzzy_area(view.me.origin);
+        let to = nav.fuzzy_area(goal.origin);
+        if from <= 0 || to <= 0 {
+            return;
+        }
+        let (cost, parent) = nav.route_from(from);
+        if cost.get(to as usize).copied().unwrap_or(u32::MAX) == u32::MAX {
+            return;
+        }
+        let steps = nav.route_steps(&parent, from, to);
+        if !steps.is_empty() || self.route.is_empty() {
+            self.route = steps;
+            self.route_step = 0;
+        }
+    }
+
+    /// Chooses a routed goal and fills `self.route`. Scoring:
+    /// item utility or tour value, plus unvisited areas along the
+    /// path (coverage is the instrument's job), minus route time.
+    /// A recently seen enemy outranks touring when healthy.
+    fn pick_route(&mut self, view: &FrameView<'_>, now: i32) -> bool {
+        let Some(nav) = &self.nav else { return false };
+        let from = nav.fuzzy_area(view.me.origin);
+        if from <= 0 || !nav.has_reachability(from) {
+            return false;
+        }
+        let (cost, parent) = nav.route_from(from);
+        // Candidate: (score, origin, goal_index)
+        let mut best: Option<(f32, [f32; 3], Option<usize>, i32)> = None;
+        let mut consider = |score: f32, origin: [f32; 3], index: Option<usize>, area: i32| {
+            if best.as_ref().is_none_or(|(s, _, _, _)| score > *s) {
+                best = Some((score, origin, index, area));
+            }
+        };
+        for (index, map_goal) in nav.goals.iter().enumerate() {
+            if map_goal.available_at > now {
+                continue;
+            }
+            if self
+                .nav_blacklist
+                .iter()
+                .any(|&(origin, until)| origin == map_goal.origin && now < until)
+            {
+                continue;
+            }
+            let utility = match map_goal.kind {
+                MapGoalKind::Item(item) => item_utility(view, item),
+                MapGoalKind::Spawn => 55.0,
+                MapGoalKind::Roam => 62.0,
+            };
+            if utility <= 0.0 {
+                continue;
+            }
+            let area = nav.fuzzy_area(map_goal.origin);
+            if area <= 0 {
+                continue;
+            }
+            let route_cost = cost.get(area as usize).copied().unwrap_or(u32::MAX);
+            if route_cost == u32::MAX {
+                continue;
+            }
+            let steps = nav.route_steps(&parent, from, area);
+            let unvisited = steps
+                .iter()
+                .filter(|step| {
+                    !self
+                        .visited
+                        .get(step.area as usize)
+                        .copied()
+                        .unwrap_or(true)
+                })
+                .count() as f32;
+            let seconds = route_cost as f32 / 320.0;
+            // Coverage-first scoring, except an unowned weapon keeps
+            // full utility: touring with only a machinegun fails
+            // the traffic contract and the instrument's purpose.
+            let unowned_weapon = matches!(map_goal.kind, MapGoalKind::Item(item)
+                if item_weapon(item).is_some_and(|w| !owns_weapon(view, w)));
+            let weighted = if unowned_weapon {
+                utility
+            } else {
+                utility * 0.35
+            };
+            let score = weighted + unvisited * 16.0 - seconds * 3.0;
+            consider(score, map_goal.origin, Some(index), area);
+        }
+        // Pursuit of a recently seen enemy, routed.
+        if self.target_client >= 0 && now - self.target_seen_at < 2200 && view.me.health >= 40 {
+            let area = nav.fuzzy_area(self.target_origin);
+            if area > 0 && cost.get(area as usize).copied().unwrap_or(u32::MAX) != u32::MAX {
+                consider(150.0, self.target_origin, None, area);
+            }
+        }
+        let Some((_, origin, goal_index, area)) = best else {
+            return false;
+        };
+        let steps = nav.route_steps(&parent, from, area);
+        if steps.is_empty() && length(sub(origin, view.me.origin)) > 120.0 {
+            return false;
+        }
+        // Keep the existing goal identity when repathing to it, so
+        // arrival and progress state survive.
+        let same = self
+            .route_goal
+            .is_some_and(|goal| goal.origin == origin && goal.goal_index == goal_index);
+        self.route = steps;
+        self.route_step = 0;
+        if !same {
+            self.route_goal = Some(RouteGoal {
+                origin,
+                goal_index,
+                until: now + 45000,
+                best_distance: length(sub(origin, view.me.origin)),
+                progress_at: now,
+            });
+        }
+        true
     }
 
     /// Keeps `self.goal` valid: tracks a live item goal, abandons
@@ -1976,11 +2413,10 @@ mod tests {
     #[test]
     fn load_map_records_whether_navigation_was_offered() {
         let mut bot = Cbot::new(1);
-        bot.load_map(None, b"{ }");
+        assert!(!bot.load_map(None, b"{ }", 0).loaded);
         assert!(!bot.nav_offered());
-        bot.load_map(Some(b"aas"), b"{ }");
-        assert!(bot.nav_offered());
-        bot.reset(1);
+        // Garbage bytes are missing navigation, not a panic.
+        assert!(!bot.load_map(Some(b"aas"), b"{ }", 0).loaded);
         assert!(!bot.nav_offered());
     }
 

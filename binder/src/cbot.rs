@@ -1,6 +1,7 @@
 //! The cbot crossing, called by `engine/code/client/cl_cbot.c`.
 //!
-//! One entry: copied client facts in, one usercmd intent out. The
+//! Two entries: map navigation bytes in on map change, then
+//! copied client facts in, one usercmd intent out per frame. The
 //! host lives in the console `Engine`; the collision world is the
 //! existing opaque handle `cm_rust.c` holds, lent for the call. No
 //! decisions live here: marshaling only, per binder rules. The seam
@@ -73,6 +74,27 @@ pub struct CAnswer {
     forward: i32,
     right: i32,
     up: i32,
+    nav_areas_visited: u32,
+    nav_areas_total: u32,
+    nav_travel_mask: u32,
+    nav_goal_arrivals: u32,
+    /// 0 no graph, 1 routing, 2 loaded but no-nav fault.
+    nav_state: i32,
+    nav_goal: [f32; 3],
+    nav_waypoint: [f32; 3],
+    nav_route_step: u32,
+    nav_route_steps: u32,
+}
+
+/// `idt3_cbot_nav_answer_t` in `cl_cbot.h`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct CNavAnswer {
+    loaded: i32,
+    areas: u32,
+    goals: u32,
+    /// -1 unknown, 0 mismatch (warning), 1 match.
+    checksum_match: i32,
 }
 
 // Asserted in engine/code/client/cl_cbot.h as well. PlayerFacts and
@@ -93,7 +115,9 @@ const _: () = assert!(offset_of!(CFacts, me) == 88);
 const _: () = assert!(offset_of!(CFacts, entities) == 300);
 const _: () = assert!(size_of::<CFacts>() == 308);
 const _: () = assert!(offset_of!(CAnswer, view_angles) == 28);
-const _: () = assert!(size_of::<CAnswer>() == 60);
+const _: () = assert!(offset_of!(CAnswer, nav_areas_visited) == 60);
+const _: () = assert!(size_of::<CAnswer>() == 112);
+const _: () = assert!(size_of::<CNavAnswer>() == 16);
 
 /// # Safety
 /// `ptr` is null or points to `len` readable bytes for the call.
@@ -143,6 +167,7 @@ pub unsafe extern "C" fn idt3_rs_cbot_decide(
             1 => CbotFault::Inject,
             2 => CbotFault::Still,
             3 => CbotFault::Blind,
+            4 => CbotFault::NoNav,
             _ => CbotFault::None,
         },
     };
@@ -180,6 +205,21 @@ pub unsafe extern "C" fn idt3_rs_cbot_decide(
         seed_hi: (diagnostics.seed >> 32) as u32,
         decides: diagnostics.decides as u32,
         intents: diagnostics.intents as u32,
+        nav_areas_visited: diagnostics.nav.areas_visited,
+        nav_areas_total: diagnostics.nav.areas_total,
+        nav_travel_mask: diagnostics.nav.travel_mask,
+        nav_goal_arrivals: diagnostics.nav.goal_arrivals,
+        nav_goal: diagnostics.nav.goal_origin,
+        nav_waypoint: diagnostics.nav.waypoint,
+        nav_route_step: diagnostics.nav.route_step,
+        nav_route_steps: diagnostics.nav.route_steps,
+        nav_state: if !diagnostics.nav.loaded {
+            0
+        } else if diagnostics.nav.routing {
+            1
+        } else {
+            2
+        },
         ..CAnswer::default()
     };
     if let Some(intent) = result.intent {
@@ -192,4 +232,48 @@ pub unsafe extern "C" fn idt3_rs_cbot_decide(
     }
     unsafe { *answer = out };
     out.has_intent
+}
+
+/// Offers one map's AAS bytes to the host. `aas` is null or empty
+/// when the file is missing or withheld; the bot then steers as
+/// slice 1. Returns 1 when a graph loaded.
+///
+/// # Safety
+/// `console` came from `idt3_rs_console_new`; `world` is the
+/// collision handle `CM_RustWorld` returns; `aas` points to
+/// `aas_len` readable bytes for the call, or is null; `answer` is
+/// valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_cbot_load_map(
+    console: *mut ConsoleEngine,
+    world: *mut World,
+    aas: *const u8,
+    aas_len: i32,
+    expected_checksum: i32,
+    answer: *mut CNavAnswer,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CBOT_LOAD_MAP);
+    if console.is_null() || world.is_null() || answer.is_null() {
+        return 0;
+    }
+    let console = unsafe { &mut *console };
+    let world = unsafe { &mut *world };
+    let bytes = unsafe { bytes(aas, aas_len) };
+    let load = console.cbot_host_mut().load_map(
+        if bytes.is_empty() { None } else { Some(bytes) },
+        &world.space,
+        expected_checksum,
+    );
+    let out = CNavAnswer {
+        loaded: i32::from(load.loaded),
+        areas: load.areas,
+        goals: load.goals,
+        checksum_match: match load.checksum_match {
+            None => -1,
+            Some(true) => 1,
+            Some(false) => 0,
+        },
+    };
+    unsafe { *answer = out };
+    out.loaded
 }

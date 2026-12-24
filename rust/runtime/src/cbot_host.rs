@@ -45,6 +45,8 @@ pub enum CbotFault {
     Inject,
     Still,
     Blind,
+    /// Navigation loaded for scoring, steering as slice 1.
+    NoNav,
 }
 
 /// The default-off controls, read by name in the C shim. They are
@@ -156,7 +158,7 @@ pub struct CbotFrame<'a> {
 
 /// Counters the check and the debug print read. They describe the
 /// instrument, never feed back into decisions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CbotDiagnostics {
     pub seed: u64,
     pub resets: u64,
@@ -164,6 +166,7 @@ pub struct CbotDiagnostics {
     pub intents: u64,
     pub fault_bypasses: u64,
     pub entities_seen_max: usize,
+    pub nav: cbot::NavDiagnostics,
 }
 
 /// The host's answer for one frame.
@@ -209,6 +212,23 @@ impl CbotHost {
 
     pub fn diagnostics(&self) -> CbotDiagnostics {
         self.diagnostics
+    }
+
+    /// Offers one map's AAS bytes (or `None` when missing or
+    /// withheld) plus the entity lump from the collision world.
+    /// Called by the shim when the map identity changes, before
+    /// the frame's decide. Checksum mismatch is reported in the
+    /// result as a warning, never a gate.
+    pub fn load_map(
+        &mut self,
+        aas: Option<&[u8]>,
+        space: &Space,
+        expected_checksum: i32,
+    ) -> cbot::NavLoad {
+        let entity_lump = space.entity_bytes().unwrap_or(&[]);
+        let load = self.bot.load_map(aas, entity_lump, expected_checksum);
+        self.diagnostics.nav = self.bot.nav_diagnostics();
+        load
     }
 
     /// The seed a frame runs under: the explicit setting, or the
@@ -259,6 +279,7 @@ impl CbotHost {
         self.bot.set_fault(match settings.fault {
             CbotFault::Still => cbot::Fault::Still,
             CbotFault::Blind => cbot::Fault::Blind,
+            CbotFault::NoNav => cbot::Fault::NoNav,
             CbotFault::None | CbotFault::Inject => cbot::Fault::None,
         });
         if settings.fault == CbotFault::Inject {
@@ -310,6 +331,7 @@ impl CbotHost {
         };
         self.diagnostics.decides += 1;
         let intent = self.bot.decide(&view, &mut world);
+        self.diagnostics.nav = self.bot.nav_diagnostics();
         if intent.is_some() {
             self.diagnostics.intents += 1;
         }
@@ -802,6 +824,18 @@ mod tests {
                 assert_eq!(intent.weapon, me.weapon);
             }
         }
+    }
+
+    #[test]
+    fn load_map_without_aas_falls_back_and_reports() {
+        let mut host = CbotHost::new();
+        let space = Space::new();
+        let load = host.load_map(None, &space, 0);
+        assert!(!load.loaded);
+        assert!(!host.diagnostics().nav.loaded);
+        let load = host.load_map(Some(b"not an aas file"), &space, 7);
+        assert!(!load.loaded);
+        assert_eq!(load.checksum_match, None);
     }
 
     #[test]

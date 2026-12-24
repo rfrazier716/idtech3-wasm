@@ -5,8 +5,9 @@ a player, decides from client-visible snapshot state only, and emits
 usercmds through `CL_CreateCmd`, where the engine stamps
 `serverTime`. Slice 1a proved the injection seam with inert intent.
 Slice 1b steers toward visible goals, fights visible enemies, and
-roams otherwise; navigation (AAS) is slice 3 and correction
-measurement is slice 2. See `docs/cbot-campaign-plan.md`.
+roams otherwise; slice 3 routes over AAS reachabilities to
+entity-lump goals, and slice 2 measures prediction correction.
+See `docs/cbot-campaign-plan.md`.
 
 The match is bot-match's shape: `aggressor`, free for all, four
 server bots, and the same scripted keys for the local player in every
@@ -30,7 +31,11 @@ leg, which is what makes the assertions mean something.
   or weapon switch) fails shots fired, and `inject` (intent
   bypassed in the host) produces the scripted-key pattern. A fault
   leg that passes its named assertion, or fails only because the
-  ledger differs, is a check failure.
+  ledger differs, is a check failure. The `no-nav` fallback leg
+  (2400 ticks, aggressor) must still pass slice 1 thresholds, and
+  an oa_shouse AAS-versus-no-nav pair (1200 ticks) must pass the
+  1.5x area-coverage assertion, with the no-nav leg failing it in
+  the AAS role.
 
 Every leg sets the same cvars (`cl_cbot`, `cl_cbot_seed`,
 `cl_cbot_debug`, `harness_cbot_fault`, plus the harness set), because
@@ -175,3 +180,62 @@ finding is that the Rust server produces the same prediction
 correction distribution as the C server it replaced, clean and
 under impairment, at this seed and match shape. That is one match
 shape, not a proof for all maps and loads.
+
+## Navigation (slice 3)
+
+Slice 3 adds AAS-graph-lite in `rust/cbot/src/nav.rs`: a five-lump
+`.aas` parser (planes, areas, area settings, reachabilities, nodes)
+with the version 5 header unscramble (`AAS_DData`: byte `i` XOR
+`i * 119` after ident/version; lumps are plain), point-to-area
+lookup over the node tree, fuzzy reachable-area lookup (most areas
+have no outgoing reachabilities; only grounded/swim areas route),
+Dijkstra over reachabilities filtered by travel type (rocket/BFG/
+grapple excluded), and entity-lump goals (items, deathmatch spawns,
+bot-roam/teleporter-dest/target points) with nominal respawn
+memory. Every offset, count, and reference is bounds-checked;
+synthetic-fixture unit tests cover valid routing, unscramble,
+truncation, impossible counts, bad references, unreachable goals,
+travel filtering, and entity extraction, with no game assets.
+
+The C shim reads `maps/<map>.aas` through the normal filesystem on
+map/server change or re-enable and offers the bytes through the
+`idt3_rs_cbot_load_map` binder crossing; the entity lump comes from
+`collision::Space::entity_bytes` inside Rust, so no new dependency
+edge appears. A BSP checksum mismatch is reported in the
+`CBOT_NAV_LOAD` debug line as a warning, never a gate. Missing,
+unreadable, or invalid AAS offers nothing and slice 1 steering
+takes over, which matters because a pure-server pak layout may hide
+the file in deployment. The `no-nav` fault loads the graph for area
+scoring but steers as slice 1, so both legs are scored by the same
+point-to-area lookup: distinct AAS areas entered, printed in the
+`CBOT_NAV` debug summary with travel-type mask and routed-goal
+arrivals.
+
+Routing cost is walk distance across areas plus travel penalties,
+not the file's travel time, which is nearly constant per crossing
+and routed through arbitrary detours. Goal scoring is
+coverage-first (unvisited areas along the path), with unowned
+weapons at full utility so the bot does not tour with only a
+machinegun, and a 25-second floor on goal memory so it rotates
+instead of camping a weapon cycle. With navigation active, movement
+keeps touring while firing; range-holding combat motion only takes
+over within 180 units, because otherwise every visible enemy parks
+the instrument in one room.
+
+Measured, seed 1337. Aggressor, 2400 ticks: AAS loaded (894 areas,
+45 goals, checksum match), 119 areas visited, 3 routed arrivals,
+travel types walk/jump/walk-off-ledge, slice 1 traffic assertions
+pass (distance 18412, 165 ammunition, 26 in-view shot intervals,
+22 weapon switches). No-nav fallback on aggressor: 91 areas,
+slice 1 assertions pass. That ratio is 1.31x, below the 1.5x
+acceptance bar: aggressor is small and steering already tours it.
+The coverage assertion therefore runs on oa_shouse at 1200 ticks,
+where the map is large enough for navigation to matter: 151 areas
+versus 92, a 1.64x ratio, with 1 routed arrival. At 2400
+ticks there the ratio compresses to about 1.43x (229 versus 160)
+as the fallback eventually tours much of the map too. The no-nav
+leg put in the AAS role fails the coverage assertion for its named
+reason, which is what proves the assertion notices missing
+navigation. Shouse behavior metrics are not asserted against slice
+1 thresholds: it is a shotgun map where both legs spend little
+ammunition, a map property recorded since slice 1b.

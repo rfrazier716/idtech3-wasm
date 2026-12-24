@@ -80,8 +80,9 @@ and `formats` and `runtime` to name `cbot`. There is no
 and a player-scoped bot goes through runtime like a client.
 
 Transition machinery, deleted when 7.2 moves the client frame order
-into Rust: the `rust/cbot` crate's binder crossing
-`idt3_rs_cbot_decide` (`binder/seams.toml`,
+into Rust: the `rust/cbot` crate's binder crossings
+`idt3_rs_cbot_decide` and `idt3_rs_cbot_load_map` (AAS bytes on map
+change; `binder/seams.toml`,
 `removed_by = "7.2 Client host and network channel"`), one
 `runtime::CbotHost` field in the binder console `Engine` (no Rust
 global), the C shim `engine/code/client/cl_cbot.{c,h}`, and one

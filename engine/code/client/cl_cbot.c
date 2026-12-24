@@ -23,10 +23,59 @@
 idt3_console_t *idt3_c_console_engine( void );
 int idt3_rs_cbot_decide( idt3_console_t *console, idt3_cm_world_t *world,
 	const idt3_cbot_facts_t *facts, idt3_cbot_answer_t *answer );
+int idt3_rs_cbot_load_map( idt3_console_t *console, idt3_cm_world_t *world,
+	const unsigned char *aas, int aas_len, int expected_checksum,
+	idt3_cbot_nav_answer_t *answer );
 
 #define CBOT_MAX_ENTITIES 256
 
 static qboolean cbot_was_enabled;
+/* Map identity the navigation offer was made for. Cleared when
+ * cbot is disabled, so re-enabling reloads; a map or server
+ * change reloads. Before gamestate (no map name, not active)
+ * nothing is attempted; the first active frame loads. */
+static char cbot_nav_map[MAX_QPATH];
+static int cbot_nav_server_id;
+static qboolean cbot_nav_offered;
+
+/* Offers maps/<map>.aas through the normal filesystem. Missing
+ * or unreadable AAS offers NULL and cbot steers as slice 1; the
+ * pure-server pak layout may hide the file in deployment, so
+ * absence is a normal state, not an error. */
+static void OfferNavigation( qboolean debug ) {
+	char aas_name[MAX_QPATH];
+	size_t len;
+	void *buffer = NULL;
+	long file_len;
+	idt3_cbot_nav_answer_t nav;
+
+	Q_strncpyz( aas_name, cl.mapname, sizeof( aas_name ) );
+	len = strlen( aas_name );
+	if ( len > 4 && !strcmp( aas_name + len - 4, ".bsp" ) ) {
+		strcpy( aas_name + len - 4, ".aas" );
+	} else {
+		Q_strcat( aas_name, sizeof( aas_name ), ".aas" );
+	}
+	file_len = FS_ReadFile( aas_name, &buffer );
+	if ( file_len <= 0 || !buffer ) {
+		file_len = 0;
+		buffer = NULL;
+	}
+	idt3_rs_cbot_load_map( idt3_c_console_engine(), CM_RustWorld(),
+		(const unsigned char *)buffer, (int)file_len,
+		Cvar_VariableIntegerValue( "sv_mapChecksum" ), &nav );
+	if ( buffer ) {
+		FS_FreeFile( buffer );
+	}
+	Q_strncpyz( cbot_nav_map, cl.mapname, sizeof( cbot_nav_map ) );
+	cbot_nav_server_id = cl.serverId;
+	cbot_nav_offered = qtrue;
+	if ( debug ) {
+		Com_Printf( "CBOT_NAV_LOAD map=%s aas=%s loaded=%i areas=%u "
+			"goals=%u checksum=%i\n", cl.mapname, aas_name,
+			nav.loaded, nav.areas, nav.goals, nav.checksum_match );
+	}
+}
 
 static const char *Configstring( int index ) {
 	int offset;
@@ -143,6 +192,10 @@ qboolean CL_CbotIntent( idt3_cbot_answer_t *answer ) {
 		/* Default off: stock input, no crossing, no new cvar. */
 		return qfalse;
 	}
+	if ( !enabled ) {
+		cbot_nav_offered = qfalse;
+		cbot_nav_map[0] = '\0';
+	}
 	cbot_was_enabled = enabled;
 
 	Com_Memset( &facts, 0, sizeof( facts ) );
@@ -152,7 +205,8 @@ qboolean CL_CbotIntent( idt3_cbot_answer_t *answer ) {
 		const char *fault = Cvar_VariableString( "harness_cbot_fault" );
 		facts.fault = !strcmp( fault, "inject" ) ? 1
 			: !strcmp( fault, "still" ) ? 2
-			: !strcmp( fault, "blind" ) ? 3 : 0;
+			: !strcmp( fault, "blind" ) ? 3
+			: !strcmp( fault, "no-nav" ) ? 4 : 0;
 	}
 	facts.seed_setting = Cvar_VariableIntegerValue( "cl_cbot_seed" );
 	facts.harness_seed = Cvar_VariableIntegerValue( "harness_seed" );
@@ -184,7 +238,29 @@ qboolean CL_CbotIntent( idt3_cbot_answer_t *answer ) {
 	facts.entities = entities;
 	facts.entity_count = facts.active ? CopyEntities( entities ) : 0;
 
+	if ( enabled && facts.active && cl.mapname[0]
+		&& ( !cbot_nav_offered
+			|| strcmp( cbot_nav_map, cl.mapname )
+			|| cbot_nav_server_id != cl.serverId ) ) {
+		OfferNavigation( facts.debug );
+	}
+
 	idt3_rs_cbot_decide( idt3_c_console_engine(), CM_RustWorld(), &facts, answer );
+
+	if ( facts.debug && enabled && answer->decides > 0
+		&& answer->decides % 100 == 0 ) {
+		Com_Printf( "CBOT_NAV areas_visited=%u areas_total=%u "
+			"travel_mask=%u arrivals=%u nav_state=%i "
+			"goal=%.0f,%.0f,%.0f waypoint=%.0f,%.0f,%.0f "
+			"step=%u/%u\n",
+			answer->nav_areas_visited, answer->nav_areas_total,
+			answer->nav_travel_mask, answer->nav_goal_arrivals,
+			answer->nav_state,
+			answer->nav_goal[0], answer->nav_goal[1],
+			answer->nav_goal[2], answer->nav_waypoint[0],
+			answer->nav_waypoint[1], answer->nav_waypoint[2],
+			answer->nav_route_step, answer->nav_route_steps );
+	}
 
 	if ( facts.debug && answer->reset ) {
 		if ( answer->fault_bypass ) {

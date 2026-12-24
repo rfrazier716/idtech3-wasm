@@ -311,6 +311,71 @@ def scripted_errors(lines: list[str]) -> list[str]:
     return errors
 
 
+NAV_LOAD_RE = re.compile(
+    r"CBOT_NAV_LOAD map=(\S+) aas=(\S+) loaded=(\d) areas=(\d+) "
+    r"goals=(\d+) checksum=(-?\d+)")
+NAV_RE = re.compile(
+    r"CBOT_NAV areas_visited=(\d+) areas_total=(\d+) "
+    r"travel_mask=(\d+) arrivals=(\d+) nav_state=(\d+)")
+
+
+def nav_stats(console: list[str]) -> dict:
+    # Last CBOT_NAV summary plus the load line, from the shim's
+    # debug prints. Areas visited is distinct AAS areas entered,
+    # scored by the same point-to-area lookup in both legs: the
+    # no-nav fault still loads the graph, it just does not route.
+    load = None
+    last = None
+    for line in console:
+        m = NAV_LOAD_RE.search(line)
+        if m:
+            load = {"map": m.group(1), "loaded": int(m.group(3)),
+                    "areas": int(m.group(4)), "goals": int(m.group(5)),
+                    "checksum": int(m.group(6))}
+        m = NAV_RE.search(line)
+        if m:
+            last = {"areas_visited": int(m.group(1)),
+                    "areas_total": int(m.group(2)),
+                    "travel_mask": int(m.group(3)),
+                    "arrivals": int(m.group(4)),
+                    "nav_state": int(m.group(5))}
+    return {"load": load, "last": last}
+
+
+def nav_errors(console: list[str], routing: bool) -> list[str]:
+    stats = nav_stats(console)
+    errors = []
+    if not stats["load"] or not stats["load"]["loaded"]:
+        errors.append(f"navigation graph did not load: {stats['load']}")
+        return errors
+    if stats["load"]["goals"] == 0:
+        errors.append("no entity-lump goals extracted")
+    if not stats["last"]:
+        errors.append("no CBOT_NAV summary in console")
+        return errors
+    want_state = 1 if routing else 2
+    if stats["last"]["nav_state"] != want_state:
+        errors.append(f"nav_state {stats['last']['nav_state']}, "
+                      f"want {want_state}")
+    if stats["last"]["areas_visited"] == 0:
+        errors.append("no AAS areas visited recorded")
+    return errors
+
+
+def coverage_errors(aas_areas: int, fallback_areas: int) -> list[str]:
+    # Slice 3 live acceptance: routed navigation visits at least
+    # 1.5x as many distinct AAS areas as steering fallback at the
+    # same seed and ticks.
+    if fallback_areas <= 0:
+        return ["area coverage: fallback visited no areas; "
+                "scoring did not engage"]
+    if aas_areas < 1.5 * fallback_areas:
+        return [f"area coverage: AAS visited {aas_areas} areas, "
+                f"fallback {fallback_areas}; ratio "
+                f"{aas_areas / fallback_areas:.2f}x < 1.5x"]
+    return []
+
+
 def report(name: str, m: dict) -> None:
     print(f"  {name} metrics: " + " ".join(
         f"{k}={v}" for k, v in m.items()), flush=True)
@@ -550,6 +615,11 @@ def main() -> int:
         errors.append("cbot-on: no CBOT active line in console")
     metrics = analyze(on)
     report("cbot-on", metrics)
+    print(f"  cbot-on nav: {nav_stats(console)}", flush=True)
+    errors += [f"cbot-on: {e}" for e in nav_errors(console, routing=True)]
+    nav_last = nav_stats(console)["last"]
+    if nav_last and nav_last["arrivals"] < 1:
+        errors.append("cbot-on: no routed goal arrivals")
     errors += [f"cbot-on: {e}" for e in behavior_errors(metrics, TICKS)]
     if scripted_pattern(metrics):
         errors.append("cbot-on: traffic matches the scripted-key pattern; "
@@ -609,6 +679,59 @@ def main() -> int:
                 if not hits:
                     errors.append(f"negative test, {fault}: behavior "
                                   f"assertions did not fail for {named!r}")
+
+        # No-nav fallback on aggressor: graph loaded for scoring,
+        # slice 1 steering, slice 1 behavior thresholds still pass.
+        fallback, console = play("fault-no-nav", dist, out, args,
+                                 TICKS, cbot=1, fault="no-nav")
+        if not any("CBOT_FAULT no-nav" in x for x in console):
+            errors.append("fault-no-nav: fault was never injected")
+        metrics = analyze(fallback)
+        report("fault-no-nav", metrics)
+        print(f"  fault-no-nav nav: {nav_stats(console)}", flush=True)
+        errors += [f"fault-no-nav: {e}"
+                   for e in nav_errors(console, routing=False)]
+        errors += [f"fault-no-nav: {e}"
+                   for e in behavior_errors(metrics, TICKS)]
+        if scripted_pattern(metrics):
+            errors.append("fault-no-nav: traffic matches the "
+                          "scripted-key pattern")
+
+        # Area coverage pair on oa_shouse, where the map is large
+        # enough for navigation to matter (aggressor is small and
+        # steering already tours it; measured ratios are in the
+        # README). Same seed, same ticks, same scoring. 1200 ticks:
+        # at 2400 the fallback eventually tours much of the map
+        # too and the ratio compresses toward 1.4x.
+        shouse_on, console_on = play("nav-shouse", dist, out, args,
+                                     SECOND_TICKS, cbot=1,
+                                     map_name="oa_shouse")
+        shouse_off, console_off = play("nav-shouse-no-nav", dist, out,
+                                       args, SECOND_TICKS, cbot=1,
+                                       fault="no-nav",
+                                       map_name="oa_shouse")
+        report("nav-shouse", analyze(shouse_on))
+        report("nav-shouse-no-nav", analyze(shouse_off))
+        print(f"  nav-shouse nav: {nav_stats(console_on)}", flush=True)
+        print(f"  nav-shouse-no-nav nav: {nav_stats(console_off)}",
+              flush=True)
+        errors += [f"nav-shouse: {e}"
+                   for e in nav_errors(console_on, routing=True)]
+        errors += [f"nav-shouse-no-nav: {e}"
+                   for e in nav_errors(console_off, routing=False)]
+        on_areas = (nav_stats(console_on)["last"] or {}).get(
+            "areas_visited", 0)
+        off_areas = (nav_stats(console_off)["last"] or {}).get(
+            "areas_visited", 0)
+        errors += coverage_errors(on_areas, off_areas)
+        # The no-nav leg must fail the coverage assertion when it
+        # is put in the AAS role: that is what proves the assertion
+        # notices missing navigation rather than passing anything.
+        noticed = coverage_errors(off_areas, off_areas)
+        print(f"  no-nav coverage: {noticed}")
+        if not any("area coverage" in e for e in noticed):
+            errors.append("negative test, no-nav: area-coverage "
+                          "assertion did not fail for its named reason")
 
     for e in errors:
         print("FAIL:", e, file=sys.stderr)

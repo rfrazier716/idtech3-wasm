@@ -3282,3 +3282,20 @@ pointers = [
     { name = "answer", owner = "C caller", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+
+# cbot campaign slice 3: AAS bytes for navigation, offered on map
+# change. The entity lump comes from the collision world inside
+# Rust; only the .aas file bytes cross. Deleted with the decide
+# crossing when 7.2 moves the client frame order into Rust.
+[[seam]]
+symbol = "idt3_rs_cbot_load_map"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent)"]
+pointers = [
+    { name = "console", owner = "Rust; C keeps it opaque in console_rust.c", lifetime = "call" },
+    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "call" },
+    { name = "aas", owner = "C caller (FS_ReadFile buffer)", lifetime = "call" },
+    { name = "answer", owner = "C caller", lifetime = "call" },
+]
+removed_by = "7.2 Client host and network channel"

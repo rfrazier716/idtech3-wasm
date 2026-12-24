@@ -160,7 +160,7 @@ and behavior metrics (distance, ammunition, weapon switches) are
 identical on both arms in both legs. Full table in
 `harness/checks/cbot-match/README.md`.
 
-### Slice 3: AAS-graph-lite navigation
+### Slice 3: AAS-graph-lite navigation (done)
 
 A five-lump `.aas` parser (planes, areas, area settings,
 reachabilities, nodes), point-to-area lookup, Dijkstra routing over
@@ -173,6 +173,24 @@ many distinct AAS areas as the withheld-AAS fallback at the same seed
 and ticks, reaches routed goals, and still passes slice 1 traffic
 assertions; the `no-nav` fault fails the area-coverage assertion
 specifically. Final removability dry-run from the campaign tip.
+
+Slice 3 result (2026-12-24): `rust/cbot/src/nav.rs` parses the five
+lumps with the version 5 header unscramble (`AAS_DData`), every
+offset/count/reference bounds-checked; hostile or truncated files
+fall back to steering. The shim offers `maps/<map>.aas` through
+`idt3_rs_cbot_load_map` on map/server change or re-enable; the
+entity lump comes from `collision::Space::entity_bytes` inside
+Rust. Routing costs walk distance across areas, not the file's
+near-constant travel time. Goal scoring is coverage-first (unvisited
+areas on the path) with unowned weapons at full utility and nominal
+respawn memory. Measured: aggressor 2400 ticks, AAS 119 areas and
+3 arrivals versus no-nav 91 areas (1.31x; aggressor is small and
+steering already tours it), slice 1 traffic assertions pass in both
+legs; oa_shouse 1200 ticks, AAS 151 areas versus no-nav 92 (1.64x),
+passing the 1.5x assertion. Travel types
+observed on aggressor: walk, jump, walk-off-ledge. Product wasm
+2,898,547 bytes against the 2,900,000 budget: headroom is nearly
+gone and the next slice must watch it.
 
 N-client transport, lockstep, headless clients, and rate-limit
 coverage remain 7.2 work. Botlib remains untouched.

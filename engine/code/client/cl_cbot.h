@@ -63,7 +63,7 @@ typedef struct {
 typedef struct {
 	int32_t		enabled;
 	int32_t		debug;
-	int32_t		fault;		/* 0 none, 1 inject (harness) */
+	int32_t		fault;		/* 0 none, 1 inject, 2 still, 3 blind, 4 no-nav */
 	int32_t		seed_setting;
 	int32_t		harness_seed;
 	int32_t		active;
@@ -101,7 +101,23 @@ typedef struct {
 	int32_t		forward;
 	int32_t		right;
 	int32_t		up;
+	uint32_t	nav_areas_visited;
+	uint32_t	nav_areas_total;
+	uint32_t	nav_travel_mask;
+	uint32_t	nav_goal_arrivals;
+	int32_t		nav_state;	/* 0 no graph, 1 routing, 2 no-nav fault */
+	float		nav_goal[3];
+	float		nav_waypoint[3];
+	uint32_t	nav_route_step;
+	uint32_t	nav_route_steps;
 } idt3_cbot_answer_t;
+
+typedef struct {
+	int32_t		loaded;
+	uint32_t	areas;
+	uint32_t	goals;
+	int32_t		checksum_match;	/* -1 unknown, 0 mismatch, 1 match */
+} idt3_cbot_nav_answer_t;
 
 _Static_assert( sizeof( idt3_cbot_player_t ) == 212
 	&& offsetof( idt3_cbot_player_t, view_angles ) == 32
@@ -120,9 +136,12 @@ _Static_assert( sizeof( idt3_cbot_facts_t ) == 308
 	&& offsetof( idt3_cbot_facts_t, me ) == 88
 	&& offsetof( idt3_cbot_facts_t, entities ) == 300,
 	"CFacts in binder/src/cbot.rs" );
-_Static_assert( sizeof( idt3_cbot_answer_t ) == 60
-	&& offsetof( idt3_cbot_answer_t, view_angles ) == 28,
+_Static_assert( sizeof( idt3_cbot_answer_t ) == 112
+	&& offsetof( idt3_cbot_answer_t, view_angles ) == 28
+	&& offsetof( idt3_cbot_answer_t, nav_areas_visited ) == 60,
 	"CAnswer in binder/src/cbot.rs" );
+_Static_assert( sizeof( idt3_cbot_nav_answer_t ) == 16,
+	"CNavAnswer in binder/src/cbot.rs" );
 
 /* One cbot decision for this frame. Returns qtrue when the answer
  * carries an intent CL_CreateCmd should stamp instead of sampling
