@@ -1,10 +1,11 @@
 /*
  * Map orders: what SV_Map_f (sv_ccmds.c) does for a map, devmap, spmap or spdevmap command.
- * Built once with -DIDT3_C_MAPORDER (the reference body) and once without (the product's,
- * which asks rust/server through idt3_rs_sv_map_order). check.py extracts the C region and
- * names it REGION. Every cvar write, spawn and print is logged; the logs have to be equal.
+ * Built with -DIDT3_C_MAPORDER (the reference body; check.py extracts the C region and names
+ * it REGION). Generates the commands, runs them through the reference, logs every cvar write,
+ * spawn and print, and writes the stream the Rust arm (drive.rs,
+ * server::Server::operator_orders) reads. Both arms print the same log.
  *
- * usage: driver FAULT CASES
+ * usage: driver STREAM CASES
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +20,6 @@ typedef enum { qfalse, qtrue } qboolean;
 typedef enum { GT_FFA, GT_TOURNAMENT, GT_SINGLE_PLAYER, GT_TEAM, GT_CTF } gametype_t;
 typedef struct { int integer; } cvar_t;
 
-int hostFault;
 static cvar_t gametype_, *sv_gametype = &gametype_;
 static const char *argv_[2];
 static int haveMap_;
@@ -77,6 +77,16 @@ static unsigned next32( void ) {
 }
 #define PICK( set ) ( set[next32() % ( sizeof( set ) / sizeof( set[0] ) )] )
 
+static void write_hex( FILE *stream, const char *text ) {
+	const unsigned char *p = (const unsigned char *)text;
+	if ( !*p ) {
+		fprintf( stream, " -" );
+		return;
+	}
+	fprintf( stream, " " );
+	for ( ; *p; p++ ) fprintf( stream, "%02x", *p );
+}
+
 int main( int argc, char **argv ) {
 	static const char *words[] = { "map", "map", "devmap", "devmap", "spmap", "spmap", "spdevmap",
 		"spdevmap", "MAP", "DevMap", "DEVMAP", "SPMAP", "SpDevMap", "sPdEvMaP", "sp", "SP", "s", "",
@@ -86,8 +96,10 @@ int main( int argc, char **argv ) {
 		"a_rather_long_map_name_that_runs_past_the_sixty_three_bytes_of_a_qpath_easily",
 		"a_name_of_fifty_six_bytes_that_fits_without_the_suffix_" };
 	int cases, c;
+	FILE *stream;
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
+	stream = fopen( argv[1], "w" );
+	if ( !stream ) return 1;
 	cases = argc > 2 ? atoi( argv[2] ) : 100;
 	for ( c = 0; c < cases; c++ ) {
 		argv_[0] = PICK( words );
@@ -95,9 +107,14 @@ int main( int argc, char **argv ) {
 		haveMap_ = next32() % 8 != 0;
 		gametype_.integer = (int)( next32() % 9 ) - 1;
 		if ( next32() % 3 == 0 ) gametype_.integer = GT_SINGLE_PLAYER;
+		fprintf( stream, "case %d %d", haveMap_, gametype_.integer );
+		write_hex( stream, argv_[0] );
+		write_hex( stream, argv_[1] );
+		fprintf( stream, "\n" );
 		printf( "case %d: '%s' '%s' have %d gametype %d\n", c, argv_[0], argv_[1], haveMap_, gametype_.integer );
 		SV_Map_f();
 	}
+	fclose( stream );
 	printf( "done\n" );
 	return 0;
 }

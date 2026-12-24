@@ -4080,3 +4080,24 @@ empty-outcome stand-in caught; faults 8/8 caught;
 PASS. Seams 56.
 
 **Next:** map-orders gate re-root.
+
+## M3.9b gate: map-orders re-rooted crates-native
+
+`map-orders` re-rooted per the scaffold fault table:
+reference extraction untouched (`IDT3_C_MAPORDER`
+region, reference arm compiled), `faults.c`/`stub.c`
+deleted, `drive.rs` asks `operator_orders` for the
+map family and performs the spawn sequence as C logs
+it (level read, cvar writes, spawn, `sv_cheats`),
+`crates: ["idt3-server"]`, expires 2027-01-22. Faults
+8 -> 10, volume 600 main / 300 faults unchanged.
+Generated words the operator entry does not claim
+(bare `sp`, near misses, high bytes, `map_restart` as
+a word) fall back in the drive to `server::map_order`
+over the typed word, composed the same way, as the
+old check asked the decision directly. Result: 3628
+lines (537 levels spawned, 134 with cheats, 212
+single player), 0 differences; plain-map stand-in
+caught; faults 10/10 caught; PASS. Seams 56.
+
+**Next:** map-restart gate re-root.
