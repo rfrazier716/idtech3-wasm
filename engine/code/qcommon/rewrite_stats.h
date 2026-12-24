@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 237
+#define REWRITE_SEAM_COUNT 230
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -157,19 +157,12 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_download_words",
 	"idt3_rs_sv_status_head",
 	"idt3_rs_sv_status_line",
-	"idt3_rs_sv_ban_is_banned",
-	"idt3_rs_sv_ban_judge",
-	"idt3_rs_sv_ban_lift",
-	"idt3_rs_sv_ban_nth",
 	"idt3_rs_sv_player_handle",
 	"idt3_rs_sv_player_number",
 	"idt3_rs_sv_console_line",
 	"idt3_rs_sv_sayto_seat",
 	"idt3_rs_sv_kick",
-	"idt3_rs_sv_ban_file_read",
-	"idt3_rs_sv_ban_file_subnet",
-	"idt3_rs_sv_ban_file_line",
-	"idt3_rs_sv_ban_listing",
+	"idt3_rs_sv_lobby_bans",
 	"idt3_rs_sv_map_order",
 	"idt3_rs_sv_map_restart",
 	"idt3_rs_info_line",

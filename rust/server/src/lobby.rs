@@ -159,8 +159,6 @@ pub struct Facts<'a> {
     pub from_lan: bool,
     /// `None` in a STANDALONE build, where `ipAuthorize` is not a question.
     pub authorize: Option<Authorize<'a>>,
-    /// The ban list until M2.4 moves it into the lobby.
-    pub bans: &'a [Ban],
 }
 
 /// One line the console prints.
@@ -630,7 +628,7 @@ impl Lobby {
     ) -> (Vec<Line>, Act) {
         let mut console = vec![Line::developer(b"SVC_DirectConnect ()\n".to_vec())];
 
-        if is_banned(facts.bans, &ban_address(from)) {
+        if is_banned(&self.live_bans(), &ban_address(from)) {
             let text = b"print\nYou are banned from this server.\n";
             return (console, redirect(from, text));
         }
@@ -1425,6 +1423,17 @@ mod tests {
         peer(5, 4000)
     }
 
+    /// Puts `me()`'s address on the owned ban list (an exception when asked).
+    fn ban_me(lobby: &mut Lobby, exception: bool) {
+        let line = format!("{} 10.0.0.5 32\n", u8::from(exception));
+        lobby.read_bans(line.as_bytes(), &mut |text| {
+            (text == b"10.0.0.5").then(|| Spelled {
+                address: ban_address(&me()),
+                text: text.to_vec(),
+            })
+        });
+    }
+
     fn bot() -> Peer {
         Peer {
             kind: 1,
@@ -1470,7 +1479,6 @@ mod tests {
             from_text: b"10.0.0.5:4000",
             from_lan: false,
             authorize: None,
-            bans: &[],
         }
     }
 
@@ -2379,15 +2387,8 @@ mod tests {
     #[test]
     fn a_banned_address_is_refused_before_the_protocol_test() {
         let mut lobby = Lobby::new();
-        let bans = [Ban {
-            address: ban_address(&me()),
-            subnet: 32,
-            exception: false,
-        }];
-        let f = Facts {
-            bans: &bans,
-            ..facts(&[])
-        };
+        ban_me(&mut lobby, false);
+        let f = facts(&[]);
         // The protocol is wrong too; the ban is what the client is told.
         let answer = send(
             &mut lobby,
@@ -3320,10 +3321,91 @@ mod tests {
         );
     }
 
-    /// M2.4b (`Facts::bans` stays through M2.4a).
+    /// The connect ban test reads the list the ban commands and a rehash
+    /// built (M2.4b): a ban refuses, an exception to it lets the address
+    /// through to the next test, and a flush forgets the ban.
     #[test]
-    #[ignore = "M2.4b: scaffold, not written yet"]
     fn connect_reads_the_owned_ban_list() {
-        todo!("M2.4b")
+        let refused = Answer {
+            console: vec![sv_packet(b"connect"), dev(b"SVC_DirectConnect ()\n")],
+            act: reply(me(), b"print\nYou are banned from this server.\n"),
+        };
+        let connect = |lobby: &mut Lobby| {
+            send(
+                lobby,
+                CLOCK,
+                &me(),
+                &connect_with(b"\\protocol\\70\\challenge\\1\\qport\\7"),
+                &facts(&[]),
+            )
+        };
+        let mut lobby = Lobby::new();
+        assert_ne!(connect(&mut lobby), refused);
+        ban_me(&mut lobby, false);
+        assert_eq!(connect(&mut lobby), refused);
+        // The ban's exception: same address, so the ban no longer refuses.
+        lobby.read_bans(b"0 10.0.0.5 32\n1 10.0.0.5 32\n", &mut |text| {
+            Some(Spelled {
+                address: ban_address(&me()),
+                text: text.to_vec(),
+            })
+        });
+        assert_ne!(connect(&mut lobby), refused);
+        let running = ban_facts(true, false, &[]);
+        ban_command(&mut lobby, BanOrder::Flush, "flushbans", &running);
+        ban_me(&mut lobby, false);
+        assert_eq!(connect(&mut lobby), refused);
+        ban_command(&mut lobby, BanOrder::Flush, "flushbans", &running);
+        assert_ne!(connect(&mut lobby), refused);
+    }
+
+    /// The host's storage for one ban command's answer
+    /// (`IDT3_BANS_ARENA`, `IDT3_BANS_SPANS` in `server.h`) is above the
+    /// largest answer: a full `listbans` and a full ban file, with the
+    /// longest address text.
+    #[test]
+    fn largest_ban_answer_fits_the_host_storage() {
+        const ARENA: usize = 131072;
+        const SPANS: usize = 2112;
+        let long = [b'9'; 47];
+        let file: Vec<u8> = (0..BAN_LIMIT - 1)
+            .flat_map(|i| {
+                let mut line = format!("{} ", i % 2).into_bytes();
+                line.extend_from_slice(&long);
+                line.extend_from_slice(b" 128\n");
+                line
+            })
+            .collect();
+        let mut lobby = Lobby::new();
+        lobby.read_bans(&file, &mut |_| {
+            Some(Spelled {
+                address: ban_v4(10, 0, 0, 1),
+                text: long.to_vec(),
+            })
+        });
+        let running = ban_facts(true, true, &[]);
+        let listed = ban_command(&mut lobby, BanOrder::List, "listbans", &running);
+        let used: usize = listed.console.iter().map(|l| l.text.len() + 1).sum();
+        assert!(used <= ARENA && listed.console.len() <= SPANS);
+        // The last slot goes in through banaddr, which writes the whole file.
+        let added = ban_command(
+            &mut lobby,
+            BanOrder::Add { exception: false },
+            "banaddr 10.0.0.0/8",
+            &running,
+        );
+        let Some(BanFile::Write(text)) = added.file else {
+            panic!("the file is written");
+        };
+        assert!(
+            text.len()
+                + 1
+                + added
+                    .console
+                    .iter()
+                    .map(|l| l.text.len() + 1)
+                    .sum::<usize>()
+                <= ARENA
+        );
     }
 }

@@ -7,7 +7,6 @@
 extern crate alloc;
 
 mod audio;
-mod bans;
 mod bulletin;
 mod channel;
 mod clip;

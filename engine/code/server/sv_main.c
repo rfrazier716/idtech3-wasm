@@ -22,7 +22,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "server.h"
 #include "sv_harness.h" // idtech3-wasm
-#include "sv_bans.h" // idtech3-wasm: the lobby judges connects against these records
 
 #ifdef USE_VOIP
 cvar_t *sv_voip;
@@ -65,8 +64,6 @@ cvar_t	*sv_strictAuth;
 #endif
 cvar_t	*sv_banFile;
 
-serverBan_t serverBans[SERVER_MAXBANS];
-int serverBansCount = 0;
 
 /*
 =============================================================================
@@ -1038,9 +1035,6 @@ static void SV_LobbyFacts( netadr_t from, idt3_sv_lobby_facts_t *facts, idt3_sv_
 	}
 	facts->authorize.strict = sv_strictAuth->string;
 #endif
-
-	facts->bans = SV_BanRecords();
-	facts->banCount = serverBansCount;
 }
 
 /*

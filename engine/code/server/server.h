@@ -478,8 +478,6 @@ typedef struct {
 	const char					*fromText;
 	int							fromLan;
 	idt3_sv_lobby_authorize_t	authorize;
-	const void					*bans;			// idt3_ban_t (sv_bans.h)
-	int							banCount;
 } idt3_sv_lobby_facts_t;
 
 // What C does with arena[start..end] (NUL-terminated at arena[end])
@@ -491,7 +489,7 @@ enum {
 	IDT3_SPAN_COMMAND,		// the rcon command
 	IDT3_SPAN_ASK,			// getIpAuthorize, for the authorize server
 	IDT3_SPAN_RESPONSE,		// challengeResponse, for the fallback
-	IDT3_SPAN_BAN_FILE		// M2.4
+	IDT3_SPAN_BAN_FILE		// the text to write over sv_banFile
 };
 
 typedef struct {
@@ -527,6 +525,57 @@ typedef struct {
 // Storage for one answer: above the largest (a full getstatus, one complaint per seat)
 #define IDT3_LOBBY_ARENA	32768
 #define IDT3_LOBBY_SPANS	256
+
+// idtech3-wasm: the operator ban commands are one Rust entry (server::Lobby::bans); the list is the lobby's.
+// idtech3-wasm: ban orders, as binder/src/lobby.rs `order`
+enum {
+	IDT3_BAN_REHASH,
+	IDT3_BAN_LIST,
+	IDT3_BAN_ADDR,
+	IDT3_BAN_EXCEPT_ADDR,
+	IDT3_BAN_DEL,
+	IDT3_BAN_EXCEPT_DEL,
+	IDT3_BAN_FLUSH,
+	IDT3_BAN_READ		// file[0..fileLen] is the ban file C read after IDT3_BAN_REHASH asked
+};
+
+// what C does with the ban file after the console lines
+enum {
+	IDT3_BAN_FILE_NONE,
+	IDT3_BAN_FILE_READ,		// read it and call again with IDT3_BAN_READ
+	IDT3_BAN_FILE_WRITE		// write the IDT3_SPAN_BAN_FILE span over it
+};
+
+// an address C read, and how it spells it (NET_AdrToString)
+typedef struct {
+	int				family;		// 0 other, 1 loopback, 2 IPv4, 3 IPv6
+	unsigned char	bytes[16];
+	char			text[NET_ADDRSTRMAXLEN];
+} idt3_sv_spelled_t;
+
+typedef struct {
+	int					inUse;
+	idt3_sv_spelled_t	address;
+} idt3_sv_ban_seat_t;
+
+typedef struct {
+	int						running;		// com_sv_running->integer != 0
+	int						banFile;		// sv_banFile->string is not empty
+	const idt3_sv_ban_seat_t	*seats;
+	int						seatCount;
+} idt3_sv_ban_facts_t;
+
+typedef struct {
+	idt3_sv_text_t	text;
+	int				file;
+} idt3_sv_bans_t;
+
+// Storage for one ban command's answer: above the largest (a full listbans, a full ban file)
+#define IDT3_BANS_ARENA	131072
+#define IDT3_BANS_SPANS	2112
+
+int idt3_rs_sv_lobby_bans( void *lobby, int order, const char *const *argv, int argc,
+	const idt3_sv_ban_facts_t *facts, const byte *file, int fileLen, idt3_sv_bans_t *out );
 
 void *SV_Lobby( void );
 idt3_sv_peer_t SV_Peer( netadr_t adr );

@@ -1,7 +1,7 @@
 //! The connectionless lobby, called by `engine/code/server/sv_main.c`
 //! (`SV_PacketEvent`), `sv_client.c` (the authorize fallback,
-//! `SV_DropClient`), `sv_init.c` (`SV_Shutdown`) and, from M2.4,
-//! `sv_ccmds.c` (the ban commands). Removed by 7.1 Server host.
+//! `SV_DropClient`), `sv_init.c` (`SV_Shutdown`) and `sv_ccmds.c` (the ban
+//! commands). Removed by 7.1 Server host.
 //!
 //! Rust answers a whole datagram (`server::Lobby::packet`): C fills the
 //! facts as plain values, reads the clock once, and **performs** what comes
@@ -15,20 +15,19 @@
 //! above the largest answer (the test `largest_answer_fits_the_host_storage`
 //! in `rust/server/src/lobby.rs` pins the numbers).
 //!
-//! M2.4's section below is still scaffold: every function there has its
-//! binding signature and a `todo!()` body, and keeps the Rust ABI until the
-//! slice that fills it exports it (`tools/gen-rewrite-stats.py --check`).
-#![allow(dead_code)] // M2.4's scaffold below
+//! The ban list lives in the `Lobby` (M2.4): the operator ban commands are
+//! one entry, [`idt3_rs_sv_lobby_bans`], and the connect ban test reads the
+//! same list inside `Lobby::packet`.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ffi::{CStr, c_char};
 use core::slice;
 
-use server::lobby::{Act, Answer, Authorize, BanSeat, Bans, Clock, Facts, Seat, Spelled};
-use server::{Ban, Lobby, Peer, Sitter};
-
-use crate::bans::Record;
+use server::lobby::{
+    Act, Answer, Authorize, BanFacts, BanFile, BanOrder, BanSeat, Bans, Clock, Facts, Seat, Spelled,
+};
+use server::{Address, Family, Lobby, Peer, Sitter};
 
 /// An address as C hands it over (`idt3_sv_peer_t` in `server.h`).
 #[repr(C)]
@@ -142,9 +141,6 @@ pub struct CLobbyFacts {
     /// `Sys_IsLANAddress(from)` (E6b).
     from_lan: i32,
     authorize: CAuthorize,
-    /// `serverBans` as `SV_BanRecord` flattens them; M2.4 removes these two.
-    bans: *const Record,
-    ban_count: i32,
 }
 
 /// Span kinds: what C does with `arena[start..end]`.
@@ -260,8 +256,7 @@ pub unsafe extern "C" fn idt3_rs_sv_lobby_packet(
         _ => &[],
     };
     let seats = unsafe { seats(c) };
-    let bans = unsafe { bans(c) };
-    let judged = unsafe { self::facts(c, &seats, &bans) };
+    let judged = unsafe { self::facts(c, &seats) };
     let clock = Clock {
         ms: now,
         server_time,
@@ -353,20 +348,11 @@ unsafe fn seats<'a>(facts: &'a CLobbyFacts) -> Vec<Seat<'a>> {
         .collect()
 }
 
-/// The ban list as C flattened it (until M2.4 moves it into the lobby).
+/// `Facts` over C's values and the seats read by [`seats`].
 ///
 /// # Safety
 /// As [`idt3_rs_sv_lobby_packet`]'s `facts`.
-unsafe fn bans(facts: &CLobbyFacts) -> Vec<Ban> {
-    unsafe { crate::bans::entries(facts.bans, facts.ban_count) }
-}
-
-/// `Facts` over C's values and the seats and bans read by [`seats`] and
-/// [`bans`].
-///
-/// # Safety
-/// As [`idt3_rs_sv_lobby_packet`]'s `facts`.
-unsafe fn facts<'a>(c: &'a CLobbyFacts, seats: &'a [Seat<'a>], bans: &'a [Ban]) -> Facts<'a> {
+unsafe fn facts<'a>(c: &'a CLobbyFacts, seats: &'a [Seat<'a>]) -> Facts<'a> {
     let b = &c.browser;
     let a = &c.authorize;
     unsafe {
@@ -402,7 +388,6 @@ unsafe fn facts<'a>(c: &'a CLobbyFacts, seats: &'a [Seat<'a>], bans: &'a [Ban]) 
                 game: text(a.game),
                 strict: text(a.strict),
             }),
-            bans,
         }
     }
 }
@@ -519,7 +504,7 @@ unsafe fn deliver(answer: &Answer, out: &mut CAnswer) -> i32 {
 }
 
 // ---------------------------------------------------------------------------
-// M2.4b: the ban commands (plan M2.4, D3: the product half).
+// The ban commands (M2.4).
 // ---------------------------------------------------------------------------
 
 /// `order` values for [`idt3_rs_sv_lobby_bans`]: one per
@@ -549,7 +534,7 @@ pub mod ban_file {
 pub const ADDRESS_TEXT: usize = 48;
 
 /// `idt3_sv_spelled_t`: an address C read and spells (`Spelled`, E7).
-/// `family` as in [`Record`]: 0 other, 1 loopback, 2 IPv4, 3 IPv6.
+/// `family`: 0 other, 1 loopback, 2 IPv4, 3 IPv6.
 #[repr(C)]
 pub struct CSpelled {
     family: i32,
@@ -584,14 +569,16 @@ pub struct CBans {
 
 /// Runs one ban command (`Lobby::bans`), or reads the ban file back
 /// (`order::READ`, `Lobby::read_bans`). `argv` is `Cmd_Argv(0..argc)`.
-/// Returns 0, or [`TOO_SMALL`].
+/// Returns 0, or [`TOO_SMALL`] (the list changed but C cannot be told what
+/// to print; C sizes its storage above the largest answer).
 ///
 /// # Safety
 /// `lobby` came from `idt3_rs_sv_lobby_new`; `argv` holds `argc` C
 /// strings; `facts` and `out` are valid; `file` is readable for `file_len`
 /// bytes when `order` is `READ`.
 #[allow(clippy::too_many_arguments)]
-pub unsafe fn idt3_rs_sv_lobby_bans(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_sv_lobby_bans(
     lobby: *mut Lobby,
     order: i32,
     argv: *const *const c_char,
@@ -601,23 +588,89 @@ pub unsafe fn idt3_rs_sv_lobby_bans(
     file_len: i32,
     out: *mut CBans,
 ) -> i32 {
-    let _ = (lobby, order, argv, argc, facts, file, file_len, out);
-    todo!("M2.4: Lobby::bans / Lobby::read_bans")
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_LOBBY_BANS);
+    let (lobby, out) = unsafe { (&mut *lobby, &mut *out) };
+    out.text.span_count = 0;
+    out.file = ban_file::NONE;
+    if order == order::READ {
+        let text = match usize::try_from(file_len) {
+            Ok(n) if n > 0 && !file.is_null() => unsafe { slice::from_raw_parts(file, n) },
+            _ => &[],
+        };
+        lobby.read_bans(text, &mut spell);
+        return 0;
+    }
+    let order = match order {
+        order::REHASH => BanOrder::Rehash,
+        order::LIST => BanOrder::List,
+        order::BAN_ADDR => BanOrder::Add { exception: false },
+        order::EXCEPT_ADDR => BanOrder::Add { exception: true },
+        order::BAN_DEL => BanOrder::Delete { exception: false },
+        order::EXCEPT_DEL => BanOrder::Delete { exception: true },
+        order::FLUSH => BanOrder::Flush,
+        _ => return 0,
+    };
+    let words: Vec<&[u8]> = match usize::try_from(argc) {
+        Ok(n) if n > 0 && !argv.is_null() => unsafe { slice::from_raw_parts(argv, n) }
+            .iter()
+            .map(|&word| unsafe { text(word) })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let c = unsafe { &*facts };
+    let seats = unsafe { ban_seats(c) };
+    let judged = BanFacts {
+        running: c.running != 0,
+        ban_file: c.ban_file != 0,
+        seats: &seats,
+    };
+    let bans = lobby.bans(order, &words, &judged, &mut spell);
+    unsafe { deliver_bans(&bans, out) }
 }
 
 unsafe extern "C" {
     /// `NET_StringToAdr(text, &adr, NA_UNSPEC)` then `NET_AdrToString(adr)`
-    /// (`sv_ccmds.c`, M2.4). Returns 0 when the text does not read. A new
-    /// rust-to-c seam, `removed_by = "7.2 Client host and network channel"`;
-    /// cannot raise (`Sys_StringToSockaddr` only prints on failure).
-    /// Scaffold S3.
+    /// (`sv_ccmds.c`). Returns 0 when the text does not read. A rust-to-c
+    /// seam, `removed_by = "7.2 Client host and network channel"`; cannot
+    /// raise (`Sys_StringToSockaddr` only prints on failure).
     fn idt3_c_sv_spell(text: *const c_char, out: *mut CSpelled) -> i32;
+}
+
+/// The address an `idt3_sv_spelled_t` holds.
+fn address_of(c: &CSpelled) -> Address {
+    let family = match c.family {
+        1 => Family::Loopback,
+        2 => Family::V4,
+        3 => Family::V6,
+        _ => Family::Other,
+    };
+    Address {
+        family,
+        bytes: c.bytes,
+    }
+}
+
+/// The NUL-terminated text of a fixed buffer.
+fn spelling(buffer: &[u8; ADDRESS_TEXT]) -> &[u8] {
+    let end = buffer.iter().position(|&b| b == 0).unwrap_or(ADDRESS_TEXT);
+    &buffer[..end]
 }
 
 /// The resolver `Lobby::bans` is given, over [`idt3_c_sv_spell`].
 fn spell(text: &[u8]) -> Option<Spelled> {
-    let _ = text;
-    todo!("M2.4: idt3_c_sv_spell")
+    let mut c_text = Vec::with_capacity(text.len() + 1);
+    c_text.extend_from_slice(text);
+    c_text.push(0);
+    let mut spelled = CSpelled {
+        family: 0,
+        bytes: [0; 16],
+        text: [0; ADDRESS_TEXT],
+    };
+    let read = unsafe { idt3_c_sv_spell(c_text.as_ptr().cast(), &mut spelled) };
+    (read != 0).then(|| Spelled {
+        address: address_of(&spelled),
+        text: spelling(&spelled.text).to_vec(),
+    })
 }
 
 /// The seats C described for `banaddr <clientnum>`.
@@ -625,8 +678,18 @@ fn spell(text: &[u8]) -> Option<Spelled> {
 /// # Safety
 /// As [`idt3_rs_sv_lobby_bans`]'s `facts`.
 unsafe fn ban_seats(facts: &CBanFacts) -> Vec<BanSeat<'_>> {
-    let _ = facts;
-    todo!("M2.4")
+    let count = usize::try_from(facts.seat_count).unwrap_or(0);
+    if facts.seats.is_null() || count == 0 {
+        return Vec::new();
+    }
+    unsafe { slice::from_raw_parts(facts.seats, count) }
+        .iter()
+        .map(|seat| BanSeat {
+            in_use: seat.in_use != 0,
+            address: address_of(&seat.address),
+            text: spelling(&seat.address.text),
+        })
+        .collect()
 }
 
 /// Writes `bans` into C's storage; [`TOO_SMALL`] if it does not fit.
@@ -634,6 +697,34 @@ unsafe fn ban_seats(facts: &CBanFacts) -> Vec<BanSeat<'_>> {
 /// # Safety
 /// `out`'s storage is writable for its sizes.
 unsafe fn deliver_bans(bans: &Bans, out: &mut CBans) -> i32 {
-    let _ = (bans, out);
-    todo!("M2.4")
+    out.file = ban_file::NONE;
+    out.text.span_count = 0;
+    let mut w = Writer {
+        text: &mut out.text,
+        used: 0,
+        spans: 0,
+    };
+    let mut fits = true;
+    for line in &bans.console {
+        let kind = if line.developer {
+            span::DEVELOPER
+        } else {
+            span::NOTE
+        };
+        fits &= unsafe { w.put(kind, &line.text) };
+    }
+    let file = match &bans.file {
+        None => ban_file::NONE,
+        Some(BanFile::Read) => ban_file::READ,
+        Some(BanFile::Write(text)) => {
+            fits &= unsafe { w.put(span::BAN_FILE, text) };
+            ban_file::WRITE
+        }
+    };
+    if !fits {
+        return TOO_SMALL;
+    }
+    out.text.span_count = w.spans as i32;
+    out.file = file;
+    0
 }

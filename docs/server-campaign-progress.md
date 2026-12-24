@@ -1125,3 +1125,42 @@ re-derive the plan's 63.
 **Next:** M2.4b on this commit (binder, C arms, `Facts::bans` removed,
 `connect_reads_the_owned_ban_list` un-ignored, `SV_IsBanned` probe returns
 with `unlinked_until`).
+
+### M2.4b: ban list into the product (2026-12-24)
+
+- **Done.** `Facts::bans` is gone; `Lobby::connect` judges against the
+  owned list. The seven ban commands are one entry,
+  `idt3_rs_sv_lobby_bans` (`SV_BanOrder` in `sv_ccmds.c` prints the
+  lines, then reads or writes `sv_banFile` as asked; `idt3_c_sv_spell` is
+  the resolver). The eight `ban_*` seams, `binder/src/bans.rs` and
+  `sv_bans.h` are deleted, and `sv_main.c`'s `serverBans` with them.
+  `connect_reads_the_owned_ban_list` is written and passes.
+- **Seams.** `removed_by = "7.1 Server host"` entries: 63 → **56** (8
+  deleted, `lobby_bans` added). `idt3_c_sv_spell` is a rust-to-c seam
+  tagged 7.2, not counted.
+- **Gate edit (`[gate]`).** `connectionless/drive.rs` seeds the owned
+  list (`flushbans`, then a saved file whose address is the line number),
+  because the field it used is gone. A saved list repairs subnets by
+  family, so `check.py` now draws subnets valid for the family (a v4 ban
+  at /64 or /-1 can no longer be written to a list). Loopback keeps any.
+- **Checks.** `cargo test` (server 255 with the new
+  `largest_ban_answer_fits_the_host_storage`), `sanity` clean, artifact
+  guardrails ok (wasm 2,653,135 of 2,750,000), `connectionless`, `ban-list`,
+  `ban-file`, `ban-listing`, `bannum`, `kicknum` pass `--negative-test`;
+  `server-lifecycle`, `ctf-match`, `bot-match-maps`, `network-schedule`
+  and `bot-match` match their goldens with `--single-run`.
+- **Defect flags.**
+  - `bot-match`, `server-lifecycle` and `ctf-match` without `--single-run`
+    fail "same seed twice": `gameMemory` differs at tick 20 (line 114).
+    **Pre-existing**: `harness/out/baseline-dist` (an older build) fails the
+    same way, and the goldens match. Not investigated.
+  - The old `SV_WriteBans` cut each saved line at 127 bytes; the new
+    writer does not. An address text is at most 47 bytes, so no line
+    reaches the cut.
+  - `server.h` still declares `serverBans`/`serverBansCount` and
+    `serverBan_t`: the reference drivers (`IDT3_C_BANS`) define their own
+    and need the type. Nothing in the product defines or reads them.
+  - A ban answer that does not fit the storage (`IDT3_BANS_ARENA` 131072,
+    2112 spans; pinned by the new test) leaves the list changed and prints
+    one error: unreachable at `BAN_LIMIT` 1024.
+

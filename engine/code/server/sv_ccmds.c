@@ -21,7 +21,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
-#include "sv_bans.h" // idtech3-wasm
 #include "sv_seats.h" // idtech3-wasm
 
 /*
@@ -1032,112 +1031,10 @@ static void SV_WriteBans(void)
 	}
 }
 
-#else // idtech3-wasm: the ban file's lines are rust/server's (server::read_saved_bans, write_saved_ban)
-typedef struct {
-	int exception;
-	int address, address_end;	// the address is text[address..address_end]
-	int subnet;					// as written
-} idt3_saved_ban_t;
-
-int idt3_rs_sv_ban_file_read( const char *text, int len, idt3_saved_ban_t *out, int cap );
-int idt3_rs_sv_ban_file_subnet( int family, int subnet );
-void idt3_rs_sv_ban_file_line( int exception, const char *address, int subnet, char *out, int cap );
-
-/*
-==================
-SV_RehashBans_f
-
-Load saved bans from file. A line whose address does not read keeps
-whatever entry was in its slot before.
-==================
-*/
-static void SV_RehashBans_f(void)
-{
-	static idt3_saved_ban_t saved[SERVER_MAXBANS];
-	int index, count, filelen;
-	fileHandle_t readfrom;
-	char *textbuf;
-	char filepath[MAX_QPATH];
-	idt3_ban_t record;
-
-	serverBansCount = 0;
-
-	if(!sv_banFile->string || !*sv_banFile->string)
-		return;
-
-	Com_sprintf(filepath, sizeof(filepath), "%s/%s", FS_GetCurrentGameDir(), sv_banFile->string);
-
-	if((filelen = FS_BaseDir_FOpenFileRead(filepath, &readfrom)) >= 0)
-	{
-		if(filelen < 2)
-		{
-			// Don't bother if file is too short.
-			FS_FCloseFile(readfrom);
-			return;
-		}
-
-		textbuf = Z_Malloc(filelen);
-
-		filelen = FS_Read(textbuf, filelen, readfrom);
-		FS_FCloseFile(readfrom);
-
-		count = idt3_rs_sv_ban_file_read(textbuf, filelen, saved, SERVER_MAXBANS);
-
-		for(index = 0; index < count; index++)
-		{
-			textbuf[saved[index].address_end] = '\0';
-
-			if(NET_StringToAdr(textbuf + saved[index].address, &serverBans[index].ip, NA_UNSPEC))
-			{
-				SV_BanRecord(&serverBans[index].ip, 0, 0, &record);
-				serverBans[index].isexception = saved[index].exception;
-				serverBans[index].subnet = idt3_rs_sv_ban_file_subnet(record.family, saved[index].subnet);
-			}
-		}
-
-		serverBansCount = count;
-
-		Z_Free(textbuf);
-	}
-}
-
-/*
-==================
-SV_WriteBans
-
-Save bans to file.
-==================
-*/
-static void SV_WriteBans(void)
-{
-	int index;
-	fileHandle_t writeto;
-	char filepath[MAX_QPATH];
-
-	if(!sv_banFile->string || !*sv_banFile->string)
-		return;
-
-	Com_sprintf(filepath, sizeof(filepath), "%s/%s", FS_GetCurrentGameDir(), sv_banFile->string);
-
-	if((writeto = FS_BaseDir_FOpenFileWrite_HomeState(filepath)))
-	{
-		char writebuf[128];
-		serverBan_t *curban;
-
-		for(index = 0; index < serverBansCount; index++)
-		{
-			curban = &serverBans[index];
-
-			idt3_rs_sv_ban_file_line(curban->isexception, NET_AdrToString(curban->ip), curban->subnet,
-				writebuf, sizeof(writebuf));
-			FS_Write(writebuf, strlen(writebuf), writeto);
-		}
-
-		FS_FCloseFile(writeto);
-	}
-}
+#else // idtech3-wasm: the ban file's lines are rust/server's (server::Lobby::bans, read_bans); C reads and writes the bytes (SV_BanOrder)
 #endif
 
+#ifdef IDT3_C_BANS // idtech3-wasm: reference only; the list and its commands are rust/server's (server::Lobby)
 /*
 ==================
 SV_DelBanEntryFromList
@@ -1295,7 +1192,6 @@ static void SV_AddBanToList(qboolean isexception)
 		return;
 	}
 
-#ifdef IDT3_C_BANS // idtech3-wasm: reference only
 	// first check whether a conflicting ban exists that would supersede the new one.
 	for(index = 0; index < serverBansCount; index++)
 	{
@@ -1339,37 +1235,6 @@ static void SV_AddBanToList(qboolean isexception)
 			index++;
 	}
 
-#else // idtech3-wasm: the rules are rust/server's (server::judge, server::swept)
-	{
-		idt3_ban_t entry;
-		static unsigned char gone[SERVER_MAXBANS];
-		int at = 0;
-
-		SV_BanRecord( &ip, mask, isexception, &entry );
-		switch ( idt3_rs_sv_ban_judge( SV_BanRecords(), serverBansCount, &entry, &at, gone ) ) {
-		case 1:
-			curban = &serverBans[at];
-			Q_strncpyz(addy2, NET_AdrToString(ip), sizeof(addy2));
-
-			Com_Printf("Error: %s %s/%d supersedes %s %s/%d\n", curban->isexception ? "Exception" : "Ban",
-				   NET_AdrToString(curban->ip), curban->subnet,
-				   isexception ? "exception" : "ban", addy2, mask);
-			return;
-		case 2:
-			curban = &serverBans[at];
-			Q_strncpyz(addy2, NET_AdrToString(curban->ip), sizeof(addy2));
-
-			Com_Printf("Error: %s %s/%d supersedes already existing %s %s/%d\n", isexception ? "Exception" : "Ban",
-				   NET_AdrToString(ip), mask,
-				   curban->isexception ? "exception" : "ban", addy2, curban->subnet);
-			return;
-		}
-		for ( index = serverBansCount - 1; index >= 0; index-- ) {
-			if ( gone[index] )
-				SV_DelBanEntryFromList(index);
-		}
-	}
-#endif
 
 	serverBans[serverBansCount].ip = ip;
 	serverBans[serverBansCount].subnet = mask;
@@ -1421,7 +1286,6 @@ static void SV_DelBanFromList(qboolean isexception)
 			return;
 		}
 		
-#ifdef IDT3_C_BANS // idtech3-wasm: reference only
 		index = 0;
 		
 		while(index < serverBansCount)
@@ -1441,24 +1305,6 @@ static void SV_DelBanFromList(qboolean isexception)
 			else
 				index++;
 		}
-#else // idtech3-wasm: the rule is rust/server's (server::lifted)
-		{
-			idt3_ban_t target;
-			static unsigned char gone[SERVER_MAXBANS];
-
-			SV_BanRecord( &ip, mask, isexception, &target );
-			idt3_rs_sv_ban_lift( SV_BanRecords(), serverBansCount, &target, isexception, gone );
-			for ( index = 0; index < serverBansCount; index++ ) {
-				if ( gone[index] )
-					Com_Printf("Deleting %s %s/%d\n", isexception ? "exception" : "ban",
-						   NET_AdrToString(serverBans[index].ip), serverBans[index].subnet);
-			}
-			for ( index = serverBansCount - 1; index >= 0; index-- ) {
-				if ( gone[index] )
-					SV_DelBanEntryFromList(index);
-			}
-		}
-#endif
 	}
 	else
 	{
@@ -1470,7 +1316,6 @@ static void SV_DelBanFromList(qboolean isexception)
 			return;
 		}
 	
-#ifdef IDT3_C_BANS // idtech3-wasm: reference only
 		for(index = 0; index < serverBansCount; index++)
 		{
 			if(serverBans[index].isexception == isexception)
@@ -1489,16 +1334,6 @@ static void SV_DelBanFromList(qboolean isexception)
 				}
 			}
 		}
-#else // idtech3-wasm: counting entries of the kind is rust/server's (server::nth)
-		index = idt3_rs_sv_ban_nth( SV_BanRecords(), serverBansCount, isexception, todel );
-		if ( index >= 0 ) {
-			Com_Printf("Deleting %s %s/%d\n",
-			   isexception ? "exception" : "ban",
-			   NET_AdrToString(serverBans[index].ip), serverBans[index].subnet);
-
-			SV_DelBanEntryFromList(index);
-		}
-#endif
 	}
 	
 	SV_WriteBans();
@@ -1512,6 +1347,7 @@ SV_ListBans_f
 List all bans and exceptions on console
 ==================
 */
+#endif
 
 #ifdef IDT3_C_BANLISTING // idtech3-wasm: reference only
 static void SV_ListBans_f(void)
@@ -1550,43 +1386,10 @@ static void SV_ListBans_f(void)
 		}
 	}
 }
-#else // idtech3-wasm: the listing's numbering and layout are rust/server's (server::listing)
-void idt3_rs_sv_ban_listing( const int *kinds, const int *subnets, const char *addresses, int stride, int count,
-	char *out, int cap );
-
-static void SV_ListBans_f(void)
-{
-	static int kinds[SERVER_MAXBANS], subnets[SERVER_MAXBANS];
-	static char addresses[SERVER_MAXBANS][NET_ADDRSTRMAXLEN];
-	static char text[SERVER_MAXBANS * ( NET_ADDRSTRMAXLEN + 32 )];
-	char *line, *end;
-	int index;
-
-	// make sure server is running
-	if ( !com_sv_running->integer ) {
-		Com_Printf( "Server is not running.\n" );
-		return;
-	}
-
-	for ( index = 0; index < serverBansCount; index++ ) {
-		kinds[index] = serverBans[index].isexception;
-		subnets[index] = serverBans[index].subnet;
-		Q_strncpyz( addresses[index], NET_AdrToString( serverBans[index].ip ), sizeof( addresses[index] ) );
-	}
-	idt3_rs_sv_ban_listing( kinds, subnets, addresses[0], sizeof( addresses[0] ), serverBansCount, text, sizeof( text ) );
-
-	// one console line at a time, as before
-	for ( line = text; *line; line = end + 1 ) {
-		end = strchr( line, '\n' );
-		if ( !end ) {
-			break;
-		}
-		*end = 0;
-		Com_Printf( "%s\n", line );
-	}
-}
+#else // idtech3-wasm: the listing is rust/server's (server::Lobby::bans, BanOrder::List); see SV_BanOrder
 #endif
 
+#ifdef IDT3_C_BANS // idtech3-wasm: reference only
 /*
 ==================
 SV_FlushBans_f
@@ -1630,6 +1433,193 @@ static void SV_ExceptDel_f(void)
 {
 	SV_DelBanFromList(qtrue);
 }
+#else // idtech3-wasm: the ban list and its commands are rust/server's (server::Lobby::bans)
+int idt3_c_sv_spell( const char *text, idt3_sv_spelled_t *out );
+
+/*
+==================
+SV_BanSpelled
+
+An address as Rust is told it: its family and bytes, and NET_AdrToString.
+==================
+*/
+static void SV_BanSpelled( const netadr_t *adr, idt3_sv_spelled_t *out ) {
+	Com_Memset( out, 0, sizeof( *out ) );
+	if ( adr->type == NA_LOOPBACK ) {
+		out->family = 1;
+	} else if ( adr->type == NA_IP ) {
+		out->family = 2;
+		Com_Memcpy( out->bytes, adr->ip, 4 );
+	} else if ( adr->type == NA_IP6 ) {
+		out->family = 3;
+		Com_Memcpy( out->bytes, adr->ip6, 16 );
+	}
+	Q_strncpyz( out->text, NET_AdrToString( *adr ), sizeof( out->text ) );
+}
+
+/*
+==================
+idt3_c_sv_spell
+
+NET_StringToAdr then NET_AdrToString, for the address arguments and the
+ban file's lines. 0 when the text does not read.
+==================
+*/
+int idt3_c_sv_spell( const char *text, idt3_sv_spelled_t *out ) {
+	netadr_t adr;
+
+	if ( !NET_StringToAdr( text, &adr, NA_UNSPEC ) ) {
+		return 0;
+	}
+	SV_BanSpelled( &adr, out );
+	return 1;
+}
+
+/*
+==================
+SV_BanFilePath
+
+<game dir>/<sv_banFile>, or false when no ban file is set.
+==================
+*/
+static qboolean SV_BanFilePath( char *filepath, int size ) {
+	if ( !sv_banFile->string || !*sv_banFile->string ) {
+		return qfalse;
+	}
+	Com_sprintf( filepath, size, "%s/%s", FS_GetCurrentGameDir(), sv_banFile->string );
+	return qtrue;
+}
+
+/*
+==================
+SV_BanOrder
+
+Runs one operator ban command in the lobby, prints its lines, then reads
+or writes the ban file as it asks.
+==================
+*/
+static void SV_BanOrder( int order ) {
+	static idt3_sv_ban_seat_t	seats[MAX_CLIENTS];
+	static char					arena[IDT3_BANS_ARENA];
+	static idt3_sv_span_t		spans[IDT3_BANS_SPANS];
+	static idt3_sv_bans_t		bans;
+	idt3_sv_ban_facts_t			facts;
+	const char					*argv[MAX_STRING_TOKENS];
+	char						filepath[MAX_QPATH];
+	int							i, argc;
+
+	argc = Cmd_Argc();
+	if ( argc > MAX_STRING_TOKENS ) {
+		argc = MAX_STRING_TOKENS;
+	}
+	for ( i = 0; i < argc; i++ ) {
+		argv[i] = Cmd_Argv( i );
+	}
+
+	Com_Memset( &facts, 0, sizeof( facts ) );
+	facts.running = com_sv_running->integer != 0;
+	facts.banFile = sv_banFile->string && *sv_banFile->string;
+	if ( facts.running && svs.clients ) {
+		facts.seatCount = sv_maxclients->integer < MAX_CLIENTS ? sv_maxclients->integer : MAX_CLIENTS;
+		for ( i = 0; i < facts.seatCount; i++ ) {
+			const client_t *cl = &svs.clients[i];
+
+			Com_Memset( &seats[i], 0, sizeof( seats[i] ) );
+			seats[i].inUse = cl->state != CS_FREE;
+			if ( seats[i].inUse ) {
+				SV_BanSpelled( &cl->netchan.remoteAddress, &seats[i].address );
+			}
+		}
+		facts.seats = seats;
+	}
+
+	bans.text.arena = arena;
+	bans.text.arenaSize = sizeof( arena );
+	bans.text.spans = spans;
+	bans.text.spanCap = IDT3_BANS_SPANS;
+	if ( idt3_rs_sv_lobby_bans( SV_Lobby(), order, argv, argc, &facts, NULL, 0, &bans ) ) {
+		Com_Printf( "Error: the ban command's answer is too large\n" );
+		return;
+	}
+
+	for ( i = 0; i < bans.text.spanCount; i++ ) {
+		const idt3_sv_span_t *span = &bans.text.spans[i];
+
+		if ( span->kind == IDT3_SPAN_NOTE ) {
+			Com_Printf( "%s", arena + span->start );
+		} else if ( span->kind == IDT3_SPAN_DEVELOPER ) {
+			Com_DPrintf( "%s", arena + span->start );
+		}
+	}
+
+	if ( bans.file == IDT3_BAN_FILE_WRITE && SV_BanFilePath( filepath, sizeof( filepath ) ) ) {
+		fileHandle_t writeto = FS_BaseDir_FOpenFileWrite_HomeState( filepath );
+
+		if ( writeto ) {
+			for ( i = 0; i < bans.text.spanCount; i++ ) {
+				const idt3_sv_span_t *span = &bans.text.spans[i];
+
+				if ( span->kind == IDT3_SPAN_BAN_FILE ) {
+					FS_Write( arena + span->start, span->end - span->start, writeto );
+				}
+			}
+			FS_FCloseFile( writeto );
+		}
+	} else if ( bans.file == IDT3_BAN_FILE_READ && SV_BanFilePath( filepath, sizeof( filepath ) ) ) {
+		fileHandle_t readfrom;
+		int filelen = FS_BaseDir_FOpenFileRead( filepath, &readfrom );
+
+		if ( filelen >= 0 ) {
+			if ( filelen < 2 ) {
+				// Don't bother if file is too short.
+				FS_FCloseFile( readfrom );
+			} else {
+				byte *textbuf = Z_Malloc( filelen );
+
+				filelen = FS_Read( textbuf, filelen, readfrom );
+				FS_FCloseFile( readfrom );
+				idt3_rs_sv_lobby_bans( SV_Lobby(), IDT3_BAN_READ, NULL, 0, &facts, textbuf, filelen, &bans );
+				Z_Free( textbuf );
+			}
+		}
+	}
+}
+
+static void SV_RehashBans_f(void)
+{
+	SV_BanOrder( IDT3_BAN_REHASH );
+}
+
+static void SV_ListBans_f(void)
+{
+	SV_BanOrder( IDT3_BAN_LIST );
+}
+
+static void SV_FlushBans_f(void)
+{
+	SV_BanOrder( IDT3_BAN_FLUSH );
+}
+
+static void SV_BanAddr_f(void)
+{
+	SV_BanOrder( IDT3_BAN_ADDR );
+}
+
+static void SV_ExceptAddr_f(void)
+{
+	SV_BanOrder( IDT3_BAN_EXCEPT_ADDR );
+}
+
+static void SV_BanDel_f(void)
+{
+	SV_BanOrder( IDT3_BAN_DEL );
+}
+
+static void SV_ExceptDel_f(void)
+{
+	SV_BanOrder( IDT3_BAN_EXCEPT_DEL );
+}
+#endif
 
 #ifdef IDT3_C_STATUS // idtech3-wasm: reference only
 /*

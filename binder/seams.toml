@@ -1699,45 +1699,6 @@ pointers = [
 removed_by = "7.1 Server host"
 
 [[seam]]
-symbol = "idt3_rs_sv_ban_is_banned"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_client.c (SV_IsBanned, reference arm only; the product judges bans in Lobby::connect)"]
-pointers = [
-  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-unlinked_until = "2027-06-30"  # SV_IsBanned lost its last product caller when connect moved to rust/server (Lobby::connect judges the same records); M2.4 deletes the seam. Retire or re-link by then.
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_judge"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_AddBanToList)"]
-pointers = [
-  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
-  { name = "gone", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_lift"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_DelBanFromList)"]
-pointers = [
-  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
-  { name = "gone", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_nth"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_DelBanFromList)"]
-pointers = [
-  { name = "list", owner = "C, flattened copy of serverBans", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
-
-[[seam]]
 symbol = "idt3_rs_sv_player_handle"
 direction = "c-to-rust"
 callers = ["engine/code/server/sv_ccmds.c (SV_GetPlayerByHandle)"]
@@ -1793,41 +1754,27 @@ pointers = [
 removed_by = "7.1 Server host"
 
 [[seam]]
-symbol = "idt3_rs_sv_ban_file_read"
+symbol = "idt3_rs_sv_lobby_bans"
 direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_RehashBans_f)"]
+callers = ["engine/code/server/sv_ccmds.c (SV_BanOrder: rehashbans, listbans, banaddr, exceptaddr, bandel, exceptdel, flushbans)"]
 pointers = [
-  { name = "text", owner = "C, Z_Malloc buffer of the ban file", lifetime = "call" },
-  { name = "out", owner = "C, static line table", lifetime = "call" },
+  { name = "lobby", owner = "Rust, idt3_rs_sv_lobby_new (held by SV_Lobby for the process)", lifetime = "process" },
+  { name = "argv", owner = "C, Cmd_Argv buffers", lifetime = "call" },
+  { name = "facts", owner = "C, stack idt3_sv_ban_facts_t with the seat rows", lifetime = "call" },
+  { name = "file", owner = "C, Z_Malloc buffer of the ban file", lifetime = "call" },
+  { name = "out", owner = "C, static idt3_sv_bans_t with its arena and span array", lifetime = "call" },
 ]
 removed_by = "7.1 Server host"
 
 [[seam]]
-symbol = "idt3_rs_sv_ban_file_subnet"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_RehashBans_f)"]
-pointers = []
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_file_line"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_WriteBans)"]
+symbol = "idt3_c_sv_spell"
+direction = "rust-to-c"
+callers = ["binder/src/lobby.rs (spell)"]
 pointers = [
-  { name = "address", owner = "C, NET_AdrToString static buffer", lifetime = "call" },
-  { name = "out", owner = "C caller's frame", lifetime = "call" },
+  { name = "text", owner = "Rust, NUL-terminated copy of one address argument", lifetime = "call" },
+  { name = "out", owner = "Rust, stack CSpelled", lifetime = "call" },
 ]
-removed_by = "7.1 Server host"
-
-[[seam]]
-symbol = "idt3_rs_sv_ban_listing"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_ccmds.c (SV_ListBans_f)"]
-pointers = [
-  { name = "kinds, subnets, addresses", owner = "C, SV_ListBans_f static buffers", lifetime = "call" },
-  { name = "out", owner = "C, SV_ListBans_f static buffer", lifetime = "call" },
-]
-removed_by = "7.1 Server host"
+removed_by = "7.2 Client host and network channel"
 
 [[seam]]
 symbol = "idt3_rs_sv_map_order"

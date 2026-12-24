@@ -23,7 +23,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "server.h"
 #include "sv_harness.h" // idtech3-wasm
-#include "sv_bans.h" // idtech3-wasm
 
 static void SV_CloseDownload( client_t *cl );
 
