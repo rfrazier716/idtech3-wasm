@@ -11,8 +11,8 @@ use runtime::output::Fault;
 use runtime::server_host::{
     Address, AuthorizeAddress, BotTrapAnswer, BotWorld, Engine, EngineRequest, FileHandle, FsSeek,
     FsWriteMode, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick, LifecycleFacts,
-    LifecycleOutcome, OperatorHostFacts, PakChecksums, ResumeResult, ServerHost, SpawnKind, Step,
-    Trap, TrapSink, TrapStep,
+    LifecycleOutcome, OperatorExternal, OperatorHostFacts, PakChecksums, ResumeResult, ServerHost,
+    SpawnKind, Step, Trap, TrapSink, TrapStep,
 };
 use server::lobby::Connect;
 use server::{ConnectFacts, Peer, SeatState, UserinfoFacts};
@@ -1944,6 +1944,47 @@ fn operator_commands_register_and_dispatch() {
     assert_eq!(
         outcome.step,
         Step::Request(EngineRequest::Shutdown(b"killserver".to_vec()))
+    );
+}
+
+#[test]
+fn status_address_column_spells_bot_for_a_bot_seat() {
+    // C: NET_AdrToString answers "bot" for NA_BOT
+    // (net_ip.c:469-470) and SV_Status_f prints it in the
+    // address column; M4.2's screenshot found Rust blank.
+    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    host.server_mut().resize(4, 0);
+    let bot = host.server_mut().allocate_bot(1000).expect("free slot");
+    host.server_mut().seats_mut()[bot].name = b"Angelyss".to_vec();
+    let console = host.console_mut();
+    for (name, value) in [
+        (&b"sv_running"[..], &b"1"[..]),
+        (b"mapname", b"aggressor"),
+        (b"sv_maxclients", b"4"),
+    ] {
+        console
+            .cvars
+            .get(name, value, 0, &mut console.out)
+            .expect("cvar");
+    }
+    console.tokens.split(b"status", false);
+    let ext = OperatorExternal {
+        same_frame: false,
+        changed: false,
+        authorize: AuthorizeAddress::Bad,
+    };
+    // OPERATOR_COMMANDS index 1 is "status".
+    let outcome = host.operator_entry(1, &ext).expect("status");
+    let text: Vec<u8> = outcome
+        .console
+        .iter()
+        .flat_map(|line| line.text.iter().copied())
+        .collect();
+    assert_eq!(
+        text,
+        b"map: aggressor\ncl score ping name            address                                 rate \n-- ----- ---- --------------- --------------------------------------- -----\n 0     0    0 Angelyss        ^7bot                                     16384\n\n".to_vec(),
+        "{}",
+        String::from_utf8_lossy(&text)
     );
 }
 

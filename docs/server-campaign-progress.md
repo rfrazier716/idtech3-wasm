@@ -5682,3 +5682,82 @@ pending). M4.3 not started.
 
 **Next:** M4.3 final audit and hand-off; punch 3 acceptance,
 punch 4 ratification, and corpus S7 bump are its decisions.
+
+### M4.3 prep fixes (2026-12-24, branch m4-closeout)
+
+Three punch items applied ahead of the M4.3 audit; S7 corpus
+bump follows in its own commit (Ryan approved 2026-12-24:
+"yea S7 is fine" on the bump/re-record recommendation).
+
+1. Status address column (punch 3, found M4.2). C evidence:
+   `NET_AdrToString` answers "bot" for `NA_BOT`
+   (engine/code/qcommon/net_ip.c:469-470) and the retired
+   `SV_Status_f` printed that spelling in the address
+   column. The domain already carried it (operator facts
+   doc: "bot seats included as C spells NA_BOT", domain
+   test seated a bot with address "bot"); the host facts
+   builder in `operator_entry` mapped only
+   `SeatOccupant::Client` through classify and spelled
+   every other occupant empty, so bot seats printed blank.
+   Fix: `SeatOccupant::Bot` spells b"bot" in
+   `operator_entry`; Nobody stays empty. New dry-run test
+   `status_address_column_spells_bot_for_a_bot_seat`
+   asserts the whole status output byte-exact (map line,
+   heads, bot row with ^7bot in the address column,
+   trailing blank). status-table --negative-test rerun:
+   45083 lines, 0 differences, stand-in caught, faults
+   10 of 10 caught, PASS (unchanged; the check drives the
+   domain, whose facts already spelled bot).
+
+2. Punch 4 expiry renewals, as proposed in M4.2 and now
+   applied. The 14 crates-native checks (ban-file,
+   ban-list, ban-listing, bannum, connectionless,
+   console-chat, download-requests, kicknum, kicks,
+   map-orders, map-restart, pure-clients, seat-lookup,
+   status-table) renew expires 2027-01-22 -> 2027-07-22.
+   Record: they are permanent gate checks, stand-ins and
+   fault counts at or above pre-root; expiry forces
+   re-justification, six months matches the unlinked-seam
+   horizon so both come due together; none retired, no
+   fault or volume change. The one seam carrying
+   unlinked_until 2027-03-01 (CM_WriteAreaBits,
+   removed_by 7.2; last product caller left with the C
+   server) gets its decision recorded here, earlier than
+   the rest as proposed: decide at 7.2 campaign start,
+   retire by default, relink only if the client host or
+   transport design names a caller, otherwise delete seam
+   and binder symbol before 2027-03-01. The other 9
+   unlinked seams (2027-06-30) carry to the same 7.2
+   decision; no date changed for any seam.
+
+3. Renderer-scenes pack identity (M4.1 harness gap),
+   small enough to land. Harness-change record, four
+   points: (a) what changed: check.py prints pack
+   identity (file count + sha256 of dist/baseoa/
+   harness.pk3) at every draw and fails a non-fault run
+   with any R_FindImageFile warning, naming the count,
+   the pack identity, and the console log; fault runs
+   report the count but do not fail on it. (b) Why it
+   tightens: M4.1's stale pre-expansion pack (1148
+   files, 101 warnings) failed as seven texture scenes;
+   it now fails at the first draw as a pack problem with
+   its identity in the message. No scene, tolerance,
+   golden, or fault changed. (c) Negative evidence:
+   image_warnings counts a synthetic console (2 of 3
+   lines) correctly; the assertion only adds a failure
+   path, it cannot pass a run that previously failed.
+   (d) Positive evidence: renderer-scenes
+   --negative-test PASS on the current pack: identity
+   1478 files, sha256 be71a6f996a7d70ecef4f2685c97874c
+   fd5049f3d2bf7f2bb27df035258c2f30, 0 warnings in all
+   three draws, drawn twice 56 of 56 identical, golden
+   56 of 56, every fault noticed.
+
+Checks: cargo test 631 passed (630 + the status test),
+0 failed, 2 ignored; sanity full clean (10 of 10);
+guardrails source ok (310 seams, 97 retired);
+status-table and renderer-scenes negative tests PASS
+above. S8 untouched. M4.3 audit not started.
+
+**Next:** S7 corpus bump/re-record (Ryan approved), then
+M4.3 final audit and hand-off.

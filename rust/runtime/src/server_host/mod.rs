@@ -4403,20 +4403,22 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         ext: &OperatorExternal,
     ) -> Result<OperatorHostOutcome, Fault> {
         let scores = self.seat_scores();
-        let peers: Vec<Option<Peer>> = self
+        // A bot seat spells "bot", as C's NET_AdrToString
+        // does for NA_BOT (net_ip.c:469-470); the status
+        // table's address column carries it (found M4.2:
+        // Rust printed blank). Nobody spells empty.
+        let occupants: Vec<SeatOccupant> = self
             .server
             .seats()
             .iter()
-            .map(|slot| match slot.occupant {
-                SeatOccupant::Client(peer) => Some(peer),
-                _ => None,
-            })
+            .map(|slot| slot.occupant)
             .collect();
-        let addresses: Vec<Vec<u8>> = peers
+        let addresses: Vec<Vec<u8>> = occupants
             .into_iter()
-            .map(|peer| match peer {
-                Some(peer) => self.engine.classify(&peer).0,
-                None => Vec::new(),
+            .map(|occupant| match occupant {
+                SeatOccupant::Client(peer) => self.engine.classify(&peer).0,
+                SeatOccupant::Bot => b"bot".to_vec(),
+                SeatOccupant::Nobody => Vec::new(),
             })
             .collect();
         let address_refs: Vec<&[u8]> = addresses.iter().map(Vec::as_slice).collect();
