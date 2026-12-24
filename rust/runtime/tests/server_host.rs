@@ -286,10 +286,39 @@ fn dry_run_seat_lifecycle() {
     assert!(host.game().script.is_empty(), "{:?}", host.game().calls);
 }
 
+/// M3.3 acceptance in the dry run, written against the scaffold
+/// signatures. The sector-count expectation must come from a C
+/// run of the same map (`sectorlist` in a smoke console log, plan
+/// M3.3): no such recording exists yet, so recording it is a
+/// named TODO for the fill executor, and no numbers are invented
+/// here.
 #[test]
-#[ignore = "M3.3: linking and sector counts vs recorded C expectation"]
+#[ignore = "M3.3 fill: linking and sector counts vs recorded C expectation"]
 fn dry_run_sector_counts() {
-    todo!("M3.3: world: linking, sectors, traces, PVS")
+    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    host.server_mut().resize(0, 1024);
+
+    // A guest entity array in a byte slice, as `LocateGameData`
+    // will describe it from M3.7: base offset, stride past the
+    // shared part, count, stock field layout.
+    let layout = server::GuestLayout {
+        base: 0,
+        stride: 1024,
+        count: 1024,
+        fields: server::EntityFields::SHARED,
+    };
+    let mut memory = vec![0u8; layout.stride * layout.count];
+    let _guest = server::GuestEntities::new(&mut memory, layout);
+
+    // TODO(M3.3 fill): load the same map the C recording came
+    // from into a `collision::Space` (runtime has no collision
+    // dependency yet; adding one as a dev-dependency for this
+    // test, or host glue that owns the borrowed world, is the
+    // fill's call to flag), `clear_world`, link every spawned
+    // entity from the guest array, and assert the per-sector
+    // counts equal the recorded `sectorlist` expectation
+    // committed with the test.
+    todo!("M3.3 fill: sector counts vs recorded C expectation")
 }
 
 #[test]

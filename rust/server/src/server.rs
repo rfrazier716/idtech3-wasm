@@ -366,13 +366,66 @@ pub enum UserinfoOutcome {
     },
 }
 
-/// Per-entity server data C kept outside the guest: link state, sector
-/// filing, snapshot bookkeeping. Minimal placeholder until M3.3 (world)
-/// and M3.6 (snapshots) design it; indexed by entity number.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Per-entity server data C kept outside the guest (`svEntity_t`,
+/// server.h:51, minus the sector chain, which `Sectors` owns):
+/// link state, the areas and clusters linking found, and the
+/// snapshot bookkeeping M3.6 fills. Indexed by entity number.
+/// Areas and clusters are recorded at link time and read back by
+/// snapshot selection (`sight::Footprint`); they are not recomputed
+/// per query, because C records them once (`SV_LinkEntity`,
+/// sv_world.c:458) and the game may move the entity afterwards
+/// without relinking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntityData {
-    /// The entity is linked into the world (M3.3 owns the meaning).
+    /// The entity is filed in the sectors. Mirrors the guest
+    /// `r.linked` the world writes; kept here so snapshot
+    /// selection iterates linked entities without reading the
+    /// guest array. Maintained by link/unlink only: `clear_world`
+    /// does not touch it, as C clears only the sector index.
     pub linked: bool,
+    /// First and second area the abs box touches, -1 for none
+    /// (`areanum`/`areanum2`).
+    pub areas: [i32; 2],
+    /// Clusters the abs box touches, by number, up to
+    /// `link::KEPT_CLUSTERS` (`clusternums`).
+    pub clusters: [i32; crate::link::KEPT_CLUSTERS],
+    /// How many of `clusters` are recorded (`numClusters`).
+    pub cluster_count: usize,
+    /// The cluster of the last leaf when the list was cut short,
+    /// else 0 (`lastCluster`).
+    pub last_cluster: i32,
+    /// M3.6 placeholder: the baseline entity state snapshots
+    /// delta against (`baseline`, sv_snapshot.c:100). Named now
+    /// so the array shape is settled; M3.6 owns when it is taken
+    /// and read.
+    pub baseline: abi::EntityState,
+    /// M3.6 placeholder: the snapshot counter that last picked
+    /// this entity, against double-adding from portal views
+    /// (`snapshotCounter`, sv_snapshot.c:358).
+    pub snapshot_counter: i32,
+}
+
+impl Default for EntityData {
+    fn default() -> Self {
+        Self {
+            linked: false,
+            areas: [-1, -1],
+            clusters: [0; crate::link::KEPT_CLUSTERS],
+            cluster_count: 0,
+            last_cluster: 0,
+            baseline: [abi::Word::default(); 52],
+            snapshot_counter: 0,
+        }
+    }
+}
+
+impl EntityData {
+    /// Where snapshot selection sees this entity touching the map
+    /// (`sight::Footprint`). M3.6 is the caller; the conversion
+    /// is named here so the two cluster lists cannot drift.
+    pub fn footprint(&self) -> crate::sight::Footprint {
+        todo!("M3.3: EntityData::footprint")
+    }
 }
 
 /// One kept snapshot frame's identity. Placeholder until M3.6 designs
@@ -418,9 +471,9 @@ pub struct Server {
     snapshots: SnapshotRing,
     /// The sector index of the current map; empty until spawn resets it
     /// for the world box.
-    sectors: Sectors,
+    pub(crate) sectors: Sectors,
     seats: Vec<SeatSlot>,
-    entities: Vec<EntityData>,
+    pub(crate) entities: Vec<EntityData>,
 }
 
 impl Server {

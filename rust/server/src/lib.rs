@@ -70,6 +70,7 @@ mod settings;
 mod sight;
 mod status;
 mod vantage;
+mod world;
 
 pub use console::{Address as Chat, LINE as CHAT_LINE, console_line, sayto_seat};
 pub use kicks::{Kick, Kicked, Link, Seat as KickSeat, kick};
@@ -159,4 +160,9 @@ pub use server::{
     SeatEffect, SeatNetchan, SeatOccupant, SeatPurity, SeatReliable, SeatSettings, SeatSlot,
     SeatSnapshot, SeatState, SeatTiming, Server, SnapshotFrame, SnapshotRing, UserinfoFacts,
     UserinfoOutcome,
+};
+
+pub use world::{
+    Collision, EntityFields, GuestEntities, GuestEntity, GuestEntityMut, GuestLayout, LinkReport,
+    Probe, SVF_CAPSULE, WorldError,
 };

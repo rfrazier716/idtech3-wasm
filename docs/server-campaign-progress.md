@@ -1672,3 +1672,76 @@ M3.4/M3.6/M3.7/M3.10 host entries.
 
 **Seams:** 56 → 56 (crate slices only). **Next:** M3.3 scaffold
 [E] world, after arbiter audit of this diff.
+
+### M3.3 scaffold: world (interface only, 2026-12-24)
+
+Base `7147b7d` (M3.2 fill, audited). Interface design only:
+binding signatures, `todo!()` bodies, ignored acceptance tests.
+No product wiring, no C/binder/gate edits, seams 56.
+
+**Design.** New `rust/server/src/world.rs`. Guest entities stay in
+guest memory: `GuestEntities` views the guest byte slice through
+`GuestLayout` (base offset, stride, count from `LocateGameData`,
+sv_game.c:264) and `EntityFields`, the byte offset of each
+`sharedEntity_t` field the world touches, with
+`EntityFields::SHARED` the stock layout (g_public.h:56). Field
+set derived from the C reads: link reads `r.bmodel`, `r.contents`,
+`r.mins`/`r.maxs`, `r.currentOrigin`/`r.currentAngles` and writes
+`s.solid`, `r.absmin`/`r.absmax`, `r.linkcount`, `r.linked`
+(sv_world.c:432); area queries read the abs box at query time
+(sv_world.c:571); probes read `s.number`, `s.modelindex`,
+`r.bmodel`, `r.svFlags`, `r.contents`, `r.mins`/`r.maxs`,
+`r.currentOrigin`/`r.currentAngles`, `r.ownerNum`
+(sv_world.c:36, :610, :648, :799; layout sv_world.c:853); PVS
+reads no guest fields (sv_game.c:148). `r.singleClient` is named
+for M3.6 only. Reads outside the guest slice read as zero and
+writes outside it are dropped; C reads unchecked, so this
+diverges only outside the guest allocation.
+
+`EntityData` is now the full `svEntity_t` minus the sector chain:
+`linked`, areas and clusters recorded at link time (not
+recomputed; `sight::Footprint` conversion named for M3.6), and
+M3.6 placeholders `baseline` (`abi::EntityState`) and
+`snapshot_counter`. Default areas are [-1, -1].
+
+`Server` world methods, all `todo!()`: `clear_world`,
+`link_entity` (returns `LinkReport`: linked or outside-world,
+plus the crowded-area count the host prints while loading),
+`unlink_entity`, `area_entities` (caller's `Found` buffer),
+`trace`, `clip_to_entity`, `point_contents` (each returns
+`Probe<T>` with the `clip::Tally` for the host to settle, as
+`SV_SettleClip` does), `in_pvs`, `in_pvs_ignore_portals`.
+Errors are values: `WorldError::{Clip, Blind, NoWorldModel}`.
+Collision borrowing is concrete, no trait: `&Space` for link,
+clear, and PVS; a `Collision` bundle (`&mut Space`,
+`&mut Scratch`, `Rules`, platform trig) for probes. The dry run
+and unit tests supply a real `Space` over a synthetic map, as
+`clip`/`vantage` tests do; M3.7/M3.11 wire the product world.
+No host glue this slice: the methods are domain, and the host
+assembles `Collision` and settles tallies from M3.7. Runtime has
+no collision dependency yet; whether the dry-run sector-count
+test adds one as a dev-dependency is flagged in the test for the
+fill.
+
+**Tests.** 9 ignored acceptance tests in `world.rs` (link/unlink
+filing, outside-world link, area order and maxcount truncation,
+trace world/entities with pass rules, clip capsule vs box,
+point contents, PVS doors, clear-world reset, guest view
+bounds), each with its contract in comments. The dry-run
+`dry_run_sector_counts` is rewritten against the signatures; the
+C `sectorlist` expectation does not exist yet, so recording it
+is a named TODO for the fill and no numbers are invented.
+
+**Checks run:** `(cd rust && cargo test)` pass, 9 new tests
+ignored plus the dry-run one; `cargo clippy -p idt3-server
+-p idt3-runtime --all-targets` clean; `cargo fmt --check` clean;
+`check-rust-guardrails.py source` ok; `./tools/sanity.py` full
+clean; seams 56.
+
+**Open items carried:** from the M3.2 audit, owner M3.4 intake,
+resolve or ledger before M3.11: reconnect console line prints
+localhost for local peers; bot-seat scan complaint not
+reproduced. Recorded in `docs/campaign-state.md`.
+
+**Seams:** 56 → 56. **Next:** M3.3 fill [E], after arbiter
+approval of this scaffold.
