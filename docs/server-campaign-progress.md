@@ -5358,3 +5358,39 @@ Punch list, severity order:
    reason at M4.
 
 **Next:** Ryan size-budget decision, then merge, then M4.
+
+### M3 merge: size budget raised to 2.9M, branch merged (2026-12-24)
+
+Ryan decision, Dec 24: "Raise budget to 2.9M and merge", on the
+M3 milestone audit pass-with-punch at `6b5e3e8` (punch 1).
+`rust/guardrails.toml` wasm budget 2,750,000 -> 2,900,000, with
+the decision and accounting recorded at the budget itself.
+Growth accounting from the audit: pre-flip baseline 2,651,896;
+flag-off 2,658,091; flag-on 2,854,513; after M3.13 deletion
+2,852,191. Deletion recovered only 2,322 bytes because the
+deleted binder modules were already dead-stripped flag-on; the
+Rust server host is about 194k larger than the C server it
+replaced. Fat LTO and one codegen unit were already set. This
+raise is a recorded Ryan decision, not loosening by stealth:
+no check, golden, fault count, or case volume changed with it,
+and the harness audit rule was applied to the change itself.
+Real size discipline returns at Phase 9 (Emscripten removal,
+harness compiled out of release), per the 2026-12-20
+relaxation already recorded in guardrails.toml.
+
+Audit punch 2 and 5 closed in the same commit, docs-only:
+per-entry cannot-raise notes now precede each of the 43 flip
+crossing entries in binder/seams.toml (host entries raise only
+after return; engine services under architecture.md
+preconditions; botlib adapter capture-as-value with the spawn
+no-marks precondition; read-only bot callbacks; harness
+observers returning fault-injection values; atan2 pure), and
+campaign-state stale lines refreshed (base pointer, milestone
+status, wasm size/budget, tabled bullet marked history).
+Punch 3 (carried divergences), 4 (expiries 2027-01-22 checks,
+2027-06-30 unlinked seams), and 6 (binder clippy warnings)
+carry to M4 as the audit directed.
+
+Merge: `server-cutover-campaign` merged to `main` with a merge
+commit per Ryan approval, no rebase or force-push. M4 and the
+next campaign were not started by this merge.

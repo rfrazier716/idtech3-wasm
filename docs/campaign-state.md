@@ -5,10 +5,12 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/server-campaign-progress.md`; design is in
 `docs/architecture.md` (Server host).
 
-- Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.7 fill complete: commit 1 `3e5f869`,
-  commit 2 botlib adapter/observers/dry runs).
-- Milestone: M3, server flip and seam deletion (14 slices).
+- Branch: `server-cutover-campaign`, merging to `main` on Ryan
+  approval (2026-12-24). Base: see `git log -1`.
+- Milestone: M3 complete (14 slices), audited pass with punch
+  list at `6b5e3e8`; size budget raised to 2,900,000 by Ryan
+  decision and branch merged. M4 is the next campaign, not
+  started here.
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
 - Seams (`removed_by = "7.1 Server host"`): **0** (M3.13 deleted
@@ -20,12 +22,11 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   `unlinked_until` at M3.13 (always linked); five seams whose last
   product caller left with the C server gained
   `unlinked_until = "2027-06-30"` (10 unlinked within expiry).
-- Wasm size: 2,852,191 after deletion, 102,191 over the
-  2,750,000 budget; artifact guardrails fail on size only. The
-  deleted binder modules were already dead-stripped flag-on, so
-  deletion recovered only 2,322 bytes. Budget does not bind this
-  campaign (2026-12-23); the number is the audit's call,
-  not a reason to shrink or to raise the budget unilaterally.
+- Wasm size: 2,852,191 after deletion against the budget
+  raised to 2,900,000 by Ryan decision 2026-12-24 (was
+  2,750,000; pre-flip baseline 2,651,896, Rust host about 194k
+  larger than the C server, deletion recovered only 2,322
+  bytes dead-stripped). Size discipline returns at Phase 9.
 - Open items: **G4** same-seed determinism is fixed and
   cherry-picked (`7f6198c`, M3.12 progress entry); the
   carve-out retired and determinism legs pass without it.
@@ -177,9 +178,9 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   match) and a replay input farming tool (demo carries only the
   recording client's usercmds; other players reconstructed and
   labeled; N-client injector composes tapes into one seeded
-  match). Tooling slices T1-T4 are parked and do not gate M3.12;
-  they start only if Ryan revives them. Next step is verdict +
-  G4 only; M3.12 does not start until Ryan approves.
+  match). Tooling slices T1-T4 are parked; they start only if
+  Ryan revives them. (M3.12/M3.13 landed and M3 audited since;
+  this bullet is history, not a gate.)
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 bot dry run + transcript, M3.9a/b operator commands, M3.10 spawn [F],

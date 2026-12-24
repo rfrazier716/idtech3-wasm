@@ -2488,6 +2488,7 @@ removed_by = "9 Emscripten removal"
 # (docs/architecture.md, Server host); botlib world callbacks
 # c-to-rust over the boxed view valid for one adapter call.
 
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
 symbol = "idt3_rs_sv_host_init"
 direction = "c-to-rust"
@@ -2500,6 +2501,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
 symbol = "idt3_rs_sv_host_shutdown"
 direction = "c-to-rust"
@@ -2512,6 +2514,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
 symbol = "idt3_rs_sv_host_frame"
 direction = "c-to-rust"
@@ -2524,6 +2527,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
 symbol = "idt3_rs_sv_host_frame_msec"
 direction = "c-to-rust"
@@ -2535,6 +2539,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
 symbol = "idt3_rs_sv_host_packet_event"
 direction = "c-to-rust"
@@ -2549,6 +2554,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
 symbol = "idt3_rs_sv_host_send_queued"
 direction = "c-to-rust"
@@ -2560,6 +2566,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
 symbol = "idt3_rs_sv_host_game_command"
 direction = "c-to-rust"
@@ -2571,6 +2578,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
 symbol = "idt3_rs_sv_host_shutdown_game_progs"
 direction = "c-to-rust"
@@ -2582,6 +2590,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
 symbol = "idt3_rs_sv_host_resume"
 direction = "c-to-rust"
@@ -2594,6 +2603,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_milliseconds"
 direction = "rust-to-c"
@@ -2601,6 +2611,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = []
 removed_by = "9 Emscripten removal"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_send_packet"
 direction = "rust-to-c"
@@ -2611,6 +2622,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_netchan_setup"
 direction = "rust-to-c"
@@ -2620,6 +2632,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_netchan_transmit"
 direction = "rust-to-c"
@@ -2629,6 +2642,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_netchan_transmit_next_fragment"
 direction = "rust-to-c"
@@ -2638,6 +2652,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_netchan_process"
 direction = "rust-to-c"
@@ -2648,6 +2663,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_fs_open_read"
 direction = "rust-to-c"
@@ -2658,6 +2674,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_fs_read"
 direction = "rust-to-c"
@@ -2667,6 +2684,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_fs_write"
 direction = "rust-to-c"
@@ -2676,6 +2694,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_fs_open_write"
 direction = "rust-to-c"
@@ -2685,6 +2704,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_fs_seek"
 direction = "rust-to-c"
@@ -2692,6 +2712,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = []
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_fs_file_list"
 direction = "rust-to-c"
@@ -2703,6 +2724,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_fs_close"
 direction = "rust-to-c"
@@ -2710,6 +2732,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = []
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_fs_checksums"
 direction = "rust-to-c"
@@ -2719,6 +2742,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
 symbol = "idt3_c_sv_classify"
 direction = "rust-to-c"
@@ -2729,6 +2753,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
 [[seam]]
 symbol = "idt3_c_bot_trap"
 direction = "rust-to-c"
@@ -2741,6 +2766,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
 [[seam]]
 symbol = "idt3_c_bot_setup"
 direction = "rust-to-c"
@@ -2751,6 +2777,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
 [[seam]]
 symbol = "idt3_c_bot_shutdown"
 direction = "rust-to-c"
@@ -2761,6 +2788,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
 [[seam]]
 symbol = "idt3_c_bot_load_map"
 direction = "rust-to-c"
@@ -2772,6 +2800,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
 [[seam]]
 symbol = "idt3_c_bot_debug_polygon_create"
 direction = "rust-to-c"
@@ -2781,6 +2810,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
 [[seam]]
 symbol = "idt3_c_bot_debug_polygon_delete"
 direction = "rust-to-c"
@@ -2788,6 +2818,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = []
 removed_by = "8.2 Bots"
 
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
 [[seam]]
 symbol = "idt3_rs_sv_bot_trace"
 direction = "c-to-rust"
@@ -2799,6 +2830,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
 [[seam]]
 symbol = "idt3_rs_sv_bot_entity_trace"
 direction = "c-to-rust"
@@ -2810,6 +2842,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
 [[seam]]
 symbol = "idt3_rs_sv_bot_point_contents"
 direction = "c-to-rust"
@@ -2819,6 +2852,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
 [[seam]]
 symbol = "idt3_rs_sv_bot_in_pvs"
 direction = "c-to-rust"
@@ -2828,6 +2862,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
 [[seam]]
 symbol = "idt3_rs_sv_bot_bsp_entity_data"
 direction = "c-to-rust"
@@ -2838,6 +2873,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
 [[seam]]
 symbol = "idt3_rs_sv_bot_model_bounds"
 direction = "c-to-rust"
@@ -2847,6 +2883,7 @@ pointers = [
 ]
 removed_by = "8.2 Bots"
 
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
 symbol = "idt3_c_sv_harness_tick"
 direction = "rust-to-c"
@@ -2857,6 +2894,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
 symbol = "idt3_c_sv_harness_game_trap"
 direction = "rust-to-c"
@@ -2867,6 +2905,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
 symbol = "idt3_c_sv_harness_usercmd"
 direction = "rust-to-c"
@@ -2876,6 +2915,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
 symbol = "idt3_c_bot_spoil_goal"
 direction = "rust-to-c"
@@ -2883,6 +2923,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = []
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
 symbol = "idt3_c_sv_harness_entity_fault"
 direction = "rust-to-c"
@@ -2892,6 +2933,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
 symbol = "idt3_c_sv_transcript"
 direction = "rust-to-c"
@@ -2902,6 +2944,7 @@ pointers = [
 ]
 removed_by = "7.2 Client host and network channel"
 
+# cannot-raise: platform math (musl), pure function of its arguments.
 [[seam]]
 symbol = "atan2"
 direction = "rust-to-c"
