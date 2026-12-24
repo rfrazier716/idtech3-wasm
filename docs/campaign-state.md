@@ -15,12 +15,13 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   M3.12, **0** at M3.13. The flip (M3.11) added 42 new crossings
   (9 host entries, 15 engine services, 4 botlib adapter/lifecycle,
   2 debug-polygon, 6 botlib callbacks, 5 harness observers, atan2),
-  each tagged 7.2, 8.2, or 9; total seams 365, 245 c-to-rust,
+  each tagged 7.2, 8.2, or 9; total seams 366 (transcript observer seam added M3.12), 245 c-to-rust,
   88 retired. The 15 new c-to-rust seams carry
   `unlinked_until = "2027-01-22"` (dead-stripped flag-off).
-- Open items: **G4** same-seed determinism failure (pre-existing,
-  M2 audit): needs a decision before M3.12 acceptance can pass as
-  written, and before M4. P5 metering is operator tooling, open.
+- Open items: **G4** same-seed determinism is fixed and
+  cherry-picked (`7f6198c`, M3.12 progress entry); the
+  carve-out retired and determinism legs pass without it.
+  P5 metering is operator tooling, open.
   The two M3.2 audit items are closed in the M3.4 scaffold: the
   reconnect line takes `ConnectFacts::from_text`
   (`NET_AdrToString(from)`), and the bot-seat scan complaint
@@ -78,14 +79,13 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open design finding: `send_queued`'s engine ask (packet-delay
   queue ownership) is M3.4/M3.11. The `fs_write` opener finding
   closed in the M3.7 scaffold (`fs_open_write` service).
-- Next: **verdict to Ryan** (M3.11 flip fill complete:
-  flag `IDT3_RUST_SERVER` default OFF, B1 flag-off and
-  flag-on smoke menu/map/timedemo/seeded playback pass,
-  wasm baseline 2,651,896 / flag-off 2,657,833 / flag-on
-  2,844,669; baseline built from scaffold 18f8863 because
-  the M3.10 tip 75cf209 does not build, recorded in the
-  progress entry). Then M3.12 flag on and corpus [F]
-  (G4 decision needed), M3.13 deletion.
+- Next: **M3.13 deletion** (M3.12 complete 2026-12-24:
+  flag `IDT3_RUST_SERVER` default ON, corpus S1-S6 pass,
+  S7 only portal-far, S8 only virtual-clock, negative
+  tests and seeded playback pass without G4 carve-out,
+  wasm flag-on 2,854,513 / flag-off 2,658,091; harness
+  audit in the progress entry). Then milestone audit,
+  then merge by Ryan.
   M3.10 complete: spawn/shutdown/restart sequences
   filled, every EngineRequest exercised, real-QVM
   dry run spawn -> match -> map_restart -> map change

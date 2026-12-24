@@ -1121,15 +1121,14 @@ N frames with a fake engine, and asserts on invariants.
   `bot-match-maps`, `server-lifecycle`, `ctf-match` and
   `network-schedule` pass `--negative-test`, and
   `smoke.py --seeded-playback --seed 1337 --samples 20` passes.
-- **G4 intersection (recorded M3.1a):** the `--negative-test` leg above
-  includes the same-seed determinism leg that G4 (M2 audit) shows
-  failing pre-existing on `bot-match`, `bot-match-maps`, `ctf-match`,
-  and `server-lifecycle` on every build back to baseline; only
-  `network-schedule` is deterministic. The corpus leg is unaffected
-  (it runs `--single-run`). M3.12 therefore cannot pass as written
-  until G4 is decided: fix it, accept it as a known failure with that
-  scope, or carve the determinism leg out of this acceptance by name.
-  Not decided here.
+- **G4 intersection (recorded M3.1a, resolved M3.12):** the
+  `--negative-test` leg includes the same-seed determinism leg
+  that G4 (M2 audit) showed failing pre-existing. G4 was
+  root-caused and fixed (`e19ca74`, cherry-picked `7f6198c`:
+  unpassed `VM_Call` varargs and a trailing `MSG_WriteBits`
+  byte, both uninitialized-memory leaks); the carve-out Ryan
+  approved Dec 24 retired on landing, determinism legs pass
+  without it, and no golden was re-recorded.
 - **Seams:** 56, now all unreferenced by the product.
 - **Tooling direction (Ryan, 2026-12-24; progress entry same
   date) — TABLED (Ryan, Dec 24 08:02 CST: "Tbh let's table this

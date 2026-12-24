@@ -48,10 +48,10 @@ impl Writer<'_> {
                     // A bitstream ending byte-aligned counts one byte
                     // no write touched; it must not go out as whatever
                     // the caller's buffer held.
-                    if self.bit % 8 == 0 {
-                        if let Some(trailing) = self.data.get_mut(self.size - 1) {
-                            *trailing = 0;
-                        }
+                    if self.bit.is_multiple_of(8)
+                        && let Some(trailing) = self.data.get_mut(self.size - 1)
+                    {
+                        *trailing = 0;
                     }
                 }
             }

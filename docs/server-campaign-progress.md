@@ -4912,3 +4912,206 @@ one seeded match.
 **Next:** unchanged. Verdict to Ryan on the M3.11 flip plus G4;
 M3.12 flag on and corpus only once Ryan approves; M3.13 deletion.
 The tabled tooling slices above start only if Ryan revives them.
+
+### M3.12: flag on by default, corpus green (2026-12-24)
+
+Ryan approved Dec 24: do M3.12 and M3.13, then merge.
+Commits: `ececcdf` flag default on (CMake + build.sh;
+`IDT3_RUST_SERVER=0` still builds the C server) plus corpus
+defect fixes; `7f6198c` G4 cherry-pick (below); `8e29176`
+transcript and netsched observers flag-on plus three defect
+fixes; `73131d4` spoil-goal fault cadence (harness audit
+below); this commit docs, transcript seam declaration, and
+a clippy style fix in the G4 netcode mirror. Seams: old
+`7.1 Server host` still 56 until M3.13; total 365 -> 366
+(the transcript observer seam, declared after artifact
+guardrails caught it undeclared), 245 c-to-rust, 88 retired.
+
+G4 determinism, carve-out retired: root-caused and fixed
+as `e19ca74` on `g4-determinism-rca`, cherry-picked clean
+as `7f6198c` at Ryan's direction. Two upstream
+uninitialized-memory leaks: `VM_Call` read twelve varargs
+unconditionally while `GAME_RUN_FRAME` passes one, writing
+host caller-frame garbage tracking real elapsed time into
+guest stack arg2/arg7 (fix reads only export arity into a
+zero-initialized array); `MSG_WriteBits` included one
+never-written trailing byte when the snapshot bitstream
+ends byte-aligned (fix zeroes it, wire format unchanged,
+Rust netcode Writer mirrored with regression test).
+Determinism legs ran without carve-out and pass (below).
+No golden was re-recorded for G4 or anything else: corpus
+passes against the locked goldens as they stood, including
+the gameMemory hashes, so the arg-slot zeroing did not move
+a locked golden. Reproducing G4 requires a flag-off build
+from before the fix; the flag-on path did not leak at that
+call site.
+
+Corpus, flag-on default build, full run (S7 rerun alone
+after the host /tmp tmpfs filled mid-run and the runner
+died writing its log; the other seven are one `--all` run):
+
+| session | verdict |
+|---|---|
+| S1 demo | pass (36s) |
+| S2 ffa | pass (88s), bot-match golden same, qvm-traps transcript summary exact |
+| S3 ffa-shouse | pass (59s) |
+| S4 ctf | pass (138s) |
+| S5 lifecycle | pass (45s) |
+| S6 netsched | pass (30s), summary golden same |
+| S7 scenes | FAIL only known `portal-far` (mean 0.55, 1.53% off by more than 8) |
+| S8 synthvm | FAIL only known virtual-clock subcheck (normal play max delta 18ms < 130ms); qvm-opcodes pass, other virtual-clock subchecks pass |
+
+Negative tests, no G4 carve-out, all pass:
+`bot-match-maps` (shouse and aggressor-4242 same-seed
+identical, goal and entity faults noticed, wrong seed/map,
+tamper 0.01/0.0001, frozen bots, cut match all noticed),
+`server-lifecycle` (lifecycle and tick30 identical),
+`ctf-match` (identical), `network-schedule` (identical;
+noop/clock/old/delta/reliable/predict faults all caught),
+`renderer-scenes` (55/55 identical, 55/55 golden pictures,
+faults noticed). Seeded playback seed 1337 samples 20
+passes, diffs 0.000.
+
+Sizes: flag-on wasm 2,854,513, flag-off 2,658,091, JS
+228,353 both, host imports 445. Artifact guardrails:
+flag-off ok (245 exported, 121 imported, 88 retired, 20
+unlinked within expiry, size ok); flag-on fails by design
+of the flip until M3.13: 61 seams not linked (the 56 old
+plus the same 5 as M3.11) and wasm 104,513 over the
+2,750,000 budget (recorded only, budget does not bind this
+campaign). No `unlinked_until` added to the 61.
+
+Defects found by corpus and fixed in-slice, each with its
+scenario: usercmd `text_key` hashed the whole acked server
+command where C hashes at most 32 bytes (`cl_input.c`,
+`sv_client.c`, `MSG_HashKey` maxlen), garbling every changed
+usercmd field once the command exceeded 32 bytes (S2/S3/S4
+gameplay divergence from tick 30); snapshot rings and entity
+baselines not invalidated/reset on spawn, delta-encoding a
+new map against the old (S7 crash class); shim did not clear
+`sv_maxclients`/`sv_gametype` modified flags after spawn, so
+every `map_restart` respawned (S5); `G_SEND_CONSOLE_COMMAND`
+printed instead of executing, so `vstr nextmap` never
+changed the map (S5; trap commands now queue and flush at
+frame end, a one-entry delay vs C immediate execution,
+recorded); bot frame ran with `bot_enable 0` (S7
+BotStartFrame errors); shared-console cvar writes replayed
+as `set` commands, refused for ROM cvars and restarting
+latched variables in a spawn loop (S7); guest data observer
+read an empty slice, so bot move/goal ledger lines never
+emitted (S2 coverage); `enter_world` did not write the seat
+entity `s.number` before `GAME_CLIENT_BEGIN`
+(`sv_client.c:958`, transcript host writes); trace result
+pad bytes left as guest residue where C copies a memset
+struct (transcript write-span segmentation); `G_CVAR_SET`
+with a NULL value set the empty string where C resets to
+the default (`cvar.c:534`; the game resets the team
+client-number cvars this way, transcript cvar counts).
+
+Harness changes audit (Ryan direction Dec 24: prove harness
+fixes are not loosening standards). No file under
+`harness/checks/`, no golden, and no `loop/` file changed
+in this slice (`git diff --name-only 972af1b -- harness/
+tools/ loop/ goldens.lock` is only `tools/build.sh`, the
+flag default). Every check script, fault count, volume,
+and golden is byte-identical to base. The three harness
+surface changes are observer/fault wiring in engine C, each
+restoring the flag-off C behavior the flip had bypassed:
+
+1. Spoil-goal fault (`73131d4`). What C did: flag-off
+   `Harness_MatchGameTrap` (sv_harness.c:282-296) calls
+   `SpoilGoal(args[1])` on every
+   `BOTLIB_AI_CHOOSE_LTG_ITEM` with a nonzero return, after
+   dispatch and before `TrapAdd`/`ObserveBot`.
+   `SpoilGoal` (:262-276) tracks the last chosen goal on
+   every call and takes the fault only when the last area
+   is set and differs, then pops/pushes. What the harness
+   did before flag-on: the observer returned the handle as
+   a verdict only when `TakeFault(FAULT_GOAL)` fired at the
+   first choose after the fault tick, and the host called
+   the adapter spoil entry once; the adapter last-goal was
+   therefore still zero, its area test failed, nothing was
+   spoiled, and the fault was already disarmed. That is
+   strictly weaker: fault volume effectively zero on
+   oa_shouse, cadence one-shot instead of per-choose.
+   New shape: the flag-on observer calls the same
+   `SpoilGoal` function, same condition, same position
+   before `TrapAdd`/`ObserveBot`, before the guest resumes.
+   Equal to flag-off by construction, not a reimplementation.
+   Evidence: before, `bot-match-maps --negative-test`
+   failed, goal fault MISSED, ledger 4,170 lines identical
+   in shape to the entity-fault run; after, goal noticed
+   at tick 455 (injected 400), 146 ticks differ in 31
+   fields, ledger 4,145 lines, and the rest of the suite
+   still catches entity fault, wrong seed/map, tamper
+   0.01/0.0001, frozen bots, and cut match. The pre-fix
+   shape is itself the weakened stand-in, and it failed.
+2. Transcript observer (`8e29176`). C recorder hooks in
+   `vm.c`/`vm_transcript.c` never fired flag-on because the
+   Rust QVM bypasses `VM_Call`; the transcript was empty
+   (enters=0) and S2 failed. New wiring feeds the same
+   recorder from Rust host/QVM boundaries through a fake
+   `vm_t` stand-in (`idt3_c_sv_transcript`): load/free,
+   before/after call, before/after trap, guest pointer and
+   mask as the recorder reads them. Same recorder code,
+   same `record.py` structure/coverage/determinism
+   assertions, same locked summary golden. Result:
+   enters=97, traps=25922, unique 93, trap write spans
+   35425, host writes 2, reentrant 28, unpredicted 0,
+   summary exact. The empty-transcript stand-in failed
+   before; nothing was relaxed to pass.
+3. Netsched observer and fault hooks (`8e29176`). C read
+   the loopback client record (`svs.clients`, `sv.time`,
+   snapshot ring, configstrings, reliable counters) in
+   `Harness_NetTick`; flag-on those fields were omitted and
+   the checker crashed on `snapNumber`. New wiring supplies
+   the same fields from the Rust seat, retained frame ring
+   (count and entity hash per slot), bulletin hash, and the
+   shim netchan incoming sequence, through the existing
+   tick observer; `check.py` and the golden are unchanged.
+   Fault hooks old/delta/reliable were dead flag-on (they
+   needed the C client record); they now rewind the shim
+   netchan (old) or return a fault verdict the host applies
+   to the seat delta basis / reliable acknowledge (delta,
+   reliable), same values C applied. Evidence: S6 passes
+   with summary golden same, misses 15 worst 35 during
+   impairment and 0 after drain as golden; negative suite
+   catches noop, clock, old (accepted regressed 23x),
+   delta (snap lag 12600ms), reliable (ack ahead/regressed),
+   and predict. Before wiring, the server half was absent,
+   which is the weakened stand-in, and it failed.
+
+Carried M3.11 divergences, disposition: net harness
+server-half fields and spoil-goal cadence fixed above;
+predict fault still applies without the loopback check
+flag-on, caught in the netsched negative suite where the
+scenario has one local client, recorded; observer setup
+lazy ledger open, final-message world gate, purity facts
+from the shim, and captured bot command caps are exercised
+by the passing corpus and did not diverge; client-redirect
+output to console instead of seat, packet external pak
+counts 0/NULL, heartbeat line cannot name the master,
+`send_queued` dropped download lines/rate corrections, and
+`Engine::fs_read` negative count are not exercised by the
+corpus scenarios and remain recorded divergences, not
+confirmed harmless beyond that. The two ignored fixtures
+got their first comparison through the corpus: S2
+game-trap-trace summary exact against the locked golden
+and the entities channel golden same. The unit fixtures
+stay ignored with sharpened blockers: the dry run cannot
+reproduce the recorder scenario inputs, and the ledger
+carries entity hashes, not a snapshot entity set; no bytes
+invented.
+
+Checks: cargo test 629 passed, 0 failed, 2 ignored;
+clippy server+runtime `--all-targets` clean after the
+netcode style fix (the G4 mirror had introduced two
+warnings); binder clippy wasm release, two pre-existing
+warnings as M3.11; fmt clean both trees; guardrails source
+ok (366 seams, 88 retired), artifact verdicts above;
+sanity full clean; review-triggers `--range 972af1b` two
+findings, both the transcript observer names mirroring the
+recorder API by design.
+
+**Next:** M3.13 deletion (old seams 56 -> 0), then
+milestone audit, then merge by Ryan. T1-T4 remain tabled.
