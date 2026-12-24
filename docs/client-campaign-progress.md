@@ -334,3 +334,56 @@ Checks run (`.venv` absent, `python3` used and recorded):
 - `git diff --check`: pass.
 
 Next: arbiter audit of M5.3, then M5.4 client-host scaffold.
+
+### M5.3 arbiter acceptance (2026-12-24)
+
+Independent audit verdict: PASS WITH PUNCH LIST. Arbiter reran
+`python3 harness/checks/remote-clients/check.py --negative-test`:
+15 legs pass, 2 known failures named, stub caught, all 11 faults
+caught. Executor fill is `dc2b576`.
+
+Punch-list disposition:
+
+- Client-redirect is model-only evidence until M6.1. No Rust producer
+  of `Redirect::Client(seat)` exists; producers are `Redirect::None`
+  and `Redirect::Packet`, with `Redirect::Client` only in binder
+  marshaling. The drive model faithfully mirrors `sv_rust.c`
+  packet-capture versus client fallthrough to console, and the
+  signature fault distinguishes seat/console/packet modeled outcomes,
+  but no product producer or shim route runs in that leg. M6.1 must
+  replace the model with the real producer/shim route or delete the
+  dead scaffolding with evidence under the gate rule. It must not turn
+  green by editing the model. Rcon request addressing is real host
+  evidence; rcon output delivery is modeled the same way and named
+  here.
+- `PakChecksums` field mismatch is explicit M6.1 acceptance scope.
+  Host download policy passes `checksums.referenced` where
+  `server::download::judge` expects pak names; binder/C fill
+  `referenced` with checksum numbers and `referenced_names` with
+  names. M6.1 fixes the policy input to `referenced_names`, updates
+  dry-run fakes that put names in `referenced`, and updates this
+  check's fake to binder-accurate fields. Until then M5.3 download
+  evidence proves refusal wording and count judgment under modeled
+  facts, not product referenced-download serving.
+- Case-volume floors are now enforced in `check.py` on the clean run:
+  clients 10, scenarios 4, datagrams 474, delivered 474, dropped 1,
+  duplicated 2, reordered 2, delayed 2, frames 73. Gate record: C
+  behavior is the M5.3 scenario family itself; old shape printed
+  volume without asserting it; new shape parses the ledger and fails
+  below floors; positive evidence is the clean negative-test run
+  above, negative evidence is a synthetic ledger with clients=9
+  failing `case volume clients=9 below floor 10`. This tightens the
+  check and changes no expectation.
+- Browser transport reference pattern, recorded for M5.4/M6: the
+  existing Generals web layer guts networking to a peer object with
+  `send`/`onMsg`/`destroy`, one negotiated DataChannel per peer opened
+  `ordered: false, maxRetransmits: 0`, drop-on-not-open UDP semantics,
+  virtual endpoint identity assigned outside the engine, pluggable
+  signaling, loopback peer behind the same interface, and bounded
+  drop-oldest inbound queues. 7.2 follows that shape without portal
+  coupling: signaling stays outside the engine, the browser adapter
+  presents opaque endpoints and datagrams, and no virtual-IP or
+  socket vocabulary enters engine/game code.
+
+Arbiter verdict: M5.3 accepted after punch-list records and volume
+floors. Next is M5.4 client-host scaffold.

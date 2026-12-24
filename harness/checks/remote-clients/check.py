@@ -6,6 +6,7 @@ M6.1 punch items, and --negative-test faults plus a do-nothing stand-in.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -38,6 +39,22 @@ REQUIRED_LEGS = [
 KNOWN_FAILURES = {
     "client-redirect": "known-failure client-redirect output-to-console-not-seat",
     "packet-external-paks": "known-failure packet-external-paks counts-zero-null",
+}
+
+# Clean-run case-volume floors. Printed volume is not enforced volume:
+# a future edit must not shrink the scenario family while keeping every
+# leg green. Raising a floor is a tightening gate change; lowering one
+# needs the same four-point record as any gate change.
+VOLUME_FLOORS = {
+    "clients": 10,
+    "scenarios": 4,
+    "datagrams": 474,
+    "delivered": 474,
+    "dropped": 1,
+    "duplicated": 2,
+    "reordered": 2,
+    "delayed": 2,
+    "frames": 73,
 }
 
 FAULTS = [
@@ -110,7 +127,7 @@ def verdict(lines: list[str]) -> tuple[set[str], dict[str, str], list[str]]:
     return passed, known, failures
 
 
-def check_clean(lines: list[str]) -> list[str]:
+def check_clean(lines: list[str], enforce_volume: bool = False) -> list[str]:
     passed, known, failures = verdict(lines)
     problems = []
     for leg in REQUIRED_LEGS:
@@ -124,6 +141,16 @@ def check_clean(lines: list[str]) -> list[str]:
         if name not in KNOWN_FAILURES:
             problems.append(f"unexpected known failure: {name}")
     problems.extend(failures)
+    if enforce_volume:
+        ledger = next((line for line in lines if line.startswith("ledger case-volume ")), None)
+        if ledger is None:
+            problems.append("case-volume ledger missing")
+        else:
+            values = {key: int(value) for key, value in re.findall(r"(\w+)=(\d+)", ledger)}
+            for key, floor in VOLUME_FLOORS.items():
+                if values.get(key, 0) < floor:
+                    problems.append(
+                        f"case volume {key}={values.get(key, 0)} below floor {floor}")
     return problems
 
 
@@ -138,7 +165,7 @@ def main() -> int:
     program = build_drive(out, environment())
 
     clean = run_drive(program, "run")
-    problems = check_clean(clean)
+    problems = check_clean(clean, enforce_volume=True)
     if problems:
         print("remote-clients: FAIL")
         for problem in problems:
