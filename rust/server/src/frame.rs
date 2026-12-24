@@ -671,6 +671,9 @@ impl Server {
             Basis::Nothing | Basis::Frame(_) => {}
         }
         self.write_voice(seat, &mut out);
+        // The wrapper `svc_EOF`, through the bitstream at the
+        // message's bit position (see `prepare_transmit`).
+        out.byte(crate::wire::svc::EOF);
         let message = if out.overflowed() {
             effects.push(console(
                 false,

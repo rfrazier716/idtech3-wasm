@@ -666,7 +666,7 @@ fn spelling(buffer: &[u8; ADDRESS_TEXT]) -> &[u8] {
 }
 
 /// The resolver `Lobby::bans` is given, over [`idt3_c_sv_spell`].
-fn spell(text: &[u8]) -> Option<Spelled> {
+pub(crate) fn spell(text: &[u8]) -> Option<Spelled> {
     let mut c_text = Vec::with_capacity(text.len() + 1);
     c_text.extend_from_slice(text);
     c_text.push(0);

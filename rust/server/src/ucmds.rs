@@ -402,6 +402,8 @@ impl Server {
             effects.push(SeatEffect::Console(line));
         }
         out.byte(svc::EOF);
+        // The wrapper's own EOF, through the bitstream.
+        out.byte(svc::EOF);
         self.seats_mut()[seat].download.name.clear();
         DownloadOpen::Refused {
             effects,
@@ -547,6 +549,8 @@ impl Server {
             data.resize(block_size as usize, 0);
             out.data(&data);
         }
+        out.byte(svc::EOF);
+        // The wrapper's own EOF, through the bitstream.
         out.byte(svc::EOF);
         let effects = alloc::vec![console(
             true,

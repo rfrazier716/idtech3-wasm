@@ -12,10 +12,12 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
 - Seams (`removed_by = "7.1 Server host"`): **56** now, 56 through
-  M3.12, **0** at M3.13. The flip (M3.11) adds 36 new crossings
-  (9 host entries, 13 engine services, 4 botlib adapter/lifecycle,
-  6 botlib callbacks, 4 harness observers; amended M3.7), each tagged 7.2, 8.2,
-  or 9; exact names in plan M3.1 and architecture.md.
+  M3.12, **0** at M3.13. The flip (M3.11) added 42 new crossings
+  (9 host entries, 15 engine services, 4 botlib adapter/lifecycle,
+  2 debug-polygon, 6 botlib callbacks, 5 harness observers, atan2),
+  each tagged 7.2, 8.2, or 9; total seams 365, 245 c-to-rust,
+  88 retired. The 15 new c-to-rust seams carry
+  `unlinked_until = "2027-01-22"` (dead-stripped flag-off).
 - Open items: **G4** same-seed determinism failure (pre-existing,
   M2 audit): needs a decision before M3.12 acceptance can pass as
   written, and before M4. P5 metering is operator tooling, open.
@@ -76,12 +78,14 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open design finding: `send_queued`'s engine ask (packet-delay
   queue ownership) is M3.4/M3.11. The `fs_write` opener finding
   closed in the M3.7 scaffold (`fs_open_write` service).
-- Next: **M3.11 flip fill [F]** (scaffold landed:
-  binder/src/server_host.rs signatures, crossings 42,
-  console sharing and shim design in the progress entry;
-  escalate verdict to Ryan; pre-flip baseline dist built
-  from the M3.10 tip 75cf209 at harness/out/pre-flip-dist
-  before wiring).
+- Next: **verdict to Ryan** (M3.11 flip fill complete:
+  flag `IDT3_RUST_SERVER` default OFF, B1 flag-off and
+  flag-on smoke menu/map/timedemo/seeded playback pass,
+  wasm baseline 2,651,896 / flag-off 2,657,833 / flag-on
+  2,844,669; baseline built from scaffold 18f8863 because
+  the M3.10 tip 75cf209 does not build, recorded in the
+  progress entry). Then M3.12 flag on and corpus [F]
+  (G4 decision needed), M3.13 deletion.
   M3.10 complete: spawn/shutdown/restart sequences
   filled, every EngineRequest exercised, real-QVM
   dry run spawn -> match -> map_restart -> map change

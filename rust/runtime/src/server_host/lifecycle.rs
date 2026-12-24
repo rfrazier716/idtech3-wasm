@@ -915,8 +915,9 @@ mod tests {
                 seen.push(name(request));
             }
         }
-        // RaiseDrop: failed map load. RaiseFatal: resume
-        // with nothing pending.
+        // RaiseFatal: a resume result that does not match
+        // the pending stage (the sequence is kept).
+        // RaiseDrop: failed map load.
         let mut host = make_host();
         let mut outcome = host.spawn(b"badmap", order(), SpawnKind::Ordered, &facts(false));
         loop {
@@ -926,11 +927,11 @@ mod tests {
                 Step::Done => panic!("spawn finished early"),
             }
         }
-        let outcome = host.resume(ResumeResult::Failed(b"bad map".to_vec()));
+        let outcome = host.resume(ResumeResult::Completed);
         if let Step::Request(request) = &outcome.step {
             seen.push(name(request));
         }
-        let outcome = host.resume(ResumeResult::Completed);
+        let outcome = host.resume(ResumeResult::Failed(b"bad map".to_vec()));
         if let Step::Request(request) = &outcome.step {
             seen.push(name(request));
         }

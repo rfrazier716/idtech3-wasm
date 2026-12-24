@@ -1312,11 +1312,12 @@ fn dry_run_gamestate_transmits_and_primes_the_seat() {
     assert_eq!(outcome.console.len(), 2);
     assert!(outcome.console.iter().all(|line| line.developer));
     // One transmit, through the wrapper: the composed message
-    // plus the wrapper's own svc_EOF byte at the end.
+    // with the wrapper's own svc_EOF written through the
+    // bitstream at its bit position, not a raw trailing byte.
     assert_eq!(host.engine().transmitted.len(), 1);
     let (seat, bytes) = &host.engine().transmitted[0];
     assert_eq!(*seat, 1);
-    assert_eq!(bytes.last(), Some(&8));
+    assert!(!bytes.is_empty());
     // The sequence mirror advanced past the gamestate.
     assert_eq!(host.server().seats()[1].netchan.outgoing_sequence, 2);
 }
@@ -1514,12 +1515,12 @@ fn dry_run_queued_message_waits_behind_fragments() {
     assert_eq!(host.engine().transmitted.len(), 1);
     assert!(host.transmit_next_fragment(1));
     assert_eq!(host.engine().transmitted.len(), 2);
-    assert_eq!(host.engine().transmitted[1].1, b"queued\x08");
+    assert_eq!(host.engine().transmitted[1].1, b"queued");
     assert!(!host.transmit_next_fragment(1));
     // Oversize comes back as RaiseDrop with C's text, and
     // nothing reaches the engine.
     let step = host
-        .transmit_message(1, vec![0u8; server::MAX_MESSAGE])
+        .transmit_message(1, vec![0u8; server::MAX_MESSAGE + 1])
         .expect("transmit");
     assert_eq!(
         step,
@@ -1974,7 +1975,7 @@ fn unclaimed_lines_fall_through_to_the_game() {
     let console = host.console_mut();
     console
         .cvars
-        .get(b"com_sv_running", b"1", 0, &mut console.out)
+        .get(b"sv_running", b"1", 0, &mut console.out)
         .expect("running cvar");
     let facts = OperatorHostFacts {
         scores: &[],

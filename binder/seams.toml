@@ -3054,6 +3054,7 @@ pointers = [
     { name = "facts", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_host_shutdown"
@@ -3066,6 +3067,7 @@ pointers = [
     { name = "facts", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_host_frame"
@@ -3078,6 +3080,7 @@ pointers = [
     { name = "external", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_host_frame_msec"
@@ -3089,6 +3092,7 @@ pointers = [
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_host_packet_event"
@@ -3103,6 +3107,7 @@ pointers = [
     { name = "external", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_host_send_queued"
@@ -3114,6 +3119,7 @@ pointers = [
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_host_game_command"
@@ -3125,6 +3131,7 @@ pointers = [
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_host_shutdown_game_progs"
@@ -3136,6 +3143,7 @@ pointers = [
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_host_resume"
@@ -3148,6 +3156,7 @@ pointers = [
     { name = "result", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_c_sv_milliseconds"
@@ -3353,6 +3362,7 @@ pointers = [
     { name = "out", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "8.2 Bots"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_bot_entity_trace"
@@ -3364,6 +3374,7 @@ pointers = [
     { name = "out", owner = "C caller's frame", lifetime = "call" },
 ]
 removed_by = "8.2 Bots"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_bot_point_contents"
@@ -3373,6 +3384,7 @@ pointers = [
     { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
 ]
 removed_by = "8.2 Bots"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_bot_in_pvs"
@@ -3382,6 +3394,7 @@ pointers = [
     { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
 ]
 removed_by = "8.2 Bots"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_bot_bsp_entity_data"
@@ -3392,6 +3405,7 @@ pointers = [
     { name = "buffer", owner = "C, adapter-static storage", lifetime = "call" },
 ]
 removed_by = "8.2 Bots"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_rs_sv_bot_model_bounds"
@@ -3401,6 +3415,7 @@ pointers = [
     { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
 ]
 removed_by = "8.2 Bots"
+unlinked_until = "2027-01-22" # M3.11: linked only under IDT3_RUST_SERVER; flag-off the C server serves and these dead-strip
 
 [[seam]]
 symbol = "idt3_c_sv_harness_tick"

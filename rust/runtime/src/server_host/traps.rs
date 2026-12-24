@@ -365,6 +365,9 @@ pub struct Dispatch<'a, E: Engine> {
     pub facts: &'a TrapFacts,
     pub console_lines: &'a mut Vec<Vec<u8>>,
     pub pending: &'a mut Option<PendingTrap>,
+    /// Whether to record dispatched traps; see the host's
+    /// `record_traps`.
+    pub record_traps: bool,
     /// Nested work queued behind the pending trap, in order
     /// (module docs). Local to one game call: a fault drops
     /// it with the call, as C's longjmp dropped the rest.
@@ -1284,16 +1287,22 @@ impl<E: Engine> Dispatch<'_, E> {
                 answer(found.numbers.len() as i32)
             }
             G_TRACE | G_TRACECAPSULE => {
-                // Mins/maxs are read at the masked address
-                // even when the game passed NULL: `VMA(0)` is
-                // the guest base, not NULL, so C reads guest
-                // offset 0 there too (sv_game.c:373).
+                // NULL mins/maxs are the origin in C
+                // (`SV_Trace`, sv_world.c:746): VMA(0) is
+                // NULL, not the guest base.
+                let bounds = |arg: i32| {
+                    if arg == 0 {
+                        Vec3([0.0; 3])
+                    } else {
+                        Vec3(guest.vec3(arg as u32))
+                    }
+                };
                 let sweep = Sweep {
                     start: Vec3(guest.vec3(trap.arg(2) as u32)),
                     end: Vec3(guest.vec3(trap.arg(5) as u32)),
                     bounds: ClipBounds {
-                        mins: Vec3(guest.vec3(trap.arg(3) as u32)),
-                        maxs: Vec3(guest.vec3(trap.arg(4) as u32)),
+                        mins: bounds(trap.arg(3)),
+                        maxs: bounds(trap.arg(4)),
                     },
                     mask: trap.arg(7),
                     capsule: trap.number == G_TRACECAPSULE,
@@ -1417,12 +1426,19 @@ impl<E: Engine> Dispatch<'_, E> {
                 }
             }
             G_REAL_TIME => {
-                // Fields written at the masked address even
-                // for a NULL argument, as `VMA` never yields
-                // NULL (see the trace arm).
+                // `Com_RealTime(NULL)` answers the seconds
+                // without writing (common.c:776); VMA(0) is
+                // NULL, and the game calls it that way for
+                // the clock alone. Writing at the guest base
+                // instead overwrites the data segment head
+                // (the cvar table in the real game), which
+                // surfaced live in M3.11 as a corrupted
+                // `Cvar_Update` pointer a few frames later.
                 let at = trap.arg(1) as u32;
-                for (i, field) in self.facts.real_time_fields.iter().enumerate() {
-                    guest.set_word(at.wrapping_add(4 * i as u32), *field);
+                if at != 0 {
+                    for (i, field) in self.facts.real_time_fields.iter().enumerate() {
+                        guest.set_word(at.wrapping_add(4 * i as u32), *field);
+                    }
                 }
                 answer(self.facts.real_time)
             }
@@ -1966,7 +1982,9 @@ fn read_usercmd(guest: &dyn GuestAccess, at: u32) -> server::UserCmd {
 
 impl<E: Engine> TrapSink for Dispatch<'_, E> {
     fn dispatch(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<TrapStep, Fault> {
-        self.traps.push(*trap);
+        if self.record_traps {
+            self.traps.push(*trap);
+        }
         let step = match classify(trap.number) {
             TrapOwner::Core => self.core(trap, guest),
             TrapOwner::Botlib => self.botlib(trap, guest),
@@ -2266,6 +2284,7 @@ mod tests {
                 facts: &self.facts,
                 console_lines: &mut self.lines,
                 pending: &mut self.pending,
+                record_traps: true,
                 queue: Vec::new(),
                 unobserved: Vec::new(),
             };
@@ -2291,6 +2310,7 @@ mod tests {
                 facts: &self.facts,
                 console_lines: &mut self.lines,
                 pending: &mut self.pending,
+                record_traps: true,
                 queue: Vec::new(),
                 unobserved: Vec::new(),
             };
@@ -2669,6 +2689,7 @@ mod tests {
             facts: &fx.facts,
             console_lines: &mut fx.lines,
             pending: &mut fx.pending,
+            record_traps: true,
             queue: Vec::new(),
             unobserved: Vec::new(),
         };

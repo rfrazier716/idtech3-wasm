@@ -269,7 +269,7 @@ pub enum EngineRequest {
 /// fact the binder settles, not a runtime gate here).
 /// Indexes 10.. are [`server::Server::operator_orders`]'
 /// names; below that, `operator_command`'s.
-pub const OPERATOR_COMMANDS: [&[u8]; 22] = [
+pub const OPERATOR_COMMANDS: [&[u8]; 29] = [
     b"heartbeat",
     b"status",
     b"serverinfo",
@@ -292,6 +292,13 @@ pub const OPERATOR_COMMANDS: [&[u8]; 22] = [
     b"devmap",
     b"spmap",
     b"spdevmap",
+    b"rehashbans",
+    b"listbans",
+    b"banaddr",
+    b"exceptaddr",
+    b"bandel",
+    b"exceptdel",
+    b"flushbans",
 ];
 
 /// The authorize server's address as the binder resolved
@@ -461,6 +468,11 @@ pub struct ServerHost<E: Engine, G: Game> {
     /// run asserts on this; the harness observer (M3.7) is the
     /// product's version of the same record.
     traps: Vec<Trap>,
+    /// Whether dispatched traps are recorded in `traps`.
+    /// Tests and dry runs read the recording; the live host
+    /// turns it off at init, as an unbounded recording OOMs
+    /// the wasm heap within a map load (M3.11 live defect).
+    record_traps: bool,
     /// When the next download round may go (`dlNextRound`,
     /// sv_main.c:1638): `send_queued` paces download rounds
     /// by `sv_dlRate` against it. The queues it paces are
@@ -542,6 +554,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             engine,
             game,
             traps: Vec::new(),
+            record_traps: true,
             dl_next_round: 0,
             command_argv: Vec::new(),
             console: crate::console::Console::new(),
@@ -595,6 +608,15 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// Traps dispatched so far, in order.
     pub fn traps(&self) -> &[Trap] {
         &self.traps
+    }
+
+    /// Turns trap recording on or off; see `record_traps`.
+    pub fn set_record_traps(&mut self, record: bool) {
+        self.record_traps = record;
+        if !record {
+            self.traps.clear();
+            self.traps.shrink_to_fit();
+        }
     }
 
     /// Installs the shared console (M3.11: the binder moves
@@ -803,6 +825,19 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         self.engine.harness_tick(&tick);
     }
 
+    /// One forced cvar write (`Cvar_Set`) on the shared
+    /// console, its printed lines joining `console` in order.
+    fn set_cvar_forced(&mut self, name: &[u8], value: &[u8], console: &mut Vec<Line>) {
+        let (cvars, out) = self.console.cvars_and_out();
+        cvars.set(name, Some(value), true, out);
+        for text in self.console.out.take() {
+            console.push(Line {
+                developer: false,
+                text,
+            });
+        }
+    }
+
     fn drain_trap_console(&mut self, console: &mut Vec<Line>) {
         for text in core::mem::take(&mut self.trap_console) {
             console.push(Line {
@@ -822,6 +857,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             engine,
             game,
             traps,
+            record_traps,
             dl_next_round: _,
             command_argv,
             console,
@@ -859,6 +895,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             facts: trap_facts,
             console_lines: trap_console,
             pending: pending_trap,
+            record_traps: *record_traps,
             queue: Vec::new(),
             unobserved: Vec::new(),
         };
@@ -1530,10 +1567,13 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         mut world: Option<&mut SnapshotWorld<'_>>,
     ) -> Result<FrameOutcome, Fault> {
         let mut console = Vec::new();
-        // Cvar corrections ride back as one command request
-        // for the shim, in C's order; the frame itself ticks
-        // with the corrected values already settled in the
-        // domain, as C ticks after writing them.
+        // Cvar corrections are `Cvar_Set` writes in C
+        // (sv_main.c:1339-1441), forced past cheat protection;
+        // routing them through a `set` command request was
+        // refused for `timescale` every frame (M3.11 live
+        // defect). They settle in the shared console here, in
+        // C's order, and the shim's settle mirrors them. Only
+        // `map_restart` still rides back as a command request.
         let mut commands: Vec<u8> = Vec::new();
         let plan = self.server.begin_frame(msec, facts);
         // A listen server's bot frame runs before the hold
@@ -1549,18 +1589,18 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             match effect {
                 FrameEffect::Seat(effect) => self.perform(alloc::vec![effect], &mut console)?,
                 FrameEffect::SetPaused(paused) => {
-                    commands.extend_from_slice(if paused {
-                        b"set sv_paused \"1\"\n"
-                    } else {
-                        b"set sv_paused \"0\"\n"
-                    });
+                    self.set_cvar_forced(
+                        b"sv_paused",
+                        if paused { b"1" } else { b"0" },
+                        &mut console,
+                    );
                 }
                 FrameEffect::CorrectFps => {
-                    commands.extend_from_slice(b"set sv_fps \"10\"\n");
+                    self.set_cvar_forced(b"sv_fps", b"10", &mut console);
                 }
                 FrameEffect::CorrectTimescale(value) => {
-                    commands
-                        .extend_from_slice(alloc::format!("set timescale {value:.6}\n").as_bytes());
+                    let text = alloc::format!("{value:.6}");
+                    self.set_cvar_forced(b"timescale", text.as_bytes(), &mut console);
                 }
                 FrameEffect::TellConfigstring { entry, seats } => {
                     if let Some(at) = listen_bot_at.take() {
@@ -1614,7 +1654,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             // order (sv_main.c:1402-1405); the shim
             // re-enters through `shutdown` after unwind.
             FrameAction::KillServer => {
-                commands.extend_from_slice(b"set sv_killserver 0\n");
+                self.set_cvar_forced(b"sv_killserver", b"0", &mut console);
                 return Ok(FrameOutcome {
                     step: Step::Request(EngineRequest::Shutdown(b"Server was killed".to_vec())),
                     console,
@@ -1654,10 +1694,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             self.server.release_zombie(*seat);
         }
         if finish.sends.correct_max_rate {
-            commands.extend_from_slice(b"set sv_MaxRate \"1000\"\n");
+            self.set_cvar_forced(b"sv_MaxRate", b"1000", &mut console);
         }
         if finish.sends.correct_min_rate {
-            commands.extend_from_slice(b"set sv_minRate \"1000\"\n");
+            self.set_cvar_forced(b"sv_minRate", b"1000", &mut console);
         }
         for turn in &finish.sends.turns {
             if !turn.send
@@ -2837,8 +2877,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             )));
         }
         let mut console = Vec::new();
-        let running = self.console.cvars.integer(b"com_sv_running") != 0;
-        let map_name = self.console.cvars.string(b"sv_mapname").to_vec();
+        let running = self.console.cvars.integer(b"sv_running") != 0;
+        let map_name = self.console.cvars.string(b"mapname").to_vec();
         let seat_limit = self.console.cvars.integer(b"sv_maxclients").max(0) as usize;
         let serverinfo =
             self.console
@@ -2865,6 +2905,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             serverinfo: &serverinfo,
             systeminfo: &systeminfo,
         };
+        if op >= 22 {
+            return self.ban_command(op, facts, running, seat_limit, console);
+        }
         if op >= 10 {
             return self.operator_orders(op, facts, &domain_facts, console);
         }
@@ -2899,6 +2942,108 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
         }
         Ok(OperatorHostOutcome { step, console })
+    }
+
+    /// Runs a ban operator command (index 22.. in
+    /// [`OPERATOR_COMMANDS`]) through `Lobby::bans`, then
+    /// performs its file request through the engine FS
+    /// services: read `<game dir>/<sv_banFile>` into
+    /// `read_bans` when it opens, or write the text over it
+    /// (`SV_BanOrder`, sv_ccmds.c). Address arguments resolve
+    /// through the engine's spell service (the existing
+    /// `idt3_c_sv_spell` seam).
+    fn ban_command(
+        &mut self,
+        op: usize,
+        facts: &OperatorHostFacts<'_>,
+        running: bool,
+        seat_limit: usize,
+        mut console: Vec<Line>,
+    ) -> Result<OperatorHostOutcome, Fault> {
+        use server::lobby::{BanFacts, BanFile, BanOrder, BanSeat};
+        let order = match OPERATOR_COMMANDS[op] {
+            b"rehashbans" => BanOrder::Rehash,
+            b"listbans" => BanOrder::List,
+            b"banaddr" => BanOrder::Add { exception: false },
+            b"exceptaddr" => BanOrder::Add { exception: true },
+            b"bandel" => BanOrder::Delete { exception: false },
+            b"exceptdel" => BanOrder::Delete { exception: true },
+            _ => BanOrder::Flush,
+        };
+        let argv: Vec<Vec<u8>> = (0..self.console.tokens.count())
+            .map(|i| self.console.tokens.arg(i).to_vec())
+            .collect();
+        let argv_refs: Vec<&[u8]> = argv.iter().map(Vec::as_slice).collect();
+        let seats: Vec<BanSeat<'_>> = self
+            .server
+            .seats()
+            .iter()
+            .enumerate()
+            .take(seat_limit)
+            .map(|(index, slot)| {
+                let (family, bytes) = match slot.occupant {
+                    SeatOccupant::Client(peer) => {
+                        let family = match peer.kind {
+                            2 => server::Family::Loopback,
+                            4 => server::Family::V4,
+                            5 => server::Family::V6,
+                            _ => server::Family::Other,
+                        };
+                        (family, peer.address)
+                    }
+                    _ => (server::Family::Other, [0; 16]),
+                };
+                BanSeat {
+                    in_use: slot.state != SeatState::Free,
+                    address: server::Address { family, bytes },
+                    text: facts.addresses.get(index).copied().unwrap_or(&[]),
+                }
+            })
+            .collect();
+        let ban_file = self.console.cvars.string(b"sv_banFile").to_vec();
+        let ban_facts = BanFacts {
+            running,
+            ban_file: !ban_file.is_empty(),
+            seats: &seats,
+        };
+        let mut resolve = |text: &[u8]| self.engine.spell(text);
+        let outcome = self
+            .server
+            .lobby_mut()
+            .bans(order, &argv_refs, &ban_facts, &mut resolve);
+        console.extend(outcome.console);
+        if let Some(file) = outcome.file {
+            let game = self.console.cvars.string(b"fs_game").to_vec();
+            let mut path = if game.is_empty() {
+                b"baseoa".to_vec()
+            } else {
+                game
+            };
+            path.push(b'/');
+            path.extend_from_slice(&ban_file);
+            match file {
+                BanFile::Read => {
+                    if let Some((handle, len)) = self.engine.fs_open_read(&path) {
+                        let mut bytes = alloc::vec![0u8; len];
+                        let read = self.engine.fs_read(handle, &mut bytes);
+                        bytes.truncate(read);
+                        self.engine.fs_close(handle);
+                        let mut resolve = |text: &[u8]| self.engine.spell(text);
+                        self.server.lobby_mut().read_bans(&bytes, &mut resolve);
+                    }
+                }
+                BanFile::Write(text) => {
+                    if let Some(handle) = self.engine.fs_open_write(&path, FsWriteMode::Write) {
+                        self.engine.fs_write(handle, &text);
+                        self.engine.fs_close(handle);
+                    }
+                }
+            }
+        }
+        Ok(OperatorHostOutcome {
+            step: Step::Done,
+            console,
+        })
     }
 
     /// Runs an M3.9b operator command (index 10.. in
@@ -3157,7 +3302,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 console,
             }),
             ConsoleOutcome::Unclaimed => {
-                if self.console.cvars.integer(b"com_sv_running") != 0 {
+                if self.console.cvars.integer(b"sv_running") != 0 {
                     self.game_command(line)?;
                     self.drain_trap_console(&mut console);
                 }
@@ -3214,14 +3359,6 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         self.console
             .cvars
             .set(name, Some(value), true, &mut self.console.out);
-        if name == b"sv_running" {
-            // `com_sv_running` is the same cvar under
-            // its C variable name (common.c); the host
-            // console holds both spellings settled.
-            self.console
-                .cvars
-                .set(b"com_sv_running", Some(value), true, &mut self.console.out);
-        }
         self.drain_console_out(console);
         self.pending_commands.extend_from_slice(b"set ");
         self.pending_commands.extend_from_slice(name);
@@ -3582,12 +3719,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     pub fn resume(&mut self, result: ResumeResult) -> LifecycleOutcome {
         let mut console = Vec::new();
         let Some(pending) = self.pending_sequence.clone() else {
-            return Self::raise_outcome(
-                Fault::Fatal(alloc::string::String::from(
-                    "SV_Resume: no lifecycle sequence in progress",
-                )),
+            // A standalone request completed (init's
+            // `rehashbans` RunCommand): nothing was pending.
+            return LifecycleOutcome {
+                step: Step::Done,
                 console,
-            );
+            };
         };
         let facts = self.lifecycle_facts();
         match pending {
@@ -4008,7 +4145,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             rate: server::RateFacts {
                 max_rate: self.cvar_int(b"sv_maxRate"),
                 min_rate: self.cvar_int(b"sv_minRate"),
-                timescale: self.console.cvars.value(b"com_timescale"),
+                timescale: self.console.cvars.value(b"timescale"),
                 lan_force_rate: self.cvar_int(b"sv_lanForceRate") != 0,
             },
             lan,
@@ -4053,7 +4190,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let lan = self.seat_lan();
         let gamename = self.cvar_text(b"com_gamename");
         let hostname = self.cvar_text(b"sv_hostname");
-        let mapname = self.cvar_text(b"sv_mapname");
+        let mapname = self.cvar_text(b"mapname");
         let voice = self.cvar_text(b"sv_voipProtocol");
         let game_dir = self.cvar_text(b"fs_game");
         let rcon_password = self.cvar_text(b"rconPassword");

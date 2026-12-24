@@ -797,6 +797,12 @@ impl Engine for CEngine {
     fn bot_debug_polygon_delete(&mut self, id: i32) {
         unsafe { idt3_c_bot_debug_polygon_delete(id) }
     }
+    fn spell(&mut self, text: &[u8]) -> Option<server::lobby::Spelled> {
+        // The one declaration of the seam lives in
+        // `lobby.rs`; a second extern block here redeclared
+        // it with a distinct local struct type.
+        crate::lobby::spell(text)
+    }
     fn classify(&mut self, peer: &Peer) -> (Vec<u8>, bool, bool) {
         let peer = CPeer::of(peer);
         let mut text = [0u8; 128];
@@ -1189,6 +1195,9 @@ pub unsafe extern "C" fn idt3_rs_sv_host_init(
     if e.host_mut().is_none() {
         let console = e.take_console();
         let mut host = ServerHost::new(CEngine, QvmGame::empty());
+        // The live host does not record traps; the recording
+        // is a dry-run/test surface and grows without bound.
+        host.set_record_traps(false);
         host.set_console(console);
         e.install_host(Box::new(Host {
             host,
@@ -1373,7 +1382,16 @@ pub unsafe extern "C" fn idt3_rs_sv_host_send_queued(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_SEND_QUEUED);
     let e = unsafe { &mut *e };
     let Some(host) = host_of(e) else {
-        return no_host(out);
+        // Before SV_Init this entry is inert: C read zeroed
+        // state and answered 0 (the console fallback reaches
+        // game_command during config exec).
+        let answer = CAnswer {
+            step: STEP_VALUE,
+            value: 0,
+            ..CAnswer::default()
+        };
+        unsafe { *out = answer };
+        return STEP_VALUE;
     };
     let (step, value) = match host.host.send_queued_entry() {
         Ok(time_val) => (Step::Done, Some(time_val)),
@@ -1397,7 +1415,16 @@ pub unsafe extern "C" fn idt3_rs_sv_host_game_command(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_GAME_COMMAND);
     let e = unsafe { &mut *e };
     let Some(host) = host_of(e) else {
-        return no_host(out);
+        // Before SV_Init this entry is inert: C read zeroed
+        // state and answered 0 (the console fallback reaches
+        // game_command during config exec).
+        let answer = CAnswer {
+            step: STEP_VALUE,
+            value: 0,
+            ..CAnswer::default()
+        };
+        unsafe { *out = answer };
+        return STEP_VALUE;
     };
     let (step, value) = match host.host.game_command_entry() {
         Ok(claimed) => (Step::Done, Some(i32::from(claimed))),
@@ -1418,7 +1445,9 @@ pub unsafe extern "C" fn idt3_rs_sv_host_shutdown_game_progs(e: *mut ConsoleEngi
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_HOST_SHUTDOWN_GAME_PROGS);
     let e = unsafe { &mut *e };
     let Some(host) = host_of(e) else {
-        return no_host(out);
+        let answer = CAnswer::default();
+        unsafe { *out = answer };
+        return STEP_DONE;
     };
     let outcome = host.host.shutdown_game_progs();
     let step = fill_answer(host, out, outcome.step, lines_of(outcome.console), None);

@@ -574,7 +574,12 @@ impl Cvars {
         let handle = usize::try_from(copy.handle)
             .ok()
             .filter(|&h| h < self.slots.len())
-            .ok_or_else(|| Fault::Drop(String::from("Cvar_Update: handle out of range")))?;
+            .ok_or_else(|| {
+                Fault::Drop(alloc::format!(
+                    "Cvar_Update: handle {} out of range",
+                    copy.handle
+                ))
+            })?;
         let Some(cvar) = self.slot(handle) else {
             return Ok(false); // cleared by a cvar_restart
         };

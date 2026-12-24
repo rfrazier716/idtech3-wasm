@@ -4670,3 +4670,181 @@ clean, 10 of 10. Entry/callback functions keep the Rust ABI
 until the fill exports them (M2.3 scaffold precedent:
 gen-rewrite-stats fails on extern-C idt3_rs_* without a seams
 entry, and seams entries land with the symbols).
+
+### M3.11 fill: the flip behind `IDT3_RUST_SERVER` (2026-12-24)
+
+Commits: `4fb25d2` binder host entries and entry wrappers,
+`bb89636` shim/CMake/seams, and this commit (B1 evidence,
+live defects, docs). Flag defaults OFF; both servers link
+behind it (plan D6). Verdict escalates to Ryan; M3.12 not
+started. Commit 1 alone does not link the product (binder
+imports the `idt3_c_*` services commit 2 defines); the split
+was the brief's.
+
+Baseline deviation: the scaffold said build the pre-flip
+dist from the M3.10 tip `75cf209`. That tree does not build
+(the M3.9a binder non-exhaustive `Outcome::Operator` match,
+exit 101). The baseline was built from the scaffold
+`18f8863` instead, whose diff from `75cf209` is the binder
+arm repair, the scaffold signatures, and docs, so product
+behavior is the M3.10 tip's. Baseline wasm
+`dist/ioquake3.wasm` = 2,651,896 bytes, copied to
+`harness/out/pre-flip-dist/` (harness.pk3 symlinked).
+
+Sizes: baseline 2,651,896; flag-off 2,657,833 (+5,937, shim
+services + adapter + observers linked); flag-on 2,844,669
+(+186,836 over flag-off, both servers linked; 94,669 over
+the 2,750,000 budget, recorded only per the 2026-12-23
+direction). JS 228,353 both builds; host imports 445.
+
+B1 evidence (2026-12-24, all under `timeout`):
+
+- Flag off: `./tools/build.sh` ok; artifact guardrails ok
+  (245 exported, 120 imported, 88 retired, 20 unlinked
+  within expiry, size ok); `.venv/bin/python
+  harness/smoke.py` menu pass (62,526 bytes, non-black
+  0.039); `--map aggressor --wait-frames 1200` pass
+  (94,701 bytes, non-black 0.820). No behavior change
+  against the baseline beyond the linked shim services.
+- Flag on: `IDT3_RUST_SERVER=1 ./tools/build.sh` ok;
+  menu pass (62,635, 0.039); `--map aggressor
+  --wait-frames 1200` pass (94,861, 0.821); `--timedemo
+  --wait-frames 600` pass (113,141, 0.754);
+  `--seeded-playback --seed 1337 --samples 20` pass
+  (screenshot diffs 0.000). Artifact guardrails flag-on
+  fail by design of the flip and are recorded, not
+  masked: size 94,669 over budget, and 61 seams not
+  linked (the 56 old `7.1 Server host` seams plus
+  `idt3_rs_msg_read_command`, `idt3_rs_cm_model_bounds`,
+  `idt3_rs_cm_adjust_area_portal`,
+  `idt3_rs_cm_areas_connected`, `idt3_rs_cmd_sanitize`)
+  because their C server callers are gone under the flag.
+  No `unlinked_until` was added to those 61: that would
+  mask flag-off regressions where they are linked. The
+  15 new c-to-rust seams (9 host entries, 6 bot
+  callbacks) carry `unlinked_until = "2027-01-22"` because
+  they are dead-stripped flag-off and linked flag-on.
+  The old seams delete at M3.13.
+
+Seams: 323 -> 365 total (42 new crossings as audited),
+56 old `7.1 Server host` remain until M3.13, 245
+c-to-rust, 88 retired. Guardrails source ok.
+
+Scaffold amendments during fill: operator dispatch rides
+resume kind 6 with a pending-op slot in the binder console
+(console outcome code 4; no new crossing);
+`CLifecycleFacts` gained `standalone`; debug-polygon import
+arg order corrected to the adapter's `(color, numPoints,
+points)`; `GuestAccess::data()` added for harness observer
+guest reads; collision `Space` duplicate-parsed from the
+BSP at CmLoadMap resume (`Space` is not `Clone`, same bytes,
+deterministic); console sharing needed a split accessor
+(`Console::cvars_and_out`); `send_queued`/`game_command`/
+`shutdown_game_progs` answer inertly before `SV_Init`
+(console fallback reaches them first); the ban operator
+family (rehashbans, listbans, banaddr, exceptaddr, bandel,
+exceptdel, flushbans) was missing from the operator table
+and landed over `Lobby::bans` with an `Engine::spell`
+service over the existing `idt3_c_sv_spell` seam; resume
+with no pending sequence answers Done (init's standalone
+`rehashbans` request); adapter setup latches `bot_enable`
+from the cvar (sv_game.c:943); `BotDrawDebugPolygons`
+moved to the adapter under the flag (its bot_debug
+reachability Test arm, which read seat 0 from `svs`, was
+not carried).
+
+Live defects found by flag-on smoke and fixed, each with
+its scenario:
+
+1. Wrapper EOF appended as a raw byte past the bitstream
+   bit position (snapshot, gamestate, download
+   refuse/block producers); C writes it through
+   `MSG_WriteByte` (sv_net_chan.c:259). Client read 208
+   instead of svc_EOF: illegible server message on the
+   first snapshot. Producers now append through
+   `Outgoing::byte`; `prepare_transmit` documents the
+   contract.
+2. Botlib adapter `VMA(0)` yielded the guest base instead
+   of NULL; `BOTLIB_UPDATENTITY` passes NULL settings for
+   unused entities and botlib branches on it
+   (be_aas_entity.c:77). VMA now yields NULL for 0, as
+   `VM_ArgPtr` does (vm.c:772).
+3. Trap recording unbounded in the live host: bot frames
+   dispatch thousands of traps, OOMing the wasm heap
+   within a map load. `record_traps` flag, off in the
+   binder host; dry runs keep recording.
+4. Frame cvar corrections rode back as `set ...` command
+   text; `set` honors cheat protection, so the timescale
+   correction was refused every frame. Corrections now
+   set directly, forced, as C's `Cvar_Set` does
+   (sv_main.c:1339-1441); only `map_restart 0` still
+   rides back as a command.
+5. Cvar names read by C variable name instead of cvar
+   name: `com_timescale` for `timescale` (pace floored,
+   timescale corrected to 0.02, client frames 50x slow),
+   `sv_mapname` for `mapname`, `com_sv_running` for
+   `sv_running` (with a mirror hack, removed). The
+   `Cvar_Update` fault message now carries the handle.
+6. `G_REAL_TIME` with a NULL qtime wrote the fields at
+   the guest base, overwriting the data segment head
+   (the game's cvar table sits at guest offset 4); a few
+   frames later `G_UpdateCvars` read a corrupted vmCvar
+   pointer and `Cvar_Update` faulted on a garbage handle.
+   This was the long hunt: the handle values varied per
+   run because the qtime fields are clock values.
+   `Com_RealTime(NULL)` answers seconds without writing
+   (common.c:776). Same class fixed in the trace arm:
+   NULL mins/maxs are the origin (sv_world.c:746), not
+   guest offset 0 reads.
+7. Shim `netchan_process` copied the packet from the
+   buffer head, handing the host the sequence/qport words
+   as the message head; the client connected but its
+   first packet never judged as a dropped gamestate, so
+   no gamestate was sent. Copy now starts at
+   `msg.readcount` (net_chan.c:232).
+8. Shim frame external held both info-string pointers
+   from `Cvar_InfoString`'s one static buffer, so
+   serverinfo aliased the systeminfo text and the client
+   loaded `maps/.bsp`. Both strings are copied out;
+   systeminfo uses `Cvar_InfoString_Big` as C does
+   (sv_main.c:1495).
+
+Scratch-test hang, recorded per arbiter note: a temporary
+`decode_tmp` test looped forever at 99% CPU and was killed
+orphaned. Cause was the scratch harness, not the decoder:
+the entity-read loop's only exit was a bit-position bound,
+and on an exhausted reader the bit position stopped
+advancing while the loop kept reading entity number 0.
+Further test invocations in this slice ran under
+`timeout`.
+
+Divergences carried, unchanged from the scaffold list
+plus fill findings: client-redirect RunCommand output
+prints to console instead of the seat; packet external
+supplies game/mission pak counts as 0/NULL; spoil-goal
+order/disarm cadence; net harness server-half ledger
+fields zero flag-on; predict fault without the loopback
+check; observer setup no-op with lazy ledger open;
+heartbeat line cannot name the master; `send_queued`
+dropped download lines/rate corrections; final-message
+snapshot only when the world is located; `FS_FileIsInPAK`
+purity facts from the shim; captured bot commands capped
+64x1024; the two ignored fixtures
+(`first_thousand_traps_match_c_recording`,
+`snapshot_entity_set_matches_c_ledger_sample`) first
+compared at M3.12 corpus. `Engine::fs_read` cannot report
+a negative count.
+
+Checks: cargo test 627 passed, 0 failed, 2 ignored;
+clippy server+runtime `--all-targets` clean; binder
+check/clippy `--release --target wasm32-unknown-emscripten`
+clean apart from two pre-existing warnings (stats
+SEAM_COUNT, one collapsible-if); fmt clean both trees;
+guardrails source ok (365 seams, 88 retired); sanity full
+clean; review-triggers `--range bb89636` two findings,
+both explained (the `idt3_c_sv_spell` seam name by design;
+`set_cvar_forced`'s console-lines out parameter).
+
+**Next:** verdict to Ryan. M3.12 flag on and corpus (G4
+determinism decision needed before acceptance as written),
+M3.13 deletion (old seams 56 -> 0).

@@ -674,7 +674,12 @@ impl Server {
         mut message: Vec<u8>,
         now_ms: i32,
     ) -> TransmitStep {
-        message.push(svc::EOF as u8);
+        // The wrapper `svc_EOF` is already in `message`,
+        // written through the composing bitstream by the
+        // producer (`MSG_WriteByte` in `SV_Netchan_Transmit`,
+        // sv_net_chan.c:259): a raw byte appended here would
+        // sit past the bit position and read back as garbage
+        // (M3.11 live defect: snapshot EOF read as 208).
         if message.len() > MAX_MESSAGE {
             return TransmitStep::Oversize {
                 length: message.len(),
@@ -926,6 +931,8 @@ impl Server {
         out.byte(svc::EOF);
         out.long(seat as i32);
         out.long(checksum_feed);
+        // The wrapper's own EOF, through the bitstream.
+        out.byte(svc::EOF);
         Gamestate {
             message: out.bytes().to_vec(),
             effects,
@@ -1664,20 +1671,20 @@ mod wire_tests {
             server.prepare_transmit(1, b"second".to_vec(), 0),
             TransmitStep::Queued
         );
-        // Fragments first, then the queue oldest first, each
-        // with its svc_EOF appended.
+        // Fragments first, then the queue oldest first, as
+        // composed (the wrapper EOF is the producer's).
         assert_eq!(server.next_transmit(1, 0), NextTransmit::Fragment);
         server.note_fragment_sent(1, false, 0, 0);
         assert_eq!(
             server.next_transmit(1, 0),
             NextTransmit::Send {
-                bytes: b"first\x08".to_vec()
+                bytes: b"first".to_vec()
             }
         );
         assert_eq!(
             server.next_transmit(1, 0),
             NextTransmit::Send {
-                bytes: b"second\x08".to_vec()
+                bytes: b"second".to_vec()
             }
         );
         assert_eq!(server.next_transmit(1, 0), NextTransmit::Idle);
@@ -1707,7 +1714,6 @@ mod wire_tests {
         // Encoded against the snapshot, at the sequence the
         // fragment finish left (2: setup 1, advanced once).
         let mut expected = message;
-        expected.push(svc::EOF as u8);
         let mut netchan = SeatNetchan::new();
         netchan.outgoing_sequence = 2;
         netchan.encode(0x1a2b3c4d, b"first command", &mut expected);
@@ -1717,18 +1723,18 @@ mod wire_tests {
     #[test]
     fn oversize_message_is_refused_before_transmit() {
         let mut server = seat_server(false);
-        // MAX_MESSAGE bytes plus the appended svc_EOF is one
-        // past what Netchan_Transmit carries.
+        // One past MAX_MESSAGE is more than Netchan_Transmit
+        // carries.
         assert_eq!(
-            server.prepare_transmit(1, vec![0u8; MAX_MESSAGE], 0),
+            server.prepare_transmit(1, vec![0u8; MAX_MESSAGE + 1], 0),
             TransmitStep::Oversize {
                 length: MAX_MESSAGE + 1
             }
         );
         assert!(server.seats()[1].netchan.queue.is_empty());
         assert_eq!(server.seats()[1].netchan.outgoing_sequence, 1);
-        // One byte less fits exactly, EOF included.
-        match server.prepare_transmit(1, vec![0u8; MAX_MESSAGE - 1], 0) {
+        // Exactly MAX_MESSAGE fits.
+        match server.prepare_transmit(1, vec![0u8; MAX_MESSAGE], 0) {
             TransmitStep::Send { bytes } => assert_eq!(bytes.len(), MAX_MESSAGE),
             other => panic!("fits: {other:?}"),
         }

@@ -133,10 +133,20 @@ int idt3_c_sv_netchan_process( int seat, const unsigned char *packet,
 	if ( !Netchan_Process( &sv_netchans[seat], &msg ) ) {
 		return -1;
 	}
+	/* The payload starts at readcount, past the channel
+	 * header Netchan_Process consumed (net_chan.c:232);
+	 * copying from the buffer head instead hands the host
+	 * the sequence/qport words as the message head, which
+	 * surfaced live in M3.11 as a client that connected
+	 * but never received its gamestate. */
+	if ( msg.readcount < 0 || msg.readcount > msg.cursize ) {
+		return -1;
+	}
+	msg.cursize -= msg.readcount;
 	if ( msg.cursize > capacity ) {
 		msg.cursize = capacity;
 	}
-	Com_Memcpy( message, buffer, msg.cursize );
+	Com_Memcpy( message, buffer + msg.readcount, msg.cursize );
 	return msg.cursize;
 }
 
@@ -728,11 +738,24 @@ void SV_Frame( int msec ) {
 		&& !Q_stricmp( com_gamename->string, LEGACY_MASTER_GAMENAME )
 		? LEGACY_HEARTBEAT_FOR_MASTER : HEARTBEAT_FOR_MASTER;
 	modified = *Cvar_ModifiedFlags();
+	/* Both strings are copied out before the next call:
+	 * Cvar_InfoString answers from one static buffer, so
+	 * holding both pointers would alias the second string
+	 * over the first (C's SV_Frame settles each into its
+	 * configstring before building the next, and uses the
+	 * big buffer for systeminfo, sv_main.c:1495). */
 	if ( modified & CVAR_SERVERINFO ) {
-		external.serverinfo = Cvar_InfoString( CVAR_SERVERINFO );
+		static char serverinfo[MAX_INFO_STRING];
+		Q_strncpyz( serverinfo, Cvar_InfoString( CVAR_SERVERINFO ),
+			sizeof( serverinfo ) );
+		external.serverinfo = serverinfo;
 	}
 	if ( modified & CVAR_SYSTEMINFO ) {
-		external.systeminfo = Cvar_InfoString( CVAR_SYSTEMINFO );
+		static char systeminfo[BIG_INFO_STRING];
+		Q_strncpyz( systeminfo,
+			Cvar_InfoString_Big( CVAR_SYSTEMINFO ),
+			sizeof( systeminfo ) );
+		external.systeminfo = systeminfo;
 	}
 	idt3_rs_sv_host_frame( idt3_c_console_engine(), msec,
 		&external, &answer );

@@ -313,6 +313,13 @@ pub trait Engine {
     /// Pure formatting/classification, cannot raise.
     /// Default is the dry-run fakes' empty answer; the
     /// binder overrides it.
+    /// `NET_StringToAdr` then `NET_AdrToString` for a ban
+    /// command's address argument (the existing
+    /// `idt3_c_sv_spell` seam; M3.11 wiring). `None` when
+    /// the text does not read.
+    fn spell(&mut self, _text: &[u8]) -> Option<server::lobby::Spelled> {
+        None
+    }
     fn classify(&mut self, _peer: &server::Peer) -> (Vec<u8>, bool, bool) {
         (Vec::new(), false, false)
     }

@@ -390,6 +390,9 @@ void idt3_c_bot_init( void ) {
 }
 
 static int BotSetupInner( void ) {
+	/* sv_game.c:943 latched bot_enable from the cvar at
+	 * the setup trap; the host facts carry the same read. */
+	bot_enable = Cvar_VariableIntegerValue( "bot_enable" );
 	if ( !bot_enable ) {
 		return 0;
 	}
@@ -484,7 +487,11 @@ const idt3_bot_answer_t *idt3_c_bot_trap( void *world, const int *args,
 	unsigned char *guest, unsigned int mask ) {
 #undef VMA
 #undef VMF
-#define VMA(x) ( (void *)( guest + ( (unsigned int)args[x] & mask ) ) )
+/* VMA(0) is NULL (VM_ArgPtr, vm.c:772): a null guest
+   pointer must reach botlib as NULL, not as the guest base,
+   or BotLibUpdateEntity reads/writes entity settings over
+   the data segment start (M3.11 live defect). */
+#define VMA(x) ( args[x] ? (void *)( guest + 	( (unsigned int)args[x] & mask ) ) : NULL )
 #define VMF(x) ( *(float *)&args[x] )
 
 	AnswerReset( world );
@@ -854,3 +861,30 @@ const idt3_bot_answer_t *idt3_c_bot_trap( void *world, const int *args,
 #undef VMA
 #undef VMF
 }
+
+#ifdef IDT3_RUST_SERVER
+/*
+ * BotDrawDebugPolygons (sv_bot.c:96, moved here under the
+ * flag): draw the debug polygons botlib created. The
+ * bot_debug reachability Test arm read seat 0 from svs and
+ * is not carried; recorded divergence.
+ */
+void BotDrawDebugPolygons( void (*drawPoly)( int color, int numPoints,
+	float *points ), int value ) {
+	int i;
+
+	(void)value;
+	if ( !debugpolygons ) {
+		return;
+	}
+	for ( i = 0; i < bot_maxdebugpolys; i++ ) {
+		bot_debugpoly_t *poly = &debugpolygons[i];
+
+		if ( !poly->inuse ) {
+			continue;
+		}
+		drawPoly( poly->color, poly->numPoints,
+			(float *)poly->points );
+	}
+}
+#endif
