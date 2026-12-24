@@ -849,10 +849,15 @@ intptr_t QDECL VM_Call( vm_t *vm, int callnum, ... )
 	// if we have a dll loaded, call it directly
 	if ( vm->entryPoint ) {
 		//rcg010207 -  see dissertation at top of VM_DllSyscall() in this file.
-		int args[MAX_VMMAIN_ARGS-1];
+		int args[MAX_VMMAIN_ARGS-1] = { 0 };
 		va_list ap;
+		// idtech3-wasm: callers pass only the export's own arguments, so
+		// reading all MAX_VMMAIN_ARGS-1 varargs reads host stack garbage
+		// (G4: real-time values leaked into the guest stack this way).
+		int arity = VM_Transcript_ExportArity( vm, callnum );
+
 		va_start(ap, callnum);
-		for (i = 0; i < ARRAY_LEN(args); i++) {
+		for (i = 0; i < arity && i < ARRAY_LEN(args); i++) {
 			args[i] = va_arg(ap, int);
 		}
 		va_end(ap);
@@ -874,19 +879,22 @@ intptr_t QDECL VM_Call( vm_t *vm, int callnum, ... )
 			int args[MAX_VMMAIN_ARGS-1];
 		} a;
 		va_list ap;
+		// idtech3-wasm: callers pass only the export's own arguments, so
+		// reading all MAX_VMMAIN_ARGS-1 varargs reads host stack garbage
+		// and the interpreter writes it into the guest stack (G4: the
+		// unused slots held real-time values, so same-seed guest memory
+		// differed run to run). Read the export's arity, zero the rest.
+		int arity = VM_Transcript_ExportArity( vm, callnum );
 
 		a.callnum = callnum;
+		Com_Memset( a.args, 0, sizeof( a.args ) );
 		va_start(ap, callnum);
-		for (i = 0; i < ARRAY_LEN(a.args); i++) {
+		for (i = 0; i < arity && i < ARRAY_LEN(a.args); i++) {
 			a.args[i] = va_arg(ap, int);
 		}
 		va_end(ap);
 		// idtech3-wasm: trap transcript enter/between-calls hook
 		if ( vmTranscriptActive ) {
-			int arity = VM_Transcript_ExportArity( vm, callnum );
-			for ( i = arity; i < (int)ARRAY_LEN( a.args ); i++ ) {
-				a.args[i] = 0;
-			}
 			VM_Transcript_BeforeCall( vm, callnum, a.args, arity );
 		}
 #ifdef HAVE_VM_COMPILED
