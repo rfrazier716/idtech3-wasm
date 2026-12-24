@@ -9,11 +9,12 @@
 //! and cgame prediction all see the same command a human would have
 //! produced.
 //!
-//! Slice 1a is inert on purpose: an active, living player holds the
-//! current view angles and asks for no movement, which proves the
-//! injection seam before steering behavior fills it. A dead player
-//! asks to respawn. Steering, combat, and navigation arrive in later
-//! slices behind this same interface.
+//! Slice 1b steers toward visible goals, fights visible enemies,
+//! and roams when neither is available. It has no map knowledge
+//! beyond the [`World`] sweeps and visibility answers for the
+//! current frame: no AAS routing yet (slice 3), no entity-lump
+//! goals, and no memory of entities the snapshot stopped showing
+//! except a brief last-seen pursuit and goal blacklist.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -53,6 +54,67 @@ pub mod buttons {
     pub const ATTACK: i32 = 1;
     /// Walking; cannot be inferred from a small move value alone.
     pub const WALKING: i32 = 16;
+}
+
+/// Entity types from the snapshot (`entityState_t.eType`).
+pub mod entity_type {
+    pub const GENERAL: i32 = 0;
+    pub const PLAYER: i32 = 1;
+    pub const ITEM: i32 = 2;
+    pub const MISSILE: i32 = 3;
+    pub const MOVER: i32 = 4;
+}
+
+/// Entity flag bits the decision code reads.
+pub mod entity_flags {
+    pub const DEAD: i32 = 0x0000_0001;
+    pub const TELEPORT_BIT: i32 = 0x0000_0004;
+    pub const NO_DRAW: i32 = 0x0000_0080;
+}
+
+/// Weapon numbers (`weapon_t`). Zero is no weapon, as a dead
+/// player's snapshot reports.
+pub mod weapon {
+    pub const NONE: i32 = 0;
+    pub const GAUNTLET: i32 = 1;
+    pub const MACHINEGUN: i32 = 2;
+    pub const SHOTGUN: i32 = 3;
+    pub const GRENADE_LAUNCHER: i32 = 4;
+    pub const ROCKET_LAUNCHER: i32 = 5;
+    pub const LIGHTNING: i32 = 6;
+    pub const RAILGUN: i32 = 7;
+    pub const PLASMAGUN: i32 = 8;
+    pub const BFG: i32 = 9;
+    pub const GRAPPLING_HOOK: i32 = 10;
+    pub const NAILGUN: i32 = 11;
+    pub const PROX_LAUNCHER: i32 = 12;
+    pub const CHAINGUN: i32 = 13;
+}
+
+/// Contents masks for sweeps, as client prediction and shot traces
+/// compose them (`MASK_PLAYERSOLID`, `MASK_SHOT`).
+pub mod contents {
+    pub const SOLID: i32 = 1;
+    pub const PLAYER_CLIP: i32 = 0x0001_0000;
+    pub const BODY: i32 = 0x0200_0000;
+    pub const CORPSE: i32 = 0x0400_0000;
+    pub const PLAYER_SOLID: i32 = SOLID | PLAYER_CLIP | BODY;
+    pub const SHOT: i32 = SOLID | BODY | CORPSE;
+}
+
+/// Harness fault injection, set by the host from
+/// `harness_cbot_fault`. Faults exist so the check can prove each
+/// assertion notices its own failure mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fault {
+    #[default]
+    None,
+    /// Decide normally but emit no movement: distance and places
+    /// assertions must fail.
+    Still,
+    /// Move and aim but never fire or switch weapon: the shots
+    /// assertion must fail.
+    Blind,
 }
 
 /// The entity number a sweep reports for the world itself.
@@ -235,16 +297,70 @@ pub trait World {
     fn sees(&mut self, eye: [f32; 3], target: [f32; 3]) -> bool;
 }
 
+/// What kind of goal steering is currently serving.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GoalKind {
+    Item,
+    Pursuit,
+    Roam,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Goal {
+    kind: GoalKind,
+    /// Snapshot entity number for item goals; [`NO_ENTITY`] else.
+    entity: i32,
+    origin: [f32; 3],
+    /// Server time after which the goal is abandoned.
+    until: i32,
+    /// Closest horizontal distance achieved, for progress checks.
+    best_distance: f32,
+    /// Server time of the last meaningful progress toward it.
+    progress_at: i32,
+}
+
 /// The bot. State is seeded and deterministic: no wall clock, no
 /// engine randomness, no iteration order surprises.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Cbot {
     seed: u64,
     rng: u64,
     decisions: u64,
+    fault: Fault,
     /// Whether AAS navigation data was offered for the current map.
-    /// Slice 1a records the fact only; routing arrives in slice 3.
+    /// Slice 1 records the fact only; routing arrives in slice 3.
     nav_offered: bool,
+    goal: Option<Goal>,
+    /// Recently abandoned item entities and when they may be
+    /// chosen again, so an unreachable visible item cannot wedge
+    /// the bot in a re-pick loop.
+    blacklist: [(i32, i32); 8],
+    blacklist_next: usize,
+    roam_yaw: f32,
+    roam_pitch: f32,
+    roam_until: i32,
+    /// Enemy client number being fought or pursued, -1 for none.
+    target_client: i32,
+    target_origin: [f32; 3],
+    target_seen_at: i32,
+    /// Smoothed aim angles the intent carries; `None` until the
+    /// first living decision adopts the client's view.
+    aim: Option<[f32; 3]>,
+    aim_error: [f32; 2],
+    aim_error_until: i32,
+    strafe_sign: f32,
+    strafe_until: i32,
+    /// Stuck detection anchor: where the bot was, and when.
+    anchor_origin: [f32; 3],
+    anchor_at: i32,
+    stuck_count: u32,
+    recovery_until: i32,
+    recovery_yaw: f32,
+    recovery_back: bool,
+    jump_until: i32,
+    next_jump_at: i32,
+    next_weapon_switch_at: i32,
+    last_server_time: i32,
 }
 
 impl Cbot {
@@ -253,13 +369,39 @@ impl Cbot {
             seed,
             rng: 0,
             decisions: 0,
+            fault: Fault::None,
             nav_offered: false,
+            goal: None,
+            blacklist: [(-1, 0); 8],
+            blacklist_next: 0,
+            roam_yaw: 0.0,
+            roam_pitch: 0.0,
+            roam_until: 0,
+            target_client: -1,
+            target_origin: [0.0; 3],
+            target_seen_at: i32::MIN / 2,
+            aim: None,
+            aim_error: [0.0; 2],
+            aim_error_until: 0,
+            strafe_sign: 1.0,
+            strafe_until: 0,
+            anchor_origin: [0.0; 3],
+            anchor_at: 0,
+            stuck_count: 0,
+            recovery_until: 0,
+            recovery_yaw: 0.0,
+            recovery_back: false,
+            jump_until: 0,
+            next_jump_at: 0,
+            next_weapon_switch_at: 0,
+            last_server_time: 0,
         };
         bot.reset(seed);
         bot
     }
 
-    /// Starts over from `seed`: same seed, same decisions.
+    /// Starts over from `seed`: same seed, same decisions. The
+    /// harness fault survives a reset; the host sets it per frame.
     pub fn reset(&mut self, seed: u64) {
         self.seed = seed;
         // SplitMix64 state; zero is a fine state, the increment
@@ -267,6 +409,26 @@ impl Cbot {
         self.rng = seed;
         self.decisions = 0;
         self.nav_offered = false;
+        self.goal = None;
+        self.blacklist = [(-1, 0); 8];
+        self.blacklist_next = 0;
+        self.roam_yaw = self.range_f32(-180.0, 180.0);
+        self.roam_pitch = self.range_f32(-16.0, 10.0);
+        self.roam_until = 0;
+        self.target_client = -1;
+        self.target_seen_at = i32::MIN / 2;
+        self.aim = None;
+        self.aim_error = [0.0; 2];
+        self.aim_error_until = 0;
+        self.strafe_sign = if self.next_u64() & 1 == 0 { 1.0 } else { -1.0 };
+        self.strafe_until = 0;
+        self.anchor_at = 0;
+        self.stuck_count = 0;
+        self.recovery_until = 0;
+        self.jump_until = 0;
+        self.next_jump_at = 0;
+        self.next_weapon_switch_at = 0;
+        self.last_server_time = 0;
     }
 
     pub fn seed(&self) -> u64 {
@@ -282,7 +444,15 @@ impl Cbot {
         self.nav_offered
     }
 
-    /// Offers one map's navigation data. Slice 1a stores nothing:
+    pub fn set_fault(&mut self, fault: Fault) {
+        self.fault = fault;
+    }
+
+    pub fn fault(&self) -> Fault {
+        self.fault
+    }
+
+    /// Offers one map's navigation data. Slice 1 stores nothing:
     /// the entity lump is the host's to keep until the parser lands,
     /// and `aas` is `None` when the file is missing or withheld.
     pub fn load_map(&mut self, aas: Option<&[u8]>, entity_lump: &[u8]) {
@@ -299,44 +469,1099 @@ impl Cbot {
         z ^ (z >> 31)
     }
 
+    fn unit_f32(&mut self) -> f32 {
+        // Top 24 bits, exactly representable.
+        (self.next_u64() >> 40) as f32 / 16_777_216.0
+    }
+
+    fn range_f32(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.unit_f32()
+    }
+
+    fn range_i32(&mut self, lo: i32, hi: i32) -> i32 {
+        if hi <= lo {
+            return lo;
+        }
+        lo + (self.next_u64() % (hi - lo) as u64) as i32
+    }
+
     /// Decides one usercmd's intent, or `None` when cbot must not
     /// drive: inactive client, spectating, intermission, or frozen.
     ///
-    /// Slice 1a behavior is inert. A living player holds the current
-    /// view angles with no movement and no buttons, keeping the
-    /// current weapon. A dead player presses attack to respawn.
+    /// A living player steers toward a visible goal, fights a
+    /// visible enemy, or roams. A dead player presses attack to
+    /// respawn. Every fact comes from `view` and `world`; nothing
+    /// here can see past the snapshot.
     pub fn decide(&mut self, view: &FrameView<'_>, world: &mut dyn World) -> Option<Intent> {
-        let _ = world;
         self.decisions += 1;
-        if !view.active {
+        if !view.active || view.config.intermission {
             return None;
         }
+        let now = view.server_time;
+        let dt_ms = if self.last_server_time == 0 {
+            50
+        } else {
+            (now - self.last_server_time).clamp(0, 250)
+        };
+        self.last_server_time = now;
         match view.me.pm_type {
-            movement::NORMAL | movement::NOCLIP => Some(Intent {
-                view_angles: view.me.view_angles,
-                buttons: 0,
-                weapon: view.me.weapon,
-                forward: 0,
-                right: 0,
-                up: 0,
-            }),
-            movement::DEAD => Some(Intent {
+            movement::DEAD => {
+                self.goal = None;
+                self.target_client = -1;
+                self.aim = Some(view.me.view_angles);
+                self.anchor_origin = view.me.origin;
+                self.anchor_at = now;
+                return Some(Intent {
+                    view_angles: view.me.view_angles,
+                    buttons: buttons::ATTACK,
+                    weapon: view.me.weapon,
+                    forward: 0,
+                    right: 0,
+                    up: 0,
+                });
+            }
+            movement::NORMAL | movement::NOCLIP => {}
+            _ => return None,
+        }
+        if view.me.health <= 0 {
+            // Snapshot says dead before pm_type flips; respawn.
+            return Some(Intent {
                 view_angles: view.me.view_angles,
                 buttons: buttons::ATTACK,
                 weapon: view.me.weapon,
                 forward: 0,
                 right: 0,
                 up: 0,
-            }),
+            });
+        }
+
+        let eye = eye_of(view);
+        let enemy = self.pick_enemy(view, world, eye);
+        if let Some(enemy) = enemy {
+            self.target_client = enemy.client_num;
+            self.target_origin = enemy.origin;
+            self.target_seen_at = now;
+        }
+
+        let chosen_weapon = self.choose_weapon(view, enemy.as_ref(), now);
+        let firing = enemy
+            .as_ref()
+            .is_some_and(|e| self.fault != Fault::Blind && self.may_fire(view, e, chosen_weapon));
+
+        // Movement direction in world space, and where to look.
+        // Hurt and not cornered: break off toward a goal (health
+        // utility dominates then) while still looking and firing
+        // at the enemy. Trading shots at low health is how the
+        // instrument spends its life dead instead of driving.
+        let cornered = enemy
+            .as_ref()
+            .is_some_and(|e| length(sub(e.origin, view.me.origin)) < 260.0);
+        let (move_dir, look) = if let Some(enemy) = enemy.as_ref() {
+            if view.me.health >= 40 || cornered {
+                self.combat_motion(view, world, enemy, chosen_weapon, now)
+            } else {
+                let (dir, _) = self.goal_motion(view, world, now);
+                let eye = eye_of(view);
+                let center = add(enemy.origin, [0.0, 0.0, 10.0]);
+                (dir, angles_to(eye, center))
+            }
+        } else {
+            self.goal_motion(view, world, now)
+        };
+        let look = self.aim_toward(view, look, enemy.as_ref(), chosen_weapon, now, dt_ms);
+
+        let (forward, right, up) = if self.fault == Fault::Still {
+            (0, 0, 0)
+        } else {
+            move_axes(move_dir, look[1], self.jump_until > now)
+        };
+        Some(Intent {
+            view_angles: look,
+            buttons: if firing && self.fault != Fault::Still {
+                buttons::ATTACK
+            } else {
+                0
+            },
+            weapon: if self.fault == Fault::Blind {
+                view.me.weapon
+            } else {
+                chosen_weapon
+            },
+            forward,
+            right,
+            up,
+        })
+    }
+
+    /// The visible enemy worth fighting: snapshot players other
+    /// than the bot, not dead or undrawn, passing both the PVS
+    /// test and a shot-mask sweep. Free-for-all is the scope: the
+    /// snapshot carries no teammate marker this crate may read, so
+    /// in a team game every other player reads as an enemy.
+    fn pick_enemy(
+        &mut self,
+        view: &FrameView<'_>,
+        world: &mut dyn World,
+        eye: [f32; 3],
+    ) -> Option<EntityView> {
+        let mut best: Option<(f32, EntityView)> = None;
+        for entity in view.entities {
+            if entity.entity_type != entity_type::PLAYER
+                || entity.client_num < 0
+                || entity.client_num == view.me.client_num
+                || entity.flags & (entity_flags::DEAD | entity_flags::NO_DRAW) != 0
+            {
+                continue;
+            }
+            let center = add(entity.origin, [0.0, 0.0, 10.0]);
+            let distance = length(sub(center, eye));
+            if distance > 2400.0 {
+                continue;
+            }
+            if !world.sees(eye, center) {
+                continue;
+            }
+            let hit = world.sweep(SweepRequest {
+                start: eye,
+                end: center,
+                mins: [0.0; 3],
+                maxs: [0.0; 3],
+                mask: contents::SHOT,
+                skip_entity: view.me.client_num,
+            });
+            // Clear means the sweep reached the enemy's body, or
+            // stopped only inside its bounding box.
+            let reached = hit.entity == entity.number
+                || hit.fraction >= 1.0
+                || hit.fraction * distance >= distance - 28.0;
+            if !reached {
+                continue;
+            }
+            // Nearer and more central wins; the current target
+            // sticks unless another is clearly better.
+            let yaw_to = yaw_of(sub(center, eye));
+            let off_axis = angle_diff(yaw_to, view.me.view_angles[1]).abs();
+            let mut score = distance + off_axis * 4.0;
+            if entity.client_num == self.target_client {
+                score -= 220.0;
+            }
+            if best.as_ref().is_none_or(|(s, _)| score < *s) {
+                best = Some((score, *entity));
+            }
+        }
+        best.map(|(_, entity)| entity)
+    }
+
+    /// Whether firing this frame is sane: range for the weapon,
+    /// ammunition, and aim close enough that the shot is aimed at
+    /// the enemy rather than sprayed at the room. Line of sight
+    /// was established by `pick_enemy` this same frame, so fire
+    /// stops the frame sight breaks.
+    fn may_fire(&self, view: &FrameView<'_>, enemy: &EntityView, chosen_weapon: i32) -> bool {
+        if chosen_weapon != view.me.weapon {
+            // Still switching; the game would fire the old weapon.
+            // Only the empty-current case may fire through, and
+            // then only if the old weapon has ammunition, which it
+            // does not by construction.
+            return false;
+        }
+        if !weapon_has_ammo(view, chosen_weapon) {
+            return false;
+        }
+        let eye = eye_of(view);
+        let center = add(enemy.origin, [0.0, 0.0, 10.0]);
+        let distance = length(sub(center, eye));
+        let (min_range, max_range) = weapon_range(chosen_weapon);
+        if distance < min_range || distance > max_range {
+            return false;
+        }
+        // Aim error budget: generous for spread and splash weapons,
+        // tight for the railgun. Expressed as an angle at the
+        // target so it scales with range.
+        let budget_deg = match chosen_weapon {
+            weapon::RAILGUN => 2.5,
+            weapon::SHOTGUN | weapon::GAUNTLET => 14.0,
+            weapon::ROCKET_LAUNCHER | weapon::GRENADE_LAUNCHER | weapon::BFG => 7.0,
+            _ => 5.0,
+        };
+        let aim = self.aim.unwrap_or(view.me.view_angles);
+        let desired = angles_to(eye, center);
+        angle_diff(desired[1], aim[1]).abs() <= budget_deg
+            && (desired[0] - aim[0]).abs() <= budget_deg
+    }
+
+    /// The weapon to carry this frame. Empty current weapon switches
+    /// immediately; otherwise preference by range with a switch
+    /// cooldown so the bot does not thrash while fighting.
+    fn choose_weapon(&mut self, view: &FrameView<'_>, enemy: Option<&EntityView>, now: i32) -> i32 {
+        let distance = enemy.map(|e| length(sub(e.origin, view.me.origin)));
+        let preferred = preferred_weapon(view, distance);
+        let current = view.me.weapon;
+        if preferred == current || preferred == weapon::NONE {
+            return current;
+        }
+        let current_empty = !weapon_has_ammo(view, current);
+        if current_empty || now >= self.next_weapon_switch_at {
+            self.next_weapon_switch_at = now + 2000;
+            return preferred;
+        }
+        current
+    }
+
+    /// Movement and look while an enemy is visible: hold the
+    /// weapon's preferred range, strafe with seeded flips, jump
+    /// occasionally, look at the led target.
+    fn combat_motion(
+        &mut self,
+        view: &FrameView<'_>,
+        world: &mut dyn World,
+        enemy: &EntityView,
+        chosen_weapon: i32,
+        now: i32,
+    ) -> ([f32; 3], [f32; 3]) {
+        let eye = eye_of(view);
+        let center = add(enemy.origin, [0.0, 0.0, 10.0]);
+        let distance = length(sub(center, eye));
+        let lead = lead_seconds(chosen_weapon, distance, view.snapshot_age_ms);
+        let aim_point = add(center, scale(enemy.velocity, lead));
+        let look = angles_to(eye, aim_point);
+
+        if now >= self.strafe_until {
+            self.strafe_sign = if self.unit_f32() < 0.5 { 1.0 } else { -1.0 };
+            self.strafe_until = now + self.range_i32(650, 1450);
+        }
+        let to_enemy = normalize2(sub(enemy.origin, view.me.origin));
+        let side = [
+            -to_enemy[1] * self.strafe_sign,
+            to_enemy[0] * self.strafe_sign,
+            0.0,
+        ];
+        let preferred = preferred_range(chosen_weapon);
+        let radial = if distance > preferred + 90.0 {
+            1.0
+        } else if distance < preferred - 90.0 {
+            -0.85
+        } else {
+            0.12
+        };
+        let mut dir = normalize2(add(scale(to_enemy, radial), scale(side, 0.95)));
+        dir = self.steer(view, world, dir, now, enemy.origin);
+        self.maybe_jump(view, now, true);
+        (dir, look)
+    }
+
+    /// Movement and look with no visible enemy: serve the current
+    /// goal, pick a visible item, pursue a recently seen enemy, or
+    /// roam. Look follows movement with a slight downward pitch.
+    fn goal_motion(
+        &mut self,
+        view: &FrameView<'_>,
+        world: &mut dyn World,
+        now: i32,
+    ) -> ([f32; 3], [f32; 3]) {
+        self.refresh_goal(view, world, now);
+        let goal = self.goal.expect("refresh_goal always leaves a goal");
+        let to_goal = sub(goal.origin, view.me.origin);
+        let distance = length2(to_goal);
+        let mut dir = if distance > 1.0 {
+            normalize2(to_goal)
+        } else {
+            yaw_dir(self.roam_yaw)
+        };
+        if now < self.recovery_until {
+            dir = if self.recovery_back {
+                scale(yaw_dir(self.recovery_yaw), -1.0)
+            } else {
+                yaw_dir(self.recovery_yaw)
+            };
+        }
+        let steered = self.steer(view, world, dir, now, goal.origin);
+        // Jump for a goal above, or over a low obstacle the probe
+        // found, when grounded.
+        if goal.origin[2] - view.me.origin[2] > 42.0 && distance < 190.0 {
+            self.request_jump(view, now);
+        }
+        self.maybe_jump(view, now, false);
+        // Look toward the goal's height, with a seeded wander so
+        // roaming pitch is not a flat line on flat maps.
+        let pitch =
+            ((-(goal.origin[2] - view.me.origin[2]) * 0.06) + self.roam_pitch).clamp(-38.0, 38.0);
+        let look = [pitch, yaw_of(steered), 0.0];
+        (steered, look)
+    }
+
+    /// Keeps `self.goal` valid: tracks a live item goal, abandons
+    /// expired or unprogressing goals, and picks the next one.
+    fn refresh_goal(&mut self, view: &FrameView<'_>, world: &mut dyn World, now: i32) {
+        if let Some(goal) = self.goal {
+            let mut goal = goal;
+            let mut alive = now < goal.until;
+            if goal.kind == GoalKind::Item {
+                match view
+                    .entities
+                    .iter()
+                    .find(|e| e.number == goal.entity && e.entity_type == entity_type::ITEM)
+                {
+                    Some(entity) if entity.flags & entity_flags::NO_DRAW == 0 => {
+                        goal.origin = entity.origin;
+                    }
+                    _ => alive = false,
+                }
+            }
+            let distance = length2(sub(goal.origin, view.me.origin));
+            if distance < goal.best_distance - 28.0 {
+                goal.best_distance = distance;
+                goal.progress_at = now;
+            }
+            if goal.kind == GoalKind::Item && distance < 42.0 {
+                alive = false; // reached; pickup is the game's call
+            }
+            if alive && goal.kind != GoalKind::Roam && now - goal.progress_at > 2600 {
+                // Visible but not getting closer: unreachable from
+                // here without navigation. Blacklist and move on.
+                if goal.kind == GoalKind::Item {
+                    self.blacklist[self.blacklist_next] = (goal.entity, now + 9000);
+                    self.blacklist_next = (self.blacklist_next + 1) % self.blacklist.len();
+                }
+                alive = false;
+            }
+            self.goal = if alive { Some(goal) } else { None };
+        }
+        // A roam or pursuit goal yields to a visible item worth
+        // taking; an item goal itself is sticky until reached,
+        // expired, or proven unreachable.
+        if self.goal.is_some_and(|goal| goal.kind == GoalKind::Item) {
+            return;
+        }
+        if self.goal.is_some() && self.pick_item(view, world).is_none() {
+            return;
+        }
+        if let Some(item) = self.pick_item(view, world) {
+            self.goal = Some(Goal {
+                kind: GoalKind::Item,
+                entity: item.number,
+                origin: item.origin,
+                until: now + 7000,
+                best_distance: length2(sub(item.origin, view.me.origin)),
+                progress_at: now,
+            });
+            return;
+        }
+        if self.target_client >= 0 && now - self.target_seen_at < 2200 {
+            self.goal = Some(Goal {
+                kind: GoalKind::Pursuit,
+                entity: NO_ENTITY,
+                origin: self.target_origin,
+                until: now + 2400,
+                best_distance: length2(sub(self.target_origin, view.me.origin)),
+                progress_at: now,
+            });
+            return;
+        }
+        if now >= self.roam_until {
+            self.roam_yaw = wrap_deg(self.roam_yaw + self.range_f32(-130.0, 130.0));
+            self.roam_pitch = self.range_f32(-24.0, 14.0);
+            self.roam_until = now + self.range_i32(3200, 6500);
+        }
+        let origin = add(view.me.origin, scale(yaw_dir(self.roam_yaw), 640.0));
+        self.goal = Some(Goal {
+            kind: GoalKind::Roam,
+            entity: NO_ENTITY,
+            origin,
+            until: now + self.range_i32(2600, 4600),
+            best_distance: 640.0,
+            progress_at: now,
+        });
+    }
+
+    /// The visible item worth walking to, by utility over distance.
+    /// Only snapshot items count, only when the map's item table
+    /// says the item is present, and only when potentially visible
+    /// or close enough that snapshot presence already implies it.
+    fn pick_item(&mut self, view: &FrameView<'_>, world: &mut dyn World) -> Option<EntityView> {
+        let eye = eye_of(view);
+        let mut best: Option<(f32, EntityView)> = None;
+        for entity in view.entities {
+            if entity.entity_type != entity_type::ITEM || entity.flags & entity_flags::NO_DRAW != 0
+            {
+                continue;
+            }
+            let index = entity.model_index;
+            if !(1..=48).contains(&index) {
+                continue;
+            }
+            if !view.config.items_present.is_empty() {
+                match view.config.items_present.get(index as usize) {
+                    Some(b'1') => {}
+                    _ => continue,
+                }
+            }
+            if self
+                .blacklist
+                .iter()
+                .any(|&(number, until)| number == entity.number && view.server_time < until)
+            {
+                continue;
+            }
+            let utility = item_utility(view, index);
+            if utility <= 0.0 {
+                continue;
+            }
+            let distance = length(sub(entity.origin, view.me.origin));
+            if distance > 1500.0 {
+                continue;
+            }
+            if distance > 240.0 && !world.sees(eye, entity.origin) {
+                continue;
+            }
+            let score = utility - distance * 0.055;
+            if best.as_ref().is_none_or(|(s, _)| score > *s) {
+                best = Some((score, *entity));
+            }
+        }
+        // A weak goal beats standing still only when it is near.
+        match best {
+            Some((score, entity)) if score > -18.0 => Some(entity),
             _ => None,
         }
     }
+
+    /// Wall sliding and stuck recovery around a desired direction.
+    /// Probes the player box ahead; on a hit, slides along the
+    /// surface, takes a tangent when the slide dies, and asks for
+    /// a jump over low obstacles. Stuck detection watches actual
+    /// displacement, not intent.
+    fn steer(
+        &mut self,
+        view: &FrameView<'_>,
+        world: &mut dyn World,
+        desired: [f32; 3],
+        now: i32,
+        goal_origin: [f32; 3],
+    ) -> [f32; 3] {
+        self.watch_stuck(view, now);
+        if now < self.recovery_until {
+            // Recovery direction was chosen when stuck fired; the
+            // caller already applied it for goal motion. Combat
+            // keeps its strafe; just slide it below.
+        }
+        let origin = view.me.origin;
+        let probe = |world: &mut dyn World, dir: [f32; 3], lift: f32| {
+            world.sweep(SweepRequest {
+                start: add(origin, [0.0, 0.0, lift]),
+                end: add(add(origin, [0.0, 0.0, lift]), scale(dir, 78.0)),
+                mins: [-15.0, -15.0, -24.0],
+                maxs: [15.0, 15.0, 32.0],
+                mask: contents::PLAYER_SOLID,
+                skip_entity: view.me.client_num,
+            })
+        };
+        let hit = probe(world, desired, 0.0);
+        if hit.fraction >= 0.999 || hit.all_solid {
+            return desired;
+        }
+        // Low obstacle: clear at jump height means jump it.
+        if view.me.ground_entity != NO_ENTITY {
+            let raised = probe(world, desired, 40.0);
+            if raised.fraction >= 0.999 {
+                self.request_jump(view, now);
+                return desired;
+            }
+        }
+        let normal = [hit.normal[0], hit.normal[1], 0.0];
+        let normal_len = length2(normal);
+        if normal_len < 0.01 {
+            return desired;
+        }
+        let normal = scale(normal, 1.0 / normal_len);
+        let into = dot2(desired, normal);
+        let slide = normalize2(sub(desired, scale(normal, into)));
+        if length2(slide) > 0.25 && dot2(slide, desired) > -0.2 {
+            // Prefer the slide that keeps some goal progress; if
+            // the goal is behind the wall, slide either way.
+            let _ = goal_origin;
+            return slide;
+        }
+        // Head-on wall: take a tangent, seeded side first, and
+        // remember it as the roam heading so the next goal does
+        // not immediately re-choose the same wall.
+        let tangent_a = [-normal[1], normal[0], 0.0];
+        let tangent_b = scale(tangent_a, -1.0);
+        let (first, second) = if self.unit_f32() < 0.5 {
+            (tangent_a, tangent_b)
+        } else {
+            (tangent_b, tangent_a)
+        };
+        for tangent in [first, second] {
+            if probe(world, tangent, 0.0).fraction > 0.55 {
+                self.roam_yaw = yaw_of(tangent);
+                self.roam_until = now + 2600;
+                return tangent;
+            }
+        }
+        self.roam_yaw = yaw_of(first);
+        first
+    }
+
+    /// Displacement-based stuck detection. Intent without progress
+    /// for most of a second starts a recovery: jump-strafe first,
+    /// then back-off with a seeded turn, then a fresh roam heading.
+    /// Teleports and respawns reset the anchor instead of firing.
+    fn watch_stuck(&mut self, view: &FrameView<'_>, now: i32) {
+        let origin = view.me.origin;
+        if self.anchor_at == 0 || length(sub(origin, self.anchor_origin)) > 320.0 {
+            self.anchor_origin = origin;
+            self.anchor_at = now;
+            return;
+        }
+        if now - self.anchor_at < 750 {
+            return;
+        }
+        let moved = length2(sub(origin, self.anchor_origin));
+        self.anchor_origin = origin;
+        self.anchor_at = now;
+        if moved >= 26.0 {
+            self.stuck_count = 0;
+            return;
+        }
+        if view.me.ground_entity == NO_ENTITY {
+            return; // airborne against a wall is not stuck yet
+        }
+        self.stuck_count += 1;
+        let side = if self.unit_f32() < 0.5 { 1.0 } else { -1.0 };
+        match self.stuck_count % 3 {
+            1 => {
+                self.recovery_yaw = wrap_deg(view.me.view_angles[1] + side * 75.0);
+                self.recovery_back = false;
+                self.recovery_until = now + 520;
+                self.request_jump(view, now);
+            }
+            2 => {
+                self.recovery_yaw = wrap_deg(view.me.view_angles[1] + side * 35.0);
+                self.recovery_back = true;
+                self.recovery_until = now + 620;
+            }
+            _ => {
+                self.roam_yaw =
+                    wrap_deg(view.me.view_angles[1] + side * self.range_f32(95.0, 165.0));
+                self.roam_until = now + 4200;
+                self.recovery_yaw = self.roam_yaw;
+                self.recovery_back = false;
+                self.recovery_until = now + 900;
+                if let Some(goal) = self.goal
+                    && goal.kind == GoalKind::Item
+                {
+                    self.blacklist[self.blacklist_next] = (goal.entity, now + 9000);
+                    self.blacklist_next = (self.blacklist_next + 1) % self.blacklist.len();
+                }
+                self.goal = None;
+            }
+        }
+    }
+
+    fn request_jump(&mut self, view: &FrameView<'_>, now: i32) {
+        if view.me.ground_entity != NO_ENTITY && now >= self.next_jump_at {
+            self.jump_until = now + 170;
+            self.next_jump_at = now + 650;
+        }
+    }
+
+    /// Occasional seeded jumps: more in combat, rare while roaming,
+    /// so the up axis varies like a player's would.
+    fn maybe_jump(&mut self, view: &FrameView<'_>, now: i32, combat: bool) {
+        if now < self.next_jump_at || view.me.ground_entity == NO_ENTITY {
+            return;
+        }
+        let chance = if combat { 0.30 } else { 0.10 };
+        if self.unit_f32() < chance {
+            self.jump_until = now + 170;
+        }
+        self.next_jump_at = now + self.range_i32(900, 2600);
+    }
+
+    /// Turns the smoothed aim toward `look` with rate limits, lag,
+    /// and a seeded error cone in combat. Roaming aim tracks the
+    /// movement heading more loosely.
+    fn aim_toward(
+        &mut self,
+        view: &FrameView<'_>,
+        look: [f32; 3],
+        enemy: Option<&EntityView>,
+        chosen_weapon: i32,
+        now: i32,
+        dt_ms: i32,
+    ) -> [f32; 3] {
+        let current = self.aim.unwrap_or(view.me.view_angles);
+        let mut desired = look;
+        if enemy.is_some() {
+            if now >= self.aim_error_until {
+                let cone = match chosen_weapon {
+                    weapon::RAILGUN => 0.7,
+                    weapon::SHOTGUN | weapon::GAUNTLET => 3.2,
+                    _ => 1.6,
+                };
+                self.aim_error = [self.range_f32(-cone, cone), self.range_f32(-cone, cone)];
+                self.aim_error_until = now + self.range_i32(220, 420);
+            }
+            desired[0] += self.aim_error[0];
+            desired[1] = wrap_deg(desired[1] + self.aim_error[1]);
+        }
+        let dt = dt_ms as f32 / 1000.0;
+        let yaw_rate = if enemy.is_some() { 560.0 } else { 300.0 };
+        let pitch_rate = if enemy.is_some() { 380.0 } else { 200.0 };
+        // Lag: close a fraction of the remaining angle, capped by
+        // the turn rate, so aim settles instead of snapping.
+        let lag = if enemy.is_some() { 0.42 } else { 0.30 };
+        let yaw_step =
+            (angle_diff(desired[1], current[1]) * lag).clamp(-yaw_rate * dt, yaw_rate * dt);
+        let pitch_step = ((desired[0] - current[0]) * lag).clamp(-pitch_rate * dt, pitch_rate * dt);
+        let aim = [
+            (current[0] + pitch_step).clamp(-89.0, 89.0),
+            wrap_deg(current[1] + yaw_step),
+            0.0,
+        ];
+        self.aim = Some(aim);
+        aim
+    }
+}
+
+fn eye_of(view: &FrameView<'_>) -> [f32; 3] {
+    add(view.me.origin, [0.0, 0.0, view.me.view_height as f32])
+}
+
+/// Whether the snapshot says the bot owns a weapon. A zero
+/// weapons bitmask with a weapon in hand means the host read the
+/// wrong stat index for this guest (the missionpack layout shifts
+/// it); the held weapon and the gauntlet are still certainly owned.
+fn owns_weapon(view: &FrameView<'_>, weapon: i32) -> bool {
+    if !(1..16).contains(&weapon) {
+        return false;
+    }
+    if view.me.weapons & (1 << weapon) != 0 {
+        return true;
+    }
+    view.me.weapons == 0 && (weapon == view.me.weapon || weapon == weapon::GAUNTLET)
+}
+
+fn weapon_has_ammo(view: &FrameView<'_>, weapon: i32) -> bool {
+    if weapon == weapon::GAUNTLET {
+        return owns_weapon(view, weapon::GAUNTLET);
+    }
+    owns_weapon(view, weapon) && view.me.ammo[weapon as usize] > 0
+}
+
+/// Range band a weapon may fire in, units.
+fn weapon_range(weapon: i32) -> (f32, f32) {
+    match weapon {
+        weapon::GAUNTLET => (0.0, 84.0),
+        weapon::SHOTGUN => (0.0, 620.0),
+        weapon::GRENADE_LAUNCHER => (140.0, 1100.0),
+        weapon::ROCKET_LAUNCHER => (150.0, 1800.0),
+        weapon::LIGHTNING => (0.0, 760.0),
+        weapon::PLASMAGUN => (0.0, 1300.0),
+        weapon::BFG => (170.0, 1500.0),
+        weapon::GRAPPLING_HOOK => (0.0, 0.0),
+        _ => (0.0, 2600.0),
+    }
+}
+
+/// Range combat movement tries to hold for a weapon.
+fn preferred_range(weapon: i32) -> f32 {
+    match weapon {
+        weapon::GAUNTLET => 42.0,
+        weapon::SHOTGUN => 300.0,
+        weapon::GRENADE_LAUNCHER => 520.0,
+        weapon::ROCKET_LAUNCHER => 460.0,
+        weapon::LIGHTNING => 430.0,
+        weapon::RAILGUN => 760.0,
+        weapon::PLASMAGUN => 420.0,
+        weapon::BFG => 560.0,
+        _ => 640.0,
+    }
+}
+
+/// Projectile lead for aim, seconds, including snapshot age. Hitscan
+/// weapons lead only by snapshot age, which the aim lag absorbs;
+/// returning zero for them keeps aim on the body.
+fn lead_seconds(weapon: i32, distance: f32, snapshot_age_ms: i32) -> f32 {
+    let speed = match weapon {
+        weapon::ROCKET_LAUNCHER => 900.0,
+        weapon::GRENADE_LAUNCHER => 700.0,
+        weapon::PLASMAGUN => 2000.0,
+        weapon::BFG => 2000.0,
+        _ => return 0.0,
+    };
+    (distance / speed + snapshot_age_ms.max(0) as f32 / 1000.0).min(0.65)
+}
+
+/// Best owned weapon with ammunition for a range, or the general
+/// carry preference when no enemy is visible.
+fn preferred_weapon(view: &FrameView<'_>, distance: Option<f32>) -> i32 {
+    use weapon::*;
+    let order: &[i32] = match distance {
+        Some(d) if d < 110.0 => &[
+            SHOTGUN,
+            LIGHTNING,
+            PLASMAGUN,
+            MACHINEGUN,
+            CHAINGUN,
+            ROCKET_LAUNCHER,
+            GAUNTLET,
+        ],
+        Some(d) if d < 380.0 => &[
+            ROCKET_LAUNCHER,
+            LIGHTNING,
+            PLASMAGUN,
+            SHOTGUN,
+            BFG,
+            CHAINGUN,
+            MACHINEGUN,
+            GRENADE_LAUNCHER,
+            RAILGUN,
+        ],
+        Some(d) if d < 900.0 => &[
+            RAILGUN,
+            ROCKET_LAUNCHER,
+            LIGHTNING,
+            PLASMAGUN,
+            BFG,
+            CHAINGUN,
+            MACHINEGUN,
+            GRENADE_LAUNCHER,
+            SHOTGUN,
+        ],
+        Some(_) => &[
+            RAILGUN,
+            MACHINEGUN,
+            CHAINGUN,
+            ROCKET_LAUNCHER,
+            PLASMAGUN,
+            BFG,
+            GRENADE_LAUNCHER,
+        ],
+        None => &[
+            ROCKET_LAUNCHER,
+            RAILGUN,
+            LIGHTNING,
+            PLASMAGUN,
+            SHOTGUN,
+            BFG,
+            CHAINGUN,
+            MACHINEGUN,
+            GRENADE_LAUNCHER,
+            GAUNTLET,
+        ],
+    };
+    for &candidate in order {
+        if weapon_has_ammo(view, candidate) {
+            // Splash weapons at point blank are suicide, not fire
+            // discipline; the range band in may_fire also gates.
+            if distance.is_some_and(|d| d < 150.0)
+                && matches!(candidate, ROCKET_LAUNCHER | GRENADE_LAUNCHER | BFG)
+            {
+                continue;
+            }
+            return candidate;
+        }
+    }
+    if weapon_has_ammo(view, GAUNTLET) {
+        return GAUNTLET;
+    }
+    view.me.weapon
+}
+
+/// Item index to the weapon it grants, for weapon and ammo items.
+/// Indices are the stock item table order the snapshot's
+/// `model_index` carries for items.
+fn item_weapon(index: i32) -> Option<i32> {
+    use weapon::*;
+    Some(match index {
+        8 => GAUNTLET,
+        9 | 18 => SHOTGUN,
+        10 | 19 => MACHINEGUN,
+        11 | 20 => GRENADE_LAUNCHER,
+        12 | 23 => ROCKET_LAUNCHER,
+        13 | 22 => LIGHTNING,
+        14 | 24 => RAILGUN,
+        15 | 21 => PLASMAGUN,
+        16 | 25 => BFG,
+        17 => GRAPPLING_HOOK,
+        37 | 46 => NAILGUN,
+        38 | 47 => PROX_LAUNCHER,
+        39 | 48 => CHAINGUN,
+        _ => return None,
+    })
+}
+
+fn is_ammo_item(index: i32) -> bool {
+    matches!(index, 18..=25 | 37..=39)
+}
+
+/// How much walking to this item is worth, before distance. Zero
+/// means never: flags, grapple, and items the bot cannot use.
+fn item_utility(view: &FrameView<'_>, index: i32) -> f32 {
+    let health = view.me.health;
+    let armor = view.me.armor;
+    match index {
+        // Armor shards, combat, body.
+        1 => {
+            if armor < 100 {
+                26.0
+            } else {
+                6.0
+            }
+        }
+        2 => {
+            if armor < 85 {
+                60.0 + (85 - armor) as f32 * 0.55
+            } else {
+                10.0
+            }
+        }
+        3 => {
+            if armor < 130 {
+                82.0 + (130 - armor) as f32 * 0.45
+            } else {
+                18.0
+            }
+        }
+        // Health small, medium, large, mega.
+        4 => {
+            if health < 90 {
+                30.0
+            } else {
+                0.0
+            }
+        }
+        5 => {
+            if health < 95 {
+                42.0 + (95 - health) as f32 * 0.85
+            } else {
+                0.0
+            }
+        }
+        6 => {
+            if health < 100 {
+                // Critical health outranks even a first weapon.
+                let critical = if health < 50 { 70.0 } else { 0.0 };
+                62.0 + (100 - health) as f32 * 1.05 + critical
+            } else {
+                8.0
+            }
+        }
+        7 => {
+            let critical = if health < 50 { 70.0 } else { 0.0 };
+            92.0 + (125 - health).max(0) as f32 * 0.8 + critical
+        }
+        // Powerups: quad, enviro, haste, invis, regen, flight.
+        28 => 130.0,
+        29 => 45.0,
+        30 => 70.0,
+        31 => 65.0,
+        32 => 80.0,
+        33 => 55.0,
+        // Holdables and persistent powerups.
+        26 | 27 | 34 | 35 | 36 => 42.0,
+        40..=43 => 50.0,
+        _ => {
+            let Some(granted) = item_weapon(index) else {
+                return 0.0;
+            };
+            if granted == weapon::GRAPPLING_HOOK {
+                return 0.0;
+            }
+            let owned = owns_weapon(view, granted);
+            if is_ammo_item(index) {
+                if !owned {
+                    return 4.0;
+                }
+                let ammo = view.me.ammo[granted as usize];
+                if ammo <= 0 {
+                    72.0
+                } else if ammo < 12 {
+                    48.0
+                } else if ammo < 40 {
+                    24.0
+                } else {
+                    5.0
+                }
+            } else if !owned {
+                // A first real weapon changes every later fight;
+                // it outranks consumables unless hurt badly.
+                match granted {
+                    weapon::ROCKET_LAUNCHER | weapon::RAILGUN => 152.0,
+                    weapon::LIGHTNING | weapon::PLASMAGUN | weapon::BFG => 132.0,
+                    weapon::SHOTGUN => 112.0,
+                    weapon::GAUNTLET => 8.0,
+                    _ => 96.0,
+                }
+            } else if view.me.ammo[granted as usize] < 10 {
+                52.0
+            } else {
+                14.0
+            }
+        }
+    }
+}
+
+/// World-space desired direction to usercmd axes relative to the
+/// look yaw. Forward is along the view, right is strafe.
+fn move_axes(dir: [f32; 3], look_yaw: f32, jump: bool) -> (i8, i8, i8) {
+    let (sin, cos) = sin_cos_deg(look_yaw);
+    // View forward (cos, sin); view right (sin, -cos) in Quake's
+    // yaw convention (yaw 0 faces +x, 90 faces +y, right is -y).
+    let forward = dir[0] * cos + dir[1] * sin;
+    let right = dir[0] * sin - dir[1] * cos;
+    (axis(forward), axis(right), if jump { 127 } else { 0 })
+}
+
+fn axis(value: f32) -> i8 {
+    (value.clamp(-1.0, 1.0) * 127.0) as i8
+}
+
+fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+fn dot2(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+fn length(a: [f32; 3]) -> f32 {
+    sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+}
+
+fn length2(a: [f32; 3]) -> f32 {
+    sqrt(a[0] * a[0] + a[1] * a[1])
+}
+
+/// Deterministic square root for `no_std`: a bit-hack seed plus
+/// Newton iterations. Inputs here are squared distances, always
+/// finite and non-negative.
+fn sqrt(value: f32) -> f32 {
+    if value <= 0.0 {
+        return 0.0;
+    }
+    let mut guess = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
+    for _ in 0..4 {
+        guess = 0.5 * (guess + value / guess);
+    }
+    guess
+}
+
+fn normalize2(a: [f32; 3]) -> [f32; 3] {
+    let len = length2(a);
+    if len < 0.001 {
+        return [0.0; 3];
+    }
+    [a[0] / len, a[1] / len, 0.0]
+}
+
+fn wrap_deg(mut angle: f32) -> f32 {
+    while angle > 180.0 {
+        angle -= 360.0;
+    }
+    while angle <= -180.0 {
+        angle += 360.0;
+    }
+    angle
+}
+
+fn angle_diff(a: f32, b: f32) -> f32 {
+    wrap_deg(a - b)
+}
+
+fn yaw_dir(yaw: f32) -> [f32; 3] {
+    let (sin, cos) = sin_cos_deg(yaw);
+    [cos, sin, 0.0]
+}
+
+fn yaw_of(dir: [f32; 3]) -> f32 {
+    atan2_deg(dir[1], dir[0])
+}
+
+/// Pitch/yaw in degrees from `eye` to `target`. Quake pitch is
+/// positive looking down.
+fn angles_to(eye: [f32; 3], target: [f32; 3]) -> [f32; 3] {
+    let delta = sub(target, eye);
+    let horizontal = length2(delta);
+    [
+        -atan2_deg(delta[2], horizontal),
+        atan2_deg(delta[1], delta[0]),
+        0.0,
+    ]
+}
+
+/// Deterministic sine/cosine for degrees, polynomial on the first
+/// quadrant. Accuracy is far beyond aim and steering needs, and
+/// the same build always answers the same value.
+fn sin_cos_deg(degrees: f32) -> (f32, f32) {
+    let mut angle = degrees % 360.0;
+    if angle < 0.0 {
+        angle += 360.0;
+    }
+    let quadrant = (angle / 90.0) as i32;
+    let within = (angle - quadrant as f32 * 90.0) * (core::f32::consts::PI / 180.0);
+    let (s, c) = sin_cos_small(within);
+    match quadrant {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    }
+}
+
+fn sin_cos_small(x: f32) -> (f32, f32) {
+    let x2 = x * x;
+    let sin = x * (1.0 + x2 * (-1.0 / 6.0 + x2 * (1.0 / 120.0 + x2 * (-1.0 / 5040.0))));
+    let cos = 1.0 + x2 * (-0.5 + x2 * (1.0 / 24.0 + x2 * (-1.0 / 720.0 + x2 / 40320.0)));
+    (sin, cos)
+}
+
+/// Deterministic atan2 in degrees via argument reduction and a
+/// rational approximation of atan on [0, 1].
+fn atan2_deg(y: f32, x: f32) -> f32 {
+    if x == 0.0 && y == 0.0 {
+        return 0.0;
+    }
+    let ax = x.abs();
+    let ay = y.abs();
+    let (ratio, complement) = if ay <= ax {
+        (ay / ax, false)
+    } else {
+        (ax / ay, true)
+    };
+    // atan(r) for r in [0, 1]: the Abramowitz-Stegun 4.4.49
+    // form, accurate to about 0.005 radians before reduction.
+    let atan =
+        core::f32::consts::FRAC_PI_4 * ratio - ratio * (ratio - 1.0) * (0.2447 + 0.0663 * ratio);
+    let mut degrees = atan * (180.0 / core::f32::consts::PI);
+    if complement {
+        degrees = 90.0 - degrees;
+    }
+    if x < 0.0 {
+        degrees = 180.0 - degrees;
+    }
+    if y < 0.0 {
+        degrees = -degrees;
+    }
+    degrees
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec::Vec;
 
+    /// Open field, everything visible.
     struct OpenWorld;
 
     impl World for OpenWorld {
@@ -349,45 +1574,337 @@ mod tests {
         }
     }
 
-    fn view(pm_type: i32) -> FrameView<'static> {
+    /// A wall plane at x = `wall_x` spanning all y/z, plus optional
+    /// blindness. Sweeps that cross it stop there with a -x normal;
+    /// point sweeps report the world, box sweeps likewise.
+    struct WallWorld {
+        wall_x: f32,
+        blind: bool,
+    }
+
+    impl World for WallWorld {
+        fn sweep(&mut self, request: SweepRequest) -> SweepHit {
+            let reach = request.maxs[0];
+            let start = request.start[0] + reach;
+            let end = request.end[0] + reach;
+            if start < self.wall_x && end >= self.wall_x {
+                let fraction = (self.wall_x - start) / (end - start);
+                return SweepHit {
+                    fraction,
+                    end: [
+                        request.start[0] + fraction * (request.end[0] - request.start[0]),
+                        request.start[1] + fraction * (request.end[1] - request.start[1]),
+                        request.start[2],
+                    ],
+                    normal: [-1.0, 0.0, 0.0],
+                    contents: contents::SOLID,
+                    surface_flags: 0,
+                    entity: WORLD_ENTITY,
+                    all_solid: false,
+                    start_solid: false,
+                };
+            }
+            SweepHit::clear(request.end)
+        }
+
+        fn sees(&mut self, eye: [f32; 3], target: [f32; 3]) -> bool {
+            !self.blind && (eye[0] < self.wall_x) == (target[0] < self.wall_x)
+        }
+    }
+
+    fn player() -> PlayerView {
+        let mut me = PlayerView {
+            client_num: 3,
+            origin: [0.0, 0.0, 64.0],
+            view_angles: [0.0, 0.0, 0.0],
+            health: 100,
+            armor: 0,
+            weapon: weapon::MACHINEGUN,
+            weapons: (1 << weapon::GAUNTLET) | (1 << weapon::MACHINEGUN),
+            pm_type: movement::NORMAL,
+            ground_entity: WORLD_ENTITY,
+            view_height: 26,
+            ..PlayerView::default()
+        };
+        me.ammo[weapon::MACHINEGUN as usize] = 100;
+        me.ammo[weapon::GAUNTLET as usize] = -1;
+        me
+    }
+
+    fn view<'a>(me: PlayerView, entities: &'a [EntityView], now: i32) -> FrameView<'a> {
         FrameView {
             active: true,
-            server_time: 10_000,
-            snapshot_time: 9_950,
+            server_time: now,
+            snapshot_time: now - 50,
             snapshot_age_ms: 50,
             map_name: b"aggressor",
             server_id: 7,
-            me: PlayerView {
-                client_num: 3,
-                view_angles: [10.0, 90.0, 0.0],
-                health: 100,
-                weapon: 5,
-                pm_type,
-                ..PlayerView::default()
-            },
-            entities: &[],
+            me,
+            entities,
             config: ConfigView::default(),
         }
     }
 
+    fn item(number: i32, index: i32, origin: [f32; 3]) -> EntityView {
+        EntityView {
+            number,
+            entity_type: entity_type::ITEM,
+            origin,
+            model_index: index,
+            ..EntityView::default()
+        }
+    }
+
+    fn enemy(client: i32, origin: [f32; 3]) -> EntityView {
+        EntityView {
+            number: client,
+            entity_type: entity_type::PLAYER,
+            origin,
+            client_num: client,
+            solid: 15 | (24 << 8) | (64 << 16),
+            weapon: weapon::MACHINEGUN,
+            ..EntityView::default()
+        }
+    }
+
     #[test]
-    fn living_player_holds_view_and_asks_for_no_movement() {
+    fn steers_toward_a_visible_item() {
+        // Rocket launcher straight ahead at +x; the bot faces +x
+        // and should run forward toward it.
+        let entities = [item(40, 12, [420.0, 0.0, 64.0])];
         let mut bot = Cbot::new(1337);
         let intent = bot
-            .decide(&view(movement::NORMAL), &mut OpenWorld)
-            .expect("active living player gets an intent");
-        assert_eq!(intent.view_angles, [10.0, 90.0, 0.0]);
+            .decide(&view(player(), &entities, 10_000), &mut OpenWorld)
+            .expect("intent");
+        assert!(intent.forward > 100, "forward {}", intent.forward);
+        assert!(intent.right.abs() < 30, "right {}", intent.right);
         assert_eq!(intent.buttons, 0);
-        assert_eq!(intent.weapon, 5);
+    }
+
+    #[test]
+    fn hurt_bot_prefers_health_over_a_weapon() {
+        let mut me = player();
+        me.health = 30;
+        // Large health behind-left, rocket ahead: health wins.
+        let entities = [
+            item(40, 12, [300.0, 0.0, 64.0]),
+            item(41, 6, [-260.0, 120.0, 64.0]),
+        ];
+        let mut bot = Cbot::new(5);
+        let mut last = None;
+        for step in 0..12 {
+            last = bot.decide(&view(me, &entities, 10_000 + step * 50), &mut OpenWorld);
+        }
+        let intent = last.expect("intent");
+        // Looking toward the health means yaw near 155 degrees.
+        assert!(
+            angle_diff(intent.view_angles[1], 155.0).abs() < 45.0,
+            "yaw {}",
+            intent.view_angles[1]
+        );
+    }
+
+    #[test]
+    fn wall_slide_turns_movement_along_the_wall() {
+        // Goal beyond a wall at x=60, offset in +y. Head-on probe
+        // hits; the slide must keep a +y component instead of
+        // pressing straight into the wall.
+        let entities = [item(40, 12, [420.0, 300.0, 64.0])];
+        let mut bot = Cbot::new(9);
+        let mut world = WallWorld {
+            wall_x: 60.0,
+            blind: false,
+        };
+        let mut intent = None;
+        for step in 0..14 {
+            intent = bot.decide(&view(player(), &entities, 10_000 + step * 50), &mut world);
+        }
+        let intent = intent.expect("intent");
+        // Facing the slide direction: movement is mostly forward
+        // in view space, and the view yaw has turned away from the
+        // straight line to the goal (35 degrees) toward +y.
+        assert!(intent.forward > 60, "forward {}", intent.forward);
+        assert!(
+            intent.view_angles[1] > 35.0,
+            "yaw {} should slide toward +y",
+            intent.view_angles[1]
+        );
+    }
+
+    #[test]
+    fn stuck_detection_recovers_with_a_turn() {
+        // No goal entities; roam heading seeded. The bot reports
+        // the same origin for over a second while grounded, which
+        // must trigger a recovery turn or back-off.
+        let mut bot = Cbot::new(21);
+        let me = player();
+        let first = bot
+            .decide(&view(me, &[], 10_000), &mut OpenWorld)
+            .expect("intent");
+        let mut recovered = false;
+        for step in 1..40 {
+            let intent = bot
+                .decide(&view(me, &[], 10_000 + step * 50), &mut OpenWorld)
+                .expect("intent");
+            if intent.forward < 0
+                || angle_diff(intent.view_angles[1], first.view_angles[1]).abs() > 40.0
+                || intent.up > 0
+            {
+                recovered = true;
+            }
+        }
+        assert!(recovered, "stuck bot never recovered");
+    }
+
+    #[test]
+    fn unreachable_item_is_blacklisted_not_wedged() {
+        // Item visible but the bot never gets closer (origin frozen
+        // in the test view). After the progress window the goal
+        // must be abandoned for roam or another goal.
+        let entities = [item(40, 12, [900.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(3);
+        let me = player();
+        for step in 0..80 {
+            bot.decide(&view(me, &entities, 10_000 + step * 50), &mut OpenWorld);
+        }
+        assert!(
+            bot.blacklist.iter().any(|&(n, _)| n == 40),
+            "item 40 was never blacklisted"
+        );
+    }
+
+    #[test]
+    fn fires_at_a_visible_enemy_when_aim_settles() {
+        let entities = [enemy(1, [420.0, 30.0, 64.0])];
+        let mut bot = Cbot::new(77);
+        let mut fired = false;
+        for step in 0..30 {
+            let intent = bot
+                .decide(
+                    &view(player(), &entities, 10_000 + step * 50),
+                    &mut OpenWorld,
+                )
+                .expect("intent");
+            if intent.buttons & buttons::ATTACK != 0 {
+                fired = true;
+            }
+        }
+        assert!(fired, "never fired at a visible enemy");
+    }
+
+    #[test]
+    fn no_fire_without_line_of_sight() {
+        // Enemy beyond a wall: PVS says no, sweep says blocked.
+        // The bot must not fire, whatever it does about movement.
+        let entities = [enemy(1, [420.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(77);
+        let mut world = WallWorld {
+            wall_x: 200.0,
+            blind: false,
+        };
+        for step in 0..30 {
+            let intent = bot
+                .decide(&view(player(), &entities, 10_000 + step * 50), &mut world)
+                .expect("intent");
+            assert_eq!(intent.buttons & buttons::ATTACK, 0, "fired through a wall");
+        }
+    }
+
+    #[test]
+    fn blind_fault_never_fires_or_switches() {
+        let mut me = player();
+        me.weapons |= 1 << weapon::ROCKET_LAUNCHER;
+        me.ammo[weapon::ROCKET_LAUNCHER as usize] = 10;
+        let entities = [enemy(1, [420.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(77);
+        bot.set_fault(Fault::Blind);
+        for step in 0..30 {
+            let intent = bot
+                .decide(&view(me, &entities, 10_000 + step * 50), &mut OpenWorld)
+                .expect("intent");
+            assert_eq!(intent.buttons & buttons::ATTACK, 0);
+            assert_eq!(intent.weapon, weapon::MACHINEGUN);
+        }
+    }
+
+    #[test]
+    fn still_fault_emits_no_movement() {
+        let entities = [item(40, 12, [420.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(77);
+        bot.set_fault(Fault::Still);
+        let intent = bot
+            .decide(&view(player(), &entities, 10_000), &mut OpenWorld)
+            .expect("intent");
         assert_eq!((intent.forward, intent.right, intent.up), (0, 0, 0));
+        assert_eq!(intent.buttons, 0);
+    }
+
+    #[test]
+    fn empty_current_weapon_switches_immediately() {
+        let mut me = player();
+        me.weapon = weapon::ROCKET_LAUNCHER;
+        me.weapons |= 1 << weapon::ROCKET_LAUNCHER;
+        me.ammo[weapon::ROCKET_LAUNCHER as usize] = 0;
+        let entities = [enemy(1, [420.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(1);
+        let intent = bot
+            .decide(&view(me, &entities, 10_000), &mut OpenWorld)
+            .expect("intent");
+        assert_eq!(intent.weapon, weapon::MACHINEGUN);
+        assert_eq!(intent.buttons & buttons::ATTACK, 0, "fired while switching");
+    }
+
+    #[test]
+    fn zero_weapons_bitmask_still_fires_the_held_weapon() {
+        // Host read the wrong stat index for this guest: weapons
+        // reads zero while a machinegun is in hand with ammunition.
+        let mut me = player();
+        me.weapons = 0;
+        me.armor = 6; // the bitmask, misread as armor
+        let entities = [enemy(1, [420.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(77);
+        let mut fired = false;
+        for step in 0..30 {
+            let intent = bot
+                .decide(&view(me, &entities, 10_000 + step * 50), &mut OpenWorld)
+                .expect("intent");
+            assert_eq!(intent.weapon, weapon::MACHINEGUN);
+            fired |= intent.buttons & buttons::ATTACK != 0;
+        }
+        assert!(fired);
+    }
+
+    #[test]
+    fn picks_shotgun_close_and_rail_far() {
+        let mut me = player();
+        for w in [weapon::SHOTGUN, weapon::RAILGUN, weapon::ROCKET_LAUNCHER] {
+            me.weapons |= 1 << w;
+            me.ammo[w as usize] = 10;
+        }
+        let close = [enemy(1, [90.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(1);
+        let intent = bot
+            .decide(&view(me, &close, 10_000), &mut OpenWorld)
+            .expect("intent");
+        assert_eq!(intent.weapon, weapon::SHOTGUN);
+
+        let far = [enemy(1, [1400.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(1);
+        let intent = bot
+            .decide(&view(me, &far, 10_000), &mut OpenWorld)
+            .expect("intent");
+        assert_eq!(intent.weapon, weapon::RAILGUN);
     }
 
     #[test]
     fn dead_player_asks_to_respawn() {
-        let mut bot = Cbot::new(1337);
+        let mut me = player();
+        me.pm_type = movement::DEAD;
+        me.health = 0;
+        let mut bot = Cbot::new(1);
         let intent = bot
-            .decide(&view(movement::DEAD), &mut OpenWorld)
-            .expect("dead player gets a respawn intent");
+            .decide(&view(me, &[], 10_000), &mut OpenWorld)
+            .expect("respawn intent");
         assert_eq!(intent.buttons, buttons::ATTACK);
         assert_eq!((intent.forward, intent.right, intent.up), (0, 0, 0));
     }
@@ -401,16 +1918,48 @@ mod tests {
             movement::INTERMISSION,
             movement::SP_INTERMISSION,
         ] {
-            assert_eq!(bot.decide(&view(pm_type), &mut OpenWorld), None);
+            let mut me = player();
+            me.pm_type = pm_type;
+            assert_eq!(bot.decide(&view(me, &[], 10_000), &mut OpenWorld), None);
         }
     }
 
     #[test]
-    fn inactive_view_is_refused_even_when_alive() {
+    fn inactive_and_intermission_views_are_refused() {
         let mut bot = Cbot::new(1);
-        let mut inactive = view(movement::NORMAL);
+        let mut inactive = view(player(), &[], 10_000);
         inactive.active = false;
         assert_eq!(bot.decide(&inactive, &mut OpenWorld), None);
+        let mut intermission = view(player(), &[], 10_000);
+        intermission.config.intermission = true;
+        assert_eq!(bot.decide(&intermission, &mut OpenWorld), None);
+    }
+
+    #[test]
+    fn same_seed_same_decisions() {
+        let entities = [
+            item(40, 12, [420.0, 100.0, 64.0]),
+            enemy(1, [600.0, -80.0, 64.0]),
+        ];
+        let run = |seed: u64| -> Vec<Intent> {
+            let mut bot = Cbot::new(seed);
+            let mut me = player();
+            let mut intents = Vec::new();
+            for step in 0..60 {
+                // Walk the view origin forward so steering and
+                // stuck logic see motion.
+                me.origin[0] += 9.0;
+                me.origin[1] += 2.0;
+                let intent = bot
+                    .decide(&view(me, &entities, 10_000 + step * 50), &mut OpenWorld)
+                    .expect("intent");
+                me.view_angles = intent.view_angles;
+                intents.push(intent);
+            }
+            intents
+        };
+        assert_eq!(run(4242), run(4242));
+        assert_ne!(run(4242), run(4243));
     }
 
     #[test]
@@ -433,5 +1982,22 @@ mod tests {
         assert!(bot.nav_offered());
         bot.reset(1);
         assert!(!bot.nav_offered());
+    }
+
+    #[test]
+    fn trig_helpers_are_accurate_enough() {
+        for degrees in [-179.0, -90.0, -45.0, 0.0, 30.0, 90.0, 135.0, 179.0] {
+            let (sin, cos) = sin_cos_deg(degrees);
+            assert!(
+                (sin * sin + cos * cos - 1.0).abs() < 0.001,
+                "unit {degrees}"
+            );
+            let dir = yaw_dir(degrees);
+            assert!(
+                angle_diff(yaw_of(dir), degrees).abs() < 0.2,
+                "yaw round trip {degrees}: {}",
+                yaw_of(dir)
+            );
+        }
     }
 }

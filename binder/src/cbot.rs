@@ -139,10 +139,11 @@ pub unsafe extern "C" fn idt3_rs_cbot_decide(
         seed_setting: facts.seed_setting,
         harness_seed: facts.harness_seed,
         debug: facts.debug != 0,
-        fault: if facts.fault == 1 {
-            CbotFault::Inject
-        } else {
-            CbotFault::None
+        fault: match facts.fault {
+            1 => CbotFault::Inject,
+            2 => CbotFault::Still,
+            3 => CbotFault::Blind,
+            _ => CbotFault::None,
         },
     };
     let frame = CbotFrame {
@@ -174,7 +175,7 @@ pub unsafe extern "C" fn idt3_rs_cbot_decide(
     let mut out = CAnswer {
         has_intent: i32::from(result.intent.is_some()),
         reset: i32::from(result.reset),
-        fault_bypass: i32::from(settings.fault == CbotFault::Inject && settings.enabled),
+        fault_bypass: i32::from(settings.fault != CbotFault::None && settings.enabled),
         seed_lo: diagnostics.seed as u32,
         seed_hi: (diagnostics.seed >> 32) as u32,
         decides: diagnostics.decides as u32,

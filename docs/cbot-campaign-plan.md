@@ -107,7 +107,7 @@ its negative test (`harness_cbot_fault inject` bypasses intent and
 must fail for scripted movement reaching the server), default-off
 evidence from bot-match/corpus, wasm size delta reported.
 
-### Slice 1b: steering, goals, combat
+### Slice 1b: steering, goals, combat (done)
 
 Steering with wall sliding, stuck detection, jump/back-off recovery;
 visible item and enemy goals; roam headings; target selection, aim

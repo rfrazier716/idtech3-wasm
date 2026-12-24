@@ -62,11 +62,27 @@ static void CopyPlayer( idt3_cbot_player_t *out ) {
 	 * carry if the player did nothing. */
 	VectorCopy( cl.viewangles, out->view_angles );
 	out->health = ps->stats[STAT_HEALTH];
-	out->armor = ps->stats[STAT_ARMOR];
+	/* bg_public.h inserts STAT_PERSISTANT_POWERUP under
+	 * MISSIONPACK, shifting STAT_WEAPONS/STAT_ARMOR by one. The
+	 * OpenArena and missionpack guests use the shifted layout;
+	 * baseq3 guests do not. The engine build defines neither, so
+	 * the game directory decides. Reading the unshifted indices
+	 * against an OA guest reports weapons=0 and armor=the weapons
+	 * bitmask, which slice 1b's check caught as a bot that never
+	 * fires or switches. */
+	{
+		const char *game = Cvar_VariableString( "fs_game" );
+		const char *basegame = Cvar_VariableString( "com_basegame" );
+		qboolean shifted = !strcmp( game, "baseoa" )
+			|| !strcmp( game, "missionpack" )
+			|| !strcmp( basegame, "baseoa" )
+			|| !strcmp( basegame, "missionpack" );
+		out->armor = ps->stats[shifted ? STAT_ARMOR + 1 : STAT_ARMOR];
+		out->weapons = ps->stats[shifted ? STAT_WEAPONS + 1 : STAT_WEAPONS];
+	}
 	out->team = ps->persistant[PERS_TEAM];
 	out->weapon = ps->weapon;
 	out->weapon_state = ps->weaponstate;
-	out->weapons = ps->stats[STAT_WEAPONS];
 	for ( i = 0 ; i < MAX_WEAPONS ; i++ ) {
 		out->ammo[i] = ps->ammo[i];
 	}
@@ -132,7 +148,12 @@ qboolean CL_CbotIntent( idt3_cbot_answer_t *answer ) {
 	Com_Memset( &facts, 0, sizeof( facts ) );
 	facts.enabled = enabled;
 	facts.debug = Cvar_VariableIntegerValue( "cl_cbot_debug" ) != 0;
-	facts.fault = !strcmp( Cvar_VariableString( "harness_cbot_fault" ), "inject" ) ? 1 : 0;
+	{
+		const char *fault = Cvar_VariableString( "harness_cbot_fault" );
+		facts.fault = !strcmp( fault, "inject" ) ? 1
+			: !strcmp( fault, "still" ) ? 2
+			: !strcmp( fault, "blind" ) ? 3 : 0;
+	}
 	facts.seed_setting = Cvar_VariableIntegerValue( "cl_cbot_seed" );
 	facts.harness_seed = Cvar_VariableIntegerValue( "harness_seed" );
 	facts.active = enabled
@@ -167,7 +188,8 @@ qboolean CL_CbotIntent( idt3_cbot_answer_t *answer ) {
 
 	if ( facts.debug && answer->reset ) {
 		if ( answer->fault_bypass ) {
-			Com_Printf( "CBOT_FAULT inject map=%s\n", cl.mapname );
+			Com_Printf( "CBOT_FAULT %s map=%s\n",
+				Cvar_VariableString( "harness_cbot_fault" ), cl.mapname );
 		} else if ( enabled ) {
 			Com_Printf( "CBOT active map=%s seed=%08x%08x\n",
 				cl.mapname, answer->seed_hi, answer->seed_lo );

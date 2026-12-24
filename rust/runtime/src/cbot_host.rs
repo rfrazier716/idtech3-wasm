@@ -34,14 +34,17 @@ const GRAVITY: f32 = 800.0;
 /// other seeded stream in the match.
 const SEED_MIX: u64 = 0x6362_6f74_5f73_6565; // "cbot_see"
 
-/// Harness fault injection for the cbot check. `Inject` bypasses
-/// cbot's intent entirely, so the check can prove it notices when
-/// injection is broken.
+/// Harness fault injection for the cbot check, so it can prove
+/// each assertion notices its own failure mode. `Inject` bypasses
+/// cbot's intent entirely; `Still` and `Blind` are cbot behavior
+/// faults (no movement; no fire or weapon switch).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CbotFault {
     #[default]
     None,
     Inject,
+    Still,
+    Blind,
 }
 
 /// The default-off controls, read by name in the C shim. They are
@@ -253,6 +256,11 @@ impl CbotHost {
             self.diagnostics.resets += 1;
         }
 
+        self.bot.set_fault(match settings.fault {
+            CbotFault::Still => cbot::Fault::Still,
+            CbotFault::Blind => cbot::Fault::Blind,
+            CbotFault::None | CbotFault::Inject => cbot::Fault::None,
+        });
         if settings.fault == CbotFault::Inject {
             self.diagnostics.fault_bypasses += 1;
             return CbotAnswer {
@@ -773,6 +781,27 @@ mod tests {
         assert_eq!(answer.intent, None);
         assert_eq!(answer.diagnostics.fault_bypasses, 1);
         assert_eq!(answer.diagnostics.decides, 0);
+    }
+
+    #[test]
+    fn still_and_blind_faults_reach_the_bot() {
+        let me = player();
+        let space = Space::new();
+        let mut scratch = Scratch::new();
+        for fault in [CbotFault::Still, CbotFault::Blind] {
+            let mut host = CbotHost::new();
+            let mut faulty = settings();
+            faulty.fault = fault;
+            let answer = host.decide(&faulty, &frame(&me, &[]), &space, &mut scratch);
+            let intent = answer.intent.expect("fault still decides");
+            if fault == CbotFault::Still {
+                assert_eq!((intent.forward, intent.right, intent.up), (0, 0, 0));
+                assert_eq!(intent.buttons, 0);
+            } else {
+                assert_eq!(intent.buttons & cbot::buttons::ATTACK, 0);
+                assert_eq!(intent.weapon, me.weapon);
+            }
+        }
     }
 
     #[test]
