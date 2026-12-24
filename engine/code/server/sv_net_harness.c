@@ -216,15 +216,7 @@ qboolean Harness_NetReceive( netsrc_t reader, netadr_t *from, msg_t *msg ) {
 		Com_Memcpy( &raw, h->data, 4 );
 		if ( raw != -1 ) {
 			int seq = (int)( (uint32_t)LittleLong( raw ) & ~( 1u << 31 ) );
-#ifdef IDT3_RUST_SERVER
 			idt3_c_sv_netchan_rewind_loopback( seq - 1 );
-#else
-			for ( i = 0; i < sv_maxclients->integer; i++ ) {
-				if ( svs.clients[i].netchan.remoteAddress.type == NA_LOOPBACK ) {
-					svs.clients[i].netchan.incomingSequence = seq - 1;
-				}
-			}
-#endif
 		}
 	}
 	return qtrue;
@@ -247,13 +239,10 @@ void Harness_NetPrint( const char *text ) {
 }
 
 void Harness_NetUsercmd( int client, usercmd_t *cmd ) {
-	/* Under the flip the loopback seat is not C-visible; the
+	/* The loopback seat is not C-visible; the
 	 * predict fault applies to the first usercmd either way
 	 * in the network-schedule scenario (recorded). */
 	if ( hn.on && hn.fault == FAULT_PREDICT && hn.tick >= hn.until
-#ifndef IDT3_RUST_SERVER
-		&& svs.clients[client].netchan.remoteAddress.type == NA_LOOPBACK
-#endif
 		) {
 		cmd->angles[YAW] += 1820;	// server turns the player 10 degrees further during settle
 	}
@@ -284,7 +273,6 @@ static void Player( const char *name, const playerState_t *ps ) {
 	fprintf( hn.out, "}," );
 }
 
-#ifdef IDT3_RUST_SERVER
 static void PlayerRow( const char *name, const idt3_sv_harness_player_t *ps ) {
 	fprintf( hn.out, "\"%s\":{\"origin\":[%.3f,%.3f,%.3f],\"velocity\":[%.3f,%.3f,%.3f],"
 		"\"angles\":[%.3f,%.3f,%.3f],\"commandTime\":%i,\"pmType\":%i,\"ground\":%i,"
@@ -299,7 +287,6 @@ static void PlayerRow( const char *name, const idt3_sv_harness_player_t *ps ) {
 	Numbers( "powerups", ps->powerups, MAX_POWERUPS );
 	fprintf( hn.out, "}," );
 }
-#endif
 
 static void Totals( const char *name, const direction_t *d ) {
 	int i, held = 0;
@@ -315,10 +302,7 @@ static void Totals( const char *name, const direction_t *d ) {
 
 int Harness_NetTick( FILE *out, int tick,
 		const idt3_sv_harness_tick_t *server, int *faultValue ) {
-	client_t *c = NULL;
-	const clientSnapshot_t *sent;
 	harnessClientNet_t cn;
-	uint64_t serverEntities = 0, serverStrings = 0;
 	int i;
 
 	hn.tick = tick;
@@ -329,35 +313,16 @@ int Harness_NetTick( FILE *out, int tick,
 	if ( !hn.on || !out ) {
 		return 0;
 	}
-#ifndef IDT3_RUST_SERVER
-	for ( i = 0; i < sv_maxclients->integer; i++ ) {
-		if ( svs.clients[i].state >= CS_CONNECTED
-			&& svs.clients[i].netchan.remoteAddress.type == NA_LOOPBACK ) {
-			c = &svs.clients[i];
-			break;
-		}
-	}
-#endif
 	Harness_NetClientState( &cn );
-	/* Under the flip the server half arrives in the tick
+	/* The server half arrives in the tick
 	 * observer struct (M3.12): loopback seat state, retained
 	 * frame counts/hashes, configstring hash, reliable
 	 * counters; the shim netchan supplies incomingSequence. */
 	fprintf( out, "{\"t\":\"net\",\"tick\":%i,\"time\":%i,\"state\":[%i,%i]",
 		tick,
-#ifdef IDT3_RUST_SERVER
 		server ? server->time : 0,
-#else
-		sv.time,
-#endif
-		c ? c->state :
-#ifdef IDT3_RUST_SERVER
-			(server && server->net.present ? server->net.state : 0),
-#else
-			0,
-#endif
+		server && server->net.present ? server->net.state : 0,
 		cn.state );
-#ifdef IDT3_RUST_SERVER
 	if ( server && server->net.present && server->net.state == CS_ACTIVE
 			&& cn.snapValid ) {
 		const idt3_sv_harness_player_t *row = NULL;
@@ -387,36 +352,6 @@ int Harness_NetTick( FILE *out, int tick,
 				cn.reliableSeq, server->net.last_client_command, cn.reliableAck );
 		}
 	}
-#endif
-	if ( c && c->state == CS_ACTIVE && cn.snapValid ) {
-		sent = &c->frames[cn.snapNumber & PACKET_MASK];
-		for ( i = 0; i < sent->num_entities; i++ ) {
-			serverEntities = Harness_Hash( serverEntities, &svs.snapshotEntities[
-				( sent->first_entity + i ) % svs.numSnapshotEntities], sizeof( entityState_t ) );
-		}
-		for ( i = 0; i < MAX_CONFIGSTRINGS; i++ ) {
-#ifdef IDT3_C_BULLETIN // idtech3-wasm: reference only
-			const char *a = sv.configstrings[i] ? sv.configstrings[i] : "";
-#else
-			const char *a = SV_Configstring( i );
-#endif
-			serverStrings = Harness_Hash( serverStrings, a, strlen( a ) + 1 );
-		}
-		fprintf( out, "," );
-		Player( "server", SV_GameClientNum( c - svs.clients ) );
-		Player( "client", &cn.ps );
-		fprintf( out, "\"snapTime\":%i,\"snapNumber\":%i,"
-			"\"entitiesSent\":[%i,\"%016llx\"],\"entitiesGot\":[%i,\"%016llx\"],"
-			"\"serverStrings\":\"%016llx\",\"clientStrings\":\"%016llx\","
-			"\"accepted\":[%i,%i],\"serverCommands\":[%i,%i,%i],\"clientCommands\":[%i,%i,%i]",
-			cn.snapTime, cn.snapNumber,
-			sent->num_entities, (unsigned long long)serverEntities,
-			cn.numEntities, (unsigned long long)cn.entitiesHash,
-			(unsigned long long)serverStrings, (unsigned long long)cn.stringsHash,
-			c->netchan.incomingSequence, cn.incomingSeq,
-			c->reliableSequence, cn.serverCmdSeq, c->reliableAcknowledge,
-			cn.reliableSeq, c->lastClientCommand, cn.reliableAck );
-	}
 	fprintf( out, ",\"misses\":%i,\"worstMiss\":%.3f", hn.misses, hn.worstMiss );
 	hn.misses = 0;
 	hn.worstMiss = 0;
@@ -424,14 +359,6 @@ int Harness_NetTick( FILE *out, int tick,
 	Totals( "fromServer", &hn.dir[NS_SERVER] );
 	fprintf( out, "}\n" );
 
-	if ( c && c->state == CS_ACTIVE && tick >= hn.from ) {
-		if ( hn.fault == FAULT_DELTA ) {
-			c->deltaMessage = c->netchan.outgoingSequence - 1;
-		} else if ( hn.fault == FAULT_RELIABLE ) {
-			c->reliableAcknowledge = MAX( c->reliableAcknowledge, c->reliableSent );
-		}
-	}
-#ifdef IDT3_RUST_SERVER
 	/* The host applies these to the seat (observer_tick). */
 	if ( server && server->net.present && server->net.state == CS_ACTIVE
 			&& tick >= hn.from ) {
@@ -446,7 +373,6 @@ int Harness_NetTick( FILE *out, int tick,
 			return 2;
 		}
 	}
-#endif
 	return 0;
 }
 

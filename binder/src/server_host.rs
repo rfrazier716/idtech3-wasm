@@ -3,12 +3,9 @@
 //! implementation over the C services. Design:
 //! `docs/architecture.md`, Server host; sequence and
 //! crossing tables in the M3.11 scaffold progress entry.
-//! The flag (`IDT3_RUST_SERVER`, default off) swaps call
-//! sites and source lists; both servers link behind it
-//! (plan D6), so this module is always compiled and never
-//! feature-gated. Flag off, nothing calls the entries and
-//! the C server runs; the service definitions in
-//! `sv_rust.c` exist either way so the imports resolve.
+//! The C server is retired (M3.13); this module is always
+//! compiled and never feature-gated, and the service
+//! definitions in `sv_rust.c` resolve its imports.
 //!
 //! Ownership: the host lives inside the binder console
 //! `Engine` (`binder/src/console.rs`). There is one
@@ -27,8 +24,8 @@
 //! externals through `cmd_execute`'s signature).
 //!
 //! The C shim is `engine/code/server/sv_rust.c`. It
-//! defines the `SV_*` names callers already use under
-//! `IDT3_RUST_SERVER` (binder rule 8: callers untouched),
+//! defines the `SV_*` names callers already use
+//! (binder rule 8: callers untouched),
 //! the `idt3_c_sv_*` service definitions, the per-seat
 //! `netchan_t` array, and the request/resume loop:
 //! perform the request with no Rust frame live, call

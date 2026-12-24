@@ -2,14 +2,10 @@
  * sv_rust.c -- the server host shim (M3.11, design in
  * docs/architecture.md, Server host).
  *
- * Always compiled. Flag off (the default), it defines only the
- * idt3_c_sv_* services the binder imports, so the binder links
- * while the C server in sv_*.c serves the product; nothing
- * calls the host entries. Flag on (IDT3_RUST_SERVER, scoped to
- * this file and the other kept server files by CMake), the
- * nine dropped C files leave the build and this file defines
- * the SV_* names callers already use, so callers stay
- * untouched (binder rule 8).
+ * The nine C server files are retired (M3.13,
+ * binder/retired.toml); this file defines the SV_* names
+ * callers already use, so callers stay untouched (binder
+ * rule 8), plus the idt3_c_sv_* services the binder imports.
  *
  * The shim owns the per-seat netchan_t array, the authorize
  * and master resolution caches, and the request/resume loop:
@@ -48,9 +44,8 @@ _Static_assert( sizeof( idt3_sv_harness_entity_t ) == 88,
 	"harness entity layout is shared with binder/src/server_host.rs" );
 
 /* ------------------------------------------------------------------ */
-/* Peer conversion (sv_client.c's SV_Peer/SV_PeerAdr, kept here
- * under the flag; the service definitions below need them in
- * both builds). */
+/* Peer conversion (sv_client.c's SV_Peer/SV_PeerAdr, kept here;
+ * the service definitions below need them). */
 
 static idt3_sv_peer_t PeerOf( netadr_t adr ) {
 	idt3_sv_peer_t peer;
@@ -261,14 +256,12 @@ int idt3_c_sv_classify( const idt3_sv_peer_t *peer, char *text,
 	return flags;
 }
 
-#ifdef IDT3_RUST_SERVER
 
 /* ------------------------------------------------------------------ */
-/* Globals the dropped files defined. The cvar pointers are set
+/* Globals the retired files defined. The cvar pointers are set
  * from the shared console after host init registers the cvars;
- * sv/svs/gvm stay zeroed: nothing reads them under the flag
- * except kept harness bodies compiled to their argument-driven
- * forms. */
+ * sv/svs/gvm stay zeroed: nothing reads them except kept
+ * harness bodies in their argument-driven forms. */
 
 serverStatic_t svs;
 server_t sv;
@@ -312,7 +305,7 @@ cvar_t *sv_voipProtocol;
 botlib_export_t *botlib_export;
 int bot_enable;
 
-/* idt3_c_sv_spell (sv_ccmds.c's definition, moved here under
+/* idt3_c_sv_spell (sv_ccmds.c's definition, moved here at
  * the flag): NET_StringToAdr then NET_AdrToString. */
 int idt3_c_sv_spell( const char *text, idt3_sv_spelled_t *out ) {
 	netadr_t adr;
@@ -851,21 +844,7 @@ void SV_ShutdownGameProgs( void ) {
 	Settle( &answer );
 }
 
-#else /* !IDT3_RUST_SERVER */
 
-/*
- * Flag off: the C server serves the product and no operator
- * handler is registered, so Cmd_ExecuteString never answers 4.
- * This definition exists so console_rust.c links in both
- * builds; reaching it is a bug.
- */
-void SV_RustOperator( void ) {
-	Com_Error( ERR_FATAL, "SV_RustOperator without IDT3_RUST_SERVER" );
-}
-
-#endif /* IDT3_RUST_SERVER */
-
-#ifdef IDT3_RUST_SERVER
 /*
  * The operator command cmd_execute answered 4 for: build the
  * externals (authorize resolution for the ban commands, as
@@ -890,4 +869,3 @@ void SV_RustOperator( void ) {
 		&answer );
 	Settle( &answer );
 }
-#endif /* IDT3_RUST_SERVER */

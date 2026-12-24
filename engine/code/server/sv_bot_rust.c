@@ -862,10 +862,9 @@ const idt3_bot_answer_t *idt3_c_bot_trap( void *world, const int *args,
 #undef VMF
 }
 
-#ifdef IDT3_RUST_SERVER
 /*
- * BotDrawDebugPolygons (sv_bot.c:96, moved here under the
- * flag): draw the debug polygons botlib created. The
+ * BotDrawDebugPolygons (sv_bot.c:96, moved here at the
+ * flip): draw the debug polygons botlib created. The
  * bot_debug reachability Test arm read seat 0 from svs and
  * is not carried; recorded divergence.
  */
@@ -887,4 +886,3 @@ void BotDrawDebugPolygons( void (*drawPoly)( int color, int numPoints,
 			(float *)poly->points );
 	}
 }
-#endif
