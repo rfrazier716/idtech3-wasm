@@ -506,17 +506,17 @@ int idt3_c_sv_harness_game_trap( const int *args, int ret,
 	for ( i = 0; i < 16; i++ ) {
 		wide[i] = args[i];
 	}
+	/* The spoil-goal fault, in C order and cadence (M3.12):
+	 * SpoilGoal tracks the last chosen goal on every choose
+	 * and disarms only when the areas differ. The earlier
+	 * verdict shape disarmed at the first choose after the
+	 * fault tick and the adapter last goal never tracked,
+	 * so the fault was missed. */
+	if ( args[0] == BOTLIB_AI_CHOOSE_LTG_ITEM && ret ) {
+		SpoilGoal( args[1] );
+	}
 	TrapAdd( &hm.gameTraps, wide, ret );
 	ObserveBot( wide, ret, guest, mask );
-	/* The spoil-goal verdict: the host performs it through
-	 * idt3_c_bot_spoil_goal (the adapter mechanics) after
-	 * this returns. C spoiled before TrapAdd and disarmed
-	 * only when the areas differed; both are recorded
-	 * divergences. */
-	if ( args[0] == BOTLIB_AI_CHOOSE_LTG_ITEM && ret
-		&& TakeFault( FAULT_GOAL ) ) {
-		return args[1];
-	}
 	return -1;
 }
 
