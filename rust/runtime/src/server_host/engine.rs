@@ -110,6 +110,13 @@ pub trait Engine {
     /// only after FS init, and `uniqueFILE` is always false;
     /// downloads read through the shared handle in chunks. Returns
     /// the handle and the file's length, or `None` when absent.
+    /// One divergence to settle at the flip: the game trap's
+    /// read open passes `uniqueFILE=qtrue`
+    /// (`FS_FOpenFileByMode` read arm, files.c), so a game
+    /// file and a download of the same pak entry do not
+    /// share a position in C; through this service they
+    /// would. The binder either opens unique for the trap
+    /// path or the divergence is accepted and recorded.
     fn fs_open_read(&mut self, name: &[u8]) -> Option<(FileHandle, usize)>;
 
     /// `FS_Read`. Cannot raise: reads into a Rust-owned buffer through
@@ -153,20 +160,14 @@ pub trait Engine {
     /// the initialized precondition; the guest buffer packing
     /// (names that fit, count truncated at the first that does
     /// not, files.c:2426) is dispatch's job over this list.
+    /// The binder special-cases path `"$modlist"` to
+    /// `FS_GetModList`, as `FS_GetFileList` does; dispatch
+    /// passes the path through unchanged.
     fn fs_file_list(&mut self, path: &[u8], extension: &[u8]) -> Vec<Vec<u8>>;
 
     /// `FS_FCloseFile`. Cannot raise: closing a handle the host owns;
     /// no error path.
     fn fs_close(&mut self, file: FileHandle);
-
-    /// `SV_BotFrame` through the botlib adapter
-    /// (`idt3_c_bot_start_frame`, architecture.md Botlib):
-    /// bots think at map time `time`. Cannot raise under the
-    /// adapter's capture rule: `PRT_EXIT` is recorded and
-    /// checked after the call, and no hunk marks are set
-    /// while botlib runs (M3.10 sequencing). The frame calls
-    /// it where C does; the adapter itself lands at M3.7.
-    fn bot_frame(&mut self, time: i32);
 
     /// `FS_LoadedPakChecksums` and `FS_ReferencedPakChecksums`, copied
     /// out as owned strings. Cannot raise: pure queries over the
@@ -178,9 +179,13 @@ pub trait Engine {
     /// `idt3_c_bot_trap(n, args, guest_base, mask)`
     /// (architecture.md, Botlib; `sv_bot_rust.c` written in
     /// the M3.7 fill). The adapter rebuilds the C argument
-    /// block from `trap`, masking guest pointers with
-    /// `guest`'s size, and calls the `botlib_export` entry
-    /// the number names. Read-only world queries botlib makes
+    /// block from `trap`, masking guest pointers with the
+    /// guest slice `world` lends it
+    /// ([`BotWorld::guest_data`]; M3.7 fill amendment: the
+    /// scaffold passed the guest beside the world, but the
+    /// world view already borrows the guest slice, so the
+    /// two could not be lent at once), and calls the
+    /// `botlib_export` entry the number names. Read-only world queries botlib makes
     /// during the call go to `world`, the shared view the host
     /// passes in; they mutate nothing. Cannot raise under the
     /// capture rule: `PRT_EXIT` is captured into
@@ -191,12 +196,7 @@ pub trait Engine {
     /// raise is unreachable because no hunk marks are set
     /// while botlib runs (M3.10 sequencing; the adapter
     /// asserts it).
-    fn bot_trap(
-        &mut self,
-        world: &mut dyn BotWorld,
-        trap: &Trap,
-        guest: &mut dyn GuestAccess,
-    ) -> BotTrapAnswer;
+    fn bot_trap(&mut self, world: &mut dyn BotWorld, trap: &Trap) -> BotTrapAnswer;
 
     /// `SV_BotLibSetup` (sv_bot.c:446) through
     /// `idt3_c_bot_setup`: basegame libvar, then
@@ -337,6 +337,12 @@ pub trait BotWorld {
     /// `BotImport_BSPModelMinsMaxsOrigin`: inline model
     /// bounds, expanded to a cube when rotated (sv_bot.c:237).
     fn model_bounds(&mut self, model: i32, angles: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]);
+
+    /// The addressable guest bytes, for the adapter's
+    /// `guest_base` and mask (`dataMask` is the length less
+    /// one). Botlib reads and writes guest structs through
+    /// the masked pointers the trap arguments name.
+    fn guest_data(&mut self) -> &mut [u8];
 }
 
 /// `bsp_trace_t` as botlib reads it (sv_bot.c:178): the fields

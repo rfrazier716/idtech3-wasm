@@ -192,6 +192,15 @@ pub trait GuestAccess {
     fn byte(&self, address: u32) -> u8;
     fn set_byte(&mut self, address: u32, value: u8);
 
+    /// The addressable guest bytes as one slice (M3.7 fill
+    /// amendment: the scaffold's byte-wise surface could not
+    /// feed `server::GuestEntities`, which borrows the guest
+    /// slice the world domain was built over; copying the
+    /// entity array out and back per world trap would have
+    /// been the alternative). Offsets into the slice are
+    /// already masked, as `VMA` masks a guest pointer.
+    fn data_mut(&mut self) -> &mut [u8];
+
     fn word(&self, address: u32) -> i32 {
         let mut bytes = [0u8; 4];
         self.bytes(address, &mut bytes);
@@ -314,6 +323,11 @@ impl GuestAccess for GuestBytes {
             *slot = value;
         }
     }
+
+    fn data_mut(&mut self) -> &mut [u8] {
+        let size = self.size() as usize;
+        &mut self.data[..size]
+    }
 }
 
 impl GuestAccess for qvm::GuestMemory<'_> {
@@ -327,6 +341,10 @@ impl GuestAccess for qvm::GuestMemory<'_> {
 
     fn set_byte(&mut self, address: u32, value: u8) {
         self.set_host_byte(address, value);
+    }
+
+    fn data_mut(&mut self) -> &mut [u8] {
+        self.host_data_mut()
     }
 }
 
@@ -355,4 +373,15 @@ pub trait TrapSink {
 /// unwinding to the host entry.
 pub trait Game {
     fn call(&mut self, sink: &mut dyn TrapSink, call: GameCall) -> Result<GameAnswer, Fault>;
+
+    /// The guest memory between calls, when the game owns one
+    /// (M3.7 fill amendment): the host clears a dropped bot's
+    /// `SVF_BOT` mark and builds the harness tick's guest
+    /// hashes outside any game call, where C read `gvm`
+    /// directly. The scripted fake answers with its guest
+    /// bytes; a game with no guest answers `None` and those
+    /// marks and hashes are skipped, as they are before spawn.
+    fn guest_mut(&mut self) -> Option<&mut dyn GuestAccess> {
+        None
+    }
 }

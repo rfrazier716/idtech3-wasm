@@ -1584,14 +1584,15 @@ impl GuestEntities<'_> {
     }
 
     /// Writes the shown ping into seat `seat`'s guest player
-    /// state (`ps->ping`, word 16 of `playerState_t` in
-    /// netcode's field table), as ping calculation does for
-    /// a person. Writes outside the slice are dropped.
+    /// state (`ps->ping`, byte 452 of `playerState_t`;
+    /// offsetof verified against q_shared.h 2026-12-24, M3.7),
+    /// as ping calculation does for a person. Writes outside
+    /// the slice are dropped.
     pub fn write_player_ping(&mut self, layout: PlayerLayout, seat: usize, ping: i32) {
         let Some(at) = seat
             .checked_mul(layout.stride)
             .and_then(|at| layout.base.checked_add(at))
-            .and_then(|at| at.checked_add(16 * 4))
+            .and_then(|at| at.checked_add(452))
         else {
             return;
         };

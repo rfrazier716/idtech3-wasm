@@ -30,8 +30,6 @@ struct FakeEngine {
     process_verdicts: Vec<bool>,
     /// Scripted `netchan_transmit_next_fragment` remains flags.
     fragment_remains: Vec<bool>,
-    /// Bot frame times, in order (M3.6).
-    bot_frames: Vec<i32>,
     files: BTreeMap<Vec<u8>, Vec<u8>>,
     open: BTreeMap<u32, (Vec<u8>, usize)>,
     next_handle: u32,
@@ -58,10 +56,6 @@ impl Engine for FakeEngine {
         } else {
             (self.fragment_remains.remove(0), 512)
         }
-    }
-
-    fn bot_frame(&mut self, time: i32) {
-        self.bot_frames.push(time);
     }
 
     fn netchan_process(&mut self, _seat: usize, packet: &[u8], message: &mut Vec<u8>) -> bool {
@@ -126,12 +120,7 @@ impl Engine for FakeEngine {
         Vec::new()
     }
 
-    fn bot_trap(
-        &mut self,
-        _world: &mut dyn BotWorld,
-        _trap: &Trap,
-        _guest: &mut dyn GuestAccess,
-    ) -> BotTrapAnswer {
+    fn bot_trap(&mut self, _world: &mut dyn BotWorld, _trap: &Trap) -> BotTrapAnswer {
         BotTrapAnswer::default()
     }
 
@@ -215,6 +204,10 @@ impl Game for FakeGame {
             return Ok(GameAnswer::Refused(reason));
         }
         Ok(GameAnswer::Done)
+    }
+
+    fn guest_mut(&mut self) -> Option<&mut dyn GuestAccess> {
+        Some(&mut self.guest)
     }
 }
 
@@ -498,9 +491,19 @@ fn dry_run_six_hundred_frames() {
     // receives snapshots through the wrapper; send_queued
     // drains a queued message behind fragments at the rate
     // wait; frame_msec answers from the float setting.
+    // Each frame: the dedicated bot frame at the map time
+    // before the tick (a game call since M3.7, SV_BotFrame),
+    // then the tick itself.
     let script: Vec<GameCall> = (1..=600)
-        .map(|tick| GameCall::RunFrame {
-            time: 5_000 + tick * 50,
+        .flat_map(|tick| {
+            [
+                GameCall::BotAiStartFrame {
+                    time: 5_000 + (tick - 1) * 50,
+                },
+                GameCall::RunFrame {
+                    time: 5_000 + tick * 50,
+                },
+            ]
         })
         .collect();
     let game = FakeGame {
@@ -608,12 +611,21 @@ fn dry_run_six_hundred_frames() {
         assert_eq!(outcome.ticks, 1, "frame {frame}");
     }
     assert!(host.game().script.is_empty(), "600 ticks in order");
-    assert_eq!(host.game().calls.len(), 600);
+    assert_eq!(host.game().calls.len(), 1200);
     // The dedicated bot frame ran once per frame, at the
     // map time before that frame's tick.
-    assert_eq!(host.engine().bot_frames.len(), 600);
-    assert_eq!(host.engine().bot_frames[0], 5_000);
-    assert_eq!(host.engine().bot_frames[599], 5_000 + 599 * 50);
+    let bot_frames: Vec<i32> = host
+        .game()
+        .calls
+        .iter()
+        .filter_map(|call| match call {
+            GameCall::BotAiStartFrame { time } => Some(*time),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bot_frames.len(), 600);
+    assert_eq!(bot_frames[0], 5_000);
+    assert_eq!(bot_frames[599], 5_000 + 599 * 50);
     // The human received a snapshot every frame through the
     // wrapper; the bot built and transmitted nothing.
     assert_eq!(host.engine().transmitted.len(), 600);
@@ -695,9 +707,44 @@ fn dry_run_real_qvm() {
 }
 
 #[test]
-#[ignore = "M3.7: drop inside a trap re-enters with ClientDisconnect"]
 fn dry_run_drop_inside_a_trap() {
-    todo!("M3.7: nested call_game from trap dispatch")
+    // G_DROP_CLIENT inside GAME_RUN_FRAME: the broadcast
+    // print posts first, then the nested ClientDisconnect
+    // runs below the suspended trap, then the seat goes
+    // zombie with the disconnect command posted, and the
+    // frame call answers normally (sv_client.c SV_DropClient
+    // order, through the TrapStep protocol).
+    let mut game = FakeGame {
+        script: vec![
+            GameCall::RunFrame { time: 5_050 },
+            GameCall::ClientDisconnect { seat: 1 },
+        ],
+        traps_on_next_call: vec![Trap::new(16, &[1, 100])], // G_DROP_CLIENT
+        ..FakeGame::default()
+    };
+    game.guest.write_bytes(100, b"kicked");
+    game.guest.set_byte(106, 0);
+    let mut host = ServerHost::new(FakeEngine::default(), game);
+    host.server_mut().resize(4, 64);
+    host.server_mut().seats_mut()[1].state = SeatState::Active;
+    host.server_mut().seats_mut()[1].name = b"Grunt".to_vec();
+    assert_eq!(
+        host.call_game(GameCall::RunFrame { time: 5_050 }),
+        Ok(GameAnswer::Done)
+    );
+    assert_eq!(
+        host.game().calls,
+        vec![
+            GameCall::RunFrame { time: 5_050 },
+            GameCall::ClientDisconnect { seat: 1 },
+        ]
+    );
+    assert_eq!(host.server().seats()[1].state, SeatState::Zombie);
+    assert_eq!(
+        host.server().outbox().read(1, 1),
+        b"print \"Grunt^7 kicked\n\""
+    );
+    assert_eq!(host.server().outbox().read(1, 2), b"disconnect \"kicked\"");
 }
 
 fn intake_facts() -> server::IntakeFacts {

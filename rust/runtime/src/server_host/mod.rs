@@ -327,6 +327,37 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         core::mem::take(&mut self.trap_console)
     }
 
+    /// Moves trap-printed lines into an entry's console, in
+    /// order after the lines already there. Entries call this
+    /// after each game call whose prints belong to their
+    /// outcome; the frame does, as `G_PRINT` during a tick is
+    /// the frame's console output in C.
+    /// The seat entity's `SVF_NOSERVERINFO` from the guest,
+    /// when the game has located its data and exposes guest
+    /// memory (M3.7); false before that, as the resend then
+    /// includes server info.
+    fn seat_hides_server_info(&mut self, seat: usize) -> bool {
+        let Some(located) = self.located else {
+            return false;
+        };
+        let Some(guest) = self.game.guest_mut() else {
+            return false;
+        };
+        let at = located.entities.base as u32
+            + seat as u32 * located.entities.stride as u32
+            + located.entities.fields.sv_flags as u32;
+        guest.word(at) & 0x200 != 0
+    }
+
+    fn drain_trap_console(&mut self, console: &mut Vec<Line>) {
+        for text in core::mem::take(&mut self.trap_console) {
+            console.push(Line {
+                developer: false,
+                text,
+            });
+        }
+    }
+
     /// Enters the game module. The split-field borrow shape:
     /// the game is borrowed by the call, dispatch holds
     /// everything else, and nested calls ride the
@@ -361,8 +392,16 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             facts: trap_facts,
             console_lines: trap_console,
             pending: pending_trap,
+            queue: Vec::new(),
+            unobserved: Vec::new(),
         };
-        game.call(&mut dispatch, call)
+        let result = game.call(&mut dispatch, call);
+        if result.is_err() {
+            // A fault unwinds every activation; no pending
+            // trap survives it, as C's longjmp left none.
+            *pending_trap = None;
+        }
+        result
     }
 
     /// When the next master heartbeat is due
@@ -435,6 +474,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         first_time: true,
                         is_bot: false,
                     })?;
+                    self.drain_trap_console(&mut console);
                     let verdict = match answer {
                         GameAnswer::Done | GameAnswer::Claimed(_) => GameVerdict::Accepted,
                         GameAnswer::Refused(reason) => GameVerdict::Refused(reason),
@@ -483,6 +523,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 // C (sv_client.c:817).
                 self.perform(effects, &mut console)?;
                 self.call_game(GameCall::ClientDisconnect { seat })?;
+                self.drain_trap_console(&mut console);
                 let effects = self.server.finish_drop(seat, reason);
                 self.perform(effects, &mut console)?;
                 Ok(SeatOutcome {
@@ -514,6 +555,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let effects = self.server.enter_world(seat, cmd);
         self.perform_resending(effects, &mut console, hides_server_info)?;
         self.call_game(GameCall::ClientBegin { seat })?;
+        self.drain_trap_console(&mut console);
         Ok(SeatOutcome {
             seat: Some(seat),
             step: Step::Done,
@@ -540,6 +582,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
         }
         self.call_game(GameCall::ClientUserinfoChanged { seat })?;
+        self.drain_trap_console(&mut console);
         Ok(SeatOutcome {
             seat: Some(seat),
             step: Step::Done,
@@ -615,13 +658,29 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 SeatEffect::MessageAcked { seat, message, now } => {
                     self.server.note_message_acked(seat, message, now);
                 }
+                SeatEffect::BotFree { seat } => {
+                    // `SV_BotFreeClient`'s guest half: clear
+                    // `SVF_BOT` on the seat's entity
+                    // (sv_bot.c:86). Inside a trap, dispatch
+                    // does the same through its guest borrow.
+                    if let (Some(located), Some(guest)) = (self.located, self.game.guest_mut()) {
+                        let at = located.entities.base
+                            + seat * located.entities.stride
+                            + located.entities.fields.sv_flags;
+                        let flags = guest.word(at as u32);
+                        guest.set_word(at as u32, flags & !0x8);
+                    }
+                }
                 // `SnapshotNow` is intercepted by
                 // `perform_ucmd`, the only path that produces
                 // it, where the snapshot world is in hand; it
-                // never reaches here.
+                // never reaches here. `UsercmdObserved` is
+                // observed before recording at its call sites
+                // (move intake, the user-command trap), where
+                // the fault mutation lands; the effect only
+                // names the event.
                 SeatEffect::SnapshotNow { .. }
                 | SeatEffect::ClearUserinfo { .. }
-                | SeatEffect::BotFree { .. }
                 | SeatEffect::UsercmdObserved { .. } => {}
             }
         }
@@ -722,7 +781,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 }
                 FrameEffect::TellConfigstring { entry, seats } => {
                     if let Some(at) = listen_bot_at.take() {
-                        self.engine.bot_frame(at);
+                        self.call_game(GameCall::BotAiStartFrame { time: at })?;
+                        self.drain_trap_console(&mut console);
                     }
                     let lines: Vec<Vec<u8>> = self
                         .server
@@ -739,7 +799,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
         }
         if let Some(at) = listen_bot_at.take() {
-            self.engine.bot_frame(at);
+            self.call_game(GameCall::BotAiStartFrame { time: at })?;
+            self.drain_trap_console(&mut console);
         }
         let request = |commands: Vec<u8>| {
             if commands.is_empty() {
@@ -780,11 +841,13 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         if facts.dedicated
             && let Some(at) = plan.bot_frame_at
         {
-            self.engine.bot_frame(at);
+            self.call_game(GameCall::BotAiStartFrame { time: at })?;
+            self.drain_trap_console(&mut console);
         }
         for _ in 0..plan.ticks {
             let time = self.server.tick_clocks(plan.tick_ms);
             self.call_game(GameCall::RunFrame { time })?;
+            self.drain_trap_console(&mut console);
         }
         let finish = self.server.finish_frame(facts);
         self.perform(finish.timeouts.effects, &mut console)?;
@@ -1198,12 +1261,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             } => {
                 self.perform(effects, console)?;
                 if let Some(cmd) = enter {
-                    // `hides_server_info` is the guest
-                    // entity's `SVF_NOSERVERINFO`; no guest
-                    // view exists until M3.7, so entering
-                    // through intake resends server info.
-                    // Flagged in the progress entry.
-                    let outcome = self.enter_world(seat, Some(cmd), false)?;
+                    let hides = self.seat_hides_server_info(seat);
+                    let outcome = self.enter_world(seat, Some(cmd), hides)?;
                     console.extend(outcome.console);
                 }
                 let outcome = self.drop_client(seat, &reason)?;
@@ -1217,14 +1276,20 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             } => {
                 self.perform(effects, console)?;
                 if let Some(cmd) = enter {
-                    let outcome = self.enter_world(seat, Some(cmd), false)?;
+                    let hides = self.seat_hides_server_info(seat);
+                    let outcome = self.enter_world(seat, Some(cmd), hides)?;
                     console.extend(outcome.console);
                 }
-                for cmd in think {
+                for mut cmd in think {
+                    // `Harness_MatchUsercmd` before recording
+                    // (sv_client.c:2085): its fault mutation
+                    // is what the seat records and thinks with.
+                    self.engine.harness_usercmd(seat, &mut cmd);
                     let effects = self.server.note_think(seat, cmd);
                     self.perform(effects, console)?;
                     if self.server.seats()[seat].state == SeatState::Active {
                         self.call_game(GameCall::ClientThink { seat })?;
+                        self.drain_trap_console(console);
                     }
                 }
                 Ok(Step::Done)
@@ -1282,6 +1347,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 words.sanitize();
                 self.command_argv = (0..words.count()).map(|n| words.arg(n).to_vec()).collect();
                 self.call_game(GameCall::ClientCommand { seat })?;
+                self.drain_trap_console(&mut console);
             }
         } else {
             let seat_name = self.server.seats()[seat].name.clone();

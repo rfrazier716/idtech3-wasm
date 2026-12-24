@@ -3215,3 +3215,114 @@ the `BotImport_*` entries it replaces. Binder and rust
 lock files updated for the runtime dependency changes.
 
 **Next:** arbiter approval, then M3.7 fill.
+
+## M3.7 fill commit 1: QVM game and core trap dispatch (2026-12-24)
+
+**What landed.** `qvm::Module` load/restart filled
+(VM_LoadQVM rules: both magics, ver2 jump table validated
+and dropped, data segment word-swapped only, literals not,
+guest size rounded to a power of two; a refused restart
+leaves the running module untouched where C frees it).
+`QvmGame` drives an activation stack over the module:
+traps suspend, nested calls enter below the suspended
+trap's stack top, `G_ERROR` and VM faults drop at any
+depth with the product arm's texts (vm_rust.c VM_Fault).
+Dispatch replaces record-and-zero for the 39 core traps
+(cvars, argv, fs, configstrings, userinfo, world, seats,
+bot allocate/free, the three host-answered BOTLIB cases,
+usercmd, entity token, real time); remainder and unknown
+numbers take the C default arm (`Bad game system trap:
+%ld`) until M3.8. Nested work queues in C order: drop
+inside a trap, reliable-overflow drops, BOTLIB_USER_COMMAND
+think, captured bot client commands tokenized into argv.
+The observer runs after dispatch with trap words and
+return, as `Harness_MatchGameTrap`; faulting traps are
+never observed; a spoil verdict performs after the trap.
+`Engine::bot_frame` is deleted: `SV_BotFrame` is a game
+call, and the frame's three bot points call
+`GameCall::BotAiStartFrame`. Trap console lines drain
+into every entry outcome, and intake entering the world
+reads `SVF_NOSERVERINFO` from the guest.
+
+**Offsetof verification** (cc 14.2.0, 2026-12-24, probe
+against engine/code headers): `EntityFields::SHARED`
+exact (s.number 0, s.modelindex 160, s.solid 176,
+r.linked 416, r.linkcount 420, r.svFlags 424,
+r.singleClient 428, r.bmodel 432, r.mins 436, r.maxs 448,
+r.contents 460, r.absmin 464, r.absmax 476,
+r.currentOrigin 488, r.currentAngles 500, r.ownerNum
+512; sizeof entityState_t 208, playerState_t 468,
+sharedEntity_t 516). Recorded as a test with provenance.
+The probe caught two defects, both fixed here:
+`write_player_ping` wrote word 16 (delta_angles) where
+ps->ping is byte 452; and `finish_drop` returned the
+disconnect command as an effect that performed after the
+seat went zombie, so the primed gate refused it and the
+command never posted (C posts while primed,
+sv_client.c:824; the drop-inside-a-trap test caught it).
+`finish_drop` now posts before the state settles;
+`begin_drop`'s rewind guarantees room.
+
+**Amendments to the scaffold** (signatures otherwise
+binding): `GuestAccess::data_mut` (the byte-wise surface
+could not feed `GuestEntities` over a slice);
+`Game::guest_mut` (host clears a dropped bot's SVF_BOT
+and reads SVF_NOSERVERINFO between calls); `TrapFacts`
+gains `dedicated` (broadcast print echo), `trig` (the
+platform sin/cos pair; identity until M3.10 sets the real
+one, so a turning brush is wrong until then), and
+`real_time`/`real_time_fields` read by the caller before
+the call; `PendingTrap::BotClientCommand` carries the
+adapter value to answer; `Dispatch` takes `command_argv`
+mutably and owns the nested queue and unobserved list for
+one game call; `Engine::bot_trap` drops the guest
+parameter (the world view already borrows it) and
+`BotWorld::guest_data` exposes the slice for the adapter
+base/mask; domain `Server::free_bot_client`. Scaffold
+corrections: get-configstring zero-fills the whole
+buffer (the product bulletin arm), not first-byte-only;
+the botlib AI range ends at 581, not 583 (enum parse of
+g_public.h; 582+ is the default arm).
+
+**Recorded divergences.** Nested queue: C drops inside
+an overflowing post before the next seat's post; queueing
+defers a second overflow drop past following posts
+(observable only when two seats overflow in one trap).
+Captured bot commands do not run engine commands
+(userinfo/disconnect/ucmds): dispatch has no intake
+facts, and EA bodies issue game commands. BotWorld probe
+faults answer clear-miss/0/true because the import table
+cannot raise; the game trap path raises. The fs read
+open passes uniqueFILE=qtrue in C where the engine
+service is shared-handle; recorded on the service for
+the flip. `$modlist` is the binder's special case,
+recorded on `fs_file_list`. Mutable-extension and
+relative-path refusals name the qpath where C names the
+OS path. Developer-flag console lines from traps lose
+the flag. `max_clients` falls back to the seat count
+until M3.10 populates facts. Bot allocate can consume a
+seat at or past max_clients when the seat array is
+larger, then answer -1.
+
+**Tests.** Core trap families un-ignored and passing
+(10 in traps.rs plus the offsetof test), QvmGame
+nesting/error/refusal (3), module load/restart (3),
+`dry_run_drop_inside_a_trap` un-ignored. Remaining
+ignored: `dry_run_real_qvm`, `dry_run_sector_counts`,
+`first_thousand_traps_match_c_recording`,
+`snapshot_entity_set_matches_c_ledger_sample`.
+
+**Checks run** (B0): `(cd rust && cargo test)` 592
+passed, 4 ignored. Clippy server+runtime+qvm
+--all-targets clean, fmt clean, guardrails source ok
+(323 seams, 56 of them 7.1), sanity full clean. Review
+triggers (4, explained): BotWorld names are the callback
+surface named for the BotImport entries it replaces;
+parse/restart/settle/call are generic; vm_fault mirrors
+VM_Fault's texts deliberately; the MAX_TOKEN array is
+the formats token buffer; drain_trap_console's out
+parameter is the outcome-collection pattern. Crossings
+36 in docs, seams 56.
+
+**Next:** M3.7 fill commit 2 (botlib adapter C, observer
+services, dry-run legs).

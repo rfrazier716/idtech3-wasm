@@ -1058,6 +1058,17 @@ impl Server {
         Some(seat)
     }
 
+    /// Frees a bot seat (`SV_BotFreeClient`, sv_bot.c:77): state
+    /// free at once and the name cleared; userinfo and the rest
+    /// of the slot stay as residue, as C leaves them. The guest
+    /// `SVF_BOT` clear is the host's, through the located
+    /// layout. Bounds are the caller's check, as the trap's
+    /// bad-clientNum raise is dispatch's text.
+    pub fn free_bot_client(&mut self, seat: usize) {
+        self.seats[seat].state = SeatState::Free;
+        self.seats[seat].name.clear();
+    }
+
     /// Frees what a seat holds (`SV_FreeClient`, sv_client.c:743):
     /// download closed, netchan queue freed, as effects. Does not
     /// change the seat's state.
@@ -1105,10 +1116,16 @@ impl Server {
     /// once for a bot), userinfo cleared, heartbeat if the server
     /// emptied.
     pub fn finish_drop(&mut self, seat: usize, reason: &[u8]) -> Vec<SeatEffect> {
-        let mut effects = alloc::vec![SeatEffect::ToSeat {
-            seat,
-            command: joined(&[b"disconnect \"", reason, b"\""]),
-        }];
+        // The disconnect command posts here, before the seat
+        // goes zombie, as C posts it while the client is
+        // still primed (sv_client.c:824): as a returned
+        // effect it would perform after the state settled
+        // and the primed gate would refuse it, which the
+        // M3.7 drop-inside-a-trap test caught. `begin_drop`
+        // rewound the sequence, so the post cannot overflow.
+        let command = joined(&[b"disconnect \"", reason, b"\""]);
+        self.post_server_command(seat, &command);
+        let mut effects = Vec::new();
         if self.seats[seat].is_bot() {
             // Bots do not go zombie (sv_client.c:826); the game-side
             // marks are the host's `BotFree` effect.
@@ -1606,6 +1623,7 @@ mod seat_tests {
     fn drop_broadcasts_the_reason_then_zombies_the_seat() {
         let mut server = sized(2);
         let seat = seated(&mut server, peer(27960), b"\\name\\Tester");
+        server.seats_mut()[seat].state = SeatState::Active;
         server.seats_mut()[seat].reliable.sequence = 5;
         server.seats_mut()[seat].reliable.acknowledge = 3;
         let DropStep::AskGame {
@@ -1626,12 +1644,11 @@ mod seat_tests {
         assert_eq!(server.seats()[seat].reliable.sequence, 3);
         assert_eq!(server.seats()[seat].reliable.gamestate_message, -1);
         let effects = server.finish_drop(seat, b"disconnected");
+        // Posted before the zombie transition, under the
+        // rewound sequence (acknowledge 3, so number 4).
         assert_eq!(
-            effects.first(),
-            Some(&SeatEffect::ToSeat {
-                seat,
-                command: b"disconnect \"disconnected\"".to_vec(),
-            })
+            server.outbox().read(seat, 4),
+            b"disconnect \"disconnected\""
         );
         assert!(has_heartbeat(&effects), "server emptied");
         let slot = &server.seats()[seat];

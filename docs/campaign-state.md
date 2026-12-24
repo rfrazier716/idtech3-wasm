@@ -6,8 +6,8 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.7 scaffold on M3.6 fill `abb19f6`; fill next
-  after arbiter approval).
+  `git log -1` (M3.7 fill commit 1 on scaffold `a23a1a8`;
+  commit 2 next).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
@@ -76,13 +76,20 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open design finding: `send_queued`'s engine ask (packet-delay
   queue ownership) is M3.4/M3.11. The `fs_write` opener finding
   closed in the M3.7 scaffold (`fs_open_write` service).
-- Next: **M3.7 fill** after arbiter approval of the scaffold
-  (trap table 39 core / 20 M3.8 / botlib adapter range in the
-  progress entry; `qvm::Module`, `QvmGame`, `traps.rs`
-  dispatch state, nested-call protocol, engine amendments).
-  Fill also writes `sv_bot_rust.c`, deletes `Engine::bot_frame`
-  (re-routed to `GameCall::BotAiStartFrame`), and records the
-  first-1000 trap transcript fixture from a C run. M3.6 filled: domain frame/schedule in
+- Next: **M3.7 fill commit 2** (`sv_bot_rust.c` adapter not
+  wired into the product build, observer services, real-QVM
+  and sector-count dry runs, first-1000 trap transcript
+  fixture or its exact blocker). Commit 1 filled:
+  `qvm::Module`, `QvmGame` activation stack, 39 core traps
+  in `traps.rs` dispatch (remainder/unknown take the C
+  default arm until M3.8), nested queue (drop-in-trap,
+  overflow, bot think, captured bot commands), observer
+  after dispatch with spoil verdict, `Engine::bot_frame`
+  deleted for `GameCall::BotAiStartFrame`. Offsetof probe
+  verified `EntityFields::SHARED` and caught ping byte
+  (452, was word 16) and the finish_drop disconnect post
+  order; both fixed. Amendments and divergences are in
+  the progress entry. M3.6 filled: domain frame/schedule in
   `rust/server/src/frame.rs` (`calc_pings` with guest ping
   write, `check_timeouts`, `begin_frame`/`tick_clocks`/
   `finish_frame`, `frame_msec`, `heartbeat_due`,
@@ -90,11 +97,11 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   `server_host/mod.rs`, 600-frame dry run passing (one bot
   + one human, dedicated bot point, snapshots through the
   wrapper, send_queued fragment/queue drain at rate wait).
-  Remaining ignored tests are only M3.7 placeholders:
+  Remaining ignored tests after M3.7 commit 1:
   `snapshot_entity_set_matches_c_ledger_sample` (ledger
   hashes only, unblocks M3.7 observer or M3.12 flip),
   `dry_run_sector_counts`, `dry_run_real_qvm`,
-  `dry_run_drop_inside_a_trap`. Open findings carried:
+  `first_thousand_traps_match_c_recording`. Open findings carried:
   `FS_FileIsInPAK` has no engine service (`purity_game`
   arrives in facts); `Engine::fs_read` cannot report a
   negative count; frame cvar corrections ride back as one

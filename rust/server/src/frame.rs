@@ -1812,7 +1812,7 @@ mod tests {
         // Guest ping words start at a sentinel only a person
         // overwrites.
         for index in 0..4 {
-            put(&mut mem, PLAYERS_AT + index * 512 + 16 * 4, 777);
+            put(&mut mem, PLAYERS_AT + index * 512 + 452, 777);
         }
         srv.calc_pings(&mut world(&mut mem, &space));
         assert_eq!(srv.seats()[0].timing.ping, 75);
@@ -1821,7 +1821,7 @@ mod tests {
         assert_eq!(srv.seats()[3].timing.ping, 999, "capped");
         let guest_ping = |mem: &[u8], index: usize| {
             i32::from_le_bytes(
-                mem[PLAYERS_AT + index * 512 + 16 * 4..PLAYERS_AT + index * 512 + 16 * 4 + 4]
+                mem[PLAYERS_AT + index * 512 + 452..PLAYERS_AT + index * 512 + 452 + 4]
                     .try_into()
                     .unwrap(),
             )
