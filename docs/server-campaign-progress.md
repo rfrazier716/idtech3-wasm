@@ -3703,3 +3703,24 @@ clean, 10 of 10; seams 56.
 **Next:** the three M3.9a `[gate]` re-roots
 (status-table, seat-lookup, console-chat), then M3.9b
 scaffold.
+
+## M3.9a gate: status-table re-rooted crates-native
+
+Reference extraction untouched (`IDT3_C_STATUS` body of
+sv_ccmds.c, same markers); `driver.c` generates the same
+states from the same seed, prints the reference console,
+and writes the stream; `drive.rs` over `rust/server` +
+`rust/formats` seats the state and asks the operator
+composition for `status`. `faults.c`/`stub.c` deleted,
+`crates: ["idt3-server"]`, expires 2027-01-22. Volume
+unchanged: 4000 cases main, 1000 under faults/stand-in.
+Faults 8 -> 10 per the scaffold table (1-8 mapped onto
+drive inputs/prints, 9 not-running suppressed, 10 trailing
+blank dropped); stand-in is the empty outcome.
+
+**Check:** `status-table/check.py --negative-test` PASS:
+45083 lines (31293 seat lines, 197 not running), 0
+differences; do-nothing stand-in caught; faults 10 of 10
+caught. Seams 56.
+
+**Next:** seat-lookup `[gate]` re-root.
