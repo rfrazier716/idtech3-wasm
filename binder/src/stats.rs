@@ -228,6 +228,7 @@ pub(crate) const SEAM_COUNT: usize = 189;
 pub(crate) struct Guard;
 
 pub(crate) fn guard(seam: usize) -> Guard {
+    debug_assert!(seam < SEAM_COUNT, "seam index from generated table");
     // SAFETY: plain counter increment in C; seam is a generated index.
     unsafe { idt3_rewrite_enter(seam as i32) }
     Guard

@@ -5586,3 +5586,99 @@ source ok (310 seams, 97 retired); sanity clean. Affected
 checks --negative-test PASS as tabled. M4.2 not started.
 
 **Next:** arbiter/Ryan on corpus S7 bump; then M4.2.
+
+### M4.2 screenshots and status docs (2026-12-24, branch m4-closeout)
+
+Left/right screenshots per campaign convention, labeled honestly:
+flag comparison is impossible post-deletion (the flag is gone), so
+left is the pre-flip baseline dist (C server, wasm 2,651,896, from
+the server-campaign worktree harness/out/pre-flip-dist) and right
+is the current build (Rust server, dist wasm 2,851,737). Both ran
+the same current harness pack (the baseline copy symlinks this
+worktree harness.pk3; its original pack symlink was the stale
+pre-expansion pack, so pack identity is held constant and only the
+engine differs), same smoke settings (800x600, picmip 2, effects
+off), every invocation under timeout:
+
+- docs/images/compare-server-menu.jpg: smoke menu, wait 240.
+  Both pass, non-black 0.104 both. Bytes differ (menu animation
+  phase), picture same.
+- docs/images/compare-server-aggressor.jpg: smoke --map aggressor
+  --wait-frames 1200. Both pass, non-black 0.821 both.
+- docs/images/compare-server-bot-match.jpg: aggressor, fixedtime
+  50, harness_seed 1337, addbot angelyss 4 + beret 3, wait 1200.
+  The two 800x600 frames are byte-identical (md5 b24a7a82 both);
+  console agrees (Beret railed by Angelyss, scores 1/0).
+- docs/images/compare-server-status.jpg: same match, status then
+  toggleconsole. One divergence found by the screenshot, new:
+  the status address column prints bot for bot seats in C and
+  blank in Rust (console logs agree otherwise). Recorded in the
+  punch 3 table below; not fixed here (operator facts spelling
+  is a behavior change for M4.3/7.2 disposition, not docs).
+
+Each compare image is 968x388, at most 75 KB, no game data beyond
+the rendered OpenArena scene the other docs/images already carry.
+
+Status docs: README gains the server-is-Rust status bullet with
+bot-match/status images and the honest left/right caption, Next
+points at M4.3 then 7.2/8.2/9, renderer scenes 55 -> 56, wasm
+and pack sizes current. architecture.md Server host tense is
+current truth (uniqueFILE always true in the shim, adapter as
+built, seams landed with cannot-raise notes). AGENTS.md Layout
+names the server-host crossing and Commands gains connectionless,
+operator, download/purity, and ban check rows with their expiry.
+coverage.md gains the carried-divergences row. campaign-state
+top bullets name m4-closeout, M4.1/M4.1b/M4.2 done, M4.3 next,
+corpus S7 bump pending Ryan (not bumped here).
+
+Audit punch 3, carried divergences with catching scenarios.
+None exercised by the corpus, none confirmed harmless; each
+carries to M4.3 explicit acceptance or 7.2 with its scenario:
+
+| Divergence | Catching scenario |
+|---|---|
+| client-redirect RunCommand output prints to console instead of the seat | rcon/redirect command from a remote client (7.2 transport); check the seat receives the output |
+| packet-external pak counts 0/NULL (purity facts from shim) | pure server (sv_pure 1) with a client missing a referenced pak; refusal wording and pak list |
+| heartbeat line cannot name the master | dedicated server with sv_master set; console heartbeat line vs C |
+| send_queued dropped download lines and rate cvar corrections | rate-limited download round (sv_dlRate) crossing a correction; console lines during send_queued |
+| Engine::fs_read cannot report a negative count | game FS trap read on a failing handle; negative return to guest |
+| predict fault without the loopback check | network-schedule fault injection from a non-loopback seat (7.2) |
+| status address column blank for bots (found M4.2) | status with a bot seat; one-line console compare, cheapest to fix |
+
+Audit punch 4, expiry decisions proposed (not applied; M4.3 or
+Ryan ratifies, dates are proposals):
+
+- 14 crates-native checks expire 2027-01-22 (ban-file, ban-list,
+  ban-listing, bannum, connectionless, console-chat,
+  download-requests, kicknum, kicks, map-orders, map-restart,
+  pure-clients, seat-lookup, status-table). Proposal: renew to
+  2027-07-22 at M4.3. They are permanent gate checks with
+  stand-ins and fault counts at or above pre-root; expiry exists
+  to force re-justification, and six months matches the unlinked
+  seam horizon so both come due together. Retiring any of them
+  would drop fault coverage the campaign paid for; no check is
+  proposed for retirement.
+- 10 unlinked seams expire 2027-06-30 (nine from M3.13 caller
+  deletion plus cmd_sanitize; one further seam carries
+  2027-03-01). Proposal: decide at 7.2 campaign start, retire
+  by default. Their last product callers left with the C server;
+  relink only if the client host or transport design names a
+  caller, otherwise delete the seam and the binder symbol before
+  2027-06-30 so guardrails never fail on schedule. The
+  2027-03-01 seam gets the same decision earlier, at M4.3.
+
+Audit punch 6 closed: binder clippy is clean. Collapsible-if in
+renderer.rs list_files applied as clippy suggested; SEAM_COUNT
+dead-code warning fixed by use, not allow: stats::guard now
+debug_asserts seam < SEAM_COUNT, so the generated count is the
+bound the guard checks. No allow attributes added.
+
+Checks: binder clippy release wasm32-unknown-emscripten clean
+(no warnings); binder fmt --check clean; guardrails source ok
+(310 seams, 97 retired); cargo test rust/ 630 passed, 0 failed,
+2 ignored (unchanged; binder-only code touched). Sanity full
+clean. Corpus S7 not bumped (Ryan decision
+pending). M4.3 not started.
+
+**Next:** M4.3 final audit and hand-off; punch 3 acceptance,
+punch 4 ratification, and corpus S7 bump are its decisions.

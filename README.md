@@ -128,7 +128,7 @@ validation harness. Verified 2026-12-19, locally and in CI:
   BSP world with lightmaps, curves, materials and deforms, sky, fog,
   portals and mirrors, marks, MD3/MDR/IQM models, sprites, beams, dynamic
   lights, projection shadows. `renderergl2` (36,891 lines of C) is no longer
-  linked; `tr_rust.c` is the whole C side. All 55 renderer scenes match the C
+  linked; `tr_rust.c` is the whole C side. All 56 renderer scenes match the C
   renderer at full size, the corpus sessions pass, and the C renderer's
   post-processing chain was never active on WebGL2 (no framebuffer objects
   there), so it was dropped for parity, not ported. One upstream bug was
@@ -140,6 +140,27 @@ validation harness. Verified 2026-12-19, locally and in CI:
 
 *Menu and live play on `aggressor`, drawn by the Rust renderer,
 in-engine screenshots from the smoke harness.*
+- **The server is Rust** (2026-12-24, server campaign M2-M4).
+  `rust/server` owns seats, snapshots, downloads, purity, operator
+  commands, and the lobby; `runtime::ServerHost` owns the game VM,
+  trap dispatch, spawn/shutdown sequences, and frame order behind
+  nine binder entries and a C shim (`sv_rust.c`, botlib adapter
+  `sv_bot_rust.c`). The nine C server files and their 56
+  decision-helper seams are deleted (seams 366 -> 310); the flip
+  added 42 crossings, each with a later removal phase. Bot matches,
+  CTF, lifecycle, and network-schedule ledgers match their goldens
+  and same-seed runs are byte-identical. Details:
+  [docs/server-campaign-progress.md](docs/server-campaign-progress.md).
+
+![Bot match, C server left and Rust server right](docs/images/compare-server-bot-match.jpg)
+![status console, C server left and Rust server right](docs/images/compare-server-status.jpg)
+
+*Left: pre-flip baseline dist (C server). Right: current build
+(Rust server). Same harness pack, seed 1337, `aggressor`, bots
+Angelyss and Beret after 1200 fixed-time frames; the bot-match
+frames are byte-identical. Menu and map comparisons:
+`docs/images/compare-server-menu.jpg`,
+`docs/images/compare-server-aggressor.jpg`.*
 - Rust is a static library linked into the C engine's Wasm module, behind a
   thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no
@@ -148,8 +169,9 @@ in-engine screenshots from the smoke harness.*
   (`tools/check-rust-guardrails.py`). `tools/check-review-triggers.py`
   flags symptoms of a 1:1 port for review.
 
-Next: retire the renderer slice checks into the corpus and delete
-`binder/src/legacy/`, then the server and client hosts (Phase 7). See
+Next: M4.3 final audit and hand-off for the server campaign, then
+the client host and network channel (Phase 7.2), botlib (8.2), and
+Emscripten removal (Phase 9). See
 [docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
 the decisions behind it: [docs/fix-plan.md](docs/fix-plan.md), based on
 [an architecture proposal](docs/architecture-proposal-claude-opus.md).
@@ -217,9 +239,9 @@ sudo apt install git curl cmake build-essential xz-utils python3 python3-venv un
 ```bash
 ./tools/setup.sh                     # emsdk 6.0.12 + Rust + venv + Firefox
 source ~/.emsdk/emsdk_env.sh         # setup.sh installs emsdk there
-./tools/build.sh                     # engine -> dist/ (ioquake3.wasm ~2.3MB)
+./tools/build.sh                     # engine -> dist/ (ioquake3.wasm ~2.85MB)
 ./tools/fetch-assets.sh              # OpenArena 0.8.8 -> dist/baseoa/
-python3 tools/make-harness-pack.py   # minimal ~28MB harness pack
+python3 tools/make-harness-pack.py   # minimal ~45MB harness pack
 python3 -m http.server -d dist 8000  # open http://localhost:8000/ and pick a game
 # OpenArena: ioquake3.html?com_basegame=baseoa (after ./tools/fetch-assets.sh)
 # Retail Quake III: copy your own baseq3/pak*.pk3 into dist/baseq3/, then
