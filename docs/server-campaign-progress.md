@@ -1960,3 +1960,118 @@ buffer itself. State is grouped by meaning, not mirrored.
 
 **Seams:** 56 -> 56. **Next:** M3.4 fill [E], after arbiter
 approval of this scaffold.
+
+### M3.4 fill commit 1: netchan wrapper, reliable posting, gamestate (2026-12-24)
+
+Base `cfe49e5` (M3.4 scaffold, arbiter approved). Netchan and
+gamestate half only; message and move intake bodies and their
+tests stay `todo!()`/ignored for commit 2. No product, C,
+binder, or gate files touched.
+
+**Domain** (`rust/server/src/wire.rs`). `SeatNetchan::encode`/
+`decode` filled as scaffolded: encode key low byte of
+`challenge ^ outgoing_sequence` from byte 4 over the last
+client command, decode key `challenge ^ serverId ^
+messageAcknowledge` from byte 12 over the acknowledged
+command text read from the outbox in `decode_client_packet`;
+compat-only at the callers, short messages untouched, empty
+key text leaves the key constant as C's terminator does.
+`prepare_transmit` appends `svc_EOF`, refuses over
+`MAX_MESSAGE` as `Oversize` before queueing or sending,
+queues behind fragments or a nonempty queue with the
+compat-only command snapshot, else encodes and advances the
+mirror. `next_transmit` is fragment, else oldest queued
+encoded at pop time, else idle. The mirror follows
+`netcode::channel::Sending`: fragmented (at least
+`FRAGMENT_SIZE`) keeps its sequence until
+`note_fragment_sent(false)`, whole messages advance at once.
+Every transmit path goes through the wrapper; no bypass was
+created for M3.5/M3.6 to inherit. `Outgoing` composes through
+the codec writer (compressed framing), `text`/`big_text`
+returning C's string-limit console line at 1024/8192.
+`post_server_command` moves the sequence through the outbox
+and surfaces overflow with the pending list byte-exact
+(header, acknowledged+1..=sequence reading kept texts, the
+refused command under the next number, sv_main.c:214) and
+reason `Server command overflow`; past the edge the next
+post is kept again. `write_server_commands` resends
+acknowledged+1..=sequence and marks sent.
+`owed_configstring_commands` settles the bulletin and returns
+the `cs`/`bcs*` lines in entry order, server info kept owed
+when hidden. `build_gamestate` primes the seat, resets
+purity, records `gamestate_message` from the outgoing
+sequence, and composes reliable-first, gamestate byte and
+reliable sequence, nonempty configstrings, baselines with a
+number delta against null through `netcode::entity::write`
+(always), `svc_EOF`, seat number, checksum feed, with the two
+developer lines and any string-limit lines as effects.
+
+**Host** (`server_host/mod.rs`). `send_client_gamestate`
+composes, performs effects, transmits through the wrapper.
+`transmit_message` hands `Send` bytes to
+`Engine::netchan_transmit`, queues silently, and returns
+oversize as `RaiseDrop` with C's
+`Netchan_Transmit: length = %i` text (net_chan.c:189), so
+the service precondition holds by construction.
+`transmit_next_fragment` drains fragment, then queued, then
+idle. `perform` now frees the netchan queue and resends owed
+configstrings on entering the world, with
+`hides_server_info` threaded from `enter_world`; `post`
+posts through `post_server_command` and on overflow prints
+the pending list and drops the seat, game disconnect
+included, inside whatever broadcast triggered it. `Reply`
+OOB framing stays named for commit 2, as scaffolded.
+
+**Golden.** Recorded, not invented: 2026-12-24 on the
+campaign host, cc (Debian 14.2.0-19) 14.2.0,
+`cc -std=c99 -Wall`, standalone driver with
+`SV_Netchan_Encode` (sv_net_chan.c:37-80) and
+`SV_Netchan_Decode` (sv_net_chan.c:93-139, `IDT3_C_OUTBOX`
+reference arm) extracted verbatim from `cfe49e5` against stub
+`client_t`/`msg_t` shapes and a plain little-endian
+`MSG_ReadLong` (the scaffold's normalized payload shape).
+Inputs and output bytes are committed in the wire tests with
+this provenance; encode and decode both match, and encode is
+an involution under the same key material.
+
+**Decisions not pre-made, flagged.** (1) A baseline whose
+number is outside the entity capacity is C's `ERR_DROP`
+(msg.c:844); `build_gamestate` has no raise channel in the
+scaffold, so such a baseline is skipped with the reason in a
+comment. Spawn (M3.10) only records in-capacity baselines,
+so no reachable behavior changes; if the arbiter wants the
+drop surfaced, that is a signature amendment. (2) The queued
+command snapshot is stored only for compat seats, mirroring
+C's zeroed queue buffer for the rest. (3) `Outgoing` string
+limits return the console line as scaffolded; in
+`write_server_commands` the line is dropped because kept
+texts are cut to 1023 bytes and cannot reach the limit.
+
+**Tests.** 15 un-ignored and passing: 12 wire (golden,
+encode/decode keys, short messages, queue order and
+snapshot, oversize, fragment mirror, reliable resend and
+overflow, gamestate composition decoded back through the
+codec, owed configstrings) and 3 dry-run (gamestate
+transmits and primes, reliable overflow drops with pending
+list inside a broadcast, queued message waits behind
+fragments with oversize as `RaiseDrop`). Left ignored for
+commit 2, named: 8 wire intake tests and 5 dry-run tests
+(packet event, moves, userinfo, disconnect, unknown
+command).
+
+**Checks run.** `(cd rust && cargo test)`: 529 pass, 0 fail,
+17 ignored (514/32 at the scaffold; the 15 un-ignored are
+the delta). `cargo clippy -p idt3-server -p idt3-runtime
+--all-targets`: clean. `cargo fmt --check`: clean.
+`check-rust-guardrails.py source`: ok.
+`check-review-triggers.py --range cfe49e5` (sv_net_chan.c,
+sv_client.c, sv_main.c, sv_snapshot.c, sv_init.c): 2
+findings, explained: `send_client_gamestate` is the
+architecture-fixed host entry name, and `xor_from` takes
+`&mut [u8]` because the legacy XOR mutates the message in
+place as C mutates `msg_t`; no public C-shaped API.
+`./tools/sanity.py` full: clean, 10 of 10.
+`rg -c "7.1 Server host" binder/seams.toml`: 56, unchanged.
+
+**Seams:** 56 -> 56. **Next:** M3.4 fill commit 2 [E]
+message and move intake.

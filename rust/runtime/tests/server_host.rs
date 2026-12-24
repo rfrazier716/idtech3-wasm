@@ -391,9 +391,34 @@ fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
 }
 
 #[test]
-#[ignore = "M3.4 fill"]
 fn dry_run_gamestate_transmits_and_primes_the_seat() {
-    todo!("M3.4: gamestate message decodes: reliable first, configstrings, baselines, seat, feed")
+    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    host.server_mut().resize(4, 1024);
+    {
+        let slot = &mut host.server_mut().seats_mut()[1];
+        slot.state = SeatState::Connected;
+        slot.name = b"Tester".to_vec();
+        slot.reliable.last_client_command = 9;
+    }
+    host.server_mut()
+        .bulletin_mut()
+        .post(1, b"aggressor", false, &[])
+        .unwrap();
+    let outcome = host.send_client_gamestate(1, 777).expect("gamestate");
+    assert_eq!(outcome.seat, Some(1));
+    assert_eq!(outcome.step, Step::Done);
+    assert_eq!(host.server().seats()[1].state, SeatState::Primed);
+    assert_eq!(host.server().seats()[1].reliable.gamestate_message, 1);
+    assert_eq!(outcome.console.len(), 2);
+    assert!(outcome.console.iter().all(|line| line.developer));
+    // One transmit, through the wrapper: the composed message
+    // plus the wrapper's own svc_EOF byte at the end.
+    assert_eq!(host.engine().transmitted.len(), 1);
+    let (seat, bytes) = &host.engine().transmitted[0];
+    assert_eq!(*seat, 1);
+    assert_eq!(bytes.last(), Some(&8));
+    // The sequence mirror advanced past the gamestate.
+    assert_eq!(host.server().seats()[1].netchan.outgoing_sequence, 2);
 }
 
 #[test]
@@ -421,13 +446,87 @@ fn dry_run_unknown_command_reaches_game_only_when_heeded() {
 }
 
 #[test]
-#[ignore = "M3.4 fill"]
 fn dry_run_reliable_overflow_drops_with_pending_list() {
-    todo!("M3.4: 65th unacknowledged command prints pending list and drops the seat")
+    // Dropping seat 2 broadcasts its print to every seat; the
+    // broadcast is the 65th unacknowledged command for seat 1,
+    // which overflows, prints the pending list, and drops
+    // inside the broadcast, game disconnect included, before
+    // seat 2's own disconnect reaches the game.
+    let game = FakeGame {
+        script: vec![
+            GameCall::ClientDisconnect { seat: 1 },
+            GameCall::ClientDisconnect { seat: 2 },
+        ],
+        ..FakeGame::default()
+    };
+    let mut host = ServerHost::new(FakeEngine::default(), game);
+    host.server_mut().resize(4, 0);
+    for seat in [1, 2] {
+        let slot = &mut host.server_mut().seats_mut()[seat];
+        slot.state = SeatState::Primed;
+        slot.name = format!("Tester{seat}").into_bytes();
+    }
+    for number in 1..=64 {
+        let text = format!("cmd-text-{number}");
+        host.server_mut().post_server_command(1, text.as_bytes());
+    }
+    let outcome = host.drop_client(2, b"disconnected").expect("drop");
+    assert_eq!(host.server().seats()[1].state, SeatState::Zombie);
+    assert_eq!(host.server().seats()[2].state, SeatState::Zombie);
+    assert!(host.game().script.is_empty(), "{:?}", host.game().calls);
+    let console: Vec<&[u8]> = outcome
+        .console
+        .iter()
+        .map(|line| line.text.as_slice())
+        .collect();
+    assert!(
+        console.contains(&b"===== pending server commands =====\n".as_slice()),
+        "{console:?}"
+    );
+    assert!(
+        console.contains(&b"cmd    66: print \"Tester2^7 disconnected\n\"\n".as_slice()),
+        "{console:?}"
+    );
 }
 
 #[test]
-#[ignore = "M3.4 fill"]
 fn dry_run_queued_message_waits_behind_fragments() {
-    todo!("M3.4: transmit while fragmenting queues; transmit_next_fragment drains in order")
+    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    host.server_mut().resize(4, 0);
+    host.server_mut().seats_mut()[1].state = SeatState::Primed;
+    // A long message fragments; the next one queues behind it.
+    let step = host.transmit_message(1, vec![7u8; 2000]).expect("transmit");
+    assert_eq!(step, Step::Done);
+    assert_eq!(host.engine().transmitted.len(), 1);
+    assert!(host.server().seats()[1].netchan.fragmenting);
+    let step = host
+        .transmit_message(1, b"queued".to_vec())
+        .expect("transmit");
+    assert_eq!(step, Step::Done);
+    assert_eq!(host.engine().transmitted.len(), 1);
+    // Fragments drain first (scripted remains, then done),
+    // then the queued message goes out whole.
+    host.engine_mut().fragment_remains = vec![true, false];
+    assert!(host.transmit_next_fragment(1));
+    assert!(host.server().seats()[1].netchan.fragmenting);
+    assert!(host.transmit_next_fragment(1));
+    assert!(!host.server().seats()[1].netchan.fragmenting);
+    assert_eq!(host.engine().transmitted.len(), 1);
+    assert!(host.transmit_next_fragment(1));
+    assert_eq!(host.engine().transmitted.len(), 2);
+    assert_eq!(host.engine().transmitted[1].1, b"queued\x08");
+    assert!(!host.transmit_next_fragment(1));
+    // Oversize comes back as RaiseDrop with C's text, and
+    // nothing reaches the engine.
+    let step = host
+        .transmit_message(1, vec![0u8; server::MAX_MESSAGE])
+        .expect("transmit");
+    assert_eq!(
+        step,
+        Step::Request(runtime::server_host::EngineRequest::RaiseDrop(format!(
+            "Netchan_Transmit: length = {}",
+            server::MAX_MESSAGE + 1
+        )))
+    );
+    assert_eq!(host.engine().transmitted.len(), 2);
 }

@@ -6,11 +6,10 @@
 //! `SV_AddServerCommand`), and the gamestate message
 //! (`SV_SendClientGameState`).
 //!
-//! Interface only: signatures are binding, bodies are `todo!()`
-//! naming M3.4, and the acceptance tests at the bottom are ignored
-//! until the fill. The fill may land as two commits (netchan and
-//! gamestate, then message and move intake) against this one
-//! scaffold.
+//! Signatures are binding. The netchan wrapper, reliable posting,
+//! and gamestate half is filled (M3.4 commit 1); message and move
+//! intake bodies are `todo!()` naming M3.4 commit 2, and their
+//! acceptance tests stay ignored until then.
 //!
 //! Ownership, decided here:
 //!
@@ -39,13 +38,14 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use abi::UserCmd;
-use netcode::{Framing, Reader, Writer};
+use abi::{DEFAULT_ENTITY_CAPACITY, EntityNum, UserCmd};
+use netcode::{Framing, Reader, Writer, entity};
 
+use crate::bulletin::{Reader as BulletinReader, Standing};
 use crate::intake::Generation;
 use crate::lobby::Line;
-use crate::outbox::Posted;
-use crate::server::{SeatEffect, Server};
+use crate::outbox::{Posted, Stream};
+use crate::server::{SeatEffect, SeatState, Server};
 
 /// Longest message a channel carries (`MAX_MSGLEN`,
 /// qcommon.h:184). `Netchan_Transmit` raises `ERR_DROP` past it;
@@ -152,8 +152,11 @@ impl SeatNetchan {
     /// not part of the key in this version, whatever the
     /// comment says.
     pub fn encode(&self, challenge: i32, client_command: &[u8], message: &mut [u8]) {
-        let _ = (challenge, client_command, message);
-        todo!("M3.4: SV_Netchan_Encode")
+        if message.len() < ENCODE_START {
+            return;
+        }
+        let key = (challenge ^ self.outgoing_sequence) as u8;
+        xor_from(message, ENCODE_START, key, client_command);
     }
 
     /// Legacy decode in place (`SV_Netchan_Decode`,
@@ -169,8 +172,13 @@ impl SeatNetchan {
     /// the outbox by the caller), with the same portable-byte
     /// and shift rules as [`SeatNetchan::encode`].
     pub fn decode(&self, challenge: i32, acked_command: &[u8], message: &mut [u8]) {
-        let _ = (challenge, acked_command, message);
-        todo!("M3.4: SV_Netchan_Decode")
+        if message.len() < DECODE_START {
+            return;
+        }
+        let server_id = long_at(message, 0);
+        let message_acknowledge = long_at(message, 4);
+        let key = (challenge ^ server_id ^ message_acknowledge) as u8;
+        xor_from(message, DECODE_START, key, acked_command);
     }
 
     /// The mirror after a message of `length` bytes was handed
@@ -179,8 +187,11 @@ impl SeatNetchan {
     /// `netcode::channel::FRAGMENT_SIZE`) sets `fragmenting`
     /// and keeps its sequence until the last fragment goes.
     pub fn note_transmitted(&mut self, length: usize) {
-        let _ = length;
-        todo!("M3.4: outgoing sequence mirror")
+        if length >= netcode::channel::FRAGMENT_SIZE {
+            self.fragmenting = true;
+        } else {
+            self.outgoing_sequence = self.outgoing_sequence.wrapping_add(1);
+        }
     }
 
     /// The mirror after one `Netchan_TransmitNextFragment`:
@@ -189,8 +200,10 @@ impl SeatNetchan {
     /// and advances the sequence, including the empty final
     /// fragment of a message that ended on a fragment boundary.
     pub fn note_fragment_sent(&mut self, remains: bool) {
-        let _ = remains;
-        todo!("M3.4: outgoing sequence mirror")
+        if !remains {
+            self.fragmenting = false;
+            self.outgoing_sequence = self.outgoing_sequence.wrapping_add(1);
+        }
     }
 
     /// Drops every queued message (`SV_Netchan_FreeQueue`,
@@ -198,8 +211,40 @@ impl SeatNetchan {
     /// channel's, not the queue's, and is left alone, as C
     /// leaves `unsentFragments`.
     pub fn free_queue(&mut self) {
-        todo!("M3.4: SV_Netchan_FreeQueue")
+        self.queue.clear();
     }
+}
+
+/// The legacy XOR walk both directions share: from `start`, the
+/// key evolves over `text` (portable bytes, shifted by `i & 1`,
+/// index wrapping at the terminator; an empty text leaves the
+/// key alone, as C's terminator byte XORs zero).
+fn xor_from(message: &mut [u8], start: usize, mut key: u8, text: &[u8]) {
+    for i in start..message.len() {
+        let byte = if text.is_empty() {
+            0
+        } else {
+            text[(i - start) % text.len()]
+        };
+        let portable = if byte > 127 || byte == b'%' {
+            b'.'
+        } else {
+            byte
+        };
+        key ^= portable << (i & 1);
+        message[i] ^= key;
+    }
+}
+
+/// A plain little-endian long at `at`, as the normalized packet
+/// header carries it.
+fn long_at(message: &[u8], at: usize) -> i32 {
+    i32::from_le_bytes([
+        message[at],
+        message[at + 1],
+        message[at + 2],
+        message[at + 3],
+    ])
 }
 
 /// A server-to-client message under composition: a
@@ -210,8 +255,6 @@ impl SeatNetchan {
 #[derive(Clone, Debug)]
 pub struct Outgoing {
     data: Vec<u8>,
-    // Read by  once the fill lands.
-    #[allow(dead_code)]
     bit: usize,
     size: usize,
     overflowed: bool,
@@ -255,26 +298,32 @@ impl Outgoing {
     /// seam snapshot writing (M3.6, `report::write`) composes
     /// through.
     pub fn with_writer(&mut self, write: impl FnOnce(&mut Writer<'_>)) {
-        let _ = write;
-        todo!("M3.4: Outgoing writer state")
+        let mut writer = Writer {
+            data: &mut self.data,
+            framing: Framing::Compressed,
+            bit: self.bit,
+            size: self.size,
+            overflowed: self.overflowed,
+        };
+        write(&mut writer);
+        self.bit = writer.bit;
+        self.size = writer.size;
+        self.overflowed = writer.overflowed;
     }
 
     /// `MSG_WriteByte`.
     pub fn byte(&mut self, value: i32) {
-        let _ = value;
-        todo!("M3.4: Outgoing byte")
+        self.with_writer(|writer| writer.put(value as u32, 8));
     }
 
     /// `MSG_WriteShort`.
     pub fn short(&mut self, value: i32) {
-        let _ = value;
-        todo!("M3.4: Outgoing short")
+        self.with_writer(|writer| writer.put(value as u32, 16));
     }
 
     /// `MSG_WriteLong`.
     pub fn long(&mut self, value: i32) {
-        let _ = value;
-        todo!("M3.4: Outgoing long")
+        self.with_writer(|writer| writer.put(value as u32, 32));
     }
 
     /// `MSG_WriteString` (msg.c:314): portable bytes and a
@@ -283,16 +332,29 @@ impl Outgoing {
     /// prints (`MSG_WriteString: MAX_STRING_CHARS`, no newline)
     /// comes back for the host to print.
     pub fn text(&mut self, text: &[u8]) -> Option<Line> {
-        let _ = text;
-        todo!("M3.4: MSG_WriteString")
+        self.string(text, 1024, b"MSG_WriteString: MAX_STRING_CHARS")
     }
 
     /// `MSG_WriteBigString` (msg.c:340): as
     /// [`Outgoing::text`] with the `BIG_INFO_STRING` (8192)
     /// limit, for configstring entries in the gamestate.
     pub fn big_text(&mut self, text: &[u8]) -> Option<Line> {
-        let _ = text;
-        todo!("M3.4: MSG_WriteBigString")
+        self.string(text, 8192, b"MSG_WriteString: BIG_INFO_STRING")
+    }
+
+    /// `MSG_WriteString`/`MSG_WriteBigString` (msg.c:314, :340):
+    /// at the limit or past it, the empty string goes out and
+    /// C's console line (no newline) comes back.
+    fn string(&mut self, text: &[u8], limit: usize, complaint: &[u8]) -> Option<Line> {
+        if text.len() >= limit {
+            self.with_writer(|writer| writer.text(b""));
+            return Some(Line {
+                developer: false,
+                text: complaint.to_vec(),
+            });
+        }
+        self.with_writer(|writer| writer.text(text));
+        None
     }
 }
 
@@ -549,9 +611,36 @@ impl Server {
     /// length against [`MAX_MESSAGE`] before anything is
     /// queued or sent, queues behind unsent fragments, or
     /// encodes and returns it ready for the engine service.
-    pub fn prepare_transmit(&mut self, seat: usize, message: Vec<u8>) -> TransmitStep {
-        let _ = (seat, message);
-        todo!("M3.4: SV_Netchan_Transmit")
+    pub fn prepare_transmit(&mut self, seat: usize, mut message: Vec<u8>) -> TransmitStep {
+        message.push(svc::EOF as u8);
+        if message.len() > MAX_MESSAGE {
+            return TransmitStep::Oversize {
+                length: message.len(),
+            };
+        }
+        let slot = &mut self.seats_mut()[seat];
+        if slot.netchan.fragmenting || !slot.netchan.queue.is_empty() {
+            // C copies the command string only for a compat seat
+            // (sv_net_chan.c:248); the queue buffer is otherwise
+            // zeroed.
+            let client_command = if slot.compat {
+                slot.reliable.last_client_command_text.clone()
+            } else {
+                Vec::new()
+            };
+            slot.netchan.queue.push_back(QueuedMessage {
+                message,
+                client_command,
+            });
+            return TransmitStep::Queued;
+        }
+        if slot.compat {
+            let challenge = slot.challenge;
+            let command = slot.reliable.last_client_command_text.clone();
+            slot.netchan.encode(challenge, &command, &mut message);
+        }
+        slot.netchan.note_transmitted(message.len());
+        TransmitStep::Send { bytes: message }
     }
 
     /// The next piece to send for the seat: a fragment while
@@ -559,23 +648,34 @@ impl Server {
     /// encoded at pop time, else idle
     /// (`SV_Netchan_TransmitNextFragment`).
     pub fn next_transmit(&mut self, seat: usize) -> NextTransmit {
-        let _ = seat;
-        todo!("M3.4: SV_Netchan_TransmitNextFragment")
+        let slot = &mut self.seats_mut()[seat];
+        if slot.netchan.fragmenting {
+            return NextTransmit::Fragment;
+        }
+        let Some(queued) = slot.netchan.queue.pop_front() else {
+            return NextTransmit::Idle;
+        };
+        let mut message = queued.message;
+        if slot.compat {
+            let challenge = slot.challenge;
+            slot.netchan
+                .encode(challenge, &queued.client_command, &mut message);
+        }
+        slot.netchan.note_transmitted(message.len());
+        NextTransmit::Send { bytes: message }
     }
 
     /// Records one engine fragment send in the seat's mirror;
     /// see [`SeatNetchan::note_fragment_sent`].
     pub fn note_fragment_sent(&mut self, seat: usize, remains: bool) {
-        let _ = (seat, remains);
-        todo!("M3.4: outgoing sequence mirror")
+        self.seats_mut()[seat].netchan.note_fragment_sent(remains);
     }
 
     /// Frees the seat's queued messages
     /// (`SV_Netchan_FreeQueue`), the `FreeNetchanQueue` effect
     /// M3.2 left named.
     pub fn free_netchan_queue(&mut self, seat: usize) {
-        let _ = seat;
-        todo!("M3.4: SV_Netchan_FreeQueue")
+        self.seats_mut()[seat].netchan.free_queue();
     }
 
     /// Legacy-decodes a client packet payload in place for a
@@ -585,8 +685,15 @@ impl Server {
     /// `reliableAcknowledge`. A non-compat seat's packet is
     /// left byte-identical.
     pub fn decode_client_packet(&mut self, seat: usize, message: &mut [u8]) {
-        let _ = (seat, message);
-        todo!("M3.4: SV_Netchan_Decode")
+        let slot = &self.seats()[seat];
+        if !slot.compat || message.len() < DECODE_START {
+            return;
+        }
+        let challenge = slot.challenge;
+        let netchan = slot.netchan.clone();
+        let reliable_acknowledge = long_at(message, 8);
+        let acked = self.outbox().read(seat, reliable_acknowledge).to_vec();
+        netchan.decode(challenge, &acked, message);
     }
 
     /// Posts one reliable server command to a seat, moving
@@ -594,8 +701,47 @@ impl Server {
     /// performs. Broadcast is the host posting to every seat
     /// in order, as `SV_SendServerCommand(NULL, ...)` does.
     pub fn post_server_command(&mut self, seat: usize, text: &[u8]) -> PostStep {
-        let _ = (seat, text);
-        todo!("M3.4: SV_AddServerCommand overflow")
+        let stream = {
+            let slot = &self.seats()[seat];
+            Stream {
+                primed: slot.state >= SeatState::Primed,
+                sequence: slot.reliable.sequence,
+                acknowledged: slot.reliable.acknowledge,
+                gamestate_lost: slot.reliable.gamestate_message == -1,
+            }
+        };
+        let posted = self.outbox_mut().post(seat, stream, text);
+        let sequence = match posted {
+            Posted::Unprimed => return PostStep::Posted(posted),
+            Posted::Kept(sequence) | Posted::Overflow(sequence) | Posted::Lost(sequence) => {
+                sequence
+            }
+        };
+        self.seats_mut()[seat].reliable.sequence = sequence;
+        if !matches!(posted, Posted::Overflow(_)) {
+            return PostStep::Posted(posted);
+        }
+        // The pending list C prints before dropping
+        // (sv_main.c:214): every number from acknowledged+1
+        // through the new sequence reads its kept text (the
+        // overflowing number reads the older command in its
+        // place), then the refused command under the next
+        // number.
+        let acknowledged = self.seats()[seat].reliable.acknowledge;
+        let mut console = alloc::vec![Line {
+            developer: false,
+            text: b"===== pending server commands =====\n".to_vec(),
+        }];
+        let count = sequence.wrapping_sub(acknowledged);
+        for step in 1..=count {
+            let number = acknowledged.wrapping_add(step);
+            console.push(pending_line(number, self.outbox().read(seat, number)));
+        }
+        console.push(pending_line(sequence.wrapping_add(1), text));
+        PostStep::Overflow {
+            console,
+            reason: b"Server command overflow".to_vec(),
+        }
     }
 
     /// Writes every unacknowledged reliable server command
@@ -604,8 +750,20 @@ impl Server {
     /// Gamestate and snapshot composition call this after the
     /// `lastClientCommand` long.
     pub fn write_server_commands(&mut self, seat: usize, out: &mut Outgoing) {
-        let _ = (seat, out);
-        todo!("M3.4: SV_UpdateServerCommandsToClient")
+        let (acknowledged, sequence) = {
+            let reliable = &self.seats()[seat].reliable;
+            (reliable.acknowledge, reliable.sequence)
+        };
+        let count = sequence.wrapping_sub(acknowledged);
+        for step in 1..=count {
+            let number = acknowledged.wrapping_add(step);
+            out.byte(svc::SERVER_COMMAND);
+            out.long(number);
+            // Kept texts are cut to 1023 bytes, so the string
+            // limit line cannot arise here.
+            let _ = out.text(self.outbox().read(seat, number));
+        }
+        self.seats_mut()[seat].reliable.sent = sequence;
     }
 
     /// The configstring commands a seat entering the world is
@@ -620,8 +778,20 @@ impl Server {
         seat: usize,
         hides_server_info: bool,
     ) -> Vec<Vec<u8>> {
-        let _ = (seat, hides_server_info);
-        todo!("M3.4: SV_UpdateConfigstrings")
+        let due = self.bulletin_mut().settle(
+            seat,
+            BulletinReader {
+                standing: Standing::Present,
+                hides_server_info,
+            },
+        );
+        let mut commands = Vec::new();
+        for entry in due.iter() {
+            if let Ok(notices) = self.bulletin().notices(entry) {
+                commands.extend(notices.map(|notice| notice.line()));
+            }
+        }
+        commands
     }
 
     /// Composes the gamestate for a seat: reliable commands
@@ -632,8 +802,70 @@ impl Server {
     /// against the null state through `netcode::entity::write`
     /// with `always` set.
     pub fn build_gamestate(&mut self, seat: usize, checksum_feed: i32) -> Gamestate {
-        let _ = (seat, checksum_feed);
-        todo!("M3.4: SV_SendClientGameState")
+        let name = self.seats()[seat].name.clone();
+        let mut effects = alloc::vec![
+            SeatEffect::Console(Line {
+                developer: true,
+                text: joined(&[b"SV_SendClientGameState() for ", &name, b"\n"]),
+            }),
+            SeatEffect::Console(Line {
+                developer: true,
+                text: joined(&[b"Going from CS_CONNECTED to CS_PRIMED for ", &name, b"\n"]),
+            }),
+        ];
+        {
+            let slot = &mut self.seats_mut()[seat];
+            slot.state = SeatState::Primed;
+            slot.purity.authentic = 0;
+            slot.purity.got_cp = false;
+            slot.reliable.gamestate_message = slot.netchan.outgoing_sequence;
+        }
+        let mut out = Outgoing::new();
+        out.long(self.seats()[seat].reliable.last_client_command);
+        self.write_server_commands(seat, &mut out);
+        out.byte(svc::GAMESTATE);
+        out.long(self.seats()[seat].reliable.sequence);
+        for entry in 0..crate::bulletin::ENTRIES {
+            let Ok(text) = self.bulletin().entry(entry) else {
+                continue;
+            };
+            if text.is_empty() {
+                continue;
+            }
+            let text = text.to_vec();
+            out.byte(svc::CONFIGSTRING);
+            out.short(entry as i32);
+            if let Some(line) = out.big_text(&text) {
+                effects.push(SeatEffect::Console(line));
+            }
+        }
+        let null_state = [abi::Word::default(); 52];
+        for index in 0..self.entities().len() {
+            let baseline = self.entities()[index].baseline;
+            let number = baseline[0].as_i32();
+            if number == 0 {
+                continue;
+            }
+            // A baseline number outside the entity capacity is
+            // C's ERR_DROP (msg.c:844); the domain has no raise
+            // channel here, and spawn (M3.10) only ever records
+            // in-capacity baselines, so an impossible number is
+            // skipped rather than invented around.
+            let Some(number) = EntityNum::new(number, DEFAULT_ENTITY_CAPACITY) else {
+                continue;
+            };
+            out.byte(svc::BASELINE);
+            out.with_writer(|writer| {
+                entity::write(writer, number, &null_state, &baseline, true);
+            });
+        }
+        out.byte(svc::EOF);
+        out.long(seat as i32);
+        out.long(checksum_feed);
+        Gamestate {
+            message: out.bytes().to_vec(),
+            effects,
+        }
     }
 
     /// Judges a client packet's head and records its
@@ -689,86 +921,456 @@ impl Server {
     }
 }
 
+/// One pending-list line, `cmd %5d: %s\n` (sv_main.c:216).
+fn pending_line(number: i32, text: &[u8]) -> Line {
+    let mut line = alloc::vec![b'c', b'm', b'd', b' '];
+    let digits = alloc::format!("{number:5}");
+    line.extend_from_slice(digits.as_bytes());
+    line.extend_from_slice(b": ");
+    line.extend_from_slice(text);
+    line.push(b'\n');
+    Line {
+        developer: false,
+        text: line,
+    }
+}
+
+/// Concatenates byte parts into one owned text.
+fn joined(parts: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(parts.iter().map(|part| part.len()).sum());
+    for part in parts {
+        out.extend_from_slice(part);
+    }
+    out
+}
+
 #[cfg(test)]
 mod wire_tests {
-    // M3.4 acceptance: names state the behavior; byte streams
-    // and reason strings are exact against sv_net_chan.c and
-    // sv_client.c. Ignored until the fill removes `#[ignore]`
-    // and writes the bodies; the assertions sketched in each
-    // comment are the contract.
-    //
-    // Golden provenance (netchan round-trip): the expected
-    // bytes are recorded from the C reference, never derived
-    // from the Rust under test. Fill-session plan: compile
-    // `sv_net_chan.c`'s encode/decode arms standalone against
-    // stub `client_t`/`msg_t` shapes in a throwaway driver
-    // (the functions are static and self-contained apart from
-    // `MSG_ReadLong`), feed the fixed challenge, sequence,
-    // command string, and message the test names, and commit
-    // the driver's output bytes as the fixture with the
-    // driver invocation recorded here. Until that recording
-    // exists the test stays ignored with this TODO; no byte
-    // stream is invented in the scaffold.
+    use super::*;
+    use crate::bulletin::Reader as BulletinReader;
+    use crate::outbox::Stream;
+    use alloc::vec;
+    use netcode::TextEnd;
+
+    // Golden provenance (netchan round-trip): recorded 2026-12-24
+    // on the campaign host with cc (Debian 14.2.0-19) 14.2.0,
+    // `cc -std=c99 -Wall`, from a standalone driver whose
+    // SV_Netchan_Encode (sv_net_chan.c:37-80) and
+    // SV_Netchan_Decode (sv_net_chan.c:93-139, IDT3_C_OUTBOX
+    // reference arm) bodies were extracted verbatim from the
+    // tree at cfe49e5, against stub client_t/msg_t shapes and a
+    // plain little-endian MSG_ReadLong (the scaffold's
+    // normalized payload: header longs plain, XOR from byte
+    // 12). Inputs: challenge 0x1a2b3c4d; encode outgoing
+    // sequence 7, client command "cp 4242 %\x80end", message a
+    // reliableAcknowledge long of 99 then 36 bytes (i*7+3);
+    // decode serverId 12345, messageAcknowledge 678,
+    // reliableAcknowledge 42, acked command
+    // "print \"hello %\x80\"\n", payload 36 bytes (i*11+5).
+    // The byte arrays below are the driver's output, verbatim.
+    const ENCODE_GOLDEN: [u8; 40] = [
+        0x63, 0x00, 0x00, 0x00, 0x2a, 0xc3, 0xf8, 0x99, 0xac, 0xfd, 0xc4, 0x9d, 0xbc, 0x99, 0xf7,
+        0x32, 0x51, 0x9e, 0xd5, 0x9c, 0xb7, 0xda, 0x15, 0x78, 0x5f, 0x1a, 0x3f, 0xcc, 0xad, 0x7c,
+        0x14, 0x8d, 0xaa, 0xcb, 0xe2, 0x83, 0x8e, 0xc7, 0xf2, 0xa7,
+    ];
+    const DECODE_GOLDEN: [u8; 48] = [
+        0x39, 0x30, 0x00, 0x00, 0xa6, 0x02, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00, 0xa7, 0x56, 0x34,
+        0xd5, 0xb6, 0xfb, 0xa2, 0x67, 0x0d, 0xe0, 0x97, 0x44, 0x93, 0xd2, 0xf7, 0x86, 0x93, 0x06,
+        0x7f, 0xb0, 0xe9, 0x0c, 0x37, 0x86, 0xe1, 0x3e, 0x69, 0xbc, 0xc4, 0xf9, 0xdc, 0x95, 0x88,
+        0x89, 0xf2, 0xeb,
+    ];
+
+    fn encode_input() -> Vec<u8> {
+        let mut message = vec![99, 0, 0, 0];
+        message.extend((0..36).map(|i| (i * 7 + 3) as u8));
+        message
+    }
+
+    fn decode_input() -> Vec<u8> {
+        let mut message = Vec::new();
+        message.extend_from_slice(&12345i32.to_le_bytes());
+        message.extend_from_slice(&678i32.to_le_bytes());
+        message.extend_from_slice(&42i32.to_le_bytes());
+        message.extend((0..36).map(|i| (i * 11 + 5) as u8));
+        message
+    }
+
+    fn seat_server(compat: bool) -> Server {
+        let mut server = Server::new();
+        server.resize(4, 1024);
+        let slot = &mut server.seats_mut()[1];
+        slot.state = SeatState::Primed;
+        slot.compat = compat;
+        slot.challenge = 0x1a2b3c4d;
+        slot.name = b"Tester".to_vec();
+        server
+    }
 
     #[test]
-    #[ignore = "M3.4 fill: golden recorded from C encode/decode, see provenance above"]
     fn netchan_encode_decode_round_trip_against_c_golden() {
-        todo!("M3.4: encode then decode restores the message; both match the C recording")
+        let mut netchan = SeatNetchan::new();
+        netchan.outgoing_sequence = 7;
+        let mut message = encode_input();
+        netchan.encode(0x1a2b3c4d, b"cp 4242 %\x80end", &mut message);
+        assert_eq!(message, ENCODE_GOLDEN);
+        // XOR is its own inverse under the same key material.
+        netchan.encode(0x1a2b3c4d, b"cp 4242 %\x80end", &mut message);
+        assert_eq!(message, encode_input());
+
+        let mut packet = decode_input();
+        netchan.decode(0x1a2b3c4d, b"print \"hello %\x80\"\n", &mut packet);
+        assert_eq!(packet, DECODE_GOLDEN);
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn encode_key_uses_challenge_outgoing_sequence_and_last_client_command() {
-        todo!("M3.4: byte 4 onward XORs; header long plain; portable bytes and shift parity")
+        // The golden pins the key; here the header long stays
+        // plain and a different sequence changes every byte
+        // from ENCODE_START on.
+        let mut netchan = SeatNetchan::new();
+        netchan.outgoing_sequence = 7;
+        let mut message = encode_input();
+        netchan.encode(0x1a2b3c4d, b"cp 4242 %\x80end", &mut message);
+        assert_eq!(&message[..4], &[99, 0, 0, 0]);
+        netchan.outgoing_sequence = 8;
+        let mut other = encode_input();
+        netchan.encode(0x1a2b3c4d, b"cp 4242 %\x80end", &mut other);
+        assert!(message[4..].iter().zip(&other[4..]).all(|(a, b)| a != b));
+        // An empty client command leaves the key at its start
+        // value: every byte XORs the same key byte.
+        let key = (0x1a2b3c4di32 ^ 8) as u8;
+        let mut plain = vec![0u8; 12];
+        netchan.encode(0x1a2b3c4d, b"", &mut plain);
+        assert!(plain[4..].iter().all(|&byte| byte == key));
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn decode_key_uses_challenge_server_id_message_ack_and_acked_command() {
-        todo!("M3.4: acked text from outbox under reliableAcknowledge; XOR from byte 12")
+        // Through the server: the acked text is read from the
+        // outbox under the packet's reliableAcknowledge (42).
+        let mut server = seat_server(true);
+        server.outbox_mut().post(
+            1,
+            Stream {
+                primed: true,
+                sequence: 41,
+                acknowledged: 41,
+                gamestate_lost: false,
+            },
+            b"print \"hello %\x80\"\n",
+        );
+        let mut packet = decode_input();
+        server.decode_client_packet(1, &mut packet);
+        assert_eq!(packet, DECODE_GOLDEN);
+        // A non-compat seat's packet is byte-identical.
+        let mut server = seat_server(false);
+        let mut packet = decode_input();
+        server.decode_client_packet(1, &mut packet);
+        assert_eq!(packet, decode_input());
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn short_messages_are_not_encoded() {
-        todo!("M3.4: under ENCODE_START bytes pass through untouched")
+        let netchan = SeatNetchan::new();
+        let mut short = vec![1, 2, 3];
+        netchan.encode(123, b"cp", &mut short);
+        assert_eq!(short, [1, 2, 3]);
+        let mut packet = vec![9u8; DECODE_START - 1];
+        netchan.decode(123, b"print", &mut packet);
+        assert_eq!(packet, [9u8; DECODE_START - 1]);
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn queued_messages_wait_for_fragments_and_keep_order() {
-        todo!("M3.4: transmit while fragmenting queues; next_transmit pops oldest first")
+        let mut server = seat_server(false);
+        server.seats_mut()[1].netchan.fragmenting = true;
+        assert_eq!(
+            server.prepare_transmit(1, b"first".to_vec()),
+            TransmitStep::Queued
+        );
+        assert_eq!(
+            server.prepare_transmit(1, b"second".to_vec()),
+            TransmitStep::Queued
+        );
+        // Fragments first, then the queue oldest first, each
+        // with its svc_EOF appended.
+        assert_eq!(server.next_transmit(1), NextTransmit::Fragment);
+        server.note_fragment_sent(1, false);
+        assert_eq!(
+            server.next_transmit(1),
+            NextTransmit::Send {
+                bytes: b"first\x08".to_vec()
+            }
+        );
+        assert_eq!(
+            server.next_transmit(1),
+            NextTransmit::Send {
+                bytes: b"second\x08".to_vec()
+            }
+        );
+        assert_eq!(server.next_transmit(1), NextTransmit::Idle);
+        // Freeing the queue drops what waits, fragmenting or not.
+        server.seats_mut()[1].netchan.fragmenting = true;
+        server.prepare_transmit(1, b"dropped".to_vec());
+        server.free_netchan_queue(1);
+        server.note_fragment_sent(1, false);
+        assert_eq!(server.next_transmit(1), NextTransmit::Idle);
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn queued_encode_uses_command_snapshot_from_queue_time() {
-        todo!("M3.4: lastClientCommandString copied at queue time, not pop time")
+        let mut server = seat_server(true);
+        server.seats_mut()[1].netchan.fragmenting = true;
+        server.seats_mut()[1].reliable.last_client_command_text = b"first command".to_vec();
+        let message = encode_input();
+        assert_eq!(
+            server.prepare_transmit(1, message.clone()),
+            TransmitStep::Queued
+        );
+        server.seats_mut()[1].reliable.last_client_command_text = b"second command".to_vec();
+        server.note_fragment_sent(1, false);
+        let NextTransmit::Send { bytes } = server.next_transmit(1) else {
+            panic!("queued message sends");
+        };
+        // Encoded against the snapshot, at the sequence the
+        // fragment finish left (2: setup 1, advanced once).
+        let mut expected = message;
+        expected.push(svc::EOF as u8);
+        let mut netchan = SeatNetchan::new();
+        netchan.outgoing_sequence = 2;
+        netchan.encode(0x1a2b3c4d, b"first command", &mut expected);
+        assert_eq!(bytes, expected);
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn oversize_message_is_refused_before_transmit() {
-        todo!("M3.4: MAX_MESSAGE with EOF appended is Oversize; nothing queued or sent")
+        let mut server = seat_server(false);
+        // MAX_MESSAGE bytes plus the appended svc_EOF is one
+        // past what Netchan_Transmit carries.
+        assert_eq!(
+            server.prepare_transmit(1, vec![0u8; MAX_MESSAGE]),
+            TransmitStep::Oversize {
+                length: MAX_MESSAGE + 1
+            }
+        );
+        assert!(server.seats()[1].netchan.queue.is_empty());
+        assert_eq!(server.seats()[1].netchan.outgoing_sequence, 1);
+        // One byte less fits exactly, EOF included.
+        match server.prepare_transmit(1, vec![0u8; MAX_MESSAGE - 1]) {
+            TransmitStep::Send { bytes } => assert_eq!(bytes.len(), MAX_MESSAGE),
+            other => panic!("fits: {other:?}"),
+        }
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn fragment_mirror_advances_sequence_only_after_last_fragment() {
-        todo!("M3.4: mirror matches netcode Sending across fragmented and whole messages")
+        let mut netchan = SeatNetchan::new();
+        assert_eq!(netchan.outgoing_sequence, 1);
+        netchan.note_transmitted(netcode::channel::FRAGMENT_SIZE - 1);
+        assert_eq!(netchan.outgoing_sequence, 2);
+        assert!(!netchan.fragmenting);
+        // A fragmented message keeps its sequence across every
+        // fragment, including the empty final one.
+        netchan.note_transmitted(netcode::channel::FRAGMENT_SIZE);
+        assert!(netchan.fragmenting);
+        assert_eq!(netchan.outgoing_sequence, 2);
+        netchan.note_fragment_sent(true);
+        assert!(netchan.fragmenting);
+        assert_eq!(netchan.outgoing_sequence, 2);
+        netchan.note_fragment_sent(false);
+        assert!(!netchan.fragmenting);
+        assert_eq!(netchan.outgoing_sequence, 3);
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn reliable_commands_resend_until_acknowledged() {
-        todo!("M3.4: write_server_commands sends ack+1..=sequence and marks sent")
+        let mut server = seat_server(false);
+        for text in [&b"one"[..], b"two", b"three"] {
+            assert!(matches!(
+                server.post_server_command(1, text),
+                PostStep::Posted(Posted::Kept(_))
+            ));
+        }
+        server.seats_mut()[1].reliable.acknowledge = 1;
+        let mut out = Outgoing::new();
+        server.write_server_commands(1, &mut out);
+        assert_eq!(server.seats()[1].reliable.sent, 3);
+        let mut reader = Reader {
+            data: out.bytes(),
+            framing: Framing::Compressed,
+            bit: 0,
+            position: 0,
+        };
+        for (number, text) in [(2, &b"two"[..]), (3, b"three")] {
+            assert_eq!(reader.byte(), Some(svc::SERVER_COMMAND as u8));
+            assert_eq!(reader.long(), Some(number));
+            let read: Vec<u8> = reader.text(TextEnd::Terminator).collect();
+            assert_eq!(read, text);
+        }
+        // Acknowledged through the sequence: nothing resends.
+        server.seats_mut()[1].reliable.acknowledge = 3;
+        let mut out = Outgoing::new();
+        server.write_server_commands(1, &mut out);
+        assert_eq!(out.size(), 0);
     }
 
     #[test]
-    #[ignore = "M3.4 fill"]
     fn reliable_overflow_posts_pending_list_and_drops() {
-        todo!("M3.4: window full gives pending list lines and Server command overflow")
+        let mut server = seat_server(false);
+        for number in 1..=64 {
+            let text = alloc::format!("cmd-text-{number}");
+            assert!(matches!(
+                server.post_server_command(1, text.as_bytes()),
+                PostStep::Posted(Posted::Kept(_))
+            ));
+        }
+        let PostStep::Overflow { console, reason } = server.post_server_command(1, b"one too many")
+        else {
+            panic!("65th unacknowledged overflows");
+        };
+        assert_eq!(reason, b"Server command overflow");
+        assert_eq!(server.seats()[1].reliable.sequence, 65);
+        // Header, 65 pending numbers, the refused command.
+        assert_eq!(console.len(), 67);
+        assert_eq!(console[0].text, b"===== pending server commands =====\n");
+        assert!(!console[0].developer);
+        assert_eq!(console[1].text, b"cmd     1: cmd-text-1\n");
+        // The overflowing number reads the older command kept
+        // in its place; the refused text prints under 66.
+        assert_eq!(console[65].text, b"cmd    65: cmd-text-1\n");
+        assert_eq!(console[66].text, b"cmd    66: one too many\n");
+        // Past the edge the next post is kept again, which is
+        // what the drop's print and disconnect rely on.
+        assert!(matches!(
+            server.post_server_command(1, b"disconnect \"Server command overflow\""),
+            PostStep::Posted(Posted::Kept(66))
+        ));
     }
+
+    #[test]
+    fn gamestate_composition_reliable_configstrings_baselines() {
+        let mut server = seat_server(false);
+        server.seats_mut()[1].state = SeatState::Connected;
+        server.seats_mut()[1].purity.authentic = 5;
+        server.seats_mut()[1].purity.got_cp = true;
+        server.seats_mut()[1].reliable.last_client_command = 9;
+        // One reliable command waiting, posted while primed.
+        server.seats_mut()[1].state = SeatState::Primed;
+        server.post_server_command(1, b"print \"hi\"\n");
+        server.seats_mut()[1].state = SeatState::Connected;
+        server
+            .bulletin_mut()
+            .post(0, b"\\sv_hostname\\test", false, &[])
+            .unwrap();
+        server
+            .bulletin_mut()
+            .post(1, b"aggressor", false, &[])
+            .unwrap();
+        server.entities_mut()[3].baseline[0] = abi::Word::from_i32(3);
+        server.entities_mut()[3].baseline[1] = abi::Word::from_i32(7);
+
+        let gamestate = server.build_gamestate(1, 777);
+        let slot = &server.seats()[1];
+        assert_eq!(slot.state, SeatState::Primed);
+        assert_eq!(slot.purity.authentic, 0);
+        assert!(!slot.purity.got_cp);
+        assert_eq!(slot.reliable.gamestate_message, 1);
+        assert_eq!(slot.reliable.sent, 1);
+        assert_eq!(
+            gamestate.effects,
+            [
+                SeatEffect::Console(Line {
+                    developer: true,
+                    text: b"SV_SendClientGameState() for Tester\n".to_vec(),
+                }),
+                SeatEffect::Console(Line {
+                    developer: true,
+                    text: b"Going from CS_CONNECTED to CS_PRIMED for Tester\n".to_vec(),
+                }),
+            ]
+        );
+
+        let mut reader = Reader {
+            data: &gamestate.message,
+            framing: Framing::Compressed,
+            bit: 0,
+            position: 0,
+        };
+        assert_eq!(reader.long(), Some(9));
+        assert_eq!(reader.byte(), Some(svc::SERVER_COMMAND as u8));
+        assert_eq!(reader.long(), Some(1));
+        let text: Vec<u8> = reader.text(TextEnd::Terminator).collect();
+        assert_eq!(text, b"print \"hi\"\n");
+        assert_eq!(reader.byte(), Some(svc::GAMESTATE as u8));
+        assert_eq!(reader.long(), Some(1));
+        for (entry, text) in [(0, &b"\\sv_hostname\\test"[..]), (1, b"aggressor")] {
+            assert_eq!(reader.byte(), Some(svc::CONFIGSTRING as u8));
+            assert_eq!(reader.short(), Some(entry));
+            let read: Vec<u8> = reader.text(TextEnd::Terminator).collect();
+            assert_eq!(read, text);
+        }
+        assert_eq!(reader.byte(), Some(svc::BASELINE as u8));
+        assert_eq!(reader.take(entity::NUMBER_BITS), 3);
+        let mut state = [abi::Word::default(); 52];
+        let update = entity::read(
+            &mut reader,
+            EntityNum::new(3, DEFAULT_ENTITY_CAPACITY).unwrap(),
+            &mut state,
+        )
+        .unwrap();
+        assert!(matches!(update, entity::Update::Changed { .. }));
+        assert_eq!(state[1].as_i32(), 7);
+        assert_eq!(reader.byte(), Some(svc::EOF as u8));
+        assert_eq!(reader.long(), Some(1));
+        assert_eq!(reader.long(), Some(777));
+    }
+
+    #[test]
+    fn owed_configstrings_settle_on_entering_world() {
+        let mut server = seat_server(false);
+        let mut readers = [BulletinReader {
+            standing: Standing::Away,
+            hides_server_info: false,
+        }; 2];
+        readers[1].standing = Standing::Loading;
+        server
+            .bulletin_mut()
+            .post(0, b"\\sv_hostname\\test", true, &readers)
+            .unwrap();
+        server
+            .bulletin_mut()
+            .post(5, b"scores", true, &readers)
+            .unwrap();
+        assert_eq!(
+            server.owed_configstring_commands(1, false),
+            [
+                b"cs 0 \"\\sv_hostname\\test\"\n".to_vec(),
+                b"cs 5 \"scores\"\n".to_vec(),
+            ]
+        );
+        // Settled once: nothing is owed a second time.
+        assert!(server.owed_configstring_commands(1, false).is_empty());
+        // Hiding server info keeps entry 0 owed, not sent.
+        server
+            .bulletin_mut()
+            .post(0, b"\\sv_hostname\\renamed", true, &readers)
+            .unwrap();
+        server
+            .bulletin_mut()
+            .post(6, b"timelimit", true, &readers)
+            .unwrap();
+        assert_eq!(
+            server.owed_configstring_commands(1, true),
+            [b"cs 6 \"timelimit\"\n".to_vec()]
+        );
+        assert_eq!(
+            server.owed_configstring_commands(1, false),
+            [b"cs 0 \"\\sv_hostname\\renamed\"\n".to_vec()]
+        );
+    }
+
+    // M3.4 commit 2 acceptance (message and move intake):
+    // ignored until that fill; names state the behavior.
 
     #[test]
     #[ignore = "M3.4 fill"]
@@ -804,18 +1406,6 @@ mod wire_tests {
     #[ignore = "M3.4 fill"]
     fn due_moves_run_oldest_first_and_skip_duplicates() {
         todo!("M3.4: due mask through moves::due; enter move counts as run")
-    }
-
-    #[test]
-    #[ignore = "M3.4 fill"]
-    fn gamestate_composition_reliable_configstrings_baselines() {
-        todo!("M3.4: order and bytes decode back through netcode Reader; seat Primed")
-    }
-
-    #[test]
-    #[ignore = "M3.4 fill"]
-    fn owed_configstrings_settle_on_entering_world() {
-        todo!("M3.4: bulletin settle lines posted once; serverinfo hidden when flagged")
     }
 
     #[test]

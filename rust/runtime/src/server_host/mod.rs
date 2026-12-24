@@ -15,8 +15,8 @@ use alloc::vec::Vec;
 
 use server::lobby::{Authorize, Clock, Connect, Line};
 use server::{
-    ConnectFacts, ConnectOutcome, ConnectStep, DropStep, GameVerdict, IntakeFacts, Peer,
-    SeatEffect, Server, UserinfoFacts, UserinfoOutcome,
+    ConnectFacts, ConnectOutcome, ConnectStep, DropStep, GameVerdict, IntakeFacts, NextTransmit,
+    Peer, PostStep, SeatEffect, Server, TransmitStep, UserinfoFacts, UserinfoOutcome,
 };
 
 use crate::output::Fault;
@@ -393,10 +393,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         cmd: Option<server::UserCmd>,
         hides_server_info: bool,
     ) -> Result<SeatOutcome, Fault> {
-        let _ = hides_server_info;
         let mut console = Vec::new();
         let effects = self.server.enter_world(seat, cmd);
-        self.perform(effects, &mut console)?;
+        self.perform_resending(effects, &mut console, hides_server_info)?;
         self.call_game(GameCall::ClientBegin { seat })?;
         Ok(SeatOutcome {
             seat: Some(seat),
@@ -444,11 +443,24 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// already settled. `ClearUserinfo` is a permanent no-op:
     /// `SV_SetUserinfo` posts no configstring (sv_init.c:290),
     /// and the domain already cleared userinfo and name.
-    /// `Reply` payloads are framed out-of-band by the fill
-    /// (`NET_OutOfBandPrint`: four 0xff bytes, then the text,
-    /// net_chan.c:467); until then they go out as the domain
-    /// spelled them, as M3.2 left them.
+    /// `Reply` payloads are framed out-of-band by the M3.4
+    /// commit 2 fill (`NET_OutOfBandPrint`: four 0xff bytes,
+    /// then the text, net_chan.c:467); until then they go out
+    /// as the domain spelled them, as M3.2 left them.
     fn perform(&mut self, effects: Vec<SeatEffect>, console: &mut Vec<Line>) -> Result<(), Fault> {
+        self.perform_resending(effects, console, false)
+    }
+
+    /// [`ServerHost::perform`], with the entering seat's
+    /// `SVF_NOSERVERINFO` flag for its `ResendConfigstrings`
+    /// effect (`SV_UpdateConfigstrings` reads it from the
+    /// guest entity, sv_init.c:215).
+    fn perform_resending(
+        &mut self,
+        effects: Vec<SeatEffect>,
+        console: &mut Vec<Line>,
+        hides_server_info: bool,
+    ) -> Result<(), Fault> {
         for effect in effects {
             match effect {
                 SeatEffect::Console(line) => console.push(line),
@@ -466,10 +478,19 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     // (sv_ccmds.c:2004); the frame sends it (M3.6).
                     self.next_heartbeat = -9999999;
                 }
+                SeatEffect::FreeNetchanQueue { seat } => {
+                    self.server.free_netchan_queue(seat);
+                }
+                SeatEffect::ResendConfigstrings { seat } => {
+                    for command in self
+                        .server
+                        .owed_configstring_commands(seat, hides_server_info)
+                    {
+                        self.post(seat, &command, console)?;
+                    }
+                }
                 SeatEffect::CloseDownload { .. }
-                | SeatEffect::FreeNetchanQueue { .. }
                 | SeatEffect::ClearUserinfo { .. }
-                | SeatEffect::ResendConfigstrings { .. }
                 | SeatEffect::BotFree { .. }
                 | SeatEffect::MessageAcked { .. }
                 | SeatEffect::UsercmdObserved { .. } => {}
@@ -478,31 +499,25 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         Ok(())
     }
 
-    /// Posts one reliable command to a seat. The fill replaces
-    /// this body with `Server::post_server_command` and, on
-    /// overflow, prints the pending list into `console` and
-    /// drops the seat (`Server command overflow`), returning
-    /// the drop's console lines in order. Until then the
-    /// sequence still moves on overflow so the disconnect that
-    /// follows is kept, as M3.2 left it.
-    fn post(&mut self, seat: usize, command: &[u8], _console: &mut Vec<Line>) -> Result<(), Fault> {
-        let stream = {
-            let slot = &self.server.seats()[seat];
-            server::Stream {
-                primed: slot.state >= server::SeatState::Primed,
-                sequence: slot.reliable.sequence,
-                acknowledged: slot.reliable.acknowledge,
-                gamestate_lost: slot.reliable.gamestate_message == -1,
+    /// Posts one reliable command to a seat through the
+    /// domain's sequencing (`SV_AddServerCommand`): on
+    /// overflow the pending list prints into `console` and
+    /// the seat drops (`Server command overflow`), game
+    /// disconnect included, with the drop's console lines in
+    /// order after the list.
+    fn post(&mut self, seat: usize, command: &[u8], console: &mut Vec<Line>) -> Result<(), Fault> {
+        match self.server.post_server_command(seat, command) {
+            PostStep::Posted(_) => Ok(()),
+            PostStep::Overflow {
+                console: pending,
+                reason,
+            } => {
+                console.extend(pending);
+                let outcome = self.drop_client(seat, &reason)?;
+                console.extend(outcome.console);
+                Ok(())
             }
-        };
-        let posted = self.server.outbox_mut().post(seat, stream, command);
-        if let server::Posted::Kept(sequence)
-        | server::Posted::Overflow(sequence)
-        | server::Posted::Lost(sequence) = posted
-        {
-            self.server.seats_mut()[seat].reliable.sequence = sequence;
         }
-        Ok(())
     }
 
     // Host entries: the shapes `binder/src/server_host.rs` will call
@@ -611,10 +626,18 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// `RaiseDrop`, as `Netchan_Transmit` raised it.
     pub fn send_client_gamestate(
         &mut self,
-        _seat: usize,
-        _checksum_feed: i32,
+        seat: usize,
+        checksum_feed: i32,
     ) -> Result<SeatOutcome, Fault> {
-        todo!("M3.4: SV_SendClientGameState orchestration")
+        let gamestate = self.server.build_gamestate(seat, checksum_feed);
+        let mut console = Vec::new();
+        self.perform(gamestate.effects, &mut console)?;
+        let step = self.transmit_message(seat, gamestate.message)?;
+        Ok(SeatOutcome {
+            seat: Some(seat),
+            step,
+            console,
+        })
     }
 
     /// Sends one composed message to a seat through the
@@ -622,15 +645,35 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// the frame record is M3.6's ring, the transmit decision
     /// is the domain's, the engine service carries the bytes.
     /// Oversize comes back as `RaiseDrop` with C's text.
-    pub fn transmit_message(&mut self, _seat: usize, _message: Vec<u8>) -> Result<Step, Fault> {
-        todo!("M3.4: SV_SendMessageToClient orchestration")
+    pub fn transmit_message(&mut self, seat: usize, message: Vec<u8>) -> Result<Step, Fault> {
+        match self.server.prepare_transmit(seat, message) {
+            TransmitStep::Send { bytes } => {
+                self.engine.netchan_transmit(seat, &bytes);
+                Ok(Step::Done)
+            }
+            TransmitStep::Queued => Ok(Step::Done),
+            TransmitStep::Oversize { length } => Ok(Step::Request(EngineRequest::RaiseDrop(
+                alloc::format!("Netchan_Transmit: length = {length}"),
+            ))),
+        }
     }
 
     /// Sends the next fragment or queued message for a seat
     /// (`SV_Netchan_TransmitNextFragment`); true when
     /// something went out. Rate pacing around it is M3.6's.
-    pub fn transmit_next_fragment(&mut self, _seat: usize) -> bool {
-        todo!("M3.4: SV_Netchan_TransmitNextFragment orchestration")
+    pub fn transmit_next_fragment(&mut self, seat: usize) -> bool {
+        match self.server.next_transmit(seat) {
+            NextTransmit::Fragment => {
+                let remains = self.engine.netchan_transmit_next_fragment(seat);
+                self.server.note_fragment_sent(seat, remains);
+                true
+            }
+            NextTransmit::Send { bytes } => {
+                self.engine.netchan_transmit(seat, &bytes);
+                true
+            }
+            NextTransmit::Idle => false,
+        }
     }
 
     /// The authorize-server ask (`SV_AskAuthority`,

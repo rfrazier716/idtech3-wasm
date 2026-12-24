@@ -6,7 +6,7 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.3 fill on M3.3 scaffold `f403188`).
+  `git log -1` (M3.4 fill commit 1 on scaffold `cfe49e5`).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
@@ -56,13 +56,16 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   handle comes from is undecided until M3.7/M3.9b. Also
   `send_queued`'s engine ask (packet-delay queue ownership) is
   M3.4/M3.11.
-- Next: **M3.4 fill** [E] client intake, after arbiter approval
-  of the scaffold. Fill may land as two commits (netchan and
-  gamestate, then message and move intake) against the one
-  scaffold in `rust/server/src/wire.rs` plus the host surface in
-  `server_host/mod.rs`. Golden byte stream for the netchan
-  round-trip is recorded from the C reference in the fill;
-  provenance plan is in the wire tests.
+- Next: **M3.4 fill commit 2** [E] message and move intake
+  (`begin_client_message`, `next_client_item`,
+  `finish_client_command`, `note_think`, host
+  `packet_event`/`execute_client_message`/
+  `execute_client_command`/`ask_authority`, `Reply` OOB
+  framing), against the same scaffold. Commit 1 (netchan
+  wrapper, reliable posting, gamestate) is filled and its 15
+  acceptance tests pass; 8 wire and 5 dry-run M3.4 tests stay
+  ignored for commit 2. The netchan golden is recorded from
+  the C reference; provenance is in the wire tests.
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 remaining traps, M3.9a/b operator commands, M3.10 spawn [F],
