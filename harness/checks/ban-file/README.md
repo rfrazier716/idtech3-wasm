@@ -25,8 +25,31 @@ a change) and `Lobby::read_bans`, in `rust/server/src/lobby.rs`, over `banfile.r
 Not compared: the per-slot netadr type and the stale slot contents past the count. The save shows the
 kind, the text and the subnet of every slot in order, which is what the file holds.
 
-`--negative-test` also runs a lobby that does nothing and eight faults in `drive.rs` (an unended line
-kept, a list capped at 1000, the last line lost, a written 0 read as 8, kinds swapped on the way out, no
-newline between lines, IPv6 spelled one digit off, the count one too many). All must be caught.
+`--negative-test` also runs a lobby that does nothing and twelve faults in `drive.rs`. All must be
+caught.
+
+## Faults
+
+The pre-M2.4a check (`3cd4bbb`, `faults.c` wrapping the C-facing reader) had ten. The re-root
+(`drive.rs` over `Lobby`, no wrapper) first kept eight with two classes changed and four lost (M2
+audit G1). Faults 9 to 12 put those back as edits to the text the reader reads (`read_input`), placed
+with `server::read_saved_bans` so each lands on the line the old fault spoiled.
+
+| `drive.rs` | What it spoils | Old `faults.c` |
+|---|---|---|
+| 1 | an unended last line kept | 1 |
+| 2 | the list capped at 1000 lines | 2 (a smaller list) |
+| 3 | the last line lost | 5 |
+| 4 | kinds swapped on the way out | 9 |
+| 5 | no newline between lines | 10 |
+| 6 | a written 0 read as 8 | 8 (a written 0 kept: the list cannot hold a 0 read from a file, so the nearest input is a 0 that does not repair) |
+| 7 | IPv6 spelled one digit off | new |
+| 8 | the count one too many | new |
+| 9 | only `1` is an exception (any other kind byte read as `0`) | 3 |
+| 10 | no sign (a negative subnet read as positive) | 4 |
+| 11 | the address read one byte early (the gap byte before it included) | 6 |
+| 12 | an IPv6 subnet repaired as IPv4's (33..128 becomes 32) | 7 |
+
+Volume: 600 cases before and after (`--cases`, the same generator), every fault on all 600.
 
 `listbans` is checked by `harness/checks/ban-listing`.

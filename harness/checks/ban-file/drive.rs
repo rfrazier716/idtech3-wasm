@@ -14,10 +14,11 @@ use std::collections::HashMap;
 use std::io::Write;
 
 use server::lobby::{BanFacts, BanFile, BanOrder, Lobby, Spelled};
-use server::{Address, Family};
+use server::{Address, Family, read_saved_bans};
 
-/// Faults this program can put in (each spoils one input or one output).
-const FAULTS: u32 = 8;
+/// Faults this program can put in (each spoils one input or one output). 9..=12 restore the
+/// read classes the pre-M2.4a `faults.c` put in the reader itself (README, "Faults").
+const FAULTS: u32 = 12;
 /// A lobby that does nothing (the negative test).
 const STUB: u32 = 1000;
 
@@ -92,7 +93,7 @@ fn escape(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// The ban file as the read sees it, with a fault spoiled in.
-fn read_input(file: &[u8], fault: u32) -> Vec<u8> {
+fn read_input(file: &[u8], fault: u32, resolved: &HashMap<Vec<u8>, Option<Spelled>>) -> Vec<u8> {
     let mut lines: Vec<Vec<u8>> = file.split_inclusive(|&b| b == b'\n').map(<[u8]>::to_vec).collect();
     match fault {
         // an unended last line is read as if it ended
@@ -122,7 +123,41 @@ fn read_input(file: &[u8], fault: u32) -> Vec<u8> {
         }
         _ => {}
     }
-    lines.concat()
+    let mut file = lines.concat();
+    // Faults on what the reader makes of a line, put in as edits to the text it reads, last line
+    // first so the earlier lines' places hold.
+    if (9..=12).contains(&fault) {
+        for line in read_saved_bans(&file.clone()).iter().rev() {
+            let kind = line.address.start - 2;
+            let end = file[line.address.end + 1..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(file.len(), |i| line.address.end + 1 + i);
+            let subnet = line.address.end + 1..end;
+            match fault {
+                // only '1' is an exception
+                9 if !matches!(file[kind], b'0' | b'1') => file[kind] = b'0',
+                // no sign: a negative subnet read as positive
+                10 => {
+                    if let Some(sign) = file[subnet].iter().position(|&b| b == b'-') {
+                        file[line.address.end + 1 + sign] = b' ';
+                    }
+                }
+                // the address read from one byte early (the gap byte before it)
+                11 => file.insert(line.address.start, file[line.address.start - 1]),
+                // an IPv6 subnet repaired as IPv4's (above 32 is the whole address, 32)
+                12 if (33..=128).contains(&line.subnet)
+                    && resolved
+                        .get(&file[line.address.clone()])
+                        .is_some_and(|found| found.as_ref().is_some_and(|s| s.address.family == Family::V6)) =>
+                {
+                    file.splice(subnet, *b"32");
+                }
+                _ => {}
+            }
+        }
+    }
+    file
 }
 
 /// The saved file as the reference writes it, with a fault spoiled in.
@@ -196,7 +231,7 @@ fn main() {
                 && case.name == b"bans.dat"
                 && let Some(file) = &case.file
             {
-                lobby.read_bans(&read_input(file, fault), &mut resolve);
+                lobby.read_bans(&read_input(file, fault, &resolved), &mut resolve);
             }
             count = lobby
                 .bans(BanOrder::List, &[b"listbans"], &facts, &mut resolve)

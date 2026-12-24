@@ -8,9 +8,8 @@ reference arms (SV_AddBanToList, SV_DelBanFromList, SV_GetPlayerByNum, and NET_C
 from net_ip.c), prints what each command prints and the list after it, and writes the stream the
 Rust arm reads. Both arms then print the same text, byte for byte.
 
-The connect check (SV_IsBanned) is not probed here: in M2.4a a connect still reads Facts::bans, not the
-owned list, so the probe could not see this list. The connectionless check covers SV_IsBanned, and
-M2.4b's connect_reads_the_owned_ban_list covers the owned list.
+The connect check (SV_IsBanned) is not probed here: since M2.4b a connect reads the owned list, which
+the connectionless check seeds and probes, and connect_reads_the_owned_ban_list covers in the crate.
 
 --negative-test also runs a lobby that does nothing and each fault (drive.rs) is caught.
 """
@@ -116,7 +115,7 @@ def outcomes(lines: list[str]) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/ban-list")
-    ap.add_argument("--sequences", type=int, default=100)
+    ap.add_argument("--sequences", type=int, default=400)
     ap.add_argument("--negative-test", action="store_true")
     args = ap.parse_args()
     out, env = args.out.resolve(), environment()
