@@ -127,7 +127,7 @@ passes Rust tests and guardrails, and passes the relevant
 bot-match/corpus subset. Extra deletion needs are scope-changing
 defects.
 
-### Slice 2: correction measurement (2a done, 2b pending)
+### Slice 2: correction measurement (done)
 
 Stock cgame only prints `Prediction miss` above a threshold, so its
 prints are censored and carry no denominator. Measurement uses
@@ -145,6 +145,20 @@ median, p90, p99, and rates above fixed thresholds, split by
 impairment and context. The check asserts instrument validity, not
 old/new agreement within an invented tolerance; material divergence
 is a finding for a flip verdict.
+
+Slice 2b result (2026-12-24): baseline branch
+`cbot-baseline-c-server` from `08637a6` with slices 1a/1b/2a
+cherry-picked, built `IDT3_RUST_SERVER=0` (CMake cache OFF, C
+`sv_main.c`/`sv_client.c` compiled), versus campaign tip Rust
+server. Same aggressor match, seed 1337, 1200 ticks, clean and
+impaired legs. No material divergence: clean distributions are
+identical at every reported statistic (median 0, p90 0, p99
+0.0162, max 924.34, rates above 0.1/1/8/32 units
+0.58%/0.50%/0.41%/0.33% on both arms), impaired p99 and max are
+identical (19.00, 953.43) with rates within denominator noise,
+and behavior metrics (distance, ammunition, weapon switches) are
+identical on both arms in both legs. Full table in
+`harness/checks/cbot-match/README.md`.
 
 ### Slice 3: AAS-graph-lite navigation
 

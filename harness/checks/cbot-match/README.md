@@ -82,7 +82,7 @@ cbot additionally treats a zero bitmask with a weapon in hand as
 owning that weapon. The shots and weapon-switch assertions are what
 caught it; the inert slice could not.
 
-## Correction measurement (slice 2a)
+## Correction measurement (slices 2a and 2b)
 
 `check.py --correction` measures prediction correction with an
 instrumented vendored cgame guest. Stock cgame prints
@@ -124,7 +124,8 @@ named reason), and impaired (seeded loopback schedule
 `200 150 250 2 2` over ticks 200-1000, the network-schedule
 schedule), which must shift the distribution upward. The check
 asserts instrument validity and impairment direction, not
-old-versus-new server agreement; that comparison is slice 2b.
+old-versus-new server agreement; that comparison is slice 2b,
+reported below as a finding, not asserted as a tolerance.
 
 Measured on the current build, seed 1337, 1200 ticks: clean
 n=1210, median 0, p90 0, p99 0.0162, max 924.34 (teleport/respawn
@@ -136,3 +137,41 @@ p99 19.00, rates 5.25%/2.54%/1.72%/0.90%, next-snapshot seeding
 distribution-level (denominator within 5%, p99 and rate-above-1
 within tolerance, max equal), because comparison points vary with
 rendered-frame pacing while the server ledger stays byte-identical.
+
+Old-versus-new (slice 2b, 2026-12-24). The old arm is branch
+`cbot-baseline-c-server`: `08637a6` (last pre-M3.13 commit, G4 fix
+included) with slices 1a, 1b, and 2a cherry-picked, built with
+`IDT3_RUST_SERVER=0`. Flag evidence: CMake cache
+`IDT3_RUST_SERVER:BOOL=OFF` and the C server files `sv_main.c` and
+`sv_client.c` compiled into the product. The new arm is the
+campaign tip with the Rust server. Both arms ran
+`check.py --correction --negative-test` identically: aggressor,
+seed 1337, 1200 ticks per leg, same bots, same instrumented
+cgame, clean leg plus impaired leg (schedule `200 150 250 2 2`,
+ticks 200-1000). Material divergence was defined before the runs
+as clean-leg rate above 1 unit or p99 differing by more than 5x,
+or a nonzero median on one arm. None occurred.
+
+| leg | arm | n | median | p90 | p99 | max | >0.1 | >1 | >8 | >32 | next_snap | teleport | mover | replay 0 / 1-2 / 3-5 / 6+ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| clean | C server | 1201 | 0 | 0 | 0.0162 | 924.34 | 0.58% | 0.50% | 0.41% | 0.33% | 1186/1201 | 10 | 2 | 1187 / 14 / 0 / 0 |
+| clean | Rust server | 1202 | 0 | 0 | 0.0162 | 924.34 | 0.58% | 0.50% | 0.41% | 0.33% | 1187/1202 | 10 | 2 | 1188 / 14 / 0 / 0 |
+| impaired | C server | 1197 | 0 | 0.0239 | 19.00 | 953.43 | 5.25% | 2.54% | 1.72% | 0.90% | 853/1197 | 8 | 10 | 381 / 41 / 156 / 619 |
+| impaired | Rust server | 1213 | 0 | 0.0239 | 19.00 | 953.43 | 5.28% | 2.56% | 1.73% | 0.91% | 867/1213 | 9 | 10 | 395 / 43 / 156 / 619 |
+
+Behavior metrics were identical on both arms in both legs, so the
+matches are comparable: clean distance 8593, 76 ammunition spent,
+14 weapon switches, 1194 usercmds; impaired distance 7480, 63
+ammunition spent, 2 weapon switches, 1127 usercmds. Ledger line
+counts matched exactly (9691 clean, 11176 impaired); ledger bytes
+differ, so this is metric-level agreement, not byte identity.
+Denominators differ by a few samples between arms because
+comparison points vary with rendered-frame pacing; the clean
+re-run on each arm repeated its distribution exactly at every
+reported statistic, and the `cg_showmiss 0` negative failed its
+named assertion on both arms. The large max values are
+teleport/respawn samples, split out in the teleport column. The
+finding is that the Rust server produces the same prediction
+correction distribution as the C server it replaced, clean and
+under impairment, at this seed and match shape. That is one match
+shape, not a proof for all maps and loads.
