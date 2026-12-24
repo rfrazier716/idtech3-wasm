@@ -3724,3 +3724,33 @@ differences; do-nothing stand-in caught; faults 10 of 10
 caught. Seams 56.
 
 **Next:** seat-lookup `[gate]` re-root.
+
+## M3.9a gate: seat-lookup re-rooted crates-native
+
+Reference extraction untouched (both lookup bodies from
+sv_ccmds.c plus the q_shared.c pieces, same extraction);
+`driver.c` builds with `cc -DIDT3_C_SEATS`, generates the
+same seatings/arguments from the same seed, prints the
+reference console and chosen seats, and writes the stream;
+`drive.rs` over `rust/server` asks `player_by_handle` /
+`player_by_number`. `faults.c`/`stub.c` deleted,
+`crates: ["idt3-server"]`, expires 2027-01-22. Volume
+unchanged: 400 sequences of 30 steps main, 150 under
+faults/stand-in. Faults 9 -> 11 per the scaffold table
+(1-9 mapped, 10 miss line blanked, 11 no-player line
+dropped); stand-in is the always-refused empty lookup.
+
+One harness correction, recorded in the README: native
+glibc `atoi` clamps through `strtol` where the product's
+wasm libc wraps at 32 bits (a 20-digit handle read -1
+against the domain's wrapped value, 219 differences), so
+the driver reads the reference through a wrapping `atoi`
+stand-in. Reference extraction untouched.
+
+**Check:** `seat-lookup/check.py --negative-test` PASS:
+40328 lines (3404 handles found, 6559 not found, 4623 not
+numbers, 2148 out of range, 1258 empty seats), 0
+differences; do-nothing stand-in caught; faults 11 of 11
+caught. Seams 56.
+
+**Next:** console-chat `[gate]` re-root.
