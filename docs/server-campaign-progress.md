@@ -5394,3 +5394,78 @@ carry to M4 as the audit directed.
 Merge: `server-cutover-campaign` merged to `main` with a merge
 commit per Ryan approval, no rebase or force-push. M4 and the
 next campaign were not started by this merge.
+
+### M4.1 full check run (2026-12-24, branch m4-closeout)
+
+One build on main tip `9172199` (merge, budget 2,900,000 per
+Ryan decision), fresh worktree `idtech3-m4-closeout`, branch
+`m4-closeout` off main. Build: `./tools/build.sh` ok;
+ioquake3.wasm 2,851,806 of 2,900,000, ioquake3.js 228,353.
+Every invocation under `timeout`. Harness pack and full pak
+set symlinked into dist/baseoa; reference map built with
+`tools/build-reference-map.sh` (fresh-worktree prerequisite:
+first guardrails-artifact and tools-unittest runs failed only
+on the missing reference.map, both pass after).
+
+| Check | Verdict |
+|---|---|
+| cargo test (rust/) | pass, 629 passed, 0 failed, 2 ignored |
+| clippy idt3-server + idt3-runtime --all-targets | clean |
+| clippy binder release wasm32-unknown-emscripten | clean apart from 2 pre-existing warnings (punch 6) |
+| cargo fmt --check rust/ and binder/ | clean |
+| guardrails source | ok, 310 seams, 97 retired, 7.1 count 0 |
+| guardrails artifact | ok, 189 exported / 121 imported, retired gone, 10 unlinked within expiry, size ok, 445 host imports |
+| sanity full | clean 10 of 10 |
+| tools unittest | pass, 116 tests OK (2 skipped) |
+| review-triggers --range 06b5f69 | 35 findings, review prompts explained in slice entries, proves nothing |
+| smoke menu | pass, 62,667 bytes, non-black 0.039 |
+| smoke --map aggressor --wait-frames 1200 | pass, 95,156 bytes, 0.821 |
+| smoke --timedemo --wait-frames 600 | pass, 113,141 bytes, 0.754 |
+| smoke --seeded-playback --seed 1337 --samples 20 | pass |
+| smoke --full | pass (after pak symlinks) |
+| corpus run --all | S1-S6 pass; S7 scenes FAIL portal-far only (mean 0.55, 1.53%); S8 synthvm FAIL virtual-clock wall-clock only (max delta 18ms) |
+| loop corpus verify | pass, 8 of 8 match goldens.lock |
+
+Negative tests, every check whose crates touch
+idt3-server/runtime/qvm/netcode, plus renderer-scenes.
+Crates-native checks run per their check.json sweep_commands
+(no --dist); qvm-traps per its record.py sweep commands.
+
+| Check | Verdict |
+|---|---|
+| ban-file, ban-list, ban-listing, bannum | pass |
+| bot-match, bot-match-maps, ctf-match | pass, determinism legs included, no carve-out |
+| connectionless, console-chat, download-requests | pass |
+| info-listing, kicknum, kicks | pass |
+| map-restart, pure-clients, status-table | pass |
+| network-schedule, qvm-opcodes, server-lifecycle | pass |
+| qvm-traps (test_table, ui, cgame, game) | pass |
+| map-orders | FAIL, gate rot: drive.rs pattern missing `respawn` field added M3.10, check not re-run since |
+| seat-lookup | FAIL, gate rot: driver includes engine/code/server/sv_seats.h, deleted M3.13 |
+| snapshot-codec | FAIL, C against Rust 294 differences in text hashes, 41,891 cases |
+| qvm-runtime | FAIL, replay game event 3534 returned 1 vs recorded 0, both C and Rust arms |
+| virtual-clock | FAIL, S8 known: normal play wall-clock subcheck only; live, demo, seed-sensitivity, negative legs pass |
+| renderer-scenes | FAIL, 49 of 56 golden pictures match (plan expected 55/55); drawn twice 56 of 56 identical; differing: aggressor-fight, fog-above, powerup-shells, items, health-bubbles, beams, explosions; portal-far not among them |
+
+Classification: S7 portal-far and S8 virtual-clock are the
+known failures, unchanged in scope (corpus). Anything else
+blocks M4 per plan, so the following escalate to the arbiter
+as new defects, none fixed here and no harness loosened:
+map-orders and seat-lookup gate rot (harness fixes need the
+4-point record), snapshot-codec 294 text differences,
+qvm-runtime replay mismatch in both arms (recorded
+transcript stale against this build, or environment), and
+renderer-scenes 49/56 against the plan's 55/55 expectation
+(corpus scenes still fails only portal-far, so the check's
+golden set and the corpus set disagree in scope).
+
+Audit punch status: 3 carried divergences still recorded,
+not exercised, not confirmed harmless, carry to M4.3/7.2
+with scenarios or explicit acceptance. 4 expiries unchanged:
+re-rooted checks 2027-01-22, 10 unlinked seams 2027-06-30;
+renew/retire/relink decision still owed before those dates.
+6 binder clippy warnings remain: stats SEAM_COUNT dead code
+and one collapsible-if, fix or allow with reason at M4.
+
+**Next:** arbiter verdict on the escalated failures, then
+M4.2. M4.2 not started.
