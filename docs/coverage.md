@@ -75,6 +75,7 @@ playback compare in the gate (`demo088-test1`).
 |---|---|---|---|
 | Snapshot and usercmd coding | COMPARED | `snapshot-codec`, demo, `bot-match` | |
 | Scripted input to usercmd to server | COMPARED | `bot-match` (key commands) | Mouse, joystick, touch, key bindings |
+| Cbot inert intent to usercmd to server (slice 1a, default off) | PARTIAL | `cbot-match`: inert usercmds at the server with scripted keys present, packets/scenes per tick, default-off leg scripted, inject fault fails for scripted movement | Steering, combat, navigation (slices 1b/3); correction measurement (slice 2) |
 | Client prediction | PARTIAL, REPEATED | `bot-match`: view of every frame, cgame memory every second; `network-schedule`: prediction misses during impairment (`cg_showmiss 1`) and zero after queue drain | The predicted state by field |
 | Loopback without loss | REPEATED | `bot-match` | |
 | Loss, latency, reordering, duplicates (loopback) | COMPARED (vs server at `snapTime` and lossless ref), REPEATED | `network-schedule`: seeded schedule in both directions, post-settle convergence, 6 hook faults | Other seeds/schedules, UDP/WebRTC transport |

@@ -1,0 +1,194 @@
+//! The cbot crossing, called by `engine/code/client/cl_cbot.c`.
+//!
+//! One entry: copied client facts in, one usercmd intent out. The
+//! host lives in the console `Engine`; the collision world is the
+//! existing opaque handle `cm_rust.c` holds, lent for the call. No
+//! decisions live here: marshaling only, per binder rules. The seam
+//! is debt for the client host (7.2), which will call the runtime
+//! host directly and delete this module and the C shim.
+use core::mem::offset_of;
+use core::slice;
+
+use collision::Rules;
+use runtime::cbot_host::{
+    CbotFault, CbotFrame, CbotSettings, ConfigFacts, EntityFacts, PlayerFacts,
+};
+
+use crate::collision::World;
+use crate::console::Engine as ConsoleEngine;
+
+unsafe extern "C" {
+    safe fn sin(x: f64) -> f64;
+    safe fn cos(x: f64) -> f64;
+}
+
+fn trig(x: f64) -> (f64, f64) {
+    (sin(x), cos(x))
+}
+
+/// `idt3_cbot_facts_t` in `cl_cbot.h`. Pointers are valid only
+/// during the call and owned by the C shim's frame.
+#[repr(C)]
+pub struct CFacts {
+    enabled: i32,
+    debug: i32,
+    fault: i32,
+    seed_setting: i32,
+    harness_seed: i32,
+    active: i32,
+    server_time: i32,
+    snapshot_time: i32,
+    server_id: i32,
+    no_curves: i32,
+    point_curve_clip: i32,
+    record_debug: i32,
+    map_name: *const u8,
+    map_name_len: i32,
+    items_present: *const u8,
+    items_present_len: i32,
+    flag_status: *const u8,
+    flag_status_len: i32,
+    scores: [i32; 2],
+    warmup_time: i32,
+    intermission: i32,
+    me: PlayerFacts,
+    entities: *const EntityFacts,
+    entity_count: i32,
+}
+
+/// `idt3_cbot_answer_t` in `cl_cbot.h`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct CAnswer {
+    has_intent: i32,
+    reset: i32,
+    fault_bypass: i32,
+    seed_lo: u32,
+    seed_hi: u32,
+    decides: u32,
+    intents: u32,
+    view_angles: [f32; 3],
+    buttons: i32,
+    weapon: i32,
+    forward: i32,
+    right: i32,
+    up: i32,
+}
+
+// Asserted in engine/code/client/cl_cbot.h as well. PlayerFacts and
+// EntityFacts are runtime's plain-data definitions; the C structs
+// mirror them field for field.
+const _: () = assert!(size_of::<PlayerFacts>() == 212);
+const _: () = assert!(offset_of!(PlayerFacts, view_angles) == 32);
+const _: () = assert!(offset_of!(PlayerFacts, ammo) == 68);
+const _: () = assert!(offset_of!(PlayerFacts, powerups) == 132);
+const _: () = assert!(offset_of!(PlayerFacts, pm_type) == 196);
+const _: () = assert!(size_of::<EntityFacts>() == 140);
+const _: () = assert!(offset_of!(EntityFacts, pos) == 12);
+const _: () = assert!(offset_of!(EntityFacts, apos) == 48);
+const _: () = assert!(offset_of!(EntityFacts, origin) == 84);
+const _: () = assert!(offset_of!(EntityFacts, model_index) == 108);
+const _: () = assert!(offset_of!(EntityFacts, solid) == 116);
+const _: () = assert!(offset_of!(CFacts, me) == 88);
+const _: () = assert!(offset_of!(CFacts, entities) == 300);
+const _: () = assert!(size_of::<CFacts>() == 308);
+const _: () = assert!(offset_of!(CAnswer, view_angles) == 28);
+const _: () = assert!(size_of::<CAnswer>() == 60);
+
+/// # Safety
+/// `ptr` is null or points to `len` readable bytes for the call.
+unsafe fn bytes<'a>(ptr: *const u8, len: i32) -> &'a [u8] {
+    if ptr.is_null() || len <= 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(ptr, len as usize) }
+    }
+}
+
+/// One cbot decision for the client's current frame. Returns 1 when
+/// `answer` carries an intent the shim should stamp, else 0.
+///
+/// # Safety
+/// `console` came from `idt3_rs_console_new`; `world` is the
+/// collision handle `CM_RustWorld` returns; `facts` and `answer`
+/// are valid for the call, and the pointers inside `facts` follow
+/// the same rule.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_cbot_decide(
+    console: *mut ConsoleEngine,
+    world: *mut World,
+    facts: *const CFacts,
+    answer: *mut CAnswer,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CBOT_DECIDE);
+    if console.is_null() || world.is_null() || facts.is_null() || answer.is_null() {
+        return 0;
+    }
+    let console = unsafe { &mut *console };
+    let facts = unsafe { &*facts };
+    let entities: &[EntityFacts] = if facts.entities.is_null() || facts.entity_count <= 0 {
+        &[]
+    } else {
+        // A snapshot carries at most 256 entities; clamp rather
+        // than trust the count across the boundary.
+        let count = (facts.entity_count as usize).min(256);
+        unsafe { slice::from_raw_parts(facts.entities, count) }
+    };
+    let settings = CbotSettings {
+        enabled: facts.enabled != 0,
+        seed_setting: facts.seed_setting,
+        harness_seed: facts.harness_seed,
+        debug: facts.debug != 0,
+        fault: if facts.fault == 1 {
+            CbotFault::Inject
+        } else {
+            CbotFault::None
+        },
+    };
+    let frame = CbotFrame {
+        active: facts.active != 0,
+        server_time: facts.server_time,
+        snapshot_time: facts.snapshot_time,
+        map_name: unsafe { bytes(facts.map_name, facts.map_name_len) },
+        server_id: facts.server_id,
+        me: &facts.me,
+        entities,
+        config: ConfigFacts {
+            items_present: unsafe { bytes(facts.items_present, facts.items_present_len) },
+            flag_status: unsafe { bytes(facts.flag_status, facts.flag_status_len) },
+            scores: facts.scores,
+            warmup_time: facts.warmup_time,
+            intermission: facts.intermission != 0,
+        },
+        rules: Rules {
+            no_curves: facts.no_curves != 0,
+            point_curve_clip: facts.point_curve_clip != 0,
+            record_debug: facts.record_debug != 0,
+        },
+        trig,
+    };
+    let world = unsafe { &mut *world };
+    let host = console.cbot_host_mut();
+    let result = host.decide(&settings, &frame, &world.space, &mut world.scratch);
+    let diagnostics = result.diagnostics;
+    let mut out = CAnswer {
+        has_intent: i32::from(result.intent.is_some()),
+        reset: i32::from(result.reset),
+        fault_bypass: i32::from(settings.fault == CbotFault::Inject && settings.enabled),
+        seed_lo: diagnostics.seed as u32,
+        seed_hi: (diagnostics.seed >> 32) as u32,
+        decides: diagnostics.decides as u32,
+        intents: diagnostics.intents as u32,
+        ..CAnswer::default()
+    };
+    if let Some(intent) = result.intent {
+        out.view_angles = intent.view_angles;
+        out.buttons = intent.buttons;
+        out.weapon = intent.weapon;
+        out.forward = i32::from(intent.forward);
+        out.right = i32::from(intent.right);
+        out.up = i32::from(intent.up);
+    }
+    unsafe { *answer = out };
+    out.has_intent
+}

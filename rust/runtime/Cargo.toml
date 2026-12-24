@@ -11,6 +11,7 @@ name = "runtime"
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../abi" }
+cbot = { package = "idt3-cbot", path = "../cbot" }
 collision = { package = "idt3-collision", path = "../collision" }
 qvm = { package = "idt3-qvm", path = "../qvm" }
 formats = { package = "idt3-formats", path = "../formats" }

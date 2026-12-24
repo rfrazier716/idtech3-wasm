@@ -44,6 +44,12 @@ deps = ["abi", "formats"]
 path = "rust/bots"
 deps = ["abi", "formats"]
 
+# Client-side bot test instrument (cbot campaign): player-scoped, so it
+# senses through runtime like a client. No cbot -> collision edge.
+[crate.cbot]
+path = "rust/cbot"
+deps = ["abi", "formats"]
+
 [crate.server]
 path = "rust/server"
 deps = ["abi", "formats", "collision", "netcode"]
@@ -54,7 +60,7 @@ deps = ["abi", "formats", "netcode"]
 
 [crate.runtime]
 path = "rust/runtime"
-deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client"]
+deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot"]
 std = true
 
 [crate.host-web]

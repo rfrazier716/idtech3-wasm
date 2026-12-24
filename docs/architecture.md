@@ -51,6 +51,44 @@ is Phase 0 scaffolding for the C engine; the Rust runtime targets
 Wasm natively with explicit host imports (canvas/WebGPU, fetch,
 datagram transport) behind the embedding API.
 
+## Cbot instrument
+
+Cbot is a client-side bot used as a test instrument, not a player
+replacement and not botlib dragged client-side. It connects like a
+player, decides from client-visible snapshot state only, and emits
+usercmds through `CL_CreateCmd`, where the engine stamps
+`serverTime`; packet encoding, server intake, and cgame prediction
+all see the same intent a human would have produced. It never reads
+cgame guest memory, server-only state, or out-of-PVS entity truth,
+and the QVM trap contract does not change for it. The full plan,
+slice acceptance, and removability contract are in
+`docs/cbot-campaign-plan.md`.
+
+The runtime additions are the complete list: `runtime::cbot_host`
+(sibling to `server_host`) owns the instance, seeded RNG, lifecycle,
+and diagnostics; a runtime adapter implements cbot's narrow `World`
+trait (sweep, visibility) over `collision::Space`, caller-owned
+scratch, collision rules, and that frame's snapshot solids, passed
+per call as a capability; one per-frame call from the client input
+path builds the client-visible frame view and stamps intent into the
+normal usercmd path; default-off controls `cl_cbot`,
+`cl_cbot_seed`, `cl_cbot_debug`, `harness_cbot_fault`, read by name
+and never pre-registered, so guest cvar handles do not shift in
+default-off runs; guardrails allowing `cbot` to depend only on `abi`
+and `formats` and `runtime` to name `cbot`. There is no
+`cbot -> collision` edge: sensory scope decides dependency shape,
+and a player-scoped bot goes through runtime like a client.
+
+Transition machinery, deleted when 7.2 moves the client frame order
+into Rust: the `rust/cbot` crate's binder crossing
+`idt3_rs_cbot_decide` (`binder/seams.toml`,
+`removed_by = "7.2 Client host and network channel"`), one
+`runtime::CbotHost` field in the binder console `Engine` (no Rust
+global), the C shim `engine/code/client/cl_cbot.{c,h}`, and one
+branch in `CL_CreateCmd` plus weapon stamping after `CL_FinishMove`.
+Cbot is removable by deleting the enumerated files and lines; the
+dry-run after slice 1b and at campaign end proves it.
+
 ## Server host
 
 The server host is the M3 cutover of `engine/code/server/sv_*.c` into

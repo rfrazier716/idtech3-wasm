@@ -7,6 +7,7 @@
 extern crate alloc;
 
 mod audio;
+mod cbot;
 mod channel;
 mod collision;
 mod console;

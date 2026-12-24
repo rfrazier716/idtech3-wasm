@@ -138,6 +138,11 @@ pub struct Engine {
     /// `console` above is a placeholder. Flag off, the C
     /// server never calls init and this stays `None`.
     host: Option<alloc::boxed::Box<crate::server_host::Host>>,
+    /// The cbot host (cbot campaign, slice 1a): the client-side
+    /// bot instrument's instance and lifecycle, held here so no
+    /// Rust global exists. Default off; the C shim only crosses
+    /// when `cl_cbot` is set.
+    cbot: runtime::CbotHost,
     /// The operator command `idt3_rs_cmd_execute` answered 4
     /// for, awaiting the shim's resume kind 6 (M3.11).
     pending_operator: Option<usize>,
@@ -184,6 +189,10 @@ impl Engine {
         self.host.as_deref_mut()
     }
 
+    pub(crate) fn cbot_host_mut(&mut self) -> &mut runtime::CbotHost {
+        &mut self.cbot
+    }
+
     /// Moves this Engine's console out for the host to own;
     /// a placeholder stays behind.
     pub(crate) fn take_console(&mut self) -> Console {
@@ -204,6 +213,7 @@ impl Engine {
         Self {
             console: Console::new(),
             host: None,
+            cbot: runtime::CbotHost::new(),
             pending_operator: None,
             records: vec![EMPTY; CAPACITY].into_boxed_slice(),
             texts,
