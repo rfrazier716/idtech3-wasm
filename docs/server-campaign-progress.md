@@ -1164,3 +1164,203 @@ with `unlinked_until`).
     2112 spans; pinned by the new test) leaves the list changed and prints
     one error: unreachable at `BAN_LIMIT` 1024.
 
+
+### Audit: M2 milestone, `bd8a25c` (frontier, 2026-12-24)
+
+Fresh context, audit only: no code, check or plan changed. Read against
+plan §2, §3 (M2.1a–M2.4b), §5 (M2 row), the product arms touched by M2.3
+and M2.4b (`sv_main.c` `SV_PacketEvent`/`SV_LobbyFacts`/`SVC_RemoteCommand`,
+`sv_client.c` `SV_Lobby`/`SV_AskAuthority`/`SV_DirectConnect`/`SV_DropClient`,
+`sv_init.c` `SV_Shutdown`, `sv_ccmds.c` `SV_BanOrder`/`idt3_c_sv_spell`),
+`binder/src/lobby.rs`, `rust/server/src/lobby.rs` and every `[gate]` commit.
+
+**Verdict.** M2 **passes with a punch list**. Every slice's acceptance holds
+on `bd8a25c`, and the seam count is 74 → **56** exactly as planned. G1
+(faults lost in the M2.4a re-root) is a §2.2 gate regression. The frontier
+fixes it before the next re-root (M3.5), because that re-root copies the
+pattern. G4 (same-seed) does not block M3, but M4.1 as written cannot pass
+until it is fixed or Ryan accepts it as a known failure.
+
+**Checks re-run by the auditor** (own target `~/.cache/audit-m2-target`,
+HEAD `bd8a25c`, tree clean, load < 3):
+
+| Check | Result |
+|---|---|
+| `(cd rust && cargo test)` | 488 pass, 0 fail, **0 ignored** (`idt3-server` 255) |
+| `cargo clippy -p idt3-server -p idt3-formats -p idt3-runtime --all-targets` / `cargo fmt --check` | 0 warnings / pass |
+| `check-rust-guardrails.py source` | ok (323 seams, 88 retired) |
+| `check-review-triggers.py --range 9ba842e` (sv_main.c, sv_client.c, sv_ccmds.c) | 2 findings: `add`/`delete` `console: &mut Vec<Line>` (`lobby.rs:999`, `:1144`). The M2.4a explanation holds: these are private helpers with no public C-shaped API |
+| `./tools/sanity.py` (full) | clean, 10 of 10 |
+| `./tools/build.sh` | ok |
+| `check-rust-guardrails.py artifact` | ok. wasm 2,653,135 of 2,750,000 (**96.5%, above the 95% flag**, not shrunk per AGENTS.md); 5 unlinked seams within expiry |
+| `smoke.py` menu / `--map aggressor --wait-frames 1200` | pass (0.039) / pass (0.820) |
+| `tools/corpus.py run --all` | S1–S6 pass; S7 fails only on `portal-far` (54 of 55); S8 fails only on the virtual-clock wall-clock subcheck. Known failures only |
+| `renderer-scenes --negative-test` | pass: 55 of 55 golden, drawn twice identical, faults noticed |
+| `--negative-test`: `connectionless`, `ban-list`, `ban-file`, `ban-listing`, `bannum`, `kicknum` | all pass: stand-in caught; faults 12/12, 7/7, 8/8, 6/6, 6/6, 6/6 |
+| Determinism leg (no `--single-run`): `bot-match` on `dist`, `harness/out/baseline-dist`, `harness/out/m1-dist`; `bot-match-maps`, `ctf-match`, `server-lifecycle`, `network-schedule` on `dist` | see G4: only `network-schedule` is deterministic |
+
+**Acceptance, slice by slice.**
+
+- **M2.1a / M2.1b:** accepted in their audits. On this HEAD all 14 + 8 + 1
+  scaffold tests run (0 ignored). E1 holds in code: `challenge` draws
+  exactly twice, after the single-player test, both buckets and the
+  game-name test, and before `issue`; the binder's `draw` is
+  `idt3_c_ref_rand` = C `rand()`, the generator the reference used. E2
+  holds: complaints come only on `Route::Nobody` and in connect's
+  quick-reject loop. E5 holds: `decoded` acts only when the datagram is
+  longer than 12 bytes.
+- **M2.2:** `connectionless --negative-test` is green. The stand-in fails.
+  `crates ["idt3-server"]`, `expires 2027-01-22`.
+- **M2.3:** the acceptance grep for `idt3_rs_sv_(route|question|flood|
+  challenge_(issue|admit|authorized)|challenges_|browser_|rcon)` in
+  `engine/code/server/*.c` gives **0**, including the reference arms.
+  `challenge_answered` is called only in `SV_AskAuthority`
+  (`sv_client.c:129`). `SV_PacketEvent` prints the console spans, then
+  performs the act, and makes no decision of its own. `SVC_RemoteCommand`
+  only runs the command under the redirect.
+- **M2.4a:** the three checks are crates-native, with no binder link
+  (`drive.rs` over `server::Lobby`, reference arms by `IDT3_C_BANS`/
+  `IDT3_C_SEATS`), `crates ["idt3-server"]`, `expires 2027-01-22`, and
+  the stand-in fails. **But see G1.**
+- **M2.4b:** `Facts::bans` is gone. `connect_reads_the_owned_ban_list`
+  passes and exercises the list (ban, exception through `read_bans`,
+  flush). `SV_BanOrder` performs file I/O only, with the same
+  `FS_BaseDir_*` calls and `filelen < 2` rule as the reference.
+  `sv_bans.h` and `binder/src/bans.rs` are deleted. B2, which the M2.4b
+  entry did not record, is green above.
+
+**Seams (verified against `git show 9ba842e:binder/seams.toml`).** 340 →
+323 entries; `removed_by = "7.1 Server host"`: **74 → 63 (M2.3) → 63
+(M2.4a) → 56 (M2.4b)**. The 22 deleted are exactly plan M2.3's 14 plus
+M2.4b's 8. The 4 added are exactly `lobby_new`, `lobby_packet`,
+`lobby_clear` and `lobby_bans`. The one other addition is
+`idt3_c_sv_spell` (rust-to-c, 7.2, not counted). `idt3_c_ref_rand`
+gained `binder/src/lobby.rs (draw)` as a caller and kept its symbol (E1).
+The pointer lifetimes are right. The doc defects are in G3.
+
+**UDP / address-kind assumption (E2, E5, the connectionless README's two
+"not compared" items, the M2.1b `NA_BAD` nit).** All of these rest on
+"sockets deliver only IPv4, IPv6 and loopback". **This holds.**
+`SV_PacketEvent` has one caller, `Com_RunAndTimeServerPacket`, which is
+reached from:
+- `NET_Event` → `NET_GetPacket`. `SockadrToNetadr` (`net_ip.c:245`) yields
+  only `NA_IP`/`NA_IP6`; the SOCKS relay path sets `NA_IP`; the multicast6
+  socket gives the sender's `AF_INET6` address.
+- `NET_GetLoopPacket` (`common.c:2256`), which gives `NA_LOOPBACK`.
+- The harness impairment queue (`sv_net_harness.c:211`), which gives
+  `NA_LOOPBACK`.
+
+Bots never send datagrams. One trap for later: when the network moves
+(7.2, WebRTC/WebSocket transport), the new transport must keep this
+property, or the two "not compared" items become real divergences.
+
+**Punch list.**
+
+- **G1, gate: the M2.4a re-root lost faults (§2.2: "deleting a fault from
+  `faults.c`, lowering case counts" are not allowed).** At `3cd4bbb`,
+  `ban-list/faults.c` had **11** faults and `ban-file/faults.c` had **10**.
+  The re-rooted `drive.rs` has **7** and **8**. `ban-listing` kept 6. The
+  M2.4a entry reports "7 of 7" and "8 of 8" and does not mention the drop.
+  The units of the case counts also changed: ban-list had 400 cases (150
+  under faults) and now has 100 sequences. That is not comparable without
+  a measurement.
+  - Lost ban-list classes to map: subnet one bit short, kinds swapped
+    inside the list, the two refusals swapped, wrong entry named, mask one
+    bit long, counted from zero, last entry unseen.
+  - Lost ban-file classes to map: unended last line kept, a smaller list,
+    only '1' is an exception, no sign, the last line lost, the address
+    read one byte early, IPv6 repaired as IPv4, a written 0 kept, kinds
+    swapped on the way out, no newline.
+  - **Fix (frontier, `[gate]`):** map each old fault to a new one. Restore
+    the missing classes as `drive.rs` faults, so each check has at least
+    as many as before, and record the case volume before and after.
+  - Same class, minor: `b5fd745` (`[M2.4a]`, not `[gate]`) deletes
+    `harness/checks/ban-listing/{faults.c,stub.c}`. That is a gate edit
+    outside a `[gate]` commit.
+  - Reviewed and accepted: the `2fb0aea` `[gate]` edit narrows
+    `connectionless`'s random ban subnets to values valid for the family.
+    `SV_AddBanToList` and the saved file repair the others, so the dropped
+    states can no longer occur in the product. The fault count stays at
+    12.
+- **G2, divergence ledger: E9 is not recorded.** Plan E9 and §5 require
+  the single `Sys_Milliseconds()` read per packet to be recorded in
+  `docs/coverage.md` under the connectionless row at M2.3. It is not
+  there. Only D1 (`NA_BAD` spelled `""`) is.
+  - Other accepted or unobserved differences live elsewhere: the
+    no-network challenge-book silence and the `NA_BAD` `ipAuthorize`
+    silence (connectionless README only); `SV_WriteBans`' 127-byte line
+    cut dropped, and the new "answer is too large" error (M2.4b entry
+    only, both unreachable); the rcon 1023-byte cut and the C performer,
+    which nothing observes (M2.3 surprise 4).
+  - **Fix (doc):** add E9, and list every one of these in the coverage
+    row as one ledger.
+- **G3, `seams.toml` text.**
+  - `idt3_c_sv_spell` has no written "cannot raise" note, which §2.5
+    requires for every rust→C service. The reason is in plan S3:
+    `Sys_StringToSockaddr` only prints.
+  - `idt3_rs_sv_challenge_answered`'s caller reads `sv_main.c
+    (SV_AskAuthority…)`. `SV_AskAuthority` is in `sv_client.c`.
+  - `idt3_rs_sv_lobby_packet`'s `facts` pointer still says "and the ban
+    records". M2.4b removed them.
+- **G4, same-seed failure: pre-existing, and wider than M2.4b reported.**
+  - **Builds:** it reproduces on `harness/out/baseline-dist` (pre-M1:
+    `idt3_rs_sv_route` and no `idt3_rs_cmd_execute` in the wasm, built
+    2026-12-23 16:32), on `m1-dist` (M1) and on `dist` (`bd8a25c`). The
+    signature is the same on all three. The campaign did not cause it.
+  - **Checks:** every live match check fails the determinism leg:
+    `bot-match`; `bot-match-maps` (`shouse` and `aggressor-4242`; the
+    M2.4b entry missed this one because it ran it with `--single-run`);
+    `ctf-match`; `server-lifecycle` (`lifecycle` and `tick30`).
+    `network-schedule` is deterministic.
+  - **Signature:** only raw-byte hashes differ. `gameMemory` (the
+    `HashGuest(gvm)` hash, `sv_harness.c:359`) differs at **every** snap
+    from the first (tick 20), and its value changes from run to run.
+    `packets` differs on about 10 of 2400 ticks with the same byte
+    count. Every semantic field (players, entities, commands, traps,
+    `botRng`, view) is identical, and every golden matches.
+  - **Why the gate does not see it:** the corpus runs these checks with
+    `--single-run`. Only the sweep and M4.1 (which runs them with
+    `--negative-test`) take the second run, and M4.1 lists only S7/S8 as
+    known.
+  - **Not investigated** (audit only). The next step is a guest-memory
+    dump of `gvm` at tick 20 from two runs, diffed, which names the field.
+  - **Decision for the frontier/Ryan, before M4:** fix it, or add it to
+    the known failures with this scope.
+- **G5, coverage status.** `docs/coverage.md:55` still says **UNKNOWN**,
+  although `connectionless` (and the three ban checks) now compare the
+  path. M2.2 was meant to close this gap. Update the status column.
+- **Nits (no slice needed).**
+  - The comment block at `rust/server/src/lobby.rs:799` still says "M2.4
+    scaffold … M2.4b removes `Facts::bans`".
+  - The empty `SV_GetChallenge` product shell (M2.3 surprise 1) is still
+    open for the frontier or M3.13.
+  - `SV_BanOrder` keeps the `filelen < 2` rule in C. It matches the
+    reference; `read_bans` could own it at M3.
+  - The wasm is at 96.5% of the budget.
+- **Carried:** P5 metering is still open. `loop.db` has 0 rows with a
+  `server-campaign` `task_key` or the campaign branch. It is Ryan's
+  operator tooling.
+
+**§5 M2 questions.**
+- Is a decision still made in C that `Lobby` should own? No. The C left
+  is I/O and the plan's own recipes (D2 authorize, rcon execution).
+- Does the console line order match C? Yes. Lines are printed, then the
+  act is performed, and channels are compared separately (M2.1b audit).
+  The connectionless check compares lines with their developer flag.
+- E1/E2/E5: they hold (above). E9: G2.
+- Are the gate commits limited to §2.2? No: G1.
+- Is the M2.2 check independent of the code it judges? Yes: the stand-in
+  fails.
+- Are the seams entries correct? Yes, apart from G3.
+- Review triggers: two, explained.
+- `unsafe` in `rust/server`: none (`#![forbid(unsafe_code)]`, no
+  `repr(C)`/`extern`).
+- Is `Lobby` the design M3's `Server` embeds? Yes. It is a plain owned
+  struct with no binder types. The C layout lives in `binder/src/lobby.rs`
+  only.
+
+**Next.** The frontier fixes G1 (a `[gate]` commit) and the G2/G3/G5 docs.
+M3.1 [F] may start on that commit. G4 goes on the decision list for Ryan.
+
+**Metering (P5):** frontier audit session, Opus 5.5, 00:37–01:15 UTC;
+no loop.db row.
