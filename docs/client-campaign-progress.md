@@ -79,3 +79,39 @@ and the checks above passed.
 
 Next: M5.2 transport contract scaffold by the arbiter, then executor
 fill for the in-memory, native UDP, and browser-callback adapters.
+
+### M5.2 Transport contract scaffold (2026-12-24)
+
+Arbiter scaffold landed for executor fill. No product wiring changed.
+
+- `rust/netcode/src/transport.rs`: binding contract types and trait.
+  Endpoint identity is opaque; endpoint facts carry display spelling,
+  locality, and optional IP facts; capabilities name broadcast,
+  multicast, discovery, master-server, authorize-server, and resolve;
+  send outcomes are explicit; inbound datagrams carry sender facts.
+  `InMemoryTransport` shape is scaffolded with three ignored
+  acceptance tests.
+- `rust/runtime` re-exports `netcode::transport`, so host crates depend
+  only on `runtime` under the existing guardrails.
+- `rust/host-native`: new crate with `UdpTransport` scaffold and two
+  ignored acceptance tests. Socket addresses stay inside the adapter.
+- `rust/host-web`: new crate with `CallbackTransport` scaffold and two
+  ignored acceptance tests. The embedder owns signaling; the adapter
+  owns exact-byte callback delivery and inbound queueing, and must not
+  invent IP or LAN facts.
+- Workspace members and `rust/Cargo.lock` updated for the host crates.
+
+Checks run:
+
+- `cargo test -p idt3-netcode -p idt3-runtime -p idt3-host-native
+  -p idt3-host-web`: pass. Seven new M5.2 acceptance tests are ignored
+  for executor fill; existing touched-crate tests pass.
+- `cargo clippy -p idt3-netcode -p idt3-runtime -p idt3-host-native
+  -p idt3-host-web --all-targets -- -D warnings`: pass.
+- `python3 tools/check-rust-guardrails.py source`: pass, 14 crates,
+  33 dependency edges, 310 seams, 97 retired.
+- `git diff --check`: pass.
+
+Next: M5.2 executor fill behind this scaffold. Public signatures,
+field names, enum arms, and ignored acceptance tests are binding;
+interface defects are escalated with evidence, not worked around.

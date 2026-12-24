@@ -1,6 +1,5 @@
-//! The composition root. So far the console: cvars, the command list, the
-//! command buffer and the console's own commands. The server host's frame
-//! order and trap routing come here with the server cutover.
+//! The composition root: console, server host frame order and trap
+//! routing, and the transport contract re-export host adapters implement.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -14,6 +13,10 @@ pub mod number;
 pub mod output;
 pub mod server_host;
 pub mod tokens;
+
+/// Datagram transport contract, re-exported so host crates depend only
+/// on `runtime`.
+pub use netcode::transport;
 
 pub use buffer::Reading;
 pub use commands::{Builtin, Handler};
