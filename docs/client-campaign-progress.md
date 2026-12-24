@@ -259,3 +259,23 @@ and loop processes were not touched.
 Arbiter verdict: M5.2 accepted. The amendment fixed the honest-capability
 defect, local checks passed, and the UDP loopback legs executed on the
 GCP host with no EPERM skip. Next is M5.3 remote and N-client harness.
+
+### M5.3 Remote and N-client harness scaffold (2026-12-24)
+
+Arbiter scaffold landed in `harness/checks/remote-clients/` as a
+`[gate]` commit. `check.py` owns the required legs, exact known-failure
+signatures for client-redirect and packet-external paks, the fault list,
+do-nothing stub handling, and `--negative-test`. `drive.rs` is the
+crates-native Rust arm scaffold over `runtime`, `server`, and
+`netcode`; its scenario body is executor fill. `check.json` roots the
+check at `idt3-runtime`, `idt3-server`, and `idt3-netcode`, expires
+2027-06-30, and keeps the check scoped rather than per-slice.
+
+Checks run: `git diff --check` pass, guardrails source pass with
+`remote-clients` in the checks-have-teeth list, `./tools/sanity.py
+--quick` clean. The check itself does not pass yet because `drive.rs`
+scenario fill is the executor slice.
+
+Next: M5.3 executor fill. Gate rule applies: C-correct expectations,
+named known failures until M6.1, faults and stub caught, no golden, no
+case-volume or fault-count drop.
