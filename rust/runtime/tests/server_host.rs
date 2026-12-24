@@ -191,7 +191,6 @@ fn connect(userinfo: &[u8], qport: i32) -> Connect {
 /// signatures: the fill executor removes `#[ignore]` and fills
 /// bodies; the assertions are the contract.
 #[test]
-#[ignore = "M3.2 fill: seat lifecycle over the fake game, incl. connect refuse"]
 fn dry_run_seat_lifecycle() {
     let game = FakeGame {
         script: vec![
@@ -276,7 +275,7 @@ fn dry_run_seat_lifecycle() {
     assert_eq!(host.server().seats()[1].state, SeatState::Free);
     assert!(
         host.engine().sent.iter().any(|(_, payload)| payload
-            .windows(21)
+            .windows(26)
             .any(|w| w == b"print\nno room for testers\n")),
         "refusal replied: {:?}",
         host.engine().sent

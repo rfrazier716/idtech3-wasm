@@ -18,6 +18,7 @@ use crate::challenges::Peer;
 use crate::lobby::{Connect, Line, Lobby};
 use crate::outbox::Outbox;
 use crate::sectors::Sectors;
+use crate::settings::{self, Line as SettingsLine};
 
 /// Where a seat is in its lifecycle (`clientState_t`, server.h:119).
 /// Declaration order is C's, so `>= Connected` comparisons carry over.
@@ -494,8 +495,7 @@ impl Server {
         self.entities.resize(entities, EntityData::default());
     }
 
-    // Seat lifecycle (M3.2 scaffold: signatures binding, bodies are
-    // the fill executor's). The domain never calls the game or the
+    // Seat lifecycle (M3.2). The domain never calls the game or the
     // engine: each method runs to the point where C consulted the
     // game, returns a step, and the host orchestrates `call_game`
     // between phases, performing effects in order. Reference:
@@ -509,12 +509,98 @@ impl Server {
     /// game consultation. `now` is `svs.time`.
     pub fn begin_connect(
         &mut self,
-        _from: Peer,
-        _connect: Connect,
+        from: Peer,
+        connect: Connect,
         _now: i32,
-        _facts: &ConnectFacts<'_>,
+        facts: &ConnectFacts<'_>,
     ) -> ConnectStep {
-        todo!("M3.2: seats: connect, enter, drop")
+        // If there is already a slot for this address, reuse it
+        // (sv_client.c:589). No game disconnect for the previous
+        // occupant: C's call is commented out (:598), and the slot
+        // is zeroed below, so the old address and challenge do not
+        // survive.
+        for seat in 0..self.seats.len() {
+            let slot = &self.seats[seat];
+            if slot.state == SeatState::Free {
+                continue;
+            }
+            if let SeatOccupant::Client(peer) = slot.occupant
+                && base_match(from, peer)
+                && (slot.qport == connect.qport || from.port == peer.port)
+            {
+                self.prepare_seat(seat, from, &connect);
+                return ConnectStep::AskGame {
+                    seat,
+                    reconnect: true,
+                };
+            }
+        }
+
+        // Private slots are skipped unless the userinfo password
+        // opens them (sv_client.c:618). An empty password in the
+        // userinfo never opens them, so an empty private password
+        // reserves the slots against everyone.
+        let password = netcode::info::value(&connect.userinfo, b"password");
+        let start = if !password.is_empty() && password == facts.private_password {
+            0
+        } else {
+            facts.private_clients.clamp(0, self.seats.len() as i32) as usize
+        };
+
+        if let Some(seat) =
+            (start..self.seats.len()).find(|&seat| self.seats[seat].state == SeatState::Free)
+        {
+            self.prepare_seat(seat, from, &connect);
+            return ConnectStep::AskGame {
+                seat,
+                reconnect: false,
+            };
+        }
+
+        if facts.local {
+            // A local connect to a full server evicts a bot when
+            // only bots hold the usable seats, and is fatal
+            // otherwise (sv_client.c:639).
+            let bots = self.seats[start..]
+                .iter()
+                .filter(|slot| slot.is_bot())
+                .count();
+            if !self.seats.is_empty() && bots >= self.seats.len() - start {
+                ConnectStep::EvictBot {
+                    seat: self.seats.len() - 1,
+                }
+            } else {
+                ConnectStep::FatalLocal {
+                    message: b"server is full on local connect".to_vec(),
+                }
+            }
+        } else {
+            ConnectStep::Refused {
+                effects: alloc::vec![
+                    SeatEffect::Reply {
+                        to: from,
+                        payload: b"print\nServer is full\n".to_vec(),
+                    },
+                    console(true, b"Rejected a connection.\n".to_vec()),
+                ],
+            }
+        }
+    }
+
+    /// Zeroes and prepares a seat for the game consultation
+    /// (sv_client.c:683): occupant, qport, challenge, compat, and
+    /// userinfo are set; the outbox and configstring debts are
+    /// cleared; the state stays `Free` until the game accepts.
+    fn prepare_seat(&mut self, seat: usize, from: Peer, connect: &Connect) {
+        let slot = &mut self.seats[seat];
+        *slot = SeatSlot::new();
+        slot.occupant = SeatOccupant::Client(from);
+        slot.qport = connect.qport;
+        slot.challenge = connect.challenge;
+        slot.compat = connect.compat;
+        slot.userinfo = connect.userinfo.clone();
+        self.outbox.clear(seat);
+        self.bulletin.seat(seat);
     }
 
     /// Settles a connect after `GAME_CLIENT_CONNECT` answered
@@ -522,57 +608,194 @@ impl Server {
     /// through `facts` before the state becomes `Connected`.
     pub fn settle_connect(
         &mut self,
-        _seat: usize,
-        _verdict: GameVerdict,
-        _now: i32,
-        _facts: &UserinfoFacts<'_>,
+        seat: usize,
+        verdict: GameVerdict,
+        now: i32,
+        facts: &UserinfoFacts<'_>,
     ) -> ConnectOutcome {
-        todo!("M3.2: seats: connect, enter, drop")
+        match verdict {
+            GameVerdict::Refused(reason) => {
+                // The seat stays `Free` with the prepared residue
+                // in place (sv_client.c:712).
+                let to = match self.seats[seat].occupant {
+                    SeatOccupant::Client(peer) => peer,
+                    _ => Peer::default(),
+                };
+                ConnectOutcome::Refused {
+                    seat,
+                    effects: alloc::vec![
+                        SeatEffect::Reply {
+                            to,
+                            payload: joined(&[b"print\n", &reason, b"\n"]),
+                        },
+                        console(
+                            true,
+                            joined(&[b"Game rejected a connection: ", &reason, b".\n"]),
+                        ),
+                    ],
+                }
+            }
+            GameVerdict::Accepted => match self.userinfo_changed(seat, facts) {
+                UserinfoOutcome::Drop { reason, effects } => ConnectOutcome::DropThenFinish {
+                    seat,
+                    reason,
+                    effects,
+                },
+                UserinfoOutcome::Updated { mut effects } => {
+                    effects.extend(self.finish_accepted(seat, now));
+                    ConnectOutcome::Connected { seat, effects }
+                }
+            },
+        }
     }
 
     /// Finishes an accepted connect whose userinfo read dropped the
     /// seat: `connectResponse`, state back to `Connected`, clocks,
     /// heartbeat (sv_client.c:715). See
     /// [`ConnectOutcome::DropThenFinish`].
-    pub fn finish_connect_after_drop(&mut self, _seat: usize, _now: i32) -> Vec<SeatEffect> {
-        todo!("M3.2: seats: connect, enter, drop")
+    pub fn finish_connect_after_drop(&mut self, seat: usize, now: i32) -> Vec<SeatEffect> {
+        self.finish_accepted(seat, now)
+    }
+
+    /// The tail of an accepted connect (sv_client.c:709): reply,
+    /// state, clocks, gamestate, and the first-or-last heartbeat.
+    fn finish_accepted(&mut self, seat: usize, now: i32) -> Vec<SeatEffect> {
+        let (to, challenge, name) = {
+            let slot = &self.seats[seat];
+            let to = match slot.occupant {
+                SeatOccupant::Client(peer) => peer,
+                _ => Peer::default(),
+            };
+            (to, slot.challenge, slot.name.clone())
+        };
+        let mut effects = alloc::vec![
+            SeatEffect::Reply {
+                to,
+                payload: joined(&[b"connectResponse ", itoa(challenge).as_slice()]),
+            },
+            console(
+                true,
+                joined(&[b"Going from CS_FREE to CS_CONNECTED for ", &name, b"\n",]),
+            ),
+        ];
+        let slot = &mut self.seats[seat];
+        slot.state = SeatState::Connected;
+        slot.timing.last_snapshot_at = 0;
+        slot.timing.last_packet_at = now;
+        slot.timing.connected_at = now;
+        slot.reliable.gamestate_message = -1;
+        let count = self
+            .seats
+            .iter()
+            .filter(|slot| slot.state >= SeatState::Connected)
+            .count();
+        if count == 1 || count == self.seats.len() {
+            effects.push(SeatEffect::Heartbeat);
+        }
+        effects
     }
 
     /// Allocates a bot seat (`SV_BotAllocateClient`, sv_bot.c:44):
     /// first free slot, state `Active` at once, rate 16384. `None`
     /// when no slot is free. No game consultation here; the game's
     /// bot connect flow is M3.7's trap surface.
-    pub fn allocate_bot(&mut self, _now: i32) -> Option<usize> {
-        todo!("M3.2: seats: connect, enter, drop")
+    pub fn allocate_bot(&mut self, now: i32) -> Option<usize> {
+        // C does not zero the slot: residue from the previous
+        // occupant stays, only these fields are set (sv_bot.c:58).
+        let seat = self
+            .seats
+            .iter()
+            .position(|slot| slot.state == SeatState::Free)?;
+        let slot = &mut self.seats[seat];
+        slot.state = SeatState::Active;
+        slot.timing.last_packet_at = now;
+        slot.occupant = SeatOccupant::Bot;
+        slot.settings.rate = 16384;
+        Some(seat)
     }
 
     /// Frees what a seat holds (`SV_FreeClient`, sv_client.c:743):
     /// download closed, netchan queue freed, as effects. Does not
     /// change the seat's state.
-    pub fn free_client(&mut self, _seat: usize) -> Vec<SeatEffect> {
-        todo!("M3.2: seats: connect, enter, drop")
+    pub fn free_client(&mut self, seat: usize) -> Vec<SeatEffect> {
+        self.seats[seat].download.open = false;
+        alloc::vec![
+            SeatEffect::FreeNetchanQueue { seat },
+            SeatEffect::CloseDownload { seat },
+        ]
     }
 
     /// Starts a drop (`SV_DropClient`, sv_client.c:771) up to the
     /// game consultation. `reason` is shown to everyone and to the
     /// dropped client, byte-exact.
-    pub fn begin_drop(&mut self, _seat: usize, _reason: &[u8]) -> DropStep {
-        todo!("M3.2: seats: connect, enter, drop")
+    pub fn begin_drop(&mut self, seat: usize, reason: &[u8]) -> DropStep {
+        if self.seats[seat].state == SeatState::Zombie {
+            return DropStep::AlreadyZombie;
+        }
+        if let SeatOccupant::Client(peer) = self.seats[seat].occupant {
+            self.lobby.forget(peer);
+        }
+        let mut effects = self.free_client(seat);
+        let slot = &mut self.seats[seat];
+        // Rewind the reliable sequence so the print and the
+        // disconnect are guaranteed room (sv_client.c:810).
+        slot.reliable.sequence = slot.reliable.acknowledge;
+        slot.reliable.gamestate_message = -1;
+        let name = slot.name.clone();
+        effects.push(SeatEffect::Broadcast(joined(&[
+            b"print \"",
+            &name,
+            b"^7 ",
+            reason,
+            b"\n\"",
+        ])));
+        DropStep::AskGame { seat, effects }
     }
 
     /// Finishes a drop after `GAME_CLIENT_DISCONNECT`
     /// (sv_client.c:822): disconnect command, zombie (or free at
     /// once for a bot), userinfo cleared, heartbeat if the server
     /// emptied.
-    pub fn finish_drop(&mut self, _seat: usize, _reason: &[u8]) -> Vec<SeatEffect> {
-        todo!("M3.2: seats: connect, enter, drop")
+    pub fn finish_drop(&mut self, seat: usize, reason: &[u8]) -> Vec<SeatEffect> {
+        let mut effects = alloc::vec![SeatEffect::ToSeat {
+            seat,
+            command: joined(&[b"disconnect \"", reason, b"\""]),
+        }];
+        if self.seats[seat].is_bot() {
+            // Bots do not go zombie (sv_client.c:826); the game-side
+            // marks are the host's `BotFree` effect.
+            effects.push(SeatEffect::BotFree { seat });
+            self.seats[seat].state = SeatState::Free;
+        } else {
+            let name = self.seats[seat].name.clone();
+            effects.push(console(
+                true,
+                joined(&[b"Going to CS_ZOMBIE for ", &name, b"\n"]),
+            ));
+            self.seats[seat].state = SeatState::Zombie;
+        }
+        // `SV_SetUserinfo(seat, "")` (sv_client.c:837): userinfo
+        // and name are cleared.
+        self.seats[seat].userinfo.clear();
+        self.seats[seat].name.clear();
+        effects.push(SeatEffect::ClearUserinfo { seat });
+        if !self
+            .seats
+            .iter()
+            .any(|slot| slot.state >= SeatState::Connected)
+        {
+            effects.push(SeatEffect::Heartbeat);
+        }
+        effects
     }
 
     /// Releases a zombie seat to `Free` (the timeout sweep's half,
     /// sv_main.c:1269; when is M3.6's silence judgment). Residue
     /// stays in the slot, as in C.
-    pub fn release_zombie(&mut self, _seat: usize) {
-        todo!("M3.2: seats: connect, enter, drop")
+    pub fn release_zombie(&mut self, seat: usize) {
+        if self.seats[seat].state == SeatState::Zombie {
+            self.seats[seat].state = SeatState::Free;
+        }
     }
 
     /// Enters the world (`SV_ClientEnterWorld`, sv_client.c:944):
@@ -580,8 +803,23 @@ impl Server {
     /// usercmd taken from `cmd` (zeroed when `None`). Returns the
     /// effects to perform before the host calls
     /// `GAME_CLIENT_BEGIN`.
-    pub fn enter_world(&mut self, _seat: usize, _cmd: Option<&[u8]>) -> Vec<SeatEffect> {
-        todo!("M3.2: seats: connect, enter, drop")
+    pub fn enter_world(&mut self, seat: usize, cmd: Option<&[u8]>) -> Vec<SeatEffect> {
+        let name = self.seats[seat].name.clone();
+        let slot = &mut self.seats[seat];
+        slot.state = SeatState::Active;
+        slot.snapshot.delta_message = -1;
+        slot.timing.last_snapshot_at = 0;
+        match cmd {
+            Some(cmd) => slot.last_usercmd = cmd.to_vec(),
+            None => slot.last_usercmd.iter_mut().for_each(|byte| *byte = 0),
+        }
+        alloc::vec![
+            console(
+                true,
+                joined(&[b"Going from CS_PRIMED to CS_ACTIVE for ", &name, b"\n"]),
+            ),
+            SeatEffect::ResendConfigstrings { seat },
+        ]
     }
 
     /// Reads the seat's current userinfo through the `settings`
@@ -589,12 +827,36 @@ impl Server {
     /// sv_client.c:1838): name, rate, snapshot interval (repacing
     /// zeroes the last snapshot time), voice, lost-correction
     /// lines, and the overlong drop.
-    pub fn userinfo_changed(
-        &mut self,
-        _seat: usize,
-        _facts: &UserinfoFacts<'_>,
-    ) -> UserinfoOutcome {
-        todo!("M3.2: seats: connect, enter, drop")
+    pub fn userinfo_changed(&mut self, seat: usize, facts: &UserinfoFacts<'_>) -> UserinfoOutcome {
+        let slot = &mut self.seats[seat];
+        let read = settings::read(
+            &mut slot.userinfo,
+            &SettingsLine {
+                unthrottled: facts.unthrottled,
+                legacy: slot.compat,
+                address: facts.address_text,
+                fps: facts.fps,
+                interval: slot.settings.snapshot_msec,
+            },
+        );
+        slot.name = read.name;
+        slot.settings.rate = read.rate;
+        slot.settings.voice = read.voice;
+        if read.repace {
+            slot.timing.last_snapshot_at = 0;
+            slot.settings.snapshot_msec = read.interval;
+        }
+        let effects = (0..read.lost)
+            .map(|_| console(false, b"Info string length exceeded\n".to_vec()))
+            .collect();
+        if read.overlong {
+            UserinfoOutcome::Drop {
+                reason: b"userinfo string length exceeded".to_vec(),
+                effects,
+            }
+        } else {
+            UserinfoOutcome::Updated { effects }
+        }
     }
 
     /// Replaces the seat's userinfo and reads it
@@ -603,107 +865,574 @@ impl Server {
     /// or not the read dropped the seat, as C does.
     pub fn update_userinfo(
         &mut self,
-        _seat: usize,
-        _userinfo: &[u8],
-        _facts: &UserinfoFacts<'_>,
+        seat: usize,
+        userinfo: &[u8],
+        facts: &UserinfoFacts<'_>,
     ) -> UserinfoOutcome {
-        todo!("M3.2: seats: connect, enter, drop")
+        // `Q_strncpyz` into `MAX_INFO_STRING` (sv_client.c:1889).
+        let cut = userinfo.len().min(netcode::info::LIMIT - 1);
+        self.seats[seat].userinfo = userinfo[..cut].to_vec();
+        self.userinfo_changed(seat, facts)
     }
+}
+
+/// One console line as an effect.
+fn console(developer: bool, text: Vec<u8>) -> SeatEffect {
+    SeatEffect::Console(Line { developer, text })
+}
+
+/// Concatenates byte parts into one owned text.
+fn joined(parts: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(parts.iter().map(|part| part.len()).sum());
+    for part in parts {
+        out.extend_from_slice(part);
+    }
+    out
+}
+
+/// `NET_CompareBaseAdr` (net_ip.c:458): same kind, same address,
+/// port ignored. Loopback always matches; other kinds never do.
+fn base_match(a: Peer, b: Peer) -> bool {
+    if a.kind != b.kind {
+        return false;
+    }
+    match a.kind {
+        crate::challenges::kind::LOOPBACK => true,
+        crate::challenges::kind::IP => a.address[..4] == b.address[..4],
+        crate::challenges::kind::IP6 => a.address == b.address,
+        _ => false,
+    }
+}
+
+/// A decimal integer as bytes, as `%d` prints it.
+fn itoa(mut value: i32) -> Vec<u8> {
+    if value == 0 {
+        return b"0".to_vec();
+    }
+    let negative = value < 0;
+    let mut digits = Vec::new();
+    while value != 0 {
+        digits.push(b'0' + (value % 10).unsigned_abs() as u8);
+        value /= 10;
+    }
+    if negative {
+        digits.push(b'-');
+    }
+    digits.reverse();
+    digits
 }
 
 #[cfg(test)]
 mod seat_tests {
-    // M3.2 acceptance, scaffolded ignored: the fill executor
-    // un-ignores each test and writes its body against sv_client.c.
-    // Names state the behavior; reason strings are byte-exact.
+    // M3.2 acceptance: names state the behavior; reason strings
+    // are byte-exact against sv_client.c.
+
+    use super::*;
+    use alloc::vec;
+
+    fn peer(port: u16) -> Peer {
+        Peer {
+            kind: crate::challenges::kind::IP,
+            address: [127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            port,
+            scope: 0,
+        }
+    }
+
+    fn userinfo_facts() -> UserinfoFacts<'static> {
+        UserinfoFacts {
+            unthrottled: false,
+            address_text: b"127.0.0.1:27960",
+            fps: 20,
+        }
+    }
+
+    fn facts(
+        private_clients: i32,
+        private_password: &'static [u8],
+        local: bool,
+    ) -> ConnectFacts<'static> {
+        ConnectFacts {
+            private_clients,
+            private_password,
+            local,
+            userinfo: userinfo_facts(),
+        }
+    }
+
+    fn connect(userinfo: &[u8], qport: i32) -> Connect {
+        Connect {
+            userinfo: userinfo.to_vec(),
+            qport,
+            challenge: 4242,
+            compat: false,
+        }
+    }
+
+    fn sized(seats: usize) -> Server {
+        let mut server = Server::new();
+        server.resize(seats, 0);
+        server
+    }
+
+    /// Connects and settles accepted; returns the seat.
+    fn seated(server: &mut Server, from: Peer, userinfo: &[u8]) -> usize {
+        let step = server.begin_connect(from, connect(userinfo, 1111), 1000, &facts(0, b"", false));
+        let ConnectStep::AskGame { seat, .. } = step else {
+            panic!("expected AskGame, got {step:?}");
+        };
+        let outcome = server.settle_connect(seat, GameVerdict::Accepted, 1000, &userinfo_facts());
+        assert!(
+            matches!(outcome, ConnectOutcome::Connected { .. }),
+            "{outcome:?}"
+        );
+        seat
+    }
+
+    fn has_heartbeat(effects: &[SeatEffect]) -> bool {
+        effects.contains(&SeatEffect::Heartbeat)
+    }
 
     #[test]
-    #[ignore = "M3.2 fill: connect accept"]
     fn connect_accept_prepares_then_connects_the_seat() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(4);
+        let step = server.begin_connect(
+            peer(27960),
+            connect(b"\\name\\Tester\\rate\\25000", 1111),
+            1000,
+            &facts(0, b"", false),
+        );
+        assert_eq!(
+            step,
+            ConnectStep::AskGame {
+                seat: 0,
+                reconnect: false
+            }
+        );
+        // Prepared but still Free until the game accepts.
+        assert_eq!(server.seats()[0].state, SeatState::Free);
+        assert_eq!(server.seats()[0].challenge, 4242);
+        let outcome = server.settle_connect(0, GameVerdict::Accepted, 1000, &userinfo_facts());
+        let ConnectOutcome::Connected { seat, effects } = outcome else {
+            panic!("expected Connected, got {outcome:?}");
+        };
+        assert_eq!(seat, 0);
+        assert!(effects.contains(&SeatEffect::Reply {
+            to: peer(27960),
+            payload: b"connectResponse 4242".to_vec(),
+        }));
+        assert!(has_heartbeat(&effects), "first client arms heartbeat");
+        let slot = &server.seats()[0];
+        assert_eq!(slot.state, SeatState::Connected);
+        assert_eq!(slot.name, b"Tester");
+        assert_eq!(slot.settings.rate, 25000);
+        assert_eq!(slot.timing.connected_at, 1000);
+        assert_eq!(slot.timing.last_packet_at, 1000);
+        assert_eq!(slot.timing.last_snapshot_at, 0);
+        assert_eq!(slot.reliable.gamestate_message, -1);
     }
 
     #[test]
-    #[ignore = "M3.2 fill: game refusal"]
     fn connect_refused_by_game_replies_reason_and_leaves_seat_free() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(2);
+        server.begin_connect(
+            peer(27960),
+            connect(b"\\name\\Tester", 1111),
+            1000,
+            &facts(0, b"", false),
+        );
+        let outcome = server.settle_connect(
+            0,
+            GameVerdict::Refused(b"no room for testers".to_vec()),
+            1000,
+            &userinfo_facts(),
+        );
+        let ConnectOutcome::Refused { seat, effects } = outcome else {
+            panic!("expected Refused, got {outcome:?}");
+        };
+        assert_eq!(seat, 0);
+        assert_eq!(
+            effects,
+            vec![
+                SeatEffect::Reply {
+                    to: peer(27960),
+                    payload: b"print\nno room for testers\n".to_vec(),
+                },
+                SeatEffect::Console(Line {
+                    developer: true,
+                    text: b"Game rejected a connection: no room for testers.\n".to_vec(),
+                }),
+            ]
+        );
+        // Free, with the prepared residue in place.
+        let slot = &server.seats()[0];
+        assert_eq!(slot.state, SeatState::Free);
+        assert_eq!(slot.occupant, SeatOccupant::Client(peer(27960)));
+        assert_eq!(slot.userinfo, b"\\name\\Tester");
     }
 
     #[test]
-    #[ignore = "M3.2 fill: server full"]
     fn connect_to_a_full_server_is_refused_with_server_is_full() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(1);
+        seated(&mut server, peer(27960), b"\\name\\Tester");
+        let step = server.begin_connect(
+            peer(27961),
+            connect(b"\\name\\Late", 2222),
+            2000,
+            &facts(0, b"", false),
+        );
+        assert_eq!(
+            step,
+            ConnectStep::Refused {
+                effects: vec![
+                    SeatEffect::Reply {
+                        to: peer(27961),
+                        payload: b"print\nServer is full\n".to_vec(),
+                    },
+                    SeatEffect::Console(Line {
+                        developer: true,
+                        text: b"Rejected a connection.\n".to_vec(),
+                    }),
+                ],
+            }
+        );
     }
 
     #[test]
-    #[ignore = "M3.2 fill: local full of non-bots"]
     fn local_connect_to_a_full_server_of_clients_is_fatal() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(1);
+        seated(&mut server, peer(27960), b"\\name\\Tester");
+        let step = server.begin_connect(
+            peer(27961),
+            connect(b"\\name\\Local", 2222),
+            2000,
+            &facts(0, b"", true),
+        );
+        assert_eq!(
+            step,
+            ConnectStep::FatalLocal {
+                message: b"server is full on local connect".to_vec(),
+            }
+        );
     }
 
     #[test]
-    #[ignore = "M3.2 fill: local full of bots"]
     fn local_connect_evicts_the_last_bot_when_only_bots_hold_seats() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(2);
+        assert_eq!(server.allocate_bot(1000), Some(0));
+        assert_eq!(server.allocate_bot(1000), Some(1));
+        assert_eq!(server.allocate_bot(1000), None);
+        let step = server.begin_connect(
+            peer(27960),
+            connect(b"\\name\\Local", 1111),
+            2000,
+            &facts(0, b"", true),
+        );
+        assert_eq!(step, ConnectStep::EvictBot { seat: 1 });
+        // The host drops the bot, then retries the same connect.
+        let DropStep::AskGame { .. } = server.begin_drop(1, b"only bots on server") else {
+            panic!("bot drop");
+        };
+        server.finish_drop(1, b"only bots on server");
+        assert_eq!(server.seats()[1].state, SeatState::Free);
+        let step = server.begin_connect(
+            peer(27960),
+            connect(b"\\name\\Local", 1111),
+            2000,
+            &facts(0, b"", true),
+        );
+        assert_eq!(
+            step,
+            ConnectStep::AskGame {
+                seat: 1,
+                reconnect: false
+            }
+        );
     }
 
     #[test]
-    #[ignore = "M3.2 fill: private slots"]
     fn private_slots_are_skipped_without_the_password_and_open_with_it() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(4);
+        // No password: the two reserved slots are skipped.
+        let step = server.begin_connect(
+            peer(27960),
+            connect(b"\\name\\Tester", 1111),
+            1000,
+            &facts(2, b"secret", false),
+        );
+        assert_eq!(
+            step,
+            ConnectStep::AskGame {
+                seat: 2,
+                reconnect: false
+            }
+        );
+        server.settle_connect(2, GameVerdict::Accepted, 1000, &userinfo_facts());
+        // The password opens the reserved slots.
+        let step = server.begin_connect(
+            peer(27961),
+            connect(b"\\name\\Vip\\password\\secret", 2222),
+            1000,
+            &facts(2, b"secret", false),
+        );
+        assert_eq!(
+            step,
+            ConnectStep::AskGame {
+                seat: 0,
+                reconnect: false
+            }
+        );
+        // An empty private password never opens them: a connect
+        // with no password, and one with an empty password, are
+        // both kept out of the reserved slots.
+        let mut server = sized(2);
+        let step = server.begin_connect(
+            peer(27960),
+            connect(b"\\name\\Tester", 1111),
+            1000,
+            &facts(1, b"", false),
+        );
+        assert_eq!(
+            step,
+            ConnectStep::AskGame {
+                seat: 1,
+                reconnect: false
+            }
+        );
+        let mut server = sized(2);
+        let step = server.begin_connect(
+            peer(27960),
+            connect(b"\\name\\Tester\\password\\", 1111),
+            1000,
+            &facts(1, b"", false),
+        );
+        assert_eq!(
+            step,
+            ConnectStep::AskGame {
+                seat: 1,
+                reconnect: false
+            }
+        );
     }
 
     #[test]
-    #[ignore = "M3.2 fill: reconnect reuse"]
     fn reconnect_from_the_same_address_reuses_the_seat_without_a_disconnect() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(4);
+        let seat = seated(&mut server, peer(27960), b"\\name\\Tester");
+        server.seats_mut()[seat].state = SeatState::Active;
+        // Same address, same qport: the seat is reused and zeroed,
+        // with no game disconnect for the previous occupant (the
+        // domain returns straight to AskGame).
+        let mut again = connect(b"\\name\\Tester", 1111);
+        again.challenge = 7777;
+        let step = server.begin_connect(peer(27961), again, 2000, &facts(0, b"", false));
+        assert_eq!(
+            step,
+            ConnectStep::AskGame {
+                seat,
+                reconnect: true
+            }
+        );
+        let slot = &server.seats()[seat];
+        assert_eq!(slot.state, SeatState::Free);
+        assert_eq!(slot.challenge, 7777);
+        assert!(slot.name.is_empty(), "slot zeroed: {:?}", slot.name);
+        assert_eq!(slot.occupant, SeatOccupant::Client(peer(27961)));
+        // Same address but neither qport nor port matches: a fresh
+        // seat is chosen instead.
+        server.settle_connect(seat, GameVerdict::Accepted, 2000, &userinfo_facts());
+        let step = server.begin_connect(
+            peer(27962),
+            connect(b"\\name\\Other", 9999),
+            3000,
+            &facts(0, b"", false),
+        );
+        assert_eq!(
+            step,
+            ConnectStep::AskGame {
+                seat: 1,
+                reconnect: false
+            }
+        );
     }
 
     #[test]
-    #[ignore = "M3.2 fill: drop with reason"]
     fn drop_broadcasts_the_reason_then_zombies_the_seat() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(2);
+        let seat = seated(&mut server, peer(27960), b"\\name\\Tester");
+        server.seats_mut()[seat].reliable.sequence = 5;
+        server.seats_mut()[seat].reliable.acknowledge = 3;
+        let DropStep::AskGame {
+            seat: dropped,
+            effects,
+        } = server.begin_drop(seat, b"disconnected")
+        else {
+            panic!("expected AskGame");
+        };
+        assert_eq!(dropped, seat);
+        // The broadcast print precedes the game call.
+        assert_eq!(
+            effects.last(),
+            Some(&SeatEffect::Broadcast(
+                b"print \"Tester^7 disconnected\n\"".to_vec()
+            ))
+        );
+        assert_eq!(server.seats()[seat].reliable.sequence, 3);
+        assert_eq!(server.seats()[seat].reliable.gamestate_message, -1);
+        let effects = server.finish_drop(seat, b"disconnected");
+        assert_eq!(
+            effects.first(),
+            Some(&SeatEffect::ToSeat {
+                seat,
+                command: b"disconnect \"disconnected\"".to_vec(),
+            })
+        );
+        assert!(has_heartbeat(&effects), "server emptied");
+        let slot = &server.seats()[seat];
+        assert_eq!(slot.state, SeatState::Zombie);
+        assert!(slot.userinfo.is_empty());
+        assert!(slot.name.is_empty());
     }
 
     #[test]
-    #[ignore = "M3.2 fill: drop is idempotent on zombies"]
     fn dropping_a_zombie_does_nothing() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(1);
+        let seat = seated(&mut server, peer(27960), b"\\name\\Tester");
+        server.begin_drop(seat, b"disconnected");
+        server.finish_drop(seat, b"disconnected");
+        assert_eq!(server.seats()[seat].state, SeatState::Zombie);
+        assert_eq!(server.begin_drop(seat, b"again"), DropStep::AlreadyZombie);
     }
 
     #[test]
-    #[ignore = "M3.2 fill: bot drop frees at once"]
     fn dropping_a_bot_frees_the_seat_without_a_zombie() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(2);
+        let seat = server.allocate_bot(1000).expect("free slot");
+        server.seats_mut()[seat].name = b"Botty".to_vec();
+        let DropStep::AskGame { effects, .. } = server.begin_drop(seat, b"kicked") else {
+            panic!("expected AskGame");
+        };
+        assert_eq!(
+            effects.last(),
+            Some(&SeatEffect::Broadcast(
+                b"print \"Botty^7 kicked\n\"".to_vec()
+            ))
+        );
+        let effects = server.finish_drop(seat, b"kicked");
+        assert!(effects.contains(&SeatEffect::BotFree { seat }));
+        assert_eq!(server.seats()[seat].state, SeatState::Free);
+        assert!(server.seats()[seat].name.is_empty());
     }
 
     #[test]
-    #[ignore = "M3.2 fill: zombie release"]
     fn zombie_seat_is_released_to_free() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(1);
+        let seat = seated(&mut server, peer(27960), b"\\name\\Tester");
+        server.begin_drop(seat, b"disconnected");
+        server.finish_drop(seat, b"disconnected");
+        server.release_zombie(seat);
+        assert_eq!(server.seats()[seat].state, SeatState::Free);
+        // Residue stays in the slot.
+        assert_eq!(
+            server.seats()[seat].occupant,
+            SeatOccupant::Client(peer(27960))
+        );
     }
 
     #[test]
-    #[ignore = "M3.2 fill: enter world"]
     fn enter_world_takes_a_primed_seat_active_and_resends_configstrings() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(2);
+        let seat = seated(&mut server, peer(27960), b"\\name\\Tester");
+        server.seats_mut()[seat].state = SeatState::Primed;
+        server.seats_mut()[seat].snapshot.delta_message = 9;
+        server.seats_mut()[seat].timing.last_snapshot_at = 500;
+        let effects = server.enter_world(seat, Some(b"usercmd-bytes"));
+        assert_eq!(
+            effects,
+            vec![
+                SeatEffect::Console(Line {
+                    developer: true,
+                    text: b"Going from CS_PRIMED to CS_ACTIVE for Tester\n".to_vec(),
+                }),
+                SeatEffect::ResendConfigstrings { seat },
+            ]
+        );
+        let slot = &server.seats()[seat];
+        assert_eq!(slot.state, SeatState::Active);
+        assert_eq!(slot.snapshot.delta_message, -1);
+        assert_eq!(slot.timing.last_snapshot_at, 0);
+        assert_eq!(slot.last_usercmd, b"usercmd-bytes");
+        // No command zeroes the last usercmd.
+        server.enter_world(seat, None);
+        assert!(server.seats()[seat].last_usercmd.iter().all(|&b| b == 0));
     }
 
     #[test]
-    #[ignore = "M3.2 fill: userinfo change"]
     fn userinfo_change_rereads_name_rate_and_interval() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(2);
+        let seat = seated(&mut server, peer(27960), b"\\name\\Tester\\rate\\25000");
+        server.seats_mut()[seat].timing.last_snapshot_at = 500;
+        let outcome = server.update_userinfo(
+            seat,
+            b"\\name\\Renamed\\rate\\10000\\snaps\\10",
+            &userinfo_facts(),
+        );
+        assert!(
+            matches!(outcome, UserinfoOutcome::Updated { .. }),
+            "{outcome:?}"
+        );
+        let slot = &server.seats()[seat];
+        assert_eq!(slot.name, b"Renamed");
+        assert_eq!(slot.settings.rate, 10000);
+        assert_eq!(slot.settings.snapshot_msec, 100);
+        // Repacing zeroes the last snapshot time.
+        assert_eq!(slot.timing.last_snapshot_at, 0);
+        // The address stamp is written back.
+        assert_eq!(
+            netcode::info::value(&slot.userinfo, b"ip"),
+            b"127.0.0.1:27960"
+        );
     }
 
     #[test]
-    #[ignore = "M3.2 fill: overlong userinfo drops"]
     fn overlong_userinfo_drops_with_userinfo_string_length_exceeded() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(2);
+        let seat = seated(&mut server, peer(27960), b"\\name\\Tester");
+        // A userinfo the address stamp cannot fit into.
+        let mut userinfo = b"\\name\\Tester\\pad\\".to_vec();
+        userinfo.resize(1010, b'x');
+        let outcome = server.update_userinfo(seat, &userinfo, &userinfo_facts());
+        let UserinfoOutcome::Drop { reason, .. } = outcome else {
+            panic!("expected Drop, got {outcome:?}");
+        };
+        assert_eq!(reason, b"userinfo string length exceeded");
     }
 
     #[test]
-    #[ignore = "M3.2 fill: heartbeat edges"]
     fn first_and_last_connect_and_last_drop_arm_the_heartbeat() {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut server = sized(2);
+        // First connect: heartbeat. Second (the last seat): also.
+        let first = seated(&mut server, peer(27960), b"\\name\\One");
+        let step = server.begin_connect(
+            peer(27961),
+            connect(b"\\name\\Two", 2222),
+            1000,
+            &facts(0, b"", false),
+        );
+        let ConnectStep::AskGame { seat: second, .. } = step else {
+            panic!("expected AskGame, got {step:?}");
+        };
+        let outcome = server.settle_connect(second, GameVerdict::Accepted, 1000, &userinfo_facts());
+        let ConnectOutcome::Connected { effects, .. } = outcome else {
+            panic!("expected Connected, got {outcome:?}");
+        };
+        assert!(has_heartbeat(&effects), "last seat filled");
+        // Dropping one of two: no heartbeat. Dropping the last: yes.
+        server.begin_drop(first, b"disconnected");
+        let effects = server.finish_drop(first, b"disconnected");
+        assert!(!has_heartbeat(&effects), "one client remains");
+        server.begin_drop(second, b"disconnected");
+        let effects = server.finish_drop(second, b"disconnected");
+        assert!(has_heartbeat(&effects), "server emptied");
     }
 }

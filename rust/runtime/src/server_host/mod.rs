@@ -14,7 +14,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use server::lobby::{Connect, Line};
-use server::{ConnectFacts, Peer, Server, UserinfoFacts};
+use server::{
+    ConnectFacts, ConnectOutcome, ConnectStep, DropStep, GameVerdict, Peer, Posted, SeatEffect,
+    SeatState, Server, Stream, UserinfoFacts, UserinfoOutcome,
+};
 
 use crate::output::Fault;
 
@@ -195,25 +198,123 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// overlong-userinfo drop-then-finish path. `now` is `svs.time`.
     pub fn connect_client(
         &mut self,
-        _from: Peer,
-        _connect: Connect,
-        _now: i32,
-        _facts: &ConnectFacts<'_>,
+        from: Peer,
+        connect: Connect,
+        now: i32,
+        facts: &ConnectFacts<'_>,
     ) -> Result<SeatOutcome, Fault> {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut console = Vec::new();
+        loop {
+            match self.server.begin_connect(from, connect.clone(), now, facts) {
+                ConnectStep::Refused { effects } => {
+                    self.perform(effects, &mut console);
+                    return Ok(SeatOutcome {
+                        seat: None,
+                        step: Step::Done,
+                        console,
+                    });
+                }
+                ConnectStep::FatalLocal { message } => {
+                    return Ok(SeatOutcome {
+                        seat: None,
+                        step: Step::Request(EngineRequest::RaiseFatal(
+                            String::from_utf8_lossy(&message).into_owned(),
+                        )),
+                        console,
+                    });
+                }
+                ConnectStep::EvictBot { seat } => {
+                    let outcome = self.drop_client(seat, b"only bots on server")?;
+                    console.extend(outcome.console);
+                }
+                ConnectStep::AskGame { seat, reconnect } => {
+                    if reconnect {
+                        // `Com_Printf("%s:reconnect\n", ...)`
+                        // (sv_client.c:595); the address spelling
+                        // the host supplied is the one available.
+                        let mut text = facts.userinfo.address_text.to_vec();
+                        text.extend_from_slice(b":reconnect\n");
+                        console.push(Line {
+                            developer: false,
+                            text,
+                        });
+                    }
+                    let answer = self.call_game(GameCall::ClientConnect {
+                        seat,
+                        first_time: true,
+                        is_bot: false,
+                    })?;
+                    let verdict = match answer {
+                        GameAnswer::Done => GameVerdict::Accepted,
+                        GameAnswer::Refused(reason) => GameVerdict::Refused(reason),
+                    };
+                    match self
+                        .server
+                        .settle_connect(seat, verdict, now, &facts.userinfo)
+                    {
+                        ConnectOutcome::Refused { effects, .. }
+                        | ConnectOutcome::Connected { effects, .. } => {
+                            self.perform(effects, &mut console);
+                        }
+                        ConnectOutcome::DropThenFinish {
+                            reason, effects, ..
+                        } => {
+                            self.perform(effects, &mut console);
+                            let outcome = self.drop_client(seat, &reason)?;
+                            console.extend(outcome.console);
+                            let effects = self.server.finish_connect_after_drop(seat, now);
+                            self.perform(effects, &mut console);
+                        }
+                    }
+                    return Ok(SeatOutcome {
+                        seat: Some(seat),
+                        step: Step::Done,
+                        console,
+                    });
+                }
+            }
+        }
     }
 
     /// Drops a seat with `reason`: effects before the game call,
     /// `GAME_CLIENT_DISCONNECT`, then finishing effects. Dropping a
     /// zombie is a no-op outcome.
-    pub fn drop_client(&mut self, _seat: usize, _reason: &[u8]) -> Result<SeatOutcome, Fault> {
-        todo!("M3.2: seats: connect, enter, drop")
+    pub fn drop_client(&mut self, seat: usize, reason: &[u8]) -> Result<SeatOutcome, Fault> {
+        let mut console = Vec::new();
+        match self.server.begin_drop(seat, reason) {
+            DropStep::AlreadyZombie => Ok(SeatOutcome {
+                seat: Some(seat),
+                step: Step::Done,
+                console,
+            }),
+            DropStep::AskGame { effects, .. } => {
+                // The broadcast print precedes the game call, as in
+                // C (sv_client.c:817).
+                self.perform(effects, &mut console);
+                self.call_game(GameCall::ClientDisconnect { seat })?;
+                let effects = self.server.finish_drop(seat, reason);
+                self.perform(effects, &mut console);
+                Ok(SeatOutcome {
+                    seat: Some(seat),
+                    step: Step::Done,
+                    console,
+                })
+            }
+        }
     }
 
     /// Enters a primed seat into the world, then calls
     /// `GAME_CLIENT_BEGIN`.
-    pub fn enter_world(&mut self, _seat: usize, _cmd: Option<&[u8]>) -> Result<SeatOutcome, Fault> {
-        todo!("M3.2: seats: connect, enter, drop")
+    pub fn enter_world(&mut self, seat: usize, cmd: Option<&[u8]>) -> Result<SeatOutcome, Fault> {
+        let mut console = Vec::new();
+        let effects = self.server.enter_world(seat, cmd);
+        self.perform(effects, &mut console);
+        self.call_game(GameCall::ClientBegin { seat })?;
+        Ok(SeatOutcome {
+            seat: Some(seat),
+            step: Step::Done,
+            console,
+        })
     }
 
     /// Replaces a seat's userinfo, drops it first if the read says
@@ -221,11 +322,79 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// C does (sv_client.c:1885).
     pub fn update_userinfo(
         &mut self,
-        _seat: usize,
-        _userinfo: &[u8],
-        _facts: &UserinfoFacts<'_>,
+        seat: usize,
+        userinfo: &[u8],
+        facts: &UserinfoFacts<'_>,
     ) -> Result<SeatOutcome, Fault> {
-        todo!("M3.2: seats: connect, enter, drop")
+        let mut console = Vec::new();
+        match self.server.update_userinfo(seat, userinfo, facts) {
+            UserinfoOutcome::Updated { effects } => self.perform(effects, &mut console),
+            UserinfoOutcome::Drop { reason, effects } => {
+                self.perform(effects, &mut console);
+                let outcome = self.drop_client(seat, &reason)?;
+                console.extend(outcome.console);
+            }
+        }
+        self.call_game(GameCall::ClientUserinfoChanged { seat })?;
+        Ok(SeatOutcome {
+            seat: Some(seat),
+            step: Step::Done,
+            console,
+        })
+    }
+
+    /// Performs domain effects in C's order. Console lines are
+    /// collected for the outcome; sends and outbox posts happen as
+    /// they arise. Effects whose service lands in a later slice
+    /// (download close M3.5, netchan queue M3.4, configstring
+    /// resend M3.4, bot guest marks M3.7) are named no-ops until
+    /// then; the domain state they concern is already settled.
+    fn perform(&mut self, effects: Vec<SeatEffect>, console: &mut Vec<Line>) {
+        for effect in effects {
+            match effect {
+                SeatEffect::Console(line) => console.push(line),
+                SeatEffect::Reply { to, payload } => {
+                    self.engine.send_packet(&address_of(to), &payload);
+                }
+                SeatEffect::Broadcast(command) => {
+                    for seat in 0..self.server.seats().len() {
+                        self.post(seat, &command);
+                    }
+                }
+                SeatEffect::ToSeat { seat, command } => self.post(seat, &command),
+                SeatEffect::Heartbeat => {
+                    // `SV_Heartbeat_f` only arms the clock
+                    // (sv_ccmds.c:2004); the frame sends it (M3.6).
+                    self.next_heartbeat = -9999999;
+                }
+                SeatEffect::CloseDownload { .. }
+                | SeatEffect::FreeNetchanQueue { .. }
+                | SeatEffect::ClearUserinfo { .. }
+                | SeatEffect::ResendConfigstrings { .. }
+                | SeatEffect::BotFree { .. } => {}
+            }
+        }
+    }
+
+    /// Posts one reliable command to a seat through the outbox,
+    /// moving its sequence as `SV_AddServerCommand` does. The
+    /// overflow drop is M3.4's sequencing surface; the sequence
+    /// still moves here so the disconnect that follows is kept.
+    fn post(&mut self, seat: usize, command: &[u8]) {
+        let stream = {
+            let slot = &self.server.seats()[seat];
+            Stream {
+                primed: slot.state >= SeatState::Primed,
+                sequence: slot.reliable.sequence,
+                acknowledged: slot.reliable.acknowledge,
+                gamestate_lost: slot.reliable.gamestate_message == -1,
+            }
+        };
+        let posted = self.server.outbox_mut().post(seat, stream, command);
+        if let Posted::Kept(sequence) | Posted::Overflow(sequence) | Posted::Lost(sequence) = posted
+        {
+            self.server.seats_mut()[seat].reliable.sequence = sequence;
+        }
     }
 
     // Host entries: the shapes `binder/src/server_host.rs` will call
@@ -280,5 +449,22 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// [`EngineRequest`] (M3.10 owns the sequences).
     pub fn resume(&mut self, _result: ResumeResult) -> Step {
         todo!("M3.10: spawn and lifecycle state machine")
+    }
+}
+
+/// A lobby peer as an engine address. Peer kinds are the engine's
+/// numbers (challenges::kind); anything else is not a sendable
+/// address and reads as loopback, which the send path handles in C.
+fn address_of(peer: Peer) -> Address {
+    let kind = match peer.kind {
+        server::peer_kind::IP => AddressKind::Ip,
+        server::peer_kind::IP6 => AddressKind::Ip6,
+        _ => AddressKind::Loopback,
+    };
+    Address {
+        kind,
+        bytes: peer.address,
+        port: peer.port,
+        scope: peer.scope,
     }
 }

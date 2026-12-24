@@ -1570,3 +1570,105 @@ arbiter approval of this scaffold diff. Open questions for the
 arbiter: the `ClientUserinfoChanged` addition above; whether
 `SeatOutcome` returning console lines (rather than the host
 printing them) is the shape later slices should keep.
+
+### M3.2: seats fill (executed, 2026-12-24)
+
+Base `67dc18c` (scaffold, arbiter-approved). Bodies filled, no
+signature changed, no product wiring, no C, no binder, no gate
+files.
+
+**Domain** (`rust/server/src/server.rs`). `begin_connect`:
+same-address reconnect reuse (base-address match plus qport or
+port, sv_client.c:589) with the slot zeroed and no game disconnect
+for the previous occupant; private-slot choice with the userinfo
+password (an empty password never opens reserved slots, including
+against an empty private password, :618); full-server refusal
+(`print\nServer is full\n` plus the developer line), local-full
+`FatalLocal`, and only-bots `EvictBot` for the last seat (:639).
+Seat preparation zeroes the slot, sets occupant/qport/challenge/
+compat/userinfo, clears the outbox window and configstring debt,
+and stays `Free` until the game accepts. `settle_connect`:
+game refusal replies `print\n<reason>\n` byte-exact and leaves the
+seat `Free` with residue; acceptance reads userinfo through
+`settings` first, then `connectResponse <challenge>`, state
+`Connected`, clocks, gamestate -1, first-or-last heartbeat.
+`DropThenFinish` carries the overlong-userinfo drop out of the
+accepted connect, and `finish_connect_after_drop` resurrects the
+seat to `Connected` after the host's full drop, as C does (:706).
+`allocate_bot` sets only state/occupant/rate/last-packet on the
+first free slot, residue intact (sv_bot.c:44). `begin_drop`
+forgets the challenge (non-bot), frees queue and download, rewinds
+the reliable sequence to the acknowledgement, and puts the
+broadcast print (`print "<name>^7 <reason>\n"`) in effects before
+the game call; zombie drop is a no-op. `finish_drop` posts the
+disconnect command, frees bots at once with `BotFree`, zombies
+humans, clears userinfo and name, and arms the heartbeat when the
+server empties. `enter_world`, `release_zombie`,
+`userinfo_changed` (name/rate/interval/voice, repace zeroing the
+last snapshot time, lost-correction lines, overlong drop), and
+`update_userinfo` (1023-byte cut) follow the product arms.
+
+**Host** (`server_host/mod.rs`). `connect_client` loops on
+`EvictBot` (full drop, then retry), prints the reconnect line,
+calls `GAME_CLIENT_CONNECT` by seat index, settles, and runs the
+drop-then-finish path; `FatalLocal` returns as
+`Step::Request(RaiseFatal)`. `drop_client` performs effects
+before `GAME_CLIENT_DISCONNECT`. `enter_world` and
+`update_userinfo` (drop first if the read says so,
+`GAME_CLIENT_USERINFO_CHANGED` either way) follow C's order.
+Effects are performed as they arise: replies through
+`Engine::send_packet`, broadcast/to-seat through the outbox with
+the seat's stream (sequence moves on kept/overflow/lost),
+heartbeat arms `next_heartbeat = -9999999`. Console lines collect
+into `SeatOutcome` (arbiter ruling: keep that shape).
+Close-download, free-netchan-queue, clear-userinfo,
+resend-configstrings, and bot-free are named no-ops until their
+slices land the services (M3.5/M3.4/M3.4/M3.7); the domain state
+they concern is already settled. The reliable-overflow drop is
+M3.4's sequencing surface.
+
+**Scaffold test defect, flagged and fixed.** The dry-run refusal
+assertion searched `payload.windows(21)` for the 26-byte pattern
+`print\nno room for testers\n`, which can never match. The window
+is now 26, the pattern's length; the assertion itself is
+unchanged. No other scaffold test was altered; the 15 `server.rs`
+acceptance tests were named stubs, now written and passing.
+
+**Findings for the arbiter.** (1) The reconnect console line
+(sv_client.c:595) prints `NET_AdrToString(from)`; the host only
+has `UserinfoFacts::address_text`, which is `localhost` for a
+local client, so a local reconnect's line reads
+`localhost:reconnect` where C prints the address spelling. Exact
+for non-local reconnects. Fixing it needs a from-spelling in
+`ConnectFacts` or an effects field on `ConnectStep::AskGame`;
+not improvised here. (2) C's reconnect scan calls
+`NET_CompareBaseAdr` against bot seats and prints
+`NET_CompareBaseAdr: bad address type` per bot scanned
+(net_ip.c:426); the domain occupant for a bot carries no peer, so
+that complaint is not reproduced. (3) `SeatEffect::ClearUserinfo`
+is performed domain-side (userinfo and name cleared in
+`finish_drop`, matching the product `SV_SetUserinfo`); the host
+effect is a no-op until configstring posting (M3.4) decides
+whether it also posts.
+
+**Review triggers** (`--range 67dc18c`, sv_client.c, 3 findings,
+explained): `drop_client`, `free_client`, and `userinfo_changed`
+are the scaffold's phase-split names for the C operations;
+`perform`'s `console: &mut Vec<Line>` is a private helper
+collecting the arbiter-ruled `SeatOutcome` lines. State is grouped
+by meaning, not mirrored. No 1:1 port.
+
+**Checks run.** `(cd rust && cargo test)`: 505 pass, 0 fail,
+4 ignored (the M3.3/M3.6/M3.7 dry-run placeholders; ignored count
+down 16 from the scaffold: 15 seat tests plus
+`dry_run_seat_lifecycle`, `idt3-server` 270 pass).
+`cargo clippy -p idt3-server -p idt3-runtime --all-targets`:
+clean. `cargo fmt --check`: clean.
+`python3 tools/check-rust-guardrails.py source`: ok.
+`./tools/sanity.py` full: clean, 10 of 10.
+`rg -c '7.1 Server host' binder/seams.toml`: 56, unchanged.
+`todo!` in `server.rs`: none; in `server_host/mod.rs` only the
+M3.4/M3.6/M3.7/M3.10 host entries.
+
+**Seams:** 56 → 56 (crate slices only). **Next:** M3.3 scaffold
+[E] world, after arbiter audit of this diff.

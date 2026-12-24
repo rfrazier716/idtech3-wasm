@@ -6,7 +6,7 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 `docs/architecture.md` (Server host).
 
 - Branch: `server-cutover-campaign`. Base for next slice: see
-  `git log -1` (M3.2 scaffold commit on `9f4bab4`).
+  `git log -1` (M3.2 fill on scaffold `67dc18c`).
 - Milestone: M3, server flip and seam deletion (14 slices).
   M2 complete and audited: pass with punch list G1–G5; G1/G2/G3/G5
   fixed in `75321e5`.
@@ -23,21 +23,21 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Scaffold locations: M3.1b `rust/server/src/server.rs` (`Server`),
   `rust/runtime/src/server_host/` (`ServerHost`, `Engine`,
   `Step`/`EngineRequest`, `Game`/`call_game`), dry run in
-  `rust/runtime/tests/server_host.rs`. M3.2 scaffold: seat design and
-  phase-split lifecycle methods in `rust/server/src/server.rs`
-  (`SeatSlot`, `ConnectStep`/`ConnectOutcome`/`DropStep`,
-  `SeatEffect`), host orchestration in `server_host/mod.rs`
-  (`connect_client`/`drop_client`/`enter_world`/`update_userinfo`),
-  15 ignored acceptance tests in `server.rs`, dry-run seat test
-  rewritten against the signatures (still ignored). Bodies are
-  `todo!()` naming their owning slices.
+  `rust/runtime/tests/server_host.rs`. M3.2 filled: seat lifecycle
+  in `rust/server/src/server.rs` (`SeatSlot`,
+  `ConnectStep`/`ConnectOutcome`/`DropStep`, `SeatEffect`), host
+  orchestration in `server_host/mod.rs`
+  (`connect_client`/`drop_client`/`enter_world`/`update_userinfo`,
+  effects performed in C's order, console lines returned in
+  `SeatOutcome`). Remaining `todo!()` bodies name M3.4/M3.6/M3.7/
+  M3.10.
 - Open design finding (M3.1b): `Engine::fs_write` has no
   open-for-write service in the architecture list; where a write
   handle comes from is undecided until M3.7/M3.9b. Also
   `send_queued`'s engine ask (packet-delay queue ownership) is
   M3.4/M3.11.
-- Next: **M3.2 fill** [E] seats: connect, enter, drop, after
-  arbiter approval of the scaffold diff.
+- Next: **M3.3 scaffold** [E] world: linking, sectors, traces,
+  PVS, after arbiter audit of the M3.2 fill diff.
 - After M3.2: M3.3 world, M3.4 intake, M3.5 client
   commands, M3.6 snapshots/frame, M3.7 game VM and traps [F],
   M3.8 remaining traps, M3.9a/b operator commands, M3.10 spawn [F],
