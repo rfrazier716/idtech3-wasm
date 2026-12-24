@@ -3,7 +3,7 @@
   "crates": [
     "idt3-server"
   ],
-  "expires": "2027-06-30",
+  "expires": "2027-01-22",
   "provisional_since": "attempt/2026-12-23-claude-opus-17ba37",
   "commands": [
     [

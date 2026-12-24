@@ -2579,3 +2579,44 @@ unchanged.
 
 **Seams:** 56 -> 56. **Next:** the two `[M3.5][gate]`
 re-roots, `pure-clients` then `download-requests`.
+
+### M3.5 gate: pure-clients re-rooted crates-native (executed, 2026-12-24)
+
+Per plan §2.2 and the scaffold's fault-mapping table. Only
+`harness/checks/pure-clients/` touched; the reference-arm
+extraction (`IDT3_C_PURITY` body of sv_client.c) is
+unchanged; no fault class or case volume lost (the G1
+lesson). `crates` stays `["idt3-server"]`, `expires`
+2027-01-22 (was 2027-06-30).
+
+**Shape.** `driver.c` keeps the case generator (same seed,
+same stream), builds natively with `cc` around the
+reference body, writes each case (pure flag, feed, feed
+server id, in-pak flags and sums, loaded list, `cp` line,
+hex) to a stream, and prints the reference verdict.
+`drive.rs` (generated Cargo package over `rust/server`,
+never the binder) reads the stream, settles a primed seat
+(authentic 7, snapshot clock 1234, name `player`) through
+`Server::verify_paks`, skipping the call when not pure as
+the host's early return does, and prints the same line.
+`faults.c` and `stub.c` are deleted; the faults are input
+and print spoils in `drive.rs`, and its stand-in mode
+(domain never called, every report reads as stale when
+pure) is the old stub library's answer.
+
+**Faults 6 -> 8, volume unchanged.** Main run 6000 cases,
+faults and stand-in 1500, as before. The six binder fault
+classes map to expectation/word spoils (stale judged, game
+outside a pk3 accepted, server list ignored, wrong feed,
+closing count lost, cgame/ui swapped; README carries the
+table); two new print spoils (verdict inverted when judged,
+stale line miscounted when pure) take the count to 8.
+
+**Evidence.** `python3 harness/checks/pure-clients/
+check.py --negative-test`: 6000 reports (3081 authentic,
+2281 dropped, 329 ignored, 309 untouched), 0 differences;
+domain that does nothing caught; faults 8 of 8 caught;
+PASS. Seams 56, unchanged.
+
+**Next:** the `[M3.5][gate]` re-root of
+`download-requests`.
