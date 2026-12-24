@@ -4039,3 +4039,21 @@ host-libc `atoi` needs no wrapping stand-in: generated
 numeric handles are small. Seams 56.
 
 **Next:** kicknum gate re-root.
+
+## M3.9b gate: kicknum re-rooted crates-native
+
+`kicknum` re-rooted per the scaffold fault table:
+reference extraction untouched (kick region plus
+`SV_KickNum_f`, `IDT3_C_KICKS` picks the reference),
+`faults.c`/`stub.c` deleted, `drive.rs` asks
+`operator_orders` and performs effects as the host
+does, `crates: ["idt3-server"]`, expires 2027-01-22.
+Faults 6 -> 8, volume 4000 main / 1000 faults
+unchanged. Result: 8947 lines (947 seats dropped, 195
+not running), 0 differences; empty-outcome stand-in
+caught; faults 8/8 caught; PASS. Wrapping `atoi`
+stand-in verified unnecessary: the generated overflow
+argument `99999999999` wraps to 1215752191 under both
+the host libc and the domain. Seams 56.
+
+**Next:** bannum gate re-root.
