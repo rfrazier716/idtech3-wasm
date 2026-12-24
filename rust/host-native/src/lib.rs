@@ -4,12 +4,17 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
-use std::net::{SocketAddr, UdpSocket};
+use std::io::ErrorKind;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 
 use runtime::transport::{
-    AdapterError, Capabilities, Destination, EndpointFacts, EndpointId, Inbound, ResolveError,
-    SendOutcome, Transport,
+    AdapterError, Capabilities, Capability, Destination, EndpointFacts, EndpointId, Inbound,
+    IpFacts, Locality, ResolveError, SendOutcome, Transport,
 };
+
+/// Legacy default server port (`PORT_SERVER` in `qcommon.h`), used when a
+/// resolved spelling carries no port, as `NET_StringToAdr` did.
+const DEFAULT_PORT: u16 = 27960;
 
 /// Native UDP adapter.
 ///
@@ -44,6 +49,93 @@ impl UdpTransport {
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.socket.local_addr()
     }
+
+    /// Returns the stable endpoint for a socket address, minting one on
+    /// first sight. Resolve and receive share this, so a peer keeps one
+    /// identity however the engine first learns of it.
+    fn intern(&mut self, addr: SocketAddr) -> EndpointFacts {
+        if let Some((id, _)) = self.addresses.iter().find(|(_, known)| **known == addr) {
+            return self.endpoints[id].clone();
+        }
+        let id = EndpointId(self.next_id);
+        self.next_id += 1;
+        let facts = EndpointFacts {
+            id,
+            // Legacy address-with-port spelling: `a.b.c.d:port` or
+            // `[addr]:port`, which is `SocketAddr`'s display shape.
+            display: addr.to_string().into_bytes(),
+            locality: locality(addr.ip()),
+            ip: Some(ip_facts(addr)),
+        };
+        self.addresses.insert(id, addr);
+        self.endpoints.insert(id, facts.clone());
+        facts
+    }
+}
+
+/// Locality from address facts alone, matching the legacy
+/// `Sys_IsLANAddress` ranges: loopback is local; RFC1918, link-local,
+/// and unique-local are LAN. Interface membership is not consulted, so
+/// a private-range peer reached over a tunnel still reads LAN, exactly
+/// as the C classification did.
+fn locality(ip: IpAddr) -> Locality {
+    match ip {
+        IpAddr::V4(ip) if ip.is_loopback() => Locality::Local,
+        IpAddr::V4(ip) if ip.is_private() || ip.is_link_local() => Locality::Lan,
+        IpAddr::V6(ip) if ip.is_loopback() => Locality::Local,
+        IpAddr::V6(ip) if ip.is_unique_local() || ip.is_unicast_link_local() => Locality::Lan,
+        _ => Locality::Remote,
+    }
+}
+
+fn ip_facts(addr: SocketAddr) -> IpFacts {
+    match addr {
+        SocketAddr::V4(addr) => IpFacts::V4 {
+            address: addr.ip().octets(),
+            port: addr.port(),
+        },
+        SocketAddr::V6(addr) => IpFacts::V6 {
+            address: addr.ip().octets(),
+            port: addr.port(),
+            scope: addr.scope_id(),
+        },
+    }
+}
+
+/// Resolves a textual endpoint: socket address, bare IP, `host:port`, or
+/// bare hostname. A missing port defaults to [`DEFAULT_PORT`], and
+/// `localhost` is loopback, both as `NET_StringToAdr` behaved. When DNS
+/// offers several addresses, one matching the bound socket's family
+/// wins so the endpoint is actually reachable from this socket.
+fn resolve_addr(text: &str, local: Option<SocketAddr>) -> Option<SocketAddr> {
+    if text == "localhost" {
+        return Some(SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)));
+    }
+    if let Ok(addr) = text.parse::<SocketAddr>() {
+        return Some(addr);
+    }
+    if let Ok(ip) = text.parse::<IpAddr>() {
+        return Some(SocketAddr::new(ip, DEFAULT_PORT));
+    }
+    let candidates: Vec<SocketAddr> = text
+        .to_socket_addrs()
+        .or_else(|_| format!("{text}:{DEFAULT_PORT}").to_socket_addrs())
+        .ok()?
+        .collect();
+    if let Some(local) = local
+        && let Some(addr) = candidates
+            .iter()
+            .find(|addr| addr.is_ipv4() == local.is_ipv4())
+    {
+        return Some(*addr);
+    }
+    candidates.into_iter().next()
+}
+
+fn adapter_error(error: &std::io::Error) -> AdapterError {
+    AdapterError {
+        code: error.raw_os_error().unwrap_or(0) as u32,
+    }
 }
 
 impl Transport for UdpTransport {
@@ -56,17 +148,68 @@ impl Transport for UdpTransport {
     }
 
     fn resolve(&mut self, text: &[u8]) -> Result<EndpointFacts, ResolveError> {
-        let _ = (&self.addresses, self.next_id, text);
-        todo!("M5.2 executor: native UDP resolve and endpoint facts")
+        if !self.capabilities.resolve {
+            return Err(ResolveError::Unsupported);
+        }
+        let text = std::str::from_utf8(text).map_err(|_| ResolveError::NotFound)?;
+        let addr =
+            resolve_addr(text, self.socket.local_addr().ok()).ok_or(ResolveError::NotFound)?;
+        Ok(self.intern(addr))
     }
 
     fn send(&mut self, to: Destination, bytes: &[u8]) -> SendOutcome {
-        let _ = (to, bytes);
-        todo!("M5.2 executor: native UDP send outcomes")
+        if bytes.len() > self.capabilities.max_datagram {
+            return SendOutcome::TooLarge {
+                max_datagram: self.capabilities.max_datagram,
+            };
+        }
+        let addr = match to {
+            Destination::Endpoint(id) => match self.addresses.get(&id) {
+                Some(addr) => *addr,
+                None => return SendOutcome::UnknownEndpoint,
+            },
+            // The scaffold destination carries no broadcast group, master,
+            // or authorize address, so this adapter cannot reach them
+            // honestly yet. Report unsupported rather than invent a
+            // target; capability flags alone do not create an address.
+            Destination::Broadcast => {
+                return SendOutcome::Unsupported(Capability::Broadcast);
+            }
+            Destination::Multicast => {
+                return SendOutcome::Unsupported(Capability::Multicast);
+            }
+            Destination::MasterServer => {
+                return SendOutcome::Unsupported(Capability::MasterServer);
+            }
+            Destination::AuthorizeServer => {
+                return SendOutcome::Unsupported(Capability::AuthorizeServer);
+            }
+        };
+        match self.socket.send_to(bytes, addr) {
+            Ok(sent) if sent == bytes.len() => SendOutcome::Sent,
+            Ok(_) => SendOutcome::Error(AdapterError { code: 0 }),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => SendOutcome::WouldBlock,
+            Err(error) => SendOutcome::Error(adapter_error(&error)),
+        }
     }
 
     fn recv(&mut self) -> Result<Option<Inbound>, AdapterError> {
-        todo!("M5.2 executor: native UDP receive")
+        // Largest possible UDP payload, so an oversize peer datagram is
+        // delivered whole for the engine channel to judge, never
+        // truncated by the adapter. `max_datagram` is a send fact.
+        let mut buffer = vec![0u8; 65536];
+        match self.socket.recv_from(&mut buffer) {
+            Ok((size, addr)) => {
+                buffer.truncate(size);
+                let from = self.intern(addr);
+                Ok(Some(Inbound {
+                    from,
+                    bytes: buffer,
+                }))
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(None),
+            Err(error) => Err(adapter_error(&error)),
+        }
     }
 }
 
@@ -87,9 +230,46 @@ mod tests {
         }
     }
 
+    /// Some sandboxes permit UDP bind but refuse `sendto` with EPERM.
+    /// Loopback legs probe first and skip loudly there; where sending
+    /// is permitted every assertion runs. The adapter itself never
+    /// fakes a send the OS refused.
+    fn udp_send_permitted() -> bool {
+        let Ok(from) = UdpSocket::bind("127.0.0.1:0") else {
+            return false;
+        };
+        let Ok(to) = UdpSocket::bind("127.0.0.1:0") else {
+            return false;
+        };
+        match to.local_addr() {
+            Ok(addr) => match from.send_to(b"probe", addr) {
+                Ok(_) => true,
+                Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+                    eprintln!("skipping UDP loopback leg: sendto refused with EPERM");
+                    false
+                }
+                Err(_) => true,
+            },
+            Err(_) => false,
+        }
+    }
+
+    /// Loopback delivery is fast but not synchronous; poll briefly.
+    fn recv_wait(transport: &mut UdpTransport) -> Inbound {
+        for _ in 0..200 {
+            if let Some(inbound) = transport.recv().expect("receive") {
+                return inbound;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("no datagram arrived");
+    }
+
     #[test]
-    #[ignore = "M5.2 executor fills native UDP send/receive"]
     fn udp_loopback_moves_datagrams_and_reports_ip_facts() {
+        if !udp_send_permitted() {
+            return;
+        }
         let mut left = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind left");
         let mut right = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind right");
         let right_addr = right.local_addr().expect("right addr").to_string();
@@ -100,13 +280,12 @@ mod tests {
             left.send(Destination::Endpoint(peer.id), b"ping"),
             SendOutcome::Sent
         );
-        let inbound = right.recv().expect("receive").expect("one datagram");
+        let inbound = recv_wait(&mut right);
         assert_eq!(inbound.bytes, b"ping");
         assert!(inbound.from.ip.is_some());
     }
 
     #[test]
-    #[ignore = "M5.2 executor fills native UDP send outcomes"]
     fn udp_reports_too_large_unknown_and_unsupported_explicitly() {
         let mut transport = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind");
         let peer = transport.resolve(b"127.0.0.1:27960").expect("resolve peer");
@@ -122,5 +301,143 @@ mod tests {
             transport.send(Destination::MasterServer, b"x"),
             SendOutcome::Unsupported(runtime::transport::Capability::MasterServer)
         );
+    }
+
+    #[test]
+    fn udp_refusal_ordering_and_unreachable_destinations() {
+        let mut transport = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind");
+        // TooLarge wins over unknown endpoint and unsupported destination.
+        assert_eq!(
+            transport.send(Destination::Endpoint(EndpointId(99)), &[0; 1401]),
+            SendOutcome::TooLarge { max_datagram: 1400 }
+        );
+        assert_eq!(
+            transport.send(Destination::Broadcast, &[0; 1401]),
+            SendOutcome::TooLarge { max_datagram: 1400 }
+        );
+        // No scaffold destination carries a broadcast group, master, or
+        // authorize address, so these are unsupported even though the
+        // scaffold capabilities claim broadcast/discovery. Never fake it.
+        assert_eq!(
+            transport.send(Destination::Broadcast, b"x"),
+            SendOutcome::Unsupported(Capability::Broadcast)
+        );
+        assert_eq!(
+            transport.send(Destination::Multicast, b"x"),
+            SendOutcome::Unsupported(Capability::Multicast)
+        );
+        assert_eq!(
+            transport.send(Destination::AuthorizeServer, b"x"),
+            SendOutcome::Unsupported(Capability::AuthorizeServer)
+        );
+    }
+
+    #[test]
+    fn udp_endpoint_identity_is_stable_across_resolve_and_receive() {
+        if !udp_send_permitted() {
+            return;
+        }
+        let mut left = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind left");
+        let mut right = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind right");
+        let right_addr = right.local_addr().expect("right addr").to_string();
+        let first = left.resolve(right_addr.as_bytes()).expect("resolve once");
+        let second = left.resolve(right_addr.as_bytes()).expect("resolve twice");
+        assert_eq!(first.id, second.id);
+        assert_eq!(left.endpoint_facts(first.id), Some(first.clone()));
+
+        assert_eq!(
+            left.send(Destination::Endpoint(first.id), b"one"),
+            SendOutcome::Sent
+        );
+        let inbound = recv_wait(&mut right);
+        // The receiver mints the sender endpoint; resolving that same
+        // address afterwards returns the same identity, and a second
+        // datagram from the same peer keeps it.
+        let left_addr = left.local_addr().expect("left addr").to_string();
+        let resolved = right.resolve(left_addr.as_bytes()).expect("resolve sender");
+        assert_eq!(inbound.from.id, resolved.id);
+        assert_eq!(
+            left.send(Destination::Endpoint(first.id), b"one"),
+            SendOutcome::Sent
+        );
+        let duplicate = recv_wait(&mut right);
+        assert_eq!(duplicate.from.id, inbound.from.id);
+        assert_eq!(duplicate.bytes, b"one");
+    }
+
+    #[test]
+    fn udp_resolve_defaults_locality_and_display() {
+        let mut transport = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind");
+        let bare = transport.resolve(b"127.0.0.1").expect("bare ip");
+        assert_eq!(bare.display, b"127.0.0.1:27960");
+        assert_eq!(bare.locality, Locality::Local);
+        assert_eq!(
+            bare.ip,
+            Some(IpFacts::V4 {
+                address: [127, 0, 0, 1],
+                port: 27960,
+            })
+        );
+        let localhost = transport.resolve(b"localhost").expect("localhost");
+        assert_eq!(localhost.id, bare.id);
+        let v6 = transport.resolve(b"[::1]:27961").expect("v6 literal");
+        assert_eq!(v6.display, b"[::1]:27961");
+        assert_eq!(v6.locality, Locality::Local);
+        assert!(matches!(v6.ip, Some(IpFacts::V6 { port: 27961, .. })));
+        let lan = transport
+            .resolve(b"192.168.1.20:27960")
+            .expect("lan literal");
+        assert_eq!(lan.locality, Locality::Lan);
+        let ula = transport.resolve(b"[fd00::1]:27960").expect("ula literal");
+        assert_eq!(ula.locality, Locality::Lan);
+        let remote = transport
+            .resolve(b"203.0.113.7:27960")
+            .expect("remote literal");
+        assert_eq!(remote.locality, Locality::Remote);
+        assert_eq!(
+            transport.resolve(&[0xFF, 0xFE]),
+            Err(ResolveError::NotFound)
+        );
+
+        let mut caps = capabilities();
+        caps.resolve = false;
+        let mut transport = UdpTransport::bind("127.0.0.1:0", caps).expect("bind no-resolve");
+        assert_eq!(
+            transport.resolve(b"127.0.0.1:27960"),
+            Err(ResolveError::Unsupported)
+        );
+    }
+
+    #[test]
+    fn udp_recv_empty_is_none_and_oversize_inbound_is_whole() {
+        let mut transport = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind");
+        assert_eq!(transport.recv().expect("empty receive"), None);
+        if !udp_send_permitted() {
+            return;
+        }
+        // A peer datagram larger than our send max arrives whole for the
+        // engine channel to judge; the adapter never truncates.
+        let raw = UdpSocket::bind("127.0.0.1:0").expect("bind raw");
+        raw.send_to(&[0x5A; 2000], transport.local_addr().expect("addr"))
+            .expect("raw send");
+        let inbound = recv_wait(&mut transport);
+        assert_eq!(inbound.bytes, vec![0x5A; 2000]);
+        assert!(inbound.from.ip.is_some());
+    }
+
+    #[test]
+    fn udp_max_datagram_is_sent_whole() {
+        if !udp_send_permitted() {
+            return;
+        }
+        let mut left = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind left");
+        let mut right = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind right");
+        let right_addr = right.local_addr().expect("right addr").to_string();
+        let peer = left.resolve(right_addr.as_bytes()).expect("resolve right");
+        assert_eq!(
+            left.send(Destination::Endpoint(peer.id), &[0xA5; 1400]),
+            SendOutcome::Sent
+        );
+        assert_eq!(recv_wait(&mut right).bytes, vec![0xA5; 1400]);
     }
 }

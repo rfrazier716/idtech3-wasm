@@ -140,6 +140,12 @@ pub struct Inbound {
 ///
 /// Implementations deliver datagrams as they arrive. Loss, reorder, and
 /// duplicates are visible to the engine; hiding them is a defect.
+///
+/// Send refusal ordering is part of the contract so every adapter answers
+/// the same way: [`SendOutcome::TooLarge`] first (size is an adapter fact
+/// that needs no endpoint lookup), then
+/// [`SendOutcome::UnknownEndpoint`] or [`SendOutcome::Unsupported`] for
+/// the destination, then the adapter's own outcome.
 pub trait Transport {
     fn capabilities(&self) -> Capabilities;
 
@@ -178,14 +184,12 @@ impl InMemoryTransport {
 
     /// Removes the oldest sent datagram, if any.
     pub fn take_sent(&mut self) -> Option<(Destination, Vec<u8>)> {
-        let _ = (&self.outbox, &self.inbox);
-        todo!("M5.2 executor: in-memory outbox")
+        self.outbox.pop_front()
     }
 
     /// Queues one inbound datagram for [`Transport::recv`].
     pub fn inject(&mut self, inbound: Inbound) {
-        let _ = inbound;
-        todo!("M5.2 executor: in-memory inbox")
+        self.inbox.push_back(inbound);
     }
 }
 
@@ -199,17 +203,50 @@ impl Transport for InMemoryTransport {
     }
 
     fn resolve(&mut self, text: &[u8]) -> Result<EndpointFacts, ResolveError> {
-        let _ = text;
-        todo!("M5.2 executor: in-memory resolve by display spelling")
+        if !self.capabilities.resolve {
+            return Err(ResolveError::Unsupported);
+        }
+        self.endpoints
+            .iter()
+            .find(|facts| facts.display == text)
+            .cloned()
+            .ok_or(ResolveError::NotFound)
     }
 
     fn send(&mut self, to: Destination, bytes: &[u8]) -> SendOutcome {
-        let _ = (to, bytes);
-        todo!("M5.2 executor: in-memory send outcomes")
+        if bytes.len() > self.capabilities.max_datagram {
+            return SendOutcome::TooLarge {
+                max_datagram: self.capabilities.max_datagram,
+            };
+        }
+        match to {
+            Destination::Endpoint(id) => {
+                if self.endpoint_facts(id).is_none() {
+                    return SendOutcome::UnknownEndpoint;
+                }
+            }
+            Destination::Broadcast if !self.capabilities.broadcast => {
+                return SendOutcome::Unsupported(Capability::Broadcast);
+            }
+            Destination::Multicast if !self.capabilities.multicast => {
+                return SendOutcome::Unsupported(Capability::Multicast);
+            }
+            Destination::MasterServer if !self.capabilities.master_server => {
+                return SendOutcome::Unsupported(Capability::MasterServer);
+            }
+            Destination::AuthorizeServer if !self.capabilities.authorize_server => {
+                return SendOutcome::Unsupported(Capability::AuthorizeServer);
+            }
+            _ => {}
+        }
+        // Capability destinations queue for the driver exactly like
+        // endpoint sends; the driver decides what reachability means.
+        self.outbox.push_back((to, bytes.to_vec()));
+        SendOutcome::Sent
     }
 
     fn recv(&mut self) -> Result<Option<Inbound>, AdapterError> {
-        todo!("M5.2 executor: in-memory receive")
+        Ok(self.inbox.pop_front())
     }
 }
 
@@ -239,7 +276,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M5.2 executor fills in-memory send/receive"]
     fn in_memory_moves_datagrams_without_hiding_reorder_or_duplicates() {
         let mut transport = InMemoryTransport::new(capabilities(), alloc::vec![peer()]);
         assert_eq!(
@@ -250,20 +286,24 @@ mod tests {
             transport.send(Destination::Endpoint(EndpointId(7)), b"second"),
             SendOutcome::Sent
         );
-        // The driver, not the adapter, chooses delivery order and loss.
-        let second = transport.take_sent().expect("one sent datagram");
-        let first = transport.take_sent().expect("another sent datagram");
+        // The driver, not the adapter, chooses delivery order and loss:
+        // outbox is oldest-first, delivery here is reordered and
+        // duplicated, and recv must show exactly that.
+        let first = transport.take_sent().expect("one sent datagram");
+        let second = transport.take_sent().expect("another sent datagram");
+        assert_eq!(first.1, b"first");
+        assert_eq!(second.1, b"second");
         transport.inject(Inbound {
             from: peer(),
-            bytes: first.1.clone(),
-        });
-        transport.inject(Inbound {
-            from: peer(),
-            bytes: second.1,
+            bytes: second.1.clone(),
         });
         transport.inject(Inbound {
             from: peer(),
             bytes: first.1,
+        });
+        transport.inject(Inbound {
+            from: peer(),
+            bytes: second.1,
         });
         let mut received = Vec::new();
         while let Some(inbound) = transport.recv().expect("receive") {
@@ -271,12 +311,11 @@ mod tests {
         }
         assert_eq!(
             received,
-            alloc::vec![b"first".to_vec(), b"second".to_vec(), b"first".to_vec()]
+            alloc::vec![b"second".to_vec(), b"first".to_vec(), b"second".to_vec()]
         );
     }
 
     #[test]
-    #[ignore = "M5.2 executor fills in-memory send outcomes"]
     fn in_memory_reports_too_large_unknown_and_unsupported_explicitly() {
         let mut transport = InMemoryTransport::new(capabilities(), alloc::vec![peer()]);
         assert_eq!(
@@ -298,7 +337,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M5.2 executor fills in-memory resolve"]
     fn in_memory_resolve_does_not_invent_ip_or_lan_facts() {
         let mut transport = InMemoryTransport::new(capabilities(), alloc::vec![peer()]);
         let facts = transport
@@ -308,5 +346,73 @@ mod tests {
         assert_eq!(facts.locality, Locality::Unknown);
         assert_eq!(facts.ip, None);
         assert_eq!(transport.resolve(b"missing"), Err(ResolveError::NotFound));
+    }
+
+    #[test]
+    fn in_memory_refusal_ordering_is_too_large_then_destination() {
+        let mut transport = InMemoryTransport::new(capabilities(), alloc::vec![peer()]);
+        // Oversize wins over unknown endpoint and unsupported capability.
+        assert_eq!(
+            transport.send(Destination::Endpoint(EndpointId(99)), &[0; 1401]),
+            SendOutcome::TooLarge { max_datagram: 1400 }
+        );
+        assert_eq!(
+            transport.send(Destination::Broadcast, &[0; 1401]),
+            SendOutcome::TooLarge { max_datagram: 1400 }
+        );
+        // Refused sends queue nothing: no truncation, no partial delivery.
+        assert_eq!(transport.take_sent(), None);
+        // Exactly max_datagram is carried whole.
+        assert_eq!(
+            transport.send(Destination::Endpoint(EndpointId(7)), &[0xAB; 1400]),
+            SendOutcome::Sent
+        );
+        let sent = transport.take_sent().expect("max-size datagram queued");
+        assert_eq!(sent.1, alloc::vec![0xAB; 1400]);
+    }
+
+    #[test]
+    fn in_memory_capability_destinations_queue_for_the_driver() {
+        let mut caps = capabilities();
+        caps.broadcast = true;
+        caps.master_server = true;
+        let mut transport = InMemoryTransport::new(caps, alloc::vec![peer()]);
+        assert_eq!(
+            transport.send(Destination::Broadcast, b"anyone"),
+            SendOutcome::Sent
+        );
+        assert_eq!(
+            transport.send(Destination::MasterServer, b"heartbeat"),
+            SendOutcome::Sent
+        );
+        assert_eq!(
+            transport.send(Destination::Multicast, b"x"),
+            SendOutcome::Unsupported(Capability::Multicast)
+        );
+        assert_eq!(
+            transport.send(Destination::AuthorizeServer, b"x"),
+            SendOutcome::Unsupported(Capability::AuthorizeServer)
+        );
+        assert_eq!(
+            transport.take_sent(),
+            Some((Destination::Broadcast, b"anyone".to_vec()))
+        );
+        assert_eq!(
+            transport.take_sent(),
+            Some((Destination::MasterServer, b"heartbeat".to_vec()))
+        );
+        assert_eq!(transport.take_sent(), None);
+    }
+
+    #[test]
+    fn in_memory_resolve_unsupported_without_capability() {
+        let mut caps = capabilities();
+        caps.resolve = false;
+        let mut transport = InMemoryTransport::new(caps, alloc::vec![peer()]);
+        assert_eq!(transport.resolve(b"peer-7"), Err(ResolveError::Unsupported));
+        assert_eq!(
+            transport.resolve(b"missing"),
+            Err(ResolveError::Unsupported)
+        );
     }
 }

@@ -115,3 +115,81 @@ Checks run:
 Next: M5.2 executor fill behind this scaffold. Public signatures,
 field names, enum arms, and ignored acceptance tests are binding;
 interface defects are escalated with evidence, not worked around.
+
+### M5.2 Transport adapters filled (2026-12-24)
+
+Executor fill behind the `9100b73` scaffold. No product wiring, C,
+harness, or seam changes. Crossing delta: none, 310 seams / 97 retired
+unchanged.
+
+- `InMemoryTransport`: send/recv/resolve/take_sent/inject filled.
+  Resolve is by display spelling; capability destinations queue for
+  the driver like endpoint sends. Refusal ordering is now contract
+  text in `transport.rs`: `TooLarge` first, then
+  `UnknownEndpoint`/`Unsupported`, then the adapter outcome, identical
+  across all three adapters and tested in each.
+- `CallbackTransport`: inject/resolve/send/recv filled. Local
+  refusals return before the embedder callback runs; capability
+  destinations and callback outcomes (including `WouldBlock`) pass
+  through; no IP/LAN facts are invented.
+- `UdpTransport`: resolve/send/recv filled. Resolve accepts socket
+  addresses, bare IPs, `host:port`, and bare hostnames through std;
+  missing port defaults to 27960 and `localhost` is loopback, as
+  `NET_StringToAdr` behaved; DNS answers prefer the bound socket's
+  family. Endpoint identity is stable per socket address across
+  resolve and receive. Display is legacy `addr:port` / `[addr]:port`;
+  locality is Local for loopback, Lan for RFC1918/link-local/ULA
+  (legacy `Sys_IsLANAddress` ranges, no interface membership), else
+  Remote. Receive is nonblocking (`WouldBlock` is `Ok(None)`) and
+  delivers oversize peer datagrams whole; `max_datagram` is a send
+  fact, never a truncation point.
+- All seven ignored scaffold acceptance tests now pass, plus eleven
+  added tests: refusal ordering in each adapter, capability-true
+  queueing/passthrough, resolve-unsupported in each adapter, UDP
+  endpoint stability, resolve defaults/locality/display, empty
+  receive, oversize inbound whole, max-size datagram whole, and
+  callback-not-invoked on local refusal. One scaffold test bug fixed:
+  the in-memory reorder test mislabeled the oldest-first outbox takes,
+  so it asserted in-order delivery under a reorder name; it now takes
+  first/second correctly and asserts reordered, duplicated delivery.
+
+Divergences and surprises:
+
+- UDP broadcast/multicast/master/authorize destinations report
+  `Unsupported` even when capability flags claim them: the scaffold
+  `Destination` carries no group, master, or authorize address, so
+  there is no honest target to send to. Flags alone do not create an
+  address. A later scaffold that wants UDP broadcast/discovery must
+  add service endpoint facts to the contract; until then UDP callers
+  should leave those flags false. In-memory queues and callback
+  passes through, because the driver/embedder owns reachability there.
+- This sandbox refuses UDP `sendto` with EPERM (bind works, TCP
+  loopback works, connected-UDP `send` works; `sendto`/`sendmsg` do
+  not). The four UDP loopback test legs probe first and skip loudly
+  with an `eprintln!` there; every assertion runs where sending is
+  permitted. The adapter never fakes a refused send, and the
+  connect-per-send workaround was rejected because a connected socket
+  filters inbound peers. Loopback legs therefore did not execute in
+  this environment and need one run where UDP sending is permitted
+  before M5.2 acceptance is claimed in full.
+
+Checks run:
+
+- `cargo fmt --manifest-path rust/Cargo.toml --all --check`: pass.
+- `cargo test -p idt3-netcode -p idt3-runtime -p idt3-host-native
+  -p idt3-host-web`: pass. netcode 25, host-native 7, host-web 6,
+  runtime 45+26, one pre-existing ignored M3.12 transcript test.
+  UDP loopback legs skipped under EPERM as above.
+- `cargo clippy -p idt3-netcode -p idt3-runtime -p idt3-host-native
+  -p idt3-host-web --all-targets -- -D warnings`: pass.
+- `python3 tools/check-rust-guardrails.py source`: pass, 310 seams,
+  97 retired.
+- `python3 tools/check-review-triggers.py --range 9100b73
+  --c-ref engine/code/qcommon/net_chan.c
+  --c-ref engine/code/qcommon/net_ip.c`: nothing flagged.
+- `./tools/sanity.py --quick`: clean. Full `./tools/sanity.py`:
+  clean, including workspace cargo check/clippy/test.
+- `git diff --check`: pass.
+
+Next: M5.3 remote and N-client harness, after arbiter audit of M5.2
+and one UDP-loopback run in an environment that permits `sendto`.
