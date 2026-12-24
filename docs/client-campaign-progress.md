@@ -246,3 +246,12 @@ Checks run locally:
 Next: run `idt3-host-native` tests on the GCP host where UDP
 `sendto` is permitted, record that result, then arbiter audit of
 M5.2 before M5.3.
+
+UDP loopback execution after push: on GCP host
+`instance-20261221-044228`, in a fresh `~/idtech3-client-host-check`
+clone at `ce9b267`, `~/.cargo/bin/cargo test --manifest-path
+rust/Cargo.toml -p idt3-host-native -- --nocapture` passed 10/10 with
+no EPERM skip output. The loopback, configured-service, broadcast,
+endpoint-stability, oversize-inbound, and max-datagram legs therefore
+executed where UDP `sendto` is permitted. The existing host checkout
+and loop processes were not touched.
