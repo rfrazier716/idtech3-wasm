@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 
 use runtime::output::Fault;
 use runtime::server_host::{
-    Address, BotTrapAnswer, BotWorld, Engine, EngineRequest, FileHandle, FsSeek, FsWriteMode, Game,
-    GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick, OperatorHostFacts, PakChecksums,
-    ServerHost, Step, Trap, TrapSink, TrapStep,
+    Address, AuthorizeAddress, BotTrapAnswer, BotWorld, Engine, EngineRequest, FileHandle, FsSeek,
+    FsWriteMode, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick,
+    OperatorHostFacts, PakChecksums, ServerHost, Step, Trap, TrapSink, TrapStep,
 };
 use server::lobby::Connect;
 use server::{ConnectFacts, Peer, SeatState, UserinfoFacts};
@@ -1780,6 +1780,7 @@ fn operator_commands_register_and_dispatch() {
         addresses: &[],
         same_frame: false,
         changed: false,
+        authorize: AuthorizeAddress::Bad,
     };
     // Not running (no cvars set): status answers so, and the
     // game is never offered the line.
@@ -1805,6 +1806,7 @@ fn operator_chat_names_register_only_when_dedicated() {
         addresses: &[],
         same_frame: false,
         changed: false,
+        authorize: AuthorizeAddress::Bad,
     };
     // say is unregistered and the server is not running, so
     // nobody claims it and the game is not offered it.
@@ -1833,16 +1835,15 @@ fn unclaimed_lines_fall_through_to_the_game() {
         addresses: &[],
         same_frame: false,
         changed: false,
+        authorize: AuthorizeAddress::Bad,
     };
     let _ = host.console_command(b"addbot angelyss", &facts);
     assert_eq!(host.game().calls, vec![GameCall::ConsoleCommand]);
 }
 
 // M3.9b operator commands II: registration gating and
-// dispatch to spawn/restart requests. Ignored until the
-// fill; assertions are the acceptance shape.
+// dispatch to spawn/restart requests.
 #[test]
-#[ignore = "M3.9b fill"]
 fn operator_order_names_register_and_dispatch() {
     let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
     host.register_operator_commands(true, false);
@@ -1852,6 +1853,7 @@ fn operator_order_names_register_and_dispatch() {
         addresses: &[],
         same_frame: false,
         changed: false,
+        authorize: AuthorizeAddress::Bad,
     };
     // Not running: kick answers so and the game is never
     // offered the line; map still orders (the fake engine
@@ -1869,7 +1871,6 @@ fn operator_order_names_register_and_dispatch() {
 }
 
 #[test]
-#[ignore = "M3.9b fill"]
 fn operator_ban_names_skip_standalone() {
     let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
     host.register_operator_commands(true, true);
@@ -1878,6 +1879,7 @@ fn operator_ban_names_skip_standalone() {
         addresses: &[],
         same_frame: false,
         changed: false,
+        authorize: AuthorizeAddress::Bad,
     };
     // banUser is unregistered standalone and the server is
     // not running, so nobody claims it.

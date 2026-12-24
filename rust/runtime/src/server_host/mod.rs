@@ -20,13 +20,10 @@ use server::lobby::{Act, Authorize, Clock, Connect, Facts as LobbyFacts, Line, S
 use server::{
     ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, FrameAction,
     FrameEffect, FrameFacts, GameVerdict, IntakeFacts, ItemStep, MapOrder, MessageStep, MoveStep,
-    NextTransmit, OperatorEffect, OperatorFacts, OrderEffect, Peer, PostStep, SeatEffect,
-    SeatOccupant, SeatState, Server, Sitter, SnapshotFacts, SnapshotFault, SnapshotWorld,
-    TransmitStep, UcmdStep, UserinfoFacts, UserinfoOutcome,
+    NextTransmit, OperatorEffect, OperatorFacts, OrderEffect, OrderFacts, Peer, PostStep, Reader,
+    SeatEffect, SeatOccupant, SeatState, Server, Sitter, SnapshotFacts, SnapshotFault,
+    SnapshotWorld, Standing, TransmitStep, UcmdStep, UserinfoFacts, UserinfoOutcome,
 };
-
-#[allow(unused_imports)] // built by the fill's operator_orders (M3.9b)
-use server::OrderFacts;
 
 use crate::commands::Handler;
 use crate::console::Outcome as ConsoleOutcome;
@@ -245,6 +242,31 @@ pub const OPERATOR_COMMANDS: [&[u8]; 22] = [
     b"spdevmap",
 ];
 
+/// The authorize server's address as the binder resolved
+/// it for a `banUser`/`banClient` command (arbiter ruling
+/// M3.9b: resolution is the binder's, handed in as facts,
+/// no new crossing; the `ask_authority` precedent). C
+/// resolves `authorize.quake3arena.com` once, caches it in
+/// `svs.authorizeAddress`, and prints the resolution when
+/// it happens; which of those states this command is in
+/// is the caller's fact, and the prints and the send are
+/// the host's, in C's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthorizeAddress {
+    /// Cached from an earlier resolve: no prints, the
+    /// send goes to this peer at `PORT_AUTHORIZE`.
+    Cached(Peer),
+    /// Resolved for this command: the resolving and
+    /// resolved lines print, then the send.
+    Resolved(Peer),
+    /// Resolution was attempted for this command and
+    /// failed: the resolving and couldn't-resolve lines
+    /// print, and nothing is sent.
+    ResolveFailed,
+    /// `NA_BAD`: nothing prints, nothing is sent.
+    Bad,
+}
+
 /// Plain values one operator command needs that the host
 /// cannot read itself: guest scores and caller-spelled
 /// addresses (E7). Running, map name, seat limit and the
@@ -269,6 +291,9 @@ pub struct OperatorHostFacts<'a> {
     /// caller's console fact until the binder shares one
     /// console (M3.11).
     pub changed: bool,
+    /// The authorize address for `banUser`/`banClient`,
+    /// resolved by the binder (see [`AuthorizeAddress`]).
+    pub authorize: AuthorizeAddress,
 }
 
 /// How one operator command settled at the host: the step
@@ -2282,7 +2307,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
 
     /// Runs an M3.9b operator command (index 10.. in
     /// [`OPERATOR_COMMANDS`]): builds [`OrderFacts`] from
-    /// the console cvars (`sv_gametype`, `g_doWarmup`),
+    /// the console cvars (`g_gametype`, `g_doWarmup`),
     /// `facts` (`same_frame`, `changed`) and, for the
     /// `map` family, the level file's existence through
     /// the engine (`fs_open_read` of
@@ -2295,12 +2320,45 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// [`ServerHost::operator_command`].
     fn operator_orders(
         &mut self,
-        _op: usize,
-        _facts: &OperatorHostFacts<'_>,
-        _domain_facts: &OperatorFacts<'_>,
-        _console: Vec<Line>,
+        op: usize,
+        facts: &OperatorHostFacts<'_>,
+        domain_facts: &OperatorFacts<'_>,
+        mut console: Vec<Line>,
     ) -> Result<OperatorHostOutcome, Fault> {
-        todo!("M3.9b: kicks, bans by number, map orders, restart")
+        let name = OPERATOR_COMMANDS[op];
+        let map_family = matches!(name, b"map" | b"devmap" | b"spmap" | b"spdevmap");
+        let map_present = if map_family && self.console.tokens.count() >= 2 {
+            let expanded = server::map_file_name(self.console.tokens.arg(1));
+            match self.engine.fs_open_read(&expanded) {
+                Some((file, _len)) => {
+                    self.engine.fs_close(file);
+                    true
+                }
+                None => false,
+            }
+        } else {
+            false
+        };
+        let order_facts = OrderFacts {
+            // `sv_gametype` is the `g_gametype` cvar
+            // (sv_init.c:757).
+            gametype: self.console.cvars.integer(b"g_gametype"),
+            warmup: self.console.cvars.value(b"g_doWarmup") != 0.0,
+            changed: facts.changed,
+            same_frame: facts.same_frame,
+            map_present,
+        };
+        let Some(outcome) =
+            self.server
+                .operator_orders(&self.console.tokens, domain_facts, &order_facts)
+        else {
+            return Err(Fault::Fatal(alloc::format!(
+                "operator command {} is not the domain's",
+                String::from_utf8_lossy(name)
+            )));
+        };
+        let step = self.perform_orders(outcome.effects, facts.authorize, &mut console)?;
+        Ok(OperatorHostOutcome { step, console })
     }
 
     /// Performs [`OrderEffect`]s in C's order: prints
@@ -2313,33 +2371,147 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// (nothing after them is performed, as no Rust frame
     /// is live while they run); `WarmupConfigstring`
     /// posts `CS_WARMUP` through the domain bulletin.
-    #[allow(dead_code)] // called by the fill's operator_orders (M3.9b)
     fn perform_orders(
         &mut self,
-        _effects: Vec<OrderEffect>,
-        _console: &mut Vec<Line>,
+        effects: Vec<OrderEffect>,
+        authorize: AuthorizeAddress,
+        console: &mut Vec<Line>,
     ) -> Result<Step, Fault> {
-        todo!("M3.9b: kicks, bans by number, map orders, restart")
+        for effect in effects {
+            match effect {
+                OrderEffect::Print(line) => console.push(line),
+                OrderEffect::Drop { seat, reason } => {
+                    let outcome = self.drop_client(seat, &reason)?;
+                    console.extend(outcome.console);
+                    // The zombie stamp, after each drop as C
+                    // stamps it (`cl->lastPacketTime =
+                    // svs.time`).
+                    let now = self.server.clocks().server_time;
+                    if let Some(slot) = self.server.seats_mut().get_mut(seat) {
+                        slot.timing.last_packet_at = now;
+                    }
+                }
+                OrderEffect::BanAuthorize { seat } => {
+                    self.ban_authorize(seat, authorize, console);
+                }
+                OrderEffect::Spawn { map, order } => {
+                    return Ok(Step::Request(EngineRequest::Spawn { map, order }));
+                }
+                OrderEffect::RestartInPlace { delay } => {
+                    return Ok(Step::Request(EngineRequest::MapRestart { delay }));
+                }
+                OrderEffect::WarmupConfigstring(at) => {
+                    self.post_warmup_configstring(at, console)?;
+                }
+            }
+        }
+        Ok(Step::Done)
+    }
+
+    /// `SV_SetConfigstring(CS_WARMUP, "<at>")` for a
+    /// scheduled restart: the bulletin post and the tell,
+    /// as trap dispatch performs a set-configstring.
+    fn post_warmup_configstring(&mut self, at: i32, console: &mut Vec<Line>) -> Result<(), Fault> {
+        const CS_WARMUP: usize = 5;
+        let readers: Vec<Reader> = (0..self.server.seats().len())
+            .map(|seat| Reader {
+                standing: match self.server.seats()[seat].state {
+                    SeatState::Primed => Standing::Loading,
+                    SeatState::Active => Standing::Present,
+                    _ => Standing::Away,
+                },
+                hides_server_info: self.seat_hides_server_info(seat),
+            })
+            .collect();
+        let text = alloc::format!("{at}");
+        let tell = self
+            .server
+            .post_configstring(CS_WARMUP, text.as_bytes(), true, &readers)
+            .map_err(|_| {
+                Fault::Drop(alloc::format!("SV_SetConfigstring: bad index {CS_WARMUP}"))
+            })?;
+        if let Some(seats) = tell {
+            let lines: Vec<Vec<u8>> = self
+                .server
+                .bulletin()
+                .notices(CS_WARMUP)
+                .map(|notices| notices.map(|notice| notice.line()).collect())
+                .unwrap_or_default();
+            for seat in seats {
+                for line in &lines {
+                    self.post(seat, line, console)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The authorize-server half of `banUser`/`banClient`
-    /// (sv_ccmds.c:837): if the authorize address is
-    /// unresolved and not bad, print
-    /// `Resolving authorize.quake3arena.com\n`, resolve
-    /// it (failure prints `Couldn't resolve address\n`
-    /// and stops), set the authorize port, and print
-    /// `authorize.quake3arena.com resolved to
-    /// a.b.c.d:27952\n`; then, unless the address is bad,
-    /// send `banUser a.b.c.d` out of band with the seat's
-    /// IPv4 bytes and print `<name> was banned from
-    /// coming back\n`. The authorize address is host
-    /// state (`svs.authorizeAddress`); how resolution
-    /// crosses to the engine (a new service is a new
-    /// crossing, counted at the flip) is the fill's to
-    /// settle with the arbiter.
-    #[allow(dead_code)] // called by the fill's operator_orders (M3.9b)
-    fn ban_authorize(&mut self, _seat: usize, _console: &mut Vec<Line>) -> Result<(), Fault> {
-        todo!("M3.9b: bans by number")
+    /// (sv_ccmds.c:837): resolution prints when the binder
+    /// resolved for this command (failure prints
+    /// `Couldn't resolve address\n` and stops), then,
+    /// unless the address is bad, send `banUser a.b.c.d`
+    /// out of band with the seat's IPv4 bytes to the
+    /// authorize peer at `PORT_AUTHORIZE` and print
+    /// `<name> was banned from coming back\n`. Resolution
+    /// itself is the binder's fact ([`AuthorizeAddress`],
+    /// arbiter ruling M3.9b); the prints and the send are
+    /// here, in C's order.
+    fn ban_authorize(&mut self, seat: usize, authorize: AuthorizeAddress, console: &mut Vec<Line>) {
+        const PORT_AUTHORIZE: u16 = 27952;
+        let print = |console: &mut Vec<Line>, text: Vec<u8>| {
+            console.push(Line {
+                developer: false,
+                text,
+            });
+        };
+        let server = match authorize {
+            AuthorizeAddress::Bad => return,
+            AuthorizeAddress::ResolveFailed => {
+                print(console, b"Resolving authorize.quake3arena.com\n".to_vec());
+                print(console, b"Couldn't resolve address\n".to_vec());
+                return;
+            }
+            AuthorizeAddress::Resolved(peer) => {
+                print(console, b"Resolving authorize.quake3arena.com\n".to_vec());
+                let ip = peer.address;
+                print(
+                    console,
+                    alloc::format!(
+                        "authorize.quake3arena.com resolved to {}.{}.{}.{}:{}\n",
+                        ip[0],
+                        ip[1],
+                        ip[2],
+                        ip[3],
+                        PORT_AUTHORIZE
+                    )
+                    .into_bytes(),
+                );
+                peer
+            }
+            AuthorizeAddress::Cached(peer) => peer,
+        };
+        let (ip, name) = match self.server.seats().get(seat) {
+            Some(slot) => {
+                let ip = match slot.occupant {
+                    SeatOccupant::Client(peer) => peer.address,
+                    _ => [0; 16],
+                };
+                (ip, slot.name.clone())
+            }
+            None => ([0; 16], Vec::new()),
+        };
+        let payload = alloc::format!("banUser {}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]);
+        self.send_oob(
+            Peer {
+                port: PORT_AUTHORIZE,
+                ..server
+            },
+            payload.as_bytes(),
+        );
+        let mut text = name;
+        text.extend_from_slice(b" was banned from coming back\n");
+        print(console, text);
     }
 
     /// One console line end to end (cmd.c

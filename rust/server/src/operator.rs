@@ -141,17 +141,14 @@ use alloc::vec::Vec;
 
 use formats::words::Tokens;
 
+use crate::challenges::kind as peer_kind;
 use crate::console::{self, Address};
-// The decision modules the fill composes; unused until
-// `operator_orders` is filled (M3.9b).
-#[allow(unused_imports)]
 use crate::kicks::{self, Kick, Link};
 use crate::lobby::Line;
 use crate::orders::MapOrder;
-#[allow(unused_imports)]
 use crate::orders::{self, Restart, RestartAsk};
 use crate::seats::{self, Named};
-use crate::server::{SeatState, Server};
+use crate::server::{SeatOccupant, SeatState, Server};
 use crate::status::{self, Presence, Sitting};
 
 /// Plain values one operator command is judged with, read by
@@ -305,7 +302,6 @@ const COMMANDS: [&[u8]; 10] = [
 /// answers, lower-case; matching ignores ASCII case.
 /// Registration gating (standalone, demo) is the host's,
 /// as chat's dedicated gate is.
-#[allow(dead_code)] // read by the fill's dispatch (M3.9b)
 const ORDER_COMMANDS: [&[u8]; 12] = [
     b"kick",
     b"kickall",
@@ -421,8 +417,34 @@ fn decode_name(raw: &[u8]) -> Vec<u8> {
 /// answers [`OrderFacts::map_present`] for this name and
 /// the domain prints it on a miss, so both read one
 /// composition.
-pub fn map_file_name(_map: &[u8]) -> Vec<u8> {
-    todo!("M3.9b: map orders")
+pub fn map_file_name(map: &[u8]) -> Vec<u8> {
+    let mut expanded = b"maps/".to_vec();
+    expanded.extend_from_slice(map);
+    expanded.extend_from_slice(b".bsp");
+    expanded.truncate(63);
+    expanded
+}
+
+/// One M3.9b print effect.
+fn order_print(text: Vec<u8>) -> OrderEffect {
+    OrderEffect::Print(Line {
+        developer: false,
+        text,
+    })
+}
+
+fn order_outcome(effects: Vec<OrderEffect>) -> Option<OrderOutcome> {
+    Some(OrderOutcome { effects })
+}
+
+fn orders_not_running() -> Option<OrderOutcome> {
+    order_outcome(vec![order_print(b"Server is not running.\n".to_vec())])
+}
+
+/// The typed map name as C saves it (`Q_strncpyz(mapname,
+/// map, MAX_QPATH)`): cut to 63 bytes.
+fn saved_map_name(map: &[u8]) -> Vec<u8> {
+    map[..map.len().min(63)].to_vec()
 }
 
 impl Server {
@@ -706,11 +728,213 @@ impl Server {
     /// a schedule.
     pub fn operator_orders(
         &mut self,
-        _line: &Tokens,
-        _facts: &OperatorFacts<'_>,
-        _orders: &OrderFacts,
+        line: &Tokens,
+        facts: &OperatorFacts<'_>,
+        orders: &OrderFacts,
     ) -> Option<OrderOutcome> {
-        todo!("M3.9b: kicks, bans by number, map orders, restart")
+        let name = line.arg(0);
+        let command = ORDER_COMMANDS
+            .iter()
+            .find(|known| known.eq_ignore_ascii_case(name))?;
+        match *command {
+            b"kickall" | b"kickbots" => {
+                if !facts.running {
+                    return orders_not_running();
+                }
+                let what = if *command == b"kickall" {
+                    Kick::Everyone
+                } else {
+                    Kick::Bots
+                };
+                order_outcome(self.kicked_effects(what, None, facts.seat_limit))
+            }
+            b"kick" => {
+                if !facts.running {
+                    return orders_not_running();
+                }
+                if line.count() != 2 {
+                    return order_outcome(vec![order_print(
+                        b"Usage: kick <player name>\nkick all = kick everyone\nkick allbots = kick all bots\n"
+                            .to_vec(),
+                    )]);
+                }
+                let handle = line.arg(1);
+                order_outcome(self.kicked_effects(
+                    Kick::Handle(handle),
+                    Some(handle),
+                    facts.seat_limit,
+                ))
+            }
+            b"kicknum" | b"clientkick" => {
+                if !facts.running {
+                    return orders_not_running();
+                }
+                if line.count() != 2 {
+                    let mut text = b"Usage: ".to_vec();
+                    text.extend_from_slice(name);
+                    text.extend_from_slice(b" <client number>\n");
+                    return order_outcome(vec![order_print(text)]);
+                }
+                match self.player_by_number(Some(line.arg(1)), true, facts.seat_limit) {
+                    PlayerLookup::Refused(lines) => {
+                        order_outcome(lines.into_iter().map(OrderEffect::Print).collect())
+                    }
+                    PlayerLookup::Seat(seat) => {
+                        order_outcome(self.kicked_effects(Kick::Seat(seat), None, facts.seat_limit))
+                    }
+                }
+            }
+            b"banuser" | b"banclient" => {
+                if !facts.running {
+                    return orders_not_running();
+                }
+                if line.count() != 2 {
+                    let usage: &[u8] = if *command == b"banuser" {
+                        b"Usage: banUser <player name>\n"
+                    } else {
+                        b"Usage: banClient <client number>\n"
+                    };
+                    return order_outcome(vec![order_print(usage.to_vec())]);
+                }
+                let lookup = if *command == b"banuser" {
+                    self.player_by_handle(Some(line.arg(1)), true, facts.seat_limit)
+                } else {
+                    self.player_by_number(Some(line.arg(1)), true, facts.seat_limit)
+                };
+                match lookup {
+                    PlayerLookup::Refused(lines) => {
+                        order_outcome(lines.into_iter().map(OrderEffect::Print).collect())
+                    }
+                    PlayerLookup::Seat(seat) => {
+                        // The host's seat is refused before any
+                        // authorize work, as the kick decision
+                        // refuses it; nobody is dropped either
+                        // way.
+                        if self.kicked(Kick::Seat(seat), facts.seat_limit).host {
+                            order_outcome(vec![order_print(b"Cannot kick host player\n".to_vec())])
+                        } else {
+                            order_outcome(vec![OrderEffect::BanAuthorize { seat }])
+                        }
+                    }
+                }
+            }
+            b"map" | b"devmap" | b"spmap" | b"spdevmap" => {
+                if line.count() < 2 {
+                    return order_outcome(Vec::new());
+                }
+                let map = line.arg(1);
+                if !orders.map_present {
+                    let mut text = b"Can't find map ".to_vec();
+                    text.extend_from_slice(&map_file_name(map));
+                    text.push(b'\n');
+                    return order_outcome(vec![order_print(text)]);
+                }
+                order_outcome(vec![OrderEffect::Spawn {
+                    map: saved_map_name(map),
+                    order: orders::map_order(name, orders.gametype),
+                }])
+            }
+            b"map_restart" => {
+                let ask = RestartAsk {
+                    same_frame: orders.same_frame,
+                    running: facts.running,
+                    pending: self.clocks.restart_at != 0,
+                    delay: (line.count() > 1).then(|| line.arg(1)),
+                    warmup: orders.warmup,
+                    changed: orders.changed,
+                    time: self.clocks.map_time,
+                };
+                match orders::map_restart(ask) {
+                    Restart::Ignored => order_outcome(Vec::new()),
+                    Restart::NotRunning => orders_not_running(),
+                    Restart::After(at) => {
+                        self.clocks.restart_at = at;
+                        order_outcome(vec![OrderEffect::WarmupConfigstring(at)])
+                    }
+                    Restart::Respawn => order_outcome(vec![
+                        order_print(b"variable change -- restarting.\n".to_vec()),
+                        OrderEffect::Spawn {
+                            map: saved_map_name(facts.map_name),
+                            // `SV_SpawnServer(mapname, qfalse)`
+                            // with no cvar writes around it; the
+                            // order says exactly that (no
+                            // gametype, no warmup/seat latch, no
+                            // bot kick). `cheats: false` is the
+                            // one field C does not write here:
+                            // M3.10's spawn sequence must not
+                            // write `sv_cheats` for a respawn.
+                            order: MapOrder {
+                                single_player: false,
+                                cheats: false,
+                                kick_bots: false,
+                                gametype: None,
+                            },
+                        },
+                    ]),
+                    Restart::InPlace => order_outcome(vec![OrderEffect::RestartInPlace {
+                        delay: orders::restart_delay(ask.delay),
+                    }]),
+                }
+            }
+            _ => unreachable!("the table above is the match"),
+        }
+    }
+
+    /// Occupied seats under the limit as the kick decision
+    /// asks: name and link (loopback peer is the host, bot
+    /// occupant is a bot), `None` for a free seat.
+    fn kick_seats(&self, seat_limit: usize) -> Vec<Option<kicks::Seat<'_>>> {
+        let scan = self.scan(seat_limit);
+        self.seats()[..scan]
+            .iter()
+            .map(|seat| {
+                (seat.state != SeatState::Free).then(|| {
+                    let link = match seat.occupant {
+                        SeatOccupant::Bot => Link::Bot,
+                        SeatOccupant::Client(peer) if peer.kind == peer_kind::LOOPBACK => {
+                            Link::Host
+                        }
+                        _ => Link::Other,
+                    };
+                    (&seat.name[..], link)
+                })
+            })
+            .collect()
+    }
+
+    /// The kick decision over the live seats.
+    fn kicked(&self, what: Kick<'_>, seat_limit: usize) -> kicks::Kicked {
+        kicks::kick(what, &self.kick_seats(seat_limit))
+    }
+
+    /// A kick decision as effects in C's order: the
+    /// unknown-player line (inside the lookup, before any
+    /// sweep drops), the host refusal, then the drops,
+    /// lowest seat first, each carrying `was kicked`.
+    fn kicked_effects(
+        &self,
+        what: Kick<'_>,
+        handle: Option<&[u8]>,
+        seat_limit: usize,
+    ) -> Vec<OrderEffect> {
+        let kicked = self.kicked(what, seat_limit);
+        let mut effects = Vec::new();
+        if kicked.unknown {
+            let mut text = b"Player ".to_vec();
+            text.extend_from_slice(handle.unwrap_or_default());
+            text.extend_from_slice(b" is not on the server\n");
+            effects.push(order_print(text));
+        }
+        if kicked.host {
+            effects.push(order_print(b"Cannot kick host player\n".to_vec()));
+        }
+        for seat in kicked.drop {
+            effects.push(OrderEffect::Drop {
+                seat,
+                reason: b"was kicked".to_vec(),
+            });
+        }
+        effects
     }
 }
 
@@ -966,8 +1190,7 @@ mod tests {
         assert!(server.operator_command(&tokens(b"STATUS"), &f).is_some());
     }
 
-    // M3.9b acceptance tests: ignored until the fill, the
-    // assertions are the shape. Five seats: host loopback,
+    // M3.9b acceptance tests. Five seats: host loopback,
     // human, bot, free, and a human actually named "all".
     fn room() -> Server {
         let mut server = Server::new();
@@ -1040,7 +1263,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9b fill"]
     fn kick_by_handle_and_sweep_words() {
         let mut server = room();
         // A player named "all" is dropped alone; the
@@ -1080,7 +1302,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9b fill"]
     fn kickall_and_kickbots_sweep() {
         let mut server = room();
         let outcome = orders(&mut server, b"kickall");
@@ -1111,7 +1332,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9b fill"]
     fn kicknum_drops_or_refuses() {
         let mut server = room();
         let outcome = orders(&mut server, b"kicknum 1");
@@ -1141,7 +1361,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9b fill"]
     fn ban_names_a_seat_and_drops_nobody() {
         let mut server = room();
         let outcome = orders(&mut server, b"banUser Ann");
@@ -1175,7 +1394,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9b fill"]
     fn map_orders_spawn_or_refuse() {
         let mut server = room();
         // No argument is silent, running or not.
@@ -1234,7 +1452,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9b fill"]
     fn map_restart_decides() {
         let mut server = room();
         server.clocks_mut().map_time = 10_000;
@@ -1294,7 +1511,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "M3.9b fill"]
     fn order_names_are_not_the_m39a_entry() {
         let mut server = room();
         let f = facts(&[], &[]);

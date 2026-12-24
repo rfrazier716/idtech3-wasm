@@ -3955,3 +3955,70 @@ review-triggers `--range 9b826c7` nothing flagged;
 sanity full clean, 10 of 10; seams 56.
 
 **Next:** M3.9b fill, then the five `[gate]` re-roots.
+
+## M3.9b fill: operator commands II
+
+Base `c338927` verified clean. Domain
+`Server::operator_orders` filled over the untouched
+`kicks`/`orders` decisions: kick handle/sweeps (unknown
+line before sweep drops, host refusal, `was kicked`
+drops lowest first), kicknum/clientkick (usage names
+the typed word), banUser/banClient (lookup, host
+refusal, `BanAuthorize` effect, nobody dropped), map
+family (silent with no argument, miss print of the
+composed `maps/<name>.bsp` cut to 63 bytes, spawn
+request with the typed word's order), map_restart
+(schedule sets `clocks.restart_at` plus the warmup
+configstring effect, changed respawns the current map,
+otherwise in-place with the delay). `map_file_name`
+filled. Host: `operator_orders` builds `OrderFacts`
+from `g_gametype`/`g_doWarmup` (the scaffold doc said
+`sv_gametype`; that is the C variable, the cvar is
+`g_gametype`, sv_init.c:757) and the level file's
+existence through `fs_open_read` of `map_file_name`,
+closed at once; `perform_orders` prints, drops through
+`drop_client` with the zombie `lastPacketTime` stamp
+after each drop, stops the walk at `Spawn`/
+`RestartInPlace` as `EngineRequest::{Spawn,MapRestart}`,
+and posts `CS_WARMUP` through the bulletin with the
+tell. All 9 acceptance tests un-ignored (7 domain, 2
+host).
+
+**BanAuthorize resolution (arbiter ruling applied).**
+Resolution is the binder's, handed in as facts, no new
+crossing: `OperatorHostFacts` gains
+`authorize: AuthorizeAddress`
+(`Cached`/`Resolved`/`ResolveFailed`/`Bad`, the
+`ask_authority` precedent), and `ban_authorize` prints
+the resolving/resolved/couldn't-resolve lines and sends
+`banUser a.b.c.d` out of band to the authorize peer at
+`PORT_AUTHORIZE` with the seat's IPv4 bytes, then the
+banned line, in C's order; `Bad` is silent. Private
+host signatures (`perform_orders`, `ban_authorize`)
+gained the facts parameter; the scaffold's public
+shapes are unchanged apart from the facts field.
+
+**Flagged for M3.10.** The map_restart respawn rides
+`OrderEffect::Spawn` with an all-false order (no
+gametype, no latch, no bot kick), but C writes no
+`sv_cheats` around a respawn spawn where a plain `map`
+writes `sv_cheats 0` after it; the effect shape cannot
+tell the two apart, so M3.10's spawn sequence must not
+write `sv_cheats` for a respawn and needs a
+distinguishing fact then. Recorded in the domain code
+at the respawn arm.
+
+**Check (B0):** `cargo test` 616 passed, 0 failed, 2
+ignored (was 607/11; the 9 M3.9b tests un-ignored);
+clippy server+runtime `--all-targets` clean; fmt clean;
+guardrails source ok (323 seams, 56 at 7.1);
+review-triggers `--range c338927` 2 findings, both
+explained: `kick_seats` deliberately names the C
+composition it replaces (`SV_KickSeats`), and
+`ban_authorize`'s `console: &mut Vec<Line>` is the
+host's console collection every entry appends to;
+sanity full clean; seams 56. No product, C, binder or
+gate edits.
+
+**Next:** the five M3.9b `[gate]` re-roots, each its
+own commit.
