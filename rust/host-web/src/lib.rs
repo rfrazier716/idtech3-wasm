@@ -89,7 +89,7 @@ impl Transport for CallbackTransport {
                     return SendOutcome::UnknownEndpoint;
                 }
             }
-            Destination::Broadcast if !self.capabilities.broadcast => {
+            Destination::Broadcast { .. } if !self.capabilities.broadcast => {
                 return SendOutcome::Unsupported(Capability::Broadcast);
             }
             Destination::Multicast if !self.capabilities.multicast => {
@@ -185,7 +185,7 @@ mod tests {
             SendOutcome::UnknownEndpoint
         );
         assert_eq!(
-            transport.send(Destination::Broadcast, b"x"),
+            transport.send(Destination::Broadcast { port: 27960 }, b"x"),
             SendOutcome::Unsupported(Capability::Broadcast)
         );
     }
@@ -209,7 +209,7 @@ mod tests {
             SendOutcome::TooLarge { max_datagram: 1400 }
         );
         assert_eq!(
-            transport.send(Destination::Broadcast, &[0; 1401]),
+            transport.send(Destination::Broadcast { port: 27960 }, &[0; 1401]),
             SendOutcome::TooLarge { max_datagram: 1400 }
         );
         assert_eq!(

@@ -27,6 +27,9 @@ pub struct UdpTransport {
     capabilities: Capabilities,
     endpoints: HashMap<EndpointId, EndpointFacts>,
     addresses: HashMap<EndpointId, SocketAddr>,
+    multicast_endpoint: Option<EndpointId>,
+    master_server: Option<EndpointId>,
+    authorize_server: Option<EndpointId>,
     next_id: u64,
 }
 
@@ -36,11 +39,17 @@ impl UdpTransport {
     pub fn bind(bind: &str, capabilities: Capabilities) -> std::io::Result<Self> {
         let socket = UdpSocket::bind(bind)?;
         socket.set_nonblocking(true)?;
+        if capabilities.broadcast && socket.local_addr()?.is_ipv4() {
+            socket.set_broadcast(true)?;
+        }
         Ok(Self {
             socket,
             capabilities,
             endpoints: HashMap::new(),
             addresses: HashMap::new(),
+            multicast_endpoint: None,
+            master_server: None,
+            authorize_server: None,
             next_id: 1,
         })
     }
@@ -48,6 +57,57 @@ impl UdpTransport {
     /// The bound local socket address, for tests and operator display.
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.socket.local_addr()
+    }
+
+    /// Configures the multicast service destination. Configuration
+    /// alone does not grant the capability when the supplied
+    /// `Capabilities::multicast` flag is false.
+    pub fn set_multicast_endpoint(&mut self, text: &[u8]) -> Result<EndpointFacts, ResolveError> {
+        let facts = self.resolve(text)?;
+        self.multicast_endpoint = Some(facts.id);
+        Ok(facts)
+    }
+
+    /// Configures the master-server service destination. Configuration
+    /// alone does not grant the capability when the supplied
+    /// `Capabilities::master_server` flag is false.
+    pub fn set_master_server(&mut self, text: &[u8]) -> Result<EndpointFacts, ResolveError> {
+        let facts = self.resolve(text)?;
+        self.master_server = Some(facts.id);
+        Ok(facts)
+    }
+
+    /// Configures the authorize-server service destination.
+    /// Configuration alone does not grant the capability when the
+    /// supplied `Capabilities::authorize_server` flag is false.
+    pub fn set_authorize_server(&mut self, text: &[u8]) -> Result<EndpointFacts, ResolveError> {
+        let facts = self.resolve(text)?;
+        self.authorize_server = Some(facts.id);
+        Ok(facts)
+    }
+
+    /// Effective capabilities: supplied flags narrowed to what this
+    /// socket can actually exercise. Broadcast needs an IPv4 socket;
+    /// multicast, master, and authorize need a configured endpoint.
+    fn effective_capabilities(&self) -> Capabilities {
+        let broadcast = self.capabilities.broadcast
+            && self
+                .socket
+                .local_addr()
+                .map(|addr| addr.is_ipv4())
+                .unwrap_or(false);
+        Capabilities {
+            broadcast,
+            discovery: self.capabilities.discovery && broadcast,
+            multicast: self.capabilities.multicast && self.multicast_endpoint.is_some(),
+            master_server: self.capabilities.master_server && self.master_server.is_some(),
+            authorize_server: self.capabilities.authorize_server && self.authorize_server.is_some(),
+            ..self.capabilities
+        }
+    }
+
+    fn service_addr(&self, endpoint: Option<EndpointId>) -> Option<SocketAddr> {
+        endpoint.and_then(|id| self.addresses.get(&id).copied())
     }
 
     /// Returns the stable endpoint for a socket address, minting one on
@@ -140,7 +200,7 @@ fn adapter_error(error: &std::io::Error) -> AdapterError {
 
 impl Transport for UdpTransport {
     fn capabilities(&self) -> Capabilities {
-        self.capabilities
+        self.effective_capabilities()
     }
 
     fn endpoint_facts(&self, id: EndpointId) -> Option<EndpointFacts> {
@@ -163,26 +223,44 @@ impl Transport for UdpTransport {
                 max_datagram: self.capabilities.max_datagram,
             };
         }
+        let effective = self.effective_capabilities();
         let addr = match to {
             Destination::Endpoint(id) => match self.addresses.get(&id) {
                 Some(addr) => *addr,
                 None => return SendOutcome::UnknownEndpoint,
             },
-            // The scaffold destination carries no broadcast group, master,
-            // or authorize address, so this adapter cannot reach them
-            // honestly yet. Report unsupported rather than invent a
-            // target; capability flags alone do not create an address.
-            Destination::Broadcast => {
-                return SendOutcome::Unsupported(Capability::Broadcast);
+            Destination::Broadcast { port } => {
+                if !effective.broadcast {
+                    return SendOutcome::Unsupported(Capability::Broadcast);
+                }
+                SocketAddr::from(([255, 255, 255, 255], port))
             }
             Destination::Multicast => {
-                return SendOutcome::Unsupported(Capability::Multicast);
+                if !effective.multicast {
+                    return SendOutcome::Unsupported(Capability::Multicast);
+                }
+                match self.service_addr(self.multicast_endpoint) {
+                    Some(addr) => addr,
+                    None => return SendOutcome::Unsupported(Capability::Multicast),
+                }
             }
             Destination::MasterServer => {
-                return SendOutcome::Unsupported(Capability::MasterServer);
+                if !effective.master_server {
+                    return SendOutcome::Unsupported(Capability::MasterServer);
+                }
+                match self.service_addr(self.master_server) {
+                    Some(addr) => addr,
+                    None => return SendOutcome::Unsupported(Capability::MasterServer),
+                }
             }
             Destination::AuthorizeServer => {
-                return SendOutcome::Unsupported(Capability::AuthorizeServer);
+                if !effective.authorize_server {
+                    return SendOutcome::Unsupported(Capability::AuthorizeServer);
+                }
+                match self.service_addr(self.authorize_server) {
+                    Some(addr) => addr,
+                    None => return SendOutcome::Unsupported(Capability::AuthorizeServer),
+                }
             }
         };
         match self.socket.send_to(bytes, addr) {
@@ -227,6 +305,17 @@ mod tests {
             master_server: false,
             authorize_server: false,
             resolve: true,
+        }
+    }
+
+    fn all_capabilities() -> Capabilities {
+        Capabilities {
+            broadcast: true,
+            multicast: true,
+            discovery: true,
+            master_server: true,
+            authorize_server: true,
+            ..capabilities()
         }
     }
 
@@ -304,31 +393,117 @@ mod tests {
     }
 
     #[test]
-    fn udp_refusal_ordering_and_unreachable_destinations() {
-        let mut transport = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind");
+    fn udp_refusal_ordering_and_unconfigured_services() {
+        let mut transport = UdpTransport::bind("127.0.0.1:0", all_capabilities()).expect("bind");
         // TooLarge wins over unknown endpoint and unsupported destination.
         assert_eq!(
             transport.send(Destination::Endpoint(EndpointId(99)), &[0; 1401]),
             SendOutcome::TooLarge { max_datagram: 1400 }
         );
         assert_eq!(
-            transport.send(Destination::Broadcast, &[0; 1401]),
+            transport.send(Destination::Broadcast { port: 27960 }, &[0; 1401]),
             SendOutcome::TooLarge { max_datagram: 1400 }
         );
-        // No scaffold destination carries a broadcast group, master, or
-        // authorize address, so these are unsupported even though the
-        // scaffold capabilities claim broadcast/discovery. Never fake it.
-        assert_eq!(
-            transport.send(Destination::Broadcast, b"x"),
-            SendOutcome::Unsupported(Capability::Broadcast)
-        );
+        // Supplied flags alone do not create a service address:
+        // unconfigured multicast/master/authorize are unsupported and
+        // the effective capabilities say so.
+        let effective = transport.capabilities();
+        assert!(effective.broadcast);
+        assert!(effective.discovery);
+        assert!(!effective.multicast);
+        assert!(!effective.master_server);
+        assert!(!effective.authorize_server);
         assert_eq!(
             transport.send(Destination::Multicast, b"x"),
             SendOutcome::Unsupported(Capability::Multicast)
         );
         assert_eq!(
+            transport.send(Destination::MasterServer, b"x"),
+            SendOutcome::Unsupported(Capability::MasterServer)
+        );
+        assert_eq!(
             transport.send(Destination::AuthorizeServer, b"x"),
             SendOutcome::Unsupported(Capability::AuthorizeServer)
+        );
+    }
+
+    #[test]
+    fn udp_capabilities_are_honest_before_and_after_service_configuration() {
+        let mut transport = UdpTransport::bind("127.0.0.1:0", all_capabilities()).expect("bind");
+        let before = transport.capabilities();
+        assert!(before.broadcast && before.discovery);
+        assert!(!before.multicast && !before.master_server && !before.authorize_server);
+
+        transport
+            .set_multicast_endpoint(b"127.0.0.1:27961")
+            .expect("configure multicast");
+        transport
+            .set_master_server(b"127.0.0.1:27962")
+            .expect("configure master");
+        transport
+            .set_authorize_server(b"127.0.0.1:27963")
+            .expect("configure authorize");
+        let after = transport.capabilities();
+        assert!(after.multicast && after.master_server && after.authorize_server);
+
+        // Configuration does not grant a capability the supplied flags
+        // withheld.
+        let mut withheld = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind");
+        withheld
+            .set_master_server(b"127.0.0.1:27962")
+            .expect("configure withheld master");
+        assert!(!withheld.capabilities().master_server);
+        assert_eq!(
+            withheld.send(Destination::MasterServer, b"x"),
+            SendOutcome::Unsupported(Capability::MasterServer)
+        );
+
+        // Broadcast is an IPv4 capability; an IPv6 socket must not
+        // claim it or discovery.
+        if let Ok(v6) = UdpTransport::bind("[::1]:0", all_capabilities()) {
+            assert!(!v6.capabilities().broadcast);
+            assert!(!v6.capabilities().discovery);
+        }
+    }
+
+    #[test]
+    fn udp_configured_service_destinations_send_to_configured_endpoint() {
+        if !udp_send_permitted() {
+            return;
+        }
+        let mut sender =
+            UdpTransport::bind("127.0.0.1:0", all_capabilities()).expect("bind sender");
+        let mut receiver =
+            UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind receiver");
+        let receiver_addr = receiver.local_addr().expect("receiver addr").to_string();
+        sender
+            .set_multicast_endpoint(receiver_addr.as_bytes())
+            .expect("configure multicast");
+        sender
+            .set_master_server(receiver_addr.as_bytes())
+            .expect("configure master");
+        sender
+            .set_authorize_server(receiver_addr.as_bytes())
+            .expect("configure authorize");
+        for (destination, payload) in [
+            (Destination::Multicast, &b"multicast"[..]),
+            (Destination::MasterServer, &b"master"[..]),
+            (Destination::AuthorizeServer, &b"authorize"[..]),
+        ] {
+            assert_eq!(sender.send(destination, payload), SendOutcome::Sent);
+            assert_eq!(recv_wait(&mut receiver).bytes, payload);
+        }
+    }
+
+    #[test]
+    fn udp_broadcast_send_is_sent_where_permitted() {
+        if !udp_send_permitted() {
+            return;
+        }
+        let mut transport = UdpTransport::bind("127.0.0.1:0", all_capabilities()).expect("bind");
+        assert_eq!(
+            transport.send(Destination::Broadcast { port: 27960 }, b"anyone"),
+            SendOutcome::Sent
         );
     }
 

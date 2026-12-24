@@ -92,12 +92,14 @@ impl Capabilities {
     }
 }
 
-/// Where one datagram goes. Master and authorize destinations are
-/// adapter-resolved services, not engine-parsed addresses.
+/// Where one datagram goes. Broadcast carries the engine-chosen port;
+/// the broadcast address remains adapter-owned. Multicast, master, and
+/// authorize destinations are adapter-configured services, not
+/// engine-parsed addresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Destination {
     Endpoint(EndpointId),
-    Broadcast,
+    Broadcast { port: u16 },
     Multicast,
     MasterServer,
     AuthorizeServer,
@@ -225,7 +227,7 @@ impl Transport for InMemoryTransport {
                     return SendOutcome::UnknownEndpoint;
                 }
             }
-            Destination::Broadcast if !self.capabilities.broadcast => {
+            Destination::Broadcast { .. } if !self.capabilities.broadcast => {
                 return SendOutcome::Unsupported(Capability::Broadcast);
             }
             Destination::Multicast if !self.capabilities.multicast => {
@@ -327,7 +329,7 @@ mod tests {
             SendOutcome::UnknownEndpoint
         );
         assert_eq!(
-            transport.send(Destination::Broadcast, b"x"),
+            transport.send(Destination::Broadcast { port: 27960 }, b"x"),
             SendOutcome::Unsupported(Capability::Broadcast)
         );
         assert_eq!(
@@ -357,7 +359,7 @@ mod tests {
             SendOutcome::TooLarge { max_datagram: 1400 }
         );
         assert_eq!(
-            transport.send(Destination::Broadcast, &[0; 1401]),
+            transport.send(Destination::Broadcast { port: 27960 }, &[0; 1401]),
             SendOutcome::TooLarge { max_datagram: 1400 }
         );
         // Refused sends queue nothing: no truncation, no partial delivery.
@@ -378,7 +380,7 @@ mod tests {
         caps.master_server = true;
         let mut transport = InMemoryTransport::new(caps, alloc::vec![peer()]);
         assert_eq!(
-            transport.send(Destination::Broadcast, b"anyone"),
+            transport.send(Destination::Broadcast { port: 27960 }, b"anyone"),
             SendOutcome::Sent
         );
         assert_eq!(
@@ -395,7 +397,7 @@ mod tests {
         );
         assert_eq!(
             transport.take_sent(),
-            Some((Destination::Broadcast, b"anyone".to_vec()))
+            Some((Destination::Broadcast { port: 27960 }, b"anyone".to_vec()))
         );
         assert_eq!(
             transport.take_sent(),

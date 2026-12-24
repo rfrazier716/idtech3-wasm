@@ -193,3 +193,56 @@ Checks run:
 
 Next: M5.3 remote and N-client harness, after arbiter audit of M5.2
 and one UDP-loopback run in an environment that permits `sendto`.
+
+### M5.2 amendment: honest UDP service capabilities (2026-12-24)
+
+Arbiter audit of `5a710c7` found one contract defect before M5.2
+acceptance: UDP broadcast/multicast/master/authorize reported
+`Unsupported` even when capability flags claimed them, because
+`Destination` carried no broadcast port and the adapter had no
+configured service endpoints. Capability facts must be honest; flags
+alone do not create an address, and success must not be faked.
+Crossing delta: none, 310 seams / 97 retired unchanged.
+
+- Contract: `Destination::Broadcast` is now
+  `Destination::Broadcast { port: u16 }`. The port is the
+  engine-chosen protocol fact; the broadcast address remains
+  adapter-owned. In-memory and callback adapters/tests updated.
+- `UdpTransport` gains `set_multicast_endpoint`, `set_master_server`,
+  and `set_authorize_server`, each resolving/interning the endpoint
+  and storing it as that service destination. Configuration alone
+  does not grant a capability the supplied flags withheld.
+- `UdpTransport::capabilities()` returns effective capabilities:
+  broadcast only for a supplied flag on an IPv4 socket, discovery
+  only with effective broadcast, and multicast/master/authorize only
+  when supplied and configured. Bind enables `SO_BROADCAST` for a
+  supplied broadcast flag on IPv4.
+- UDP send: `TooLarge` first; broadcast goes to
+  `255.255.255.255:port`; configured service destinations send to
+  their configured endpoint; unconfigured or withheld services report
+  `Unsupported` for that capability.
+- Tests added/updated: honest capabilities before and after service
+  configuration, configuration not granting withheld capability,
+  IPv6 socket not claiming broadcast/discovery, unconfigured services
+  unsupported despite supplied flags, configured
+  multicast/master/authorize sending to the configured loopback
+  endpoint, and broadcast `Sent` where UDP sending is permitted.
+
+Checks run locally:
+
+- `cargo fmt --manifest-path rust/Cargo.toml --all --check`: pass.
+- `cargo test -p idt3-netcode -p idt3-runtime -p idt3-host-native
+  -p idt3-host-web`: pass. netcode 25, host-native 10, host-web 6,
+  runtime 45+26, one pre-existing ignored M3.12 transcript test.
+  UDP loopback legs skipped locally under the EPERM probe; this VM
+  refuses UDP `sendto`, so those legs did not execute here.
+- `cargo clippy -p idt3-netcode -p idt3-runtime -p idt3-host-native
+  -p idt3-host-web --all-targets -- -D warnings`: pass.
+- `python3 tools/check-rust-guardrails.py source`: pass, 310 seams,
+  97 retired.
+- Full `./tools/sanity.py`: clean.
+- `git diff --check`: pass.
+
+Next: run `idt3-host-native` tests on the GCP host where UDP
+`sendto` is permitted, record that result, then arbiter audit of
+M5.2 before M5.3.
