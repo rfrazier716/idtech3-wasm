@@ -5267,3 +5267,94 @@ milestone audit, merge, the size-budget decision, and the
 10 unlinked seams' retire-or-relink by 2027-06-30.
 
 **Next:** milestone audit, then merge.
+
+### M3 milestone audit (2026-12-24, independent auditor)
+
+Verdict: **pass with punch list**. The auditor did not build
+M3. Base audited: `654a549`, tree clean. Merge readiness:
+ready, subject to Ryan size-budget decision (punch 1); no
+behavioral blocker found. M4 not started by the auditor.
+
+Spot-verified against code and commits, not taken from the
+entries: `removed_by = "7.1 Server host"` count is 0 in
+binder/seams.toml (310 seams total, 97 retired, nine sv_*.c
+whole-file retired); `IDT3_RUST_SERVER` appears nowhere
+outside docs; the flip added exactly 42 crossings in
+`bb89636` plus the transcript observer seam in `08637a6`;
+goldens.lock and harness/corpus have no commits since M3.1
+began, and harness/, loop/, goldens.lock are byte-identical
+from `972af1b` and from `08637a6` to HEAD, so no golden was
+loosened and the M3.12/M3.13 harness audit claims hold,
+including spoil-goal calling the same SpoilGoal function in
+C order (sv_harness.c:358). The ten re-rooted checks carry
+crates idt3-server, expires 2027-01-22, stand-ins, and fault
+counts at or above their pre-root counts in their READMEs
+(8/10/10/11/10/10/8/8/10/10) with volumes preserved. Linker
+map build/ioquake3.map has zero objects from the nine
+retired files and only the nine sv_rust.c SV_* wrappers.
+Two ignored tests remain, the transcript fixture and the
+snapshot entity set, with sharpened blockers; the corpus
+compared their summaries and entity channel in M3.12.
+
+Auditor-run checks, every invocation under timeout: cargo
+test 629 passed, 0 failed, 2 ignored; clippy idt3-server +
+idt3-runtime --all-targets clean; binder clippy release
+wasm32-unknown-emscripten clean apart from the two
+pre-existing warnings; fmt --check clean in rust/ and
+binder/; guardrails source ok (310 seams, 97 retired);
+guardrails artifact fails on size only (below), seams
+declared 189/121, retired gone, host imports 445; sanity
+full clean 10 of 10; smoke menu pass (62,461 bytes,
+non-black 0.039) and --map aggressor --wait-frames 1200
+pass (95,355, 0.821); bot-match --negative-test PASS with
+no determinism carve-out (same seed twice identical,
+16,471 lines, golden same, goal noticed tick 441, entity
+400, usercmd 401, packet 401). Corpus was not re-run by
+the auditor: no discrepancy was found that required it, and
+the M3.13 entry records the full run (S1-S6 pass, S7 only
+portal-far, S8 only virtual-clock) on this tree.
+
+Punch list, severity order:
+
+1. Size budget, Ryan decision. Wasm 2,852,191 against the
+   2,750,000 budget in rust/guardrails.toml, 102,191 over;
+   artifact guardrails fail on this alone. Growth evidence:
+   pre-flip baseline 2,651,896, flag-off 2,658,091, flag-on
+   2,854,513, after deletion 2,852,191. Deletion recovered
+   only 2,322 bytes because the deleted binder modules were
+   already dead-stripped flag-on; the Rust host is simply
+   about 194k larger than the C server it replaced. Fat LTO
+   and one codegen unit are already set; opt-level is the
+   default. Options: raise the budget (about 2,900,000)
+   with the Phase 9 size-discipline note already in
+   guardrails.toml, which matches the 2026-12-23 direction
+   that size does not bind this campaign; or hold merge for
+   a shrink pass (opt-level experiment first), against that
+   direction; or merge with a knowingly failing artifact
+   guardrail, not recommended. Auditor recommendation:
+   raise, recorded as Ryan call, discipline returns Phase 9.
+2. Plan 2.5 asks a written cannot-raise note in each engine
+   service seams entry. The 43 crossing entries carry one
+   block comment pointing at architecture.md instead of
+   per-entry notes. Docs-only fix; the preconditions
+   themselves are in the architecture Server host section.
+3. Carried divergences not exercised by the corpus remain
+   recorded, honestly labeled not confirmed harmless:
+   client-redirect output to console instead of seat, packet
+   external pak counts 0/NULL, heartbeat line cannot name
+   the master, send_queued dropped download lines and rate
+   corrections, Engine::fs_read cannot report a negative
+   count, predict fault without the loopback check. Carry
+   to M4/7.2 with scenarios, or accept explicitly.
+4. Expiries: re-rooted checks expire 2027-01-22 and 10
+   unlinked seams expire 2027-06-30. M4 must renew, retire,
+   or relink before those dates or guardrails start failing
+   on schedule, not on merit.
+5. docs/campaign-state.md has stale lines (base pointer
+   still says M3.7 fill; tabled-direction bullet still says
+   M3.12 does not start until Ryan approves). Refresh at M4.
+6. Binder clippy two pre-existing warnings (stats
+   SEAM_COUNT, collapsible-if) remain; fix or allow with
+   reason at M4.
+
+**Next:** Ryan size-budget decision, then merge, then M4.
