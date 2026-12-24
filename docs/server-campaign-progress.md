@@ -4057,3 +4057,26 @@ argument `99999999999` wraps to 1215752191 under both
 the host libc and the domain. Seams 56.
 
 **Next:** bannum gate re-root.
+
+## M3.9b gate: bannum re-rooted crates-native
+
+`bannum` re-rooted per the scaffold fault table:
+reference extraction untouched (kick region plus
+`SV_Ban_f`/`SV_BanNum_f`, `IDT3_C_KICKS` picks the
+reference), `faults.c`/`stub.c` deleted, `drive.rs`
+asks `operator_orders` and performs `BanAuthorize`
+from the stream's authorize state as the host performs
+it from binder-resolved facts, `crates:
+["idt3-server"]`, expires 2027-01-22. Faults 6 -> 8,
+volume 4000 main / 1000 faults unchanged. The one
+authorized harness correction landed here: the
+driver's `AUTHORIZE_SERVER_NAME` now carries the
+product's `authorize.quake3arena.com` (was
+`auth.example`), reference resolving/resolved lines
+moving with it, extraction untouched. Result: 9478
+lines (691 bans sent, 0 seats dropped, 156 host
+refusals, 1751 bad numbers or usage), 0 differences;
+empty-outcome stand-in caught; faults 8/8 caught;
+PASS. Seams 56.
+
+**Next:** map-orders gate re-root.

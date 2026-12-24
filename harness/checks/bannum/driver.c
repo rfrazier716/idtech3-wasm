@@ -1,11 +1,11 @@
 /*
- * Ban by seat (SV_Ban_f, SV_BanNum_f)
- * (SV_KickNum_f). Built once around the reference body (IDT3_C_KICKS in sv_ccmds.c) and once
- * around the product's, which asks rust/server through idt3_rs_sv_kick kind 3. check.py extracts
- * the kick bodies and SV_KickNum_f; IDT3_C_KICKS picks which half compiles. The console and the
- * clients dropped, in order, and the zombie stamps have to be equal.
+ * Ban by seat (SV_Ban_f, SV_BanNum_f). Built around the reference bodies (IDT3_C_KICKS in
+ * sv_ccmds.c, extracted by check.py; IMPL names the file). Generates the rooms and arguments,
+ * runs them through the reference, prints the console (including the packets sent), and writes
+ * the stream the Rust arm (drive.rs, server::Server::operator_orders) reads. Both arms print
+ * the same text.
  *
- * usage: driver FAULT CASES
+ * usage: driver STREAM CASES
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +20,7 @@ typedef enum { qfalse, qtrue } qboolean;
 typedef enum { NA_BOT, NA_BAD, NA_LOOPBACK, NA_BROADCAST, NA_IP, NA_IP6 } netadrtype_t;
 typedef struct { netadrtype_t type; unsigned char ip[4]; unsigned short port; } netadr_t;
 #define NS_SERVER 1
-#define AUTHORIZE_SERVER_NAME "auth.example"
+#define AUTHORIZE_SERVER_NAME "authorize.quake3arena.com"
 #define PORT_AUTHORIZE 27952
 static int BigShort( int v ) { return v; }
 typedef struct { netadr_t remoteAddress; } netchan_t;
@@ -31,7 +31,6 @@ static struct { client_t *clients; int time; netadr_t authorizeAddress; } svs = 
 static struct { int integer; } running, maxclients,
 	*com_sv_running = &running, *sv_maxclients = &maxclients;
 
-int hostFault;
 static char log_[262144];
 static int argc_;
 static char argv1[64];
@@ -187,11 +186,23 @@ static unsigned next32( void ) {
 }
 static int chance( int percent ) { return (int)( next32() % 100 ) < percent; }
 
+static void write_hex( FILE *stream, const char *text ) {
+	const unsigned char *p = (const unsigned char *)text;
+	if ( !*p ) {
+		fprintf( stream, " -" );
+		return;
+	}
+	fprintf( stream, " " );
+	for ( ; *p; p++ ) fprintf( stream, "%02x", *p );
+}
+
 int main( int argc, char **argv ) {
 	static const char *odd[] = { "", "-1", "x", "1x", " 1", "007", "99999999999", "+2", "0" };
 	int cases, c, i, byName;
+	FILE *stream;
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
+	stream = fopen( argv[1], "w" );
+	if ( !stream ) return 1;
 	cases = argc > 2 ? atoi( argv[2] ) : 2000;
 	for ( c = 0; c < cases; c++ ) {
 		running.integer = !chance( 5 );
@@ -215,12 +226,19 @@ int main( int argc, char **argv ) {
 		} else {
 			strcpy( argv1, odd[next32() % 9] );
 		}
+		fprintf( stream, "case %d %d %d %s %d %d", running.integer, maxclients.integer, argc_, argv0,
+			(int)svs.authorizeAddress.type, svs.authorizeAddress.ip[0] );
+		write_hex( stream, argv1 );
+		fprintf( stream, "\n" );
+		for ( i = 0; i < MAX_CLIENTS; i++ )
+			fprintf( stream, "seat %d %d\n", clients[i].state, (int)clients[i].netchan.remoteAddress.type );
 		log_[0] = 0;
 		if ( byName ) SV_Ban_f(); else SV_BanNum_f();
 		for ( i = 0; i < MAX_CLIENTS; i++ ) if ( clients[i].lastPacketTime ) Com_Printf( "zombie %d %d\n", i, clients[i].lastPacketTime );
 		svs.time += 50;
 		printf( "%d:\n%s", c, log_ );
 	}
+	fclose( stream );
 	printf( "done\n" );
 	return 0;
 }
