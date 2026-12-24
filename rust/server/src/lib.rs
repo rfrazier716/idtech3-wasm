@@ -122,7 +122,10 @@ pub use status::{
     visible_letters,
 };
 
-pub use operator::{OperatorEffect, OperatorFacts, OperatorOutcome, PlayerLookup};
+pub use operator::{
+    OperatorEffect, OperatorFacts, OperatorOutcome, OrderEffect, OrderFacts, OrderOutcome,
+    PlayerLookup, map_file_name,
+};
 
 pub use orders::{
     FREE_FOR_ALL, MapOrder, Restart, RestartAsk, SINGLE_PLAYER, map_order, map_restart,

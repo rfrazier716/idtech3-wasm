@@ -19,11 +19,14 @@ use server::lobby::{Act, Authorize, Clock, Connect, Facts as LobbyFacts, Line, S
 
 use server::{
     ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, FrameAction,
-    FrameEffect, FrameFacts, GameVerdict, IntakeFacts, ItemStep, MessageStep, MoveStep,
-    NextTransmit, OperatorEffect, OperatorFacts, Peer, PostStep, SeatEffect, SeatOccupant,
-    SeatState, Server, Sitter, SnapshotFacts, SnapshotFault, SnapshotWorld, TransmitStep, UcmdStep,
-    UserinfoFacts, UserinfoOutcome,
+    FrameEffect, FrameFacts, GameVerdict, IntakeFacts, ItemStep, MapOrder, MessageStep, MoveStep,
+    NextTransmit, OperatorEffect, OperatorFacts, OrderEffect, Peer, PostStep, SeatEffect,
+    SeatOccupant, SeatState, Server, Sitter, SnapshotFacts, SnapshotFault, SnapshotWorld,
+    TransmitStep, UcmdStep, UserinfoFacts, UserinfoOutcome,
 };
+
+#[allow(unused_imports)] // built by the fill's operator_orders (M3.9b)
+use server::OrderFacts;
 
 use crate::commands::Handler;
 use crate::console::Outcome as ConsoleOutcome;
@@ -188,19 +191,36 @@ pub enum EngineRequest {
     /// the top level, so it runs with no Rust frame live;
     /// M3.10 owns the sequence behind it.
     Shutdown(Vec<u8>),
+    /// `SV_SpawnServer(map, order.kick_bots)` with the
+    /// map order's cvar writes around it (M3.9b `map`
+    /// family and the `map_restart` respawn): raises on a
+    /// bad map and re-enters, so it runs with no Rust
+    /// frame live; M3.10 owns the sequence behind it.
+    Spawn { map: Vec<u8>, order: MapOrder },
+    /// The in-place `map_restart` sequence (M3.9b):
+    /// game restart, settle frames, seats reconnect and
+    /// re-enter, denied seats dropped naming `delay`.
+    /// M3.10 owns the sequence behind it.
+    MapRestart { delay: i32 },
     /// `Com_Error(ERR_DROP)` after Rust has unwound.
     RaiseDrop(String),
     /// `Com_Error(ERR_FATAL)` after Rust has unwound.
     RaiseFatal(String),
 }
 
-/// The operator commands this host registers (M3.9a), in
-/// `SV_AddOperatorCommands` order (sv_ccmds.c:2140) for the
-/// slice's names; the index is the `Handler::Operator`
-/// value. `say`/`tell`/`sayto` register only when
-/// dedicated, as C registers them (:2180). M3.9b appends
-/// its names; indexes already handed out never move.
-pub const OPERATOR_COMMANDS: [&[u8]; 10] = [
+/// The operator commands this host registers, in
+/// `SV_AddOperatorCommands` order (sv_ccmds.c:2142) within
+/// each slice; the index is the `Handler::Operator` value.
+/// `say`/`tell`/`sayto` register only when dedicated, as
+/// C registers them (:2180). M3.9b appended its names
+/// after M3.9a's (indexes already handed out never move),
+/// in C's relative order: `banUser`/`banClient` register
+/// only when not standalone (:2153), and the demo build
+/// has no `devmap`/`spmap`/`spdevmap` (:2171, a build
+/// fact the binder settles, not a runtime gate here).
+/// Indexes 10.. are [`server::Server::operator_orders`]'
+/// names; below that, `operator_command`'s.
+pub const OPERATOR_COMMANDS: [&[u8]; 22] = [
     b"heartbeat",
     b"status",
     b"serverinfo",
@@ -211,6 +231,18 @@ pub const OPERATOR_COMMANDS: [&[u8]; 10] = [
     b"say",
     b"tell",
     b"sayto",
+    b"kick",
+    b"banUser",
+    b"banClient",
+    b"kickbots",
+    b"kickall",
+    b"kicknum",
+    b"clientkick",
+    b"map_restart",
+    b"map",
+    b"devmap",
+    b"spmap",
+    b"spdevmap",
 ];
 
 /// Plain values one operator command needs that the host
@@ -228,6 +260,15 @@ pub struct OperatorHostFacts<'a> {
     /// Each seat's address, spelled by the caller
     /// (`NET_AdrToString`); past the end, empty.
     pub addresses: &'a [&'a [u8]],
+    /// `com_frameTime == sv.serverId` (M3.9b
+    /// `map_restart`): the frame clock and server id are
+    /// spawn state the host does not own until M3.10.
+    pub same_frame: bool,
+    /// `sv_maxclients->modified || sv_gametype->modified`
+    /// (M3.9b `map_restart`): cvar modified flags are the
+    /// caller's console fact until the binder shares one
+    /// console (M3.11).
+    pub changed: bool,
 }
 
 /// How one operator command settled at the host: the step
@@ -2120,17 +2161,22 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
     }
 
-    /// `SV_AddOperatorCommands` for this slice's names
-    /// (M3.9a): registers [`OPERATOR_COMMANDS`] on the
-    /// host's console as `Handler::Operator`, chat names
-    /// only when `dedicated`. Idempotent as C's static
-    /// guard is: a name already listed keeps its first
-    /// handler (the console warns, as `Cmd_AddCommand`
-    /// does). Completion functions (`sayto` player names)
-    /// stay outside Rust, as `Command::completion` is.
-    pub fn register_operator_commands(&mut self, dedicated: bool) {
+    /// `SV_AddOperatorCommands` for this host's names:
+    /// registers [`OPERATOR_COMMANDS`] on the host's
+    /// console as `Handler::Operator`, chat names only
+    /// when `dedicated` and `banUser`/`banClient` only
+    /// when not `standalone` (`com_standalone`, M3.9b).
+    /// Idempotent as C's static guard is: a name already
+    /// listed keeps its first handler (the console warns,
+    /// as `Cmd_AddCommand` does). Completion functions
+    /// (`sayto`/`map` names) stay outside Rust, as
+    /// `Command::completion` is.
+    pub fn register_operator_commands(&mut self, dedicated: bool, standalone: bool) {
         for (index, name) in OPERATOR_COMMANDS.iter().enumerate() {
-            if index >= 7 && !dedicated {
+            if (7..10).contains(&index) && !dedicated {
+                continue;
+            }
+            if (11..13).contains(&index) && standalone {
                 continue;
             }
             // A second registration is C's static guard: the
@@ -2198,6 +2244,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             serverinfo: &serverinfo,
             systeminfo: &systeminfo,
         };
+        if op >= 10 {
+            return self.operator_orders(op, facts, &domain_facts, console);
+        }
         let Some(outcome) = self
             .server
             .operator_command(&self.console.tokens, &domain_facts)
@@ -2229,6 +2278,68 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
         }
         Ok(OperatorHostOutcome { step, console })
+    }
+
+    /// Runs an M3.9b operator command (index 10.. in
+    /// [`OPERATOR_COMMANDS`]): builds [`OrderFacts`] from
+    /// the console cvars (`sv_gametype`, `g_doWarmup`),
+    /// `facts` (`same_frame`, `changed`) and, for the
+    /// `map` family, the level file's existence through
+    /// the engine (`fs_open_read` of
+    /// [`server::map_file_name`] over `Cmd_Argv(1)`, closed
+    /// at once; C's `FS_ReadFile(expanded, NULL)`), asks
+    /// [`server::Server::operator_orders`], and performs
+    /// its effects in order through
+    /// [`ServerHost::perform_orders`]. A name the domain
+    /// does not claim is a host bug, as in
+    /// [`ServerHost::operator_command`].
+    fn operator_orders(
+        &mut self,
+        _op: usize,
+        _facts: &OperatorHostFacts<'_>,
+        _domain_facts: &OperatorFacts<'_>,
+        _console: Vec<Line>,
+    ) -> Result<OperatorHostOutcome, Fault> {
+        todo!("M3.9b: kicks, bans by number, map orders, restart")
+    }
+
+    /// Performs [`OrderEffect`]s in C's order: prints
+    /// collected; drops through
+    /// [`ServerHost::drop_client`] with the zombie
+    /// `lastPacketTime` stamp after each; `BanAuthorize`
+    /// through [`ServerHost::ban_authorize`]; `Spawn` and
+    /// `RestartInPlace` stop the walk as
+    /// [`EngineRequest::Spawn`]/[`EngineRequest::MapRestart`]
+    /// (nothing after them is performed, as no Rust frame
+    /// is live while they run); `WarmupConfigstring`
+    /// posts `CS_WARMUP` through the domain bulletin.
+    #[allow(dead_code)] // called by the fill's operator_orders (M3.9b)
+    fn perform_orders(
+        &mut self,
+        _effects: Vec<OrderEffect>,
+        _console: &mut Vec<Line>,
+    ) -> Result<Step, Fault> {
+        todo!("M3.9b: kicks, bans by number, map orders, restart")
+    }
+
+    /// The authorize-server half of `banUser`/`banClient`
+    /// (sv_ccmds.c:837): if the authorize address is
+    /// unresolved and not bad, print
+    /// `Resolving authorize.quake3arena.com\n`, resolve
+    /// it (failure prints `Couldn't resolve address\n`
+    /// and stops), set the authorize port, and print
+    /// `authorize.quake3arena.com resolved to
+    /// a.b.c.d:27952\n`; then, unless the address is bad,
+    /// send `banUser a.b.c.d` out of band with the seat's
+    /// IPv4 bytes and print `<name> was banned from
+    /// coming back\n`. The authorize address is host
+    /// state (`svs.authorizeAddress`); how resolution
+    /// crosses to the engine (a new service is a new
+    /// crossing, counted at the flip) is the fill's to
+    /// settle with the arbiter.
+    #[allow(dead_code)] // called by the fill's operator_orders (M3.9b)
+    fn ban_authorize(&mut self, _seat: usize, _console: &mut Vec<Line>) -> Result<(), Fault> {
+        todo!("M3.9b: bans by number")
     }
 
     /// One console line end to end (cmd.c

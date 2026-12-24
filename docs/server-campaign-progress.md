@@ -3800,3 +3800,158 @@ preserved (4000/1000, 400/150 sequences, 4000/1000).
 
 **Next:** M3.9b scaffold (kicks, bans by number, map
 orders, restart).
+
+## M3.9b scaffold: operator commands II; gate fault tables
+
+Base `9b826c7` verified clean. Interface design only: no
+product, C, binder or gate edits; seams 56.
+
+**Signatures.** Domain (`rust/server/src/operator.rs`):
+`Server::operator_orders(&Tokens, &OperatorFacts,
+&OrderFacts) -> Option<OrderOutcome>` (body `todo!()`
+naming M3.9b), `OrderFacts` (gametype, warmup, changed,
+same_frame, map_present), `OrderEffect::{Print, Drop,
+BanAuthorize, Spawn, RestartInPlace, WarmupConfigstring}`,
+`map_file_name` (the `maps/<name>.bsp` composition, cut
+to 63 bytes). The decisions stay in `kicks.rs`/`orders.rs`
+untouched; this is command composition over live seats,
+the M3.9a shape. Host (`server_host/mod.rs`):
+`OPERATOR_COMMANDS` appended to 22 (indexes 10.. are the
+orders names, C relative order, handed-out indexes
+unmoved), `register_operator_commands(dedicated,
+standalone)` (chat dedicated-only, `banUser`/`banClient`
+not standalone), `EngineRequest::{Spawn, MapRestart}`,
+`OperatorHostFacts::{same_frame, changed}`, and
+`operator_orders`/`perform_orders`/`ban_authorize`
+signatures `todo!()` naming M3.9b. 7 ignored domain
+acceptance tests and 2 ignored host tests; the M3.9a
+`unknown_names_are_not_ours` test no longer lists
+`kick`/`map` (they are ours now, through the orders
+entry).
+
+**Why a second entry.** The re-rooted M3.9a gate drives
+construct `OperatorFacts` literally (status-table,
+console-chat) and match `OperatorEffect` exhaustively
+(console-chat), and §2.2 allows gate edits only for
+checks named in the slice. Widening either type would
+break those drives from a slice that may not edit them,
+so M3.9b carries its own facts/effects/entry and the
+host dispatches by registration index. Flagged for the
+arbiter: the alternative is approving mechanical drive
+updates (wildcard arms, `..` facts) in the fill, which
+§2.2 as written does not allow.
+
+**C facts pinned in the module docs.** `map` never
+checks running; `kickall`/`kickbots` ignore extra words;
+`kicknum` usage names the typed word with case;
+`banUser`/`banClient` drop nobody and touch no local ban
+list (authorize-server OOB only, resolution lines
+byte-exact in the docs); a missing map prints the
+composed `maps/<name>.bsp` and nothing else; scheduled
+restart sets `clocks.restart_at` in the domain and the
+`CS_WARMUP` configstring rides an effect; in-place
+restart and spawn are host requests M3.10 performs
+(denied-drop line included). Ban list/file/listing
+commands (`banaddr`, `listbans`, `rehashbans`, ...) are
+not this slice: M2.4a already re-rooted ban-file,
+ban-list and ban-listing crates-native over
+`Lobby::bans` (expires 2027-01-22), and the plan scope
+for M3.9b is the kick-based `banUser`/`banClient` only.
+
+**Gate fault tables.** All five checks re-root
+crates-native in the fill (M3.5/M3.9a pattern: reference
+extractions untouched, `faults.c`/`stub.c` deleted,
+`crates: ["idt3-server"]`, expires 2027-01-22 replacing
+2027-06-30, each its own `[gate]` commit). The drive
+asks `operator_orders` and performs effects the way the
+host will (drops logged with reason and zombie stamp,
+`BanAuthorize` modeled with the driver's authorize
+state, spawn/restart/configstring logged as C logs
+them); every old fault class maps to a drive input,
+effect or print spoil:
+
+- `kicks` (4000 main / 1000 faults, preserved): faults
+  8 -> 10. 1 kickall as kickbots (drive swaps the typed
+  word), 2 kickbots as kickall, 3 host seat presented as
+  a plain client, 4 free seats presented occupied, 5
+  last seat hidden from the lookup, 6 unknown-player
+  line dropped, 7 host-refusal line dropped, 8 sweep
+  drops one fewer; new 9 not-running ignored (drive
+  presents running), 10 usage line dropped (argc spoil:
+  a second word added). Stand-in: empty outcome.
+- `kicknum` (4000/1000): faults 6 -> 8. 1 host as plain
+  client, 2 bots as host, 3 numbered kick as kickall
+  (typed word swapped), 4 seat number one higher, 5
+  host-refusal line dropped, 6 unknown line added after
+  a found seat; new 7 usage word lower-cased (typed
+  `KickNum` answered `kicknum`), 8 zombie stamp omitted
+  in the drive's drop performance. Stand-in: empty
+  outcome.
+- `bannum` (4000/1000): faults 6 -> 8, same six classes
+  as kicknum (the old `faults.c` is shared shape); new
+  7 the authorize packet sent for the host's seat
+  (refusal bypassed in the drive's BanAuthorize
+  performance), 8 the banned line dropped. Stand-in:
+  empty outcome. The drive models resolution/send from
+  the stream's authorize state (bad/unresolved/resolved,
+  seat IPv4 bytes), as the old driver stubbed
+  `NET_StringToAdr`/`NET_OutOfBandPrint`.
+- `map-orders` (600 main / 300 faults, preserved):
+  faults 8 -> 10. 1 `DevMap` case kept (typed word
+  lower-cased by the drive is the spoil inverse: drive
+  presents `map`), 2 `sp` prefix case kept, 3 no cheats
+  in single player, 4 devmap keeps bots, 5 single
+  player kept (gametype write dropped), 6 spmap keeps
+  bots, 7 wrong gametype written, 8 warmup/seat latch
+  dropped; new 9 missing-map print dropped (drive
+  presents the file present), 10 spawn logged before
+  the cvar writes (order spoil). Stand-in: empty
+  outcome (every command a plain silent map).
+- `map-restart` (600/300): faults 8 -> 10. 1 pending
+  ignored, 2 padded delay unread, 3 restart time off by
+  a second, 4 changed variables restart in place, 5
+  default delay lost, 6 negative delay ignored, 7
+  silent when not running, 8 delay ignored (in place at
+  once); new 9 warmup configstring dropped, 10 respawn
+  print dropped. Stand-in: empty outcome.
+
+**Harness defines/stand-ins flagged.** No wrong product
+constants: driver `MAX_CLIENTS 16` is the generated
+shape in both arms (product 64, M3.9a precedent),
+`MAX_NAME_LENGTH 32`, `CS_WARMUP 5`, `MAX_QPATH 64` and
+`PORT_AUTHORIZE 27952` are the product values. Two
+stand-in simplifications the fill must record if it
+keeps them: bannum's `AUTHORIZE_SERVER_NAME` is
+`"auth.example"` where the product prints
+`authorize.quake3arena.com`, so the reference arm's
+resolving/resolved lines name the example host and the
+drive must model the same name (or the gate commit
+corrects the define and the reference lines move with
+it, extraction untouched); and the kick drivers hold
+`SV_GetPlayerByHandle`/`ByNum` at a verbatim C copy
+whose `atoi` is the host libc's, where the domain wraps
+at 32 bits (M3.9a seat-lookup lesson: a wrapping `atoi`
+stand-in may be needed, recorded, extraction
+untouched).
+
+**Decisions not pre-made, for the arbiter.** (1) The
+second-entry shape above. (2) `BanAuthorize` resolution
+crossing: the host needs name resolution and an OOB
+send; the send rides `send_oob`/`send_packet`, but
+resolution has no engine service yet, so adding one is
+a new crossing past the counted 36, settled at the
+flip audit like debug polygons, or the binder resolves
+and hands the address in facts. (3) `same_frame` and
+`changed` arrive as host facts until M3.10 owns spawn
+state and M3.11 shares one console. (4) Demo-build
+registration (`devmap` family absent) is a binder build
+fact, not a runtime gate.
+
+**Check:** `cargo test` 607 passed, 0 failed, 11
+ignored (was 607/2; +7 domain, +2 host acceptance
+tests); clippy server+runtime `--all-targets` clean;
+fmt clean; guardrails source ok (323 seams, 56 at 7.1);
+review-triggers `--range 9b826c7` nothing flagged;
+sanity full clean, 10 of 10; seams 56.
+
+**Next:** M3.9b fill, then the five `[gate]` re-roots.

@@ -1773,11 +1773,13 @@ fn dry_run_voice_packet_relays_and_speex_is_skipped() {
 #[test]
 fn operator_commands_register_and_dispatch() {
     let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
-    host.register_operator_commands(true);
-    host.register_operator_commands(true); // idempotent
+    host.register_operator_commands(true, false);
+    host.register_operator_commands(true, false); // idempotent
     let facts = OperatorHostFacts {
         scores: &[],
         addresses: &[],
+        same_frame: false,
+        changed: false,
     };
     // Not running (no cvars set): status answers so, and the
     // game is never offered the line.
@@ -1797,10 +1799,12 @@ fn operator_commands_register_and_dispatch() {
 #[test]
 fn operator_chat_names_register_only_when_dedicated() {
     let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
-    host.register_operator_commands(false);
+    host.register_operator_commands(false, false);
     let facts = OperatorHostFacts {
         scores: &[],
         addresses: &[],
+        same_frame: false,
+        changed: false,
     };
     // say is unregistered and the server is not running, so
     // nobody claims it and the game is not offered it.
@@ -1816,7 +1820,7 @@ fn unclaimed_lines_fall_through_to_the_game() {
         ..FakeGame::default()
     };
     let mut host = ServerHost::new(FakeEngine::default(), game);
-    host.register_operator_commands(true);
+    host.register_operator_commands(true, false);
     // The server is running; the line is no operator
     // command, so the game sees it exactly once.
     let console = host.console_mut();
@@ -1827,7 +1831,62 @@ fn unclaimed_lines_fall_through_to_the_game() {
     let facts = OperatorHostFacts {
         scores: &[],
         addresses: &[],
+        same_frame: false,
+        changed: false,
     };
     let _ = host.console_command(b"addbot angelyss", &facts);
     assert_eq!(host.game().calls, vec![GameCall::ConsoleCommand]);
+}
+
+// M3.9b operator commands II: registration gating and
+// dispatch to spawn/restart requests. Ignored until the
+// fill; assertions are the acceptance shape.
+#[test]
+#[ignore = "M3.9b fill"]
+fn operator_order_names_register_and_dispatch() {
+    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    host.register_operator_commands(true, false);
+    host.register_operator_commands(true, false); // idempotent
+    let facts = OperatorHostFacts {
+        scores: &[],
+        addresses: &[],
+        same_frame: false,
+        changed: false,
+    };
+    // Not running: kick answers so and the game is never
+    // offered the line; map still orders (the fake engine
+    // has no level file, so the miss prints).
+    let outcome = host.console_command(b"kick Ann", &facts).expect("kick");
+    assert_eq!(outcome.step, Step::Done);
+    assert_eq!(outcome.console[0].text, b"Server is not running.\n");
+    let outcome = host.console_command(b"map nowhere", &facts).expect("map");
+    assert_eq!(outcome.step, Step::Done);
+    assert_eq!(
+        outcome.console[0].text,
+        b"Can't find map maps/nowhere.bsp\n"
+    );
+    assert!(host.game().calls.is_empty());
+}
+
+#[test]
+#[ignore = "M3.9b fill"]
+fn operator_ban_names_skip_standalone() {
+    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    host.register_operator_commands(true, true);
+    let facts = OperatorHostFacts {
+        scores: &[],
+        addresses: &[],
+        same_frame: false,
+        changed: false,
+    };
+    // banUser is unregistered standalone and the server is
+    // not running, so nobody claims it.
+    let outcome = host
+        .console_command(b"banUser Ann", &facts)
+        .expect("banUser");
+    assert_eq!(outcome.step, Step::Done);
+    assert!(host.game().calls.is_empty());
+    // kicknum is registered either way.
+    let outcome = host.console_command(b"kicknum 1", &facts).expect("kicknum");
+    assert_eq!(outcome.console[0].text, b"Server is not running.\n");
 }
