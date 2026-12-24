@@ -5855,3 +5855,50 @@ and the commit message per corpus discipline.
 **Next:** M4.3 final audit and hand-off; punch 3
 acceptance for remaining divergences. Corpus S7 bump
 done, not pending.
+
+### M4.3 final audit and hand-off (2026-12-24, fresh auditor)
+
+Verdict: PASS with punch list. Merge-ready; merge itself
+is Ryan's (not done here). Auditor did not build M4;
+claims spot-checked against the tree, not only docs.
+
+Verified: M4.1 1837624 docs-only full-run table; M4.1b
+9bc8487 gate/hash/transcript fixes in diff; M4.2 8bd7b99
+four compare images present, punch 3/4/6 tables;
+6241a19 status bot spelling byte-exact against
+net_ip.c:469-470 (read at source), 14 check.json expiries
+2027-07-22 counted, CM_WriteAreaBits 2027-03-01 decision
+recorded, pack-identity assertion with 4-point record;
+cb7c780 corpus v3: record_source routes t0-reference /
+main-* / unknown GoldenError with unit tests, routing
+validated before recording, goldens.lock diff shows
+ffa/ffa-shouse/ctf/lifecycle/synthvm hashes identical to
+v2, scenes/demo/qvm-traps/netsched moved with provenance
+(pack be71a6f9, 1478 files), reference pin unchanged.
+Corpus verify rerun by auditor: all sessions match
+goldens.lock. Cargo test rerun: 631 passed, 0 failed,
+2 ignored. Sanity clean. Guardrails source ok: 310
+seams, 97 retired, 7.1 Server host entries zero (only a
+comment mentions 7.1). dist wasm 2,851,997 against
+2,900,000 budget. git merge-tree origin/main HEAD clean,
+no conflicts expected; branch diff vs main 43 files,
++811/-121. S8 virtual-clock known failure unchanged;
+no fix approved or applied.
+
+Punch 3 disposition: status-bot fixed in prep. Remaining
+six carried divergences are NOT accepted as harmless;
+each carries explicitly to 7.2 with its catching
+scenario from the M4.2 table (client-redirect output,
+packet-external pak counts, heartbeat master name,
+send_queued download lines, fs_read negative count,
+predict fault loopback). 7.2 plan must disposition each.
+
+Punch list: (1) merge m4-closeout to main (Ryan);
+(2) 7.2 entry: fresh chat, Ryan approves plan/flip
+verdicts, punch-3 six items and unlinked-seam decisions
+(CM_WriteAreaBits before 2027-03-01, nine more before
+2027-06-30, retire by default) in plan scope;
+(3) S8 virtual-clock fix needs Ryan approval (inject
+stall, never lower threshold); (4) wasm size discipline
+Phase 9. Server campaign closes on merge.
+
