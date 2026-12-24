@@ -200,6 +200,13 @@ pub trait GuestAccess {
     /// been the alternative). Offsets into the slice are
     /// already masked, as `VMA` masks a guest pointer.
     fn data_mut(&mut self) -> &mut [u8];
+    /// Readable guest bytes for the harness observer, which
+    /// reads bot goal state out of the guest (M3.11: the C
+    /// observer takes base+mask). Empty when no module is
+    /// loaded.
+    fn data(&self) -> &[u8] {
+        &[]
+    }
 
     fn word(&self, address: u32) -> i32 {
         let mut bytes = [0u8; 4];
@@ -327,6 +334,11 @@ impl GuestAccess for GuestBytes {
     fn data_mut(&mut self) -> &mut [u8] {
         let size = self.size() as usize;
         &mut self.data[..size]
+    }
+
+    fn data(&self) -> &[u8] {
+        let size = self.size() as usize;
+        &self.data[..size]
     }
 }
 

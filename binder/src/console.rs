@@ -133,6 +133,14 @@ pub type Completion = unsafe extern "C" fn(*mut c_char, i32);
 
 pub struct Engine {
     console: Console,
+    /// The server host, once `idt3_rs_sv_host_init` ran
+    /// (M3.11). It owns the shared console from then on;
+    /// `console` above is a placeholder. Flag off, the C
+    /// server never calls init and this stays `None`.
+    host: Option<alloc::boxed::Box<crate::server_host::Host>>,
+    /// The operator command `idt3_rs_cmd_execute` answered 4
+    /// for, awaiting the shim's resume kind 6 (M3.11).
+    pending_operator: Option<usize>,
     records: Box<[CvarC]>,
     texts: Vec<Texts>,
     pending: VecDeque<Vec<u8>>,
@@ -156,11 +164,47 @@ const ERR_FATAL: i32 = 0;
 const ERR_DROP: i32 = 1;
 
 impl Engine {
+    /// The shared console: the host's once it exists, else
+    /// this Engine's own (M3.11 console sharing).
+    pub(crate) fn console(&self) -> &Console {
+        match &self.host {
+            Some(host) => host.console(),
+            None => &self.console,
+        }
+    }
+
+    pub(crate) fn console_mut(&mut self) -> &mut Console {
+        match &mut self.host {
+            Some(host) => host.console_mut(),
+            None => &mut self.console,
+        }
+    }
+
+    pub(crate) fn host_mut(&mut self) -> Option<&mut crate::server_host::Host> {
+        self.host.as_deref_mut()
+    }
+
+    /// Moves this Engine's console out for the host to own;
+    /// a placeholder stays behind.
+    pub(crate) fn take_console(&mut self) -> Console {
+        core::mem::replace(&mut self.console, Console::new())
+    }
+
+    pub(crate) fn take_pending_operator(&mut self) -> Option<usize> {
+        self.pending_operator.take()
+    }
+
+    pub(crate) fn install_host(&mut self, host: alloc::boxed::Box<crate::server_host::Host>) {
+        self.host = Some(host);
+    }
+
     fn new() -> Self {
         let mut texts = Vec::with_capacity(CAPACITY);
         texts.resize_with(CAPACITY, Texts::default);
         Self {
             console: Console::new(),
+            host: None,
+            pending_operator: None,
             records: vec![EMPTY; CAPACITY].into_boxed_slice(),
             texts,
             pending: VecDeque::new(),
@@ -182,17 +226,20 @@ impl Engine {
 
     /// After every call: what was printed is queued, changed records are
     /// rewritten.
-    fn settle(&mut self) {
-        self.pending.extend(self.console.out.take());
-        for handle in self.console.cvars.take_touched() {
+    pub(crate) fn settle(&mut self) {
+        let out = self.console_mut().out.take();
+        self.pending.extend(out);
+        let touched = self.console_mut().cvars.take_touched();
+        for handle in touched {
             self.mirror(handle);
         }
     }
 
     fn mirror(&mut self, handle: Handle) {
+        let cvar = self.console().cvars.slot(handle).cloned();
         let record = &mut self.records[handle];
         let texts = &mut self.texts[handle];
-        let Some(cvar) = self.console.cvars.slot(handle) else {
+        let Some(cvar) = cvar else {
             *record = EMPTY;
             *texts = Texts::default();
             return;
@@ -320,7 +367,7 @@ pub unsafe extern "C" fn idt3_rs_console_fault(e: *mut Engine, kind: *mut i32) -
 pub unsafe extern "C" fn idt3_rs_cvar_init(e: *mut Engine) {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_INIT);
     let e = unsafe { &mut *e };
-    if let Err(f) = e.console.init_cvars() {
+    if let Err(f) = e.console_mut().init_cvars() {
         e.raise(f);
     }
     e.settle();
@@ -340,10 +387,8 @@ pub unsafe extern "C" fn idt3_rs_cvar_get(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_GET);
     let e = unsafe { &mut *e };
     let (name, value) = unsafe { (bytes(name).to_vec(), bytes(value).to_vec()) };
-    let got = e
-        .console
-        .cvars
-        .get(&name, &value, flags as u32, &mut e.console.out);
+    let (cvars, out) = e.console_mut().cvars_and_out();
+    let got = cvars.get(&name, &value, flags as u32, out);
     let handle = got.map_err(|f| e.raise(f)).ok();
     e.settle();
     e.record(handle)
@@ -364,10 +409,8 @@ pub unsafe extern "C" fn idt3_rs_cvar_set(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_SET);
     let e = unsafe { &mut *e };
     let (name, value) = unsafe { (bytes(name).to_vec(), text(value).map(<[u8]>::to_vec)) };
-    let handle = e
-        .console
-        .cvars
-        .set(&name, value.as_deref(), force != 0, &mut e.console.out);
+    let (cvars, out) = e.console_mut().cvars_and_out();
+    let handle = cvars.set(&name, value.as_deref(), force != 0, out);
     e.settle();
     e.record(handle)
 }
@@ -385,11 +428,8 @@ pub unsafe extern "C" fn idt3_rs_cvar_set_safe(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_SET_SAFE);
     let e = unsafe { &mut *e };
     let (name, value) = unsafe { (bytes(name).to_vec(), text(value).map(<[u8]>::to_vec)) };
-    if let Err(f) = e
-        .console
-        .cvars
-        .set_safe(&name, value.as_deref(), &mut e.console.out)
-    {
+    let (cvars, out) = e.console_mut().cvars_and_out();
+    if let Err(f) = cvars.set_safe(&name, value.as_deref(), out) {
         e.raise(f);
     }
     e.settle();
@@ -403,7 +443,7 @@ pub unsafe extern "C" fn idt3_rs_cvar_set_safe(
 pub unsafe extern "C" fn idt3_rs_cvar_find(e: *mut Engine, name: *const c_char) -> *mut CvarC {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_FIND);
     let e = unsafe { &mut *e };
-    let handle = e.console.cvars.find(unsafe { bytes(name) });
+    let handle = e.console_mut().cvars.find(unsafe { bytes(name) });
     e.record(handle)
 }
 
@@ -424,7 +464,7 @@ fn update_guest(e: &mut Engine, guest: &mut GuestCvarC) {
         .ok()
         .filter(|&h| h < CAPACITY)
         .map(|h| (e.records[h].value, e.records[h].integer));
-    match e.console.cvars.update(&mut copy, current) {
+    match e.console_mut().cvars.update(&mut copy, current) {
         Ok(true) => {
             guest.modification_count = copy.modification_count;
             guest.value = copy.value;
@@ -456,11 +496,8 @@ pub unsafe extern "C" fn idt3_rs_cvar_register(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_REGISTER);
     let e = unsafe { &mut *e };
     let (name, value) = unsafe { (bytes(name).to_vec(), bytes(value).to_vec()) };
-    match e
-        .console
-        .cvars
-        .register(&name, &value, flags as u32, &mut e.console.out)
-    {
+    let (cvars, out) = e.console_mut().cvars_and_out();
+    match cvars.register(&name, &value, flags as u32, out) {
         Ok(handle) => {
             e.settle();
             if let Some(guest) = unsafe { guest.as_mut() } {
@@ -494,7 +531,8 @@ pub unsafe extern "C" fn idt3_rs_cvar_update(e: *mut Engine, guest: *mut GuestCv
 pub unsafe extern "C" fn idt3_rs_cvar_reset_cheats(e: *mut Engine) {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_RESET_CHEATS);
     let e = unsafe { &mut *e };
-    e.console.cvars.reset_cheats(&mut e.console.out);
+    let (cvars, out) = e.console_mut().cvars_and_out();
+    cvars.reset_cheats(out);
     e.settle();
 }
 
@@ -514,14 +552,15 @@ pub unsafe extern "C" fn idt3_rs_cvar_check_range(
     let e = unsafe { &mut *e };
     if let Some(h) = e
         .handle_of(cvar)
-        .filter(|&h| e.console.cvars.slot(h).is_some())
+        .filter(|&h| e.console_mut().cvars.slot(h).is_some())
     {
         let range = Range {
             min,
             max,
             integral: integral != 0,
         };
-        e.console.cvars.check_range(h, range, &mut e.console.out);
+        let (cvars, out) = e.console_mut().cvars_and_out();
+        cvars.check_range(h, range, out);
     }
     e.settle();
 }
@@ -540,9 +579,9 @@ pub unsafe extern "C" fn idt3_rs_cvar_describe(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_DESCRIBE);
     let e = unsafe { &mut *e };
     if let (Some(h), Some(d)) = (e.handle_of(cvar), unsafe { text(description) })
-        && e.console.cvars.slot(h).is_some()
+        && e.console_mut().cvars.slot(h).is_some()
     {
-        e.console.cvars.describe(h, d);
+        e.console_mut().cvars.describe(h, d);
     }
     e.settle();
 }
@@ -555,9 +594,8 @@ pub unsafe extern "C" fn idt3_rs_cvar_describe(
 pub unsafe extern "C" fn idt3_rs_cvar_restart(e: *mut Engine, unset_guests: i32) {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_RESTART);
     let e = unsafe { &mut *e };
-    e.console
-        .cvars
-        .restart(unset_guests != 0, &mut e.console.out);
+    let (cvars, out) = e.console_mut().cvars_and_out();
+    cvars.restart(unset_guests != 0, out);
     e.settle();
 }
 
@@ -570,10 +608,8 @@ pub unsafe extern "C" fn idt3_rs_cvar_restart(e: *mut Engine, unset_guests: i32)
 pub unsafe extern "C" fn idt3_rs_cvar_info(e: *mut Engine, bit: i32, big: i32) -> *const c_char {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_INFO);
     let e = unsafe { &mut *e };
-    let info = e
-        .console
-        .cvars
-        .info_string(bit as u32, big != 0, &mut e.console.out);
+    let (cvars, out) = e.console_mut().cvars_and_out();
+    let info = cvars.info_string(bit as u32, big != 0, out);
     e.settle();
     if big != 0 {
         e.info_big.put(&info)
@@ -590,7 +626,8 @@ pub unsafe extern "C" fn idt3_rs_cvar_info(e: *mut Engine, bit: i32, big: i32) -
 pub unsafe extern "C" fn idt3_rs_cvar_archive(e: *mut Engine) -> *const c_char {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_ARCHIVE);
     let e = unsafe { &mut *e };
-    e.archive = terminated(&e.console.cvars.archive(&mut e.console.out));
+    let (cvars, out) = e.console_mut().cvars_and_out();
+    e.archive = terminated(&cvars.archive(out));
     e.settle();
     e.archive.as_ptr().cast()
 }
@@ -606,7 +643,7 @@ pub unsafe extern "C" fn idt3_rs_cvar_name(e: *mut Engine, n: i32) -> *const c_c
     let e = unsafe { &mut *e };
     let name = usize::try_from(n)
         .ok()
-        .and_then(|n| e.console.cvars.newest_first().nth(n))
+        .and_then(|n| e.console_mut().cvars.newest_first().nth(n))
         .map(|(_, c)| terminated(&c.name));
     match name {
         Some(name) => {
@@ -626,7 +663,7 @@ pub unsafe extern "C" fn idt3_rs_cvar_name(e: *mut Engine, n: i32) -> *const c_c
 pub unsafe extern "C" fn idt3_rs_cvar_modified_flags(e: *mut Engine) -> *mut i32 {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CVAR_MODIFIED_FLAGS);
     let e = unsafe { &mut *e };
-    (&raw mut e.console.cvars.modified_flags).cast()
+    (&raw mut e.console_mut().cvars.modified_flags).cast()
 }
 
 /// `Cmd_Init`: the script commands.
@@ -637,7 +674,7 @@ pub unsafe extern "C" fn idt3_rs_cvar_modified_flags(e: *mut Engine) -> *mut i32
 pub unsafe extern "C" fn idt3_rs_cmd_init(e: *mut Engine) {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_INIT);
     let e = unsafe { &mut *e };
-    e.console.init_commands();
+    e.console_mut().init_commands();
     e.settle();
 }
 
@@ -660,7 +697,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_add(
         }
         None => Handler::Guest,
     };
-    e.console.add_command(unsafe { bytes(name) }, handler);
+    e.console_mut().add_command(unsafe { bytes(name) }, handler);
     e.settle();
 }
 
@@ -679,7 +716,9 @@ pub unsafe extern "C" fn idt3_rs_cmd_set_completion(
     if let Some(f) = completion {
         e.completions.push(f);
         let n = e.completions.len() - 1;
-        e.console.commands.set_completion(unsafe { bytes(name) }, n);
+        e.console_mut()
+            .commands
+            .set_completion(unsafe { bytes(name) }, n);
     }
 }
 
@@ -691,7 +730,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_set_completion(
 pub unsafe extern "C" fn idt3_rs_cmd_remove(e: *mut Engine, name: *const c_char) {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_REMOVE);
     let e = unsafe { &mut *e };
-    e.console.commands.remove(unsafe { bytes(name) });
+    e.console_mut().commands.remove(unsafe { bytes(name) });
 }
 
 /// `Cmd_RemoveCommandSafe`.
@@ -702,7 +741,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_remove(e: *mut Engine, name: *const c_char)
 pub unsafe extern "C" fn idt3_rs_cmd_remove_guest(e: *mut Engine, name: *const c_char) {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_REMOVE_GUEST);
     let e = unsafe { &mut *e };
-    if let Err(f) = e.console.remove_guest_command(unsafe { bytes(name) }) {
+    if let Err(f) = e.console_mut().remove_guest_command(unsafe { bytes(name) }) {
         e.raise(f);
     }
 }
@@ -719,7 +758,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_completion(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_COMPLETION);
     let e = unsafe { &mut *e };
     let n = e
-        .console
+        .console_mut()
         .commands
         .find(unsafe { bytes(name) })?
         .completion?;
@@ -737,7 +776,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_name(e: *mut Engine, n: i32) -> *const c_ch
     let e = unsafe { &mut *e };
     let name = usize::try_from(n)
         .ok()
-        .and_then(|n| e.console.commands.iter().nth(n))
+        .and_then(|n| e.console_mut().commands.iter().nth(n))
         .map(|c| terminated(&c.name));
     match name {
         Some(name) => {
@@ -761,7 +800,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_tokenize(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_TOKENIZE);
     let e = unsafe { &mut *e };
     let line = unsafe { text(line) }.unwrap_or(&[]).to_vec();
-    e.console.tokens.split(&line, ignore_quotes != 0);
+    e.console_mut().tokens.split(&line, ignore_quotes != 0);
 }
 
 /// `Cmd_Argc`.
@@ -771,7 +810,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_tokenize(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_cmd_argc(e: *mut Engine) -> i32 {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_ARGC);
-    unsafe { &*e }.console.tokens.count() as i32
+    unsafe { &*e }.console().tokens.count() as i32
 }
 
 /// `Cmd_Argv`: an address in the words' buffer, good until the next line
@@ -783,7 +822,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_argc(e: *mut Engine) -> i32 {
 pub unsafe extern "C" fn idt3_rs_cmd_argv(e: *mut Engine, n: i32) -> *mut c_char {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_ARGV);
     let e = unsafe { &mut *e };
-    let tokens = &mut e.console.tokens;
+    let tokens = &mut e.console_mut().tokens;
     match usize::try_from(n).ok().and_then(|n| tokens.start(n)) {
         Some(start) => tokens.storage()[start..].as_mut_ptr().cast(),
         None => c"".as_ptr().cast_mut(),
@@ -800,7 +839,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_args(e: *mut Engine, from: i32, big: i32) -
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_ARGS);
     let e = unsafe { &mut *e };
     let joined = e
-        .console
+        .console_mut()
         .tokens
         .args_from(usize::try_from(from).unwrap_or(0));
     if big != 0 {
@@ -818,7 +857,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_args(e: *mut Engine, from: i32, big: i32) -
 pub unsafe extern "C" fn idt3_rs_cmd_line(e: *mut Engine) -> *mut c_char {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_LINE);
     let e = unsafe { &mut *e };
-    let line = e.console.tokens.line().to_vec();
+    let line = e.console_mut().tokens.line().to_vec();
     e.command_line.put(&line)
 }
 
@@ -829,7 +868,7 @@ pub unsafe extern "C" fn idt3_rs_cmd_line(e: *mut Engine) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_cmd_sanitize(e: *mut Engine) {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_SANITIZE);
-    unsafe { &mut *e }.console.tokens.sanitize();
+    unsafe { &mut *e }.console_mut().tokens.sanitize();
 }
 
 /// `Cmd_ExecuteString`. Returns 0 when done, 1 with `function` set when an
@@ -851,17 +890,21 @@ pub unsafe extern "C" fn idt3_rs_cmd_execute(
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_EXECUTE);
     let e = unsafe { &mut *e };
     let line = unsafe { bytes(line) }.to_vec();
-    let outcome = e.console.execute(&line);
+    let outcome = e.console_mut().execute(&line);
     e.settle();
     match outcome {
         Outcome::Done => 0,
         // Operator commands register only on the server host's
-        // shared console (M3.11 fill runs them there through
-        // `server_host::operator`); until then no name carries
-        // the handler and this arm is unreachable. Answering
-        // unclaimed keeps the flag-off product byte-identical:
-        // `sv_ccmds.c` registers its own foreign commands.
-        Outcome::Operator(_) => 2,
+        // shared console at SV_Init (M3.11). Flag off no name
+        // carries the handler and this arm is unreachable, so
+        // the flag-off product is unchanged. Answer 4: the
+        // shim settles, builds the operator externals, and
+        // re-enters through resume kind 6; the line's words
+        // stay current in the console tokens meanwhile.
+        Outcome::Operator(op) => {
+            e.pending_operator = Some(op);
+            4
+        }
         Outcome::Foreign(n) => {
             unsafe { *function = e.commands.get(n).copied() };
             1
@@ -896,7 +939,8 @@ pub unsafe extern "C" fn idt3_rs_cmd_exec_file(
     let e = unsafe { &mut *e };
     let file = unsafe { bytes(file) }.to_vec();
     let contents = unsafe { text(contents) }.map(<[u8]>::to_vec);
-    e.console.exec_file(&file, quiet != 0, contents.as_deref());
+    e.console_mut()
+        .exec_file(&file, quiet != 0, contents.as_deref());
     e.settle();
 }
 
@@ -909,7 +953,7 @@ pub unsafe extern "C" fn idt3_rs_cbuf_add(e: *mut Engine, text: *const c_char) {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CBUF_ADD);
     let e = unsafe { &mut *e };
     let text = unsafe { bytes(text) }.to_vec();
-    e.console.add_text(&text);
+    e.console_mut().add_text(&text);
     e.settle();
 }
 
@@ -922,7 +966,7 @@ pub unsafe extern "C" fn idt3_rs_cbuf_insert(e: *mut Engine, text: *const c_char
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CBUF_INSERT);
     let e = unsafe { &mut *e };
     let text = unsafe { bytes(text) }.to_vec();
-    e.console.insert_text(&text);
+    e.console_mut().insert_text(&text);
     e.settle();
 }
 
@@ -947,7 +991,7 @@ pub unsafe extern "C" fn idt3_rs_cbuf_next(
     let e = unsafe { &mut *e };
     let reading = unsafe { &mut *reading };
     let mut r = Reading::from_bits(reading.state);
-    let line = e.console.next_command(&mut r);
+    let line = e.console_mut().next_command(&mut r);
     reading.state = r.bits();
     match line {
         Some(line) => e.line.put(&line),
@@ -964,6 +1008,6 @@ pub unsafe extern "C" fn idt3_rs_cbuf_note_now(e: *mut Engine, text: *const c_ch
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CBUF_NOTE_NOW);
     let e = unsafe { &mut *e };
     let text = unsafe { self::text(text) }.map(<[u8]>::to_vec);
-    e.console.note_now(text.as_deref());
+    e.console_mut().note_now(text.as_deref());
     e.settle();
 }

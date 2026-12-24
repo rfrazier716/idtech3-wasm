@@ -1,64 +1,70 @@
-//! The server host C ABI (M3.11 scaffold): `runtime::ServerHost`
-//! behind the nine host entries, and the `Engine` implementation
-//! over the C services. Design: `docs/architecture.md`, Server
-//! host; sequence and crossing tables in the M3.11 scaffold
-//! progress entry. This module is signatures only: every body is
-//! `todo!()` naming the M3.11 fill, nothing here is exported yet
-//! (the fill adds `#[unsafe(no_mangle)] extern "C"` (Rust ABI until then, as the M2.3 scaffold kept it: gen-rewrite-stats fails on any extern-C idt3_rs_* without a seams entry), the stats guard, and the
-//! `seams.toml` entry per symbol in the same commit, plan §2.6 S6),
-//! and the product still runs the C server. The flag
-//! (`IDT3_RUST_SERVER`, default off) swaps call sites and source
-//! lists in the fill; both servers link behind it (plan D6), so
-//! this module is always compiled and never feature-gated.
+//! The server host C ABI (M3.11): `runtime::ServerHost`
+//! behind the nine host entries, and the `Engine`
+//! implementation over the C services. Design:
+//! `docs/architecture.md`, Server host; sequence and
+//! crossing tables in the M3.11 scaffold progress entry.
+//! The flag (`IDT3_RUST_SERVER`, default off) swaps call
+//! sites and source lists; both servers link behind it
+//! (plan D6), so this module is always compiled and never
+//! feature-gated. Flag off, nothing calls the entries and
+//! the C server runs; the service definitions in
+//! `sv_rust.c` exist either way so the imports resolve.
 //!
-//! Ownership, settled here so the fill is mechanical:
+//! Ownership: the host lives inside the binder console
+//! `Engine` (`binder/src/console.rs`). There is one
+//! `runtime::Console`: at `idt3_rs_sv_host_init` the host
+//! takes the console Engine's console (move, not copy),
+//! and every console binder entry afterwards reaches it
+//! through the `Engine::console()` accessor. The
+//! cvar-record mirror (`Engine::settle`) runs after every
+//! host entry exactly as after every console entry.
+//! Operator commands register on that shared console as
+//! `Handler::Operator`; `idt3_rs_cmd_execute` answers 4
+//! for one and the shim re-enters through
+//! `idt3_rs_sv_host_resume` kind 6 with the operator
+//! externals (M3.11 fill amendment: the scaffold's
+//! `operator()` had no channel for the answer or the
+//! externals through `cmd_execute`'s signature).
 //!
-//! - The host lives inside the binder console `Engine`
-//!   (`binder/src/console.rs`): `Engine { console, host:
-//!   Option<Box<Host>>, .. }`. There is one `runtime::Console`:
-//!   at `idt3_rs_sv_host_init` the host takes the console Engine's
-//!   console (move, not copy), and every console binder entry
-//!   afterwards reaches it through an `Engine::console()` accessor
-//!   that answers the host's console when the host exists. The
-//!   cvar-record mirror (`Engine::settle`) runs after every host
-//!   entry exactly as after every console entry, so `cvar_t`
-//!   records C holds stay current when the host writes cvars.
-//!   Operator commands register on that shared console as
-//!   `Handler::Operator`; `idt3_rs_cmd_execute`'s `Operator` arm
-//!   runs them on the host (until the fill it answers unclaimed,
-//!   which is unreachable while nothing registers the names).
-//! - The C shim is `engine/code/server/sv_rust.c` (fill). It
-//!   defines the `SV_*` names callers already use under
-//!   `IDT3_RUST_SERVER` (binder rule 8: callers untouched), the
-//!   `idt3_c_sv_*` service definitions, the per-seat `netchan_t`
-//!   array, and the request/resume loop: perform the request with
-//!   no Rust frame live, call `idt3_rs_sv_host_resume`, repeat
-//!   until `STEP_DONE`; `RaiseDrop`/`RaiseFatal` become
-//!   `Com_Error` only after the entry returned. It obtains the
-//!   console pointer from a C-internal accessor in
-//!   `console_rust.c` (not a seam).
-//! - Facts: the shim supplies only what Rust cannot know
-//!   (address spelling/classification, authorize and master
-//!   resolution with its cache, real time, the checksum rand
-//!   draws, dedicated/standalone/cl-running). Everything else the
-//!   binder reads from the shared console and the host's spawn
-//!   state through runtime entry wrappers the fill adds
-//!   (`packet_entry`/`frame_entry` building `PacketFacts`/
-//!   `FrameFacts` and the `SnapshotWorld` internally, as the
-//!   final-message path already builds its world; the dry-run
-//!   `frame`/`packet_event` shapes keep taking facts and world).
-//! - The collision `Space` is cloned from the binder collision
-//!   `World` (via `CM_RustWorld`) into the host at the
-//!   `CmLoadMap` resume; internal Rust, not a seam.
+//! The C shim is `engine/code/server/sv_rust.c`. It
+//! defines the `SV_*` names callers already use under
+//! `IDT3_RUST_SERVER` (binder rule 8: callers untouched),
+//! the `idt3_c_sv_*` service definitions, the per-seat
+//! `netchan_t` array, and the request/resume loop:
+//! perform the request with no Rust frame live, call
+//! `idt3_rs_sv_host_resume`, repeat until `STEP_DONE`;
+//! raises become `Com_Error` only after the entry
+//! returned. It obtains the console pointer from a
+//! C-internal accessor in `console_rust.c` (not a seam).
+//!
+//! Facts: the shim supplies only what Rust cannot know
+//! (address spelling/classification, authorize and master
+//! resolution with its cache, real time, the checksum
+//! rand draws, dedicated/standalone/cl-running).
+//! Everything else the binder reads from the shared
+//! console and the host's spawn state through the runtime
+//! entry wrappers (`packet_entry`/`frame_entry` building
+//! the facts and the snapshot world internally).
+//!
+//! The collision `Space` is loaded by the binder from the
+//! map BSP bytes at the `CmLoadMap` resume (M3.11 fill
+//! amendment: `Space` is not `Clone`, so the scaffold's
+//! clone-from-`CM_RustWorld` shape would have cascaded
+//! derives through the collision crate; parsing the same
+//! bytes the shim's `CM_LoadMap` just loaded yields the
+//! same world deterministically).
 #![allow(dead_code)]
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
 
 use runtime::ServerHost;
 use runtime::server_host::{
-    Address, BotTrapAnswer, BotWorld, BspTrace, Engine, FileHandle, FsSeek, FsWriteMode,
-    GuestAccess, HarnessTick, PakChecksums, QvmGame, Trap,
+    Address, AddressKind, AuthorizeAddress, AuthorizeExternal, BotTrapAnswer, BotWorld, BspTrace,
+    Engine, EngineRequest, FileHandle, FrameExternal, FsSeek, FsWriteMode, GuestAccess,
+    HarnessTick, LifecycleFacts, OperatorExternal, PacketExternal, PakChecksums, QvmGame, Redirect,
+    ResumeResult, SpawnKind, Step, Trap,
 };
 use server::Peer;
 
@@ -122,8 +128,9 @@ pub struct CLine {
 /// command, final message, or raise message (NUL-terminated,
 /// Host-owned, until the next entry); `number` carries
 /// `checksum_feed`, the restart delay, or the spawn order/kind
-/// packed as `order | kind << 8` (fill pins the packing against
-/// `server::MapOrder` and `SpawnKind`).
+/// packed as `kind | order_bits << 8 | gametype << 16`, where
+/// order_bits are single_player=1, cheats=2, kick_bots=4,
+/// gametype_present=8 and kind is 0 ordered, 1 respawn.
 #[repr(C)]
 pub struct CAnswer {
     pub step: i32,
@@ -139,6 +146,24 @@ pub struct CAnswer {
     pub line_count: i32,
 }
 
+impl Default for CAnswer {
+    fn default() -> Self {
+        CAnswer {
+            step: STEP_DONE,
+            request: -1,
+            value: 0,
+            number: 0,
+            redirect: redirect::NONE,
+            redirect_seat: -1,
+            redirect_peer: CPeer::default(),
+            text: core::ptr::null(),
+            arena: core::ptr::null(),
+            lines: core::ptr::null(),
+            line_count: 0,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------
 // Facts the shim supplies. Everything not here is read by the
 // binder from the shared console or the host's spawn state.
@@ -148,6 +173,7 @@ pub struct CAnswer {
 #[repr(C)]
 pub struct CLifecycleFacts {
     pub dedicated: i32,
+    pub standalone: i32,
     pub running: i32,
     pub max_clients: i32,
     pub max_clients_modified: i32,
@@ -166,6 +192,9 @@ pub struct CLifecycleFacts {
 /// and its cache stay shim-side (`svs.authorizeAddress` shape),
 /// as the M3.9b ruling settled. `state`: 0 absent/standalone,
 /// 1 cached, 2 resolved for this call, 3 resolve failed, 4 bad.
+/// For a packet, states 1 and 2 both mean the server peer is
+/// resolved (the packet path prints no resolution lines); for a
+/// ban command they map to `AuthorizeAddress` exactly.
 #[repr(C)]
 pub struct CAuthorizeState {
     pub state: i32,
@@ -179,7 +208,11 @@ pub struct CAuthorizeState {
 /// `NET_AdrToString(from)`; `from_lan`/`from_local` are
 /// `Sys_IsLANAddress`/`NET_IsLocalAddress`; `purity_game` is
 /// `FS_FileIsInPAK` for `vm/cgame.qvm` and `vm/ui.qvm`
-/// (`purity_present` 0 when either is not in a pak).
+/// (`purity_present` 0 when either is not in a pak). The
+/// browser/protocol/single-player fields are read from the
+/// shared console by the wrapper (M3.11 fill: they are cvar
+/// reads, and the console is shared); the shim still fills
+/// them so the shape stays the scaffold's.
 #[repr(C)]
 pub struct CPacketExternal {
     pub clock: i32,
@@ -196,6 +229,7 @@ pub struct CPacketExternal {
     pub game_paks: i32,
     pub mission_dir: *const c_char,
     pub mission_paks: i32,
+    pub dedicated: i32,
 }
 
 /// External facts for one frame: resolved masters in `sv_master`
@@ -217,7 +251,7 @@ pub struct CFrameExternal {
 }
 
 /// External facts for one operator command: `same_frame` is
-/// `com_frameTime == sv.serverId`, `changed` is the maxclients/
+/// `com_frameTime == sv_serverid`, `changed` is the maxclients/
 /// gametype modified pair; scores and spelled addresses the
 /// binder reads from the guest and the seats (spelling through
 /// `idt3_c_sv_classify`).
@@ -235,7 +269,9 @@ pub struct COperatorExternal {
 /// `entity_string` set), 2 failed (`text` is the reason),
 /// 3 spawn (`text` map, `number` packed order/kind, `facts`),
 /// 4 map restart (`number` delay, `facts`), 5 shutdown
-/// (`text` final message, `facts`).
+/// (`text` final message, `facts`), 6 operator command
+/// (`number` is the operator index, `operator` the externals;
+/// M3.11 fill amendment, see the module docs).
 #[repr(C)]
 pub struct CResume {
     pub kind: i32,
@@ -244,19 +280,33 @@ pub struct CResume {
     pub entity_string: *const c_char,
     pub text: *const c_char,
     pub facts: *const CLifecycleFacts,
+    pub operator: *const COperatorExternal,
 }
 
 // ---------------------------------------------------------------------
 // The host and its engine.
 
 /// Binder-side host state: the composition root plus the answer
-/// storage and the per-seat classification cache. Held by the
-/// console `Engine` from `idt3_rs_sv_host_init` on.
+/// storage. Held by the console `Engine` from
+/// `idt3_rs_sv_host_init` on.
 pub struct Host {
     host: ServerHost<CEngine, QvmGame>,
     arena: Vec<u8>,
     lines: Vec<CLine>,
     text: Vec<u8>,
+    /// The map of the `CmLoadMap` request in flight, so the
+    /// resume can load the collision space from its bytes.
+    pending_map: Vec<u8>,
+}
+
+impl Host {
+    pub(crate) fn console(&self) -> &runtime::Console {
+        self.host.console()
+    }
+
+    pub(crate) fn console_mut(&mut self) -> &mut runtime::Console {
+        self.host.console_mut()
+    }
 }
 
 /// The `Engine` over the C services. Stateless: the per-seat
@@ -310,12 +360,16 @@ unsafe extern "C" {
     fn idt3_c_bot_shutdown(world: *mut c_void) -> *const CBotAnswer;
     fn idt3_c_bot_load_map(world: *mut c_void, name: *const c_char) -> *const CBotAnswer;
     fn idt3_c_bot_spoil_goal(handle: i32);
-    fn idt3_c_bot_debug_polygon_create(color: i32, points: *const f32, count: i32) -> i32;
+    // The adapter's order is (color, numPoints, points)
+    // (sv_bot_rust.c:238); the scaffold import had the last
+    // two swapped (M3.11 fill amendment).
+    fn idt3_c_bot_debug_polygon_create(color: i32, count: i32, points: *const f32) -> i32;
     fn idt3_c_bot_debug_polygon_delete(id: i32);
     fn idt3_c_sv_harness_game_trap(args: *const i32, ret: i32, guest: *const u8, mask: u32) -> i32;
     fn idt3_c_sv_harness_usercmd(seat: i32, cmd: *mut CUserCmd);
     fn idt3_c_sv_harness_entity_fault(bots: *const i32, count: i32) -> i32;
     fn idt3_c_sv_harness_tick(tick: *const CHarnessTick);
+    fn idt3_c_ref_rand() -> i32;
     safe fn sin(x: f64) -> f64;
     safe fn cos(x: f64) -> f64;
     safe fn atan2(y: f64, x: f64) -> f64;
@@ -323,7 +377,7 @@ unsafe extern "C" {
 
 /// `idt3_bot_answer_t` in `sv_bot_rust.c`: adapter-static storage,
 /// valid until the next adapter call; the binder copies out.
-/// Layout asserted on both sides in the fill.
+/// Layout asserted on both sides.
 #[repr(C)]
 pub struct CBotAnswer {
     pub value: i32,
@@ -340,8 +394,11 @@ pub struct CBotCommand {
     pub command: [u8; 1024],
 }
 
+const _: () = assert!(core::mem::size_of::<CBotAnswer>() == 8 + 2064 + 4 + 64 * 1028);
+const _: () = assert!(core::mem::offset_of!(CBotAnswer, commands) == 2076);
+
 /// `usercmd_t` as the harness observer mutates it in place.
-/// Layout mirrors `abi::UserCmd`; asserted in the fill.
+/// Layout mirrors `abi::UserCmd`; asserted here.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct CUserCmd {
@@ -354,10 +411,11 @@ pub struct CUserCmd {
     pub up_move: i8,
 }
 
+const _: () = assert!(core::mem::size_of::<CUserCmd>() == 24);
+
 /// One ledger tick for `idt3_c_sv_harness_tick`: hashes and rows
 /// the host computed, in `HarnessTick` order. Row layouts mirror
-/// `HarnessPlayer`/`HarnessEntity` field for field (fill asserts
-/// sizes; the C side is `sv_harness.c` under the flag).
+/// `HarnessPlayer`/`HarnessEntity` field for field.
 #[repr(C)]
 pub struct CHarnessTick {
     pub time: i32,
@@ -413,102 +471,347 @@ pub struct CHarnessEntity {
     pub owner: i32,
 }
 
+const _: () = assert!(core::mem::size_of::<CHarnessPlayer>() == 332);
+const _: () = assert!(core::mem::size_of::<CHarnessEntity>() == 88);
+const _: () = assert!(core::mem::size_of::<CAnswer>() == 68);
+const _: () = assert!(core::mem::size_of::<CLifecycleFacts>() == 92);
+const _: () = assert!(core::mem::size_of::<CResume>() == 28);
+
+fn terminated(text: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(text.len() + 1);
+    v.extend_from_slice(text);
+    v.push(0);
+    v
+}
+
+/// # Safety
+/// `text` is null or a C string.
+unsafe fn c_bytes<'a>(text: *const c_char) -> &'a [u8] {
+    if text.is_null() {
+        &[]
+    } else {
+        unsafe { CStr::from_ptr(text) }.to_bytes()
+    }
+}
+
+fn c_string(bytes: &[u8]) -> Vec<u8> {
+    bytes.iter().take_while(|&&b| b != 0).copied().collect()
+}
+
+/// The world view dispatch hands the engine is a fat
+/// pointer; C carries one thin token, so the fat pointer
+/// rides in a box whose address is that token, valid for
+/// the call's span (the bot-dry-run shape, M3.8).
+fn with_world<R>(world: &mut dyn BotWorld, f: impl FnOnce(*mut c_void) -> R) -> R {
+    // SAFETY: the box outlives the adapter call `f` makes;
+    // callbacks only fire inside it.
+    let ptr: *mut (dyn BotWorld + 'static) =
+        unsafe { core::mem::transmute(world as *mut dyn BotWorld) };
+    let token = Box::into_raw(Box::new(ptr)) as *mut c_void;
+    let out = f(token);
+    drop(unsafe { Box::from_raw(token as *mut *mut (dyn BotWorld + 'static)) });
+    out
+}
+
+fn world_mut<'a>(token: *mut c_void) -> &'a mut dyn BotWorld {
+    let ptr = unsafe { *(token as *const *mut (dyn BotWorld + 'static)) };
+    unsafe { &mut *ptr }
+}
+
+fn settle_bot(answer: *const CBotAnswer) -> BotTrapAnswer {
+    let answer = unsafe { &*answer };
+    BotTrapAnswer {
+        value: answer.value,
+        exit: (answer.has_exit != 0).then(|| c_string(&answer.exit_text)),
+        client_commands: answer.commands[..(answer.command_count.max(0) as usize).min(64)]
+            .iter()
+            .map(|cmd| (cmd.client.max(0) as usize, c_string(&cmd.command)))
+            .collect(),
+    }
+}
+
+fn address_peer(to: &Address) -> CPeer {
+    // netadrtype_t: NA_BOT=1, NA_LOOPBACK=2, NA_BROADCAST=3,
+    // NA_IP=4, NA_IP6=5, NA_MULTICAST6=6 (qcommon.h).
+    let kind = match to.kind {
+        AddressKind::Bot => 1,
+        AddressKind::Loopback => 2,
+        AddressKind::Broadcast => 3,
+        AddressKind::Ip => 4,
+        AddressKind::Ip6 => 5,
+        AddressKind::Multicast6 => 6,
+    };
+    CPeer::from_parts(kind, to.bytes, i32::from(to.port), to.scope)
+}
+
 impl Engine for CEngine {
     fn milliseconds(&mut self) -> i32 {
-        todo!("M3.11 fill: idt3_c_sv_milliseconds")
+        unsafe { idt3_c_sv_milliseconds() }
     }
-    fn send_packet(&mut self, _to: &Address, _packet: &[u8]) {
-        todo!("M3.11 fill: idt3_c_sv_send_packet")
+    fn send_packet(&mut self, to: &Address, packet: &[u8]) {
+        let peer = address_peer(to);
+        unsafe {
+            idt3_c_sv_send_packet(&peer, packet.as_ptr(), packet.len() as i32);
+        }
     }
     fn netchan_setup(
         &mut self,
-        _seat: usize,
-        _peer: &Peer,
-        _qport: i32,
-        _challenge: i32,
-        _compat: bool,
+        seat: usize,
+        peer: &Peer,
+        qport: i32,
+        challenge: i32,
+        compat: bool,
     ) {
-        todo!("M3.11 fill: idt3_c_sv_netchan_setup")
+        let peer = CPeer::of(peer);
+        unsafe {
+            idt3_c_sv_netchan_setup(seat as i32, &peer, qport, challenge, i32::from(compat));
+        }
     }
-    fn netchan_transmit(&mut self, _seat: usize, _message: &[u8]) {
-        todo!("M3.11 fill: idt3_c_sv_netchan_transmit")
+    fn netchan_transmit(&mut self, seat: usize, message: &[u8]) {
+        unsafe {
+            idt3_c_sv_netchan_transmit(seat as i32, message.as_ptr(), message.len() as i32);
+        }
     }
-    fn netchan_transmit_next_fragment(&mut self, _seat: usize) -> (bool, usize) {
-        todo!("M3.11 fill: idt3_c_sv_netchan_transmit_next_fragment")
+    fn netchan_transmit_next_fragment(&mut self, seat: usize) -> (bool, usize) {
+        let mut size = 0i32;
+        let remains = unsafe { idt3_c_sv_netchan_transmit_next_fragment(seat as i32, &mut size) };
+        (remains != 0, size.max(0) as usize)
     }
-    fn netchan_process(&mut self, _seat: usize, _packet: &[u8], _message: &mut Vec<u8>) -> bool {
-        todo!("M3.11 fill: idt3_c_sv_netchan_process")
+    fn netchan_process(&mut self, seat: usize, packet: &[u8], message: &mut Vec<u8>) -> bool {
+        // The shim assembles into its own buffer and copies
+        // the payload out; 64 KiB covers MAX_MSGLEN assembly.
+        let mut buffer = alloc::vec![0u8; 65536];
+        let length = unsafe {
+            idt3_c_sv_netchan_process(
+                seat as i32,
+                packet.as_ptr(),
+                packet.len() as i32,
+                buffer.as_mut_ptr(),
+                buffer.len() as i32,
+            )
+        };
+        if length < 0 {
+            return false;
+        }
+        message.clear();
+        message.extend_from_slice(&buffer[..(length as usize).min(buffer.len())]);
+        true
     }
-    fn fs_open_read(&mut self, _name: &[u8]) -> Option<(FileHandle, usize)> {
-        todo!("M3.11 fill: idt3_c_sv_fs_open_read (uniqueFILE always)")
+    fn fs_open_read(&mut self, name: &[u8]) -> Option<(FileHandle, usize)> {
+        let name = terminated(name);
+        let mut length = 0i32;
+        let file = unsafe { idt3_c_sv_fs_open_read(name.as_ptr().cast(), &mut length) };
+        (file != 0).then(|| (FileHandle::new(file), length.max(0) as usize))
     }
-    fn fs_read(&mut self, _file: FileHandle, _buffer: &mut [u8]) -> usize {
-        todo!("M3.11 fill: idt3_c_sv_fs_read")
+    fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> usize {
+        let read =
+            unsafe { idt3_c_sv_fs_read(file.raw(), buffer.as_mut_ptr(), buffer.len() as i32) };
+        (read.max(0) as usize).min(buffer.len())
     }
-    fn fs_write(&mut self, _file: FileHandle, _bytes: &[u8]) -> usize {
-        todo!("M3.11 fill: idt3_c_sv_fs_write")
+    fn fs_write(&mut self, file: FileHandle, bytes: &[u8]) -> usize {
+        let written = unsafe { idt3_c_sv_fs_write(file.raw(), bytes.as_ptr(), bytes.len() as i32) };
+        (written.max(0) as usize).min(bytes.len())
     }
-    fn fs_open_write(&mut self, _name: &[u8], _mode: FsWriteMode) -> Option<FileHandle> {
-        todo!("M3.11 fill: idt3_c_sv_fs_open_write")
+    fn fs_open_write(&mut self, name: &[u8], mode: FsWriteMode) -> Option<FileHandle> {
+        let name = terminated(name);
+        let mode = match mode {
+            FsWriteMode::Write => 0,
+            FsWriteMode::Append => 1,
+            FsWriteMode::AppendSync => 2,
+        };
+        let file = unsafe { idt3_c_sv_fs_open_write(name.as_ptr().cast(), mode) };
+        (file != 0).then(|| FileHandle::new(file))
     }
-    fn fs_seek(&mut self, _file: FileHandle, _offset: i32, _origin: FsSeek) -> i32 {
-        todo!("M3.11 fill: idt3_c_sv_fs_seek")
+    fn fs_seek(&mut self, file: FileHandle, offset: i32, origin: FsSeek) -> i32 {
+        let origin = match origin {
+            FsSeek::Set => 0,
+            FsSeek::Cur => 1,
+            FsSeek::End => 2,
+        };
+        unsafe { idt3_c_sv_fs_seek(file.raw(), offset, origin) }
     }
-    fn fs_file_list(&mut self, _path: &[u8], _extension: &[u8]) -> Vec<Vec<u8>> {
-        todo!("M3.11 fill: idt3_c_sv_fs_file_list")
+    fn fs_file_list(&mut self, path: &[u8], extension: &[u8]) -> Vec<Vec<u8>> {
+        let path = terminated(path);
+        let extension = terminated(extension);
+        // Names land NUL-separated in one arena; the shim
+        // answers the byte count used. 256 KiB is past any
+        // directory the game lists.
+        let mut arena = alloc::vec![0u8; 262144];
+        let used = unsafe {
+            idt3_c_sv_fs_file_list(
+                path.as_ptr().cast(),
+                extension.as_ptr().cast(),
+                arena.as_mut_ptr(),
+                arena.len() as i32,
+            )
+        };
+        if used <= 0 {
+            return Vec::new();
+        }
+        arena.truncate((used as usize).min(arena.len()));
+        arena
+            .split(|&b| b == 0)
+            .filter(|name| !name.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect()
     }
-    fn fs_close(&mut self, _file: FileHandle) {
-        todo!("M3.11 fill: idt3_c_sv_fs_close")
+    fn fs_close(&mut self, file: FileHandle) {
+        unsafe { idt3_c_sv_fs_close(file.raw()) }
     }
     fn fs_checksums(&mut self) -> PakChecksums {
-        todo!("M3.11 fill: idt3_c_sv_fs_checksums x4")
+        let read = |which: i32| unsafe { c_bytes(idt3_c_sv_fs_checksums(which)) }.to_vec();
+        PakChecksums {
+            loaded: read(0),
+            referenced: read(1),
+            loaded_names: read(2),
+            referenced_names: read(3),
+        }
     }
-    fn bot_trap(&mut self, _world: &mut dyn BotWorld, _trap: &Trap) -> BotTrapAnswer {
-        todo!("M3.11 fill: idt3_c_bot_trap, copy answer out")
+    fn bot_trap(&mut self, world: &mut dyn BotWorld, trap: &Trap) -> BotTrapAnswer {
+        let mut args = [0i32; 16];
+        args[0] = trap.number;
+        args[1..].copy_from_slice(&trap.args);
+        let guest = world.guest_data();
+        let mask = guest.len().saturating_sub(1) as u32;
+        let guest = guest.as_mut_ptr();
+        with_world(world, |token| {
+            settle_bot(unsafe { idt3_c_bot_trap(token, args.as_ptr(), guest, mask) })
+        })
     }
-    fn bot_setup(&mut self, _world: &mut dyn BotWorld) -> BotTrapAnswer {
-        todo!("M3.11 fill: idt3_c_bot_setup")
+    fn bot_setup(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer {
+        with_world(world, |token| {
+            settle_bot(unsafe { idt3_c_bot_setup(token) })
+        })
     }
-    fn bot_shutdown(&mut self, _world: &mut dyn BotWorld) -> BotTrapAnswer {
-        todo!("M3.11 fill: idt3_c_bot_shutdown")
+    fn bot_shutdown(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer {
+        with_world(world, |token| {
+            settle_bot(unsafe { idt3_c_bot_shutdown(token) })
+        })
     }
-    fn bot_load_map(&mut self, _world: &mut dyn BotWorld, _name: &[u8]) -> BotTrapAnswer {
-        todo!("M3.11 fill: idt3_c_bot_load_map")
+    fn bot_load_map(&mut self, world: &mut dyn BotWorld, name: &[u8]) -> BotTrapAnswer {
+        let name = terminated(name);
+        with_world(world, |token| {
+            settle_bot(unsafe { idt3_c_bot_load_map(token, name.as_ptr().cast()) })
+        })
     }
-    fn harness_game_trap(
-        &mut self,
-        _trap: &Trap,
-        _ret: i32,
-        _guest: &dyn GuestAccess,
-    ) -> Option<i32> {
-        todo!("M3.11 fill: idt3_c_sv_harness_game_trap")
+    fn harness_game_trap(&mut self, trap: &Trap, ret: i32, guest: &dyn GuestAccess) -> Option<i32> {
+        let mut args = [0i32; 16];
+        args[0] = trap.number;
+        args[1..].copy_from_slice(&trap.args);
+        let data = guest.data();
+        let mask = data.len().saturating_sub(1) as u32;
+        let handle =
+            unsafe { idt3_c_sv_harness_game_trap(args.as_ptr(), ret, data.as_ptr(), mask) };
+        (handle >= 0).then_some(handle)
     }
-    fn bot_spoil_goal(&mut self, _handle: i32) {
-        todo!("M3.11 fill: idt3_c_bot_spoil_goal")
+    fn bot_spoil_goal(&mut self, handle: i32) {
+        unsafe { idt3_c_bot_spoil_goal(handle) }
     }
-    fn harness_usercmd(&mut self, _seat: usize, _cmd: &mut server::UserCmd) {
-        todo!("M3.11 fill: idt3_c_sv_harness_usercmd")
+    fn harness_usercmd(&mut self, seat: usize, cmd: &mut server::UserCmd) {
+        let mut c = CUserCmd {
+            server_time: cmd.server_time,
+            angles: cmd.angles,
+            buttons: cmd.buttons,
+            weapon: cmd.weapon,
+            forward_move: cmd.forward,
+            right_move: cmd.right,
+            up_move: cmd.up,
+        };
+        unsafe { idt3_c_sv_harness_usercmd(seat as i32, &mut c) }
+        cmd.server_time = c.server_time;
+        cmd.angles = c.angles;
+        cmd.buttons = c.buttons;
+        cmd.weapon = c.weapon;
+        cmd.forward = c.forward_move;
+        cmd.right = c.right_move;
+        cmd.up = c.up_move;
     }
-    fn harness_entity_fault(&mut self, _bots_in_play: &[usize]) -> Option<usize> {
-        todo!("M3.11 fill: idt3_c_sv_harness_entity_fault")
+    fn harness_entity_fault(&mut self, bots_in_play: &[usize]) -> Option<usize> {
+        let bots: Vec<i32> = bots_in_play.iter().map(|&seat| seat as i32).collect();
+        let seat = unsafe { idt3_c_sv_harness_entity_fault(bots.as_ptr(), bots.len() as i32) };
+        usize::try_from(seat).ok()
     }
-    fn harness_tick(&mut self, _tick: &HarnessTick) {
-        todo!("M3.11 fill: idt3_c_sv_harness_tick")
+    fn harness_tick(&mut self, tick: &HarnessTick) {
+        let players: Vec<CHarnessPlayer> = tick
+            .players
+            .iter()
+            .map(|p| CHarnessPlayer {
+                seat: p.seat as i32,
+                bot: i32::from(p.bot),
+                state: p.state,
+                ping: p.ping,
+                origin: p.origin,
+                velocity: p.velocity,
+                angles: p.angles,
+                pm_type: p.pm_type,
+                pm_flags: p.pm_flags,
+                ground_entity: p.ground_entity,
+                weapon: p.weapon,
+                weapon_state: p.weapon_state,
+                e_flags: p.e_flags,
+                stats: p.stats,
+                persistant: p.persistant,
+                ammo: p.ammo,
+                powerups: p.powerups,
+            })
+            .collect();
+        let entities: Vec<CHarnessEntity> = tick
+            .entities
+            .iter()
+            .map(|e| CHarnessEntity {
+                id: e.id as i32,
+                e_type: e.e_type,
+                e_flags: e.e_flags,
+                origin: e.origin,
+                tr_type: e.tr_type,
+                tr_time: e.tr_time,
+                tr_base: e.tr_base,
+                tr_delta: e.tr_delta,
+                other_entity: e.other_entity,
+                model_index: e.model_index,
+                event: e.event,
+                weapon: e.weapon,
+                powerups: e.powerups,
+                sv_flags: e.sv_flags,
+                contents: e.contents,
+                owner: e.owner,
+            })
+            .collect();
+        let c = CHarnessTick {
+            time: tick.time,
+            players_hash: tick.players_hash,
+            entities_hash: tick.entities_hash,
+            game_memory_hash: tick.game_memory_hash,
+            players: players.as_ptr(),
+            player_count: players.len() as i32,
+            entities: entities.as_ptr(),
+            entity_count: entities.len() as i32,
+        };
+        unsafe { idt3_c_sv_harness_tick(&c) }
     }
-    fn bot_debug_polygon_create(&mut self, _color: i32, _points: &[[f32; 3]]) -> i32 {
-        todo!("M3.11 fill: idt3_c_bot_debug_polygon_create")
+    fn bot_debug_polygon_create(&mut self, color: i32, points: &[[f32; 3]]) -> i32 {
+        unsafe {
+            idt3_c_bot_debug_polygon_create(color, points.len() as i32, points.as_ptr().cast())
+        }
     }
-    fn bot_debug_polygon_delete(&mut self, _id: i32) {
-        todo!("M3.11 fill: idt3_c_bot_debug_polygon_delete")
+    fn bot_debug_polygon_delete(&mut self, id: i32) {
+        unsafe { idt3_c_bot_debug_polygon_delete(id) }
+    }
+    fn classify(&mut self, peer: &Peer) -> (Vec<u8>, bool, bool) {
+        let peer = CPeer::of(peer);
+        let mut text = [0u8; 128];
+        let flags =
+            unsafe { idt3_c_sv_classify(&peer, text.as_mut_ptr().cast(), text.len() as i32) };
+        (c_string(&text), flags & 1 != 0, flags & 2 != 0)
     }
 }
 
 // ---------------------------------------------------------------------
 // Botlib world callbacks (C to Rust). `world` is the opaque
 // `&mut dyn BotWorld` fat pointer the binder passed into the
-// adapter call, boxed for the call's span (bot-dry-run shape);
-// valid only during that call. Trace layout is
-// `idt3_bot_trace_t` in `sv_bot_rust.c`, asserted both sides.
+// adapter call, boxed for the call's span; valid only during
+// that call. Trace layout is `idt3_bot_trace_t` in
+// `sv_bot_rust.c`, asserted both sides.
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -525,76 +828,132 @@ pub struct CBotTrace {
     pub entity: i32,
 }
 
+const _: () = assert!(core::mem::size_of::<CBotTrace>() == 52);
+
 impl From<BspTrace> for CBotTrace {
-    fn from(_trace: BspTrace) -> Self {
-        todo!("M3.11 fill: BspTrace to idt3_bot_trace_t")
+    fn from(trace: BspTrace) -> Self {
+        CBotTrace {
+            all_solid: i32::from(trace.all_solid),
+            start_solid: i32::from(trace.start_solid),
+            fraction: trace.fraction,
+            end_pos: trace.end_pos,
+            plane_dist: trace.plane_dist,
+            plane_normal: trace.plane_normal,
+            plane_sign_bits: trace.plane_sign_bits,
+            plane_type: trace.plane_type,
+            surface_flags: trace.surface_flags,
+            entity: trace.entity,
+        }
+    }
+}
+
+fn read_vec3(p: *const f32) -> [f32; 3] {
+    if p.is_null() {
+        [0.0; 3]
+    } else {
+        unsafe { [*p, *p.add(1), *p.add(2)] }
+    }
+}
+
+fn write_vec3(p: *mut f32, v: [f32; 3]) {
+    unsafe {
+        core::ptr::copy_nonoverlapping(v.as_ptr(), p, 3);
     }
 }
 
 /// # Safety
 /// `world` is the binder's boxed view for this adapter call;
-/// pointers are readable vec3s; `out` is writable.
+/// pointers are readable vec3s or null; `out` is writable.
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn idt3_rs_sv_bot_trace(
-    _world: *mut c_void,
-    _start: *const f32,
-    _mins: *const f32,
-    _maxs: *const f32,
-    _end: *const f32,
-    _passent: i32,
-    _contentmask: i32,
-    _out: *mut CBotTrace,
+    world: *mut c_void,
+    start: *const f32,
+    mins: *const f32,
+    maxs: *const f32,
+    end: *const f32,
+    passent: i32,
+    contentmask: i32,
+    out: *mut CBotTrace,
 ) {
-    todo!("M3.11 fill: BotWorld::trace (null mins/maxs guard, M3.8)")
+    let trace = world_mut(world).trace(
+        read_vec3(start),
+        read_vec3(mins),
+        read_vec3(maxs),
+        read_vec3(end),
+        passent,
+        contentmask,
+    );
+    unsafe { *out = CBotTrace::from(trace) };
 }
 
 /// # Safety
 /// As `idt3_rs_sv_bot_trace`.
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn idt3_rs_sv_bot_entity_trace(
-    _world: *mut c_void,
-    _start: *const f32,
-    _mins: *const f32,
-    _maxs: *const f32,
-    _end: *const f32,
-    _entnum: i32,
-    _contentmask: i32,
-    _out: *mut CBotTrace,
+    world: *mut c_void,
+    start: *const f32,
+    mins: *const f32,
+    maxs: *const f32,
+    end: *const f32,
+    entnum: i32,
+    contentmask: i32,
+    out: *mut CBotTrace,
 ) {
-    todo!("M3.11 fill: BotWorld::entity_trace")
+    let trace = world_mut(world).entity_trace(
+        read_vec3(start),
+        read_vec3(mins),
+        read_vec3(maxs),
+        read_vec3(end),
+        entnum,
+        contentmask,
+    );
+    unsafe { *out = CBotTrace::from(trace) };
 }
 
 /// # Safety
 /// As `idt3_rs_sv_bot_trace`.
-pub unsafe fn idt3_rs_sv_bot_point_contents(_world: *mut c_void, _point: *const f32) -> i32 {
-    todo!("M3.11 fill: BotWorld::point_contents")
+pub unsafe fn idt3_rs_sv_bot_point_contents(world: *mut c_void, point: *const f32) -> i32 {
+    world_mut(world).point_contents(read_vec3(point))
 }
 
 /// # Safety
 /// As `idt3_rs_sv_bot_trace`.
-pub unsafe fn idt3_rs_sv_bot_in_pvs(_world: *mut c_void, _p1: *const f32, _p2: *const f32) -> i32 {
-    todo!("M3.11 fill: BotWorld::in_pvs")
+pub unsafe fn idt3_rs_sv_bot_in_pvs(world: *mut c_void, p1: *const f32, p2: *const f32) -> i32 {
+    i32::from(world_mut(world).in_pvs(read_vec3(p1), read_vec3(p2)))
 }
 
 /// # Safety
 /// `buffer` is writable for `size` bytes.
 pub unsafe fn idt3_rs_sv_bot_bsp_entity_data(
-    _world: *mut c_void,
-    _buffer: *mut c_char,
-    _size: i32,
+    world: *mut c_void,
+    buffer: *mut c_char,
+    size: i32,
 ) -> i32 {
-    todo!("M3.11 fill: BotWorld::bsp_entity_data, copy out")
+    let data = world_mut(world).bsp_entity_data();
+    let n = data.len().min(size.max(0) as usize);
+    unsafe {
+        core::ptr::copy_nonoverlapping(data.as_ptr(), buffer.cast::<u8>(), n);
+        if n < size as usize {
+            *buffer.add(n) = 0;
+        }
+    }
+    data.len() as i32
 }
 
 /// # Safety
 /// As `idt3_rs_sv_bot_trace`; outputs are writable vec3s.
 pub unsafe fn idt3_rs_sv_bot_model_bounds(
-    _world: *mut c_void,
-    _modelnum: i32,
-    _angles: *const f32,
-    _mins: *mut f32,
-    _maxs: *mut f32,
-    _origin: *mut f32,
+    world: *mut c_void,
+    modelnum: i32,
+    angles: *const f32,
+    mins: *mut f32,
+    maxs: *mut f32,
+    origin: *mut f32,
 ) {
-    todo!("M3.11 fill: BotWorld::model_bounds")
+    let (lo, hi, org) = world_mut(world).model_bounds(modelnum, read_vec3(angles));
+    write_vec3(mins, lo);
+    write_vec3(maxs, hi);
+    write_vec3(origin, org);
 }
 
 // ---------------------------------------------------------------------
@@ -602,7 +961,195 @@ pub unsafe fn idt3_rs_sv_bot_model_bounds(
 // `out`, and returns `out.step`. The shim loops on requests and
 // raises after return; console lines print shim-side in order
 // before the request is performed, as C printed them inline.
-// Fill adds no_mangle, the stats guard, and the seams entry.
+
+fn trig(x: f64) -> (f64, f64) {
+    (sin(x), cos(x))
+}
+
+fn platform_atan2(y: f64, x: f64) -> f64 {
+    atan2(y, x)
+}
+
+fn lifecycle_facts(c: &CLifecycleFacts) -> LifecycleFacts {
+    LifecycleFacts {
+        dedicated: c.dedicated != 0,
+        standalone: c.standalone != 0,
+        running: c.running != 0,
+        max_clients: c.max_clients,
+        max_clients_modified: c.max_clients_modified != 0,
+        frame_time: c.frame_time,
+        milliseconds: c.milliseconds,
+        checksum_rand: c.checksum_rand,
+        pure: c.pure != 0,
+        bot_enable: c.bot_enable != 0,
+        killserver: c.killserver,
+        error_entered: c.error_entered != 0,
+        trig,
+        atan2: platform_atan2,
+        real_time: c.real_time,
+        real_time_fields: c.real_time_fields,
+    }
+}
+
+/// Fills `out` from one settled entry: console lines into the
+/// arena, the request (if any) into the code/text/number
+/// fields. The cvar mirror settles in the caller, after this.
+fn fill_answer(
+    host: &mut Host,
+    out: *mut CAnswer,
+    step: Step,
+    console: Vec<server::lobby::Line>,
+    value: Option<i32>,
+) -> i32 {
+    host.arena.clear();
+    host.lines.clear();
+    for line in &console {
+        let start = host.arena.len() as i32;
+        host.arena.extend_from_slice(&line.text);
+        let end = host.arena.len() as i32;
+        host.arena.push(0);
+        host.lines.push(CLine {
+            developer: i32::from(line.developer),
+            start,
+            end,
+        });
+    }
+    let mut answer = CAnswer {
+        arena: host.arena.as_ptr(),
+        lines: host.lines.as_ptr(),
+        line_count: host.lines.len() as i32,
+        ..CAnswer::default()
+    };
+    let mut text: Vec<u8> = Vec::new();
+    match step {
+        Step::Done => {
+            if let Some(value) = value {
+                answer.step = STEP_VALUE;
+                answer.value = value;
+            }
+        }
+        Step::Request(req) => {
+            answer.step = STEP_REQUEST;
+            match req {
+                EngineRequest::ClientMapLoading => answer.request = request::CLIENT_MAP_LOADING,
+                EngineRequest::ClientShutdownAll => answer.request = request::CLIENT_SHUTDOWN_ALL,
+                EngineRequest::FsRestart { checksum_feed } => {
+                    answer.request = request::FS_RESTART;
+                    answer.number = checksum_feed;
+                }
+                EngineRequest::CmLoadMap { map } => {
+                    answer.request = request::CM_LOAD_MAP;
+                    host.pending_map = map.clone();
+                    text = map;
+                }
+                EngineRequest::HunkClear => answer.request = request::HUNK_CLEAR,
+                EngineRequest::HunkSetMark => answer.request = request::HUNK_SET_MARK,
+                EngineRequest::ObserverSetup => answer.request = request::OBSERVER_SETUP,
+                EngineRequest::JoinMulticast => answer.request = request::JOIN_MULTICAST,
+                EngineRequest::LeaveMulticast => answer.request = request::LEAVE_MULTICAST,
+                EngineRequest::MasterShutdown => answer.request = request::MASTER_SHUTDOWN,
+                EngineRequest::ClientDisconnect => answer.request = request::CLIENT_DISCONNECT,
+                EngineRequest::RunCommand {
+                    redirect: redir,
+                    command,
+                } => {
+                    answer.request = request::RUN_COMMAND;
+                    text = command;
+                    match redir {
+                        Redirect::None => {}
+                        Redirect::Client(seat) => {
+                            answer.redirect = redirect::CLIENT;
+                            answer.redirect_seat = seat as i32;
+                        }
+                        Redirect::Packet(to) => {
+                            answer.redirect = redirect::PACKET;
+                            answer.redirect_peer = address_peer(&to);
+                        }
+                    }
+                }
+                EngineRequest::Shutdown(message) => {
+                    answer.request = request::SHUTDOWN;
+                    text = message;
+                }
+                EngineRequest::Spawn { map, order, kind } => {
+                    answer.request = request::SPAWN;
+                    text = map;
+                    let mut bits = 0i32;
+                    if order.single_player {
+                        bits |= 1;
+                    }
+                    if order.cheats {
+                        bits |= 2;
+                    }
+                    if order.kick_bots {
+                        bits |= 4;
+                    }
+                    if order.gametype.is_some() {
+                        bits |= 8;
+                    }
+                    let kind = match kind {
+                        SpawnKind::Ordered => 0,
+                        SpawnKind::Respawn => 1,
+                    };
+                    answer.number = kind | (bits << 8) | (order.gametype.unwrap_or(0) << 16);
+                }
+                EngineRequest::MapRestart { delay } => {
+                    answer.request = request::MAP_RESTART;
+                    answer.number = delay;
+                }
+                EngineRequest::RaiseDrop(message) => {
+                    answer.request = request::RAISE_DROP;
+                    text = message.into_bytes();
+                }
+                EngineRequest::RaiseFatal(message) => {
+                    answer.request = request::RAISE_FATAL;
+                    text = message.into_bytes();
+                }
+            }
+        }
+    }
+    host.text = terminated(&text);
+    answer.text = host.text.as_ptr().cast();
+    let step = answer.step;
+    unsafe { *out = answer };
+    step
+}
+
+fn lines_of(console: Vec<Vec<u8>>) -> Vec<server::lobby::Line> {
+    console
+        .into_iter()
+        .map(|text| server::lobby::Line {
+            developer: false,
+            text,
+        })
+        .collect()
+}
+
+fn fault_step(fault: runtime::Fault) -> Step {
+    match fault {
+        runtime::Fault::Drop(message) => Step::Request(EngineRequest::RaiseDrop(message)),
+        runtime::Fault::Fatal(message) => Step::Request(EngineRequest::RaiseFatal(message)),
+    }
+}
+
+/// The host inside the console Engine, created on first
+/// entry if `SV_Init` was somehow skipped (the shim calls
+/// init first; a hostless entry is a shim bug the answer
+/// names rather than a null deref).
+fn host_of(e: &mut ConsoleEngine) -> Option<&mut Host> {
+    e.host_mut()
+}
+
+fn no_host(out: *mut CAnswer) -> i32 {
+    let mut answer = CAnswer {
+        step: STEP_REQUEST,
+        request: request::RAISE_FATAL,
+        ..CAnswer::default()
+    };
+    answer.text = c"SV host entry before SV_Init".as_ptr();
+    unsafe { *out = answer };
+    STEP_REQUEST
+}
 
 /// `SV_Init`: creates the host inside the console Engine (taking
 /// its console), registers operator commands, registers cvars.
@@ -613,11 +1160,29 @@ pub unsafe fn idt3_rs_sv_bot_model_bounds(
 /// # Safety
 /// `e` came from `idt3_rs_console_new`; `facts`/`out` valid.
 pub unsafe fn idt3_rs_sv_host_init(
-    _e: *mut ConsoleEngine,
-    _facts: *const CLifecycleFacts,
-    _out: *mut CAnswer,
+    e: *mut ConsoleEngine,
+    facts: *const CLifecycleFacts,
+    out: *mut CAnswer,
 ) -> i32 {
-    todo!("M3.11 fill: ServerHost::init")
+    let e = unsafe { &mut *e };
+    if e.host_mut().is_none() {
+        let console = e.take_console();
+        let mut host = ServerHost::new(CEngine, QvmGame::empty());
+        host.set_console(console);
+        e.install_host(Box::new(Host {
+            host,
+            arena: Vec::new(),
+            lines: Vec::new(),
+            text: Vec::new(),
+            pending_map: Vec::new(),
+        }));
+    }
+    let facts = lifecycle_facts(unsafe { &*facts });
+    let host = host_of(e).expect("installed above");
+    let outcome = host.host.init(&facts);
+    let step = fill_answer(host, out, outcome.step, lines_of(outcome.console), None);
+    e.settle();
+    step
 }
 
 /// `SV_Shutdown(finalmsg)`.
@@ -625,12 +1190,20 @@ pub unsafe fn idt3_rs_sv_host_init(
 /// # Safety
 /// As `idt3_rs_sv_host_init`; `message` is a C string.
 pub unsafe fn idt3_rs_sv_host_shutdown(
-    _e: *mut ConsoleEngine,
-    _message: *const c_char,
-    _facts: *const CLifecycleFacts,
-    _out: *mut CAnswer,
+    e: *mut ConsoleEngine,
+    message: *const c_char,
+    facts: *const CLifecycleFacts,
+    out: *mut CAnswer,
 ) -> i32 {
-    todo!("M3.11 fill: ServerHost::shutdown")
+    let e = unsafe { &mut *e };
+    let Some(host) = host_of(e) else {
+        return no_host(out);
+    };
+    let facts = lifecycle_facts(unsafe { &*facts });
+    let outcome = host.host.shutdown(unsafe { c_bytes(message) }, &facts);
+    let step = fill_answer(host, out, outcome.step, lines_of(outcome.console), None);
+    e.settle();
+    step
 }
 
 /// `SV_Frame(msec)`.
@@ -638,20 +1211,57 @@ pub unsafe fn idt3_rs_sv_host_shutdown(
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
 pub unsafe fn idt3_rs_sv_host_frame(
-    _e: *mut ConsoleEngine,
-    _msec: i32,
-    _external: *const CFrameExternal,
-    _out: *mut CAnswer,
+    e: *mut ConsoleEngine,
+    msec: i32,
+    external: *const CFrameExternal,
+    out: *mut CAnswer,
 ) -> i32 {
-    todo!("M3.11 fill: frame_entry")
+    let e = unsafe { &mut *e };
+    let Some(host) = host_of(e) else {
+        return no_host(out);
+    };
+    let ext = unsafe { &*external };
+    let frame_ext = FrameExternal {
+        dedicated: ext.dedicated,
+        cl_paused: ext.cl_paused != 0,
+        heartbeat_public: ext.heartbeat_public != 0,
+        masters: ext.masters[..(ext.master_count.max(0) as usize).min(5)]
+            .iter()
+            .map(CPeer::peer)
+            .collect(),
+        heartbeat_message: unsafe { c_bytes(ext.heartbeat_message) }.to_vec(),
+        serverinfo: (!ext.serverinfo.is_null())
+            .then(|| unsafe { c_bytes(ext.serverinfo) }.to_vec()),
+        systeminfo: (!ext.systeminfo.is_null())
+            .then(|| unsafe { c_bytes(ext.systeminfo) }.to_vec()),
+    };
+    let (step, console) = match host.host.frame_entry(msec, &frame_ext) {
+        Ok(outcome) => (outcome.step, outcome.console),
+        Err(fault) => (fault_step(fault), Vec::new()),
+    };
+    let step = fill_answer(host, out, step, console, None);
+    e.settle();
+    step
 }
 
 /// `SV_FrameMsec`; answer is `STEP_VALUE`.
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
-pub unsafe fn idt3_rs_sv_host_frame_msec(_e: *mut ConsoleEngine, _out: *mut CAnswer) -> i32 {
-    todo!("M3.11 fill: ServerHost::frame_msec from console sv_fps")
+pub unsafe fn idt3_rs_sv_host_frame_msec(e: *mut ConsoleEngine, out: *mut CAnswer) -> i32 {
+    let e = unsafe { &mut *e };
+    let Some(host) = host_of(e) else {
+        // Before SV_Init, sv_fps is null and C answers 1.
+        let answer = CAnswer {
+            step: STEP_VALUE,
+            value: 1,
+            ..CAnswer::default()
+        };
+        unsafe { *out = answer };
+        return STEP_VALUE;
+    };
+    let value = host.host.frame_msec_entry();
+    fill_answer(host, out, Step::Done, Vec::new(), Some(value))
 }
 
 /// `SV_PacketEvent(from, msg)`: `packet` is the datagram bytes
@@ -661,14 +1271,60 @@ pub unsafe fn idt3_rs_sv_host_frame_msec(_e: *mut ConsoleEngine, _out: *mut CAns
 /// # Safety
 /// As `idt3_rs_sv_host_init`; `packet` readable for `length`.
 pub unsafe fn idt3_rs_sv_host_packet_event(
-    _e: *mut ConsoleEngine,
-    _from: *const CPeer,
-    _packet: *const u8,
-    _length: i32,
-    _external: *const CPacketExternal,
-    _out: *mut CAnswer,
+    e: *mut ConsoleEngine,
+    from: *const CPeer,
+    packet: *const u8,
+    length: i32,
+    external: *const CPacketExternal,
+    out: *mut CAnswer,
 ) -> i32 {
-    todo!("M3.11 fill: packet_entry")
+    let e = unsafe { &mut *e };
+    let Some(host) = host_of(e) else {
+        return no_host(out);
+    };
+    let ext = unsafe { &*external };
+    // Build-constant pak directories: the game dir the shim
+    // named, leaked once per distinct value is not needed —
+    // the two product values are matched to statics, anything
+    // else is a shim bug answered as the base game.
+    let game_dir: &'static [u8] = match unsafe { c_bytes(ext.game_dir) } {
+        b"missionpack" => b"missionpack",
+        _ => b"baseoa",
+    };
+    let mission_paks = if ext.mission_dir.is_null() {
+        None
+    } else {
+        Some((
+            b"missionpack" as &'static [u8],
+            ext.mission_paks.max(0) as usize,
+        ))
+    };
+    let packet_ext = PacketExternal {
+        clock_ms: ext.clock,
+        from_text: unsafe { c_bytes(ext.from_text) }.to_vec(),
+        from_lan: ext.from_lan != 0,
+        from_local: ext.from_local != 0,
+        dedicated: ext.dedicated,
+        authorize: (ext.authorize.state != 0).then(|| AuthorizeExternal {
+            standalone: ext.authorize.standalone != 0,
+            server: (ext.authorize.state == 1 || ext.authorize.state == 2)
+                .then(|| ext.authorize.server.peer()),
+        }),
+        purity_game: (ext.purity_present != 0).then_some((ext.purity_game[0], ext.purity_game[1])),
+        game_dir,
+        game_paks: ext.game_paks.max(0) as usize,
+        mission_paks,
+    };
+    let from = unsafe { &*from }.peer();
+    let packet = unsafe { core::slice::from_raw_parts(packet, length.max(0) as usize) };
+    let mut draw = || unsafe { idt3_c_ref_rand() };
+    let (step, console) = match host.host.packet_entry(from, packet, &packet_ext, &mut draw) {
+        Ok(outcome) => (outcome.step, outcome.console),
+        Err(fault) => (fault_step(fault), Vec::new()),
+    };
+    let step = fill_answer(host, out, step, console, None);
+    e.settle();
+    step
 }
 
 /// `SV_SendQueuedPackets`; answer is `STEP_VALUE` (timeVal) or a
@@ -677,8 +1333,18 @@ pub unsafe fn idt3_rs_sv_host_packet_event(
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
-pub unsafe fn idt3_rs_sv_host_send_queued(_e: *mut ConsoleEngine, _out: *mut CAnswer) -> i32 {
-    todo!("M3.11 fill: ServerHost::send_queued, facts from console/spawn")
+pub unsafe fn idt3_rs_sv_host_send_queued(e: *mut ConsoleEngine, out: *mut CAnswer) -> i32 {
+    let e = unsafe { &mut *e };
+    let Some(host) = host_of(e) else {
+        return no_host(out);
+    };
+    let (step, value) = match host.host.send_queued_entry() {
+        Ok(time_val) => (Step::Done, Some(time_val)),
+        Err(fault) => (fault_step(fault), None),
+    };
+    let step = fill_answer(host, out, step, Vec::new(), value);
+    e.settle();
+    step
 }
 
 /// `SV_GameCommand`: the line is the console's current tokens;
@@ -686,43 +1352,154 @@ pub unsafe fn idt3_rs_sv_host_send_queued(_e: *mut ConsoleEngine, _out: *mut CAn
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
-pub unsafe fn idt3_rs_sv_host_game_command(_e: *mut ConsoleEngine, _out: *mut CAnswer) -> i32 {
-    todo!("M3.11 fill: ServerHost::game_command over console tokens")
+pub unsafe fn idt3_rs_sv_host_game_command(e: *mut ConsoleEngine, out: *mut CAnswer) -> i32 {
+    let e = unsafe { &mut *e };
+    let Some(host) = host_of(e) else {
+        return no_host(out);
+    };
+    let (step, value) = match host.host.game_command_entry() {
+        Ok(claimed) => (Step::Done, Some(i32::from(claimed))),
+        Err(fault) => (fault_step(fault), None),
+    };
+    let step = fill_answer(host, out, step, Vec::new(), value);
+    e.settle();
+    step
 }
 
 /// `SV_ShutdownGameProgs`.
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
-pub unsafe fn idt3_rs_sv_host_shutdown_game_progs(
-    _e: *mut ConsoleEngine,
-    _out: *mut CAnswer,
-) -> i32 {
-    todo!("M3.11 fill: ServerHost::shutdown_game_progs")
+pub unsafe fn idt3_rs_sv_host_shutdown_game_progs(e: *mut ConsoleEngine, out: *mut CAnswer) -> i32 {
+    let e = unsafe { &mut *e };
+    let Some(host) = host_of(e) else {
+        return no_host(out);
+    };
+    let outcome = host.host.shutdown_game_progs();
+    let step = fill_answer(host, out, outcome.step, lines_of(outcome.console), None);
+    e.settle();
+    step
+}
+
+/// Loads the collision space from the pending map's BSP
+/// bytes through the FS service, as the shim's `CM_LoadMap`
+/// just loaded the same bytes into `CM_RustWorld`.
+fn load_space(host: &mut Host) {
+    let mut name = alloc::vec![];
+    name.extend_from_slice(b"maps/");
+    name.extend_from_slice(&host.pending_map);
+    name.extend_from_slice(b".bsp");
+    let mut engine = CEngine;
+    let Some((file, len)) = engine.fs_open_read(&name) else {
+        return;
+    };
+    let mut bytes = alloc::vec![0u8; len];
+    let read = engine.fs_read(file, &mut bytes);
+    bytes.truncate(read);
+    engine.fs_close(file);
+    let mut space = server::Space::default();
+    if space
+        .load(&bytes, &mut collision::Scratch::default())
+        .is_ok()
+    {
+        host.host.set_space(space);
+    }
 }
 
 /// Continue the pending sequence after the shim performed a
 /// request. `Spawn`/`Shutdown`/`MapRestart` requests come back
 /// through this same entry as re-entries (kinds 3-5), after the
-/// entry that asked for them unwound.
+/// entry that asked for them unwound; operator commands ride
+/// kind 6.
 ///
 /// # Safety
 /// As `idt3_rs_sv_host_init`.
 pub unsafe fn idt3_rs_sv_host_resume(
-    _e: *mut ConsoleEngine,
-    _result: *const CResume,
-    _out: *mut CAnswer,
+    e: *mut ConsoleEngine,
+    result: *const CResume,
+    out: *mut CAnswer,
 ) -> i32 {
-    todo!("M3.11 fill: ServerHost::resume; CmLoadMap clones Space in")
-}
-
-/// Operator command `op` from `idt3_rs_cmd_execute`'s Operator
-/// arm; not a seam (binder-internal, the console entry is).
-/// Fill wires it; until then the arm answers unclaimed.
-pub(crate) fn operator(
-    _e: &mut ConsoleEngine,
-    _op: usize,
-    _external: &COperatorExternal,
-) -> CAnswer {
-    todo!("M3.11 fill: ServerHost::operator_command/operator_orders")
+    let e = unsafe { &mut *e };
+    let pending_operator = e.take_pending_operator();
+    let Some(host) = host_of(e) else {
+        return no_host(out);
+    };
+    let result = unsafe { &*result };
+    let (step, console) = match result.kind {
+        0 => {
+            let outcome = host.host.resume(ResumeResult::Completed);
+            (outcome.step, lines_of(outcome.console))
+        }
+        1 => {
+            load_space(host);
+            let outcome = host.host.resume(ResumeResult::MapLoaded {
+                checksum: result.checksum,
+                entity_string: unsafe { c_bytes(result.entity_string) }.to_vec(),
+            });
+            (outcome.step, lines_of(outcome.console))
+        }
+        2 => {
+            let outcome = host.host.resume(ResumeResult::Failed(
+                unsafe { c_bytes(result.text) }.to_vec(),
+            ));
+            (outcome.step, lines_of(outcome.console))
+        }
+        3 => {
+            let facts = lifecycle_facts(unsafe { &*result.facts });
+            let kind = if result.number & 1 != 0 {
+                SpawnKind::Respawn
+            } else {
+                SpawnKind::Ordered
+            };
+            let bits = (result.number >> 8) & 0xff;
+            let order = server::MapOrder {
+                single_player: bits & 1 != 0,
+                cheats: bits & 2 != 0,
+                kick_bots: bits & 4 != 0,
+                gametype: (bits & 8 != 0).then_some(result.number >> 16),
+            };
+            let outcome = host
+                .host
+                .spawn(unsafe { c_bytes(result.text) }, order, kind, &facts);
+            (outcome.step, lines_of(outcome.console))
+        }
+        4 => {
+            let facts = lifecycle_facts(unsafe { &*result.facts });
+            let outcome = host.host.map_restart(result.number, &facts);
+            (outcome.step, lines_of(outcome.console))
+        }
+        5 => {
+            let facts = lifecycle_facts(unsafe { &*result.facts });
+            let outcome = host.host.shutdown(unsafe { c_bytes(result.text) }, &facts);
+            (outcome.step, lines_of(outcome.console))
+        }
+        6 => {
+            let op = pending_operator.unwrap_or(usize::MAX);
+            let ext = unsafe { &*result.operator };
+            let authorize = match ext.authorize.state {
+                1 => AuthorizeAddress::Cached(ext.authorize.server.peer()),
+                2 => AuthorizeAddress::Resolved(ext.authorize.server.peer()),
+                3 => AuthorizeAddress::ResolveFailed,
+                _ => AuthorizeAddress::Bad,
+            };
+            let operator_ext = OperatorExternal {
+                same_frame: ext.same_frame != 0,
+                changed: ext.changed != 0,
+                authorize,
+            };
+            match host.host.operator_entry(op, &operator_ext) {
+                Ok(outcome) => (outcome.step, outcome.console),
+                Err(fault) => (fault_step(fault), Vec::new()),
+            }
+        }
+        _ => (
+            Step::Request(EngineRequest::RaiseFatal(alloc::string::String::from(
+                "SV_Resume: unknown resume kind",
+            ))),
+            Vec::new(),
+        ),
+    };
+    let step = fill_answer(host, out, step, console, None);
+    e.settle();
+    step
 }

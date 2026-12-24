@@ -304,6 +304,18 @@ pub trait Engine {
 
     /// `BotImport_DebugPolygonDelete` in the adapter.
     fn bot_debug_polygon_delete(&mut self, id: i32);
+
+    /// `NET_AdrToString` spelling plus `Sys_IsLANAddress` /
+    /// `NET_IsLocalAddress` for one peer (`idt3_c_sv_classify`,
+    /// M3.11 scaffold crossing): operator addresses and
+    /// per-seat LAN flags name seats only Rust can see, so
+    /// the host asks per seat when building entry facts.
+    /// Pure formatting/classification, cannot raise.
+    /// Default is the dry-run fakes' empty answer; the
+    /// binder overrides it.
+    fn classify(&mut self, _peer: &server::Peer) -> (Vec<u8>, bool, bool) {
+        (Vec::new(), false, false)
+    }
 }
 
 /// Write modes of `FS_FOpenFileByMode` (`fsMode_t`,

@@ -69,6 +69,15 @@ const SCRIPT_COMMANDS: [(&[u8], Builtin); 6] = [
 ];
 
 impl Console {
+    /// The cvar registry and the output queue borrowed
+    /// together: registry writes report through `out`, and
+    /// callers holding the console behind an accessor (the
+    /// binder's shared console, M3.11) cannot split the
+    /// fields themselves.
+    pub fn cvars_and_out(&mut self) -> (&mut Cvars, &mut Output) {
+        (&mut self.cvars, &mut self.out)
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

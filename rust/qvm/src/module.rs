@@ -191,6 +191,16 @@ pub struct Module {
 }
 
 impl Module {
+    /// The unloaded module: no code, no addressable data.
+    /// The server host constructs its game empty and loads
+    /// `vm/qagame.qvm` at spawn (M3.11).
+    pub fn empty() -> Self {
+        Module {
+            program: Program::empty(),
+            data: alloc::vec![0; GuestMemory::allocation(0)],
+        }
+    }
+
     /// Loads a module image (`VM_LoadQVM` with allocation).
     pub fn load(image: &[u8]) -> Result<Self, ModuleError> {
         let header = Header::parse(image)?;

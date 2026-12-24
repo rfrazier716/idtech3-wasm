@@ -32,15 +32,24 @@ use server::{Address, Family, Lobby, Peer, Sitter};
 /// An address as C hands it over (`idt3_sv_peer_t` in `server.h`).
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub struct CPeer {
-    kind: i32,
-    address: [u8; 16],
-    port: i32,
-    scope: u32,
+pub(crate) struct CPeer {
+    pub(crate) kind: i32,
+    pub(crate) address: [u8; 16],
+    pub(crate) port: i32,
+    pub(crate) scope: u32,
 }
 
 impl CPeer {
-    fn peer(&self) -> Peer {
+    pub(crate) fn from_parts(kind: i32, bytes: [u8; 16], port: i32, scope: u32) -> Self {
+        CPeer {
+            kind,
+            address: bytes,
+            port,
+            scope,
+        }
+    }
+
+    pub(crate) fn peer(&self) -> Peer {
         Peer {
             kind: u8::try_from(self.kind).unwrap_or(0),
             address: self.address,
@@ -49,7 +58,7 @@ impl CPeer {
         }
     }
 
-    fn of(peer: &Peer) -> Self {
+    pub(crate) fn of(peer: &Peer) -> Self {
         CPeer {
             kind: i32::from(peer.kind),
             address: peer.address,

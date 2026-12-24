@@ -37,6 +37,11 @@ use super::{EngineRequest, ResumeResult, Step};
 pub struct LifecycleFacts {
     /// `com_dedicated->integer`.
     pub dedicated: bool,
+    /// `com_standalone->integer != 0`: gates the
+    /// `banUser`/`banClient` registration (M3.11 fill:
+    /// `init` hardcoded false before; the scaffold
+    /// named this a shim fact).
+    pub standalone: bool,
     /// `com_sv_running->integer` before the entry runs.
     pub running: bool,
     /// `sv_maxclients->integer` as latched for this spawn.
@@ -470,6 +475,7 @@ mod tests {
     fn facts(running: bool) -> LifecycleFacts {
         LifecycleFacts {
             dedicated: true,
+            standalone: false,
             running,
             max_clients: 8,
             max_clients_modified: false,

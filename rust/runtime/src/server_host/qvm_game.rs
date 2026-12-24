@@ -57,6 +57,16 @@ struct Frame {
 }
 
 impl QvmGame {
+    /// The unloaded game the host starts with; `load` at
+    /// spawn replaces the module (M3.11).
+    pub fn empty() -> Self {
+        QvmGame {
+            module: Module::empty(),
+            image: Vec::new(),
+            loaded: false,
+        }
+    }
+
     /// Loads a game module image (`vm/qagame.qvm` bytes, read
     /// by the caller through the FS services at spawn).
     pub fn load(image: &[u8]) -> Result<Self, ModuleError> {
@@ -347,6 +357,9 @@ impl GuestAccess for QvmGame {
     fn data_mut(&mut self) -> &mut [u8] {
         let size = self.size() as usize;
         &mut self.module.data_mut()[..size]
+    }
+    fn data(&self) -> &[u8] {
+        if self.loaded { self.guest_data() } else { &[] }
     }
 }
 

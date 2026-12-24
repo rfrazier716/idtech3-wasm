@@ -31,6 +31,8 @@ struct FakeEngine {
     process_verdicts: Vec<bool>,
     /// Scripted `netchan_transmit_next_fragment` remains flags.
     fragment_remains: Vec<bool>,
+    /// `netchan_setup` calls in order: seat, qport, challenge.
+    setups: Vec<(usize, i32, i32)>,
     files: BTreeMap<Vec<u8>, Vec<u8>>,
     open: BTreeMap<u32, (Vec<u8>, usize)>,
     next_handle: u32,
@@ -49,6 +51,16 @@ impl Engine for FakeEngine {
 
     fn netchan_transmit(&mut self, seat: usize, message: &[u8]) {
         self.transmitted.push((seat, message.to_vec()));
+    }
+    fn netchan_setup(
+        &mut self,
+        seat: usize,
+        _peer: &server::Peer,
+        qport: i32,
+        challenge: i32,
+        _compat: bool,
+    ) {
+        self.setups.push((seat, qport, challenge));
     }
 
     fn netchan_transmit_next_fragment(&mut self, _seat: usize) -> (bool, usize) {
@@ -333,6 +345,9 @@ fn dry_run_seat_lifecycle() {
             &facts,
         )
         .expect("connect");
+    // The channel was set up at connect settle, before the
+    // game saw the seat and before any transmit (M3.11).
+    assert_eq!(host.engine().setups, vec![(1, 1111, 4242)]);
     assert_eq!(outcome.seat, Some(1));
     assert_eq!(outcome.step, Step::Done);
     assert_eq!(host.server().seats()[1].state, SeatState::Connected);
@@ -654,7 +669,7 @@ fn dry_run_six_hundred_frames() {
         },
     };
     for frame in 1..=600 {
-        let outcome = host.frame(50, &facts, &mut world).expect("frame");
+        let outcome = host.frame(50, &facts, Some(&mut world)).expect("frame");
         assert_eq!(outcome.step, Step::Done, "frame {frame}");
         assert_eq!(outcome.ticks, 1, "frame {frame}");
     }
@@ -871,6 +886,7 @@ fn dry_run_spawn_restart_map_change_shutdown_real_qvm() {
 
     let facts = |running: bool| LifecycleFacts {
         dedicated: true,
+        standalone: false,
         running,
         max_clients: 8,
         max_clients_modified: false,
@@ -1141,7 +1157,7 @@ fn snapshot_facts() -> server::SnapshotFacts<'static> {
 fn snapshot_context() -> runtime::server_host::SnapshotContext<'static, 'static, 'static> {
     runtime::server_host::SnapshotContext {
         facts: snapshot_facts(),
-        world: snapshot_world(),
+        world: Some(snapshot_world()),
     }
 }
 
@@ -1194,7 +1210,13 @@ fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
     let mut packet = vec![0xff, 0xff, 0xff, 0xff];
     packet.extend_from_slice(b"getinfo abc");
     let outcome = host
-        .packet_event(peer(27960), &packet, &facts, snapshot_world(), &mut draw)
+        .packet_event(
+            peer(27960),
+            &packet,
+            &facts,
+            Some(snapshot_world()),
+            &mut draw,
+        )
         .expect("getinfo");
     assert_eq!(outcome.step, Step::Done);
     assert_eq!(host.engine().sent.len(), 1);
@@ -1221,7 +1243,13 @@ fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
     let mut packet = vec![1, 0, 0, 0, 0x57, 0x04]; // sequence, qport 1111
     packet.extend_from_slice(&move_message(&[100, 150]));
     let outcome = host
-        .packet_event(peer(27960), &packet, &facts, snapshot_world(), &mut draw)
+        .packet_event(
+            peer(27960),
+            &packet,
+            &facts,
+            Some(snapshot_world()),
+            &mut draw,
+        )
         .expect("seat packet");
     assert_eq!(outcome.step, Step::Done);
     assert_eq!(host.server().seats()[1].state, SeatState::Active);
@@ -1234,7 +1262,13 @@ fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
     host.server_mut().seats_mut()[1].state = SeatState::Zombie;
     host.server_mut().seats_mut()[1].timing.last_packet_at = 5;
     let outcome = host
-        .packet_event(peer(27960), &packet, &facts, snapshot_world(), &mut draw)
+        .packet_event(
+            peer(27960),
+            &packet,
+            &facts,
+            Some(snapshot_world()),
+            &mut draw,
+        )
         .expect("zombie packet");
     assert_eq!(outcome.step, Step::Done);
     assert_eq!(host.server().seats()[1].timing.last_packet_at, 5);
@@ -1244,7 +1278,13 @@ fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
     host.server_mut().seats_mut()[1].state = SeatState::Active;
     host.engine_mut().process_verdicts = vec![false];
     let outcome = host
-        .packet_event(peer(27960), &packet, &facts, snapshot_world(), &mut draw)
+        .packet_event(
+            peer(27960),
+            &packet,
+            &facts,
+            Some(snapshot_world()),
+            &mut draw,
+        )
         .expect("refused packet");
     assert_eq!(outcome.step, Step::Done);
     assert_eq!(host.game().calls.len(), 2);

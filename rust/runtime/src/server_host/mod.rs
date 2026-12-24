@@ -144,7 +144,14 @@ pub struct FrameOutcome {
 /// travels with the packet.
 pub struct SnapshotContext<'a, 'w, 'g> {
     pub facts: SnapshotFacts<'a>,
-    pub world: &'w mut SnapshotWorld<'g>,
+    /// The world a `SnapshotNow` composes from. `None` in
+    /// the product (M3.11): the host builds the world from
+    /// its own located guest and collision space at the
+    /// point of use, because the guest slice lives in the
+    /// game field and cannot be lent across an entry call
+    /// that also borrows the host. The dry run lends its
+    /// synthetic world explicitly.
+    pub world: Option<&'w mut SnapshotWorld<'g>>,
 }
 
 /// Plain values `send_queued` is judged with: what download
@@ -352,6 +359,70 @@ pub struct OperatorHostOutcome {
     pub console: Vec<Line>,
 }
 
+/// What the shim supplies for one datagram that the host
+/// cannot read from its console or spawn state (M3.11
+/// entry wrappers): the sender's spelling and
+/// classification (E7), the authorize resolution and its
+/// cache, the purity pk3 answer, and the build-constant
+/// pak directories. Everything else `packet_entry` reads
+/// from the shared console, as `SV_LobbyFacts` read the
+/// cvar records.
+#[derive(Clone, Debug)]
+pub struct PacketExternal {
+    pub clock_ms: i32,
+    pub from_text: Vec<u8>,
+    pub from_lan: bool,
+    pub from_local: bool,
+    /// `com_dedicated->integer`: a listen server
+    /// (`dedicated == 0` with the server running) has no
+    /// flood protection.
+    pub dedicated: i32,
+    /// `None` in a STANDALONE build.
+    pub authorize: Option<AuthorizeExternal>,
+    pub purity_game: Option<(i32, i32)>,
+    pub game_dir: &'static [u8],
+    pub game_paks: usize,
+    pub mission_paks: Option<(&'static [u8], usize)>,
+}
+
+/// The authorize state the shim resolved for one packet:
+/// resolution and its cache stay shim-side
+/// (`svs.authorizeAddress`); the game directory and
+/// strictness text are console reads the wrapper makes.
+#[derive(Clone, Copy, Debug)]
+pub struct AuthorizeExternal {
+    pub standalone: bool,
+    pub server: Option<Peer>,
+}
+
+/// What the shim supplies for one frame: resolved masters
+/// in `sv_master` order (resolution and cache shim-side),
+/// the heartbeat text the caller chose, and the info
+/// strings when their modified flags are set (the wrapper
+/// clears the flags after the frame, as C clears
+/// `cvar_modifiedFlags`).
+#[derive(Clone, Debug)]
+pub struct FrameExternal {
+    pub dedicated: i32,
+    pub cl_paused: bool,
+    pub heartbeat_public: bool,
+    pub masters: Vec<Peer>,
+    pub heartbeat_message: Vec<u8>,
+    pub serverinfo: Option<Vec<u8>>,
+    pub systeminfo: Option<Vec<u8>>,
+}
+
+/// What the shim supplies for one operator command: the
+/// frame-clock comparison and the modified pair are C
+/// records the shim reads; scores and spelled addresses
+/// the wrapper reads from the guest and the seats.
+#[derive(Clone, Copy, Debug)]
+pub struct OperatorExternal {
+    pub same_frame: bool,
+    pub changed: bool,
+    pub authorize: AuthorizeAddress,
+}
+
 /// How far a host entry got: finished, or stopped at a request for
 /// the shim to perform. The shim loops on `Request` until `Done`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -524,6 +595,14 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// Traps dispatched so far, in order.
     pub fn traps(&self) -> &[Trap] {
         &self.traps
+    }
+
+    /// Installs the shared console (M3.11: the binder moves
+    /// the console Engine's console in at host init, so one
+    /// `Console` serves both entry families). Returns the
+    /// console it replaced.
+    pub fn set_console(&mut self, console: crate::console::Console) -> crate::console::Console {
+        core::mem::replace(&mut self.console, console)
     }
 
     pub fn console(&self) -> &crate::console::Console {
@@ -857,6 +936,17 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                             text,
                         });
                     }
+                    // `Netchan_Setup` before the game sees
+                    // the seat (sv_client.c:685): the shim's
+                    // per-seat channel is stamped here, before
+                    // any transmit or process for the seat.
+                    self.engine.netchan_setup(
+                        seat,
+                        &from,
+                        connect.qport,
+                        connect.challenge,
+                        connect.compat,
+                    );
                     let answer = self.call_game(GameCall::ClientConnect {
                         seat,
                         first_time: true,
@@ -1127,7 +1217,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             );
         }
         self.spawn_facts = Some(facts.clone());
-        self.register_operator_commands(facts.dedicated, false);
+        self.register_operator_commands(facts.dedicated, facts.standalone);
         // Cvar registration in C's order (sv_init.c:753-830,
         // bot cvars sv_bot.c:485-518). Flags are C's;
         // `MASTER_SERVER_NAME` is master.quake3arena.com
@@ -1437,7 +1527,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         &mut self,
         msec: i32,
         facts: &FrameFacts<'_>,
-        world: &mut SnapshotWorld<'_>,
+        mut world: Option<&mut SnapshotWorld<'_>>,
     ) -> Result<FrameOutcome, Fault> {
         let mut console = Vec::new();
         // Cvar corrections ride back as one command request
@@ -1539,7 +1629,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 });
             }
         }
-        self.server.calc_pings(world);
+        match world.as_deref_mut() {
+            Some(world) => self.server.calc_pings(world),
+            None => self.calc_pings_internal(),
+        }
         if facts.dedicated
             && let Some(at) = plan.bot_frame_at
         {
@@ -1573,7 +1666,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             {
                 continue;
             }
-            let outcome = self.send_client_snapshot(turn.seat, world, &facts.snapshot)?;
+            let outcome = match world.as_deref_mut() {
+                Some(world) => self.send_client_snapshot(turn.seat, world, &facts.snapshot)?,
+                None => self.send_client_snapshot_internal(turn.seat, &facts.snapshot)?,
+            };
             console.extend(outcome.console);
             if outcome.step != Step::Done {
                 // The raise C made inside the transmit; the
@@ -1630,6 +1726,73 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             .server
             .compose_snapshot(seat, world, facts)
             .map_err(snapshot_fault)?;
+        self.perform_composed(seat, composed)
+    }
+
+    /// `SV_SendClientSnapshot` over the host's own world
+    /// (M3.11): the guest slice and collision space are
+    /// host fields, lent to the domain compose through
+    /// split borrows and dropped before effects perform,
+    /// so no reference crosses a game call. Without a
+    /// located game and a loaded map there is nothing to
+    /// compose from; the send is a no-op, as the
+    /// final-message path already settles it.
+    pub fn send_client_snapshot_internal(
+        &mut self,
+        seat: usize,
+        facts: &SnapshotFacts<'_>,
+    ) -> Result<SeatOutcome, Fault> {
+        let (Some(located), Some(space)) = (self.located, self.space.as_ref()) else {
+            return Ok(SeatOutcome {
+                seat: Some(seat),
+                step: Step::Done,
+                console: Vec::new(),
+            });
+        };
+        let Some(guest) = self.game.guest_mut() else {
+            return Ok(SeatOutcome {
+                seat: Some(seat),
+                step: Step::Done,
+                console: Vec::new(),
+            });
+        };
+        let composed = {
+            let mut world = SnapshotWorld {
+                guest: server::GuestEntities::new(guest.data_mut(), located.entities),
+                players: located.players,
+                space,
+            };
+            self.server
+                .compose_snapshot(seat, &mut world, facts)
+                .map_err(snapshot_fault)?
+        };
+        self.perform_composed(seat, composed)
+    }
+
+    /// `SV_CalcPings` over the host's own world; without
+    /// one the guest ping writes have nowhere to land and
+    /// the calculation is skipped (the frame only reaches
+    /// here running, which in the product means located).
+    fn calc_pings_internal(&mut self) {
+        let (Some(located), Some(space)) = (self.located, self.space.as_ref()) else {
+            return;
+        };
+        let Some(guest) = self.game.guest_mut() else {
+            return;
+        };
+        let mut world = SnapshotWorld {
+            guest: server::GuestEntities::new(guest.data_mut(), located.entities),
+            players: located.players,
+            space,
+        };
+        self.server.calc_pings(&mut world);
+    }
+
+    fn perform_composed(
+        &mut self,
+        seat: usize,
+        composed: server::ComposedSnapshot,
+    ) -> Result<SeatOutcome, Fault> {
         let mut console = Vec::new();
         self.perform(composed.effects, &mut console)?;
         if composed.build_only {
@@ -1671,7 +1834,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         from: Peer,
         packet: &[u8],
         facts: &PacketFacts<'_>,
-        world: &mut SnapshotWorld<'_>,
+        world: Option<&mut SnapshotWorld<'_>>,
         draw: &mut impl FnMut() -> i32,
     ) -> Result<PacketOutcome, Fault> {
         // The seat views the lobby judges against, built per
@@ -2209,8 +2372,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         for effect in effects {
             match effect {
                 SeatEffect::SnapshotNow { seat } => {
-                    let outcome =
-                        self.send_client_snapshot(seat, snapshot.world, &snapshot.facts)?;
+                    let outcome = match snapshot.world.as_deref_mut() {
+                        Some(world) => self.send_client_snapshot(seat, world, &snapshot.facts)?,
+                        None => self.send_client_snapshot_internal(seat, &snapshot.facts)?,
+                    };
                     console.extend(outcome.console);
                     if outcome.step != Step::Done {
                         return Ok(Some(outcome.step));
@@ -3109,6 +3274,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     fn lifecycle_facts(&self) -> LifecycleFacts {
         self.spawn_facts.clone().unwrap_or(LifecycleFacts {
             dedicated: false,
+            standalone: false,
             running: self.running,
             max_clients: self.server.seats().len() as i32,
             max_clients_modified: false,
@@ -3784,12 +3950,311 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
     }
 
-    /// Settles trap facts from spawn state plus the
-    /// entry's plain values (M3.10 scaffold): trig and
-    /// atan2 from the binder's musl pair, real time
-    /// from the shim's read, max clients / live /
-    /// loading / dedicated from the settled spawn.
-    /// Replaces piecemeal `set_trap_facts` at entries.
+    // spawn state, externals from the shim. The binder
+    // entries call these; the dry run keeps calling the
+    // fact-taking entries directly.
+
+    fn cvar_int(&self, name: &[u8]) -> i32 {
+        self.console.cvars.integer(name)
+    }
+
+    fn cvar_text(&self, name: &[u8]) -> Vec<u8> {
+        self.console.cvars.string(name).to_vec()
+    }
+
+    /// Each seat's score from the guest
+    /// (`persistant[PERS_SCORE]`, byte 248 of the player
+    /// state), zero without a located game.
+    fn seat_scores(&mut self) -> Vec<i32> {
+        let count = self.server.seats().len();
+        let Some(located) = self.located else {
+            return alloc::vec![0; count];
+        };
+        let Some(guest) = self.game.guest_mut() else {
+            return alloc::vec![0; count];
+        };
+        (0..count)
+            .map(|seat| {
+                guest.word((located.players.base + seat * located.players.stride + 248) as u32)
+            })
+            .collect()
+    }
+
+    /// Per-seat LAN flags through the classify service;
+    /// bot and free seats read as not LAN.
+    fn seat_lan(&mut self) -> Vec<bool> {
+        let peers: Vec<Option<Peer>> = self
+            .server
+            .seats()
+            .iter()
+            .map(|slot| match slot.occupant {
+                SeatOccupant::Client(peer) => Some(peer),
+                _ => None,
+            })
+            .collect();
+        peers
+            .into_iter()
+            .map(|peer| peer.is_some_and(|peer| self.engine.classify(&peer).1))
+            .collect()
+    }
+
+    fn snapshot_facts<'a>(&self, now_ms: i32, lan: &'a [bool]) -> SnapshotFacts<'a> {
+        SnapshotFacts {
+            now_ms,
+            pad_packets: self.cvar_int(b"sv_padPackets"),
+            server_flags: self.snap_flag as u32,
+            no_areas: self.trap_facts.no_areas,
+            game_running: self.running && !self.loading,
+            rate: server::RateFacts {
+                max_rate: self.cvar_int(b"sv_maxRate"),
+                min_rate: self.cvar_int(b"sv_minRate"),
+                timescale: self.console.cvars.value(b"com_timescale"),
+                lan_force_rate: self.cvar_int(b"sv_lanForceRate") != 0,
+            },
+            lan,
+        }
+    }
+
+    fn intake_facts(&self, ext: &PacketExternal) -> IntakeFacts {
+        IntakeFacts {
+            now: self.server.clocks().server_time,
+            generation: server::Generation {
+                current: self.server_id,
+                restarted: self.restarted_server_id,
+            },
+            checksum_feed: self.checksum_feed,
+            pure: self.cvar_int(b"sv_pure") != 0,
+            flood_protect: self.cvar_int(b"sv_floodProtect") != 0,
+            listen: ext.dedicated == 0,
+            game_running: self.running && !self.loading,
+            drop_illegible: false,
+            allow_download: self.cvar_int(b"sv_allowDownload"),
+            feed_server_id: self.server_id,
+            purity_game: ext.purity_game,
+            game_dir: ext.game_dir,
+            game_paks: ext.game_paks,
+            mission_paks: ext.mission_paks,
+            voip: self.cvar_int(b"sv_voip") != 0,
+        }
+    }
+
+    /// `SV_PacketEvent` as the binder entry runs it: facts
+    /// built from the console and spawn state, the world
+    /// internal. The draw is the binder's existing
+    /// `idt3_c_ref_rand` seam.
+    pub fn packet_entry(
+        &mut self,
+        from: Peer,
+        packet: &[u8],
+        ext: &PacketExternal,
+        draw: &mut impl FnMut() -> i32,
+    ) -> Result<PacketOutcome, Fault> {
+        let scores = self.seat_scores();
+        let lan = self.seat_lan();
+        let gamename = self.cvar_text(b"com_gamename");
+        let hostname = self.cvar_text(b"sv_hostname");
+        let mapname = self.cvar_text(b"sv_mapname");
+        let voice = self.cvar_text(b"sv_voipProtocol");
+        let game_dir = self.cvar_text(b"fs_game");
+        let rcon_password = self.cvar_text(b"rconPassword");
+        let private_password = self.cvar_text(b"sv_privatePassword");
+        let strict = self.cvar_text(b"sv_strictAuth");
+        let serverinfo =
+            self.console
+                .cvars
+                .info_string(flag::SERVERINFO, false, &mut self.console.out);
+        let protocol = self.cvar_int(b"com_protocol");
+        let legacy = self.cvar_int(b"com_legacyprotocol");
+        let authorize_game: &[u8] = if game_dir.is_empty() {
+            ext.game_dir
+        } else {
+            &game_dir
+        };
+        let address_text: &[u8] = if ext.from_local {
+            b"localhost"
+        } else {
+            &ext.from_text
+        };
+        let intake = self.intake_facts(ext);
+        let connect = ConnectFacts {
+            private_clients: self.cvar_int(b"sv_privateClients"),
+            private_password: &private_password,
+            local: ext.from_local,
+            from_text: &ext.from_text,
+            userinfo: UserinfoFacts {
+                unthrottled: ext.from_lan
+                    && ext.dedicated != 2
+                    && self.cvar_int(b"sv_lanForceRate") == 1,
+                address_text,
+                fps: self.cvar_int(b"sv_fps"),
+            },
+        };
+        let facts = PacketFacts {
+            clock: server::lobby::Clock {
+                ms: ext.clock_ms,
+                server_time: self.server.clocks().server_time,
+            },
+            browser: server::Facts {
+                gamename: &gamename,
+                protocol: if legacy > 0 { legacy } else { protocol },
+                hostname: &hostname,
+                mapname: &mapname,
+                private_seats: self.cvar_int(b"sv_privateClients"),
+                gametype: self.cvar_int(b"g_gametype"),
+                pure: self.cvar_int(b"sv_pure"),
+                needpass: self.cvar_int(b"g_needpass"),
+                voice: &voice,
+                min_ping: self.cvar_int(b"sv_minPing"),
+                max_ping: self.cvar_int(b"sv_maxPing"),
+                game: &game_dir,
+            },
+            scores: &scores,
+            serverinfo: &serverinfo,
+            single_player: self.cvar_int(b"g_gametype") == 2
+                || self.console.cvars.value(b"ui_singlePlayerActive") != 0.0,
+            rcon_password: &rcon_password,
+            min_ping: self.console.cvars.value(b"sv_minPing"),
+            max_ping: self.console.cvars.value(b"sv_maxPing"),
+            reconnect_limit: self.cvar_int(b"sv_reconnectlimit"),
+            protocol,
+            legacy_protocol: legacy,
+            from_text: &ext.from_text,
+            from_lan: ext.from_lan,
+            authorize: ext.authorize.map(|auth| server::lobby::Authorize {
+                standalone: auth.standalone,
+                server: auth.server,
+                game: authorize_game,
+                strict: &strict,
+            }),
+            connect: &connect,
+            intake: &intake,
+            snapshot: self.snapshot_facts(ext.clock_ms, &lan),
+        };
+        self.packet_event(from, packet, &facts, None, draw)
+    }
+
+    /// `SV_Frame` as the binder entry runs it.
+    pub fn frame_entry(&mut self, msec: i32, ext: &FrameExternal) -> Result<FrameOutcome, Fault> {
+        let lan = self.seat_lan();
+        let now_ms = self.engine.milliseconds();
+        let facts = FrameFacts {
+            snapshot: self.snapshot_facts(now_ms, &lan),
+            killserver: self.cvar_int(b"sv_killserver") != 0,
+            running: self.running,
+            cl_paused: ext.cl_paused,
+            sv_paused: self.cvar_int(b"sv_paused") != 0,
+            fps: self.cvar_int(b"sv_fps"),
+            fps_value: self.console.cvars.value(b"sv_fps"),
+            dedicated: ext.dedicated != 0,
+            timeout_secs: self.cvar_int(b"sv_timeout"),
+            zombie_secs: self.cvar_int(b"sv_zombietime"),
+            serverinfo: ext.serverinfo.as_deref(),
+            systeminfo: ext.systeminfo.as_deref(),
+            heartbeat: server::HeartbeatFacts {
+                public: ext.heartbeat_public,
+                masters: &ext.masters,
+                message: &ext.heartbeat_message,
+            },
+        };
+        let outcome = self.frame(msec, &facts, None)?;
+        // The info strings settled into configstrings;
+        // clear their modified flags as C does.
+        if ext.serverinfo.is_some() {
+            self.console.cvars.modified_flags &= !flag::SERVERINFO;
+        }
+        if ext.systeminfo.is_some() {
+            self.console.cvars.modified_flags &= !flag::SYSTEMINFO;
+        }
+        Ok(outcome)
+    }
+
+    /// `SV_SendQueuedPackets` as the binder entry runs it.
+    pub fn send_queued_entry(&mut self) -> Result<i32, Fault> {
+        let lan = self.seat_lan();
+        let now_ms = self.engine.milliseconds();
+        let ext = PacketExternal {
+            clock_ms: now_ms,
+            from_text: Vec::new(),
+            from_lan: false,
+            from_local: false,
+            dedicated: self.cvar_int(b"com_dedicated"),
+            authorize: None,
+            purity_game: None,
+            game_dir: b"baseoa",
+            game_paks: 0,
+            mission_paks: None,
+        };
+        let intake = self.intake_facts(&ext);
+        let snapshot = self.snapshot_facts(now_ms, &lan);
+        let facts = QueuedFacts {
+            intake: &intake,
+            snapshot: &snapshot,
+            dl_rate: self.cvar_int(b"sv_dlRate"),
+        };
+        self.send_queued(&facts)
+    }
+
+    /// One operator command as the binder runs it from
+    /// `idt3_rs_cmd_execute`'s Operator arm: scores from
+    /// the guest, addresses spelled through classify.
+    pub fn operator_entry(
+        &mut self,
+        op: usize,
+        ext: &OperatorExternal,
+    ) -> Result<OperatorHostOutcome, Fault> {
+        let scores = self.seat_scores();
+        let peers: Vec<Option<Peer>> = self
+            .server
+            .seats()
+            .iter()
+            .map(|slot| match slot.occupant {
+                SeatOccupant::Client(peer) => Some(peer),
+                _ => None,
+            })
+            .collect();
+        let addresses: Vec<Vec<u8>> = peers
+            .into_iter()
+            .map(|peer| match peer {
+                Some(peer) => self.engine.classify(&peer).0,
+                None => Vec::new(),
+            })
+            .collect();
+        let address_refs: Vec<&[u8]> = addresses.iter().map(Vec::as_slice).collect();
+        let facts = OperatorHostFacts {
+            scores: &scores,
+            addresses: &address_refs,
+            same_frame: ext.same_frame,
+            changed: ext.changed,
+            authorize: ext.authorize,
+        };
+        self.operator_command(op, &facts)
+    }
+
+    /// `SV_GameCommand` over the console's current tokens;
+    /// unclaimed without a running game, as C gates it.
+    pub fn game_command_entry(&mut self) -> Result<bool, Fault> {
+        if !self.running || self.loading {
+            return Ok(false);
+        }
+        let line = self.console.tokens.line().to_vec();
+        self.game_command(&line)
+    }
+
+    /// `SV_FrameMsec`: 1 before `sv_fps` is registered
+    /// (before `SV_Init`), as C answers for a null cvar.
+    pub fn frame_msec_entry(&self) -> i32 {
+        if self.console.cvars.find(b"sv_fps").is_none() {
+            return 1;
+        }
+        self.frame_msec(Some(self.console.cvars.value(b"sv_fps")))
+    }
+
+    /// Whether a lifecycle sequence is between requests;
+    /// the binder's resume routing reads it.
+    pub fn sequence_pending(&self) -> bool {
+        self.pending_sequence.is_some()
+    }
+
     pub fn populate_trap_facts(&mut self, facts: &LifecycleFacts) {
         let serverinfo =
             self.console
