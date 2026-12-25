@@ -667,6 +667,7 @@ unsafe fn bytes<'a>(p: *const u8, len: i32) -> &'a [u8] {
 /// Shim-only entry; `out` writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out: *mut CAnswer) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_INIT);
     let core = ClientCore::default();
     let host = ClientHost::new(
         core,
@@ -701,6 +702,7 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
 /// Shim-only entry; `out` writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_client_frame(e: *mut crate::console::Engine, msec: i32, out: *mut CAnswer) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_FRAME);
     let Some(c) = client(e) else {
         return no_client(out);
     };
@@ -729,6 +731,7 @@ pub unsafe extern "C" fn idt3_rs_client_packet(e: *mut crate::console::Engine,
     len: i32,
     out: *mut CAnswer,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_PACKET);
     let Some(c) = client(e) else {
         return no_client(out);
     };
@@ -756,6 +759,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine,
     len: i32,
     out: *mut CAnswer,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_COMMAND);
     let Some(c) = client(e) else {
         return no_client(out);
     };
@@ -805,6 +809,7 @@ pub unsafe extern "C" fn idt3_rs_client_input_event(e: *mut crate::console::Engi
     time_ms: i32,
     out: *mut CAnswer,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_INPUT_EVENT);
     let Some(c) = client(e) else {
         return no_client(out);
     };
@@ -833,6 +838,7 @@ pub unsafe extern "C" fn idt3_rs_client_request_resume(e: *mut crate::console::E
     len: i32,
     out: *mut CAnswer,
 ) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_REQUEST_RESUME);
     let Some(c) = client(e) else {
         return no_client(out);
     };
@@ -872,6 +878,7 @@ pub unsafe extern "C" fn idt3_rs_client_browser(e: *mut crate::console::Engine,
     cap: i32,
     ping: *mut i32,
 ) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_BROWSER);
     let Some(c) = client(e) else { return 0 };
     let which = match list {
         0 => client::BrowserList::Local,
@@ -901,6 +908,7 @@ pub unsafe extern "C" fn idt3_rs_client_browser(e: *mut crate::console::Engine,
 /// Shim-only entry; args readable for count.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engine, args: *const i32, count: i32) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_CGAME_TRAP);
     let argv: Vec<i32> = unsafe { core::slice::from_raw_parts(args, count.max(0) as usize) }
         .to_vec();
     if argv.is_empty() {
