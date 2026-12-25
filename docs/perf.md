@@ -55,7 +55,14 @@ there is no significant difference, do not read the point estimate.
 
 Options: `--runs N`, `--width/--height`, `--browser chromium`,
 `--no-baseline`, `--full` (full asset set instead of the harness
-pack), `--software` (CI configuration, below).
+pack), `--software` (CI configuration, below). The two systems are
+arbitrary builds, not necessarily Rust vs C: `--dist` /
+`--baseline-dist` pick the builds, `--label` / `--baseline-label`
+name them in the report, and `--cmds` / `--baseline-cmds` append
+engine commands per system (for example the same dist with
+`+set r_perfCounters 1` against itself with the gate off, or an
+A/A run of one build against itself for the noise floor).
+Campaign protocol and thresholds: docs/perf-campaign.md.
 
 ## Windows / WSL2
 
@@ -90,20 +97,30 @@ different GL call mix (below), not a statement about real GPUs.
 - Demo is `demo088-test1` from the harness pack; `--demo` takes
   another demo name in the loaded pack.
 
-Default measurement is 1200 rendered frames (`--frames N`, 0 =
+Default measurement is 1200 presented frames (`--frames N`, 0 =
 whole demo) timed between two in-engine screenshot markers after
 a 60-frame warmup, so load and shader-compile time are excluded.
+`+wait` counts are doubled in the generated commands because
+`Cbuf_Execute` runs twice per `Com_Frame` and decrements the wait
+counter each time, so an undoubled `+wait 1200` waits only 600
+presented frames and halves the reported average frame time.
 
 ## Profiling: GPU counters
 
 Two counter layers, same categories:
 
-- In-engine (Rust only): `CountingGpu` wraps the `Gpu` trait in
-  the product build and logs a `gpu-counters ...` summary line to
-  the console every 600 frames (draws, indices, state changes,
-  program switches, uniform sets, texture/buffer binds, buffer
-  and texture uploads + bytes, VAO binds, clears, all per frame).
-  Cost is integer increments per call; no flag needed.
+- In-engine (Rust only): `CountingGpu` wraps the `Gpu` trait and
+  logs a `gpu-counters ...` summary line to the console every 600
+  frames (draws, indices, state changes, program switches,
+  uniform sets, texture/buffer binds, buffer and texture uploads
+  + bytes, VAO binds, clears, all per frame). Counting is gated
+  by the `r_perfCounters` cvar, default off in the product build:
+  with the gate off every call forwards without touching the
+  counters (one predictable branch per call) and no summary is
+  logged. Measurement runs opt in explicitly, for example
+  `tools/perf.py --cmds '+set r_perfCounters 1'`. The gate also
+  covers the phase marks below. Overhead evidence (gate off vs on,
+  interleaved) is recorded in docs/perf-campaign.md.
 - In-page (both builds): `tools/perf.py --counters` wraps
   WebGL2RenderingContext methods before load and reports the same
   categories per frame for product and C baseline. Whole-run
@@ -129,6 +146,8 @@ runs(run_id PK, session, pair, pos, label,   -- label: rust | c-baseline
 frames(run_id -> runs, frame, t_ms,          -- t_ms = performance.now()
      draws, indices, state, program, uniforms, texbind, bufbind,
      bufup, bufbytes, texup, texbytes, vao, clears,
+     PRIMARY KEY (run_id, frame))
+frame_times(run_id -> runs, frame, dt_ms,    -- measured-window intervals
      PRIMARY KEY (run_id, frame))
 ```
 
@@ -170,13 +189,14 @@ Chromium has no equivalent flag here; use DevTools by hand.
 
 ## Profiling: phase marks
 
-The renderer emits performance marks `idt3:begin-frame`,
-`idt3:scene-submit`, `idt3:scene-done`, `idt3:end-frame` every
-frame. They appear in Chrome DevTools Performance (Timings track)
-and in Perfetto traces of Chrome; measure scene-submit to
-scene-done for CPU scene cost, begin-frame to end-frame for the
-whole renderer frame. Marks are cheap but not free; they are
-always on in the product build.
+With `r_perfCounters 1` the renderer emits performance marks
+`idt3:begin-frame`, `idt3:scene-submit`, `idt3:scene-done`,
+`idt3:end-frame` every frame. They appear in Chrome DevTools
+Performance (Timings track) and in Perfetto traces of Chrome;
+measure scene-submit to scene-done for CPU scene cost,
+begin-frame to end-frame for the whole renderer frame. With the
+gate off (the product default) a mark is one bool check and a
+return: no string allocation, no `performance.mark` call.
 
 ## Profiling: named Rust stacks
 
@@ -192,3 +212,40 @@ frame time does not, the gap is CPU work between calls
 (allocation, sorting, tessellation); if call counts diverge,
 batching/state caching is the lever. No optimization without
 this evidence first.
+
+## Frame-time percentiles, jitter, hitches
+
+Every run also captures per-frame frame times in-engine and
+reports, pooled across all pairs per system: p50/p95/p99 frame
+time, jitter defined as p99 - p50, and hitch rate, the fraction
+of frames over twice the median. The capture is in-engine because
+in-page `requestAnimationFrame` stamps are not one per engine
+frame under uncapped timedemo (measured on the host proxy: rAF
+p50 54 ms against a 28 ms average frame), so page-side stamps
+would fabricate percentiles. With the `r_perfCounters` gate on,
+the binder records begin-frame intervals against
+`clock_gettime(CLOCK_MONOTONIC)` and dumps them as
+`frame-times-raw` console
+lines every 600 frames; perf.py parses, drops the 60 warmup
+frames, and pools the measured window. perf.py sets
+`r_perfCounters 1` for both systems automatically unless
+`--no-frame-times` is given or the caller's `--cmds` already set
+the cvar either way. Percentiles use linear interpolation between closest
+ranks (rank = q * (n - 1)); the math has known-answer tests in
+tools/tests/test_perf.py. Paired per-pair ratios for p50, p99 and
+jitter print beside the fps ratio. Pooling matters: one 1200-frame
+run puts p99 at roughly the 12th-worst frame, too unstable to
+judge alone. Raw intervals land in the `frame_times` table when
+`--counters-db` is used. Because capture needs the gate, a
+gate-off comparison run uses `--no-frame-times` and judges frame
+time by the timedemo report; that is exactly the counter-overhead
+comparison in docs/perf-campaign.md.
+
+Limit, stated plainly: timedemo is uncapped, so these intervals
+measure work per frame, not vsync pacing. Dropped or doubled
+refresh intervals under a real display are a different quantity
+and need a vsync-on playback mode; that is census/finalist scope
+in docs/perf-campaign.md, not something this tool claims today.
+Frame-time capture adds the counter gate's cost to both systems
+alike; `--no-frame-times` removes it when only the engine's own
+timedemo report is wanted.

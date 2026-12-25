@@ -32,6 +32,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -45,6 +46,8 @@ FPS_RE = re.compile(
     r"([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+) ms")
 
 
+
+WARMUP_FRAMES = 60
 
 COUNTER_KEYS = ["draws", "indices", "state", "program", "uniforms",
                 "texbind", "bufbind", "bufup", "bufbytes", "texup",
@@ -97,6 +100,71 @@ window.__glCounters = {draws:0, indices:0, state:0, program:0, uniforms:0,
 })();
 """
 
+
+# Per-frame frame times come from the engine, not the page: rAF
+# callbacks are not one-per-engine-frame under uncapped timedemo
+# (measured on the host proxy: rAF p50 54ms against a 28ms average
+# frame), so in-page stamps would fabricate percentiles. With the
+# r_perfCounters gate on, the binder records end-of-frame intervals
+# and dumps them as `frame-times-raw n=N dt=a,b,c` console lines
+# every 600 frames; perf.py parses and pools them. Timedemo is
+# uncapped, so intervals measure work per frame, not vsync pacing
+# (docs/perf.md).
+
+
+def percentile(sorted_vals: list[float], q: float) -> float:
+    """q-th percentile (q in [0, 1]) by linear interpolation between
+    closest ranks: rank = q * (n - 1) over the sorted series."""
+    if not sorted_vals:
+        return float("nan")
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    rank = q * (len(sorted_vals) - 1)
+    lo = int(rank)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = rank - lo
+    return sorted_vals[lo] * (1 - frac) + sorted_vals[hi] * frac
+
+
+def frame_stats(intervals_ms: list[float]) -> dict:
+    """p50/p95/p99, jitter (p99 - p50), hitch rate (>2x median)."""
+    vals = sorted(intervals_ms)
+    p50 = percentile(vals, 0.50)
+    p95 = percentile(vals, 0.95)
+    p99 = percentile(vals, 0.99)
+    return {
+        "n": len(vals),
+        "mean_ms": statistics.fmean(vals) if vals else float("nan"),
+        "p50_ms": p50,
+        "p95_ms": p95,
+        "p99_ms": p99,
+        "jitter_ms": p99 - p50,
+        "hitch_rate": (sum(1 for v in vals if v > 2 * p50) / len(vals)
+                       if vals else float("nan")),
+        "max_ms": vals[-1] if vals else float("nan"),
+    }
+
+
+def parse_frame_times(console: list[str]) -> list[float]:
+    """Concatenate every frame-times-raw dump in console order."""
+    out: list[float] = []
+    for line in console:
+        m = re.search(r"frame-times-raw n=\d+ dt=([0-9.,]+)", line)
+        if m:
+            out.extend(float(v) for v in m.group(1).split(",") if v)
+    return out
+
+
+def trim_intervals(intervals: list[float], warmup: int,
+                   frames: int) -> list[float]:
+    """Drop the warmup frames perf.py waits before perf-start, then
+    keep the measured window. Assumes the gate was on from the
+    first frame (perf.py arranges that); a mid-run toggle shifts
+    the window and is the caller's responsibility."""
+    out = intervals[warmup:]
+    return out[:frames] if frames else out
+
+
 def free_port() -> int:
     import socket
     with socket.socket() as s:
@@ -104,7 +172,7 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def run_once(dist: Path, args, tag: str = "run") -> dict:
+def run_once(dist: Path, args, tag: str = "run", extra_cmds: str = "") -> dict:
     from playwright.sync_api import sync_playwright
 
     cmds = ["+set r_mode -1", f"+set r_customwidth {args.width}",
@@ -112,11 +180,28 @@ def run_once(dist: Path, args, tag: str = "run") -> dict:
             "+set r_postProcess 0", "+set r_hdr 0",
             "+set r_normalMapping 0", "+set r_specularMapping 0",
             "+set r_deluxeMapping 0", "+set r_shadows 0",
-            "+set r_picmip 2", "+set timedemo 1",
-            f"+demo {args.demo}"]
+            "+set r_picmip 2", "+set timedemo 1"] \
+        + shlex.split(extra_cmds) + [f"+demo {args.demo}"]
     if args.frames:
-        cmds += ["+wait 60", "+screenshotJPEG perf-start",
-                 f"+wait {args.frames}", "+screenshotJPEG perf-end"]
+        # Cbuf_Execute runs twice per Com_Frame (before server and
+        # before client), and each call decrements cmd_wait, so
+        # +wait N waits N/2 presented frames. Double the counts so
+        # --frames means presented frames; without this the
+        # screenshot-window avg_ms reads half the true frame time
+        # (measured: 27.5ms reported against 58ms begin-frame
+        # intervals on the host proxy).
+        cmds += [f"+wait {2 * WARMUP_FRAMES}",
+                 "+screenshotJPEG perf-start",
+                 f"+wait {2 * args.frames}",
+                 "+screenshotJPEG perf-end",
+                 # Flush the partial frame-time series (binder
+                 # dumps on gate toggle off). seta, not set: every
+                 # +set in the startup args is a startup variable
+                 # applied at engine start, so a trailing +set
+                 # would override the gate-on before frame one.
+                 "+seta r_perfCounters 0", "+wait 20"]
+    if os.environ.get("PERF_DEBUG"):
+        print(f"debug cmds: {cmds}", file=sys.stderr)
     url_args = "%20".join(
         c.replace("+", "%2b").replace(" ", "%20") for c in cmds)
     harness_config = json.dumps(
@@ -190,6 +275,7 @@ def run_once(dist: Path, args, tag: str = "run") -> dict:
                       f"?com_basegame=baseoa&args={url_args}")
             deadline = time.time() + args.timeout
             result = None
+            flush_deadline = None
             while time.time() < deadline:
                 page.wait_for_timeout(100)
                 for line in console:
@@ -198,31 +284,65 @@ def run_once(dist: Path, args, tag: str = "run") -> dict:
                         result = m
                         break
                 if "perf-end" in stamps:
-                    break
+                    # The gate-off seta after perf-end flushes the
+                    # partial frame-time series; give it a few
+                    # seconds to land before closing the browser.
+                    if flush_deadline is None:
+                        flush_deadline = time.time() + 10
+                    if (any("perf-counters gate off" in l
+                            for l in console)
+                            or time.time() > flush_deadline):
+                        break
                 if result or any("ERROR:" in l or "CONTEXT_LOST" in l
                                  for l in console):
                     break
             counters = frame_rows = None
+            intervals = []
             if args.counters:
                 try:
                     counters = page.evaluate("window.__glCounters")
                     frame_rows = page.evaluate("window.__glFrames")
                 except Exception:
                     pass
+            if not args.no_frame_times:
+                intervals = trim_intervals(parse_frame_times(console),
+                                           WARMUP_FRAMES, args.frames)
             browser.close()
+        gpu_lines = [l for l in console if "gpu-counters" in l]
+        gpu_line = gpu_lines[-1] if gpu_lines else None
+        gate_lines = [l for l in console if "perf-counters gate" in l]
+        if os.environ.get("PERF_DEBUG"):
+            print("debug perf console lines: "
+                  + repr([l[:120] for l in console
+                          if "perf" in l.lower()][:10]),
+                  file=sys.stderr)
+        gate_on = [l for l in gate_lines if "gate on" in l]
+        gate_line = gate_on[-1] if gate_on else (
+            gate_lines[-1] if gate_lines else None)
         if not result and "perf-end" in stamps and "perf-start" in stamps:
             secs = stamps["perf-end"] - stamps["perf-start"]
-            return {"counters": counters, "frame_rows": frame_rows, "frames": args.frames, "seconds": secs,
+            return {"counters": counters, "frame_rows": frame_rows,
+                    "intervals": intervals, "gpu_line": gpu_line,
+                "gate_line": gate_line,
+                    "gate_line": gate_line,
+                    "frames": args.frames, "seconds": secs,
                     "fps": args.frames / secs, "min_ms": 0.0,
                     "avg_ms": secs * 1000 / args.frames,
                     "max_ms": 0.0, "stddev_ms": 0.0}
         if not result:
             tail = "\n".join(console[-15:])
+            errs = "\n".join(
+                l for l in console if "ERROR:" in l or "CONTEXT_LOST" in l)
             raise SystemExit(
                 f"no timedemo report from {dist} within "
-                f"{args.timeout}s; console tail:\n{tail}")
+                f"{args.timeout}s; stamps={sorted(stamps)}; "
+                f"error lines:\n{errs or '(none)'}\nconsole tail:\n{tail}")
         g = result.groups()
-        return {"counters": counters, "frame_rows": frame_rows, "frames": int(g[0]), "seconds": float(g[1]),
+        return {"counters": counters, "frame_rows": frame_rows,
+                "intervals": intervals, "gpu_line": gpu_line,
+                "gate_line": gate_line,
+                    "gate_line": gate_line,
+                "frames": int(g[0]), "seconds": float(g[1]),
                 "fps": float(g[2]), "min_ms": float(g[3]),
                 "avg_ms": float(g[4]), "max_ms": float(g[5]),
                 "stddev_ms": float(g[6])}
@@ -251,6 +371,12 @@ CREATE TABLE IF NOT EXISTS frames (
   uniforms INTEGER, texbind INTEGER, bufbind INTEGER, bufup INTEGER,
   bufbytes INTEGER, texup INTEGER, texbytes INTEGER, vao INTEGER,
   clears INTEGER,               -- all: calls since the previous frame
+  PRIMARY KEY (run_id, frame)
+);
+CREATE TABLE IF NOT EXISTS frame_times (
+  run_id  INTEGER NOT NULL REFERENCES runs(run_id),
+  frame   INTEGER NOT NULL,     -- interval index in measured window
+  dt_ms   REAL NOT NULL,        -- rAF-to-rAF interval, uncapped timedemo
   PRIMARY KEY (run_id, frame)
 );
 """
@@ -307,6 +433,9 @@ def record(db, session, pair, pos, label, dist, args, r):
     rid = cur.lastrowid
     rows = r.get("frame_rows") or []
     db.executemany(
+        "INSERT INTO frame_times (run_id,frame,dt_ms) VALUES (?,?,?)",
+        [(rid, i, dt) for i, dt in enumerate(r.get("intervals") or [])])
+    db.executemany(
         f"INSERT INTO frames (run_id,frame,t_ms,{','.join(COUNTER_KEYS)}) "
         f"VALUES (?,?,?,{','.join('?' * len(COUNTER_KEYS))})",
         [(rid, i, row[0], *[int(v) for v in row[1:]])
@@ -352,6 +481,19 @@ def main() -> int:
     ap.add_argument("--firefox-profile", metavar="DIR",
                     help="write a Gecko profile per run to DIR "
                          "(Firefox only; see docs/perf.md)")
+    ap.add_argument("--label", default="rust",
+                    help="name for the --dist system in the report")
+    ap.add_argument("--baseline-label", default="c-baseline",
+                    help="name for the --baseline-dist system")
+    ap.add_argument("--cmds", default="",
+                    help="extra engine commands for --dist runs (before +demo), "
+                         "e.g. '+set r_perfCounters 1'")
+    ap.add_argument("--baseline-cmds", default="",
+                    help="extra engine commands for baseline runs")
+    ap.add_argument("--no-frame-times", action="store_true",
+                    help="skip in-engine frame-time capture (and the "
+                         "automatic +set r_perfCounters 1 it needs) "
+                         "and percentile/jitter reporting")
     ap.add_argument("--full", action="store_true",
                     help="full asset set instead of harness pack")
     ap.add_argument("--timeout", type=int, default=600)
@@ -399,14 +541,22 @@ def main() -> int:
         db.executescript(SCHEMA)
     seed = args.seed if args.seed is not None else random.randrange(1 << 31)
     rng = random.Random(seed)
-    systems = [("rust", prod)] + ([("c-baseline", base)] if use_base else [])
+    def with_gate(cmds: str) -> str:
+        # Frame-time capture needs the in-engine gate; opt in unless
+        # the caller already set r_perfCounters either way.
+        if args.no_frame_times or "r_perfCounters" in cmds:
+            return cmds
+        return (cmds + " +set r_perfCounters 1").strip()
+    systems = [(args.label, prod, with_gate(args.cmds))] + (
+        [(args.baseline_label, base, with_gate(args.baseline_cmds))]
+        if use_base else [])
     pairs: list[dict[str, dict]] = []
     for i in range(args.runs):
         order = systems[:]
         rng.shuffle(order)
         got = {}
-        for pos, (label, dist) in enumerate(order):
-            r = run_once(dist, args, f"{session}-p{i}-{label}")
+        for pos, (label, dist, extra) in enumerate(order):
+            r = run_once(dist, args, f"{session}-p{i}-{label}", extra)
             got[label] = r
             if db:
                 record(db, session, i, pos, label, dist, args, r)
@@ -421,7 +571,7 @@ def main() -> int:
           f"browser={args.browser} "
           f"{'software-gl' if args.software else 'gpu'} "
           f"pairs={args.runs} order-seed={seed} (interleaved, randomized)")
-    for label, _ in systems:
+    for label, _, _ in systems:
         rs = [p[label] for p in pairs]
         fps = [r["fps"] for r in rs]
         ms = [r["avg_ms"] for r in rs]
@@ -434,25 +584,47 @@ def main() -> int:
             print(f"  frame time min/max {statistics.median(r['min_ms'] for r in rs):.0f}"
                   f"/{statistics.median(r['max_ms'] for r in rs):.0f} ms, "
                   f"stddev {statistics.median(r['stddev_ms'] for r in rs):.2f} ms")
+    for label, _, _ in systems:
+        lines = [p[label].get("gpu_line") for p in pairs]
+        lines = [l for l in lines if l]
+        gate = [p[label].get("gate_line") for p in pairs]
+        gate = [g for g in gate if g]
+        print(f"{label} in-engine counters: "
+              + (lines[-1] if lines else
+                 "no gpu-counters line (r_perfCounters gate off)")
+              + (f" [{gate[-1].strip()}]" if gate else
+                 " [no gate toggle line seen]"))
     if args.counters:
-        for label, _ in systems:
+        for label, _, _ in systems:
             c = pairs[0][label].get("counters")
             if c:
                 f = max(1, pairs[0][label]["frames"])
                 print(f"{label} gl/frame: "
                       + " ".join(f"{k}={c[k] / f:.1f}" for k in COUNTER_KEYS)
                       + " (whole run incl. load)")
+    if not args.no_frame_times:
+        for label, _, _ in systems:
+            pooled = [dt for p in pairs
+                      for dt in p[label].get("intervals") or []]
+            if pooled:
+                st = frame_stats(pooled)
+                print(f"{label} frame ms pooled n={st['n']}: "
+                      f"p50 {st['p50_ms']:.2f} p95 {st['p95_ms']:.2f} "
+                      f"p99 {st['p99_ms']:.2f} "
+                      f"jitter(p99-p50) {st['jitter_ms']:.2f} "
+                      f"hitch>2xp50 {st['hitch_rate'] * 100:.2f}% "
+                      f"max {st['max_ms']:.1f}")
     if len(systems) == 2:
-        d_fps = [p["rust"]["fps"] - p["c-baseline"]["fps"] for p in pairs]
-        d_ms = [p["rust"]["avg_ms"] - p["c-baseline"]["avg_ms"]
-                for p in pairs]
-        ratios = [p["rust"]["fps"] / p["c-baseline"]["fps"] for p in pairs]
+        a, b = systems[0][0], systems[1][0]
+        d_fps = [p[a]["fps"] - p[b]["fps"] for p in pairs]
+        d_ms = [p[a]["avg_ms"] - p[b]["avg_ms"] for p in pairs]
+        ratios = [p[a]["fps"] / p[b]["fps"] for p in pairs]
         m, h = paired_stats(d_fps)
-        print(f"paired diff rust-c: {m:+.2f} fps +/- {h:.2f} (95% CI), "
+        print(f"paired diff {a}-{b}: {m:+.2f} fps +/- {h:.2f} (95% CI), "
               f"{statistics.fmean(d_ms):+.2f} ms/frame +/- "
               f"{paired_stats(d_ms)[1]:.2f}")
         rm, rh = paired_stats(ratios)
-        print(f"paired rust/c fps ratio: median "
+        print(f"paired {a}/{b} fps ratio: median "
               f"{statistics.median(ratios):.3f}, mean {rm:.3f} +/- {rh:.3f}"
               f" (95% CI), per pair "
               + " ".join(f"{x:.3f}" for x in ratios))
@@ -460,6 +632,20 @@ def main() -> int:
             print("note: fewer than 5 pairs; the CI is wide, use --runs 5+")
         elif rm - rh <= 1.0 <= rm + rh:
             print("verdict: CI includes 1.0, no significant difference")
+        if not args.no_frame_times:
+            for key in ("p50_ms", "p99_ms", "jitter_ms"):
+                pr = []
+                for p in pairs:
+                    sa = frame_stats(p[a].get("intervals") or [])
+                    sb = frame_stats(p[b].get("intervals") or [])
+                    if sa["n"] and sb["n"] and sb[key] > 0:
+                        pr.append(sa[key] / sb[key])
+                if pr:
+                    pm, ph = paired_stats(pr)
+                    print(f"paired {a}/{b} {key} ratio: median "
+                          f"{statistics.median(pr):.3f}, mean {pm:.3f} "
+                          f"+/- {ph:.3f} (95% CI), per pair "
+                          + " ".join(f"{x:.3f}" for x in pr))
     if db:
         print(f"counters db: {args.counters_db} (session {session})")
     print("--- end perf results ---")

@@ -1575,6 +1575,14 @@ pointers = []
 removed_by = "7.2 Client host and network channel"
 
 [[seam]]
+symbol = "idt3_c_ref_now_ms"
+kind = "contract"
+direction = "rust-to-c"
+callers = ["binder/src/renderer.rs (end_frame frame-times capture)"]
+pointers = []
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
 symbol = "idt3_c_ref_swap"
 kind = "contract"
 direction = "rust-to-c"

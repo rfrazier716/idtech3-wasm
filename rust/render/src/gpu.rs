@@ -270,8 +270,11 @@ pub trait Gpu {
 
 /// Per-frame GPU call counters for renderer profiling.
 ///
-/// Counting is a handful of integer increments per call and is always
-/// on in the product build; the summary is only read when dumping.
+/// Counting is gated by [`CountingGpu::enabled`], which the binder
+/// drives from the `r_perfCounters` cvar (default off in the product
+/// build; measurement runs opt in explicitly, docs/perf.md). When
+/// disabled every call forwards without touching the counters, so
+/// the only cost is one predictable branch per call.
 /// `state_changes` counts every state-setting call (depth, cull,
 /// blend, viewport, scissor, masks, polygon offset, attrib enables,
 /// tex params, pixel store); the named fields break out the ones
@@ -321,6 +324,7 @@ impl GpuCounters {
 pub struct CountingGpu<G: Gpu> {
     pub inner: G,
     pub counters: GpuCounters,
+    pub enabled: bool,
     last_program: ProgramHandle,
     last_active_unit: u32,
 }
@@ -330,9 +334,14 @@ impl<G: Gpu> CountingGpu<G> {
         Self {
             inner,
             counters: GpuCounters::default(),
+            enabled: false,
             last_program: ProgramHandle(0),
             last_active_unit: u32::MAX,
         }
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
     }
 }
 
@@ -347,71 +356,105 @@ impl<G: Gpu> Gpu for CountingGpu<G> {
         self.inner.finish()
     }
     fn viewport(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.viewport(x, y, w, h)
     }
     fn scissor(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.scissor(x, y, w, h)
     }
     fn set_scissor_test(&mut self, e: bool) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.set_scissor_test(e)
     }
     fn clear_color(&mut self, r: f32, g: f32, b: f32, a: f32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.clear_color(r, g, b, a)
     }
     fn clear_depth(&mut self, d: f32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.clear_depth(d)
     }
     fn clear(&mut self, m: ClearMask) {
-        self.counters.clears += 1;
+        if self.enabled {
+            self.counters.clears += 1;
+        }
         self.inner.clear(m)
     }
     fn set_depth_test(&mut self, e: bool) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.set_depth_test(e)
     }
     fn set_depth_mask(&mut self, w: bool) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.set_depth_mask(w)
     }
     fn set_depth_func(&mut self, f: DepthFunc) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.set_depth_func(f)
     }
     fn set_depth_range(&mut self, n: f32, f: f32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.set_depth_range(n, f)
     }
     fn set_cull_face(&mut self, e: bool) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.set_cull_face(e)
     }
     fn cull_side(&mut self, s: CullSide) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.cull_side(s)
     }
     fn set_blend(&mut self, e: bool) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.set_blend(e)
     }
     fn blend_func(&mut self, s: BlendFactor, d: BlendFactor) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.blend_func(s, d)
     }
     fn set_polygon_offset_fill(&mut self, e: bool) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.set_polygon_offset_fill(e)
     }
     fn polygon_offset(&mut self, f: f32, u: f32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.polygon_offset(f, u)
     }
     fn color_mask(&mut self, r: bool, g: bool, b: bool, a: bool) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.color_mask(r, g, b, a)
     }
     fn create_shader(&mut self, s: ShaderStage, src: &str) -> Option<ShaderHandle> {
@@ -440,7 +483,9 @@ impl<G: Gpu> Gpu for CountingGpu<G> {
     }
     fn use_program(&mut self, p: ProgramHandle) {
         if p != self.last_program {
-            self.counters.program_switches += 1;
+            if self.enabled {
+                self.counters.program_switches += 1;
+            }
             self.last_program = p;
         }
         self.inner.use_program(p)
@@ -449,31 +494,45 @@ impl<G: Gpu> Gpu for CountingGpu<G> {
         self.inner.uniform_location(p, n)
     }
     fn uniform_1i(&mut self, l: UniformLoc, v: i32) {
-        self.counters.uniform_sets += 1;
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
         self.inner.uniform_1i(l, v)
     }
     fn uniform_1f(&mut self, l: UniformLoc, v: f32) {
-        self.counters.uniform_sets += 1;
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
         self.inner.uniform_1f(l, v)
     }
     fn uniform_2f(&mut self, l: UniformLoc, v: [f32; 2]) {
-        self.counters.uniform_sets += 1;
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
         self.inner.uniform_2f(l, v)
     }
     fn uniform_3f(&mut self, l: UniformLoc, v: [f32; 3]) {
-        self.counters.uniform_sets += 1;
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
         self.inner.uniform_3f(l, v)
     }
     fn uniform_4f(&mut self, l: UniformLoc, v: [f32; 4]) {
-        self.counters.uniform_sets += 1;
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
         self.inner.uniform_4f(l, v)
     }
     fn uniform_1fv(&mut self, l: UniformLoc, v: &[f32]) {
-        self.counters.uniform_sets += 1;
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
         self.inner.uniform_1fv(l, v)
     }
     fn uniform_mat4(&mut self, l: UniformLoc, m: &[f32; 16]) {
-        self.counters.uniform_sets += 1;
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
         self.inner.uniform_mat4(l, m)
     }
     fn create_buffer(&mut self) -> BufferHandle {
@@ -483,22 +542,36 @@ impl<G: Gpu> Gpu for CountingGpu<G> {
         self.inner.delete_buffer(b)
     }
     fn bind_buffer(&mut self, k: BufferKind, b: BufferHandle) {
-        self.counters.buffer_binds += 1;
+        if self.enabled {
+            self.counters.buffer_binds += 1;
+        }
         self.inner.bind_buffer(k, b)
     }
     fn buffer_data(&mut self, k: BufferKind, bytes: &[u8], u: BufferUsage) {
-        self.counters.buffer_uploads += 1;
-        self.counters.buffer_upload_bytes += bytes.len() as u64;
+        if self.enabled {
+            self.counters.buffer_uploads += 1;
+        }
+        if self.enabled {
+            self.counters.buffer_upload_bytes += bytes.len() as u64;
+        }
         self.inner.buffer_data(k, bytes, u)
     }
     fn buffer_sub_data(&mut self, k: BufferKind, o: usize, bytes: &[u8]) {
-        self.counters.buffer_uploads += 1;
-        self.counters.buffer_upload_bytes += bytes.len() as u64;
+        if self.enabled {
+            self.counters.buffer_uploads += 1;
+        }
+        if self.enabled {
+            self.counters.buffer_upload_bytes += bytes.len() as u64;
+        }
         self.inner.buffer_sub_data(k, o, bytes)
     }
     fn buffer_alloc(&mut self, k: BufferKind, size: usize, u: BufferUsage) {
-        self.counters.buffer_uploads += 1;
-        self.counters.buffer_upload_bytes += size as u64;
+        if self.enabled {
+            self.counters.buffer_uploads += 1;
+        }
+        if self.enabled {
+            self.counters.buffer_upload_bytes += size as u64;
+        }
         self.inner.buffer_alloc(k, size, u)
     }
     fn create_vao(&mut self) -> VaoHandle {
@@ -508,19 +581,27 @@ impl<G: Gpu> Gpu for CountingGpu<G> {
         self.inner.delete_vao(v)
     }
     fn bind_vao(&mut self, v: VaoHandle) {
-        self.counters.vao_binds += 1;
+        if self.enabled {
+            self.counters.vao_binds += 1;
+        }
         self.inner.bind_vao(v)
     }
     fn enable_vertex_attrib(&mut self, i: u32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.enable_vertex_attrib(i)
     }
     fn disable_vertex_attrib(&mut self, i: u32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.disable_vertex_attrib(i)
     }
     fn vertex_attrib_pointer(&mut self, i: u32, c: i32, k: AttribType, n: bool, s: i32, o: usize) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.vertex_attrib_pointer(i, c, k, n, s, o)
     }
     fn create_texture(&mut self) -> TextureHandle {
@@ -531,13 +612,17 @@ impl<G: Gpu> Gpu for CountingGpu<G> {
     }
     fn active_texture(&mut self, unit: u32) {
         if unit != self.last_active_unit {
-            self.counters.active_texture_changes += 1;
+            if self.enabled {
+                self.counters.active_texture_changes += 1;
+            }
             self.last_active_unit = unit;
         }
         self.inner.active_texture(unit)
     }
     fn bind_texture(&mut self, t: TexTarget, tex: TextureHandle) {
-        self.counters.texture_binds += 1;
+        if self.enabled {
+            self.counters.texture_binds += 1;
+        }
         self.inner.bind_texture(t, tex)
     }
     fn tex_image_2d(
@@ -549,8 +634,12 @@ impl<G: Gpu> Gpu for CountingGpu<G> {
         h: i32,
         px: Option<&[u8]>,
     ) {
-        self.counters.tex_uploads += 1;
-        self.counters.tex_upload_bytes += px.map_or(0, |b| b.len()) as u64;
+        if self.enabled {
+            self.counters.tex_uploads += 1;
+        }
+        if self.enabled {
+            self.counters.tex_upload_bytes += px.map_or(0, |b| b.len()) as u64;
+        }
         self.inner.tex_image_2d(t, l, f, w, h, px)
     }
     fn tex_sub_image_2d(
@@ -564,33 +653,51 @@ impl<G: Gpu> Gpu for CountingGpu<G> {
         f: PixelFormat,
         px: &[u8],
     ) {
-        self.counters.tex_uploads += 1;
-        self.counters.tex_upload_bytes += px.len() as u64;
+        if self.enabled {
+            self.counters.tex_uploads += 1;
+        }
+        if self.enabled {
+            self.counters.tex_upload_bytes += px.len() as u64;
+        }
         self.inner.tex_sub_image_2d(t, l, x, y, w, h, f, px)
     }
     fn tex_filters(&mut self, t: TexTarget, min: TexFilter, mag: TexFilter) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.tex_filters(t, min, mag)
     }
     fn tex_wrap(&mut self, t: TexTarget, s: TexWrap, t2: TexWrap) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.tex_wrap(t, s, t2)
     }
     fn tex_anisotropy(&mut self, t: TexTarget, l: f32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.tex_anisotropy(t, l)
     }
     fn pixel_pack_alignment(&mut self, a: i32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.pixel_pack_alignment(a)
     }
     fn pixel_unpack_alignment(&mut self, a: i32) {
-        self.counters.state_changes += 1;
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
         self.inner.pixel_unpack_alignment(a)
     }
     fn draw_elements(&mut self, m: DrawMode, count: i32, k: IndexKind, o: usize) {
-        self.counters.draw_calls += 1;
-        self.counters.draw_indices += count.max(0) as u64;
+        if self.enabled {
+            self.counters.draw_calls += 1;
+        }
+        if self.enabled {
+            self.counters.draw_indices += count.max(0) as u64;
+        }
         self.inner.draw_elements(m, count, k, o)
     }
     fn read_pixels_rgba(&mut self, x: i32, y: i32, w: i32, h: i32) -> alloc::vec::Vec<u8> {
@@ -863,5 +970,72 @@ impl Gpu for MockGpu {
             *dst = self.fill_rgba;
         }
         pixels
+    }
+}
+
+#[cfg(test)]
+mod counting_tests {
+    use super::*;
+
+    fn exercise(g: &mut CountingGpu<MockGpu>) {
+        g.viewport(0, 0, 800, 600);
+        g.clear(ClearMask {
+            color: true,
+            depth: true,
+            stencil: false,
+        });
+        g.use_program(ProgramHandle(7));
+        g.use_program(ProgramHandle(7));
+        g.uniform_1f(UniformLoc(0), 1.0);
+        g.bind_buffer(BufferKind::Array, BufferHandle(3));
+        g.buffer_data(BufferKind::Array, &[0u8; 64], BufferUsage::DynamicDraw);
+        g.bind_vao(VaoHandle(2));
+        g.active_texture(1);
+        g.bind_texture(TexTarget::Texture2D, TextureHandle(9));
+        g.draw_elements(DrawMode::Triangles, 36, IndexKind::U16, 0);
+    }
+
+    #[test]
+    fn disabled_counters_stay_zero_but_calls_forward() {
+        let mut g = CountingGpu::new(MockGpu::default());
+        assert!(!g.enabled, "counters default off");
+        exercise(&mut g);
+        assert_eq!(g.counters, GpuCounters::default());
+        // Forwarding still happened: the mock saw the draw and clear.
+        assert_eq!(g.inner.draws.len(), 1);
+        assert_eq!(g.inner.clear_count, 1);
+        assert_eq!(g.inner.bound_program, ProgramHandle(7));
+    }
+
+    #[test]
+    fn enabled_counters_count_each_category() {
+        let mut g = CountingGpu::new(MockGpu::default());
+        g.set_enabled(true);
+        exercise(&mut g);
+        let c = g.counters;
+        assert_eq!(c.state_changes, 1);
+        assert_eq!(c.clears, 1);
+        assert_eq!(c.program_switches, 1, "same program twice is one switch");
+        assert_eq!(c.uniform_sets, 1);
+        assert_eq!(c.buffer_binds, 1);
+        assert_eq!(c.buffer_uploads, 1);
+        assert_eq!(c.buffer_upload_bytes, 64);
+        assert_eq!(c.vao_binds, 1);
+        assert_eq!(c.active_texture_changes, 1);
+        assert_eq!(c.texture_binds, 1);
+        assert_eq!(c.draw_calls, 1);
+        assert_eq!(c.draw_indices, 36);
+    }
+
+    #[test]
+    fn toggling_off_freezes_counters() {
+        let mut g = CountingGpu::new(MockGpu::default());
+        g.set_enabled(true);
+        exercise(&mut g);
+        let frozen = g.counters;
+        g.set_enabled(false);
+        exercise(&mut g);
+        assert_eq!(g.counters, frozen);
+        assert_eq!(g.inner.draws.len(), 2, "calls still forward while off");
     }
 }

@@ -23,6 +23,29 @@ use render::gpu::CountingGpu;
 pub struct RendererHandle {
     renderer: Renderer<CountingGpu<WebGl2>>,
     frames: u64,
+    /// Begin-frame timestamps while the perf gate is on; drained
+    /// into a `frame-times-raw` console line every 600 frames so
+    /// tools/perf.py can pool exact percentiles (docs/perf.md).
+    last_end_ms: Option<f64>,
+    frame_dts: Vec<f32>,
+}
+
+/// Phase marks (`performance.mark`) share the `r_perfCounters`
+/// gate: entry points that can emit marks copy the gate state into
+/// their `CImportHost`, so with the gate off `Host::mark` is one
+/// bool check and a return. No global: the guardrails ban
+/// interior-mutable statics, and the gate state already lives on
+/// the renderer's CountingGpu.
+fn set_perf_gate(renderer: &mut Renderer<CountingGpu<WebGl2>>, on: bool) {
+    if renderer.device.gpu.enabled != on {
+        let msg = if on {
+            c"perf-counters gate on (r_perfCounters)"
+        } else {
+            c"perf-counters gate off (r_perfCounters)"
+        };
+        unsafe { idt3_c_ref_log(0, msg.as_ptr()) };
+    }
+    renderer.device.gpu.set_enabled(on);
 }
 
 unsafe extern "C" {
@@ -59,6 +82,7 @@ unsafe extern "C" {
     fn idt3_c_ref_write_avi(data: *const u8, size: i32);
     fn idt3_c_ref_swap();
     fn idt3_c_ref_perf_mark(name: *const c_char);
+    fn idt3_c_ref_now_ms() -> f64;
     fn idt3_c_ref_set_gamma(ramp: *const u8);
     fn idt3_c_ref_low_mem() -> i32;
     fn idt3_c_ref_rand() -> i32;
@@ -74,7 +98,21 @@ unsafe extern "C" {
     safe fn log2(x: f64) -> f64;
 }
 
-struct CImportHost;
+struct CImportHost {
+    perf_marks: bool,
+}
+
+impl CImportHost {
+    const fn new() -> Self {
+        Self { perf_marks: false }
+    }
+
+    fn for_renderer(renderer: &Renderer<CountingGpu<WebGl2>>) -> Self {
+        Self {
+            perf_marks: renderer.device.gpu.enabled,
+        }
+    }
+}
 
 impl Host for CImportHost {
     fn log(&mut self, level: LogLevel, message: &str) {
@@ -179,6 +217,9 @@ impl Host for CImportHost {
     }
 
     fn mark(&mut self, name: &str) {
+        if !self.perf_marks {
+            return;
+        }
         if let Ok(cname) = CString::new(name) {
             unsafe { idt3_c_ref_perf_mark(cname.as_ptr()) }
         }
@@ -330,11 +371,12 @@ pub struct CfgSnapshot {
     pub pbr: i32,
     pub parallax_mapping: i32,
     pub marks_on_triangle_meshes: i32,
+    pub perf_counters: i32,
     pub texture_mode: [u8; 64],
 }
 
 const _: () =
-    assert!(size_of::<CfgSnapshot>() == 324 && offset_of!(CfgSnapshot, texture_mode) == 260);
+    assert!(size_of::<CfgSnapshot>() == 328 && offset_of!(CfgSnapshot, texture_mode) == 264);
 
 impl CfgSnapshot {
     fn to_config(&self) -> RenderConfig {
@@ -522,13 +564,19 @@ pub unsafe extern "C" fn idt3_rs_ref_open(
     fault: *mut CFault,
 ) -> *mut RendererHandle {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_REF_OPEN);
-    let config = unsafe { &*cfg }.to_config();
-    let mut host = CImportHost;
+    let snapshot = unsafe { &*cfg };
+    let config = snapshot.to_config();
+    let mut host = CImportHost::new();
     match Renderer::open(CountingGpu::new(WebGl2), config, &mut host) {
-        Ok(r) => Box::into_raw(Box::new(RendererHandle {
-            renderer: r,
-            frames: 0,
-        })),
+        Ok(mut r) => {
+            set_perf_gate(&mut r, snapshot.perf_counters != 0);
+            Box::into_raw(Box::new(RendererHandle {
+                renderer: r,
+                frames: 0,
+                last_end_ms: None,
+                frame_dts: Vec::new(),
+            }))
+        }
         Err(err) => {
             CFault::write_fault(fault, err);
             core::ptr::null_mut()
@@ -555,9 +603,11 @@ pub unsafe extern "C" fn idt3_rs_ref_sync_config(
     if renderer.is_null() || cfg.is_null() {
         return;
     }
+    let snapshot = unsafe { &*cfg };
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
-    r.sync_runtime_config(unsafe { &*cfg }.to_config(), &mut host);
+    set_perf_gate(r, snapshot.perf_counters != 0);
+    let mut host = CImportHost::new();
+    r.sync_runtime_config(snapshot.to_config(), &mut host);
 }
 
 #[unsafe(no_mangle)]
@@ -581,7 +631,7 @@ pub unsafe extern "C" fn idt3_rs_ref_register_shader(
         return 0;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     match r.register_shader(unsafe { cstr_str(name) }, mip != 0, &mut host) {
         Ok(h) => h,
         Err(err) => {
@@ -604,7 +654,7 @@ pub unsafe extern "C" fn idt3_rs_ref_remap_shader(
         return;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     if let Err(err) = r.remap_shader(
         unsafe { cstr_str(old_name) },
         unsafe { cstr_str(new_name) },
@@ -627,7 +677,7 @@ pub unsafe extern "C" fn idt3_rs_ref_register_font(
         return;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     if let Some(font) = r.register_font(unsafe { cstr_str(font_name) }, point_size, &mut host) {
         let dst = unsafe { &mut *out_font };
         for (dg, sg) in dst.glyphs.iter_mut().zip(font.glyphs.iter()) {
@@ -657,8 +707,56 @@ pub unsafe extern "C" fn idt3_rs_ref_begin_frame(renderer: *mut RendererHandle) 
         return;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::for_renderer(r);
     r.begin_frame(&mut host);
+    // Profiling capture lives at begin-frame, not end-frame:
+    // measured on the host proxy, end-frame fires at roughly half
+    // the rendered-frame rate under timedemo (interval median
+    // 56ms against a 27ms average frame, draws/frame 227 against
+    // the in-page count of 127), so end-frame intervals and
+    // per-frame counter denominators would both be wrong by ~2x.
+    // Gate off: no counting, no capture, no log lines.
+    let handle = unsafe { &mut *renderer };
+    if !handle.renderer.device.gpu.enabled {
+        // Gate toggled off: flush the partial frame-time series so
+        // a measurement run captures its tail (perf.py sets
+        // r_perfCounters 0 after the perf-end screenshot).
+        if !handle.frame_dts.is_empty() {
+            dump_perf(handle, &mut host);
+        }
+        handle.last_end_ms = None;
+        return;
+    }
+    let now = unsafe { idt3_c_ref_now_ms() };
+    if let Some(last) = handle.last_end_ms {
+        handle.frame_dts.push((now - last) as f32);
+    }
+    handle.last_end_ms = Some(now);
+    handle.frames += 1;
+    if handle.frames % 600 == 0 {
+        dump_perf(handle, &mut host);
+    }
+}
+
+/// Log the gpu-counters summary and the raw frame-time series
+/// since the last dump, then clear the series.
+fn dump_perf(handle: &mut RendererHandle, host: &mut CImportHost) {
+    let summary = handle
+        .renderer
+        .device
+        .gpu
+        .counters
+        .summary(handle.frames);
+    host.log(LogLevel::All, &summary);
+    let mut raw = alloc::format!("frame-times-raw n={} dt=", handle.frame_dts.len());
+    for (i, dt) in handle.frame_dts.iter().enumerate() {
+        if i > 0 {
+            raw.push(',');
+        }
+        raw.push_str(&alloc::format!("{dt:.2}"));
+    }
+    host.log(LogLevel::All, &raw);
+    handle.frame_dts.clear();
 }
 
 #[unsafe(no_mangle)]
@@ -668,16 +766,8 @@ pub unsafe extern "C" fn idt3_rs_ref_end_frame(renderer: *mut RendererHandle) {
         return;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::for_renderer(r);
     r.end_frame(&mut host);
-    // Profiling: dump GPU counters every 600 frames (docs/perf.md).
-    let handle = unsafe { &mut *renderer };
-    handle.frames += 1;
-    let n = handle.frames;
-    if n % 600 == 0 {
-        let summary = handle.renderer.device.gpu.counters.summary(n);
-        host.log(LogLevel::All, &summary);
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -714,7 +804,7 @@ pub unsafe extern "C" fn idt3_rs_ref_stretch_pic(
         return;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     r.draw_stretch_pic(x, y, w, h, s1, t1, s2, t2, h_shader, &mut host);
 }
 
@@ -739,7 +829,7 @@ pub unsafe extern "C" fn idt3_rs_ref_stretch_raw(
     let r = unsafe { &mut (*renderer).renderer };
     let len = (cols as usize) * (rows as usize) * 4;
     let bytes = unsafe { slice::from_raw_parts(data, len) };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     if let Err(err) =
         r.draw_stretch_raw(x, y, w, h, cols, rows, bytes, client, dirty != 0, &mut host)
     {
@@ -763,7 +853,7 @@ pub unsafe extern "C" fn idt3_rs_ref_upload_cinematic(
     let r = unsafe { &mut (*renderer).renderer };
     let len = (cols as usize) * (rows as usize) * 4;
     let bytes = unsafe { slice::from_raw_parts(data, len) };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     r.upload_cinematic(cols, rows, bytes, client, dirty != 0, &mut host);
 }
 
@@ -780,7 +870,7 @@ pub unsafe extern "C" fn idt3_rs_ref_queue_screenshot(
     let r = unsafe { &mut (*renderer).renderer };
     let arg_str = unsafe { cstr_str(arg) };
     let opt = (!arg_str.is_empty()).then_some(arg_str);
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     r.queue_screenshot(opt, jpeg != 0, &mut host);
 }
 
@@ -796,7 +886,7 @@ pub unsafe extern "C" fn idt3_rs_ref_take_video_frame(
         return;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     r.take_video_frame(width, height, motion_jpeg != 0, &mut host);
 }
 
@@ -807,7 +897,7 @@ pub unsafe extern "C" fn idt3_rs_ref_list_images(renderer: *const RendererHandle
         return;
     }
     let r = unsafe { &(*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     r.list_images(&mut host);
 }
 
@@ -818,7 +908,7 @@ pub unsafe extern "C" fn idt3_rs_ref_list_shaders(renderer: *const RendererHandl
         return;
     }
     let r = unsafe { &(*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     r.list_shaders(sorted != 0, &mut host);
 }
 
@@ -833,7 +923,7 @@ pub unsafe extern "C" fn idt3_rs_ref_load_world(
         return;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     if let Err(err) = r.load_world(unsafe { cstr_str(name) }, &mut host) {
         CFault::write_fault(fault, err);
     }
@@ -917,7 +1007,7 @@ pub unsafe extern "C" fn idt3_rs_ref_add_entity(
         mirrored: det < 0.0,
     };
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     r.add_ref_entity(scene_ent, &mut host);
 }
 
@@ -934,7 +1024,7 @@ pub unsafe extern "C" fn idt3_rs_ref_add_poly(
         return;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     let nv = num_verts as usize;
     let total = nv.saturating_mul(num_polys as usize);
     let raw = unsafe { slice::from_raw_parts(verts, total) };
@@ -1032,7 +1122,7 @@ pub unsafe extern "C" fn idt3_rs_ref_render_scene(
         text: f.text,
     };
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::for_renderer(r);
     if let Err(err) = r.render_scene(&scene, &mut host) {
         CFault::write_fault(fault, err);
     }
@@ -1119,7 +1209,7 @@ pub unsafe extern "C" fn idt3_rs_ref_register_model(
         return 0;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     r.register_model(unsafe { cstr_str(name) }, &mut host)
 }
 
@@ -1133,7 +1223,7 @@ pub unsafe extern "C" fn idt3_rs_ref_register_skin(
         return 0;
     }
     let r = unsafe { &mut (*renderer).renderer };
-    let mut host = CImportHost;
+    let mut host = CImportHost::new();
     r.register_skin(unsafe { cstr_str(name) }, &mut host)
 }
 
@@ -1168,7 +1258,7 @@ pub unsafe extern "C" fn idt3_rs_ref_lerp_tag(
         return 0;
     }
     let r = unsafe { &(*renderer).renderer };
-    let host = CImportHost;
+    let host = CImportHost::new();
     if let Some(placed) = r.lerp_tag(
         handle,
         start_frame,
