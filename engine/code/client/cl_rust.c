@@ -803,6 +803,15 @@ void CL_Frame(int msec) {
 			demo_base = 0;
 		}
 	}
+	/* CL_CheckUserinfo (cl_main.c:2958): reliable userinfo
+	   update before sendcmd when userinfo cvars changed. */
+	if (clc.state >= CA_CONNECTED &&
+	    (cvar_modifiedFlags & CVAR_USERINFO)) {
+		cvar_modifiedFlags &= ~CVAR_USERINFO;
+		CL_AddReliableCommand(
+			va("userinfo \"%s\"", Cvar_InfoString(CVAR_USERINFO)),
+			qfalse);
+	}
 	idt3_rs_client_frame(ENGINE, msec, &answer);
 	settle(&answer);
 }
