@@ -971,6 +971,7 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
                     },
                     &mut out,
                 );
+                service(80, 901, 0, b"");
                 step
             }
             Err(_) => return 0,
