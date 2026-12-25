@@ -750,6 +750,12 @@ static void cmd_snd_restart(void) {
 
 void CL_Init(void) {
 	idt3_cl_answer_t answer;
+	/* Dedicated has no local client; retained init only, Rust
+	 * client host never starts (CL_Frame falls back). */
+	if (com_dedicated && com_dedicated->integer) {
+		CL_Init_C();
+		return;
+	}
 	/* Register Rust-owned commands first; CL_Init_C registrations
 	 * of the same names then no-op (Cmd_AddCommand keeps first). */
 	Cmd_AddCommand("connect", cmd_connect);
