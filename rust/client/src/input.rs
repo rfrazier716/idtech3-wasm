@@ -606,11 +606,9 @@ impl ClientCore {
             self.input.view_angles[0] = old_angles[0] - 90.0;
         }
         cmd.weapon = self.input.cgame_weapon as u8;
-        cmd.server_time_ms = if self.server_time_ms != 0 {
-            self.server_time_ms
-        } else {
-            self.snap.summary.server_time_ms
-        };
+        // cl_input.c:565 cmd->serverTime = cl.serverTime, zero
+        // before first snapshot; no snapshot-time fallback.
+        cmd.server_time_ms = self.server_time_ms;
         for (angle, view) in cmd.angles.iter_mut().zip(self.input.view_angles) {
             *angle = angle_to_short(view);
         }
