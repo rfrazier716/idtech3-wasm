@@ -16,9 +16,10 @@
 
 use alloc::vec::Vec;
 use client::{
-    BrowserEntry, BrowserList, ClientCore, Effects, PakFacts, RedirectTarget, Step, UserCmd,
+    BrowserEntry, BrowserList, ClientCore, Effect, Effects, PakFacts, PakJudgment, RedirectTarget,
+    Step, UserCmd,
 };
-use netcode::transport::{EndpointId, Inbound, SendOutcome, Transport};
+use netcode::transport::{EndpointFacts, EndpointId, Inbound, SendOutcome, Transport};
 
 /// Operations that may raise or re-enter at the top level. The shim
 /// performs them; Rust resumes with the result.
@@ -33,7 +34,9 @@ pub enum Request {
     /// Sound restart. Retained sound glue: Phase 9.
     RestartSound,
     /// Run a console command under a redirect, capturing output to
-    /// the named target. Console: 8.1; client-seat routing: M6.1.
+    /// the named target. Console: 8.1. No client-seat arm exists:
+    /// M6.1 deleted that dead scaffolding; seat output rides server
+    /// commands.
     RunCommand {
         command: Vec<u8>,
         redirect: RedirectTarget,
@@ -181,12 +184,33 @@ where
         effects.into()
     }
 
+    /// Host resolution boundary: authorize/MOTD names resolve
+    /// through the adapter; failure stays `None` so the domain
+    /// prints C's resolving/failure lines and sends nothing.
+    fn resolve_services(&mut self) {
+        if self.core.settings.authorize_facts.is_none() {
+            let name = self.core.settings.authorize_name.clone();
+            self.core.settings.authorize_facts = self.transport.resolve(&name).ok();
+        }
+        if self.core.settings.motd_facts.is_none() {
+            let name = self.core.settings.motd_name.clone();
+            self.core.settings.motd_facts = self.transport.resolve(&name).ok();
+        }
+    }
+
     /// M6.1 connection/session over transport intake.
     pub fn connect(&mut self, server: EndpointId, now_ms: i32) -> HostStep {
+        self.resolve_services();
         let effects = match self.transport.endpoint_facts(server) {
             Some(facts) => self.core.connect_to(facts, now_ms),
             None => self.core.connect(server, now_ms),
         };
+        self.perform(effects)
+    }
+
+    pub fn connect_to(&mut self, facts: EndpointFacts, now_ms: i32) -> HostStep {
+        self.resolve_services();
+        let effects = self.core.connect_to(facts, now_ms);
         self.perform(effects)
     }
 
@@ -197,10 +221,57 @@ where
         }
     }
 
-    pub fn reconnect(&mut self, now_ms: i32) -> HostStep {
-        {
-            let effects = self.core.reconnect(now_ms);
-            self.perform(effects)
+    pub fn reconnect(&mut self, now_ms: i32, fresh_client_challenge: i32) -> HostStep {
+        self.resolve_services();
+        let effects = self.core.reconnect(now_ms, fresh_client_challenge);
+        self.perform(effects)
+    }
+
+    pub fn local_servers_scan(&mut self) -> HostStep {
+        let effects = self.core.local_servers_scan();
+        self.perform(effects)
+    }
+
+    pub fn global_servers_request(
+        &mut self,
+        master_num: i32,
+        protocol_arg: &[u8],
+        keywords: &[&[u8]],
+    ) -> HostStep {
+        let resolved: Vec<Option<EndpointFacts>> = self
+            .core
+            .settings
+            .master_servers
+            .clone()
+            .iter()
+            .map(|name| {
+                if name.is_empty() {
+                    None
+                } else {
+                    self.transport.resolve(name).ok()
+                }
+            })
+            .collect();
+        let effects =
+            self.core
+                .global_servers_request(master_num, protocol_arg, keywords, &resolved);
+        self.perform(effects)
+    }
+
+    pub fn refresh_favorites(&mut self, now_ms: i32) -> (bool, HostStep) {
+        let (status, effects) = self.core.refresh_favorites(now_ms);
+        (status, self.perform(effects))
+    }
+
+    pub fn update_visible_pings(&mut self, list: BrowserList, now_ms: i32) -> (bool, HostStep) {
+        let (status, effects) = self.core.update_visible_pings(list, now_ms);
+        (status, self.perform(effects))
+    }
+
+    pub fn add_favorite(&mut self, server: EndpointId) -> i32 {
+        match self.transport.endpoint_facts(server) {
+            Some(facts) => self.core.add_favorite(facts),
+            None => -1,
         }
     }
 
@@ -222,20 +293,51 @@ where
     }
 
     pub fn request_status(&mut self, server: EndpointId, now_ms: i32) -> HostStep {
-        {
-            let effects = self.core.request_status(server, now_ms);
-            self.perform(effects)
-        }
+        let effects = match self.transport.endpoint_facts(server) {
+            Some(facts) => self.core.request_status_facts(facts, now_ms),
+            None => self.core.request_status(server, now_ms),
+        };
+        self.perform(effects)
     }
 
     /// M6.1 connectionless intake; sequenced gamestate/snapshot/
     /// download intake is M6.2.
     pub fn packet(&mut self, inbound: Inbound, now_ms: i32, paks: &PakFacts) -> HostStep {
         if inbound.bytes.starts_with(&[0xff, 0xff, 0xff, 0xff]) {
-            let _ = self.core.pure_facts_ok(paks);
-            let effects = self
+            let mut effects = self
                 .core
                 .connectionless(&inbound.from, &inbound.bytes, now_ms);
+            // Register master-listed addresses with the adapter so
+            // browser entries carry adapter endpoint identity.
+            for entry in &mut self.core.global_servers {
+                if let Ok(facts) = self.transport.resolve(&entry.endpoint.display.clone()) {
+                    entry.endpoint = facts;
+                }
+            }
+            for facts in &mut self.core.global_overflow {
+                if let Ok(resolved) = self.transport.resolve(&facts.display.clone()) {
+                    *facts = resolved;
+                }
+            }
+            // PakFacts judgment is used, not discarded: on a pure
+            // server a bad report disconnects with packet writes; a
+            // clean report queues cp once per server id.
+            if self.core.pure_server {
+                let judgment = self.core.judge_pak_facts(paks);
+                self.core.last_pak_judgment = Some(judgment);
+                if judgment != PakJudgment::Ok {
+                    effects.effects.push(Effect::Error {
+                        reason: alloc::format!("pure pak facts refused: {judgment:?}").into_bytes(),
+                    });
+                    effects
+                        .effects
+                        .extend(self.core.disconnect(b"pure").effects);
+                } else if self.core.pure_report_sent_for != Some(paks.server_id) {
+                    effects
+                        .effects
+                        .extend(self.core.send_pure_checksums(paks).effects);
+                }
+            }
             return self.perform(effects);
         }
         self.core.last_packet_ms = now_ms;

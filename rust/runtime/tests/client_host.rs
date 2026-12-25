@@ -10,8 +10,8 @@ use runtime::client_host::{
     CgameGuest, EXPECTED_FLIP_CROSSINGS, FrameArgs, InputService, RetainedServices,
 };
 use runtime::transport::{
-    AdapterError, Capabilities, Destination, EndpointFacts, EndpointId, Inbound, Locality,
-    ResolveError, SendOutcome, Transport,
+    AdapterError, Capabilities, Destination, EndpointFacts, EndpointId, InMemoryTransport, Inbound,
+    Locality, ResolveError, SendOutcome, Transport,
 };
 
 struct FakeTransport;
@@ -161,6 +161,11 @@ fn m6_1_connect_challenge_reconnect_timeout() {
         &PakFacts::default(),
     );
     assert_eq!(host.core.state, SessionState::Challenging);
+    // Connect packet goes out next frame, not inline.
+    host.frame(FrameArgs {
+        now_ms: 10_101,
+        ..FrameArgs::default()
+    });
     host.packet(
         Inbound {
             from: facts,
@@ -178,29 +183,92 @@ fn m6_1_connect_challenge_reconnect_timeout() {
         });
     }
     assert_eq!(host.core.state, SessionState::Disconnected);
-    host.reconnect(21_000);
+    host.reconnect(21_000, 4242);
     assert_eq!(host.core.state, SessionState::Connecting);
+    assert_eq!(host.core.challenge, 4242);
 }
 
 #[test]
-fn m6_1_pure_download_redirect_known_failures_turn_green() {
-    // PakFacts names/checksums separate; base/mission identity explicit.
-    let paks = PakFacts {
+fn m6_1_pure_facts_judgment_used_by_host() {
+    let mut paks = PakFacts {
         referenced_names: vec![b"baseq3/pak0".to_vec(), b"missionpack/pak2".to_vec()],
-        referenced_checksums: b"111 -222".to_vec(),
+        referenced_checksums: b"111 -222 ".to_vec(),
         base_dir: b"baseq3".to_vec(),
         base_paks: 9,
         mission_dir: Some(b"missionpack".to_vec()),
         mission_paks: 4,
         current_game_dir: b"baseoa".to_vec(),
+        cgame_pure_checksum: Some(111),
+        ui_pure_checksum: Some(-222),
+        general_pure_checksums: vec![111, -222, 333],
+        checksum_feed: 0x1234_5678,
+        server_id: 500,
+        referenced_pure_report: Vec::new(),
     };
+    paks.referenced_pure_report = client::ClientCore::expected_pure_report(&paks).unwrap();
     let core = ClientCore::default();
     assert!(core.pure_facts_ok(&paks));
-    assert_eq!(paks.base_paks, 9);
-    assert_eq!(paks.mission_paks, 4);
-    // Server Redirect::Client was deleted as dead scaffolding in
-    // M6.1; seat output rides server commands. The remote-clients
-    // gate leg proves seat delivery after the gate transition.
+    // Host uses the judgment: bad report on a pure server
+    // disconnects with three packet writes in the transport.
+    let facts = EndpointFacts {
+        id: EndpointId(1),
+        display: b"203.0.113.1:27960".to_vec(),
+        locality: Locality::Remote,
+        ip: Some(runtime::transport::IpFacts::V4 {
+            address: [203, 0, 113, 1],
+            port: 27960,
+        }),
+    };
+    let transport = InMemoryTransport::new(
+        Capabilities {
+            max_datagram: 1400,
+            broadcast: true,
+            multicast: true,
+            discovery: true,
+            master_server: true,
+            authorize_server: true,
+            resolve: true,
+        },
+        vec![facts.clone()],
+    );
+    let mut host = ClientHost::new(
+        ClientCore::default(),
+        transport,
+        FakeCgame,
+        FakeServices,
+        FakeInput,
+    );
+    host.core.state = SessionState::Active;
+    host.core.server = Some(EndpointId(1));
+    host.core.pure_server = true;
+    let mut bad = paks.clone();
+    bad.referenced_pure_report = b"111 -222 @ 1".to_vec();
+    host.packet(
+        Inbound {
+            from: facts.clone(),
+            bytes: b"\xff\xff\xff\xffprint\nhi\n".to_vec(),
+        },
+        1000,
+        &bad,
+    );
+    assert_eq!(host.core.state, SessionState::Disconnected);
+    let mut sent = 0;
+    while host.transport.take_sent().is_some() {
+        sent += 1;
+    }
+    assert_eq!(sent, 3);
+    // Browser host boundary: local scan destinations and global
+    // request through adapter resolution.
+    host.local_servers_scan();
+    let mut destinations = Vec::new();
+    while let Some((destination, _)) = host.transport.take_sent() {
+        destinations.push(destination);
+    }
+    assert_eq!(destinations.len(), 16);
+    host.core.settings.master_servers[0] = b"203.0.113.1:27960".to_vec();
+    host.global_servers_request(1, b"71", &[]);
+    let (_, bytes) = host.transport.take_sent().unwrap();
+    assert!(bytes.ends_with(b"getservers 71"));
 }
 
 #[test]

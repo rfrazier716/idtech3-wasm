@@ -249,12 +249,15 @@ impl Transport for UdpTransport {
                 }
                 SocketAddr::from(([255, 255, 255, 255], port))
             }
-            Destination::Multicast => {
+            Destination::Multicast { port } => {
                 if !effective.multicast {
                     return SendOutcome::Unsupported(Capability::Multicast);
                 }
                 match self.service_addr(self.multicast_endpoint) {
-                    Some(addr) => addr,
+                    Some(mut addr) => {
+                        addr.set_port(port);
+                        addr
+                    }
                     None => return SendOutcome::Unsupported(Capability::Multicast),
                 }
             }
@@ -428,7 +431,7 @@ mod tests {
         assert!(!effective.master_server);
         assert!(!effective.authorize_server);
         assert_eq!(
-            transport.send(Destination::Multicast, b"x"),
+            transport.send(Destination::Multicast { port: 27960 }, b"x"),
             SendOutcome::Unsupported(Capability::Multicast)
         );
         assert_eq!(
@@ -630,5 +633,140 @@ mod tests {
             SendOutcome::Sent
         );
         assert_eq!(recv_wait(&mut right).bytes, vec![0xA5; 1400]);
+    }
+    #[test]
+    fn udp_client_host_challenge_connect_disconnect_scenario() {
+        if !udp_send_permitted() {
+            return;
+        }
+        use runtime::client_host::{CgameGuest, FrameArgs, InputService, RetainedServices};
+        use runtime::{ClientCore, ClientHost, ClientSettings, PakFacts, SessionState, Step};
+        struct Fake;
+        impl CgameGuest for Fake {
+            fn init(&mut self, _t: i32) -> Step {
+                Step::Done
+            }
+            fn shutdown(&mut self) -> Step {
+                Step::Done
+            }
+            fn draw_active_frame(&mut self, _a: FrameArgs) -> Step {
+                Step::Done
+            }
+            fn trap(&mut self, _t: i32, _a: &[i32]) -> i32 {
+                0
+            }
+        }
+        impl RetainedServices for Fake {
+            fn render_frame(&mut self, _a: FrameArgs) -> Step {
+                Step::Done
+            }
+            fn audio_frame(&mut self, _a: FrameArgs) -> Step {
+                Step::Done
+            }
+            fn ui_frame(&mut self, _a: FrameArgs) -> Step {
+                Step::Done
+            }
+            fn console_frame(&mut self, _a: FrameArgs) -> Step {
+                Step::Done
+            }
+            fn cinematic_frame(&mut self, _a: FrameArgs) -> Step {
+                Step::Done
+            }
+            fn voice_frame(&mut self, _a: FrameArgs) -> Step {
+                Step::Done
+            }
+            fn avi_frame(&mut self, _a: FrameArgs) -> Step {
+                Step::Done
+            }
+        }
+        impl InputService for Fake {
+            fn poll(&mut self, _c: &mut ClientCore) -> Step {
+                Step::Done
+            }
+        }
+        let server = UdpSocket::bind("127.0.0.1:0").expect("bind server");
+        server.set_nonblocking(true).expect("nonblocking");
+        let server_addr = server.local_addr().expect("server addr");
+        let transport = UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind client");
+        let settings = ClientSettings {
+            client_challenge: 42,
+            qport: 27961,
+            motd_enabled: false,
+            userinfo: br"\name\Tester\rate\25000\snaps\20\model\sarge/default".to_vec(),
+            ..ClientSettings::default()
+        };
+        let mut host = ClientHost::new(ClientCore::new(settings), transport, Fake, Fake, Fake);
+        let mut facts = host
+            .transport
+            .resolve(server_addr.to_string().as_bytes())
+            .expect("resolve server");
+        facts.locality = Locality::Remote;
+        host.connect_to(facts, 10_000);
+        assert_eq!(host.core.state, SessionState::Connecting);
+        // Server receives getchallenge over real UDP.
+        let mut buffer = [0u8; 2048];
+        let mut received = Vec::new();
+        for _ in 0..200 {
+            match server.recv_from(&mut buffer) {
+                Ok((size, from)) => {
+                    received = buffer[..size].to_vec();
+                    server
+                        .send_to(b"\xff\xff\xff\xffchallengeResponse 777 42 71", from)
+                        .expect("challenge response");
+                    break;
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => panic!("server recv: {error}"),
+            }
+        }
+        assert!(received.ends_with(b"getchallenge 42 Quake3Arena"));
+        host.poll_transport(10_100, &PakFacts::default());
+        assert_eq!(host.core.state, SessionState::Challenging);
+        host.frame(FrameArgs {
+            now_ms: 10_101,
+            ..FrameArgs::default()
+        });
+        // Server receives squeezed connect, replies connectResponse.
+        let mut connect_packet = Vec::new();
+        for _ in 0..200 {
+            match server.recv_from(&mut buffer) {
+                Ok((size, from)) => {
+                    connect_packet = buffer[..size].to_vec();
+                    server
+                        .send_to(b"\xff\xff\xff\xffconnectResponse 777", from)
+                        .expect("connect response");
+                    break;
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => panic!("server recv connect: {error}"),
+            }
+        }
+        assert!(connect_packet.starts_with(&[0xff, 0xff, 0xff, 0xff]));
+        host.poll_transport(10_200, &PakFacts::default());
+        assert_eq!(host.core.state, SessionState::Connected);
+        host.disconnect(b"quit");
+        let mut sequences = Vec::new();
+        for _ in 0..200 {
+            match server.recv_from(&mut buffer) {
+                Ok((size, _)) => {
+                    sequences.push(i32::from_le_bytes([
+                        buffer[0], buffer[1], buffer[2], buffer[3],
+                    ]));
+                    let _ = size;
+                    if sequences.len() == 3 {
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => panic!("server recv disconnect: {error}"),
+            }
+        }
+        assert_eq!(sequences, vec![1, 2, 3]);
     }
 }

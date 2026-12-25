@@ -12,7 +12,9 @@
 extern crate alloc;
 
 use alloc::{format, vec::Vec};
+use netcode::channel::{Link, Sending};
 use netcode::transport::{Destination, EndpointFacts, EndpointId, IpFacts, Locality};
+use netcode::{Framing, Writer};
 
 /// Connection/session state, named for behavior rather than mirrored
 /// from `clientConnection_t`/`clientActive_t` fields.
@@ -52,8 +54,16 @@ pub struct ClientSettings {
     pub anonymous: i32,
     pub cdkey: Vec<u8>,
     pub authorize_endpoint: Option<EndpointId>,
+    pub authorize_facts: Option<EndpointFacts>,
+    pub authorize_name: Vec<u8>,
     pub motd_enabled: bool,
     pub motd_endpoint: Option<EndpointId>,
+    pub motd_facts: Option<EndpointFacts>,
+    pub motd_name: Vec<u8>,
+    pub master_servers: Vec<Vec<u8>>,
+    pub net_enabled_v4: bool,
+    pub max_ping: i32,
+    pub server_status_resend_ms: i32,
     pub motd_challenge: Vec<u8>,
     pub renderer: Vec<u8>,
     pub version: Vec<u8>,
@@ -81,8 +91,16 @@ impl Default for ClientSettings {
             anonymous: 0,
             cdkey: Vec::new(),
             authorize_endpoint: None,
+            authorize_facts: None,
+            authorize_name: b"authorize.quake3arena.com".to_vec(),
             motd_enabled: true,
             motd_endpoint: None,
+            motd_facts: None,
+            motd_name: b"update.quake3arena.com".to_vec(),
+            master_servers: alloc::vec![Vec::new(); 5],
+            net_enabled_v4: true,
+            max_ping: 800,
+            server_status_resend_ms: 750,
             motd_challenge: Vec::new(),
             renderer: Vec::new(),
             version: Vec::new(),
@@ -100,11 +118,44 @@ pub struct BrowserEntry {
     pub endpoint: EndpointFacts,
     pub hostname: Vec<u8>,
     pub mapname: Vec<u8>,
+    pub game: Vec<u8>,
     pub clients: i32,
     pub max_clients: i32,
     pub ping_ms: i32,
     pub favorite: bool,
     pub local: bool,
+    pub visible: bool,
+    pub game_type: i32,
+    pub net_type: i32,
+    pub min_ping: i32,
+    pub max_ping: i32,
+    pub punkbuster: i32,
+    pub human_players: i32,
+    pub need_pass: i32,
+}
+
+impl BrowserEntry {
+    pub fn new(endpoint: EndpointFacts) -> Self {
+        Self {
+            endpoint,
+            hostname: Vec::new(),
+            mapname: Vec::new(),
+            game: Vec::new(),
+            clients: 0,
+            max_clients: 0,
+            ping_ms: -1,
+            favorite: false,
+            local: false,
+            visible: false,
+            game_type: 0,
+            net_type: 0,
+            min_ping: 0,
+            max_ping: 0,
+            punkbuster: 0,
+            human_players: 0,
+            need_pass: 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,13 +271,13 @@ pub enum Effect {
     },
 }
 
-/// Where captured command output belongs. Client redirect is the
-/// punch item: output goes to that seat, not the console.
+/// Where captured command output belongs. There is no client-seat
+/// arm: M6.1 proved that shape was dead scaffolding with no C or Rust
+/// producer; seat output rides server commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RedirectTarget {
     None,
     Packet(EndpointId),
-    Client(i32),
 }
 
 /// Ordered effects plus the step outcome.
@@ -257,6 +308,26 @@ pub struct PakFacts {
     pub mission_dir: Option<Vec<u8>>,
     pub mission_paks: i32,
     pub current_game_dir: Vec<u8>,
+    /// `FS_ReferencedPakPureChecksums` inputs (files.c:3979): cgame/ui
+    /// pak pure checksums, general referenced pure checksums, and the
+    /// map checksum feed. The report text is judged against these.
+    pub cgame_pure_checksum: Option<i32>,
+    pub ui_pure_checksum: Option<i32>,
+    pub general_pure_checksums: Vec<i32>,
+    pub checksum_feed: i32,
+    pub server_id: i32,
+    pub referenced_pure_report: Vec<u8>,
+}
+
+/// Why client pak facts do not prove a pure report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PakJudgment {
+    Ok,
+    MissingGamePak,
+    NameChecksumCountMismatch,
+    BadBaseIdentity,
+    BadMissionIdentity,
+    ReportMismatch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,7 +341,9 @@ pub struct PingRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusRequest {
     pub endpoint: EndpointId,
+    pub facts: Option<EndpointFacts>,
     pub start_ms: i32,
+    pub time_ms: i32,
     pub pending: bool,
     pub retrieved: bool,
     pub print: bool,
@@ -287,11 +360,18 @@ pub struct ClientCore {
     pub challenge: i32,
     pub qport: i32,
     pub configstrings: Vec<Vec<u8>>,
-    pub reliable_out: Vec<Vec<u8>>,
+    pub reliable_out: Vec<(i32, Vec<u8>)>,
     pub reliable_in_sequence: i32,
     pub download: DownloadState,
     pub demo: DemoState,
-    pub browser: Vec<BrowserEntry>,
+    pub local_servers: Vec<BrowserEntry>,
+    pub global_servers: Vec<BrowserEntry>,
+    pub global_overflow: Vec<EndpointFacts>,
+    pub favorite_servers: Vec<BrowserEntry>,
+    /// `cls.numglobalservers`: -1 means a global request is awaiting
+    /// its first response (cl_main.c:4302, 2528).
+    pub num_global_servers: i32,
+    pub ping_update_source: Option<BrowserList>,
     pub input: InputState,
     pub snapshots: Vec<SnapshotSummary>,
     pub last_packet_ms: i32,
@@ -308,6 +388,20 @@ pub struct ClientCore {
     pub status_requests: Vec<StatusRequest>,
     pub status_text: Vec<u8>,
     pub pure_server: bool,
+    pub authorize_resolved: bool,
+    pub motd_resolved: bool,
+    pub reconnect_args: Vec<u8>,
+    pub reconnect_facts: Option<EndpointFacts>,
+    pub fresh_client_challenge: i32,
+    pub reliable_sequence: i32,
+    pub reliable_acknowledge: i32,
+    pub server_id: i32,
+    pub server_message_sequence: i32,
+    pub server_command_sequence: i32,
+    pub server_commands: Vec<Vec<u8>>,
+    pub outgoing: Sending,
+    pub last_pak_judgment: Option<PakJudgment>,
+    pub pure_report_sent_for: Option<i32>,
 }
 
 impl ClientCore {
@@ -341,6 +435,17 @@ impl ClientCore {
     /// immediately because connectTime is -99999.
     pub fn connect_to(&mut self, facts: EndpointFacts, now_ms: i32) -> Effects {
         let mut effects = Vec::new();
+        // CL_Connect_f disconnects and clears the old connection first
+        // (cl_main.c:1753), saving reconnect args before resolution.
+        if self.state != SessionState::Disconnected {
+            effects.extend(self.disconnect(b"connect").effects);
+        }
+        self.reconnect_args = if self.settings.server_name.is_empty() {
+            facts.display.clone()
+        } else {
+            self.settings.server_name.clone()
+        };
+        self.reconnect_facts = Some(facts.clone());
         if self.settings.motd_enabled {
             effects.extend(self.request_motd().effects);
         }
@@ -359,6 +464,16 @@ impl ClientCore {
         let local = facts.locality == Locality::Local;
         self.server_facts = Some(facts);
         self.compat = false;
+        self.reliable_out.clear();
+        self.reliable_sequence = 0;
+        self.reliable_acknowledge = 0;
+        self.server_id = 0;
+        self.server_message_sequence = 0;
+        self.server_command_sequence = 0;
+        self.server_commands.clear();
+        self.outgoing = Sending::new();
+        self.pure_server = false;
+        self.pure_report_sent_for = None;
         self.connect_packet_count = 0;
         self.connect_time_ms = -99_999;
         self.last_packet_ms = now_ms;
@@ -386,27 +501,61 @@ impl ClientCore {
         )
     }
 
-    pub fn reconnect(&mut self, now_ms: i32) -> Effects {
-        match self.server_facts.clone() {
-            Some(facts) => self.connect_to(facts, now_ms),
-            None => Self::done(Vec::new()),
-        }
+    /// CL_Reconnect_f re-runs `connect <saved args>` (cl_main.c:1694):
+    /// disconnect/clear first, then a fresh client challenge drawn by
+    /// the host (domain code has no rand/clock of its own).
+    pub fn reconnect(&mut self, now_ms: i32, fresh_client_challenge: i32) -> Effects {
+        let Some(facts) = self
+            .reconnect_facts
+            .clone()
+            .or_else(|| self.server_facts.clone())
+        else {
+            return Self::done(Vec::new());
+        };
+        self.settings.client_challenge = fresh_client_challenge;
+        self.fresh_client_challenge = fresh_client_challenge;
+        self.connect_to(facts, now_ms)
     }
 
-    fn request_authorization(&self, effects: &mut Vec<Effect>) {
+    fn request_authorization(&mut self, effects: &mut Vec<Effect>) {
         if self.settings.standalone {
             return;
+        }
+        // CL_RequestAuthorization resolves once and caches success;
+        // failure prints and retries next challenge (cl_main.c:1612).
+        let facts = self.settings.authorize_facts.clone();
+        if !self.authorize_resolved {
+            let mut line = b"Resolving ".to_vec();
+            line.extend_from_slice(&self.settings.authorize_name);
+            line.push(b'\n');
+            Self::console(effects, line, false);
+            match &facts {
+                Some(facts) => {
+                    let mut line = self.settings.authorize_name.clone();
+                    line.extend_from_slice(b" resolved to ");
+                    line.extend_from_slice(&facts.display);
+                    line.push(b'\n');
+                    Self::console(effects, line, false);
+                    self.authorize_resolved = true;
+                    self.settings.authorize_endpoint = Some(facts.id);
+                }
+                None => {
+                    Self::console(effects, b"Couldn't resolve address\n".to_vec(), false);
+                    return;
+                }
+            }
         }
         let Some(endpoint) = self.settings.authorize_endpoint else {
             return;
         };
+        // First 32 bytes, then alphanumeric filter (cl_main.c:1633).
         let key: Vec<u8> = self
             .settings
             .cdkey
             .iter()
+            .take(32)
             .copied()
             .filter(|b| b.is_ascii_alphanumeric())
-            .take(32)
             .collect();
         let mut text = format!("getKeyAuthorize {} ", self.settings.anonymous).into_bytes();
         text.extend_from_slice(&key);
@@ -418,9 +567,23 @@ impl ClientCore {
         if !self.settings.motd_enabled {
             return Self::done(effects);
         }
-        let Some(endpoint) = self.settings.motd_endpoint else {
+        // CL_RequestMotd resolves on every request and prints the
+        // outcome (cl_main.c:1543); failure sends nothing.
+        let mut line = b"Resolving ".to_vec();
+        line.extend_from_slice(&self.settings.motd_name);
+        line.push(b'\n');
+        Self::console(&mut effects, line, false);
+        let Some(facts) = self.settings.motd_facts.clone() else {
+            Self::console(&mut effects, b"Couldn't resolve address\n".to_vec(), false);
             return Self::done(effects);
         };
+        let mut line = self.settings.motd_name.clone();
+        line.extend_from_slice(b" resolved to ");
+        line.extend_from_slice(&facts.display);
+        line.push(b'\n');
+        Self::console(&mut effects, line, false);
+        self.motd_resolved = true;
+        self.settings.motd_endpoint = Some(facts.id);
         let mut info = Vec::new();
         let _ = netcode::info::set(&mut info, b"challenge", &self.settings.motd_challenge);
         let _ = netcode::info::set(&mut info, b"renderer", &self.settings.renderer);
@@ -430,7 +593,7 @@ impl ClientCore {
         text.extend_from_slice(b"\"\n");
         Self::send(
             &mut effects,
-            Destination::Endpoint(endpoint),
+            Destination::Endpoint(facts.id),
             Self::oob(&text),
         );
         Self::done(effects)
@@ -515,9 +678,112 @@ impl ClientCore {
         Self::done(effects)
     }
 
-    /// CL_Disconnect (cl_main.c:1393) domain part: reliable
-    /// "disconnect" queued three packet writes when connected; host
-    /// performs menu/cinematic/sound/AVI/VoIP retained calls (M6.5).
+    /// CL_AddReliableCommand (cl_main.c:583): sequence first, ring
+    /// slot is sequence & 63; overflow is an Error effect, never a
+    /// longjmp. Disconnect gets the one extra slot C allows.
+    pub fn add_reliable_command(&mut self, cmd: &[u8], is_disconnect: bool) -> Effects {
+        let unacknowledged = self.reliable_sequence - self.reliable_acknowledge;
+        if (is_disconnect && unacknowledged > 64) || (!is_disconnect && unacknowledged >= 64) {
+            return Effects {
+                effects: alloc::vec![Effect::Error {
+                    reason: b"Client command overflow".to_vec(),
+                }],
+                step: Some(Step::Done),
+            };
+        }
+        self.reliable_sequence += 1;
+        let sequence = self.reliable_sequence;
+        let text = cmd[..cmd.len().min(1023)].to_vec();
+        if let Some(slot) = self
+            .reliable_out
+            .iter_mut()
+            .find(|(seq, _)| seq & 63 == sequence & 63)
+        {
+            *slot = (sequence, text);
+        } else {
+            self.reliable_out.push((sequence, text));
+        }
+        Self::done(Vec::new())
+    }
+
+    /// One CL_WritePacket (cl_input.c:743) with no usercmds: header
+    /// longs, unacknowledged reliable commands, clc_EOF
+    /// (cl_net_chan.c:153), legacy encode when compat, then channel
+    /// sequencing/fragmentation. Usercmd-bearing writes are M6.3;
+    /// disconnect needs this packet now and it is packet-real.
+    pub fn write_packet(&mut self) -> Effects {
+        let mut effects = Vec::new();
+        let Some(server) = self.server else {
+            return Self::done(effects);
+        };
+        let mut buffer = alloc::vec![0u8; 16384];
+        let size = {
+            let mut writer = Writer {
+                data: &mut buffer,
+                framing: Framing::Compressed,
+                bit: 0,
+                size: 0,
+                overflowed: false,
+            };
+            writer.put(self.server_id as u32, 32);
+            writer.put(self.server_message_sequence as u32, 32);
+            writer.put(self.server_command_sequence as u32, 32);
+            for sequence in self.reliable_acknowledge + 1..=self.reliable_sequence {
+                if let Some((_, text)) = self.reliable_out.iter().find(|(seq, _)| *seq == sequence)
+                {
+                    writer.put(4, 8); // clc_clientCommand
+                    writer.put(sequence as u32, 32);
+                    writer.text(text);
+                }
+            }
+            writer.put(5, 8); // clc_EOF
+            writer.size
+        };
+        buffer.truncate(size);
+        if self.compat && buffer.len() > 12 {
+            // CL_Netchan_Encode (cl_net_chan.c:44).
+            let acked = self
+                .server_commands
+                .get((self.server_command_sequence & 63) as usize)
+                .cloned()
+                .unwrap_or_default();
+            let mut key = (self.challenge ^ self.server_id ^ self.server_message_sequence) as u8;
+            let mut index = 0usize;
+            for (i, slot) in buffer.iter_mut().enumerate().skip(12) {
+                if index >= acked.len() {
+                    index = 0;
+                }
+                let byte = acked.get(index).copied().unwrap_or(0);
+                let shown = if byte > 127 || byte == b'%' {
+                    b'.'
+                } else {
+                    byte
+                };
+                key ^= shown << (i & 1);
+                index += 1;
+                *slot ^= key;
+            }
+        }
+        let link = Link {
+            client: true,
+            port: self.settings.qport,
+            challenge: self.challenge,
+            checksummed: !self.compat,
+        };
+        let mut held = alloc::vec![0u8; 16384];
+        let first = self.outgoing.emit(&link, &buffer, &mut held);
+        Self::send(&mut effects, Destination::Endpoint(server), first.bytes);
+        while self.outgoing.unfinished {
+            let fragment = self.outgoing.next_fragment(&link, &held);
+            Self::send(&mut effects, Destination::Endpoint(server), fragment.bytes);
+        }
+        Self::done(effects)
+    }
+
+    /// CL_Disconnect (cl_main.c:1393): when connected, queue the
+    /// reliable "disconnect" and write the packet three times
+    /// (cl_main.c:1455), then clear the connection. Retained
+    /// menu/cinematic/sound/AVI/VoIP calls are host requests (M6.5).
     pub fn disconnect(&mut self, _reason: &[u8]) -> Effects {
         let mut effects = Vec::new();
         if matches!(
@@ -527,18 +793,32 @@ impl ClientCore {
                 | SessionState::Primed
                 | SessionState::Active
         ) {
-            self.reliable_out.push(b"disconnect".to_vec());
-            // Three CL_WritePacket calls in C; packet writing is M6.3,
-            // so the queued reliable command is the domain evidence.
+            effects.extend(self.add_reliable_command(b"disconnect", true).effects);
             for _ in 0..3 {
-                Self::console(&mut effects, b"disconnect-packet\n".to_vec(), true);
+                effects.extend(self.write_packet().effects);
             }
         }
         self.state = SessionState::Disconnected;
+        self.server = None;
+        self.server_facts = None;
+        self.challenge = 0;
+        self.compat = false;
         self.download = DownloadState::Idle;
         self.demo = DemoState::None;
         self.pure_server = false;
+        self.pure_report_sent_for = None;
         self.configstrings.clear();
+        self.snapshots.clear();
+        self.reliable_out.clear();
+        self.reliable_sequence = 0;
+        self.reliable_acknowledge = 0;
+        self.reliable_in_sequence = 0;
+        self.server_id = 0;
+        self.server_message_sequence = 0;
+        self.server_command_sequence = 0;
+        self.server_commands.clear();
+        self.outgoing = Sending::new();
+        self.connect_packet_count = 0;
         Self::done(effects)
     }
 
@@ -607,54 +887,587 @@ impl ClientCore {
         Self::done(effects)
     }
 
-    pub fn ping(&mut self, facts: EndpointFacts, now_ms: i32) -> Effects {
-        self.ping_requests.retain(|p| p.endpoint.id != facts.id);
-        self.ping_requests.push(PingRequest {
+    fn free_ping_slot(&mut self, now_ms: i32) -> usize {
+        // CL_GetFreePing (cl_main.c:4440): reuse a slot not awaiting a
+        // fresh response, else the oldest.
+        for (i, ping) in self.ping_requests.iter().enumerate() {
+            let waiting = ping.time_ms == 0 && now_ms.wrapping_sub(ping.start_ms) < 500;
+            let unqueried = ping.time_ms != 0 && ping.time_ms < 500;
+            if !waiting && !unqueried {
+                return i;
+            }
+        }
+        if self.ping_requests.len() < 32 {
+            return self.ping_requests.len();
+        }
+        self.ping_requests
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, ping)| now_ms.wrapping_sub(ping.start_ms))
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    }
+
+    fn queue_ping(&mut self, facts: EndpointFacts, now_ms: i32, effects: &mut Vec<Effect>) {
+        let slot = self.free_ping_slot(now_ms);
+        let request = PingRequest {
             endpoint: facts.clone(),
             start_ms: now_ms,
             time_ms: 0,
             info: Vec::new(),
-        });
+        };
+        if slot < self.ping_requests.len() {
+            self.ping_requests[slot] = request;
+        } else {
+            self.ping_requests.push(request);
+        }
+        self.set_server_info_by_address(&facts, None, 0);
+        Self::send(
+            effects,
+            Destination::Endpoint(facts.id),
+            Self::oob(b"getinfo xxx"),
+        );
+    }
+
+    /// CL_Ping_f (cl_main.c:4497), host-resolved endpoint facts.
+    pub fn ping(&mut self, facts: EndpointFacts, now_ms: i32) -> Effects {
+        let mut effects = Vec::new();
+        self.queue_ping(facts, now_ms, &mut effects);
+        Self::done(effects)
+    }
+
+    fn status_slot(&mut self, endpoint: EndpointId) -> usize {
+        // CL_GetServerStatus (cl_main.c:4011): matching, then
+        // retrieved, then oldest; capacity 16.
+        if let Some(i) = self
+            .status_requests
+            .iter()
+            .position(|r| r.endpoint == endpoint)
+        {
+            return i;
+        }
+        if let Some(i) = self.status_requests.iter().position(|r| r.retrieved) {
+            return i;
+        }
+        if self.status_requests.len() < 16 {
+            return self.status_requests.len();
+        }
+        self.status_requests
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, r)| r.start_ms)
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    }
+
+    /// CL_ServerStatus_f (cl_main.c:4651): send first, then record a
+    /// printing pending request in the status ring.
+    pub fn request_status(&mut self, endpoint: EndpointId, now_ms: i32) -> Effects {
+        self.request_status_facts(
+            EndpointFacts {
+                id: endpoint,
+                display: Vec::new(),
+                locality: Locality::Unknown,
+                ip: None,
+            },
+            now_ms,
+        )
+    }
+
+    pub fn request_status_facts(&mut self, facts: EndpointFacts, now_ms: i32) -> Effects {
         let mut effects = Vec::new();
         Self::send(
             &mut effects,
             Destination::Endpoint(facts.id),
-            Self::oob(b"getinfo xxx"),
+            Self::oob(b"getstatus"),
         );
-        Self::done(effects)
-    }
-
-    pub fn request_status(&mut self, endpoint: EndpointId, now_ms: i32) -> Effects {
-        self.status_requests.retain(|r| r.endpoint != endpoint);
-        self.status_requests.push(StatusRequest {
-            endpoint,
+        let slot = self.status_slot(facts.id);
+        let request = StatusRequest {
+            endpoint: facts.id,
+            facts: Some(facts),
             start_ms: now_ms,
+            time_ms: 0,
             pending: true,
             retrieved: false,
             print: true,
             text: Vec::new(),
-        });
+        };
+        if slot < self.status_requests.len() {
+            self.status_requests[slot] = request;
+        } else {
+            self.status_requests.push(request);
+        }
+        Self::done(effects)
+    }
+
+    /// CL_ServerStatus polling half (cl_main.c:4043): retrieved text,
+    /// or a resend after cl_serverStatusResendTime with print off.
+    pub fn poll_status(&mut self, facts: EndpointFacts, now_ms: i32) -> (bool, Vec<u8>, Effects) {
         let mut effects = Vec::new();
+        let slot = self.status_slot(facts.id);
+        if slot >= self.status_requests.len() {
+            self.status_requests.push(StatusRequest {
+                endpoint: facts.id,
+                facts: Some(facts.clone()),
+                start_ms: now_ms,
+                time_ms: 0,
+                pending: true,
+                retrieved: false,
+                print: false,
+                text: Vec::new(),
+            });
+            Self::send(
+                &mut effects,
+                Destination::Endpoint(facts.id),
+                Self::oob(b"getstatus"),
+            );
+            return (false, Vec::new(), Self::done(effects));
+        }
+        let request = &mut self.status_requests[slot];
+        if request.endpoint == facts.id {
+            if !request.pending {
+                let text = request.text.clone();
+                request.retrieved = true;
+                request.start_ms = 0;
+                return (true, text, Self::done(effects));
+            }
+            if request.start_ms < now_ms.wrapping_sub(self.settings.server_status_resend_ms) {
+                request.print = false;
+                request.pending = true;
+                request.retrieved = false;
+                request.time_ms = 0;
+                request.start_ms = now_ms;
+                Self::send(
+                    &mut effects,
+                    Destination::Endpoint(facts.id),
+                    Self::oob(b"getstatus"),
+                );
+            }
+        } else if request.retrieved {
+            *request = StatusRequest {
+                endpoint: facts.id,
+                facts: Some(facts.clone()),
+                start_ms: now_ms,
+                time_ms: 0,
+                pending: true,
+                retrieved: false,
+                print: false,
+                text: Vec::new(),
+            };
+            Self::send(
+                &mut effects,
+                Destination::Endpoint(facts.id),
+                Self::oob(b"getstatus"),
+            );
+        }
+        (false, Vec::new(), Self::done(effects))
+    }
+
+    /// Expected `FS_ReferencedPakPureChecksums` report
+    /// (files.c:3979): cgame, ui, `@`, general checksums, then
+    /// feed ^ general... ^ count.
+    pub fn expected_pure_report(paks: &PakFacts) -> Option<Vec<u8>> {
+        let cgame = paks.cgame_pure_checksum?;
+        let ui = paks.ui_pure_checksum?;
+        let mut report = format!("{cgame} {ui} @").into_bytes();
+        let mut folded = paks.checksum_feed;
+        for sum in &paks.general_pure_checksums {
+            report.extend_from_slice(format!(" {sum}").as_bytes());
+            folded ^= sum;
+        }
+        folded ^= paks.general_pure_checksums.len() as i32;
+        report.extend_from_slice(format!(" {folded} ").as_bytes());
+        Some(report)
+    }
+
+    /// Real PakFacts judgment: names and checksum tokens stay
+    /// separate and equal in count, base/mission identity is the
+    /// supplied build identity (never current-dir substitution), and
+    /// the referenced pure report matches its inputs exactly.
+    pub fn judge_pak_facts(&self, paks: &PakFacts) -> PakJudgment {
+        if paks.cgame_pure_checksum.is_none() || paks.ui_pure_checksum.is_none() {
+            return PakJudgment::MissingGamePak;
+        }
+        let checksum_tokens = paks
+            .referenced_checksums
+            .split(|b| *b <= b' ')
+            .filter(|t| !t.is_empty())
+            .count();
+        if checksum_tokens != paks.referenced_names.len() {
+            return PakJudgment::NameChecksumCountMismatch;
+        }
+        if paks.base_dir.is_empty() || paks.base_paks <= 0 {
+            return PakJudgment::BadBaseIdentity;
+        }
+        match (&paks.mission_dir, paks.mission_paks) {
+            (Some(dir), count) if !dir.is_empty() && count > 0 => {}
+            (None, 0) => {}
+            _ => return PakJudgment::BadMissionIdentity,
+        }
+        let Some(expected) = Self::expected_pure_report(paks) else {
+            return PakJudgment::MissingGamePak;
+        };
+        let normalize = |text: &[u8]| -> Vec<Vec<u8>> {
+            text.split(|b| *b <= b' ')
+                .filter(|t| !t.is_empty())
+                .map(|t| t.to_vec())
+                .collect()
+        };
+        if normalize(&paks.referenced_pure_report) != normalize(&expected) {
+            return PakJudgment::ReportMismatch;
+        }
+        PakJudgment::Ok
+    }
+
+    pub fn pure_facts_ok(&self, paks: &PakFacts) -> bool {
+        self.judge_pak_facts(paks) == PakJudgment::Ok
+    }
+
+    /// CL_SendPureChecksums (cl_main.c:1914): queue
+    /// `cp <serverId> <referenced pure report>` only when the facts
+    /// judge clean; the host acts on a refusal instead of sending.
+    pub fn send_pure_checksums(&mut self, paks: &PakFacts) -> Effects {
+        let judgment = self.judge_pak_facts(paks);
+        self.last_pak_judgment = Some(judgment);
+        if judgment != PakJudgment::Ok {
+            return Effects {
+                effects: alloc::vec![Effect::Error {
+                    reason: format!("pure pak facts refused: {judgment:?}").into_bytes(),
+                }],
+                step: Some(Step::Done),
+            };
+        }
+        let mut cmd = format!("cp {} ", paks.server_id).into_bytes();
+        cmd.extend_from_slice(&paks.referenced_pure_report);
+        let mut effects = self.add_reliable_command(&cmd, false);
+        self.pure_report_sent_for = Some(paks.server_id);
+        effects.step = Some(Step::Done);
+        effects
+    }
+
+    fn browser_list_mut(&mut self, list: BrowserList) -> &mut Vec<BrowserEntry> {
+        match list {
+            BrowserList::Local => &mut self.local_servers,
+            BrowserList::Global => &mut self.global_servers,
+            BrowserList::Favorites => &mut self.favorite_servers,
+        }
+    }
+
+    fn set_server_info(entry: &mut BrowserEntry, info: Option<&[u8]>, ping: i32) {
+        if let Some(info) = info {
+            let number = |key: &[u8]| -> i32 {
+                core::str::from_utf8(netcode::info::value(info, key))
+                    .unwrap_or("0")
+                    .parse()
+                    .unwrap_or(0)
+            };
+            let text = |key: &[u8], limit: usize| -> Vec<u8> {
+                let value = netcode::info::value(info, key);
+                value[..value.len().min(limit - 1)].to_vec()
+            };
+            entry.clients = number(b"clients");
+            entry.hostname = text(b"hostname", 80);
+            entry.mapname = text(b"mapname", 32);
+            entry.max_clients = number(b"sv_maxclients");
+            entry.game = text(b"game", 32);
+            entry.game_type = number(b"gametype");
+            entry.net_type = number(b"nettype");
+            entry.min_ping = number(b"minping");
+            entry.max_ping = number(b"maxping");
+            entry.punkbuster = number(b"punkbuster");
+            entry.human_players = number(b"g_humanplayers");
+            entry.need_pass = number(b"g_needpass");
+        }
+        entry.ping_ms = ping;
+    }
+
+    fn set_server_info_by_address(&mut self, from: &EndpointFacts, info: Option<&[u8]>, ping: i32) {
+        for list in [
+            BrowserList::Local,
+            BrowserList::Global,
+            BrowserList::Favorites,
+        ] {
+            for entry in self.browser_list_mut(list).iter_mut() {
+                if same_endpoint(&entry.endpoint, from) {
+                    Self::set_server_info(entry, info, ping);
+                }
+            }
+        }
+    }
+
+    /// CL_LocalServers_f (cl_main.c:4196): clear local list keeping
+    /// visible flags, then getinfo twice on broadcast and multicast
+    /// for each of NUM_SERVER_PORTS ports from PORT_SERVER.
+    pub fn local_servers_scan(&mut self) -> Effects {
+        let mut effects = Vec::new();
+        Self::console(
+            &mut effects,
+            b"Scanning for servers on the local network...\n".to_vec(),
+            false,
+        );
+        self.ping_update_source = Some(BrowserList::Local);
+        for entry in &mut self.local_servers {
+            let visible = entry.visible;
+            let endpoint = entry.endpoint.clone();
+            *entry = BrowserEntry::new(endpoint);
+            entry.visible = visible;
+            entry.endpoint.id = EndpointId(0);
+            entry.endpoint.ip = None;
+            entry.endpoint.display.clear();
+        }
+        // Slots stay, addresses cleared, visible flags kept; the
+        // local count is the nonempty prefix infoResponse fills.
+        let message = Self::oob(b"getinfo xxx");
+        for _ in 0..2 {
+            for port in 27960..27964 {
+                Self::send(
+                    &mut effects,
+                    Destination::Broadcast { port },
+                    message.clone(),
+                );
+                Self::send(
+                    &mut effects,
+                    Destination::Multicast { port },
+                    message.clone(),
+                );
+            }
+        }
+        Self::done(effects)
+    }
+
+    /// CL_GlobalServers_f (cl_main.c:4244). Host resolves master
+    /// names first and passes facts in sv_master order; `None` is a
+    /// resolution failure for a nonempty name. Master 0 requests all
+    /// configured masters in one call (C queues one command each).
+    pub fn global_servers_request(
+        &mut self,
+        master_num: i32,
+        protocol_arg: &[u8],
+        keywords: &[&[u8]],
+        resolved: &[Option<EndpointFacts>],
+    ) -> Effects {
+        let mut effects = Vec::new();
+        if protocol_arg.is_empty() || !(0..=5).contains(&master_num) {
+            Self::console(
+                &mut effects,
+                b"usage: globalservers <master# 0-5> <protocol> [keywords]\n".to_vec(),
+                false,
+            );
+            return Self::done(effects);
+        }
+        if master_num == 0 {
+            let mut any = false;
+            for i in 1..=5 {
+                if self
+                    .settings
+                    .master_servers
+                    .get(i - 1)
+                    .is_some_and(|name| !name.is_empty())
+                {
+                    any = true;
+                    let step =
+                        self.global_servers_request(i as i32, protocol_arg, keywords, resolved);
+                    effects.extend(step.effects);
+                }
+            }
+            if !any {
+                Self::console(
+                    &mut effects,
+                    b"CL_GlobalServers_f: Error: No master server addresses.\n".to_vec(),
+                    false,
+                );
+            }
+            return Self::done(effects);
+        }
+        let index = (master_num - 1) as usize;
+        let Some(name) = self.settings.master_servers.get(index).cloned() else {
+            Self::console(
+                &mut effects,
+                b"CL_GlobalServers_f: Error: No master server address given.\n".to_vec(),
+                false,
+            );
+            return Self::done(effects);
+        };
+        if name.is_empty() {
+            Self::console(
+                &mut effects,
+                b"CL_GlobalServers_f: Error: No master server address given.\n".to_vec(),
+                false,
+            );
+            return Self::done(effects);
+        }
+        let Some(Some(master)) = resolved.get(index).cloned() else {
+            let mut line =
+                b"CL_GlobalServers_f: Error: could not resolve address of master ".to_vec();
+            line.extend_from_slice(&name);
+            line.push(b'\n');
+            Self::console(&mut effects, line, false);
+            return Self::done(effects);
+        };
+        let mut line = b"Requesting servers from ".to_vec();
+        line.extend_from_slice(&name);
+        line.extend_from_slice(b" (");
+        line.extend_from_slice(&master.display);
+        line.extend_from_slice(b")...\n");
+        Self::console(&mut effects, line, false);
+        self.num_global_servers = -1;
+        self.ping_update_source = Some(BrowserList::Global);
+        let mut command = if matches!(master.ip, Some(IpFacts::V6 { .. })) {
+            if self.settings.net_enabled_v4 {
+                format!(
+                    "getserversExt {} {}",
+                    core::str::from_utf8(&self.settings.gamename).unwrap_or(""),
+                    core::str::from_utf8(protocol_arg).unwrap_or("")
+                )
+                .into_bytes()
+            } else {
+                format!(
+                    "getserversExt {} {} ipv6",
+                    core::str::from_utf8(&self.settings.gamename).unwrap_or(""),
+                    core::str::from_utf8(protocol_arg).unwrap_or("")
+                )
+                .into_bytes()
+            }
+        } else if self.settings.gamename.eq_ignore_ascii_case(b"Quake3Arena") {
+            let mut command = b"getservers ".to_vec();
+            command.extend_from_slice(protocol_arg);
+            command
+        } else {
+            let mut command = b"getservers ".to_vec();
+            command.extend_from_slice(&self.settings.gamename);
+            command.push(b' ');
+            command.extend_from_slice(protocol_arg);
+            command
+        };
+        for keyword in keywords {
+            command.push(b' ');
+            command.extend_from_slice(keyword);
+        }
         Self::send(
             &mut effects,
-            Destination::Endpoint(endpoint),
-            Self::oob(b"getstatus"),
+            Destination::Endpoint(master.id),
+            Self::oob(&command),
         );
         Self::done(effects)
     }
 
-    /// Pure facts judgment (M6.1): referenced names/checksums stay
-    /// separate; base/mission identity comes from PakFacts, never
-    /// current game dir substitution.
-    pub fn pure_facts_ok(&self, paks: &PakFacts) -> bool {
-        !paks.referenced_names.is_empty() || !self.settings.pure
+    /// Favorites refresh: mark favorites visible and queue visible
+    /// pings, the AS_FAVORITES path UI drives (cl_ui.c LAN_*).
+    pub fn refresh_favorites(&mut self, now_ms: i32) -> (bool, Effects) {
+        for entry in &mut self.favorite_servers {
+            entry.visible = true;
+            if entry.ping_ms == 0 {
+                entry.ping_ms = -1;
+            }
+        }
+        self.update_visible_pings(BrowserList::Favorites, now_ms)
     }
 
-    pub fn send_pure_checksums(&mut self, server_id: i32, pure_checksums: &[u8]) -> Effects {
-        let mut cmd = format!("cp {server_id} ").into_bytes();
-        cmd.extend_from_slice(pure_checksums);
-        self.reliable_out.push(cmd);
-        Self::done(Vec::new())
+    pub fn mark_server_visible(&mut self, list: BrowserList, index: i32, visible: bool) {
+        let entries = self.browser_list_mut(list);
+        if index == -1 {
+            for entry in entries.iter_mut() {
+                entry.visible = visible;
+            }
+        } else if let Some(entry) = entries.get_mut(index as usize) {
+            entry.visible = visible;
+        }
+    }
+
+    pub fn reset_pings(&mut self, list: BrowserList) {
+        for entry in self.browser_list_mut(list).iter_mut() {
+            entry.ping_ms = -1;
+        }
+    }
+
+    /// CL_UpdateVisiblePings_f (cl_main.c:4547): queue getinfo for
+    /// visible ping==-1 entries up to MAX_PINGREQUESTS, replace
+    /// ping==0 global entries from overflow, clear answered pings.
+    /// Returns C's status flag plus ordered effects.
+    pub fn update_visible_pings(&mut self, list: BrowserList, now_ms: i32) -> (bool, Effects) {
+        let mut effects = Vec::new();
+        let mut status = false;
+        self.ping_update_source = Some(list);
+        let mut slots = self.ping_requests.len();
+        if slots < 32 {
+            let max = match list {
+                BrowserList::Local => self.local_servers.len(),
+                BrowserList::Global => {
+                    if self.num_global_servers < 0 {
+                        0
+                    } else {
+                        (self.num_global_servers as usize).min(self.global_servers.len())
+                    }
+                }
+                BrowserList::Favorites => self.favorite_servers.len(),
+            };
+            for i in 0..max {
+                let (visible, ping, endpoint) = {
+                    let entry = &self.browser_list_mut(list)[i];
+                    (entry.visible, entry.ping_ms, entry.endpoint.clone())
+                };
+                if !visible {
+                    continue;
+                }
+                if ping == -1 {
+                    if slots >= 32 {
+                        break;
+                    }
+                    if self
+                        .ping_requests
+                        .iter()
+                        .any(|p| same_endpoint(&p.endpoint, &endpoint))
+                    {
+                        continue;
+                    }
+                    status = true;
+                    // Visible queue uses a free slot directly, not
+                    // CL_GetFreePing's reuse rule.
+                    self.ping_requests.push(PingRequest {
+                        endpoint: endpoint.clone(),
+                        start_ms: now_ms,
+                        time_ms: 0,
+                        info: Vec::new(),
+                    });
+                    Self::send(
+                        &mut effects,
+                        Destination::Endpoint(endpoint.id),
+                        Self::oob(b"getinfo xxx"),
+                    );
+                    slots += 1;
+                } else if ping == 0
+                    && list == BrowserList::Global
+                    && let Some(overflow) = self.global_overflow.pop()
+                {
+                    let visible = self.global_servers[i].visible;
+                    self.global_servers[i] = BrowserEntry::new(overflow);
+                    self.global_servers[i].visible = visible;
+                }
+            }
+        }
+        if slots > 0 {
+            status = true;
+        }
+        // CL_GetPing timeout/clear pass.
+        let max_ping = self.settings.max_ping.max(100);
+        let mut clear = Vec::new();
+        for (i, ping) in self.ping_requests.iter().enumerate() {
+            let time = if ping.time_ms != 0 {
+                ping.time_ms
+            } else {
+                let elapsed = now_ms.wrapping_sub(ping.start_ms);
+                if elapsed < max_ping { 0 } else { elapsed }
+            };
+            if time != 0 {
+                clear.push(i);
+            }
+        }
+        for i in clear.into_iter().rev() {
+            let ping = self.ping_requests.remove(i);
+            self.set_server_info_by_address(&ping.endpoint, Some(&ping.info), ping.time_ms);
+            status = true;
+        }
+        (status, Self::done(effects))
     }
 
     /// CL_ConnectionlessPacket (cl_main.c:2640) plus browser
@@ -714,7 +1527,16 @@ impl ClientCore {
                 self.compat = true;
             }
             let echoed_ok = echoed.is_some_and(|t| atoi(Some(&t)) == self.challenge);
-            if !echoed_ok && !(self.compat && Some(from.id) == self.server) {
+            if self.compat {
+                if Some(from.id) != self.server && !echoed_ok {
+                    Self::console(
+                        &mut effects,
+                        b"Challenge response received from unexpected source. Ignored.\n".to_vec(),
+                        true,
+                    );
+                    return Self::done(effects);
+                }
+            } else if !echoed_ok {
                 Self::console(
                     &mut effects,
                     b"Bad challenge for challengeResponse. Ignored.\n".to_vec(),
@@ -733,7 +1555,8 @@ impl ClientCore {
                 format!("challengeResponse: {}\n", self.challenge).into_bytes(),
                 true,
             );
-            effects.extend(self.check_for_resend(now_ms).effects);
+            // C returns here; connect goes out on the next frame's
+            // CL_CheckForResend (connectTime -99999), not inline.
         } else if cmd.eq_ignore_ascii_case(b"connectResponse") {
             if matches!(
                 self.state,
@@ -788,7 +1611,7 @@ impl ClientCore {
         } else if cmd.eq_ignore_ascii_case(b"infoResponse") {
             self.server_info(from, payload, now_ms, &mut effects);
         } else if cmd.eq_ignore_ascii_case(b"statusResponse") {
-            self.server_status(from, payload, &mut effects);
+            self.server_status(from, payload, now_ms, &mut effects);
         } else if cmd.eq_ignore_ascii_case(b"echo") {
             if (Some(from.id) == self.server || Some(from.id) == self.settings.rcon_endpoint)
                 && let Some(arg) = args.first()
@@ -809,24 +1632,21 @@ impl ClientCore {
             }
         } else if cmd.eq_ignore_ascii_case(b"print") {
             if Some(from.id) == self.server || Some(from.id) == self.settings.rcon_endpoint {
-                let text = payload[line_end + 1.min(payload.len() - line_end)..].to_vec();
+                // MSG_ReadString: 1023-byte truncation, NUL stop,
+                // '%' and >127 shown as '.' (msg.c:454).
+                let raw = &payload[line_end + 1.min(payload.len() - line_end)..];
+                let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                let text: Vec<u8> = raw[..end.min(1023)]
+                    .iter()
+                    .map(|&b| if b > 127 || b == b'%' { b'.' } else { b })
+                    .collect();
                 self.server_message = text.clone();
                 Self::console(&mut effects, text, false);
             }
-        } else if cmd.len() >= 18 && cmd[..18].eq_ignore_ascii_case(b"getserversResponse")
-            || cmd.len() >= 21 && cmd[..21].eq_ignore_ascii_case(b"getserversExtResponse")
-        {
-            Self::console(
-                &mut effects,
-                format!(
-                    "CL_ServersResponsePacket from {}\n",
-                    core::str::from_utf8(&from.display).unwrap_or("")
-                )
-                .into_bytes(),
-                false,
-            );
-            // Endpoint identity for master-listed servers is adapter
-            // supplied; host registers facts then browser entries.
+        } else if cmd.len() >= 18 && cmd[..18].eq_ignore_ascii_case(b"getserversResponse") {
+            self.servers_response(from, payload, false, &mut effects);
+        } else if cmd.len() >= 21 && cmd[..21].eq_ignore_ascii_case(b"getserversExtResponse") {
+            self.servers_response(from, payload, true, &mut effects);
         } else {
             Self::console(
                 &mut effects,
@@ -837,6 +1657,119 @@ impl ClientCore {
         Self::done(effects)
     }
 
+    fn servers_response(
+        &mut self,
+        from: &EndpointFacts,
+        payload: &[u8],
+        extended: bool,
+        effects: &mut Vec<Effect>,
+    ) {
+        // CL_ServersResponsePacket (cl_main.c:2517).
+        let mut line = b"CL_ServersResponsePacket from ".to_vec();
+        line.extend_from_slice(&from.display);
+        line.push(b'\n');
+        Self::console(effects, line, false);
+        if self.num_global_servers == -1 {
+            self.num_global_servers = 0;
+            self.global_servers.clear();
+            self.global_overflow.clear();
+        }
+        let mut addresses: Vec<EndpointFacts> = Vec::new();
+        let mut pos = 0usize;
+        while pos < payload.len() {
+            if payload[pos] == b'\\' || (extended && payload[pos] == b'/') {
+                break;
+            }
+            pos += 1;
+        }
+        while pos + 1 < payload.len() && addresses.len() < 256 {
+            let ip = if payload[pos] == b'\\' {
+                pos += 1;
+                if payload.len() - pos < 4 + 2 + 1 {
+                    break;
+                }
+                let address = [
+                    payload[pos],
+                    payload[pos + 1],
+                    payload[pos + 2],
+                    payload[pos + 3],
+                ];
+                pos += 4;
+                IpFacts::V4 { address, port: 0 }
+            } else if extended && payload[pos] == b'/' {
+                pos += 1;
+                if payload.len() - pos < 16 + 2 + 1 {
+                    break;
+                }
+                let mut address = [0u8; 16];
+                address.copy_from_slice(&payload[pos..pos + 16]);
+                pos += 16;
+                let scope = match from.ip {
+                    Some(IpFacts::V6 { scope, .. }) => scope,
+                    _ => 0,
+                };
+                IpFacts::V6 {
+                    address,
+                    port: 0,
+                    scope,
+                }
+            } else {
+                break;
+            };
+            let port = u16::from_be_bytes([payload[pos], payload[pos + 1]]);
+            pos += 2;
+            if payload[pos] != b'\\' && payload[pos] != b'/' {
+                break;
+            }
+            let ip = match ip {
+                IpFacts::V4 { address, .. } => IpFacts::V4 { address, port },
+                IpFacts::V6 { address, scope, .. } => IpFacts::V6 {
+                    address,
+                    port,
+                    scope,
+                },
+            };
+            addresses.push(facts_for_ip(ip));
+        }
+        let parsed = addresses.len();
+        let mut count = if self.num_global_servers < 0 {
+            0
+        } else {
+            (self.num_global_servers as usize).min(self.global_servers.len())
+        };
+        let mut i = 0usize;
+        while i < addresses.len() && count < 4096 {
+            if self.global_servers[..count]
+                .iter()
+                .any(|entry| same_endpoint(&entry.endpoint, &addresses[i]))
+            {
+                i += 1;
+                continue;
+            }
+            let entry = BrowserEntry::new(addresses[i].clone());
+            if count < self.global_servers.len() {
+                self.global_servers[count] = entry;
+            } else {
+                self.global_servers.push(entry);
+            }
+            count += 1;
+            i += 1;
+        }
+        if count >= 4096 {
+            while i < addresses.len() && self.global_overflow.len() < 4096 {
+                self.global_overflow.push(addresses[i].clone());
+                i += 1;
+            }
+        }
+        self.num_global_servers = count as i32;
+        let total = count + self.global_overflow.len();
+        Self::console(
+            effects,
+            format!("{parsed} servers parsed (total {total})\n").into_bytes(),
+            false,
+        );
+    }
+
     fn server_info(
         &mut self,
         from: &EndpointFacts,
@@ -844,115 +1777,303 @@ impl ClientCore {
         now_ms: i32,
         effects: &mut Vec<Effect>,
     ) {
-        // infoResponse\n<info>\n...
+        // CL_ServerInfoPacket (cl_main.c:3897). MSG_ReadString info,
+        // then a second string only on the local-add path.
         let rest = payload.splitn(2, |&b| b == b'\n').nth(1).unwrap_or(&[]);
-        let info_end = rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
-        let info = &rest[..info_end];
+        let info_end = rest
+            .iter()
+            .position(|&b| b == b'\n' || b == 0)
+            .unwrap_or(rest.len());
+        let info = &rest[..info_end.min(1023)];
+        let gamename = netcode::info::value(info, b"gamename");
+        let game_mismatch = if self.settings.legacy_protocol > 0 && gamename.is_empty() {
+            false
+        } else {
+            gamename.is_empty() || gamename != self.settings.gamename.as_slice()
+        };
+        if game_mismatch {
+            let mut line = b"Game mismatch in info packet: ".to_vec();
+            line.extend_from_slice(info);
+            line.push(b'\n');
+            Self::console(effects, line, true);
+            return;
+        }
         let prot: i32 = core::str::from_utf8(netcode::info::value(info, b"protocol"))
             .unwrap_or("0")
             .parse()
             .unwrap_or(0);
-        if prot != self.settings.protocol && prot != self.settings.legacy_protocol {
+        if prot != self.settings.protocol
+            && !(self.settings.legacy_protocol > 0 && prot == self.settings.legacy_protocol)
+        {
             let mut line = b"Different protocol info packet: ".to_vec();
             line.extend_from_slice(info);
             line.push(b'\n');
             Self::console(effects, line, true);
             return;
         }
-        let mut ping_ms = -1;
-        if let Some(req) = self
-            .ping_requests
-            .iter_mut()
-            .find(|p| p.endpoint.id == from.id && p.time_ms == 0)
-        {
-            req.time_ms = now_ms.wrapping_sub(req.start_ms);
-            req.info = info.to_vec();
-            ping_ms = req.time_ms;
-            Self::console(
-                effects,
-                format!(
-                    "ping time {}ms from {}\n",
-                    ping_ms,
-                    core::str::from_utf8(&from.display).unwrap_or("")
-                )
-                .into_bytes(),
-                true,
-            );
-        }
-        let entry = BrowserEntry {
-            endpoint: from.clone(),
-            hostname: netcode::info::value(info, b"hostname").to_vec(),
-            mapname: netcode::info::value(info, b"mapname").to_vec(),
-            clients: core::str::from_utf8(netcode::info::value(info, b"clients"))
-                .unwrap_or("0")
-                .parse()
-                .unwrap_or(0),
-            max_clients: core::str::from_utf8(netcode::info::value(info, b"sv_maxclients"))
-                .unwrap_or("0")
-                .parse()
-                .unwrap_or(0),
-            ping_ms,
-            favorite: self
-                .browser
-                .iter()
-                .any(|e| e.endpoint.id == from.id && e.favorite),
-            local: from.locality == Locality::Local || from.locality == Locality::Lan,
-        };
-        if let Some(old) = self.browser.iter_mut().find(|e| e.endpoint.id == from.id) {
-            *old = entry;
-        } else {
-            self.browser.push(entry);
-        }
-    }
-
-    fn server_status(&mut self, from: &EndpointFacts, payload: &[u8], effects: &mut Vec<Effect>) {
-        let rest = payload.splitn(2, |&b| b == b'\n').nth(1).unwrap_or(&[]);
-        self.status_text = rest.to_vec();
-        if let Some(req) = self
-            .status_requests
-            .iter_mut()
-            .find(|r| r.endpoint == from.id)
-        {
-            req.pending = false;
-            req.text = rest.to_vec();
-        }
-        // CL_ServerStatusResponse prints player table.
-        let mut lines = rest.split(|&b| b == b'\n');
-        let _info = lines.next();
-        Self::console(effects, b"num: score: ping: name:\n".to_vec(), false);
-        for (i, row) in lines.enumerate() {
-            if row.is_empty() {
-                continue;
-            }
-            let mut parts = row.splitn(3, |&b| b == b' ');
-            let score = parts.next().unwrap_or(&[]);
-            let ping = parts.next().unwrap_or(&[]);
-            let name = parts.next().unwrap_or(&[]);
-            let mut line = format!("{i:<2}   ").into_bytes();
-            line.extend_from_slice(score);
-            line.extend_from_slice(b"    ");
-            line.extend_from_slice(ping);
-            line.extend_from_slice(b"   ");
-            line.extend_from_slice(name);
+        if let Some(index) = self.ping_requests.iter().position(|p| {
+            p.endpoint.id.0 != 0 && p.time_ms == 0 && same_endpoint(&p.endpoint, from)
+        }) {
+            let ping_ms = now_ms.wrapping_sub(self.ping_requests[index].start_ms);
+            self.ping_requests[index].time_ms = ping_ms;
+            let mut stored = info[..info.len().min(1023)].to_vec();
+            let net_type = match from.ip {
+                Some(IpFacts::V4 { .. }) => 1,
+                Some(IpFacts::V6 { .. }) => 2,
+                None => 0,
+            };
+            let _ = netcode::info::set(&mut stored, b"nettype", format!("{net_type}").as_bytes());
+            self.ping_requests[index].info = stored;
+            let mut line = format!("ping time {ping_ms}ms from ").into_bytes();
+            // NET_AdrToString: no port.
+            line.extend_from_slice(display_without_port(from));
             line.push(b'\n');
+            Self::console(effects, line, true);
+            self.set_server_info_by_address(from, Some(info), ping_ms);
+            // nettype lands through the stored ping info in C's
+            // CL_GetPing pass; set it now as the same value.
+            for list in [
+                BrowserList::Local,
+                BrowserList::Global,
+                BrowserList::Favorites,
+            ] {
+                for entry in self.browser_list_mut(list).iter_mut() {
+                    if same_endpoint(&entry.endpoint, from) {
+                        entry.net_type = net_type;
+                    }
+                }
+            }
+            return;
+        }
+        if self.ping_update_source != Some(BrowserList::Local) {
+            return;
+        }
+        // Local-scan-only entry creation, duplicate refusal, cap 128.
+        let mut slot = None;
+        for (i, entry) in self.local_servers.iter().enumerate().take(128) {
+            if entry.endpoint.id.0 == 0 {
+                slot = Some(i);
+                break;
+            }
+            if same_endpoint(&entry.endpoint, from) {
+                return;
+            }
+        }
+        let slot = match slot {
+            Some(slot) => slot,
+            None if self.local_servers.len() < 128 => self.local_servers.len(),
+            None => {
+                Self::console(
+                    effects,
+                    b"MAX_OTHER_SERVERS hit, dropping infoResponse\n".to_vec(),
+                    true,
+                );
+                return;
+            }
+        };
+        let visible = self
+            .local_servers
+            .get(slot)
+            .map(|entry| entry.visible)
+            .unwrap_or(false);
+        let mut entry = BrowserEntry::new(from.clone());
+        entry.visible = visible;
+        entry.local = true;
+        entry.favorite = self
+            .favorite_servers
+            .iter()
+            .any(|fav| same_endpoint(&fav.endpoint, from));
+        if slot < self.local_servers.len() {
+            self.local_servers[slot] = entry;
+        } else {
+            self.local_servers.push(entry);
+        }
+        let second = if info_end < rest.len() && rest[info_end] == b'\n' {
+            &rest[info_end + 1..]
+        } else {
+            &[]
+        };
+        let second_end = second.iter().position(|&b| b == 0).unwrap_or(second.len());
+        let mut second = second[..second_end.min(1023)].to_vec();
+        if !second.is_empty() {
+            if second.last() != Some(&b'\n') {
+                second.push(b'\n');
+            }
+            let mut line = from.display.clone();
+            line.extend_from_slice(b": ");
+            line.extend_from_slice(&second);
             Self::console(effects, line, false);
         }
     }
 
-    pub fn add_favorite(&mut self, facts: EndpointFacts) {
-        if let Some(entry) = self.browser.iter_mut().find(|e| e.endpoint.id == facts.id) {
-            entry.favorite = true;
-        } else {
-            self.browser.push(BrowserEntry {
-                endpoint: facts,
-                hostname: Vec::new(),
-                mapname: Vec::new(),
-                clients: 0,
-                max_clients: 0,
-                ping_ms: -1,
-                favorite: true,
-                local: false,
-            });
+    fn server_status(
+        &mut self,
+        from: &EndpointFacts,
+        payload: &[u8],
+        now_ms: i32,
+        effects: &mut Vec<Effect>,
+    ) {
+        // CL_ServerStatusResponse (cl_main.c:4103): matching request
+        // only; settings print, player table, stored \-joined text.
+        let Some(index) = self
+            .status_requests
+            .iter()
+            .position(|r| same_endpoint_id(r.endpoint, r.facts.as_ref(), from))
+        else {
+            return;
+        };
+        let rest = payload.splitn(2, |&b| b == b'\n').nth(1).unwrap_or(&[]);
+        let mut lines = rest.split(|&b| b == b'\n');
+        let info = lines.next().unwrap_or(&[]);
+        let info = &info[..info.len().min(1023)];
+        let print = self.status_requests[index].print;
+        let mut stored = info.to_vec();
+        if print {
+            Self::console(effects, b"Server settings:\n".to_vec(), false);
+            let mut parts = info.split(|&b| b == b'\\').filter(|p| !p.is_empty());
+            while let Some(key) = parts.next() {
+                let value = parts.next().unwrap_or(&[]);
+                let mut line = alloc::vec![b' '; 24];
+                let key = &key[..key.len().min(1023)];
+                line[..key.len().min(24)].copy_from_slice(&key[..key.len().min(24)]);
+                if key.len() > 24 {
+                    line = key.to_vec();
+                }
+                line.extend_from_slice(value);
+                line.push(b'\n');
+                Self::console(effects, line, false);
+            }
+        }
+        stored.push(b'\\');
+        if print {
+            Self::console(effects, b"\nPlayers:\n".to_vec(), false);
+            Self::console(effects, b"num: score: ping: name:\n".to_vec(), false);
+        }
+        for (i, row) in lines.enumerate() {
+            if row.is_empty() {
+                break;
+            }
+            let row = &row[..row.len().min(1023)];
+            stored.push(b'\\');
+            stored.extend_from_slice(row);
+            if print {
+                let mut fields = row.splitn(3, |&b| b == b' ');
+                let score: i32 = core::str::from_utf8(fields.next().unwrap_or(&[]))
+                    .unwrap_or("0")
+                    .parse()
+                    .unwrap_or(0);
+                let ping: i32 = core::str::from_utf8(fields.next().unwrap_or(&[]))
+                    .unwrap_or("0")
+                    .parse()
+                    .unwrap_or(0);
+                let name = fields.next().unwrap_or(b"unknown");
+                let mut line = format!("{i:<2}   {score:<3}    {ping:<3}   ").into_bytes();
+                line.extend_from_slice(name);
+                line.push(b'\n');
+                Self::console(effects, line, false);
+            }
+        }
+        stored.push(b'\\');
+        stored.truncate(8191);
+        self.status_text = stored.clone();
+        let request = &mut self.status_requests[index];
+        request.text = stored;
+        request.time_ms = now_ms;
+        request.facts = Some(from.clone());
+        request.endpoint = from.id;
+        request.pending = false;
+        if request.print {
+            request.retrieved = true;
+        }
+    }
+
+    /// LAN_AddServer (cl_ui.c:129): 1 added, 0 duplicate, -1 full.
+    pub fn add_server(&mut self, list: BrowserList, name: &[u8], facts: EndpointFacts) -> i32 {
+        let max = match list {
+            BrowserList::Global => 4096,
+            _ => 128,
+        };
+        let count = match list {
+            BrowserList::Local => self
+                .local_servers
+                .iter()
+                .filter(|e| e.endpoint.id.0 != 0)
+                .count(),
+            BrowserList::Global => {
+                if self.num_global_servers < 0 {
+                    0
+                } else {
+                    self.num_global_servers as usize
+                }
+            }
+            BrowserList::Favorites => self.favorite_servers.len(),
+        };
+        if count >= max {
+            return -1;
+        }
+        if self
+            .browser_list_mut(list)
+            .iter()
+            .any(|e| e.endpoint.id.0 != 0 && same_endpoint(&e.endpoint, &facts))
+        {
+            return 0;
+        }
+        let mut entry = BrowserEntry::new(facts);
+        entry.hostname = name[..name.len().min(79)].to_vec();
+        entry.visible = true;
+        entry.favorite = list == BrowserList::Favorites;
+        entry.local = list == BrowserList::Local;
+        match list {
+            BrowserList::Local => {
+                if let Some(slot) = self.local_servers.iter_mut().find(|e| e.endpoint.id.0 == 0) {
+                    *slot = entry;
+                } else {
+                    self.local_servers.push(entry);
+                }
+            }
+            BrowserList::Global => {
+                self.global_servers.push(entry);
+                self.num_global_servers = self.global_servers.len() as i32;
+            }
+            BrowserList::Favorites => self.favorite_servers.push(entry),
+        }
+        1
+    }
+
+    pub fn add_favorite(&mut self, facts: EndpointFacts) -> i32 {
+        self.add_server(BrowserList::Favorites, &[], facts)
+    }
+
+    pub fn remove_server(&mut self, list: BrowserList, facts: &EndpointFacts) {
+        match list {
+            BrowserList::Local => {
+                if let Some(i) = self
+                    .local_servers
+                    .iter()
+                    .position(|e| same_endpoint(&e.endpoint, facts))
+                {
+                    self.local_servers.remove(i);
+                }
+            }
+            BrowserList::Global => {
+                if let Some(i) = self
+                    .global_servers
+                    .iter()
+                    .position(|e| same_endpoint(&e.endpoint, facts))
+                {
+                    self.global_servers.remove(i);
+                    self.num_global_servers = self.global_servers.len() as i32;
+                }
+            }
+            BrowserList::Favorites => {
+                if let Some(i) = self
+                    .favorite_servers
+                    .iter()
+                    .position(|e| same_endpoint(&e.endpoint, facts))
+                {
+                    self.favorite_servers.remove(i);
+                }
+            }
         }
     }
 
@@ -982,14 +2103,138 @@ impl ClientCore {
 
     /// Server-browser read surface for retained UI (8.1).
     pub fn browser_entries(&self, list: BrowserList) -> Vec<&BrowserEntry> {
-        self.browser
-            .iter()
-            .filter(|entry| match list {
-                BrowserList::Local => entry.local,
-                BrowserList::Global => !entry.local,
-                BrowserList::Favorites => entry.favorite,
-            })
-            .collect()
+        match list {
+            BrowserList::Local => self
+                .local_servers
+                .iter()
+                .filter(|entry| entry.endpoint.id.0 != 0)
+                .collect(),
+            BrowserList::Global => {
+                let count = if self.num_global_servers < 0 {
+                    0
+                } else {
+                    (self.num_global_servers as usize).min(self.global_servers.len())
+                };
+                self.global_servers[..count].iter().collect()
+            }
+            BrowserList::Favorites => self.favorite_servers.iter().collect(),
+        }
+    }
+}
+
+fn same_endpoint(a: &EndpointFacts, b: &EndpointFacts) -> bool {
+    if a.id.0 != 0 && a.id == b.id {
+        return true;
+    }
+    match (a.ip, b.ip) {
+        (Some(x), Some(y)) => x == y,
+        _ => !a.display.is_empty() && a.display == b.display,
+    }
+}
+
+fn same_endpoint_id(id: EndpointId, facts: Option<&EndpointFacts>, from: &EndpointFacts) -> bool {
+    id == from.id || facts.is_some_and(|facts| same_endpoint(facts, from))
+}
+
+fn display_without_port(facts: &EndpointFacts) -> &[u8] {
+    match facts.ip {
+        Some(IpFacts::V6 { .. }) => {
+            // [addr]:port -> [addr]
+            match facts.display.iter().rposition(|&b| b == b']') {
+                Some(end) => &facts.display[..=end],
+                None => &facts.display,
+            }
+        }
+        _ => match facts.display.iter().rposition(|&b| b == b':') {
+            Some(end) => &facts.display[..end],
+            None => &facts.display,
+        },
+    }
+}
+
+fn facts_for_ip(ip: IpFacts) -> EndpointFacts {
+    // Deterministic opaque identity for a master-listed address until
+    // the host resolves/registers it with the adapter; IP facts and
+    // display carry the legacy spelling. Host resolution replaces
+    // this identity with the adapter's (ClientHost boundary).
+    let mut hash = 0xcbf29ce484222325u64;
+    let mut mix = |byte: u8| {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    };
+    let (display, locality) = match ip {
+        IpFacts::V4 { address, port } => {
+            mix(4);
+            for byte in address {
+                mix(byte);
+            }
+            for byte in port.to_be_bytes() {
+                mix(byte);
+            }
+            let locality = if address[0] == 127 {
+                Locality::Local
+            } else if address[0] == 10
+                || (address[0] == 172 && (16..32).contains(&address[1]))
+                || (address[0] == 192 && address[1] == 168)
+                || (address[0] == 169 && address[1] == 254)
+            {
+                Locality::Lan
+            } else {
+                Locality::Remote
+            };
+            (
+                format!(
+                    "{}.{}.{}.{}:{}",
+                    address[0], address[1], address[2], address[3], port
+                )
+                .into_bytes(),
+                locality,
+            )
+        }
+        IpFacts::V6 {
+            address,
+            port,
+            scope,
+        } => {
+            mix(6);
+            for byte in address {
+                mix(byte);
+            }
+            for byte in port.to_be_bytes() {
+                mix(byte);
+            }
+            for byte in scope.to_be_bytes() {
+                mix(byte);
+            }
+            let locality = if address == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] {
+                Locality::Local
+            } else if address[0] & 0xfe == 0xfc || (address[0] == 0xfe && address[1] & 0xc0 == 0x80)
+            {
+                Locality::Lan
+            } else {
+                Locality::Remote
+            };
+            let groups: Vec<u8> = (0..8)
+                .map(|i| {
+                    format!(
+                        "{:x}",
+                        u16::from_be_bytes([address[2 * i], address[2 * i + 1]])
+                    )
+                })
+                .collect::<alloc::vec::Vec<_>>()
+                .join(":")
+                .into_bytes();
+            let mut display = alloc::vec![b'['];
+            display.extend_from_slice(&groups);
+            display.extend_from_slice(format!("]:{port}").as_bytes());
+            (display, locality)
+        }
+    };
+    EndpointFacts {
+        id: EndpointId(hash | 1),
+        display,
+        locality,
+        ip: Some(ip),
     }
 }
 
@@ -1030,18 +2275,30 @@ mod tests {
             })
             .collect()
     }
+    fn consoles(e: &Effects) -> Vec<Vec<u8>> {
+        e.effects
+            .iter()
+            .filter_map(|x| match x {
+                Effect::Console { line, .. } => Some(line.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
-    fn remote_challenge_connect_disconnect_reconnect_timeout() {
+    fn remote_challenge_next_frame_connect_disconnect_reconnect_timeout() {
         let settings = ClientSettings {
             client_challenge: 1234,
             qport: 27961,
             userinfo:
                 br"\name\Tester\rate\25000\snaps\20\model\sarge/default\headmodel\sarge/default"
                     .to_vec(),
-            authorize_endpoint: Some(EndpointId(99)),
+            authorize_facts: Some(facts(99, Locality::Remote)),
+            cdkey: b"abcd-efgh-ijkl-mnop-qrst-uvwx-yz12-3456-7890".to_vec(),
             ..ClientSettings::default()
         };
         let mut core = ClientCore::new(settings);
+        core.settings.motd_enabled = false;
         let e = core.connect_to(facts(1, Locality::Remote), 10_000);
         assert_eq!(core.state, SessionState::Connecting);
         assert!(
@@ -1049,14 +2306,28 @@ mod tests {
                 .iter()
                 .any(|b| b.ends_with(b"getchallenge 1234 Quake3Arena"))
         );
+        // cdkey: first 32 bytes then filter, so trailing digits past
+        // byte 32 never appear.
+        let authorize = sends(&e)
+            .into_iter()
+            .find(|b| b.windows(15).any(|w| w == b"getKeyAuthorize"))
+            .unwrap();
+        assert!(authorize.ends_with(b"getKeyAuthorize 0 abcdefghijklmnopqrstuvwxyz"));
         assert!(
-            sends(&e)
+            consoles(&e)
                 .iter()
-                .any(|b| b.windows(15).any(|w| w == b"getKeyAuthorize"))
+                .any(|l| l == b"Resolving authorize.quake3arena.com\n")
         );
-        // resend gate
+        // resend gate; authorize resolution cached, no second lines.
         assert!(sends(&core.check_for_resend(11_000)).is_empty());
-        assert_eq!(sends(&core.check_for_resend(13_000)).len(), 2);
+        let resend = core.check_for_resend(13_000);
+        assert_eq!(sends(&resend).len(), 2);
+        assert!(
+            !consoles(&resend)
+                .iter()
+                .any(|l| l.starts_with(b"Resolving"))
+        );
+        // challengeResponse records state only; connect next frame.
         let e = core.connectionless(
             &facts(1, Locality::Remote),
             b"\xff\xff\xff\xffchallengeResponse 777 1234 71",
@@ -1064,36 +2335,69 @@ mod tests {
         );
         assert_eq!(core.state, SessionState::Challenging);
         assert_eq!(core.challenge, 777);
+        assert!(sends(&e).is_empty());
+        let e = core.check_for_resend(13_101);
         let connect = sends(&e).pop().unwrap();
         let unpacked = netcode::packet::unpack(&connect[4..], 1024);
         assert!(unpacked.starts_with(b"connect \""));
-        assert!(
-            unpacked
-                .windows(13)
-                .any(|w| w == br"\challenge\777"[..13].as_ref())
-                || unpacked.windows(14).any(|w| w == br"\challenge\777")
-        );
+        assert!(unpacked.windows(14).any(|w| w == br"\challenge\777"));
         core.connectionless(
             &facts(1, Locality::Remote),
             b"\xff\xff\xff\xffconnectResponse 777",
             13_200,
         );
         assert_eq!(core.state, SessionState::Connected);
-        // timeout after >5 frames
+        // Packet-real disconnect: three sequenced writes, no invented
+        // console lines, session cleared.
+        let e = core.disconnect(b"quit");
+        let packets = sends(&e);
+        assert_eq!(packets.len(), 3);
+        assert!(!consoles(&e).iter().any(|l| l == b"disconnect-packet\n"));
+        let sequences: Vec<i32> = packets
+            .iter()
+            .map(|p| i32::from_le_bytes([p[0], p[1], p[2], p[3]]))
+            .collect();
+        assert_eq!(sequences, alloc::vec![1, 2, 3]);
+        assert_eq!(core.state, SessionState::Disconnected);
+        assert!(core.server.is_none() && core.reliable_out.is_empty());
+        // Reconnect: fresh client challenge in getchallenge.
+        let e = core.reconnect(21_000, 5678);
+        assert_eq!(core.state, SessionState::Connecting);
+        assert_eq!(core.challenge, 5678);
+        assert!(
+            sends(&e)
+                .iter()
+                .any(|b| b.ends_with(b"getchallenge 5678 Quake3Arena"))
+        );
+        // Timeout path still disconnects with packet writes.
+        core.connectionless(
+            &facts(1, Locality::Remote),
+            b"\xff\xff\xff\xffchallengeResponse 888 5678 71",
+            21_100,
+        );
+        core.check_for_resend(21_101);
+        core.connectionless(
+            &facts(1, Locality::Remote),
+            b"\xff\xff\xff\xffconnectResponse 888",
+            21_200,
+        );
         core.settings.timeout_ms = 1000;
+        let mut last = Effects::default();
         for i in 0..6 {
-            core.check_timeout(20_000 + i);
+            last = core.check_timeout(30_000 + i);
         }
         assert_eq!(core.state, SessionState::Disconnected);
-        core.reconnect(21_000);
-        assert_eq!(core.state, SessionState::Connecting);
+        assert_eq!(sends(&last).len(), 3);
     }
+
     #[test]
     fn local_connect_skips_challenge_and_bad_challenge_ignored() {
         let mut core = ClientCore::default();
+        core.settings.motd_enabled = false;
         core.connect_to(facts(2, Locality::Local), 0);
         assert_eq!(core.state, SessionState::Challenging);
         let mut core = ClientCore::default();
+        core.settings.motd_enabled = false;
         core.settings.client_challenge = 5;
         core.connect_to(facts(1, Locality::Remote), 0);
         core.connectionless(
@@ -1103,31 +2407,224 @@ mod tests {
         );
         assert_eq!(core.state, SessionState::Connecting);
     }
+
     #[test]
-    fn browser_ping_status_motd_rcon_print_echo() {
+    fn authorize_and_motd_resolution_failure_lines() {
         let mut core = ClientCore::default();
+        core.settings.client_challenge = 5;
+        // MOTD enabled, no facts: resolving + failure, then connect.
+        let e = core.connect_to(facts(1, Locality::Remote), 0);
+        assert!(
+            consoles(&e)
+                .iter()
+                .any(|l| l == b"Resolving update.quake3arena.com\n")
+        );
+        assert!(
+            consoles(&e)
+                .iter()
+                .any(|l| l == b"Couldn't resolve address\n")
+        );
+        assert!(
+            !sends(&e)
+                .iter()
+                .any(|b| b.windows(7).any(|w| w == b"getmotd"))
+        );
+        // Authorize failure also lines and sends no getKeyAuthorize.
+        assert!(
+            consoles(&e)
+                .iter()
+                .any(|l| l == b"Resolving authorize.quake3arena.com\n")
+        );
+        assert!(
+            !sends(&e)
+                .iter()
+                .any(|b| b.windows(15).any(|w| w == b"getKeyAuthorize"))
+        );
+    }
+
+    #[test]
+    fn browser_servers_response_parse_dedupe_overflow_counts() {
+        let mut core = ClientCore {
+            num_global_servers: -1,
+            ..ClientCore::default()
+        };
+        let mut packet = b"\xff\xff\xff\xffgetserversResponse".to_vec();
+        // Two IPv4, one duplicate, terminator backslash.
+        for addr in [[10, 0, 0, 1], [10, 0, 0, 2], [10, 0, 0, 1]] {
+            packet.push(b'\\');
+            packet.extend_from_slice(&addr);
+            packet.extend_from_slice(&27960u16.to_be_bytes());
+        }
+        packet.push(b'\\');
+        let e = core.connectionless(&facts(9, Locality::Remote), &packet, 1000);
+        assert_eq!(core.browser_entries(BrowserList::Global).len(), 2);
+        assert!(
+            consoles(&e)
+                .iter()
+                .any(|l| l == b"3 servers parsed (total 2)\n")
+        );
+        assert_eq!(core.global_servers[0].endpoint.display, b"10.0.0.1:27960");
+        assert_eq!(core.global_servers[0].ping_ms, -1);
+        // Extended IPv6.
+        let mut packet = b"\xff\xff\xff\xffgetserversExtResponse".to_vec();
+        packet.push(b'/');
+        packet.extend_from_slice(&[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        packet.extend_from_slice(&27961u16.to_be_bytes());
+        packet.push(b'\\');
+        packet.extend_from_slice(&[192, 168, 1, 5]);
+        packet.extend_from_slice(&27962u16.to_be_bytes());
+        packet.push(b'/');
+        let e = core.connectionless(&facts(9, Locality::Remote), &packet, 1100);
+        assert_eq!(core.browser_entries(BrowserList::Global).len(), 4);
+        assert!(
+            consoles(&e)
+                .iter()
+                .any(|l| l == b"2 servers parsed (total 4)\n")
+        );
+        assert!(matches!(
+            core.global_servers[2].endpoint.ip,
+            Some(IpFacts::V6 { port: 27961, .. })
+        ));
+        assert_eq!(core.global_servers[3].endpoint.locality, Locality::Lan);
+        // Overflow: fill to cap in one packet family is 256/packet;
+        // simulate near-cap state then parse past it.
+        core.global_servers = (0..4095)
+            .map(|i| {
+                BrowserEntry::new(facts_for_ip(IpFacts::V4 {
+                    address: [10, (i >> 16) as u8, (i >> 8) as u8, i as u8],
+                    port: 27960,
+                }))
+            })
+            .collect();
+        core.num_global_servers = 4095;
+        core.global_overflow.clear();
+        let mut packet = b"\xff\xff\xff\xffgetserversResponse".to_vec();
+        for last in [1u8, 2, 3] {
+            packet.push(b'\\');
+            packet.extend_from_slice(&[203, 0, 113, last]);
+            packet.extend_from_slice(&27960u16.to_be_bytes());
+        }
+        packet.push(b'\\');
+        let e = core.connectionless(&facts(9, Locality::Remote), &packet, 1200);
+        assert_eq!(core.num_global_servers, 4096);
+        assert_eq!(core.global_overflow.len(), 2);
+        assert!(
+            consoles(&e)
+                .iter()
+                .any(|l| l == b"3 servers parsed (total 4098)\n")
+        );
+    }
+
+    #[test]
+    fn browser_scan_global_favorites_visible_pings() {
+        let mut core = ClientCore::default();
+        let e = core.local_servers_scan();
+        let destinations: Vec<Destination> = e
+            .effects
+            .iter()
+            .filter_map(|x| match x {
+                Effect::Send { to, .. } => Some(*to),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(destinations.len(), 16);
+        assert_eq!(destinations[0], Destination::Broadcast { port: 27960 });
+        assert_eq!(destinations[1], Destination::Multicast { port: 27960 });
+        assert_eq!(destinations[15], Destination::Multicast { port: 27963 });
+        assert_eq!(core.ping_update_source, Some(BrowserList::Local));
+        // Global request generation: legacy gamename, keywords.
+        core.settings.master_servers[0] = b"master.example".to_vec();
+        let master = facts(20, Locality::Remote);
+        let e = core.global_servers_request(1, b"71", &[b"empty"], &[Some(master.clone())]);
+        assert_eq!(core.num_global_servers, -1);
+        assert!(sends(&e)[0].ends_with(b"getservers 71 empty"));
+        // Non-legacy gamename and IPv6 master ext query.
+        core.settings.gamename = b"baseoa".to_vec();
+        let e = core.global_servers_request(1, b"71", &[], &[Some(master)]);
+        assert!(sends(&e)[0].ends_with(b"getservers baseoa 71"));
+        let mut v6 = facts(21, Locality::Remote);
+        v6.ip = Some(IpFacts::V6 {
+            address: [0x20; 16],
+            port: 27950,
+            scope: 0,
+        });
+        let e = core.global_servers_request(1, b"71", &[], &[Some(v6.clone())]);
+        assert!(sends(&e)[0].ends_with(b"getserversExt baseoa 71"));
+        core.settings.net_enabled_v4 = false;
+        let e = core.global_servers_request(1, b"71", &[], &[Some(v6)]);
+        assert!(sends(&e)[0].ends_with(b"getserversExt baseoa 71 ipv6"));
+        // Favorites refresh queues visible pings once.
+        assert_eq!(core.add_favorite(facts(30, Locality::Lan)), 1);
+        assert_eq!(core.add_favorite(facts(30, Locality::Lan)), 0);
+        let (status, e) = core.refresh_favorites(5000);
+        assert!(status);
+        assert_eq!(sends(&e).len(), 1);
+        let (_, e) = core.refresh_favorites(5100);
+        assert!(sends(&e).is_empty());
+    }
+
+    #[test]
+    fn browser_info_status_motd_rcon_print_echo() {
+        let mut core = ClientCore::default();
+        core.settings.motd_facts = Some(facts(50, Locality::Remote));
         core.settings.motd_endpoint = Some(EndpointId(50));
         core.settings.motd_challenge = b"abc".to_vec();
+        // Gamename mismatch rejected before ping matching.
         core.ping(facts(3, Locality::Lan), 1000);
-        core.connectionless(&facts(3, Locality::Lan),
-            b"\xff\xff\xff\xffinfoResponse\n\\hostname\\srv\\mapname\\aggressor\\clients\\2\\sv_maxclients\\8\\protocol\\71\n", 1042);
-        assert_eq!(core.browser[0].ping_ms, 42);
-        assert_eq!(core.browser[0].hostname, b"srv");
-        assert!(core.browser[0].local);
-        core.request_status(EndpointId(3), 2000);
         core.connectionless(
             &facts(3, Locality::Lan),
-            b"\xff\xff\xff\xffstatusResponse\n\\hostname\\srv\n10 20 \"Tester\"\n",
+            b"\xff\xff\xff\xffinfoResponse\n\\gamename\\other\\hostname\\srv\\protocol\\71\n",
+            1010,
+        );
+        assert_eq!(core.ping_requests[0].time_ms, 0);
+        core.connectionless(&facts(3, Locality::Lan),
+            b"\xff\xff\xff\xffinfoResponse\n\\gamename\\Quake3Arena\\hostname\\srv\\mapname\\aggressor\\clients\\2\\sv_maxclients\\8\\protocol\\71\\game\\baseoa\\gametype\\0\n", 1042);
+        assert_eq!(core.ping_requests[0].time_ms, 42);
+        // No browser entry from ping alone when not local-scanning.
+        assert!(core.browser_entries(BrowserList::Local).is_empty());
+        // Local scan entry creation + duplicate refusal.
+        core.local_servers_scan();
+        core.connectionless(&facts(3, Locality::Lan),
+            b"\xff\xff\xff\xffinfoResponse\n\\gamename\\Quake3Arena\\hostname\\srv\\protocol\\71\nsecond line\n", 2000);
+        assert_eq!(core.browser_entries(BrowserList::Local).len(), 1);
+        core.connectionless(
+            &facts(3, Locality::Lan),
+            b"\xff\xff\xff\xffinfoResponse\n\\gamename\\Quake3Arena\\hostname\\srv\\protocol\\71\n",
             2010,
         );
+        assert_eq!(core.browser_entries(BrowserList::Local).len(), 1);
+        // Status: unmatched ignored, matched prints settings+players.
+        let e = core.connectionless(
+            &facts(44, Locality::Remote),
+            b"\xff\xff\xff\xffstatusResponse\n\\hostname\\nope\n1 2 \"X\"\n",
+            2100,
+        );
+        assert!(!consoles(&e).iter().any(|l| l == b"Server settings:\n"));
+        core.request_status(EndpointId(3), 2200);
+        let e = core.connectionless(&facts(3, Locality::Lan),
+            b"\xff\xff\xff\xffstatusResponse\n\\hostname\\srv\\mapname\\aggressor\n10 20 \"Tester\"\n-1 30 \"Other\"\n", 2210);
         assert!(!core.status_requests[0].pending);
+        assert!(core.status_requests[0].retrieved);
+        let lines = consoles(&e);
+        assert!(lines.iter().any(|l| l == b"Server settings:\n"));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with(b"hostname") && l.ends_with(b"srv\n"))
+        );
+        assert!(lines.iter().any(|l| l == b"\nPlayers:\n"));
+        assert!(lines.iter().any(|l| l == b"num: score: ping: name:\n"));
+        assert!(lines.iter().any(|l| l.ends_with(b"\"Tester\"\n")));
+        assert_eq!(
+            core.status_requests[0].text,
+            b"\\hostname\\srv\\mapname\\aggressor\\\\10 20 \"Tester\"\\-1 30 \"Other\"\\"
+        );
         core.connectionless(
             &facts(50, Locality::Remote),
             b"\xff\xff\xff\xffmotd \"\\challenge\\abc\\motd\\hello\"",
             3000,
         );
         assert_eq!(core.motd, b"hello");
-        // rcon refusal wording, then send
         let e = core.rcon(b"status");
         assert!(
             matches!(&e.effects[0], Effect::Console{line,..} if line.starts_with(b"You must set"))
@@ -1137,13 +2634,48 @@ mod tests {
         let e = core.rcon(b"status");
         assert!(sends(&e)[0].ends_with(b"rcon secret status\0"));
         core.server = Some(EndpointId(3));
-        core.connectionless(
-            &facts(3, Locality::Lan),
-            b"\xff\xff\xff\xffprint\nhello\n",
-            4000,
-        );
-        assert_eq!(core.server_message, b"hello\n");
+        // Print truncation + portable translation.
+        let mut packet = b"\xff\xff\xff\xffprint\n".to_vec();
+        packet.extend_from_slice(&alloc::vec![b'a'; 2000]);
+        packet.push(b'%');
+        core.connectionless(&facts(3, Locality::Lan), &packet, 4000);
+        assert_eq!(core.server_message.len(), 1023);
         let e = core.connectionless(&facts(3, Locality::Lan), b"\xff\xff\xff\xffecho pong", 4001);
         assert!(sends(&e)[0].ends_with(b"pong"));
+    }
+
+    #[test]
+    fn pure_facts_judgment_real() {
+        let mut paks = PakFacts {
+            referenced_names: alloc::vec![b"baseq3/pak0".to_vec(), b"missionpack/pak2".to_vec()],
+            referenced_checksums: b"111 -222 ".to_vec(),
+            base_dir: b"baseq3".to_vec(),
+            base_paks: 9,
+            mission_dir: Some(b"missionpack".to_vec()),
+            mission_paks: 4,
+            current_game_dir: b"baseoa".to_vec(),
+            cgame_pure_checksum: Some(111),
+            ui_pure_checksum: Some(-222),
+            general_pure_checksums: alloc::vec![111, -222, 333],
+            checksum_feed: 0x1234_5678,
+            server_id: 500,
+            referenced_pure_report: Vec::new(),
+        };
+        paks.referenced_pure_report = ClientCore::expected_pure_report(&paks).unwrap();
+        let mut core = ClientCore::default();
+        assert_eq!(core.judge_pak_facts(&paks), PakJudgment::Ok);
+        let e = core.send_pure_checksums(&paks);
+        assert!(e.effects.is_empty());
+        assert_eq!(core.reliable_out.len(), 1);
+        assert!(core.reliable_out[0].1.starts_with(b"cp 500 111 -222 @"));
+        let mut bad = paks.clone();
+        bad.referenced_pure_report = b"111 -222 @ 1 2 3 4".to_vec();
+        assert_eq!(core.judge_pak_facts(&bad), PakJudgment::ReportMismatch);
+        let e = core.send_pure_checksums(&bad);
+        assert!(matches!(&e.effects[0], Effect::Error { .. }));
+        assert_eq!(core.reliable_out.len(), 1);
+        let mut bad = paks.clone();
+        bad.mission_paks = 0;
+        assert_eq!(core.judge_pak_facts(&bad), PakJudgment::BadMissionIdentity);
     }
 }

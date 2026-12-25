@@ -20,6 +20,8 @@ pub mod tokens;
 pub use netcode::transport;
 
 pub use buffer::Reading;
+/// Client domain types host adapters compose with.
+pub use client::{BrowserList, ClientCore, ClientSettings, PakFacts, SessionState, Step};
 pub use client_host::ClientHost;
 pub use commands::{Builtin, Handler};
 pub use console::{Console, Outcome};

@@ -100,7 +100,7 @@ impl Capabilities {
 pub enum Destination {
     Endpoint(EndpointId),
     Broadcast { port: u16 },
-    Multicast,
+    Multicast { port: u16 },
     MasterServer,
     AuthorizeServer,
 }
@@ -230,7 +230,7 @@ impl Transport for InMemoryTransport {
             Destination::Broadcast { .. } if !self.capabilities.broadcast => {
                 return SendOutcome::Unsupported(Capability::Broadcast);
             }
-            Destination::Multicast if !self.capabilities.multicast => {
+            Destination::Multicast { .. } if !self.capabilities.multicast => {
                 return SendOutcome::Unsupported(Capability::Multicast);
             }
             Destination::MasterServer if !self.capabilities.master_server => {
@@ -388,7 +388,7 @@ mod tests {
             SendOutcome::Sent
         );
         assert_eq!(
-            transport.send(Destination::Multicast, b"x"),
+            transport.send(Destination::Multicast { port: 27960 }, b"x"),
             SendOutcome::Unsupported(Capability::Multicast)
         );
         assert_eq!(

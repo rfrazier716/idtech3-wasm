@@ -121,7 +121,7 @@ impl Transport for CallbackTransport {
             Destination::Broadcast { .. } if !self.capabilities.broadcast => {
                 return SendOutcome::Unsupported(Capability::Broadcast);
             }
-            Destination::Multicast if !self.capabilities.multicast => {
+            Destination::Multicast { .. } if !self.capabilities.multicast => {
                 return SendOutcome::Unsupported(Capability::Multicast);
             }
             Destination::MasterServer if !self.capabilities.master_server => {
