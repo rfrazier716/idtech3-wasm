@@ -45,10 +45,13 @@ tr.evrow-weapon_swap td:first-child{border-left:3px solid #55606e}
 </style>
 <header>
 <h1>match viewer</h1><span class="note">perfetto-style: matches are traces, bots are tracks, panels are SQL slices</span>
-<label>load path <input id="loadpath" size="42" placeholder="/path/to/sweep-or-match-dir"></label>
-<button id="loadbtn">load</button>
+<label>load directory <input type="file" id="loaddir" webkitdirectory directory multiple></label>
 <label>or record file <input type="file" id="loadfile" accept=".jsonl"></label>
+<label>or path <input id="loadpath" size="36" placeholder="harness/out/match-runner/<sweep>"></label>
+<button id="loadbtn">load</button><button id="browsebtn">browse…</button>
+<span id="cwdnote" class="note"></span>
 <span id="loadmsg" class="note"></span>
+<div id="browser" style="display:none;flex-basis:100%"></div>
 </header>
 <div id="grid">
 <div class="panel"><h2>map — <span id="mapname"></span>
@@ -273,6 +276,46 @@ $("loadfile").onchange=async e=>{const f=e.target.files[0];if(!f)return;
   body:JSON.stringify({text:await f.text(),label:f.name})});
  $("loadmsg").textContent=`loaded ${j.loaded.length}, already present ${j.already_present.length}`;
  run=null;refreshAll()};
+$("loaddir").onchange=async e=>{
+ const picked=[...e.target.files];
+ const records=picked.filter(f=>f.name==="record.jsonl");
+ if(!records.length){$("loadmsg").textContent=
+   "error: no record.jsonl in picked directory";return}
+ $("loadmsg").textContent=`uploading ${records.length} records…`;
+ try{
+  const files=await Promise.all(records.map(async f=>(
+   {path:f.webkitRelativePath||f.name,text:await f.text()})));
+  const j=await api("/api/load",{method:"POST",
+   headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({files})});
+  $("loadmsg").textContent=
+   `loaded ${j.loaded.length}, already present ${j.already_present.length}`+
+   ((j.warnings||[]).length?" WARNING: "+j.warnings.join("; "):"");
+  run=null;geom=null;refreshAll();
+ }catch(err){$("loadmsg").textContent="error: "+err.message}
+ e.target.value=""};
+async function showBrowse(path){
+ const j=await api("/api/browse?path="+encodeURIComponent(path||"."));
+ const rows=j.entries.filter(en=>en.dir).map(en=>
+  `<div><a href="#" data-browse="${en.path}">${en.name}/</a>`+
+  (en.records?` <span class="note">${en.records} record(s)</span>`:"")+
+  ` <button data-loadpath="${en.path}">load</button></div>`).join("");
+ $("browser").innerHTML=
+  `<div class="note">server cwd ${j.cwd} · browsing ${j.path}`+
+  (j.parent!==null?` · <a href="#" data-browse="${j.parent}">..</a>`:"")+
+  (j.records_here?` · <button data-loadpath="${j.path}">load this directory (${j.records_here} records)</button>`:"")+
+  `</div>`+(rows||'<div class="note">no subdirectories</div>');
+ $("browser").style.display="";
+ document.querySelectorAll("[data-browse]").forEach(a=>a.onclick=ev=>{
+   ev.preventDefault();showBrowse(a.dataset.browse)});
+ document.querySelectorAll("[data-loadpath]").forEach(b=>b.onclick=()=>{
+   $("loadpath").value=b.dataset.loadpath;$("loadbtn").click()});}
+$("browsebtn").onclick=()=>{const b=$("browser");
+ if(b.style.display==="none")showBrowse(".").catch(e=>{
+   $("loadmsg").textContent="error: "+e.message});
+ else b.style.display="none"};
+api("/api/info").then(j=>{$("cwdnote").textContent=
+ `relative paths resolve against server cwd: ${j.cwd}`}).catch(()=>{});
 const EXAMPLES={
  "summary by match (field = roster composition)":
  `SELECT r.label "match", r.seed, r.map,

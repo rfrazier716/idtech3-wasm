@@ -17,11 +17,53 @@ per run, re-aggregate over the enabled set.
 
 ## How to run
 
+All commands below run from the repo root. Relative paths in
+the load-path input, `POST /api/load`, and the CLI resolve
+against the server/CLI process working directory (the UI
+header shows it, `GET /api/info` returns it), so starting the
+server from the repo root makes `harness/out/...` paths work
+as written.
+
+### Generate a sweep, then view it
+
 ```sh
-# Build the runner and produce a sweep (see match-runner README),
-# or use any existing sweep/match/record path.
+# 1. One-time: fetch OpenArena assets and build the harness pack
+#    (dist/baseoa/harness.pk3; skip if it already exists).
+./tools/fetch-assets.sh
+python3 tools/make-harness-pack.py
+
+# 2. Build the headless match runner.
+cargo build --release --manifest-path harness/match-runner/Cargo.toml
+
+# 3. Run a sweep: 32 matches, 8 bots, 2400 ticks (2 min game
+#    time each), seeds 2027..2058, up to 8 matches in parallel.
+#    Each match is its own process; output lands in
+#    harness/out/match-runner/sweep-2027/match-NNNN/record.jsonl
+#    plus sweep-summary.json. --jobs is the concurrency cap;
+#    use your core count. Single match: drop --matches/--jobs.
+harness/match-runner/target/release/match-runner \
+  --map aggressor --seed 2027 --ticks 2400 --bots 8 \
+  --matches 32 --jobs 8 \
+  --out harness/out/match-runner/sweep-2027
+
+# 4. Start the viewer and load the sweep.
 python3 harness/match-viewer/viewer.py serve --port 8765
-# open http://localhost:8765, load a sweep path or record file
+# open http://localhost:8765, then either:
+#  - "load directory": pick harness/out/match-runner/sweep-2027
+#    in the OS file explorer (uploads every record.jsonl in it;
+#    pick another sweep later to load more, duplicates dedupe), or
+#  - "browse…": navigate directories under the server cwd and
+#    load one, or
+#  - type the path harness/out/match-runner/sweep-2027 and load.
+```
+
+Headless equivalent (no server, JSON stdout):
+
+```sh
+DB=/tmp/mv.db
+python3 harness/match-viewer/viewer.py load \
+  harness/out/match-runner/sweep-2027 --db $DB
+python3 harness/match-viewer/viewer.py summary --db $DB
 ```
 
 ## Layered backend (agent use first)
@@ -85,7 +127,10 @@ curl -s -X POST localhost:8765/api/runs/<run_id>/enabled \
   -H 'Content-Type: application/json' -d '{"enabled":false}'
 ```
 
-Endpoints: `POST /api/load` (path or uploaded record text),
+Endpoints: `POST /api/load` (path, uploaded record text, or
+directory-picker `files` list), `GET /api/info` (server cwd;
+relative load paths resolve against it), `GET /api/browse`
+(directory listing rooted at server cwd, escape refused),
 `POST /api/query` (read-only SELECT/WITH, writes rejected),
 `GET /api/runs`, `POST /api/runs/:id/enabled`,
 `GET /api/summary|events|markers|positions|tracks`,

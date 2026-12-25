@@ -204,6 +204,66 @@ def load_text(text, label="upload", db_path=None):
             "warnings": map_warnings(db_path)}
 
 
+def _upload_label(rel_path):
+    """Label from a directory-picker relative path, mirroring
+    load_path: sweep/match-0000/record.jsonl -> sweep/match-0000."""
+    parts = [p for p in str(rel_path).replace("\\", "/").split("/")
+             if p not in ("", ".", "..")]
+    if parts and parts[-1] == "record.jsonl":
+        parts = parts[:-1]
+    return "/".join(parts[-2:]) if parts else "upload"
+
+
+def load_uploads(files, db_path=None):
+    """Directory-picker upload: [{path, text}, ...] from the OS
+    file explorer (webkitdirectory). Only record.jsonl files load;
+    other files in the picked tree (summary.json, stderr.log,
+    pack/) are ignored and counted. Dedupe/load-more as load_path."""
+    records = [f for f in files
+               if str(f.get("path", "")).replace("\\", "/")
+               .endswith("record.jsonl")]
+    if not records:
+        raise ValueError("no record.jsonl files in picked directory")
+    loaded, skipped = [], []
+    with LOCK, db(db_path) as con:
+        for f in sorted(records, key=lambda f: f["path"]):
+            run_id, fresh = load_record(
+                con, f["text"], _upload_label(f["path"]))
+            (loaded if fresh else skipped).append(run_id)
+        con.commit()
+    return {"loaded": loaded, "already_present": skipped,
+            "ignored_files": len(files) - len(records),
+            "warnings": map_warnings(db_path)}
+
+
+def browse(rel=".", root=None):
+    """In-app directory browser for the load-path input, rooted at
+    the server working directory. Relative load paths resolve
+    against that same cwd. Escape above the root is refused."""
+    root = Path(root or os.getcwd()).resolve()
+    target = (root / rel).resolve()
+    if target != root and root not in target.parents:
+        raise ValueError("browse path escapes server working directory")
+    if not target.is_dir():
+        raise ValueError(f"not a directory: {rel}")
+    entries = []
+    for child in sorted(target.iterdir(),
+                        key=lambda c: (not c.is_dir(), c.name)):
+        if child.name.startswith("."):
+            continue
+        entry = {"name": child.name, "dir": child.is_dir(),
+                 "path": str(child.relative_to(root))}
+        if child.is_dir():
+            entry["records"] = len(find_records(child))
+        entries.append(entry)
+    return {"cwd": str(root),
+            "path": str(target.relative_to(root)) if target != root else ".",
+            "parent": (str(target.parent.relative_to(root))
+                       if target != root else None),
+            "records_here": len(find_records(target)),
+            "entries": entries}
+
+
 def map_warnings(db_path=None):
     with db(db_path) as con:
         rows = con.execute(

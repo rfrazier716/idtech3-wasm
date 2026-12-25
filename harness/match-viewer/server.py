@@ -14,6 +14,7 @@ Run: python3 harness/match-viewer/viewer.py serve [--port 8765]
 """
 import argparse
 import gzip
+import os
 import json
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -55,6 +56,14 @@ class H(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+            elif u.path == "/api/info":
+                self.send_json({"cwd": os.getcwd(),
+                                "db": str(DB_PATH or store.DEFAULT_DB),
+                                "relative_paths": "load paths resolve "
+                                "against cwd, the server working "
+                                "directory"})
+            elif u.path == "/api/browse":
+                self.send_json(store.browse(q.get("path", ".")))
             elif u.path == "/api/runs":
                 self.send_json(store.runs(DB_PATH))
             elif u.path.startswith("/api/map/"):
@@ -98,7 +107,10 @@ class H(BaseHTTPRequestHandler):
         try:
             body = self.body_json()
             if u.path == "/api/load":
-                if "text" in body:  # site file-picker upload
+                if "files" in body:  # directory-picker upload
+                    self.send_json(store.load_uploads(
+                        body["files"], DB_PATH))
+                elif "text" in body:  # site file-picker upload
                     self.send_json(store.load_text(
                         body["text"], body.get("label", "upload"), DB_PATH))
                 else:
@@ -121,7 +133,8 @@ def serve(port=8765, db_path=None):
     with store.db(DB_PATH):
         pass
     print(f"match viewer: http://localhost:{port}  "
-          f"db={DB_PATH or store.DEFAULT_DB}")
+          f"db={DB_PATH or store.DEFAULT_DB}  cwd={os.getcwd()} "
+          f"(relative load paths resolve against cwd)")
     ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 
 

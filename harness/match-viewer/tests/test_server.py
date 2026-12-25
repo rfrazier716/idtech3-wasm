@@ -113,6 +113,46 @@ class StoreTest(unittest.TestCase):
         self.assertTrue(any("multiple BSP checksums" in w
                             for w in res["warnings"]))
 
+    def test_directory_upload_and_browse(self):
+        # Directory-picker upload: multiple records, relative
+        # paths preserved as labels, non-record files ignored,
+        # reload dedupes (load some / load more).
+        files = [
+            {"path": "sweep-32/match-0000/record.jsonl",
+             "text": record(seed=1)},
+            {"path": "sweep-32/match-0001/record.jsonl",
+             "text": record(seed=2)},
+            {"path": "sweep-32/sweep-summary.json", "text": "{}"},
+            {"path": "sweep-32/match-0000/stderr.log", "text": "x"},
+        ]
+        res = store.load_uploads(files, self.db)
+        self.assertEqual(len(res["loaded"]), 2)
+        self.assertEqual(res["ignored_files"], 2)
+        again = store.load_uploads(files, self.db)
+        self.assertEqual(again["loaded"], [])
+        self.assertEqual(len(again["already_present"]), 2)
+        _, labels = store.query(
+            "SELECT label FROM runs ORDER BY seed", db_path=self.db)
+        self.assertEqual([r[0] for r in labels],
+                         ["sweep-32/match-0000", "sweep-32/match-0001"])
+        with self.assertRaises(ValueError):
+            store.load_uploads(
+                [{"path": "x/summary.json", "text": "{}"}], self.db)
+        # In-app browser rooted at cwd, escape refused.
+        root = Path(self.td.name)
+        (root / "sweep-32" / "match-0000").mkdir(parents=True)
+        (root / "sweep-32" / "match-0000" / "record.jsonl").write_text(
+            record(seed=3))
+        top = store.browse(".", root=str(root))
+        self.assertEqual(top["cwd"], str(root.resolve()))
+        sweep = [e for e in top["entries"] if e["name"] == "sweep-32"][0]
+        self.assertEqual(sweep["records"], 1)
+        inner = store.browse("sweep-32", root=str(root))
+        self.assertEqual(inner["records_here"], 1)
+        self.assertEqual(inner["parent"], ".")
+        with self.assertRaises(ValueError):
+            store.browse("../..", root=str(root))
+
     def test_cli_and_rest_acceptance(self):
         rec = Path(self.td.name) / "match-0000"
         rec.mkdir()
@@ -147,13 +187,26 @@ class StoreTest(unittest.TestCase):
             with urllib.request.urlopen(
                     f"http://127.0.0.1:{port}/api/summary") as r:
                 self.assertEqual(json.load(r)["mode"], "match")
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/info") as r:
+                self.assertIn("cwd", json.load(r))
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/load",
+                data=json.dumps({"files": [
+                    {"path": "sweep/match-0000/record.jsonl",
+                     "text": record(seed=7)},
+                    {"path": "sweep/match-0001/record.jsonl",
+                     "text": record(seed=8)}]}).encode(),
+                headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req) as r:
+                self.assertEqual(len(json.load(r)["loaded"]), 2)
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/api/query",
                 data=json.dumps(
                     {"sql": "SELECT count(*) FROM runs"}).encode(),
                 headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req) as r:
-                self.assertEqual(json.load(r)["rows"], [[1]])
+                self.assertEqual(json.load(r)["rows"], [[3]])
         finally:
             httpd.shutdown()
 
