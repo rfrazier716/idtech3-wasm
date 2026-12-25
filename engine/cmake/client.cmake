@@ -49,7 +49,7 @@ if(IDT3_RUST_CLIENT)
     set_source_files_properties(${SOURCE_DIR}/client/cl_parse.c PROPERTIES
         COMPILE_DEFINITIONS "CL_SystemInfoChanged=CL_SystemInfoChanged_C;CL_ParseServerMessage=CL_ParseServerMessage_C")
     set_source_files_properties(${SOURCE_DIR}/client/cl_ui.c PROPERTIES
-        COMPILE_DEFINITIONS "CL_UISystemCalls=CL_UISystemCalls_C")
+        COMPILE_DEFINITIONS "CL_UISystemCalls=CL_UISystemCalls_C;CL_InitUI=CL_InitUI_C")
     set_source_files_properties(${SOURCE_DIR}/client/cl_cin.c PROPERTIES
         COMPILE_DEFINITIONS "CL_PlayCinematic_f=CL_PlayCinematic_f_C;SCR_DrawCinematic=SCR_DrawCinematic_C")
     set_source_files_properties(${SOURCE_DIR}/client/cl_avi.c PROPERTIES

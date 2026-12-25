@@ -37,6 +37,7 @@ void CL_CharEvent_C(int key);
 void CL_MouseEvent_C(int dx, int dy, int time);
 void CL_JoystickEvent_C(int axis, int value, int time);
 intptr_t CL_UISystemCalls_C(intptr_t *args);
+void CL_InitUI_C(void);
 void SCR_UpdateScreen_C(void);
 int CL_CgameSystemCalls_C(int *args);
 void CL_MapLoading_C(void);
@@ -581,6 +582,19 @@ void CL_VerifyCode(void){CL_VerifyCode_C();}
 void CL_SystemInfoChanged(void){CL_SystemInfoChanged_C();}
 void CL_ParseServerMessage(msg_t*msg){CL_ParseServerMessage_C(msg);}
 void CL_WritePacket(void){CL_WritePacket_C();}
+/* CL_InitUI (cl_ui.c:1106) with wrapper handler: renaming the
+ * definition alone would pass CL_UISystemCalls_C to VM_Create and
+ * bypass the LAN adapter, so shim installs CL_UISystemCalls. */
+void CL_InitUI(void){
+ int v;vmInterpret_t interpret=(vmInterpret_t)Cvar_VariableValue("vm_ui");
+ if(cl_connectedToPureServer&&interpret!=VMI_COMPILED&&interpret!=VMI_BYTECODE)interpret=VMI_COMPILED;
+ uivm=VM_Create("ui",CL_UISystemCalls,interpret);
+ if(!uivm)Com_Error(ERR_FATAL,"VM_Create on UI failed");
+ v=VM_Call(uivm,UI_GETAPIVERSION);
+ if(v==4)VM_Call(uivm,UI_INIT,(clc.state>=CA_AUTHORIZING&&clc.state<CA_ACTIVE));
+ else if(v!=UI_API_VERSION){VM_Free(uivm);uivm=NULL;Com_Error(ERR_DROP,"User Interface is version %d, expected %d",v,UI_API_VERSION);cls.uiStarted=qfalse;}
+ else VM_Call(uivm,UI_INIT,(clc.state>=CA_AUTHORIZING&&clc.state<CA_ACTIVE));
+}
 /* UI LAN traps route to Rust browser domain (8.1 UI host adapter). */
 intptr_t CL_UISystemCalls(intptr_t*args){
  if(!rust_client_started)return CL_UISystemCalls_C(args);
