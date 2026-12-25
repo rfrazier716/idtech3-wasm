@@ -890,3 +890,61 @@ Arbiter verdict (2026-12-24): M6.4 accepted. Audit PASS WITH PUNCH
 LIST at 3885f84. Flip must implement retained-service traps through
 binder and fill glconfig from real renderer config; real pack cgame
 beside Rust host is M7 evidence. M6.5 starts.
+
+## M6.5 Frame and lifecycle (2026-12-24)
+
+Fill beside the product: domain lifecycle in
+rust/client/src/lifecycle.rs (Lifecycle/LifecycleCall ordered
+values, owners per variant: UI/console/cinematic 8.1, VoIP/Mumble
+8.3, AVI 8.4, renderer/sound/input Phase 9), runtime frame
+coordinator in ClientHost::frame_with_server. Com_Frame order
+(common.c:3290): input poll, event-loop intake, Rust server frame
+leg, second intake, CL_Frame (cl_main.c:2981): menu/AVI head,
+timeout, sendcmd, resend, cgame time, screen, audio, voice,
+cinematic, console, framecount. Init/shutdown banners and order
+(cl_main.c:3558,3783,1212), disconnect/drop-to-menu retained order
+around packet disconnect (1393), map loading local/remote/dedicated
+(1288), local server start/stop with map-loading first, vid/snd
+restart order with filesystem-conditional early return (1944,2030),
+error-drop as effects/requests with server-crashed wording
+(common.c:324), no longjmp. Cinematic send gate from M6.3 punch:
+ready_to_send_packet and write_packet both refuse while cinematic
+(cl_input.c:677,754). Raising work (LoadMap/LocalServer/restart)
+rides Request values; lifecycle transcript records performed order.
+Signature additions: client Lifecycle/LifecycleCall, Effect::Lifecycle,
+core lifecycle field; runtime RetainedServices::lifecycle_call,
+lifecycle_transcript, client_init/shutdown/drop_to_menu/error_drop/
+map_loading/local_server/vid_restart/snd_restart, frame(msec,now,paks)
+and frame_with_server replacing frame(FrameArgs). No new crossings;
+310 seams, 97 retired. Size report-only.
+
+Limitations, exact: retained bodies stay with owners above;
+userinfo-change leg and cvar registration are 8.1 plain values;
+demo feeding stays feed_demo host method, frame does not read files;
+real pack cgame beside Rust host and flipped frame remain M7.
+
+Checks run:
+
+- fmt pass; full cargo test 696 passed, 0 failed, 3 ignored
+  (M6.6 plus pre-existing). New tests: lifecycle init/shutdown/
+  map-loading/restart/error-drop domain tests, host M6.5 acceptance
+  un-ignored (menu tail order, listen server frame leg, map change,
+  restart requests, error drop, demo/cinematic send gate).
+- Clippy client+runtime+host-native --all-targets -D warnings pass.
+  Guardrails source pass 310/97. remote-clients negative 17 legs,
+  stub and 11/11 faults. Full sanity clean. git diff --check pass.
+- B3 on GCP instance-20261221-044228, checkout
+  ~/idtech3-client-host-check at 7d0f5d4: product build pass,
+  wasm 2,853,009 / JS 228,353 report-only (branch artifact output
+  still prints old budget wording, numbers only used); artifact
+  guardrails pass (189 exported, 121 imported, 445 host imports);
+  menu smoke pass (82,847 bytes, non-black 0.105); map smoke
+  aggressor pass (102,560 bytes, non-black 0.821);
+  network-schedule --negative-test pass, six faults caught.
+- Corpus on GCP at 7d0f5d4, v3 goldens: S1 demo, S2 ffa,
+  S3 ffa-shouse, S4 ctf, S5 lifecycle, S6 netsched, S7 scenes
+  pass; S8 synthvm fails only known virtual-clock subcheck
+  (max delta 18ms < 130ms), qvm-opcodes pass. No corpus/golden
+  changes.
+
+Next: M6.6 assembled dry run. Ready for audit.

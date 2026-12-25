@@ -89,7 +89,7 @@ playback compare in the gate (`demo088-test1`).
 | Behavior | Status | Exercised by | Not exercised |
 |---|---|---|---|
 | Main menu and two submenus, keyboard | REPEATED | `qvm-traps` ui, smoke (menu picture) | Every other menu, mouse, server list, in-game menu |
-| HUD, scoreboard, console | PARTIAL | Demo (HUD); M6.4 screen-field order tests (menu/connect/loading/active/demo-recording/console order as values) | Scoreboard, console drawing and editing; HUD through flipped Rust host (M7) |
+| HUD, scoreboard, console | PARTIAL | Demo (HUD); M6.4 screen-field order tests; M6.5 frame/lifecycle order tests (menu tail, listen server leg, map change, restart, error drop, cinematic send gate) | Scoreboard, console drawing and editing; HUD through flipped Rust host (M7) |
 | Cvars: save and load, flags, latching, cheats, `vstr`, binds | UNKNOWN | | |
 | Cinematics (`.roq`), in menus and on walls | UNKNOWN | | The pack has none |
 | Sound: mixing, position, streaming, WAV | COMPARED | `sound` | Through the product's own output device |
