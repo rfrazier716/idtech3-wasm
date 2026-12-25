@@ -168,6 +168,7 @@ int idt3_c_client_send(uint64_t id, const unsigned char *bytes, int len) {
 	if (!endpoint_adr(id, &adr)) {
 		return 2;
 	}
+	Com_Printf("cl_rust send id %llu type %d len %d\n", (unsigned long long)id, adr.type, len);
 	NET_SendPacket(NS_CLIENT, len, bytes, adr);
 	return 0;
 }
@@ -202,6 +203,7 @@ int idt3_c_client_send_dest(int kind, int port,
 		}
 		break;
 	}
+	Com_Printf("cl_rust send id %llu type %d len %d\n", (unsigned long long)id, adr.type, len);
 	NET_SendPacket(NS_CLIENT, len, bytes, adr);
 	return 0;
 }
@@ -601,6 +603,13 @@ void CL_Frame(int msec) {
 	}
 	idt3_rs_client_frame(ENGINE, msec, &answer);
 	settle(&answer);
+	{
+		static int dbg;
+		if (++dbg % 120 == 0) {
+			Com_Printf("cl_rust frame %d catcher %d state %d uivm %p realtime %d\n",
+				dbg, Key_GetCatcher(), clc.state, (void *)uivm, cls.realtime);
+		}
+	}
 }
 
 void CL_PacketEvent(netadr_t from, msg_t *msg) {
@@ -611,6 +620,7 @@ void CL_PacketEvent(netadr_t from, msg_t *msg) {
 		return;
 	}
 	fill_endpoint(from, &endpoint);
+	Com_Printf("cl_rust packet type %d id %llu len %d\n", from.type, (unsigned long long)endpoint.id, msg->cursize);
 	idt3_rs_client_packet(ENGINE, &endpoint, msg->data, msg->cursize, &answer);
 	settle(&answer);
 }
