@@ -1,0 +1,250 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>Match viewer — vision board</title>
+<style>
+:root{--bg:#101216;--panel:#191c22;--line:#333a47;--txt:#e6ebf2;--mut:#9aa8ba;--acc:#5aa2ff;--grn:#7ee787;--org:#f0883e;--yel:#f2cc60;--red:#ff7b72;--pur:#d2a8ff;--cyn:#56d4dd}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.5 system-ui,sans-serif}
+.wrap{max-width:1440px;margin:0 auto;padding:28px 32px 60px}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:24px;margin:44px 0 6px;border-bottom:1px solid var(--line);padding-bottom:8px}
+h3{margin:0 0 4px;font-size:18px}.sub{color:var(--mut);max-width:980px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.chip{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--mut)}.chip b{color:var(--txt)}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin-top:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+.tag{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--acc);font-weight:700}
+.sketch{background:#0c0e12;border:1px solid var(--line);border-radius:8px;padding:10px;margin:12px 0;min-height:150px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}.cols h4{margin:8px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.08em}
+.yes h4{color:var(--grn)}.no h4{color:var(--red)}ul{margin:4px 0;padding-left:18px;color:#c9d3e0;font-size:14px}
+a{color:var(--acc);text-decoration:none}.src{font-size:12px;color:var(--mut)}
+.wf{display:flex;gap:6px}.box{border:1px solid #454f61;border-radius:5px;background:#171b22;padding:6px 8px;font-size:11px;color:var(--mut)}
+.box b{color:var(--txt);display:block;font-size:12px}.grow{flex:1}
+.lane{height:16px;border-radius:3px;background:#1d2531;margin:4px 0;position:relative;overflow:hidden}
+.lane i{position:absolute;top:3px;width:8px;height:8px;border-radius:50%}.lane em{position:absolute;top:0;height:100%;background:rgba(210,168,255,.28);border-left:2px solid var(--pur)}
+.spark{width:100%;height:26px}.ruler{height:18px;background:repeating-linear-gradient(90deg,#39424f 0 1px,transparent 1px 48px);border-bottom:1px solid #39424f;position:relative}
+.play{position:absolute;top:0;bottom:0;width:2px;background:#fff}
+.map{height:118px;background:#12211a;border:1px solid #2c4a38;border-radius:5px;position:relative;overflow:hidden}
+.map .room{position:absolute;background:#1d3a2a;border:1px solid #35604a}.map .dot{position:absolute;width:9px;height:9px;border-radius:50%}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}td,th{border-bottom:1px solid var(--line);padding:8px;text-align:left;vertical-align:top}th{color:var(--mut)}
+.dir{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;margin-top:20px}.dir .box{display:flex;flex-direction:column;gap:5px}
+.rec{border:1px solid var(--acc);background:linear-gradient(180deg,#182233,#191c22);border-radius:12px;padding:20px;margin-top:20px}
+.flow{display:flex;gap:8px;align-items:stretch;margin:14px 0;flex-wrap:wrap}.flow .box{flex:1;min-width:150px}.arrow{align-self:center;color:var(--acc);font-size:20px}
+.note{border-left:3px solid var(--yel);background:#221f16;padding:10px 14px;border-radius:0 8px 8px 0;color:#e8ddba}
+small{color:var(--mut)}@media(max-width:900px){.grid,.cols{grid-template-columns:1fr}}
+</style></head><body><div class="wrap">
+<p class="tag">BOTLIB CAMPAIGN · MATCH VIEWER DESIGN</p>
+<h1>Vision board: what should this tool feel like?</h1>
+<p class="sub">The current viewer answers questions, but it does not yet have a <b>mental model</b>. This board steals deliberately from tools that solved adjacent problems: editors that scrub time, tracers that search millions of events, level editors that show a map from above, dashboards that aggregate, and sports tools that turn positions into patterns. Sketches are original wireframes, not screenshots.</p>
+<div class="chips"><span class="chip"><b>8–16</b> bots</span><span class="chip"><b>1,200–12,000</b> ticks @20Hz</span><span class="chip"><b>dozens</b> of runs</span><span class="chip">events: spawn · death · frag · swap · fire · powerup</span><span class="chip">health / damage sparklines</span><span class="chip">top-down map</span><span class="chip">two questions: <b>aggregate equivalence</b> vs <b>what happened in this match</b></span></div>
+
+<h2>0 · Architecture first: decouple runner, records, server, presentation</h2>
+<p class="sub">Ryan's direction, and the board assumes it: the view should not be baked into the tool that produced the data. A local server owns loading and aggregation; the browser is presentation only.</p>
+<div class="flow">
+<div class="box"><b>Runner</b>headless matches<br><small>producer only, sweeps, seeds</small></div><div class="arrow">→</div>
+<div class="box"><b>Records on disk</b>per-match JSONL + sweep index<br><small>source of truth, hashable</small></div><div class="arrow">→</div>
+<div class="box"><b>Local server</b>load runs · aggregate · query events<br><small>one computation, CLI + HTTP</small></div><div class="arrow">→</div>
+<div class="box"><b>Browser UI</b>Aggregate tab · Match tab<br><small>presentation, no baked data</small></div></div>
+<div class="cols">
+<div class="card"><h3>Why a server, not generated HTML</h3><ul>
+<li>Load <b>one or more runs after launch</b>: pick sweeps/matches, add/remove, re-aggregate live. Generated pages freeze the run set at build time — that coupling is what feels wrong.</li>
+<li>Dozens of runs × 12k ticks is too much to embed per page (36 runs already produced a 10.7 MB page). Server sends aggregates and windowed event/frame slices on demand.</li>
+<li>Same aggregation code serves CLI gate, HTTP API, and UI, so numbers cannot drift.</li>
+<li>Shareable state becomes a URL against the server (<code>?runs=…&amp;tab=match&amp;tick=600</code>), not a regenerated artifact.</li></ul></div>
+<div class="card"><h3>What static still wins</h3><ul>
+<li>Archival snapshot attached to a PR or verdict: freeze one view forever.</li>
+<li>Zero-install viewing of a single match.</li>
+<li>Recommendation: <b>server primary, static export as a snapshot button</b>, not the main path.</li></ul></div></div>
+
+<h2>1 · Inspiration: eight tools, what transfers</h2>
+<div class="grid">
+
+<div class="card"><span class="tag">Video editor</span><h3>DaVinci Resolve / Premiere — timeline, markers, scopes</h3>
+<div class="sketch"><div class="ruler"><div class="play" style="left:46%"></div></div>
+<div class="lane"><em style="left:18%;width:22%"></em><i style="left:12%;background:var(--yel)"></i><i style="left:63%;background:var(--red)"></i></div>
+<div class="lane"><i style="left:30%;background:var(--grn)"></i><i style="left:78%;background:var(--yel)"></i></div>
+<div class="lane"><em style="left:55%;width:16%"></em><i style="left:8%;background:var(--org)"></i></div>
+<div class="wf"><div class="box grow"><b>Marker index</b>frag · skelebot · t=31.2s</div><div class="box grow"><b>Scopes</b>health histogram at playhead</div></div></div>
+<div class="cols"><div class="yes"><h4>Transfers</h4><ul>
+<li><b>Dual timeline</b>: whole-match overview strip + zoomed work area; never lose context while zoomed.</li>
+<li><b>Markers with duration + index</b>: powerup spans are duration markers; marker index = searchable event list that jumps the playhead.</li>
+<li><b>Scopes</b>: small always-on distributions (health/armor at playhead) beside the picture.</li>
+<li>Color vocabulary kept tiny and consistent across every panel.</li></ul></div>
+<div class="no"><h4>Doesn't</h4><ul><li>Clip trimming / editing metaphors — we never modify a match.</li><li>Program monitor primacy: our "picture" is a map, not footage.</li></ul></div></div>
+<p class="src">Sources: <a href="https://www.blackmagicdesign.com/in/media/release/20190408-05">Blackmagic on dual timeline</a> · <a href="https://videomontazher.com/en/edit/markers-notes">Resolve markers &amp; index</a></p></div>
+
+<div class="card"><span class="tag">Trace viewer</span><h3>Perfetto / Chrome DevTools — swimlanes at scale</h3>
+<div class="sketch"><div class="box"><b>search: search slices…</b> <small>frag weapon:railgun bot:skelebot</small></div>
+<div class="lane"><em style="left:5%;width:38%"></em><em style="left:48%;width:30%"></em></div>
+<div class="lane"><em style="left:12%;width:20%"></em><i style="left:70%;background:var(--yel)"></i></div>
+<div class="lane"><em style="left:30%;width:44%"></em></div>
+<div class="wf"><div class="box grow"><b>Area selection</b>drag a window → counts, durations, frags inside</div><div class="box"><b>Pin track</b>pin: skelebot</div></div></div>
+<div class="cols"><div class="yes"><h4>Transfers</h4><ul>
+<li><b>Track tree + pinning + filtering</b>: pin a bot lane to top, fuzzy-find tracks, collapse groups (by lib/team).</li>
+<li><b>Area selection → aggregation</b>: drag a time window, get event counts and stats for exactly that window. Bridges Match and Aggregate.</li>
+<li><b>Search as query</b>: results link back into the timeline; SQL-ish power without SQL syntax.</li>
+<li>WASD zoom/pan, <code>.</code>/<code>,</code> next/prev event on a lane, <code>F</code> fit selection.</li>
+<li>Drag-and-drop files onto the page to load — matches the server load-runs flow.</li></ul></div>
+<div class="no"><h4>Doesn't</h4><ul><li>Nested slice stacks (call trees) — bot lanes are flat.</li><li>Microsecond density assumptions; our events are sparse and human-scale.</li></ul></div></div>
+<p class="src">Source: <a href="https://perfetto.dev/docs/visualization/perfetto-ui">Perfetto UI guide</a></p></div>
+
+<div class="card"><span class="tag">3D / animation</span><h3>Blender — workspaces, graph editor, outliner, N-panel</h3>
+<div class="sketch"><div class="wf"><div class="box" style="width:26%"><b>Outliner</b>▾ runs<br>&nbsp;&nbsp;match-0000<br>&nbsp;&nbsp;match-0001<br>▾ bots</div>
+<div class="box grow"><b>Viewport (map)</b><div class="map" style="height:74px"><div class="room" style="left:8%;top:18%;width:34%;height:58%"></div><div class="room" style="left:48%;top:8%;width:30%;height:74%"></div><span class="dot" style="left:30%;top:44%;background:var(--yel)"></span><span class="dot" style="left:62%;top:30%;background:var(--cyn)"></span></div></div>
+<div class="box" style="width:24%"><b>N-panel</b>selected bot<br>hp 62 · armor 46<br>weapon railgun</div></div>
+<svg class="spark" viewBox="0 0 300 26" preserveAspectRatio="none"><polyline points="0,6 40,6 70,16 110,16 140,24 180,8 230,8 260,18 300,10" fill="none" stroke="#7ee787" stroke-width="2"/></svg></div>
+<div class="cols"><div class="yes"><h4>Transfers</h4><ul>
+<li><b>Workspaces</b>: named layouts per task (Aggregate / Match / Compare) instead of one compromise screen. Cleanest answer to "aggregate view and per-match view."</li>
+<li><b>Graph editor channels</b>: health/damage as curves with a channel list — our sparklines, grown up.</li>
+<li><b>Outliner selection sync</b>: select in list, map, or lane; selection highlights everywhere.</li>
+<li><b>N-panel</b>: contextual properties of the selection, toggleable, never modal.</li>
+<li>Playhead synchronized across every editor; visible ranges independent.</li></ul></div>
+<div class="no"><h4>Doesn't</h4><ul><li>Arbitrary area splitting complexity for end users.</li><li>Modal operators and keyboard-first everything.</li></ul></div></div>
+<p class="src">Source: <a href="https://docs.blender.org/manual/en/4.5/editors/video_sequencer/introduction.html">Blender VSE manual</a></p></div>
+
+<div class="card"><span class="tag">Level editor</span><h3>Radiant / Hammer — top-down blueprint + entity inspector</h3>
+<div class="sketch"><div class="wf"><div class="box grow"><b>XY top view</b><div class="map"><div class="room" style="left:6%;top:12%;width:28%;height:66%"></div><div class="room" style="left:40%;top:30%;width:24%;height:44%"></div><div class="room" style="left:70%;top:10%;width:24%;height:70%"></div><span class="dot" style="left:20%;top:40%;background:var(--red)"></span><span class="dot" style="left:52%;top:52%;background:var(--grn)"></span><span class="dot" style="left:82%;top:34%;background:var(--yel)"></span></div></div>
+<div class="box" style="width:30%"><b>Entity inspector</b>classname item_armor<br>origin …<br><small>VisGroups: [x] items [x] spawns [ ] AAS</small></div></div></div>
+<div class="cols"><div class="yes"><h4>Transfers</h4><ul>
+<li><b>Orthographic top view as blueprint</b>: walls read instantly; bots, trails, heat overlay on top. This is the map answer (see §3).</li>
+<li><b>VisGroups / layer toggles</b>: items, spawns, AAS areas, heat, trails, labels — each toggleable.</li>
+<li><b>Entity inspector</b>: click a bot/item/event, see exact properties.</li>
+<li>Grid + coordinates readout for precise "where" questions.</li></ul></div>
+<div class="no"><h4>Doesn't</h4><ul><li>Brush editing, texture tools, compile loop.</li><li>Four-viewport quad layout; one top view + timeline beats it here.</li></ul></div></div>
+<p class="src">Sources: <a href="https://www.surfacegroup.org/tutorials/getting_started/">Radiant getting started</a> · <a href="https://grasp.study/courses/311777f8-529c-46b6-9957-c3f688eaa863/modules/76f2ee2b-c153-448f-ba8a-fb3284f77647/lessons/b5a2a3bc-db10-477b-bdb2-51299cfb75c0">Hammer interface tour</a></p></div>
+
+<div class="card"><span class="tag">Game editor</span><h3>Unity / Unreal — hierarchy, viewport, inspector, console</h3>
+<div class="sketch"><div class="wf"><div class="box" style="width:24%"><b>Hierarchy</b>▾ match-0000<br>&nbsp;● skelebot<br>&nbsp;● penguin</div>
+<div class="box grow"><b>Scene view</b><div class="map" style="height:82px"><div class="room" style="left:14%;top:16%;width:56%;height:64%"></div><span class="dot" style="left:44%;top:46%;background:var(--yel)"></span></div></div>
+<div class="box" style="width:26%"><b>Inspector</b>Transform<br>Health 62<br>Weapon railgun<br>Goal: item_armor</div></div>
+<div class="box" style="margin-top:6px"><b>Console</b> <small>tick 600 · frag skelebot → beret (railgun)</small></div></div>
+<div class="cols"><div class="yes"><h4>Transfers</h4><ul>
+<li>The canonical three-pane grammar everyone already knows: <b>list left, world center, inspector right, log bottom</b>.</li>
+<li><b>Console as event log</b>: filterable, click a line to jump playhead + select bot.</li>
+<li>Play/pause/step transport in the toolbar, always visible.</li></ul></div>
+<div class="no"><h4>Doesn't</h4><ul><li>Asset/project browsers, build settings.</li><li>Inspector as editor — ours is read-only.</li></ul></div></div>
+<p class="src">Source: <a href="https://learn.unity.com/tutorial/transitioning-from-unreal-to-unity">Unity/Unreal editor equivalence</a></p></div>
+
+<div class="card"><span class="tag">Observability</span><h3>Grafana — panels, annotations, variables</h3>
+<div class="sketch"><div class="wf"><div class="box grow"><b>Frag share</b><span style="font-size:20px;color:var(--txt)">49.8%</span><br><small>95% CI [47.1, 52.5]</small></div>
+<div class="box grow"><b>Deaths / min</b><svg class="spark" viewBox="0 0 160 26" preserveAspectRatio="none"><polyline points="0,20 30,12 60,16 90,6 120,10 160,4" fill="none" stroke="#5aa2ff" stroke-width="2"/></svg></div>
+<div class="box grow"><b>Variables</b>runs: 32 ▾<br>map: aggressor ▾<br>lib: c vs rust</div></div>
+<div class="lane"><i style="left:22%;background:var(--org)"></i><i style="left:57%;background:var(--org)"></i><i style="left:81%;background:var(--grn)"></i></div></div>
+<div class="cols"><div class="yes"><h4>Transfers</h4><ul>
+<li><b>Aggregate tab grammar</b>: stat panels first (frag share + CI), then breakdowns, every panel answering one question.</li>
+<li><b>Annotations</b>: event markers overlaid on metric panels, toggleable per type, hover for detail.</li>
+<li><b>Template variables</b>: run set / map / lib / skill as dashboard-level selectors that re-query the server.</li>
+<li>Panel → drill-down links: click a run row, land in Match view at the right tick.</li></ul></div>
+<div class="no"><h4>Doesn't</h4><ul><li>Alerting, provisioning, datasource plumbing.</li><li>Panel-grid free-for-all; fixed curated layout reads better.</li></ul></div></div>
+<p class="src">Source: <a href="https://grafana.com/docs/grafana/v12.4/visualizations/dashboards/build-dashboards/annotate-visualizations/">Grafana annotations</a></p></div>
+
+<div class="card"><span class="tag">CAD</span><h3>CAD — layers, section views, detail views</h3>
+<div class="sketch"><div class="wf"><div class="box grow"><b>Plan (top) + section slider z</b><div class="map" style="height:86px"><div class="room" style="left:10%;top:14%;width:36%;height:62%"></div><div class="room" style="left:54%;top:26%;width:32%;height:50%"></div></div>
+<small>z slice ──────●────── show only this floor</small></div>
+<div class="box" style="width:28%"><b>Layers</b>show walls<br>show items<br>show AAS areas<br>hide heat<br>show trails</div></div></div>
+<div class="cols"><div class="yes"><h4>Transfers</h4><ul>
+<li><b>Layer panel</b> as the map's control surface; visibility per layer, sensible defaults.</li>
+<li><b>Section view = z-slice slider</b>: multi-floor maps (oa_shouse, oa_ctf2) become readable by slicing at a height, exactly like a CAD section.</li>
+<li><b>Detail view</b>: click-drag a region on the map, get a magnified inset synced to playhead.</li>
+<li>Hatching/line-weight discipline: structure quiet, data loud.</li></ul></div>
+<div class="no"><h4>Doesn't</h4><ul><li>Dimensioning, tolerances, sheet layout.</li><li>Precision drafting interactions.</li></ul></div></div>
+<p class="src">Sources: <a href="https://notch.build/docs/layers">Layers panel patterns</a> · <a href="https://help.schoolcad.com/section-view/">Section views</a></p></div>
+
+<div class="card"><span class="tag">Sports analytics</span><h3>Shot charts &amp; tracking — spatial aggregation</h3>
+<div class="sketch"><div class="map"><div class="room" style="left:8%;top:10%;width:84%;height:80%;background:#1a2b22"></div>
+<span class="dot" style="left:24%;top:34%;background:var(--grn)"></span><span class="dot" style="left:30%;top:52%;background:var(--red)"></span>
+<span class="dot" style="left:58%;top:28%;background:var(--grn)"></span><span class="dot" style="left:66%;top:60%;background:var(--grn)"></span>
+<span class="dot" style="left:78%;top:42%;background:var(--red)"></span></div>
+<div class="wf" style="margin-top:6px"><div class="box grow"><b>Dot map</b>one match: every frag/death</div><div class="box grow"><b>Cell map</b>32 runs: volume × efficiency</div></div></div>
+<div class="cols"><div class="yes"><h4>Transfers</h4><ul>
+<li><b>Scale ladder</b>: dot map for one match, cell/zone map for dozens of runs, heat only for tendency. Our heat map currently does all three jobs badly.</li>
+<li><b>Efficiency, not just volume</b>: frags-minus-deaths per zone vs baseline, the C-vs-Rust spatial question.</li>
+<li>Player-vs-league normalization → bot-vs-field, lib-vs-lib.</li></ul></div>
+<div class="no"><h4>Doesn't</h4><ul><li>Broadcast graphics, win-probability theater.</li><li>3D trajectory arcs as decoration.</li></ul></div></div>
+<p class="src">Source: <a href="https://blog.athloapp.com/blog/heatmap-vs-shot-chart">Heatmap vs shot chart</a></p></div>
+</div>
+
+<h2>2 · Pattern synthesis</h2>
+<table><tr><th>Pattern</th><th>Borrowed from</th><th>Where it lands</th></tr>
+<tr><td>Workspaces / tabs per question</td><td>Blender, Resolve pages</td><td>Aggregate · Match · Compare as top-level views</td></tr>
+<tr><td>Dual timeline (overview + work area)</td><td>Resolve Cut page, Perfetto timeline map</td><td>Match bottom dock</td></tr>
+<tr><td>Swimlane tracks, pin/filter/collapse</td><td>Perfetto</td><td>One lane per bot, grouped by lib</td></tr>
+<tr><td>Markers with duration + searchable index</td><td>Resolve, Grafana annotations</td><td>Powerup spans; event search jumps playhead</td></tr>
+<tr><td>Area selection → instant aggregation</td><td>Perfetto</td><td>Drag window in Match, stats for that window; bridge to Aggregate</td></tr>
+<tr><td>List / world / inspector / log</td><td>Unity, Unreal, Blender outliner+N-panel</td><td>Match layout grammar; selection synced everywhere</td></tr>
+<tr><td>Blueprint top view + layers + z-section</td><td>Radiant/Hammer, CAD</td><td>BSP map panel (below)</td></tr>
+<tr><td>Stat panels + variables + drill-down</td><td>Grafana</td><td>Aggregate tab</td></tr>
+<tr><td>Dot → cell → heat scale ladder</td><td>Sports analytics</td><td>Spatial panels at match vs sweep scale</td></tr>
+<tr><td>Scopes</td><td>Resolve</td><td>Health/armor distribution at playhead, always on</td></tr></table>
+
+<h2>3 · The map: yes, render the BSP top-down</h2>
+<div class="card"><p>We have the BSP in the harness pack, so the map panel can be a real blueprint instead of AAS-area blobs:</p>
+<ul>
+<li><b>Brush silhouettes</b> projected to XY, drawn as filled rooms with wall outlines; z-order shading so upper floors read lighter.</li>
+<li><b>Z-section slider</b> (CAD): slice at a height to isolate one floor on multi-level maps; bots above/below the slice ghost out.</li>
+<li><b>Layers</b>: walls · items/spawns (from entity lump) · AAS areas · heat/cells · trails · labels. Default: walls + items + bots.</li>
+<li><b>Data overlays at the right scale</b>: dot map of frags/deaths for one match; cell map of frag-minus-death per zone across a sweep; heat only as tendency.</li>
+<li>Server renders map geometry once per map (cached SVG/canvas paths); client only draws bots and overlays per tick.</li></ul>
+<p class="note">Caveat: BSP brush projection is a rendering task with real edge cases (curves/patches, overlapping brushes, sky). AAS areas are the cheap fallback we already have. Blueprint walls are worth it: they are what makes pathing readable at a glance.</p></div>
+
+<h2>4 · Three synthesized directions</h2>
+
+<div class="dir"><span class="tag">DIRECTION 1</span><h3>Trace Editor — Perfetto × Resolve</h3>
+<p class="sub">The match is a trace. Lanes and search are the product; the map is a picture-in-picture scope.</p>
+<div class="wf"><div class="box" style="width:19%"><b>Runs</b>[x] sweep-32<br>[x] match-0000<br><small>+ load runs…</small><br><br><b>Tracks</b>pin: skelebot<br>▾ lib c (4)<br>▾ lib rust (4)</div>
+<div class="box grow"><b>search: frag weapon:railgun</b>
+<div class="ruler"><div class="play" style="left:44%"></div></div>
+<div class="lane"><em style="left:10%;width:26%"></em><i style="left:52%;background:var(--yel)"></i></div>
+<div class="lane"><i style="left:24%;background:var(--red)"></i><em style="left:60%;width:18%"></em></div>
+<div class="lane"><i style="left:38%;background:var(--grn)"></i><i style="left:74%;background:var(--yel)"></i></div>
+<div class="lane"><em style="left:16%;width:34%"></em></div>
+<small>overview strip ▁▂▅▃▇▂▁ · area-select → window stats</small></div>
+<div class="box" style="width:22%"><b>Inspector</b>frag @ tick 624<br>skelebot → beret<br>railgun · 412u<br><div class="map" style="height:70px;margin-top:6px"><div class="room" style="left:12%;top:16%;width:62%;height:62%"></div><span class="dot" style="left:44%;top:44%;background:var(--yel)"></span></div></div></div>
+<div class="cols"><div class="yes"><h4>Strengths</h4><ul><li>Best event forensics and search; scales to 16 bots / 12k ticks.</li><li>Area selection unifies match and aggregate thinking.</li></ul></div>
+<div class="no"><h4>Risks</h4><ul><li>Map context is small; spatial questions need a mode switch.</li><li>Can feel like a profiler, not a game tool.</li></ul></div></div></div>
+
+<div class="dir"><span class="tag">DIRECTION 2</span><h3>Level Editor — Radiant × Unity × Blender workspaces</h3>
+<p class="sub">The match is a level being inspected. Blueprint map center stage, timeline as the bottom editor, workspaces per question.</p>
+<div class="wf"><div class="box" style="width:17%"><b>Outliner</b>▾ bots<br>&nbsp;● skelebot<br>&nbsp;● penguin<br>▾ items<br>▾ events</div>
+<div class="box grow"><b>XY top view · aggressor</b><div class="map" style="height:168px"><div class="room" style="left:6%;top:12%;width:30%;height:68%"></div><div class="room" style="left:42%;top:30%;width:24%;height:44%"></div><div class="room" style="left:72%;top:10%;width:22%;height:72%"></div><span class="dot" style="left:20%;top:42%;background:var(--red)"></span><span class="dot" style="left:54%;top:52%;background:var(--grn)"></span><span class="dot" style="left:82%;top:36%;background:var(--yel)"></span></div>
+<small>layers: walls · items · AAS · heat · trails &nbsp;|&nbsp; z-section ───●───</small></div>
+<div class="box" style="width:21%"><b>Inspector / N-panel</b>skelebot (skill 5, lib c)<br>hp 47 · armor 0<br>lightning · score 10<br>goal: item_quad?</div></div>
+<div class="box" style="margin-top:6px"><b>Timeline editor</b><div class="ruler"><div class="play" style="left:50%"></div></div>
+<div class="lane"><i style="left:18%;background:var(--yel)"></i><em style="left:44%;width:20%"></em></div>
+<div class="lane"><i style="left:36%;background:var(--red)"></i><i style="left:68%;background:var(--grn)"></i></div></div>
+<div class="cols"><div class="yes"><h4>Strengths</h4><ul><li>Spatial questions ("where does it get stuck / die / camp") are first-class.</li><li>Familiar editor grammar; BSP blueprint makes pathing legible.</li></ul></div>
+<div class="no"><h4>Risks</h4><ul><li>Timeline is secondary; dense event work is cramped.</li><li>BSP rendering is the biggest build cost.</li></ul></div></div></div>
+
+<div class="dir"><span class="tag">DIRECTION 3</span><h3>Analytics Console — Grafana × sports tracking</h3>
+<p class="sub">The sweep is the product. Aggregate-first dashboard; match view is a drill-down, not a co-equal tab.</p>
+<div class="wf"><div class="box grow"><b>Frag share c vs rust</b><span style="font-size:22px;color:var(--txt)">49.8%</span> CI [47.1, 52.5]<br><small>32 runs · 2,410 frags</small></div>
+<div class="box grow"><b>Zone efficiency</b><div class="map" style="height:78px"><div class="room" style="left:8%;top:12%;width:38%;height:66%;background:#3a2a1d"></div><div class="room" style="left:52%;top:12%;width:38%;height:66%;background:#1d3a2a"></div></div></div>
+<div class="box grow"><b>Variables</b>runs 32 ▾ map aggressor ▾<br>skill pairs matched ▾</div></div>
+<div class="wf" style="margin-top:6px"><div class="box grow"><b>Per-bot distributions</b>score · deaths · first frag · stuck</div>
+<div class="box grow"><b>Outlier runs</b>match-0017 frag share 61% → open match</div></div>
+<div class="cols"><div class="yes"><h4>Strengths</h4><ul><li>Directly serves the equivalence verdict; best first screen for "are we done?"</li><li>Outlier-first workflow: aggregate flags, match explains.</li></ul></div>
+<div class="no"><h4>Risks</h4><ul><li>Weakest for debugging a single bot's behavior.</li><li>Dashboard sprawl if panels aren't curated.</li></ul></div></div></div>
+
+<h2>5 · Recommended information architecture</h2>
+<div class="rec"><p><b>Hybrid: Direction 1's trace core, Direction 2's map, Direction 3's aggregate.</b> One server, three workspaces, shared selection and playhead state.</p>
+<div class="flow">
+<div class="box"><b>Load</b>server scans record dirs; pick sweeps/matches; drag-drop to add</div><div class="arrow">→</div>
+<div class="box"><b>Aggregate workspace</b>Grafana grammar: frag share + CI, distributions, zone efficiency, outlier runs</div><div class="arrow">→</div>
+<div class="box"><b>Match workspace</b>Perfetto lanes + Resolve dock + Radiant blueprint map + inspector</div><div class="arrow">→</div>
+<div class="box"><b>Compare</b>two runs synced by tick, ghost overlay or side-by-side lanes</div></div>
+<ul>
+<li><b>Server</b>: local Python service; endpoints for run list, aggregate query, event search, frame window, map geometry. CLI shares the aggregation module. Static export = snapshot button.</li>
+<li><b>Selection is global</b>: bot, event, tick, and run set mean the same thing in every workspace; drill-down links carry them.</li>
+<li><b>Record v2 shopping list</b> falls out of the UI: fire events, frag attribution/means, pickup identity + expiry, damage dealt. Until then, ghost/inferred labeling stays.</li>
+<li><b>Build order</b>: server + load flow → Aggregate workspace → Match lanes/search → BSP blueprint map → compare polish.</li></ul></div>
+
+<h2>Sources</h2>
+<p class="src">
+<a href="https://www.blackmagicdesign.com/in/media/release/20190408-05">Blackmagic Design, Resolve 16 dual timeline</a> ·
+<a href="https://videomontazher.com/en/edit/markers-notes">Resolve markers and Marker Index</a> ·
+<a href="https://perfetto.dev/docs/visualization/perfetto-ui">Perfetto UI guide</a> ·
+<a href="https://docs.blender.org/manual/en/4.5/editors/video_sequencer/introduction.html">Blender Video Sequencer manual</a> ·
+<a href="https://www.surfacegroup.org/tutorials/getting_started/">GtkRadiant getting started</a> ·
+<a href="https://learn.unity.com/tutorial/transitioning-from-unreal-to-unity">Unity/Unreal editor equivalence</a> ·
+<a href="https://grafana.com/docs/grafana/v12.4/visualizations/dashboards/build-dashboards/annotate-visualizations/">Grafana annotations</a> ·
+<a href="https://notch.build/docs/layers">Layers panel patterns</a> ·
+<a href="https://help.schoolcad.com/section-view/">CAD section views</a> ·
+<a href="https://blog.athloapp.com/blog/heatmap-vs-shot-chart">Heatmap vs shot chart</a></p>
+<p class="src">All sketches are original wireframes drawn for this board; no product screenshots are reproduced.</p>
+</div></body></html>
