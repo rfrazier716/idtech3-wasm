@@ -782,7 +782,10 @@ void CL_Frame(int msec) {
 		static int demo_frames;
 		static int demo_base;
 		if (clc.state == CA_PRIMED && !clc.firstDemoFrameSkipped) {
-			/* first-snapshot leg reads one record */
+			/* first frame skipped (cl_cgame.c:1077), next
+			   primed frame reads one record (1082) */
+			clc.firstDemoFrameSkipped = qtrue;
+		} else if (clc.state == CA_PRIMED) {
 			CL_ReadDemoMessage();
 		} else if (clc.state == CA_ACTIVE) {
 			int target;
