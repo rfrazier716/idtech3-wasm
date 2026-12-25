@@ -95,7 +95,7 @@ void CL_Voip_f_C(void);
 static qboolean rust_client_started;
 
 /* ---- endpoint table: opaque id <-> netadr_t ---- */
-#define MAX_ENDPOINTS 512
+#define MAX_ENDPOINTS 8192
 static netadr_t endpoints[MAX_ENDPOINTS];
 static int num_endpoints;
 
@@ -124,7 +124,13 @@ static uint64_t endpoint_id(netadr_t adr) {
 		}
 	}
 	if (num_endpoints >= MAX_ENDPOINTS) {
-		num_endpoints = 0;
+		/* Table sized past global+other+ping maxima; ring-evict
+		 * oldest rather than resetting every live identity. */
+		static int evict;
+		endpoints[evict] = adr;
+		i = evict;
+		evict = (evict + 1) % MAX_ENDPOINTS;
+		return (uint64_t)(i + 1);
 	}
 	if (adr.type == NA_IP && adr.ip[0] == 127) {
 		/* Deliver through the loopback queue, as the native

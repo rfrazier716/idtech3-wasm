@@ -555,6 +555,9 @@ fn refresh_settings(host: &mut Host) {
     s.timedemo = cvar_i(b"timedemo", 0) != 0;
     s.shownet = cvar_i(b"cl_shownet", 0);
     s.time_nudge = cvar_i(b"cl_timeNudge", 0);
+    s.timescale = cvar_f(b"timescale", 1.0);
+    s.freeze_demo = cvar_i(b"cl_freezeDemo", 0) != 0;
+    s.show_time_delta = cvar_i(b"cl_showTimeDelta", 0) != 0;
     s.yaw_speed = cvar_f(b"cl_yawspeed", 140.0);
     s.pitch_speed = cvar_f(b"cl_pitchspeed", 140.0);
     s.angle_speed_key = cvar_f(b"cl_anglespeedkey", 1.5);
