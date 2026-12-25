@@ -1029,7 +1029,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                 c.host.core.settings.motd_challenge=cvar(b"__challenge");
                 c.host.core.settings.server_name=server.clone();
                 let mut step=match c.host.transport.resolve_family(&server,family,27960){
-                    Ok(facts)=>c.host.connect_to(facts,now),
+                    Ok(facts)=>{ service(101,0,0,&facts.display); c.host.connect_to(facts,now) }
                     Err(_)=>{ c.host.core.state=client::SessionState::Disconnected; console_step(b"Bad server address\n") }
                 };
                 if !prefix.is_empty(){
@@ -1043,7 +1043,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
         2=>{ // disconnect [showMainMenu in text]
             let show=text!=b"0"; c.host.drop_to_menu(show)
         }
-        3=>{ let fresh=cvar_i(b"__challenge_i",0); c.host.core.settings.motd_challenge=cvar(b"__challenge"); c.host.reconnect(now,fresh) }
+        3=>{ let fresh=cvar_i(b"__challenge_i",0); c.host.core.settings.motd_challenge=cvar(b"__challenge"); let name=c.host.core.settings.server_name.clone(); service(101,0,0,&name); c.host.reconnect(now,fresh) }
         4=>c.host.local_servers_scan(),
         5=>{ // globalservers <master> <protocol> [keywords]
             if argv.len()<3 { console_step(b"usage: globalservers <master# 0-5> <protocol> [keywords]\n") }

@@ -103,6 +103,17 @@ static qboolean shim_busy;
 static qboolean ui_fullscreen_cache;
 static qboolean no_game_restart_shim;
 static char download_temp_path[MAX_OSPATH];
+void idt3_rs_md5_hex(const byte*prefix,int prefix_length,const byte*data,int data_length,byte*out);
+/* CL_UpdateGUID (cl_main.c:1347-1370): retained leg for connect
+ * (server-uniq prefix) and disconnect (plain). */
+static void update_guid(const char*prefix){
+ fileHandle_t f;int len;byte key[QKEY_SIZE];char guid[33];
+ len=FS_BaseDir_FOpenFileRead(QKEY_FILE,&f);
+ if(!f||len!=QKEY_SIZE){if(f)FS_FCloseFile(f);Cvar_Set("cl_guid","");return;}
+ len=FS_Read(key,sizeof(key),f);FS_FCloseFile(f);
+ idt3_rs_md5_hex((const byte*)prefix,prefix&&*prefix?(int)strlen(prefix):0,key,len<0?0:len,(byte*)guid);
+ Cvar_Set("cl_guid",guid);
+}
 static void settle(idt3_cl_answer_t *answer);
 static void apply_mirror(const idt3_cl_mirror_t *m);
 static void browser_seed_from_cache(void);
@@ -284,7 +295,7 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
  case 82:memset(&cl.gameState,0,sizeof(cl.gameState));cl.gameState.dataCount=1;break;
  case 81:{int l=(int)strlen(buf);if(a>=0&&a<MAX_CONFIGSTRINGS&&l+1+cl.gameState.dataCount<=MAX_GAMESTATE_CHARS){cl.gameState.stringOffsets[a]=cl.gameState.dataCount;memcpy(cl.gameState.stringData+cl.gameState.dataCount,buf,l+1);cl.gameState.dataCount+=l+1;}break;}
  case 84:{const unsigned char*p=text;int i;if(len>=(int)sizeof(cl.snap.ps)){memcpy(&cl.snap.ps,p,sizeof(cl.snap.ps));p+=sizeof(cl.snap.ps);for(i=0;i<b;i++){memcpy(&cl.parseEntities[(a+i)&(MAX_PARSE_ENTITIES-1)],p,sizeof(entityState_t));p+=sizeof(entityState_t);}}break;}
- case 83:cl.serverTime=b;if(clc.state==CA_PRIMED)clc.state=CA_ACTIVE;CL_CGameRendering_C((stereoFrame_t)a);break;
+ case 83:cl.serverTime=b;CL_CGameRendering_C((stereoFrame_t)a);break;
  case 86:{serverInfo_t*server=NULL;if(a==0&&b>=0&&b<MAX_OTHER_SERVERS)server=&cls.localServers[b];else if(a==1&&b>=0&&b<MAX_GLOBAL_SERVERS)server=&cls.globalServers[b];else if(a==2&&b>=0&&b<MAX_OTHER_SERVERS)server=&cls.favoriteServers[b];
   if(server){memset(server,0,sizeof(*server));NET_StringToAdr(Info_ValueForKey(buf,"addr"),&server->adr,NA_UNSPEC);Q_strncpyz(server->hostName,Info_ValueForKey(buf,"hostname"),sizeof(server->hostName));Q_strncpyz(server->mapName,Info_ValueForKey(buf,"mapname"),sizeof(server->mapName));Q_strncpyz(server->game,Info_ValueForKey(buf,"game"),sizeof(server->game));server->clients=atoi(Info_ValueForKey(buf,"clients"));server->maxClients=atoi(Info_ValueForKey(buf,"sv_maxclients"));server->ping=atoi(Info_ValueForKey(buf,"ping"));server->minPing=atoi(Info_ValueForKey(buf,"minping"));server->maxPing=atoi(Info_ValueForKey(buf,"maxping"));server->gameType=atoi(Info_ValueForKey(buf,"gametype"));server->netType=atoi(Info_ValueForKey(buf,"nettype"));server->punkbuster=atoi(Info_ValueForKey(buf,"punkbuster"));server->g_needpass=atoi(Info_ValueForKey(buf,"g_needpass"));server->g_humanplayers=atoi(Info_ValueForKey(buf,"g_humanplayers"));server->visible=atoi(Info_ValueForKey(buf,"visible"))?qtrue:qfalse;}break;}
  case 88:cl.snap.snapFlags=a;CL_FirstSnapshot_C();break;
@@ -301,6 +312,7 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
   FS_PureServerSetLoadedPaks("","");FS_PureServerSetReferencedPaks("","");
   CL_ClearState();Com_Memset(&clc,0,sizeof(clc));clc.state=CA_DISCONNECTED;
   Cvar_Set("sv_cheats","1");cl_connectedToPureServer=qfalse;
+  update_guid(NULL);
   break;}
  case 92:{ /* ShutdownTail cl_main.c:3783 */
   const char*cmds[]={"cmd","configstrings","clientinfo","snd_restart","vid_restart","disconnect","record","demo","cinematic","stoprecord","connect","reconnect","localservers","globalservers","rcon","ping","serverstatus","showip","fs_openedList","fs_referencedList","model","video","stopvideo",NULL};
@@ -322,6 +334,10 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
  case 96:{char*parts[4];char*p=buf;int i;for(i=0;i<4;i++){parts[i]=p;p=strchr(p,0x1f);if(p)*p++=0;else p=buf+strlen(buf);}FS_PureServerSetLoadedPaks(parts[0],parts[1]);FS_PureServerSetReferencedPaks(parts[2],parts[3]);break;}
  case 97:break; /* InitDownloads handled in settle resume */
  case 100:break; /* NextDownload handled in settle resume */
+ case 101: /* connect GUID leg (cl_main.c:1772-1774) */
+  if(Cvar_VariableIntegerValue("cl_guidServerUniq"))update_guid(buf);
+  else update_guid(NULL);
+  break;
  case 98:Cvar_Set("nextdemo","");break;
  case 99:Com_SetPendingError(a,buf);break;
  default:break;
