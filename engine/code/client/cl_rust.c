@@ -393,6 +393,8 @@ int idt3_c_client_service(int code, int a, int b,
 		break;
 	case 79: break;
 	case 77: /* load level: cgame init retained */
+		clc.checksumFeed = a;
+		clc.clientNum = b;
 		CL_InitCGame();
 		break;
 	default:

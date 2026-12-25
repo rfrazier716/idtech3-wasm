@@ -605,6 +605,10 @@ impl BinderClient {
                     client_num,
                 } => {
                     service(77, *checksum_feed, *client_num, mapname);
+                    // Retained CL_InitCGame loaded the guest and ran
+                    // CG_INIT through the trap entry; domain state
+                    // Loading -> Primed (cl_cgame.c CL_InitCGame).
+                    self.host.core.finish_cgame_init();
                 }
                 _ => {}
             }
