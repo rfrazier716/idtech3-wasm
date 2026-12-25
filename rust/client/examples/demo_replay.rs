@@ -120,12 +120,14 @@ fn main() {
             }
             let _ = before_snap;
         }
-        let tail = core.feed_demo(&[], true, last_seq * 50, &paks);
-        for effect in &tail.effects {
-            if let Effect::Error { reason } = effect {
-                errors.push(String::from_utf8_lossy(reason).into_owned());
-            }
-        }
+        // Capture final state before the EOF feed: demo completion
+        // clears parse state, as CL_DemoCompleted drops to menu.
+        let final_command_seq = core.server_command_sequence;
+        let final_client_num = core.client_num;
+        let final_mapname = String::from_utf8_lossy(&core.mapname).into_owned();
+        let final_snap_time = core.snap.summary.server_time_ms;
+        let final_snap_valid = core.snap.summary.valid;
+        let final_entities = core.snap.entities.len();
         let nonempty_cs = core
             .configstrings
             .iter()
@@ -144,6 +146,12 @@ fn main() {
                 hash = fnv(&word.as_i32().to_le_bytes(), hash);
             }
         }
+        let tail = core.feed_demo(&[], true, last_seq * 50, &paks);
+        for effect in &tail.effects {
+            if let Effect::Error { reason } = effect {
+                errors.push(String::from_utf8_lossy(reason).into_owned());
+            }
+        }
         println!(
             "{name}: messages={messages} seq={}..={last_seq} gamestates={gamestates} \
              snapshots={snapshots} invalid_deltas={invalid_deltas} \
@@ -152,12 +160,12 @@ fn main() {
              final_snap_time={} final_snap_valid={} final_entities={} \
              state_hash={hash:016x} errors={errors:?}",
             first_seq.unwrap_or(0),
-            core.server_command_sequence,
-            core.client_num,
-            String::from_utf8_lossy(&core.mapname),
-            core.snap.summary.server_time_ms,
-            core.snap.summary.valid,
-            core.snap.entities.len(),
+            final_command_seq,
+            final_client_num,
+            final_mapname,
+            final_snap_time,
+            final_snap_valid,
+            final_entities,
         );
         total_messages += messages;
         total_snapshots += snapshots;
