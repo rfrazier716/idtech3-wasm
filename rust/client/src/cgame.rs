@@ -213,6 +213,7 @@ impl ClientCore {
         }
         if !self.snap.summary.valid {
             effects.push(Effect::Error {
+                code: 1,
                 reason: b"CL_SetCGameTime: !cl.snap.valid".to_vec(),
             });
             return Self::done(effects);
@@ -237,6 +238,7 @@ impl ClientCore {
         let mut effects = Vec::new();
         if cmd_number > self.cmd_number {
             effects.push(Effect::Error {
+                code: 1,
                 reason: format!("CL_GetUserCmd: {cmd_number} >= {}", self.cmd_number).into_bytes(),
             });
             return (None, Self::done(effects));
@@ -256,6 +258,7 @@ impl ClientCore {
         let mut effects = Vec::new();
         if num >= self.parse_entities_num {
             effects.push(Effect::Error {
+                code: 1,
                 reason: format!(
                     "CL_GetParseEntityState: {num} >= {}",
                     self.parse_entities_num
@@ -383,6 +386,7 @@ impl ClientCore {
         if self.cgame.screen_recursive > 2 {
             self.cgame.screen_recursive = 0;
             effects.push(Effect::Error {
+                code: 1,
                 reason: b"SCR_UpdateScreen: recursively called".to_vec(),
             });
             return (Vec::new(), Self::done(effects));
@@ -448,7 +452,7 @@ mod tests {
         core.snap.summary.valid = false;
         let e = core.set_cgame_time(9_950);
         assert!(e.effects.iter().any(|x| matches!(x,
-            Effect::Error { reason } if reason == b"CL_SetCGameTime: !cl.snap.valid")));
+            Effect::Error { code: 1, reason } if reason == b"CL_SetCGameTime: !cl.snap.valid")));
     }
 
     #[test]
@@ -458,7 +462,7 @@ mod tests {
         let (cmd, e) = core.get_usercmd(101);
         assert!(cmd.is_none());
         assert!(e.effects.iter().any(|x| matches!(x,
-            Effect::Error { reason } if reason == b"CL_GetUserCmd: 101 >= 100")));
+            Effect::Error { code: 1, reason } if reason == b"CL_GetUserCmd: 101 >= 100")));
         assert!(core.get_usercmd(36).0.is_none());
         assert!(core.get_usercmd(100).0.is_some());
         core.parse_entities_num = 10;
@@ -466,7 +470,7 @@ mod tests {
         assert!(core.get_parse_entity(9).0.is_some());
         let (_, e) = core.get_parse_entity(10);
         assert!(e.effects.iter().any(|x| matches!(x,
-            Effect::Error { reason } if reason == b"CL_GetParseEntityState: 10 >= 10")));
+            Effect::Error { code: 1, reason } if reason == b"CL_GetParseEntityState: 10 >= 10")));
     }
 
     #[test]
@@ -518,7 +522,7 @@ mod tests {
         core.cgame.screen_recursive = 2;
         let (_, e) = core.update_screen(&facts);
         assert!(e.effects.iter().any(|x| matches!(x,
-            Effect::Error { reason } if reason == b"SCR_UpdateScreen: recursively called")));
+            Effect::Error { code: 1, reason } if reason == b"SCR_UpdateScreen: recursively called")));
     }
 
     #[test]

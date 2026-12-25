@@ -84,7 +84,7 @@ fn tokenize(s: &[u8]) -> Vec<Vec<u8>> {
 
 impl ClientCore {
     fn error(effects: &mut Vec<Effect>, reason: Vec<u8>) {
-        effects.push(Effect::Error { reason });
+        effects.push(Effect::Error { code: 1, reason });
     }
     pub(crate) fn clear_parse_state(&mut self) {
         // CL_ClearState (cl_main.c:1333) memsets all of cl before
@@ -359,6 +359,14 @@ impl ClientCore {
             return;
         }
         self.cheat_server = atoi(&info_value(&self.systeminfo, b"sv_cheats")) != 0;
+        effects.push(Effect::Lifecycle {
+            call: LifecycleCall::InstallPurePaks {
+                loaded_sums: info_value(&self.systeminfo, b"sv_paks"),
+                loaded_names: info_value(&self.systeminfo, b"sv_pakNames"),
+                referenced_sums: info_value(&self.systeminfo, b"sv_referencedPaks"),
+                referenced_names: info_value(&self.systeminfo, b"sv_referencedPakNames"),
+            },
+        });
         self.pure_server = atoi(&info_value(&self.systeminfo, b"sv_pure")) != 0;
         // fs_game handling + disallowed-cvar warnings: cvar store is
         // 8.1, domain records the observable warning/fs_game value.
@@ -462,7 +470,13 @@ impl ClientCore {
             checksum_feed: self.checksum_feed,
             conditional: true,
         });
-        self.init_downloads(paks, effects);
+        if self.defer_download_init {
+            effects.push(Effect::Lifecycle {
+                call: LifecycleCall::InitDownloads,
+            });
+        } else {
+            self.init_downloads(paks, effects);
+        }
         true
     }
 
@@ -669,6 +683,45 @@ impl ClientCore {
     }
 
     // ---- downloads ----
+    pub fn init_downloads_now(&mut self, paks: &PakFacts) -> Effects {
+        let mut e = Vec::new();
+        self.init_downloads(paks, &mut e);
+        Self::done(e)
+    }
+    pub fn next_download_now(&mut self, paks: &PakFacts) -> Effects {
+        let mut e = Vec::new();
+        self.next_download(paks, &mut e);
+        Self::done(e)
+    }
+    pub fn download_create_failed(&mut self, paks: &PakFacts) -> Effects {
+        let mut effects = Vec::new();
+        // Remove nextdl queued before host create result was known.
+        if let Some(pos) = self
+            .reliable_out
+            .iter()
+            .rposition(|(_, t)| t.starts_with(b"nextdl "))
+        {
+            self.reliable_out.remove(pos);
+        }
+        let mut line = b"Could not create ".to_vec();
+        line.extend_from_slice(&self.download_temp_name);
+        line.push(b'\n');
+        Self::console(&mut effects, line, false);
+        effects.extend(self.add_reliable_command(b"stopdl", false).effects);
+        let mut facts = paks.clone();
+        facts.download_checksum_ok = false;
+        self.next_download(&facts, &mut effects);
+        Self::done(effects)
+    }
+    pub fn demo_create_failed(&mut self) -> Effects {
+        self.demo_recording = false;
+        self.sp_demo_recording = false;
+        self.demo = DemoState::None;
+        Self::done(alloc::vec![Effect::Console {
+            line: b"ERROR: couldn't open.\n".to_vec(),
+            developer: false
+        }])
+    }
     fn init_downloads(&mut self, paks: &PakFacts, effects: &mut Vec<Effect>) {
         if self.settings.allow_download & 1 == 0 {
             if !paks.missing_files.is_empty() {
@@ -1182,6 +1235,36 @@ impl ClientCore {
         self.timedemo.base_time_ms + self.timedemo.frames * 50
     }
 
+    pub fn next_demo(&mut self) -> Effects {
+        let mut effects = Vec::new();
+        if self.settings.next_demo.is_empty() {
+            return Self::done(effects);
+        }
+        let next = core::mem::take(&mut self.settings.next_demo);
+        let mut line = b"CL_NextDemo: ".to_vec();
+        line.extend_from_slice(&next);
+        line.push(b'\n');
+        Self::console(&mut effects, line, true);
+        effects.push(Effect::Lifecycle {
+            call: LifecycleCall::ClearNextDemo,
+        });
+        effects.push(Effect::Lifecycle {
+            call: LifecycleCall::RunCommand {
+                command: next,
+                execute_now: true,
+            },
+        });
+        Self::done(effects)
+    }
+    pub fn start_demo_loop(&mut self) -> Effects {
+        self.input.catcher = 0;
+        Self::done(alloc::vec![Effect::Lifecycle {
+            call: LifecycleCall::RunCommand {
+                command: b"d1".to_vec(),
+                execute_now: false
+            }
+        }])
+    }
     pub fn demo_completed(&mut self, now_ms: i32) -> Effects {
         let mut effects = Vec::new();
         if self.settings.timedemo {
@@ -1243,14 +1326,11 @@ impl ClientCore {
         }
         self.demo_playing = false;
         self.demo = DemoState::None;
-        effects.extend(self.disconnect(b"demo").effects);
-        if !self.settings.next_demo.is_empty() {
-            let next = core::mem::take(&mut self.settings.next_demo);
-            effects.push(Effect::Console {
-                line: next,
-                developer: true,
-            });
-        }
+        // CL_DemoCompleted (cl_main.c:877): CL_Disconnect(qtrue),
+        // then CL_NextDemo (1188): developer print, clear cvar,
+        // add text and execute immediately.
+        effects.extend(self.drop_to_menu(true).effects);
+        effects.extend(self.next_demo().effects);
         Self::done(effects)
     }
 }
@@ -1368,7 +1448,7 @@ mod tests {
         e.effects
             .iter()
             .filter_map(|x| match x {
-                Effect::Error { reason } => Some(reason.clone()),
+                Effect::Error { code: 1, reason } => Some(reason.clone()),
                 _ => None,
             })
             .collect()

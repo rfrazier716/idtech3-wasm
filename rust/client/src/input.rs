@@ -492,6 +492,7 @@ impl ClientCore {
         let mut effects = Vec::new();
         if !(0..16).contains(&axis) {
             effects.push(Effect::Error {
+                code: 1,
                 reason: format!("CL_JoystickEvent: bad axis {axis}").into_bytes(),
             });
             return Self::done(effects);
@@ -848,6 +849,7 @@ impl ClientCore {
         let mut effects = Vec::new();
         if self.snap.summary.server_time_ms < self.prediction.old_frame_server_time_ms {
             effects.push(Effect::Error {
+                code: 1,
                 reason: b"cl.snap.serverTime < cl.oldFrameServerTime".to_vec(),
             });
             return Self::done(effects);
@@ -1144,7 +1146,7 @@ mod tests {
         }
         let e = core.add_reliable_command(b"y", false);
         assert!(
-            matches!(&e.effects[0], Effect::Error { reason } if reason == b"Client command overflow")
+            matches!(&e.effects[0], Effect::Error { code: 1, reason } if reason == b"Client command overflow")
         );
         // disconnect still allowed one extra.
         let e = core.add_reliable_command(b"disconnect", true);

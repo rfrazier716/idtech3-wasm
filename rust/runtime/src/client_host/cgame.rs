@@ -484,6 +484,8 @@ pub struct Dispatch<'a, S: RetainedServices> {
     /// Screen calls after the nested cgame draw (CG_UPDATESCREEN).
     pub pending_screen: Vec<ScreenCall>,
     pub pending_trap: Option<Trap>,
+    pub actions: &'a mut Vec<super::HostAction>,
+    pub defer: bool,
 }
 
 impl<S: RetainedServices> Dispatch<'_, S> {
@@ -501,6 +503,18 @@ impl<S: RetainedServices> Dispatch<'_, S> {
     fn perform_screen(&mut self, calls: &[ScreenCall]) {
         for call in calls {
             self.transcript.push(CgameEvent::Screen(*call));
+            if self.defer {
+                if let ScreenCall::CgameDrawActiveFrame(stereo) = *call {
+                    self.actions.push(super::HostAction::DrawCgame {
+                        stereo,
+                        server_time_ms: self.core.server_time_ms,
+                    });
+                } else {
+                    self.actions
+                        .push(super::HostAction::Screen(*call, self.frame));
+                }
+                continue;
+            }
             if *call == ScreenCall::UiIsFullscreen {
                 self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
             }
@@ -513,6 +527,10 @@ impl<S: RetainedServices> Dispatch<'_, S> {
     fn update_screen(&mut self) -> Option<CgameCall> {
         let (calls, effects) = self.core.update_screen(&self.screen_facts);
         self.effects.extend(effects.effects);
+        if self.defer {
+            self.perform_screen(&calls);
+            return None;
+        }
         let draw = calls
             .iter()
             .position(|c| matches!(c, ScreenCall::CgameDrawActiveFrame(_)));
@@ -604,6 +622,7 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                     command: text(guest, 1),
                     redirect: client::RedirectTarget::None,
                     capture: false,
+                    execute_now: false,
                 });
                 self.answer(trap, 0)
             }
@@ -665,8 +684,15 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                             for cmd in &mut self.core.cmds {
                                 *cmd = Default::default();
                             }
-                            self.services
-                                .screen_call(ScreenCall::ConsoleDraw, self.frame);
+                            if self.defer {
+                                self.actions.push(super::HostAction::Screen(
+                                    ScreenCall::ConsoleDraw,
+                                    self.frame,
+                                ));
+                            } else {
+                                self.services
+                                    .screen_call(ScreenCall::ConsoleDraw, self.frame);
+                            }
                         }
                         if cmd.starts_with(b"clientLevelShot") && self.core.settings.local_server {
                             self.requests.push(Request::RunCommand {
@@ -674,6 +700,7 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                                     .to_vec(),
                                 redirect: client::RedirectTarget::None,
                                 capture: false,
+                                execute_now: false,
                             });
                         }
                         self.core.set_command_argv(tokenize(&cmd));
@@ -706,7 +733,9 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                     .core
                     .set_key_catcher(catcher, self.core.realtime_ms as u32);
                 self.effects.extend(effects.effects);
-                let _ = self.services.cgame_trap(trap, guest);
+                if !self.defer {
+                    let _ = self.services.cgame_trap(trap, guest);
+                }
                 self.answer(trap, 0)
             }
             71 => {
@@ -890,6 +919,7 @@ where
     fn call_cgame(&mut self, call: CgameCall) -> Result<(i32, Vec<Effect>), Fault> {
         let mut effects = Vec::new();
         let mut requests = Vec::new();
+        let mut actions = Vec::new();
         let frame = FrameArgs {
             now_ms: self.core.realtime_ms,
             server_time_ms: self.core.server_time_ms,
@@ -907,10 +937,13 @@ where
                 screen_facts: self.screen_facts,
                 pending_screen: Vec::new(),
                 pending_trap: None,
+                actions: &mut actions,
+                defer: self.defer_host_actions,
             };
             self.cgame.call(&mut sink, call)
         };
         self.requests.extend(requests);
+        self.pending_actions.extend(actions);
         result.map(|value| (value, effects))
     }
 
@@ -923,9 +956,18 @@ where
         &mut self,
         trap: &Trap,
         guest: &mut dyn GuestAccess,
-    ) -> Result<(CgameTrapStep, Vec<Effect>, Vec<Request>), Fault> {
+    ) -> Result<
+        (
+            CgameTrapStep,
+            Vec<Effect>,
+            Vec<Request>,
+            Vec<super::HostAction>,
+        ),
+        Fault,
+    > {
         let mut effects = Vec::new();
         let mut requests = Vec::new();
+        let mut actions = Vec::new();
         let frame = FrameArgs {
             now_ms: self.core.realtime_ms,
             server_time_ms: self.core.server_time_ms,
@@ -942,6 +984,8 @@ where
             screen_facts: self.screen_facts,
             pending_screen: Vec::new(),
             pending_trap: None,
+            actions: &mut actions,
+            defer: self.defer_host_actions,
         };
         let step = sink.dispatch(trap, guest)?;
         // Pending screen/trap state for a nested step rides the
@@ -952,7 +996,7 @@ where
             self.pending_screen
                 .push((sink.pending_screen, sink.pending_trap));
         }
-        Ok((step, effects, requests))
+        Ok((step, effects, requests, actions))
     }
 
     pub fn nested_external_trap(
@@ -960,9 +1004,18 @@ where
         call: CgameCall,
         answer: Result<i32, Fault>,
         guest: &mut dyn GuestAccess,
-    ) -> Result<(CgameTrapStep, Vec<Effect>, Vec<Request>), Fault> {
+    ) -> Result<
+        (
+            CgameTrapStep,
+            Vec<Effect>,
+            Vec<Request>,
+            Vec<super::HostAction>,
+        ),
+        Fault,
+    > {
         let mut effects = Vec::new();
         let mut requests = Vec::new();
+        let mut actions = Vec::new();
         let frame = FrameArgs {
             now_ms: self.core.realtime_ms,
             server_time_ms: self.core.server_time_ms,
@@ -980,19 +1033,23 @@ where
             screen_facts: self.screen_facts,
             pending_screen,
             pending_trap,
+            actions: &mut actions,
+            defer: self.defer_host_actions,
         };
         let step = sink.nested_done(call, answer, guest)?;
-        Ok((step, effects, requests))
+        Ok((step, effects, requests, actions))
     }
 
     fn host_step(&mut self, effects: Vec<Effect>) -> super::HostStep {
         let requests = core::mem::take(&mut self.requests);
+        let actions = core::mem::take(&mut self.pending_actions);
         super::HostStep {
             effects: Effects {
                 effects,
                 step: Some(Step::Done),
             },
             requests,
+            actions,
         }
     }
 
@@ -1096,13 +1153,31 @@ where
         // perform calls in order, entering the guest at the draw.
         // C queries UI fullscreen before the state switch
         // (cl_scrn.c SCR_DrawScreenField); decide with fresh fact.
-        if self.screen_facts.ui_present {
+        if self.screen_facts.ui_present && !self.defer_host_actions {
             self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
         }
         let (calls, screen_effects) = self.core.update_screen(&self.screen_facts);
         effects.extend(screen_effects.effects);
         for call in calls {
             self.cgame_transcript.push(CgameEvent::Screen(call));
+            if self.defer_host_actions {
+                if let ScreenCall::CgameDrawActiveFrame(stereo) = call {
+                    self.pending_actions.push(super::HostAction::DrawCgame {
+                        stereo,
+                        server_time_ms: self.core.server_time_ms,
+                    });
+                } else {
+                    self.pending_actions.push(super::HostAction::Screen(
+                        call,
+                        FrameArgs {
+                            now_ms: self.core.realtime_ms,
+                            server_time_ms: self.core.server_time_ms,
+                            ..FrameArgs::default()
+                        },
+                    ));
+                }
+                continue;
+            }
             match call {
                 ScreenCall::CgameDrawActiveFrame(stereo) => {
                     let (_, draw_effects) = self.call_cgame(CgameCall::DrawActiveFrame {

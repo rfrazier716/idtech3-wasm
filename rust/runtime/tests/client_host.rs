@@ -658,15 +658,17 @@ fn m6_5_listen_remote_demo_menu_map_restart() {
     let fx = host.vid_restart(false, &PakFacts::default());
     assert!(
         fx.requests
-            .iter()
-            .any(|r| matches!(r, runtime::client_host::Request::LoadMap { .. }))
+            .contains(&runtime::client_host::Request::RestartRenderer)
     );
     host.snd_restart(true, &PakFacts::default());
     let fx = host.error_drop(b"boom");
     assert!(fx.effects.effects.iter().any(|e| matches!(
         e,
-        client::Effect::Error { reason } if reason == b"boom"
+        client::Effect::Error { code: 1, reason } if reason == b"boom"
     )));
+    // Com_Error host leg disconnects; domain error alone does not
+    // duplicate that leg. Explicit drop reaches menu state.
+    host.drop_to_menu(true);
     assert_eq!(host.core.state, SessionState::Disconnected);
     // Demo + cinematic send gate.
     host.core.demo_playing = true;

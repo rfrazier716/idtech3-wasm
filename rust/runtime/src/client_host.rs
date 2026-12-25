@@ -48,6 +48,7 @@ pub enum Request {
         command: Vec<u8>,
         redirect: RedirectTarget,
         capture: bool,
+        execute_now: bool,
     },
     /// Start/stop a local server. Frame order: M6.5.
     LocalServer { start: bool, mapname: Vec<u8> },
@@ -69,10 +70,24 @@ pub enum Resume {
 /// One host step: ordered domain effects, raising requests in order,
 /// and the outcome. Nothing reaches the product through a side
 /// channel.
+/// Ordered host action for deferred product performance. Binder
+/// settle performs these with no Rust frame live; crates-native
+/// hosts leave deferral off and services/transport run inline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostAction {
+    Effect(Effect),
+    Request(Request),
+    Screen(client::ScreenCall, FrameArgs),
+    DrawCgame {
+        stereo: client::StereoFrame,
+        server_time_ms: i32,
+    },
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostStep {
     pub effects: Effects,
     pub requests: Vec<Request>,
+    pub actions: Vec<HostAction>,
 }
 
 impl From<Effects> for HostStep {
@@ -80,6 +95,7 @@ impl From<Effects> for HostStep {
         Self {
             effects,
             requests: Vec::new(),
+            actions: Vec::new(),
         }
     }
 }
@@ -152,11 +168,17 @@ pub const EXPECTED_FLIP_CROSSINGS: &[(&str, &str)] = &[
     ("idt3_rs_client_init", "Phase 9 binder deletion"),
     ("idt3_rs_client_frame", "Phase 9 binder deletion"),
     ("idt3_rs_client_packet", "Phase 9 binder deletion"),
-    ("idt3_rs_client_command", "8.1 cvars/commands/console/UI/cinematics"),
+    (
+        "idt3_rs_client_command",
+        "8.1 cvars/commands/console/UI/cinematics",
+    ),
     ("idt3_rs_client_input_event", "Phase 9 platform input"),
     ("idt3_rs_client_request_resume", "Phase 9 binder deletion"),
     ("idt3_rs_client_cgame_trap", "Phase 9 binder deletion"),
-    ("idt3_c_client_service", "8.1/8.3/8.4/Phase 9 by service code"),
+    (
+        "idt3_c_client_service",
+        "8.1/8.3/8.4/Phase 9 by service code",
+    ),
     ("idt3_c_client_send", "Phase 9 binder deletion"),
     ("idt3_c_client_send_dest", "Phase 9 binder deletion"),
     ("idt3_c_client_resolve", "Phase 9 binder deletion"),
@@ -167,7 +189,10 @@ pub const EXPECTED_FLIP_CROSSINGS: &[(&str, &str)] = &[
     ("idt3_c_client_cgame_call", "Phase 9 binder deletion"),
     ("idt3_c_client_cgame_loaded", "Phase 9 binder deletion"),
     ("idt3_c_client_cgame_data", "Phase 9 binder deletion"),
-    ("idt3_c_client_cvar", "8.1 cvars/commands/console/UI/cinematics"),
+    (
+        "idt3_c_client_cvar",
+        "8.1 cvars/commands/console/UI/cinematics",
+    ),
     ("idt3_c_client_pak_text", "Phase 9 binder deletion"),
     ("idt3_c_client_now_ms", "Phase 9 binder deletion"),
 ];
@@ -193,6 +218,8 @@ pub struct ClientHost<T, G, S, I> {
     pub pending_screen: Vec<(Vec<client::ScreenCall>, Option<crate::server_host::Trap>)>,
     /// Last host pak facts, for cp after cgame init.
     pub last_paks: Option<PakFacts>,
+    pub defer_host_actions: bool,
+    pub pending_actions: Vec<HostAction>,
 }
 
 impl<T, G, S, I> ClientHost<T, G, S, I>
@@ -216,10 +243,71 @@ where
             fragment_pieces: alloc::vec![0u8; 16384],
             pending_screen: Vec::new(),
             last_paks: None,
+            defer_host_actions: false,
+            pending_actions: Vec::new(),
         }
     }
 
     fn perform(&mut self, effects: Effects) -> HostStep {
+        if self.defer_host_actions {
+            let mut actions = Vec::new();
+            let mut after_load = false;
+            for effect in &effects.effects {
+                if matches!(effect, Effect::LoadLevel { .. }) {
+                    after_load = true;
+                    actions.push(HostAction::Effect(effect.clone()));
+                    continue;
+                }
+                if after_load && matches!(effect, Effect::Send { .. }) {
+                    continue;
+                }
+                if let Effect::Lifecycle { call } = effect {
+                    self.lifecycle_transcript.push(call.clone());
+                    match call {
+                        LifecycleCall::LoadMap { mapname } => {
+                            actions.push(HostAction::Request(Request::LoadMap {
+                                mapname: mapname.clone(),
+                            }))
+                        }
+                        LifecycleCall::LocalServerStart { mapname } => {
+                            actions.push(HostAction::Request(Request::LocalServer {
+                                start: true,
+                                mapname: mapname.clone(),
+                            }))
+                        }
+                        LifecycleCall::LocalServerStop { .. } => {
+                            actions.push(HostAction::Request(Request::LocalServer {
+                                start: false,
+                                mapname: Vec::new(),
+                            }))
+                        }
+                        LifecycleCall::RestartRenderer => {
+                            actions.push(HostAction::Request(Request::RestartRenderer))
+                        }
+                        LifecycleCall::RestartSound => {
+                            actions.push(HostAction::Request(Request::RestartSound))
+                        }
+                        LifecycleCall::RunCommand {
+                            command,
+                            execute_now,
+                        } => actions.push(HostAction::Request(Request::RunCommand {
+                            command: command.clone(),
+                            redirect: RedirectTarget::None,
+                            capture: false,
+                            execute_now: *execute_now,
+                        })),
+                        _ => actions.push(HostAction::Effect(effect.clone())),
+                    }
+                } else {
+                    actions.push(HostAction::Effect(effect.clone()));
+                }
+            }
+            return HostStep {
+                effects,
+                requests: Vec::new(),
+                actions,
+            };
+        }
         let mut requests = Vec::new();
         // C order CL_DownloadsComplete (cl_main.c:2154-2165):
         // InitCGame, then cp, then three writes. Sends after a
@@ -246,8 +334,21 @@ where
                         start: false,
                         mapname: Vec::new(),
                     }),
-                    LifecycleCall::RestartRenderer => requests.push(Request::RestartRenderer),
-                    LifecycleCall::RestartSound => requests.push(Request::RestartSound),
+                    LifecycleCall::RestartRenderer | LifecycleCall::VidRestartPrimitive => {
+                        requests.push(Request::RestartRenderer)
+                    }
+                    LifecycleCall::RestartSound | LifecycleCall::SndShutdownPrimitive => {
+                        requests.push(Request::RestartSound)
+                    }
+                    LifecycleCall::RunCommand {
+                        command,
+                        execute_now,
+                    } => requests.push(Request::RunCommand {
+                        command: command.clone(),
+                        redirect: RedirectTarget::None,
+                        capture: false,
+                        execute_now: *execute_now,
+                    }),
                     _ => {}
                 }
                 self.services.lifecycle_call(
@@ -268,7 +369,11 @@ where
                 let _ = self.transport.send(*to, bytes);
             }
         }
-        HostStep { effects, requests }
+        HostStep {
+            effects,
+            requests,
+            actions: Vec::new(),
+        }
     }
 
     /// Host resolution boundary: authorize/MOTD names resolve
@@ -419,6 +524,7 @@ where
                 self.core.last_pak_judgment = Some(judgment);
                 if judgment != PakJudgment::Ok {
                     effects.effects.push(Effect::Error {
+                        code: 0,
                         reason: alloc::format!("pure pak facts refused: {judgment:?}").into_bytes(),
                     });
                     effects
@@ -550,12 +656,20 @@ where
     /// Drain transport intake (browser peer / UDP / in-memory alike).
     pub fn poll_transport(&mut self, now_ms: i32, paks: &PakFacts) -> HostStep {
         let mut all = Effects::default();
+        let mut actions = Vec::new();
+        let mut requests = Vec::new();
         while let Ok(Some(inbound)) = self.transport.recv() {
             let step = self.packet(inbound, now_ms, paks);
             all.effects.extend(step.effects.effects);
+            actions.extend(step.actions);
+            requests.extend(step.requests);
         }
         all.step = Some(Step::Done);
-        all.into()
+        HostStep {
+            effects: all,
+            requests,
+            actions,
+        }
     }
 
     /// Resume after the shim performs a raising request.
@@ -572,7 +686,7 @@ where
             }
             .into(),
             Resume::Failed { reason } => Effects {
-                effects: alloc::vec![client::Effect::Error { reason }],
+                effects: alloc::vec![client::Effect::Error { code: 1, reason }],
                 step: Some(Step::Done),
             }
             .into(),
@@ -689,6 +803,7 @@ where
         let tail = self.frame_tail()?;
         step.effects.effects.extend(tail.effects.effects);
         step.requests.extend(tail.requests);
+        step.actions.extend(tail.actions);
         step.effects.step = Some(Step::Done);
         Ok(step)
     }
@@ -705,23 +820,28 @@ where
     ) -> Result<HostStep, crate::output::Fault> {
         let mut all = Effects::default();
         let mut requests = Vec::new();
-        let merge = |step: HostStep, all: &mut Effects, requests: &mut Vec<Request>| {
+        let mut actions = Vec::new();
+        let merge = |step: HostStep,
+                     all: &mut Effects,
+                     requests: &mut Vec<Request>,
+                     actions: &mut Vec<HostAction>| {
             all.effects.extend(step.effects.effects);
             requests.extend(step.requests);
+            actions.extend(step.actions);
         };
         if !self.core.lifecycle.running {
             return Ok(HostStep::default());
         }
         self.input.poll(&mut self.core);
         let step = self.poll_transport(self.core.realtime_ms, paks);
-        merge(step, &mut all, &mut requests);
+        merge(step, &mut all, &mut requests, &mut actions);
         if self.core.lifecycle.local_server_running {
             let effects = server_frame(msec);
             let step = self.perform(effects);
-            merge(step, &mut all, &mut requests);
+            merge(step, &mut all, &mut requests, &mut actions);
         }
         let step = self.poll_transport(self.core.realtime_ms, paks);
-        merge(step, &mut all, &mut requests);
+        merge(step, &mut all, &mut requests, &mut actions);
         // CL_Frame (cl_main.c:2981): menu/AVI head, auto-record,
         // then cls.realtime += cls.frametime; every leg below reads
         // the accumulated realtime.
@@ -730,28 +850,29 @@ where
                 effects: alloc::vec![Effect::Lifecycle { call }],
                 step: Some(Step::Done),
             });
-            merge(step, &mut all, &mut requests);
+            merge(step, &mut all, &mut requests, &mut actions);
         }
         let effects = self.core.frame_auto_record(paks);
         let step = self.perform(effects);
-        merge(step, &mut all, &mut requests);
+        merge(step, &mut all, &mut requests, &mut actions);
         let now_ms = self.core.advance_frame_time(msec);
         let effects = self.core.check_timeout(now_ms);
         let step = self.perform(effects);
-        merge(step, &mut all, &mut requests);
+        merge(step, &mut all, &mut requests, &mut actions);
         let effects = self.core.send_cmd(now_ms);
         let step = self.perform(effects);
-        merge(step, &mut all, &mut requests);
+        merge(step, &mut all, &mut requests, &mut actions);
         let effects = self.core.check_for_resend(now_ms);
         let step = self.perform(effects);
-        merge(step, &mut all, &mut requests);
+        merge(step, &mut all, &mut requests, &mut actions);
         let effects = self.core.set_cgame_time(now_ms);
         let step = self.perform(effects);
-        merge(step, &mut all, &mut requests);
+        merge(step, &mut all, &mut requests, &mut actions);
         all.step = Some(Step::Done);
         Ok(HostStep {
             effects: all,
             requests,
+            actions,
         })
     }
 
@@ -759,28 +880,34 @@ where
     pub fn frame_tail(&mut self) -> Result<HostStep, crate::output::Fault> {
         let mut all = Effects::default();
         let mut requests = Vec::new();
-        let merge = |step: HostStep, all: &mut Effects, requests: &mut Vec<Request>| {
+        let mut actions = Vec::new();
+        let merge = |step: HostStep,
+                     all: &mut Effects,
+                     requests: &mut Vec<Request>,
+                     actions: &mut Vec<HostAction>| {
             all.effects.extend(step.effects.effects);
             requests.extend(step.requests);
+            actions.extend(step.actions);
         };
         if !self.core.lifecycle.running {
             return Ok(HostStep::default());
         }
         // Screen through cgame host, then audio/voice/cinematic/console.
         let step = self.update_screen()?;
-        merge(step, &mut all, &mut requests);
+        merge(step, &mut all, &mut requests, &mut actions);
         for call in self.core.frame_tail_calls().into_iter().skip(1) {
             let step = self.perform(Effects {
                 effects: alloc::vec![Effect::Lifecycle { call }],
                 step: Some(Step::Done),
             });
-            merge(step, &mut all, &mut requests);
+            merge(step, &mut all, &mut requests, &mut actions);
         }
         self.core.lifecycle.frame_count += 1;
         all.step = Some(Step::Done);
         Ok(HostStep {
             effects: all,
             requests,
+            actions,
         })
     }
 
@@ -808,6 +935,63 @@ where
             .send(netcode::transport::Destination::Endpoint(dst), bytes)
     }
 
+    pub fn ping_facts(&mut self, facts: EndpointFacts, now_ms: i32) -> HostStep {
+        let e = self.core.ping(facts, now_ms);
+        self.perform(e)
+    }
+    pub fn poll_status_facts(
+        &mut self,
+        facts: EndpointFacts,
+        now_ms: i32,
+    ) -> (bool, Vec<u8>, HostStep) {
+        let (ok, text, e) = self.core.poll_status(facts, now_ms);
+        (ok, text, self.perform(e))
+    }
+    pub fn add_server(&mut self, list: BrowserList, name: &[u8], facts: EndpointFacts) -> i32 {
+        self.core.add_server(list, name, facts)
+    }
+    pub fn remove_server(&mut self, list: BrowserList, facts: &EndpointFacts) {
+        self.core.remove_server(list, facts)
+    }
+    pub fn seed_browser_cache(&mut self, global: Vec<BrowserEntry>, favorites: Vec<BrowserEntry>) {
+        self.core.seed_browser_cache(global, favorites)
+    }
+    pub fn init_downloads(&mut self, paks: &PakFacts) -> HostStep {
+        let e = self.core.init_downloads_now(paks);
+        self.perform(e)
+    }
+    pub fn next_download(&mut self, paks: &PakFacts) -> HostStep {
+        let e = self.core.next_download_now(paks);
+        self.perform(e)
+    }
+    pub fn download_create_failed(&mut self, paks: &PakFacts) -> HostStep {
+        let e = self.core.download_create_failed(paks);
+        self.perform(e)
+    }
+    pub fn demo_create_failed(&mut self) -> HostStep {
+        let e = self.core.demo_create_failed();
+        self.perform(e)
+    }
+    pub fn next_demo(&mut self) -> HostStep {
+        let e = self.core.next_demo();
+        self.perform(e)
+    }
+    pub fn start_demo_loop(&mut self) -> HostStep {
+        let e = self.core.start_demo_loop();
+        self.perform(e)
+    }
+    pub fn vid_restart_begin(&mut self) -> HostStep {
+        let e = self.core.vid_restart_begin();
+        self.perform(e)
+    }
+    pub fn vid_restart_finish(&mut self, fs_restarted: bool, paks: &PakFacts) -> HostStep {
+        let e = self.core.vid_restart_finish(fs_restarted, paks);
+        self.perform(e)
+    }
+    pub fn snd_restart_begin(&mut self) -> HostStep {
+        let e = self.core.snd_restart_begin();
+        self.perform(e)
+    }
     /// Retained UI server-browser read surface (8.1).
     pub fn browser_entries(&self, list: BrowserList) -> Vec<&BrowserEntry> {
         self.core.browser_entries(list)

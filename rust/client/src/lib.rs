@@ -135,6 +135,8 @@ pub struct ClientSettings {
     pub freeze_demo: bool,
     // M6.4 plain values.
     pub active_action: Vec<u8>,
+    pub rcon_address: Vec<u8>,
+    pub cdkey_name: Vec<u8>,
     pub debug_graph: bool,
     pub time_graph: bool,
     pub memory_remaining: i32,
@@ -220,6 +222,8 @@ impl Default for ClientSettings {
             timescale: 1.0,
             freeze_demo: false,
             active_action: Vec::new(),
+            rcon_address: Vec::new(),
+            cdkey_name: Vec::new(),
             debug_graph: false,
             time_graph: false,
             memory_remaining: 0,
@@ -415,7 +419,12 @@ pub enum Effect {
         target: RedirectTarget,
         bytes: Vec<u8>,
     },
+    /// Com_Error code/reason (q_shared.h ERR_*): 1 ERR_DROP,
+    /// 2 ERR_SERVERDISCONNECT, 3 ERR_DISCONNECT. Host raises only
+    /// after Rust entry returns; code 0 is a non-raising refusal
+    /// used only where C itself does not Com_Error.
     Error {
+        code: i32,
         reason: Vec<u8>,
     },
     /// Host file boundary: downloads and demo files. Domain code
@@ -667,6 +676,7 @@ pub struct ClientCore {
     pub glconfig: Vec<u8>,
     // M6.5 frame/lifecycle state.
     pub lifecycle: Lifecycle,
+    pub defer_download_init: bool,
 }
 
 impl ClientCore {
@@ -965,6 +975,7 @@ impl ClientCore {
         if (is_disconnect && unacknowledged > 64) || (!is_disconnect && unacknowledged >= 64) {
             return Effects {
                 effects: alloc::vec![Effect::Error {
+                    code: 1,
                     reason: b"Client command overflow".to_vec(),
                 }],
                 step: Some(Step::Done),
@@ -1478,6 +1489,7 @@ impl ClientCore {
         if judgment != PakJudgment::Ok {
             return Effects {
                 effects: alloc::vec![Effect::Error {
+                    code: 0,
                     reason: format!("pure pak facts refused: {judgment:?}").into_bytes(),
                 }],
                 step: Some(Step::Done),
@@ -2427,6 +2439,120 @@ impl ClientCore {
         }
     }
 
+    pub fn ping_queue_count(&self) -> i32 {
+        self.ping_requests.len() as i32
+    }
+    pub fn clear_ping(&mut self, n: i32) {
+        if n >= 0 && (n as usize) < self.ping_requests.len() {
+            self.ping_requests.remove(n as usize);
+        }
+    }
+    pub fn get_ping(&mut self, n: i32, now_ms: i32) -> (Vec<u8>, i32) {
+        let Some(ping) = self.ping_requests.get(n as usize).cloned() else {
+            return (Vec::new(), 0);
+        };
+        if n < 0 {
+            return (Vec::new(), 0);
+        }
+        let mut time = ping.time_ms;
+        if time == 0 {
+            time = now_ms.wrapping_sub(ping.start_ms);
+            let max_ping = self.settings.max_ping.max(100);
+            if time < max_ping {
+                time = 0;
+            }
+        }
+        self.set_server_info_by_address(&ping.endpoint, Some(&ping.info), ping.time_ms);
+        (ping.endpoint.display, time)
+    }
+    pub fn get_ping_info(&self, n: i32) -> Vec<u8> {
+        if n < 0 {
+            return Vec::new();
+        }
+        self.ping_requests
+            .get(n as usize)
+            .map(|p| p.info.clone())
+            .unwrap_or_default()
+    }
+    pub fn reset_status_requests(&mut self) {
+        for r in &mut self.status_requests {
+            r.retrieved = true;
+            r.pending = false;
+        }
+    }
+    pub fn reset_status_request(&mut self, facts: &EndpointFacts) {
+        if let Some(r) = self
+            .status_requests
+            .iter_mut()
+            .find(|r| same_endpoint_id(r.endpoint, r.facts.as_ref(), facts))
+        {
+            r.retrieved = true;
+        }
+    }
+    /// Seed/replace browser lists from retained servercache.dat facts.
+    /// Favorites/global ownership moves to domain before any mirror.
+    pub fn seed_browser_cache(&mut self, global: Vec<BrowserEntry>, favorites: Vec<BrowserEntry>) {
+        self.global_servers = global;
+        self.num_global_servers = self.global_servers.len() as i32;
+        self.favorite_servers = favorites;
+    }
+    pub fn browser_count(&self, list: BrowserList) -> i32 {
+        match list {
+            BrowserList::Local => self
+                .local_servers
+                .iter()
+                .filter(|e| e.endpoint.id.0 != 0)
+                .count() as i32,
+            BrowserList::Global => {
+                if self.num_global_servers < 0 {
+                    0
+                } else {
+                    self.num_global_servers
+                }
+            }
+            BrowserList::Favorites => self.favorite_servers.len() as i32,
+        }
+    }
+    pub fn server_visible(&self, list: BrowserList, index: i32) -> bool {
+        self.browser_entries(list)
+            .get(index as usize)
+            .map(|e| e.visible)
+            .unwrap_or(false)
+    }
+    pub fn server_ping(&self, list: BrowserList, index: i32) -> i32 {
+        self.browser_entries(list)
+            .get(index as usize)
+            .map(|e| e.ping_ms)
+            .unwrap_or(-1)
+    }
+    pub fn compare_servers(&self, list: BrowserList, key: i32, dir: i32, a: i32, b: i32) -> i32 {
+        let entries = self.browser_entries(list);
+        let (Some(x), Some(y)) = (entries.get(a as usize), entries.get(b as usize)) else {
+            return 0;
+        };
+        // LAN_CompareServers (cl_ui.c:376, ui_public.h SORT_*).
+        let lower = |v: &[u8]| v.iter().map(|c| c.to_ascii_lowercase()).collect::<Vec<_>>();
+        let ord = match key {
+            0 => lower(&x.hostname).cmp(&lower(&y.hostname)),
+            1 => lower(&x.mapname).cmp(&lower(&y.mapname)),
+            2 => {
+                if x.clients == y.clients {
+                    x.max_clients.cmp(&y.max_clients)
+                } else {
+                    x.clients.cmp(&y.clients)
+                }
+            }
+            3 => x.game_type.cmp(&y.game_type),
+            4 => x.ping_ms.cmp(&y.ping_ms),
+            _ => core::cmp::Ordering::Equal,
+        };
+        let res = match ord {
+            core::cmp::Ordering::Less => -1,
+            core::cmp::Ordering::Greater => 1,
+            core::cmp::Ordering::Equal => 0,
+        };
+        if dir != 0 { -res } else { res }
+    }
     /// Server-browser read surface for retained UI (8.1).
     pub fn browser_entries(&self, list: BrowserList) -> Vec<&BrowserEntry> {
         match list {

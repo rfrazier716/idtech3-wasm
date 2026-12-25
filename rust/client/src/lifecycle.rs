@@ -66,6 +66,43 @@ pub enum LifecycleCall {
     /// as `StartAutoRecordDemo`.
     StopAutoRecordDemo,
     UpdateScreen,
+    /// CL_Disconnect head/tail retained primitives (cl_main.c:1393):
+    /// fullscreen/download/demo-file close before packet leg;
+    /// pure-pak clear, retained cl/clc wipe, sv_cheats/GUID/old-game
+    /// after it. Domain owns order/state; shim performs primitives.
+    DisconnectHead {
+        show_main_menu: bool,
+    },
+    DisconnectTail {
+        show_main_menu: bool,
+    },
+    /// CL_Shutdown tail retained primitives (cl_main.c:3783):
+    /// command removal, cl_running/cls wipe, catcher. Performed once.
+    ShutdownTail,
+    /// Retained vid-restart primitive after FS conditional restart
+    /// returns false (cl_main.c:1944-2028), excluding pre-legs and
+    /// FS restart domain already ordered. Owner Phase 9/8.1 UI.
+    VidRestartPrimitive,
+    SndShutdownPrimitive,
+    SetCvar {
+        name: Vec<u8>,
+        value: Vec<u8>,
+    },
+    /// FS_PureServerSetLoaded/ReferencedPaks (cl_parse.c:382-386).
+    InstallPurePaks {
+        loaded_sums: Vec<u8>,
+        loaded_names: Vec<u8>,
+        referenced_sums: Vec<u8>,
+        referenced_names: Vec<u8>,
+    },
+    /// Deferred CL_InitDownloads after FS install/restart; host
+    /// resumes with fresh FS_ComparePaks facts (cl_main.c:2344).
+    InitDownloads,
+    ClearNextDemo,
+    RunCommand {
+        command: Vec<u8>,
+        execute_now: bool,
+    },
     AudioUpdate, // S_Update Phase 9
     VoiceFrame,  // CL_CaptureVoip + Mumble, 8.3
     ConsoleRun,  // Con_RunConsole 8.1
@@ -169,6 +206,9 @@ impl ClientCore {
         self.lifecycle.running = false;
         self.lifecycle.shutdown_recursive = false;
         self.input.catcher = 0;
+        effects.push(Effect::Lifecycle {
+            call: LifecycleCall::ShutdownTail,
+        });
         Self::console(&mut effects, b"-----------------------\n".to_vec(), false);
         Self::done(effects)
     }
@@ -181,7 +221,9 @@ impl ClientCore {
         if !self.lifecycle.running {
             return Self::done(Vec::new());
         }
-        let mut effects = Vec::new();
+        let mut effects = vec![Effect::Lifecycle {
+            call: LifecycleCall::DisconnectHead { show_main_menu },
+        }];
         if self.demo_recording {
             effects.extend(self.stop_record().effects);
         }
@@ -210,6 +252,9 @@ impl ClientCore {
             });
             self.lifecycle.avi_recording = false;
         }
+        effects.push(Effect::Lifecycle {
+            call: LifecycleCall::DisconnectTail { show_main_menu },
+        });
         Self::done(effects)
     }
 
@@ -217,28 +262,14 @@ impl ClientCore {
     /// drop to menu, frame aborted. Returned as effects/requests;
     /// the caller stops the frame, no longjmp.
     pub fn error_drop(&mut self, message: &[u8]) -> Effects {
-        let mut effects = Vec::new();
-        if self.lifecycle.local_server_running {
-            let mut reason = b"Server crashed: ".to_vec();
-            reason.extend_from_slice(message);
-            effects.push(Effect::Lifecycle {
-                call: LifecycleCall::LocalServerStop { reason },
-            });
-            self.lifecycle.local_server_running = false;
-        }
-        let mut line = message.to_vec();
-        line.push(b'\n');
-        Self::console(&mut effects, line, false);
-        effects.extend(self.drop_to_menu(true).effects);
-        // Com_Error ERR_DROP (common.c:324-336): CL_Disconnect, then
-        // CL_FlushMemory before the frame aborts.
-        effects.push(Effect::Lifecycle {
-            call: LifecycleCall::FlushMemory,
-        });
-        effects.push(Effect::Error {
+        // Com_Error(ERR_DROP) itself prints, SV_Shutdowns,
+        // CL_Disconnects and CL_FlushMemorys (common.c:324-336).
+        // Domain returns only the typed error; host raises after
+        // Rust returns, so those legs run exactly once in C.
+        Self::done(vec![Effect::Error {
+            code: 1,
             reason: message.to_vec(),
-        });
-        Self::done(effects)
+        }])
     }
 
     /// CL_MapLoading (cl_main.c:1288): local map load keeps a
@@ -337,6 +368,12 @@ impl ClientCore {
     /// conditional restart is the host fact `fs_restarted`: when it
     /// restarted, C returns early with no shutdown/startup.
     pub fn vid_restart(&mut self, fs_restarted: bool, paks: &super::PakFacts) -> Effects {
+        let mut effects = self.vid_restart_begin().effects;
+        effects.extend(self.vid_restart_finish(fs_restarted, paks).effects);
+        Self::done(effects)
+    }
+    /// Pre-legs before FS_ConditionalRestart (cl_main.c:1944-1958).
+    pub fn vid_restart_begin(&mut self) -> Effects {
         let mut effects = Vec::new();
         if self.lifecycle.avi_recording {
             effects.push(Effect::Lifecycle {
@@ -350,64 +387,34 @@ impl ClientCore {
         effects.push(Effect::Lifecycle {
             call: LifecycleCall::StopAllSounds,
         });
-        effects.push(Effect::RestartFilesystem {
-            checksum_feed: self.checksum_feed,
-            conditional: true,
-        });
+        Self::done(effects)
+    }
+    /// After host FS_ConditionalRestart fact. True is C early return.
+    /// False emits one retained primitive; domain mirrors started
+    /// flags and does not also shutdown/init/cp (primitive does).
+    pub fn vid_restart_finish(&mut self, fs_restarted: bool, _paks: &super::PakFacts) -> Effects {
         if fs_restarted {
-            return Self::done(effects);
-        }
-        effects.push(Effect::Lifecycle {
-            call: LifecycleCall::RestartRenderer,
-        });
-        for call in [
-            LifecycleCall::ShutdownUi,
-            LifecycleCall::ShutdownCgame,
-            LifecycleCall::ShutdownRenderer,
-        ] {
-            effects.push(Effect::Lifecycle { call });
-        }
-        self.lifecycle.renderer_started = false;
-        self.lifecycle.ui_started = false;
-        self.input.paused = false;
-        for call in [
-            LifecycleCall::InitRenderer,
-            LifecycleCall::InitUi,
-            LifecycleCall::InitSound,
-        ] {
-            effects.push(Effect::Lifecycle { call });
+            return Self::done(Vec::new());
         }
         self.lifecycle.renderer_started = true;
         self.lifecycle.ui_started = true;
         self.lifecycle.sound_started = true;
-        let connected = matches!(
-            self.state,
-            SessionState::Loading | SessionState::Primed | SessionState::Active
-        );
-        if connected && !self.cgame.cinematic {
-            effects.push(Effect::Lifecycle {
-                call: LifecycleCall::LoadMap {
-                    mapname: self.mapname.clone(),
-                },
-            });
-            effects.extend(self.send_pure_checksums(paks).effects);
-        }
+        self.input.paused = false;
+        Self::done(vec![Effect::Lifecycle {
+            call: LifecycleCall::VidRestartPrimitive,
+        }])
+    }
+    pub fn snd_restart(&mut self, fs_restarted: bool, paks: &super::PakFacts) -> Effects {
+        let mut effects = self.snd_restart_begin().effects;
+        effects.extend(self.vid_restart_finish(fs_restarted, paks).effects);
         Self::done(effects)
     }
-
-    /// CL_Snd_Restart_f: sound shutdown, then vid_restart (sound
-    /// reinitializes there). Handles invalidate, hence full path.
-    pub fn snd_restart(&mut self, fs_restarted: bool, paks: &super::PakFacts) -> Effects {
-        let mut effects = vec![
-            Effect::Lifecycle {
-                call: LifecycleCall::RestartSound,
-            },
-            Effect::Lifecycle {
-                call: LifecycleCall::ShutdownSound,
-            },
-        ];
+    pub fn snd_restart_begin(&mut self) -> Effects {
         self.lifecycle.sound_started = false;
-        effects.extend(self.vid_restart(fs_restarted, paks).effects);
+        let mut effects = vec![Effect::Lifecycle {
+            call: LifecycleCall::SndShutdownPrimitive,
+        }];
+        effects.extend(self.vid_restart_begin().effects);
         Self::done(effects)
     }
 
@@ -586,33 +593,62 @@ mod tests {
         let mut core = running();
         core.state = SessionState::Active;
         core.mapname = b"oa_shouse".to_vec();
+        // One retained primitive, no duplicate shutdown/init/cp legs.
         let fx = core.vid_restart(false, &PakFacts::default());
         let order = calls(&fx);
-        assert!(
-            order.iter().position(|c| *c == LifecycleCall::ShutdownUi)
-                < order.iter().position(|c| *c == LifecycleCall::InitRenderer)
+        assert_eq!(
+            order
+                .iter()
+                .filter(|c| **c == LifecycleCall::VidRestartPrimitive)
+                .count(),
+            1
         );
-        assert!(core.vid_restart(true, &PakFacts::default()).effects.len() < fx.effects.len());
-        // Restart variants are emitted from the real paths, not
-        // dead: vid restart raises RestartRenderer only on the
-        // non-early-return leg; snd restart raises RestartSound
-        // and then the vid leg.
-        assert!(order.contains(&LifecycleCall::RestartRenderer));
+        assert!(!order.contains(&LifecycleCall::ShutdownUi));
+        assert!(!order.contains(&LifecycleCall::InitRenderer));
         let early = core.vid_restart(true, &PakFacts::default());
-        assert!(!calls(&early).contains(&LifecycleCall::RestartRenderer));
+        assert!(!calls(&early).contains(&LifecycleCall::VidRestartPrimitive));
         let snd = core.snd_restart(false, &PakFacts::default());
-        assert!(calls(&snd).contains(&LifecycleCall::RestartSound));
-        assert!(calls(&snd).contains(&LifecycleCall::RestartRenderer));
+        assert_eq!(
+            calls(&snd)
+                .iter()
+                .filter(|c| **c == LifecycleCall::SndShutdownPrimitive)
+                .count(),
+            1
+        );
+        assert_eq!(
+            calls(&snd)
+                .iter()
+                .filter(|c| **c == LifecycleCall::VidRestartPrimitive)
+                .count(),
+            1
+        );
+        // Com_Error performs server shutdown/disconnect/flush itself;
+        // domain emits only typed ERR_DROP to avoid double legs.
         core.lifecycle.local_server_running = true;
         let fx = core.error_drop(b"boom");
-        assert!(matches!(
-            calls(&fx).first(),
-            Some(LifecycleCall::LocalServerStop { .. })
-        ));
-        // ERR_DROP flushes client memory after the drop
-        // (common.c:332), before the Error effect.
-        assert!(calls(&fx).contains(&LifecycleCall::FlushMemory));
-        assert_eq!(core.state, SessionState::Disconnected);
+        assert_eq!(
+            fx.effects,
+            vec![Effect::Error {
+                code: 1,
+                reason: b"boom".to_vec()
+            }]
+        );
+        // Disconnect head/tail exactly once around packet leg.
+        let fx = core.drop_to_menu(true);
+        assert_eq!(
+            calls(&fx)
+                .iter()
+                .filter(|c| matches!(c, LifecycleCall::DisconnectHead { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(
+            calls(&fx)
+                .iter()
+                .filter(|c| matches!(c, LifecycleCall::DisconnectTail { .. }))
+                .count(),
+            1
+        );
     }
 
     #[test]

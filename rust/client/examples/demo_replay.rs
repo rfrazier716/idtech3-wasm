@@ -112,7 +112,7 @@ fn main() {
                             invalid_deltas += 1;
                         }
                     }
-                    Effect::Error { reason } => {
+                    Effect::Error { code: 1, reason } => {
                         errors.push(String::from_utf8_lossy(reason).into_owned())
                     }
                     _ => {}
@@ -148,7 +148,7 @@ fn main() {
         }
         let tail = core.feed_demo(&[], true, last_seq * 50, &paks);
         for effect in &tail.effects {
-            if let Effect::Error { reason } = effect {
+            if let Effect::Error { code: 1, reason } = effect {
                 errors.push(String::from_utf8_lossy(reason).into_owned());
             }
         }
