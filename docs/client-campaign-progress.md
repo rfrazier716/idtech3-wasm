@@ -1896,3 +1896,100 @@ shim, or crossings. Evidence local: idt3-client and
 idt3-runtime (cbot feature) tests pass; binder cargo check
 --target wasm32-unknown-unknown passes with and without
 --features cbot; guardrails source pass (328 seams).
+
+## M7.3 deletion (2026-12-25)
+
+Commits: cf57b46 (C client files leave the build, retained
+adapter), a32645f (net_chan/net_ip/msg_rust leave the build,
+server channels internalize), c0645a8 ([gate] snapshot-codec
+and collision coverage re-rooted to check-local domain shims),
+0964ac1 (binder deletions and retags), bab1801/3338c07
+(extraction-defect and declaration fixes from CI).
+
+Build removal, source retained as reference: cl_main.c,
+cl_parse.c, cl_input.c, cl_net_chan.c, cl_cgame.c, cl_scrn.c,
+cl_keys.c, net_chan.c, net_ip.c, msg_rust.c. IDT3_RUST_CLIENT
+flag and OFF path removed (CMake option, client.cmake source
+selection and *_C renames, tools/build.sh -D); the Rust client
+is the only product client. IDT3_CBOT semantics unchanged:
+default-off, distribution builds compile none of it.
+
+Retained adapters, extracted verbatim with per-function
+provenance, owners documented in each file header:
+cl_retained.c (8.1 key bindings/chat/console fields, input
+command registration and UI/cgame catcher event legs, screen
+draw helpers, cgame trap service and VM lifecycle, retained
+command handlers, CL_InitRetained cvar/command registration;
+8.3 VoIP/Mumble; 8.4 video command handlers; Phase 9 mirror
+globals, renderer init/shutdown, hunk/memory flush, harness
+ledger) and net_retained.c (Phase 9 platform sockets/DNS,
+loopback buffers, packet queue, OOB print, address
+spelling/compare/LAN classification, multicast, Netchan_Init
+cvars, plus MSG_Init and the empty MSG_ReportChangeVectors_f).
+Nothing in either adapter parses server messages, generates
+usercmds, owns connection state, sequences channels, or
+routes packets. NET_OutOfBandData was not copied: its only
+caller was reference cl_main.c. Dead wrappers with no
+definition or retained caller (CL_VerifyCode,
+CL_ShaderStateChanged, CL_ParseServerMessage, CL_WritePacket)
+were deleted from cl_rust.c.
+
+Server seat channels internalized into the binder over
+netcode::channel (CEngine-owned state; datagrams still leave
+through the retained platform send service). The four
+idt3_c_sv_netchan_* services and the sv_netchans array are
+gone; harness observer sequences mirror to a shim cache
+(idt3_c_sv_netchan_observe) and the old-packet fault rewind
+arrives through idt3_c_sv_netchan_rewind_pending, applied
+before the next arrival is judged.
+
+Binder crossings: 328 seams before (181 tagged 7.2 including
+2 cbot feature seams; 97 retired), 300 after (2 feature-gated;
+107 retired with the ten C files above). Deleted or retired:
+30 (msg codec and packet recode 15, channel 3, seven
+unlinked cm plus cmd_sanitize, four server netchan services).
+Retagged, reported separately from deletions: 152 (8.1: 9,
+8.2: 1, 8.3: 3, 8.4: 2, Phase 9: 137). New crossings: the
+two harness observer services above, Phase 9. All ten
+unlinked seams in plan 3.2 retired; snapshot-codec and
+collision coverage re-rooted to check-local shims over the
+domain APIs in c0645a8, case volume and fault counts
+unchanged, CM_* unlinked legs check-only under
+IDT3_CM_CHECK_ONLY.
+
+Deviations from plan 3.1 (40 delete / 9 retire / 130 retag
+planned for the original 179; landed 29 delete-or-retire and
+150 retag of the 179, plus cmd_sanitize and the 2 cbot
+seams retagged Phase 9): 20 crossings could not be deleted
+without moving composition that remains C-owned, and
+deleting them would have been renaming. idt3_rs_md5_hex
+retags 8.1: the GUID leg reads the qkey through retained
+base-dir file semantics and sets cl_guid, both retained
+surface. The eight idt3_rs_sv_host_* entries retag Phase 9:
+Com_Frame frame order and packet routing in common.c
+(pacing, event loop, console execute, SV_Frame, CL_Frame,
+packet-queue flush, setjmp error boundary) did not move to
+runtime in this slice, so sv_rust.c remains the shim until
+Phase 9 as the plan already allowed for the file itself.
+Eleven server services retag Phase 9: spell and classify
+need platform DNS and local-interface facts, send packet is
+the platform datagram send, and the eight FS services ride
+files.c search-path/home/write semantics that binder VFS
+state does not model. These are the punch list for Phase 9,
+not silent scope cuts.
+
+Evidence so far: merge CI run 51843244126 success; cbot
+interlace CI run 51843970751 success; GCP distribution build
+at 279e6ee wasm 3,127,431 bytes; GCP IDT3_CBOT=1 profiling
+build wasm 3,183,966 bytes with cl_cbot in the map, and
+harness/checks/cbot-match/check.py --negative-test PASS on
+that profiling build (cbot-on 2394 cmds, 2250 moving, 678
+attack; fault legs caught). Local: guardrails source pass
+(300 seams, 107 retired); binder cargo check
+--target wasm32-unknown-unknown pass with and without
+--features cbot; rust cargo test --locked pass (0 failed);
+git diff --check pass. Deletion-tip product build, artifact
+guardrails, linker-map proof, smoke, corpus, named negative
+checks and screenshots under harness/out/m73/ are still
+pending at this entry and must land before M7.3 is called
+done; CI on the deletion commits is the first gate.
