@@ -453,7 +453,8 @@ pub fn trap_name(number: i32) -> &'static str {
 fn is_service_trap(number: i32) -> bool {
     matches!(
         number,
-        3..=6            // cvars, 8.1
+        2                // CG_MILLISECONDS: Sys_Milliseconds (cl_cgame.c:502)
+        | 3..=6          // cvars, 8.1
         | 10..=13 | 89   // filesystem, Phase 9
         | 18..=20 | 22..=27 | 82..=84 | 88 // collision, Phase 9
         | 28..=48 | 57 | 59 | 73 | 79 | 85..=87 // sound/renderer, Phase 9
@@ -574,7 +575,6 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
             1 => Err(Fault::Drop(
                 String::from_utf8_lossy(&text(guest, 1)).into_owned(),
             )),
-            2 => self.answer(trap, self.core.realtime_ms),
             7 => self.answer(trap, self.core.command_argv.len() as i32),
             8 => {
                 let value = self
@@ -1199,6 +1199,11 @@ where
         let requests = Vec::new();
         // Reuse dispatch screen performance without a guest trap:
         // perform calls in order, entering the guest at the draw.
+        // C queries UI fullscreen before the state switch
+        // (cl_scrn.c SCR_DrawScreenField); decide with fresh fact.
+        if self.screen_facts.ui_present {
+            self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
+        }
         let (calls, screen_effects) = self.core.update_screen(&self.screen_facts);
         effects.extend(screen_effects.effects);
         for call in calls {
