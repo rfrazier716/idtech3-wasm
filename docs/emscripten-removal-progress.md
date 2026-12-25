@@ -872,3 +872,13 @@ the retained keys[]/bindings copy in cl_retained.c in the
 same diff that makes Rust client input the only copy; then
 cl_console.c leaves the build and the retained field/key
 surface deletes.
+
+## E2.3 accepted, E2.1 scaffold
+
+Console presentation accepted 2026-12-25 at `0910dad`;
+arbiter reran runtime tests (70+10+26). Scaffold gaps
+(modifiers, cvar inputs, chat open legs, clipboard, clock)
+recorded for wiring. E2.1 scaffold: `client_host/ui.rs`
+UiCall table beside QvmCgame; executor fills guest holder,
+96-trap classification, domain answers, service routing,
+PC/cinematic/CD-key legs beside the product.

@@ -21,6 +21,7 @@ use client::{
 };
 
 mod cgame;
+pub mod ui;
 use crate::output::Fault;
 use crate::server_host::{GuestAccess, Trap};
 pub use cgame::{
