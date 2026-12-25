@@ -72,3 +72,17 @@ its `idt3-client` dependency, so `--locked` metadata failed.
 Regenerated `harness/match-runner/Cargo.lock` (adds `idt3-client`
 only); guardrails source ok (300 seams, 106 retired) and
 `sanity.py --quick` clean. Next: E1 host-web beside the product.
+
+## E1 host-web beside the product, scaffold
+
+Arbiter scaffold: `rust/host-web/src/heap.rs` free-list heap
+core over a `Grow` trait, native-tested against fake memory
+(alignment above 8, non-overlap, reuse without growth,
+coalescing, growth refusal, zero-sized). `rust/host-web/src/wasm.rs`
+export surface: `idt3_abi_version`, `idt3_alloc`/`idt3_free`,
+`idt3_queue_key`, `idt3_drain_frame`, `idt3_dropped`. Crate is
+`no_std` on wasm32 and builds as cdylib plus rlib. Executor fill:
+allocator bodies, wasm exports with global allocator and panic
+handler, CallbackTransport off std collections, JS shell in
+`web/host.js` with a Node round-trip test, and
+`tools/build-host-web.sh` reporting wasm size (report-only).

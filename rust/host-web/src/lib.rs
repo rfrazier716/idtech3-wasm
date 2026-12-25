@@ -2,9 +2,15 @@
 //! surface an unordered/unreliable WebRTC DataChannel plugs into;
 //! signaling and portal integration live outside the engine contract.
 
+#![cfg_attr(target_arch = "wasm32", no_std)]
+
 extern crate alloc;
 
+pub mod heap;
 pub mod contract;
+
+#[cfg(target_arch = "wasm32")]
+mod wasm;
 
 use std::collections::{HashMap, VecDeque};
 
