@@ -1,0 +1,126 @@
+// Hand-written shell for the raw wasm32-unknown-unknown product
+// module (Emscripten removal E1). No wasm-bindgen, no generated
+// glue, no dependencies: the module imports a small grouped
+// table and exports a small versioned surface, and this file
+// is the whole bridge.
+//
+// Import groups are wasm import modules, named for growth:
+//   log:    write(ptr, len)        UTF-8 bytes in module memory
+//   clock:  now_ms() -> u32        monotonic milliseconds
+//   random: fill(ptr, len)         fill module memory with entropy
+// The E1 module imports nothing yet; defaults below are the
+// real browser behaviors later milestones will call, and an
+// embedder overrides any group member by passing its own.
+//
+// Buffer ownership is explicit: alloc returns a pointer the
+// caller writes into and later frees at the same size and
+// align. Memory growth detaches old ArrayBuffers, so read
+// api.memory.buffer fresh after any call that may allocate.
+
+const ABI_VERSION = 1;
+
+async function sourceBytes(source) {
+  if (source instanceof Uint8Array) {
+    return source;
+  }
+  if (source instanceof ArrayBuffer) {
+    return new Uint8Array(source);
+  }
+  // URL or URL string: fetch it. Assets and the module itself
+  // arrive the same way; nothing is bundled into the shell.
+  const response = await fetch(source);
+  if (!response.ok) {
+    throw new Error(`loadHost: fetch ${source} failed: ${response.status}`);
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+/// Instantiate the host module from a URL or bytes, check the
+/// ABI version, and return the wrapped export surface.
+/// `imports` overrides members of the grouped import table:
+/// { log: { write }, clock: { now_ms }, random: { fill } }.
+export async function loadHost(source, imports = {}) {
+  let instance = null;
+  const memoryBytes = (ptr, len) =>
+    new Uint8Array(instance.exports.memory.buffer, ptr, len);
+
+  const defaults = {
+    log: {
+      write(ptr, len) {
+        console.log(new TextDecoder().decode(memoryBytes(ptr, len)));
+      },
+    },
+    clock: {
+      now_ms() {
+        return Math.floor(performance.now()) >>> 0;
+      },
+    },
+    random: {
+      fill(ptr, len) {
+        crypto.getRandomValues(memoryBytes(ptr, len));
+      },
+    },
+  };
+
+  const importObject = {};
+  for (const group of Object.keys(defaults)) {
+    importObject[group] = { ...defaults[group], ...imports[group] };
+  }
+  // Groups the shell does not know yet pass through untouched,
+  // so a newer module against an older shell fails at
+  // instantiation with the missing name, not silently.
+  for (const group of Object.keys(imports)) {
+    if (!(group in importObject)) {
+      importObject[group] = imports[group];
+    }
+  }
+
+  const bytes = await sourceBytes(source);
+  ({ instance } = await WebAssembly.instantiate(bytes, importObject));
+  const exports = instance.exports;
+
+  const abiVersion = exports.idt3_abi_version();
+  if (abiVersion !== ABI_VERSION) {
+    throw new Error(
+      `loadHost: ABI version ${abiVersion}, shell expects ${ABI_VERSION}`,
+    );
+  }
+
+  return {
+    abiVersion,
+    /// The module memory. Its buffer detaches on growth; take
+    /// fresh views after allocating calls.
+    memory: exports.memory,
+
+    /// Allocate size bytes at align for the shell to write
+    /// into. Throws on refusal; pair with free at the same
+    /// size and align.
+    alloc(size, align = 8) {
+      const ptr = exports.idt3_alloc(size, align);
+      if (ptr === 0) {
+        throw new Error(`loadHost: alloc(${size}, ${align}) refused`);
+      }
+      return ptr;
+    },
+
+    free(ptr, size, align = 8) {
+      exports.idt3_free(ptr, size, align);
+    },
+
+    /// Queue one keyboard transition. key is an engine key
+    /// number; down and repeat are booleans.
+    queueKey(key, down, repeat, timeMs) {
+      exports.idt3_queue_key(key, down ? 1 : 0, repeat ? 1 : 0, timeMs >>> 0);
+    },
+
+    /// Drain the queue as one frame; returns the event count.
+    drainFrame(nowMs) {
+      return exports.idt3_drain_frame(nowMs >>> 0);
+    },
+
+    /// Events dropped to queue overflow since module start.
+    dropped() {
+      return exports.idt3_dropped();
+    },
+  };
+}

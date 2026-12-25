@@ -22,17 +22,50 @@ pub trait Grow {
     fn grow(&mut self, bytes: usize) -> Option<usize>;
 }
 
+/// Smallest block the heap carves, and the granularity every
+/// block extent is rounded to. Keeping extents multiples of 16
+/// means an aligned carve never leaves a sliver too small to
+/// reuse: prefix waste and suffix remainders are whole blocks
+/// or nothing.
+const BLOCK_GRANULARITY: usize = 16;
+
+/// Free blocks tracked at once. The table lives in the `Heap`
+/// value itself, never in heap memory: the native tests run
+/// over fake addresses that cannot be dereferenced, and the
+/// wasm global allocator cannot allocate its own metadata
+/// without recursing. Coalescing on every free keeps the count
+/// near the number of live fragmentation gaps. If the table
+/// ever fills, a freed block that cannot merge is leaked
+/// (never reused) rather than corrupting the list; E1 runs
+/// beside the product, and the bound is revisited when the
+/// engine composes on this heap.
+const MAX_FREE_BLOCKS: usize = 1024;
+
+#[derive(Clone, Copy)]
+struct FreeBlock {
+    addr: usize,
+    size: usize,
+}
+
 /// Free-list heap over `[base, end)`. Addresses are plain
 /// integers so native tests can run it over a fake buffer
-/// without dereferencing wasm pointers.
+/// without dereferencing wasm pointers. The free list is kept
+/// sorted by address so deallocation coalesces with neighbors
+/// in one pass.
 pub struct Heap<G: Grow> {
     base: usize,
     end: usize,
     grow: G,
-    // Executor fill: free-list state. Block headers, splitting,
-    // and coalescing are implementation; the contract is the
-    // methods below and their tests.
-    _private: (),
+    free: [FreeBlock; MAX_FREE_BLOCKS],
+    free_count: usize,
+}
+
+fn align_up(addr: usize, align: usize) -> Option<usize> {
+    addr.checked_add(align - 1).map(|sum| sum & !(align - 1))
+}
+
+fn round_up(size: usize, granularity: usize) -> Option<usize> {
+    align_up(size, granularity)
 }
 
 impl<G: Grow> Heap<G> {
@@ -43,7 +76,8 @@ impl<G: Grow> Heap<G> {
             base,
             end: base,
             grow,
-            _private: (),
+            free: [FreeBlock { addr: 0, size: 0 }; MAX_FREE_BLOCKS],
+            free_count: 0,
         }
     }
 
@@ -52,8 +86,56 @@ impl<G: Grow> Heap<G> {
     /// Zero-sized layouts return a non-null aligned address
     /// without consuming memory.
     pub fn alloc(&mut self, layout: Layout) -> Option<usize> {
-        let _ = layout;
-        unimplemented!("E1 executor fill: free-list alloc")
+        if layout.size() == 0 {
+            // Dangling but aligned and non-null; dealloc of a
+            // zero-sized layout is a no-op, so nothing is owed.
+            return Some(layout.align());
+        }
+        let need = round_up(layout.size(), BLOCK_GRANULARITY)?;
+        let align = layout.align().max(BLOCK_GRANULARITY);
+        // First fit over the address-sorted free list. The
+        // prefix before the aligned address and the suffix
+        // after the block stay free; both are whole multiples
+        // of the granularity, so neither is a sliver.
+        for index in 0..self.free_count {
+            let block = self.free[index];
+            let Some(addr) = align_up(block.addr, align) else {
+                continue;
+            };
+            let Some(block_end) = addr.checked_add(need) else {
+                continue;
+            };
+            if block_end > block.addr + block.size {
+                continue;
+            }
+            self.remove_free(index);
+            if addr > block.addr {
+                self.insert_free(block.addr, addr - block.addr);
+            }
+            let suffix = block.addr + block.size - block_end;
+            if suffix > 0 {
+                self.insert_free(block_end, suffix);
+            }
+            return Some(addr);
+        }
+        // No free block fits: grow. The region between the old
+        // end and the aligned address, and any excess the grow
+        // returned beyond the block, become free blocks.
+        let addr = align_up(self.end, align)?;
+        let block_end = addr.checked_add(need)?;
+        let new_end = self.grow.grow(block_end - self.end)?;
+        if new_end < block_end {
+            return None;
+        }
+        let old_end = self.end;
+        self.end = new_end;
+        if addr > old_end {
+            self.insert_free(old_end, addr - old_end);
+        }
+        if new_end > block_end {
+            self.insert_free(block_end, new_end - block_end);
+        }
+        Some(addr)
     }
 
     /// Return a block from `alloc` with the same layout.
@@ -61,8 +143,65 @@ impl<G: Grow> Heap<G> {
     /// adjacent blocks so a large allocation can reuse two
     /// neighboring freed small ones.
     pub fn dealloc(&mut self, addr: usize, layout: Layout) {
-        let _ = (addr, layout);
-        unimplemented!("E1 executor fill: free-list dealloc")
+        if layout.size() == 0 {
+            return;
+        }
+        let Some(size) = round_up(layout.size(), BLOCK_GRANULARITY) else {
+            return;
+        };
+        self.insert_free(addr, size);
+    }
+
+    /// Insert `[addr, addr + size)` into the sorted free list,
+    /// coalescing with adjacent neighbors. A block that cannot
+    /// be tracked because the table is full and it merges with
+    /// nothing is leaked: correctness holds, reuse is lost.
+    fn insert_free(&mut self, addr: usize, size: usize) {
+        if size == 0 {
+            return;
+        }
+        let mut addr = addr;
+        let mut size = size;
+        // First block starting at or after addr.
+        let mut index = 0;
+        while index < self.free_count && self.free[index].addr < addr {
+            index += 1;
+        }
+        // Merge with the following block when adjacent.
+        if index < self.free_count && addr + size == self.free[index].addr {
+            size += self.free[index].size;
+            self.remove_free(index);
+        }
+        // Merge with the preceding block when adjacent.
+        if index > 0 {
+            let prev = self.free[index - 1];
+            if prev.addr + prev.size == addr {
+                addr = prev.addr;
+                size += prev.size;
+                self.remove_free(index - 1);
+                index -= 1;
+            }
+        }
+        if self.free_count >= MAX_FREE_BLOCKS {
+            return;
+        }
+        // Shift the tail up one slot and insert in order.
+        let mut slot = self.free_count;
+        while slot > index {
+            self.free[slot] = self.free[slot - 1];
+            slot -= 1;
+        }
+        self.free[index] = FreeBlock { addr, size };
+        self.free_count += 1;
+    }
+
+    fn remove_free(&mut self, index: usize) {
+        let mut slot = index;
+        while slot + 1 < self.free_count {
+            self.free[slot] = self.free[slot + 1];
+            slot += 1;
+        }
+        self.free_count -= 1;
     }
 
     /// Current heap end. Grows monotonically; never shrinks.
@@ -175,5 +314,59 @@ mod tests {
         let addr = heap.alloc(layout(0, 64)).expect("zst alloc");
         assert_eq!(addr % 64, 0);
         assert_ne!(addr, 0);
+        heap.dealloc(addr, layout(0, 64));
+    }
+
+    #[test]
+    fn split_remainder_serves_smaller_alloc_without_growing() {
+        let mut heap = heap(1 << 20);
+        let big = heap.alloc(layout(1024, 8)).expect("alloc big");
+        let end = heap.end();
+        heap.dealloc(big, layout(1024, 8));
+        let small = heap.alloc(layout(128, 8)).expect("alloc small");
+        assert_eq!(small, big);
+        let rest = heap.alloc(layout(896, 8)).expect("alloc rest");
+        assert_eq!(rest, big + 128);
+        assert_eq!(heap.end(), end, "split reuse must not grow");
+    }
+
+    #[test]
+    fn churn_reuses_space_and_stays_aligned() {
+        let mut heap = heap(1 << 20);
+        let mut live: Vec<(usize, Layout)> = Vec::new();
+        // Deterministic pseudo-random sizes and alignments,
+        // freeing every third block as we go.
+        let mut state = 0x2545F491u32;
+        for round in 0..512 {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let size = ((state >> 16) % 2048 + 1) as usize;
+            let align = 1usize << ((state >> 8) % 8);
+            let layout = layout(size, align);
+            let addr = heap.alloc(layout).expect("churn alloc");
+            assert_eq!(addr % align, 0, "round {round} align {align}");
+            for &(other, other_layout) in &live {
+                assert!(
+                    addr + size <= other || other + other_layout.size() <= addr,
+                    "overlap round {round}: {addr}+{size} vs {other}+{}",
+                    other_layout.size()
+                );
+            }
+            live.push((addr, layout));
+            if live.len() > 24 {
+                let (addr, layout) = live.remove(0);
+                heap.dealloc(addr, layout);
+            }
+        }
+        for (addr, layout) in live {
+            heap.dealloc(addr, layout);
+        }
+        // Everything coalesced back: one block the size of the
+        // grown heap fits without growing further.
+        let end = heap.end();
+        let whole = heap
+            .alloc(layout(end - heap.base(), 8))
+            .expect("whole heap realloc");
+        assert_eq!(whole, heap.base());
+        assert_eq!(heap.end(), end);
     }
 }

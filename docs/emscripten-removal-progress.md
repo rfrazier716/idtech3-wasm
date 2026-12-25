@@ -86,3 +86,62 @@ allocator bodies, wasm exports with global allocator and panic
 handler, CallbackTransport off std collections, JS shell in
 `web/host.js` with a Node round-trip test, and
 `tools/build-host-web.sh` reporting wasm size (report-only).
+
+## E1 executor fill
+
+Heap, wasm exports, JS shell, and build script landed with no
+signature or scaffold-test changes. The heap is a first-fit
+free list sorted by address, splitting and coalescing on
+every free, block extents rounded to 16 so alignment carves
+never leave slivers. Free-block metadata lives in a fixed
+1024-entry table inside the `Heap` value, not in heap
+memory: native tests run over fake addresses that cannot be
+dereferenced, and the wasm global allocator cannot allocate
+its own metadata without recursing. A freed block that
+cannot merge when the table is full is leaked, never
+corrupting the list; the bound is revisited when the engine
+composes on this heap. Two tests added: split remainder
+reuse, and a 512-round churn that coalesces back to one
+whole-heap block.
+
+CallbackTransport is off std: `BTreeMap` endpoints (id order
+makes resolve-by-label deterministic), alloc `VecDeque` and
+`Box`, behavior unchanged, native tests green. `idt3-runtime`
+compiles for `wasm32-unknown-unknown` as-is; no defect there.
+
+Wasm exports are filled: global allocator over the heap
+starting at the linker symbol `__heap_base` (first address
+past static data and stack, so heap blocks cannot collide
+with either), growth through `memory.grow` that first spends
+pages the linker already reserved, panic handler traps via
+`unreachable`, and the event queue (capacity 1024) behind a
+spinlock cell with the safety argument in the module docs.
+Scaffold attributes needed `#[unsafe(no_mangle)]` for edition
+2024; the scaffold form only failed on the wasm target,
+which native checks never compile. `web/host.js` is the
+hand-written shell: grouped import table (`log`, `clock`,
+`random`) with real browser defaults, ABI version check,
+wrapped alloc/free/queueKey/drainFrame/dropped plus memory.
+`web/host.test.mjs` round-trips it under Node;
+`tools/build-host-web.sh` builds, copies to
+`dist-host/host_web.wasm` (gitignored), prints size
+report-only, and runs the Node test, failing clearly when
+Node is absent. The module imports nothing and exports
+memory plus the six `idt3_*` functions.
+
+Checks: `cargo test -p idt3-host-web` 26 passed, 0 failed
+(18 prior, 6 heap scaffold, 2 added). Clippy `-D warnings`
+clean native and for `wasm32-unknown-unknown`. Node test 3
+passed. Wasm size 15,386 bytes, report-only.
+
+Defect flag for the arbiter: guardrails source and
+`sanity.py --quick` fail on one cause. The no-globals check
+flags the two interior-mutable statics in
+`rust/host-web/src/wasm.rs` (the heap and the event queue),
+and `rust/README.md` bans such statics with no exemption
+path in the check. The export surface has no handle
+parameter, so module state has nowhere else honest to live;
+hiding it in heap memory to evade the scan would be gaming
+the check. The arbiter owns the resolution: a named
+exemption for the host-web wasm statics in the guardrail, or
+a scaffold redesign around an explicit handle.
