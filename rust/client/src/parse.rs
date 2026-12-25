@@ -498,6 +498,9 @@ impl ClientCore {
     }
 
     fn parse_snapshot(&mut self, r: &mut Reader, effects: &mut Vec<Effect>) -> bool {
+        effects.push(Effect::Lifecycle {
+            call: LifecycleCall::ClearPausedModified,
+        });
         self.ensure_parse_state();
         let mut new_snap = Snapshot {
             server_command_num: self.server_command_sequence,

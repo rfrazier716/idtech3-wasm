@@ -112,6 +112,9 @@ pub enum LifecycleCall {
     SetKeyCatcher {
         catcher: i32,
     },
+    /// CL_ParseSnapshot clears cl_paused->modified at entry,
+    /// including invalid-delta snapshots (cl_parse.c:227).
+    ClearPausedModified,
     InitDownloads,
     /// Deferred CL_NextDownload after download rename settles;
     /// host resumes with fresh checksum fact (cl_main.c:2244).

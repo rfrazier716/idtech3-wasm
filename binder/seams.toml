@@ -3276,7 +3276,8 @@ removed_by = "9 Emscripten removal"
 #     41 cinematic run, 53 cinematic draw, 56/57 UI refresh/connect,
 #     61 console draw, 81/82 configstring mirror, 85 CG_INIT args,
 #     86 browser mirror, 87 console print, 95 set cvar, 98 nextdemo,
-#     102 systeminfo cvar leg, 103 key catcher, 104 download cvars.
+#     102 systeminfo cvar leg, 103 key catcher, 104 download cvars,
+#     105 clear cl_paused modified.
 #   8.3: 16 voice cleanup (no-op), 43 voice frame (no-op),
 #     60 VoIP meter.
 #   8.4: 15 AVI close, 44 AVI frame, 59 demo-recording draw.

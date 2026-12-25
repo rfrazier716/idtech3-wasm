@@ -409,6 +409,7 @@ impl RetainedServices for ShimServices {
             L::ClearNextDemo => (98, b""),
             L::SystemInfo { info, capture_old_game } => return { service(102,*capture_old_game as i32,0,info); Step::Done },
             L::SetKeyCatcher { catcher } => return { service(103,*catcher,0,b""); Step::Done },
+            L::ClearPausedModified => return { service(105,0,0,b""); Step::Done },
             L::RunCommand { .. } => (0, b""),
         };
         if code != 0 {
@@ -787,7 +788,7 @@ impl BinderClient {
             L::SetCvar{name,value}=>{let mut t=name.clone();t.push(0x1f);t.extend_from_slice(value);(95,0,0,t)}
             L::InstallPurePaks{loaded_sums,loaded_names,referenced_sums,referenced_names}=>{let mut t=Vec::new();for part in [loaded_sums,loaded_names,referenced_sums,referenced_names]{t.extend_from_slice(part);t.push(0x1f);}(96,0,0,t)}
             L::InitDownloads=>(97,0,0,vec![]),L::NextDownload=>(100,0,0,vec![]),L::ClearNextDemo=>(98,0,0,vec![]),
-            L::SystemInfo{info,capture_old_game}=>(102,*capture_old_game as i32,0,info.clone()),L::SetKeyCatcher{catcher}=>(103,*catcher,0,vec![]),
+            L::SystemInfo{info,capture_old_game}=>(102,*capture_old_game as i32,0,info.clone()),L::SetKeyCatcher{catcher}=>(103,*catcher,0,vec![]),L::ClearPausedModified=>(105,0,0,vec![]),
             L::RunCommand{command,execute_now}=>{self.push_action(4,5,*execute_now as i32,command);return;}
             L::AudioUpdate=>(40,0,0,vec![]),L::VoiceFrame=>(43,0,0,vec![]),L::ConsoleRun=>(42,0,0,vec![]),L::AviFrame=>(44,0,0,vec![]),
         };

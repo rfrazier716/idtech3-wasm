@@ -202,7 +202,7 @@ int idt3_c_client_resolve(const unsigned char*name,int len,idt3_cl_endpoint_t*ou
 }
 int idt3_c_client_now_ms(void){return Sys_Milliseconds();}
 static int capture_cvar(void *ctxv){capture_ctx_t*c=ctxv;const char*nbuf=c->name;unsigned char*buf=c->buf;int cap=c->cap;const char*value;
- if(!strcmp(nbuf,"__cl_paused_check")){cvar_t*v=Cvar_Get("cl_paused","0",0);c->result=snprintf((char*)buf,cap,"%d",(v&&(v->integer||v->modified))?1:0);return 0;}
+ if(!strcmp(nbuf,"__cl_paused_check")){c->result=snprintf((char*)buf,cap,"%d",(cl_paused&&(cl_paused->integer||cl_paused->modified))?1:0);return 0;}
  if(!strcmp(nbuf,"keycatcher")){c->result=snprintf((char*)buf,cap,"%d",Key_GetCatcher());return 0;}
  if(!strcmp(nbuf,"ui_fullscreen")){c->result=snprintf((char*)buf,cap,"%d",ui_fullscreen_cache?1:0);return 0;}
  if(!strcmp(nbuf,"vid_width")){c->result=snprintf((char*)buf,cap,"%d",cls.glconfig.vidWidth);return 0;}
@@ -372,6 +372,7 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
    if(buf[0]&&strcmp(Cvar_VariableString("cl_downloadName"),buf))Cvar_SetValue("cl_downloadTime",cls.realtime);
    Cvar_Set("cl_downloadName",buf);Cvar_Set("cl_downloadSize",p1+1);Cvar_Set("cl_downloadCount",p2+1);}
   break;}
+ case 105:if(cl_paused)cl_paused->modified=qfalse;break;
  case 99:Com_SetPendingError(a,buf);break;
  default:break;
  }
@@ -386,9 +387,6 @@ int idt3_c_client_service(int code,int a,int b,const unsigned char*text,int len,
 
 /* ---- answer handling: ordered actions, mirror ---- */
 static void apply_mirror(const idt3_cl_mirror_t*m){
- static int last_snap_msg=-1;
- if(m->snap_valid&&m->snap_message_num!=last_snap_msg){last_snap_msg=m->snap_message_num;
-  {cvar_t*v=Cvar_Get("cl_paused","0",0);if(v)v->modified=qfalse;}}
  clc.state=(connstate_t)m->state;cls.realtime=m->realtime;cls.frametime=m->frametime;cls.realFrametime=m->real_frametime;cls.framecount=m->framecount;
  clc.connectPacketCount=m->connect_packet_count;cl.serverTime=m->server_time;cl.snap.valid=m->snap_valid?qtrue:qfalse;cl.snap.snapFlags=m->snap_flags;
  cl.snap.serverTime=m->snap_server_time;cl.snap.messageNum=m->snap_message_num;cl.snap.numEntities=m->snap_num_entities;cl.snap.parseEntitiesNum=m->snap_parse_entities_num;
@@ -541,7 +539,7 @@ static int demo_walk(const char*arg,char*name,int legacy,int current){
  return -1;
 }
 static void cmd_demo(void){
- idt3_cl_answer_t ans;char arg_buf[MAX_OSPATH];const char*arg;char name[MAX_OSPATH];int i,protocol=-1;
+ idt3_cl_answer_t ans;char arg_buf[MAX_OSPATH];const char*arg;char name[MAX_OSPATH];int i,protocol=-1,walked=0;name[0]=0;
  Q_strncpyz(arg_buf,Cmd_Argv(1),sizeof(arg_buf));arg=arg_buf;
  int legacy=Cvar_VariableIntegerValue("com_legacyprotocol");int current=Cvar_VariableIntegerValue("com_protocol");
  if(Cmd_Argc()!=2){Com_Printf("demo <demoname>\n");return;}
@@ -558,9 +556,9 @@ static void cmd_demo(void){
     else{Com_Error(ERR_DROP,"couldn't open %s",name);return;}}
    else{char retry[MAX_OSPATH];Com_Printf("Protocol %d not supported for demos\n",want);
     Q_strncpyz(retry,arg,(int)(ext-arg)+1);
-    protocol=demo_walk(retry,name,legacy,current);}
+    walked=1;protocol=demo_walk(retry,name,legacy,current);}
   }}
- if(!clc.demofile&&protocol<0)protocol=demo_walk(arg,name,legacy,current);
+ if(!clc.demofile&&protocol<0&&!walked)protocol=demo_walk(arg,name,legacy,current);
  if(!clc.demofile){Com_Error(ERR_DROP,"couldn't open %s",name);return;}
  Q_strncpyz(clc.demoName,arg,sizeof(clc.demoName));Con_Close();clc.state=CA_CONNECTED;clc.demoplaying=qtrue;Q_strncpyz(clc.servername,arg,sizeof(clc.servername));
  /* Rust demo_playing before first feed: CL_SystemInfoChanged
