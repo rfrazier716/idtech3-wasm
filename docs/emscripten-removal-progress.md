@@ -1506,3 +1506,532 @@ utilization 18 percent of encoder/decoder methods, libm
 22 percent through compat. Main merged bringing botlib
 M2 bots crate. Next E4 platform and shim internalization
 ledger.
+
+## E4 boundary ledger
+
+Inventory 2026-12-25 at `27ffe72`. E2 and E3 ownership moves
+are beside the product; nothing from them is wired into the
+shipped build yet. E4 is where platform, common, files, VM,
+sound, and renderer shims internalize and SDL leaves the
+wasm product. The wiring legs for E2/E3 land inside E4
+slices, because every one of them settles through a shim
+this milestone deletes. Line counts are this branch, product
+build only: `engine/cmake/client.cmake`,
+`shared_sources.cmake`, `renderer_gl2.cmake` with
+`IDT3_C_RENDERER` off, `platforms/emscripten.cmake`,
+`platforms/unix.cmake`. Botlib C and `sv_bot_rust.c` are
+excluded as botlib-owned. `pc_rust.c` (81 lines) compiles
+only in `IDT3_RUST_PC` builds.
+
+### 1. Retained C inventory by subsystem
+
+Product C outside botlib totals 37,717 lines in 35 files.
+That number overstates remaining ownership: most files are
+adapters whose bodies are already Rust behind crossings.
+The honest split is C-owned behavior versus shim.
+
+Common and platform, the largest C-owned remainder:
+
+- `qcommon/common.c` 4,091. Still C-owned: `Com_Init`,
+  `Com_Frame`, `Com_Shutdown`, command line and startup
+  variables, error capture and pending-error legs around
+  `Com_Error`, print and redirect, event queue
+  (`Com_QueueEvent`, `Com_GetSystemEvent`, `Com_EventLoop`),
+  zone and hunk memory, journaling, game restart, CD key
+  file legs (named cut, bodies still dispatch), harness
+  hooks (virtual clock inputs, seed, ledger, frame pause
+  export). Already Rust behind crossings: cvars, commands,
+  command buffer, console engine (36 crossings through
+  `console_rust.c`), token parsing, pattern matching, info
+  strings, MD5. `Com_Frame` is the step the pure wasm host
+  must replace with an explicit engine step; today
+  `sys_main.c` drives it through
+  `emscripten_set_main_loop(Com_Frame, 0, 1)`.
+- `qcommon/files.c` 4,423. Still C-owned: search path
+  assembly, OS path building, home config/data/state legs,
+  file handles over stdio, write and append paths, rename,
+  remove, pipe files, `FS_FindVM`, pure list bookkeeping
+  around the Rust checksums. Already Rust: `rust/vfs`
+  (1,596 lines) owns pack mounting, packed file reads,
+  listing, identity, pure checksum and server pack order
+  behind 29 `idt3_rs_fs_*` and list crossings. Files is a
+  C shell around a Rust core; the shell is the port.
+- `qcommon/vm.c` 1,053 plus `vm_transcript.c` 1,119 plus
+  `vm_rust.c` 101. Interpreter is Rust (`rust/qvm` 1,303
+  lines) behind 4 contract crossings. C still owns VM
+  lifecycle: `VM_Create`, `VM_Restart`, `VM_Free`,
+  `VM_LoadQVM`, symbol loading, `VM_Call` argument
+  marshaling, DLL syscall leg (named cut), profile and
+  info commands. Transcript is harness instrumentation,
+  not product behavior; it belongs to the E6
+  release/harness split, not the port.
+- `qcommon/net_retained.c` 2,025. Socket, loopback, OOB,
+  and address surface plus two retained `msg_t` legs.
+  Netcode is Rust (`rust/netcode` 2,382 lines); transport
+  contract survives unchanged per plan. This file is the
+  POSIX socket emulation target: in the pure shape it
+  becomes the DataChannel adapter on web and UDP in
+  `host-native` (784 lines today).
+- `qcommon/q_shared.c` 1,491 and `q_math.c` 1,056.
+  String, parse, and math helpers. Token parse already
+  routes to `rust/formats`; the rest is libc-shaped utility
+  surface that Rust callers stop needing as their C
+  callers leave. These die by attrition, not by port.
+- `qcommon/cm_rust.c` 460 and `console_rust.c` 454.
+  Pure adapters: collision is `rust/collision` (4,135
+  lines) behind 13 crossings, console/cvar/cmd is
+  `rust/runtime`. Both files delete when their last C
+  caller internalizes.
+- `sys/sys_main.c` 900, `sys/sys_unix.c` 1,414,
+  `sys/con_log.c` 129, `sys/con_passive.c` 68,
+  `sys/sys_autoupdater.c` 80 (named cut). Still C-owned:
+  `main`, argument and protocol URI parsing, clipboard
+  read, PID file (named cut), DLL loading (named cut),
+  signal handling, home path and XDG migration, directory
+  listing, millisecond clock, random bytes, sleep, error
+  dialog. This is the libc and POSIX surface in one place:
+  every function here either becomes a host contract
+  capability, a named cut, or engine-internal Rust.
+
+SDL, 3,114 lines in four files, all leaving the wasm
+product with no port:
+
+- `sdl/sdl_input.c` 1,364. Keyboard translation, text
+  input, mouse grab and relative mode, game controller and
+  joystick polling, drop file, window focus events.
+  Replacement is DOM events plus Gamepad API snapshots
+  through the E0 contract, which already models keys,
+  text, mouse, wheel, controllers, focus, and drop files.
+- `sdl/sdl_snd.c` 440. Audio device open, queue, capture.
+  Replacement is AudioWorklet output and microphone
+  capture arrivals; neither exists in the contract yet
+  (section 2).
+- `sdl/sdl_glimp.c` 1,225. Window and GL context creation,
+  mode enumeration, fullscreen, swap, extension proc
+  addresses, GLES compatibility shims. Replacement is one
+  canvas and one WebGL2 context owned by the JS host;
+  mode enumeration collapses to canvas size and device
+  pixel ratio, already in the contract as `CanvasSize`.
+- `sdl/sdl_gamma.c` 85. Gamma ramp through SDL. No WebGL
+  equivalent exists; gamma becomes a shader or
+  postprocess concern in `rust/render`, which already owns
+  brightness curves. The ramp leg is a cut with a named
+  replacement, not a port.
+
+Sound glue: `client/snd_rust.c` 936 plus codec shims
+`snd_codec_ogg.c` 475 and `snd_codec_opus.c` 449. Mixing,
+spatialization, streaming, and raw legs are Rust
+(`rust/audio` 3,258 lines) behind 21 `idt3_rs_snd_*`
+crossings plus 3 raw legs tagged 8.3. C still owns
+registration flow, codec dispatch by probe order, sound
+info and list commands, and the DMA step call into SDL
+audio. E3 decoders beside the product (our Vorbis, Opus
+file) delete the two codec shims at wiring; the DMA leg
+deletes with SDL audio.
+
+Renderer shim: `renderergl2/tr_rust.c` 979 plus
+`renderercommon/tr_image_jpg.c` 480. Renderer is Rust
+(`rust/render` 22,541 lines) behind 32 `idt3_rs_ref_*`
+contract crossings and 14 `idt3_c_ref_*` service legs
+(file read/write/list, log, milliseconds, random, gamma,
+swap, JPEG encode and save). The 56 `gl*` crossings in
+`binder/src/gl.rs` (773 lines) are the GL import surface
+in embryo. JPEG writer deletes at E3.1 wiring. What
+remains is host service settlement, which is exactly the
+host contract.
+
+Client retained adapters: `client/cl_rust.c` 764 (entry
+points, endpoint table, service definitions, answer
+mirror), `client/cl_retained.c` 5,111 (mirror globals,
+key bindings and fields, input registration, screen draw
+helpers, cgame trap service and VM lifecycle, retained
+services; owners 8.1/8.3/8.4/Phase 9 per its header),
+`client/cl_harness.c` 151 (harness scenes). E2 beside
+product already owns console presentation, UI guest, and
+cinematics; E3 owns VoIP legs, Mumble values, AVI, and
+codecs. Wiring those deletes most of `cl_retained.c` by
+section. The mirror globals die last, when no retained
+reader remains.
+
+Server retained adapters: `server/sv_rust.c` 856 (shim;
+server is `rust/server` 23,032 lines behind 9 host
+crossings and 15 service legs), `sv_harness.c` 555 and
+`sv_net_harness.c` 389 (harness observers, E6 split).
+`sv_bot_rust.c` 888 is botlib-owned and out of scope.
+
+E2/E3 C bodies still in the build awaiting wiring:
+`cl_ui.c` 1,168, `cl_cin.c` 1,704, `cl_console.c` 865,
+`cl_avi.c` 669, `libmumblelink.c` 188 (listed twice in
+`client.cmake`, once unconditional and once under
+`USE_MUMBLE`). Their Rust replacements exist; deletion is
+wiring work inside E4 slices, not new ports.
+
+### 2. Host contract gaps
+
+The E0 contract (`rust/host-web/src/contract.rs`, 671
+lines) plus E1 shell (`web/host.js`, 150 lines: load,
+alloc/free, key queue, drain, dropped count, log/clock/
+random import groups declared but unexercised) cover:
+canvas size with scale, capabilities, key and text input,
+mouse motion/buttons/wheel, controller snapshots with
+standard layout, focus, visibility, drop file, paste
+delivery, named-blob storage requests with completions,
+pointer lock and fullscreen requests, rumble, clipboard
+write, exit. Gaps against the pure wasm shape:
+
+- GL context and imports. Nothing in the contract creates
+  a WebGL2 context, reports its capabilities, or carries
+  GL calls. The renderer needs the 56 `gl*` functions the
+  binder already names, plus context creation attributes
+  (depth, stencil, antialias, preserve drawing buffer for
+  screenshots), context loss and restore events, and
+  extension availability as explicit capabilities. Swap is
+  implicit in requestAnimationFrame; the contract needs a
+  frame boundary definition so present, input drain, and
+  step order are one rule.
+- Audio output. No output stream in the contract. The
+  engine mixes PCM in Rust and needs a pull or push leg
+  into AudioWorklet with sample rate, channel count,
+  latency reporting, and underrun behavior. SDL queued
+  audio today hides all four.
+- Audio capture. Capability flag exists; no arrival type.
+  VoIP needs permission-gated microphone frames as step
+  inputs with rate and channel facts, plus denial and
+  device-change events. E3.3 wiring already named this.
+- Storage persistence. Request/completion shape exists;
+  no semantics: which paths persist, quota and eviction
+  reporting, atomic write expectations for config and
+  saves, list ordering, or the fetch cache policy for
+  packs. Section 4.
+- Fetch. Storage `Fetch` kind exists; no progress,
+  cancellation, range, or failure taxonomy beyond
+  `StorageError`. Missing-pak staged download needs
+  progress at minimum for the connect screen.
+- Clipboard read. Paste event exists; no request leg with
+  permission outcome. SDL and `Sys_GetClipboardData` read
+  synchronously today; browser read is async and gated.
+- Fullscreen and pointer lock. Requests exist; no
+  outcome events. Browser requests can be denied or
+  exited by the user; engine state (catcher, mouse grab)
+  must reconcile from events, not assume success.
+- Gamepad. Snapshots exist; rumble request exists.
+  Missing: non-standard mapping reporting (empty mapping
+  controllers), and the press-to-reveal absence signal so
+  menus do not claim no controller is attached.
+- Drag-drop. Drop file event exists with bytes. Missing:
+  size limits and directory drops; a dropped pk3 is the
+  real use case and can be tens of megabytes.
+- Visibility and focus. Events exist. Missing: the
+  engine-side rule for clock behavior across hidden tabs
+  (rAF stops, timers throttle), which interacts with the
+  S8 virtual-clock carried item.
+- Timing. `FrameInput.now_ms` is u32 milliseconds. Needs
+  a stated epoch, monotonicity promise, and wrap rule;
+  `Com_Milliseconds` and `Sys_Milliseconds` semantics
+  differ today, and the virtual clock overrides both.
+- Random. Import group declared in the shell; no contract
+  surface. `Sys_RandomBytes` and renderer rand legs need
+  one host random source with a seeding rule for harness
+  determinism.
+- Datagrams. Transport contract exists in runtime and
+  host-web datagram adapter; missing embedder-facing
+  pieces are signaling, endpoint identity display, and
+  connection state events. Those stay outside the engine
+  per plan, but the shell API must name them.
+- Log and error surface. `HostRequest::Log` exists; no
+  fatal error presentation leg. `Sys_Error` and
+  `Com_Error` fatal paths need an embedder-visible fault
+  value, since `EXIT_RUNTIME` and longjmp both leave.
+- Window title, cursor shape, and text input activation
+  (IME) have no contract surface. SDL provides all three
+  today; console and chat editing on mobile need the IME
+  leg named even if deferred.
+
+### 3. Wasm import surface
+
+`rust/wasm-imports.txt` now lists 444 imports (plan said
+445 at approval; one left since). Grouped:
+
+- 274 `_emscripten_gl*`: the full Emscripten GL library,
+  far beyond the 56 `gl*` functions the binder calls.
+  Dies with Emscripten. Replacement is an explicit GL
+  import module naming only what `rust/render` calls.
+- 56 direct `_gl*` in the other group: the binder GL
+  surface. These survive in shape, renamed into the host
+  contract GL module with exact allowlist.
+- 17 `_egl*`: context creation through EGL emulation.
+  Dies with SDL/Emscripten; canvas context creation is
+  JS-side, no wasm import needed.
+- 44 other `_emscripten_*`: main loop, callback
+  registration (key, mouse, touch, resize, focus,
+  visibility, fullscreen, pointer lock, gamepad),
+  fullscreen and pointer lock requests, canvas and CSS
+  sizing, device pixel ratio, gamepad sampling, heap
+  resize, sleep, asyncify probe, window title, date and
+  now clocks. Callback registration dies entirely: the
+  shell owns listeners and delivers step inputs. Requests
+  and facts survive as contract values. Heap resize dies
+  with the E1 allocator owning `memory.grow`. Sleep and
+  asyncify probe die with the stepped engine.
+- 10 `invoke_*` trampolines and `__emscripten_throw_longjmp`:
+  setjmp/longjmp machinery. Dies when `Com_Error` becomes
+  values and requests; nothing may reintroduce it.
+- Syscall and libc surface, about 40: `___syscall_*`
+  (sockets, openat, stat, mkdir, rename, unlink, poll,
+  ioctl, getcwd, getuid), `_fd_*`, `_environ_*`,
+  `_clock_time_get`, `_proc_exit`, `_exit`, `_getaddrinfo`,
+  `_getnameinfo`, `__emscripten_lookup_name`, mmap, gmtime
+  and localtime JS legs, abort. Dies with libc. Survivors
+  as contract: clock, random, log, storage, datagrams.
+  DNS dies as a concept; endpoint resolution is the
+  embedder and signaling layer.
+- `___call_sighandler`: signal emulation. Dies; browser
+  has no signals and the stepped engine handles exit as a
+  request.
+
+Target allowlist shape: grouped import modules matching
+the shell groups already declared (`log`, `clock`,
+`random`) plus `gl`, `audio`, `storage`, `net`, and
+`host` for capability requests. Every import named in
+guardrails with exact-match enforcement, the way
+`wasm-imports.txt` works today, so the list only shrinks
+by reviewed diff. Expected order of magnitude is the 56
+GL functions plus roughly 20 host functions, against 444
+today. SDL-attributable imports are the EGL set, most
+callback registration, gamepad sampling, and canvas
+sizing; libc-attributable are syscalls, fd, environ,
+invoke trampolines, and longjmp; the GL library bulk is
+Emscripten-attributable. Exact per-import attribution is
+E4.1 work with the allowlist scaffold, because several
+imports serve both SDL and retained C callers.
+
+### 4. Filesystem persistence design inputs
+
+Today the shell fetches packs listed in
+`ioquake3-config.json` (baseoa 8 files, baseq3 9 files)
+and writes them into MEMFS before `main`; everything the
+engine writes (config, saves, demos, screenshots, logs,
+journal) lives in MEMFS and dies on reload. Harness smoke
+and playback read screenshots and inject demos through
+exported `FS`. Design inputs for the replacement:
+
+- Two storage classes with different rules. Pack bytes
+  are large, immutable, content-addressed by checksum,
+  and refetchable: cache storage or OPFS with checksum
+  keying, eviction acceptable. User state is small,
+  mutable, and irreplaceable: config, saves, demos,
+  screenshots, key bindings, server cache. IndexedDB or
+  OPFS with explicit flush points. The contract storage
+  blob shape serves both; policy differs by path class
+  and must be stated in the shell, not inferred.
+- Write durability points. Config writes on shutdown and
+  cvar archive; saves and demos are streamed writes today
+  through stdio handles. Blob storage forces a decision:
+  buffer whole file in engine memory and write on close,
+  or chunked append requests. Demo recording length makes
+  whole-file buffering a memory decision, not a detail.
+- Atomicity. Config and save writes must not corrupt on
+  tab close mid-write. Blob replace is atomic per key in
+  IndexedDB transactions; OPFS needs write-temp-rename.
+  Pick per backend and state it.
+- Quota and denial. Persistent storage can be denied or
+  evicted under pressure; `navigator.storage.persist`
+  outcome is a capability fact the engine should surface
+  in console, not discover by losing a config.
+- Pak fetch and cache. Fetch-on-demand by game directory
+  from embedder config, checksum-verified before mount,
+  pure checks unchanged in `rust/vfs`. Cache key includes
+  checksum so a changed pack never serves stale bytes.
+  Missing-pak staged download (carried item) needs fetch
+  progress into the connect screen and a defined failure
+  path back to menu.
+- Pure checks. Server pure list compares pack checksums;
+  cached packs must report the same checksum as fetched
+  bytes, and user-state files must never enter the pure
+  set. `q3config.cfg` load rules (outside pk3 only, safe
+  mode skip) carry over as VFS rules, not filesystem
+  accidents.
+- Listing. `FS_ListFiles` and directory scans become
+  storage `List` over named prefixes; ordering and case
+  sensitivity must match what menus and map lists expect
+  today from MEMFS.
+- Harness leg. Smoke and playback MEMFS access becomes
+  shell storage seeding and readback through the same
+  contract, so harness and product share one path. This
+  is E6-adjacent but the storage slice must not design it
+  out.
+
+### 5. Seam ledger
+
+311 crossings: 199 contract, 112 seam; 181 c-to-rust, 130
+rust-to-c; 13 feature-gated (11 rust-pc, 2 cbot). By
+`removed_by` tag: 265 Phase 9 Emscripten removal, 24
+botlib 8.2 (13 always-present plus 11 rust-pc), 14 long
+8.1 tag, 2 short 8.1 tag, 3 VoIP 8.3, 3 AVI 8.4. The
+Phase 9 tag is a bucket, not a plan: it holds everything
+from GL imports to console crossings whose bodies are
+already Rust. E4 deletes by subsystem, and the retag pass
+named in E2 decisions belongs at E4.1 so tags name the
+deleting slice.
+
+Phase 9 crossings by subsystem group: filesystem and list
+29, collision 13, sound 21, renderer contract 32 plus
+service legs 14, GL 56, libc and math 17 (malloc family 5,
+sin/cos/sqrt/acos/pow family 9, tan/log2/exp2f/__multi3
+3), console/cvar/cmd/cbuf 36, server host 9 plus service
+legs 15, client host 6 plus service legs 13, rewrite
+stats 2, token parse 1, block checksum 1, cbot 2
+feature-gated. Counts overlap the tag total by design of
+the grouping; the ledger file is authoritative per symbol.
+
+Deletions per proposed slice are in section 6. Survivors
+after E4, with reasons: botlib 24 until botlib lands
+(final flip gate); contract crossings that become host
+contract imports rather than deletions (GL 56 renamed,
+renderer and filesystem contract shapes internalize as
+Rust-to-Rust calls and their crossings delete, but the
+underlying host surface remains); harness observers and
+transcript legs until E6 split; cbot feature seams while
+the instrument exists. E5 then deletes binder outside
+botlib, which is mostly removing adapter code whose
+crossings E4 already zeroed.
+
+### 6. Proposed slice order
+
+E4.1 Host contract completion and import allowlist
+scaffold. Ownership move: contract gains GL context and
+imports, audio output and capture arrivals, storage
+semantics, request outcome events, timing and random
+rules, fatal fault value. Files: `rust/host-web`,
+`web/host.js`, guardrails import allowlist, seam retag
+pass. Collisions: none with 7.2 or botlib; perf campaign
+reads renderer host calls, so GL import shape is
+announced there. Acceptance: fake-host tests per new
+surface, Node shell tests, allowlist negative tests
+proving an unlisted import fails. No flip gate.
+
+E4.2 Files and storage internalization. Ownership move:
+`files.c` shell and home-path legs become VFS plus
+storage contract; shell implements pack cache and user
+state persistence; E2/E3 file legs (config, history,
+screenshots, AVI, demos) settle here. Files:
+`rust/vfs`, `rust/host-web`, `web/host.js`, delete
+`files.c` from build. Collisions: botlib reads files
+through its adapter; keep its read path working.
+Acceptance: config round trip across reload, save and
+demo write/readback, pure check against cached and
+fetched packs, missing-pak staged download against a
+staged server (carried item pulled forward if cheap,
+else E6). Deletions: 29 filesystem crossings, server and
+renderer file service legs. Flip gate: storage policy
+choices (backend, durability) reported to Ryan with
+measured behavior; no silent policy.
+
+E4.3 Common and VM lifecycle internalization. Ownership
+move: `Com_Init`/`Com_Frame`/`Com_Shutdown` become engine
+step in runtime; event queue becomes FrameInput delivery;
+zone/hunk become allocator policy; VM lifecycle joins
+`rust/qvm` hosts; `Com_Error` becomes fault values, no
+longjmp. Files: `rust/runtime`, `rust/qvm`, delete
+`common.c`, `vm.c`, `vm_rust.c` from build; transcript
+moves behind harness feature. Collisions: 7.2 PR #23 is
+open and unmerged; this campaign branched from its tip,
+so common and client_host edits merge main-first when it
+lands. Acceptance: corpus seeded playback, qvm-traps,
+console-chat, config round trip, error fault tests.
+Deletions: console 36 crossings internalize, VM 4, token
+and pattern and info legs, rewrite stats product leg.
+
+E4.4 SDL exit: input, window, GL context. Ownership
+move: DOM input, Gamepad snapshots, canvas WebGL2
+context, fullscreen and pointer lock outcomes, gamma as
+render postprocess. E2 UI/console/cinematics wiring
+settles here because key delivery and draw legs need the
+real host. Files: `rust/host-web`, `web/host.js`,
+`rust/render` gamma leg, delete `sdl_input.c`,
+`sdl_glimp.c`, `sdl_gamma.c`, `cl_ui.c`, `cl_cin.c`,
+`cl_console.c` from build. Collisions: perf campaign GPU
+sampler reads context shape; coordinate before flip.
+Acceptance: menu smoke with mouse and controller, seeded
+playback screenshots, cinematics check in product,
+input latency sanity. Deletions: 3 cinematics crossings,
+client service legs for UI/console/cinematic codes,
+renderer swap and gamma legs. Flip gate: SDL leaving
+the product build is a named verdict point for Ryan.
+
+E4.5 Sound and codec wiring. Ownership move: AudioWorklet
+output, microphone capture arrivals, E3 decoders and
+VoIP/Mumble/AVI wiring, delete `snd_rust.c` glue legs,
+`snd_codec_ogg.c`, `snd_codec_opus.c`, `sdl_snd.c`,
+`cl_avi.c`, `libmumblelink.c` from build. Files:
+`rust/audio`, `rust/host-web`, `web/host.js`. Collisions:
+none known. Acceptance: sound check, voice round trip
+capture-encode-channel-decode-mix, AVI seeded demo frame
+and audio match, net size measured with C codec libraries
+removed in the same diff. Deletions: sound 21 plus raw 3,
+AVI 3, VoIP service codes. Flip gate: net size report
+for opus-rs lands here.
+
+E4.6 Renderer and server/client shim internalization.
+Ownership move: `tr_rust.c`, `cl_rust.c`, `cl_retained.c`
+remainder, `sv_rust.c`, `net_retained.c`, `sys_*` delete
+from build; entry point becomes host-web step; libc
+crossings zero. Files: `rust/runtime`, `rust/render`,
+`rust/host-web`, `rust/host-native`. Collisions: botlib
+adapter still crosses binder; binder holds only botlib
+plus harness after this slice. Acceptance: full sanity,
+corpus, bot-match through retained botlib path, artifact
+guardrails showing import allowlist only. Deletions:
+renderer 46, GL crossings become host imports, client 19,
+server 24, libc/math 17, collision 13, cm/console
+adapters. Flip gate: this is the E5 entry condition;
+binder deletion outside botlib starts after.
+
+Order rationale: contract before consumers, storage
+before common (init reads config and packs), common
+before SDL exit (step shape decides input delivery),
+sound after input (capture permission UX shares the
+gesture path), shims last because everything settles
+through them.
+
+### 7. Defect flags
+
+1. Plan scope understates E4. The plan line reads as shim
+   internalization, but E2/E3 wiring, storage persistence
+   design, GL context ownership, and audio device legs
+   all land here because they settle through deleted
+   shims. E4 is the largest milestone, not a cleanup.
+2. Seam tags do not name deleting slices. 265 crossings
+   share one Phase 9 tag, including 36 console crossings
+   whose bodies landed in earlier phases. Retag at E4.1
+   or slice deletion accounting stays fiction.
+3. Import count moved: 444 today against 445 in the plan.
+   One import left without a ledger entry naming it;
+   allowlist scaffold should diff against plan inventory.
+4. `libmumblelink.c` is listed twice in `client.cmake`.
+   Harmless today, deletes at E4.5, named here so the
+   wiring diff does not rediscover it.
+5. Gamma has no browser equivalent and the plan does not
+   name the replacement. Shader postprocess in render is
+   the proposal; brightness behavior change needs
+   screenshot evidence at E4.4, not assumption.
+6. Storage semantics are undecided where it matters:
+   demo streaming writes, config atomicity, quota
+   surfacing. Contract shape exists, policy does not.
+   E4.2 must bring measured options, not pick silently.
+7. 7.2 PR #23 is open; this branch carries its tip.
+   E4.3 and E4.6 edit files 7.2 owns. Merge order is
+   main-first per plan, but slice timing should assume
+   conflict work, not clean merges.
+8. Harness MEMFS coupling (smoke, playback, virtual-clock,
+   cbot-match checks) means storage and step-shape slices
+   break harness legs before E6. Each E4 slice must name
+   its harness settlement or the corpus goes dark
+   mid-milestone.
+9. `q_math.c` and `q_shared.c` have no deleting slice in
+   any plan. Attrition is the mechanism; E4.6 should
+   verify zero callers rather than assume it.
+10. Audio output latency and underrun behavior have no
+    current measurement. SDL queue depth hides it;
+    AudioWorklet slice needs a latency budget stated
+    before flip, tied to perf campaign frame metrics.
