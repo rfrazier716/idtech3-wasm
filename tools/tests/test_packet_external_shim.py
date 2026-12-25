@@ -42,6 +42,22 @@ def shim_facts_ok(text: str) -> bool:
     return all(not re.search(pattern, body) for pattern in forbidden)
 
 
+def binder_mapping_ok(text: str) -> bool:
+    """Binder maps shim pak facts through: counts verbatim, mission
+    presence from the pointer, and game-dir identity as itself
+    (baseq3/missionpack), never the content pack directory."""
+    required = [
+        "game_paks: ext.game_paks.max(0) as usize",
+        "ext.mission_paks.max(0) as usize",
+        "ext.mission_dir.is_null()",
+        'b"missionpack" => b"missionpack",',
+        '_ => b"baseq3",',
+    ]
+    if any(item not in text for item in required):
+        return False
+    return 'b"baseoa"' not in text
+
+
 class PacketExternalShimTest(unittest.TestCase):
     def test_shim_supplies_base_and_mission_identity(self):
         text = (ROOT / "engine/code/server/sv_rust.c").read_text()
@@ -49,9 +65,16 @@ class PacketExternalShimTest(unittest.TestCase):
 
     def test_binder_maps_shim_fields_through(self):
         text = (ROOT / "binder/src/server_host.rs").read_text()
-        self.assertIn("game_paks: ext.game_paks.max(0) as usize", text)
-        self.assertIn("ext.mission_paks.max(0) as usize", text)
-        self.assertIn("ext.mission_dir.is_null()", text)
+        self.assertTrue(binder_mapping_ok(text))
+
+    def test_binder_game_dir_mutations_are_caught(self):
+        text = (ROOT / "binder/src/server_host.rs").read_text()
+        for mutated in (
+            text.replace('_ => b"baseq3",', '_ => b"baseoa",'),
+            text.replace('b"missionpack" => b"missionpack",',
+                         'b"missionpack" => b"baseq3",'),
+        ):
+            self.assertFalse(binder_mapping_ok(mutated))
 
     def test_negative_mutations_are_caught(self):
         text = (ROOT / "engine/code/server/sv_rust.c").read_text()

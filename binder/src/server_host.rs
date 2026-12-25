@@ -1562,7 +1562,11 @@ pub unsafe extern "C" fn idt3_rs_sv_host_packet_event(
     // else is a shim bug answered as the base game.
     let game_dir: &'static [u8] = match unsafe { c_bytes(ext.game_dir) } {
         b"missionpack" => b"missionpack",
-        _ => b"baseoa",
+        // BASEGAME passes through as itself. Substituting the
+        // content pack's directory here made product download
+        // judgment refuse baseoa/pak0..8 instead of baseq3/pak0..8
+        // (M6 audit punch, fixed M7.1).
+        _ => b"baseq3",
     };
     let mission_paks = if ext.mission_dir.is_null() {
         None
