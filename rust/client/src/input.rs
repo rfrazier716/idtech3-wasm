@@ -1241,7 +1241,10 @@ mod tests {
         let cmd = core.make_usercmd(1050).unwrap();
         assert_eq!(cmd.server_time_ms, 12_345);
         assert_eq!(cmd.weapon, 7);
-        assert_eq!((cmd.forward, cmd.right, cmd.up, cmd.buttons), (127, -5, 3, 1));
+        assert_eq!(
+            (cmd.forward, cmd.right, cmd.up, cmd.buttons),
+            (127, -5, 3, 1)
+        );
         assert_eq!(core.input.view_angles, [10.0, -20.0, 0.0]);
         assert_eq!(core.cmd_at(core.cmd_number), cmd);
         // Consumed once: the next cmd samples input again, and a

@@ -44,6 +44,17 @@ void CL_JoystickEvent_Retained(int axis, int value, int time);
 void CL_SystemInfoChanged_Retained(void);
 intptr_t CL_CgameSystemCalls_Retained(intptr_t *args);
 qboolean CL_GameCommand_Retained(void);
+/* Command handlers defined by the Rust client shim (cl_rust.c),
+ * registered here by CL_InitRetained. */
+void CL_Record_f(void);
+void CL_PlayDemo_f(void);
+void CL_Connect_f(void);
+void CL_Reconnect_f(void);
+void CL_LocalServers_f(void);
+void CL_GlobalServers_f(void);
+void CL_Rcon_f(void);
+void CL_Ping_f(void);
+void CL_ServerStatus_f(void);
 
 
 /* ---- mirror globals and cvar pointers (Phase 9 retained readers) ---- */
