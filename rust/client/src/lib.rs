@@ -1955,6 +1955,9 @@ impl ClientCore {
             }
             self.state = SessionState::Connected;
             self.last_packet_ms = now_ms;
+            // Netchan_Setup + send first packet immediately
+            // (cl_main.c:2777-2785).
+            self.last_packet_sent_ms = -9999;
         } else if cmd.eq_ignore_ascii_case(b"infoResponse") {
             self.server_info(from, payload, now_ms, &mut effects);
         } else if cmd.eq_ignore_ascii_case(b"statusResponse") {
