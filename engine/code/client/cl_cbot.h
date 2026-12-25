@@ -110,6 +110,13 @@ typedef struct {
 	float		nav_waypoint[3];
 	uint32_t	nav_route_step;
 	uint32_t	nav_route_steps;
+	uint32_t	fire_cmds;
+	uint32_t	fire_los_cmds;
+	uint32_t	aim_le2;
+	uint32_t	aim_le5;
+	uint32_t	aim_gt5;
+	uint32_t	blocked_aim;
+	uint32_t	switches_completed;
 } idt3_cbot_answer_t;
 
 typedef struct {
@@ -136,7 +143,7 @@ _Static_assert( sizeof( idt3_cbot_facts_t ) == 308
 	&& offsetof( idt3_cbot_facts_t, me ) == 88
 	&& offsetof( idt3_cbot_facts_t, entities ) == 300,
 	"CFacts in binder/src/cbot.rs" );
-_Static_assert( sizeof( idt3_cbot_answer_t ) == 112
+_Static_assert( sizeof( idt3_cbot_answer_t ) == 140
 	&& offsetof( idt3_cbot_answer_t, view_angles ) == 28
 	&& offsetof( idt3_cbot_answer_t, nav_areas_visited ) == 60,
 	"CAnswer in binder/src/cbot.rs" );

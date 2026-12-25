@@ -357,6 +357,27 @@ pub struct NavDiagnostics {
     pub route_steps: u32,
 }
 
+/// Combat counters for the host debug print and eval. Fire
+/// commands are attack intents issued with a same-frame visible
+/// enemy (line of sight established by `pick_enemy`); they are
+/// not shots the game necessarily discharged, which only the
+/// ledger's ammunition deltas can prove.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CombatDiagnostics {
+    pub fire_cmds: u32,
+    pub fire_los_cmds: u32,
+    /// Fire commands by post-aim error at the gate, degrees:
+    /// at most 2, at most 5, over 5 (splash/shotgun budgets).
+    pub aim_le2: u32,
+    pub aim_le5: u32,
+    pub aim_gt5: u32,
+    /// Frames an in-range, loaded enemy was not fired on solely
+    /// because post-aim error exceeded the weapon budget.
+    pub blocked_aim: u32,
+    /// Completed weapon switches observed in snapshots.
+    pub switches_completed: u32,
+}
+
 /// What one `load_map` call produced, for the host debug print.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NavLoad {
@@ -428,6 +449,14 @@ pub struct Cbot {
     jump_until: i32,
     next_jump_at: i32,
     next_weapon_switch_at: i32,
+    /// Desired weapon latched until the snapshot weapon matches
+    /// it or the latch times out. Without the latch the intent
+    /// blips to the preferred weapon for one frame, then back to
+    /// the still-current weapon, cancelling the switch before
+    /// the game completes it (eval, 2026-12-24).
+    desired_weapon: i32,
+    desired_until: i32,
+    combat: CombatDiagnostics,
     last_server_time: i32,
 }
 
@@ -473,6 +502,9 @@ impl Cbot {
             jump_until: 0,
             next_jump_at: 0,
             next_weapon_switch_at: 0,
+            desired_weapon: weapon::NONE,
+            desired_until: 0,
+            combat: CombatDiagnostics::default(),
             last_server_time: 0,
         };
         bot.reset(seed);
@@ -518,6 +550,9 @@ impl Cbot {
         self.jump_until = 0;
         self.next_jump_at = 0;
         self.next_weapon_switch_at = 0;
+        self.desired_weapon = weapon::NONE;
+        self.desired_until = 0;
+        self.combat = CombatDiagnostics::default();
         self.last_server_time = 0;
     }
 
@@ -547,6 +582,10 @@ impl Cbot {
             route_step: self.route_step as u32,
             route_steps: self.route.len() as u32,
         }
+    }
+
+    pub fn combat_diagnostics(&self) -> CombatDiagnostics {
+        self.combat
     }
 
     pub fn set_fault(&mut self, fault: Fault) {
@@ -638,6 +677,7 @@ impl Cbot {
         self.last_server_time = now;
         match view.me.pm_type {
             movement::DEAD => {
+                self.desired_weapon = weapon::NONE;
                 self.goal = None;
                 self.target_client = -1;
                 self.aim = Some(view.me.view_angles);
@@ -676,10 +716,11 @@ impl Cbot {
             self.target_seen_at = now;
         }
 
-        let chosen_weapon = self.choose_weapon(view, enemy.as_ref(), now);
-        let firing = enemy
-            .as_ref()
-            .is_some_and(|e| self.fault != Fault::Blind && self.may_fire(view, e, chosen_weapon));
+        let chosen_weapon = if self.fault == Fault::Blind {
+            view.me.weapon
+        } else {
+            self.choose_weapon(view, enemy.as_ref(), now)
+        };
 
         // Movement direction in world space, and where to look.
         // Hurt and not cornered: break off toward a goal (health
@@ -708,6 +749,11 @@ impl Cbot {
             self.goal_motion(view, world, now)
         };
         let look = self.aim_toward(view, look, enemy.as_ref(), chosen_weapon, now, dt_ms);
+        // Fire is decided on the post-aim intent angles this
+        // command actually carries, not last frame's aim.
+        let firing = enemy.as_ref().is_some_and(|e| {
+            self.fault != Fault::Blind && self.fire_gate(view, e, chosen_weapon, look)
+        });
 
         let (forward, right, up) = if self.fault == Fault::Still {
             (0, 0, 0)
@@ -793,16 +839,19 @@ impl Cbot {
     }
 
     /// Whether firing this frame is sane: range for the weapon,
-    /// ammunition, and aim close enough that the shot is aimed at
-    /// the enemy rather than sprayed at the room. Line of sight
-    /// was established by `pick_enemy` this same frame, so fire
-    /// stops the frame sight breaks.
-    fn may_fire(&self, view: &FrameView<'_>, enemy: &EntityView, chosen_weapon: i32) -> bool {
+    /// ammunition, and post-aim error inside the weapon budget.
+    /// Line of sight was established by `pick_enemy` this same
+    /// frame, so fire stops the frame sight breaks. Counts the
+    /// outcome for the debug summary.
+    fn fire_gate(
+        &mut self,
+        view: &FrameView<'_>,
+        enemy: &EntityView,
+        chosen_weapon: i32,
+        aim: [f32; 3],
+    ) -> bool {
         if chosen_weapon != view.me.weapon {
             // Still switching; the game would fire the old weapon.
-            // Only the empty-current case may fire through, and
-            // then only if the old weapon has ammunition, which it
-            // does not by construction.
             return false;
         }
         if !weapon_has_ammo(view, chosen_weapon) {
@@ -815,34 +864,65 @@ impl Cbot {
         if distance < min_range || distance > max_range {
             return false;
         }
-        // Aim error budget: generous for spread and splash weapons,
-        // tight for the railgun. Expressed as an angle at the
-        // target so it scales with range.
+        // Aim error budget by weapon class: hitscan strict,
+        // projectile splash looser, shotgun spread loosest.
         let budget_deg = match chosen_weapon {
-            weapon::RAILGUN => 2.5,
-            weapon::SHOTGUN | weapon::GAUNTLET => 14.0,
-            weapon::ROCKET_LAUNCHER | weapon::GRENADE_LAUNCHER | weapon::BFG => 7.0,
-            _ => 5.0,
+            weapon::RAILGUN => 1.8,
+            weapon::MACHINEGUN | weapon::CHAINGUN | weapon::LIGHTNING => 3.0,
+            weapon::PLASMAGUN => 4.0,
+            weapon::ROCKET_LAUNCHER | weapon::GRENADE_LAUNCHER | weapon::BFG => 5.5,
+            weapon::SHOTGUN => 10.0,
+            weapon::GAUNTLET => 14.0,
+            _ => 4.0,
         };
-        let aim = self.aim.unwrap_or(view.me.view_angles);
         let desired = angles_to(eye, center);
-        angle_diff(desired[1], aim[1]).abs() <= budget_deg
-            && (desired[0] - aim[0]).abs() <= budget_deg
+        let error = angle_diff(desired[1], aim[1])
+            .abs()
+            .max((desired[0] - aim[0]).abs());
+        if error > budget_deg {
+            self.combat.blocked_aim += 1;
+            return false;
+        }
+        self.combat.fire_cmds += 1;
+        self.combat.fire_los_cmds += 1;
+        if error <= 2.0 {
+            self.combat.aim_le2 += 1;
+        } else if error <= 5.0 {
+            self.combat.aim_le5 += 1;
+        } else {
+            self.combat.aim_gt5 += 1;
+        }
+        true
     }
 
-    /// The weapon to carry this frame. Empty current weapon switches
-    /// immediately; otherwise preference by range with a switch
-    /// cooldown so the bot does not thrash while fighting.
+    /// The weapon to carry this frame. A desired switch latches:
+    /// intent keeps naming the desired weapon until the snapshot
+    /// weapon matches it (switch completed, cooldown starts) or
+    /// the latch times out (cooldown before retry). Empty current
+    /// weapon switches immediately, cooldown or not.
     fn choose_weapon(&mut self, view: &FrameView<'_>, enemy: Option<&EntityView>, now: i32) -> i32 {
+        let current = view.me.weapon;
+        if self.desired_weapon != weapon::NONE {
+            if current == self.desired_weapon {
+                self.desired_weapon = weapon::NONE;
+                self.combat.switches_completed += 1;
+                self.next_weapon_switch_at = now + 2000;
+            } else if now > self.desired_until || !weapon_has_ammo(view, self.desired_weapon) {
+                self.desired_weapon = weapon::NONE;
+                self.next_weapon_switch_at = now + 2000;
+            } else {
+                return self.desired_weapon;
+            }
+        }
         let distance = enemy.map(|e| length(sub(e.origin, view.me.origin)));
         let preferred = preferred_weapon(view, distance);
-        let current = view.me.weapon;
         if preferred == current || preferred == weapon::NONE {
             return current;
         }
         let current_empty = !weapon_has_ammo(view, current);
         if current_empty || now >= self.next_weapon_switch_at {
-            self.next_weapon_switch_at = now + 2000;
+            self.desired_weapon = preferred;
+            self.desired_until = now + 1500;
             return preferred;
         }
         current
@@ -2331,6 +2411,130 @@ mod tests {
             .decide(&view(me, &far, 10_000), &mut OpenWorld)
             .expect("intent");
         assert_eq!(intent.weapon, weapon::RAILGUN);
+    }
+
+    fn armed() -> PlayerView {
+        let mut me = player();
+        for w in [weapon::SHOTGUN, weapon::ROCKET_LAUNCHER, weapon::RAILGUN] {
+            me.weapons |= 1 << w;
+            me.ammo[w as usize] = 10;
+        }
+        me
+    }
+
+    #[test]
+    fn weapon_latch_persists_until_snapshot_matches() {
+        // Regression for the eval defect: intent blipped to the
+        // preferred weapon for one frame, then back to the
+        // still-current weapon, cancelling every switch.
+        let entities = [enemy(1, [500.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(1);
+        let mut me = armed();
+        let first = bot
+            .decide(&view(me, &entities, 10_000), &mut OpenWorld)
+            .expect("intent");
+        let desired = first.weapon;
+        assert_ne!(desired, weapon::MACHINEGUN);
+        for step in 1..20 {
+            let intent = bot
+                .decide(&view(me, &entities, 10_000 + step * 50), &mut OpenWorld)
+                .expect("intent");
+            assert_eq!(intent.weapon, desired, "latch dropped at step {step}");
+            assert_eq!(intent.buttons & buttons::ATTACK, 0, "fired while switching");
+        }
+        // Snapshot catches up: switch completed, counted once,
+        // and intent stays on the new weapon.
+        me.weapon = desired;
+        let intent = bot
+            .decide(&view(me, &entities, 11_000), &mut OpenWorld)
+            .expect("intent");
+        assert_eq!(intent.weapon, desired);
+        assert_eq!(bot.combat_diagnostics().switches_completed, 1);
+    }
+
+    #[test]
+    fn weapon_latch_timeout_releases_with_cooldown() {
+        let entities = [enemy(1, [500.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(1);
+        let me = armed();
+        let first = bot
+            .decide(&view(me, &entities, 10_000), &mut OpenWorld)
+            .expect("intent");
+        assert_ne!(first.weapon, weapon::MACHINEGUN);
+        // Snapshot never matches; after the 1500 ms latch the
+        // intent returns to the current weapon and stays there
+        // through the retry cooldown instead of re-blipping.
+        let mut released = false;
+        for step in 1..70 {
+            let intent = bot
+                .decide(&view(me, &entities, 10_000 + step * 50), &mut OpenWorld)
+                .expect("intent");
+            if step * 50 > 1500 && step * 50 < 3400 {
+                assert_eq!(intent.weapon, weapon::MACHINEGUN, "step {step}");
+                released = true;
+            }
+        }
+        assert!(released);
+        assert_eq!(bot.combat_diagnostics().switches_completed, 0);
+    }
+
+    #[test]
+    fn empty_weapon_switch_latches_immediately_despite_cooldown() {
+        let entities = [enemy(1, [500.0, 0.0, 64.0])];
+        let mut bot = Cbot::new(1);
+        let mut me = armed();
+        // Complete a switch to start the cooldown.
+        let first = bot
+            .decide(&view(me, &entities, 10_000), &mut OpenWorld)
+            .expect("intent");
+        me.weapon = first.weapon;
+        bot.decide(&view(me, &entities, 10_050), &mut OpenWorld);
+        // Current weapon empties inside the cooldown: switch now.
+        me.ammo[me.weapon as usize] = 0;
+        let intent = bot
+            .decide(&view(me, &entities, 10_100), &mut OpenWorld)
+            .expect("intent");
+        assert_ne!(intent.weapon, me.weapon);
+        let again = bot
+            .decide(&view(me, &entities, 10_150), &mut OpenWorld)
+            .expect("intent");
+        assert_eq!(again.weapon, intent.weapon, "empty switch did not latch");
+    }
+
+    #[test]
+    fn fire_gate_uses_post_aim_angles_and_hitscan_budget() {
+        // Enemy 20 degrees off the starting view. Pre-aim error
+        // exceeds the machinegun budget; as aim_toward settles,
+        // fire must start only once post-aim error is inside
+        // budget, and every fire command is counted with LOS.
+        let entities = [enemy(1, [400.0, 145.0, 64.0])];
+        let mut bot = Cbot::new(77);
+        let me = player();
+        let mut first_fire_step = None;
+        for step in 0..40 {
+            let intent = bot
+                .decide(&view(me, &entities, 10_000 + step * 50), &mut OpenWorld)
+                .expect("intent");
+            if intent.buttons & buttons::ATTACK != 0 && first_fire_step.is_none() {
+                first_fire_step = Some(step);
+                let desired_yaw =
+                    yaw_of(sub([400.0, 145.0, 74.0], eye_of(&view(me, &entities, 0))));
+                assert!(
+                    angle_diff(desired_yaw, intent.view_angles[1]).abs() <= 3.0,
+                    "fired at post-aim error {} deg",
+                    angle_diff(desired_yaw, intent.view_angles[1]).abs()
+                );
+            }
+        }
+        assert!(first_fire_step.is_some(), "never fired after aim settled");
+        let combat = bot.combat_diagnostics();
+        assert!(combat.fire_cmds > 0);
+        assert_eq!(combat.fire_cmds, combat.fire_los_cmds);
+        assert_eq!(
+            combat.fire_cmds,
+            combat.aim_le2 + combat.aim_le5 + combat.aim_gt5
+        );
+        assert!(combat.blocked_aim > 0, "aim budget never blocked");
     }
 
     #[test]

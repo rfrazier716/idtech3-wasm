@@ -63,12 +63,14 @@ pitch in at least 4 of 16 (7), at least 8 distinct forward and right
 axis values (240 and 251), a jump usercmd present, at least 20
 ammunition spent (130), at least 4 snapshot intervals with shots
 while an enemy was in view (23), at least 60 attack usercmds (592),
-at least one weapon switch (14), weapon 0 in under a quarter of
+at least one completed weapon switch (5 by CBOT_COMBAT counter,
+6 snapshot changes), at least 5 ammunition spent from non-spawn
+weapons on the main leg (8 rocket), weapon 0 in under a quarter of
 usercmds (315/2394, the dead minority), and packets and rendered
 scenes on all but at most 19 ticks (0 and 5). The second-seed leg
 scales the duration-proportional thresholds by half; it measured
 distance 6518, 23 places, 63 ammunition spent, 8 in-view shot
-intervals, and 22 weapon switches.
+intervals, and 1 completed weapon switch.
 
 The scripted-key pattern is move axes at key values only (at most 4
 distinct forward and right values, against cbot's hundreds) with a
@@ -86,6 +88,22 @@ switched. The shim now selects the layout by game directory, and
 cbot additionally treats a zero bitmask with a weapon in hand as
 owning that weapon. The shots and weapon-switch assertions are what
 caught it; the inert slice could not.
+
+The eval pass (EVAL.md) then caught the switch assertion itself
+counting usercmd intent: `choose_weapon` blipped intent to the
+preferred weapon for one frame every 2 s and back, cancelling
+every switch, so only spawn-weapon ammunition was ever spent.
+The desired weapon now latches until the snapshot weapon matches
+or a 1500 ms timeout expires, cooldown runs between completed
+switches, and an empty current weapon switches immediately.
+Fire is decided on post-aim intent angles with per-class aim
+budgets (hitscan 3 degrees, plasma 4, splash 5.5, shotgun 10,
+railgun 1.8), and `cl_cbot_debug` prints CBOT_COMBAT counters:
+fire commands with same-frame line of sight, aim-error buckets
+at the gate, frames blocked solely by the aim budget, and
+completed switches. The check asserts completed switches from
+that counter plus non-spawn ammunition on the main leg; the
+pre-latch bot scored zero on both.
 
 ## Correction measurement (slices 2a and 2b)
 

@@ -84,6 +84,13 @@ pub struct CAnswer {
     nav_waypoint: [f32; 3],
     nav_route_step: u32,
     nav_route_steps: u32,
+    fire_cmds: u32,
+    fire_los_cmds: u32,
+    aim_le2: u32,
+    aim_le5: u32,
+    aim_gt5: u32,
+    blocked_aim: u32,
+    switches_completed: u32,
 }
 
 /// `idt3_cbot_nav_answer_t` in `cl_cbot.h`.
@@ -116,7 +123,7 @@ const _: () = assert!(offset_of!(CFacts, entities) == 300);
 const _: () = assert!(size_of::<CFacts>() == 308);
 const _: () = assert!(offset_of!(CAnswer, view_angles) == 28);
 const _: () = assert!(offset_of!(CAnswer, nav_areas_visited) == 60);
-const _: () = assert!(size_of::<CAnswer>() == 112);
+const _: () = assert!(size_of::<CAnswer>() == 140);
 const _: () = assert!(size_of::<CNavAnswer>() == 16);
 
 /// # Safety
@@ -213,6 +220,13 @@ pub unsafe extern "C" fn idt3_rs_cbot_decide(
         nav_waypoint: diagnostics.nav.waypoint,
         nav_route_step: diagnostics.nav.route_step,
         nav_route_steps: diagnostics.nav.route_steps,
+        fire_cmds: diagnostics.combat.fire_cmds,
+        fire_los_cmds: diagnostics.combat.fire_los_cmds,
+        aim_le2: diagnostics.combat.aim_le2,
+        aim_le5: diagnostics.combat.aim_le5,
+        aim_gt5: diagnostics.combat.aim_gt5,
+        blocked_aim: diagnostics.combat.blocked_aim,
+        switches_completed: diagnostics.combat.switches_completed,
         nav_state: if !diagnostics.nav.loaded {
             0
         } else if diagnostics.nav.routing {

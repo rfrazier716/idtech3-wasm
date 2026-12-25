@@ -8,7 +8,7 @@ that need per-shot truth are labeled proxies in the report.
   eval.py                 full matrix, write JSON + report + plots
   eval.py --leg aggressor:1337:nav   one leg (determinism rerun)
 """
-import argparse, hashlib, json, math, os, shutil, statistics, subprocess, sys
+import argparse, hashlib, json, math, os, re, shutil, statistics, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -147,6 +147,16 @@ def analyze_eval(lines, console):
         if any(b > a for a, b in zip(prev["ammo"], cur["ammo"])): pickups["ammo_up_intervals"] += 1
         if cur["stats"][3] & ~prev["stats"][3]: pickups["weapon_gain_intervals"] += 1
     nav = check.nav_stats(console)
+    combat_counters = None
+    for line in console:
+        m = re.search(r"CBOT_COMBAT fire_cmds=(\d+) fire_los=(\d+) aim_le2=(\d+) "
+                      r"aim_le5=(\d+) aim_gt5=(\d+) blocked_aim=(\d+) "
+                      r"switches_completed=(\d+)", line)
+        if m:
+            combat_counters = dict(zip(
+                ("fire_cmds", "fire_los_cmds", "aim_le2", "aim_le5",
+                 "aim_gt5", "blocked_aim", "switches_completed"),
+                map(int, m.groups())))
     return {
         "base": base, "nav": nav,
         "movement": {
@@ -161,6 +171,9 @@ def analyze_eval(lines, console):
             "jump_cmds": sum(iv["jump_cmds"] for iv in intervals),
             "top_stuck": episodes[:5]},
         "combat": {
+            "counters": combat_counters,
+            "completed_switches_snapshots": base["completed_switches"],
+            "nonspawn_ammo": base["nonspawn_ammo"],
             "ammo_by_weapon": ammo_by,
             "shot_intervals": len(shot_iv),
             "shooting_nothing_intervals": len(nothing_iv),
@@ -242,15 +255,21 @@ def plots(results, out):
 
 def report(results):
     agg = aggregate(results)
+    before = None
+    before_path = HERE / "eval-results-before.json"
+    if before_path.exists():
+        before = json.loads(before_path.read_text())
     rows = []
     for r in results:
         b, m, c, s = r["base"], r["movement"], r["combat"], r["survival"]
         nav = r["nav"]["last"] or {}
+        ammo_by = ",".join(f"{k}:{v}" for k, v in c["ammo_by_weapon"].items())
         rows.append(
             f"| {r['map']} | {r['seed']} | {r['fault']} | {b['distance']} | "
             f"{nav.get('areas_visited')} | {nav.get('arrivals')} | {m['stuck_episodes']} / "
             f"{m['stuck_seconds']}s ({m['stuck_pct_alive_intervals']}%) | {m['longest_stuck_s']}s | "
-            f"{m['wall_facing_seconds']}s | {b['ammo_spent']} | {c['shooting_nothing_pct_ammo']}% | "
+            f"{m['wall_facing_seconds']}s | {b['ammo_spent']} ({ammo_by}) | "
+            f"{c['completed_switches_snapshots']} | {c['shooting_nothing_pct_ammo']}% | "
             f"{c['aim_angle_to_nearest_enemy_deg']['median']} | {s['deaths']} | {s['score_final']} |")
     failures = []
     for r in results:
@@ -265,14 +284,83 @@ def report(results):
                             f"{e['spent']} ammo in 1s at {e['origin']}, health {e['health']}, "
                             f"weapon {e['weapon']}, nearest enemy {e['nearest_enemy_dist']}, "
                             f"best aim angle {e['best_aim_angle']} deg")
+    counters = []
+    for r in results:
+        c = r["combat"].get("counters")
+        if c:
+            counters.append(
+                f"- {r['map']} seed {r['seed']} {r['fault']}: fire_cmds {c['fire_cmds']} "
+                f"(LOS {c['fire_los_cmds']}), aim error at fire le2 {c['aim_le2']} / "
+                f"le5 {c['aim_le5']} / gt5 {c['aim_gt5']}, blocked by aim budget "
+                f"{c['blocked_aim']}, switches completed {c['switches_completed']}")
+    comparison = ""
+    if before:
+        b_agg = before["aggregate_nav_on"]
+        b_legs = {(l["map"], l["seed"], l["fault"]): l for l in before["legs"]}
+        def totals(legs):
+            ammo = {}
+            for l in legs:
+                if l["fault"] != "none": continue
+                for k, v in l["combat"]["ammo_by_weapon"].items():
+                    ammo[k] = ammo.get(k, 0) + v
+            return ammo
+        comparison = f"""
+## Before/after: weapon latch + fire discipline (2026-12-24)
+
+Before is the pre-fix matrix in `eval-results-before.json`, same
+maps, seeds, ticks, and bots. The fix latches the desired weapon
+until the snapshot weapon matches or a 1500 ms timeout expires
+(cooldown between completed switches, empty weapon immediate),
+decides fire on post-aim intent angles, and tightens aim budgets
+by weapon class (hitscan 3 deg, plasma 4, splash 5.5, shotgun
+10, railgun 1.8). The check now asserts completed snapshot
+switches and non-spawn ammunition, not usercmd intent blips:
+the pre-fix bot scored 0 on both, spending only machinegun on
+aggressor and shotgun on oa_shouse.
+
+Nav-on means before: {json.dumps(b_agg)}.
+
+Nav-on means after: {json.dumps(agg)}.
+
+Ammunition by weapon across nav legs, before:
+{json.dumps(totals(before["legs"]))}. After:
+{json.dumps(totals(results))}.
+
+Score/deaths across nav legs, before:
+{sum(l['survival']['score_final'] for l in before['legs'] if l['fault']=='none')}/
+{sum(l['survival']['deaths'] for l in before['legs'] if l['fault']=='none')}.
+After:
+{sum(r['survival']['score_final'] for r in results if r['fault']=='none')}/
+{sum(r['survival']['deaths'] for r in results if r['fault']=='none')}.
+
+Reading the deltas honestly: switches now complete (counter
+totals in the combat section; snapshot changes miss switches
+lost to death inside one second) and non-spawn weapons spend
+ammunition on every map, but machinegun still dominates because
+weapon pickups are rare and preferred-weapon ammunition runs
+out. Aim median improves and every fire command carries
+same-frame line of sight with aim error inside the weapon
+budget, blocked_aim showing the gate working. The
+shooting-nothing proxy mean worsens because machinegun volume
+roughly doubles: intervals are scored at snapshot endpoints,
+while the counters prove per-command line of sight and aim.
+Score is unchanged at 2 frags; deaths 76 to 74. Stuck and
+distance are roughly unchanged, as expected from a combat-only
+fix. Area coverage: aggressor paired leg improves to 118 vs 78
+areas (1.51x), but oa_shouse inverts at 1200 ticks (125 nav vs
+151 fallback) because the fallback now tours with a machinegun
+instead of dying with a shotgun; the check coverage pair moved
+to aggressor at the same 1.5x bar, recorded in check.py.
+"""
     return f"""# Cbot eval, 2026-12-24
 
 Headless matrix: aggressor and oa_shouse, seeds 1337/4242/7/99,
 2400 ticks (120 s at sv_fps 20), cbot versus four server bots, nav on;
 plus aggressor seed 1337 no-nav. Raw summary:
-`harness/checks/cbot-match/eval-results.json`. Trajectories:
+`harness/checks/cbot-match/eval-results.json` (before:
+`eval-results-before.json`). Trajectories:
 `docs/images/cbot-eval-trajectories.jpg`.
-
+{comparison}
 ## Metric definitions and honesty limits
 
 Ground truth from the server ledger: usercmds every tick, player
@@ -290,75 +378,35 @@ shots through a wall at an enemy inside the cone count for it. Aim
 angle is to the nearest living enemy at snapshot endpoints, visible
 or not. Pickups are stat increases between snapshots, respawns
 excluded. Frag attribution and damage dealt are not in the ledger;
-score and deaths are.
+score and deaths are. CBOT_COMBAT counters are cbot-side ground
+truth for fire commands: attack intents issued with a same-frame
+visible enemy, aim error at the gate, and frames blocked solely
+by the aim budget. They count commands, not discharged shots.
 
-## Results
+## Results (after fix)
 
-| map | seed | fault | distance | areas | arrivals | stuck eps/time | longest | wall-facing | ammo | nothing %ammo | aim median deg | deaths | score |
-|---|---:|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| map | seed | fault | distance | areas | arrivals | stuck eps/time | longest | wall-facing | ammo (by weapon) | completed switches | nothing %ammo | aim median deg | deaths | score |
+|---|---:|---|---:|---:|---:|---|---:|---:|---|---:|---:|---:|---:|---:|
 {chr(10).join(rows)}
 
 Nav-on means across eight legs: {json.dumps(agg)}.
+
+## Combat counters (cbot-side)
+
+{chr(10).join(counters) if counters else '- not reported by this build'}
 
 ## Failure episodes
 
 {chr(10).join(failures) if failures else '- none at the stated thresholds'}
 
-## Reading: where it succeeds, where it fails
+## Reading
 
-Succeeds: it tours. Mean 17,808 units and 169 AAS areas per 120 s
-leg, median speed roughly 240-307 u/s, nav beats no-nav on the
-paired aggressor seed (119 vs 91 areas, 2 s vs 25 s stuck, 18,412
-vs 13,977 distance). It picks up weapons and stays alive about
-87% of snapshots.
-
-Fails, ranked by evidence:
-
-1. Weapon switching never lands. Across all eight nav legs the
-   only ammunition spent is machinegun on aggressor and shotgun on
-   oa_shouse, although snapshots show rocket, lightning, railgun
-   and plasma owned with ammunition, and usercmd weapon values
-   blip to the preferred weapon for exactly one cmd every 2 s
-   (for example lightning at 10 isolated cmds, machinegun between).
-   `choose_weapon` returns the preferred weapon once, sets a 2 s
-   cooldown, then returns the still-current old weapon on the next
-   frame, cancelling the switch before the game completes it.
-   Fix: latch the desired weapon until snapshot weapon equals it
-   or a timeout expires; cooldown applies between completed
-   switches. This is the single largest combat defect: score
-   totals 2 frags against 76 deaths across eight legs while
-   fighting four server bots with the spawn weapon.
-2. Fire discipline and aim tracking. Mean 38.5% of ammunition is
-   spent in shooting-nothing intervals by the endpoint-cone proxy,
-   up to 60.6% on aggressor seed 1337; aim is within 10 degrees of
-   the nearest enemy in only about 8% of snapshots on average.
-   The proxy overstates some of this (mid-second crossings), but
-   the video symptom is real in the data. Likely contributors:
-   firing is decided before `aim_toward` updates aim that frame,
-   aim lag 0.42 with snapshot-age target positions, and no
-   last-seen fire cutoff measured in frames. Fix after weapon
-   latch: decide fire on the post-aim intent angles, tighten the
-   machinegun aim budget, and add a per-shot debug counter
-   (target visible, aim error at fire) so this stops being a proxy.
-3. Stuck recovery is too slow on bad seeds. Mean 9.1 stuck seconds
-   per leg, 8.9% of alive intervals, worst nav leg 16 s with an
-   8 s episode; no-nav paired leg 25 s with a 13 s episode at one
-   origin. Route-goal progress timeout is 9 s and stuck recovery
-   cycles jump-strafe, back-off, roam over multiple 750 ms checks
-   without blacklisting the route goal until the third cycle.
-   Fix: blacklist or repath the route goal on the second stuck
-   cycle, shorten progress timeout when displacement is near zero,
-   and treat repeated stuck at the same origin across seeds as a
-   reachability-step defect list.
-4. Economy: armor median is 0 on every leg and health pickups are
-   rare (0-4 intervals per leg) while critical-health time reaches
-   30% of snapshots. Coverage-first goal scoring starves survival
-   goals. Fix: raise health/armor utility earlier, before critical.
-5. Weapon-switch thrash in intent on oa_shouse (52-78 cmd weapon
-   changes per leg) is the same latch defect seen from the other
-   side; it should collapse once switching lands.
-
-No behavior tuning was done in this eval pass.
+Remaining ranked issues from the pre-fix eval, not addressed in
+this pass: stuck recovery speed on bad seeds, and economy
+(armor median 0, rare health pickups, coverage-first goal
+scoring starving survival goals). Compare the before/after
+means above for what the latch and fire gate bought; per-leg
+rows show seed variance, which is large.
 """
 
 def main():

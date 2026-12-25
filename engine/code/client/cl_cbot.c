@@ -260,6 +260,12 @@ qboolean CL_CbotIntent( idt3_cbot_answer_t *answer ) {
 			answer->nav_goal[2], answer->nav_waypoint[0],
 			answer->nav_waypoint[1], answer->nav_waypoint[2],
 			answer->nav_route_step, answer->nav_route_steps );
+		Com_Printf( "CBOT_COMBAT fire_cmds=%u fire_los=%u "
+			"aim_le2=%u aim_le5=%u aim_gt5=%u blocked_aim=%u "
+			"switches_completed=%u\n",
+			answer->fire_cmds, answer->fire_los_cmds,
+			answer->aim_le2, answer->aim_le5, answer->aim_gt5,
+			answer->blocked_aim, answer->switches_completed );
 	}
 
 	if ( facts.debug && answer->reset ) {

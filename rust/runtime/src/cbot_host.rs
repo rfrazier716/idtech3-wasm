@@ -167,6 +167,7 @@ pub struct CbotDiagnostics {
     pub fault_bypasses: u64,
     pub entities_seen_max: usize,
     pub nav: cbot::NavDiagnostics,
+    pub combat: cbot::CombatDiagnostics,
 }
 
 /// The host's answer for one frame.
@@ -228,6 +229,7 @@ impl CbotHost {
         let entity_lump = space.entity_bytes().unwrap_or(&[]);
         let load = self.bot.load_map(aas, entity_lump, expected_checksum);
         self.diagnostics.nav = self.bot.nav_diagnostics();
+        self.diagnostics.combat = self.bot.combat_diagnostics();
         load
     }
 
@@ -332,6 +334,7 @@ impl CbotHost {
         self.diagnostics.decides += 1;
         let intent = self.bot.decide(&view, &mut world);
         self.diagnostics.nav = self.bot.nav_diagnostics();
+        self.diagnostics.combat = self.bot.combat_diagnostics();
         if intent.is_some() {
             self.diagnostics.intents += 1;
         }
