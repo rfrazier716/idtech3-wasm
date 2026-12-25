@@ -406,9 +406,6 @@ int idt3_c_client_service(int code, int a, int b,
 /* ---- answer handling: lines, mirror, requests ---- */
 
 static void apply_mirror(const idt3_cl_mirror_t *m) {
-	if (clc.state != (connstate_t)m->state) {
-		Com_Printf("cl_rust state %d -> %d\n", clc.state, m->state);
-	}
 	clc.state = (connstate_t)m->state;
 	cls.realtime = m->realtime;
 	cls.frametime = m->frametime;
@@ -604,12 +601,6 @@ void CL_Frame(int msec) {
 	if (!rust_client_started) {
 		CL_Frame_C(msec);
 		return;
-	}
-	{
-		static int dbg;
-		if (++dbg % 10 == 0) {
-			Com_Printf("cl_rust frame %d state %d catcher %d\n", dbg, clc.state, Key_GetCatcher());
-		}
 	}
 	idt3_rs_client_frame(ENGINE, msec, &answer);
 	settle(&answer);

@@ -181,6 +181,10 @@ pub struct ClientHost<T, G, S, I> {
     pub screen_facts: ScreenFacts,
     /// Ordered lifecycle calls performed (M6.5 order evidence).
     pub lifecycle_transcript: Vec<LifecycleCall>,
+    /// Netchan fragment assembly buffer: pieces persist across
+    /// packets until the message completes (net_chan.c fragment
+    /// buffer in netchan_t).
+    pub fragment_pieces: Vec<u8>,
 }
 
 impl<T, G, S, I> ClientHost<T, G, S, I>
@@ -201,6 +205,7 @@ where
             cgame_transcript: Vec::new(),
             screen_facts: ScreenFacts::default(),
             lifecycle_transcript: Vec::new(),
+            fragment_pieces: alloc::vec![0u8; 16384],
         }
     }
 
@@ -446,25 +451,17 @@ where
         };
         let mut packet = inbound.bytes.clone();
         packet.resize(16384 + 16, 0);
-        let mut pieces = alloc::vec![0u8; 16384];
-        let arrival =
-            self.core
-                .incoming
-                .arrive(&link, &mut packet, inbound.bytes.len(), &mut pieces);
+        let arrival = self.core.incoming.arrive(
+            &link,
+            &mut packet,
+            inbound.bytes.len(),
+            &mut self.fragment_pieces,
+        );
         use netcode::channel::Verdict;
         let message: Vec<u8> = match arrival.verdict {
             Verdict::Whole => packet[arrival.position..arrival.size].to_vec(),
             Verdict::Assembled => packet[arrival.position..arrival.size].to_vec(),
-            other => {
-                return Effects {
-                    effects: alloc::vec![Effect::Console {
-                        line: alloc::format!("cl_rust verdict {other:?} len {}\n", inbound.bytes.len()).into_bytes(),
-                        developer: false
-                    }],
-                    step: Some(Step::Done),
-                }
-                .into();
-            }
+            _ => return Effects::default().into(),
         };
         if self.core.compat {
             // CL_Netchan_Decode (cl_net_chan.c): xor from byte 4 with

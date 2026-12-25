@@ -448,7 +448,6 @@ impl ClientCore {
             checksum_feed: self.checksum_feed,
             conditional: true,
         });
-        Self::console(effects, b"cl_rust gamestate parsed\n".to_vec(), false);
         self.init_downloads(paks, effects);
         true
     }
@@ -681,7 +680,6 @@ impl ClientCore {
     }
 
     fn downloads_complete(&mut self, paks: &PakFacts, effects: &mut Vec<Effect>) {
-        Self::console(effects, b"cl_rust downloads complete\n".to_vec(), false);
         if self.download_restart {
             self.download_restart = false;
             effects.push(Effect::RestartFilesystem {
