@@ -10,4 +10,5 @@ publish.workspace = true
 name = "client"
 
 [dependencies]
+abi = { package = "idt3-abi", path = "../abi" }
 netcode = { package = "idt3-netcode", path = "../netcode" }

@@ -24,6 +24,7 @@ dependencies = [
 name = "idt3-client"
 version = "0.0.0"
 dependencies = [
+ "idt3-abi",
  "idt3-netcode",
 ]
 

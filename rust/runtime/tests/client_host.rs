@@ -204,6 +204,7 @@ fn m6_1_pure_facts_judgment_used_by_host() {
         checksum_feed: 0x1234_5678,
         server_id: 500,
         referenced_pure_report: Vec::new(),
+        ..PakFacts::default()
     };
     paks.referenced_pure_report = client::ClientCore::expected_pure_report(&paks).unwrap();
     let core = ClientCore::default();
@@ -272,8 +273,111 @@ fn m6_1_pure_facts_judgment_used_by_host() {
 }
 
 #[test]
-#[ignore = "M6.2 snapshots, gamestate, downloads, demo"]
-fn m6_2_gamestate_snapshot_demo() {}
+fn m6_2_gamestate_snapshot_demo() {
+    use netcode::channel::{Link, Sending};
+    use netcode::{Framing, Writer};
+    let facts = EndpointFacts {
+        id: EndpointId(1),
+        display: b"203.0.113.1:27960".to_vec(),
+        locality: Locality::Remote,
+        ip: Some(runtime::transport::IpFacts::V4 {
+            address: [203, 0, 113, 1],
+            port: 27960,
+        }),
+    };
+    let transport = InMemoryTransport::new(
+        Capabilities {
+            max_datagram: 1400,
+            broadcast: false,
+            multicast: false,
+            discovery: false,
+            master_server: false,
+            authorize_server: false,
+            resolve: false,
+        },
+        vec![facts.clone()],
+    );
+    let settings = ClientSettings {
+        client_challenge: 42,
+        qport: 27961,
+        ..ClientSettings::default()
+    };
+    let mut host = ClientHost::new(
+        ClientCore::new(settings),
+        transport,
+        FakeCgame,
+        FakeServices,
+        FakeInput,
+    );
+    host.core.state = SessionState::Connected;
+    host.core.server = Some(EndpointId(1));
+    host.core.challenge = 42;
+    // Server-side datagram: gamestate then snapshot, channel-sequenced.
+    let mut buffer = vec![0u8; 16384];
+    let size = {
+        let mut w = Writer {
+            data: &mut buffer,
+            framing: Framing::Compressed,
+            bit: 0,
+            size: 0,
+            overflowed: false,
+        };
+        w.put(0, 32);
+        w.put(2, 8);
+        w.put(5, 32);
+        w.put(3, 8);
+        w.put(0, 16);
+        w.text(br"\mapname\aggressor");
+        w.put(3, 8);
+        w.put(1, 16);
+        w.text(br"\sv_serverid\77\sv_pure\0");
+        w.put(8, 8);
+        w.put(2, 32);
+        w.put(1234, 32);
+        w.put(7, 8);
+        w.put(10000, 32);
+        w.put(0, 8);
+        w.put(0, 8);
+        w.put(0, 8);
+        let null = [abi::Word::default(); 117];
+        netcode::player::write(&mut w, &null, &null);
+        w.put(1023, 10);
+        w.put(8, 8);
+        w.size
+    };
+    buffer.truncate(size);
+    let link = Link {
+        client: false,
+        port: 27961,
+        challenge: 42,
+        checksummed: true,
+    };
+    let mut sending = Sending::new();
+    let mut held = vec![0u8; 16384];
+    let datagram = sending.emit(&link, &buffer, &mut held);
+    host.packet(
+        Inbound {
+            from: facts.clone(),
+            bytes: datagram.bytes.clone(),
+        },
+        10_000,
+        &PakFacts::default(),
+    );
+    assert_eq!(host.core.mapname, b"aggressor");
+    assert!(host.core.snap.summary.valid);
+    assert_eq!(host.core.snap.summary.server_time_ms, 10000);
+    // Duplicate datagram is stale at the channel: no reparse.
+    host.core.mapname = b"changed".to_vec();
+    host.packet(
+        Inbound {
+            from: facts,
+            bytes: datagram.bytes,
+        },
+        10_050,
+        &PakFacts::default(),
+    );
+    assert_eq!(host.core.mapname, b"changed");
+}
 
 #[test]
 #[ignore = "M6.3 input and usercmd path"]

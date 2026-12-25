@@ -300,9 +300,10 @@ where
         self.perform(effects)
     }
 
-    /// M6.1 connectionless intake; sequenced gamestate/snapshot/
-    /// download intake is M6.2.
+    /// Connectionless intake (M6.1) plus sequenced gamestate/
+    /// snapshot/download intake (M6.2, CL_PacketEvent shape).
     pub fn packet(&mut self, inbound: Inbound, now_ms: i32, paks: &PakFacts) -> HostStep {
+        self.core.realtime_ms = now_ms;
         if inbound.bytes.starts_with(&[0xff, 0xff, 0xff, 0xff]) {
             let mut effects = self
                 .core
@@ -340,8 +341,118 @@ where
             }
             return self.perform(effects);
         }
+        // Sequenced packet (cl_main.c CL_PacketEvent).
+        use client::SessionState;
+        if matches!(
+            self.core.state,
+            SessionState::Disconnected | SessionState::Connecting | SessionState::Challenging
+        ) {
+            return Effects::default().into();
+        }
+        if inbound.bytes.len() < 4 {
+            let mut line = inbound.from.display.clone();
+            line.extend_from_slice(b": Runt packet\n");
+            return Effects {
+                effects: alloc::vec![Effect::Console {
+                    line,
+                    developer: false
+                }],
+                step: Some(Step::Done),
+            }
+            .into();
+        }
+        if self.core.server != Some(inbound.from.id) {
+            let mut line = inbound.from.display.clone();
+            line.extend_from_slice(b":sequenced packet without connection\n");
+            return Effects {
+                effects: alloc::vec![Effect::Console {
+                    line,
+                    developer: true
+                }],
+                step: Some(Step::Done),
+            }
+            .into();
+        }
+        let link = netcode::channel::Link {
+            // We are the client: server packets carry no qport.
+            client: true,
+            port: self.core.settings.qport,
+            challenge: self.core.challenge,
+            checksummed: !self.core.compat,
+        };
+        let mut packet = inbound.bytes.clone();
+        packet.resize(16384 + 16, 0);
+        let mut pieces = alloc::vec![0u8; 16384];
+        let arrival =
+            self.core
+                .incoming
+                .arrive(&link, &mut packet, inbound.bytes.len(), &mut pieces);
+        use netcode::channel::Verdict;
+        let message: Vec<u8> = match arrival.verdict {
+            Verdict::Whole => packet[arrival.position..arrival.size].to_vec(),
+            Verdict::Assembled => packet[arrival.position..arrival.size].to_vec(),
+            _ => return Effects::default().into(),
+        };
+        if self.core.compat {
+            // CL_Netchan_Decode (cl_net_chan.c): xor from byte 4 with
+            // key seeded by challenge ^ sequence, acked command text.
+            let mut message = message;
+            if message.len() > 4 {
+                let ack = i32::from_le_bytes(message[0..4].try_into().unwrap());
+                let acked = self
+                    .core
+                    .reliable_out
+                    .iter()
+                    .find(|(seq, _)| seq & 63 == ack & 63)
+                    .map(|(_, t)| t.clone())
+                    .unwrap_or_default();
+                let mut key = (self.core.challenge ^ arrival.sequence) as u8;
+                let mut index = 0usize;
+                for (i, slot) in message.iter_mut().enumerate().skip(4) {
+                    if index >= acked.len() {
+                        index = 0;
+                    }
+                    let byte = acked.get(index).copied().unwrap_or(0);
+                    let shown = if byte > 127 || byte == b'%' {
+                        b'.'
+                    } else {
+                        byte
+                    };
+                    key ^= shown << (i & 1);
+                    index += 1;
+                    *slot ^= key;
+                }
+            }
+            self.core.server_message_sequence = arrival.sequence;
+            self.core.last_packet_ms = now_ms;
+            let mut effects = self.core.parse_server_message(&message, paks);
+            effects
+                .effects
+                .extend(self.core.record_demo_message(&message).effects);
+            return self.perform(effects);
+        }
+        self.core.server_message_sequence = arrival.sequence;
         self.core.last_packet_ms = now_ms;
-        Effects::unimplemented("M6.2 snapshots, gamestate, downloads, demo").into()
+        let mut effects = self.core.parse_server_message(&message, paks);
+        effects
+            .effects
+            .extend(self.core.record_demo_message(&message).effects);
+        self.perform(effects)
+    }
+
+    /// Demo playback feed / record controls (M6.2).
+    pub fn feed_demo(&mut self, bytes: &[u8], eof: bool, now_ms: i32, paks: &PakFacts) -> HostStep {
+        self.core.realtime_ms = now_ms;
+        let effects = self.core.feed_demo(bytes, eof, now_ms, paks);
+        self.perform(effects)
+    }
+    pub fn start_record(&mut self, name: Option<&[u8]>, paks: &PakFacts) -> HostStep {
+        let effects = self.core.start_record(name, paks);
+        self.perform(effects)
+    }
+    pub fn stop_record(&mut self) -> HostStep {
+        let effects = self.core.stop_record();
+        self.perform(effects)
     }
 
     /// Drain transport intake (browser peer / UDP / in-memory alike).

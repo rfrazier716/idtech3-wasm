@@ -11,10 +11,13 @@
 
 extern crate alloc;
 
+use abi::{EntityState, PlayerState, Word};
 use alloc::{format, vec::Vec};
-use netcode::channel::{Link, Sending};
+use netcode::channel::{Link, Receiving, Sending};
 use netcode::transport::{Destination, EndpointFacts, EndpointId, IpFacts, Locality};
 use netcode::{Framing, Writer};
+
+mod parse;
 
 /// Connection/session state, named for behavior rather than mirrored
 /// from `clientConnection_t`/`clientActive_t` fields.
@@ -69,6 +72,17 @@ pub struct ClientSettings {
     pub version: Vec<u8>,
     pub rcon_password: Vec<u8>,
     pub rcon_endpoint: Option<EndpointId>,
+    // M6.2 plain values (recorded in progress).
+    pub allow_download: i32,
+    pub auto_record_demo: bool,
+    pub synchronous_clients: bool,
+    pub local_server: bool,
+    pub shownet: i32,
+    pub timedemo: bool,
+    pub timedemo_log: Vec<u8>,
+    pub fs_game: Vec<u8>,
+    pub next_demo: Vec<u8>,
+    pub ui_record_sp_demo: bool,
 }
 
 impl Default for ClientSettings {
@@ -106,6 +120,16 @@ impl Default for ClientSettings {
             version: Vec::new(),
             rcon_password: Vec::new(),
             rcon_endpoint: None,
+            allow_download: 1,
+            auto_record_demo: false,
+            synchronous_clients: false,
+            local_server: false,
+            shownet: 0,
+            timedemo: false,
+            timedemo_log: Vec::new(),
+            fs_game: Vec::new(),
+            next_demo: Vec::new(),
+            ui_record_sp_demo: false,
         }
     }
 }
@@ -239,6 +263,48 @@ pub struct SnapshotSummary {
     pub valid: bool,
 }
 
+/// One parsed snapshot: player/entity payloads are protocol state
+/// (abi word views), not mirrored C host structs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub summary: SnapshotSummary,
+    pub snap_flags: i32,
+    pub server_command_num: i32,
+    pub ping: i32,
+    pub areamask: [u8; 32],
+    pub areamask_len: usize,
+    pub player: PlayerState,
+    pub entities: Vec<EntityState>,
+    pub parse_entities_num: i32,
+}
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self {
+            summary: SnapshotSummary::default(),
+            snap_flags: 0,
+            server_command_num: 0,
+            ping: 0,
+            areamask: [0; 32],
+            areamask_len: 0,
+            player: [Word::default(); 117],
+            entities: Vec::new(),
+            parse_entities_num: 0,
+        }
+    }
+}
+
+/// Timedemo counters (cl_cgame.c CL_CalcViewValues timedemo leg).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Timedemo {
+    pub frames: i32,
+    pub start_ms: i32,
+    pub base_time_ms: i32,
+    pub last_frame_ms: i32,
+    pub min_duration: i32,
+    pub max_duration: i32,
+    pub durations: Vec<u8>,
+}
+
 /// Outcome of a domain step. `Unimplemented` names the M6 slice that
 /// fills the body; it must never reach the product flip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +334,34 @@ pub enum Effect {
     },
     Error {
         reason: Vec<u8>,
+    },
+    /// Host file boundary: downloads and demo files. Domain code
+    /// never touches a filesystem; the host performs these in order.
+    FileCreate {
+        path: Vec<u8>,
+    },
+    FileAppend {
+        path: Vec<u8>,
+        bytes: Vec<u8>,
+    },
+    FileRename {
+        from: Vec<u8>,
+        to: Vec<u8>,
+    },
+    FileClose {
+        path: Vec<u8>,
+    },
+    /// FS_ConditionalRestart / FS_Restart with checksum feed.
+    RestartFilesystem {
+        checksum_feed: i32,
+        conditional: bool,
+    },
+    /// Downloads complete: host loads map/cgame (M6.4/M6.5 perform),
+    /// then pure checksums and three packet writes follow in core.
+    LoadLevel {
+        mapname: Vec<u8>,
+        checksum_feed: i32,
+        client_num: i32,
     },
 }
 
@@ -299,7 +393,7 @@ impl Effects {
 /// Pure/download/pak identity facts M6.1 judges from. Names and
 /// checksums are separate fields; the PakChecksums mismatch is fixed
 /// by feeding names here, never checksum numbers as names.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PakFacts {
     pub referenced_names: Vec<Vec<u8>>,
     pub referenced_checksums: Vec<u8>,
@@ -317,6 +411,41 @@ pub struct PakFacts {
     pub checksum_feed: i32,
     pub server_id: i32,
     pub referenced_pure_report: Vec<u8>,
+    /// FS_ComparePaks outputs supplied by host filesystem facts:
+    /// missing-files warning text and `@remote@local...` list.
+    pub missing_files: Vec<u8>,
+    pub download_list: Vec<u8>,
+    /// FS_CompareZipChecksum for the just-finished download.
+    pub download_checksum_ok: bool,
+    /// Whether the host could create the current download temp file.
+    pub download_create_ok: bool,
+    /// Whether the host could open the demo file for writing.
+    pub demo_open_ok: bool,
+}
+
+impl Default for PakFacts {
+    fn default() -> Self {
+        Self {
+            referenced_names: Vec::new(),
+            referenced_checksums: Vec::new(),
+            base_dir: Vec::new(),
+            base_paks: 0,
+            mission_dir: None,
+            mission_paks: 0,
+            current_game_dir: Vec::new(),
+            cgame_pure_checksum: None,
+            ui_pure_checksum: None,
+            general_pure_checksums: Vec::new(),
+            checksum_feed: 0,
+            server_id: 0,
+            referenced_pure_report: Vec::new(),
+            missing_files: Vec::new(),
+            download_list: Vec::new(),
+            download_checksum_ok: true,
+            download_create_ok: true,
+            demo_open_ok: true,
+        }
+    }
 }
 
 /// Why client pak facts do not prove a pure report.
@@ -402,6 +531,42 @@ pub struct ClientCore {
     pub outgoing: Sending,
     pub last_pak_judgment: Option<PakJudgment>,
     pub pure_report_sent_for: Option<i32>,
+    // M6.2 parse/download/demo state.
+    pub incoming: Receiving,
+    pub client_num: i32,
+    pub checksum_feed: i32,
+    pub entity_baselines: Vec<EntityState>,
+    pub snapshot_ring: Vec<Snapshot>,
+    pub snap: Snapshot,
+    pub new_snapshots: bool,
+    pub parse_entities_num: i32,
+    pub last_executed_server_command: i32,
+    pub big_configstring: Vec<u8>,
+    pub cheat_server: bool,
+    pub sv_allow_download: i32,
+    pub sv_dl_url: Vec<u8>,
+    pub mapname: Vec<u8>,
+    pub systeminfo: Vec<u8>,
+    pub serverinfo: Vec<u8>,
+    pub download_list: Vec<u8>,
+    pub download_name: Vec<u8>,
+    pub download_temp_name: Vec<u8>,
+    pub download_block: i32,
+    pub download_count: i32,
+    pub download_size: i32,
+    pub download_restart: bool,
+    pub download_open: bool,
+    pub demo_name: Vec<u8>,
+    pub demo_file: Vec<u8>,
+    pub demo_waiting: bool,
+    pub demo_playing: bool,
+    pub demo_recording: bool,
+    pub sp_demo_recording: bool,
+    pub first_demo_frame_skipped: bool,
+    pub demo_buffer: Vec<u8>,
+    pub timedemo: Timedemo,
+    pub out_packets: Vec<(i32, i32)>,
+    pub realtime_ms: i32,
 }
 
 impl ClientCore {
@@ -472,6 +637,13 @@ impl ClientCore {
         self.server_command_sequence = 0;
         self.server_commands.clear();
         self.outgoing = Sending::new();
+        self.incoming = Receiving::default();
+        self.clear_parse_state();
+        self.demo_playing = false;
+        self.demo_recording = false;
+        self.download_list.clear();
+        self.download_name.clear();
+        self.download_temp_name.clear();
         self.pure_server = false;
         self.pure_report_sent_for = None;
         self.connect_packet_count = 0;
@@ -764,6 +936,11 @@ impl ClientCore {
                 *slot ^= key;
             }
         }
+        if self.out_packets.len() < 32 {
+            self.out_packets.resize(32, (0, 0));
+        }
+        let slot = (self.outgoing.sequence & 31) as usize;
+        self.out_packets[slot] = (self.server_time_ms, self.realtime_ms);
         let link = Link {
             client: true,
             port: self.settings.qport,
@@ -807,8 +984,13 @@ impl ClientCore {
         self.demo = DemoState::None;
         self.pure_server = false;
         self.pure_report_sent_for = None;
-        self.configstrings.clear();
-        self.snapshots.clear();
+        self.clear_parse_state();
+        self.incoming = Receiving::default();
+        self.demo_playing = false;
+        self.demo_recording = false;
+        self.download_list.clear();
+        self.download_name.clear();
+        self.download_temp_name.clear();
         self.reliable_out.clear();
         self.reliable_sequence = 0;
         self.reliable_acknowledge = 0;
@@ -2077,17 +2259,6 @@ impl ClientCore {
         }
     }
 
-    /// M6.2: snapshot delta parse, areamask, configstrings, server
-    /// commands, gamestate, pure checks, download state, demo
-    /// record/playback, timedemo.
-    pub fn accept_gamestate(&mut self, _message: &[u8], _paks: &PakFacts) -> Effects {
-        Effects::unimplemented("M6.2 snapshots, gamestate, downloads, demo")
-    }
-
-    pub fn accept_snapshot(&mut self, _message: &[u8]) -> Effects {
-        Effects::unimplemented("M6.2 snapshots, gamestate, downloads, demo")
-    }
-
     /// M6.3: key/button state, bindings, mouse/joystick intake, view
     /// angles, command creation, packet writing, packetdup/rate,
     /// reliable piggybacking, prediction timing inputs. The cbot
@@ -2660,6 +2831,7 @@ mod tests {
             checksum_feed: 0x1234_5678,
             server_id: 500,
             referenced_pure_report: Vec::new(),
+            ..PakFacts::default()
         };
         paks.referenced_pure_report = ClientCore::expected_pure_report(&paks).unwrap();
         let mut core = ClientCore::default();
