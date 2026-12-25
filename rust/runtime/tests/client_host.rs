@@ -337,10 +337,11 @@ fn m6_1_pure_facts_judgment_used_by_host() {
     );
     assert_eq!(host.core.state, SessionState::Active);
     assert!(
-        host.core
+        !host
+            .core
             .reliable_out
             .iter()
-            .any(|(_, c)| c.starts_with(b"cp 500 "))
+            .any(|(_, c)| c.starts_with(b"cp "))
     );
     // Browser host boundary: local scan destinations and global
     // request through adapter resolution.

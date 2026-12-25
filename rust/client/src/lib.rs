@@ -53,6 +53,7 @@ pub struct ClientSettings {
     pub max_packets: i32,
     pub packet_dup: i32,
     pub timeout_ms: i32,
+    pub paused: bool,
     pub pure: bool,
     pub userinfo: Vec<u8>,
     // M6.1 additions (recorded in progress): plain values the console
@@ -153,6 +154,7 @@ impl Default for ClientSettings {
             max_packets: 30,
             packet_dup: 1,
             timeout_ms: 60_000,
+            paused: false,
             pure: true,
             userinfo: Vec::new(),
             protocol: 71,
@@ -257,6 +259,10 @@ pub struct BrowserEntry {
     pub punkbuster: i32,
     pub human_players: i32,
     pub need_pass: i32,
+    /// Raw retained netadr hex from the cache seed, so a
+    /// save/reload roundtrip preserves address identity even
+    /// when the display name no longer resolves.
+    pub raw_adr: Vec<u8>,
 }
 
 impl BrowserEntry {
@@ -279,6 +285,7 @@ impl BrowserEntry {
             punkbuster: 0,
             human_players: 0,
             need_pass: 0,
+            raw_adr: Vec::new(),
         }
     }
 }
@@ -726,11 +733,16 @@ impl ClientCore {
         } else if self.state != SessionState::Disconnected {
             effects.extend(self.disconnect(b"connect").effects);
         }
-        self.reconnect_args = if self.settings.server_name.is_empty() {
-            facts.display.clone()
-        } else {
-            self.settings.server_name.clone()
-        };
+        // Host saved full connect args (with -4/-6) before
+        // resolve; only fall back to the server name when the
+        // domain entry is used directly.
+        if self.reconnect_args.is_empty() {
+            self.reconnect_args = if self.settings.server_name.is_empty() {
+                facts.display.clone()
+            } else {
+                self.settings.server_name.clone()
+            };
+        }
         self.reconnect_facts = Some(facts.clone());
         let name = if self.settings.server_name.is_empty() {
             facts.display.clone()
@@ -1195,7 +1207,10 @@ impl ClientCore {
                 | SessionState::Primed
                 | SessionState::Active
         );
-        if connected && now_ms.wrapping_sub(self.last_packet_ms) > self.settings.timeout_ms {
+        if connected
+            && !self.settings.paused
+            && now_ms.wrapping_sub(self.last_packet_ms) > self.settings.timeout_ms
+        {
             self.timeout_count += 1;
             if self.timeout_count > 5 {
                 Self::console(
@@ -1235,8 +1250,16 @@ impl ClientCore {
                 | SessionState::Primed
                 | SessionState::Active
         );
+        // C: connected sends to the server; otherwise resolves
+        // rconAddress (host supplies that endpoint in
+        // rcon_endpoint for this call) and records the target in
+        // cls.rconAddress for print/echo acceptance. Empty
+        // rconAddress prints must-connect even if a previous
+        // rcon target exists (cl_main.c:1895-1908).
         let target = if connected {
             self.server
+        } else if self.settings.rcon_address.is_empty() {
+            None
         } else {
             self.settings.rcon_endpoint
         };
@@ -1252,8 +1275,9 @@ impl ClientCore {
         let mut packet = Self::oob(&text);
         packet.push(0);
         Self::send(&mut effects, Destination::Endpoint(target), packet);
-        // Do not overwrite configured rconAddress endpoint with the
-        // connected server (cl_main.c CL_Rcon_f resolves per use).
+        // cls.rconAddress = to (cl_main.c:1908): last rcon target,
+        // the print/echo acceptance identity.
+        self.settings.rcon_endpoint = Some(target);
         Self::done(effects)
     }
 
@@ -3094,6 +3118,7 @@ mod tests {
             matches!(&e.effects[0], Effect::Console{line,..} if line.starts_with(b"You must set"))
         );
         core.settings.rcon_password = b"secret".to_vec();
+        core.settings.rcon_address = b"203.0.113.1".to_vec();
         core.settings.rcon_endpoint = Some(EndpointId(3));
         let e = core.rcon(b"status");
         assert!(sends(&e)[0].ends_with(b"rcon secret status\0"));

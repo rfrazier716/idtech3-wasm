@@ -626,7 +626,6 @@ fn refresh_settings(host: &mut Host) {
     s.net_enabled_v4 = cvar_i(b"net_enabled", 1) & 1 != 0;
     s.max_ping = cvar_i(b"cl_maxPing", 800);
     s.server_status_resend_ms = cvar_i(b"cl_serverStatusResendTime", 750);
-    let old_rcon_address = core::mem::take(&mut s.rcon_address);
     s.rcon_address = cvar(b"rconAddress");
     s.synchronous_clients = cvar_i(b"g_synchronousClients", 0) != 0;
     s.local_server = cvar_i(b"sv_running", 0) != 0;
@@ -661,15 +660,10 @@ fn refresh_settings(host: &mut Host) {
     if !s.authorize_name.is_empty() { host.transport.resolve_overrides.push((s.authorize_name.clone(),4,27952)); }
     if !s.motd_name.is_empty() { host.transport.resolve_overrides.push((s.motd_name.clone(),4,27951)); }
     for name in s.master_servers.clone() { if !name.is_empty() { host.transport.resolve_overrides.push((name,0,27950)); } }
-    // rconAddress endpoint fact, resolved only when changed.
-    let _ = old_rcon_address;
-    if s.rcon_address.is_empty() { s.rcon_endpoint = None; }
-    else {
-        // C resolves rconAddress per rcon use; never keep a stale
-        // endpoint from a previous server or failed resolve.
-        let addr=s.rcon_address.clone();
-        s.rcon_endpoint=host.transport.resolve_family(&addr,0,27960).ok().map(|f|f.id);
-    }
+    // rcon_endpoint is cls.rconAddress (last rcon target), not
+    // the configured address; command 6 resolves rconAddress
+    // per use as C does (cl_main.c:1901).
+    s.paused = cvar_i(b"cl_paused", 0) != 0;
 }
 
 /// Demo/timing facts C reads at use site every frame
@@ -858,7 +852,7 @@ impl BinderClient {
                 let mut mirrors=Vec::new();
                 for (list,which) in [(0,client::BrowserList::Local),(1,client::BrowserList::Global),(2,client::BrowserList::Favorites)]{
                     for (i,e) in self.host.browser_entries(which).iter().enumerate(){
-                        let text=format!("\\hostname\\{}\\mapname\\{}\\clients\\{}\\sv_maxclients\\{}\\ping\\{}\\minping\\{}\\maxping\\{}\\game\\{}\\gametype\\{}\\nettype\\{}\\addr\\{}\\punkbuster\\{}\\g_needpass\\{}\\g_humanplayers\\{}\\visible\\{}",alloc::string::String::from_utf8_lossy(&e.hostname),alloc::string::String::from_utf8_lossy(&e.mapname),e.clients,e.max_clients,e.ping_ms,e.min_ping,e.max_ping,alloc::string::String::from_utf8_lossy(&e.game),e.game_type,e.net_type,alloc::string::String::from_utf8_lossy(&e.endpoint.display),e.punkbuster,e.need_pass,e.human_players,e.visible as i32);
+                        let text=format!("\\hostname\\{}\\mapname\\{}\\clients\\{}\\sv_maxclients\\{}\\ping\\{}\\minping\\{}\\maxping\\{}\\game\\{}\\gametype\\{}\\nettype\\{}\\addr\\{}\\punkbuster\\{}\\g_needpass\\{}\\g_humanplayers\\{}\\visible\\{}\\rawadr\\{}",alloc::string::String::from_utf8_lossy(&e.hostname),alloc::string::String::from_utf8_lossy(&e.mapname),e.clients,e.max_clients,e.ping_ms,e.min_ping,e.max_ping,alloc::string::String::from_utf8_lossy(&e.game),e.game_type,e.net_type,alloc::string::String::from_utf8_lossy(&e.endpoint.display),e.punkbuster,e.need_pass,e.human_players,e.visible as i32,alloc::string::String::from_utf8_lossy(&e.raw_adr));
                         mirrors.push((list,i as i32,text));
                     }
                 }
@@ -1048,14 +1042,24 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                         (0,argv[2].clone())
                     }
                 } else {(0,argv[1].clone())};
-                // C rand order (cl_main.c:1743,1778): MOTD challenge
-                // first, client challenge only for non-local server
-                // after resolve succeeds.
-                c.host.core.settings.motd_challenge=cvar(b"__challenge");
+                // Save reconnect args before resolve (cl_main.c:1736).
+                c.host.core.reconnect_args=argv[1..].iter().enumerate().flat_map(|(i,a)|{let mut v=if i>0{vec![b' ']}else{vec![]};v.extend_from_slice(a);v}).collect();
+                // C rand order (cl_main.c:1540-1558,1743,1778):
+                // MOTD challenge drawn only inside CL_RequestMotd
+                // after MOTD resolve succeeds and cl_motd is on;
+                // client challenge only for non-local server after
+                // server resolve succeeds.
+                if c.host.core.settings.motd_enabled {
+                    let name=c.host.core.settings.motd_name.clone();
+                    if let Ok(facts)=c.host.transport.resolve_family(&name,4,27951) {
+                        c.host.core.settings.motd_facts=Some(facts);
+                        c.host.core.settings.motd_challenge=cvar(b"__challenge");
+                    }
+                }
                 c.host.core.settings.server_name=server.clone();
                 let mut step=match c.host.transport.resolve_family(&server,family,27960){
-                    Ok(facts)=>{ if facts.locality!=Locality::Local { c.host.core.settings.client_challenge=cvar_i(b"__challenge_i",0); } service(101,0,0,&facts.display); c.host.connect_to(facts,now) }
-                    Err(_)=>{ let mut s=c.host.drop_to_menu(true); s.actions.push(HostAction::Effect(client::Effect::Console{line:b"Bad server address\n".to_vec(),developer:false})); s }
+                    Ok(facts)=>{ value=1; if facts.locality!=Locality::Local { c.host.core.settings.client_challenge=cvar_i(b"__challenge_i",0); } service(101,0,0,&facts.display); c.host.connect_to(facts,now) }
+                    Err(_)=>c.host.connect_failed()
                 };
                 if !prefix.is_empty(){
                     let mut effects=prefix;
@@ -1068,11 +1072,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
         2=>{ // disconnect [showMainMenu in text]
             let show=text!=b"0"; c.host.drop_to_menu(show)
         }
-        3=>{ c.host.core.settings.motd_challenge=cvar(b"__challenge");
-            let facts=c.host.core.reconnect_facts.clone().or_else(||c.host.core.server_facts.clone());
-            let fresh=match &facts{Some(f) if f.locality!=Locality::Local=>cvar_i(b"__challenge_i",0),_=>0};
-            if let Some(f)=&facts{service(101,0,0,&f.display);}
-            c.host.reconnect(now,fresh) }
+        3=>runtime::client_host::HostStep::default(), // reconnect reruns connect via shim (kind 27 args)
         4=>c.host.local_servers_scan(),
         5=>{ // globalservers <master> <protocol> [keywords]
             if argv.len()<3 { console_step(b"usage: globalservers <master# 0-5> <protocol> [keywords]\n") }
@@ -1080,7 +1080,15 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                    let kw:Vec<&[u8]>=argv[3..].iter().map(|v|v.as_slice()).collect();
                    c.host.global_servers_request(master,&argv[2],&kw) }
         }
-        6=>{ // rcon: text is Cmd_Cmd()+5 original spacing
+        6=>{ // rcon: text is Cmd_Cmd()+5 original spacing.
+            // Disconnected: resolve rconAddress per use; failure
+            // still sends to the bad address and records it
+            // (cl_main.c:1901-1908), modeled as endpoint 0.
+            let connected=matches!(c.host.core.state,client::SessionState::Connected|client::SessionState::Loading|client::SessionState::Primed|client::SessionState::Active);
+            if !connected && !c.host.core.settings.rcon_address.is_empty() {
+                let addr=c.host.core.settings.rcon_address.clone();
+                c.host.core.settings.rcon_endpoint=Some(match c.host.transport.resolve_family(&addr,0,27960){Ok(f)=>f.id,Err(_)=>EndpointId(0)});
+            }
             c.host.rcon(&text)
         }
         7=>c.host.start_record(if text.is_empty(){None}else{Some(&text)},&paks),
@@ -1171,7 +1179,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
             let mut rest=&text[..];
             while !rest.is_empty() {
                 let mut f:Vec<Vec<u8>>=Vec::new();
-                for _ in 0..16 {
+                for _ in 0..17 {
                     let Some(colon)=rest.iter().position(|b|*b==b':') else{break;};
                     let Ok(n)=core::str::from_utf8(&rest[..colon]).unwrap_or("").parse::<usize>() else{break;};
                     let start=colon+1; if start+n>rest.len(){break;}
@@ -1189,7 +1197,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                 let mut e=client::BrowserEntry::new(facts);
                 e.hostname=f[1].clone();e.mapname=f[2].clone();e.game=f[3].clone();
                 let pi=|i:usize|core::str::from_utf8(&f[i]).ok().and_then(|v|v.parse().ok()).unwrap_or(0);
-                e.clients=pi(4);e.max_clients=pi(5);e.ping_ms=pi(6);e.game_type=pi(7);e.net_type=pi(8);e.min_ping=pi(9);e.max_ping=pi(10);e.punkbuster=pi(12);e.need_pass=pi(13);e.human_players=pi(14);e.visible=pi(15)!=0;
+                e.clients=pi(4);e.max_clients=pi(5);e.ping_ms=pi(6);e.game_type=pi(7);e.net_type=pi(8);e.min_ping=pi(9);e.max_ping=pi(10);e.punkbuster=pi(12);e.need_pass=pi(13);e.human_players=pi(14);e.visible=pi(15)!=0;e.raw_adr=f[16].clone();
                 if f[0]==b"3"{e.favorite=true;favorites.push(e);}else{global.push(e);}
             }
             c.host.seed_browser_cache(global,favorites); c.browser_seeded=true; c.mirrored_browser.clear();
@@ -1201,6 +1209,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
         23=>c.host.start_demo_loop(),
         24=>c.host.init_downloads(&paks),
         25=>c.host.next_download(&paks),
+        27=>{ answer_text=c.host.core.reconnect_args.clone(); value=!answer_text.is_empty() as i32; runtime::client_host::HostStep::default() }
         26=>{ // file create failed: domain state decides leg, not
             // a path substring (record names are user-chosen)
             if !c.host.core.download_temp_name.is_empty() && text==c.host.core.download_temp_name {

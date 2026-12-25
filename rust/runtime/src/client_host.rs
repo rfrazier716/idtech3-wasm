@@ -404,6 +404,28 @@ where
         self.perform(effects)
     }
 
+    /// Bad-address connect (cl_main.c:1742-1764): MOTD request,
+    /// full disconnect legs, Bad server address line.
+    pub fn connect_failed(&mut self) -> HostStep {
+        self.resolve_services();
+        let mut effects = Vec::new();
+        if self.core.settings.motd_enabled {
+            effects.extend(self.core.request_motd().effects);
+        }
+        self.core.server_message.clear();
+        if self.core.lifecycle.running {
+            effects.extend(self.core.drop_to_menu(true).effects);
+        }
+        effects.push(Effect::Console {
+            line: b"Bad server address\n".to_vec(),
+            developer: false,
+        });
+        self.perform(Effects {
+            effects,
+            step: Some(Step::Done),
+        })
+    }
+
     pub fn disconnect(&mut self, reason: &[u8]) -> HostStep {
         {
             let effects = self.core.disconnect(reason);
@@ -499,7 +521,7 @@ where
         // frame() (cl_main.c:3087), never assigned from a caller.
         let now_ms = self.core.observe_time(now_ms);
         if inbound.bytes.starts_with(&[0xff, 0xff, 0xff, 0xff]) {
-            let mut effects = self
+            let effects = self
                 .core
                 .connectionless(&inbound.from, &inbound.bytes, now_ms);
             // Register master-listed addresses with the adapter so
@@ -514,13 +536,12 @@ where
                     *facts = resolved;
                 }
             }
-            // On a pure server queue cp once per server id, as C
-            // does (cl_main.c:1914); server judges the report.
-            if self.core.pure_server && self.core.pure_report_sent_for != Some(paks.server_id) {
-                effects
-                    .effects
-                    .extend(self.core.send_pure_checksums(paks).effects);
-            }
+            // No cp here: C sends pure checksums only from
+            // CL_DownloadsComplete and vid-restart
+            // (cl_main.c:1914,2003,2161), never on connectionless
+            // packets. Queuing here sent cp 0 (pak facts carry no
+            // server id on this path) and reset the sent marker.
+            let _ = paks;
             return self.perform(effects);
         }
         // Sequenced packet (cl_main.c CL_PacketEvent).
