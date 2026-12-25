@@ -87,6 +87,20 @@ impl ClientCore {
         effects.push(Effect::Error { reason });
     }
     pub(crate) fn clear_parse_state(&mut self) {
+        // CL_ClearState (cl_main.c:1333) memsets all of cl before
+        // gamestate parse: prediction timing, cmd ring, outPackets,
+        // viewangles and cgame usercmd value reset with parse state.
+        // Without this, map change keeps oldFrameServerTime from the
+        // previous map and prediction errors every frame.
+        self.server_time_ms = 0;
+        self.prediction = PredictionTiming::default();
+        self.cmd_number = 0;
+        self.cmds.clear();
+        self.out_packet_info.clear();
+        self.out_packets.clear();
+        self.input.view_angles = [0.0; 3];
+        self.input.cgame_weapon = 0;
+        self.input.cgame_sensitivity = 0.0;
         self.configstrings = alloc::vec![Vec::new(); MAX_CONFIGSTRINGS];
         self.entity_baselines = alloc::vec![[Word::default(); 52]; 1024];
         self.snapshot_ring = alloc::vec![Snapshot::default(); PACKET_BACKUP as usize];
