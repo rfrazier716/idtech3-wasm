@@ -246,13 +246,20 @@ const DEFAULT_ROSTER: [(&str, i32); 16] = [
     ("major", 2),
     ("skelebot", 5),
     ("grunt", 3),
-    ("hunter", 4),
-    ("uriel", 2),
-    ("orbb", 5),
-    ("crash", 3),
-    ("doom", 4),
-    ("stripe", 2),
-    ("tankjr", 5),
+    // Slots 10-16 are OpenArena names from scripts/bots.txt
+    // in the harness pack. The Q3 names previously here
+    // (hunter, uriel, orbb, crash, doom, stripe, tankjr)
+    // are absent from OA, so --bots 16 connected only 9.
+    ("dark", 4),
+    ("arachna", 2),
+    ("gargoyle", 5),
+    ("liz", 3),
+    ("merman", 4),
+    // (neko is in bots.txt but its chat file asks for
+    // bots/Neko_i.c, capital N, absent from the pack on a
+    // case-sensitive FS, so it never joins either.)
+    ("tony", 2),
+    ("sergei", 5),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -656,6 +663,48 @@ fn prepare_pack(cfg: &Config) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Bot names declared in scripts/bots.txt, lowercased.
+/// The game claims an addbot for an unknown name and the
+/// bot then never joins, so roster names are validated
+/// against the pack before any match starts.
+fn parse_bots_txt(text: &str) -> std::collections::BTreeSet<String> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            match (parts.next(), parts.next()) {
+                (Some("name"), Some(name)) => Some(name.to_ascii_lowercase()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn validate_roster_against_pack(cfg: &Config, fs_root: &Path) -> Result<(), String> {
+    let path = fs_root.join("scripts/bots.txt");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {} for roster validation: {e}", path.display()))?;
+    let known = parse_bots_txt(&text);
+    if known.is_empty() {
+        return Err(format!("{} declares no bots", path.display()));
+    }
+    let invalid: Vec<&str> = cfg
+        .roster
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !known.contains(&name.to_ascii_lowercase()))
+        .collect();
+    if !invalid.is_empty() {
+        return Err(format!(
+            "unknown bot name(s) {}: not in scripts/bots.txt in the pack \
+             ({} bots declared); the game would claim addbot and the bot \
+             would never join",
+            invalid.join(", "),
+            known.len()
+        ));
+    }
+    Ok(())
+}
+
 // ---- engine: fake services, real botlib, record sink ----
 
 struct Record {
@@ -1021,6 +1070,7 @@ fn run_match(cfg: &Config) -> Result<String, String> {
     let wall = Instant::now();
     std::fs::create_dir_all(&cfg.out).map_err(|e| format!("mkdir {}: {e}", cfg.out.display()))?;
     let fs_root = prepare_pack(cfg)?;
+    validate_roster_against_pack(cfg, &fs_root)?;
     // SAFETY: single-threaded tool; set before any botlib
     // FS call reads it.
     unsafe { std::env::set_var("IDT3_MATCH_FS_ROOT", &fs_root) };
@@ -1214,7 +1264,7 @@ fn run_match(cfg: &Config) -> Result<String, String> {
         if connected != cfg.roster.len() {
             let names: Vec<&str> = cfg.roster.iter().map(|(n, _)| n.as_str()).collect();
             return Err(format!(
-                "roster {} asked for {} bots but {connected} connected;                  an unknown bot name is claimed by the game and then never joins                  (check the name against botfiles/bots.txt in the pack)",
+                "roster {} asked for {} bots but {connected} connected;                  an unknown bot name is claimed by the game and then never joins                  (check the name against scripts/bots.txt in the pack)",
                 names.join(","),
                 cfg.roster.len()
             ));
@@ -1373,6 +1423,7 @@ fn run_sweep(cfg: &Config) -> Result<String, String> {
     // Extract the pack once, shared read-only by children,
     // instead of once per match.
     let fs_root = prepare_pack(cfg)?;
+    validate_roster_against_pack(cfg, &fs_root)?;
     let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
     let jobs = cfg.jobs.min(cfg.matches as usize).max(1);
 
@@ -1676,6 +1727,65 @@ mod tests {
         assert_eq!(sweep_seed(1337, 0), 1337);
         assert_eq!(sweep_seed(1337, 49), 1386);
         assert_eq!(sweep_seed(i32::MAX, 1), i32::MIN);
+    }
+
+    #[test]
+    fn default_roster_names_exist_in_oa_bots_txt() {
+        // Fixture: names in scripts/bots.txt in the harness
+        // pack (OpenArena), lowercased. The Q3 names that
+        // used to occupy slots 10-16 are absent here, which
+        // is why --bots 16 connected only 9.
+        let oa = [
+            "angelyss",
+            "dark",
+            "murielle",
+            "nekoyss",
+            "tanisha",
+            "rai",
+            "arachna",
+            "assassin",
+            "ghost",
+            "ayumi",
+            "jenna",
+            "beret",
+            "headcrash",
+            "morgan",
+            "gargoyle",
+            "broadklin",
+            "cyber-garg",
+            "kyonshi",
+            "liz",
+            "major",
+            "merman",
+            "neko",
+            "penguin",
+            "sarge",
+            "andriy",
+            "grism",
+            "sergei",
+            "skelebot",
+            "metalbot",
+            "grunt",
+            "s_marine",
+            "sorceress",
+            "tony",
+        ];
+        for (name, _) in DEFAULT_ROSTER {
+            assert!(oa.contains(&name), "{name} not in OA bots.txt fixture");
+        }
+        let cfg = parse_args(&args(&["--bots", "16"])).unwrap();
+        assert_eq!(cfg.roster.len(), 16);
+    }
+
+    #[test]
+    fn bots_txt_parse_and_roster_validation() {
+        let known = parse_bots_txt(
+            "// comment\n{\nname\t\tAngelyss\nmodel\tangelyss\n}\n\
+             {\nname\t\tGrunt\nmodel\t\tsmarine\n}\n",
+        );
+        assert!(known.contains("angelyss"));
+        assert!(known.contains("grunt"));
+        assert_eq!(known.len(), 2);
     }
 
     #[test]
