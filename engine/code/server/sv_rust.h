@@ -265,10 +265,11 @@ idt3_console_t *idt3_c_console_engine( void );
  */
 void SV_RustOperator( void );
 
-/* Harness observer access to the shim netchans (M3.12
- * network-schedule ledger): incoming sequence for the net
- * line, outgoing for the delta fault, and the old-packet
- * fault rewinding the loopback channel. C-internal. */
+/* Harness observer access to the binder-owned seat channels
+ * (M3.12 network-schedule ledger; binder exports since M7.3):
+ * incoming sequence for the net line, outgoing for the delta
+ * fault, and the old-packet fault rewinding the loopback
+ * channel. */
 int idt3_c_sv_netchan_incoming( int seat );
 int idt3_c_sv_netchan_outgoing( int seat );
 void idt3_c_sv_netchan_rewind_loopback( int sequence );
