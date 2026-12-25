@@ -87,6 +87,7 @@ pub struct CMirror {
     pub connect_packet_count: i32,
     pub server_time: i32,
     pub snap_valid: i32,
+    pub snap_server_time: i32,
     pub demo_playing: i32,
     pub ui_started: i32,
     pub key_catcher: i32,
@@ -99,7 +100,7 @@ pub struct CMirror {
 
 impl Default for CMirror {
     fn default() -> Self {
-        Self { state:0,realtime:0,frametime:0,real_frametime:0,framecount:0,connect_packet_count:0,server_time:0,snap_valid:0,demo_playing:0,ui_started:0,key_catcher:0,num_local:0,num_global:0,num_favorite:0,server_name:[0;64],server_message:[0;128] }
+        Self { state:0,realtime:0,frametime:0,real_frametime:0,framecount:0,connect_packet_count:0,server_time:0,snap_valid:0,snap_server_time:0,demo_playing:0,ui_started:0,key_catcher:0,num_local:0,num_global:0,num_favorite:0,server_name:[0;64],server_message:[0;128] }
     }
 }
 
@@ -561,6 +562,7 @@ impl BinderClient {
             connect_packet_count: core.connect_packet_count,
             server_time: core.server_time_ms,
             snap_valid: core.snap.summary.valid as i32,
+            snap_server_time: core.snap.summary.server_time_ms,
             demo_playing: core.demo_playing as i32,
             ui_started: core.lifecycle.ui_started as i32,
             key_catcher: core.input.catcher,

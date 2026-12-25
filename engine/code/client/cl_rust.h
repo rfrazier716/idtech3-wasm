@@ -29,6 +29,7 @@ typedef struct {
 	int connect_packet_count;
 	int server_time;
 	int snap_valid;
+	int snap_server_time;
 	int demo_playing;
 	int ui_started;
 	int key_catcher;

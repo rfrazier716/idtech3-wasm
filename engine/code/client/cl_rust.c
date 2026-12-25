@@ -455,6 +455,7 @@ int idt3_c_client_service(int code, int a, int b,
 		break;
 	}
 	case 77: /* load level: cgame init retained */
+		cl.oldFrameServerTime = 0;
 		clc.checksumFeed = a;
 		clc.clientNum = b;
 		CL_InitCGame();
@@ -476,6 +477,8 @@ static void apply_mirror(const idt3_cl_mirror_t *m) {
 	clc.connectPacketCount = m->connect_packet_count;
 	cl.serverTime = m->server_time;
 	cl.snap.valid = m->snap_valid ? qtrue : qfalse;
+	cl.snap.serverTime = m->snap_server_time;
+	clc.demoplaying = m->demo_playing ? qtrue : qfalse;
 	/* cls.uiStarted stays C-authoritative: CL_StartHunkUsers
 	 * gates CL_InitUI on it. */
 	cls.numlocalservers = m->num_local;
@@ -698,6 +701,9 @@ void CL_Frame(int msec) {
 	if (!rust_client_started) {
 		CL_Frame_C(msec);
 		return;
+	}
+	if (clc.demoplaying && clc.demofile) {
+		CL_ReadDemoMessage();
 	}
 	idt3_rs_client_frame(ENGINE, msec, &answer);
 	settle(&answer);
