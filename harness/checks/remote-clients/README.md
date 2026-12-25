@@ -28,10 +28,14 @@ reconnect, pure refusal, download refusal, rcon, client-redirect output,
 packet-external pak/download judgment, dedicated-mode no-local-client
 operation, and listen-server/local-client operation.
 
-The client-redirect and packet-external pak/download legs encode
-C-correct behavior from the start. M6.1 turned them green without
-changing the expectation: both are required legs, zero known
-failures.
+The packet-external pak/download leg encodes C-correct behavior from
+the start and M6.1 turned it green without changing the expectation.
+The client-redirect leg is disposition-driven re-rooting, not a
+literally unchanged expectation: M6.1 proved no producer of a
+client-seat redirect existed in C or Rust, deleted the dead arm, and
+re-rooted the leg to the surviving C seat print mechanism
+(`SV_SendServerCommand` print to one seat). Both are required legs,
+zero known failures.
 
 ## Faults
 
@@ -96,3 +100,9 @@ M6.1 disposition of the two former known failures:
   caught. The fake `PakChecksums` is binder-accurate: `referenced`
   holds checksum numbers, `referenced_names` holds names, and host
   download policy reads `referenced_names` (M6.1 fix).
+  Limitation: this drive models intake facts crates-natively; it
+  does not execute the C shim in `sv_rust.c`. Product-level evidence
+  is `tools/tests/test_packet_external_shim.py`, which observes the
+  shim assignments and binder mapping the product build compiles,
+  with negative mutations, plus the product build/artifact
+  guardrails recorded in progress.
