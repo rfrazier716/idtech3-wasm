@@ -194,3 +194,409 @@ Independently reran `tools/build-host-web.sh`: Node shell tests
 no-globals resolution stands as designed: event state behind an
 explicit handle, exactly one named allocator exemption with
 negative tests. Next: E2, 8.1 console, UI host, cinematics.
+
+## E2 boundary ledger
+
+Inventory only, measured on this branch at `a642b99` (7.2 M7.3
+state: the C client product paths left the build and
+`cl_retained.c` carries the interleaved retained surface,
+`engine/cmake/client.cmake:16-23`). No product code changed.
+Marks used below: **Rust** means the service body is already Rust
+behind a crossing, **C** means a retained C body answers today,
+**check** means guest-visible behavior that needs a differential
+check before its body moves. Most traps are Rust or C plus check;
+the check mark names where coverage is thin today.
+
+### 1. UI host
+
+The UI guest is still C-owned: `uivm` is a C global created by
+`VM_Create` in the shim (`engine/code/client/cl_rust.c:719-727`,
+wrapping the renamed `CL_InitUI_C` so the LAN adapter is not
+bypassed, `engine/cmake/client.cmake:37-38`), and trap dispatch
+is `CL_UISystemCalls` in `cl_rust.c:729-760` for the 18 LAN
+traps, falling through to `CL_UISystemCalls_C` in
+`engine/code/client/cl_ui.c:722-1082` for the other 78. Total
+dispatched UI traps: 96. Guest entry points called from C:
+`UI_GETAPIVERSION` and `UI_INIT` (`cl_ui.c:1125-1141`),
+`UI_SHUTDOWN` (`cl_ui.c:1094`), `UI_HASUNIQUECDKEY`
+(`cl_ui.c:1148`), `UI_CONSOLE_COMMAND` (`cl_ui.c:1167`),
+`UI_IS_FULLSCREEN` (`cl_rust.c:600`), `UI_SET_ACTIVE_MENU`
+(`cl_rust.c:223,233`; `cl_retained.c:1466-1471`), `UI_REFRESH`
+(`cl_rust.c:234`), `UI_DRAW_CONNECT_SCREEN` (`cl_rust.c:235`),
+`UI_KEY_EVENT` (`cl_retained.c:1476-1572`), `UI_MOUSE_EVENT`
+(`cl_retained.c:2092`).
+
+Trap groups, with the answering body today:
+
+- Cvar (9): `UI_CVAR_REGISTER` through `UI_CVAR_INFOSTRINGBUFFER`
+  (`cl_ui.c:735-768`). **Rust**: `Cvar_*` in
+  `engine/code/qcommon/console_rust.c:60-222` forwards to
+  `binder/src/console.rs` over `rust/runtime/src/cvars.rs`.
+  **Check**: guest copy update semantics (`Cvar_Update`,
+  `cvars.rs:573`) and info-string bits are menu-visible.
+- Command (3): `UI_ARGC`, `UI_ARGV`, `UI_CMD_EXECUTETEXT`
+  (`cl_ui.c:770-787`), including the EXEC_NOW to EXEC_INSERT
+  rewrite for `snd_restart`/`vid_restart`/`quit`
+  (`cl_ui.c:778-785`). **Rust** body (`console_rust.c` cmd/cbuf
+  surface, `rust/runtime/src/console.rs:131-154`); the rewrite
+  rule itself is C dispatch logic and is **check** material.
+- Filesystem (6): `UI_FS_FOPENFILE` through `UI_FS_SEEK`
+  (`cl_ui.c:789-808`). **C** shim (`files.c`) over the Rust VFS
+  crossings. Guest file handles and seek modes are **check**
+  material; the body move belongs with E4 filesystem work, E2
+  only re-routes the dispatch.
+- Renderer (15): register model/skin/shader/font, scene build,
+  render, color, stretch pic, model bounds, lerp tag, remap
+  shader, update screen (`cl_ui.c:810-857,995-997,1068-1070`).
+  **Rust**: `re.*` is `rust/render` behind `tr_rust.c`
+  (`binder/README.md` renderer entry). `UI_UPDATESCREEN` calls
+  `SCR_UpdateScreen` (`cl_rust.c:598-602`), whose screen order
+  is already Rust (`rust/client/src/cgame.rs:101-341` screen
+  calls). **Check**: menu pictures are covered by smoke and
+  `qvm-traps` ui (`docs/coverage.md:92`); other menus, mouse,
+  and server list are not.
+- Sound (4): register, start local, background track start/stop
+  (`cl_ui.c:859-864,1040-1045`). **Rust** mixer behind
+  `snd_rust.c`; compressed decode stays C until E3.
+- Key/input (9): keynum to string, get/set binding, is-down,
+  overstrike get/set, clear states, catcher get/set
+  (`cl_ui.c:866-898`), with the rule that UI cannot close the
+  console (`cl_ui.c:896`). **C**: `keys[]`, bindings, and catcher
+  live in `cl_retained.c:191-226,967-1330,1613-1630`, duplicating
+  state the Rust client also keeps (`rust/client/src/input.rs`).
+  This is the one UI service group whose state owner is still C
+  and whose move is real E2 work. **Check**: bind names and
+  catcher behavior are player-visible.
+- PC parser (5): `UI_PC_*` (`cl_ui.c:1029-1038`) call
+  `botlib_export->PC_*`. **C**, botlib-owned; E2 consumes
+  `rust/script` when the botlib campaign lands it. That crate
+  does not exist on this branch yet (no `rust/script` in the
+  workspace), so these five traps route to the retained export
+  table until the merge. Menu script parsing is **check**
+  material owned by the botlib campaign's parser checks.
+- Cinematics (5): `UI_CIN_*` (`cl_ui.c:1050-1066`). **C**,
+  section 2 below.
+- Server browser (18): `UI_LAN_*`. **Rust**: the shim adapter
+  (`cl_rust.c:729-760`) routes to the Rust browser domain through
+  `idt3_rs_client_command`; only cache load seeding
+  (`cl_rust.c:653-698`) and save (`LAN_SaveServersToCache`,
+  `cl_ui.c:75-91`) still touch retained C arrays. The C bodies
+  in `cl_ui.c:50-583` are otherwise dead weight behind the
+  adapter. **Check**: cache file round trip.
+- Misc (22): error, print, milliseconds, clipboard, client
+  state, glconfig, configstring, memory remaining, CD key
+  get/set/verify, PunkBuster status stub, memset/memcpy/strncpy,
+  sin/cos/atan2/sqrt/floor/ceil, real time
+  (`cl_ui.c:724-734,900-914,979-993,999-1027,1047-1049,
+  1072-1073`). Mixed: print/error/time are host facts, math is
+  libm, client state and configstring read retained mirrors
+  (`cl_ui.c:36-48,684-702`), clipboard is platform
+  (`cl_ui.c:594-612`), CD key is a named cut in the plan that
+  still dispatches today (defect flag 6).
+
+Sharing with the cgame host: `rust/runtime/src/client_host/
+cgame.rs` already owns a guest the way E2 needs to own the UI
+guest. `QvmCgame` holds the module and drives suspend-on-trap
+dispatch (`cgame.rs:153-310`); domain traps are answered from
+client state and service traps route to `RetainedServices`
+(`cgame.rs:11-19,462-482`). The UI host move is the same shape:
+a `QvmUi` beside `QvmCgame`, domain traps (print, error, argv,
+key catcher, math, memory) answered in runtime, service traps
+(cvar, command, filesystem, renderer, sound, PC, cinematics,
+browser) routed to the same retained-services surface cgame
+uses, so one service implementation serves both guests. The
+screen-call ordering for menu refresh, connect screen, and
+fullscreen already exists as `ScreenCall` values settled by the
+shim (`binder/src/client_host.rs:815`); E2 replaces the shim
+legs with direct guest calls.
+
+### 2. Cinematics
+
+`engine/code/client/cl_cin.c` is 1,704 lines: handle table and
+lifecycle (`cl_cin.c:138-171,1307-1505`), the RoQ decoder
+(codebook, quad recurse, YUV tables, motion compensation,
+`cl_cin.c:173-1265`), DPCM audio decode inside `RoQInterrupt`
+(`cl_cin.c:1101-1235`), resample to 256x256
+(`cl_cin.c:1518-1573`), draw and upload through the renderer
+(`cl_cin.c:1576-1704`), and the console/screen legs
+`CL_PlayCinematic_f`, `SCR_DrawCinematic`, `SCR_RunCinematic`,
+`SCR_StopCinematic` (`cl_cin.c:1610-1660`), renamed `*_C` in
+the build with shim wrappers (`engine/cmake/client.cmake:39-40`,
+`cl_rust.c:762,764`).
+
+Callers: UI traps `UI_CIN_*` (`cl_ui.c:1050-1066`), cgame traps
+`CG_CIN_*` routed as retained service traps
+(`cl_retained.c:3320-3334`, classified 8.1 in
+`rust/runtime/src/client_host/cgame.rs:477`), the `cinematic`
+console command (`cl_retained.c:5078` registers it, handler in
+`cl_cin.c:1610`), renderer shader cinematics through the host
+callbacks `play_cinematic`/`run_cinematic`/`upload_cinematic`
+(`rust/render/src/host.rs:51-53`, binder legs to C in
+`binder/src/renderer.rs:137-152`), and lifecycle/screen requests
+from the Rust client (`rust/client/src/lifecycle.rs:31-32`,
+`rust/client/src/cgame.rs:101`), settled by the shim as service
+codes 14, 41, 53 (`cl_rust.c:221,227,232`).
+
+Current Rust state: no RoQ code anywhere in `rust/` (search
+finds only the renderer upload path and lifecycle requests).
+`rust/formats` has image, wav, bsp, model, and material-script
+parsers but no cinematic format. The pieces around the decoder
+are Rust already: renderer raw-picture upload
+(`rust/render/src/renderer.rs:891-950`), raw PCM streaming for
+cinematic audio (`rust/audio/src/stream.rs:67-80`), and the
+screen/lifecycle ordering that decides when cinematics run and
+draw.
+
+Smallest ownership move that deletes the C path: a RoQ decoder
+in `rust/formats` (chunk walk, codebook, quad decode, YUV to
+RGBA, DPCM audio) producing frames and PCM as values, plus a
+cinematic player in runtime that owns the handle table, timing,
+loop/hold/silent/shader bits, and extents, answering UI and
+cgame traps and the renderer host callbacks from Rust state.
+File bytes arrive through the existing VFS read path; frames go
+to the existing renderer upload; audio goes to the existing raw
+stream. That deletes `cl_cin.c` from the build, the three
+`idt3_c_ref_cin_*` crossings, and the shim service codes for
+cinematic run/stop/draw. Coverage today is UNKNOWN: the harness
+pack has no `.roq` (`docs/coverage.md:95`), so the slice needs
+its own differential check with a synthetic RoQ fixture before
+the C body moves (section 6).
+
+### 3. Console
+
+Already Rust: the console engine state. `rust/runtime/src/
+console.rs` (548 lines) owns the command buffer, execution,
+exec-file, and outcome routing (`console.rs:40-448`);
+`cvars.rs` (869 lines) owns the cvar store, guest copies,
+info strings, archive output, cheat reset, and range checks
+(`cvars.rs:94-726`); `commands.rs` (137 lines) owns the command
+table and completion slot indices (`commands.rs:54-137`).
+`binder/src/console.rs` (1,027 lines) is the FFI surface over
+that state, and `engine/code/qcommon/console_rust.c` (454 lines)
+re-exports the C names (`Cvar_*`, `Cmd_*`, `Cbuf_*`) for retained
+C callers. Config round trip behavior is therefore Rust-owned
+already; what crosses is only the C-shaped calling convention.
+
+Still C: everything the player sees and types.
+`engine/code/client/cl_console.c` (865 lines) owns the scrollback
+buffer, notify lines, resize, drawing (`Con_DrawSolidConsole`,
+`Con_DrawNotify`, `Con_DrawInput`, `cl_console.c:547-798`),
+run/close/page movement (`cl_console.c:800-865`), the toggle and
+message-mode commands (`cl_console.c:73-162`), condump
+(`cl_console.c:183-262`), and history load at init
+(`cl_console.c:365-395`). The retained adapter owns the edit
+field and key delivery: `Field_*` editing and drawing
+(`cl_retained.c:516-782`), `Console_Key` with history, scroll,
+autochat, and tab completion dispatch (`cl_retained.c:783-926`),
+`Message_Key` chat field (`cl_retained.c:928-965`), and console
+history save. Completion itself is split three ways: the field
+completion engine is in `engine/code/qcommon/common.c:3610-3900`
+(E4 territory), command/cvar name sources are Rust behind
+crossings (`console_rust.c:165-301`), and per-command completion
+callbacks are C function pointers stored by the binder
+(`binder/src/console.rs:159,733-789`). Screen drawing helpers
+the console draws through (`SCR_Draw*`) are retained C
+(`cl_retained.c:2265-2583`) over the Rust renderer.
+
+Binder console crossings by `removed_by` tag: all 36 are tagged
+`9 Emscripten removal`, none 8.1. Groups: `idt3_rs_console_*` 3
+(new, output, fault), `idt3_rs_cvar_*` 15, `idt3_rs_cmd_*` 14,
+`idt3_rs_cbuf_*` 4, all c-to-rust from `console_rust.c`. They
+survive E2 as long as retained C calls `Cvar_*`/`Cmd_*` by name;
+they delete in E5 when the last C caller leaves, or earlier per
+caller as E2/E4 slices internalize their call sites. E2's
+console slice deletes none of them directly; it deletes the
+need for the C drawing/editing bodies that sit on top.
+
+### 4. Seam ledger
+
+Ledger total on this branch: 300 crossings (199 contract, 101
+seam). By `removed_by`: Phase 9: 265; 8.1 long tag
+(`8.1 Cvars, commands, console, UI host, cinematics`): 14;
+8.1 short tag (`8.1 cvars/commands/console/UI/cinematics`): 2;
+8.2 Bots: 13; 8.3 VoIP and Mumble: 3; 8.4 AVI capture: 3.
+
+The 16 crossings carrying an 8.1 tag: `idt3_rs_vm_load`,
+`idt3_rs_vm_free`, `idt3_rs_vm_enter`, `idt3_rs_vm_run` (guest
+runtime entries from `vm_rust.c`); `idt3_rs_snd_info`,
+`idt3_rs_snd_asset_info`, `idt3_rs_snd_active_voice` (sound
+glue queries from `snd_rust.c`); `idt3_rs_md5_hex` (GUID),
+`idt3_rs_info_line`, `idt3_rs_pattern_matches` (common.c
+helpers); `idt3_c_ref_cin_play`, `idt3_c_ref_cin_run`,
+`idt3_c_ref_cin_upload` (renderer to C cinematics);
+`idt3_rs_sv_host_game_command`; `idt3_rs_client_command` and
+`idt3_c_client_cvar` (short tag).
+
+E2 deletes, by slice: the three `idt3_c_ref_cin_*` crossings
+(cinematics move to Rust, renderer host callbacks answer
+in-process). `idt3_c_client_cvar` deletes when settings refresh
+reads the Rust cvar store directly instead of crossing to C
+`Cvar_VariableString` (`cl_rust.c:154-184`), which the console
+slice can do once runtime owns the store end to end.
+`idt3_rs_client_command` narrows as UI/console command legs stop
+routing through the shim, but the crossing itself survives E2
+because connect/demo/browser command handlers still enter there.
+
+Surviving E2, with reasons: the 36 console/cvar/cmd/cbuf
+crossings (retained C callers remain until E4/E5, section 3);
+the four `idt3_rs_vm_*` crossings (they serve every guest
+through `vm_rust.c`, not just UI; they delete when the last
+C-created guest does, E4/E5); the three `idt3_rs_snd_*` info
+crossings and `idt3_rs_ref_upload_cinematic` (sound and renderer
+glue, E4, despite the 8.1 tag on the sound trio);
+`idt3_rs_md5_hex`, `idt3_rs_info_line`,
+`idt3_rs_pattern_matches`, `idt3_rs_sv_host_game_command`
+(tagged 8.1 but not console/UI/cinematics scope; common and
+server glue for E4/E5); the Phase 9 client-host crossings
+(`idt3_rs_client_*` 6, `idt3_c_client_*` 8) except as noted
+above. Net E2 ledger effect: 300 to 296, plus retags proposed
+in defect flag 1. The small count is honest: E2's win is C
+bodies and state ownership (cl_ui.c, cl_cin.c, cl_console.c,
+the retained key/field surface), not crossing count, because
+most of its services already sit behind crossings.
+
+### 5. MAX_KEYS defect
+
+Confirmed. C: `MAX_KEYS` is the last enumerator in
+`engine/code/client/keycodes.h:264-301`, value 372
+(`K_PAD0_A` 340, `K_CONSOLE` 371). Rust:
+`rust/client/src/input.rs:12` sets `MAX_KEYS` to 356. Every Rust
+site bounding keys by it is in that file: the three state arrays
+(bindings, keys_down, key_repeats) at `input.rs:152-154`,
+`set_binding` and `binding` guards at `input.rs:358,363`, the
+`key_event` early return at `input.rs:455`, and the
+`clear_key_states` loop at `input.rs:476`. No other Rust crate
+references the constant; `rust/host-web/src/contract.rs:86-104`
+maps standard controller buttons to `K_PAD0_*` values including
+triggers at 363 and 364, which the Rust input path then drops.
+
+Keys lost today: 356 through 371, which is pad stick-direction
+keys (355 is the last one kept), pad triggers (363, 364),
+misc/paddle/touchpad keys (365-370), and `K_CONSOLE` (371), the
+pseudo-key that brings the console down. Bindings for those keys
+cannot be set, read, or fired through the Rust path; retained C
+still sees them (`keys[MAX_KEYS]` at `cl_retained.c:216`), so
+the two input states disagree exactly on controller and console
+keys.
+
+Fix shape for E2.3: change the constant to 372 with the
+keycodes.h derivation in a comment, and add tests that pin the
+boundary: binding set/get and key event acceptance at 355, 363,
+364, and 371; rejection at 372 and below 0; clear-states
+releasing a held trigger key; and a controller-snapshot test
+asserting every `STANDARD_BUTTON_KEYS` value is below
+`MAX_KEYS` so the host-web contract and the client cannot drift
+apart again. No layout or ABI change rides along; the arrays
+are Rust-internal vectors.
+
+### 6. Proposed slice order
+
+E2.1, UI host guest ownership. Ownership move: the UI guest and
+its trap dispatch move into runtime beside the cgame guest,
+service traps routing to the retained-services surface, and
+`cl_ui.c` plus the shim LAN adapter leave the build. Files:
+new `rust/runtime/src/client_host/ui.rs`, `client_host.rs`
+service surface, `binder/src/client_host.rs` settle legs,
+`engine/code/client/cl_rust.c` (guest creation, screen legs,
+LAN adapter deletion), `engine/cmake/client.cmake`,
+`binder/seams.toml` retags. Collision: 7.2 closeout owns
+`cl_rust.c` and `client_host` until it merges, so E2.1 starts
+after that merge or rebases over it file by file; botlib
+collision is only the five PC traps, which keep routing to
+`botlib_export` until `rust/script` lands, then swap the service
+body with no dispatch change. Acceptance: `qvm-traps` ui
+transcript and menu smoke unchanged, seeded playback unchanged,
+plus a new crates-native check for UI trap dispatch against the
+C table for the domain traps and the EXEC_NOW rewrite, expiring
+when the corpus observes menus with mouse and server list.
+Flip gate: none; the guest move is behind the same screen-call
+ordering, deletion of `cl_ui.c` from the build is the verdict
+point inside the slice.
+
+E2.2, cinematics. Ownership move: RoQ decode and the cinematic
+player move to Rust (`rust/formats` decoder, runtime player),
+deleting `cl_cin.c` from the build and the three
+`idt3_c_ref_cin_*` crossings. Files: `rust/formats/src/roq.rs`
+(new), runtime cinematic player, `rust/render/src/host.rs`
+callback answers, `binder/src/renderer.rs` leg deletion,
+`cl_rust.c` service codes 14/41/53, `cl_retained.c` command
+registration, `engine/cmake/client.cmake`, `binder/seams.toml`.
+Collision: none with 7.2 beyond `cl_rust.c` settle codes; none
+with botlib. Acceptance: a new differential check is required
+before the move, because coverage is UNKNOWN and the pack has
+no `.roq` (`docs/coverage.md:95`): synthetic RoQ fixtures
+generated in the check, C decoder as reference arm, frame bytes
+and audio samples compared, faults for truncated chunks and bad
+codebooks, expiring when a corpus scenario plays a cinematic.
+Flip gate: none.
+
+E2.3, console drawing, editing, and key delivery. Ownership
+move: scrollback, notify, edit field, history, completion
+dispatch, key bindings/catcher state, and console/chat key
+delivery move to Rust over the existing console engine, deleting
+`cl_console.c` from the build and the retained key/field surface
+from `cl_retained.c`; the MAX_KEYS fix (section 5) lands here
+because key delivery is where the lost keys surface. Files:
+runtime console presentation module, `rust/client/src/input.rs`
+(constant plus binding state ownership), `cl_retained.c`
+extractions, `cl_console.c` build removal, `cl_rust.c` key/char
+legs, `engine/cmake/client.cmake`. Collision: completion engine
+in `common.c:3610-3900` is E4-owned, so E2.3 either pulls that
+one function group forward or routes completion through the
+retained body until E4; arbiter call at slice start. 7.2
+collision is the key/char shim legs in `cl_rust.c:581-584`.
+Botlib: none. Acceptance: `console-chat` check, config round
+trip through seeded playback, menu/console screenshots, plus a
+new crates-native check for field editing, history, completion
+candidates, and catcher rules against the C bodies, expiring
+when corpus scenarios drive the console. Flip gate: none;
+deletion verdict is `cl_console.c` leaving the build.
+
+### 7. Defect flags
+
+1. The 8.1 tag does not match E2 scope. Only 16 crossings carry
+   it, the 36 console/cvar/cmd/cbuf crossings E2 is named for
+   are tagged Phase 9, and several 8.1-tagged crossings
+   (`idt3_rs_vm_*`, `idt3_rs_snd_*` info, `idt3_rs_md5_hex`,
+   `idt3_rs_info_line`, `idt3_rs_pattern_matches`,
+   `idt3_rs_sv_host_game_command`) are not E2 deletions. The
+   ledger needs a retag pass at E2.1 so `removed_by` names the
+   slice that actually deletes each crossing; until then seam
+   arithmetic by tag misstates E2.
+2. `rust/script` does not exist on this branch, so the five
+   `UI_PC_*` traps (and five `CG_PC_*`) cannot move in E2.1;
+   they stay on `botlib_export` until the botlib campaign
+   merges. Plan scope is right, sequencing depends on that
+   merge.
+3. Cinematics have no coverage and no fixture: UNKNOWN in
+   `docs/coverage.md:95`, no `.roq` in the harness pack. E2.2
+   cannot start as a port; it starts as a check with synthetic
+   fixtures, or the decoder moves unobserved.
+4. MAX_KEYS is worse than the plan states: the lost range
+   includes the pad triggers the E0 host contract already emits
+   (`contract.rs:94-95` values 363/364 against the 356 bound),
+   so controller triggers are dead in the Rust input path today,
+   not merely unbindable.
+5. CD key is a named cut that still dispatches:
+   `UI_GET_CDKEY`, `UI_SET_CDKEY`, and `UI_VERIFY_CDKEY`
+   (`cl_ui.c:982-992,1072-1073`) read and write real key state
+   (`cl_ui.c:640-682`). The cut needs a guest-visible stub
+   decision (empty key, validation result) recorded before
+   E2.1 deletes the bodies, or menus that ask will diverge.
+6. `cl_retained.c` is 5,111 lines mixing 8.1, 8.3, 8.4, and
+   Phase 9 surface (header map at `cl_retained.c:1-28`). E2
+   extracts its share; the file itself survives E2, and slice
+   diffs there will collide with E3/E4 extractions unless the
+   extraction order is agreed.
+7. Console completion straddles the E2/E4 boundary: field
+   completion engine in `common.c`, name sources in Rust,
+   per-command callbacks as C pointers in the binder. E2.3 as
+   scoped either pulls `common.c` completion forward or leaves
+   a retained completion body behind; the plan does not name
+   this.
+8. Key state is duplicated today: retained C `keys[]` and
+   bindings (`cl_retained.c:216,226-495`) and Rust client
+   bindings/down state (`rust/client/src/input.rs:152-154`)
+   both exist, fed by the same shim legs (`cl_rust.c:581-584`).
+   E2.3 must name the single owner and delete the other copy in
+   the same diff, or the MAX_KEYS fix widens the disagreement.
