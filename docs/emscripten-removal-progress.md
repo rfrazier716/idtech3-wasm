@@ -600,3 +600,16 @@ deletion verdict is `cl_console.c` leaving the build.
    both exist, fed by the same shim legs (`cl_rust.c:581-584`).
    E2.3 must name the single owner and delete the other copy in
    the same diff, or the MAX_KEYS fix widens the disagreement.
+
+## E2 arbiter decisions
+
+Ledger accepted 2026-12-25. Slice order amended for collisions:
+MAX_KEYS fix first (dead pad triggers today, rust/client only),
+then E2.2 cinematics check-first (no collision), then E2.1 UI
+host after 7.2 merges or scaffolded beside it, E2.3 console
+drawing/editing/history/catcher with key state single-owner.
+CD key stays a named cut: traps keep answering, with empty
+state, no CD-key storage. Console completion engine in
+common.c stays E4; E2.3 does not pull it forward across the
+7.2 collision. Seam retag pass lands with E2.1 so tags match
+ownership. PC traps wait for rust/script from botlib.
