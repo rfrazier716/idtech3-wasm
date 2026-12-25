@@ -92,6 +92,7 @@ impl ClientCore {
     /// CL_Init (cl_main.c:3558): banner, console, disconnected,
     /// input, then hunk users (renderer/UI/sound) via host calls.
     pub fn client_init(&mut self) -> Effects {
+        self.cgame.screen_initialized = true;
         let mut effects = Vec::new();
         Self::console(
             &mut effects,
