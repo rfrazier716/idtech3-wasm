@@ -934,3 +934,14 @@ ui_trap settlement for cvar, filesystem, renderer, sound,
 and browser groups, including LAN cache seed/save legs and
 the shim LAN adapter deletion; seam retag pass so 8.1 tags
 match ownership; then cl_ui.c leaves the build.
+
+## E2.1 accepted, E2 beside-product complete
+
+UI guest accepted 2026-12-25 at `fbd64b8`; arbiter reran
+runtime tests (78+10+26). All 96 dispatched traps
+classified, UI_CM_LOADMODEL drops with C wording as in C.
+E2 ownership moves are beside the product: MAX_KEYS live,
+cinematics decoder plus player, console presentation, UI
+guest. Wiring and C deletions wait for the 7.2 merge.
+Next: E3 VoIP, Mumble, AVI, codec dependency spikes
+measured for Ryan's per-dependency verdicts.
