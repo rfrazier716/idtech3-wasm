@@ -7,6 +7,7 @@
 extern crate alloc;
 
 pub mod buffer;
+#[cfg(feature = "cbot")]
 pub mod cbot_host;
 pub mod commands;
 pub mod console;
@@ -17,6 +18,7 @@ pub mod server_host;
 pub mod tokens;
 
 pub use buffer::Reading;
+#[cfg(feature = "cbot")]
 pub use cbot_host::CbotHost;
 pub use commands::{Builtin, Handler};
 pub use console::{Console, Outcome};

@@ -75,6 +75,14 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   lobby) are deleted. What crosses is host entries, cannot-raise
   engine services, botlib callbacks, and harness observers, all
   debt for 7.2/8.2/9.
+- **Cbot instrument** (`src/cbot.rs`, feature `cbot`). The
+  client-side bot test instrument's two crossings, declared
+  `feature = "cbot"` in `seams.toml`. Off by default and never in
+  distribution builds: `tools/build.sh` enables the feature only
+  for `IDT3_CBOT=1` profiling/harness builds, together with the
+  CMake option that compiles `cl_cbot.c`. Artifact guardrails
+  require these seams absent without `--feature cbot` and present
+  with it.
 - **Heap** (`src/heap.rs`). Rust allocates with C's `malloc` and `free`, the
   only calls from Rust to C. Decoded guest code lives there, owned by Rust,
   and is freed through `vm_t.destroy`. The codec allocates only for the
@@ -85,6 +93,8 @@ CI compares `seams.toml` with the library's symbols. After
 
 ```bash
 python3 tools/check-rust-guardrails.py artifact
+# after an IDT3_CBOT=1 profiling build instead:
+python3 tools/check-rust-guardrails.py artifact --feature cbot
 ```
 
 ## Retiring C

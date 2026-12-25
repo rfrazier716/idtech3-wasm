@@ -72,6 +72,23 @@ configure, `rm -rf build` before retrying; a poisoned cache keeps
 failing. Serve the result with
 `python3 -m http.server -d dist 8000`.
 
+This default build is the distribution build. In particular it
+excludes the cbot test instrument entirely: a shipped client cannot
+turn cbot on, because none of it is compiled in. For local
+profiling and harness runs only, opt in explicitly:
+
+```bash
+IDT3_CBOT=1 ./tools/build.sh   # profiling build, do not distribute
+# then, at runtime, cl_cbot still defaults off:
+#   +set cl_cbot 1
+```
+
+`IDT3_CBOT=1` passes the binder `cbot` Cargo feature and CMake
+`-DIDT3_CBOT=ON` together; `tools/build-profile.sh` honors the same
+opt-in. Rebuilding without it returns `dist/` to the distribution
+configuration. The flag controls the shipped binary; it is not
+anti-cheat against a client rebuilt from source.
+
 ![OpenArena menu in the Wasm engine](../images/compare-menu.jpg)
 
 *The product build's menu, captured in-engine by the smoke harness.
@@ -153,9 +170,16 @@ ledger, host imports, size accounting). Policy lives in
 ```bash
 python3 tools/check-rust-guardrails.py source          # needs cargo, no build
 python3 tools/check-rust-guardrails.py artifact        # needs build.sh output + emsdk
+python3 tools/check-rust-guardrails.py artifact --feature cbot  # IDT3_CBOT=1 build
 python3 tools/check-rust-guardrails.py artifact --write-imports  # accept new host imports
 python3 tools/check-rust-guardrails.py needs-reference # exit 0 if artifact needs the reference map
 ```
+
+Seams declared `feature = "cbot"` in `binder/seams.toml` exist only
+in profiling builds. Without `--feature cbot`, artifact mode
+requires them absent from the binder library and unlinked in the
+product, which is what proves a distribution build carries no
+cbot; with it, they must be present and linked like any other seam.
 
 `--wasm/--map/--reference-map/--binder-lib` override artifact paths.
 Source checks read tokens, not text, and do not expand macros.
@@ -355,6 +379,11 @@ cbot is the client-side bot instrument: it drives the local player
 from snapshot state only (`cl_cbot 1`, default off) to stress client,
 server, and network and to measure prediction correction. Check and
 thresholds: [harness/checks/cbot-match/README.md](../../harness/checks/cbot-match/README.md).
+
+All three tools below need a profiling build first:
+`IDT3_CBOT=1 ./tools/build.sh`. The default distribution build
+excludes cbot entirely (a shipped client cannot enable it), and
+each tool fails up front on such a `dist/` with that hint.
 
 ### `harness/checks/cbot-match/trace.py`
 

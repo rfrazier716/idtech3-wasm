@@ -6,6 +6,10 @@ limit: usercmds every tick, player snapshots once a second. Metrics
 that need per-shot truth are labeled proxies in the report.
 
   eval.py                 full matrix, write JSON + report + plots
+
+Requires a profiling build: IDT3_CBOT=1 ./tools/build.sh first.
+The default distribution build excludes cbot; this fails up front
+on such a dist.
   eval.py --leg aggressor:1337:nav   one leg (determinism rerun)
 """
 import argparse, hashlib, json, math, os, re, shutil, statistics, subprocess, sys
@@ -418,6 +422,7 @@ def main():
                                 sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]],
                                env={**os.environ, "HARNESS_XVFB": "1"})
     dist, out = Path(args.dist).resolve(), Path(args.out).resolve()
+    check.require_cbot_build(dist)
     out.mkdir(parents=True, exist_ok=True)
     if args.leg:
         map_name, seed, fault = args.leg.split(":")

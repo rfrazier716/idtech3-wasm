@@ -22,6 +22,19 @@ option(BUILD_STANDALONE "Build binaries for standalone games" OFF)
 # behind renderergl2/tr_rust.c). ON builds the C renderergl2 instead: a baseline
 # for harness comparisons only (tools/build-c-renderer.sh), never the product.
 option(IDT3_C_RENDERER "Build the C renderergl2 (comparison baseline only)" OFF)
+# idtech3-wasm: the cbot client-side bot is a profiling/harness test
+# instrument, never part of a distributed build. OFF (the default, and
+# what tools/build.sh produces unless IDT3_CBOT=1 is set explicitly)
+# excludes cl_cbot.c and the binder/runtime cbot code entirely, so a
+# shipped client has no cl_cbot to turn on. ON is for local profiling
+# and harness runs only; even then cl_cbot defaults off.
+option(IDT3_CBOT "Build the cbot test instrument (profiling/harness only, never distribution)" OFF)
+if(IDT3_CBOT)
+    add_compile_definitions(IDT3_CBOT)
+    set(IDT3_CBOT_DEFINITIONS IDT3_CBOT)
+else()
+    set(IDT3_CBOT_DEFINITIONS "")
+endif()
 # idtech3-wasm: the server host is Rust (M3.13 deletion); the nine C
 # server files are retired (binder/retired.toml) and sv_rust.c's SV_*
 # wrappers serve callers (binder rule 8).

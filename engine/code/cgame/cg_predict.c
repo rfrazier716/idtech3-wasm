@@ -415,7 +415,8 @@ void CG_PredictPlayerState( void ) {
 	qboolean	moved;
 	usercmd_t	oldestCmd;
 	usercmd_t	latestCmd;
-	// idtech3-wasm: cbot correction measurement (cg_showmiss 2)
+	// idtech3-wasm: cbot correction measurement (cg_showmiss 2,
+	// IDT3_CBOT profiling builds only; see below)
 	qboolean	usedNextSnap;
 	int		replayed;
 
@@ -539,6 +540,7 @@ void CG_PredictPlayerState( void ) {
 				if ( cg_showmiss.integer == 1 ) {
 					CG_Printf( "PredictionTeleport\n" );
 				}
+#ifdef IDT3_CBOT
 				// idtech3-wasm: every comparison is a sample at
 				// cg_showmiss 2; a teleport compares without mover
 				// adjustment and decays no error, so len is the
@@ -556,6 +558,7 @@ void CG_PredictPlayerState( void ) {
 						( cg.predictedPlayerState.groundEntityNum != ENTITYNUM_NONE
 							&& cg.predictedPlayerState.groundEntityNum != ENTITYNUM_WORLD ) ? 1 : 0 );
 				}
+#endif // IDT3_CBOT
 				cg.thisFrameTeleport = qfalse;
 			} else {
 				vec3_t adjusted, new_angles;
@@ -569,6 +572,7 @@ void CG_PredictPlayerState( void ) {
 				}
 				VectorSubtract( oldPlayerState.origin, adjusted, delta );
 				len = VectorLength( delta );
+#ifdef IDT3_CBOT
 				// idtech3-wasm: cbot correction measurement. Stock
 				// prints below are censored at len > 0.1 with no
 				// denominator; cg_showmiss 2 emits every comparison
@@ -588,6 +592,7 @@ void CG_PredictPlayerState( void ) {
 						( cg.predictedPlayerState.groundEntityNum != ENTITYNUM_NONE
 							&& cg.predictedPlayerState.groundEntityNum != ENTITYNUM_WORLD ) ? 1 : 0 );
 				}
+#endif // IDT3_CBOT
 				if ( len > 0.1 ) {
 					if ( cg_showmiss.integer == 1 ) {
 						CG_Printf("Prediction miss: %f\n", len);
