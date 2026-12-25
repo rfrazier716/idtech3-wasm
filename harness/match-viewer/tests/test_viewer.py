@@ -194,6 +194,16 @@ class CliTests(unittest.TestCase):
             self.assertNotIn("https://", html)
             self.assertTrue((out / "data.json").is_file())
 
+    def test_template_bounds_not_spread(self):
+        # Regression: bounds() spread every frame point of every run
+        # into Math.min(...xs), which throws RangeError past ~20 runs
+        # and leaves the page dead (found on a 32-match sweep).
+        template = (Path(__file__).resolve().parent.parent
+                    / "template.html").read_text()
+        self.assertNotIn("Math.min(...", template.replace(
+            "Math.min(...) throws", ""))
+        self.assertNotIn("Math.max(...", template)
+
 
 if __name__ == "__main__":
     unittest.main()

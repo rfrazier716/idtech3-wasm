@@ -99,12 +99,16 @@ const evTypes=[...new Set(D.runs.flatMap(r=>r.events.map(e=>e.type)))];
 evTypes.forEach(t=>$("evFilter").add(new Option(t,t)));
 
 function bounds(mapName){
-  const xs=[],ys=[];
-  (D.maps[mapName]?.areas||[]).forEach(a=>{xs.push(a[0],a[2]);ys.push(a[1],a[3])});
+  // Iterative min/max: spreading every frame point of every run into
+  // Math.min(...) throws RangeError once a sweep passes ~20 runs
+  // (argument-count limit), which killed the whole page render.
+  let loX=Infinity,loY=Infinity,hiX=-Infinity,hiY=-Infinity;
+  const eat=(x,y)=>{if(x<loX)loX=x;if(y<loY)loY=y;if(x>hiX)hiX=x;if(y>hiY)hiY=y};
+  (D.maps[mapName]?.areas||[]).forEach(a=>{eat(a[0],a[1]);eat(a[2],a[3])});
   D.runs.filter(r=>r.map===mapName).forEach(r=>r.frames.forEach(f=>f.forEach(b=>{
-    if(b){xs.push(b[0]);ys.push(b[1])}})));
+    if(b)eat(b[0],b[1])})));
   const pad=60;
-  return [Math.min(...xs)-pad,Math.min(...ys)-pad,Math.max(...xs)+pad,Math.max(...ys)+pad];
+  return [loX-pad,loY-pad,hiX+pad,hiY+pad];
 }
 const BOUNDS={};Object.keys(D.maps).forEach(m=>BOUNDS[m]=bounds(m));
 function projector(cv,mapName){
