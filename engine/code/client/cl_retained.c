@@ -4337,6 +4337,7 @@ void CL_ShutdownRef( void ) {
 /* The client's identity: MD5 of prefix and data as 32 hex digits and a NUL (rust/vfs, binder/src/vfs.rs). */
 void idt3_rs_md5_hex( const byte *prefix, int prefix_length, const byte *data, int data_length, byte *out );
 int cl_connectedToPureServer;
+int cl_connectedToCheatServer;
 /* retained from cl_main.c: CL_UpdateGUID */
 static void CL_UpdateGUID( const char *prefix, int prefix_len )
 {
