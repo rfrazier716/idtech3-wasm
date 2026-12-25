@@ -459,6 +459,7 @@ pub struct BinderClient {
     lines: Vec<CLine>,
     text: Vec<u8>,
     pending_requests: VecDeque<Request>,
+    mirrored_cs: Vec<Vec<u8>>,
 }
 
 fn client(e: *mut crate::console::Engine) -> Option<&'static mut BinderClient> {
@@ -725,6 +726,17 @@ impl BinderClient {
         for req in step.requests {
             self.pending_requests.push_back(req);
         }
+        // Configstring mirror: retained readers (UI, configstring
+        // dump) read cl.gameState; cs updates after load must land.
+        if self.host.core.configstrings != self.mirrored_cs {
+            service(82, 0, 0, b"");
+            for (i, value) in self.host.core.configstrings.iter().enumerate() {
+                if !value.is_empty() {
+                    service(81, i as i32, 0, value);
+                }
+            }
+            self.mirrored_cs = self.host.core.configstrings.clone();
+        }
         // Snapshot payload mirror for retained readers (harness
         // state sample / net client state): ps words then entity
         // words, service 84. Rust parse stays authoritative.
@@ -821,6 +833,7 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
         lines: Vec::new(),
         text: Vec::new(),
         pending_requests: VecDeque::new(),
+        mirrored_cs: Vec::new(),
     });
     boxed.host.cgame.sink_slot = &mut boxed.sink;
     let engine = unsafe { &mut *e };
