@@ -816,3 +816,14 @@ script tests; clippy both crates all-targets clean under
 PASS (12 frames exact, faults and negative caught);
 guardrails source ok (300 seams, 106 retired); sanity
 --quick clean.
+
+## E2.2b accepted, main merged
+
+Player accepted 2026-12-25 at `d535136`; arbiter reran
+runtime tests (57+10+26). Scaffold CinStatus swap caught by
+executor and pinned. Main merged same day bringing
+rust/script (PC parser PR #20) and record v2; conflicts in
+seams, stats, workspace members resolved as unions, stats
+regenerated, guardrails ok at 311 seams (13 feature-gated).
+E2.1 UI host PC leg unblocked; cl_rust.c wiring still waits
+for 7.2 merge.

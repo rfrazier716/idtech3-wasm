@@ -720,6 +720,13 @@ struct Record {
     path_units: BTreeMap<usize, f64>,
     last_origin: BTreeMap<usize, [f32; 3]>,
     guest_hash: u64,
+    /// Schema 2: last entity-event tuple per entity id, so
+    /// `ev` rows record event changes (the EV_* field persists
+    /// in entityState; the toggle bits distinguish repeats).
+    prev_events: BTreeMap<usize, (i32, i32, i32, i32, i32)>,
+    /// Schema 2: last ET_ITEM state per entity id for `item`
+    /// change rows (pickup/respawn/drop/flag state).
+    prev_items: BTreeMap<usize, (i32, i32, i32, [i32; 3])>,
 }
 
 impl Record {
@@ -744,6 +751,11 @@ fn f1(v: f32) -> String {
 
 fn vec3_json(v: [f32; 3]) -> String {
     format!("[{},{},{}]", f1(v[0]), f1(v[1]), f1(v[2]))
+}
+
+fn arr16_json(v: [i32; 16]) -> String {
+    let parts: Vec<String> = v.iter().map(i32::to_string).collect();
+    format!("[{}]", parts.join(","))
 }
 
 struct MatchEngine {
@@ -909,9 +921,14 @@ impl Engine for MatchEngine {
                 }
             }
             if record.per_tick {
+                // Schema 2 full player row: ammo, powerup
+                // expiry array (flags ride it), stats,
+                // persistant (score/hits/team/attacker/
+                // captures), weapon_state, e_flags, pmove.
                 let line = format!(
                     "{{\"t\":\"bot\",\"tick\":{tick_no},\"c\":{},\"o\":{},\"v\":{},\"a\":{},\
-                     \"hp\":{},\"armor\":{},\"weap\":{},\"score\":{}}}",
+                     \"hp\":{},\"armor\":{},\"weap\":{},\"score\":{},\"ammo\":{},\"pw\":{},\
+                     \"stats\":{},\"pers\":{},\"ws\":{},\"ef\":{},\"pm\":{},\"pmf\":{},\"ge\":{}}}",
                     player.seat,
                     vec3_json(player.origin),
                     vec3_json(player.velocity),
@@ -920,33 +937,92 @@ impl Engine for MatchEngine {
                     player.stats[4],
                     player.weapon,
                     player.persistant[0],
+                    arr16_json(player.ammo),
+                    arr16_json(player.powerups),
+                    arr16_json(player.stats),
+                    arr16_json(player.persistant),
+                    player.weapon_state,
+                    player.e_flags,
+                    player.pm_type,
+                    player.pm_flags,
+                    player.ground_entity,
                 );
                 record.line(&line);
             }
         }
-        if record.per_tick && tick_no.is_multiple_of(20) {
-            let ents: Vec<String> = tick
-                .entities
-                .iter()
-                .map(|e| {
-                    format!(
-                        "[{},{},{},{},{},{},{},{}]",
-                        e.id,
+        if record.per_tick {
+            // Schema 2 entity event rows, change-only: an
+            // entity's EV_* field persists until replaced, and
+            // EV_EVENT_BITS toggle on repeats, so a tuple
+            // change is a new event. ET_EVENTS+n temp entities
+            // encode the event in e_type. event_parm carries
+            // means-of-death (EV_OBITUARY, with other=victim,
+            // other2=killer) and item modelindex (pickups).
+            let mut seen = std::collections::BTreeSet::new();
+            for e in &tick.entities {
+                seen.insert(e.id);
+                // Temp entities encode ET_EVENTS(13)+event in
+                // e_type (toggle bits included); other entities
+                // carry EV_* in the event field.
+                let et = e.e_type & !0x300;
+                let ev = if et >= 13 { et - 13 } else { e.event & !0x300 };
+                if ev != 0 {
+                    let key = (
                         e.e_type,
-                        f1(e.origin[0]),
-                        f1(e.origin[1]),
-                        f1(e.origin[2]),
-                        e.weapon,
                         e.event,
-                        e.owner,
-                    )
-                })
-                .collect();
-            let line = format!(
-                "{{\"t\":\"snap\",\"tick\":{tick_no},\"ents\":[{}]}}",
-                ents.join(",")
-            );
-            record.line(&line);
+                        e.event_parm,
+                        e.other_entity,
+                        e.other_entity2,
+                    );
+                    if record.prev_events.get(&e.id) != Some(&key) {
+                        record.prev_events.insert(e.id, key);
+                        let line = format!(
+                            "{{\"t\":\"ev\",\"tick\":{tick_no},\"id\":{},\"et\":{},\"ev\":{},\
+                             \"parm\":{},\"other\":{},\"other2\":{},\"model\":{},\"weap\":{},\
+                             \"owner\":{},\"client\":{},\"o\":{}}}",
+                            e.id,
+                            e.e_type,
+                            ev,
+                            e.event_parm,
+                            e.other_entity,
+                            e.other_entity2,
+                            e.model_index,
+                            e.weapon,
+                            e.owner,
+                            e.client_num,
+                            vec3_json(e.origin),
+                        );
+                        record.line(&line);
+                    }
+                }
+                if e.e_type == 2 {
+                    // ET_ITEM state changes: pickup (EF_NODRAW
+                    // set), respawn, dropped flag/weapon.
+                    // Origin only keys flag items (34/35/46):
+                    // dropped weapons bounce and would spam rows.
+                    let o = if matches!(e.model_index, 34 | 35 | 46) {
+                        [e.origin[0] as i32, e.origin[1] as i32, e.origin[2] as i32]
+                    } else {
+                        [0, 0, 0]
+                    };
+                    let key = (e.model_index, e.e_flags, e.model_index2, o);
+                    if record.prev_items.get(&e.id) != Some(&key) {
+                        record.prev_items.insert(e.id, key);
+                        let line = format!(
+                            "{{\"t\":\"item\",\"tick\":{tick_no},\"id\":{},\"model\":{},\
+                             \"model2\":{},\"ef\":{},\"o\":{}}}",
+                            e.id,
+                            e.model_index,
+                            e.model_index2,
+                            e.e_flags,
+                            vec3_json(e.origin),
+                        );
+                        record.line(&line);
+                    }
+                }
+            }
+            record.prev_events.retain(|id, _| seen.contains(id));
+            record.prev_items.retain(|id, _| seen.contains(id));
         }
         (0, 0)
     }
@@ -1098,6 +1174,8 @@ fn run_match(cfg: &Config) -> Result<String, String> {
             path_units: BTreeMap::new(),
             last_origin: BTreeMap::new(),
             guest_hash: 0,
+            prev_events: BTreeMap::new(),
+            prev_items: BTreeMap::new(),
         },
         verbose: cfg.verbose,
     };
@@ -1182,7 +1260,7 @@ fn run_match(cfg: &Config) -> Result<String, String> {
         })
         .collect();
     host.engine_mut().record.line(&format!(
-        "{{\"t\":\"meta\",\"schema\":1,\"map\":\"{}\",\"seed\":{},\"ticks\":{},\
+        "{{\"t\":\"meta\",\"schema\":2,\"map\":\"{}\",\"seed\":{},\"ticks\":{},\
          \"gametype\":{},\"record\":\"{}\",\"roster\":[{}]}}",
         cfg.map,
         cfg.seed,
@@ -1603,7 +1681,7 @@ fn run_sweep(cfg: &Config) -> Result<String, String> {
         .collect::<Vec<_>>()
         .join(",");
     let aggregate = format!(
-        "{{\"t\":\"sweep-summary\",\"schema\":1,\"map\":\"{}\",\"base_seed\":{},\
+        "{{\"t\":\"sweep-summary\",\"schema\":2,\"map\":\"{}\",\"base_seed\":{},\
          \"seed_derivation\":\"base+index\",\"ticks\":{},\"gametype\":{},\
          \"record\":\"{}\",\"roster\":[{roster_json}],\"matches\":{},\"jobs\":{},\
          \"completed\":{completed},\"failed\":{},\"wall_s\":{:.3},\

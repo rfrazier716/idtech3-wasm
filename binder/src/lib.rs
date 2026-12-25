@@ -19,6 +19,8 @@ mod info;
 #[cfg(feature = "legacy-renderer")]
 mod legacy;
 mod pattern;
+#[cfg(feature = "rust-pc")]
+mod pc;
 mod renderer;
 mod server_host;
 mod stats;

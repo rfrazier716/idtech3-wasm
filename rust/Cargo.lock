@@ -97,6 +97,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "idt3-script"
+version = "0.0.0"
+
+[[package]]
 name = "idt3-server"
 version = "0.0.0"
 dependencies = [
