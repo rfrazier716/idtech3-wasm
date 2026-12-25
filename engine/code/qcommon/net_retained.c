@@ -1723,6 +1723,7 @@ void NET_Restart_f(void)
 }
 
 /* ---- retained loopback/queue/OOB/address legs (from net_chan.c) ---- */
+#define MAX_PACKETLEN 1400 /* net_chan.c: max size of a network packet */
 #define	FRAGMENT_BIT	(1U<<31)
 
 cvar_t		*showpackets;
