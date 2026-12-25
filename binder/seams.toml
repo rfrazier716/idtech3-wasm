@@ -3290,7 +3290,7 @@ removed_by = "9 Emscripten removal"
 #   Codes 19-23 are request markers, never performed as services.
 #
 # idt3_c_client_cgame_service_trap traps by owner:
-#   8.1: 3-6 cvars, 60/61/63 key state, 74-78 cinematics.
+#   8.1: 3-6 cvars, 60-63 key state/catcher, 74-78 cinematics.
 #   8.2: 64-68 botlib PC.
 #   Phase 9: 2 milliseconds, 10-13/89 filesystem, 18-20/22-27/
 #     82-84/88 collision, 28-48/57/59/69/73/79-81/85-87 sound and
