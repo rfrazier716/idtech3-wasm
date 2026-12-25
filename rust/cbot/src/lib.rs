@@ -338,6 +338,11 @@ struct RouteGoal {
     until: i32,
     best_distance: f32,
     progress_at: i32,
+    /// Item utility (or tour value) at pick time, so a hurt or
+    /// unarmored bot can abandon a low-value tour goal when a
+    /// survival goal becomes worth more.
+    utility: f32,
+    picked_at: i32,
 }
 
 /// Navigation diagnostics for the host debug print and check.
@@ -792,6 +797,12 @@ impl Cbot {
                 self.last_frame = FrameDiagnostics::default();
                 self.desired_weapon = weapon::NONE;
                 self.goal = None;
+                // The route goal does not survive death: respawn
+                // re-picks from the spawn point (armor first),
+                // instead of trekking back to a stale objective.
+                self.route_goal = None;
+                self.route.clear();
+                self.route_step = 0;
                 self.target_client = -1;
                 self.aim = Some(view.me.view_angles);
                 self.anchor_origin = view.me.origin;
@@ -850,23 +861,36 @@ impl Cbot {
         // utility dominates then) while still looking and firing
         // at the enemy. Trading shots at low health is how the
         // instrument spends its life dead instead of driving.
-        let cornered = enemy
+        let enemy_range = enemy
             .as_ref()
-            .is_some_and(|e| length(sub(e.origin, view.me.origin)) < 180.0);
-        // With navigation, movement keeps touring while firing;
-        // range-holding combat motion only takes over close up.
-        // Otherwise every visible enemy parks the instrument in
-        // one room and coverage dies.
-        let routing = self.nav.is_some() && self.fault != Fault::NoNav;
+            .map(|e| length(sub(e.origin, view.me.origin)));
+        let cornered = enemy_range.is_some_and(|d| d < 180.0);
+        // A visible enemy inside fighting range takes over
+        // movement: strafe and hold the weapon's range instead
+        // of touring through the fight on a route. Hurt bots
+        // break off toward goals (health utility dominates)
+        // while still looking and firing; far enemies are shot
+        // at on the move without abandoning the route.
         let (move_dir, look, up_override) = if let Some(enemy) = enemy.as_ref() {
-            if (view.me.health >= 40 && !routing) || cornered {
+            let outgunned = matches!(
+                enemy.weapon,
+                weapon::ROCKET_LAUNCHER | weapon::LIGHTNING | weapon::RAILGUN | weapon::PLASMAGUN
+            ) && matches!(chosen_weapon, weapon::MACHINEGUN | weapon::SHOTGUN)
+                && view.me.armor == 0
+                && view.me.health < 110;
+            let effective = view.me.health + view.me.armor;
+            if cornered || (effective >= 75 && !outgunned && enemy_range.is_some_and(|d| d < 950.0))
+            {
                 let (dir, look) = self.combat_motion(view, world, enemy, chosen_weapon, now);
                 (dir, look, None)
             } else {
                 let (dir, _, up) = self.goal_motion(view, world, now);
                 let eye = eye_of(view);
-                let center = add(enemy.origin, [0.0, 0.0, 10.0]);
-                (dir, angles_to(eye, center), up)
+                (
+                    dir,
+                    angles_to(eye, aim_point(view, enemy, chosen_weapon)),
+                    up,
+                )
             }
         } else {
             self.goal_motion(view, world, now)
@@ -952,9 +976,9 @@ impl Cbot {
             // sticks unless another is clearly better.
             let yaw_to = yaw_of(sub(center, eye));
             let off_axis = angle_diff(yaw_to, view.me.view_angles[1]).abs();
-            let mut score = distance + off_axis * 4.0;
+            let mut score = distance + off_axis * 3.0;
             if entity.client_num == self.target_client {
-                score -= 220.0;
+                score -= 340.0;
             }
             if best.as_ref().is_none_or(|(s, _)| score < *s) {
                 best = Some((score, *entity));
@@ -994,16 +1018,23 @@ impl Cbot {
         }
         // Aim error budget by weapon class: hitscan strict,
         // projectile splash looser, shotgun spread loosest.
+        // Hitscan budget scales with range: a fixed degree budget
+        // is a body-width at 250 units and a clean miss at 600.
         let budget_deg = match chosen_weapon {
-            weapon::RAILGUN => 1.8,
-            weapon::MACHINEGUN | weapon::CHAINGUN | weapon::LIGHTNING => 3.0,
-            weapon::PLASMAGUN => 4.0,
-            weapon::ROCKET_LAUNCHER | weapon::GRENADE_LAUNCHER | weapon::BFG => 5.5,
-            weapon::SHOTGUN => 10.0,
+            weapon::RAILGUN => (700.0 / distance.max(1.0)).clamp(0.9, 2.2),
+            weapon::MACHINEGUN | weapon::CHAINGUN | weapon::LIGHTNING => {
+                (820.0 / distance.max(1.0)).clamp(1.1, 3.6)
+            }
+            weapon::PLASMAGUN => (1100.0 / distance.max(1.0)).clamp(2.0, 5.0),
+            weapon::ROCKET_LAUNCHER | weapon::GRENADE_LAUNCHER | weapon::BFG => 6.5,
+            weapon::SHOTGUN => 11.0,
             weapon::GAUNTLET => 14.0,
-            _ => 4.0,
+            _ => 4.5,
         };
-        let desired = angles_to(eye, center);
+        // Error is measured against the led aim point the intent
+        // is actually tracking, not the snapshot body center:
+        // leading a strafing target is correct aim, not error.
+        let desired = angles_to(eye, aim_point(view, enemy, chosen_weapon));
         let error = angle_diff(desired[1], aim[1])
             .abs()
             .max((desired[0] - aim[0]).abs());
@@ -1037,15 +1068,25 @@ impl Cbot {
             if current == self.desired_weapon {
                 self.desired_weapon = weapon::NONE;
                 self.combat.switches_completed += 1;
-                self.next_weapon_switch_at = now + 2000;
+                self.next_weapon_switch_at = now + 900;
             } else if now > self.desired_until || !weapon_has_ammo(view, self.desired_weapon) {
                 self.desired_weapon = weapon::NONE;
-                self.next_weapon_switch_at = now + 2000;
+                self.next_weapon_switch_at = now + 900;
             } else {
                 return self.desired_weapon;
             }
         }
         let distance = enemy.map(|e| length(sub(e.origin, view.me.origin)));
+        // Stickiness: a loaded weapon already in its fighting
+        // band keeps firing. Range-band preference alone thrashes
+        // switches as distance crosses band edges, and every
+        // switch is frames of not shooting.
+        if let Some(d) = distance
+            && weapon_has_ammo(view, current)
+            && keep_current_weapon(view, current, d)
+        {
+            return current;
+        }
         let preferred = preferred_weapon(view, distance);
         if preferred == current || preferred == weapon::NONE {
             return current;
@@ -1073,13 +1114,11 @@ impl Cbot {
         let eye = eye_of(view);
         let center = add(enemy.origin, [0.0, 0.0, 10.0]);
         let distance = length(sub(center, eye));
-        let lead = lead_seconds(chosen_weapon, distance, view.snapshot_age_ms);
-        let aim_point = add(center, scale(enemy.velocity, lead));
-        let look = angles_to(eye, aim_point);
+        let look = angles_to(eye, aim_point(view, enemy, chosen_weapon));
 
         if now >= self.strafe_until {
             self.strafe_sign = if self.unit_f32() < 0.5 { 1.0 } else { -1.0 };
-            self.strafe_until = now + self.range_i32(650, 1450);
+            self.strafe_until = now + self.range_i32(450, 1000);
         }
         let to_enemy = normalize2(sub(enemy.origin, view.me.origin));
         let side = [
@@ -1088,14 +1127,14 @@ impl Cbot {
             0.0,
         ];
         let preferred = preferred_range(chosen_weapon);
-        let radial = if distance > preferred + 90.0 {
+        let radial = if distance > preferred + 70.0 {
             1.0
-        } else if distance < preferred - 90.0 {
-            -0.85
+        } else if distance < preferred - 70.0 {
+            -0.9
         } else {
-            0.12
+            0.0
         };
-        let mut dir = normalize2(add(scale(to_enemy, radial), scale(side, 0.95)));
+        let mut dir = normalize2(add(scale(to_enemy, radial), scale(side, 1.0)));
         dir = self.steer(view, world, dir, now, enemy.origin);
         self.maybe_jump(view, now, true);
         (dir, look)
@@ -1179,8 +1218,8 @@ impl Cbot {
                 goal.best_distance = distance;
                 goal.progress_at = now;
             }
-            if length2(sub(goal.origin, view.me.origin)) < 64.0
-                && (goal.origin[2] - view.me.origin[2]).abs() < 96.0
+            if length2(sub(goal.origin, view.me.origin)) < 48.0
+                && (goal.origin[2] - view.me.origin[2]).abs() < 80.0
             {
                 self.goal_arrivals += 1;
                 if let Some(index) = goal.goal_index
@@ -1190,14 +1229,25 @@ impl Cbot {
                     // Nominal respawn memory, with a floor
                     // so touring rotates instead of camping
                     // a 5-second weapon cycle.
-                    map_goal.available_at = now + map_goal.respawn_ms.max(25_000);
+                    map_goal.available_at = now + map_goal.respawn_ms.max(18_000);
                 }
                 self.route_goal = None;
                 self.route.clear();
                 self.route_step = 0;
-            } else if now >= goal.until || now - goal.progress_at > 9000 {
+            } else if now >= goal.until || now - goal.progress_at > 4000 {
                 self.nav_blacklist[self.nav_blacklist_next] = (goal.origin, now + 20000);
                 self.nav_blacklist_next = (self.nav_blacklist_next + 1) % self.nav_blacklist.len();
+                self.route_goal = None;
+                self.route.clear();
+                self.route_step = 0;
+            } else if now - goal.picked_at > 2500
+                && goal.utility < 75.0
+                && (view.me.health < 55 || view.me.armor < 30)
+            {
+                // A low-value tour goal picked while healthy does
+                // not survive becoming hurt or unarmored: re-pick
+                // with survival utility priced in. No blacklist:
+                // the goal was not unreachable, just outbid.
                 self.route_goal = None;
                 self.route.clear();
                 self.route_step = 0;
@@ -1272,7 +1322,7 @@ impl Cbot {
                 yaw_dir(self.recovery_yaw)
             };
         }
-        let steered = self.steer(view, world, dir, now, goal.origin);
+        let steered = self.steer(view, world, dir, now, waypoint);
         // Travel-type actions.
         let mut up_override = None;
         match travel {
@@ -1347,13 +1397,15 @@ impl Cbot {
             return false;
         }
         let (cost, parent) = nav.route_from(from);
-        // Candidate: (score, origin, goal_index)
-        let mut best: Option<(f32, [f32; 3], Option<usize>, i32)> = None;
-        let mut consider = |score: f32, origin: [f32; 3], index: Option<usize>, area: i32| {
-            if best.as_ref().is_none_or(|(s, _, _, _)| score > *s) {
-                best = Some((score, origin, index, area));
-            }
-        };
+        // Candidate: (score, origin, goal_index, area, utility)
+        type Candidate = (f32, [f32; 3], Option<usize>, i32, f32);
+        let mut best: Option<Candidate> = None;
+        let mut consider =
+            |score: f32, origin: [f32; 3], index: Option<usize>, area: i32, utility: f32| {
+                if best.as_ref().is_none_or(|(s, _, _, _, _)| score > *s) {
+                    best = Some((score, origin, index, area, utility));
+                }
+            };
         for (index, map_goal) in nav.goals.iter().enumerate() {
             if map_goal.available_at > now {
                 continue;
@@ -1367,8 +1419,8 @@ impl Cbot {
             }
             let utility = match map_goal.kind {
                 MapGoalKind::Item(item) => item_utility(view, item),
-                MapGoalKind::Spawn => 55.0,
-                MapGoalKind::Roam => 62.0,
+                MapGoalKind::Spawn => 8.0,
+                MapGoalKind::Roam => 18.0,
             };
             if utility <= 0.0 {
                 continue;
@@ -1393,27 +1445,22 @@ impl Cbot {
                 })
                 .count() as f32;
             let seconds = route_cost as f32 / 320.0;
-            // Coverage-first scoring, except an unowned weapon keeps
-            // full utility: touring with only a machinegun fails
-            // the traffic contract and the instrument's purpose.
-            let unowned_weapon = matches!(map_goal.kind, MapGoalKind::Item(item)
-                if item_weapon(item).is_some_and(|w| !owns_weapon(view, w)));
-            let weighted = if unowned_weapon {
-                utility
-            } else {
-                utility * 0.35
-            };
-            let score = weighted + unvisited * 16.0 - seconds * 3.0;
-            consider(score, map_goal.origin, Some(index), area);
+            // Objective-first scoring: armor, health, weapons and
+            // ammo at full utility, route time priced hard, a
+            // small coverage bonus only as a tiebreak. The old
+            // coverage-first weighting left armor at zero for
+            // whole matches (tuning DB, 2026-12-24).
+            let score = utility + unvisited * 5.0 - seconds * 10.0;
+            consider(score, map_goal.origin, Some(index), area, utility);
         }
         // Pursuit of a recently seen enemy, routed.
-        if self.target_client >= 0 && now - self.target_seen_at < 2200 && view.me.health >= 40 {
+        if self.target_client >= 0 && now - self.target_seen_at < 2200 && view.me.health >= 50 {
             let area = nav.fuzzy_area(self.target_origin);
             if area > 0 && cost.get(area as usize).copied().unwrap_or(u32::MAX) != u32::MAX {
-                consider(150.0, self.target_origin, None, area);
+                consider(130.0, self.target_origin, None, area, 130.0);
             }
         }
-        let Some((_, origin, goal_index, area)) = best else {
+        let Some((_, origin, goal_index, area, utility)) = best else {
             return false;
         };
         let steps = nav.route_steps(&parent, from, area);
@@ -1431,9 +1478,11 @@ impl Cbot {
             self.route_goal = Some(RouteGoal {
                 origin,
                 goal_index,
-                until: now + 45000,
+                until: now + 20000,
                 best_distance: length(sub(origin, view.me.origin)),
                 progress_at: now,
+                utility,
+                picked_at: now,
             });
         }
         true
@@ -1595,6 +1644,37 @@ impl Cbot {
             // keeps its strafe; just slide it below.
         }
         let origin = view.me.origin;
+        // Ledge guard: grounded, goal not intentionally below or
+        // above (ledge step, jump pad), and no ground within a
+        // long drop ahead means this direction walks off a cliff.
+        // Deflect to the nearest heading that keeps ground.
+        let goal_dz = goal_origin[2] - origin[2];
+        let goal_horiz = length2(sub(goal_origin, origin));
+        let intentional_drop = goal_dz < -140.0 && goal_horiz < 120.0;
+        if view.me.ground_entity != NO_ENTITY && !intentional_drop && goal_dz < 70.0 {
+            let ground_ahead = |world: &mut dyn World, dir: [f32; 3]| {
+                let ahead = add(origin, scale(dir, 64.0));
+                let hit = world.sweep(SweepRequest {
+                    start: add(ahead, [0.0, 0.0, 24.0]),
+                    end: add(ahead, [0.0, 0.0, -96.0]),
+                    mins: [-15.0, -15.0, -24.0],
+                    maxs: [15.0, 15.0, 32.0],
+                    mask: contents::PLAYER_SOLID,
+                    skip_entity: view.me.client_num,
+                });
+                hit.fraction < 0.999 || hit.all_solid
+            };
+            if !ground_ahead(world, desired) {
+                let base_yaw = yaw_of(desired);
+                for offset in [50.0, -50.0, 100.0, -100.0, 150.0, -150.0] {
+                    let dir = yaw_dir(base_yaw + offset);
+                    if ground_ahead(world, dir) {
+                        return dir;
+                    }
+                }
+                return scale(desired, -1.0);
+            }
+        }
         let probe = |world: &mut dyn World, dir: [f32; 3], lift: f32| {
             world.sweep(SweepRequest {
                 start: add(origin, [0.0, 0.0, lift]),
@@ -1677,6 +1757,19 @@ impl Cbot {
             return; // airborne against a wall is not stuck yet
         }
         self.stuck_count += 1;
+        if self.stuck_count >= 2 {
+            // Twice stuck on the same route: the waypoint is
+            // unreachable from here whatever the graph says.
+            // Blacklist the goal and re-pick instead of cycling
+            // recovery against the same wall (tuning DB: route
+            // goal [224,192,336] dwelled 537 frames).
+            if let Some(goal) = self.route_goal.take() {
+                self.nav_blacklist[self.nav_blacklist_next] = (goal.origin, now + 25000);
+                self.nav_blacklist_next = (self.nav_blacklist_next + 1) % self.nav_blacklist.len();
+                self.route.clear();
+                self.route_step = 0;
+            }
+        }
         let side = if self.unit_f32() < 0.5 { 1.0 } else { -1.0 };
         match self.stuck_count % 3 {
             1 => {
@@ -1745,9 +1838,9 @@ impl Cbot {
         if enemy.is_some() {
             if now >= self.aim_error_until {
                 let cone = match chosen_weapon {
-                    weapon::RAILGUN => 0.7,
-                    weapon::SHOTGUN | weapon::GAUNTLET => 3.2,
-                    _ => 1.6,
+                    weapon::RAILGUN => 0.25,
+                    weapon::SHOTGUN | weapon::GAUNTLET => 1.2,
+                    _ => 0.3,
                 };
                 self.aim_error = [self.range_f32(-cone, cone), self.range_f32(-cone, cone)];
                 self.aim_error_until = now + self.range_i32(220, 420);
@@ -1756,11 +1849,13 @@ impl Cbot {
             desired[1] = wrap_deg(desired[1] + self.aim_error[1]);
         }
         let dt = dt_ms as f32 / 1000.0;
-        let yaw_rate = if enemy.is_some() { 560.0 } else { 300.0 };
-        let pitch_rate = if enemy.is_some() { 380.0 } else { 200.0 };
+        let yaw_rate = if enemy.is_some() { 900.0 } else { 320.0 };
+        let pitch_rate = if enemy.is_some() { 650.0 } else { 220.0 };
         // Lag: close a fraction of the remaining angle, capped by
-        // the turn rate, so aim settles instead of snapping.
-        let lag = if enemy.is_some() { 0.42 } else { 0.30 };
+        // the turn rate. Combat lag is small: at 0.42 the trace DB
+        // showed aim error still averaging 8.5 degrees six frames
+        // into a target episode, which is most of the fight.
+        let lag = if enemy.is_some() { 0.85 } else { 0.32 };
         let yaw_step =
             (angle_diff(desired[1], current[1]) * lag).clamp(-yaw_rate * dt, yaw_rate * dt);
         let pitch_step = ((desired[0] - current[0]) * lag).clamp(-pitch_rate * dt, pitch_rate * dt);
@@ -1818,29 +1913,85 @@ fn weapon_range(weapon: i32) -> (f32, f32) {
 fn preferred_range(weapon: i32) -> f32 {
     match weapon {
         weapon::GAUNTLET => 42.0,
-        weapon::SHOTGUN => 300.0,
-        weapon::GRENADE_LAUNCHER => 520.0,
-        weapon::ROCKET_LAUNCHER => 460.0,
-        weapon::LIGHTNING => 430.0,
-        weapon::RAILGUN => 760.0,
-        weapon::PLASMAGUN => 420.0,
-        weapon::BFG => 560.0,
-        _ => 640.0,
+        weapon::SHOTGUN => 210.0,
+        weapon::GRENADE_LAUNCHER => 480.0,
+        weapon::ROCKET_LAUNCHER => 400.0,
+        weapon::LIGHTNING => 360.0,
+        weapon::RAILGUN => 720.0,
+        weapon::PLASMAGUN => 340.0,
+        weapon::BFG => 520.0,
+        _ => 310.0,
     }
 }
 
-/// Projectile lead for aim, seconds, including snapshot age. Hitscan
-/// weapons lead only by snapshot age, which the aim lag absorbs;
-/// returning zero for them keeps aim on the body.
+/// Lead for aim, seconds: projectile flight time plus the
+/// snapshot-to-shot latency every weapon pays. Hitscan still
+/// needs the latency term: the snapshot body is where the enemy
+/// was, and a strafing bot moves ~16 units in 50 ms, which at
+/// fighting range is most of its width.
 fn lead_seconds(weapon: i32, distance: f32, snapshot_age_ms: i32) -> f32 {
+    let latency = 0.02 + snapshot_age_ms.clamp(0, 120) as f32 / 1000.0;
     let speed = match weapon {
         weapon::ROCKET_LAUNCHER => 900.0,
         weapon::GRENADE_LAUNCHER => 700.0,
         weapon::PLASMAGUN => 2000.0,
         weapon::BFG => 2000.0,
-        _ => return 0.0,
+        weapon::GAUNTLET => return 0.0,
+        _ => return latency,
     };
-    (distance / speed + snapshot_age_ms.max(0) as f32 / 1000.0).min(0.65)
+    (distance / speed + latency).min(0.7)
+}
+
+/// Where to aim at an enemy with a weapon: led by its snapshot
+/// velocity, splash weapons at the feet of a grounded target so
+/// the blast does the work, everything else at the torso.
+fn aim_point(view: &FrameView<'_>, enemy: &EntityView, chosen_weapon: i32) -> [f32; 3] {
+    let eye = eye_of(view);
+    let distance = length(sub(enemy.origin, eye));
+    let lead = lead_seconds(chosen_weapon, distance, view.snapshot_age_ms);
+    let z = match chosen_weapon {
+        weapon::ROCKET_LAUNCHER | weapon::GRENADE_LAUNCHER | weapon::BFG
+            if enemy.ground_entity != NO_ENTITY =>
+        {
+            -16.0
+        }
+        _ => 8.0,
+    };
+    add(
+        add(enemy.origin, [0.0, 0.0, z]),
+        scale(enemy.velocity, lead),
+    )
+}
+
+/// Whether the current weapon is already good enough at this
+/// range that switching costs more shots than it gains.
+fn keep_current_weapon(view: &FrameView<'_>, current: i32, distance: f32) -> bool {
+    use weapon::*;
+    match current {
+        LIGHTNING => distance < 740.0,
+        ROCKET_LAUNCHER => (170.0..1250.0).contains(&distance),
+        PLASMAGUN => distance < 1050.0,
+        CHAINGUN => distance < 1100.0,
+        SHOTGUN => distance < 340.0,
+        RAILGUN => distance > 400.0,
+        MACHINEGUN => {
+            // The machinegun yields only to a clearly better
+            // weapon with real ammunition behind it.
+            let lg = weapon_has_ammo(view, LIGHTNING)
+                && view.me.ammo[LIGHTNING as usize] >= 20
+                && distance < 700.0;
+            let rl = weapon_has_ammo(view, ROCKET_LAUNCHER)
+                && view.me.ammo[ROCKET_LAUNCHER as usize] >= 3
+                && (200.0..950.0).contains(&distance);
+            let rail = weapon_has_ammo(view, RAILGUN) && distance > 850.0;
+            let sg = weapon_has_ammo(view, SHOTGUN) && distance < 160.0;
+            let pg = weapon_has_ammo(view, PLASMAGUN)
+                && view.me.ammo[PLASMAGUN as usize] >= 15
+                && distance < 520.0;
+            !(lg || rl || rail || sg || pg)
+        }
+        _ => false,
+    }
 }
 
 /// Best owned weapon with ammunition for a range, or the general
@@ -1955,23 +2106,23 @@ fn item_utility(view: &FrameView<'_>, index: i32) -> f32 {
         // Armor shards, combat, body.
         1 => {
             if armor < 100 {
-                26.0
+                34.0
             } else {
                 6.0
             }
         }
         2 => {
             if armor < 85 {
-                60.0 + (85 - armor) as f32 * 0.55
+                125.0 + (85 - armor) as f32 * 0.7
             } else {
-                10.0
+                12.0
             }
         }
         3 => {
             if armor < 130 {
-                82.0 + (130 - armor) as f32 * 0.45
+                150.0 + (130 - armor) as f32 * 0.55
             } else {
-                18.0
+                20.0
             }
         }
         // Health small, medium, large, mega.
@@ -2000,7 +2151,8 @@ fn item_utility(view: &FrameView<'_>, index: i32) -> f32 {
         }
         7 => {
             let critical = if health < 50 { 70.0 } else { 0.0 };
-            92.0 + (125 - health).max(0) as f32 * 0.8 + critical
+            let base = if health >= 100 { 58.0 } else { 92.0 };
+            base + (125 - health).max(0) as f32 * 0.8 + critical
         }
         // Powerups: quad, enviro, haste, invis, regen, flight.
         28 => 130.0,
@@ -2038,9 +2190,9 @@ fn item_utility(view: &FrameView<'_>, index: i32) -> f32 {
                 // A first real weapon changes every later fight;
                 // it outranks consumables unless hurt badly.
                 match granted {
-                    weapon::ROCKET_LAUNCHER | weapon::RAILGUN => 152.0,
-                    weapon::LIGHTNING | weapon::PLASMAGUN | weapon::BFG => 132.0,
-                    weapon::SHOTGUN => 112.0,
+                    weapon::ROCKET_LAUNCHER | weapon::RAILGUN => 125.0,
+                    weapon::LIGHTNING | weapon::PLASMAGUN | weapon::BFG => 115.0,
+                    weapon::SHOTGUN => 95.0,
                     weapon::GAUNTLET => 8.0,
                     _ => 96.0,
                 }
@@ -2215,7 +2367,7 @@ mod tests {
 
     impl World for OpenWorld {
         fn sweep(&mut self, request: SweepRequest) -> SweepHit {
-            SweepHit::clear(request.end)
+            ground_hit(&request).unwrap_or_else(|| SweepHit::clear(request.end))
         }
 
         fn sees(&mut self, _eye: [f32; 3], _target: [f32; 3]) -> bool {
@@ -2231,8 +2383,29 @@ mod tests {
         blind: bool,
     }
 
+    /// Downward sweeps (the ledge guard's ground probe) hit a
+    /// ground plane at z=40, the test player's feet.
+    fn ground_hit(request: &SweepRequest) -> Option<SweepHit> {
+        if request.end[2] >= request.start[2] - 50.0 {
+            return None;
+        }
+        Some(SweepHit {
+            fraction: 0.2,
+            end: request.end,
+            normal: [0.0, 0.0, 1.0],
+            contents: contents::SOLID,
+            surface_flags: 0,
+            entity: WORLD_ENTITY,
+            all_solid: false,
+            start_solid: false,
+        })
+    }
+
     impl World for WallWorld {
         fn sweep(&mut self, request: SweepRequest) -> SweepHit {
+            if let Some(hit) = ground_hit(&request) {
+                return hit;
+            }
             let reach = request.maxs[0];
             let start = request.start[0] + reach;
             let end = request.end[0] + reach;
@@ -2601,7 +2774,7 @@ mod tests {
             let intent = bot
                 .decide(&view(me, &entities, 10_000 + step * 50), &mut OpenWorld)
                 .expect("intent");
-            if step * 50 > 1500 && step * 50 < 3400 {
+            if step * 50 > 1500 && step * 50 < 2300 {
                 assert_eq!(intent.weapon, weapon::MACHINEGUN, "step {step}");
                 released = true;
             }

@@ -107,9 +107,19 @@ static void CopyPlayer( idt3_cbot_player_t *out ) {
 	out->command_time = ps->commandTime;
 	VectorCopy( ps->origin, out->origin );
 	VectorCopy( ps->velocity, out->velocity );
-	/* The client's own view direction, what the next usercmd would
-	 * carry if the player did nothing. */
-	VectorCopy( cl.viewangles, out->view_angles );
+	/* Absolute view direction. cl.viewangles is in usercmd space:
+	 * the game adds ps.delta_angles (spawn/teleport offset) to the
+	 * command angles to get the real view. Handing cbot the raw
+	 * cl.viewangles, and stamping its absolute intent back into
+	 * cl.viewangles, rotated every shot and strafe by the spawn
+	 * delta (about 90 degrees of yaw on aggressor): the bot aimed
+	 * perfectly in its own diagnostics and fired perpendicular to
+	 * the target on the server. Convert both ways in the shim so
+	 * the crate contract stays absolute degrees. */
+	for ( i = 0 ; i < 3 ; i++ ) {
+		out->view_angles[i] = cl.viewangles[i]
+			+ SHORT2ANGLE( ps->delta_angles[i] );
+	}
 	out->health = ps->stats[STAT_HEALTH];
 	/* bg_public.h inserts STAT_PERSISTANT_POWERUP under
 	 * MISSIONPACK, shifting STAT_WEAPONS/STAT_ARMOR by one. The
@@ -395,6 +405,15 @@ qboolean CL_CbotIntent( idt3_cbot_answer_t *answer ) {
 		} else if ( enabled ) {
 			Com_Printf( "CBOT active map=%s seed=%08x%08x\n",
 				cl.mapname, answer->seed_hi, answer->seed_lo );
+		}
+	}
+	if ( answer->has_intent ) {
+		/* Absolute intent back to usercmd space (see CopyPlayer).
+		 * After the debug prints, which report absolute angles. */
+		int i;
+		for ( i = 0 ; i < 3 ; i++ ) {
+			answer->view_angles[i] -= SHORT2ANGLE(
+				cl.snap.ps.delta_angles[i] );
 		}
 	}
 	return answer->has_intent ? qtrue : qfalse;
