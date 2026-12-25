@@ -270,9 +270,9 @@ void SV_RustOperator( void );
  * incoming sequence for the net line, outgoing for the delta
  * fault, and the old-packet fault rewinding the loopback
  * channel. */
-int idt3_c_sv_netchan_incoming( int seat );
-int idt3_c_sv_netchan_outgoing( int seat );
-void idt3_c_sv_netchan_rewind_loopback( int sequence );
+int idt3_rs_sv_netchan_incoming( int seat );
+int idt3_rs_sv_netchan_outgoing( int seat );
+void idt3_rs_sv_netchan_rewind_loopback( int sequence );
 
 /* Botlib adapter entries (sv_bot_rust.c). */
 void idt3_c_bot_init( void );

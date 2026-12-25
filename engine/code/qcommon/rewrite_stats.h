@@ -6,9 +6,9 @@
 /* Feature seams (cbot) exist only in IDT3_CBOT builds;
  * distribution builds carry neither them nor their names. */
 #ifdef IDT3_CBOT
-#define REWRITE_SEAM_COUNT 198
+#define REWRITE_SEAM_COUNT 172
 #else
-#define REWRITE_SEAM_COUNT 196
+#define REWRITE_SEAM_COUNT 170
 #endif
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
@@ -16,24 +16,6 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_free",
 	"idt3_rs_vm_enter",
 	"idt3_rs_vm_run",
-	"idt3_rs_msg_write_bits",
-	"idt3_rs_msg_read_bits",
-	"idt3_rs_msg_write_data",
-	"idt3_rs_msg_read_data",
-	"idt3_rs_msg_write_text",
-	"idt3_rs_msg_read_text",
-	"idt3_rs_msg_text_key",
-	"idt3_rs_msg_write_command",
-	"idt3_rs_msg_read_command",
-	"idt3_rs_msg_write_entity",
-	"idt3_rs_msg_read_entity",
-	"idt3_rs_msg_write_player",
-	"idt3_rs_msg_read_player",
-	"idt3_rs_msg_field",
-	"idt3_rs_packet_recode",
-	"idt3_rs_chan_send",
-	"idt3_rs_chan_next_fragment",
-	"idt3_rs_chan_arrive",
 	"idt3_rs_fs_new",
 	"idt3_rs_fs_clear",
 	"idt3_rs_pack_locate",
@@ -70,18 +52,11 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_cm_counts",
 	"idt3_rs_cm_inline_model",
 	"idt3_rs_cm_temp_box",
-	"idt3_rs_cm_model_bounds",
 	"idt3_rs_cm_entity_string",
 	"idt3_rs_cm_cluster_pvs",
 	"idt3_rs_cm_sees",
-	"idt3_rs_cm_leaf_info",
-	"idt3_rs_cm_point_leaf",
-	"idt3_rs_cm_box_leafnums",
 	"idt3_rs_cm_point_contents",
 	"idt3_rs_cm_trace",
-	"idt3_rs_cm_adjust_area_portal",
-	"idt3_rs_cm_areas_connected",
-	"idt3_rs_cm_write_area_bits",
 	"idt3_rs_cm_debug_surface_build",
 	"idt3_rs_cm_debug_surface_poly",
 	"idt3_rs_snd_new",
@@ -179,7 +154,6 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_cmd_argv",
 	"idt3_rs_cmd_args",
 	"idt3_rs_cmd_line",
-	"idt3_rs_cmd_sanitize",
 	"idt3_rs_cmd_execute",
 	"idt3_rs_cmd_exec_file",
 	"idt3_rs_cbuf_add",

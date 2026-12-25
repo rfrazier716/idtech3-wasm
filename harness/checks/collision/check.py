@@ -136,7 +136,7 @@ def main() -> int:
     rust_mod = build(
         out, "rust_cm",
         [QCOMMON / "cm_rust.c", HERE / "faults.c", shim],
-        env, wraps)
+        env, [*wraps, "-DIDT3_CM_CHECK_ONLY"])
 
     with ThreadPoolExecutor(2) as pool:
         expected, got = pool.map(lambda m: run(m, corpus_dir, maps), (c_mod, rust_mod))

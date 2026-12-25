@@ -885,16 +885,6 @@ pub unsafe extern "C" fn idt3_rs_cmd_line(e: *mut Engine) -> *mut c_char {
     e.command_line.put(&line)
 }
 
-/// `Cmd_Args_Sanitize`.
-///
-/// # Safety
-/// `e` came from `idt3_rs_console_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cmd_sanitize(e: *mut Engine) {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_SANITIZE);
-    unsafe { &mut *e }.console_mut().tokens.sanitize();
-}
-
 /// `Cmd_ExecuteString`. Returns 0 when done, 1 with `function` set when an
 /// engine command must run, 2 when nobody here knows the line, 3 with
 /// `file` and `quiet` set when `exec` needs a script read (answer with

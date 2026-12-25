@@ -51,7 +51,6 @@ int idt3_rs_cmd_argc( idt3_console_t *e );
 char *idt3_rs_cmd_argv( idt3_console_t *e, int n );
 char *idt3_rs_cmd_args( idt3_console_t *e, int from, int big );
 char *idt3_rs_cmd_line( idt3_console_t *e );
-void idt3_rs_cmd_sanitize( idt3_console_t *e );
 int idt3_rs_cmd_execute( idt3_console_t *e, const char *line, xcommand_t *function,
 	const char **file, int *quiet );
 void idt3_rs_cmd_exec_file( idt3_console_t *e, const char *file, int quiet, const char *contents );

@@ -417,11 +417,16 @@ impl Host {
 /// `idt3_c_sv_*` / `idt3_c_bot_*` call under its cannot-raise
 /// precondition (architecture.md, Engine services; the shim
 /// asserts preconditions in debug builds).
-pub struct CEngine;
+#[derive(Default)]
+pub struct CEngine {
+    channels: Vec<Option<SeatChannel>>,
+}
 
 unsafe extern "C" {
     fn idt3_c_sv_milliseconds() -> i32;
     fn idt3_c_sv_send_packet(peer: *const CPeer, packet: *const u8, length: i32);
+    fn idt3_c_sv_netchan_observe(seat: i32, incoming: i32, outgoing: i32);
+    fn idt3_c_sv_netchan_rewind_pending(sequence: *mut i32) -> i32;
     fn idt3_c_sv_fs_open_read(name: *const c_char, length: *mut i32) -> u32;
     fn idt3_c_sv_fs_read(file: u32, buffer: *mut u8, length: i32) -> i32;
     fn idt3_c_sv_fs_write(file: u32, bytes: *const u8, length: i32) -> i32;
@@ -663,10 +668,8 @@ fn address_peer(to: &Address) -> CPeer {
 /// Process`). Sequencing, fragmenting and arrival judging are
 /// `netcode::channel`; the datagram itself still leaves through
 /// the retained platform send service (`idt3_c_sv_send_packet`,
-/// Phase 9). Static because the harness observer exports below
-/// are called from C inside the send path (loopback impairment
-/// in sv_net_harness.c) while the host frame is live; the
-/// binder is single-threaded.
+/// Phase 9). Owned by `CEngine`; harness observer sequences
+/// mirror to the shim cache after every channel operation.
 struct SeatChannel {
     peer: Peer,
     challenge: i32,
@@ -694,47 +697,27 @@ impl SeatChannel {
     }
 }
 
-static mut SEAT_CHANNELS: Vec<Option<SeatChannel>> = Vec::new();
-
-fn seat_channel(seat: usize) -> &'static mut Option<SeatChannel> {
-    let channels = unsafe { &mut *core::ptr::addr_of_mut!(SEAT_CHANNELS) };
-    if channels.len() <= seat {
-        channels.resize_with(seat + 1, || None);
+impl CEngine {
+    fn seat_channel(&mut self, seat: usize) -> &mut Option<SeatChannel> {
+        if self.channels.len() <= seat {
+            self.channels.resize_with(seat + 1, || None);
+        }
+        &mut self.channels[seat]
     }
-    &mut channels[seat]
-}
-
-/// Harness observer (sv_net_harness.c network-schedule ledger):
-/// incoming sequence for the net line. Phase 9 harness shape.
-#[unsafe(no_mangle)]
-pub extern "C" fn idt3_c_sv_netchan_incoming(seat: i32) -> i32 {
-    if seat < 0 {
-        return 0;
-    }
-    seat_channel(seat as usize)
-        .as_ref()
-        .map_or(0, |chan| chan.receiving.sequence)
-}
-
-/// Harness observer: outgoing sequence for the delta fault.
-#[unsafe(no_mangle)]
-pub extern "C" fn idt3_c_sv_netchan_outgoing(seat: i32) -> i32 {
-    if seat < 0 {
-        return 0;
-    }
-    seat_channel(seat as usize)
-        .as_ref()
-        .map_or(0, |chan| chan.sending.sequence)
-}
-
-/// Harness observer: the old-packet fault rewinding the
-/// loopback channel (NA_LOOPBACK kind 2).
-#[unsafe(no_mangle)]
-pub extern "C" fn idt3_c_sv_netchan_rewind_loopback(sequence: i32) {
-    let channels = unsafe { &mut *core::ptr::addr_of_mut!(SEAT_CHANNELS) };
-    for chan in channels.iter_mut().flatten() {
-        if chan.peer.kind == 2 {
-            chan.receiving.sequence = sequence;
+    /// Mirror sequences to the shim's harness observer cache
+    /// (sv_net_harness.c reads them C-internally; the old-packet
+    /// fault's rewind arrives back through the pending service
+    /// and is applied before the next arrival is judged, which
+    /// is where Netchan_Process would have seen it).
+    fn observe(&self, seat: usize) {
+        if let Some(Some(chan)) = self.channels.get(seat) {
+            unsafe {
+                idt3_c_sv_netchan_observe(
+                    seat as i32,
+                    chan.receiving.sequence,
+                    chan.sending.sequence,
+                );
+            }
         }
     }
 }
@@ -759,7 +742,7 @@ impl Engine for CEngine {
     ) {
         // Netchan_Setup (net_chan.c): fresh sequencing both ways.
         // qport is the client's; the server link never sends it.
-        *seat_channel(seat) = Some(SeatChannel {
+        *self.seat_channel(seat) = Some(SeatChannel {
             peer: *peer,
             challenge,
             compat,
@@ -768,40 +751,53 @@ impl Engine for CEngine {
             held: alloc::vec![0; 16384],
             pieces: alloc::vec![0; 16384],
         });
+        self.observe(seat);
     }
     fn netchan_transmit(&mut self, seat: usize, message: &[u8]) {
         // Netchan_Transmit: ERR_DROP over MAX_MSGLEN in C; the
         // host's messages are bounded by construction.
         assert!(message.len() <= 16384, "netchan message over MAX_MSGLEN");
-        if let Some(chan) = seat_channel(seat).as_mut() {
+        if let Some(chan) = self.seat_channel(seat).as_mut() {
             let link = chan.link();
             let datagram = chan.sending.emit(&link, message, &mut chan.held);
             chan.send(&datagram);
         }
+        self.observe(seat);
     }
     fn netchan_transmit_next_fragment(&mut self, seat: usize) -> (bool, usize) {
         // The fragment size the rate accounting charges: the
         // unsent remainder the channel still holds.
-        match seat_channel(seat).as_mut() {
+        let result = match self.seat_channel(seat).as_mut() {
             Some(chan) => {
                 let link = chan.link();
                 let datagram = chan.sending.next_fragment(&link, &chan.held);
                 chan.send(&datagram);
-                (
+                let result = (
                     chan.sending.unfinished,
                     if chan.sending.unfinished {
                         chan.sending.length
                     } else {
                         0
                     },
-                )
+                );
+                result
             }
             None => (false, 0),
-        }
+        };
+        self.observe(seat);
+        result
     }
     fn netchan_process(&mut self, seat: usize, packet: &[u8], message: &mut Vec<u8>) -> bool {
         use netcode::channel::Verdict;
-        let Some(chan) = seat_channel(seat).as_mut() else {
+        let mut rewind = 0i32;
+        if unsafe { idt3_c_sv_netchan_rewind_pending(&mut rewind) } != 0 {
+            for chan in self.channels.iter_mut().flatten() {
+                if chan.peer.kind == 2 {
+                    chan.receiving.sequence = rewind;
+                }
+            }
+        }
+        let Some(chan) = self.seat_channel(seat).as_mut() else {
             return false;
         };
         let link = chan.link();
@@ -811,7 +807,7 @@ impl Engine for CEngine {
         let size = packet.len().min(buffer.len());
         buffer[..size].copy_from_slice(&packet[..size]);
         let arrival = chan.receiving.arrive(&link, &mut buffer, size, &mut chan.pieces);
-        match arrival.verdict {
+        let result = match arrival.verdict {
             Verdict::Whole | Verdict::Assembled => {
                 let start = arrival.position.min(arrival.size);
                 message.clear();
@@ -819,7 +815,9 @@ impl Engine for CEngine {
                 true
             }
             _ => false,
-        }
+        };
+        self.observe(seat);
+        result
     }
     fn fs_open_read(&mut self, name: &[u8]) -> Option<(FileHandle, usize)> {
         let name = terminated(name);
@@ -1520,7 +1518,7 @@ pub unsafe extern "C" fn idt3_rs_sv_host_init(
     let e = unsafe { &mut *e };
     if e.host_mut().is_none() {
         let console = e.take_console();
-        let mut host = ServerHost::new(CEngine, QvmGame::empty());
+        let mut host = ServerHost::new(CEngine::default(), QvmGame::empty());
         // The live host does not record traps; the recording
         // is a dry-run/test surface and grows without bound.
         host.set_record_traps(false);
@@ -1797,7 +1795,7 @@ fn load_space(host: &mut Host) {
     name.extend_from_slice(b"maps/");
     name.extend_from_slice(&host.pending_map);
     name.extend_from_slice(b".bsp");
-    let mut engine = CEngine;
+    let mut engine = CEngine::default();
     let Some((file, len)) = engine.fs_open_read(&name) else {
         return;
     };

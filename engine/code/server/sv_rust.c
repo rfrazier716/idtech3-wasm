@@ -85,9 +85,48 @@ static netadr_t AdrOf( const idt3_sv_peer_t *peer ) {
 
 /* Per-seat channel state is binder-owned (M7.3): net_chan.c
  * left the build and setup/transmit/process internalized over
- * netcode::channel in binder/src/server_host.rs. The harness
- * observer accessors idt3_c_sv_netchan_incoming/outgoing/
- * rewind_loopback are binder exports now (sv_rust.h). */
+ * netcode::channel in binder/src/server_host.rs. The binder
+ * mirrors sequences into this harness observer cache after
+ * every channel operation; the old-packet fault's rewind is
+ * held pending and applied by the binder before the next
+ * arrival is judged. */
+
+static int sv_netchan_incoming_seq[MAX_CLIENTS];
+static int sv_netchan_outgoing_seq[MAX_CLIENTS];
+static int sv_netchan_rewind_value;
+static qboolean sv_netchan_rewind_pending;
+
+void idt3_c_sv_netchan_observe( int seat, int incoming, int outgoing ) {
+	if ( seat < 0 || seat >= MAX_CLIENTS ) {
+		return;
+	}
+	sv_netchan_incoming_seq[seat] = incoming;
+	sv_netchan_outgoing_seq[seat] = outgoing;
+}
+
+int idt3_c_sv_netchan_rewind_pending( int *sequence ) {
+	if ( !sv_netchan_rewind_pending ) {
+		return 0;
+	}
+	sv_netchan_rewind_pending = qfalse;
+	*sequence = sv_netchan_rewind_value;
+	return 1;
+}
+
+int idt3_rs_sv_netchan_incoming( int seat ) {
+	return ( seat >= 0 && seat < MAX_CLIENTS )
+		? sv_netchan_incoming_seq[seat] : 0;
+}
+
+int idt3_rs_sv_netchan_outgoing( int seat ) {
+	return ( seat >= 0 && seat < MAX_CLIENTS )
+		? sv_netchan_outgoing_seq[seat] : 0;
+}
+
+void idt3_rs_sv_netchan_rewind_loopback( int sequence ) {
+	sv_netchan_rewind_value = sequence;
+	sv_netchan_rewind_pending = qtrue;
+}
 
 int idt3_c_sv_milliseconds( void ) {
 	return Sys_Milliseconds();
