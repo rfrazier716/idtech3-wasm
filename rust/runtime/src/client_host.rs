@@ -15,7 +15,9 @@
 //! contract, loopback peer behind the same interface.
 
 use alloc::vec::Vec;
-use client::{BrowserEntry, BrowserList, ClientCore, Step, UserCmd};
+use client::{
+    BrowserEntry, BrowserList, ClientCore, Effects, PakFacts, RedirectTarget, Step, UserCmd,
+};
 use netcode::transport::{EndpointId, Inbound, SendOutcome, Transport};
 
 /// Operations that may raise or re-enter at the top level. The shim
@@ -30,10 +32,56 @@ pub enum Request {
     RestartRenderer,
     /// Sound restart. Retained sound glue: Phase 9.
     RestartSound,
-    /// Run a console command under a redirect. Console: 8.1.
-    RunCommand { command: Vec<u8> },
+    /// Run a console command under a redirect, capturing output to
+    /// the named target. Console: 8.1; client-seat routing: M6.1.
+    RunCommand {
+        command: Vec<u8>,
+        redirect: RedirectTarget,
+        capture: bool,
+    },
     /// Start/stop a local server. Frame order: M6.5.
     LocalServer { start: bool, mapname: Vec<u8> },
+}
+
+/// Result the shim returns when it performs a [`Request`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resume {
+    Done,
+    Failed {
+        reason: Vec<u8>,
+    },
+    Captured {
+        target: RedirectTarget,
+        bytes: Vec<u8>,
+    },
+}
+
+/// One host step: ordered domain effects, raising requests in order,
+/// and the outcome. Nothing reaches the product through a side
+/// channel.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostStep {
+    pub effects: Effects,
+    pub requests: Vec<Request>,
+}
+
+impl From<Effects> for HostStep {
+    fn from(effects: Effects) -> Self {
+        Self {
+            effects,
+            requests: Vec::new(),
+        }
+    }
+}
+
+/// Arguments retained services and the cgame guest read. Guest memory
+/// stays guest-owned; these are offsets/times, not mirrored structs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameArgs {
+    pub now_ms: i32,
+    pub server_time_ms: i32,
+    pub snapshot_num: i32,
+    pub usercmd_time_ms: i32,
 }
 
 /// Cgame guest surface. Trap dispatch bodies land in M6.4; prediction
@@ -41,7 +89,7 @@ pub enum Request {
 pub trait CgameGuest {
     fn init(&mut self, server_time_ms: i32) -> Step;
     fn shutdown(&mut self) -> Step;
-    fn draw_active_frame(&mut self, server_time_ms: i32) -> Step;
+    fn draw_active_frame(&mut self, args: FrameArgs) -> Step;
     fn trap(&mut self, trap: i32, args: &[i32]) -> i32;
 }
 
@@ -49,19 +97,19 @@ pub trait CgameGuest {
 /// owner; nothing is silently dropped at deletion.
 pub trait RetainedServices {
     /// Renderer scene/screen calls. Owner: Phase 9 renderer shim.
-    fn render_frame(&mut self) -> Step;
+    fn render_frame(&mut self, args: FrameArgs) -> Step;
     /// Audio playback/positioning. Owner: Phase 9 sound glue.
-    fn audio_frame(&mut self) -> Step;
+    fn audio_frame(&mut self, args: FrameArgs) -> Step;
     /// UI host/menu. Owner: 8.1.
-    fn ui_frame(&mut self) -> Step;
+    fn ui_frame(&mut self, args: FrameArgs) -> Step;
     /// Console draw/input editing. Owner: 8.1.
-    fn console_frame(&mut self) -> Step;
+    fn console_frame(&mut self, args: FrameArgs) -> Step;
     /// Cinematics. Owner: 8.1.
-    fn cinematic_frame(&mut self) -> Step;
+    fn cinematic_frame(&mut self, args: FrameArgs) -> Step;
     /// VoIP/Mumble voice. Owner: 8.3.
-    fn voice_frame(&mut self) -> Step;
+    fn voice_frame(&mut self, args: FrameArgs) -> Step;
     /// AVI capture. Owner: 8.4.
-    fn avi_frame(&mut self) -> Step;
+    fn avi_frame(&mut self, args: FrameArgs) -> Step;
 }
 
 /// Input service intake. SDL/platform input remains Phase 9; gameplay
@@ -94,39 +142,47 @@ pub const EXPECTED_FLIP_CROSSINGS: &[(&str, &str)] = &[
 ];
 
 /// Client host beside the product. No product wiring in M5.4.
-pub struct ClientHost<T, G, S> {
+pub struct ClientHost<T, G, S, I> {
     pub core: ClientCore,
     pub transport: T,
     pub cgame: G,
     pub services: S,
+    pub input: I,
     pub requests: Vec<Request>,
 }
 
-impl<T, G, S> ClientHost<T, G, S>
+impl<T, G, S, I> ClientHost<T, G, S, I>
 where
     T: Transport,
     G: CgameGuest,
     S: RetainedServices,
+    I: InputService,
 {
-    pub fn new(core: ClientCore, transport: T, cgame: G, services: S) -> Self {
+    pub fn new(core: ClientCore, transport: T, cgame: G, services: S, input: I) -> Self {
         Self {
             core,
             transport,
             cgame,
             services,
+            input,
             requests: Vec::new(),
         }
     }
 
     /// M6.1 connection/session over transport intake.
-    pub fn connect(&mut self, server: EndpointId, now_ms: i32) -> Step {
-        self.core.connect(server, now_ms)
+    pub fn connect(&mut self, server: EndpointId, now_ms: i32) -> HostStep {
+        self.core.connect(server, now_ms).into()
     }
 
     /// M6.1/M6.2 packet intake: connectionless, gamestate, snapshots,
     /// server commands, downloads.
-    pub fn packet(&mut self, _inbound: Inbound, _now_ms: i32) -> Step {
-        Step::Unimplemented("M6.1/M6.2 packet intake")
+    pub fn packet(&mut self, _inbound: Inbound, _now_ms: i32, _paks: &PakFacts) -> HostStep {
+        Effects::unimplemented("M6.1/M6.2 packet intake").into()
+    }
+
+    /// Resume after the shim performs a raising request.
+    pub fn resume(&mut self, _resume: Resume) -> HostStep {
+        Effects::unimplemented("M6.5 frame and lifecycle").into()
     }
 
     /// M6.3 usercmd generation and packet writing, including cbot
@@ -141,8 +197,8 @@ where
 
     /// M6.4/M6.5 frame order: transport intake, cgame frame, screen
     /// orchestration, retained services, local-server interaction.
-    pub fn frame(&mut self, _now_ms: i32) -> Step {
-        Step::Unimplemented("M6.5 frame and lifecycle")
+    pub fn frame(&mut self, _args: FrameArgs) -> HostStep {
+        Effects::unimplemented("M6.5 frame and lifecycle").into()
     }
 
     /// Send one datagram through the transport contract. Send failure

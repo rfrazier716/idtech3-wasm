@@ -11,7 +11,10 @@ use runtime::transport::{
 
 /// Embedder send callback. It receives the destination endpoint and the
 /// exact datagram bytes, and reports the same outcome shape every
-/// adapter reports.
+/// adapter reports. A DataChannel that is not open yet reports
+/// `SendOutcome::WouldBlock`: the adapter never queues silently, and
+/// engine protocol decides whether to resend or drop, exactly as it
+/// does for native UDP backpressure.
 pub type SendCallback = Box<dyn FnMut(Destination, &[u8]) -> SendOutcome>;
 
 /// Browser datagram-callback adapter.
@@ -20,10 +23,16 @@ pub type SendCallback = Box<dyn FnMut(Destination, &[u8]) -> SendOutcome>;
 /// only endpoint facts, exact-byte send callback delivery, and inbound
 /// datagram queueing. It must not invent IP or LAN facts for browser
 /// peers.
+/// Bounded inbound queue, drop-oldest. A stalled frame must not burst
+/// stale datagrams later; real UDP and the Generals web bridge drop
+/// the oldest queued datagrams the same way.
+pub const MAX_INBOX: usize = 256;
+
 pub struct CallbackTransport {
     capabilities: Capabilities,
     endpoints: HashMap<EndpointId, EndpointFacts>,
     inbox: VecDeque<Inbound>,
+    dropped_inbound: u64,
     send: SendCallback,
 }
 
@@ -40,6 +49,7 @@ impl CallbackTransport {
                 .map(|facts| (facts.id, facts))
                 .collect(),
             inbox: VecDeque::new(),
+            dropped_inbound: 0,
             send,
         }
     }
@@ -49,9 +59,28 @@ impl CallbackTransport {
         self.endpoints.insert(facts.id, facts);
     }
 
-    /// Queues one datagram received by the embedder.
+    /// Removes an endpoint when its peer/channel is destroyed.
+    /// Queued datagrams from it are dropped; later sends answer
+    /// `UnknownEndpoint` before the callback runs.
+    pub fn remove_endpoint(&mut self, id: EndpointId) -> bool {
+        let existed = self.endpoints.remove(&id).is_some();
+        self.inbox.retain(|inbound| inbound.from.id != id);
+        existed
+    }
+
+    /// Queues one datagram received by the embedder, drop-oldest at
+    /// [`MAX_INBOX`].
     pub fn inject(&mut self, inbound: Inbound) {
+        if self.inbox.len() >= MAX_INBOX {
+            self.inbox.pop_front();
+            self.dropped_inbound += 1;
+        }
         self.inbox.push_back(inbound);
+    }
+
+    /// Datagrams dropped by the bounded inbox.
+    pub fn dropped_inbound(&self) -> u64 {
+        self.dropped_inbound
     }
 }
 
@@ -298,5 +327,48 @@ mod tests {
             vec![b"second".to_vec(), b"first".to_vec(), b"second".to_vec()]
         );
         assert_eq!(transport.recv().expect("empty receive"), None);
+    }
+
+    #[test]
+    fn callback_remove_endpoint_drops_queue_and_refuses_send() {
+        let mut transport = CallbackTransport::new(
+            capabilities(),
+            vec![peer()],
+            Box::new(|_, _| SendOutcome::Sent),
+        );
+        transport.inject(Inbound {
+            from: peer(),
+            bytes: b"queued".to_vec(),
+        });
+        assert!(transport.remove_endpoint(EndpointId(3)));
+        assert!(!transport.remove_endpoint(EndpointId(3)));
+        assert_eq!(transport.recv().expect("empty after remove"), None);
+        assert_eq!(
+            transport.send(Destination::Endpoint(EndpointId(3)), b"x"),
+            SendOutcome::UnknownEndpoint
+        );
+    }
+
+    #[test]
+    fn callback_inbox_is_bounded_drop_oldest() {
+        let mut transport = CallbackTransport::new(
+            capabilities(),
+            vec![peer()],
+            Box::new(|_, _| SendOutcome::WouldBlock),
+        );
+        for n in 0..(MAX_INBOX + 2) {
+            transport.inject(Inbound {
+                from: peer(),
+                bytes: vec![(n % 251) as u8],
+            });
+        }
+        assert_eq!(transport.dropped_inbound(), 2);
+        let first = transport.recv().expect("receive").expect("one datagram");
+        assert_eq!(first.bytes, vec![2]);
+        // Not-open channel: explicit WouldBlock, never silent queueing.
+        assert_eq!(
+            transport.send(Destination::Endpoint(EndpointId(3)), b"x"),
+            SendOutcome::WouldBlock
+        );
     }
 }

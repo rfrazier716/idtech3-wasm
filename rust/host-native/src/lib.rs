@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 
 use runtime::transport::{
     AdapterError, Capabilities, Capability, Destination, EndpointFacts, EndpointId, Inbound,
@@ -59,11 +59,25 @@ impl UdpTransport {
         self.socket.local_addr()
     }
 
-    /// Configures the multicast service destination. Configuration
-    /// alone does not grant the capability when the supplied
-    /// `Capabilities::multicast` flag is false.
+    /// Configures and joins the multicast service destination. The
+    /// address must actually be a multicast group; a unicast spelling
+    /// is refused rather than claimed as multicast reachability.
+    /// Configuration alone does not grant the capability when the
+    /// supplied `Capabilities::multicast` flag is false.
     pub fn set_multicast_endpoint(&mut self, text: &[u8]) -> Result<EndpointFacts, ResolveError> {
         let facts = self.resolve(text)?;
+        let addr = self.addresses[&facts.id];
+        let joined = match addr.ip() {
+            IpAddr::V4(ip) if ip.is_multicast() => self
+                .socket
+                .join_multicast_v4(&ip, &Ipv4Addr::UNSPECIFIED)
+                .is_ok(),
+            IpAddr::V6(ip) if ip.is_multicast() => self.socket.join_multicast_v6(&ip, 0).is_ok(),
+            _ => false,
+        };
+        if !joined {
+            return Err(ResolveError::NotFound);
+        }
         self.multicast_endpoint = Some(facts.id);
         Ok(facts)
     }
@@ -435,7 +449,7 @@ mod tests {
         assert!(!before.multicast && !before.master_server && !before.authorize_server);
 
         transport
-            .set_multicast_endpoint(b"127.0.0.1:27961")
+            .set_multicast_endpoint(b"239.255.0.1:27961")
             .expect("configure multicast");
         transport
             .set_master_server(b"127.0.0.1:27962")
@@ -476,9 +490,12 @@ mod tests {
         let mut receiver =
             UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind receiver");
         let receiver_addr = receiver.local_addr().expect("receiver addr").to_string();
-        sender
-            .set_multicast_endpoint(receiver_addr.as_bytes())
-            .expect("configure multicast");
+        // Multicast must be a group address; unicast is refused.
+        assert!(
+            sender
+                .set_multicast_endpoint(receiver_addr.as_bytes())
+                .is_err()
+        );
         sender
             .set_master_server(receiver_addr.as_bytes())
             .expect("configure master");
@@ -486,7 +503,6 @@ mod tests {
             .set_authorize_server(receiver_addr.as_bytes())
             .expect("configure authorize");
         for (destination, payload) in [
-            (Destination::Multicast, &b"multicast"[..]),
             (Destination::MasterServer, &b"master"[..]),
             (Destination::AuthorizeServer, &b"authorize"[..]),
         ] {

@@ -38,8 +38,9 @@ what exists; the engine decides how pixels get made.
 - Create engine instance on a canvas
 - Load content pack (pk3 URLs / bytes)
 - Input: pointer lock, keyboard; gamepad later
-- Transport: datagram send/receive callback (WebRTC DataChannel
-  in the portal; WebSocket relay as fallback)
+- Transport: datagram send/receive callback (unordered/unreliable
+  WebRTC DataChannel; signaling pluggable and outside the engine,
+  no portal coupling)
 - Lifecycle: start/stop, resize, console command injection
 
 ## Rust port note

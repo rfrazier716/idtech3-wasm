@@ -12,7 +12,7 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
-use netcode::transport::{EndpointFacts, EndpointId};
+use netcode::transport::{Destination, EndpointFacts, EndpointId};
 
 /// Connection/session state, named for behavior rather than mirrored
 /// from `clientConnection_t`/`clientActive_t` fields.
@@ -160,6 +160,69 @@ pub enum Step {
     Unimplemented(&'static str),
 }
 
+/// One ordered effect a domain step asks the host to perform. M6.1
+/// acceptance compares datagrams, console lines, refusal wording, and
+/// state transitions in order, so effects are values, not side
+/// channels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Send {
+        to: Destination,
+        bytes: Vec<u8>,
+    },
+    Console {
+        line: Vec<u8>,
+        developer: bool,
+    },
+    /// Captured command output routed to a seat, packet, or console.
+    RedirectOutput {
+        target: RedirectTarget,
+        bytes: Vec<u8>,
+    },
+    Error {
+        reason: Vec<u8>,
+    },
+}
+
+/// Where captured command output belongs. Client redirect is the
+/// punch item: output goes to that seat, not the console.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RedirectTarget {
+    None,
+    Packet(EndpointId),
+    Client(i32),
+}
+
+/// Ordered effects plus the step outcome.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Effects {
+    pub effects: Vec<Effect>,
+    pub step: Option<Step>,
+}
+
+impl Effects {
+    pub fn unimplemented(slice: &'static str) -> Self {
+        Self {
+            effects: Vec::new(),
+            step: Some(Step::Unimplemented(slice)),
+        }
+    }
+}
+
+/// Pure/download/pak identity facts M6.1 judges from. Names and
+/// checksums are separate fields; the PakChecksums mismatch is fixed
+/// by feeding names here, never checksum numbers as names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PakFacts {
+    pub referenced_names: Vec<Vec<u8>>,
+    pub referenced_checksums: Vec<u8>,
+    pub base_dir: Vec<u8>,
+    pub base_paks: i32,
+    pub mission_dir: Option<Vec<u8>>,
+    pub mission_paks: i32,
+    pub current_game_dir: Vec<u8>,
+}
+
 /// Client domain core. M6 fills bodies behind these signatures;
 /// executors flag signature defects with evidence instead of contorting.
 #[derive(Clone, Debug, Default)]
@@ -193,23 +256,23 @@ impl ClientCore {
     /// connectionless packets, browser, ping/status, MOTD, authorize,
     /// rcon, pure/download facts, client-redirect disposition, and
     /// packet-external pak facts.
-    pub fn connect(&mut self, _server: EndpointId, _now_ms: i32) -> Step {
-        Step::Unimplemented("M6.1 connection and session")
+    pub fn connect(&mut self, _server: EndpointId, _now_ms: i32) -> Effects {
+        Effects::unimplemented("M6.1 connection and session")
     }
 
-    pub fn disconnect(&mut self, _reason: &[u8]) -> Step {
-        Step::Unimplemented("M6.1 connection and session")
+    pub fn disconnect(&mut self, _reason: &[u8]) -> Effects {
+        Effects::unimplemented("M6.1 connection and session")
     }
 
     /// M6.2: snapshot delta parse, areamask, configstrings, server
     /// commands, gamestate, pure checks, download state, demo
     /// record/playback, timedemo.
-    pub fn accept_gamestate(&mut self, _message: &[u8]) -> Step {
-        Step::Unimplemented("M6.2 snapshots, gamestate, downloads, demo")
+    pub fn accept_gamestate(&mut self, _message: &[u8], _paks: &PakFacts) -> Effects {
+        Effects::unimplemented("M6.2 snapshots, gamestate, downloads, demo")
     }
 
-    pub fn accept_snapshot(&mut self, _message: &[u8]) -> Step {
-        Step::Unimplemented("M6.2 snapshots, gamestate, downloads, demo")
+    pub fn accept_snapshot(&mut self, _message: &[u8]) -> Effects {
+        Effects::unimplemented("M6.2 snapshots, gamestate, downloads, demo")
     }
 
     /// M6.3: key/button state, bindings, mouse/joystick intake, view

@@ -417,3 +417,37 @@ sanity --quick clean, binder cargo check for wasm32-unknown-unknown
 pass. Native binder check fails on pre-existing wasm32 layout
 assertions and is not the binder check shape. Next: M5 audit, then
 M6.1 executor fill.
+
+### M5 audit and scaffold amendment (2026-12-24)
+
+Fresh M5 audit verdict: PASS WITH PUNCH LIST. Boundary, seam
+arithmetic, transport shape, remote-clients gate, and scaffold
+placement verified clean. Must-fix items landed before M6.1:
+
+- Effect shape is now fillable: `client::Effect`/`Effects` carry
+  ordered datagrams, console lines, redirect output, and errors;
+  `runtime::HostStep` carries effects plus raising requests;
+  `Request::RunCommand` names redirect target and capture;
+  `Resume` returns done/failure/captured output; `PakFacts` separates
+  referenced names from checksums and carries base/mission identity
+  and counts for M6.1 pure/download judgment.
+- Browser peer lifecycle: `CallbackTransport::remove_endpoint`
+  destroys endpoint facts and queued datagrams, inbox is bounded at
+  256 drop-oldest with a dropped counter, and a not-open DataChannel
+  reports explicit `WouldBlock` rather than silent queueing.
+- UDP multicast honesty: `set_multicast_endpoint` now requires an
+  actual multicast group address and joins it; unicast spellings are
+  refused and tested.
+- Retained-service crossings are exact per service with owners, frame
+  arguments are named, and `ClientHost` composes the input service
+  with a fake in tests.
+- Architecture embedding API aligned to pluggable signaling with no
+  portal coupling; campaign state points at M6.1.
+
+Full B0 for the amendment is recorded in the commit report: full
+cargo test, touched-crate clippy, guardrails source, full sanity,
+remote-clients negative test, and `git diff --check`.
+
+Arbiter verdict: M5 accepted after amendment. Next is M6.1 executor
+fill: connection/session, pure/download facts including the
+PakChecksums fix, and client-redirect disposition.

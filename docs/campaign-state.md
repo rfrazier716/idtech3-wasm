@@ -16,9 +16,9 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   verdict, default-on then Ryan deletion verdict, deletion, M8
   closeout. Keep slices moving; escalate only plan changes,
   flip/default/deletion verdicts, and scope-changing defects.
-- Current slice: M5.4 client-host scaffold. M5.1 boundary/seam
-  ledger, M5.2 transport contract/adapters, and M5.3 remote/N-client
-  harness are accepted.
+- Current slice: M6.1 connection and session, after M5 audit
+  scaffold amendment. M5 boundary/transport/harness/scaffold is
+  accepted with punch-list dispositions recorded in progress.
 - Scope that must not drift: clean datagram transport contract under
   unchanged engine/game code; client-redirect and packet-external pak
   punch items in M6.1; all ten unlinked seams retire by default;

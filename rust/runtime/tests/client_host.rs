@@ -6,7 +6,9 @@
 
 use client::{ClientCore, Step};
 use runtime::ClientHost;
-use runtime::client_host::{CgameGuest, EXPECTED_FLIP_CROSSINGS, RetainedServices};
+use runtime::client_host::{
+    CgameGuest, EXPECTED_FLIP_CROSSINGS, FrameArgs, InputService, RetainedServices,
+};
 use runtime::transport::{
     AdapterError, Capabilities, Destination, EndpointFacts, EndpointId, Inbound, Locality,
     ResolveError, SendOutcome, Transport,
@@ -52,7 +54,7 @@ impl CgameGuest for FakeCgame {
     fn shutdown(&mut self) -> Step {
         Step::Done
     }
-    fn draw_active_frame(&mut self, _server_time_ms: i32) -> Step {
+    fn draw_active_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
     }
     fn trap(&mut self, _trap: i32, _args: &[i32]) -> i32 {
@@ -62,25 +64,32 @@ impl CgameGuest for FakeCgame {
 
 struct FakeServices;
 impl RetainedServices for FakeServices {
-    fn render_frame(&mut self) -> Step {
+    fn render_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
     }
-    fn audio_frame(&mut self) -> Step {
+    fn audio_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
     }
-    fn ui_frame(&mut self) -> Step {
+    fn ui_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
     }
-    fn console_frame(&mut self) -> Step {
+    fn console_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
     }
-    fn cinematic_frame(&mut self) -> Step {
+    fn cinematic_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
     }
-    fn voice_frame(&mut self) -> Step {
+    fn voice_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
     }
-    fn avi_frame(&mut self) -> Step {
+    fn avi_frame(&mut self, _args: FrameArgs) -> Step {
+        Step::Done
+    }
+}
+
+struct FakeInput;
+impl InputService for FakeInput {
+    fn poll(&mut self, _core: &mut ClientCore) -> Step {
         Step::Done
     }
 }
@@ -92,6 +101,7 @@ fn scaffold_host_composes_with_fakes() {
         FakeTransport,
         FakeCgame,
         FakeServices,
+        FakeInput,
     );
     assert!(host.browser_entries(client::BrowserList::Global).is_empty());
     assert!(!EXPECTED_FLIP_CROSSINGS.is_empty());
