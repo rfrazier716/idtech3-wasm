@@ -931,7 +931,28 @@ pub unsafe extern "C" fn idt3_rs_client_browser(e: *mut crate::console::Engine,
     let Some(entry) = entries.get(index as usize) else {
         return 0;
     };
-    let text = entry.hostname.clone();
+    // LAN_GetServerInfo info string (cl_ui.c), same key order.
+    let mut text = Vec::new();
+    let mut kv = |k: &[u8], v: &[u8]| {
+        text.push(b'\\');
+        text.extend_from_slice(k);
+        text.push(b'\\');
+        text.extend_from_slice(v);
+    };
+    kv(b"hostname", &entry.hostname);
+    kv(b"mapname", &entry.mapname);
+    kv(b"clients", format!("{}", entry.clients).as_bytes());
+    kv(b"sv_maxclients", format!("{}", entry.max_clients).as_bytes());
+    kv(b"ping", format!("{}", entry.ping_ms).as_bytes());
+    kv(b"minping", format!("{}", entry.min_ping).as_bytes());
+    kv(b"maxping", format!("{}", entry.max_ping).as_bytes());
+    kv(b"game", &entry.game);
+    kv(b"gametype", format!("{}", entry.game_type).as_bytes());
+    kv(b"nettype", format!("{}", entry.net_type).as_bytes());
+    kv(b"addr", &entry.endpoint.display);
+    kv(b"punkbuster", format!("{}", entry.punkbuster).as_bytes());
+    kv(b"g_needpass", format!("{}", entry.need_pass).as_bytes());
+    kv(b"g_humanplayers", format!("{}", entry.human_players).as_bytes());
     let n = text.len().min(cap.max(0) as usize);
     unsafe {
         core::ptr::copy_nonoverlapping(text.as_ptr(), buf, n);
