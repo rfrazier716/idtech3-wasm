@@ -347,21 +347,26 @@ impl ClientCore {
         self.pure_server = atoi(&info_value(&self.systeminfo, b"sv_pure")) != 0;
         // fs_game handling + disallowed-cvar warnings: cvar store is
         // 8.1, domain records the observable warning/fs_game value.
+        // Info_NextPair shape: leading backslash, then key/value
+        // pairs; an empty key ends the scan (cl_parse.c:392-430).
         let mut game_set = false;
-        for pair in self
-            .systeminfo
-            .split(|&b| b == b'\\')
-            .collect::<Vec<_>>()
-            .chunks(2)
-        {
-            if pair.len() < 2 {
-                continue;
+        let fields: Vec<&[u8]> = self.systeminfo.split(|&b| b == b'\\').collect();
+        let fields = if fields.first().is_some_and(|f| f.is_empty()) {
+            &fields[1..]
+        } else {
+            &fields[..]
+        };
+        for pair in fields.chunks(2) {
+            if pair.len() < 2 || pair[0].is_empty() {
+                break;
             }
             let (key, value) = (pair[0], pair[1]);
             if key.eq_ignore_ascii_case(b"fs_game") {
-                if value.iter().any(|&b| b == b'/' || b == b'\\' || b == b'.') && !value.is_empty()
+                // FS_InvalidGameDir (files.c:3138): exactly "." or
+                // "..", or any '/' or '\\'. A dotted name like
+                // baseoa.v2 is valid.
+                if value == b"." || value == b".." || value.iter().any(|&b| b == b'/' || b == b'\\')
                 {
-                    // FS_InvalidGameDir approximation recorded in progress.
                     let mut line = b"^3WARNING: Server sent invalid fs_game value ".to_vec();
                     line.extend_from_slice(value);
                     line.push(b'\n');
@@ -686,10 +691,11 @@ impl ClientCore {
             client_num: self.client_num,
         });
         // CL_SendPureChecksums + three writes (cl_main.c:2159-2164);
-        // host performs LoadLevel between, ordering preserved as effects.
-        if self.pure_server {
-            effects.extend(self.send_pure_checksums(paks).effects);
-        }
+        // host performs LoadLevel between, ordering preserved as
+        // effects. C queues `cp` unconditionally here, pure server
+        // or not; judgment refusal is the host-fact check in
+        // send_pure_checksums, not a pure-server gate.
+        effects.extend(self.send_pure_checksums(paks).effects);
         for _ in 0..3 {
             effects.extend(self.write_packet().effects);
         }
@@ -1010,7 +1016,13 @@ impl ClientCore {
     }
 
     /// CL_PlayDemo_f domain leg; host supplies file existence/open
-    /// via `opened` and feeds bytes with feed_demo.
+    /// via `opened` and feeds bytes with feed_demo. Host boundary,
+    /// exact: extension retry/open selection is the host's
+    /// CL_WalkDemoExt walk (legacy protocol name, then current,
+    /// cl_main.c:995-1136) — the host resolves which file opened
+    /// and passes its protocol; the domain only prints the
+    /// unsupported-protocol line and records playback state for the
+    /// file the host actually opened.
     pub fn start_demo_playback(&mut self, arg: &[u8], opened: bool, protocol: i32) -> Effects {
         let mut effects = Vec::new();
         let arg = &arg[..arg.len().min(255)];
@@ -1235,6 +1247,13 @@ mod tests {
         buffer
     }
     fn gamestate(pure: bool) -> Vec<u8> {
+        gamestate_sys(if pure {
+            br"\sv_serverid\77\sv_pure\1\fs_game\baseoa"
+        } else {
+            br"\sv_serverid\77\sv_pure\0\fs_game\baseoa"
+        })
+    }
+    fn gamestate_sys(systeminfo: &[u8]) -> Vec<u8> {
         build(|w| {
             w.put(0, 32);
             w.put(2, 8);
@@ -1244,11 +1263,7 @@ mod tests {
             w.text(br"\mapname\aggressor\sv_allowDownload\1\sv_dlURL\");
             w.put(3, 8);
             w.put(1, 16);
-            w.text(if pure {
-                br"\sv_serverid\77\sv_pure\1\fs_game\baseoa"
-            } else {
-                br"\sv_serverid\77\sv_pure\0\fs_game\baseoa"
-            });
+            w.text(systeminfo);
             w.put(3, 8);
             w.put(2, 16);
             w.text(b"hello");
@@ -1300,6 +1315,24 @@ mod tests {
         e[1] = Word::from_i32(etype);
         e
     }
+    fn valid_paks() -> PakFacts {
+        let mut paks = PakFacts {
+            referenced_names: vec![b"baseoa/pak0".to_vec()],
+            referenced_checksums: b"111 ".to_vec(),
+            base_dir: b"baseq3".to_vec(),
+            base_paks: 9,
+            mission_dir: Some(b"missionpack".to_vec()),
+            mission_paks: 4,
+            cgame_pure_checksum: Some(111),
+            ui_pure_checksum: Some(222),
+            general_pure_checksums: vec![111, 222],
+            checksum_feed: 1234,
+            server_id: 77,
+            ..PakFacts::default()
+        };
+        paks.referenced_pure_report = ClientCore::expected_pure_report(&paks).unwrap();
+        paks
+    }
     fn errors(e: &Effects) -> Vec<Vec<u8>> {
         e.effects
             .iter()
@@ -1324,8 +1357,9 @@ mod tests {
         let mut core = ClientCore::default();
         core.state = SessionState::Connected;
         core.server_message_sequence = 1;
-        let e = core.parse_server_message(&gamestate(false), &PakFacts::default());
+        let e = core.parse_server_message(&gamestate(false), &valid_paks());
         assert!(errors(&e).is_empty(), "{:?}", errors(&e));
+        assert_eq!(core.settings.fs_game, b"baseoa");
         assert_eq!(core.state, SessionState::Loading);
         assert_eq!(core.client_num, 2);
         assert_eq!(core.checksum_feed, 1234);
@@ -1507,7 +1541,7 @@ mod tests {
         core.server = Some(EndpointId(1));
         let paks = PakFacts {
             download_list: b"@baseoa/pak9.pk3@baseoa/pak9.pk3".to_vec(),
-            ..PakFacts::default()
+            ..valid_paks()
         };
         let e = core.parse_server_message(&gamestate(false), &paks);
         assert!(consoles(&e).iter().any(|l| l.starts_with(b"Need paks: ")));
@@ -1595,7 +1629,7 @@ mod tests {
         let mut core = ClientCore::default();
         core.state = SessionState::Connected;
         core.server_message_sequence = 1;
-        core.parse_server_message(&gamestate(false), &PakFacts::default());
+        core.parse_server_message(&gamestate(false), &valid_paks());
         core.state = SessionState::Active;
         let e = core.start_record(Some(b"test1"), &PakFacts::default());
         let recorded: Vec<u8> = e
@@ -1611,7 +1645,7 @@ mod tests {
         // Playback into a fresh core reproduces gamestate.
         let mut play = ClientCore::default();
         play.start_demo_playback(b"test1.dm_71", true, 71);
-        let e = play.feed_demo(&recorded, false, 1000, &PakFacts::default());
+        let e = play.feed_demo(&recorded, false, 1000, &valid_paks());
         assert!(errors(&e).is_empty(), "{:?}", errors(&e));
         assert_eq!(play.configstrings[2], b"hello");
         assert_eq!(play.client_num, 2);
@@ -1678,6 +1712,65 @@ mod tests {
         paks.referenced_pure_report = ClientCore::expected_pure_report(&paks).unwrap();
         core.parse_server_message(&gamestate(true), &paks);
         assert!(core.pure_server);
+        assert!(
+            core.reliable_out
+                .iter()
+                .any(|(_, t)| t.starts_with(b"cp 77 ")),
+            "{:?}",
+            core.reliable_out
+        );
+    }
+
+    #[test]
+    fn fs_game_set_invalid_and_absent() {
+        // Dotted name is valid in C (FS_InvalidGameDir rejects only
+        // ".", "..", '/', '\\').
+        let mut core = ClientCore::default();
+        core.state = SessionState::Connected;
+        core.settings.fs_game = b"oldgame".to_vec();
+        let e = core.parse_server_message(
+            &gamestate_sys(br"\sv_serverid\77\sv_pure\0\fs_game\baseoa.v2"),
+            &valid_paks(),
+        );
+        assert!(errors(&e).is_empty(), "{:?}", errors(&e));
+        assert_eq!(core.settings.fs_game, b"baseoa.v2");
+        // Invalid value: warning wording, fs_game cleared (gameSet
+        // stays false, cl_parse.c:431-434).
+        for bad in [
+            &br"\sv_serverid\77\fs_game\.."[..],
+            br"\sv_serverid\77\fs_game\a/b",
+        ] {
+            let mut core = ClientCore::default();
+            core.state = SessionState::Connected;
+            core.settings.fs_game = b"oldgame".to_vec();
+            let e = core.parse_server_message(&gamestate_sys(bad), &valid_paks());
+            assert!(
+                consoles(&e)
+                    .iter()
+                    .any(|l| l.starts_with(b"^3WARNING: Server sent invalid fs_game value ")),
+                "{:?}",
+                consoles(&e)
+            );
+            assert!(core.settings.fs_game.is_empty());
+        }
+        // Absent fs_game clears a previously set value.
+        let mut core = ClientCore::default();
+        core.state = SessionState::Connected;
+        core.settings.fs_game = b"oldgame".to_vec();
+        core.parse_server_message(&gamestate_sys(br"\sv_serverid\77\sv_pure\0"), &valid_paks());
+        assert!(core.settings.fs_game.is_empty());
+    }
+
+    #[test]
+    fn non_pure_gamestate_still_queues_cp() {
+        // CL_DownloadsComplete calls CL_SendPureChecksums
+        // unconditionally (cl_main.c:2161); sv_pure 0 still queues cp.
+        let mut core = ClientCore::default();
+        core.state = SessionState::Connected;
+        core.server = Some(EndpointId(1));
+        let e = core.parse_server_message(&gamestate(false), &valid_paks());
+        assert!(errors(&e).is_empty(), "{:?}", errors(&e));
+        assert!(!core.pure_server);
         assert!(
             core.reliable_out
                 .iter()
