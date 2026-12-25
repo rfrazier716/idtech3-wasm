@@ -1340,3 +1340,14 @@ change for Ryan, not a slice detail.
    product artifact with libopus, opusfile, libvorbis,
    libogg, and jpeg-9f removed in the same diff, which is
    the honest net number for Ryan's verdict.
+
+## E3 dependency verdicts
+
+Ryan verdict 2026-12-25: jpeg-encoder 0.7.1 approved,
+opus-rs 0.1.42 plus libm approved, rustb-vorbis declined.
+Usage checked on crates.io same day: jpeg-encoder 14.3M
+downloads since 2021, opus-rs 386k since Feb 2026,
+rustb-vorbis 388 downloads, five weeks old. Vorbis decoder
+is rolled our own as an stb_vorbis-shaped port in
+rust/formats, validated differentially against libvorbis.
+Ogg demux also ours. E3.1 JPEG plus AVI first.
