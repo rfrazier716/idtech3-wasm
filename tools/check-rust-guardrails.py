@@ -3,6 +3,14 @@
 
   check-rust-guardrails.py source            needs cargo, no engine build
   check-rust-guardrails.py artifact          needs tools/build.sh output, emsdk
+  check-rust-guardrails.py artifact --feature cbot
+                                             the build had that binder
+                                             feature on (IDT3_CBOT=1
+                                             profiling build); without
+                                             it, feature seams in
+                                             seams.toml must be absent
+                                             from the library and
+                                             unlinked in the product
   check-rust-guardrails.py artifact --write-imports
                                              accept the current host imports
   check-rust-guardrails.py needs-reference   exit 0 if `artifact` needs
@@ -474,17 +482,34 @@ def check_checks_have_teeth(repo: Repo):
     return errors, ", ".join(d.name for d in dirs)
 
 
+def binder_features(repo: Repo) -> set[str]:
+    """Feature names binder/Cargo.toml declares."""
+    path = repo.root / "binder/Cargo.toml"
+    if not path.is_file():
+        return set()
+    with open(path, "rb") as f:
+        return set(tomllib.load(f).get("features", {}))
+
+
 def check_manifests(repo: Repo):
     """Form of seams.toml and retired.toml; `artifact` checks they are true."""
     errors, seen = [], set()
     seams = repo.toml_list("binder/seams.toml", "seam")
+    features = binder_features(repo)
     for s in seams:
         name = s.get("symbol", "?")
-        if set(s) - {"unlinked_until"} != {"symbol", "direction",
+        if set(s) - {"unlinked_until", "feature"} != {"symbol", "direction",
                                             "kind", "callers", "pointers",
                                             "removed_by"}:
             errors.append(f"seam {name}: wrong set of fields")
             continue
+        if "feature" in s and s["feature"] not in features:
+            # A feature seam exists only in builds with that binder
+            # feature on (cbot: IDT3_CBOT=1 profiling builds). Naming
+            # a feature the binder does not have would make the seam
+            # unconditionally absent and the artifact check vacuous.
+            errors.append(f"seam {name}: feature {s['feature']!r} is not "
+                          "a binder Cargo feature")
         if "unlinked_until" in s:
             # Declared seam whose C caller is dead, so the linker GCs
             # it out of the product. Allowed only with an expiry: by
@@ -527,7 +552,11 @@ def check_manifests(repo: Repo):
                 or (repo.root / "harness/oracles" / r["check"]
                     / "oracle.json").is_file()):
             errors.append(f"retired {name}: no check {r['check']!r}")
-    return errors, f"{len(seams)} seams, {len(retired)} retired"
+    gated = sum(1 for s in seams if "feature" in s)
+    note = f"{len(seams)} seams"
+    if gated:
+        note += f" ({gated} feature-gated)"
+    return errors, f"{note}, {len(retired)} retired"
 
 
 # ----------------------------------------------------------- artifact checks
@@ -550,19 +579,43 @@ def library_symbols(lib: Path, nm: str) -> tuple[set[str], set[str]]:
     return exported, imported - exported - LINKER_SYMBOLS
 
 
-def check_seams_declared(repo: Repo, lib: Path, nm: str):
+def unknown_features(seams, features) -> list[str]:
+    """--feature names no seam declares: a typo would silently judge
+    the wrong build configuration, so it is an error, not a no-op."""
+    declared = {s["feature"] for s in seams if "feature" in s}
+    return [f"--feature {f}: no seam in seams.toml declares it"
+            for f in sorted(set(features) - declared)]
+
+
+def check_seams_declared(repo: Repo, lib: Path, nm: str, features=()):
+    seams = repo.toml_list("binder/seams.toml", "seam")
+    errors = unknown_features(seams, features)
     declared = {"c-to-rust": set(), "rust-to-c": set()}
-    for s in repo.toml_list("binder/seams.toml", "seam"):
-        declared.setdefault(s["direction"], set()).add(s["symbol"])
+    gated_off = {"c-to-rust": {}, "rust-to-c": {}}
+    for s in seams:
+        if "feature" in s and s["feature"] not in features:
+            gated_off.setdefault(s["direction"], {})[s["symbol"]] = s["feature"]
+        else:
+            declared.setdefault(s["direction"], set()).add(s["symbol"])
     exported, imported = library_symbols(lib, nm)
-    errors = []
     for have, direction, word in ((exported, "c-to-rust", "exported"),
                                   (imported, "rust-to-c", "imported")):
+        # A feature seam in a build without its feature is the
+        # distribution leak this check exists to catch (cbot in a
+        # shipped client); name it as such, not as undeclared.
+        errors += [f"{s} is a feature {gated_off[direction][s]!r} seam "
+                   f"but is {word} in a build without that feature"
+                   for s in sorted(have & gated_off[direction].keys())]
         errors += [f"{s} is {word} but not a {direction} seam in seams.toml"
-                   for s in sorted(have - declared[direction])]
+                   for s in sorted(have - declared[direction]
+                                   - gated_off[direction].keys())]
         errors += [f"{s} is a {direction} seam in seams.toml but not {word}"
                    for s in sorted(declared[direction] - have)]
-    return errors, f"{len(exported)} exported, {len(imported)} imported"
+    absent = sum(len(v) for v in gated_off.values())
+    note = f"{len(exported)} exported, {len(imported)} imported"
+    if absent:
+        note += f", {absent} feature seam(s) gated off in this configuration"
+    return errors, note
 
 
 def read_link_map(path: Path) -> dict[str, set[str]]:
@@ -582,11 +635,28 @@ def read_link_map(path: Path) -> dict[str, set[str]]:
     return symbols
 
 
-def check_retired(repo: Repo, map_path: Path, reference_path: Path):
+def check_retired(repo: Repo, map_path: Path, reference_path: Path,
+                  features=()):
     product, errors = read_link_map(map_path), []
+    seams = repo.toml_list("binder/seams.toml", "seam")
+    errors += unknown_features(seams, features)
     # Also shows that this is the map of a product that links our library.
     unlinked_allowed = 0
-    for s in repo.toml_list("binder/seams.toml", "seam"):
+    feature_absent = 0
+    for s in seams:
+        if "feature" in s and s["feature"] not in features:
+            # Declared but gated off in this build (cbot in a
+            # distribution build): absence is required, not excused.
+            # Linked anyway means the feature leaked into a build
+            # that must not carry it.
+            if any(RUST_ARCHIVE in o
+                   for o in product.get(s["symbol"], ())):
+                errors.append(
+                    f"seam {s['symbol']} is a feature {s['feature']!r} "
+                    "seam but is linked into a build without that feature")
+            else:
+                feature_absent += 1
+            continue
         if s["direction"] == "c-to-rust" and not any(
                 RUST_ARCHIVE in o for o in product.get(s["symbol"], ())):
             until = s.get("unlinked_until")
@@ -605,6 +675,8 @@ def check_retired(repo: Repo, map_path: Path, reference_path: Path):
         note = "VACUOUS: binder/retired.toml is empty, no C replaced yet"
         if unlinked_allowed:
             note += f", {unlinked_allowed} unlinked seam(s) within expiry"
+        if feature_absent:
+            note += f", {feature_absent} feature seam(s) absent as required"
         return errors, note
     if not reference_path.is_file():
         raise CheckError(f"{reference_path} is missing; run tools/build-reference-map.sh")
@@ -635,6 +707,8 @@ def check_retired(repo: Repo, map_path: Path, reference_path: Path):
     note = f"{len(retired)} entries"
     if unlinked_allowed:
         note += f", {unlinked_allowed} unlinked seam(s) within expiry"
+    if feature_absent:
+        note += f", {feature_absent} feature seam(s) absent as required"
     return errors, note
 
 
@@ -777,6 +851,10 @@ def main(argv=None) -> int:
                     help="default: build/rust/libidt3_binder.a")
     ap.add_argument("--nm", default="emnm")
     ap.add_argument("--write-imports", action="store_true")
+    ap.add_argument("--feature", action="append", default=[],
+                    help="artifact: binder feature the build had on "
+                         "(repeatable); feature seams without it must "
+                         "be absent from the artifact")
     args = ap.parse_args(argv)
     repo = Repo(args.root)
     root = repo.root
@@ -801,10 +879,12 @@ def main(argv=None) -> int:
             IMPORTS_HEADER + "".join(s + "\n" for s in sorted(host_imports(wasm))))
     return run([
         ("seams declared", check_seams_declared, repo,
-         args.binder_lib or root / "build/rust/libidt3_binder.a", args.nm),
+         args.binder_lib or root / "build/rust/libidt3_binder.a", args.nm,
+         tuple(args.feature)),
         ("retired C is gone", check_retired, repo,
          args.map or root / "build/ioquake3.map",
-         args.reference_map or root / "build/reference.map"),
+         args.reference_map or root / "build/reference.map",
+         tuple(args.feature)),
         ("size report", check_size, repo, wasm),
         ("host imports", check_imports, repo, wasm),
     ])

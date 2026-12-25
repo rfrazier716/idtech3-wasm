@@ -13,7 +13,6 @@ set(CLIENT_SOURCES
     ${SOURCE_DIR}/client/cl_cin.c
     ${SOURCE_DIR}/client/cl_console.c
     ${SOURCE_DIR}/client/cl_harness.c # idtech3-wasm: fixed scenes for harness/checks/renderer-scenes
-    ${SOURCE_DIR}/client/cl_cbot.c # idtech3-wasm: cbot test instrument shim (default off)
     ${SOURCE_DIR}/client/cl_input.c
     ${SOURCE_DIR}/client/cl_keys.c
     ${SOURCE_DIR}/client/cl_main.c
@@ -30,6 +29,13 @@ set(CLIENT_SOURCES
     ${SOURCE_DIR}/sdl/sdl_snd.c
     ${CLIENT_PLATFORM_SOURCES}
 )
+
+# idtech3-wasm: cbot test instrument shim, only in IDT3_CBOT=ON
+# profiling/harness builds. Distribution builds (the default) do not
+# compile it, so there is no cl_cbot for a shipped client to enable.
+if(IDT3_CBOT)
+    list(APPEND CLIENT_SOURCES ${SOURCE_DIR}/client/cl_cbot.c)
+endif()
 
 add_git_dependency(${SOURCE_DIR}/client/cl_console.c)
 

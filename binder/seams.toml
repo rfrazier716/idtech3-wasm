@@ -13,6 +13,15 @@
 #               "seam" (scaffolding in a C-owned subsystem, debt). Test:
 #               entry point Rust, crossing still exists? yes=contract,
 #               no=seam.
+#   feature     optional; a binder Cargo feature. The seam exists only
+#               in builds with that feature on (today only "cbot", the
+#               profiling-only test instrument, IDT3_CBOT=1). Artifact
+#               guardrails take --feature NAME for such a build and
+#               otherwise require the symbol to be absent from the
+#               binder library and unlinked in the product, so a
+#               distribution build cannot silently carry it. Feature
+#               seams stay last in this file: rewrite-stats indices of
+#               the always-present seams must not shift between builds.
 
 [[seam]]
 symbol = "idt3_rs_vm_load"
@@ -3267,12 +3276,15 @@ pointers = []
 removed_by = "9 Emscripten removal"
 
 # cbot campaign slice 1a: the client-side bot instrument's one
-# crossing. Copied snapshot facts in, one usercmd intent out;
+# crossing. Profiling builds only (feature = "cbot", IDT3_CBOT=1);
+# distribution builds exclude it entirely. Copied snapshot facts
+# in, one usercmd intent out;
 # the host instance lives in the console Engine. Deleted when
 # 7.2 moves the client frame order into Rust.
 [[seam]]
 symbol = "idt3_rs_cbot_decide"
 kind = "seam"
+feature = "cbot"
 direction = "c-to-rust"
 callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent)"]
 pointers = [
@@ -3290,6 +3302,7 @@ removed_by = "7.2 Client host and network channel"
 [[seam]]
 symbol = "idt3_rs_cbot_load_map"
 kind = "seam"
+feature = "cbot"
 direction = "c-to-rust"
 callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent)"]
 pointers = [

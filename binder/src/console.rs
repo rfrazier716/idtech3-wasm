@@ -140,8 +140,10 @@ pub struct Engine {
     host: Option<alloc::boxed::Box<crate::server_host::Host>>,
     /// The cbot host (cbot campaign, slice 1a): the client-side
     /// bot instrument's instance and lifecycle, held here so no
-    /// Rust global exists. Default off; the C shim only crosses
-    /// when `cl_cbot` is set.
+    /// Rust global exists. Only in `cbot`-feature profiling builds;
+    /// distribution builds have no host and no shim to cross. Even
+    /// then `cl_cbot` defaults off.
+    #[cfg(feature = "cbot")]
     cbot: runtime::CbotHost,
     /// The operator command `idt3_rs_cmd_execute` answered 4
     /// for, awaiting the shim's resume kind 6 (M3.11).
@@ -189,6 +191,7 @@ impl Engine {
         self.host.as_deref_mut()
     }
 
+    #[cfg(feature = "cbot")]
     pub(crate) fn cbot_host_mut(&mut self) -> &mut runtime::CbotHost {
         &mut self.cbot
     }
@@ -213,6 +216,7 @@ impl Engine {
         Self {
             console: Console::new(),
             host: None,
+            #[cfg(feature = "cbot")]
             cbot: runtime::CbotHost::new(),
             pending_operator: None,
             records: vec![EMPTY; CAPACITY].into_boxed_slice(),

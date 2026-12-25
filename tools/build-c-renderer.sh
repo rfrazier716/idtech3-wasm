@@ -19,6 +19,7 @@ IDT3_PRODUCT_BUILD=1 IDT3_BINDER_FEATURES=legacy-renderer \
 emcmake cmake -S engine -B build/c-renderer -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER=emcc -DCMAKE_CXX_COMPILER=em++ \
     -DIDT3_C_RENDERER=ON \
+    -DIDT3_CBOT=OFF \
     -DIDT3_RUST_LIB="$PWD/build/c-renderer/rust/libidt3_binder.a"
 cmake --build build/c-renderer -j"$(nproc)"
 

@@ -79,6 +79,26 @@ and `formats` and `runtime` to name `cbot`. There is no
 `cbot -> collision` edge: sensory scope decides dependency shape,
 and a player-scoped bot goes through runtime like a client.
 
+Build flag, and who can turn it on: cbot is compiled in only with
+`IDT3_CBOT=ON`, which `tools/build.sh` sets solely from the explicit
+opt-in `IDT3_CBOT=1` for local profiling and harness runs. The
+default build is the distribution build and excludes the instrument
+entirely: no `cl_cbot.c` shim, no branch in `CL_CreateCmd`, no
+binder crossing, no `runtime::cbot_host`, no `CBOT_CORRECTION`
+print in the vendored cgame. A shipped client therefore has no
+`cl_cbot` to enable, by cvar, URL, or console; setting it creates an
+inert user cvar that nothing reads. Even in a profiling build
+`cl_cbot` defaults off and must be set explicitly
+(`IDT3_CBOT=1 ./tools/build.sh`, then `+set cl_cbot 1`). The seam
+ledger records the two crossings as `feature = "cbot"` seams, and
+artifact guardrails require them absent from a default build and
+present in a `--feature cbot` build, so the exclusion is checked,
+not just intended. Trust model, stated plainly: the build flag
+controls the shipped binary only. It is not anti-cheat against a
+modified client rebuilt from source with the flag on; nothing
+client-side can be. What it guarantees is that the client we
+distribute cannot be switched into a bot by its user.
+
 Transition machinery, deleted when 7.2 moves the client frame order
 into Rust: the `rust/cbot` crate's binder crossings
 `idt3_rs_cbot_decide` and `idt3_rs_cbot_load_map` (AAS bytes on map

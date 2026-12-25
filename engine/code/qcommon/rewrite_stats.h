@@ -3,7 +3,13 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
+/* Feature seams (cbot) exist only in IDT3_CBOT builds;
+ * distribution builds carry neither them nor their names. */
+#ifdef IDT3_CBOT
 #define REWRITE_SEAM_COUNT 191
+#else
+#define REWRITE_SEAM_COUNT 189
+#endif
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -195,8 +201,10 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_bot_in_pvs",
 	"idt3_rs_sv_bot_bsp_entity_data",
 	"idt3_rs_sv_bot_model_bounds",
+#ifdef IDT3_CBOT
 	"idt3_rs_cbot_decide",
 	"idt3_rs_cbot_load_map",
+#endif
 };
 
 #endif

@@ -13,6 +13,10 @@ entity wedges, screenshot, decision state, entity table.
   trace.py [--map aggressor] [--seed 1337] [--ticks 2400]
            [--out DIR]   (default ~/workspace/your_files/cbot-event-scrubber)
 
+Requires a profiling build: IDT3_CBOT=1 ./tools/build.sh first.
+The default distribution build excludes cbot and cannot produce
+CBOT_FRAME lines; this fails up front on such a dist.
+
 Data honesty: frames are client decisions at sv_fps 20; entity
 positions are snapshot origins (PVS set cbot saw), health/score
 joined from the 1 s server ledger snapshots; LOS is cbot's own
@@ -437,12 +441,14 @@ def main():
                                 str(Path(__file__).resolve()), *sys.argv[1:]],
                                env={**os.environ, "HARNESS_XVFB": "1"})
     dist, out, cap = Path(args.dist), Path(args.out), Path(args.capture_out)
+    check.require_cbot_build(dist)
     out.mkdir(parents=True, exist_ok=True); cap.mkdir(parents=True, exist_ok=True)
     lines, console, shots = play(dist, cap, args)
     frames = parse_frames(console)
     if len(frames) < args.ticks * 0.8:
         raise SystemExit(f"only {len(frames)} CBOT_FRAME lines for "
-                         f"{args.ticks} ticks; debug print missing?")
+                         f"{args.ticks} ticks; debug print missing? "
+                         "Build with IDT3_CBOT=1 ./tools/build.sh")
     me, snaps = join_ledger(frames, lines)
     events = detect_events(frames)
     data = {"map": args.map, "seed": args.seed, "ticks": args.ticks,
