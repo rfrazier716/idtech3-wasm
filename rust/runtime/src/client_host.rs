@@ -455,7 +455,16 @@ where
         let message: Vec<u8> = match arrival.verdict {
             Verdict::Whole => packet[arrival.position..arrival.size].to_vec(),
             Verdict::Assembled => packet[arrival.position..arrival.size].to_vec(),
-            _ => return Effects::default().into(),
+            other => {
+                return Effects {
+                    effects: alloc::vec![Effect::Console {
+                        line: alloc::format!("cl_rust verdict {other:?} len {}\n", inbound.bytes.len()).into_bytes(),
+                        developer: false
+                    }],
+                    step: Some(Step::Done),
+                }
+                .into();
+            }
         };
         if self.core.compat {
             // CL_Netchan_Decode (cl_net_chan.c): xor from byte 4 with
