@@ -2307,7 +2307,10 @@ fn angles_to(eye: [f32; 3], target: [f32; 3]) -> [f32; 3] {
 /// quadrant. Accuracy is far beyond aim and steering needs, and
 /// the same build always answers the same value.
 fn sin_cos_deg(degrees: f32) -> (f32, f32) {
-    let mut angle = degrees % 360.0;
+    // Truncating reduction instead of `%`: float remainder lowers to
+    // an fmodf host import, which is not a declared seam.
+    let turns = (degrees / 360.0) as i32;
+    let mut angle = degrees - turns as f32 * 360.0;
     if angle < 0.0 {
         angle += 360.0;
     }

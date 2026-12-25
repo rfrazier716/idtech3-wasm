@@ -639,14 +639,13 @@ def check_retired(repo: Repo, map_path: Path, reference_path: Path):
 
 
 def check_size(repo: Repo, wasm: Path):
-    errors, notes = [], []
-    for name, budget in repo.policy["size"].items():
+    """Report shipped-file sizes. Ryan nuked the size ceiling
+    2026-12-24: size is trend signal, never a failing guardrail."""
+    notes = []
+    for name in repo.policy["size"]["report"]:
         size = wasm.with_suffix(Path(name).suffix).stat().st_size
-        notes.append(f"{name} {size:,} of {budget:,}")
-        if size > budget:
-            errors.append(f"{name} is {size:,} bytes, {size - budget:,} over the "
-                          "budget in rust/guardrails.toml")
-    return errors, "; ".join(notes)
+        notes.append(f"{name} {size:,} bytes")
+    return [], "; ".join(notes)
 
 
 def wasm_imports(path: Path) -> list[tuple[str, str, str]]:
@@ -806,7 +805,7 @@ def main(argv=None) -> int:
         ("retired C is gone", check_retired, repo,
          args.map or root / "build/ioquake3.map",
          args.reference_map or root / "build/reference.map"),
-        ("size budget", check_size, repo, wasm),
+        ("size report", check_size, repo, wasm),
         ("host imports", check_imports, repo, wasm),
     ])
 

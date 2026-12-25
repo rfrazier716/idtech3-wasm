@@ -106,37 +106,12 @@ banned = [
     "slotmap", "generational-arena", "thunderdome",
 ]
 
-# Upper limits in bytes for the files the product ships. Measured
-# 2026-12-20: 2,351,265 and 268,758 before Phase 4; 2,367,483 after Phase 5.1
-# (vfs + miniz_oxide); 2,391,620 and 268,758 after Phase 5.2 (collision +
-# formats while transitional C shims remain); 2,395,270 and 224,500 after 6.1;
-# 2,399,180 after 6.2 and 2,400,452 after 6.3 (light sampling: 1.3 KB more than
-# the C it replaces, shims included, with 820 bytes left before); 2,404,383
-# after 6.4 (model tags and bounds); 2,408,081 here and 2,408,461 in CI after
-# the network-schedule loopback hook (fdb9bfc). That hook is harness-only but
-# must ship in the build the gate's checks play, and is already -Oz: in the
-# linker map sv_net_harness.c is 4,047 bytes of code (Harness_NetSend 1,202,
-# Harness_NetTick 1,079, Harness_NetReceive 533, Player 403, the rest 830) plus
-# its format strings, and Harness_NetClientState in cl_harness.c 363, so it
-# cannot shed 3.5 KB without changing the ledger the check compares. Raised
-# to 2,410,000: 2,409,000 would leave 539 bytes against the CI build, less
-# than the 380-byte spread between builds. The all-C reference has
-# 2,316,556 and 267,909. Relaxed 2026-12-20 per Ryan: the size budget is
-# premature optimization while harness hooks ship in the check build; real
-# size discipline returns at Phase 9 (Emscripten removal, harness compiled
-# out of release). Do not bump this per harness hook; if an attempt
-# approaches the ceiling, flag it in the summary instead of shrinking
-# harness code to fit.
-# Raised to 2,900,000 on 2026-12-24 by Ryan decision ("Raise budget
-# to 2.9M and merge") at the M3 milestone audit, punch 1. Growth
-# accounting: pre-flip baseline 2,651,896; flag-on 2,854,513; after
-# M3.13 deletion 2,852,191. Deletion recovered only 2,322 bytes
-# because the deleted binder modules were already dead-stripped
-# flag-on; the Rust server host is about 194k larger than the C
-# server it replaced. This is a recorded decision, not loosening by
-# stealth: no check, golden, or fault count changed with it. Real
-# size discipline returns at Phase 9 (Emscripten removal, harness
-# compiled out of release), per the 2026-12-20 relaxation above.
+# Shipped-file sizes are reported, never gated. Ryan decision
+# 2026-12-24: "nuke it in general and pass it to all current
+# campaigns". Nothing fails, blocks a merge, or needs a raise decision
+# because of wasm or JS size. The trend stays visible in artifact
+# guardrail output and progress docs. Real size discipline returns at
+# Phase 9, when Emscripten goes and the harness compiles out of
+# release.
 [size]
-"ioquake3.wasm" = 2900000
-"ioquake3.js" = 270000
+report = ["ioquake3.wasm", "ioquake3.js"]
