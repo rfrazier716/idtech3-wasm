@@ -17,6 +17,11 @@
 #include "../qcommon/vm_local.h"
 
 idt3_console_t *idt3_c_console_engine(void);
+
+/* File-effect state (downloads/demo): one open file, as C lays out. */
+static fileHandle_t fx_file;
+static char fx_path[MAX_QPATH];
+static char fx_from[MAX_QPATH];
 #define ENGINE idt3_c_console_engine()
 
 /* Renamed C definitions (client.cmake compile definitions). */
@@ -244,6 +249,13 @@ int idt3_c_client_cvar(const unsigned char *name, int len,
 	if (!strcmp(nbuf, "vid_width")) {
 		return snprintf((char *)buf, cap, "%d", cls.glconfig.vidWidth);
 	}
+	if (!strcmp(nbuf, "cl_autoRecordStamp")) {
+		qtime_t now;
+		Com_RealTime(&now);
+		return snprintf((char *)buf, cap, "%04d%02d%02d%02d%02d%02d",
+			1900 + now.tm_year, 1 + now.tm_mon, now.tm_mday,
+			now.tm_hour, now.tm_min, now.tm_sec);
+	}
 	if (!strcmp(nbuf, "vid_height")) {
 		return snprintf((char *)buf, cap, "%d", cls.glconfig.vidHeight);
 	}
@@ -379,12 +391,37 @@ int idt3_c_client_service(int code, int a, int b,
 	case 62: SCR_DrawDebugGraph_C(); break;
 	case 63: re.EndFrame(NULL, NULL); break;
 	/* file effects (downloads/demo) */
-	case 70: case 71: case 72: case 73: case 74: case 75:
-		/* performed by retained download/demo paths in C order;
-		 * domain state is authoritative, bytes land via FS below */
-		if (code == 72 && len > 0) {
-			/* download block append handled by CL_NextDownload_C
-			 * ordering in the retained path */
+	case 70: /* create/truncate */
+		if (fx_file) FS_FCloseFile(fx_file);
+		Q_strncpyz(fx_path, buf, sizeof(fx_path));
+		fx_file = FS_FOpenFileWrite_HomeData(fx_path);
+		break;
+	case 71: /* append: path in buf, bytes follow as code 72 */
+		if (!fx_file || strcmp(fx_path, buf)) {
+			if (fx_file) FS_FCloseFile(fx_file);
+			Q_strncpyz(fx_path, buf, sizeof(fx_path));
+			fx_file = FS_FOpenFileAppend_HomeData(fx_path);
+		}
+		break;
+	case 72: /* append bytes: text/len untruncated */
+		if (fx_file && len > 0) FS_Write(text, len, fx_file);
+		break;
+	case 73: /* rename from */
+		Q_strncpyz(fx_from, buf, sizeof(fx_from));
+		break;
+	case 74: /* rename to */
+		if (fx_file && !strcmp(fx_path, fx_from)) {
+			FS_FCloseFile(fx_file);
+			fx_file = 0;
+			fx_path[0] = 0;
+		}
+		FS_BaseDir_Rename_HomeData(fx_from, buf, qfalse);
+		break;
+	case 75: /* close */
+		if (fx_file) {
+			FS_FCloseFile(fx_file);
+			fx_file = 0;
+			fx_path[0] = 0;
 		}
 		break;
 	case 76: /* restart filesystem */
@@ -394,10 +431,14 @@ int idt3_c_client_service(int code, int a, int b,
 			FS_Restart(a);
 		}
 		break;
-	case 78: /* auto-record start: retained recorder, name in buf */
-		Cvar_Set("cl_autoRecordStamp", buf);
+	case 78: /* auto-record start: domain recorder writes demo
+	 * bytes through file effects; name recorded for the draw */
+		Q_strncpyz(clc.demoName, buf, sizeof(clc.demoName));
+		clc.demorecording = qtrue;
 		break;
-	case 79: break;
+	case 79:
+		clc.demorecording = qfalse;
+		break;
 	case 77: /* load level: cgame init retained */
 		clc.checksumFeed = a;
 		clc.clientNum = b;
