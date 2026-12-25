@@ -779,7 +779,7 @@ pub unsafe extern "C" fn idt3_rs_client_packet(e: *mut crate::console::Engine,
     };
     let facts = unsafe { &*from }.facts();
     c.host.transport.remember(&facts);
-    let now = unsafe { idt3_c_client_now_ms() };
+    let now = c.host.core.realtime_ms;
     let paks = pak_facts();
     let inbound = Inbound {
         from: facts,
@@ -807,7 +807,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine,
     };
     refresh_settings(&mut c.host);
     let text = unsafe { bytes(text, len) }.to_vec();
-    let now = unsafe { idt3_c_client_now_ms() };
+    let now = c.host.core.realtime_ms;
     let paks = pak_facts();
     let step = match kind {
         1 => {
@@ -902,7 +902,7 @@ pub unsafe extern "C" fn idt3_rs_client_request_resume(e: *mut crate::console::E
     let Some(c) = client(e) else {
         return no_client(out);
     };
-    let now = unsafe { idt3_c_client_now_ms() };
+    let now = c.host.core.realtime_ms;
     let paks = pak_facts();
     let step = match kind {
         9 => c
