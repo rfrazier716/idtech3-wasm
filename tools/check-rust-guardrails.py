@@ -17,7 +17,8 @@
                                              tools/build-reference-map.sh
 
 Policy: rust/guardrails.toml, rust/DEPENDENCIES.md, rust/wasm-imports.txt,
-binder/seams.toml, binder/retired.toml. Exit 1 if any check fails.
+rust/host-imports-target.txt, binder/seams.toml, binder/retired.toml.
+Exit 1 if any check fails.
 Tests, one seeded violation or more per rule: tools/tests/.
 
 The source checks read tokens, not text, so comments and strings do not
@@ -585,6 +586,69 @@ def check_manifests(repo: Repo):
     return errors, f"{note}, {len(retired)} retired"
 
 
+TARGET_IMPORT_GROUPS = {"log", "clock", "random", "gl", "audio",
+                        "storage", "net", "host"}
+
+
+def check_target_imports(repo: Repo):
+    """Form of rust/host-imports-target.txt, the E4.1 allowlist
+    scaffold: grouped module.name lines, known groups only, no
+    duplicates, and the gl group matching the binder GL surface
+    and today's direct _gl imports exactly. The current product
+    imports are not judged here; wasm-imports.txt does that.
+    This check keeps the target from drifting away from the
+    calls the renderer already makes while E4 converges to it.
+    """
+    path = repo.root / "rust/host-imports-target.txt"
+    if not path.exists():
+        return ["rust/host-imports-target.txt is missing"], ""
+    errors, seen, gl_target = [], set(), set()
+    for line in path.read_text().splitlines():
+        entry = line.split("#")[0].strip()
+        if not entry:
+            continue
+        if entry in seen:
+            errors.append(f"host-imports-target: {entry} listed twice")
+        seen.add(entry)
+        group, dot, name = entry.partition(".")
+        if not dot or not name or "." in name:
+            errors.append(f"host-imports-target: {entry!r} is not "
+                          "module.name")
+            continue
+        if group not in TARGET_IMPORT_GROUPS:
+            errors.append(f"host-imports-target: {entry} is in "
+                          f"unknown group {group!r}")
+        if group == "gl":
+            gl_target.add(name)
+    gl_seams = {s["symbol"] for s in repo.toml_list("binder/seams.toml",
+                                                     "seam")
+                if s["symbol"].startswith("gl")}
+    imports_path = repo.root / "rust/wasm-imports.txt"
+    gl_current = set()
+    if imports_path.exists():
+        gl_current = {entry[1:] for entry in
+                      (line.split("#")[0].strip()
+                       for line in imports_path.read_text().splitlines())
+                      if entry.startswith("_gl")}
+    for name in sorted(gl_seams - gl_target):
+        errors.append(f"host-imports-target: gl.{name} is a binder "
+                      "GL seam but not in the target allowlist")
+    for name in sorted(gl_target - gl_seams):
+        errors.append(f"host-imports-target: gl.{name} is in the "
+                      "target allowlist but is not a binder GL seam")
+    if gl_current:
+        for name in sorted(gl_current - gl_target):
+            errors.append(f"host-imports-target: gl.{name} is "
+                          "imported today as _" + name + " but not "
+                          "in the target allowlist")
+        for name in sorted(gl_target - gl_current):
+            errors.append(f"host-imports-target: gl.{name} is in "
+                          "the target allowlist but not imported "
+                          "today; the rename must not invent calls")
+    note = f"{len(seen)} target imports, {len(gl_target)} gl"
+    return errors, note
+
+
 # ----------------------------------------------------------- artifact checks
 
 RUST_ARCHIVE = "libidt3_binder.a("
@@ -898,6 +962,7 @@ def main(argv=None) -> int:
             ("no banned crates", check_no_banned_crates, repo),
             ("checks have teeth", check_checks_have_teeth, repo),
             ("binder manifests", check_manifests, repo),
+            ("target host imports", check_target_imports, repo),
         ])
     wasm = args.wasm or root / "dist/ioquake3.wasm"
     if args.write_imports:

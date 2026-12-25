@@ -2035,3 +2035,87 @@ through them.
     current measurement. SDL queue depth hides it;
     AudioWorklet slice needs a latency budget stated
     before flip, tied to perf campaign frame metrics.
+
+## E4.1 host contract, import allowlist, seam retag
+
+Landed 2026-12-25 beside the product; nothing wired into
+the shipped build, current imports unchanged.
+
+Contract (`rust/host-web/src/contract.rs`) now carries
+every gap the E4 ledger section 2 named, as values and
+requests only: GL context attributes, capabilities,
+created/lost events (GL calls stay imports, not values);
+audio output open/submit/close with granted shape, latency,
+and underrun events; microphone capture arrivals as step
+inputs with started/ended outcomes; storage classes
+(pack cache versus user state), durability and flush
+points, append for streamed demos, atomic write and sorted
+list semantics, quota query and `QuotaExceeded`, fetch
+progress coalesced latest-per-id in the queue, cancellation,
+and a failure taxonomy (`Network`, `HttpStatus`,
+`Cancelled`, `TooLarge`); clipboard read by request id with
+denial as a value; fullscreen and pointer-lock outcome
+events; non-standard controller mapping with raw counts and
+a gamepads-revealed frame flag for the press-to-reveal
+absence signal; drop size limit at 64 MiB with whole-drop
+rejection; hidden-tab time reported once as `hidden_ms`
+with the clock itself never freezing; timing epoch,
+monotonicity, and wrap stated; random by request with
+completions as step inputs and the harness seeding rule;
+datagram endpoint identity and state events (bytes stay on
+the transport contract); fatal `Fault` presentation
+distinct from clean `Exit`; window title, cursor shape,
+and text-input (IME) activation with composition events.
+Frame boundary is one rule: drain input, step once,
+`Present` ends a drawn step. Fake-host and queue tests
+cover each new surface.
+
+Import allowlist scaffold: `rust/host-imports-target.txt`
+names 80 target imports in grouped modules (`log`,
+`clock`, `random`, `gl`, `audio`, `storage`, `net`,
+`host`): the 56 GL functions under their C names plus 24
+host functions, against 444 current imports.
+`check_target_imports` in guardrails source mode enforces
+known groups, no duplicates, and exact agreement of the
+`gl` group with both the binder GL seams and today's
+direct `_gl` imports, so the rename can neither drop nor
+invent renderer calls. Seeded-violation tests cover bad
+shape, unknown group, duplicate, GL drift both ways, and
+a missing file. Exact per-import attribution of the
+current 444 is therefore: 56 survive renamed into `gl`,
+the rest have no target entry and die with Emscripten,
+SDL, or libc per ledger section 3; the 444 versus plan
+445 drift is one unnamed import already gone before this
+inventory, and the target list now makes any future drift
+a reviewed diff.
+
+Seam retag: all 311 crossings now name their deleting
+slice. The 265 Phase 9 bucket retagged, and the 46
+already-tagged crossings (8.1, 8.2, 8.3, 8.4) translated
+to the same E-slice names so accounting is uniform; no
+crossing added or removed, rewrite stats regenerated with
+no change. Counts: E4.2 files/storage 44 (filesystem and
+list 30, server file legs 8, renderer file legs 6), E4.3
+common/VM 43 (VM 4, console/cvar/cmd/cbuf 36, token,
+info, pattern 3), E4.4 SDL exit and E2 wiring 8
+(cinematics 3, swap, gamma, client command, input event,
+client cvar), E4.5 sound/codecs 32 (sound 28, video
+frame, AVI write, JPEG encode and save), E4.6 renderer
+and shims 149 (renderer contract 31, GL 56, collision 13
+plus block checksum, server 13, client 13, renderer host
+services 4, libc and math 17, MD5 1), E6 release/harness
+split 11 (server harness 5, netchan observers 2, rewrite
+stats 2, cbot 2), botlib 24. No crossing is tagged E5:
+binder deletion removes adapter code whose crossings E4
+already zeroed, so E5 entry is E4.6 completion, not a
+crossing count. Multiplexed client service symbols name
+the last owner to leave (E4.6), with per-code owners in
+the seams.toml owner table updated to E-slice names.
+
+Flags: storage backend and durability policy remain E4.2
+decisions for Ryan; the contract states semantics, not
+the backend. Audio latency budget still needs a number
+before the E4.5 flip; the contract now reports latency
+and underruns so it can be measured. GL import shape is
+announced for the perf campaign by this entry: 56 `gl`
+imports, C field names, context lifecycle in the contract.

@@ -46,6 +46,7 @@ FILES = {
     "rust/Cargo.toml": '[workspace]\nresolver = "3"\nmembers = ["abi", "qvm"]\n',
     "rust/Cargo.lock": LOCK.format("idt3-qvm"),
     "rust/DEPENDENCIES.md": "| Crate | Version |\n|---|---|\n",
+    "rust/host-imports-target.txt": "# target\nlog.write\nclock.now_ms\n",
     "rust/abi/Cargo.toml": PACKAGE.format("idt3-abi"),
     "rust/abi/src/lib.rs": SYSTEM,
     "rust/qvm/Cargo.toml": PACKAGE.format("idt3-qvm")
@@ -126,7 +127,8 @@ class RealTree(unittest.TestCase):
         for check in (g.check_dependency_direction, g.check_no_std, g.check_forbid_unsafe,
                       g.check_no_globals, g.check_ffi_in_place, g.check_dependencies_approved,
                       g.check_no_banned_crates,
-                      g.check_checks_have_teeth, g.check_manifests):
+                      g.check_checks_have_teeth, g.check_manifests,
+                      g.check_target_imports):
             with self.subTest(check.__name__):
                 self.assertEqual(check(repo)[0], [])
 
@@ -530,6 +532,55 @@ class Manifests(Fixture):
     def test_unknown_table(self):
         self.append("binder/retired.toml", RETIRED.replace("[[retired]]", "[[retird]]"))
         self.rejected("unknown keys", self.CHECK)
+
+
+GL_SEAM = """
+[[seam]]
+symbol = "glClear"
+kind = "contract"
+direction = "rust-to-c"
+callers = ["binder/src/gl.rs (WebGl2)"]
+pointers = []
+removed_by = "E4.6 renderer and shim internalization"
+"""
+
+
+class TargetImports(Fixture):
+    CHECK = staticmethod(g.check_target_imports)
+
+    def test_good_target(self):
+        self.ok(self.CHECK)
+        self.append("binder/seams.toml", GL_SEAM)
+        self.append("rust/host-imports-target.txt", "gl.glClear\n")
+        self.write("rust/wasm-imports.txt", "# current\n_glClear\n")
+        self.ok(self.CHECK)
+
+    def test_bad_shape(self):
+        for extra, pattern in (
+                ("log.write\n", "listed twice"),
+                ("write\n", "is not module.name"),
+                ("env.write\n", "unknown group 'env'"),
+                ("gl.glClear\n", "not a binder GL seam")):
+            with self.subTest(pattern):
+                self.setUp()
+                self.append("rust/host-imports-target.txt", extra)
+                self.rejected(pattern, self.CHECK)
+
+    def test_gl_drift(self):
+        # A binder GL seam missing from the target, and a target
+        # GL name the current build does not import, both fail:
+        # the rename must neither drop nor invent renderer calls.
+        self.append("binder/seams.toml", GL_SEAM)
+        self.rejected("gl.glClear is a binder GL seam", self.CHECK)
+        self.append("rust/host-imports-target.txt", "gl.glClear\n")
+        self.write("rust/wasm-imports.txt", "# current\n_glFinish\n")
+        self.rejected("gl.glFinish is imported today", self.CHECK)
+        self.rejected("gl.glClear is in the target allowlist but "
+                      "not imported today", self.CHECK)
+
+    def test_missing_file(self):
+        (self.root / "rust/host-imports-target.txt").unlink()
+        self.rejected("host-imports-target.txt is missing", self.CHECK)
 
 
 class SeamsDeclared(Fixture):
