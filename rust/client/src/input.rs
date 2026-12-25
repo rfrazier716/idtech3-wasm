@@ -215,6 +215,26 @@ impl ClientCore {
         self.input.actions[index].active
     }
 
+    /// +forward/-attack style console commands (IN_Init,
+    /// cl_input.c:935-998): name includes the +/- prefix; key
+    /// number rides Cmd_Argv(1) in C, absent means typed.
+    pub fn input_command(&mut self, name: &[u8], key: Option<i32>, time_ms: u32) -> Effects {
+        let (down, bare) = match name.first() {
+            Some(b'+') => (true, &name[1..]),
+            Some(b'-') => (false, &name[1..]),
+            _ if name == b"centerview" => {
+                self.center_view();
+                return Self::done(Vec::new());
+            }
+            _ => return Self::done(Vec::new()),
+        };
+        match InputAction::from_command(bare) {
+            Some(action) if down => self.input_action_down(action, key, time_ms),
+            Some(action) => self.input_action_up(action, key, time_ms),
+            None => Self::done(Vec::new()),
+        }
+    }
+
     /// IN_KeyDown (cl_input.c:73). `key: None` is typed at console.
     pub fn input_action_down(
         &mut self,

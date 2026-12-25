@@ -666,6 +666,13 @@ static void cmd_demo(void) {
 		(const unsigned char *)arg, (int)strlen(arg), &answer);
 	settle(&answer);
 }
+static void cmd_input(void) {
+	idt3_cl_answer_t answer;
+	const char *name = Cmd_Argv(0);
+	idt3_rs_client_command(ENGINE, 14,
+		(const unsigned char *)name, (int)strlen(name), &answer);
+	settle(&answer);
+}
 static void cmd_vid_restart(void) {
 	idt3_cl_answer_t answer;
 	idt3_rs_client_command(ENGINE, IDT3_CMD_VID_RESTART, NULL, 0, &answer);
@@ -692,6 +699,67 @@ void CL_Init(void) {
 	Cmd_AddCommand("demo", cmd_demo);
 	Cmd_AddCommand("vid_restart", cmd_vid_restart);
 	Cmd_AddCommand("snd_restart", cmd_snd_restart);
+	Cmd_AddCommand("centerview", cmd_input);
+	Cmd_AddCommand("+moveup", cmd_input);
+	Cmd_AddCommand("-moveup", cmd_input);
+	Cmd_AddCommand("+movedown", cmd_input);
+	Cmd_AddCommand("-movedown", cmd_input);
+	Cmd_AddCommand("+left", cmd_input);
+	Cmd_AddCommand("-left", cmd_input);
+	Cmd_AddCommand("+right", cmd_input);
+	Cmd_AddCommand("-right", cmd_input);
+	Cmd_AddCommand("+forward", cmd_input);
+	Cmd_AddCommand("-forward", cmd_input);
+	Cmd_AddCommand("+back", cmd_input);
+	Cmd_AddCommand("-back", cmd_input);
+	Cmd_AddCommand("+lookup", cmd_input);
+	Cmd_AddCommand("-lookup", cmd_input);
+	Cmd_AddCommand("+lookdown", cmd_input);
+	Cmd_AddCommand("-lookdown", cmd_input);
+	Cmd_AddCommand("+strafe", cmd_input);
+	Cmd_AddCommand("-strafe", cmd_input);
+	Cmd_AddCommand("+moveleft", cmd_input);
+	Cmd_AddCommand("-moveleft", cmd_input);
+	Cmd_AddCommand("+moveright", cmd_input);
+	Cmd_AddCommand("-moveright", cmd_input);
+	Cmd_AddCommand("+speed", cmd_input);
+	Cmd_AddCommand("-speed", cmd_input);
+	Cmd_AddCommand("+attack", cmd_input);
+	Cmd_AddCommand("-attack", cmd_input);
+	Cmd_AddCommand("+button0", cmd_input);
+	Cmd_AddCommand("-button0", cmd_input);
+	Cmd_AddCommand("+button1", cmd_input);
+	Cmd_AddCommand("-button1", cmd_input);
+	Cmd_AddCommand("+button2", cmd_input);
+	Cmd_AddCommand("-button2", cmd_input);
+	Cmd_AddCommand("+button3", cmd_input);
+	Cmd_AddCommand("-button3", cmd_input);
+	Cmd_AddCommand("+button4", cmd_input);
+	Cmd_AddCommand("-button4", cmd_input);
+	Cmd_AddCommand("+button5", cmd_input);
+	Cmd_AddCommand("-button5", cmd_input);
+	Cmd_AddCommand("+button6", cmd_input);
+	Cmd_AddCommand("-button6", cmd_input);
+	Cmd_AddCommand("+button7", cmd_input);
+	Cmd_AddCommand("-button7", cmd_input);
+	Cmd_AddCommand("+button8", cmd_input);
+	Cmd_AddCommand("-button8", cmd_input);
+	Cmd_AddCommand("+button9", cmd_input);
+	Cmd_AddCommand("-button9", cmd_input);
+	Cmd_AddCommand("+button10", cmd_input);
+	Cmd_AddCommand("-button10", cmd_input);
+	Cmd_AddCommand("+button11", cmd_input);
+	Cmd_AddCommand("-button11", cmd_input);
+	Cmd_AddCommand("+button12", cmd_input);
+	Cmd_AddCommand("-button12", cmd_input);
+	Cmd_AddCommand("+button13", cmd_input);
+	Cmd_AddCommand("-button13", cmd_input);
+	Cmd_AddCommand("+button14", cmd_input);
+	Cmd_AddCommand("-button14", cmd_input);
+	Cmd_AddCommand("+mlook", cmd_input);
+	Cmd_AddCommand("-mlook", cmd_input);
+	Cmd_AddCommand("+voiprecord", cmd_input);
+	Cmd_AddCommand("-voiprecord", cmd_input);
 	/* Retained init in C order: console, input, cvars, renderer,
 	 * UI, sound, demo loop. */
 	CL_Init_C();

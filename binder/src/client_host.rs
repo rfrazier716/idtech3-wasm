@@ -862,6 +862,12 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine,
         }
         12 => c.host.vid_restart(false, &paks),
         13 => c.host.snd_restart(false, &paks),
+        14 => {
+            // +forward/-attack console commands: text is the
+            // command name, key number absent (typed/scripted).
+            let effects = c.host.core.input_command(&text, None, now as u32);
+            runtime::client_host::HostStep::from(effects)
+        }
         _ => runtime::client_host::HostStep::default(),
     };
     c.answer(step, out);
