@@ -454,6 +454,21 @@ int idt3_c_client_service(int code, int a, int b,
 		}
 		break;
 	}
+	case 84: { /* snapshot payload: ps words then entity words;
+		      a=parseEntitiesNum b=numEntities */
+		const unsigned char *p = text;
+		int i;
+		if (len >= (int)sizeof(cl.snap.ps)) {
+			memcpy(&cl.snap.ps, p, sizeof(cl.snap.ps));
+			p += sizeof(cl.snap.ps);
+			for (i = 0; i < b; i++) {
+				memcpy(&cl.parseEntities[(a + i) & (MAX_PARSE_ENTITIES - 1)],
+				       p, sizeof(entityState_t));
+				p += sizeof(entityState_t);
+			}
+		}
+		break;
+	}
 	case 83: /* cgame draw: stereo in a, serverTime in b */
 		cl.serverTime = b;
 		if (clc.state == CA_PRIMED)
@@ -484,6 +499,13 @@ static void apply_mirror(const idt3_cl_mirror_t *m) {
 	cl.serverTime = m->server_time;
 	cl.snap.valid = m->snap_valid ? qtrue : qfalse;
 	cl.snap.serverTime = m->snap_server_time;
+	cl.snap.messageNum = m->snap_message_num;
+	cl.snap.numEntities = m->snap_num_entities;
+	cl.snap.parseEntitiesNum = m->snap_parse_entities_num;
+	clc.netchan.incomingSequence = m->incoming_seq;
+	clc.serverCommandSequence = m->server_cmd_seq;
+	clc.reliableSequence = m->reliable_seq;
+	clc.reliableAcknowledge = m->reliable_ack;
 	clc.demoplaying = m->demo_playing ? qtrue : qfalse;
 	/* cls.uiStarted stays C-authoritative: CL_StartHunkUsers
 	 * gates CL_InitUI on it. */

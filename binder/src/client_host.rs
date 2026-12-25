@@ -94,13 +94,20 @@ pub struct CMirror {
     pub num_local: i32,
     pub num_global: i32,
     pub num_favorite: i32,
+    pub snap_message_num: i32,
+    pub snap_num_entities: i32,
+    pub snap_parse_entities_num: i32,
+    pub incoming_seq: i32,
+    pub server_cmd_seq: i32,
+    pub reliable_seq: i32,
+    pub reliable_ack: i32,
     pub server_name: [u8; 64],
     pub server_message: [u8; 128],
 }
 
 impl Default for CMirror {
     fn default() -> Self {
-        Self { state:0,realtime:0,frametime:0,real_frametime:0,framecount:0,connect_packet_count:0,server_time:0,snap_valid:0,snap_server_time:0,demo_playing:0,ui_started:0,key_catcher:0,num_local:0,num_global:0,num_favorite:0,server_name:[0;64],server_message:[0;128] }
+        Self { state:0,realtime:0,frametime:0,real_frametime:0,framecount:0,connect_packet_count:0,server_time:0,snap_valid:0,snap_server_time:0,demo_playing:0,ui_started:0,key_catcher:0,num_local:0,num_global:0,num_favorite:0,snap_message_num:0,snap_num_entities:0,snap_parse_entities_num:0,incoming_seq:0,server_cmd_seq:0,reliable_seq:0,reliable_ack:0,server_name:[0;64],server_message:[0;128] }
     }
 }
 
@@ -608,6 +615,13 @@ impl BinderClient {
             num_local: core.local_servers.len() as i32,
             num_global: core.num_global_servers,
             num_favorite: core.favorite_servers.len() as i32,
+            snap_message_num: core.snap.summary.message_num,
+            snap_num_entities: core.snap.entities.len() as i32,
+            snap_parse_entities_num: core.snap.parse_entities_num,
+            incoming_seq: core.incoming.sequence,
+            server_cmd_seq: core.server_command_sequence,
+            reliable_seq: core.reliable_sequence,
+            reliable_ack: core.reliable_acknowledge,
             ..CMirror::default()
         };
         let name = &core.settings.server_name;
@@ -702,6 +716,22 @@ impl BinderClient {
         }
         for req in step.requests {
             self.pending_requests.push_back(req);
+        }
+        // Snapshot payload mirror for retained readers (harness
+        // state sample / net client state): ps words then entity
+        // words, service 84. Rust parse stays authoritative.
+        if self.host.core.snap.summary.valid {
+            let snap = &self.host.core.snap;
+            let mut payload = Vec::with_capacity((117 + snap.entities.len() * 52) * 4);
+            for w in snap.player.iter() {
+                payload.extend_from_slice(&w.as_u32().to_le_bytes());
+            }
+            for e in snap.entities.iter() {
+                for w in e.iter() {
+                    payload.extend_from_slice(&w.as_u32().to_le_bytes());
+                }
+            }
+            service(84, snap.parse_entities_num, snap.entities.len() as i32, &payload);
         }
         self.fill(out);
     }
@@ -1100,7 +1130,13 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
             CgameTrapStep::Answer(value) => value,
             CgameTrapStep::Nested(call) => {
                 let (export, a, _n) = call.export();
-                let value = unsafe { idt3_c_client_cgame_call(export, a[0], a[1], a[2]) };
+                // Nested draw through retained rendering too
+                // (harness scene/ledger legs, cl_cgame.c:888-922).
+                let value = if export == 3 {
+                    service(83, a[1], a[0], &[])
+                } else {
+                    unsafe { idt3_c_client_cgame_call(export, a[0], a[1], a[2]) }
+                };
                 let Some(c) = client(e) else { return 0 };
                 match c.host.nested_external_trap(call, Ok(value), &mut guest) {
                     Ok((CgameTrapStep::Answer(v), effects, requests)) => {
@@ -1127,7 +1163,11 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
         Ok(CgameTrapStep::Answer(value)) => value,
         Ok(CgameTrapStep::Nested(call)) => {
             let (export, a, _n) = call.export();
-            let value = unsafe { idt3_c_client_cgame_call(export, a[0], a[1], a[2]) };
+            let value = if export == 3 {
+                service(83, a[1], a[0], &[])
+            } else {
+                unsafe { idt3_c_client_cgame_call(export, a[0], a[1], a[2]) }
+            };
             match sink.nested_done(call, Ok(value), &mut guest) {
                 Ok(CgameTrapStep::Answer(v)) => v,
                 _ => 0,

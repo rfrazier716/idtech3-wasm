@@ -36,6 +36,13 @@ typedef struct {
 	int num_local;
 	int num_global;
 	int num_favorite;
+	int snap_message_num;
+	int snap_num_entities;
+	int snap_parse_entities_num;
+	int incoming_seq;
+	int server_cmd_seq;
+	int reliable_seq;
+	int reliable_ack;
 	unsigned char server_name[64];
 	unsigned char server_message[128];
 } idt3_cl_mirror_t;
