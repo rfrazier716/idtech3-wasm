@@ -1402,3 +1402,29 @@ JPEG encode and AVI writer accepted 2026-12-25 at
 landed as standing rule with jpeg-encoder utilization at
 13 percent of Encoder methods. Next E3.2: our Vorbis
 decoder, Ogg demux, Opus file decode.
+
+## E3.2 Ogg demux and Vorbis decoder
+
+Landed 2026-12-25 beside the product. `rust/formats/src/ogg.rs`
+is an RFC 3533 page walk with CRC validation and packet
+reassembly; `rust/formats/src/vorbis.rs` is our stb-shaped
+Vorbis decoder: headers, codebooks, floor 1, residue types
+0/1/2, channel coupling, naive unscaled IMDCT, window and
+overlap-add with center-advance block spacing, seek by
+redecode. No dependency added; rustb-vorbis stays declined.
+
+Differential check `harness/checks/vorbis/` (expires
+2027-06-30) decodes six committed ffmpeg/libvorbis fixtures
+(mono and stereo tones at two rates and block shapes, pink
+noise, chirp, silence) against in-tree libvorbis through
+vorbisfile: PCM within 3 LSB observed, 8 LSB tolerance for
+float trig and rounding, fault fixtures and negative test
+caught. Floor type 0 setup parses but packet decode returns
+Unsupported, named remainder: encoders have emitted floor 1
+exclusively since libvorbis 1.0. Seek redecode is exact and
+simple; granule-guided skipping is a later optimization.
+
+Opus file decode next needs from ogg demux: packet granule
+positions for total length and pre-skip trimming, which
+OggPacket already carries, plus OpusHead parsing in formats
+and the approved opus-rs decoder leg.
