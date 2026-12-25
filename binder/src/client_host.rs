@@ -467,6 +467,10 @@ fn pak_facts() -> PakFacts {
 }
 
 fn refresh_settings(host: &mut Host) {
+    host.core.input.catcher = cvar_i(b"keycatcher", 0);
+    host.screen_facts.ui_fullscreen = cvar_i(b"ui_fullscreen", 0) != 0;
+    host.screen_facts.vid_width = cvar_i(b"vid_width", 640);
+    host.screen_facts.vid_height = cvar_i(b"vid_height", 480);
     let s = &mut host.core.settings;
     s.rate = cvar_i(b"rate", 25000);
     s.snaps = cvar_i(b"snaps", 20);

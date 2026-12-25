@@ -211,6 +211,19 @@ int idt3_c_client_cvar(const unsigned char *name, int len,
 	int n = len < (int)sizeof(nbuf) - 1 ? len : (int)sizeof(nbuf) - 1;
 	memcpy(nbuf, name, n);
 	nbuf[n] = 0;
+	if (!strcmp(nbuf, "keycatcher")) {
+		return snprintf((char *)buf, cap, "%d", Key_GetCatcher());
+	}
+	if (!strcmp(nbuf, "ui_fullscreen")) {
+		return snprintf((char *)buf, cap, "%d",
+			(uivm && VM_Call(uivm, UI_IS_FULLSCREEN)) ? 1 : 0);
+	}
+	if (!strcmp(nbuf, "vid_width")) {
+		return snprintf((char *)buf, cap, "%d", cls.glconfig.vidWidth);
+	}
+	if (!strcmp(nbuf, "vid_height")) {
+		return snprintf((char *)buf, cap, "%d", cls.glconfig.vidHeight);
+	}
 	value = Cvar_VariableString(nbuf);
 	n = (int)strlen(value);
 	if (n > cap) {
