@@ -14,8 +14,9 @@
 #               entry point Rust, crossing still exists? yes=contract,
 #               no=seam.
 #   feature     optional; a binder Cargo feature. The seam exists only
-#               in builds with that feature on (today only "cbot", the
-#               profiling-only test instrument, IDT3_CBOT=1). Artifact
+#               in builds with that feature on ("cbot", the
+#               profiling-only test instrument, IDT3_CBOT=1; "rust-pc",
+#               the PC parser flip, IDT3_RUST_PC=1). Artifact
 #               guardrails take --feature NAME for such a build and
 #               otherwise require the symbol to be absent from the
 #               binder library and unlinked in the product, so a
@@ -3283,6 +3284,7 @@ removed_by = "9 Emscripten removal"
 [[seam]]
 symbol = "idt3_rs_pc_new"
 kind = "seam"
+feature = "rust-pc"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = []
@@ -3291,6 +3293,7 @@ removed_by = "8.2 Bots"
 [[seam]]
 symbol = "idt3_rs_pc_add_global_define"
 kind = "seam"
+feature = "rust-pc"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = [
@@ -3302,6 +3305,7 @@ removed_by = "8.2 Bots"
 [[seam]]
 symbol = "idt3_rs_pc_load_source"
 kind = "seam"
+feature = "rust-pc"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = [
@@ -3313,6 +3317,7 @@ removed_by = "8.2 Bots"
 [[seam]]
 symbol = "idt3_rs_pc_free_source"
 kind = "seam"
+feature = "rust-pc"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = [
@@ -3323,6 +3328,7 @@ removed_by = "8.2 Bots"
 [[seam]]
 symbol = "idt3_rs_pc_read_token"
 kind = "seam"
+feature = "rust-pc"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = [
@@ -3334,6 +3340,7 @@ removed_by = "8.2 Bots"
 [[seam]]
 symbol = "idt3_rs_pc_source_file_and_line"
 kind = "seam"
+feature = "rust-pc"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = [
@@ -3346,6 +3353,7 @@ removed_by = "8.2 Bots"
 [[seam]]
 symbol = "idt3_rs_pc_remove_all_global_defines"
 kind = "seam"
+feature = "rust-pc"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = [
@@ -3356,6 +3364,7 @@ removed_by = "8.2 Bots"
 [[seam]]
 symbol = "idt3_rs_pc_check_open_handles"
 kind = "seam"
+feature = "rust-pc"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = [
@@ -3366,6 +3375,7 @@ removed_by = "8.2 Bots"
 [[seam]]
 symbol = "idt3_rs_pc_output"
 kind = "seam"
+feature = "rust-pc"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = [
@@ -3376,6 +3386,7 @@ removed_by = "8.2 Bots"
 [[seam]]
 symbol = "idt3_c_pc_read_file"
 kind = "seam"
+feature = "rust-pc"
 direction = "rust-to-c"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = [
@@ -3387,6 +3398,7 @@ removed_by = "8.2 Bots"
 [[seam]]
 symbol = "idt3_c_pc_free_file"
 kind = "seam"
+feature = "rust-pc"
 direction = "rust-to-c"
 callers = ["engine/code/qcommon/pc_rust.c"]
 pointers = [

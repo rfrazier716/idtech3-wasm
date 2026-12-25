@@ -37,7 +37,11 @@ esac
 pc_cmake=OFF
 case "${IDT3_RUST_PC:-}" in
     ""|0) ;;
-    1) pc_cmake=ON; echo "IDT3_RUST_PC=1: PC parser served by Rust" >&2 ;;
+    1)
+        pc_cmake=ON
+        binder_features="${binder_features:+$binder_features,}rust-pc"
+        echo "IDT3_RUST_PC=1: PC parser served by Rust" >&2
+        ;;
     *) echo "IDT3_RUST_PC must be unset, 0, or 1 (got '${IDT3_RUST_PC}')" >&2; exit 1 ;;
 esac
 IDT3_PRODUCT_BUILD=1 IDT3_BINDER_FEATURES="$binder_features" binder/build.sh build/rust

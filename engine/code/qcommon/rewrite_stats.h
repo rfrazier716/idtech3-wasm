@@ -3,13 +3,19 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-/* Feature seams (cbot) exist only in IDT3_CBOT builds;
- * distribution builds carry neither them nor their names. */
-#ifdef IDT3_CBOT
-#define REWRITE_SEAM_COUNT 200
+/* Feature seams (rust-pc, cbot) exist only in their feature
+ * builds; other builds carry neither them nor their names. */
+#ifdef IDT3_RUST_PC
+#define IDT3_RUST_PC_SEAMS 9
 #else
-#define REWRITE_SEAM_COUNT 198
+#define IDT3_RUST_PC_SEAMS 0
 #endif
+#ifdef IDT3_CBOT
+#define IDT3_CBOT_SEAMS 2
+#else
+#define IDT3_CBOT_SEAMS 0
+#endif
+#define REWRITE_SEAM_COUNT (189 + IDT3_RUST_PC_SEAMS + IDT3_CBOT_SEAMS)
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -201,6 +207,7 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_bot_in_pvs",
 	"idt3_rs_sv_bot_bsp_entity_data",
 	"idt3_rs_sv_bot_model_bounds",
+#ifdef IDT3_RUST_PC
 	"idt3_rs_pc_new",
 	"idt3_rs_pc_add_global_define",
 	"idt3_rs_pc_load_source",
@@ -210,6 +217,7 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_pc_remove_all_global_defines",
 	"idt3_rs_pc_check_open_handles",
 	"idt3_rs_pc_output",
+#endif
 #ifdef IDT3_CBOT
 	"idt3_rs_cbot_decide",
 	"idt3_rs_cbot_load_map",

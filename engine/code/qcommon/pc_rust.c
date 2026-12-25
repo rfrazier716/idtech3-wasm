@@ -2,7 +2,7 @@
  * idtech3-wasm: shim for the Rust PC script parser. Holds the one shared
  * SourceSet (C shares one handle table across cgame, UI, and game guests),
  * drains queued warnings after each call, and serves file bytes from the
- * VFS. Compiled always; only reachable under IDT3_RUST_PC.
+ * VFS. Compiled only under IDT3_RUST_PC (binder feature "rust-pc").
  */
 #include "q_shared.h"
 #include "qcommon.h"

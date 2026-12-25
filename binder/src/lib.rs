@@ -20,6 +20,7 @@ mod info;
 mod legacy;
 mod message;
 mod pattern;
+#[cfg(feature = "rust-pc")]
 mod pc;
 mod renderer;
 mod server_host;

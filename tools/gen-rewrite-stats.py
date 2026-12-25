@@ -20,14 +20,17 @@ The guard counts every crossing exactly and times 1 in 16 calls per seam
 is the reader, not a measured crossing.
 
 A seam may carry `feature = "cbot"` in seams.toml: it exists only in
-builds with that binder feature on (profiling-only cbot, IDT3_CBOT=1).
-Its stats constant is cfg-gated in Rust and its name is #ifdef-gated in
-the C table (macro IDT3_<FEATURE>), so a distribution build carries
+builds with that binder feature on (profiling-only cbot, IDT3_CBOT=1;
+the PC parser flip, feature "rust-pc", IDT3_RUST_PC=1). Its stats
+constant is cfg-gated in Rust and its name is #ifdef-gated in the C
+table (macro IDT3_<FEATURE>), so a build without the feature carries
 neither the seam nor its name, and REWRITE_SEAM_COUNT shrinks to the
-always-present seams. Feature seams must stay last in seams.toml, or
-the indices of always-present seams would shift between builds; this
-script refuses otherwise. One distinct feature is supported, which is
-all the C count conditional can express.
+seams that build actually links. Feature seams must stay last in
+seams.toml, grouped by feature, or the indices of always-present
+seams would shift between builds; this script refuses otherwise.
+A feature seam's index is the always-present count plus the sizes of
+the feature groups before it that are on in that build, so every
+feature combination numbers its seams densely from zero.
 """
 import argparse
 import pathlib
@@ -46,19 +49,35 @@ def seams(root):
         r'(?:feature = "([^"]+)"\n)?direction = "([^"]+)"', toml)
     entries = [(s, f or None) for s, f, d in triples
                if d == "c-to-rust" and s not in EXCLUDE]
-    features = {f for _, f in entries if f}
-    if len(features) > 1:
-        sys.exit(f"feature seams for {sorted(features)}: rewrite-stats "
-                 "supports one distinct feature (see module docstring)")
-    seen_feature = False
+    seen_features = []
     for symbol, feature in entries:
-        if feature:
-            seen_feature = True
-        elif seen_feature:
-            sys.exit(f"{symbol}: always-present seam after a feature seam; "
-                     "feature seams must stay last in binder/seams.toml "
-                     "so stats indices do not shift between builds")
+        if feature is None:
+            if seen_features:
+                sys.exit(f"{symbol}: always-present seam after a feature "
+                         "seam; feature seams must stay last in "
+                         "binder/seams.toml so stats indices do not "
+                         "shift between builds")
+        elif feature in seen_features[:-1]:
+            sys.exit(f"{symbol}: feature {feature!r} seams are not "
+                     "grouped; feature groups must stay contiguous in "
+                     "binder/seams.toml so stats indices do not shift "
+                     "between builds")
+        elif not seen_features or seen_features[-1] != feature:
+            seen_features.append(feature)
     return entries
+
+
+def feature_groups(entries):
+    """[(feature, [symbols])] in file order; always-present excluded."""
+    groups = []
+    for symbol, feature in entries:
+        if feature is None:
+            continue
+        if groups and groups[-1][0] == feature:
+            groups[-1][1].append(symbol)
+        else:
+            groups.append((feature, [symbol]))
+    return groups
 
 
 def feature_macro(feature):
@@ -69,25 +88,52 @@ def const_name(symbol):
     return symbol.upper()
 
 
+def const_line(indent, name, expr):
+    """One generated const, wrapped the way rustfmt wraps it."""
+    line = f"{indent}pub(crate) const {name}: usize = {expr};"
+    if len(line) <= 100:
+        return [line]
+    return [f"{indent}pub(crate) const {name}: usize =",
+            f"{indent}    {expr};"]
+
+
 def table_text(entries, text):
     """stats.rs with the generated seam table replaced, or None if the
     markers are not found exactly once."""
+    always = sum(1 for _, f in entries if not f)
+    groups = feature_groups(entries)
     lines = ["pub(crate) mod seam {"]
-    for i, (name, feature) in enumerate(entries):
-        if feature:
-            lines.append(f'    #[cfg(feature = "{feature}")]')
-        lines.append(f"    pub(crate) const {const_name(name)}: usize = {i};")
+    offset = 0
+    for name, feature in entries:
+        if feature is None:
+            lines += const_line("    ", const_name(name), str(offset))
+            offset += 1
+            continue
+        lines.append(f'    #[cfg(feature = "{feature}")]')
+        prior = []
+        for group_feature, symbols in groups:
+            if group_feature == feature:
+                within = symbols.index(name)
+                break
+            prior.append(f'if cfg!(feature = "{group_feature}") '
+                         f"{{ {len(symbols)} }} else {{ 0 }}")
+        expr = " + ".join([str(always)] + prior + [str(within)])
+        lines += const_line("    ", const_name(name), expr)
     lines.append("}")
     lines.append("")
-    feature = next((f for _, f in entries if f), None)
-    if feature:
-        always = sum(1 for _, f in entries if not f)
-        lines.append(f'#[cfg(feature = "{feature}")]')
-        lines.append(f"pub(crate) const SEAM_COUNT: usize = {len(entries)};")
-        lines.append(f'#[cfg(not(feature = "{feature}"))]')
-        lines.append(f"pub(crate) const SEAM_COUNT: usize = {always};")
+    if groups:
+        terms = [str(always)] + [
+            f'if cfg!(feature = "{f}") {{ {len(symbols)} }} else {{ 0 }}'
+            for f, symbols in groups]
+        line = "pub(crate) const SEAM_COUNT: usize = " + " + ".join(terms) + ";"
+        if len(line) <= 100:
+            lines.append(line)
+        else:
+            lines.append(f"pub(crate) const SEAM_COUNT: usize = {terms[0]}")
+            lines += [f"    + {term}" for term in terms[1:-1]]
+            lines.append(f"    + {terms[-1]};")
     else:
-        lines.append(f"pub(crate) const SEAM_COUNT: usize = {len(entries)};")
+        lines.append(f"pub(crate) const SEAM_COUNT: usize = {always};")
     table = "\n".join(lines)
     new, n = re.subn(
         r"// BEGIN GENERATED SEAM TABLE.*?// END GENERATED SEAM TABLE",
@@ -101,9 +147,8 @@ def table_text(entries, text):
 
 
 def header_text(entries):
-    feature = next((f for _, f in entries if f), None)
     always = [name for name, f in entries if not f]
-    gated = [name for name, f in entries if f]
+    groups = feature_groups(entries)
     lines = [
         "/* Generated by tools/gen-rewrite-stats.py from binder/seams.toml.",
         " * Rewrite-share counters (issue #5); see binder/src/stats.rs. */",
@@ -111,27 +156,35 @@ def header_text(entries):
         "#define REWRITE_STATS_H",
         "",
     ]
-    if feature:
-        macro = feature_macro(feature)
+    if groups:
+        names = ", ".join(f for f, _ in groups)
         lines += [
-            f"/* Feature seams ({feature}) exist only in {macro} builds;",
-            " * distribution builds carry neither them nor their names. */",
-            f"#ifdef {macro}",
-            f"#define REWRITE_SEAM_COUNT {len(entries)}",
-            "#else",
-            f"#define REWRITE_SEAM_COUNT {len(always)}",
-            "#endif",
+            f"/* Feature seams ({names}) exist only in their feature",
+            " * builds; other builds carry neither them nor their names. */",
         ]
+        for feature, symbols in groups:
+            macro = feature_macro(feature)
+            lines += [
+                f"#ifdef {macro}",
+                f"#define {macro}_SEAMS {len(symbols)}",
+                "#else",
+                f"#define {macro}_SEAMS 0",
+                "#endif",
+            ]
+        terms = " + ".join([str(len(always))] +
+                            [f"{feature_macro(f)}_SEAMS"
+                             for f, _ in groups])
+        lines.append(f"#define REWRITE_SEAM_COUNT ({terms})")
     else:
-        lines.append(f"#define REWRITE_SEAM_COUNT {len(entries)}")
+        lines.append(f"#define REWRITE_SEAM_COUNT {len(always)}")
     lines += [
         "",
         "static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {",
     ]
     lines += [f'\t"{name}",' for name in always]
-    if feature:
+    for feature, symbols in groups:
         lines.append(f"#ifdef {feature_macro(feature)}")
-        lines += [f'\t"{name}",' for name in gated]
+        lines += [f'\t"{name}",' for name in symbols]
         lines.append("#endif")
     lines += ["};", "", "#endif", ""]
     return "\n".join(lines)
