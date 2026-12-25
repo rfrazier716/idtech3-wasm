@@ -12,6 +12,7 @@ crate-type = ["staticlib"]
 [dependencies]
 collision = { package = "idt3-collision", path = "../../../../rust/collision" }
 formats = { package = "idt3-formats", path = "../../../../rust/formats" }
+vfs = { package = "idt3-vfs", path = "../../../../rust/vfs" }
 
 [profile.dev]
 panic = "abort"

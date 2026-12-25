@@ -106,7 +106,7 @@ unsafe = true
 
 [crate.collision-shim]
 path = "harness/checks/collision/shim"
-deps = ["collision", "formats"]
+deps = ["collision", "formats", "vfs"]
 unsafe = true
 
 # Crates that must not appear in any Cargo.lock, not even through another

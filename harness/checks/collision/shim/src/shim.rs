@@ -930,3 +930,22 @@ pub unsafe extern "C" fn idt3_rs_cm_debug_surface_poly(
     }
     1
 }
+
+/// The checksum a map file is known by (`Com_BlockChecksum`),
+/// asked by `cm_rust.c` when a map loads. In the product this
+/// is the binder's `idt3_rs_block_checksum` (Phase 9); the
+/// check shim answers it from the same domain function so
+/// cm_rust.c links without the binder.
+///
+/// # Safety
+/// `data` is readable for `length` bytes, or `length` is at most 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idt3_rs_block_checksum(data: *const u8, length: i32) -> u32 {
+    let len = usize::try_from(length).unwrap_or(0);
+    let data: &[u8] = if len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(data, len) }
+    };
+    vfs::block_checksum(data.iter().copied())
+}

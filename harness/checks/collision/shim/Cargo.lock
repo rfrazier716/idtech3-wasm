@@ -21,10 +21,18 @@ version = "0.0.0"
 dependencies = [
  "idt3-collision",
  "idt3-formats",
+ "idt3-vfs",
 ]
 
 [[package]]
 name = "idt3-formats"
+version = "0.0.0"
+dependencies = [
+ "miniz_oxide",
+]
+
+[[package]]
+name = "idt3-vfs"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide",
