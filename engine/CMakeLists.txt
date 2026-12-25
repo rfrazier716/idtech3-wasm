@@ -47,6 +47,18 @@ option(IDT3_RUST_PC "Serve PC_* traps from the Rust script parser" OFF)
 if(IDT3_RUST_PC)
     add_compile_definitions(IDT3_RUST_PC)
 endif()
+# idtech3-wasm: botlib mixed-lib dispatch flip (campaign M3). OFF keeps
+# every botlib trap on the C adapter exactly as before; ON routes traps
+# through bots::dispatch with a Rust botlib instance beside C. The
+# product assignment is empty (all-C) until a config source exists, so
+# ON changes no behavior yet; per-slot rust assignment is proven in
+# harness/match-runner. Build flag only, no runtime switch (binder
+# rule 7). Default on after the statistical evidence verdict, then the
+# flag and the C guest path delete.
+option(IDT3_RUST_BOTLIB "Serve botlib traps through Rust dispatch" OFF)
+if(IDT3_RUST_BOTLIB)
+    add_compile_definitions(IDT3_RUST_BOTLIB)
+endif()
 option(USE_RENDERER_DLOPEN "Dynamically load the renderer(s)" ON)
 option(USE_OPENAL "OpenAL audio" ON)
 option(USE_OPENAL_DLOPEN "Dynamically load OpenAL" ON)

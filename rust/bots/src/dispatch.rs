@@ -473,11 +473,12 @@ impl BotDispatch {
         let c_answer = c.setup();
         let rust_value = self.rust.setup(host);
         self.stats.world_fanout += 1;
-        // C's answer is authoritative for the guest; a Rust
-        // setup failure with C success is a defect the caller
-        // sees in the value mismatch, recorded here by preferring
-        // the error.
-        if c_answer.value == 0 && rust_value != 0 {
+        // C's answer is authoritative for the guest. With a
+        // rust slot live, a Rust setup failure under C success
+        // is a defect and the error is preferred so it cannot
+        // pass silently; all-C runs keep pure C behavior and
+        // the Rust side is state only.
+        if self.any_rust() && c_answer.value == 0 && rust_value != 0 {
             return DispatchAnswer {
                 value: rust_value,
                 client_commands: c_answer.client_commands,
@@ -509,7 +510,7 @@ impl BotDispatch {
         let c_answer = c.load_map(name);
         let rust_value = self.rust.load_map(host, Some(name));
         self.stats.world_fanout += 1;
-        if c_answer.value == 0 && rust_value != 0 {
+        if self.any_rust() && c_answer.value == 0 && rust_value != 0 {
             return DispatchAnswer {
                 value: rust_value,
                 client_commands: c_answer.client_commands,

@@ -886,3 +886,25 @@ void BotDrawDebugPolygons( void (*drawPoly)( int color, int numPoints,
 			(float *)poly->points );
 	}
 }
+
+#ifdef IDT3_RUST_BOTLIB
+/*
+ * File bytes for the Rust botlib instance (binder feature
+ * "rust-botlib"), the pc_rust.c shape: the instance reads
+ * botfiles and the .aas through the VFS, and the empty-name
+ * FS_ReadFile fatal must not longjmp across Rust frames.
+ */
+int idt3_c_botlib_read_file( const char *path, void **out_buf ) {
+	if ( !path || !path[0] ) {
+		if ( out_buf ) {
+			*out_buf = NULL;
+		}
+		return -1;
+	}
+	return FS_ReadFile( path, out_buf );
+}
+
+void idt3_c_botlib_free_file( void *buf ) {
+	FS_FreeFile( buf );
+}
+#endif

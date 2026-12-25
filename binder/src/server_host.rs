@@ -53,6 +53,8 @@
 #![allow(dead_code)]
 
 use alloc::boxed::Box;
+#[cfg(feature = "rust-botlib")]
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::ffi::{CStr, c_char, c_void};
 
@@ -408,13 +410,43 @@ impl Host {
     }
 }
 
-/// The `Engine` over the C services. Stateless: the per-seat
-/// `netchan_t` array, the authorize/master caches, and the
-/// harness ledger all live shim-side; every method is one
-/// `idt3_c_sv_*` / `idt3_c_bot_*` call under its cannot-raise
-/// precondition (architecture.md, Engine services; the shim
-/// asserts preconditions in debug builds).
-pub struct CEngine;
+/// The `Engine` over the C services. Stateless apart from the
+/// botlib dispatch below: the per-seat `netchan_t` array, the
+/// authorize/master caches, and the harness ledger all live
+/// shim-side; every method is one `idt3_c_sv_*` / `idt3_c_bot_*`
+/// call under its cannot-raise precondition (architecture.md,
+/// Engine services; the shim asserts preconditions in debug
+/// builds).
+pub struct CEngine {
+    /// Mixed-lib botlib dispatch (campaign M3), created on the
+    /// first bot call so throwaway engines stay free. The
+    /// assignment is empty (all-C) until a config source
+    /// exists: traps pass through to C and the Rust instance
+    /// only tracks world state through the lifecycle fan-out,
+    /// so flag-on behavior is flag-off behavior. Per-slot rust
+    /// assignment is proven in harness/match-runner.
+    #[cfg(feature = "rust-botlib")]
+    dispatch: Option<Box<bots::dispatch::BotDispatch>>,
+}
+
+impl CEngine {
+    fn new() -> CEngine {
+        CEngine {
+            #[cfg(feature = "rust-botlib")]
+            dispatch: None,
+        }
+    }
+
+    #[cfg(feature = "rust-botlib")]
+    fn bot_dispatch(&mut self) -> &mut bots::dispatch::BotDispatch {
+        self.dispatch.get_or_insert_with(|| {
+            Box::new(bots::dispatch::BotDispatch::new(
+                bots::instance::BotLibInstance::default(),
+                Vec::new(),
+            ))
+        })
+    }
+}
 
 unsafe extern "C" {
     fn idt3_c_sv_milliseconds() -> i32;
@@ -464,6 +496,12 @@ unsafe extern "C" {
     // two swapped (M3.11 fill amendment).
     fn idt3_c_bot_debug_polygon_create(color: i32, count: i32, points: *const f32) -> i32;
     fn idt3_c_bot_debug_polygon_delete(id: i32);
+    // File bytes for the Rust botlib instance (sv_bot_rust.c,
+    // IDT3_RUST_BOTLIB only; the pc_rust.c shape).
+    #[cfg(feature = "rust-botlib")]
+    fn idt3_c_botlib_read_file(path: *const c_char, out_buf: *mut *mut c_void) -> i32;
+    #[cfg(feature = "rust-botlib")]
+    fn idt3_c_botlib_free_file(buf: *mut c_void);
     fn idt3_c_sv_harness_game_trap(args: *const i32, ret: i32, guest: *const u8, mask: u32) -> i32;
     fn idt3_c_sv_harness_usercmd(seat: i32, loopback: i32, cmd: *mut CUserCmd);
     fn idt3_c_sv_harness_entity_fault(bots: *const i32, count: i32) -> i32;
@@ -656,6 +694,223 @@ fn settle_bot(answer: *const CBotAnswer) -> BotTrapAnswer {
     }
 }
 
+/// Mixed-lib dispatch adapters (campaign M3). Both hold the
+/// world as a raw pointer because dispatch calls the host and
+/// the C backend alternately, never nested, inside one trap
+/// call whose guest slice is borrowed from the same world;
+/// uses are sequential, as with `with_world`.
+#[cfg(feature = "rust-botlib")]
+struct BinderBotHost {
+    world: *mut (dyn BotWorld + 'static),
+    commands: Vec<(i32, String)>,
+}
+
+#[cfg(feature = "rust-botlib")]
+impl BinderBotHost {
+    fn world(&mut self) -> &mut dyn BotWorld {
+        // SAFETY: the pointer is the live world of the trap
+        // call in progress (see the adapters note).
+        unsafe { &mut *self.world }
+    }
+}
+
+#[cfg(feature = "rust-botlib")]
+impl bots::instance::FileLoader for BinderBotHost {
+    fn load(&mut self, filename: &str) -> Option<Vec<u8>> {
+        let path = alloc::ffi::CString::new(filename).ok()?;
+        let mut buf: *mut c_void = core::ptr::null_mut();
+        // SAFETY: the shim returns -1 without raising on
+        // empty/missing names; a non-negative length means buf
+        // holds that many readable bytes until the free call.
+        let len = unsafe { idt3_c_botlib_read_file(path.as_ptr(), &mut buf) };
+        if len < 0 || buf.is_null() {
+            return None;
+        }
+        let bytes = unsafe { core::slice::from_raw_parts(buf.cast::<u8>(), len as usize) }.to_vec();
+        unsafe { idt3_c_botlib_free_file(buf) };
+        Some(bytes)
+    }
+}
+
+#[cfg(feature = "rust-botlib")]
+fn host_trace(trace: BspTrace) -> bots::instance::HostTrace {
+    bots::instance::HostTrace {
+        all_solid: trace.all_solid,
+        start_solid: trace.start_solid,
+        fraction: trace.fraction,
+        end_pos: trace.end_pos,
+        plane_dist: trace.plane_dist,
+        plane_normal: trace.plane_normal,
+        surface_flags: trace.surface_flags,
+        entity: trace.entity,
+    }
+}
+
+#[cfg(feature = "rust-botlib")]
+impl bots::instance::BotHost for BinderBotHost {
+    fn trace(
+        &mut self,
+        start: [f32; 3],
+        mins: Option<[f32; 3]>,
+        maxs: Option<[f32; 3]>,
+        end: [f32; 3],
+        pass_entity: i32,
+        content_mask: i32,
+    ) -> bots::instance::HostTrace {
+        // Null bounds are a zero box, matching the C adapter's
+        // vec3(NULL) reading.
+        host_trace(self.world().trace(
+            start,
+            mins.unwrap_or([0.0; 3]),
+            maxs.unwrap_or([0.0; 3]),
+            end,
+            pass_entity,
+            content_mask,
+        ))
+    }
+    fn entity_trace(
+        &mut self,
+        start: [f32; 3],
+        mins: Option<[f32; 3]>,
+        maxs: Option<[f32; 3]>,
+        end: [f32; 3],
+        entity: i32,
+        content_mask: i32,
+    ) -> bots::instance::HostTrace {
+        host_trace(self.world().entity_trace(
+            start,
+            mins.unwrap_or([0.0; 3]),
+            maxs.unwrap_or([0.0; 3]),
+            end,
+            entity,
+            content_mask,
+        ))
+    }
+    fn point_contents(&mut self, point: [f32; 3]) -> i32 {
+        self.world().point_contents(point)
+    }
+    fn in_pvs(&mut self, p1: [f32; 3], p2: [f32; 3]) -> bool {
+        self.world().in_pvs(p1, p2)
+    }
+    fn bsp_entity_data(&mut self) -> Vec<u8> {
+        self.world().bsp_entity_data()
+    }
+    fn model_bounds(&mut self, model: i32, angles: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
+        self.world().model_bounds(model, angles)
+    }
+    fn client_command(&mut self, client: i32, command: &str) {
+        // Dispatch captures per-trap commands itself; this
+        // collects any issued outside a trap (setup, load map)
+        // so none are dropped.
+        self.commands.push((client, command.to_string()));
+    }
+}
+
+#[cfg(feature = "rust-botlib")]
+struct BinderCBackend {
+    world: Option<*mut (dyn BotWorld + 'static)>,
+    /// A C botlib exit has no slot in DispatchAnswer; held
+    /// here and merged into the BotTrapAnswer, never dropped.
+    exit: Option<Vec<u8>>,
+}
+
+#[cfg(feature = "rust-botlib")]
+impl BinderCBackend {
+    fn convert(&mut self, answer: BotTrapAnswer) -> bots::dispatch::DispatchAnswer {
+        if self.exit.is_none() {
+            self.exit = answer.exit;
+        }
+        bots::dispatch::DispatchAnswer {
+            value: answer.value,
+            client_commands: answer
+                .client_commands
+                .into_iter()
+                .map(|(client, command)| {
+                    (
+                        client as i32,
+                        String::from_utf8_lossy(&command).into_owned(),
+                    )
+                })
+                .collect(),
+        }
+    }
+    fn with<R>(&mut self, f: impl FnOnce(*mut c_void) -> R) -> R {
+        let world = self.world.expect("C backend used without a world");
+        // SAFETY: see the adapters note.
+        with_world(unsafe { &mut *world }, f)
+    }
+}
+
+#[cfg(feature = "rust-botlib")]
+impl bots::dispatch::CBackend for BinderCBackend {
+    fn trap(&mut self, args: &[i32; 16], guest: &mut [u8]) -> bots::dispatch::DispatchAnswer {
+        let mask = guest.len().saturating_sub(1) as u32;
+        let guest = guest.as_mut_ptr();
+        let answer = self.with(|token| {
+            settle_bot(unsafe { idt3_c_bot_trap(token, args.as_ptr(), guest, mask) })
+        });
+        self.convert(answer)
+    }
+    fn setup(&mut self) -> bots::dispatch::DispatchAnswer {
+        let answer = self.with(|token| settle_bot(unsafe { idt3_c_bot_setup(token) }));
+        self.convert(answer)
+    }
+    fn shutdown(&mut self) -> bots::dispatch::DispatchAnswer {
+        let answer = self.with(|token| settle_bot(unsafe { idt3_c_bot_shutdown(token) }));
+        self.convert(answer)
+    }
+    fn load_map(&mut self, name: &str) -> bots::dispatch::DispatchAnswer {
+        let name = alloc::ffi::CString::new(name).unwrap_or_default();
+        let answer = self
+            .with(|token| settle_bot(unsafe { idt3_c_bot_load_map(token, name.as_ptr().cast()) }));
+        self.convert(answer)
+    }
+    fn spoil_goal(&mut self, handle: i32) {
+        unsafe { idt3_c_bot_spoil_goal(handle) }
+    }
+}
+
+#[cfg(feature = "rust-botlib")]
+fn bot_adapters(world: &mut dyn BotWorld) -> (BinderBotHost, BinderCBackend) {
+    // SAFETY: the adapters live only for this trap call; the
+    // 'static bound is the same fiction with_world uses.
+    let world: *mut (dyn BotWorld + 'static) =
+        unsafe { core::mem::transmute(world as *mut dyn BotWorld) };
+    (
+        BinderBotHost {
+            world,
+            commands: Vec::new(),
+        },
+        BinderCBackend {
+            world: Some(world),
+            exit: None,
+        },
+    )
+}
+
+#[cfg(feature = "rust-botlib")]
+fn dispatch_answer(
+    answer: bots::dispatch::DispatchAnswer,
+    host: BinderBotHost,
+    c: BinderCBackend,
+) -> BotTrapAnswer {
+    let mut client_commands: Vec<(usize, Vec<u8>)> = answer
+        .client_commands
+        .into_iter()
+        .map(|(client, command)| (client.max(0) as usize, command.into_bytes()))
+        .collect();
+    client_commands.extend(
+        host.commands
+            .into_iter()
+            .map(|(client, command)| (client.max(0) as usize, command.into_bytes())),
+    );
+    BotTrapAnswer {
+        value: answer.value,
+        exit: c.exit,
+        client_commands,
+    }
+}
+
 fn address_peer(to: &Address) -> CPeer {
     // netadrtype_t: NA_BOT=1, NA_LOOPBACK=2, NA_BROADCAST=3,
     // NA_IP=4, NA_IP6=5, NA_MULTICAST6=6 (qcommon.h).
@@ -799,28 +1054,67 @@ impl Engine for CEngine {
         let mut args = [0i32; 16];
         args[0] = trap.number;
         args[1..].copy_from_slice(&trap.args);
-        let guest = world.guest_data();
-        let mask = guest.len().saturating_sub(1) as u32;
-        let guest = guest.as_mut_ptr();
-        with_world(world, |token| {
-            settle_bot(unsafe { idt3_c_bot_trap(token, args.as_ptr(), guest, mask) })
-        })
+        #[cfg(feature = "rust-botlib")]
+        {
+            let (mut host, mut c) = bot_adapters(world);
+            let guest = world.guest_data();
+            return match self.bot_dispatch().trap(&mut host, &mut c, &args, guest) {
+                Ok(answer) => dispatch_answer(answer, host, c),
+                // Never silently fall back to C. Unreachable
+                // while the product assignment is all-C (pure
+                // passthrough); a defect once rust slots exist.
+                Err(error) => panic!("botlib dispatch failed on trap {}: {error:?}", trap.number),
+            };
+        }
+        #[cfg(not(feature = "rust-botlib"))]
+        {
+            let guest = world.guest_data();
+            let mask = guest.len().saturating_sub(1) as u32;
+            let guest = guest.as_mut_ptr();
+            with_world(world, |token| {
+                settle_bot(unsafe { idt3_c_bot_trap(token, args.as_ptr(), guest, mask) })
+            })
+        }
     }
     fn bot_setup(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer {
+        #[cfg(feature = "rust-botlib")]
+        {
+            let (mut host, mut c) = bot_adapters(world);
+            let answer = self.bot_dispatch().setup(&mut host, &mut c);
+            return dispatch_answer(answer, host, c);
+        }
+        #[cfg(not(feature = "rust-botlib"))]
         with_world(world, |token| {
             settle_bot(unsafe { idt3_c_bot_setup(token) })
         })
     }
     fn bot_shutdown(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer {
+        #[cfg(feature = "rust-botlib")]
+        {
+            let (host, mut c) = bot_adapters(world);
+            let answer = self.bot_dispatch().shutdown(&mut c);
+            return dispatch_answer(answer, host, c);
+        }
+        #[cfg(not(feature = "rust-botlib"))]
         with_world(world, |token| {
             settle_bot(unsafe { idt3_c_bot_shutdown(token) })
         })
     }
     fn bot_load_map(&mut self, world: &mut dyn BotWorld, name: &[u8]) -> BotTrapAnswer {
-        let name = terminated(name);
-        with_world(world, |token| {
-            settle_bot(unsafe { idt3_c_bot_load_map(token, name.as_ptr().cast()) })
-        })
+        #[cfg(feature = "rust-botlib")]
+        {
+            let name = String::from_utf8_lossy(name).into_owned();
+            let (mut host, mut c) = bot_adapters(world);
+            let answer = self.bot_dispatch().load_map(&mut host, &mut c, &name);
+            return dispatch_answer(answer, host, c);
+        }
+        #[cfg(not(feature = "rust-botlib"))]
+        {
+            let name = terminated(name);
+            with_world(world, |token| {
+                settle_bot(unsafe { idt3_c_bot_load_map(token, name.as_ptr().cast()) })
+            })
+        }
     }
     fn harness_game_trap(&mut self, trap: &Trap, ret: i32, guest: &dyn GuestAccess) -> Option<i32> {
         let mut args = [0i32; 16];
@@ -833,7 +1127,19 @@ impl Engine for CEngine {
         (handle >= 0).then_some(handle)
     }
     fn bot_spoil_goal(&mut self, handle: i32) {
-        unsafe { idt3_c_bot_spoil_goal(handle) }
+        #[cfg(feature = "rust-botlib")]
+        {
+            // The handle is dispatch-issued; route by owner.
+            let mut c = BinderCBackend {
+                world: None,
+                exit: None,
+            };
+            self.bot_dispatch().spoil_goal(handle, &mut c);
+        }
+        #[cfg(not(feature = "rust-botlib"))]
+        unsafe {
+            idt3_c_bot_spoil_goal(handle)
+        }
     }
     fn harness_usercmd(&mut self, seat: usize, loopback: bool, cmd: &mut server::UserCmd) {
         let mut c = CUserCmd {
@@ -1426,7 +1732,7 @@ pub unsafe extern "C" fn idt3_rs_sv_host_init(
     let e = unsafe { &mut *e };
     if e.host_mut().is_none() {
         let console = e.take_console();
-        let mut host = ServerHost::new(CEngine, QvmGame::empty());
+        let mut host = ServerHost::new(CEngine::new(), QvmGame::empty());
         // The live host does not record traps; the recording
         // is a dry-run/test surface and grows without bound.
         host.set_record_traps(false);
@@ -1699,7 +2005,7 @@ fn load_space(host: &mut Host) {
     name.extend_from_slice(b"maps/");
     name.extend_from_slice(&host.pending_map);
     name.extend_from_slice(b".bsp");
-    let mut engine = CEngine;
+    let mut engine = CEngine::new();
     let Some((file, len)) = engine.fs_open_read(&name) else {
         return;
     };

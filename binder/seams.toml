@@ -3443,3 +3443,31 @@ pointers = [
     { name = "answer", owner = "C caller", lifetime = "call" },
 ]
 removed_by = "7.2 Client host and network channel"
+
+# botlib campaign M3: file bytes for the Rust botlib instance,
+# served through mixed-lib dispatch in server_host. Only in
+# IDT3_RUST_BOTLIB=1 builds (feature = "rust-botlib"); flag-off
+# builds carry neither crossing. Deleted with the C botlib when
+# the flip lands and the instance reads the VFS directly.
+[[seam]]
+symbol = "idt3_c_botlib_read_file"
+kind = "seam"
+feature = "rust-botlib"
+direction = "rust-to-c"
+callers = ["engine/code/server/sv_bot_rust.c"]
+pointers = [
+    { name = "path", owner = "Rust caller frame", lifetime = "call" },
+    { name = "out_buf", owner = "C FS_ReadFile buffer, freed by idt3_c_botlib_free_file", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_c_botlib_free_file"
+kind = "seam"
+feature = "rust-botlib"
+direction = "rust-to-c"
+callers = ["engine/code/server/sv_bot_rust.c"]
+pointers = [
+    { name = "buf", owner = "C FS_ReadFile buffer", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
