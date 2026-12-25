@@ -1786,6 +1786,7 @@ kbutton_t	in_voiprecord;
 #endif
 
 kbutton_t	in_buttons[16];
+qboolean	in_mlooking;
 
 
 
@@ -2527,6 +2528,9 @@ void SCR_DrawVoipMeter( void ) {
 	sprintf( string, "VoIP: [%s]", buffer );
 	SCR_DrawStringExt( 320 - strlen( string ) * 4, 10, 8, string, g_color_table[7], qtrue, qfalse );
 }
+
+static int current;
+static float values[1024];
 
 /* retained from cl_scrn.c: SCR_DebugGraph */
 void SCR_DebugGraph (float value)
@@ -4295,15 +4299,12 @@ void CL_ClearState (void) {
 }
 
 /* retained from cl_main.c: CL_CheckPaused */
-	if ( ( !CL_CheckPaused() || !sv_paused->integer ) 
-		&& clc.state >= CA_CONNECTED && clc.state != CA_CINEMATIC
-	    && cls.realtime - clc.lastPacketTime > cl_timeout->value*1000) {
-		if (++cl.timeoutcount > 5) {	// timeoutcount saves debugger
-			Com_Printf ("\nServer connection timed out.\n");
-			CL_Disconnect( qtrue );
-			return;
-		}
-	}
+qboolean CL_CheckPaused(void)
+{
+	if(cl_paused->integer || cl_paused->modified)
+		return qtrue;
+	return qfalse;
+}
 
 /* retained from cl_main.c: CL_ShutdownRef */
 void CL_ShutdownRef( void ) {
@@ -4345,6 +4346,24 @@ static void CL_UpdateGUID( const char *prefix, int prefix_len )
 		prefix_len = 0;
 	idt3_rs_md5_hex( (const byte *)prefix, prefix_len, key, len < 0 ? 0 : len, (byte *)guid );
 	Cvar_Set( "cl_guid", guid );
+}
+
+/* retained from cl_main.c: CL_RefPrintf */
+static Q_PRINTF_FUNC(2, 3) void QDECL CL_RefPrintf( int print_level, const char *fmt, ...) {
+	va_list argptr;
+	char msg[MAXPRINTMSG];
+	va_start (argptr,fmt);
+	Q_vsnprintf (msg, sizeof(msg), fmt, argptr);
+	va_end (argptr);
+	if ( print_level == PRINT_ALL ) {
+		Com_Printf ("%s", msg);
+	} else if ( print_level == PRINT_WARNING ) {
+		Com_Printf (S_COLOR_YELLOW "%s", msg);
+	} else if ( print_level == PRINT_ERROR ) {
+		Com_Printf (S_COLOR_RED "%s", msg);
+	} else if ( print_level == PRINT_DEVELOPER ) {
+		Com_DPrintf (S_COLOR_RED "%s", msg);
+	}
 }
 
 /* retained from cl_main.c: CL_InitRenderer */

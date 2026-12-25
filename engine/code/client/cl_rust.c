@@ -44,6 +44,9 @@ qboolean CL_GameCommand_Retained(void);
 void CL_SystemInfoChanged_Retained(void);
 void CL_PlayCinematic_f_C(void);
 void SCR_DrawCinematic_C(void);
+void SCR_DrawDemoRecording(void);
+void SCR_DrawVoipMeter(void);
+void SCR_DrawDebugGraph(void);
 
 static qboolean rust_client_started;
 static qboolean shim_busy;
