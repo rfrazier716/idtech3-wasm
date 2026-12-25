@@ -97,6 +97,13 @@ static int num_endpoints;
 static uint64_t endpoint_id(netadr_t adr) {
 	int i;
 	for (i = 0; i < num_endpoints; i++) {
+		/* NET_CompareAdr rejects loopback/bot types; identity for
+		 * those is the type itself (C compares serverAddress
+		 * loopback by type in CL_ConnectionlessPacket paths). */
+		if ((adr.type == NA_LOOPBACK || adr.type == NA_BOT) &&
+		    endpoints[i].type == adr.type) {
+			return (uint64_t)(i + 1);
+		}
 		if (NET_CompareAdr(endpoints[i], adr)) {
 			return (uint64_t)(i + 1);
 		}
