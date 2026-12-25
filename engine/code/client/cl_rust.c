@@ -481,6 +481,34 @@ int idt3_c_client_service(int code, int a, int b,
 			clc.state = CA_ACTIVE;
 		CL_CGameRendering_C((stereoFrame_t)a);
 		break;
+	case 86: { /* browser entry mirror: a=list b=index info in buf */
+		serverInfo_t *server = NULL;
+		if (a == 0 && b >= 0 && b < MAX_OTHER_SERVERS)
+			server = &cls.localServers[b];
+		else if (a == 1 && b >= 0 && b < MAX_GLOBAL_SERVERS)
+			server = &cls.globalServers[b];
+		else if (a == 2 && b >= 0 && b < MAX_OTHER_SERVERS)
+			server = &cls.favoriteServers[b];
+		if (server) {
+			memset(server, 0, sizeof(*server));
+			NET_StringToAdr(Info_ValueForKey(buf, "addr"), &server->adr, NA_IP);
+			Q_strncpyz(server->hostName, Info_ValueForKey(buf, "hostname"), sizeof(server->hostName));
+			Q_strncpyz(server->mapName, Info_ValueForKey(buf, "mapname"), sizeof(server->mapName));
+			Q_strncpyz(server->game, Info_ValueForKey(buf, "game"), sizeof(server->game));
+			server->clients = atoi(Info_ValueForKey(buf, "clients"));
+			server->maxClients = atoi(Info_ValueForKey(buf, "sv_maxclients"));
+			server->ping = atoi(Info_ValueForKey(buf, "ping"));
+			server->minPing = atoi(Info_ValueForKey(buf, "minping"));
+			server->maxPing = atoi(Info_ValueForKey(buf, "maxping"));
+			server->gameType = atoi(Info_ValueForKey(buf, "gametype"));
+			server->netType = atoi(Info_ValueForKey(buf, "nettype"));
+			server->punkbuster = atoi(Info_ValueForKey(buf, "punkbuster"));
+			server->g_needpass = atoi(Info_ValueForKey(buf, "g_needpass"));
+			server->g_humanplayers = atoi(Info_ValueForKey(buf, "g_humanplayers"));
+			server->visible = qtrue;
+		}
+		break;
+	}
 	case 85: /* CG_INIT sequence args */
 		clc.serverMessageSequence = a;
 		clc.lastExecutedServerCommand = b;

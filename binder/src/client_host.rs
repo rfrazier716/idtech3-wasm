@@ -460,6 +460,7 @@ pub struct BinderClient {
     text: Vec<u8>,
     pending_requests: VecDeque<Request>,
     mirrored_cs: Vec<Vec<u8>>,
+    mirrored_browser: Vec<u8>,
 }
 
 fn client(e: *mut crate::console::Engine) -> Option<&'static mut BinderClient> {
@@ -740,6 +741,49 @@ impl BinderClient {
             }
             self.mirrored_cs = self.host.core.configstrings.clone();
         }
+        // Browser entry mirror: retained LAN_GetServerInfo reads
+        // cls server arrays (cl_ui.c:265); Rust owns the lists.
+        {
+            let mut blob = Vec::new();
+            for (list, which) in [
+                (0, client::BrowserList::Local),
+                (1, client::BrowserList::Global),
+                (2, client::BrowserList::Favorites),
+            ] {
+                for (i, e) in self.host.browser_entries(which).iter().enumerate() {
+                    blob.extend_from_slice(
+                        format!(
+                            "{list}:{i}:{:?}:{:?}:{:?}:{}:{}:{}:{}:{}:{}:{}:{}:{}\n",
+                            e.hostname, e.mapname, e.game, e.clients, e.max_clients,
+                            e.ping_ms, e.game_type, e.net_type, e.min_ping, e.max_ping,
+                            alloc::string::String::from_utf8_lossy(&e.endpoint.display), e.human_players
+                        )
+                        .as_bytes(),
+                    );
+                }
+            }
+            if blob != self.mirrored_browser {
+                for (list, which) in [
+                    (0, client::BrowserList::Local),
+                    (1, client::BrowserList::Global),
+                    (2, client::BrowserList::Favorites),
+                ] {
+                    for (i, e) in self.host.browser_entries(which).iter().enumerate() {
+                        let text = format!(
+                            "\\hostname\\{}\\mapname\\{}\\clients\\{}\\sv_maxclients\\{}\\ping\\{}\\minping\\{}\\maxping\\{}\\game\\{}\\gametype\\{}\\nettype\\{}\\addr\\{}\\punkbuster\\{}\\g_needpass\\{}\\g_humanplayers\\{}",
+                            alloc::string::String::from_utf8_lossy(&e.hostname),
+                            alloc::string::String::from_utf8_lossy(&e.mapname),
+                            e.clients, e.max_clients, e.ping_ms, e.min_ping, e.max_ping,
+                            alloc::string::String::from_utf8_lossy(&e.game), e.game_type, e.net_type,
+                            alloc::string::String::from_utf8_lossy(&e.endpoint.display),
+                            e.punkbuster, e.need_pass, e.human_players
+                        );
+                        service(86, list, i as i32, text.as_bytes());
+                    }
+                }
+                self.mirrored_browser = blob;
+            }
+        }
         // Snapshot payload mirror for retained readers (harness
         // state sample / net client state): ps words then entity
         // words, service 84. Rust parse stays authoritative.
@@ -837,6 +881,7 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
         text: Vec::new(),
         pending_requests: VecDeque::new(),
         mirrored_cs: Vec::new(),
+        mirrored_browser: Vec::new(),
     });
     boxed.host.cgame.sink_slot = &mut boxed.sink;
     let engine = unsafe { &mut *e };
