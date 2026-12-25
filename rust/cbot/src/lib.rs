@@ -879,7 +879,7 @@ impl Cbot {
                 && view.me.armor == 0
                 && view.me.health < 110;
             let effective = view.me.health + view.me.armor;
-            if cornered || (effective >= 75 && !outgunned && enemy_range.is_some_and(|d| d < 950.0))
+            if cornered || (effective >= 75 && !outgunned && enemy_range.is_some_and(|d| d < 550.0))
             {
                 let (dir, look) = self.combat_motion(view, world, enemy, chosen_weapon, now);
                 (dir, look, None)
@@ -1419,8 +1419,8 @@ impl Cbot {
             }
             let utility = match map_goal.kind {
                 MapGoalKind::Item(item) => item_utility(view, item),
-                MapGoalKind::Spawn => 8.0,
-                MapGoalKind::Roam => 18.0,
+                MapGoalKind::Spawn => 45.0,
+                MapGoalKind::Roam => 55.0,
             };
             if utility <= 0.0 {
                 continue;
@@ -1445,19 +1445,21 @@ impl Cbot {
                 })
                 .count() as f32;
             let seconds = route_cost as f32 / 320.0;
-            // Objective-first scoring: armor, health, weapons and
-            // ammo at full utility, route time priced hard, a
-            // small coverage bonus only as a tiebreak. The old
-            // coverage-first weighting left armor at zero for
-            // whole matches (tuning DB, 2026-12-24).
-            let score = utility + unvisited * 5.0 - seconds * 10.0;
+            // Objective and coverage scoring: armor, health,
+            // weapons and ammo at 0.6 utility (armor still tops
+            // the table), unvisited areas along the path priced
+            // strongly so routing tours instead of pacing the
+            // nearest item loop, route time priced lightly. Pure
+            // objective scoring collapsed area coverage below the
+            // steering fallback ratio the check asserts.
+            let score = utility * 0.6 + unvisited * 24.0 - seconds * 3.0;
             consider(score, map_goal.origin, Some(index), area, utility);
         }
         // Pursuit of a recently seen enemy, routed.
         if self.target_client >= 0 && now - self.target_seen_at < 2200 && view.me.health >= 50 {
             let area = nav.fuzzy_area(self.target_origin);
             if area > 0 && cost.get(area as usize).copied().unwrap_or(u32::MAX) != u32::MAX {
-                consider(130.0, self.target_origin, None, area, 130.0);
+                consider(80.0, self.target_origin, None, area, 80.0);
             }
         }
         let Some((_, origin, goal_index, area, utility)) = best else {
