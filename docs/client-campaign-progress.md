@@ -1575,3 +1575,50 @@ carries pre-connect GUID in userinfo until userinfo update.
 
 Next: independent M7.1f re-audit. Only PASS/PASS WITH PUNCH
 LIST with no flip-blocking defect stops for Ryan flip verdict.
+
+## M7.1g re-audit residual fixes (2026-12-25)
+
+Independent M7.1f re-audit at 4ae3e09 returned FAIL with
+three flip-blocking residuals. M7.1g fixes them in 5f35f60:
+
+1. cl_paused->modified clears on every snapshot parse via
+   ordered service 105 (ClearPausedModified emitted at
+   parse_snapshot entry, including invalid-delta snapshots,
+   cl_parse.c:227), not on valid-snapshot mirror change.
+   Read side uses the cl_paused extern pointer, not
+   Cvar_Get, so CVAR_VM_CREATED is not stripped.
+2. MOTD endpoint clear verified closed in M7.1f audit.
+3. Unsupported-extension demo failure walks once: the
+   stripped-name retry walk is the only walk; the full-name
+   walk no longer reruns after it. Demo name buffer
+   initialized for the legacy==current==0 print shape.
+   Legacy/current in {67,66} C hang is not replicated; named
+   limitation, waiver decision for Ryan if wanted.
+
+Evidence on GCP instance-20261221-044228 at 5f35f60, golden
+pack be71a6f9, corpus v3, single tip both flags: flag-on
+wasm 3,126,595 / JS 228,353 report-only; flag-off wasm
+2,853,794 / JS 228,353. Both flags menu/map/timedemo/
+bot-status smoke pass; corpus S1-S7 pass both flags; S8
+fails only known virtual-clock stall (18ms both flags).
+Checks pass with --negative-test: remote-clients,
+connectionless, pure-clients, download-requests,
+status-table, network-schedule, snapshot-codec, bot-match,
+assembled-client --assets. Artifact guardrails pass.
+Product probes flag-on pass. Screenshots harness/out/m71/
+shot-{off,on}-{menu,map,bots,status,demo}.jpg 800x600
+inspected; pair diffs (mean abs / fraction >16): menu
+0.922/0.0003, map 2.129/0.0309, bots 0.116/0.0006, status
+0.260/0.0014, demo byte-identical. Local: cargo test
+704/0/2, clippy, fmt, guardrails source (326 seams, 97
+retired), sanity clean, diff check clean.
+
+Remaining limitations: product missing-pak download and
+browser cache roundtrip unrun end-to-end; VoIP 8.3;
+bindings 8.1; endpoint cap 8192; refresh cadence; mirror
+prepend actions ride trap settles; localhost GUID userinfo
+transient; legacy/current protocol in {67,66} demo walk
+does not replicate C hang.
+
+Next: independent M7.1g re-audit. Only PASS/PASS WITH PUNCH
+LIST with no flip-blocking defect stops for Ryan flip verdict.
