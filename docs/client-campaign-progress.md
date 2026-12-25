@@ -1386,3 +1386,87 @@ frames old on packet/trap legs.
 
 Next: independent M7.1c re-audit. Only PASS/PASS WITH PUNCH
 LIST with no flip-blocking defect stops for Ryan flip verdict.
+
+## M7.1d re-audit residual fixes (2026-12-25)
+
+Independent M7.1c re-audit at fd6742f returned FAIL with six
+flip-blocking residuals. M7.1d fixes them in d1a3fd7:
+
+1. Connectionless cp 0: runtime no longer queues cp on
+   connectionless packets; C sends pure checksums only from
+   CL_DownloadsComplete and vid-restart (cl_main.c:1914,2003,
+   2161). Runtime test now asserts no cp on a connectionless
+   print packet on a pure server.
+2. oldGame restore: DisconnectTail service 91 performs
+   CL_OldGame (cl_main.c:1372,1492) and consumes
+   noGameRestart, so connect-internal, timeout and demo drops
+   restore fs_game where C CL_Disconnect does and the flag no
+   longer leaks into the next session. Service 102 does not
+   re-append an identical systeminfo slot and captures
+   cl_oldGame only when fs_game actually changed. Timeout
+   honors the paused fact (cl_main.c:2919).
+3. Connect/reconnect: usage error returns in the shim before
+   any side effect; bad-address connect runs the MOTD leg,
+   full disconnect legs and Bad server address, with no
+   catcher-clear or cl_currentServerAddress (answer value
+   gates those legs); MOTD challenge is drawn only when
+   cl_motd is on and MOTD resolve succeeds (cl_main.c:
+   1540-1558); reconnect args (with -4/-6) are saved before
+   resolve, and reconnect reruns connect with the saved args
+   through the command buffer (cl_main.c:1694-1701), empty
+   args return at once.
+4. Browser seed-once in the shim: LAN_LoadCachedServers runs
+   only on first seed, so UI cache reload cannot overwrite
+   retained arrays under the authoritative Rust state. Seed
+   carries raw netadr hex; mirror service 86 reconstructs it,
+   so save/reload preserves address identity even when the
+   display name no longer resolves.
+5. Demo: supported explicit extension with missing file
+   errors immediately (cl_main.c:1111-1140); walk Not found
+   prints match CL_WalkDemoExt (first two tries silent);
+   post-priming second call also requires the same demo name;
+   negative record length other than -1 is truncated +
+   completed, not ERR_DROP (cl_main.c:978-983); demo arg is
+   copied before disconnect.
+6. Rcon: rcon_endpoint is cls.rconAddress, the last rcon
+   target used for print/echo acceptance (cl_main.c:1908,
+   2804,2825). Refresh no longer resolves rconAddress into
+   it; command 6 resolves rconAddress per use when
+   disconnected, failed resolve still sends to the bad
+   address (endpoint 0) and records it, empty rconAddress
+   prints must-connect even with a previous target.
+
+Evidence on GCP instance-20261221-044228 at d1a3fd7, golden
+pack be71a6f9, corpus v3, single tip both flags: flag-on wasm
+3,126,572 / JS 228,353 report-only; flag-off build pass.
+Both flags menu/map/timedemo/bot-status smoke pass; corpus
+S1-S7 pass both flags; S8 fails only the known virtual-clock
+stall subcheck both flags (max delta 18ms on, 17ms off),
+summary golden same. Checks pass with --negative-test:
+remote-clients, connectionless, pure-clients,
+download-requests, status-table, network-schedule,
+snapshot-codec, bot-match, assembled-client --assets.
+Artifact guardrails pass. Product probes flag-on pass:
+vid_restart in map, disconnect command local-server
+shutdown, bad-address connect while in map. Screenshots
+harness/out/m71/shot-{off,on}-{menu,map,bots,status,demo}.jpg
+800x600 inspected; pair diffs (mean abs / fraction >16):
+menu 0.625/0.0002, map 1.961/0.0288, bots 0.116/0.0006,
+status 0.260/0.0014, demo byte-identical. Linker map flag-on
+7 idt3_rs_client_* entries + 9 idt3_c_client_* services;
+flag-off none. Local: cargo test 704 passed, 0 failed, 2
+ignored; clippy workspace --all-targets -D warnings pass;
+fmt pass; guardrails source pass (326 seams, 97 retired);
+sanity clean; diff check clean.
+
+Remaining limitations named for re-audit: product flipped
+missing-pak download and browser cache save/load roundtrip
+still not run end-to-end in the product build; VoIP
+capture/cleanup no-op (8.3); input bindings not transferred
+(retained Key_* 8.1 adapter); endpoint table capped 8192
+with generation invalidation; settings refresh cadence can
+read facts up to 30 frames old on packet/trap legs; mirror
+prepend and download-cvar/snapshot actions ride trap settles.
+
+Next: independent M7.1d re-audit. Only PASS/PASS WITH PUNCH
+LIST with no flip-blocking defect stops for Ryan flip verdict.

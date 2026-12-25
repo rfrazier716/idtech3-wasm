@@ -16,10 +16,10 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   verdict, default-on then Ryan deletion verdict, deletion, M8
   closeout. Keep slices moving; escalate only plan changes,
   flip/default/deletion verdicts, and scope-changing defects.
-- Current slice: M7.1c re-audit defect fixes landed at
-  708695f after M7.1b re-audit FAIL at 1d431a3. M5 and M6
+- Current slice: M7.1d re-audit residual fixes landed at
+  d1a3fd7 after M7.1c re-audit FAIL at fd6742f. M5 and M6
   accepted; M7.1 behind-flag evidence accepted. Independent
-  M7.1c re-audit next; only PASS/PASS WITH PUNCH LIST with no
+  M7.1d re-audit next; only PASS/PASS WITH PUNCH LIST with no
   flip-blocking defect stops for Ryan flip verdict. No
   default-on or deletion before it.
 - Scope that must not drift: clean datagram transport contract under
