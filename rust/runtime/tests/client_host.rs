@@ -292,8 +292,8 @@ fn m6_1_pure_facts_judgment_used_by_host() {
     paks.referenced_pure_report = client::ClientCore::expected_pure_report(&paks).unwrap();
     let core = ClientCore::default();
     assert!(core.pure_facts_ok(&paks));
-    // Host uses the judgment: bad report on a pure server
-    // disconnects with three packet writes in the transport.
+    // C client always sends cp and lets the server judge
+    // (cl_main.c:1914): bad report queues cp, no self-disconnect.
     let facts = EndpointFacts {
         id: EndpointId(1),
         display: b"203.0.113.1:27960".to_vec(),
@@ -335,12 +335,13 @@ fn m6_1_pure_facts_judgment_used_by_host() {
         1000,
         &bad,
     );
-    assert_eq!(host.core.state, SessionState::Disconnected);
-    let mut sent = 0;
-    while host.transport.take_sent().is_some() {
-        sent += 1;
-    }
-    assert_eq!(sent, 3);
+    assert_eq!(host.core.state, SessionState::Active);
+    assert!(
+        host.core
+            .reliable_out
+            .iter()
+            .any(|(_, c)| c.starts_with(b"cp 500 "))
+    );
     // Browser host boundary: local scan destinations and global
     // request through adapter resolution.
     host.local_servers_scan();

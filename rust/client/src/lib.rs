@@ -1493,31 +1493,13 @@ impl ClientCore {
         self.judge_pak_facts(paks) == PakJudgment::Ok
     }
 
-    /// CL_SendPureChecksums (cl_main.c:1914): queue
-    /// `cp <serverId> <referenced pure report>` only when the facts
-    /// judge clean; the host acts on a refusal instead of sending.
+    /// CL_SendPureChecksums (cl_main.c:1914): always queue
+    /// `cp <serverId> <referenced pure report>`. C client never
+    /// self-judges or disconnects here; the server judges the
+    /// report. Judgment is recorded for checks/diagnostics only.
     pub fn send_pure_checksums(&mut self, paks: &PakFacts) -> Effects {
         let judgment = self.judge_pak_facts(paks);
         self.last_pak_judgment = Some(judgment);
-        if judgment != PakJudgment::Ok {
-            // Never sit primed silently: print and disconnect with
-            // full legs; server would kick on missing cp anyway.
-            let mut effects = Vec::new();
-            Self::console(
-                &mut effects,
-                format!("pure pak facts refused: {judgment:?}\n").into_bytes(),
-                false,
-            );
-            if self.lifecycle.running {
-                effects.extend(self.drop_to_menu(true).effects);
-            } else {
-                effects.extend(self.disconnect(b"pure").effects);
-            }
-            return Effects {
-                effects,
-                step: Some(Step::Done),
-            };
-        }
         let mut cmd = format!("cp {} ", paks.server_id).into_bytes();
         cmd.extend_from_slice(&paks.referenced_pure_report);
         let mut effects = self.add_reliable_command(&cmd, false);
@@ -3155,9 +3137,11 @@ mod tests {
         bad.referenced_pure_report = b"111 -222 @ 1 2 3 4".to_vec();
         assert_eq!(core.judge_pak_facts(&bad), PakJudgment::ReportMismatch);
         let e = core.send_pure_checksums(&bad);
-        // Refusal prints and disconnects, never sits primed silent.
-        assert!(matches!(&e.effects[0], Effect::Console { .. }));
-        assert_eq!(core.state, SessionState::Disconnected);
+        // C always sends cp; server judges. Never sit primed
+        // silent, never self-disconnect (cl_main.c:1914).
+        assert!(e.effects.is_empty());
+        assert_eq!(core.reliable_out.len(), 2);
+        assert!(core.reliable_out[1].1.starts_with(b"cp 500 "));
         let mut bad = paks.clone();
         bad.mission_paks = 0;
         assert_eq!(core.judge_pak_facts(&bad), PakJudgment::BadMissionIdentity);

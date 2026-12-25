@@ -514,25 +514,10 @@ where
                     *facts = resolved;
                 }
             }
-            // PakFacts judgment is used, not discarded: on a pure
-            // server a bad report disconnects with packet writes; a
-            // clean report queues cp once per server id.
+            // On a pure server queue cp once per server id, as C
+            // does (cl_main.c:1914); server judges the report.
             if self.core.pure_server {
-                let judgment = self.core.judge_pak_facts(paks);
-                self.core.last_pak_judgment = Some(judgment);
-                if judgment != PakJudgment::Ok {
-                    effects.effects.push(Effect::Error {
-                        code: 0,
-                        reason: alloc::format!("pure pak facts refused: {judgment:?}").into_bytes(),
-                    });
-                    if self.core.lifecycle.running {
-                        effects.effects.extend(self.core.drop_to_menu(true).effects);
-                    } else {
-                        effects
-                            .effects
-                            .extend(self.core.disconnect(b"pure").effects);
-                    }
-                } else if self.core.pure_report_sent_for != Some(paks.server_id) {
+                if self.core.pure_report_sent_for != Some(paks.server_id) {
                     effects
                         .effects
                         .extend(self.core.send_pure_checksums(paks).effects);
