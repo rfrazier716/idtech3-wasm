@@ -458,6 +458,8 @@ fn is_service_trap(number: i32) -> bool {
         | 10..=13 | 89   // filesystem, Phase 9
         | 18..=20 | 22..=27 | 82..=84 | 88 // collision, Phase 9
         | 28..=48 | 57 | 59 | 73 | 79 | 85..=87 // sound/renderer, Phase 9
+        | 58             // CG_MEMORY_REMAINING: Hunk_MemoryRemaining (cl_cgame.c:696)
+        | 60 | 61 | 63   // key state/catcher/binding: retained Key_* (cl_cgame.c:698)
         | 64..=68        // botlib PC, 8.2
         | 69 | 80 | 81   // sound, Phase 9
         | 70             // real time, platform Phase 9
@@ -696,18 +698,6 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                     .set_usercmd_value(arg(1), f32::from_bits(arg(2) as u32));
                 self.answer(trap, 0)
             }
-            58 => self.answer(trap, self.core.settings.memory_remaining),
-            60 => {
-                let down = self
-                    .core
-                    .input
-                    .keys_down
-                    .get(arg(1) as usize)
-                    .copied()
-                    .unwrap_or(false);
-                self.answer(trap, down as i32)
-            }
-            61 => self.answer(trap, self.core.input.catcher),
             62 => {
                 // Don't allow the cgame module to close the console.
                 let catcher = arg(1) | (self.core.input.catcher & client::KEYCATCH_CONSOLE);
@@ -715,19 +705,8 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                     .core
                     .set_key_catcher(catcher, self.core.realtime_ms as u32);
                 self.effects.extend(effects.effects);
+                let _ = self.services.cgame_trap(trap, guest);
                 self.answer(trap, 0)
-            }
-            63 => {
-                let binding = text(guest, 1);
-                let key = self
-                    .core
-                    .input
-                    .bindings
-                    .iter()
-                    .position(|b| b == &binding)
-                    .map(|i| i as i32)
-                    .unwrap_or(-1);
-                self.answer(trap, key)
             }
             71 => {
                 for i in 0..3 {

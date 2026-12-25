@@ -43,6 +43,7 @@ typedef struct {
 	int server_cmd_seq;
 	int reliable_seq;
 	int reliable_ack;
+	int snap_flags;
 	unsigned char server_name[64];
 	unsigned char server_message[128];
 } idt3_cl_mirror_t;

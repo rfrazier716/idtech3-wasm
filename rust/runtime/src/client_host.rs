@@ -213,7 +213,15 @@ where
 
     fn perform(&mut self, effects: Effects) -> HostStep {
         let mut requests = Vec::new();
+        // C order CL_DownloadsComplete (cl_main.c:2154-2165):
+        // InitCGame, then cp, then three writes. Sends after a
+        // LoadLevel effect in the same step are those writes;
+        // the binder performs them after LoadLevel + fresh cp.
+        let mut after_load = false;
         for effect in &effects.effects {
+            if matches!(effect, client::Effect::LoadLevel { .. }) {
+                after_load = true;
+            }
             if let client::Effect::Lifecycle { call } = effect {
                 self.lifecycle_transcript.push(call.clone());
                 match call {
@@ -243,6 +251,9 @@ where
                 );
             }
             if let client::Effect::Send { to, bytes } = effect {
+                if after_load {
+                    continue;
+                }
                 // Explicit outcomes stay visible to caller through
                 // send_datagram; session sends are best-effort
                 // datagrams exactly as C NET_OutOfBandPrint.
@@ -775,6 +786,14 @@ where
 
     /// Send one datagram through the transport contract. Send failure
     /// and backpressure stay explicit outcomes.
+    pub fn send_destination(
+        &mut self,
+        dst: netcode::transport::Destination,
+        bytes: &[u8],
+    ) -> SendOutcome {
+        self.transport.send(dst, bytes)
+    }
+
     pub fn send_datagram(&mut self, dst: EndpointId, bytes: &[u8]) -> SendOutcome {
         self.transport
             .send(netcode::transport::Destination::Endpoint(dst), bytes)

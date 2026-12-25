@@ -101,13 +101,14 @@ pub struct CMirror {
     pub server_cmd_seq: i32,
     pub reliable_seq: i32,
     pub reliable_ack: i32,
+    pub snap_flags: i32,
     pub server_name: [u8; 64],
     pub server_message: [u8; 128],
 }
 
 impl Default for CMirror {
     fn default() -> Self {
-        Self { state:0,realtime:0,frametime:0,real_frametime:0,framecount:0,connect_packet_count:0,server_time:0,snap_valid:0,snap_server_time:0,demo_playing:0,ui_started:0,key_catcher:0,num_local:0,num_global:0,num_favorite:0,snap_message_num:0,snap_num_entities:0,snap_parse_entities_num:0,incoming_seq:0,server_cmd_seq:0,reliable_seq:0,reliable_ack:0,server_name:[0;64],server_message:[0;128] }
+        Self { state:0,realtime:0,frametime:0,real_frametime:0,framecount:0,connect_packet_count:0,server_time:0,snap_valid:0,snap_server_time:0,demo_playing:0,ui_started:0,key_catcher:0,num_local:0,num_global:0,num_favorite:0,snap_message_num:0,snap_num_entities:0,snap_parse_entities_num:0,incoming_seq:0,server_cmd_seq:0,reliable_seq:0,reliable_ack:0,snap_flags:0,server_name:[0;64],server_message:[0;128] }
     }
 }
 
@@ -461,6 +462,8 @@ pub struct BinderClient {
     pending_requests: VecDeque<Request>,
     mirrored_cs: Vec<Vec<u8>>,
     mirrored_browser: Vec<u8>,
+    answer_depth: u32,
+    prev_state: client::SessionState,
 }
 
 fn client(e: *mut crate::console::Engine) -> Option<&'static mut BinderClient> {
@@ -627,6 +630,7 @@ impl BinderClient {
             server_cmd_seq: core.server_command_sequence,
             reliable_seq: core.reliable_sequence,
             reliable_ack: core.reliable_acknowledge,
+            snap_flags: core.snap.snap_flags,
             ..CMirror::default()
         };
         let name = &core.settings.server_name;
@@ -637,10 +641,16 @@ impl BinderClient {
     }
 
     fn answer(&mut self, step: runtime::client_host::HostStep, out: *mut CAnswer) {
+        // Reentrant answers (CG_INIT traps during LoadLevel) append
+        // console lines; only the outermost answer clears, so init
+        // prints reach the settle print instead of being discarded.
+        if self.answer_depth == 0 {
+            self.arena.clear();
+            self.lines.clear();
+        }
+        self.answer_depth += 1;
         self.host.cgame_transcript.clear();
         self.host.lifecycle_transcript.clear();
-        self.arena.clear();
-        self.lines.clear();
         for effect in &step.effects.effects {
             match effect {
                 client::Effect::Console { line, developer } => {
@@ -723,6 +733,17 @@ impl BinderClient {
                     let mut paks = pak_facts();
                     paks.server_id = self.host.core.server_id;
                     let _ = self.host.core.send_pure_checksums(&paks);
+                    // Three writes after cp (cl_main.c:2162-2164);
+                    // domain writes in this step were deferred by
+                    // runtime perform until here.
+                    for _ in 0..3 {
+                        let fx = self.host.core.write_packet();
+                        for effect in &fx.effects {
+                            if let client::Effect::Send { to, bytes } = effect {
+                                let _ = self.host.send_destination(*to, bytes);
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -800,7 +821,32 @@ impl BinderClient {
             }
             service(84, snap.parse_entities_num, snap.entities.len() as i32, &payload);
         }
+        // Retained CL_FirstSnapshot leg (cl_cgame.c:1000): RNG
+        // reseed, activeAction, Mumble/VoIP init on primed->active.
+        let state = self.host.core.state;
+        if self.prev_state == client::SessionState::Primed
+            && state == client::SessionState::Active
+        {
+            service(88, self.host.core.snap.snap_flags, 0, &[]);
+        }
+        self.prev_state = state;
+        self.answer_depth -= 1;
         self.fill(out);
+    }
+
+    /// Print accumulated console lines now (external traps with
+    /// no settle to print them). No-op inside an outer answer:
+    /// the outer settle prints appended lines.
+    fn flush_lines(&mut self) {
+        if self.answer_depth > 0 {
+            return;
+        }
+        for line in &self.lines {
+            let text = &self.arena[line.start as usize..line.end as usize];
+            service(87, line.developer, 0, text);
+        }
+        self.arena.clear();
+        self.lines.clear();
     }
 
     fn fill(&mut self, out: *mut CAnswer) {
@@ -882,6 +928,8 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
         pending_requests: VecDeque::new(),
         mirrored_cs: Vec::new(),
         mirrored_browser: Vec::new(),
+        answer_depth: 0,
+        prev_state: client::SessionState::Disconnected,
     });
     boxed.host.cgame.sink_slot = &mut boxed.sink;
     let engine = unsafe { &mut *e };
@@ -1139,6 +1187,7 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
                     },
                     &mut out,
                 );
+                c.flush_lines();
                 step
             }
             Err(_) => return 0,
@@ -1168,6 +1217,7 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
                             },
                             &mut out,
                         );
+                        c.flush_lines();
                         v
                     }
                     _ => 0,

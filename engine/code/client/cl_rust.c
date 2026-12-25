@@ -509,6 +509,16 @@ int idt3_c_client_service(int code, int a, int b,
 		}
 		break;
 	}
+	case 88: /* retained first-snapshot leg: a=snapFlags */
+		cl.snap.snapFlags = a;
+		CL_FirstSnapshot_C();
+		break;
+	case 87: /* console print: a=developer, text in buf */
+		if (a)
+			Com_DPrintf("%s", buf);
+		else
+			Com_Printf("%s", buf);
+		break;
 	case 85: /* CG_INIT sequence args */
 		clc.serverMessageSequence = a;
 		clc.lastExecutedServerCommand = b;
@@ -536,6 +546,7 @@ static void apply_mirror(const idt3_cl_mirror_t *m) {
 	clc.connectPacketCount = m->connect_packet_count;
 	cl.serverTime = m->server_time;
 	cl.snap.valid = m->snap_valid ? qtrue : qfalse;
+	cl.snap.snapFlags = m->snap_flags;
 	cl.snap.serverTime = m->snap_server_time;
 	cl.snap.messageNum = m->snap_message_num;
 	cl.snap.numEntities = m->snap_num_entities;
