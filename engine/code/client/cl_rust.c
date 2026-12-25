@@ -15,6 +15,8 @@
 #include "client.h"
 #include "cl_rust.h"
 #include "../qcommon/vm_local.h"
+#include "../qcommon/console_rust.h"
+#include "../ui/ui_public.h"
 
 idt3_console_t *idt3_c_console_engine(void);
 
@@ -33,6 +35,8 @@ void CL_PacketEvent_C(netadr_t from, msg_t *msg);
 void CL_KeyEvent_C(int key, qboolean down, unsigned time);
 void CL_CharEvent_C(int key);
 void CL_MouseEvent_C(int dx, int dy, int time);
+void CL_JoystickEvent_C(int axis, int value, int time);
+intptr_t CL_UISystemCalls_C(intptr_t *args);
 void SCR_UpdateScreen_C(void);
 int CL_CgameSystemCalls_C(int *args);
 void CL_MapLoading_C(void);
@@ -93,1029 +97,536 @@ void CL_Sayto_f_C(void);
 void CL_Voip_f_C(void);
 
 static qboolean rust_client_started;
+static qboolean shim_busy;
+static qboolean ui_fullscreen_cache;
+static qboolean no_game_restart_shim;
+static char download_temp_path[MAX_OSPATH];
+static void settle(idt3_cl_answer_t *answer);
+static void apply_mirror(const idt3_cl_mirror_t *m);
+static void browser_seed_from_cache(void);
+static int browser_op(const char *text, char *out_text, int out_cap);
+completionFunc_t idt3_rs_cmd_completion(idt3_console_t *e, const char *name);
+void idt3_rs_cmd_set_completion(idt3_console_t *e, const char *name, completionFunc_t completion);
 
-/* ---- endpoint table: opaque id <-> netadr_t ---- */
+/* ---- endpoint table: generation-encoded opaque id <-> netadr_t ----
+ * Identity includes type/full address/port/scope. Only exact
+ * localhost resolution canonicalizes to NA_LOOPBACK (native C
+ * resolver, net_chan.c NET_StringToAdr); 127.x packet sources and
+ * distinct bots/ports never collapse. Ring eviction increments
+ * generation, so stale ids are unknown, never aliases. */
 #define MAX_ENDPOINTS 8192
 static netadr_t endpoints[MAX_ENDPOINTS];
+static unsigned int endpoint_generation[MAX_ENDPOINTS];
 static int num_endpoints;
-
-static uint64_t endpoint_id(netadr_t adr) {
-	int i;
-	for (i = 0; i < num_endpoints; i++) {
-		/* NET_CompareAdr rejects loopback/bot types; identity for
-		 * those is the type itself (C compares serverAddress
-		 * loopback by type in CL_ConnectionlessPacket paths). */
-		if (adr.type == NA_BOT && endpoints[i].type == NA_BOT) {
-			return (uint64_t)(i + 1);
-		}
-		/* Loopback queue source is NA_LOOPBACK while the
-		 * Emscripten resolver spells localhost 127.0.0.1; one
-		 * endpoint identity for both (C native resolver gives
-		 * NA_LOOPBACK for localhost, cl_main.c:1320). */
-		if ((adr.type == NA_LOOPBACK ||
-		     (adr.type == NA_IP && adr.ip[0] == 127)) &&
-		    (endpoints[i].type == NA_LOOPBACK ||
-		     (endpoints[i].type == NA_IP &&
-		      endpoints[i].ip[0] == 127))) {
-			return (uint64_t)(i + 1);
-		}
-		if (NET_CompareAdr(endpoints[i], adr)) {
-			return (uint64_t)(i + 1);
-		}
-	}
-	if (num_endpoints >= MAX_ENDPOINTS) {
-		/* Table sized past global+other+ping maxima; ring-evict
-		 * oldest rather than resetting every live identity. */
-		static int evict;
-		endpoints[evict] = adr;
-		i = evict;
-		evict = (evict + 1) % MAX_ENDPOINTS;
-		return (uint64_t)(i + 1);
-	}
-	if (adr.type == NA_IP && adr.ip[0] == 127) {
-		/* Deliver through the loopback queue, as the native
-		 * localhost resolver's NA_LOOPBACK would. */
-		memset(&adr, 0, sizeof(adr));
-		adr.type = NA_LOOPBACK;
-	}
-	endpoints[num_endpoints] = adr;
-	return (uint64_t)(++num_endpoints);
+static int endpoint_evict;
+static qboolean same_adr(netadr_t a, netadr_t b){
+ if(a.type!=b.type) return qfalse;
+ switch(a.type){
+  case NA_LOOPBACK: return qtrue;
+  case NA_IP: return !memcmp(a.ip,b.ip,4)&&a.port==b.port;
+  case NA_IP6: case NA_MULTICAST6: return !memcmp(a.ip6,b.ip6,16)&&a.port==b.port&&a.scope_id==b.scope_id;
+  case NA_BOT: case NA_BROADCAST: return a.port==b.port&&!memcmp(a.ip,b.ip,4)&&!memcmp(a.ip6,b.ip6,16);
+  default: return a.port==b.port&&!memcmp(a.ip,b.ip,4)&&!memcmp(a.ip6,b.ip6,16)&&a.scope_id==b.scope_id;
+ }
+}
+static uint64_t endpoint_id(netadr_t adr){
+ int i; for(i=0;i<num_endpoints;i++) if(same_adr(endpoints[i],adr)) return ((uint64_t)endpoint_generation[i]<<32)|(uint64_t)(i+1);
+ if(num_endpoints<MAX_ENDPOINTS){ i=num_endpoints++; endpoint_generation[i]=1; }
+ else { i=endpoint_evict; endpoint_evict=(endpoint_evict+1)%MAX_ENDPOINTS; endpoint_generation[i]++; if(!endpoint_generation[i]) endpoint_generation[i]=1; }
+ endpoints[i]=adr; return ((uint64_t)endpoint_generation[i]<<32)|(uint64_t)(i+1);
+}
+static qboolean endpoint_adr(uint64_t id, netadr_t *adr){
+ unsigned int gen=(unsigned int)(id>>32); unsigned int slot=(unsigned int)id;
+ if(!slot||slot>(unsigned int)num_endpoints||endpoint_generation[slot-1]!=gen) return qfalse;
+ *adr=endpoints[slot-1]; return qtrue;
+}
+static void fill_endpoint(netadr_t adr, idt3_cl_endpoint_t *out){
+ memset(out,0,sizeof(*out)); out->id=endpoint_id(adr); out->port=BigShort(adr.port);
+ out->locality=adr.type==NA_LOOPBACK?1:(Sys_IsLANAddress(adr)?2:3);
+ if(adr.type==NA_IP){out->ip_kind=4;memcpy(out->ip,adr.ip,4);}
+ else if(adr.type==NA_IP6||adr.type==NA_MULTICAST6){out->ip_kind=6;memcpy(out->ip,adr.ip6,16);}
+ Q_strncpyz((char*)out->display,NET_AdrToStringwPort(adr),sizeof(out->display));
 }
 
-static qboolean endpoint_adr(uint64_t id, netadr_t *adr) {
-	if (id == 0 || id > (uint64_t)num_endpoints) {
-		return qfalse;
-	}
-	*adr = endpoints[id - 1];
-	return qtrue;
+/* ---- binder service definitions (idt3_c_client_*) ----
+ * Synchronous Rust-to-C calls run under Com_CaptureError: retained
+ * Com_Error longjmps only through retained C to the C wrapper and
+ * returns code/message to Rust. No longjmp crosses Rust. */
+typedef struct { int result; uint64_t id; int kind; int port; const unsigned char *bytes; int len; const char *name; idt3_cl_endpoint_t *endpoint; int *args; int count; int query; unsigned char *buf; int cap; } capture_ctx_t;
+static int capture_send(void *ctxv){capture_ctx_t*c=ctxv;netadr_t adr;if(!endpoint_adr(c->id,&adr)){c->result=2;return 0;}NET_SendPacket(NS_CLIENT,c->len,c->bytes,adr);c->result=0;return 0;}
+int idt3_c_client_send(uint64_t id,const unsigned char*bytes,int len,int*err_code,unsigned char*err_msg,int err_cap){
+ capture_ctx_t c={0};c.id=id;c.bytes=bytes;c.len=len;
+ if(Com_CaptureError(capture_send,&c,err_code,(char*)err_msg,err_cap)<0)return 3; return c.result;
+}
+static int capture_send_dest(void *ctxv){capture_ctx_t*c=ctxv;netadr_t adr;memset(&adr,0,sizeof(adr));
+ switch(c->kind){case 0:adr.type=NA_BROADCAST;adr.port=BigShort((short)c->port);break;case 1:adr.type=NA_MULTICAST6;adr.port=BigShort((short)c->port);break;
+ case 2:if(!NET_StringToAdr(MASTER_SERVER_NAME,&adr,NA_UNSPEC)){c->result=3;return 0;}if(!adr.port)adr.port=BigShort(PORT_MASTER);break;
+ default:
+#ifdef AUTHORIZE_SERVER_NAME
+ if(!NET_StringToAdr(AUTHORIZE_SERVER_NAME,&adr,NA_UNSPEC)){c->result=3;return 0;}if(!adr.port)adr.port=BigShort(PORT_AUTHORIZE);
+#else
+ c->result=3;return 0;
+#endif
+ break;}
+ NET_SendPacket(NS_CLIENT,c->len,c->bytes,adr);c->result=0;return 0;}
+int idt3_c_client_send_dest(int kind,int port,const unsigned char*bytes,int len,int*err_code,unsigned char*err_msg,int err_cap){
+ capture_ctx_t c={0};c.kind=kind;c.port=port;c.bytes=bytes;c.len=len;
+ if(Com_CaptureError(capture_send_dest,&c,err_code,(char*)err_msg,err_cap)<0)return 3;return c.result;
+}
+static int capture_resolve(void *ctxv){capture_ctx_t*c=ctxv;char buf[256];netadr_t adr;int family=0,defport=PORT_SERVER;const char*name=c->name;
+ /* binder encodes family:defaultport:name */
+ {int f=0,d=0;const char*p=name;while(*p>='0'&&*p<='9'){f=f*10+(*p++-'0');}if(*p==':'){p++;while(*p>='0'&&*p<='9'){d=d*10+(*p++-'0');}if(*p==':'){family=f;defport=d;name=p+1;}}}
+ Q_strncpyz(buf,name,sizeof(buf));
+ if(!strcmp(buf,"localhost")||!strncmp(buf,"localhost:",10)){memset(&adr,0,sizeof(adr));adr.type=NA_LOOPBACK;adr.port=BigShort((short)defport);const char*colon=strchr(buf,':');if(colon&&colon[1])adr.port=BigShort((short)atoi(colon+1));}
+ else if(!NET_StringToAdr(buf,&adr,family==4?NA_IP:(family==6?NA_IP6:NA_UNSPEC))){c->result=1;return 0;}
+ if(!adr.port)adr.port=BigShort((short)defport);
+ fill_endpoint(adr,c->endpoint);c->result=0;return 0;}
+int idt3_c_client_resolve(const unsigned char*name,int len,idt3_cl_endpoint_t*out,int*err_code,unsigned char*err_msg,int err_cap){
+ char buf[512];int n=len<(int)sizeof(buf)-1?len:(int)sizeof(buf)-1;memcpy(buf,name,n);buf[n]=0;
+ capture_ctx_t c={0};c.name=buf;c.endpoint=out;
+ if(Com_CaptureError(capture_resolve,&c,err_code,(char*)err_msg,err_cap)<0)return 1;return c.result;
+}
+int idt3_c_client_now_ms(void){return Sys_Milliseconds();}
+static int capture_cvar(void *ctxv){capture_ctx_t*c=ctxv;const char*nbuf=c->name;unsigned char*buf=c->buf;int cap=c->cap;const char*value;
+ if(!strcmp(nbuf,"keycatcher")){c->result=snprintf((char*)buf,cap,"%d",Key_GetCatcher());return 0;}
+ if(!strcmp(nbuf,"ui_fullscreen")){c->result=snprintf((char*)buf,cap,"%d",ui_fullscreen_cache?1:0);return 0;}
+ if(!strcmp(nbuf,"vid_width")){c->result=snprintf((char*)buf,cap,"%d",cls.glconfig.vidWidth);return 0;}
+ if(!strcmp(nbuf,"vid_height")){c->result=snprintf((char*)buf,cap,"%d",cls.glconfig.vidHeight);return 0;}
+ if(!strcmp(nbuf,"cl_autoRecordStamp")){qtime_t now;Com_RealTime(&now);c->result=snprintf((char*)buf,cap,"%04d%02d%02d%02d%02d%02d",1900+now.tm_year,1+now.tm_mon,now.tm_mday,now.tm_hour,now.tm_min,now.tm_sec);return 0;}
+ if(!strcmp(nbuf,"__challenge")||!strcmp(nbuf,"__challenge_i")){int v=(int)((((unsigned)rand()<<16)^(unsigned)rand())^Com_Milliseconds());c->result=snprintf((char*)buf,cap,"%d",v);return 0;}
+ if(!strcmp(nbuf,"__cdkey")){value=cl_cdkey;}
+ else if(!strcmp(nbuf,"__cdkey_name")){value="q3key";}
+ else if(!strcmp(nbuf,"__authorize_name")){
+#ifdef AUTHORIZE_SERVER_NAME
+ value=AUTHORIZE_SERVER_NAME;
+#else
+ value="";
+#endif
+ } else if(!strcmp(nbuf,"__motd_name")){
+#ifdef UPDATE_SERVER_NAME
+ value=UPDATE_SERVER_NAME;
+#else
+ value="";
+#endif
+ } else if(!strcmp(nbuf,"__renderer")){value=cls.glconfig.renderer_string;}
+ else if(!strcmp(nbuf,"__memory_remaining")){c->result=snprintf((char*)buf,cap,"%d",Hunk_MemoryRemaining());return 0;}
+ else value=Cvar_VariableString(nbuf);
+ {int n=(int)strlen(value);if(n>cap)n=cap;memcpy(buf,value,n);c->result=n;}return 0;}
+int idt3_c_client_cvar(const unsigned char*name,int len,unsigned char*buf,int cap,int*err_code,unsigned char*err_msg,int err_cap){
+ char nbuf[128];int n=len<(int)sizeof(nbuf)-1?len:(int)sizeof(nbuf)-1;memcpy(nbuf,name,n);nbuf[n]=0;
+ capture_ctx_t c={0};c.name=nbuf;c.buf=buf;c.cap=cap;
+ if(Com_CaptureError(capture_cvar,&c,err_code,(char*)err_msg,err_cap)<0)return 0;return c.result;
+}
+static int capture_pak(void *ctxv){capture_ctx_t*c=ctxv;const char*text="";char tmp[8192];
+ switch(c->query){
+  case 1:text=FS_ReferencedPakNames();break;case 2:text=FS_ReferencedPakChecksums();break;case 3:text=FS_ReferencedPakPureChecksums();break;
+  case 4:FS_ComparePaks(tmp,sizeof(tmp),qfalse);text=tmp;break;
+  case 5:FS_ComparePaks(tmp,sizeof(tmp),qtrue);text=tmp;break;
+  case 6:text=(download_temp_path[0]&&!FS_CompareZipChecksum(download_temp_path))?"0":"1";break;
+  case 9:text=Cvar_InfoString(CVAR_USERINFO);break;
+  case 10:{int n=(int)sizeof(cls.glconfig);if(n>c->cap)n=c->cap;memcpy(c->buf,&cls.glconfig,n);c->result=n;return 0;}
+  case 11:text=BASEGAME;break;
+  case 12:snprintf(tmp,sizeof(tmp),"%d",NUM_ID_PAKS);text=tmp;break;
+  default:break;}
+ {int n=(int)strlen(text);if(n>c->cap)n=c->cap;memcpy(c->buf,text,n);c->result=n;}return 0;}
+int idt3_c_client_pak_text(int query,unsigned char*buf,int cap,int*err_code,unsigned char*err_msg,int err_cap){
+ capture_ctx_t c={0};c.query=query;c.buf=buf;c.cap=cap;
+ if(Com_CaptureError(capture_pak,&c,err_code,(char*)err_msg,err_cap)<0)return 0;return c.result;
+}
+static int capture_trap(void *ctxv){capture_ctx_t*c=ctxv;c->result=CL_CgameSystemCalls_C(c->args);return 0;}
+int idt3_c_client_cgame_service_trap(const int*args,int count,int*err_code,unsigned char*err_msg,int err_cap){
+ (void)count;capture_ctx_t c={0};c.args=(int*)args;
+ if(Com_CaptureError(capture_trap,&c,err_code,(char*)err_msg,err_cap)<0)return 0;return c.result;
+}
+int idt3_c_client_cgame_call(int export_,int a,int b,int cc){if(!cgvm)return 0;return VM_Call(cgvm,export_,a,b,cc);}
+int idt3_c_client_cgame_loaded(void){return cgvm!=NULL;}
+void idt3_c_client_cgame_data(unsigned char**base,unsigned int*mask){if(cgvm){*base=cgvm->dataBase;*mask=cgvm->dataMask;}else{*base=NULL;*mask=0;}}
+
+/* Retained service/screen/lifecycle codes. Performed by settle
+ * with no Rust frame live, except synchronous binder calls which
+ * run under Com_CaptureError above. Owners per code in seams.toml. */
+static int service_impl(int code,int a,int b,const unsigned char*text,int len){
+ char buf[8192];int n=len<(int)sizeof(buf)-1?len:(int)sizeof(buf)-1;if(n>0&&text)memcpy(buf,text,n);buf[n>0?n:0]=0;
+ switch(code){
+ case 1:case 2:case 3:case 4:case 5:break; /* init once by CL_Init_C */
+ case 6:CL_ShutdownCGame();break;case 7:CL_ShutdownUI();break;case 8:CL_ShutdownRef();break;
+ case 9:S_Shutdown();cls.soundStarted=qfalse;break;case 10:CL_ShutdownInput();break;case 11:Con_Shutdown();break;
+ case 12:S_DisableSounds();break;case 13:S_ClearSoundBuffer();break;case 14:CIN_CloseAllVideos();break;
+ case 15:CL_CloseAVI();break;case 16:break; /* voice cleanup 8.3 */
+ case 17:if(uivm)VM_Call(uivm,UI_SET_ACTIVE_MENU,UIMENU_NONE);break;
+ case 18:CL_FlushMemory_C();break;
+ case 19:case 20:case 21:case 22:case 23:break; /* requests */
+ case 24:{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_UPDATE_SCREEN,NULL,0,&ans);settle(&ans);break;}
+ case 40:S_Update();break;case 41:CIN_RunCinematic(-1);break;case 42:Con_RunConsole();break;
+ case 43:break; /* VoIP capture 8.3 */case 44:CL_TakeVideoFrame();break;
+ case 50:re.BeginFrame((stereoFrame_t)a);break;
+ case 51:return ui_fullscreen_cache?1:0;
+ case 52:if(cls.glconfig.vidWidth*480>cls.glconfig.vidHeight*640){re.SetColor(g_color_table[0]);re.DrawStretchPic(0,0,cls.glconfig.vidWidth,cls.glconfig.vidHeight,0,0,0,0,cls.whiteShader);re.SetColor(NULL);}break;
+ case 53:SCR_DrawCinematic_C();break;case 54:S_StopAllSounds();break;
+ case 55:if(uivm)VM_Call(uivm,UI_SET_ACTIVE_MENU,UIMENU_MAIN);break;
+ case 56:if(uivm)VM_Call(uivm,UI_REFRESH,cls.realtime);break;
+ case 57:if(uivm)VM_Call(uivm,UI_DRAW_CONNECT_SCREEN,a);break;
+ case 58:break;case 59:SCR_DrawDemoRecording_C();break;case 60:SCR_DrawVoipMeter_C();break;
+ case 61:Con_DrawConsole();break;case 62:SCR_DrawDebugGraph_C();break;case 63:re.EndFrame(NULL,NULL);break;
+ case 70:if(fx_file)FS_FCloseFile(fx_file);Q_strncpyz(fx_path,buf,sizeof(fx_path));fx_file=FS_FOpenFileWrite_HomeData(fx_path);return fx_file?0:-1;
+ case 71:if(!fx_file||strcmp(fx_path,buf)){if(fx_file)FS_FCloseFile(fx_file);Q_strncpyz(fx_path,buf,sizeof(fx_path));fx_file=FS_FOpenFileAppend_HomeData(fx_path);}return fx_file?0:-1;
+ case 72:if(fx_file&&len>0)FS_Write(text,len,fx_file);break;
+ case 73:Q_strncpyz(fx_from,buf,sizeof(fx_from));break;
+ case 74:if(fx_file&&!strcmp(fx_path,fx_from)){FS_FCloseFile(fx_file);fx_file=0;fx_path[0]=0;}FS_BaseDir_Rename_HomeData(fx_from,buf,qfalse);break;
+ case 75:if(fx_file){FS_FCloseFile(fx_file);fx_file=0;fx_path[0]=0;}break;
+ case 76:if(b)FS_ConditionalRestart(a,qfalse);else FS_Restart(a);break;
+ case 78:Q_strncpyz(clc.demoName,buf,sizeof(clc.demoName));clc.demorecording=qtrue;break;
+ case 79:clc.demorecording=qfalse;break;
+ case 82:memset(&cl.gameState,0,sizeof(cl.gameState));cl.gameState.dataCount=1;break;
+ case 81:{int l=(int)strlen(buf);if(a>=0&&a<MAX_CONFIGSTRINGS&&l+1+cl.gameState.dataCount<=MAX_GAMESTATE_CHARS){cl.gameState.stringOffsets[a]=cl.gameState.dataCount;memcpy(cl.gameState.stringData+cl.gameState.dataCount,buf,l+1);cl.gameState.dataCount+=l+1;}break;}
+ case 84:{const unsigned char*p=text;int i;if(len>=(int)sizeof(cl.snap.ps)){memcpy(&cl.snap.ps,p,sizeof(cl.snap.ps));p+=sizeof(cl.snap.ps);for(i=0;i<b;i++){memcpy(&cl.parseEntities[(a+i)&(MAX_PARSE_ENTITIES-1)],p,sizeof(entityState_t));p+=sizeof(entityState_t);}}break;}
+ case 83:cl.serverTime=b;if(clc.state==CA_PRIMED)clc.state=CA_ACTIVE;CL_CGameRendering_C((stereoFrame_t)a);break;
+ case 86:{serverInfo_t*server=NULL;if(a==0&&b>=0&&b<MAX_OTHER_SERVERS)server=&cls.localServers[b];else if(a==1&&b>=0&&b<MAX_GLOBAL_SERVERS)server=&cls.globalServers[b];else if(a==2&&b>=0&&b<MAX_OTHER_SERVERS)server=&cls.favoriteServers[b];
+  if(server){memset(server,0,sizeof(*server));NET_StringToAdr(Info_ValueForKey(buf,"addr"),&server->adr,NA_UNSPEC);Q_strncpyz(server->hostName,Info_ValueForKey(buf,"hostname"),sizeof(server->hostName));Q_strncpyz(server->mapName,Info_ValueForKey(buf,"mapname"),sizeof(server->mapName));Q_strncpyz(server->game,Info_ValueForKey(buf,"game"),sizeof(server->game));server->clients=atoi(Info_ValueForKey(buf,"clients"));server->maxClients=atoi(Info_ValueForKey(buf,"sv_maxclients"));server->ping=atoi(Info_ValueForKey(buf,"ping"));server->minPing=atoi(Info_ValueForKey(buf,"minping"));server->maxPing=atoi(Info_ValueForKey(buf,"maxping"));server->gameType=atoi(Info_ValueForKey(buf,"gametype"));server->netType=atoi(Info_ValueForKey(buf,"nettype"));server->punkbuster=atoi(Info_ValueForKey(buf,"punkbuster"));server->g_needpass=atoi(Info_ValueForKey(buf,"g_needpass"));server->g_humanplayers=atoi(Info_ValueForKey(buf,"g_humanplayers"));server->visible=atoi(Info_ValueForKey(buf,"visible"))?qtrue:qfalse;}break;}
+ case 88:cl.snap.snapFlags=a;CL_FirstSnapshot_C();break;
+ case 87:if(a)Com_DPrintf("%s",buf);else Com_Printf("%s",buf);break;
+ case 85:clc.serverMessageSequence=a;clc.lastExecutedServerCommand=b;break;
+ case 77:cl.oldFrameServerTime=0;clc.checksumFeed=a;clc.clientNum=b;CL_InitCGame();break;
+ case 90: /* DisconnectHead cl_main.c:1393 */
+  Cvar_Set("r_uiFullScreen","1");
+  if(clc.download){FS_FCloseFile(clc.download);clc.download=0;}
+  *clc.downloadTempName=*clc.downloadName=0;Cvar_Set("cl_downloadName","");
+  if(clc.demofile){FS_FCloseFile(clc.demofile);clc.demofile=0;}
+  break;
+ case 91:{ /* DisconnectTail */
+  FS_PureServerSetLoadedPaks("","");FS_PureServerSetReferencedPaks("","");
+  CL_ClearState();Com_Memset(&clc,0,sizeof(clc));clc.state=CA_DISCONNECTED;
+  Cvar_Set("sv_cheats","1");cl_connectedToPureServer=qfalse;
+  break;}
+ case 92:{ /* ShutdownTail cl_main.c:3783 */
+  const char*cmds[]={"cmd","configstrings","clientinfo","snd_restart","vid_restart","disconnect","record","demo","cinematic","stoprecord","connect","reconnect","localservers","globalservers","rcon","ping","serverstatus","showip","fs_openedList","fs_referencedList","model","video","stopvideo",NULL};
+  int i;for(i=0;cmds[i];i++)Cmd_RemoveCommand(cmds[i]);
+  Cvar_Set("cl_running","0");Com_Memset(&cls,0,sizeof(cls));Key_SetCatcher(0);break;}
+ case 93:{ /* VidRestartPrimitive cl_main.c:1958-2005, pre-legs/FS done */
+  if(com_sv_running&&com_sv_running->integer)Hunk_ClearToMark();else Hunk_Clear();
+  CL_ShutdownUI();CL_ShutdownCGame();CL_ShutdownRef();
+  {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_RELIABLE,(const unsigned char*)"vdr",3,&ans);settle(&ans);}
+  FS_ClearPakReferences(FS_UI_REF|FS_CGAME_REF);
+  cls.rendererStarted=qfalse;cls.uiStarted=qfalse;cls.cgameStarted=qfalse;cls.soundRegistered=qfalse;
+  Cvar_Set("cl_paused","0");CL_InitRef();CL_StartHunkUsers(qfalse);
+  if(clc.state>CA_CONNECTED&&clc.state!=CA_CINEMATIC){cls.cgameStarted=qtrue;CL_InitCGame();
+   {char msg[MAX_STRING_CHARS];Com_sprintf(msg,sizeof(msg),"cp %d %s",cl.serverId,FS_ReferencedPakPureChecksums());
+    idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_RELIABLE,(const unsigned char*)msg,(int)strlen(msg),&ans);settle(&ans);}}
+  break;}
+ case 94:S_Shutdown();cls.soundStarted=qfalse;break;
+ case 95:{char*p=strchr(buf,0x1f);if(p){*p=0;Cvar_Set(buf,p+1);}break;}
+ case 96:{char*parts[4];char*p=buf;int i;for(i=0;i<4;i++){parts[i]=p;p=strchr(p,0x1f);if(p)*p++=0;else p=buf+strlen(buf);}FS_PureServerSetLoadedPaks(parts[0],parts[1]);FS_PureServerSetReferencedPaks(parts[2],parts[3]);break;}
+ case 97:break; /* InitDownloads handled in settle resume */
+ case 98:Cvar_Set("nextdemo","");break;
+ case 99:Com_SetPendingError(a,buf);break;
+ default:break;
+ }
+ return 0;
+}
+typedef struct{int code,a,b;const unsigned char*text;int len;int result;} service_ctx_t;
+static int capture_service(void*ctxv){service_ctx_t*c=ctxv;c->result=service_impl(c->code,c->a,c->b,c->text,c->len);return 0;}
+int idt3_c_client_service(int code,int a,int b,const unsigned char*text,int len,int*err_code,unsigned char*err_msg,int err_cap){
+ service_ctx_t c={code,a,b,text,len,0};
+ if(Com_CaptureError(capture_service,&c,err_code,(char*)err_msg,err_cap)<0)return -1;return c.result;
 }
 
-static void fill_endpoint(netadr_t adr, idt3_cl_endpoint_t *out) {
-	memset(out, 0, sizeof(*out));
-	out->id = endpoint_id(adr);
-	out->port = BigShort(adr.port);
-	if (adr.type == NA_LOOPBACK) {
-		out->locality = 1;
-	} else if (Sys_IsLANAddress(adr)) {
-		out->locality = 2;
-	} else {
-		out->locality = 3;
-	}
-	if (adr.type == NA_IP) {
-		out->ip_kind = 4;
-		memcpy(out->ip, adr.ip, 4);
-	} else if (adr.type == NA_IP6) {
-		out->ip_kind = 6;
-		memcpy(out->ip, adr.ip6, 16);
-	}
-	Q_strncpyz((char *)out->display, NET_AdrToStringwPort(adr),
-		sizeof(out->display));
+/* ---- answer handling: ordered actions, mirror ---- */
+static void apply_mirror(const idt3_cl_mirror_t*m){
+ clc.state=(connstate_t)m->state;cls.realtime=m->realtime;cls.frametime=m->frametime;cls.realFrametime=m->real_frametime;cls.framecount=m->framecount;
+ clc.connectPacketCount=m->connect_packet_count;cl.serverTime=m->server_time;cl.snap.valid=m->snap_valid?qtrue:qfalse;cl.snap.snapFlags=m->snap_flags;
+ cl.snap.serverTime=m->snap_server_time;cl.snap.messageNum=m->snap_message_num;cl.snap.numEntities=m->snap_num_entities;cl.snap.parseEntitiesNum=m->snap_parse_entities_num;
+ clc.netchan.incomingSequence=m->incoming_seq;clc.serverCommandSequence=m->server_cmd_seq;clc.reliableSequence=m->reliable_seq;clc.reliableAcknowledge=m->reliable_ack;
+ clc.demoplaying=m->demo_playing?qtrue:qfalse;cls.numlocalservers=m->num_local;cls.numglobalservers=m->num_global;cls.numfavoriteservers=m->num_favorite;
+ Q_strncpyz(clc.servername,(const char*)m->server_name,sizeof(clc.servername));Q_strncpyz(clc.serverMessage,(const char*)m->server_message,sizeof(clc.serverMessage));
 }
-
-/* ---- binder service definitions (idt3_c_client_*) ---- */
-
-int idt3_c_client_send(uint64_t id, const unsigned char *bytes, int len) {
-	netadr_t adr;
-	if (!endpoint_adr(id, &adr)) {
-		return 2;
-	}
-	NET_SendPacket(NS_CLIENT, len, bytes, adr);
-	return 0;
-}
-
-int idt3_c_client_send_dest(int kind, int port,
-		const unsigned char *bytes, int len) {
-	netadr_t adr;
-	memset(&adr, 0, sizeof(adr));
-	switch (kind) {
-	case 0: /* broadcast */
-		adr.type = NA_BROADCAST;
-		adr.port = BigShort((short)port);
-		break;
-	case 1: /* multicast */
-		adr.type = NA_MULTICAST6;
-		adr.port = BigShort((short)port);
-		break;
-	case 2: /* master */
-		if (!NET_StringToAdr(MASTER_SERVER_NAME, &adr, NA_UNSPEC)) {
-			return 3;
-		}
-		if (!adr.port) {
-			adr.port = BigShort(PORT_MASTER);
-		}
-		break;
-	default: /* authorize */
-		if (!NET_StringToAdr(AUTHORIZE_SERVER_NAME, &adr, NA_UNSPEC)) {
-			return 3;
-		}
-		if (!adr.port) {
-			adr.port = BigShort(PORT_AUTHORIZE);
-		}
-		break;
-	}
-	NET_SendPacket(NS_CLIENT, len, bytes, adr);
-	return 0;
-}
-
-int idt3_c_client_resolve(const unsigned char *name, int len,
-		idt3_cl_endpoint_t *out) {
-	char buf[256];
-	netadr_t adr;
-	int n = len < (int)sizeof(buf) - 1 ? len : (int)sizeof(buf) - 1;
-	memcpy(buf, name, n);
-	buf[n] = 0;
-	if (!NET_StringToAdr(buf, &adr, NA_UNSPEC)) {
-		return 1;
-	}
-	if (!adr.port) {
-		adr.port = BigShort(PORT_SERVER);
-	}
-	fill_endpoint(adr, out);
-	return 0;
-}
-
-int idt3_c_client_now_ms(void) {
-	return Sys_Milliseconds();
-}
-
-int idt3_c_client_cvar(const unsigned char *name, int len,
-		unsigned char *buf, int cap) {
-	char nbuf[128];
-	const char *value;
-	int n = len < (int)sizeof(nbuf) - 1 ? len : (int)sizeof(nbuf) - 1;
-	memcpy(nbuf, name, n);
-	nbuf[n] = 0;
-	if (!strcmp(nbuf, "keycatcher")) {
-		return snprintf((char *)buf, cap, "%d", Key_GetCatcher());
-	}
-	if (!strcmp(nbuf, "ui_fullscreen")) {
-		return snprintf((char *)buf, cap, "%d",
-			(uivm && VM_Call(uivm, UI_IS_FULLSCREEN)) ? 1 : 0);
-	}
-	if (!strcmp(nbuf, "vid_width")) {
-		return snprintf((char *)buf, cap, "%d", cls.glconfig.vidWidth);
-	}
-	if (!strcmp(nbuf, "cl_autoRecordStamp")) {
-		qtime_t now;
-		Com_RealTime(&now);
-		return snprintf((char *)buf, cap, "%04d%02d%02d%02d%02d%02d",
-			1900 + now.tm_year, 1 + now.tm_mon, now.tm_mday,
-			now.tm_hour, now.tm_min, now.tm_sec);
-	}
-	if (!strcmp(nbuf, "vid_height")) {
-		return snprintf((char *)buf, cap, "%d", cls.glconfig.vidHeight);
-	}
-	value = Cvar_VariableString(nbuf);
-	n = (int)strlen(value);
-	if (n > cap) {
-		n = cap;
-	}
-	memcpy(buf, value, n);
-	return n;
-}
-
-int idt3_c_client_pak_text(int query, unsigned char *buf, int cap) {
-	const char *text = "";
-	switch (query) {
-	case 1: text = FS_ReferencedPakNames(); break;
-	case 2: text = FS_ReferencedPakChecksums(); break;
-	case 3: text = FS_ReferencedPakPureChecksums(); break;
-	case 9: text = Cvar_InfoString(CVAR_USERINFO); break;
-	case 10: {
-		int n = (int)sizeof(cls.glconfig);
-		if (n > cap) n = cap;
-		memcpy(buf, &cls.glconfig, n);
-		return n;
-	}
-	default: break;
-	}
-	{
-		int n = (int)strlen(text);
-		if (n > cap) {
-			n = cap;
-		}
-		memcpy(buf, text, n);
-		return n;
-	}
-}
-
-int idt3_c_client_cgame_service_trap(const int *args, int count) {
-	(void)count;
-	return CL_CgameSystemCalls_C((int *)args);
-}
-
-int idt3_c_client_cgame_call(int export_, int a, int b, int c) {
-	if (!cgvm) {
-		return 0;
-	}
-	return VM_Call(cgvm, export_, a, b, c);
-}
-
-int idt3_c_client_cgame_loaded(void) {
-	return cgvm != NULL;
-}
-
-void idt3_c_client_cgame_data(unsigned char **base, unsigned int *mask) {
-	if (cgvm) {
-		*base = cgvm->dataBase;
-		*mask = cgvm->dataMask;
-	} else {
-		*base = NULL;
-		*mask = 0;
-	}
-}
-
-/* Retained service/screen/lifecycle codes (binder client_host.rs).
- * Cannot raise: each is a retained draw/update/teardown call whose
- * raising paths (map load, restart, command) ride requests. */
-int idt3_c_client_service(int code, int a, int b,
-		const unsigned char *text, int len) {
-	char buf[1024];
-	int n = len < (int)sizeof(buf) - 1 ? len : (int)sizeof(buf) - 1;
-	if (n > 0 && text) {
-		memcpy(buf, text, n);
-	}
-	buf[n > 0 ? n : 0] = 0;
-	(void)b;
-	switch (code) {
-	/* lifecycle */
-	case 1: case 2: case 3: case 4: case 5:
-		/* init legs performed once by CL_Init_C in C order */
-		break;
-	case 6: CL_ShutdownCGame(); break;
-	case 7: CL_ShutdownUI(); break;
-	case 8: CL_ShutdownRef(); break;
-	case 9: S_Shutdown(); break;
-	case 10: CL_ShutdownInput(); break;
-	case 11: Con_Shutdown(); break;
-	case 12: S_DisableSounds(); break;
-	case 13: S_ClearSoundBuffer(); break;
-	case 14: CIN_CloseAllVideos(); break;
-	case 15: CL_CloseAVI(); break;
-	case 16: break; /* voice cleanup 8.3 */
-	case 17:
-		if (uivm) VM_Call(uivm, UI_SET_ACTIVE_MENU, UIMENU_NONE);
-		break;
-	case 18: CL_FlushMemory_C(); break;
-	case 19: case 20: case 21: case 22: case 23:
-		/* raising legs ride requests */
-		break;
-	case 24: SCR_UpdateScreen(); break;
-	/* frame tail */
-	case 40: S_Update(); break;
-	case 41: CIN_RunCinematic(-1); break;
-	case 42: Con_RunConsole(); break;
-	case 43: break; /* VoIP capture static in cl_main.c; 8.3 */
-	case 44: CL_TakeVideoFrame(); break;
-	/* screen */
-	case 50: re.BeginFrame((stereoFrame_t)a); break;
-	case 51:
-		return (uivm && VM_Call(uivm, UI_IS_FULLSCREEN)) ? 1 : 0;
-	case 52:
-		if (cls.glconfig.vidWidth * 480 > cls.glconfig.vidHeight * 640) {
-			re.SetColor(g_color_table[0]);
-			re.DrawStretchPic(0, 0, cls.glconfig.vidWidth,
-				cls.glconfig.vidHeight, 0, 0, 0, 0, cls.whiteShader);
-			re.SetColor(NULL);
-		}
-		break;
-	case 53: SCR_DrawCinematic_C(); break;
-	case 54: S_StopAllSounds(); break;
-	case 55:
-		if (uivm) VM_Call(uivm, UI_SET_ACTIVE_MENU, UIMENU_MAIN);
-		break;
-	case 56:
-		if (uivm) VM_Call(uivm, UI_REFRESH, cls.realtime);
-		break;
-	case 57:
-		if (uivm) VM_Call(uivm, UI_DRAW_CONNECT_SCREEN, a);
-		break;
-	case 58: break; /* cgame draw performed by host guest call */
-	case 59: SCR_DrawDemoRecording_C(); break;
-	case 60: SCR_DrawVoipMeter_C(); break;
-	case 61: Con_DrawConsole(); break;
-	case 62: SCR_DrawDebugGraph_C(); break;
-	case 63: re.EndFrame(NULL, NULL); break;
-	/* file effects (downloads/demo) */
-	case 70: /* create/truncate */
-		if (fx_file) FS_FCloseFile(fx_file);
-		Q_strncpyz(fx_path, buf, sizeof(fx_path));
-		fx_file = FS_FOpenFileWrite_HomeData(fx_path);
-		break;
-	case 71: /* append: path in buf, bytes follow as code 72 */
-		if (!fx_file || strcmp(fx_path, buf)) {
-			if (fx_file) FS_FCloseFile(fx_file);
-			Q_strncpyz(fx_path, buf, sizeof(fx_path));
-			fx_file = FS_FOpenFileAppend_HomeData(fx_path);
-		}
-		break;
-	case 72: /* append bytes: text/len untruncated */
-		if (fx_file && len > 0) FS_Write(text, len, fx_file);
-		break;
-	case 73: /* rename from */
-		Q_strncpyz(fx_from, buf, sizeof(fx_from));
-		break;
-	case 74: /* rename to */
-		if (fx_file && !strcmp(fx_path, fx_from)) {
-			FS_FCloseFile(fx_file);
-			fx_file = 0;
-			fx_path[0] = 0;
-		}
-		FS_BaseDir_Rename_HomeData(fx_from, buf, qfalse);
-		break;
-	case 75: /* close */
-		if (fx_file) {
-			FS_FCloseFile(fx_file);
-			fx_file = 0;
-			fx_path[0] = 0;
-		}
-		break;
-	case 76: /* restart filesystem */
-		if (b) {
-			FS_ConditionalRestart(a, qfalse);
-		} else {
-			FS_Restart(a);
-		}
-		break;
-	case 78: /* auto-record start: domain recorder writes demo
-	 * bytes through file effects; name recorded for the draw */
-		Q_strncpyz(clc.demoName, buf, sizeof(clc.demoName));
-		clc.demorecording = qtrue;
-		break;
-	case 79:
-		clc.demorecording = qfalse;
-		break;
-	case 82: /* reset retained gamestate mirror */
-		memset(&cl.gameState, 0, sizeof(cl.gameState));
-		cl.gameState.dataCount = 1;
-		break;
-	case 81: { /* configstring mirror: index in a, value in buf */
-		int len = (int)strlen(buf);
-		if (a >= 0 && a < MAX_CONFIGSTRINGS &&
-		    len + 1 + cl.gameState.dataCount <= MAX_GAMESTATE_CHARS) {
-			cl.gameState.stringOffsets[a] = cl.gameState.dataCount;
-			memcpy(cl.gameState.stringData + cl.gameState.dataCount,
-				buf, len + 1);
-			cl.gameState.dataCount += len + 1;
-		}
-		break;
-	}
-	case 84: { /* snapshot payload: ps words then entity words;
-		      a=parseEntitiesNum b=numEntities */
-		const unsigned char *p = text;
-		int i;
-		if (len >= (int)sizeof(cl.snap.ps)) {
-			memcpy(&cl.snap.ps, p, sizeof(cl.snap.ps));
-			p += sizeof(cl.snap.ps);
-			for (i = 0; i < b; i++) {
-				memcpy(&cl.parseEntities[(a + i) & (MAX_PARSE_ENTITIES - 1)],
-				       p, sizeof(entityState_t));
-				p += sizeof(entityState_t);
-			}
-		}
-		break;
-	}
-	case 83: /* cgame draw: stereo in a, serverTime in b */
-		cl.serverTime = b;
-		if (clc.state == CA_PRIMED)
-			clc.state = CA_ACTIVE;
-		CL_CGameRendering_C((stereoFrame_t)a);
-		break;
-	case 86: { /* browser entry mirror: a=list b=index info in buf */
-		serverInfo_t *server = NULL;
-		if (a == 0 && b >= 0 && b < MAX_OTHER_SERVERS)
-			server = &cls.localServers[b];
-		else if (a == 1 && b >= 0 && b < MAX_GLOBAL_SERVERS)
-			server = &cls.globalServers[b];
-		else if (a == 2 && b >= 0 && b < MAX_OTHER_SERVERS)
-			server = &cls.favoriteServers[b];
-		if (server) {
-			memset(server, 0, sizeof(*server));
-			NET_StringToAdr(Info_ValueForKey(buf, "addr"), &server->adr, NA_IP);
-			Q_strncpyz(server->hostName, Info_ValueForKey(buf, "hostname"), sizeof(server->hostName));
-			Q_strncpyz(server->mapName, Info_ValueForKey(buf, "mapname"), sizeof(server->mapName));
-			Q_strncpyz(server->game, Info_ValueForKey(buf, "game"), sizeof(server->game));
-			server->clients = atoi(Info_ValueForKey(buf, "clients"));
-			server->maxClients = atoi(Info_ValueForKey(buf, "sv_maxclients"));
-			server->ping = atoi(Info_ValueForKey(buf, "ping"));
-			server->minPing = atoi(Info_ValueForKey(buf, "minping"));
-			server->maxPing = atoi(Info_ValueForKey(buf, "maxping"));
-			server->gameType = atoi(Info_ValueForKey(buf, "gametype"));
-			server->netType = atoi(Info_ValueForKey(buf, "nettype"));
-			server->punkbuster = atoi(Info_ValueForKey(buf, "punkbuster"));
-			server->g_needpass = atoi(Info_ValueForKey(buf, "g_needpass"));
-			server->g_humanplayers = atoi(Info_ValueForKey(buf, "g_humanplayers"));
-			server->visible = qtrue;
-		}
-		break;
-	}
-	case 88: /* retained first-snapshot leg: a=snapFlags */
-		cl.snap.snapFlags = a;
-		CL_FirstSnapshot_C();
-		break;
-	case 87: /* console print: a=developer, text in buf */
-		if (a)
-			Com_DPrintf("%s", buf);
-		else
-			Com_Printf("%s", buf);
-		break;
-	case 85: /* CG_INIT sequence args */
-		clc.serverMessageSequence = a;
-		clc.lastExecutedServerCommand = b;
-		break;
-	case 77: /* load level: cgame init retained */
-		cl.oldFrameServerTime = 0;
-		clc.checksumFeed = a;
-		clc.clientNum = b;
-		CL_InitCGame();
-		break;
-	default:
-		break;
-	}
-	return 0;
-}
-
-/* ---- answer handling: lines, mirror, requests ---- */
-
-static void apply_mirror(const idt3_cl_mirror_t *m) {
-	clc.state = (connstate_t)m->state;
-	cls.realtime = m->realtime;
-	cls.frametime = m->frametime;
-	cls.realFrametime = m->real_frametime;
-	cls.framecount = m->framecount;
-	clc.connectPacketCount = m->connect_packet_count;
-	cl.serverTime = m->server_time;
-	cl.snap.valid = m->snap_valid ? qtrue : qfalse;
-	cl.snap.snapFlags = m->snap_flags;
-	cl.snap.serverTime = m->snap_server_time;
-	cl.snap.messageNum = m->snap_message_num;
-	cl.snap.numEntities = m->snap_num_entities;
-	cl.snap.parseEntitiesNum = m->snap_parse_entities_num;
-	clc.netchan.incomingSequence = m->incoming_seq;
-	clc.serverCommandSequence = m->server_cmd_seq;
-	clc.reliableSequence = m->reliable_seq;
-	clc.reliableAcknowledge = m->reliable_ack;
-	clc.demoplaying = m->demo_playing ? qtrue : qfalse;
-	/* cls.uiStarted stays C-authoritative: CL_StartHunkUsers
-	 * gates CL_InitUI on it. */
-	cls.numlocalservers = m->num_local;
-	cls.numglobalservers = m->num_global;
-	cls.numfavoriteservers = m->num_favorite;
-	Q_strncpyz(clc.servername, (const char *)m->server_name,
-		sizeof(clc.servername));
-	Q_strncpyz(clc.serverMessage, (const char *)m->server_message,
-		sizeof(clc.serverMessage));
-	if (m->key_catcher != Key_GetCatcher()) {
-		/* catcher stays C-authoritative for UI/console; Rust
-		 * records it from key events */
-	}
-}
-
-static void settle(idt3_cl_answer_t *answer) {
-	int i;
-	for (i = 0; i < answer->line_count; i++) {
-		const idt3_cl_line_t *line = &answer->lines[i];
-		int len = line->end - line->start;
-		char buf[4096];
-		if (len > (int)sizeof(buf) - 1) {
-			len = (int)sizeof(buf) - 1;
-		}
-		memcpy(buf, answer->arena + line->start, len);
-		buf[len] = 0;
-		if (line->developer) {
-			Com_DPrintf("%s", buf);
-		} else {
-			Com_Printf("%s", buf);
-		}
-	}
-	apply_mirror(&answer->mirror);
-	{
-	int guard = 0;
-	while (answer->step == 1 && guard++ < 64) {
-		int request = answer->request;
-		char text[1024];
-		Q_strncpyz(text, answer->text ? answer->text : "", sizeof(text));
-		switch (request) {
-		case IDT3_CL_REQ_LOAD_MAP:
-			/* Domain map_loading already ran; retained
-			   CL_MapLoading_C would duplicate the C
-			   connect flow (cl_main.c:1286). */
-			break;
-		case IDT3_CL_REQ_DROP_MENU:
-			CL_Disconnect_C(qtrue);
-			break;
-		case IDT3_CL_REQ_RESTART_RENDERER:
-			CL_Vid_Restart_f_C();
-			break;
-		case IDT3_CL_REQ_RESTART_SOUND:
-			CL_Snd_Restart_f_C();
-			break;
-		case IDT3_CL_REQ_RUN_COMMAND:
-			Cbuf_AddText(text);
-			Cbuf_AddText("\n");
-			break;
-		case IDT3_CL_REQ_LOCAL_SERVER_START: {
-			char cmd[1024];
-			Com_sprintf(cmd, sizeof(cmd), "map %s\n", text);
-			Cbuf_AddText(cmd);
-			break;
-		}
-		case IDT3_CL_REQ_LOCAL_SERVER_STOP:
-			Cbuf_AddText("killserver\n");
-			break;
-		default:
-			break;
-		}
-		idt3_rs_client_request_resume(ENGINE, 0, 0, NULL, 0, answer);
-		for (i = 0; i < answer->line_count; i++) {
-			const idt3_cl_line_t *line = &answer->lines[i];
-			int len = line->end - line->start;
-			char buf[4096];
-			if (len > (int)sizeof(buf) - 1) {
-				len = (int)sizeof(buf) - 1;
-			}
-			memcpy(buf, answer->arena + line->start, len);
-			buf[len] = 0;
-			Com_Printf("%s", buf);
-		}
-		apply_mirror(&answer->mirror);
-	}
-	if (answer->step == 1) {
-		Com_Printf("cl_rust: request loop guard tripped\n");
-	}
-	}
+static void settle(idt3_cl_answer_t*answer){
+ /* Copy actions/arena: resume entries overwrite binder storage. */
+ int count=answer->action_count;idt3_cl_action_t*actions=NULL;unsigned char*arena=NULL;int arena_len=0,i;
+ idt3_cl_mirror_t mirror=answer->mirror;
+ if(count>0){actions=malloc(sizeof(*actions)*count);memcpy(actions,answer->actions,sizeof(*actions)*count);
+  for(i=0;i<count;i++)if(actions[i].end>arena_len)arena_len=actions[i].end;
+  arena=malloc(arena_len>0?arena_len:1);if(arena_len>0)memcpy(arena,answer->arena,arena_len);}
+ apply_mirror(&mirror);
+ for(i=0;i<count;i++){
+  idt3_cl_action_t*act=&actions[i];const unsigned char*text=arena+act->start;int len=act->end-act->start;char buf[8192];int n=len<(int)sizeof(buf)-1?len:(int)sizeof(buf)-1;memcpy(buf,text,n);buf[n]=0;
+  switch(act->kind){
+  case IDT3_ACT_CONSOLE:if(act->a)Com_DPrintf("%s",buf);else Com_Printf("%s",buf);break;
+  case IDT3_ACT_SERVICE:{
+    int rc=service_impl(act->a,act->b,act->c,text,len);
+    if(act->a==97){idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,14,0,NULL,0,&ans);settle(&ans);}
+    else if(rc<0&&(act->a==70||act->a==71)){
+      /* File create failure feedback: download temp vs demo. */
+      idt3_cl_answer_t ans;
+      if(strstr(buf,".tmp")||strstr(buf,"download")){Q_strncpyz(download_temp_path,buf,sizeof(download_temp_path));idt3_rs_client_request_resume(ENGINE,16,0,(const unsigned char*)buf,(int)strlen(buf),&ans);}
+      else idt3_rs_client_request_resume(ENGINE,17,0,(const unsigned char*)buf,(int)strlen(buf),&ans);
+      settle(&ans);
+      /* Skip append/close actions for failed path: mark by clearing fx */
+      fx_path[0]=0;
+    }
+    break;}
+  case IDT3_ACT_LOAD_LEVEL:{
+    cl.oldFrameServerTime=0;clc.checksumFeed=act->a;clc.clientNum=act->b;CL_InitCGame();
+    {idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,13,0,NULL,0,&ans);settle(&ans);}
+    break;}
+  case IDT3_ACT_REQUEST:{
+    switch(act->a){
+    case IDT3_CL_REQ_LOAD_MAP:break;
+    case IDT3_CL_REQ_DROP_MENU:{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_DISCONNECT,(const unsigned char*)"1",1,&ans);settle(&ans);break;}
+    case IDT3_CL_REQ_RESTART_RENDERER:{int restarted=FS_ConditionalRestart(clc.checksumFeed,qtrue);idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,15,restarted?1:0,NULL,0,&ans);settle(&ans);break;}
+    case IDT3_CL_REQ_RESTART_SOUND:service_impl(94,0,0,NULL,0);{int restarted=FS_ConditionalRestart(clc.checksumFeed,qtrue);idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,15,restarted?1:0,NULL,0,&ans);settle(&ans);}break;
+    case IDT3_CL_REQ_RUN_COMMAND:Cbuf_AddText(buf);Cbuf_AddText("\n");if(act->b)Cbuf_Execute();break;
+    case IDT3_CL_REQ_LOCAL_SERVER_START:{char cmd[1024];Com_sprintf(cmd,sizeof(cmd),"map %s\n",buf);Cbuf_AddText(cmd);break;}
+    case IDT3_CL_REQ_LOCAL_SERVER_STOP:Cbuf_AddText("killserver\n");break;
+    default:break;}
+    break;}
+  case IDT3_ACT_ERROR:Com_Error(act->a,"%s",buf);break;
+  case IDT3_ACT_SEND:{uint64_t id;memcpy(&id,text,8);netadr_t adr;if(endpoint_adr(id,&adr))NET_SendPacket(NS_CLIENT,len-8,text+8,adr);break;}
+  case IDT3_ACT_SEND_DEST:{int err=0;char em[512];idt3_c_client_send_dest(act->a,act->b,text,len,&err,(unsigned char*)em,sizeof(em));if(err)Com_Error(err,"%s",em);break;}
+  case IDT3_ACT_DRAW_CGAME:cl.serverTime=act->b;if(clc.state==CA_PRIMED)clc.state=CA_ACTIVE;CL_CGameRendering_C((stereoFrame_t)act->a);break;
+  default:break;
+  }
+  Com_RaisePendingError();
+ }
+ if(actions)free(actions);if(arena)free(arena);
+ apply_mirror(&mirror);
+ Com_RaisePendingError();
+ /* Refresh UI fullscreen cache outside Rust entries. */
+ ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
 }
 
 /* ---- CL_* entry points (Rust authoritative) ---- */
-
-static void cmd_connect(void) {
-	idt3_cl_answer_t answer;
-	const char *arg = Cmd_Argv(1);
-	idt3_rs_client_command(ENGINE, IDT3_CMD_CONNECT,
-		(const unsigned char *)arg, (int)strlen(arg), &answer);
-	settle(&answer);
+static void join_argv(char*buf,int cap){int i;buf[0]=0;for(i=0;i<Cmd_Argc();i++){if(i)Q_strcat(buf,cap,"\x1f");Q_strcat(buf,cap,Cmd_Argv(i));}}
+static void cmd_argv(int kind){char buf[4096];idt3_cl_answer_t ans;join_argv(buf,sizeof(buf));idt3_rs_client_command(ENGINE,kind,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
+static void cmd_connect(void){
+ /* C connect legs retained: local server kill/GUID/noGameRestart
+  * (cl_main.c:1709-1800); session/resolve/challenge Rust. */
+ const char*server=Cmd_Argc()==3?Cmd_Argv(2):Cmd_Argv(1);
+ if(server&&(!strcmp(server,"localhost")||!strncmp(server,"localhost:",10))){
+   if(Cvar_VariableIntegerValue("sv_running")){Cvar_Set("sv_killserver","1");SV_Frame(0);}
+ }
+ no_game_restart_shim=qtrue;Con_Close();
+ cmd_argv(IDT3_CMD_CONNECT);
+ Cvar_Set("cl_currentServerAddress",server?server:"");
 }
-static void cmd_disconnect(void) {
-	idt3_cl_answer_t answer;
-	idt3_rs_client_command(ENGINE, IDT3_CMD_DISCONNECT, NULL, 0, &answer);
-	settle(&answer);
-}
-static void cmd_reconnect(void) {
-	idt3_cl_answer_t answer;
-	idt3_rs_client_command(ENGINE, IDT3_CMD_RECONNECT, NULL, 0, &answer);
-	settle(&answer);
-}
-static void cmd_localservers(void) {
-	idt3_cl_answer_t answer;
-	idt3_rs_client_command(ENGINE, IDT3_CMD_LOCALSERVERS, NULL, 0, &answer);
-	settle(&answer);
-}
-static void cmd_globalservers(void) {
-	idt3_cl_answer_t answer;
-	idt3_rs_client_command(ENGINE, IDT3_CMD_GLOBALSERVERS, NULL, 0, &answer);
-	settle(&answer);
-}
-static void cmd_rcon(void) {
-	idt3_cl_answer_t answer;
-	char buf[1024];
-	Q_strncpyz(buf, Cmd_Args(), sizeof(buf));
-	idt3_rs_client_command(ENGINE, IDT3_CMD_RCON,
-		(const unsigned char *)buf, (int)strlen(buf), &answer);
-	settle(&answer);
-}
-static void cmd_record(void) {
-	idt3_cl_answer_t answer;
-	const char *arg = Cmd_Argv(1);
-	idt3_rs_client_command(ENGINE, IDT3_CMD_RECORD,
-		(const unsigned char *)arg, (int)strlen(arg), &answer);
-	settle(&answer);
-}
-static void cmd_stoprecord(void) {
-	idt3_cl_answer_t answer;
-	idt3_rs_client_command(ENGINE, IDT3_CMD_STOPRECORD, NULL, 0, &answer);
-	settle(&answer);
-}
+static void cmd_disconnect(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_DISCONNECT,(const unsigned char*)"1",1,&ans);settle(&ans);}
+static void cmd_reconnect(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_RECONNECT,NULL,0,&ans);settle(&ans);}
+static void cmd_localservers(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_LOCALSERVERS,NULL,0,&ans);settle(&ans);}
+static void cmd_globalservers(void){cmd_argv(IDT3_CMD_GLOBALSERVERS);}
+static void cmd_rcon(void){const char*cmd=Cmd_Cmd();const char*text=cmd;idt3_cl_answer_t ans;if(!strncmp(cmd,"rcon ",5))text=cmd+5;idt3_rs_client_command(ENGINE,IDT3_CMD_RCON,(const unsigned char*)text,(int)strlen(text),&ans);settle(&ans);}
+static void cmd_record(void){const char*arg=Cmd_Argv(1);idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_RECORD,(const unsigned char*)arg,(int)strlen(arg),&ans);settle(&ans);}
+static void cmd_stoprecord(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_STOPRECORD,NULL,0,&ans);settle(&ans);}
+static void cmd_ping(void){cmd_argv(IDT3_CMD_PING);}
+static void cmd_serverstatus(void){cmd_argv(IDT3_CMD_SERVERSTATUS);}
 void CL_ReadDemoMessage(void);
-static void cmd_demo(void) {
-	/* Host demo file walk (CL_WalkDemoExt, cl_main.c:995-1052):
-	 * current protocol, then demo_protocols {67, 66}. Retained
-	 * CL_PlayDemo_f_C cannot be used: its internal calls rename
-	 * to *_C, bypassing the Rust feed. Records feed the Rust
-	 * host through CL_ReadDemoMessage below. */
-	idt3_cl_answer_t answer;
-	const char *arg = Cmd_Argv(1);
-	char name[MAX_OSPATH];
-	static const int protocols[] = {71, 67, 66, 0};
-	int i, protocol = -1;
-	if (Cmd_Argc() != 2) {
-		Com_Printf("demo <demoname>\n");
-		return;
-	}
-	Cvar_Set("sv_killserver", "2");
-	cmd_disconnect();
-	for (i = 0; protocols[i]; i++) {
-		Com_sprintf(name, sizeof(name), "demos/%s.dm_%d", arg, protocols[i]);
-		FS_FOpenFileRead(name, &clc.demofile, qtrue);
-		if (clc.demofile) {
-			Com_Printf("Demo file: %s\n", name);
-			protocol = protocols[i];
-			break;
-		}
-		Com_Printf("Not found: %s\n", name);
-	}
-	if (!clc.demofile) {
-		Com_Error(ERR_DROP, "couldn't open %s", name);
-		return;
-	}
-	(void)protocol;
-	Q_strncpyz(clc.demoName, arg, sizeof(clc.demoName));
-	Con_Close();
-	clc.state = CA_CONNECTED;
-	clc.demoplaying = qtrue;
-	Q_strncpyz(clc.servername, arg, sizeof(clc.servername));
-	while (clc.state >= CA_CONNECTED && clc.state < CA_PRIMED) {
-		CL_ReadDemoMessage();
-	}
-	clc.firstDemoFrameSkipped = qfalse;
-	idt3_rs_client_command(ENGINE, IDT3_CMD_DEMO,
-		(const unsigned char *)arg, (int)strlen(arg), &answer);
-	settle(&answer);
+static void cmd_demo(void){
+ idt3_cl_answer_t ans;const char*arg=Cmd_Argv(1);char name[MAX_OSPATH];int protocols[8];int np=0,i,protocol=-1;
+ int legacy=Cvar_VariableIntegerValue("com_legacyprotocol");int current=Cvar_VariableIntegerValue("com_protocol");
+ if(Cmd_Argc()!=2){Com_Printf("demo <demoname>\n");return;}
+ if(legacy>0)protocols[np++]=legacy;
+ if(current&&current!=legacy)protocols[np++]=current;
+ for(i=0;demo_protocols[i];i++){int j,seen=0;for(j=0;j<np;j++)if(protocols[j]==demo_protocols[i])seen=1;if(!seen)protocols[np++]=demo_protocols[i];}
+ protocols[np]=0;
+ Cvar_Set("sv_killserver","2");cmd_disconnect();
+ for(i=0;protocols[i];i++){Com_sprintf(name,sizeof(name),"demos/%s.dm_%d",arg,protocols[i]);FS_FOpenFileRead(name,&clc.demofile,qtrue);
+  if(clc.demofile){Com_Printf("Demo file: %s\n",name);protocol=protocols[i];break;}Com_Printf("Not found: %s\n",name);}
+ if(!clc.demofile){Com_Error(ERR_DROP,"couldn't open %s",name);return;}
+ Q_strncpyz(clc.demoName,arg,sizeof(clc.demoName));Con_Close();clc.state=CA_CONNECTED;clc.demoplaying=qtrue;Q_strncpyz(clc.servername,arg,sizeof(clc.servername));
+ while(clc.state>=CA_CONNECTED&&clc.state<CA_PRIMED&&clc.demofile)CL_ReadDemoMessage();
+ clc.firstDemoFrameSkipped=qfalse;
+ {char buf[1024];Com_sprintf(buf,sizeof(buf),"%s\x1f%d",arg,protocol);idt3_rs_client_command(ENGINE,IDT3_CMD_DEMO,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
 }
-static void cmd_input(void) {
-	idt3_cl_answer_t answer;
-	const char *name = Cmd_Argv(0);
-	idt3_rs_client_command(ENGINE, 14,
-		(const unsigned char *)name, (int)strlen(name), &answer);
-	settle(&answer);
+static void cmd_input(void){char buf[512];idt3_cl_answer_t ans;Com_sprintf(buf,sizeof(buf),"%s\x1f%s\x1f%s",Cmd_Argv(0),Cmd_Argc()>1?Cmd_Argv(1):"",Cmd_Argc()>2?Cmd_Argv(2):"");idt3_rs_client_command(ENGINE,IDT3_CMD_INPUT,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
+static void cmd_vid_restart(void){
+ idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_VID_RESTART,NULL,0,&ans);settle(&ans);
+ {int restarted=FS_ConditionalRestart(clc.checksumFeed,qtrue);idt3_rs_client_request_resume(ENGINE,15,restarted?1:0,NULL,0,&ans);settle(&ans);}
 }
-static void cmd_vid_restart(void) {
-	idt3_cl_answer_t answer;
-	idt3_rs_client_command(ENGINE, IDT3_CMD_VID_RESTART, NULL, 0, &answer);
-	settle(&answer);
+static void cmd_snd_restart(void){
+ idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_SND_RESTART,NULL,0,&ans);settle(&ans);
+ {int restarted=FS_ConditionalRestart(clc.checksumFeed,qtrue);idt3_rs_client_request_resume(ENGINE,15,restarted?1:0,NULL,0,&ans);settle(&ans);}
 }
-static void cmd_snd_restart(void) {
-	idt3_cl_answer_t answer;
-	idt3_rs_client_command(ENGINE, IDT3_CMD_SND_RESTART, NULL, 0, &answer);
-	settle(&answer);
+static void replace_command(const char*name,xcommand_t fn){
+ completionFunc_t complete=idt3_rs_cmd_completion(ENGINE,name);
+ Cmd_RemoveCommand(name);Cmd_AddCommand(name,fn);
+ if(complete)idt3_rs_cmd_set_completion(ENGINE,name,complete);
 }
-
-void CL_Init(void) {
-	idt3_cl_answer_t answer;
-	/* Dedicated has no local client; retained init only, Rust
-	 * client host never starts (CL_Frame falls back). */
-	if (com_dedicated && com_dedicated->integer) {
-		CL_Init_C();
-		return;
-	}
-	/* Register Rust-owned commands first; CL_Init_C registrations
-	 * of the same names then no-op (Cmd_AddCommand keeps first). */
-	Cmd_AddCommand("connect", cmd_connect);
-	Cmd_AddCommand("disconnect", cmd_disconnect);
-	Cmd_AddCommand("reconnect", cmd_reconnect);
-	Cmd_AddCommand("localservers", cmd_localservers);
-	Cmd_AddCommand("globalservers", cmd_globalservers);
-	Cmd_AddCommand("rcon", cmd_rcon);
-	Cmd_AddCommand("record", cmd_record);
-	Cmd_AddCommand("stoprecord", cmd_stoprecord);
-	Cmd_AddCommand("demo", cmd_demo);
-	Cmd_AddCommand("vid_restart", cmd_vid_restart);
-	Cmd_AddCommand("snd_restart", cmd_snd_restart);
-	Cmd_AddCommand("centerview", cmd_input);
-	Cmd_AddCommand("+moveup", cmd_input);
-	Cmd_AddCommand("-moveup", cmd_input);
-	Cmd_AddCommand("+movedown", cmd_input);
-	Cmd_AddCommand("-movedown", cmd_input);
-	Cmd_AddCommand("+left", cmd_input);
-	Cmd_AddCommand("-left", cmd_input);
-	Cmd_AddCommand("+right", cmd_input);
-	Cmd_AddCommand("-right", cmd_input);
-	Cmd_AddCommand("+forward", cmd_input);
-	Cmd_AddCommand("-forward", cmd_input);
-	Cmd_AddCommand("+back", cmd_input);
-	Cmd_AddCommand("-back", cmd_input);
-	Cmd_AddCommand("+lookup", cmd_input);
-	Cmd_AddCommand("-lookup", cmd_input);
-	Cmd_AddCommand("+lookdown", cmd_input);
-	Cmd_AddCommand("-lookdown", cmd_input);
-	Cmd_AddCommand("+strafe", cmd_input);
-	Cmd_AddCommand("-strafe", cmd_input);
-	Cmd_AddCommand("+moveleft", cmd_input);
-	Cmd_AddCommand("-moveleft", cmd_input);
-	Cmd_AddCommand("+moveright", cmd_input);
-	Cmd_AddCommand("-moveright", cmd_input);
-	Cmd_AddCommand("+speed", cmd_input);
-	Cmd_AddCommand("-speed", cmd_input);
-	Cmd_AddCommand("+attack", cmd_input);
-	Cmd_AddCommand("-attack", cmd_input);
-	Cmd_AddCommand("+button0", cmd_input);
-	Cmd_AddCommand("-button0", cmd_input);
-	Cmd_AddCommand("+button1", cmd_input);
-	Cmd_AddCommand("-button1", cmd_input);
-	Cmd_AddCommand("+button2", cmd_input);
-	Cmd_AddCommand("-button2", cmd_input);
-	Cmd_AddCommand("+button3", cmd_input);
-	Cmd_AddCommand("-button3", cmd_input);
-	Cmd_AddCommand("+button4", cmd_input);
-	Cmd_AddCommand("-button4", cmd_input);
-	Cmd_AddCommand("+button5", cmd_input);
-	Cmd_AddCommand("-button5", cmd_input);
-	Cmd_AddCommand("+button6", cmd_input);
-	Cmd_AddCommand("-button6", cmd_input);
-	Cmd_AddCommand("+button7", cmd_input);
-	Cmd_AddCommand("-button7", cmd_input);
-	Cmd_AddCommand("+button8", cmd_input);
-	Cmd_AddCommand("-button8", cmd_input);
-	Cmd_AddCommand("+button9", cmd_input);
-	Cmd_AddCommand("-button9", cmd_input);
-	Cmd_AddCommand("+button10", cmd_input);
-	Cmd_AddCommand("-button10", cmd_input);
-	Cmd_AddCommand("+button11", cmd_input);
-	Cmd_AddCommand("-button11", cmd_input);
-	Cmd_AddCommand("+button12", cmd_input);
-	Cmd_AddCommand("-button12", cmd_input);
-	Cmd_AddCommand("+button13", cmd_input);
-	Cmd_AddCommand("-button13", cmd_input);
-	Cmd_AddCommand("+button14", cmd_input);
-	Cmd_AddCommand("-button14", cmd_input);
-	Cmd_AddCommand("+mlook", cmd_input);
-	Cmd_AddCommand("-mlook", cmd_input);
-	Cmd_AddCommand("+voiprecord", cmd_input);
-	Cmd_AddCommand("-voiprecord", cmd_input);
-	/* Retained init in C order: console, input, cvars, renderer,
-	 * UI, sound, demo loop. */
-	CL_Init_C();
-	idt3_rs_client_init(ENGINE, &answer);
-	rust_client_started = qtrue;
-	settle(&answer);
+void CL_Init(void){
+ idt3_cl_answer_t ans;
+ if(com_dedicated&&com_dedicated->integer){CL_Init_C();return;}
+ /* Retained init first: no already-defined spam. Then replace
+  * Rust-owned handlers, preserving demo/rcon completion. */
+ CL_Init_C();
+ replace_command("connect",cmd_connect);replace_command("disconnect",cmd_disconnect);replace_command("reconnect",cmd_reconnect);
+ replace_command("localservers",cmd_localservers);replace_command("globalservers",cmd_globalservers);replace_command("rcon",cmd_rcon);
+ replace_command("record",cmd_record);replace_command("stoprecord",cmd_stoprecord);replace_command("demo",cmd_demo);
+ replace_command("vid_restart",cmd_vid_restart);replace_command("snd_restart",cmd_snd_restart);
+ replace_command("ping",cmd_ping);replace_command("serverstatus",cmd_serverstatus);
+ {const char*inputs[]={"centerview","+moveup","-moveup","+movedown","-movedown","+left","-left","+right","-right","+forward","-forward","+back","-back","+lookup","-lookup","+lookdown","-lookdown","+strafe","-strafe","+moveleft","-moveleft","+moveright","-moveright","+speed","-speed","+attack","-attack","+button0","-button0","+button1","-button1","+button2","-button2","+button3","-button3","+button4","-button4","+button5","-button5","+button6","-button6","+button7","-button7","+button8","-button8","+button9","-button9","+button10","-button10","+button11","-button11","+button12","-button12","+button13","-button13","+button14","-button14","+mlook","-mlook","+voiprecord","-voiprecord",NULL};int i;for(i=0;inputs[i];i++)replace_command(inputs[i],cmd_input);}
+ idt3_rs_client_init(ENGINE,&ans);rust_client_started=qtrue;settle(&ans);
+ browser_seed_from_cache();
 }
-
-void CL_Frame(int msec) {
-	idt3_cl_answer_t answer;
-	if (!rust_client_started) {
-		CL_Frame_C(msec);
-		return;
-	}
-	if (clc.demoplaying && clc.demofile) {
-		/* CL_SetCGameTime demo order (cl_cgame.c:1077-1205):
-		   primed skip, primed read one, first snapshot, timedemo
-		   serverTime, then feed while serverTime >= snap time,
-		   then draw. Head/tail split puts the feed at that point. */
-		if (clc.state == CA_PRIMED && !clc.firstDemoFrameSkipped) {
-			clc.firstDemoFrameSkipped = qtrue;
-		} else if (clc.state == CA_PRIMED) {
-			CL_ReadDemoMessage();
-		}
-		idt3_rs_client_frame(ENGINE, msec, 1, &answer);
-		settle(&answer);
-		while (clc.demoplaying && clc.demofile &&
-		       clc.state == CA_ACTIVE && cl.serverTime >= cl.snap.serverTime)
-			CL_ReadDemoMessage();
-		idt3_rs_client_frame(ENGINE, msec, 2, &answer);
-		settle(&answer);
-		return;
-	}
-	/* CL_CheckUserinfo (cl_main.c:2958): reliable userinfo
-	   update before sendcmd when userinfo cvars changed. */
-	if (clc.state >= CA_CONNECTED &&
-	    (cvar_modifiedFlags & CVAR_USERINFO)) {
-		cvar_modifiedFlags &= ~CVAR_USERINFO;
-		CL_AddReliableCommand(
-			va("userinfo \"%s\"", Cvar_InfoString(CVAR_USERINFO)),
-			qfalse);
-	}
-	idt3_rs_client_frame(ENGINE, msec, 0, &answer);
-	settle(&answer);
+void CL_Frame(int msec){
+ idt3_cl_answer_t ans;if(!rust_client_started){CL_Frame_C(msec);return;}
+ if(clc.demoplaying&&clc.demofile){
+  if(clc.state==CA_PRIMED&&!clc.firstDemoFrameSkipped)clc.firstDemoFrameSkipped=qtrue;
+  else if(clc.state==CA_PRIMED)CL_ReadDemoMessage();
+  idt3_rs_client_frame(ENGINE,msec,1,&ans);settle(&ans);
+  while(clc.demoplaying&&clc.demofile&&clc.state==CA_ACTIVE&&cl.serverTime>=cl.snap.serverTime)CL_ReadDemoMessage();
+  idt3_rs_client_frame(ENGINE,msec,2,&ans);settle(&ans);return;
+ }
+ if(clc.state>=CA_CONNECTED&&(cvar_modifiedFlags&CVAR_USERINFO)){cvar_modifiedFlags&=~CVAR_USERINFO;CL_AddReliableCommand(va("userinfo \"%s\"",Cvar_InfoString(CVAR_USERINFO)),qfalse);}
+ idt3_rs_client_frame(ENGINE,msec,0,&ans);settle(&ans);
 }
-
-void CL_PacketEvent(netadr_t from, msg_t *msg) {
-	idt3_cl_answer_t answer;
-	idt3_cl_endpoint_t endpoint;
-	if (!rust_client_started) {
-		CL_PacketEvent_C(from, msg);
-		return;
-	}
-	fill_endpoint(from, &endpoint);
-	idt3_rs_client_packet(ENGINE, &endpoint, msg->data, msg->cursize, &answer);
-	settle(&answer);
+void CL_PacketEvent(netadr_t from,msg_t*msg){idt3_cl_answer_t ans;idt3_cl_endpoint_t ep;if(!rust_client_started){CL_PacketEvent_C(from,msg);return;}fill_endpoint(from,&ep);idt3_rs_client_packet(ENGINE,&ep,msg->data,msg->cursize,&ans);settle(&ans);}
+void CL_KeyEvent(int key,qboolean down,unsigned time){idt3_cl_answer_t ans;CL_KeyEvent_C(key,down,time);if(rust_client_started){idt3_rs_client_input_event(ENGINE,1,key,down?1:0,(int)time,&ans);settle(&ans);}}
+void CL_CharEvent(int key){CL_CharEvent_C(key);}
+void CL_MouseEvent(int dx,int dy,int time){idt3_cl_answer_t ans;CL_MouseEvent_C(dx,dy,time);if(rust_client_started){idt3_rs_client_input_event(ENGINE,2,dx,dy,time,&ans);settle(&ans);}}
+void CL_JoystickEvent(int axis,int value,int time){idt3_cl_answer_t ans;if(!rust_client_started){CL_JoystickEvent_C(axis,value,time);return;}idt3_rs_client_input_event(ENGINE,3,axis,value,time,&ans);settle(&ans);}
+void CL_Disconnect(qboolean showMainMenu){
+ if(!rust_client_started){CL_Disconnect_C(showMainMenu);return;}
+ {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_DISCONNECT,(const unsigned char*)(showMainMenu?"1":"0"),1,&ans);settle(&ans);}
+ if(CL_VideoRecording()){SCR_UpdateScreen();CL_CloseAVI();}
+ if(!no_game_restart_shim){if(cl_oldGameSet){cl_oldGameSet=qfalse;Cvar_Set2("fs_game",cl_oldGame,qtrue);FS_ConditionalRestart(clc.checksumFeed,qfalse);}}
+ else no_game_restart_shim=qfalse;
 }
-
-void CL_KeyEvent(int key, qboolean down, unsigned time) {
-	idt3_cl_answer_t answer;
-	/* Retained console/UI key handling stays C; gameplay meaning
-	 * is Rust. Both see the event in C order: catcher first. */
-	CL_KeyEvent_C(key, down, time);
-	if (rust_client_started) {
-		idt3_rs_client_input_event(ENGINE, 1, key, down ? 1 : 0,
-			(int)time, &answer);
-		settle(&answer);
-	}
+void CL_Shutdown(char*finalmsg,qboolean disconnect,qboolean quit){
+ if(!rust_client_started){CL_Shutdown_C(finalmsg,disconnect,quit);return;}
+ no_game_restart_shim=quit;
+ {idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,12,disconnect?1:0,(const unsigned char*)(finalmsg?finalmsg:""),finalmsg?(int)strlen(finalmsg):0,&ans);settle(&ans);}
+ rust_client_started=qfalse;
 }
-
-void CL_CharEvent(int key) {
-	CL_CharEvent_C(key);
+void SCR_UpdateScreen(void){
+ if(!rust_client_started){SCR_UpdateScreen_C();return;}
+ {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_UPDATE_SCREEN,NULL,0,&ans);settle(&ans);}
 }
-
-void CL_MouseEvent(int dx, int dy, int time) {
-	idt3_cl_answer_t answer;
-	CL_MouseEvent_C(dx, dy, time);
-	if (rust_client_started) {
-		idt3_rs_client_input_event(ENGINE, 2, dx, dy, time, &answer);
-		settle(&answer);
-	}
+int CL_CgameSystemCalls(int*args){idt3_cl_answer_t ans;int value=idt3_rs_client_cgame_trap(ENGINE,args,16,&ans);settle(&ans);return value;}
+void CL_MapLoading(void){
+ idt3_cl_answer_t ans;if(!rust_client_started){CL_MapLoading_C();return;}
+ Con_Close();Key_SetCatcher(0);
+ {const char*mapname=Cvar_VariableString("mapname");idt3_rs_client_command(ENGINE,IDT3_CMD_MAP_LOADING,(const unsigned char*)mapname,(int)strlen(mapname),&ans);settle(&ans);}
 }
-
-void CL_Disconnect(qboolean showMainMenu) {
-	idt3_cl_answer_t answer;
-	if (rust_client_started) {
-		idt3_rs_client_command(ENGINE, IDT3_CMD_DISCONNECT, NULL, 0, &answer);
-		settle(&answer);
-	}
-	CL_Disconnect_C(showMainMenu);
+void CL_FlushMemory(void){CL_FlushMemory_C();}
+void CL_ShutdownAll(qboolean shutdownRef){CL_ShutdownAll_C(shutdownRef);}
+void CL_StartHunkUsers(qboolean rendererOnly){CL_StartHunkUsers_C(rendererOnly);}
+void CL_Vid_Restart_f(void){cmd_vid_restart();}
+void CL_Snd_Restart_f(void){cmd_snd_restart();}
+qboolean CL_GameCommand(void){
+ if(!rust_client_started)return CL_GameCommand_C();
+ {char buf[4096];idt3_cl_answer_t ans;join_argv(buf,sizeof(buf));idt3_rs_client_command(ENGINE,IDT3_CMD_GAMECOMMAND,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
+ return CL_GameCommand_C();
 }
-
-void CL_Shutdown(char *finalmsg, qboolean disconnect, qboolean quit) {
-	idt3_cl_answer_t answer;
-	if (rust_client_started) {
-		idt3_rs_client_request_resume(ENGINE, 12, disconnect ? 1 : 0,
-			(const unsigned char *)(finalmsg ? finalmsg : ""),
-			finalmsg ? (int)strlen(finalmsg) : 0, &answer);
-		settle(&answer);
-		rust_client_started = qfalse;
-	}
-	CL_Shutdown_C(finalmsg, disconnect, quit);
+void CL_CGameRendering(stereoFrame_t stereo){CL_CGameRendering_C(stereo);}
+void CL_SetCGameTime(void){CL_SetCGameTime_C();}
+void CL_FirstSnapshot(void){CL_FirstSnapshot_C();}
+void CL_AddReliableCommand(const char*cmd,qboolean isDisconnectCmd){
+ idt3_cl_answer_t ans;(void)isDisconnectCmd;if(!rust_client_started){CL_AddReliableCommand_C(cmd,isDisconnectCmd);return;}
+ idt3_rs_client_command(ENGINE,IDT3_CMD_RELIABLE,(const unsigned char*)cmd,(int)strlen(cmd),&ans);settle(&ans);
 }
-
-void SCR_UpdateScreen(void) {
-	/* Screen order is Rust (frame/update_screen); explicit calls
-	 * outside CL_Frame (loading, errors) use the retained path
-	 * with mirrored state. */
-	SCR_UpdateScreen_C();
+void CL_ForwardCommandToServer(const char*string){
+ const char*cmd=Cmd_Argv(0);if(cmd[0]=='-')return;
+ if(clc.demoplaying||clc.state<CA_CONNECTED||cmd[0]=='+'){Com_Printf("Unknown command \"%s\"\n",cmd);return;}
+ CL_AddReliableCommand(Cmd_Argc()>1?string:cmd,qfalse);
 }
-
-int CL_CgameSystemCalls(int *args) {
-	return idt3_rs_client_cgame_trap(ENGINE, args, 16);
+void CL_ReadDemoMessage(void){
+ static byte record[MAX_MSGLEN+8];int r,len;idt3_cl_answer_t ans;
+ if(!clc.demofile){idt3_rs_client_request_resume(ENGINE,9,1,NULL,0,&ans);settle(&ans);return;}
+ r=FS_Read(record,8,clc.demofile);
+ if(r!=8){idt3_rs_client_request_resume(ENGINE,9,1,NULL,0,&ans);settle(&ans);return;}
+ len=LittleLong(*(int*)(record+4));
+ if(len==-1){idt3_rs_client_request_resume(ENGINE,9,1,record,8,&ans);settle(&ans);return;}
+ if(len<0||len>MAX_MSGLEN){Com_Error(ERR_DROP,"CL_ReadDemoMessage: demoMsglen > MAX_MSGLEN");return;}
+ r=FS_Read(record+8,len,clc.demofile);
+ if(r!=len){Com_Printf("Demo file was truncated.\n");idt3_rs_client_request_resume(ENGINE,9,1,record,8+r,&ans);settle(&ans);return;}
+ clc.lastPacketTime=cls.realtime;idt3_rs_client_request_resume(ENGINE,9,0,record,8+len,&ans);settle(&ans);
 }
-
-void CL_MapLoading(void) {
-	idt3_cl_answer_t answer;
-	if (!rust_client_started) {
-		CL_MapLoading_C();
-		return;
-	}
-	/* Retained legs of CL_MapLoading (cl_main.c:1288): console
-	 * close and catcher; session/connect is Rust domain. */
-	Con_Close();
-	Key_SetCatcher(0);
-	{
-		const char *mapname = Cvar_VariableString("mapname");
-		idt3_rs_client_command(ENGINE, IDT3_CMD_MAP_LOADING,
-			(const unsigned char *)mapname,
-			(int)strlen(mapname), &answer);
-		settle(&answer);
-	}
+void CL_NextDemo(void){if(!rust_client_started){CL_NextDemo_C();return;}{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_NEXT_DEMO,NULL,0,&ans);settle(&ans);}}
+void CL_StartDemoLoop(void){if(!rust_client_started){CL_StartDemoLoop_C();return;}{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_START_DEMO_LOOP,NULL,0,&ans);settle(&ans);}}
+static int browser_op(const char*text,char*out_text,int out_cap){
+ idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_BROWSER,(const unsigned char*)text,(int)strlen(text),&ans);
+ if(out_text&&out_cap>0)Q_strncpyz(out_text,ans.text?ans.text:"",out_cap);
+ {int v=ans.value;settle(&ans);return v;}
 }
-
-void CL_FlushMemory(void) {
-	CL_FlushMemory_C();
+static void browser_seed_from_cache(void){
+ /* Seed Rust from retained cache before any mirror. */
+ char*buf=malloc(1024*1024);int len=0,i;if(!buf)return;buf[0]=0;
+ LAN_LoadCachedServers();
+ for(i=0;i<cls.numglobalservers&&i<MAX_GLOBAL_SERVERS;i++){serverInfo_t*s=&cls.globalServers[i];len+=snprintf(buf+len,1024*1024-len,"2|%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%d|%d|%d|%d\n",s->hostName,s->mapName,s->game,s->clients,s->maxClients,s->ping,s->gameType,s->netType,s->minPing,s->maxPing,NET_AdrToStringwPort(s->adr),s->punkbuster,s->g_needpass,s->g_humanplayers,s->visible?1:0);}
+ for(i=0;i<cls.numfavoriteservers&&i<MAX_OTHER_SERVERS;i++){serverInfo_t*s=&cls.favoriteServers[i];len+=snprintf(buf+len,1024*1024-len,"3|%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%d|%d|%d|%d\n",s->hostName,s->mapName,s->game,s->clients,s->maxClients,s->ping,s->gameType,s->netType,s->minPing,s->maxPing,NET_AdrToStringwPort(s->adr),s->punkbuster,s->g_needpass,s->g_humanplayers,s->visible?1:0);}
+ {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_BROWSER_SEED,(const unsigned char*)buf,len,&ans);settle(&ans);}
+ free(buf);
 }
-
-void CL_ShutdownAll(qboolean shutdownRef) {
-	CL_ShutdownAll_C(shutdownRef);
+int CL_ServerStatus(char*serverAddress,char*serverStatusString,int maxLen){
+ if(!rust_client_started)return CL_ServerStatus_C(serverAddress,serverStatusString,maxLen);
+ {char buf[1024];Com_sprintf(buf,sizeof(buf),"status\x1f%s\x1f%d",serverAddress?serverAddress:"",serverStatusString?1:0);
+  return browser_op(buf,serverStatusString,maxLen);}
 }
-
-void CL_StartHunkUsers(qboolean rendererOnly) {
-	CL_StartHunkUsers_C(rendererOnly);
+void CL_GetPing(int n,char*buf,int buflen,int*pingtime){
+ if(!rust_client_started){CL_GetPing_C(n,buf,buflen,pingtime);return;}
+ {char op[64];Com_sprintf(op,sizeof(op),"getping\x1f%d",n);*pingtime=browser_op(op,buf,buflen);}
 }
-
-void CL_Vid_Restart_f(void) { cmd_vid_restart(); }
-void CL_Snd_Restart_f(void) { cmd_snd_restart(); }
-
-qboolean CL_GameCommand(void) {
-	return CL_GameCommand_C();
+void CL_GetPingInfo(int n,char*buf,int buflen){
+ if(!rust_client_started){CL_GetPingInfo_C(n,buf,buflen);return;}
+ {char op[64];Com_sprintf(op,sizeof(op),"getpinginfo\x1f%d",n);browser_op(op,buf,buflen);}
 }
-
-void CL_CGameRendering(stereoFrame_t stereo) {
-	CL_CGameRendering_C(stereo);
+void CL_ClearPing(int n){if(!rust_client_started){CL_ClearPing_C(n);return;}{char op[64];Com_sprintf(op,sizeof(op),"clearping\x1f%d",n);browser_op(op,NULL,0);}}
+int CL_GetPingQueueCount(void){if(!rust_client_started)return CL_GetPingQueueCount_C();return browser_op("pingqueue",NULL,0);}
+qboolean CL_UpdateVisiblePings_f(int source){
+ if(!rust_client_started)return CL_UpdateVisiblePings_f_C(source);
+ {char op[64];Com_sprintf(op,sizeof(op),"updatevisible\x1f%d",source);return browser_op(op,NULL,0)?qtrue:qfalse;}
 }
-
-void CL_SetCGameTime(void) {
-	/* Rust frame sets cgame time; retained callers outside the
-	 * frame keep the C computation on mirrored state. */
-	CL_SetCGameTime_C();
+void CL_ShaderStateChanged(void){CL_ShaderStateChanged_C();}
+qboolean CL_CheckPaused(void){return CL_CheckPaused_C();}
+void CL_InitDownloads(void){if(!rust_client_started){CL_InitDownloads_C();return;}{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_INIT_DOWNLOADS,NULL,0,&ans);settle(&ans);}}
+void CL_NextDownload(void){if(!rust_client_started){CL_NextDownload_C();return;}{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_NEXT_DOWNLOAD,NULL,0,&ans);settle(&ans);}}
+void CL_VerifyCode(void){CL_VerifyCode_C();}
+void CL_SystemInfoChanged(void){CL_SystemInfoChanged_C();}
+void CL_ParseServerMessage(msg_t*msg){CL_ParseServerMessage_C(msg);}
+void CL_WritePacket(void){CL_WritePacket_C();}
+/* UI LAN traps route to Rust browser domain (8.1 UI host adapter). */
+intptr_t CL_UISystemCalls(intptr_t*args){
+ if(!rust_client_started)return CL_UISystemCalls_C(args);
+ switch(args[0]){
+ case UI_LAN_LOADCACHEDSERVERS:browser_seed_from_cache();return 0;
+ case UI_LAN_SAVECACHEDSERVERS:LAN_SaveServersToCache();return 0;
+ case UI_LAN_ADDSERVER:{char op[1024];void*name=(void*)(uivm->dataBase+(args[2]&uivm->dataMask));void*addr=(void*)(uivm->dataBase+(args[3]&uivm->dataMask));Com_sprintf(op,sizeof(op),"add\x1f%d\x1f%s\x1f%s",(int)args[1],(char*)name,(char*)addr);return browser_op(op,NULL,0);}
+ case UI_LAN_REMOVESERVER:{char op[1024];void*addr=(void*)(uivm->dataBase+(args[2]&uivm->dataMask));Com_sprintf(op,sizeof(op),"remove\x1f%d\x1f%s",(int)args[1],(char*)addr);browser_op(op,NULL,0);return 0;}
+ case UI_LAN_GETPINGQUEUECOUNT:return browser_op("pingqueue",NULL,0);
+ case UI_LAN_CLEARPING:{char op[64];Com_sprintf(op,sizeof(op),"clearping\x1f%d",(int)args[1]);browser_op(op,NULL,0);return 0;}
+ case UI_LAN_GETPING:{char op[64];char*buf=(char*)(uivm->dataBase+(args[2]&uivm->dataMask));int*ping=(int*)(uivm->dataBase+(args[4]&uivm->dataMask));Com_sprintf(op,sizeof(op),"getping\x1f%d",(int)args[1]);*ping=browser_op(op,buf,(int)args[3]);return 0;}
+ case UI_LAN_GETPINGINFO:{char op[64];char*buf=(char*)(uivm->dataBase+(args[2]&uivm->dataMask));Com_sprintf(op,sizeof(op),"getpinginfo\x1f%d",(int)args[1]);browser_op(op,buf,(int)args[3]);return 0;}
+ case UI_LAN_GETSERVERCOUNT:{char op[64];Com_sprintf(op,sizeof(op),"count\x1f%d",(int)args[1]);return browser_op(op,NULL,0);}
+ case UI_LAN_GETSERVERADDRESSSTRING:{char op[64];char*buf=(char*)(uivm->dataBase+(args[3]&uivm->dataMask));Com_sprintf(op,sizeof(op),"address\x1f%d\x1f%d",(int)args[1],(int)args[2]);browser_op(op,buf,(int)args[4]);return 0;}
+ case UI_LAN_GETSERVERINFO:{char op[64];char*buf=(char*)(uivm->dataBase+(args[3]&uivm->dataMask));Com_sprintf(op,sizeof(op),"info\x1f%d\x1f%d",(int)args[1],(int)args[2]);browser_op(op,buf,(int)args[4]);return 0;}
+ case UI_LAN_GETSERVERPING:{char op[64];Com_sprintf(op,sizeof(op),"serverping\x1f%d\x1f%d",(int)args[1],(int)args[2]);return browser_op(op,NULL,0);}
+ case UI_LAN_MARKSERVERVISIBLE:{char op[64];Com_sprintf(op,sizeof(op),"mark\x1f%d\x1f%d\x1f%d",(int)args[1],(int)args[2],(int)args[3]);browser_op(op,NULL,0);return 0;}
+ case UI_LAN_SERVERISVISIBLE:{char op[64];Com_sprintf(op,sizeof(op),"visible\x1f%d\x1f%d",(int)args[1],(int)args[2]);return browser_op(op,NULL,0);}
+ case UI_LAN_UPDATEVISIBLEPINGS:{char op[64];Com_sprintf(op,sizeof(op),"updatevisible\x1f%d",(int)args[1]);return browser_op(op,NULL,0);}
+ case UI_LAN_RESETPINGS:{char op[64];Com_sprintf(op,sizeof(op),"resetpings\x1f%d",(int)args[1]);browser_op(op,NULL,0);return 0;}
+ case UI_LAN_SERVERSTATUS:{char*addr=(char*)(uivm->dataBase+(args[1]&uivm->dataMask));char*buf=(char*)(uivm->dataBase+(args[2]&uivm->dataMask));return CL_ServerStatus(addr,buf,(int)args[3]);}
+ case UI_LAN_COMPARESERVERS:{char op[96];Com_sprintf(op,sizeof(op),"compare\x1f%d\x1f%d\x1f%d\x1f%d\x1f%d",(int)args[1],(int)args[2],(int)args[3],(int)args[4],(int)args[5]);return browser_op(op,NULL,0);}
+ default:return CL_UISystemCalls_C(args);
+ }
 }
-
-void CL_FirstSnapshot(void) {
-	CL_FirstSnapshot_C();
-}
-
-void CL_AddReliableCommand(const char *cmd, qboolean isDisconnectCmd) {
-	idt3_cl_answer_t answer;
-	(void)isDisconnectCmd;
-	if (!rust_client_started) {
-		CL_AddReliableCommand_C(cmd, isDisconnectCmd);
-		return;
-	}
-	idt3_rs_client_command(ENGINE, 15,
-		(const unsigned char *)cmd, (int)strlen(cmd), &answer);
-	settle(&answer);
-}
-
-void CL_ForwardCommandToServer(const char *string) {
-	/* cl_main.c:1508 gates, then reliable queue in Rust. */
-	const char *cmd = Cmd_Argv(0);
-	if (cmd[0] == '-')
-		return;
-	if (clc.demoplaying || clc.state < CA_CONNECTED || cmd[0] == '+') {
-		Com_Printf("Unknown command \"%s\"\n", cmd);
-		return;
-	}
-	CL_AddReliableCommand(Cmd_Argc() > 1 ? string : cmd, qfalse);
-}
-
-void CL_ReadDemoMessage(void) {
-	/* Read one demo record (seq, len, message) and feed the
-	 * Rust host; domain parse owns gamestate/snapshot state. */
-	static byte record[MAX_MSGLEN + 8];
-	int r, len;
-	idt3_cl_answer_t answer;
-	if (!clc.demofile) {
-		idt3_rs_client_request_resume(ENGINE, 9, 1, NULL, 0, &answer);
-		settle(&answer);
-		return;
-	}
-	r = FS_Read(record, 8, clc.demofile);
-	if (r != 8) {
-		idt3_rs_client_request_resume(ENGINE, 9, 1, NULL, 0, &answer);
-		settle(&answer);
-		return;
-	}
-	len = LittleLong(*(int *)(record + 4));
-	if (len == -1 || len < 0 || len > MAX_MSGLEN) {
-		idt3_rs_client_request_resume(ENGINE, 9, 1, record, 8, &answer);
-		settle(&answer);
-		return;
-	}
-	r = FS_Read(record + 8, len, clc.demofile);
-	if (r != len) {
-		idt3_rs_client_request_resume(ENGINE, 9, 1, record, 8 + r, &answer);
-		settle(&answer);
-		return;
-	}
-	clc.lastPacketTime = cls.realtime;
-	idt3_rs_client_request_resume(ENGINE, 9, 0, record, 8 + len, &answer);
-	settle(&answer);
-}
-
-void CL_NextDemo(void) { CL_NextDemo_C(); }
-void CL_StartDemoLoop(void) { CL_StartDemoLoop_C(); }
-
-int CL_ServerStatus(char *serverAddress, char *serverStatusString, int maxLen) {
-	return CL_ServerStatus_C(serverAddress, serverStatusString, maxLen);
-}
-
-void CL_GetPing(int n, char *buf, int buflen, int *pingtime) {
-	CL_GetPing_C(n, buf, buflen, pingtime);
-}
-void CL_GetPingInfo(int n, char *buf, int buflen) {
-	CL_GetPingInfo_C(n, buf, buflen);
-}
-void CL_ClearPing(int n) { CL_ClearPing_C(n); }
-int CL_GetPingQueueCount(void) { return CL_GetPingQueueCount_C(); }
-qboolean CL_UpdateVisiblePings_f(int source) {
-	return CL_UpdateVisiblePings_f_C(source);
-}
-void CL_ShaderStateChanged(void) { CL_ShaderStateChanged_C(); }
-qboolean CL_CheckPaused(void) { return CL_CheckPaused_C(); }
-void CL_InitDownloads(void) { CL_InitDownloads_C(); }
-void CL_NextDownload(void) { CL_NextDownload_C(); }
-void CL_VerifyCode(void) { CL_VerifyCode_C(); }
-void CL_SystemInfoChanged(void) { CL_SystemInfoChanged_C(); }
-void CL_ParseServerMessage(msg_t *msg) { CL_ParseServerMessage_C(msg); }
-void CL_WritePacket(void) { CL_WritePacket_C(); }
-
-/* Renamed handler definitions other retained files reference. */
-void CL_Voip_f(void) { CL_Voip_f_C(); }
-void CL_Disconnect_f(void) { cmd_disconnect(); }
-void CL_PlayCinematic_f(void) { CL_PlayCinematic_f_C(); }
-void CL_StopRecord_f(void) { cmd_stoprecord(); }
-void CL_Record_f(void) { cmd_record(); }
-void CL_PlayDemo_f(void) { cmd_demo(); }
-void CL_Connect_f(void) { cmd_connect(); }
-void CL_Reconnect_f(void) { cmd_reconnect(); }
-void CL_LocalServers_f(void) { cmd_localservers(); }
-void CL_GlobalServers_f(void) { cmd_globalservers(); }
-void CL_Rcon_f(void) { cmd_rcon(); }
-void CL_Ping_f(void) { CL_Ping_f_C(); }
-void CL_ServerStatus_f(void) { CL_ServerStatus_f_C(); }
-void CL_ShowIP_f(void) { CL_ShowIP_f_C(); }
-void CL_OpenedPK3List_f(void) { CL_OpenedPK3List_f_C(); }
-void CL_ReferencedPK3List_f(void) { CL_ReferencedPK3List_f_C(); }
-void CL_Configstrings_f(void) { CL_Configstrings_f_C(); }
-void CL_Clientinfo_f(void) { CL_Clientinfo_f_C(); }
-void CL_ForwardToServer_f(void) { CL_ForwardToServer_f_C(); }
-void CL_Sayto_f(void) { CL_Sayto_f_C(); }
-void CL_SetModel_f(void) { CL_SetModel_f_C(); }
-void CL_Video_f(void) { CL_Video_f_C(); }
-void CL_StopVideo_f(void) { CL_StopVideo_f_C(); }
-
-void SCR_DrawCinematic(void) { SCR_DrawCinematic_C(); }
+void CL_Voip_f(void){CL_Voip_f_C();}
+void CL_Disconnect_f(void){cmd_disconnect();}
+void CL_PlayCinematic_f(void){CL_PlayCinematic_f_C();}
+void CL_StopRecord_f(void){cmd_stoprecord();}
+void CL_Record_f(void){cmd_record();}
+void CL_PlayDemo_f(void){cmd_demo();}
+void CL_Connect_f(void){cmd_connect();}
+void CL_Reconnect_f(void){cmd_reconnect();}
+void CL_LocalServers_f(void){cmd_localservers();}
+void CL_GlobalServers_f(void){cmd_globalservers();}
+void CL_Rcon_f(void){cmd_rcon();}
+void CL_Ping_f(void){cmd_ping();}
+void CL_ServerStatus_f(void){cmd_serverstatus();}
+void CL_ShowIP_f(void){CL_ShowIP_f_C();}
+void CL_OpenedPK3List_f(void){CL_OpenedPK3List_f_C();}
+void CL_ReferencedPK3List_f(void){CL_ReferencedPK3List_f_C();}
+void CL_Configstrings_f(void){CL_Configstrings_f_C();}
+void CL_Clientinfo_f(void){CL_Clientinfo_f_C();}
+void CL_ForwardToServer_f(void){CL_ForwardToServer_f_C();}
+void CL_Sayto_f(void){CL_Sayto_f_C();}
+void CL_SetModel_f(void){CL_SetModel_f_C();}
+void CL_Video_f(void){CL_Video_f_C();}
+void CL_StopVideo_f(void){CL_StopVideo_f_C();}
+void SCR_DrawCinematic(void){SCR_DrawCinematic_C();}

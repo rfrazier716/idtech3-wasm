@@ -49,6 +49,49 @@ int		com_argc;
 char	*com_argv[MAX_NUM_ARGVS+1];
 
 jmp_buf abortframe;		// an ERR_DROP occurred, exit the entire frame
+/* idtech3-wasm M7.1b error capture/pending (see qcommon.h). */
+static jmp_buf idt3_capture_frame;
+static qboolean idt3_capture_active;
+static int idt3_capture_code;
+static char idt3_capture_message[MAXPRINTMSG];
+static qboolean idt3_pending_active;
+static int idt3_pending_code;
+static char idt3_pending_message[MAXPRINTMSG];
+int Com_CaptureError(idt3_error_capture_fn fn, void *ctx, int *code, char *message, int message_len) {
+	int result;
+	qboolean previous_active = idt3_capture_active;
+	jmp_buf previous_frame;
+	if (previous_active) Com_Memcpy(previous_frame, idt3_capture_frame, sizeof(previous_frame));
+	idt3_capture_active = qtrue;
+	if (setjmp(idt3_capture_frame)) {
+		idt3_capture_active = previous_active;
+		if (previous_active) Com_Memcpy(idt3_capture_frame, previous_frame, sizeof(previous_frame));
+		if (code) *code = idt3_capture_code;
+		if (message && message_len > 0) Q_strncpyz(message, idt3_capture_message, message_len);
+		return -1;
+	}
+	result = fn(ctx);
+	idt3_capture_active = previous_active;
+	if (previous_active) Com_Memcpy(idt3_capture_frame, previous_frame, sizeof(previous_frame));
+	return result;
+}
+void Com_SetPendingError(int code, const char *message) {
+	if (!idt3_pending_active) {
+		idt3_pending_active = qtrue;
+		idt3_pending_code = code;
+		Q_strncpyz(idt3_pending_message, message ? message : "", sizeof(idt3_pending_message));
+	}
+}
+qboolean Com_HasPendingError(void) { return idt3_pending_active; }
+void Com_RaisePendingError(void) {
+	if (idt3_pending_active) {
+		int code = idt3_pending_code;
+		char message[MAXPRINTMSG];
+		Q_strncpyz(message, idt3_pending_message, sizeof(message));
+		idt3_pending_active = qfalse;
+		Com_Error(code, "%s", message);
+	}
+}
 
 
 FILE *debuglogfile;
@@ -303,6 +346,12 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 	if (code != ERR_DISCONNECT && code != ERR_NEED_CD)
 		Cvar_Set("com_errorMessage", com_errorMessage);
 
+	if (idt3_capture_active) {
+		idt3_capture_code = code;
+		Q_strncpyz(idt3_capture_message, com_errorMessage, sizeof(idt3_capture_message));
+		com_errorEntered = qfalse;
+		longjmp(idt3_capture_frame, -1);
+	}
 	restartClient = com_gameClientRestarting && !( com_cl_running && com_cl_running->integer );
 
 	com_gameRestarting = qfalse;

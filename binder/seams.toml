@@ -3266,14 +3266,48 @@ callers = ["binder/src/server_host.rs (trap facts)"]
 pointers = []
 removed_by = "9 Emscripten removal"
 
-# M7.1 flip crossings. Owners: Phase 9 binder deletion for host
-# entries; retained-service imports by service owner.
+# M7.1 flip crossings, M7.1b owner table. Multiplexed symbols are
+# unambiguous per code/trap below; removed_by names the last owner
+# to leave, earlier owners delete their codes/traps first.
+#
+# idt3_c_client_service codes by owner:
+#   8.1: 1-5 init (no-op, CL_Init_C), 7 UI shutdown, 11 console
+#     shutdown, 14 cinematic stop, 17/55 UI menu, 24 update screen,
+#     41 cinematic run, 53 cinematic draw, 56/57 UI refresh/connect,
+#     61 console draw, 81/82 configstring mirror, 85 CG_INIT args,
+#     86 browser mirror, 87 console print, 95 set cvar, 98 nextdemo.
+#   8.3: 16 voice cleanup (no-op), 43 voice frame (no-op),
+#     60 VoIP meter.
+#   8.4: 15 AVI close, 44 AVI frame, 59 demo-recording draw.
+#   Phase 9: 6 cgame shutdown, 8 renderer shutdown, 9/12/13/40/54
+#     sound, 10 input shutdown, 18 flush memory, 50-52/58/62/63
+#     screen/renderer, 70-76 file effects/FS restart, 77 load level,
+#     78/79 auto-record, 83 cgame draw, 84 snapshot mirror,
+#     88 first snapshot, 90/91 disconnect head/tail, 92 shutdown
+#     tail, 93 vid primitive, 94 snd shutdown, 96 install pure paks,
+#     97 init-downloads resume marker, 99 set pending error.
+#   Codes 19-23 are request markers, never performed as services.
+#
+# idt3_c_client_cgame_service_trap traps by owner:
+#   8.1: 3-6 cvars, 60/61/63 key state, 74-78 cinematics.
+#   8.2: 64-68 botlib PC.
+#   Phase 9: 2 milliseconds, 10-13/89 filesystem, 18-20/22-27/
+#     82-84/88 collision, 28-48/57/59/69/73/79-81/85-87 sound and
+#     renderer, 58 memory remaining, 70 real time, 103-108/111 math.
+#
+# Error contract (M7.1b): no raising C call unwinds through Rust.
+# Synchronous Rust-to-C calls run under Com_CaptureError in
+# cl_rust.c; a retained Com_Error longjmps only through retained C
+# to the C wrapper and returns code/message in err_code/err_msg.
+# Ordered actions settle in C after the Rust entry returns. Trap
+# faults set a pending error raised by vm_rust.c after the trap
+# handler returns and before the guest resumes.
 [[seam]]
 symbol = "idt3_rs_client_init"
 kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/cl_rust.c (CL_Init)"]
-pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }, { name = "answer arena/lines/text", owner = "Rust host storage", lifetime = "the next host entry call" }]
+pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }, { name = "answer arena/lines/text/actions", owner = "Rust host storage", lifetime = "the next host entry call; settle copies before resume" }]
 removed_by = "9 Emscripten removal"
 
 [[seam]]
@@ -3281,7 +3315,7 @@ symbol = "idt3_rs_client_frame"
 kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/cl_rust.c (CL_Frame)"]
-pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }, { name = "answer arena/lines/text", owner = "Rust host storage", lifetime = "the next host entry call" }]
+pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }, { name = "answer arena/lines/text/actions", owner = "Rust host storage", lifetime = "the next host entry call; settle copies before resume" }]
 removed_by = "9 Emscripten removal"
 
 [[seam]]
@@ -3296,7 +3330,7 @@ removed_by = "9 Emscripten removal"
 symbol = "idt3_rs_client_command"
 kind = "seam"
 direction = "c-to-rust"
-callers = ["engine/code/client/cl_rust.c (console commands)"]
+callers = ["engine/code/client/cl_rust.c (console commands, UI LAN adapter, ping/status)"]
 pointers = [{ name = "text", owner = "C caller's frame", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call" }]
 removed_by = "8.1 cvars/commands/console/UI/cinematics"
 
@@ -3304,7 +3338,7 @@ removed_by = "8.1 cvars/commands/console/UI/cinematics"
 symbol = "idt3_rs_client_input_event"
 kind = "seam"
 direction = "c-to-rust"
-callers = ["engine/code/client/cl_rust.c (CL_KeyEvent/CL_MouseEvent)"]
+callers = ["engine/code/client/cl_rust.c (CL_KeyEvent/CL_MouseEvent/CL_JoystickEvent)"]
 pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }]
 removed_by = "9 Emscripten removal"
 
@@ -3312,7 +3346,7 @@ removed_by = "9 Emscripten removal"
 symbol = "idt3_rs_client_request_resume"
 kind = "seam"
 direction = "c-to-rust"
-callers = ["engine/code/client/cl_rust.c (settle/CL_Shutdown)"]
+callers = ["engine/code/client/cl_rust.c (settle/CL_Shutdown/CL_ReadDemoMessage)"]
 pointers = [{ name = "text", owner = "C caller's frame", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call" }]
 removed_by = "9 Emscripten removal"
 
@@ -3321,60 +3355,69 @@ symbol = "idt3_rs_client_cgame_trap"
 kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/client/cl_rust.c (CL_CgameSystemCalls)"]
-pointers = [{ name = "args", owner = "guest VM frame", lifetime = "call" }]
+pointers = [{ name = "args", owner = "guest VM frame", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call; shim settles actions before returning trap value" }]
 removed_by = "9 Emscripten removal"
 
-# cannot-raise: retained draw/update/teardown calls only; raising
-# work (map load, restart, console command) rides answer requests
-# performed by the shim after the entry returns.
+# cannot-raise-through-Rust: synchronous calls capture Com_Error in
+# C and return err_code/err_msg; ordered service actions settle in
+# C with no Rust frame live. Owners per code in table above.
 [[seam]]
 symbol = "idt3_c_client_service"
 kind = "seam"
 direction = "rust-to-c"
-callers = ["binder/src/client_host.rs (RetainedServices)"]
-pointers = [{ name = "text", owner = "Rust host storage", lifetime = "call" }]
-removed_by = "8.1 cvars/commands/console/UI/cinematics"
+callers = ["binder/src/client_host.rs (synchronous fallback only; product actions settle in shim)"]
+pointers = [{ name = "text", owner = "Rust host storage", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
 
+# cannot-raise-through-Rust: Com_CaptureError wrapper in cl_rust.c.
 [[seam]]
 symbol = "idt3_c_client_send"
 kind = "seam"
 direction = "rust-to-c"
 callers = ["binder/src/client_host.rs (ShimTransport)"]
-pointers = [{ name = "bytes", owner = "Rust host storage", lifetime = "call" }]
+pointers = [{ name = "bytes", owner = "Rust host storage", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
 removed_by = "9 Emscripten removal"
 
+# cannot-raise-through-Rust: Com_CaptureError wrapper in cl_rust.c.
 [[seam]]
 symbol = "idt3_c_client_send_dest"
 kind = "seam"
 direction = "rust-to-c"
-callers = ["binder/src/client_host.rs (ShimTransport)"]
-pointers = [{ name = "bytes", owner = "Rust host storage", lifetime = "call" }]
+callers = ["binder/src/client_host.rs (ShimTransport, settle send-dest actions)"]
+pointers = [{ name = "bytes", owner = "Rust host storage or settle arena copy", lifetime = "call" }, { name = "err_code/err_msg", owner = "caller frame", lifetime = "call" }]
 removed_by = "9 Emscripten removal"
 
+# cannot-raise-through-Rust: Com_CaptureError wrapper in cl_rust.c.
 [[seam]]
 symbol = "idt3_c_client_resolve"
 kind = "seam"
 direction = "rust-to-c"
 callers = ["binder/src/client_host.rs (ShimTransport)"]
-pointers = [{ name = "name", owner = "Rust host storage", lifetime = "call" }, { name = "out", owner = "Rust caller's frame", lifetime = "call" }]
+pointers = [{ name = "name", owner = "Rust host storage", lifetime = "call" }, { name = "out", owner = "Rust caller's frame", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
 removed_by = "9 Emscripten removal"
 
+# cannot-raise-through-Rust: Com_CaptureError wrapper in cl_rust.c;
+# captured code/message become pending Com_Error before guest resume.
+# Owners per trap in table above.
 [[seam]]
 symbol = "idt3_c_client_cgame_service_trap"
 kind = "seam"
 direction = "rust-to-c"
 callers = ["binder/src/client_host.rs (RetainedServices::cgame_trap)"]
-pointers = [{ name = "args", owner = "Rust caller's frame", lifetime = "call" }]
+pointers = [{ name = "args", owner = "Rust caller's frame", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
 removed_by = "9 Emscripten removal"
 
+# cannot-raise: loaded-flag query only; product guest calls are
+# retained settle/shim calls, not ShimGuest::call.
 [[seam]]
 symbol = "idt3_c_client_cgame_call"
 kind = "seam"
 direction = "rust-to-c"
-callers = ["binder/src/client_host.rs (ShimGuest)"]
+callers = ["binder/src/client_host.rs (ShimGuest fallback)"]
 pointers = []
 removed_by = "9 Emscripten removal"
 
+# cannot-raise: cgvm null check only.
 [[seam]]
 symbol = "idt3_c_client_cgame_loaded"
 kind = "seam"
@@ -3383,6 +3426,7 @@ callers = ["binder/src/client_host.rs (ShimGuest)"]
 pointers = []
 removed_by = "9 Emscripten removal"
 
+# cannot-raise: cgvm dataBase/dataMask read only.
 [[seam]]
 symbol = "idt3_c_client_cgame_data"
 kind = "seam"
@@ -3391,22 +3435,26 @@ callers = ["binder/src/client_host.rs (trap guest memory)"]
 pointers = [{ name = "base", owner = "Rust caller's frame", lifetime = "call" }, { name = "mask", owner = "Rust caller's frame", lifetime = "call" }, { name = "guest memory", owner = "C hunk (cgvm.dataBase)", lifetime = "guest loaded" }]
 removed_by = "9 Emscripten removal"
 
+# cannot-raise-through-Rust: Com_CaptureError wrapper; UI fullscreen
+# is a shim cache refreshed outside Rust entries, never a VM call.
 [[seam]]
 symbol = "idt3_c_client_cvar"
 kind = "seam"
 direction = "rust-to-c"
 callers = ["binder/src/client_host.rs (settings refresh)"]
-pointers = [{ name = "name", owner = "Rust host storage", lifetime = "call" }, { name = "buf", owner = "Rust caller's frame", lifetime = "call" }]
+pointers = [{ name = "name", owner = "Rust host storage", lifetime = "call" }, { name = "buf", owner = "Rust caller's frame", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
 removed_by = "8.1 cvars/commands/console/UI/cinematics"
 
+# cannot-raise-through-Rust: Com_CaptureError wrapper in cl_rust.c.
 [[seam]]
 symbol = "idt3_c_client_pak_text"
 kind = "seam"
 direction = "rust-to-c"
-callers = ["binder/src/client_host.rs (pak facts/userinfo)"]
-pointers = [{ name = "buf", owner = "Rust caller's frame", lifetime = "call" }]
+callers = ["binder/src/client_host.rs (pak facts/userinfo/glconfig)"]
+pointers = [{ name = "buf", owner = "Rust caller's frame", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
 removed_by = "9 Emscripten removal"
 
+# cannot-raise: Sys_Milliseconds read only.
 [[seam]]
 symbol = "idt3_c_client_now_ms"
 kind = "seam"

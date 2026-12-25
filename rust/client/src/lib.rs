@@ -3132,4 +3132,37 @@ mod tests {
         bad.mission_paks = 0;
         assert_eq!(core.judge_pak_facts(&bad), PakJudgment::BadMissionIdentity);
     }
+    #[test]
+    fn m71b_seeded_favorites_ping_status_nextdemo() {
+        // M7.1b: seeded cache favorites survive refresh; ping/status
+        // helpers read Rust domain; nextdemo clears and runs now.
+        let mut core = ClientCore::default();
+        let mut fav = BrowserEntry::new(facts(30, Locality::Lan));
+        fav.hostname = b"fav".to_vec();
+        fav.favorite = true;
+        core.seed_browser_cache(Vec::new(), alloc::vec![fav]);
+        assert_eq!(core.browser_count(BrowserList::Favorites), 1);
+        let (status, _) = core.refresh_favorites(5000);
+        assert!(status);
+        assert_eq!(core.browser_count(BrowserList::Favorites), 1);
+        assert_eq!(core.favorite_servers[0].hostname, b"fav");
+        assert_eq!(core.ping_queue_count(), 1);
+        let (display, ping) = core.get_ping(0, 5100);
+        assert!(!display.is_empty());
+        assert!(ping >= 0);
+        core.clear_ping(0);
+        assert_eq!(core.ping_queue_count(), 0);
+        core.settings.next_demo = b"demo next".to_vec();
+        let e = core.next_demo();
+        assert!(core.settings.next_demo.is_empty());
+        assert!(e.effects.iter().any(|x| matches!(
+            x,
+            Effect::Lifecycle {
+                call: LifecycleCall::ClearNextDemo
+            }
+        )));
+        assert!(e.effects.iter().any(|x| matches!(x,
+            Effect::Lifecycle { call: LifecycleCall::RunCommand {
+                command, execute_now: true } } if command == b"demo next")));
+    }
 }

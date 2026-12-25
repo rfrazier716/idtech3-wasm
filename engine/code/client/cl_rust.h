@@ -54,14 +54,38 @@ typedef struct {
 	int end;
 } idt3_cl_line_t;
 
+/* Ordered host action performed by shim settle after the Rust
+ * entry returns (M7.1b). Arena slice [start,end) carries text or
+ * packet bytes. Send endpoint id rides first 8 arena bytes. */
 typedef struct {
-	int step; /* 0 done, 1 request */
+	int kind; /* IDT3_ACT_* */
+	int a;
+	int b;
+	int c;
+	int start;
+	int end;
+} idt3_cl_action_t;
+enum {
+	IDT3_ACT_CONSOLE = 1,
+	IDT3_ACT_SERVICE = 2,
+	IDT3_ACT_LOAD_LEVEL = 3,
+	IDT3_ACT_REQUEST = 4,
+	IDT3_ACT_ERROR = 5,
+	IDT3_ACT_SEND = 6,
+	IDT3_ACT_SEND_DEST = 7,
+	IDT3_ACT_DRAW_CGAME = 8
+};
+
+typedef struct {
+	int step; /* 0 done, 1 legacy request, 2 error */
 	int request;
 	int value;
 	const char *text;
 	const unsigned char *arena;
 	const idt3_cl_line_t *lines;
 	int line_count;
+	const idt3_cl_action_t *actions;
+	int action_count;
 	idt3_cl_mirror_t mirror;
 } idt3_cl_answer_t;
 
@@ -90,7 +114,19 @@ enum {
 	IDT3_CMD_DROP_MENU = 10,
 	IDT3_CMD_MAP_LOADING = 11,
 	IDT3_CMD_VID_RESTART = 12,
-	IDT3_CMD_SND_RESTART = 13
+	IDT3_CMD_SND_RESTART = 13,
+	IDT3_CMD_INPUT = 14,
+	IDT3_CMD_RELIABLE = 15,
+	IDT3_CMD_PING = 16,
+	IDT3_CMD_SERVERSTATUS = 17,
+	IDT3_CMD_BROWSER = 18,
+	IDT3_CMD_GAMECOMMAND = 19,
+	IDT3_CMD_BROWSER_SEED = 20,
+	IDT3_CMD_UPDATE_SCREEN = 21,
+	IDT3_CMD_NEXT_DEMO = 22,
+	IDT3_CMD_START_DEMO_LOOP = 23,
+	IDT3_CMD_INIT_DOWNLOADS = 24,
+	IDT3_CMD_NEXT_DOWNLOAD = 25
 };
 
 void idt3_rs_client_init(idt3_console_t *e, idt3_cl_answer_t *out);
@@ -103,6 +139,6 @@ void idt3_rs_client_input_event(idt3_console_t *e, int kind, int a, int b, int t
 	idt3_cl_answer_t *out);
 void idt3_rs_client_request_resume(idt3_console_t *e, int kind, int value,
 	const unsigned char *text, int len, idt3_cl_answer_t *out);
-int idt3_rs_client_cgame_trap(idt3_console_t *e, const int *args, int count);
+int idt3_rs_client_cgame_trap(idt3_console_t *e, const int *args, int count, idt3_cl_answer_t *out);
 
 #endif

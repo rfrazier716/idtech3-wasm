@@ -41,13 +41,15 @@ if(IDT3_RUST_CLIENT)
     set_source_files_properties(${SOURCE_DIR}/client/cl_keys.c PROPERTIES
         COMPILE_DEFINITIONS "CL_KeyEvent=CL_KeyEvent_C;CL_CharEvent=CL_CharEvent_C")
     set_source_files_properties(${SOURCE_DIR}/client/cl_input.c PROPERTIES
-        COMPILE_DEFINITIONS "CL_MouseEvent=CL_MouseEvent_C;CL_WritePacket=CL_WritePacket_C")
+        COMPILE_DEFINITIONS "CL_MouseEvent=CL_MouseEvent_C;CL_WritePacket=CL_WritePacket_C;CL_JoystickEvent=CL_JoystickEvent_C")
     set_source_files_properties(${SOURCE_DIR}/client/cl_scrn.c PROPERTIES
         COMPILE_DEFINITIONS "SCR_UpdateScreen=SCR_UpdateScreen_C;SCR_DrawDemoRecording=SCR_DrawDemoRecording_C;SCR_DrawVoipMeter=SCR_DrawVoipMeter_C;SCR_DrawDebugGraph=SCR_DrawDebugGraph_C")
     set_source_files_properties(${SOURCE_DIR}/client/cl_cgame.c PROPERTIES
         COMPILE_DEFINITIONS "CL_CgameSystemCalls=CL_CgameSystemCalls_C;CL_GameCommand=CL_GameCommand_C;CL_CGameRendering=CL_CGameRendering_C;CL_SetCGameTime=CL_SetCGameTime_C;CL_FirstSnapshot=CL_FirstSnapshot_C;CL_ShaderStateChanged=CL_ShaderStateChanged_C")
     set_source_files_properties(${SOURCE_DIR}/client/cl_parse.c PROPERTIES
         COMPILE_DEFINITIONS "CL_SystemInfoChanged=CL_SystemInfoChanged_C;CL_ParseServerMessage=CL_ParseServerMessage_C")
+    set_source_files_properties(${SOURCE_DIR}/client/cl_ui.c PROPERTIES
+        COMPILE_DEFINITIONS "CL_UISystemCalls=CL_UISystemCalls_C")
     set_source_files_properties(${SOURCE_DIR}/client/cl_cin.c PROPERTIES
         COMPILE_DEFINITIONS "CL_PlayCinematic_f=CL_PlayCinematic_f_C;SCR_DrawCinematic=SCR_DrawCinematic_C")
     set_source_files_properties(${SOURCE_DIR}/client/cl_avi.c PROPERTIES
