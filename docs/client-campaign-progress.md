@@ -1782,3 +1782,7 @@ C's hang; S8 virtual-clock known, threshold untouched.
 
 Next: independent M7.2 audit. No C deletion and no campaign
 merge before Ryan's deletion verdict.
+
+CI at evidence tip 3266d2b (run 51826722927): wasm,
+loop-tests, and rust-guardrails all success. The commit
+adding this line is docs-only.
