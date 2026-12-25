@@ -1,6 +1,9 @@
 # Harness
 
 Headless validation for the Wasm engine. Design: [docs/harness.md](../docs/harness.md).
+All developer tools, including this harness, are indexed in
+[docs/tools/README.md](../docs/tools/README.md); slice checks are
+cataloged in [docs/tools/checks.md](../docs/tools/checks.md).
 
 ## Running
 
