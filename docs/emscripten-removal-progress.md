@@ -1497,3 +1497,12 @@ duplicate libmumblelink.c cmake entry removal, then
 retained VoIP legs, libmumblelink.c, snd_codec_opus.c,
 libopus, and opusfile leave the build with net size
 measured in that diff.
+
+## E3.3 accepted, E3 beside-product complete
+
+Opus file, VoIP legs, Mumble values accepted 2026-12-25
+at `312e544`; arbiter reran audio tests. Audit: opus-rs
+utilization 18 percent of encoder/decoder methods, libm
+22 percent through compat. Main merged bringing botlib
+M2 bots crate. Next E4 platform and shim internalization
+ledger.
