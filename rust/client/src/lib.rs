@@ -1930,7 +1930,7 @@ impl ClientCore {
             if Some(from.id) != self.server {
                 Self::console(
                     &mut effects,
-                    b"connectResponse from wrong address. Ignored.\n".to_vec(),
+                    format!("connectResponse from wrong address {} vs {:?}. Ignored.\n", from.id.0, self.server.map(|s| s.0)).into_bytes(),
                     false,
                 );
                 return Self::done(effects);
