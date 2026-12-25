@@ -21,6 +21,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "idt3-bots"
+version = "0.0.0"
+dependencies = [
+ "idt3-script",
+]
+
+[[package]]
 name = "idt3-cbot"
 version = "0.0.0"
 
