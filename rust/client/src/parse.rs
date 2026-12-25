@@ -718,15 +718,11 @@ impl ClientCore {
             checksum_feed: self.checksum_feed,
             client_num: self.client_num,
         });
-        // CL_SendPureChecksums + three writes (cl_main.c:2159-2164);
-        // host performs LoadLevel between, ordering preserved as
-        // effects. C queues `cp` unconditionally here, pure server
-        // or not; judgment refusal is the host-fact check in
-        // send_pure_checksums, not a pure-server gate.
-        effects.extend(self.send_pure_checksums(paks).effects);
-        for _ in 0..3 {
-            effects.extend(self.write_packet().effects);
-        }
+        // Host leg after LoadLevel (cl_main.c:2159-2164):
+        // CL_SendPureChecksums with fresh post-init pak facts,
+        // then three CL_WritePacket. Eager writes here would
+        // consume outgoing sequence numbers for packets never
+        // sent in C order.
     }
 
     fn next_download(&mut self, paks: &PakFacts, effects: &mut Vec<Effect>) {
@@ -1815,6 +1811,7 @@ mod tests {
         };
         paks.referenced_pure_report = ClientCore::expected_pure_report(&paks).unwrap();
         core.parse_server_message(&gamestate(true), &paks);
+        core.send_pure_checksums(&paks);
         assert!(core.pure_server);
         assert!(
             core.reliable_out
@@ -1873,6 +1870,7 @@ mod tests {
         core.state = SessionState::Connected;
         core.server = Some(EndpointId(1));
         let e = core.parse_server_message(&gamestate(false), &valid_paks());
+        core.send_pure_checksums(&valid_paks());
         assert!(errors(&e).is_empty(), "{:?}", errors(&e));
         assert!(!core.pure_server);
         assert!(
