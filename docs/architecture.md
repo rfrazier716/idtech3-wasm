@@ -361,7 +361,9 @@ The client host is the 7.2 cutover of `cl_main.c`, `cl_parse.c`,
 `cl_input.c`, `cl_net_chan.c`, `cl_cgame.c`, `cl_scrn.c`, and
 `cl_keys.c`, plus the product paths in `net_chan.c`, `net_ip.c`,
 `msg_rust.c`, and the frame-order/packet-routing paths in `common.c`,
-into Rust behind one flip. `docs/client-campaign-plan.md` carries the binding rules,
+into Rust, default-on since M7.2 behind `IDT3_RUST_CLIENT`
+(explicit OFF keeps the C client until the deletion verdict).
+`docs/client-campaign-plan.md` carries the binding rules,
 slice acceptance, deletion set, retained-service owners, and crossing
 ledger. Where this section and the plan disagree, the plan wins and
 the disagreement is an escalation.

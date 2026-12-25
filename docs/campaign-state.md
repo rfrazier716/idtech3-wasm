@@ -16,11 +16,16 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   verdict, default-on then Ryan deletion verdict, deletion, M8
   closeout. Keep slices moving; escalate only plan changes,
   flip/default/deletion verdicts, and scope-changing defects.
-- Current slice: M7.1 flip behind IDT3_RUST_CLIENT accepted
-  at evidence tip 5f35f60 after independent M7.1g re-audit
-  PASS WITH PUNCH LIST and no flip-blocking defect. M5 and M6
-  accepted. Ryan flip verdict next. No default-on, deletion,
-  or campaign merge before it.
+- Current slice: M7.2 Rust client by default, in progress.
+  Ryan flip verdict 2026-12-25, exact words: "Approve the
+  flip: make the Rust client default-on". M7.1 accepted
+  behind IDT3_RUST_CLIENT at evidence tip 5f35f60 after
+  independent M7.1g re-audit PASS WITH PUNCH LIST and no
+  flip-blocking defect; M5 and M6 accepted. The CMake option
+  and tools/build.sh now default ON; explicit OFF stays
+  buildable until the deletion verdict. Full B3 evidence on
+  the default build, then independent audit. No C deletion
+  or campaign merge before Ryan's deletion verdict.
 - Scope that must not drift: clean datagram transport contract under
   unchanged engine/game code; client-redirect and packet-external pak
   punch items in M6.1; all ten unlinked seams retire by default;

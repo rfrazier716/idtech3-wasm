@@ -1650,3 +1650,28 @@ remains known with threshold untouched.
 
 Next: Ryan flip verdict. No default-on, C deletion, or
 campaign merge before it.
+
+## M7.2 Rust client by default: start (2026-12-25)
+
+Ryan flip verdict, exact words: "Approve the flip: make the
+Rust client default-on". M7.2 starts from 9f6892b (M7.1
+accepted behind the flag, evidence tip 5f35f60, independent
+PASS WITH PUNCH LIST, no flip-blocking defect).
+
+The product default moves to the Rust client:
+`engine/CMakeLists.txt` option `IDT3_RUST_CLIENT` defaults ON
+and `tools/build.sh` defaults `IDT3_RUST_CLIENT=ON`. Those
+are the only product default surfaces (`git grep
+IDT3_RUST_CLIENT`); the C-renderer baseline and profile
+builds take the CMake default, so they now pair their
+variant with the Rust client. Explicit OFF stays buildable
+(`-DIDT3_RUST_CLIENT=OFF`, `IDT3_RUST_CLIENT=OFF
+./tools/build.sh`) until the deletion verdict. Current-
+default wording updated in architecture, binder, and shim
+comments; historical progress entries unchanged. The plan
+M7.2 size-budget sentence is superseded: wasm/JS sizes are
+report-only, never a gate or escalation (Ryan, 2026-12-24).
+
+Next: full M7.2 acceptance evidence on the default build
+(no flag forcing ON), then independent audit. No C
+deletion, no merge before Ryan's deletion verdict.

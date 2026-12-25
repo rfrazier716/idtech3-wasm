@@ -1,4 +1,5 @@
-//! The client host C ABI (M7.1 flip behind `IDT3_RUST_CLIENT`).
+//! The client host C ABI (`IDT3_RUST_CLIENT`, default-on since M7.2;
+//! explicit OFF keeps the C client until the deletion verdict).
 //!
 //! `runtime::ClientHost` is authoritative for session, parse, input,
 //! cgame dispatch, screen and frame order. Retained C (UI, console,

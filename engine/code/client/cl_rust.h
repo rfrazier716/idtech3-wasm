@@ -1,5 +1,6 @@
 /*
- * idtech3-wasm: Rust client host flip shim (M7.1, IDT3_RUST_CLIENT).
+ * idtech3-wasm: Rust client host flip shim (M7.1; IDT3_RUST_CLIENT
+ * default-on since M7.2, explicit OFF keeps the C client).
  * Layouts mirror binder/src/client_host.rs. Every crossing is in
  * binder/seams.toml. Retained C services keep their owners
  * (8.1/8.3/8.4/Phase 9); Rust owns session/parse/input/cgame

@@ -21,7 +21,10 @@ option(BUILD_STANDALONE "Build binaries for standalone games" OFF)
 # idtech3-wasm: the product draws with the Rust renderer (binder/src/renderer.rs
 # behind renderergl2/tr_rust.c). ON builds the C renderergl2 instead: a baseline
 # for harness comparisons only (tools/build-c-renderer.sh), never the product.
-option(IDT3_RUST_CLIENT "Rust client host behind the flip (M7.1)" OFF)
+# idtech3-wasm: the Rust client host is the product default (M7.2, Ryan flip
+# verdict 2026-12-25). Explicit -DIDT3_RUST_CLIENT=OFF keeps the C client
+# buildable until the deletion verdict.
+option(IDT3_RUST_CLIENT "Rust client host (M7.2 default-on)" ON)
 option(IDT3_C_RENDERER "Build the C renderergl2 (comparison baseline only)" OFF)
 # idtech3-wasm: the server host is Rust (M3.13 deletion); the nine C
 # server files are retired (binder/retired.toml) and sv_rust.c's SV_*
