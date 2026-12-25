@@ -827,3 +827,48 @@ seams, stats, workspace members resolved as unions, stats
 regenerated, guardrails ok at 311 seams (13 feature-gated).
 E2.1 UI host PC leg unblocked; cl_rust.c wiring still waits
 for 7.2 merge.
+
+## E2.3 console presentation beside the product
+
+Landed 2026-12-25. `rust/runtime/src/console_ui.rs` fills the
+scaffold with no signature changes: scrollback as colored
+cells with CL_ConsolePrint word wrap (including the long-word
+remainder wrap), [skipnotify], color codes, carriage-return
+overwrite, resize truncation, 32768-cell capacity, page and
+wheel scroll offset; notify candidates under the C defaults
+con_notifytime 3 and con_notifylines 3; edit field with
+insert/overstrike, delete, backspace, home/end, ctrl-A/C/E/H,
+254-character cap; history ring of 32 with C navigation
+(in-progress line overwritten, down past newest clears),
+duplicates kept, load keeping the newest 32; chat field with
+escape cancel and enter send; catcher toggle with the
+disconnected guard and autoclear; condump shape. Thirteen
+tests pin wrapping, colors, notify expiry, capacity, paging,
+editing, max length, enter/history, navigation bounds, ring
+cap, chat, toggle guard, dump, and resize against cl_console.c
+and cl_retained.c pointers in comments.
+
+Scaffold gaps flagged in the module docs for the wiring slice:
+no modifier input (ctrl-L, ctrl-P/N, shift-wheel history,
+shift-insert paste indistinguishable from plain keys), no cvar
+inputs (con_autoclear, con_autochat, con_notifytime,
+con_notifylines baked at C defaults), no chat open/team/tell
+input (chat opens only via set_catcher KEYCATCH_MESSAGE and
+always sends say), no clipboard for ctrl-V, no clock on key
+for the enter echo, no connection state for the disconnected
+slash-prepend and CA_ACTIVE chat legs. Tab completion stays
+E4 by arbiter decision.
+
+Wiring slice needs, after the 7.2 cl_rust.c collision clears:
+route CL_ConsolePrint, Console_Key, Message_Key, and char
+events into ConsoleUi with modifier, cvar, clock, connection,
+and clipboard facts added to the contract; messagemode
+commands opening chat with team/tell; drawing legs
+(Con_DrawSolidConsole, Con_DrawNotify, Con_DrawInput,
+Field_Draw) settling line and field values through the
+renderer; condump and clear commands; history file save/load
+in the C 1024-byte format; key state single owner, deleting
+the retained keys[]/bindings copy in cl_retained.c in the
+same diff that makes Rust client input the only copy; then
+cl_console.c leaves the build and the retained field/key
+surface deletes.
