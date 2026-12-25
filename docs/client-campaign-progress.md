@@ -1786,3 +1786,36 @@ merge before Ryan's deletion verdict.
 CI at evidence tip 3266d2b (run 51826722927): wasm,
 loop-tests, and rust-guardrails all success. The commit
 adding this line is docs-only.
+
+
+## M7.2 default-on acceptance (2026-12-25)
+
+Independent M7.2 audit at b1c7cc0 returned PASS WITH PUNCH
+LIST with no deletion-blocking defect. Arbiter accepts M7.2:
+Rust client is the product default (CMake option and
+tools/build.sh ON at e182f88, Ryan flip verdict 2026-12-25),
+explicit OFF still buildable, full B3 evidence on the
+default build recorded above, CI green at b1c7cc0 (run
+51827545642, all jobs success). Audit verified both CI
+fixes tighten or faithfully restore rather than loosen:
+corpus v3 pin (02a3863 [gate]) and UDP scenario C init
+order with bounded poll/frame and stronger assert
+(afe57a9, cl_main.c CL_Init/CL_CheckForResend shape).
+
+Audit punch carried to the deletion verdict: staged
+missing-pak download and browser-cache save/load roundtrip
+still unrun end-to-end against a staged product server (the
+main residual to weigh, since M7.3 removes the C fallback);
+UDP test final Connected poll still single-shot (fails
+loudly, cannot pass falsely); some evidence prose-only in
+progress (closed independently by CI + auditor reruns);
+README stale current-truth (M8.2 owns); C-renderer/profile
+builds now pair with the Rust client via the CMake default.
+Plus M7.1 limitations unchanged: VoIP/Mumble 8.3, bindings
+8.1 adapter, endpoint cap 8192, refresh cadence,
+mirror-prepend trap settles, localhost GUID userinfo
+transient, protocol 67/66 demo-walk hang non-replication,
+S8 virtual-clock known with threshold untouched.
+
+Next: Ryan deletion verdict. No C product-path deletion and
+no campaign merge before it.

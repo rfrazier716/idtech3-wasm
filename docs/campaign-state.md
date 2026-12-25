@@ -16,8 +16,9 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   verdict, default-on then Ryan deletion verdict, deletion, M8
   closeout. Keep slices moving; escalate only plan changes,
   flip/default/deletion verdicts, and scope-changing defects.
-- Current slice: M7.2 Rust client by default, evidence
-  recorded, independent audit next. Ryan flip verdict
+- Current slice: M7.2 Rust client by default accepted
+  after independent audit PASS WITH PUNCH LIST, no
+  deletion-blocking defect. Ryan deletion verdict next. Ryan flip verdict
   2026-12-25, exact words: "Approve the flip: make the Rust
   client default-on". M7.1 accepted behind IDT3_RUST_CLIENT
   at evidence tip 5f35f60 after independent M7.1g re-audit
