@@ -13,6 +13,11 @@ crate-type = ["staticlib"]
 # The renderer slices' seams, for harness/checks drivers and the C-renderer
 # baseline only (src/legacy/mod.rs). Never in the product.
 legacy-renderer = []
+# The cbot test instrument crossing (src/cbot.rs) and its runtime
+# host. Off by default and never in distribution builds: tools/build.sh
+# enables it only for IDT3_CBOT=1 profiling/harness builds, together
+# with the CMake IDT3_CBOT option that compiles cl_cbot.c.
+cbot = ["runtime/cbot"]
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../rust/abi" }

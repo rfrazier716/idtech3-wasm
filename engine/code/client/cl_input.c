@@ -22,6 +22,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // cl.input.c  -- builds an intended movement command to send to the server
 
 #include "client.h"
+#ifdef IDT3_CBOT // idtech3-wasm: cbot test instrument, profiling builds only
+#include "cl_cbot.h"
+#endif
 
 unsigned	frame_msec;
 int			old_com_frameTime;
@@ -578,24 +581,47 @@ CL_CreateCmd
 usercmd_t CL_CreateCmd( void ) {
 	usercmd_t	cmd;
 	vec3_t		oldAngles;
+#ifdef IDT3_CBOT
+	// idtech3-wasm: cbot intent, when the instrument is enabled
+	idt3_cbot_answer_t cbot;
+	qboolean	cbotDriving;
+#endif
 
 	VectorCopy( cl.viewangles, oldAngles );
 
-	// keyboard angle adjustment
-	CL_AdjustAngles ();
-	
 	Com_Memset( &cmd, 0, sizeof( cmd ) );
 
-	CL_CmdButtons( &cmd );
+#ifdef IDT3_CBOT
+	// idtech3-wasm: cbot decides from the latest snapshot and its
+	// intent replaces keyboard/mouse/joystick sampling. cl_cbot
+	// defaults off; this returns qfalse and the stock path below is
+	// untouched. Without IDT3_CBOT (distribution) only the stock
+	// human path below is compiled.
+	cbotDriving = CL_CbotIntent( &cbot );
+	if ( cbotDriving ) {
+		VectorCopy( cbot.view_angles, cl.viewangles );
+		cmd.buttons = cbot.buttons;
+		cmd.forwardmove = cbot.forward;
+		cmd.rightmove = cbot.right;
+		cmd.upmove = cbot.up;
+	} else {
+#endif
+		// keyboard angle adjustment
+		CL_AdjustAngles ();
 
-	// get basic movement from keyboard
-	CL_KeyMove( &cmd );
+		CL_CmdButtons( &cmd );
 
-	// get basic movement from mouse
-	CL_MouseMove( &cmd );
+		// get basic movement from keyboard
+		CL_KeyMove( &cmd );
 
-	// get basic movement from joystick
-	CL_JoystickMove( &cmd );
+		// get basic movement from mouse
+		CL_MouseMove( &cmd );
+
+		// get basic movement from joystick
+		CL_JoystickMove( &cmd );
+#ifdef IDT3_CBOT
+	}
+#endif
 
 	// check to make sure the angles haven't wrapped
 	if ( cl.viewangles[PITCH] - oldAngles[PITCH] > 90 ) {
@@ -606,6 +632,15 @@ usercmd_t CL_CreateCmd( void ) {
 
 	// store out the final values
 	CL_FinishMove( &cmd );
+
+#ifdef IDT3_CBOT
+	// idtech3-wasm: CL_FinishMove stamped serverTime and angles;
+	// cbot's weapon replaces the cgame value it copied, which lands
+	// a frame late for a bot that chooses its own weapon.
+	if ( cbotDriving ) {
+		cmd.weapon = cbot.weapon;
+	}
+#endif
 
 	// draw debug graphs of turning for mouse testing
 	if ( cl_debugMove->integer ) {

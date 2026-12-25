@@ -52,6 +52,65 @@ is Phase 0 scaffolding for the C engine; the Rust runtime targets
 Wasm natively with explicit host imports (canvas/WebGPU, fetch,
 datagram transport) behind the embedding API.
 
+## Cbot instrument
+
+Cbot is a client-side bot used as a test instrument, not a player
+replacement and not botlib dragged client-side. It connects like a
+player, decides from client-visible snapshot state only, and emits
+usercmds through `CL_CreateCmd`, where the engine stamps
+`serverTime`; packet encoding, server intake, and cgame prediction
+all see the same intent a human would have produced. It never reads
+cgame guest memory, server-only state, or out-of-PVS entity truth,
+and the QVM trap contract does not change for it. The full plan,
+slice acceptance, and removability contract are in
+`docs/cbot-campaign-plan.md`.
+
+The runtime additions are the complete list: `runtime::cbot_host`
+(sibling to `server_host`) owns the instance, seeded RNG, lifecycle,
+and diagnostics; a runtime adapter implements cbot's narrow `World`
+trait (sweep, visibility) over `collision::Space`, caller-owned
+scratch, collision rules, and that frame's snapshot solids, passed
+per call as a capability; one per-frame call from the client input
+path builds the client-visible frame view and stamps intent into the
+normal usercmd path; default-off controls `cl_cbot`,
+`cl_cbot_seed`, `cl_cbot_debug`, `harness_cbot_fault`, read by name
+and never pre-registered, so guest cvar handles do not shift in
+default-off runs; guardrails allowing `cbot` to depend only on `abi`
+and `formats` and `runtime` to name `cbot`. There is no
+`cbot -> collision` edge: sensory scope decides dependency shape,
+and a player-scoped bot goes through runtime like a client.
+
+Build flag, and who can turn it on: cbot is compiled in only with
+`IDT3_CBOT=ON`, which `tools/build.sh` sets solely from the explicit
+opt-in `IDT3_CBOT=1` for local profiling and harness runs. The
+default build is the distribution build and excludes the instrument
+entirely: no `cl_cbot.c` shim, no branch in `CL_CreateCmd`, no
+binder crossing, no `runtime::cbot_host`, no `CBOT_CORRECTION`
+print in the vendored cgame. A shipped client therefore has no
+`cl_cbot` to enable, by cvar, URL, or console; setting it creates an
+inert user cvar that nothing reads. Even in a profiling build
+`cl_cbot` defaults off and must be set explicitly
+(`IDT3_CBOT=1 ./tools/build.sh`, then `+set cl_cbot 1`). The seam
+ledger records the two crossings as `feature = "cbot"` seams, and
+artifact guardrails require them absent from a default build and
+present in a `--feature cbot` build, so the exclusion is checked,
+not just intended. Trust model, stated plainly: the build flag
+controls the shipped binary only. It is not anti-cheat against a
+modified client rebuilt from source with the flag on; nothing
+client-side can be. What it guarantees is that the client we
+distribute cannot be switched into a bot by its user.
+
+Transition machinery, deleted when 7.2 moves the client frame order
+into Rust: the `rust/cbot` crate's binder crossings
+`idt3_rs_cbot_decide` and `idt3_rs_cbot_load_map` (AAS bytes on map
+change; `binder/seams.toml`,
+`removed_by = "7.2 Client host and network channel"`), one
+`runtime::CbotHost` field in the binder console `Engine` (no Rust
+global), the C shim `engine/code/client/cl_cbot.{c,h}`, and one
+branch in `CL_CreateCmd` plus weapon stamping after `CL_FinishMove`.
+Cbot is removable by deleting the enumerated files and lines; the
+dry-run after slice 1b and at campaign end proves it.
+
 ## Server host
 
 Current crossing disposition after the server campaign is in

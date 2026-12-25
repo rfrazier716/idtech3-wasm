@@ -1819,3 +1819,61 @@ S8 virtual-clock known with threshold untouched.
 
 Next: Ryan deletion verdict. No C product-path deletion and
 no campaign merge before it.
+
+## M7.3 start: merge origin/main, cbot interlace (2026-12-25)
+
+Ryan deletion verdict 2026-12-25: named C client/transport
+product paths leave the build, source stays as reference,
+retained C remains, binder deletion is Phase 9. M7.3 starts
+from 930048b. First step is merging origin/main bb379ab
+(cbot PRs #12/#13/#15, merge-base fe350b2, campaign 164
+ahead / main 20 ahead) into client-host-campaign.
+
+Merge conflicts (10 files) and resolutions, preserving both
+sides: binder/Cargo.lock and rust/Cargo.lock (HEAD lock plus
+cargo metadata adding idt3-cbot only); binder/seams.toml
+(client flip block then cbot block last, so feature seams
+stay last per gen-rewrite-stats; 328 seams, 2 feature-gated,
+97 retired); binder/src/console.rs (Engine holds both the
+client host and the cfg(cbot) cbot host); binder/src/stats.rs
+and engine/code/qcommon/rewrite_stats.h (client seams
+189-195, cbot feature seams renumbered 196-197,
+REWRITE_SEAM_COUNT 196 distribution / 198 cbot, regenerated
+with tools/gen-rewrite-stats.py: 198 seams, 0 guards
+inserted); docs/coverage.md (campaign scripted-input and
+prediction rows kept, cbot intent row inserted, cbot
+correction clause merged into prediction row);
+engine/cmake/client.cmake (IDT3_RUST_CLIENT block and
+IDT3_CBOT cl_cbot.c block both kept); rust/Cargo.toml
+(workspace members union: cbot, client, host-native,
+host-web); rust/runtime/src/lib.rs (client_host and
+cfg(cbot) cbot_host modules and re-exports both kept).
+Auto-merges checked: engine/CMakeLists.txt (IDT3_RUST_CLIENT
+default ON and IDT3_CBOT default OFF both present),
+tools/build.sh (Rust client default ON, IDT3_CBOT=1 opt-in
+profiling only, binder cbot feature wired), binder/Cargo.toml
+and rust/runtime/Cargo.toml (cbot feature off by default),
+binder/src/lib.rs, basegame/missionpack cgame QVM cbot
+definitions, guardrails crate graph, CI cbot runtime test.
+
+Cbot interlace finding: cbot hooks CL_CreateCmd in
+cl_input.c (a deletion-set file) through cl_cbot.c, which
+reads C client state (cl/clc mirrors) and crosses
+idt3_rs_cbot_decide / idt3_rs_cbot_load_map. In the Rust
+client default that C create path is not the product path
+(Rust make_usercmd is), so the hook must re-root onto the
+Rust client host interface (ClientCore::inject_usercmd)
+before cl_input.c leaves the build; IDT3_CBOT stays
+default-off and distribution clients cannot turn cbot on.
+That re-root is the next M7.3 commit, before deletion.
+
+Merge evidence (local): guardrails source pass (328 seams,
+97 retired); cargo test --locked 733 passed / 0 failed /
+2 ignored; cargo test -p idt3-runtime --features cbot
+92 passed / 0 failed / 1 ignored (summed test-result
+lines); sanity --quick: all pass except cargo-fmt ordering
+in rust/runtime/src/lib.rs, fixed with cargo fmt in rust/
+(binder/ is not fmt-clean by design and was left alone).
+
+Next: cbot re-root onto the Rust client host, then M7.3
+deletion (build only, source retained).

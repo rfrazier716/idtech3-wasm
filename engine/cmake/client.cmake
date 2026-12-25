@@ -56,6 +56,13 @@ if(IDT3_RUST_CLIENT)
         COMPILE_DEFINITIONS "CL_Video_f=CL_Video_f_C;CL_StopVideo_f=CL_StopVideo_f_C")
 endif()
 
+# idtech3-wasm: cbot test instrument shim, only in IDT3_CBOT=ON
+# profiling/harness builds. Distribution builds (the default) do not
+# compile it, so there is no cl_cbot for a shipped client to enable.
+if(IDT3_CBOT)
+    list(APPEND CLIENT_SOURCES ${SOURCE_DIR}/client/cl_cbot.c)
+endif()
+
 add_git_dependency(${SOURCE_DIR}/client/cl_console.c)
 
 # idtech3-wasm: off in normal play, so small matters more than fast

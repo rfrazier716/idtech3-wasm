@@ -6,6 +6,8 @@
 extern crate alloc;
 
 pub mod buffer;
+#[cfg(feature = "cbot")]
+pub mod cbot_host;
 pub mod client_host;
 pub mod commands;
 pub mod console;
@@ -20,6 +22,8 @@ pub mod tokens;
 pub use netcode::transport;
 
 pub use buffer::Reading;
+#[cfg(feature = "cbot")]
+pub use cbot_host::CbotHost;
 /// Client domain types host adapters compose with.
 pub use client::{BrowserList, ClientCore, ClientSettings, PakFacts, SessionState, Step};
 pub use client_host::ClientHost;

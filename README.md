@@ -281,6 +281,12 @@ it pulls it in later through the JS embedding API.
 - `tools/` — build, asset fetch, harness pack, asset guard, `sanity.py`,
   `corpus.py` (run the fixed corpus sessions by hand)
 
+Every developer tool (build, guards, harness, corpus, slice checks,
+cbot trace/eval, perf, profile, eval loop) is indexed with exact
+invocations and UI screenshots in [docs/tools/README.md](docs/tools/README.md);
+the 93 slice checks are cataloged in
+[docs/tools/checks.md](docs/tools/checks.md).
+
 ## Assets (never committed)
 
 This repository is code only: no pk3s, zips, bundles, or large

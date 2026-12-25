@@ -3,7 +3,13 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
+/* Feature seams (cbot) exist only in IDT3_CBOT builds;
+ * distribution builds carry neither them nor their names. */
+#ifdef IDT3_CBOT
+#define REWRITE_SEAM_COUNT 198
+#else
 #define REWRITE_SEAM_COUNT 196
+#endif
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -202,6 +208,10 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_client_input_event",
 	"idt3_rs_client_request_resume",
 	"idt3_rs_client_cgame_trap",
+#ifdef IDT3_CBOT
+	"idt3_rs_cbot_decide",
+	"idt3_rs_cbot_load_map",
+#endif
 };
 
 #endif

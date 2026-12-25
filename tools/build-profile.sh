@@ -25,13 +25,34 @@ fi
 
 emcc -O2 -c harness/profile_hook.c -o build-profile-hook.o
 FLAGS="-fprofile-instr-generate"
-IDT3_PRODUCT_BUILD=1 binder/build.sh build-profile/rust --profile
+# Cbot, the client-side bot test instrument, is excluded from
+# distribution builds: a shipped client must not be able to turn it
+# on, so the default build compiles none of it (no cl_cbot, no shim,
+# no binder/runtime host). IDT3_CBOT=1 opts in for local profiling
+# and harness runs only; even then cl_cbot defaults off. Never set
+# it for a build anyone else receives.
+cbot_cmake=OFF
+binder_features="${IDT3_BINDER_FEATURES:-}"
+case "${IDT3_CBOT:-}" in
+    ""|0) ;;
+    1)
+        cbot_cmake=ON
+        binder_features="${binder_features:+$binder_features,}cbot"
+        echo "IDT3_CBOT=1: profiling build with the cbot instrument; do not distribute" >&2
+        ;;
+    *)
+        echo "IDT3_CBOT must be unset, 0, or 1 (got '${IDT3_CBOT}')" >&2
+        exit 1
+        ;;
+esac
+IDT3_PRODUCT_BUILD=1 IDT3_BINDER_FEATURES="$binder_features" binder/build.sh build-profile/rust --profile
 # Scoped emcc/em++: cmake 4.2.3 fails compiler detection via emcmake alone,
 # and a global CC=emcc would poison host tools (lburg). After a failed
 # configure, rm -rf build-profile before retrying.
 emcmake cmake -S engine -B build-profile -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER=emcc -DCMAKE_CXX_COMPILER=em++ \
     -DIDT3_RUST_LIB="$PWD/build-profile/rust/libidt3_binder.a" \
+    -DIDT3_CBOT="$cbot_cmake" \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" \
     -DCMAKE_EXE_LINKER_FLAGS="$PWD/build-profile-hook.o --profiling-funcs -Wl,--no-demangle"
 rm -f build-profile/Release/ioquake3.wasm build-profile/Release/ioquake3.js

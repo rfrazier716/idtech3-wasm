@@ -141,6 +141,13 @@ pub struct Engine {
     /// The client host, once `idt3_rs_client_init` ran (M7.1 flip).
     /// Flag off, the C client never calls it and this stays `None`.
     client: Option<alloc::boxed::Box<crate::client_host::BinderClient>>,
+    /// The cbot host (cbot campaign, slice 1a): the client-side
+    /// bot instrument's instance and lifecycle, held here so no
+    /// Rust global exists. Only in `cbot`-feature profiling builds;
+    /// distribution builds have no host and no shim to cross. Even
+    /// then `cl_cbot` defaults off.
+    #[cfg(feature = "cbot")]
+    cbot: runtime::CbotHost,
     /// The operator command `idt3_rs_cmd_execute` answered 4
     /// for, awaiting the shim's resume kind 6 (M3.11).
     pending_operator: Option<usize>,
@@ -193,6 +200,11 @@ impl Engine {
         self.host.as_deref_mut()
     }
 
+    #[cfg(feature = "cbot")]
+    pub(crate) fn cbot_host_mut(&mut self) -> &mut runtime::CbotHost {
+        &mut self.cbot
+    }
+
     /// Moves this Engine's console out for the host to own;
     /// a placeholder stays behind.
     pub(crate) fn take_console(&mut self) -> Console {
@@ -214,6 +226,8 @@ impl Engine {
             console: Console::new(),
             host: None,
             client: None,
+            #[cfg(feature = "cbot")]
+            cbot: runtime::CbotHost::new(),
             pending_operator: None,
             records: vec![EMPTY; CAPACITY].into_boxed_slice(),
             texts,

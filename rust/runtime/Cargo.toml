@@ -9,8 +9,16 @@ publish.workspace = true
 [lib]
 name = "runtime"
 
+[features]
+# The cbot test instrument host (src/cbot_host.rs). Off by default:
+# distribution builds must not carry cbot at all, so the binder only
+# enables this for IDT3_CBOT=1 profiling/harness builds
+# (tools/build.sh). Never a default feature.
+cbot = ["dep:cbot"]
+
 [dependencies]
 abi = { package = "idt3-abi", path = "../abi" }
+cbot = { package = "idt3-cbot", path = "../cbot", optional = true }
 collision = { package = "idt3-collision", path = "../collision" }
 qvm = { package = "idt3-qvm", path = "../qvm" }
 formats = { package = "idt3-formats", path = "../formats" }

@@ -7,6 +7,8 @@
 extern crate alloc;
 
 mod audio;
+#[cfg(feature = "cbot")]
+mod cbot;
 mod channel;
 mod client_host;
 mod collision;
