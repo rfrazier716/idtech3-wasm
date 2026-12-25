@@ -613,3 +613,33 @@ state, no CD-key storage. Console completion engine in
 common.c stays E4; E2.3 does not pull it forward across the
 7.2 collision. Seam retag pass lands with E2.1 so tags match
 ownership. PC traps wait for rust/script from botlib.
+
+## E2 MAX_KEYS fix
+
+Landed 2026-12-25. `MAX_KEYS` in `rust/client/src/input.rs` is
+372, with the `keycodes.h` derivation in the comment
+(`K_PAD0_A` 340, triggers 363/364, `K_CONSOLE` 371, `MAX_KEYS`
+372). Every bounding site reads through the constant (state
+arrays, `set_binding`/`binding` guards, `key_event` early
+return, `clear_key_states` loop); no other stale bound found.
+Pad triggers and the console pseudo-key are live in the Rust
+input path.
+
+Tests: `pad_and_console_keys_bind_and_fire` in rust/client pins
+binding set/get at 355, 363, 364, 371, rejection at 372,
+key down/up at 363 against `keys_down`/`any_key_down`,
+`clear_key_states` releasing a held 364, and `key_event` at
+372 as a no-op. Drift guard
+`standard_button_keys_fit_client_max_keys` in rust/host-web
+asserts every `STANDARD_BUTTON_KEYS` value is below the client
+bound; the bound is mirrored as a literal there because
+`MAX_KEYS` is not re-exported through `runtime` and host-web
+must not gain a direct client dependency, with a comment
+naming `rust/client/src/input.rs`,
+`rust/host-web/src/contract.rs`, and `keycodes.h` as the three
+places that change together. No crate dependencies added.
+
+Checks: cargo test idt3-client 37 passed, idt3-host-web 27
+passed; clippy both crates all-targets clean under
+`-D warnings`; guardrails source ok (300 seams, 106 retired);
+sanity --quick clean.

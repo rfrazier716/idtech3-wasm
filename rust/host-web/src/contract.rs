@@ -431,6 +431,26 @@ mod tests {
     }
 
     #[test]
+    fn standard_button_keys_fit_client_max_keys() {
+        // Drift guard: every key this contract emits must be
+        // inside the client input bound, or the Rust input path
+        // drops it (the pad triggers at 363/364 were dead under
+        // the old bound). The bound is mirrored here because
+        // `MAX_KEYS` in `rust/client/src/input.rs` is not
+        // re-exported through `runtime`, and this crate must not
+        // gain a direct client dependency; both values derive
+        // from `engine/code/client/keycodes.h` (`K_CONSOLE` 371,
+        // `MAX_KEYS` 372). Change all three together.
+        const CLIENT_MAX_KEYS: u16 = 372;
+        for key in STANDARD_BUTTON_KEYS {
+            assert!(
+                key < CLIENT_MAX_KEYS,
+                "standard button key {key} outside client MAX_KEYS {CLIENT_MAX_KEYS}"
+            );
+        }
+    }
+
+    #[test]
     fn controller_disconnect_releases_held_buttons() {
         let mut gone = pad(0);
         gone.connected = false;
