@@ -1,0 +1,15 @@
+[package]
+name = "idt3-bots"
+version = "0.0.0"
+description = "Bot library exact layer: AAS world, routing, movement prediction, EA, character/weight/weapon"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "bots"
+
+[dependencies]
+abi = { path = "../abi", package = "idt3-abi" }
+formats = { path = "../formats", package = "idt3-formats" }
+script = { path = "../script", package = "idt3-script" }
