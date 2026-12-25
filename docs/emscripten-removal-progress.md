@@ -1438,3 +1438,62 @@ decode is named remainder returning Unsupported; encoders
 emit floor 1 exclusively since libvorbis 1.0. Next E3.3:
 Opus file decode, VoIP restoration, Mumble host values,
 with opus-rs and libm dependency audit.
+
+## E3.3 Opus file, VoIP legs, Mumble values beside the product
+
+Landed 2026-12-25. `opus-rs` 0.1.42 exact-pinned, no
+default features, `libm` feature on, in `rust/formats`;
+`libm` resolved 0.2.16. Rows and dependency audit in
+`rust/DEPENDENCIES.md`. Audit summary: 4 of 22 public
+encoder/decoder methods used (18 percent), 3 of 10 root
+types (30 percent), 0 of 15 submodules named; libm 0
+direct calls, 50 of roughly 229 functions named through
+opus-rs compat (22 percent); reuse because own Opus is
+not serious at 37,348 C lines with wire compatibility as
+contract; 386,711 downloads, 211,042 recent, since Feb
+2026, 40 versions; +631,030 bytes spike delta, product
+net at wiring. Codec state boxed: encoder 324,888 bytes,
+decoder 178,824 bytes by value; dev profile optimizes
+just opus-rs so unoptimized construction frames do not
+overflow test stacks, product wasm stack is 5 MB.
+
+Opus file decode in `rust/formats/src/opus.rs` over our
+Ogg demux: OpusHead parse, mapping family 0 only,
+mono/stereo, pre-skip trim, granule total length,
+OpusTags skipped, chained streams rejected, faults as
+values. Encoder-made fixture proves trim counts exact.
+
+VoIP legs in `rust/audio/src/voip.rs` (audio ownership;
+codec wrapper stays formats): capture intake values,
+VAD with generation bump on drop, target parsing
+matching CL_VoipParseTargets including all-returns-early
+clearing spatial, encode 1 to 3 frames of 960 mono
+48 kHz samples, meter stars, gain during capture.
+Receive: one decoder per sender created lazily, reset by
+recreate on generation change, misorder, or excessive
+drop, PLC gap fill one concealed frame per missing
+frame (C requests a full packet per iteration and
+overfills; sample-accurate fill is the named divergence),
+ignore/muteall/gain/own-voice rules, direct stream
+sender+1 at sender gain and spatial stream
+sender+MAX_CLIENTS+1 at unity as playback values.
+
+Mumble values in `rust/runtime/src/mumble.rs`: off by
+default, scale 0.0254, y/z axis swap on position,
+forward, and up, avatar equals camera, version 2,
+VoIP capture suppression flag. AngleVectors leg included
+with a self-contained trig polynomial; wiring may pass
+forward and up in instead.
+
+Wiring needs: host capture contract (permission-gated
+microphone arrivals as step inputs), send packet writing
+in Rust client plus demo fake-message leg, receive parse
+replacing skip_voip, raw-stream settlement of playback
+legs, meter drawing from power, voip command and cvar
+registration, Mumble embedder offer plus native
+shared-memory writer for acceptance, 8.3 seam retag so
+tags name voice rather than background-track raw legs,
+duplicate libmumblelink.c cmake entry removal, then
+retained VoIP legs, libmumblelink.c, snd_codec_opus.c,
+libopus, and opusfile leave the build with net size
+measured in that diff.

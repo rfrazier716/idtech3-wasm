@@ -14,6 +14,7 @@ pub mod commands;
 pub mod console;
 pub mod console_ui;
 pub mod cvars;
+pub mod mumble;
 pub mod number;
 pub mod output;
 pub mod server_host;

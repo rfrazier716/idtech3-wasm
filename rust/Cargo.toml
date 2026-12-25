@@ -6,3 +6,9 @@ members = ["abi", "audio", "cbot", "client", "collision", "formats", "host-nativ
 edition = "2024"
 license = "GPL-2.0-or-later"
 publish = false
+
+# opus-rs codec state is 325 KB encoder and 179 KB decoder by
+# value; unoptimized construction frames overflow test thread
+# stacks. Optimize just that crate in dev builds.
+[profile.dev.package.opus-rs]
+opt-level = 2

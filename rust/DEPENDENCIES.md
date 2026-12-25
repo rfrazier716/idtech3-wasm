@@ -9,6 +9,8 @@ for the review of the commit that adds it.
 | Crate | Version | Why it is hard to write | Wasm without JS | Measured size | Transitive dependencies | License |
 |---|---|---|---|---|---|---|
 | `miniz_oxide` | `0.9.1` | Hardened DEFLATE inflate for `.pk3` zip entries (`rust/vfs`) and PNG `IDAT` streams (`rust/formats`) | `no_std`; builds for `wasm32-unknown-unknown`, 0 new host imports | +18,008 bytes on `dist/ioquake3.wasm` (`2,349,475` -> `2,367,483` with `rust/vfs` replacing `unzip.c`/`ioapi.c`/zlib in Phase 5.1); already in the product when `rust/formats` added PNG inflate in Phase 6.5 (replaces `puff.c`, no new crate or transitive dependency) | `adler2` 2.0.1 | MIT OR Zlib OR Apache-2.0 |
+| `opus-rs` | `0.1.42` | Opus encode and decode for VoIP and `.opus` files (`rust/formats`); SILK, CELT, and hybrid mode logic compatible with libopus on the wire | `no_std` without default features, `libm` feature on; builds for `wasm32-unknown-unknown`, 0 new host imports | +631,030 bytes spike delta 2026-12-25 (scratch cdylib, fat LTO); product net measured at wiring when libopus and opusfile leave in the same diff | `libm` 0.2.16 | BSD-3-Clause |
+| `libm` | `0.2.16` | Float math for `opus-rs` in `no_std`; correctly rounded transcendentals are hard to write | `no_std`; builds for `wasm32-unknown-unknown`, 0 new host imports | Included in `opus-rs` measurement above | none | MIT |
 | `jpeg-encoder` | `0.7.1` | Baseline JPEG encode for screenshots and AVI motion frames (`rust/formats`); DCT, quantization, and Huffman done correctly across odd dimensions and subsampling factors | `no_std` plus alloc without default features; builds for `wasm32-unknown-unknown`, 0 new host imports | +61,512 bytes spike delta 2026-12-25 (scratch cdylib, fat LTO); product net measured at wiring when jpeg-9f encoder subset and `tr_image_jpg.c` leave in the same diff | none | (MIT OR Apache-2.0) AND IJG |
 | `adler2` | `2.0.1` | Adler-32 checksum required by `miniz_oxide` | `no_std`; builds for `wasm32-unknown-unknown`, 0 new host imports | Included in `miniz_oxide` measurement above | none | 0BSD OR MIT OR Apache-2.0 |
 
@@ -73,14 +75,62 @@ Ryan approved 2026-12-25. Audit per the standing rule above.
   the jpeg-9f encoder subset and `tr_image_jpg.c` leave in the
   same diff.
 
+## Dependency audit: opus-rs 0.1.42 plus libm 0.2.16
+
+Ryan approved 2026-12-25. Audit per the standing rule above.
+
+- **Utilization, opus-rs.** We call 4 of the 22 public methods
+  on the root encoder and decoder types (`OpusEncoder::new`,
+  `encode_i16`, `OpusDecoder::new`, `decode`), 18 percent by
+  method count, and 3 of 10 root public types (`Application`,
+  `OpusEncoder`, `OpusDecoder`), 30 percent by type count.
+  None of the 15 public submodules (analysis, bands, celt,
+  silk, multistream, and friends) is named directly. The used
+  surface is exactly mono 48 kHz VoIP encode, mono and stereo
+  decode with packet-loss concealment on empty packets, and
+  reset by recreate because the crate has no reset call. The
+  unused surface is DTX, FEC decode, bandwidth and signal
+  control, VBR constraint, lookahead and final-range queries,
+  float encode, and multistream. By linked code the retained
+  fraction is much higher: SILK plus CELT plus hybrid mode
+  selection is the bulk of the 40,260-line crate, and both
+  halves are exercised by VoIP and file decode. State size is
+  the honest cost beside size: encoder 324,888 bytes and
+  decoder 178,824 bytes by value without the heap feature,
+  boxed in `rust/formats/src/opus.rs`.
+- **Utilization, libm.** Zero direct calls from our code.
+  Through `opus-rs` compat shims, 50 distinct `libm`
+  functions are named of roughly 229 public math functions,
+  about 22 percent, and dead-code elimination retains only
+  the ones the codec paths reach.
+- **Why reuse.** Writing our own Opus is not a serious
+  option: libopus is 37,348 lines of SILK, CELT, and hybrid
+  logic, wire compatibility with C clients is the contract,
+  and a compatible encoder is a multi-month correctness
+  project. The std-only pure-Rust alternatives break the
+  no_std systems placement, and the mature bindings wrap C,
+  which this campaign removes. Ryan approved reuse on
+  2026-12-25.
+- **Usage and maturity.** opus-rs: 386,711 crates.io
+  downloads all time, 211,042 in the 90 days before
+  2026-12-25, first published February 2026, 40 versions,
+  current 0.1.42. Young and iterating fast; pinned exact.
+  libm: 720 million downloads, rust-lang maintained since
+  2018, current 0.2.16.
+- **Measured size.** +631,030 bytes spike delta 2026-12-25
+  (scratch cdylib for `wasm32-unknown-unknown`, fat LTO,
+  baseline 482 bytes). Product net is measured at the
+  wiring slice when libopus and opusfile leave in the same
+  diff.
+
 ## Candidates
 
 None of the remaining candidates is approved yet. Each still needs its
 measurements and its row (`miniz_oxide` moved to the approved table above in
 Phase 5.1, and is also reused by `rust/formats` for PNG inflate in Phase 6.5).
 
-- Likely accepted: `libm` (float functions in `no_std`) and `itertools` if it
-  turns out useful.
+- Likely accepted: `itertools` if it turns out useful. `libm`
+  moved to the approved table above in E3.3.
 - Decided by measurement, when their slice comes: decoders for JPEG (PNG, TGA,
   PCX, and BMP are decoded in `rust/formats` using `miniz_oxide`) and for
   Vorbis / Opus.
