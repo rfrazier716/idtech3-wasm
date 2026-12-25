@@ -664,6 +664,22 @@ fn refresh_settings(host: &mut Host) {
     }
 }
 
+/// Demo/timing facts C reads at use site every frame
+/// (CL_SetCGameTime cl_cgame.c:1070, CL_CheckTimeout
+/// cl_main.c:2916): supply fresh at frame and demo-feed entries
+/// instead of full refresh (which clobbers domain state).
+fn refresh_timing_facts(host: &mut Host) {
+    let s = &mut host.core.settings;
+    s.timedemo = cvar_i(b"timedemo", 0) != 0;
+    s.freeze_demo = cvar_i(b"cl_freezeDemo", 0) != 0;
+    s.timescale = cvar_f(b"timescale", 1.0);
+    s.show_time_delta = cvar_i(b"cl_showTimeDelta", 0) != 0;
+    s.time_nudge = cvar_i(b"cl_timeNudge", 0);
+    s.timeout_ms = cvar_i(b"cl_timeout", 200) * 1000;
+    s.next_demo = cvar(b"nextdemo");
+    s.timedemo_log = cvar(b"cl_timedemoLog");
+}
+
 impl BinderClient {
     fn mirror(&self) -> CMirror {
         let core = &self.host.core;
@@ -935,6 +951,9 @@ pub unsafe extern "C" fn idt3_rs_client_frame(e: *mut crate::console::Engine, ms
         refresh_settings(&mut c.host);
         c.cached_paks = Some(pak_facts());
     }
+    if phase != 2 {
+        refresh_timing_facts(&mut c.host);
+    }
     let now = unsafe { idt3_c_client_now_ms() };
     let paks = c.cached_paks.clone().unwrap_or_default();
     // phase: 0 full frame, 1 head through set-cgame-time,
@@ -1153,8 +1172,7 @@ pub unsafe extern "C" fn idt3_rs_client_request_resume(e: *mut crate::console::E
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_REQUEST_RESUME);
     let Some(c)=client(e) else { return no_client(out); };
     if kind==9 {
-        c.host.core.settings.next_demo=cvar(b"nextdemo");
-        c.host.core.settings.timedemo_log=cvar(b"cl_timedemoLog");
+        refresh_timing_facts(&mut c.host);
     }
     let now=c.host.core.realtime_ms; let paks=pak_facts();
     let step=match kind{
