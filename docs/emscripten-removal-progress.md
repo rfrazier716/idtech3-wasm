@@ -185,3 +185,12 @@ tests OK (6 skipped), including the new exemption cases.
 Guardrails source ok, no-globals line reading 265 files, 14
 statics, 1 allocator exemption. `sanity.py --quick` clean.
 No defect flags.
+
+## E1 accepted
+
+Arbiter verdict 2026-12-25: accepted at `8fe6fe7`.
+Independently reran `tools/build-host-web.sh`: Node shell tests
+4 passed, wasm 16,116 bytes report-only, zero imports. The
+no-globals resolution stands as designed: event state behind an
+explicit handle, exactly one named allocator exemption with
+negative tests. Next: E2, 8.1 console, UI host, cinematics.
