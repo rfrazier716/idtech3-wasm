@@ -117,6 +117,39 @@ typedef struct {
 	uint32_t	aim_gt5;
 	uint32_t	blocked_aim;
 	uint32_t	switches_completed;
+	int32_t		frame_target;
+	float		frame_range;
+	float		frame_aim_err;
+	int32_t		frame_los;
+	int32_t		frame_fire;
+	int32_t		frame_blocked;
+	int32_t		frame_desired;
+	int32_t		st_goal_kind;
+	int32_t		st_goal_entity;
+	float		st_goal_origin[3];
+	int32_t		st_goal_until;
+	float		st_route_goal[3];
+	int32_t		st_route_until;
+	int32_t		st_repath_at;
+	int32_t		st_target;
+	int32_t		st_last_seen;
+	float		st_aim[2];
+	float		st_aim_error[2];
+	int32_t		st_desired_until;
+	int32_t		st_next_switch;
+	float		st_anchor[3];
+	int32_t		st_anchor_at;
+	uint32_t		st_stuck_count;
+	int32_t		st_recovery_until;
+	float		st_recovery_yaw;
+	int32_t		st_recovery_back;
+	uint32_t		st_blacklist;
+	float		st_roam_yaw;
+	float		st_roam_pitch;
+	int32_t		st_roam_until;
+	int32_t		st_area;
+	uint32_t		st_visited;
+	uint32_t		st_rng_lo;
 } idt3_cbot_answer_t;
 
 typedef struct {
@@ -143,7 +176,7 @@ _Static_assert( sizeof( idt3_cbot_facts_t ) == 308
 	&& offsetof( idt3_cbot_facts_t, me ) == 88
 	&& offsetof( idt3_cbot_facts_t, entities ) == 300,
 	"CFacts in binder/src/cbot.rs" );
-_Static_assert( sizeof( idt3_cbot_answer_t ) == 140
+_Static_assert( sizeof( idt3_cbot_answer_t ) == 304
 	&& offsetof( idt3_cbot_answer_t, view_angles ) == 28
 	&& offsetof( idt3_cbot_answer_t, nav_areas_visited ) == 60,
 	"CAnswer in binder/src/cbot.rs" );

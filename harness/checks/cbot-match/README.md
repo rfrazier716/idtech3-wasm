@@ -257,3 +257,34 @@ reason, which is what proves the assertion notices missing
 navigation. Shouse behavior metrics are not asserted against slice
 1 thresholds: it is a shotgun map where both legs spend little
 ammunition, a map property recorded since slice 1b.
+
+## Event trace scrubber
+
+`trace.py` captures one headless match as a reusable playback
+scrubber (generated data stays out of the repo):
+
+    .venv/bin/python harness/checks/cbot-match/trace.py \
+        --map aggressor --seed 1337 --ticks 2400 --bots 4 \
+        --out ~/workspace/your_files/cbot-event-scrubber
+
+Any map/seed/ticks/bots combination works; `--out` chooses the
+scrubber directory. It runs with `cl_cbot_debug 2`, where the
+shim prints one `CBOT_FRAME` line per decision: inputs (snapshot
+age, bot state, snapshot entities cbot was handed), internal
+state (goal, route, target and last-seen, aim and aim error,
+weapon latch, stuck anchor and recovery, blacklist, roam
+heading, nav area, visited count, RNG), and outputs (intent
+angles/buttons/weapon/move, fire and blocked reason). Default
+off; the print is part of the enumerated cbot debug surface and
+deletes with it. Screenshots land every 5 ticks, embedded every
+10. The scrubber is one self-contained `index.html` (plus
+`data.json` without screenshots): full-match timeline with
+fire/stuck/death/kill/pickup/weapon-switch/cliff-fall markers
+(click jumps, events carry a +-30 frame window), play/pause/
+speed, frame step, top-down AAS-area map with oriented entity
+wedges, FOV cone, velocity vector, LOS line to the target, goal
+path, screenshot, entity table, and the internal-state panel
+with per-frame transitions highlighted. Entity health/score
+join from the 1 s ledger snapshots; LOS is cbot's same-frame
+sweep verdict for its target, other entities show computed
+range/bearing/aim error.

@@ -179,6 +179,42 @@ static int CopyEntities( idt3_cbot_entity_t *out ) {
 	return count;
 }
 
+
+/* idtech3-wasm: trajectory position at snapshot time, stock
+ * formulas (bg_misc.c is not linked into the client). Unknown
+ * kinds answer their base: trace capture must not drop. */
+static void EvalTrajectory( const idt3_cbot_trajectory_t *tr,
+	int at_time, vec3_t result ) {
+	float dt;
+	int i;
+	VectorCopy( tr->base, result );
+	switch ( tr->kind ) {
+	case 2: /* linear */
+	case 5: /* gravity */
+		dt = ( at_time - tr->time ) * 0.001f;
+		for ( i = 0 ; i < 3 ; i++ ) result[i] += dt * tr->delta[i];
+		if ( tr->kind == 5 ) result[2] -= 0.5f * 800.0f * dt * dt;
+		break;
+	case 3: /* linear stop */
+		if ( at_time > tr->time + tr->duration )
+			at_time = tr->time + tr->duration;
+		dt = ( at_time - tr->time ) * 0.001f;
+		if ( dt < 0 ) dt = 0;
+		for ( i = 0 ; i < 3 ; i++ ) result[i] += dt * tr->delta[i];
+		break;
+	case 4: /* sine */
+		if ( tr->duration != 0 ) {
+			float phase = sin( ( at_time - tr->time )
+				/ (float)tr->duration * 6.2831853f );
+			for ( i = 0 ; i < 3 ; i++ )
+				result[i] += phase * tr->delta[i];
+		}
+		break;
+	default:
+		break;
+	}
+}
+
 qboolean CL_CbotIntent( idt3_cbot_answer_t *answer ) {
 	idt3_cbot_facts_t facts;
 	idt3_cbot_entity_t entities[CBOT_MAX_ENTITIES];
@@ -246,6 +282,90 @@ qboolean CL_CbotIntent( idt3_cbot_answer_t *answer ) {
 	}
 
 	idt3_rs_cbot_decide( idt3_c_console_engine(), CM_RustWorld(), &facts, answer );
+
+	/* idtech3-wasm: event-trace capture (cl_cbot_debug 2). One
+	 * structured line per decision: bot state, intent, decision
+	 * diagnostics, nav goal, and the snapshot entities cbot was
+	 * handed (PVS set). Default off; harness trace.py scrapes. */
+	if ( enabled && Cvar_VariableIntegerValue( "cl_cbot_debug" ) >= 2
+		&& answer->decides > 0 ) {
+		char ents[4096];
+		int off = 0;
+		int i;
+		ents[0] = '\0';
+		for ( i = 0 ; i < facts.entity_count ; i++ ) {
+			const idt3_cbot_entity_t *e = &entities[i];
+			int n;
+			if ( e->entity_type != ET_PLAYER && e->entity_type != ET_ITEM ) {
+				continue;
+			}
+			{
+				/* Snapshot origin is the trajectory base (often
+				 * 0,0,0 for players); evaluate at snapshot time,
+				 * as the host does for cbot's view. */
+				vec3_t origin;
+				EvalTrajectory( &e->pos, cl.snap.serverTime, origin );
+				n = Com_sprintf( ents + off, sizeof( ents ) - off,
+					"%s%i,%i,%i,%.0f,%.0f,%.0f,%.0f,%i,%i,%i",
+					off ? ";" : "", e->number, e->entity_type,
+					e->client_num, origin[0], origin[1],
+					origin[2], e->angles[1], e->weapon,
+					e->model_index, e->event );
+			}
+			if ( n < 0 || off + n >= (int)sizeof( ents ) ) {
+				break;
+			}
+			off += n;
+		}
+		Com_Printf( "CBOT_FRAME t=%i snap=%i decides=%u "
+			"pos=%.0f,%.0f,%.0f vel=%.0f,%.0f,%.0f "
+			"view=%.1f,%.1f health=%i armor=%i weapon=%i ammo=%i "
+			"intent=%i,%i,%i,%i,%i target=%i range=%.0f aim=%.2f "
+			"los=%i fire=%i blocked=%i desired=%i "
+			"nav=%i goal=%.0f,%.0f,%.0f wp=%.0f,%.0f,%.0f "
+			"step=%u/%u areas=%u arrivals=%u ground=%i pm=%i "
+			"state=%i,%i,%.0f,%.0f,%.0f,%i,%.0f,%.0f,%.0f,%i,%i,"
+			"%i,%i,%.1f,%.1f,%.2f,%.2f,%i,%i,%.0f,%.0f,%.0f,%i,"
+			"%u,%i,%.0f,%i,%u,%.0f,%.1f,%i,%i,%u,%u "
+			"ents=%s\n",
+			facts.server_time, facts.snapshot_time, answer->decides,
+			facts.me.origin[0], facts.me.origin[1], facts.me.origin[2],
+			facts.me.velocity[0], facts.me.velocity[1],
+			facts.me.velocity[2],
+			answer->view_angles[0], answer->view_angles[1],
+			facts.me.health, facts.me.armor, facts.me.weapon,
+			facts.me.weapon >= 0 && facts.me.weapon < MAX_WEAPONS
+				? facts.me.ammo[facts.me.weapon] : -1,
+			answer->forward, answer->right, answer->up,
+			answer->buttons, answer->weapon,
+			answer->frame_target, answer->frame_range,
+			answer->frame_aim_err, answer->frame_los,
+			answer->frame_fire, answer->frame_blocked,
+			answer->frame_desired, answer->nav_state,
+			answer->nav_goal[0], answer->nav_goal[1],
+			answer->nav_goal[2], answer->nav_waypoint[0],
+			answer->nav_waypoint[1], answer->nav_waypoint[2],
+			answer->nav_route_step, answer->nav_route_steps,
+			answer->nav_areas_visited, answer->nav_goal_arrivals,
+			facts.me.ground_entity, facts.me.pm_type,
+			answer->st_goal_kind, answer->st_goal_entity,
+			answer->st_goal_origin[0], answer->st_goal_origin[1],
+			answer->st_goal_origin[2], answer->st_goal_until,
+			answer->st_route_goal[0], answer->st_route_goal[1],
+			answer->st_route_goal[2], answer->st_route_until,
+			answer->st_repath_at, answer->st_target,
+			answer->st_last_seen, answer->st_aim[0],
+			answer->st_aim[1], answer->st_aim_error[0],
+			answer->st_aim_error[1], answer->st_desired_until,
+			answer->st_next_switch, answer->st_anchor[0],
+			answer->st_anchor[1], answer->st_anchor[2],
+			answer->st_anchor_at, answer->st_stuck_count,
+			answer->st_recovery_until, answer->st_recovery_yaw,
+			answer->st_recovery_back, answer->st_blacklist,
+			answer->st_roam_yaw, answer->st_roam_pitch,
+			answer->st_roam_until, answer->st_area,
+			answer->st_visited, answer->st_rng_lo, ents );
+	}
 
 	if ( facts.debug && enabled && answer->decides > 0
 		&& answer->decides % 100 == 0 ) {

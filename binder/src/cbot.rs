@@ -91,6 +91,39 @@ pub struct CAnswer {
     aim_gt5: u32,
     blocked_aim: u32,
     switches_completed: u32,
+    frame_target: i32,
+    frame_range: f32,
+    frame_aim_err: f32,
+    frame_los: i32,
+    frame_fire: i32,
+    frame_blocked: i32,
+    frame_desired: i32,
+    st_goal_kind: i32,
+    st_goal_entity: i32,
+    st_goal_origin: [f32; 3],
+    st_goal_until: i32,
+    st_route_goal: [f32; 3],
+    st_route_until: i32,
+    st_repath_at: i32,
+    st_target: i32,
+    st_last_seen: i32,
+    st_aim: [f32; 2],
+    st_aim_error: [f32; 2],
+    st_desired_until: i32,
+    st_next_switch: i32,
+    st_anchor: [f32; 3],
+    st_anchor_at: i32,
+    st_stuck_count: u32,
+    st_recovery_until: i32,
+    st_recovery_yaw: f32,
+    st_recovery_back: i32,
+    st_blacklist: u32,
+    st_roam_yaw: f32,
+    st_roam_pitch: f32,
+    st_roam_until: i32,
+    st_area: i32,
+    st_visited: u32,
+    st_rng_lo: u32,
 }
 
 /// `idt3_cbot_nav_answer_t` in `cl_cbot.h`.
@@ -123,7 +156,7 @@ const _: () = assert!(offset_of!(CFacts, entities) == 300);
 const _: () = assert!(size_of::<CFacts>() == 308);
 const _: () = assert!(offset_of!(CAnswer, view_angles) == 28);
 const _: () = assert!(offset_of!(CAnswer, nav_areas_visited) == 60);
-const _: () = assert!(size_of::<CAnswer>() == 140);
+const _: () = assert!(size_of::<CAnswer>() == 304);
 const _: () = assert!(size_of::<CNavAnswer>() == 16);
 
 /// # Safety
@@ -227,6 +260,39 @@ pub unsafe extern "C" fn idt3_rs_cbot_decide(
         aim_gt5: diagnostics.combat.aim_gt5,
         blocked_aim: diagnostics.combat.blocked_aim,
         switches_completed: diagnostics.combat.switches_completed,
+        frame_target: diagnostics.frame.target_client,
+        frame_range: diagnostics.frame.target_range,
+        frame_aim_err: diagnostics.frame.aim_error_deg,
+        frame_los: i32::from(diagnostics.frame.los),
+        frame_fire: i32::from(diagnostics.frame.fire),
+        frame_blocked: diagnostics.frame.blocked,
+        frame_desired: diagnostics.frame.desired_weapon,
+        st_goal_kind: diagnostics.state.goal_kind,
+        st_goal_entity: diagnostics.state.goal_entity,
+        st_goal_origin: diagnostics.state.goal_origin,
+        st_goal_until: diagnostics.state.goal_until,
+        st_route_goal: diagnostics.state.route_goal_origin,
+        st_route_until: diagnostics.state.route_until,
+        st_repath_at: diagnostics.state.route_repath_at,
+        st_target: diagnostics.state.target_client,
+        st_last_seen: diagnostics.state.target_last_seen,
+        st_aim: diagnostics.state.aim,
+        st_aim_error: diagnostics.state.aim_error,
+        st_desired_until: diagnostics.state.desired_until,
+        st_next_switch: diagnostics.state.next_switch_at,
+        st_anchor: diagnostics.state.anchor_origin,
+        st_anchor_at: diagnostics.state.anchor_at,
+        st_stuck_count: diagnostics.state.stuck_count,
+        st_recovery_until: diagnostics.state.recovery_until,
+        st_recovery_yaw: diagnostics.state.recovery_yaw,
+        st_recovery_back: i32::from(diagnostics.state.recovery_back),
+        st_blacklist: diagnostics.state.blacklist_count,
+        st_roam_yaw: diagnostics.state.roam_yaw,
+        st_roam_pitch: diagnostics.state.roam_pitch,
+        st_roam_until: diagnostics.state.roam_until,
+        st_area: diagnostics.state.current_area,
+        st_visited: diagnostics.state.visited_count,
+        st_rng_lo: diagnostics.state.rng_lo,
         nav_state: if !diagnostics.nav.loaded {
             0
         } else if diagnostics.nav.routing {

@@ -378,6 +378,67 @@ pub struct CombatDiagnostics {
     pub switches_completed: u32,
 }
 
+/// Per-frame decision trace for the event scrubber (debug only,
+/// never feeds decisions). blocked: 0 none/fire, 1 switching,
+/// 2 no ammo, 3 out of range, 4 aim budget, 5 no visible enemy,
+/// 6 dead/inactive.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameDiagnostics {
+    pub target_client: i32,
+    pub target_range: f32,
+    pub aim_error_deg: f32,
+    pub los: bool,
+    pub fire: bool,
+    pub blocked: i32,
+    pub desired_weapon: i32,
+}
+impl Default for FrameDiagnostics {
+    fn default() -> Self {
+        Self {
+            target_client: -1,
+            target_range: -1.0,
+            aim_error_deg: -1.0,
+            los: false,
+            fire: false,
+            blocked: 6,
+            desired_weapon: 0,
+        }
+    }
+}
+
+/// Internal-state snapshot for the event scrubber (debug only).
+/// goal_kind: 0 none, 1 item, 2 pursuit, 3 roam.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StateSnapshot {
+    pub goal_kind: i32,
+    pub goal_entity: i32,
+    pub goal_origin: [f32; 3],
+    pub goal_until: i32,
+    pub route_goal_origin: [f32; 3],
+    pub route_until: i32,
+    pub route_repath_at: i32,
+    pub target_client: i32,
+    pub target_last_seen: i32,
+    pub aim: [f32; 2],
+    pub aim_error: [f32; 2],
+    pub desired_until: i32,
+    pub next_switch_at: i32,
+    pub anchor_origin: [f32; 3],
+    pub anchor_at: i32,
+    pub stuck_count: u32,
+    pub recovery_until: i32,
+    pub recovery_yaw: f32,
+    pub recovery_back: bool,
+    pub blacklist_count: u32,
+    pub roam_yaw: f32,
+    pub roam_pitch: f32,
+    pub roam_until: i32,
+    pub current_area: i32,
+    pub visited_count: u32,
+    pub decisions: u64,
+    pub rng_lo: u32,
+}
+
 /// What one `load_map` call produced, for the host debug print.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NavLoad {
@@ -405,6 +466,7 @@ pub struct Cbot {
     /// fallback leg is scored by the same point-to-area lookup.
     visited: Vec<bool>,
     visited_count: u32,
+    current_area: i32,
     /// Bitmask of travel types actually followed, by type number.
     travel_mask: u32,
     /// Routed goals reached since reset.
@@ -429,6 +491,7 @@ pub struct Cbot {
     roam_pitch: f32,
     roam_until: i32,
     /// Enemy client number being fought or pursued, -1 for none.
+    last_frame: FrameDiagnostics,
     target_client: i32,
     target_origin: [f32; 3],
     target_seen_at: i32,
@@ -470,6 +533,7 @@ impl Cbot {
             nav: None,
             visited: Vec::new(),
             visited_count: 0,
+            current_area: 0,
             travel_mask: 0,
             goal_arrivals: 0,
             route: Vec::new(),
@@ -485,6 +549,7 @@ impl Cbot {
             roam_yaw: 0.0,
             roam_pitch: 0.0,
             roam_until: 0,
+            last_frame: FrameDiagnostics::default(),
             target_client: -1,
             target_origin: [0.0; 3],
             target_seen_at: i32::MIN / 2,
@@ -588,6 +653,52 @@ impl Cbot {
         self.combat
     }
 
+    pub fn frame_diagnostics(&self) -> FrameDiagnostics {
+        self.last_frame
+    }
+
+    pub fn state_snapshot(&self) -> StateSnapshot {
+        StateSnapshot {
+            goal_kind: match self.goal.map(|g| g.kind) {
+                None => 0,
+                Some(GoalKind::Item) => 1,
+                Some(GoalKind::Pursuit) => 2,
+                Some(GoalKind::Roam) => 3,
+            },
+            goal_entity: self.goal.map_or(-1, |g| g.entity),
+            goal_origin: self.goal.map_or([0.0; 3], |g| g.origin),
+            goal_until: self.goal.map_or(0, |g| g.until),
+            route_goal_origin: self.route_goal.map_or([0.0; 3], |g| g.origin),
+            route_until: self.route_goal.map_or(0, |g| g.until),
+            route_repath_at: self.route_repath_at,
+            target_client: self.target_client,
+            target_last_seen: self.target_seen_at,
+            aim: self.aim.map_or([0.0; 2], |a| [a[0], a[1]]),
+            aim_error: self.aim_error,
+            desired_until: self.desired_until,
+            next_switch_at: self.next_weapon_switch_at,
+            anchor_origin: self.anchor_origin,
+            anchor_at: self.anchor_at,
+            stuck_count: self.stuck_count,
+            recovery_until: self.recovery_until,
+            recovery_yaw: self.recovery_yaw,
+            recovery_back: self.recovery_back,
+            blacklist_count: self.blacklist.iter().filter(|(e, _)| *e >= 0).count() as u32
+                + self
+                    .nav_blacklist
+                    .iter()
+                    .filter(|(_, until)| *until > self.last_server_time)
+                    .count() as u32,
+            roam_yaw: self.roam_yaw,
+            roam_pitch: self.roam_pitch,
+            roam_until: self.roam_until,
+            current_area: self.current_area,
+            visited_count: self.visited_count,
+            decisions: self.decisions,
+            rng_lo: self.rng as u32,
+        }
+    }
+
     pub fn set_fault(&mut self, fault: Fault) {
         self.fault = fault;
     }
@@ -666,6 +777,7 @@ impl Cbot {
     pub fn decide(&mut self, view: &FrameView<'_>, world: &mut dyn World) -> Option<Intent> {
         self.decisions += 1;
         if !view.active || view.config.intermission {
+            self.last_frame = FrameDiagnostics::default();
             return None;
         }
         let now = view.server_time;
@@ -677,6 +789,7 @@ impl Cbot {
         self.last_server_time = now;
         match view.me.pm_type {
             movement::DEAD => {
+                self.last_frame = FrameDiagnostics::default();
                 self.desired_weapon = weapon::NONE;
                 self.goal = None;
                 self.target_client = -1;
@@ -696,6 +809,7 @@ impl Cbot {
             _ => return None,
         }
         if view.me.health <= 0 {
+            self.last_frame = FrameDiagnostics::default();
             // Snapshot says dead before pm_type flips; respawn.
             return Some(Intent {
                 view_angles: view.me.view_angles,
@@ -716,6 +830,15 @@ impl Cbot {
             self.target_seen_at = now;
         }
 
+        self.last_frame = FrameDiagnostics {
+            target_client: enemy.as_ref().map_or(-1, |e| e.client_num),
+            target_range: enemy
+                .as_ref()
+                .map_or(-1.0, |e| length(sub(e.origin, view.me.origin))),
+            los: enemy.is_some(),
+            blocked: if enemy.is_some() { 0 } else { 5 },
+            ..FrameDiagnostics::default()
+        };
         let chosen_weapon = if self.fault == Fault::Blind {
             view.me.weapon
         } else {
@@ -754,6 +877,8 @@ impl Cbot {
         let firing = enemy.as_ref().is_some_and(|e| {
             self.fault != Fault::Blind && self.fire_gate(view, e, chosen_weapon, look)
         });
+        self.last_frame.fire = firing && self.fault != Fault::Still;
+        self.last_frame.desired_weapon = self.desired_weapon;
 
         let (forward, right, up) = if self.fault == Fault::Still {
             (0, 0, 0)
@@ -851,17 +976,20 @@ impl Cbot {
         aim: [f32; 3],
     ) -> bool {
         if chosen_weapon != view.me.weapon {
-            // Still switching; the game would fire the old weapon.
+            self.last_frame.blocked = 1;
             return false;
         }
         if !weapon_has_ammo(view, chosen_weapon) {
+            self.last_frame.blocked = 2;
             return false;
         }
         let eye = eye_of(view);
         let center = add(enemy.origin, [0.0, 0.0, 10.0]);
         let distance = length(sub(center, eye));
         let (min_range, max_range) = weapon_range(chosen_weapon);
+        self.last_frame.target_range = distance;
         if distance < min_range || distance > max_range {
+            self.last_frame.blocked = 3;
             return false;
         }
         // Aim error budget by weapon class: hitscan strict,
@@ -879,10 +1007,13 @@ impl Cbot {
         let error = angle_diff(desired[1], aim[1])
             .abs()
             .max((desired[0] - aim[0]).abs());
+        self.last_frame.aim_error_deg = error;
         if error > budget_deg {
             self.combat.blocked_aim += 1;
+            self.last_frame.blocked = 4;
             return false;
         }
+        self.last_frame.blocked = 0;
         self.combat.fire_cmds += 1;
         self.combat.fire_los_cmds += 1;
         if error <= 2.0 {
@@ -1019,6 +1150,7 @@ impl Cbot {
     fn record_area(&mut self, origin: [f32; 3]) {
         let Some(nav) = &self.nav else { return };
         let area = nav.point_area(origin);
+        self.current_area = area;
         if area > 0
             && let Some(slot) = self.visited.get_mut(area as usize)
             && !*slot
