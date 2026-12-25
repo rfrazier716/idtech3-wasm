@@ -388,14 +388,16 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
   Com_RaisePendingError();
  }
  if(actions)free(actions);if(arena)free(arena);
- if(mirror_flag)apply_mirror(&mirror);
+ /* Mirror applies once before actions (M7.1 shape): retained
+  * actions (LoadLevel first snapshot, disconnect/shutdown tail)
+  * own cls/clc/cl after that and must not be clobbered. */
  Com_RaisePendingError();
  /* Refresh UI fullscreen cache outside Rust entries. Trap settle
   * skips mirror and UI call: retained cl.serverTime/cls fields
   * are live during draw and must not be clobbered by trap answer. */
  if(ui_flag)ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
 }
-static void settle(idt3_cl_answer_t*answer){settle_ex(answer,qtrue,qtrue);}
+static void settle(idt3_cl_answer_t*answer){settle_ex(answer,qtrue,qfalse);}
 
 /* ---- CL_* entry points (Rust authoritative) ---- */
 static void join_argv(char*buf,int cap){int i;buf[0]=0;for(i=0;i<Cmd_Argc();i++){if(i)Q_strcat(buf,cap,"\x1f");Q_strcat(buf,cap,Cmd_Argv(i));}}
@@ -472,6 +474,7 @@ void CL_Init(void){
 }
 void CL_Frame(int msec){
  idt3_cl_answer_t ans;if(!rust_client_started){CL_Frame_C(msec);return;}
+ ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
  if(clc.demoplaying&&clc.demofile){
   if(clc.state==CA_PRIMED&&!clc.firstDemoFrameSkipped)clc.firstDemoFrameSkipped=qtrue;
   else if(clc.state==CA_PRIMED)CL_ReadDemoMessage();
@@ -502,6 +505,7 @@ void CL_Shutdown(char*finalmsg,qboolean disconnect,qboolean quit){
 }
 void SCR_UpdateScreen(void){
  if(!rust_client_started){SCR_UpdateScreen_C();return;}
+ ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
  {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_UPDATE_SCREEN,NULL,0,&ans);settle(&ans);}
 }
 int CL_CgameSystemCalls(int*args){idt3_cl_answer_t ans;int value=idt3_rs_client_cgame_trap(ENGINE,args,16,&ans);settle_ex(&ans,qfalse,qfalse);return value;}
