@@ -632,6 +632,12 @@ impl BinderClient {
                         end: self.arena.len() as i32,
                     });
                 }
+                client::Effect::Error { reason }
+                    if reason.starts_with(b"pure pak facts refused") =>
+                {
+                    // Superseded by the fresh cp queued at
+                    // LoadLevel above (C order InitCGame -> cp).
+                }
                 client::Effect::Error { reason } => {
                     let start = self.arena.len() as i32;
                     self.arena.extend_from_slice(reason);
@@ -683,6 +689,12 @@ impl BinderClient {
                     // CG_INIT through the trap entry; domain state
                     // Loading -> Primed (cl_cgame.c CL_InitCGame).
                     self.host.core.finish_cgame_init();
+                    // CL_SendPureChecksums after CL_InitCGame
+                    // (cl_main.c:2159): cgame pak is referenced
+                    // only now, so report is read fresh here.
+                    let mut paks = pak_facts();
+                    paks.server_id = self.host.core.server_id;
+                    let _ = self.host.core.send_pure_checksums(&paks);
                 }
                 _ => {}
             }
