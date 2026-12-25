@@ -929,11 +929,27 @@ void CL_FirstSnapshot(void) {
 }
 
 void CL_AddReliableCommand(const char *cmd, qboolean isDisconnectCmd) {
-	CL_AddReliableCommand_C(cmd, isDisconnectCmd);
+	idt3_cl_answer_t answer;
+	(void)isDisconnectCmd;
+	if (!rust_client_started) {
+		CL_AddReliableCommand_C(cmd, isDisconnectCmd);
+		return;
+	}
+	idt3_rs_client_command(ENGINE, 15,
+		(const unsigned char *)cmd, (int)strlen(cmd), &answer);
+	settle(&answer);
 }
 
 void CL_ForwardCommandToServer(const char *string) {
-	CL_ForwardCommandToServer_C(string);
+	/* cl_main.c:1508 gates, then reliable queue in Rust. */
+	const char *cmd = Cmd_Argv(0);
+	if (cmd[0] == '-')
+		return;
+	if (clc.demoplaying || clc.state < CA_CONNECTED || cmd[0] == '+') {
+		Com_Printf("Unknown command \"%s\"\n", cmd);
+		return;
+	}
+	CL_AddReliableCommand(Cmd_Argc() > 1 ? string : cmd, qfalse);
 }
 
 void CL_ReadDemoMessage(void) {

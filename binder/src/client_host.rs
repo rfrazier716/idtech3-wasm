@@ -868,6 +868,12 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine,
             let effects = c.host.core.input_command(&text, None, now as u32);
             runtime::client_host::HostStep::from(effects)
         }
+        15 => {
+            // CL_AddReliableCommand / forwarded console command
+            // (cl_main.c:583,1508): queue on the Rust reliable ring.
+            let effects = c.host.core.add_reliable_command(&text, false);
+            runtime::client_host::HostStep::from(effects)
+        }
         _ => runtime::client_host::HostStep::default(),
     };
     c.answer(step, out);
