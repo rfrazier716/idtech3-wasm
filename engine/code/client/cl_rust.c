@@ -406,6 +406,9 @@ int idt3_c_client_service(int code, int a, int b,
 /* ---- answer handling: lines, mirror, requests ---- */
 
 static void apply_mirror(const idt3_cl_mirror_t *m) {
+	if (clc.state != (connstate_t)m->state) {
+		Com_Printf("cl_rust state %d -> %d\n", clc.state, m->state);
+	}
 	clc.state = (connstate_t)m->state;
 	cls.realtime = m->realtime;
 	cls.frametime = m->frametime;
