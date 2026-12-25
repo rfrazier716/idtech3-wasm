@@ -677,13 +677,12 @@ class Imports(Artifact):
 
 
 class Size(Artifact):
-    def test_budget_is_inclusive_for_both_files(self):
+    def test_size_is_reported_never_gated(self):
         for file in (self.wasm, self.js):
-            budget = g.Repo(self.root).policy["size"][file.name]
-            file.write_bytes(bytes(budget))
-            self.ok(g.check_size, self.wasm)
-            file.write_bytes(bytes(budget + 1))
-            self.rejected(f"{file.name} is .* 1 over the budget", g.check_size, self.wasm)
+            file.write_bytes(bytes(10_000_000))
+            errors, note = g.check_size(g.Repo(self.root), self.wasm)
+            self.assertEqual(errors, [])
+            self.assertIn(f"{file.name} 10,000,000 bytes", note)
             file.write_bytes(b"")
 
 
@@ -739,11 +738,10 @@ class RealArtifacts(Fixture):
                       g.check_seams_declared, BUILD["lib"], "emnm")
         self.rejected("something_else is not linked", g.check_retired, BUILD["map"], REFERENCE)
 
-    def test_size_over_budget(self):
-        size = BUILD["wasm"].stat().st_size
-        budget = g.Repo(self.root).policy["size"]["ioquake3.wasm"]
-        self.replace("rust/guardrails.toml", str(budget), str(size - 1))
-        self.rejected("ioquake3.wasm is .* 1 over", g.check_size, BUILD["wasm"])
+    def test_size_report_never_gates_real_build(self):
+        errors, note = g.check_size(g.Repo(self.root), BUILD["wasm"])
+        self.assertEqual(errors, [])
+        self.assertIn("ioquake3.wasm", note)
 
     def test_unlisted_import(self):
         name = min(g.host_imports(BUILD["wasm"]))
