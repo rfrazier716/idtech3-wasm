@@ -1470,3 +1470,63 @@ prepend and download-cvar/snapshot actions ride trap settles.
 
 Next: independent M7.1d re-audit. Only PASS/PASS WITH PUNCH
 LIST with no flip-blocking defect stops for Ryan flip verdict.
+
+## M7.1e re-audit residual fixes (2026-12-25)
+
+Independent M7.1d re-audit at 4e0249b returned FAIL with six
+flip-blocking residuals. M7.1e fixes them in 76ad07c:
+
+1. Timeout pause gate: paused fact is cl_paused && sv_paused
+   (cl_main.c:2919), so remote cl_paused alone no longer
+   suppresses timeout.
+2. oldGame: DisconnectTail restores with checksum feed 0
+   (clc wiped before CL_OldGame in C, cl_main.c:1372-1380,
+   1465-1495); capture only on gamestate systeminfo
+   (capture_old_game flag through service 102), not cs
+   updates; CL_Disconnect wrapper post-leg removed so
+   noGameRestart cannot be defeated re-entrantly.
+3. MOTD/GUID: MOTD resolve failure clears stale facts and
+   challenge and blocks host retry send (cl_main.c:
+   1540-1558); connect GUID leg runs in the shim after settle
+   (disconnect legs first), so server-uniq GUID survives
+   (cl_main.c:1752-1774).
+4. Browser seed-once resets on CL_Init, so a fresh Rust host
+   after game restart is seeded from cache again; UI reload
+   within one init remains suppressed.
+5. Demo walk Not found prints match CL_WalkDemoExt (only the
+   legacy try is silent; current-protocol failure prints);
+   negative record length prints Demo file was truncated.
+   before completing.
+6. Rcon: password-empty check precedes rconAddress resolve
+   overwrite in the binder; demo-playback rcon sends to the
+   bad/zero target and records it without must-connect print.
+   Command 27 named IDT3_CMD_RECONNECT_ARGS in cl_rust.h and
+   seams.toml; browser mirror blob includes raw_adr.
+
+Evidence on GCP instance-20261221-044228 at 76ad07c, golden
+pack be71a6f9, corpus v3, single tip both flags: flag-on
+wasm 3,126,765 / JS 228,353 report-only; flag-off wasm
+2,853,794 / JS 228,353. Both flags menu/map/timedemo/
+bot-status smoke pass; corpus S1-S7 pass both flags; S8
+fails only known virtual-clock stall (max delta 18ms both
+flags), summary golden same. Checks pass with
+--negative-test: remote-clients, connectionless,
+pure-clients, download-requests, status-table,
+network-schedule, snapshot-codec, bot-match,
+assembled-client --assets. Artifact guardrails pass.
+Product probes flag-on pass (vid_restart, disconnect,
+bad-address). Screenshots harness/out/m71/shot-{off,on}-
+{menu,map,bots,status,demo}.jpg 800x600 inspected; pair
+diffs (mean abs / fraction >16): menu 0.310/0.0001, map
+1.835/0.0279, bots 0.116/0.0006, status 0.260/0.0014, demo
+byte-identical. Local: cargo test 704/0/2, clippy workspace
+--all-targets -D warnings, fmt, guardrails source (326
+seams, 97 retired), sanity clean, diff check clean.
+
+Remaining limitations: product missing-pak download and
+browser cache roundtrip unrun end-to-end; VoIP 8.3;
+bindings 8.1; endpoint cap 8192; refresh cadence; mirror
+prepend actions ride trap settles.
+
+Next: independent M7.1e re-audit. Only PASS/PASS WITH PUNCH
+LIST with no flip-blocking defect stops for Ryan flip verdict.
