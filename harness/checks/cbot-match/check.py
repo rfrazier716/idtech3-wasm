@@ -11,6 +11,12 @@ With cbot off, the scripted keys drive exactly as in bot-match.
 
   check.py                  cbot on (aggressor, 2400 ticks), cbot off
   check.py --negative-test  also: determinism re-run, a second seed,
+
+Requires a profiling build with the instrument compiled in:
+IDT3_CBOT=1 ./tools/build.sh (then cl_cbot defaults off and the
+legs below turn it on). The default distribution build excludes
+cbot entirely and cannot pass this check; it fails up front with
+that hint instead of after a match with no CBOT line.
                             and the still / blind /
                             inject faults, each of which must fail
                             its named assertion for its own reason
@@ -44,6 +50,26 @@ TICKS = 2400          # two minutes of play at sv_fps 20
 SECOND_TICKS = 1200
 SHORT_TICKS = 600
 FAULT_TICK = 400
+
+def require_cbot_build(dist: Path) -> None:
+    """Fail clearly on a distribution (IDT3_CBOT off) dist.
+
+    The shim's CBOT strings are compiled in only with IDT3_CBOT=ON,
+    so their absence in the wasm is the build-flag tell. Without
+    this, an OFF dist runs a whole match, prints no CBOT line, and
+    fails as if the instrument were broken.
+    """
+    wasm = dist / "ioquake3.wasm"
+    if not wasm.is_file():
+        raise SystemExit(f"no {wasm}; build first: "
+                         "IDT3_CBOT=1 ./tools/build.sh")
+    if b"CBOT active" not in wasm.read_bytes():
+        raise SystemExit(
+            f"{wasm} has no cbot instrument: it is a distribution "
+            "build (IDT3_CBOT off), whose clients cannot turn cbot "
+            "on. Rebuild for profiling/harness use with "
+            "IDT3_CBOT=1 ./tools/build.sh, then rerun.")
+
 
 STARTUP = {
     "r_mode": -1, "r_customwidth": 320, "r_customheight": 240,
@@ -460,8 +486,9 @@ def instrumented_cgame(dist: Path, out: Path) -> Path:
     blob = source.read_bytes()
     if b"CBOT_CORRECTION" not in blob:
         raise SystemExit(
-            f"{source} lacks the CBOT_CORRECTION print; rebuild the "
-            "vendored cgame QVM from current source")
+            f"{source} lacks the CBOT_CORRECTION print; it is "
+            "compiled in only with IDT3_CBOT=ON. Rebuild with "
+            "IDT3_CBOT=1 ./tools/build.sh")
     if blob.count(b"baseq3-1\x00") == 1:
         blob = blob.replace(b"baseq3-1\x00", b"baseoa-1\x00")
     elif b"baseoa-1\x00" not in blob:
@@ -644,6 +671,7 @@ def main() -> int:
             env={**os.environ, "HARNESS_XVFB": "1"})
 
     dist, out = Path(args.dist).resolve(), Path(args.out).resolve()
+    require_cbot_build(dist)
     out.mkdir(parents=True, exist_ok=True)
     errors = []
 

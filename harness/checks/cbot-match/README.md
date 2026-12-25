@@ -3,7 +3,12 @@
 Cbot is a test instrument, not a player replacement: it connects like
 a player, decides from client-visible snapshot state only, and emits
 usercmds through `CL_CreateCmd`, where the engine stamps
-`serverTime`. Slice 1a proved the injection seam with inert intent.
+`serverTime`. It is compiled in only for profiling/harness builds:
+run `IDT3_CBOT=1 ./tools/build.sh` first (then `cl_cbot` still
+defaults off; the legs set it). The default distribution build
+excludes cbot entirely so a shipped client cannot turn it on, and
+`check.py`, `trace.py`, and `eval.py` fail up front on such a
+`dist/` with that hint. Slice 1a proved the injection seam with inert intent.
 Slice 1b steers toward visible goals, fights visible enemies, and
 roams otherwise; slice 3 routes over AAS reachabilities to
 entity-lump goals, and slice 2 measures prediction correction.
