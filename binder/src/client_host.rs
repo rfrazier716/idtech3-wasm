@@ -536,6 +536,7 @@ fn refresh_settings(host: &mut Host) {
         }
     };
     let s = &mut host.core.settings;
+    s.qport = cvar_i(b"net_qport", 0);
     s.rate = cvar_i(b"rate", 25000);
     s.snaps = cvar_i(b"snaps", 20);
     s.max_packets = cvar_i(b"cl_maxpackets", 30);
