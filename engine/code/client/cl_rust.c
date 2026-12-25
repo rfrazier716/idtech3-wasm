@@ -658,14 +658,21 @@ int CL_CgameSystemCalls(int *args) {
 
 void CL_MapLoading(void) {
 	idt3_cl_answer_t answer;
-	if (rust_client_started) {
+	if (!rust_client_started) {
+		CL_MapLoading_C();
+		return;
+	}
+	/* Retained legs of CL_MapLoading (cl_main.c:1288): console
+	 * close and catcher; session/connect is Rust domain. */
+	Con_Close();
+	Key_SetCatcher(0);
+	{
 		const char *mapname = Cvar_VariableString("mapname");
 		idt3_rs_client_command(ENGINE, IDT3_CMD_MAP_LOADING,
 			(const unsigned char *)mapname,
 			(int)strlen(mapname), &answer);
 		settle(&answer);
 	}
-	CL_MapLoading_C();
 }
 
 void CL_FlushMemory(void) {
