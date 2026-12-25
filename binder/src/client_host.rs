@@ -746,6 +746,7 @@ pub unsafe extern "C" fn idt3_rs_client_frame(e: *mut crate::console::Engine, ms
     }
     let now = unsafe { idt3_c_client_now_ms() };
     let paks = c.cached_paks.clone().unwrap_or_default();
+    service(80, 1000 + c.host.core.state as i32, c.frame_count as i32, b"");
     match c.host.frame(msec, now, &paks) {
         Ok(step) => c.answer(step, out),
         Err(fault) => {
@@ -966,6 +967,7 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
         // runs CG_INIT through VM_Call. Domain traps still answer
         // from Rust state; service traps delegate inside dispatch.
         let Some(c) = client(e) else { return 0 };
+        service(80, trap.number, trap.arg(1), b"");
         let step = match c.host.dispatch_external_trap(&trap, &mut guest) {
             Ok((step, effects, requests)) => {
                 let mut out = CAnswer::default();
