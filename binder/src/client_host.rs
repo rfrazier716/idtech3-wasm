@@ -604,6 +604,10 @@ impl BinderClient {
                     checksum_feed,
                     client_num,
                 } => {
+                    {
+                        let cs = self.host.core.configstrings.get(20).cloned().unwrap_or_default();
+                        service(80, 0, 0, &cs);
+                    }
                     service(77, *checksum_feed, *client_num, mapname);
                     // Retained CL_InitCGame loaded the guest and ran
                     // CG_INIT through the trap entry; domain state
