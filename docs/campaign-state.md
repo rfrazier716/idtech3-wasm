@@ -16,12 +16,11 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   verdict, default-on then Ryan deletion verdict, deletion, M8
   closeout. Keep slices moving; escalate only plan changes,
   flip/default/deletion verdicts, and scope-changing defects.
-- Current slice: M7.1g re-audit residual fixes landed at
-  5f35f60 after M7.1f re-audit FAIL at 4ae3e09. M5 and M6
-  accepted; M7.1 behind-flag evidence accepted. Independent
-  M7.1g re-audit next; only PASS/PASS WITH PUNCH LIST with no
-  flip-blocking defect stops for Ryan flip verdict. No
-  default-on or deletion before it.
+- Current slice: M7.1 flip behind IDT3_RUST_CLIENT accepted
+  at evidence tip 5f35f60 after independent M7.1g re-audit
+  PASS WITH PUNCH LIST and no flip-blocking defect. M5 and M6
+  accepted. Ryan flip verdict next. No default-on, deletion,
+  or campaign merge before it.
 - Scope that must not drift: clean datagram transport contract under
   unchanged engine/game code; client-redirect and packet-external pak
   punch items in M6.1; all ten unlinked seams retire by default;

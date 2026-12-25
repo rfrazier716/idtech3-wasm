@@ -1622,3 +1622,31 @@ does not replicate C hang.
 
 Next: independent M7.1g re-audit. Only PASS/PASS WITH PUNCH
 LIST with no flip-blocking defect stops for Ryan flip verdict.
+
+
+## M7.1 flip-behind-flag acceptance (2026-12-25)
+
+Independent M7.1g re-audit returned PASS WITH PUNCH LIST with
+no flip-blocking defect. Arbiter accepts M7.1 behind
+IDT3_RUST_CLIENT, default OFF, at evidence tip 5f35f60 and
+progress tip 1fbcba6. The audit must-fix list is closed:
+typed cgame/trap errors, cannot-raise ordered actions and
+request/resume legs, single authority for flipped behavior,
+real retained settings, missing-pak download path, browser
+favorites preservation, generation-encoded endpoint identity,
+demo EOF/nextdemo/walk shape, truthful seam owners and linker
+agreement, and inspected bot/status screenshots.
+
+Punch and limitations carried past the flip verdict: product
+missing-pak download and browser cache save/load roundtrip
+not run end-to-end against a staged product server; VoIP and
+Mumble 8.3; input bindings retained 8.1 adapter; endpoint
+table capped at 8192; settings refresh can read some facts
+up to 30 frames old; mirror-prepend actions can ride trap
+settles; localhost connect userinfo can carry the pre-connect
+GUID until the following update; legacy/current protocol
+67/66 demo walk does not replicate C's hang; S8 virtual-clock
+remains known with threshold untouched.
+
+Next: Ryan flip verdict. No default-on, C deletion, or
+campaign merge before it.
