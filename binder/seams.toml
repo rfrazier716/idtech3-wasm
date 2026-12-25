@@ -3265,3 +3265,160 @@ direction = "rust-to-c"
 callers = ["binder/src/server_host.rs (trap facts)"]
 pointers = []
 removed_by = "9 Emscripten removal"
+
+# M7.1 flip crossings. Owners: Phase 9 binder deletion for host
+# entries; retained-service imports by service owner.
+[[seam]]
+symbol = "idt3_rs_client_init"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_Init)"]
+pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }, { name = "answer arena/lines/text", owner = "Rust host storage", lifetime = "the next host entry call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_client_frame"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_Frame)"]
+pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }, { name = "answer arena/lines/text", owner = "Rust host storage", lifetime = "the next host entry call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_client_packet"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_PacketEvent)"]
+pointers = [{ name = "from", owner = "C caller's frame", lifetime = "call" }, { name = "packet", owner = "C msg_t buffer", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_client_command"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (console commands)"]
+pointers = [{ name = "text", owner = "C caller's frame", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call" }]
+removed_by = "8.1 cvars/commands/console/UI/cinematics"
+
+[[seam]]
+symbol = "idt3_rs_client_input_event"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_KeyEvent/CL_MouseEvent)"]
+pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_client_request_resume"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (settle/CL_Shutdown)"]
+pointers = [{ name = "text", owner = "C caller's frame", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_client_browser"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (retained UI browser read)"]
+pointers = [{ name = "buf", owner = "C caller's frame", lifetime = "call" }, { name = "ping", owner = "C caller's frame", lifetime = "call" }]
+removed_by = "8.1 cvars/commands/console/UI/cinematics"
+
+[[seam]]
+symbol = "idt3_rs_client_cgame_trap"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_CgameSystemCalls)"]
+pointers = [{ name = "args", owner = "guest VM frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+# cannot-raise: retained draw/update/teardown calls only; raising
+# work (map load, restart, console command) rides answer requests
+# performed by the shim after the entry returns.
+[[seam]]
+symbol = "idt3_c_client_service"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (RetainedServices)"]
+pointers = [{ name = "text", owner = "Rust host storage", lifetime = "call" }]
+removed_by = "8.1 cvars/commands/console/UI/cinematics"
+
+[[seam]]
+symbol = "idt3_c_client_send"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (ShimTransport)"]
+pointers = [{ name = "bytes", owner = "Rust host storage", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_client_send_dest"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (ShimTransport)"]
+pointers = [{ name = "bytes", owner = "Rust host storage", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_client_resolve"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (ShimTransport)"]
+pointers = [{ name = "name", owner = "Rust host storage", lifetime = "call" }, { name = "out", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_client_cgame_service_trap"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (RetainedServices::cgame_trap)"]
+pointers = [{ name = "args", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_client_cgame_call"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (ShimGuest)"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_client_cgame_loaded"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (ShimGuest)"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_client_cgame_data"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (trap guest memory)"]
+pointers = [{ name = "base", owner = "Rust caller's frame", lifetime = "call" }, { name = "mask", owner = "Rust caller's frame", lifetime = "call" }, { name = "guest memory", owner = "C hunk (cgvm.dataBase)", lifetime = "guest loaded" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_client_cvar"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (settings refresh)"]
+pointers = [{ name = "name", owner = "Rust host storage", lifetime = "call" }, { name = "buf", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "8.1 cvars/commands/console/UI/cinematics"
+
+[[seam]]
+symbol = "idt3_c_client_pak_text"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (pak facts/userinfo)"]
+pointers = [{ name = "buf", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_client_now_ms"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (entries)"]
+pointers = []
+removed_by = "9 Emscripten removal"

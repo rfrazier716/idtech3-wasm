@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod audio;
 mod channel;
+mod client_host;
 mod collision;
 mod console;
 mod gl;

@@ -30,6 +30,30 @@ set(CLIENT_SOURCES
     ${CLIENT_PLATFORM_SOURCES}
 )
 
+# idtech3-wasm M7.1: Rust client host behind a build flag. C client
+# definitions rename *_C and stay linked as retained services until
+# M7.3 deletion; cl_rust.c defines the CL_* entry points.
+if(IDT3_RUST_CLIENT)
+    list(APPEND CLIENT_SOURCES ${SOURCE_DIR}/client/cl_rust.c)
+    list(APPEND CLIENT_DEFINITIONS IDT3_RUST_CLIENT)
+    set_source_files_properties(${SOURCE_DIR}/client/cl_main.c PROPERTIES
+        COMPILE_DEFINITIONS "CL_Init=CL_Init_C;CL_Frame=CL_Frame_C;CL_Disconnect=CL_Disconnect_C;CL_Shutdown=CL_Shutdown_C;CL_PacketEvent=CL_PacketEvent_C;CL_MapLoading=CL_MapLoading_C;CL_FlushMemory=CL_FlushMemory_C;CL_ShutdownAll=CL_ShutdownAll_C;CL_StartHunkUsers=CL_StartHunkUsers_C;CL_Vid_Restart_f=CL_Vid_Restart_f_C;CL_Snd_Restart_f=CL_Snd_Restart_f_C;CL_AddReliableCommand=CL_AddReliableCommand_C;CL_ForwardCommandToServer=CL_ForwardCommandToServer_C;CL_ReadDemoMessage=CL_ReadDemoMessage_C;CL_NextDemo=CL_NextDemo_C;CL_StartDemoLoop=CL_StartDemoLoop_C;CL_ServerStatus=CL_ServerStatus_C;CL_GetPing=CL_GetPing_C;CL_GetPingInfo=CL_GetPingInfo_C;CL_ClearPing=CL_ClearPing_C;CL_GetPingQueueCount=CL_GetPingQueueCount_C;CL_UpdateVisiblePings_f=CL_UpdateVisiblePings_f_C;CL_CheckPaused=CL_CheckPaused_C;CL_InitDownloads=CL_InitDownloads_C;CL_NextDownload=CL_NextDownload_C;CL_VerifyCode=CL_VerifyCode_C;CL_Disconnect_f=CL_Disconnect_f_C;CL_Record_f=CL_Record_f_C;CL_StopRecord_f=CL_StopRecord_f_C;CL_PlayDemo_f=CL_PlayDemo_f_C;CL_Connect_f=CL_Connect_f_C;CL_Reconnect_f=CL_Reconnect_f_C;CL_LocalServers_f=CL_LocalServers_f_C;CL_GlobalServers_f=CL_GlobalServers_f_C;CL_Rcon_f=CL_Rcon_f_C;CL_Ping_f=CL_Ping_f_C;CL_ServerStatus_f=CL_ServerStatus_f_C;CL_ShowIP_f=CL_ShowIP_f_C;CL_OpenedPK3List_f=CL_OpenedPK3List_f_C;CL_ReferencedPK3List_f=CL_ReferencedPK3List_f_C;CL_Configstrings_f=CL_Configstrings_f_C;CL_Clientinfo_f=CL_Clientinfo_f_C;CL_ForwardToServer_f=CL_ForwardToServer_f_C;CL_Sayto_f=CL_Sayto_f_C;CL_Voip_f=CL_Voip_f_C;CL_SetModel_f=CL_SetModel_f_C;CL_Video_f=CL_Video_f_C;CL_StopVideo_f=CL_StopVideo_f_C")
+    set_source_files_properties(${SOURCE_DIR}/client/cl_keys.c PROPERTIES
+        COMPILE_DEFINITIONS "CL_KeyEvent=CL_KeyEvent_C;CL_CharEvent=CL_CharEvent_C")
+    set_source_files_properties(${SOURCE_DIR}/client/cl_input.c PROPERTIES
+        COMPILE_DEFINITIONS "CL_MouseEvent=CL_MouseEvent_C;CL_WritePacket=CL_WritePacket_C")
+    set_source_files_properties(${SOURCE_DIR}/client/cl_scrn.c PROPERTIES
+        COMPILE_DEFINITIONS "SCR_UpdateScreen=SCR_UpdateScreen_C;SCR_DrawDemoRecording=SCR_DrawDemoRecording_C;SCR_DrawVoipMeter=SCR_DrawVoipMeter_C;SCR_DrawDebugGraph=SCR_DrawDebugGraph_C")
+    set_source_files_properties(${SOURCE_DIR}/client/cl_cgame.c PROPERTIES
+        COMPILE_DEFINITIONS "CL_CgameSystemCalls=CL_CgameSystemCalls_C;CL_GameCommand=CL_GameCommand_C;CL_CGameRendering=CL_CGameRendering_C;CL_SetCGameTime=CL_SetCGameTime_C;CL_FirstSnapshot=CL_FirstSnapshot_C;CL_ShaderStateChanged=CL_ShaderStateChanged_C")
+    set_source_files_properties(${SOURCE_DIR}/client/cl_parse.c PROPERTIES
+        COMPILE_DEFINITIONS "CL_SystemInfoChanged=CL_SystemInfoChanged_C;CL_ParseServerMessage=CL_ParseServerMessage_C")
+    set_source_files_properties(${SOURCE_DIR}/client/cl_cin.c PROPERTIES
+        COMPILE_DEFINITIONS "CL_PlayCinematic_f=CL_PlayCinematic_f_C;SCR_DrawCinematic=SCR_DrawCinematic_C")
+    set_source_files_properties(${SOURCE_DIR}/client/cl_avi.c PROPERTIES
+        COMPILE_DEFINITIONS "CL_Video_f=CL_Video_f_C;CL_StopVideo_f=CL_StopVideo_f_C")
+endif()
+
 add_git_dependency(${SOURCE_DIR}/client/cl_console.c)
 
 # idtech3-wasm: off in normal play, so small matters more than fast

@@ -138,6 +138,9 @@ pub struct Engine {
     /// `console` above is a placeholder. Flag off, the C
     /// server never calls init and this stays `None`.
     host: Option<alloc::boxed::Box<crate::server_host::Host>>,
+    /// The client host, once `idt3_rs_client_init` ran (M7.1 flip).
+    /// Flag off, the C client never calls it and this stays `None`.
+    client: Option<alloc::boxed::Box<crate::client_host::BinderClient>>,
     /// The operator command `idt3_rs_cmd_execute` answered 4
     /// for, awaiting the shim's resume kind 6 (M3.11).
     pending_operator: Option<usize>,
@@ -173,6 +176,12 @@ impl Engine {
         }
     }
 
+    pub(crate) fn client_mut(
+        &mut self,
+    ) -> &mut Option<alloc::boxed::Box<crate::client_host::BinderClient>> {
+        &mut self.client
+    }
+
     pub(crate) fn console_mut(&mut self) -> &mut Console {
         match &mut self.host {
             Some(host) => host.console_mut(),
@@ -204,6 +213,7 @@ impl Engine {
         Self {
             console: Console::new(),
             host: None,
+            client: None,
             pending_operator: None,
             records: vec![EMPTY; CAPACITY].into_boxed_slice(),
             texts,

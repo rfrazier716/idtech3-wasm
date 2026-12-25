@@ -16,6 +16,7 @@ legacy-renderer = []
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../rust/abi" }
+client = { package = "idt3-client", path = "../rust/client" }
 audio = { package = "idt3-audio", path = "../rust/audio" }
 collision = { package = "idt3-collision", path = "../rust/collision" }
 formats = { package = "idt3-formats", path = "../rust/formats" }
