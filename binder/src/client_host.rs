@@ -404,7 +404,13 @@ impl CgameGuest for ShimGuest {
                 *mut (dyn CgameTrapSink + 'static),
             >(sink as *mut (dyn CgameTrapSink + '_)))
         };
-        let value = unsafe { idt3_c_client_cgame_call(export, args[0], args[1], args[2]) };
+        // Draw goes through retained CL_CGameRendering (harness
+        // scene/ledger legs live there, cl_cgame.c:888-922).
+        let value = if export == 3 {
+            service(83, args[1], args[0], &[])
+        } else {
+            unsafe { idt3_c_client_cgame_call(export, args[0], args[1], args[2]) }
+        };
         unsafe { *self.sink_slot = prev };
         Ok(value)
     }

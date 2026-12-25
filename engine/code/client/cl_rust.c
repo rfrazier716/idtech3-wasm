@@ -454,6 +454,10 @@ int idt3_c_client_service(int code, int a, int b,
 		}
 		break;
 	}
+	case 83: /* cgame draw: stereo in a, serverTime in b */
+		cl.serverTime = b;
+		CL_CGameRendering_C((stereoFrame_t)a);
+		break;
 	case 77: /* load level: cgame init retained */
 		cl.oldFrameServerTime = 0;
 		clc.checksumFeed = a;
