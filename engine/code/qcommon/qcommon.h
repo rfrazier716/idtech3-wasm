@@ -824,6 +824,16 @@ void		Com_EndRedirect( void );
 void 		QDECL Com_Printf( const char *fmt, ... ) Q_PRINTF_FUNC(1, 2);
 void 		QDECL Com_DPrintf( const char *fmt, ... ) Q_PRINTF_FUNC(1, 2);
 void 		QDECL Com_Error( int code, const char *fmt, ... ) Q_NO_RETURN Q_PRINTF_FUNC(2, 3);
+/* idtech3-wasm M7.1b: capture a Com_Error raised by retained C
+ * called from Rust. The capture setjmp lives in C below the Rust
+ * frame; longjmp crosses retained C only and returns code/message
+ * to Rust, which raises after its entry returns. Pending error is
+ * checked by vm_rust.c after a trap handler and before guest resume. */
+typedef int (*idt3_error_capture_fn)(void *ctx);
+int Com_CaptureError(idt3_error_capture_fn fn, void *ctx, int *code, char *message, int message_len);
+void Com_SetPendingError(int code, const char *message);
+qboolean Com_HasPendingError(void);
+void Com_RaisePendingError(void);
 void 		Com_Quit_f( void ) Q_NO_RETURN;
 void		Com_GameRestart(int checksumFeed, qboolean disconnect);
 

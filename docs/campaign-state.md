@@ -1,8 +1,74 @@
-# Campaign state (server cutover)
+# Campaign state
+
+## Current campaign: 7.2 client host and network channel
 
 Pointer for slice briefs: read this, then plan §2 and your slice in
-`docs/server-campaign-plan.md`. Full history is in
-`docs/server-campaign-progress.md`; design is in
+`docs/client-campaign-plan.md`. Progress is in
+`docs/client-campaign-progress.md`; design is in
+`docs/architecture.md` (Client host and transport).
+
+- Branch: `client-host-campaign`, based on main `f489923`. Ryan
+  approved the plan as written on 2026-12-24. Worktree:
+  `~/workspace/idtech3-client-host`. Cbot runs in parallel in its own
+  worktree; do not touch it.
+- Milestones: M5 boundary/transport/N-client harness/scaffold, M6 Rust
+  client beside the product, M7 flip behind a flag then Ryan flip
+  verdict, default-on then Ryan deletion verdict, deletion, M8
+  closeout. Keep slices moving; escalate only plan changes,
+  flip/default/deletion verdicts, and scope-changing defects.
+- Current slice: M8 done, PR #23 open to main, merge is Ryan's.
+  M8.3 hand-off merged main 4b10191 (botlib M2, PC parser,
+  record v2) into the branch; seams 311 (2 cbot + 11 rust-pc
+  feature-gated), retired 106. M7.3 deletion accepted after
+  independent audit PASS WITH PUNCH LIST, no must-fix; the
+  20-crossing Phase 9/8.1 deviation judged justified (deleting
+  would have been renaming). Rust client is the only product
+  client; ten C client/transport files out of the build, source
+  retained as reference; retained adapters cl_retained.c /
+  net_retained.c under 8.1/8.3/8.4/Phase 9. Cheap audit punch fixed
+  at fba0e82 (md5 caller/owner, net_retained dispatch wording,
+  dead CL_SetCGameTime/CL_AdjustTimeDelta deleted,
+  CL_FirstSnapshot owner named, provenance wording, binder
+  kind 28 cbot-gated, stale flag comments out). Punch carried:
+  staged missing-pak + browser-cache roundtrip unrun, VoIP 8.3,
+  bindings 8.1, endpoint cap 8192, refresh staleness, GUID
+  transient, protocol 67/66 hang non-replication, S8
+  virtual-clock, 20-crossing residue, cbot once-per-frame.
+  M8.1 full verification and M8.2 docs truth-up done.
+  Ryan flip verdict
+  2026-12-25, exact words: "Approve the flip: make the Rust
+  client default-on". M7.1 accepted behind IDT3_RUST_CLIENT
+  at evidence tip 5f35f60 after independent M7.1g re-audit
+  PASS WITH PUNCH LIST and no flip-blocking defect; M5 and
+  M6 accepted. CMake option and tools/build.sh default ON
+  (e182f88); explicit OFF buildable until the deletion
+  verdict. Full B3 evidence on the default build at afe57a9
+  (progress entry): corpus S1-S7 pass, S8 known
+  virtual-clock only, named checks pass, CI run 51825615646
+  all jobs success after disposing two pre-existing CI
+  failures (corpus v3 test pin, UDP scenario test order).
+  (Historical: deletion verdict given 2026-12-25, M7.3
+  landed and accepted; see current slice above.)
+- Scope that must not drift: clean datagram transport contract under
+  unchanged engine/game code; client-redirect and packet-external pak
+  punch items in M6.1; all ten unlinked seams retire by default;
+  N-client/lockstep harness in M5.3; dedicated-mode behavior covered
+  through UDP remote clients, polished native dedicated executable
+  deferred to Phase 9; botlib 8.2, UI/console/cinematics 8.1,
+  VoIP/Mumble 8.3, AVI 8.4, binder deletion/Emscripten removal Phase 9.
+- Gate rule: harness/check fixes must prove they tighten or faithfully
+  restore C behavior, with file/line and negative-test evidence. Never
+  loosen standards, move a golden, drop a fault, or lower case volume
+  without Ryan.
+- Corpus: v3, S1-S7 pass, S8 only known virtual-clock failure.
+  Threshold untouched. Wasm/JS size report-only, never gated
+  (nuked on main 2026-12-24); size discipline returns Phase 9.
+- Loop/systemd stays off. Say subsystem, never "organ".
+
+## Previous campaign: server cutover
+
+Full history is in `docs/server-campaign-progress.md`; the server plan
+is `docs/server-campaign-plan.md`; design is in
 `docs/architecture.md` (Server host).
 
 - Branch: `main`. Server campaign merged 2026-12-24 as
@@ -108,7 +174,7 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
 - Open design finding: `send_queued`'s engine ask (packet-delay
   queue ownership) is M3.4/M3.11. The `fs_write` opener finding
   closed in the M3.7 scaffold (`fs_open_write` service).
-- Next: **milestone audit**, then merge (M3.13
+- Historical next step, completed: **milestone audit**, then merge (M3.13
   deletion complete 2026-12-24: flag gone, nine C server
   files retired, 13 binder modules and 56 seams deleted;
   M3.12 corpus S1-S6 pass, S7 only portal-far, S8 only

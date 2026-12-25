@@ -243,12 +243,15 @@ clipHandle_t CM_TempBoxModel( const vec3_t mins, const vec3_t maxs, int capsule 
 	return idt3_rs_cm_temp_box( EnsureWorld(), mins, maxs, capsule );
 }
 
+#ifdef IDT3_CM_CHECK_ONLY /* M7.3: unlinked in product, collision check only */
 void CM_ModelBounds( clipHandle_t model, vec3_t mins, vec3_t maxs ) {
 	idt3_cm_error_t err;
 	if ( !idt3_rs_cm_model_bounds( EnsureWorld(), model, mins, maxs, &err ) ) {
 		RaiseHandleError( &err );
 	}
 }
+#endif
+
 
 int CM_NumClusters( void ) {
 	int clusters = 0;
@@ -281,17 +284,24 @@ qboolean CM_InViewPVS( const vec3_t eye, const vec3_t target ) {
 	return sees ? qtrue : qfalse;
 }
 
+#ifdef IDT3_CM_CHECK_ONLY /* M7.3: unlinked in product, collision check only */
 int CM_PointLeafnum( const vec3_t p ) {
 	idt3_cm_effort_t eff;
 	int leaf = idt3_rs_cm_point_leaf( EnsureWorld(), p, &eff );
 	AddEffort( &eff );
 	return leaf;
 }
+#endif
 
+
+#ifdef IDT3_CM_CHECK_ONLY /* M7.3: unlinked in product, collision check only */
 int CM_BoxLeafnums( const vec3_t mins, const vec3_t maxs, int *list, int listsize, int *lastLeaf ) {
 	return idt3_rs_cm_box_leafnums( EnsureWorld(), mins, maxs, list, listsize, lastLeaf );
 }
+#endif
 
+
+#ifdef IDT3_CM_CHECK_ONLY /* M7.3: unlinked in product, collision check only */
 int CM_LeafCluster( int leafnum ) {
 	idt3_cm_error_t err;
 	int cluster = idt3_rs_cm_leaf_info( EnsureWorld(), leafnum, 0, &err );
@@ -300,7 +310,10 @@ int CM_LeafCluster( int leafnum ) {
 	}
 	return cluster;
 }
+#endif
 
+
+#ifdef IDT3_CM_CHECK_ONLY /* M7.3: unlinked in product, collision check only */
 int CM_LeafArea( int leafnum ) {
 	idt3_cm_error_t err;
 	int area = idt3_rs_cm_leaf_info( EnsureWorld(), leafnum, 1, &err );
@@ -309,6 +322,8 @@ int CM_LeafArea( int leafnum ) {
 	}
 	return area;
 }
+#endif
+
 
 int CM_PointContents( const vec3_t p, clipHandle_t model ) {
 	idt3_cm_effort_t eff;
@@ -375,6 +390,7 @@ void CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t 
 	AddEffort( &eff );
 }
 
+#ifdef IDT3_CM_CHECK_ONLY /* M7.3: unlinked in product, collision check only */
 void CM_AdjustAreaPortalState( int area1, int area2, qboolean open ) {
 	idt3_cm_error_t err;
 	if ( !idt3_rs_cm_adjust_area_portal( EnsureWorld(), area1, area2, open, &err ) ) {
@@ -384,7 +400,10 @@ void CM_AdjustAreaPortalState( int area1, int area2, qboolean open ) {
 		Com_Error( ERR_DROP, "CM_ChangeAreaPortalState: bad area number" );
 	}
 }
+#endif
 
+
+#ifdef IDT3_CM_CHECK_ONLY /* M7.3: unlinked in product, collision check only */
 qboolean CM_AreasConnected( int area1, int area2 ) {
 	idt3_cm_error_t err;
 	int no_areas = cm_noAreas ? cm_noAreas->integer : 0;
@@ -394,11 +413,16 @@ qboolean CM_AreasConnected( int area1, int area2 ) {
 	}
 	return res ? qtrue : qfalse;
 }
+#endif
 
+
+#ifdef IDT3_CM_CHECK_ONLY /* M7.3: unlinked in product, collision check only */
 int CM_WriteAreaBits( byte *buffer, int area ) {
 	int no_areas = cm_noAreas ? cm_noAreas->integer : 0;
 	return idt3_rs_cm_write_area_bits( EnsureWorld(), buffer, area, no_areas );
 }
+#endif
+
 
 void BotDrawDebugPolygons( void (*drawPoly)(int color, int numPoints, float *points), int value );
 

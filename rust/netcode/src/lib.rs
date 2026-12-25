@@ -10,6 +10,8 @@
 //!   themselves with.
 //! - [`packet`] compresses the one packet that is sent before a connection
 //!   exists.
+//! - [`transport`] is the datagram contract adapters implement; it owns no
+//!   sockets and adds no reliability.
 //!
 //! Every bit is fixed by existing demos and peers, so limits and oddities of
 //! the format are part of it. Messages come from the network: reading past
@@ -30,6 +32,7 @@ mod message;
 pub mod packet;
 pub mod player;
 mod prefix_code;
+pub mod transport;
 
 pub use delta::{Coding, Field, Sent};
 pub use message::{Framing, Reader, TextEnd, Writer};

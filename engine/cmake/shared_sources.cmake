@@ -9,9 +9,13 @@ set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/console_rust.c # idtech3-wasm: replaces cvar.c and cmd.c
     ${SOURCE_DIR}/qcommon/files.c # idtech3-wasm: rust/vfs replaces parts of it, unzip.c and ioapi.c
     # idtech3-wasm: md4.c and md5.c left; rust/vfs checksums maps and packs and hashes the client key
-    ${SOURCE_DIR}/qcommon/msg_rust.c # idtech3-wasm: replaces msg.c and huffman.c
-    ${SOURCE_DIR}/qcommon/net_chan.c
-    ${SOURCE_DIR}/qcommon/net_ip.c
+    # idtech3-wasm M7.3: msg_rust.c, net_chan.c and net_ip.c left
+    # the build (source stays as reference). The msg_t codec and
+    # channel sequencing are rust/netcode internal to the client
+    # and server hosts; net_retained.c carries only the Phase 9
+    # platform socket/loopback/address surface and the two
+    # retained msg_t legs common.c still calls.
+    ${SOURCE_DIR}/qcommon/net_retained.c
     ${SOURCE_DIR}/qcommon/q_math.c
     ${SOURCE_DIR}/qcommon/q_shared.c
     ${SOURCE_DIR}/qcommon/vm.c

@@ -21,6 +21,9 @@ option(BUILD_STANDALONE "Build binaries for standalone games" OFF)
 # idtech3-wasm: the product draws with the Rust renderer (binder/src/renderer.rs
 # behind renderergl2/tr_rust.c). ON builds the C renderergl2 instead: a baseline
 # for harness comparisons only (tools/build-c-renderer.sh), never the product.
+# idtech3-wasm: the Rust client host is the only product client
+# (M7.3 deletion, Ryan verdict 2026-12-25); there is no C-client
+# build flag. The C client sources stay in the tree as reference.
 option(IDT3_C_RENDERER "Build the C renderergl2 (comparison baseline only)" OFF)
 # idtech3-wasm: the cbot client-side bot is a profiling/harness test
 # instrument, never part of a distributed build. OFF (the default, and

@@ -514,3 +514,58 @@ check = "bot-match"
 source = "engine/code/server/sv_world.c"
 slice = "7.1 Server host"
 check = "bot-match"
+
+# M7.3 deletion (Ryan verdict 2026-12-25): the C client and transport
+# product paths leave the build; source stays as reference. Retained
+# interleaved services live in cl_retained.c / net_retained.c, so
+# these objects must be absent from the product map while present in
+# the all-C reference.
+[[retired]]
+source = "engine/code/client/cl_main.c"
+slice = "7.2 Client host and network channel"
+check = "assembled-client"
+
+[[retired]]
+source = "engine/code/client/cl_parse.c"
+slice = "7.2 Client host and network channel"
+check = "snapshot-codec"
+
+[[retired]]
+source = "engine/code/client/cl_input.c"
+slice = "7.2 Client host and network channel"
+check = "assembled-client"
+
+[[retired]]
+source = "engine/code/client/cl_net_chan.c"
+slice = "7.2 Client host and network channel"
+check = "network-schedule"
+
+[[retired]]
+source = "engine/code/client/cl_cgame.c"
+slice = "7.2 Client host and network channel"
+check = "qvm-traps"
+
+[[retired]]
+source = "engine/code/client/cl_scrn.c"
+slice = "7.2 Client host and network channel"
+check = "renderer-scenes"
+
+[[retired]]
+source = "engine/code/client/cl_keys.c"
+slice = "7.2 Client host and network channel"
+check = "assembled-client"
+
+[[retired]]
+source = "engine/code/qcommon/net_chan.c"
+slice = "7.2 Client host and network channel"
+check = "network-schedule"
+
+[[retired]]
+source = "engine/code/qcommon/net_ip.c"
+slice = "7.2 Client host and network channel"
+check = "network-schedule"
+
+# msg_rust.c also left the build at M7.3 but has no retired entry:
+# the all-C reference builds msg.c/huffman.c (already retired
+# above), never msg_rust.c, so the map proof cannot name it. Its
+# absence is proven by the deleted idt3_rs_msg_* seams.

@@ -330,10 +330,6 @@ char *Cmd_Cmd( void ) {
 	return idt3_rs_cmd_line( Console() );
 }
 
-void Cmd_Args_Sanitize( void ) {
-	idt3_rs_cmd_sanitize( Console() );
-}
-
 void Cmd_TokenizeString( const char *text_in ) {
 	idt3_rs_cmd_tokenize( Console(), text_in, 0 );
 }

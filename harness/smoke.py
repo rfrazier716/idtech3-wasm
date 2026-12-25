@@ -240,6 +240,10 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--samples", type=int, default=20,
                     help="state+screenshot samples (every 30 frames) for seeded playback")
+    ap.add_argument("--bot-status", action="store_true",
+                    help="bot match + status/console screenshots (M7.1b)")
+    ap.add_argument("--label", default="smoke",
+                    help="screenshot label for --bot-status (off|on)")
     ap.add_argument("--browser", choices=["firefox", "chromium"],
                     default=os.environ.get("HARNESS_BROWSER", "firefox"))
     args = ap.parse_args()
@@ -316,6 +320,80 @@ def main() -> int:
         if len(names) < args.samples:
             ok = False
         print("SEEDED PLAYBACK:", "pass" if ok else "FAIL")
+        return 0 if ok else 1
+
+    if args.bot_status:
+        # [gate] M7.1b bot/status screenshot route. C behavior:
+        # status is the local server table (sv_ccmds.c SV_Status_f),
+        # toggleconsole flips KEYCATCH_CONSOLE and the console
+        # animates at scr_conspeed (cl_console.c), +scores is the
+        # cgame scoreboard command. Old shape: smoke had menu/map/
+        # timedemo only, so bot/status pairs could not be produced.
+        # New shape asserts both shots non-black, the status table
+        # header/map/all four bots in console, and no unknown
+        # +scores; a cfg without bots/status fails those asserts.
+        # No golden, volume, or fault change.
+        bots = [("Angelyss", 2), ("Beret", 3), ("Sarge", 4),
+                ("Penguin", 5)]
+        player = [("+forward", 30), ("+left", 12), ("-left", 25),
+                  ("+attack", 40), ("+moveup", 4), ("-moveup", 30),
+                  ("-attack", 10), ("+right", 20), ("-right", 40),
+                  ("+moveleft", 25), ("-moveleft", 10),
+                  ("-forward", 15), ("+back", 25), ("-back", 5),
+                  ("+left", 34), ("-left", 5), ("+forward", 30),
+                  ("+attack", 20), ("-attack", 20)]
+        lines = ["set sv_fps 20", "set sv_pure 0",
+                 "set sv_maxclients 8", "set g_gametype 0",
+                 "set g_doWarmup 0", "set fraglimit 0",
+                 "set timelimit 0", "set bot_enable 1",
+                 "set bot_minplayers 0", "map aggressor", "wait 5"]
+        for name, skill in bots:
+            lines += [f"addbot {name} {skill}", "wait 5"]
+        lines += ["team free", "wait 5"]
+        for command, frames in player:
+            lines += [command, f"wait {frames}"]
+        lines += ["+scores", "wait 10",
+                  f"screenshotJPEG shot-{args.label}-bots", "wait 2",
+                  "-scores", "set scr_conspeed 100", "toggleconsole",
+                  "status", "wait 10",
+                  f"screenshotJPEG shot-{args.label}-status", "wait 2",
+                  "echo HARNESS_BOT_STATUS_DONE"]
+        cfg = OUT / "bot-status.cfg"
+        cfg.write_text("\n".join(lines) + "\n")
+        cmds += ["+set fixedtime 50", "+set harness_seed 1337",
+                 "+set in_mouse 0", "+set in_joystick 0",
+                 "+exec bot-status.cfg"]
+        console, shots = run_engine(
+            args, cmds, dist,
+            extra_files=[("bot-status.cfg", "/baseoa", str(cfg))],
+            stop_when=lambda con, names: any(
+                "HARNESS_BOT_STATUS_DONE" in x for x in con))
+        text = "\n".join(console)
+        m71 = OUT / "m71"
+        m71.mkdir(parents=True, exist_ok=True)
+        (m71 / f"bot-status-{args.label}.log").write_text(text)
+        ok = True
+        for kind in ("bots", "status"):
+            name = f"shot-{args.label}-{kind}.jpg"
+            if name not in shots:
+                print(f"missing screenshot {name}")
+                ok = False
+                continue
+            path = m71 / name
+            path.write_bytes(shots[name])
+            frac = nonblack_fraction(path)
+            print(f"screenshot: {path} {path.stat().st_size} bytes, "
+                  f"non-black fraction {frac:.3f}")
+            ok = ok and frac > 0.01
+        for needle in ["map: aggressor", "cl score ping name"] + \
+                [name for name, _ in bots]:
+            if needle not in text:
+                print(f"console missing {needle!r}")
+                ok = False
+        if 'Unknown command "+scores"' in text:
+            print("+scores unknown; scoreboard shot is not evidence")
+            ok = False
+        print("BOT-STATUS:", "pass" if ok else "FAIL")
         return 0 if ok else 1
 
     if args.timedemo:

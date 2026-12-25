@@ -509,39 +509,6 @@ pub unsafe extern "C" fn idt3_rs_cm_temp_box(
     world.space.set_temp_box(bounds, capsule != 0).handle()
 }
 
-/// # Safety
-/// `world` came from `idt3_rs_cm_new`; `mins` and `maxs` are writable for 3 floats.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cm_model_bounds(
-    world: *const World,
-    handle: i32,
-    mins: *mut f32,
-    maxs: *mut f32,
-    error: *mut CMError,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_MODEL_BOUNDS);
-    let world = unsafe { &*world };
-    match world.space.bounds_of(handle) {
-        Ok(bounds) => {
-            unsafe {
-                write_vec3(mins, bounds.mins);
-                write_vec3(maxs, bounds.maxs);
-                write_error(
-                    error,
-                    CMError {
-                        code: ERR_OK,
-                        ..CMError::default()
-                    },
-                );
-            }
-            1
-        }
-        Err(err) => {
-            unsafe { write_error(error, encode_handle_error(err)) };
-            0
-        }
-    }
-}
 
 /// # Safety
 /// `world` came from `idt3_rs_cm_new`. Returned pointer stays valid until the
@@ -586,104 +553,8 @@ pub unsafe extern "C" fn idt3_rs_cm_sees(
     world.space.sees(eye, target).map_or(-1, i32::from)
 }
 
-/// # Safety
-/// `world` came from `idt3_rs_cm_new`; `error` is writable if non-null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cm_leaf_info(
-    world: *const World,
-    leaf: i32,
-    want_area: i32,
-    error: *mut CMError,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_LEAF_INFO);
-    let world = unsafe { &*world };
-    let res = if want_area != 0 {
-        world.space.area_of_leaf(leaf)
-    } else {
-        world.space.cluster_of_leaf(leaf)
-    };
-    match res {
-        Ok(val) => {
-            unsafe {
-                write_error(
-                    error,
-                    CMError {
-                        code: ERR_OK,
-                        ..CMError::default()
-                    },
-                )
-            };
-            val
-        }
-        Err(_) => {
-            unsafe {
-                write_error(
-                    error,
-                    CMError {
-                        code: ERR_BAD_INDEX,
-                        ..CMError::default()
-                    },
-                )
-            };
-            0
-        }
-    }
-}
 
-/// # Safety
-/// `world` came from `idt3_rs_cm_new`; `point` is readable for 3 floats.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cm_point_leaf(
-    world: *const World,
-    point: *const f32,
-    effort: *mut CEffort,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_POINT_LEAF);
-    let world = unsafe { &*world };
-    let (leaf, eff) = world.space.point_leaf(unsafe { read_vec3(point) });
-    unsafe { write_effort(effort, eff) };
-    leaf as i32
-}
 
-/// # Safety
-/// `world` came from `idt3_rs_cm_new`; `mins`/`maxs` readable for 3 floats;
-/// `list` writable for `list_size` `i32`s if `list_size > 0`; `last_leaf` writable if non-null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cm_box_leafnums(
-    world: *const World,
-    mins: *const f32,
-    maxs: *const f32,
-    list: *mut i32,
-    list_size: i32,
-    last_leaf: *mut i32,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_BOX_LEAFNUMS);
-    let world = unsafe { &*world };
-    let bounds = Bounds {
-        mins: unsafe { read_vec3(mins) },
-        maxs: unsafe { read_vec3(maxs) },
-    };
-    let cap = list_size.max(0) as usize;
-    // Fixed stack buffer for common sizes, Vec only if caller passes a huge array.
-    let mut stack = [0usize; 256];
-    let mut heap;
-    let buf: &mut [usize] = if cap <= stack.len() {
-        &mut stack[..cap]
-    } else {
-        heap = alloc::vec![0usize; cap];
-        &mut heap
-    };
-    let touched = world.space.leaves_in_box(bounds, buf);
-    if !list.is_null() {
-        for (i, &leaf) in buf[..touched.count].iter().enumerate() {
-            unsafe { list.add(i).write(leaf as i32) };
-        }
-    }
-    if !last_leaf.is_null() {
-        unsafe { last_leaf.write(touched.last_leaf as i32) };
-    }
-    touched.count as i32
-}
 
 /// # Safety
 /// `world` came from `idt3_rs_cm_new`; `point` readable for 3 floats; `origin`
@@ -802,88 +673,8 @@ pub unsafe extern "C" fn idt3_rs_cm_trace(
     }
 }
 
-/// # Safety
-/// `world` came from `idt3_rs_cm_new`; `error` is writable if non-null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cm_adjust_area_portal(
-    world: *mut World,
-    area1: i32,
-    area2: i32,
-    open: i32,
-    error: *mut CMError,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_ADJUST_AREA_PORTAL);
-    let world = unsafe { &mut *world };
-    match world.space.set_area_portal(area1, area2, open != 0) {
-        Ok(()) => {
-            unsafe {
-                write_error(
-                    error,
-                    CMError {
-                        code: ERR_OK,
-                        ..CMError::default()
-                    },
-                )
-            };
-            1
-        }
-        Err(err) => {
-            unsafe { write_error(error, encode_area_error(err)) };
-            0
-        }
-    }
-}
 
-/// # Safety
-/// `world` came from `idt3_rs_cm_new`; `error` is writable if non-null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cm_areas_connected(
-    world: *const World,
-    area1: i32,
-    area2: i32,
-    no_areas: i32,
-    error: *mut CMError,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_AREAS_CONNECTED);
-    let world = unsafe { &*world };
-    match world.space.are_areas_joined(area1, area2, no_areas != 0) {
-        Ok(connected) => {
-            unsafe {
-                write_error(
-                    error,
-                    CMError {
-                        code: ERR_OK,
-                        ..CMError::default()
-                    },
-                )
-            };
-            i32::from(connected)
-        }
-        Err(err) => {
-            unsafe { write_error(error, encode_area_error(err)) };
-            -1
-        }
-    }
-}
 
-/// # Safety
-/// `world` came from `idt3_rs_cm_new`; `buffer` is writable for `(numAreas + 7) >> 3` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cm_write_area_bits(
-    world: *const World,
-    buffer: *mut u8,
-    area: i32,
-    no_areas: i32,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CM_WRITE_AREA_BITS);
-    let world = unsafe { &*world };
-    let bytes = world.space.area_bitset_bytes();
-    if bytes > 0 && !buffer.is_null() {
-        let out = unsafe { core::slice::from_raw_parts_mut(buffer, bytes) };
-        world.space.mark_joined_areas(area, no_areas != 0, out);
-    }
-    bytes as i32
-}
 
 /// # Safety
 /// `world` came from `idt3_rs_cm_new`; `chopped_warnings` writable if non-null.

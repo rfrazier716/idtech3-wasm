@@ -39,6 +39,11 @@ Emscripten goes and the harness compiles out of release. Principle and status:
   slice checks only (`binder/legacy-seams.toml`). The server host
   crosses in `binder/src/server_host.rs` behind `sv_rust.c` /
   `sv_bot_rust.c` (42 crossings, nine C server files retired).
+  The client host crosses in `binder/src/client_host.rs` behind
+  `cl_rust.c` (Rust client is the only product client since M7.3;
+  ten C client/transport files out of the build, source retained
+  as reference; retained adapters `cl_retained.c`/`net_retained.c`
+  under 8.1/8.3/8.4/Phase 9; 311 seams, 106 retired).
   `binder/build.sh` builds it and is called by
   the engine build scripts; rustc is pinned in
   `binder/rust-toolchain.toml`. Findings: `docs/fix-plan.md` 2.2. Rules:
@@ -175,7 +180,9 @@ demo snapshot), `+set harness_ledger 1` (state snapshot +
 screenshot every 30 frames; sound events tapped at cgame trap
 layer with resolved filenames). Engine hooks marked
 `idtech3-wasm:` in `engine/code/qcommon/common.c` and
-`engine/code/client/cl_cgame.c`. Details + remaining
+`engine/code/client/cl_retained.c` (the cgame trap/ledger legs;
+`cl_cgame.c` is retained reference only, not built since M7.3).
+Details + remaining
 nondeterminism: `docs/harness.md`.
 
 ## Steering

@@ -32,7 +32,6 @@ __emscripten_throw_longjmp
 __gmtime_js
 __localtime_js
 __mmap_js
-__munmap_js
 __tzset_js
 _clock_time_get
 _eglBindAPI

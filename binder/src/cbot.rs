@@ -4,9 +4,11 @@
 //! copied client facts in, one usercmd intent out per frame. The
 //! host lives in the console `Engine`; the collision world is the
 //! existing opaque handle `cm_rust.c` holds, lent for the call. No
-//! decisions live here: marshaling only, per binder rules. The seam
-//! is debt for the client host (7.2), which will call the runtime
-//! host directly and delete this module and the C shim.
+//! decisions live here: marshaling only, per binder rules. M7.3
+//! interlace re-rooted the intent onto the Rust client host
+//! (`ClientCore::queue_injected_usercmd`, queued from
+//! `cl_rust.c` CL_Frame); this crossing and the C shim remain
+//! profiling-only until the instrument is removed (Phase 9).
 use core::mem::offset_of;
 use core::slice;
 

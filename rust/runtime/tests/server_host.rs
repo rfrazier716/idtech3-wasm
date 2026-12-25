@@ -1684,7 +1684,7 @@ fn dry_run_download_flow_begin_write_next_done() {
     host.engine_mut()
         .files
         .insert(b"baseoa/map-exists.pk3".to_vec(), file.clone());
-    host.engine_mut().checksums.referenced = b"baseoa/map-exists".to_vec();
+    host.engine_mut().checksums.referenced_names = b"baseoa/map-exists".to_vec();
     let connect = connect_facts(b"127.0.0.1:27960");
     let intake = intake_facts();
 
@@ -1809,7 +1809,7 @@ fn dry_run_download_refusal_and_stopdl() {
 
     // A servable download, stopped mid-flight: the aborted
     // line and the handle closed.
-    host.engine_mut().checksums.referenced = b"baseoa/map-exists".to_vec();
+    host.engine_mut().checksums.referenced_names = b"baseoa/map-exists".to_vec();
     host.execute_client_message(
         1,
         &command_message(2, b"download baseoa/map-exists.pk3"),

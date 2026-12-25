@@ -7,8 +7,9 @@
  * callers already use, so callers stay untouched (binder
  * rule 8), plus the idt3_c_sv_* services the binder imports.
  *
- * The shim owns the per-seat netchan_t array, the authorize
- * and master resolution caches, and the request/resume loop:
+ * The shim owns the authorize and master resolution caches
+ * and the request/resume loop (per-seat channel state is
+ * binder-owned since M7.3):
  * print the answer's console lines in order, perform the
  * request with no Rust frame live, call
  * idt3_rs_sv_host_resume, repeat until IDT3_STEP_DONE. Raises
@@ -82,23 +83,49 @@ static netadr_t AdrOf( const idt3_sv_peer_t *peer ) {
  * precondition (architecture.md, Engine services); the FS
  * services answer failure as a value where C raised. */
 
-static netchan_t sv_netchans[MAX_CLIENTS];
+/* Per-seat channel state is binder-owned (M7.3): net_chan.c
+ * left the build and setup/transmit/process internalized over
+ * netcode::channel in binder/src/server_host.rs. The binder
+ * mirrors sequences into this harness observer cache after
+ * every channel operation; the old-packet fault's rewind is
+ * held pending and applied by the binder before the next
+ * arrival is judged. */
 
-int idt3_c_sv_netchan_incoming( int seat ) {
-	return sv_netchans[seat].incomingSequence;
-}
+static int sv_netchan_incoming_seq[MAX_CLIENTS];
+static int sv_netchan_outgoing_seq[MAX_CLIENTS];
+static int sv_netchan_rewind_value;
+static qboolean sv_netchan_rewind_pending;
 
-int idt3_c_sv_netchan_outgoing( int seat ) {
-	return sv_netchans[seat].outgoingSequence;
-}
-
-void idt3_c_sv_netchan_rewind_loopback( int sequence ) {
-	int i;
-	for ( i = 0; i < MAX_CLIENTS; i++ ) {
-		if ( sv_netchans[i].remoteAddress.type == NA_LOOPBACK ) {
-			sv_netchans[i].incomingSequence = sequence;
-		}
+void idt3_c_sv_netchan_observe( int seat, int incoming, int outgoing ) {
+	if ( seat < 0 || seat >= MAX_CLIENTS ) {
+		return;
 	}
+	sv_netchan_incoming_seq[seat] = incoming;
+	sv_netchan_outgoing_seq[seat] = outgoing;
+}
+
+int idt3_c_sv_netchan_rewind_pending( int *sequence ) {
+	if ( !sv_netchan_rewind_pending ) {
+		return 0;
+	}
+	sv_netchan_rewind_pending = qfalse;
+	*sequence = sv_netchan_rewind_value;
+	return 1;
+}
+
+int idt3_rs_sv_netchan_incoming( int seat ) {
+	return ( seat >= 0 && seat < MAX_CLIENTS )
+		? sv_netchan_incoming_seq[seat] : 0;
+}
+
+int idt3_rs_sv_netchan_outgoing( int seat ) {
+	return ( seat >= 0 && seat < MAX_CLIENTS )
+		? sv_netchan_outgoing_seq[seat] : 0;
+}
+
+void idt3_rs_sv_netchan_rewind_loopback( int sequence ) {
+	sv_netchan_rewind_value = sequence;
+	sv_netchan_rewind_pending = qtrue;
 }
 
 int idt3_c_sv_milliseconds( void ) {
@@ -110,57 +137,9 @@ void idt3_c_sv_send_packet( const idt3_sv_peer_t *peer,
 	NET_SendPacket( NS_SERVER, length, packet, AdrOf( peer ) );
 }
 
-void idt3_c_sv_netchan_setup( int seat, const idt3_sv_peer_t *peer,
-	int qport, int challenge, int compat ) {
-	Netchan_Setup( NS_SERVER, &sv_netchans[seat], AdrOf( peer ),
-		qport, challenge, compat ? qtrue : qfalse );
-}
 
-void idt3_c_sv_netchan_transmit( int seat,
-	const unsigned char *message, int length ) {
-	Netchan_Transmit( &sv_netchans[seat], length, message );
-}
 
-int idt3_c_sv_netchan_transmit_next_fragment( int seat, int *size ) {
-	netchan_t *chan = &sv_netchans[seat];
 
-	Netchan_TransmitNextFragment( chan );
-	/* The fragment size the rate accounting charges: the
-	 * unsent remainder the channel still holds. */
-	*size = chan->unsentFragments ? chan->unsentLength : 0;
-	return chan->unsentFragments ? 1 : 0;
-}
-
-int idt3_c_sv_netchan_process( int seat, const unsigned char *packet,
-	int length, unsigned char *message, int capacity ) {
-	static byte buffer[MAX_MSGLEN];
-	msg_t msg;
-
-	Com_Memset( &msg, 0, sizeof( msg ) );
-	msg.data = buffer;
-	msg.maxsize = sizeof( buffer );
-	msg.cursize = length > (int)sizeof( buffer )
-		? (int)sizeof( buffer ) : length;
-	Com_Memcpy( buffer, packet, msg.cursize );
-	if ( !Netchan_Process( &sv_netchans[seat], &msg ) ) {
-		return -1;
-	}
-	/* The payload starts at readcount, past the channel
-	 * header Netchan_Process consumed (net_chan.c:232);
-	 * copying from the buffer head instead hands the host
-	 * the sequence/qport words as the message head, which
-	 * surfaced live in M3.11 as a client that connected
-	 * but never received its gamestate. */
-	if ( msg.readcount < 0 || msg.readcount > msg.cursize ) {
-		return -1;
-	}
-	msg.cursize -= msg.readcount;
-	if ( msg.cursize > capacity ) {
-		msg.cursize = capacity;
-	}
-	Com_Memcpy( message, buffer + msg.readcount, msg.cursize );
-	return msg.cursize;
-}
 
 unsigned int idt3_c_sv_fs_open_read( const char *name, int *length ) {
 	fileHandle_t file = 0;
@@ -505,11 +484,10 @@ static void PrintLines( const idt3_sv_answer_t *answer ) {
 	}
 }
 
-/* Redirect state for a RunCommand request, as C's
- * com_redirect: client commands print to the seat, packet
- * commands answer the peer. The host's redirect target is
- * applied by capturing Com_Printf output through the console
- * redirect the engine already has. */
+/* Redirect state for a RunCommand request: packet commands
+ * (rcon) answer the peer through the console redirect the
+ * engine already has. Seat output rides server commands;
+ * there is no client-seat redirect producer (M6.1). */
 static netadr_t redirect_address;
 static char redirect_buffer[4096];
 
@@ -530,9 +508,6 @@ static void PerformRunCommand( const idt3_sv_answer_t *answer,
 		Com_EndRedirect();
 		return;
 	}
-	/* IDT3_REDIRECT_CLIENT output belongs to the seat; the
-	 * shim has no server-command route back into the host,
-	 * so it prints to the console (recorded divergence). */
 	Cmd_ExecuteString( command );
 }
 
@@ -815,10 +790,18 @@ void SV_PacketEvent( netadr_t from, msg_t *msg ) {
 		&& FS_FileIsInPAK( "vm/ui.qvm", &ui_checksum );
 	external.purity_game[0] = cgame_checksum;
 	external.purity_game[1] = ui_checksum;
-	external.game_dir = FS_GetCurrentGameDir();
-	external.game_paks = 0;
+	/* Download judgment uses base-game identity, as
+	 * sv_client.c SV_WriteDownloadToClient: BASEGAME/NUM_ID_PAKS
+	 * and BASETA/NUM_TA_PAKS unless STANDALONE. */
+	external.game_dir = BASEGAME;
+	external.game_paks = NUM_ID_PAKS;
+#ifndef STANDALONE
+	external.mission_dir = BASETA;
+	external.mission_paks = NUM_TA_PAKS;
+#else
 	external.mission_dir = NULL;
 	external.mission_paks = 0;
+#endif
 	idt3_rs_sv_host_packet_event( idt3_c_console_engine(), &peer,
 		msg->data, msg->cursize, &external, &answer );
 	Settle( &answer );

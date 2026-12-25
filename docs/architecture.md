@@ -38,8 +38,9 @@ what exists; the engine decides how pixels get made.
 - Create engine instance on a canvas
 - Load content pack (pk3 URLs / bytes)
 - Input: pointer lock, keyboard; gamepad later
-- Transport: datagram send/receive callback (WebRTC DataChannel
-  in the portal; WebSocket relay as fallback)
+- Transport: datagram send/receive callback (unordered/unreliable
+  WebRTC DataChannel; signaling pluggable and outside the engine,
+  no portal coupling)
 - Lifecycle: start/stop, resize, console command injection
 
 ## Rust port note
@@ -56,8 +57,9 @@ datagram transport) behind the embedding API.
 Cbot is a client-side bot used as a test instrument, not a player
 replacement and not botlib dragged client-side. It connects like a
 player, decides from client-visible snapshot state only, and emits
-usercmds through `CL_CreateCmd`, where the engine stamps
-`serverTime`; packet encoding, server intake, and cgame prediction
+usercmds through the Rust client host's injection point
+(`ClientCore::queue_injected_usercmd`, M7.3 interlace), where
+the engine stamps `serverTime`; packet encoding, server intake, and cgame prediction
 all see the same intent a human would have produced. It never reads
 cgame guest memory, server-only state, or out-of-PVS entity truth,
 and the QVM trap contract does not change for it. The full plan,
@@ -83,7 +85,7 @@ Build flag, and who can turn it on: cbot is compiled in only with
 `IDT3_CBOT=ON`, which `tools/build.sh` sets solely from the explicit
 opt-in `IDT3_CBOT=1` for local profiling and harness runs. The
 default build is the distribution build and excludes the instrument
-entirely: no `cl_cbot.c` shim, no branch in `CL_CreateCmd`, no
+entirely: no `cl_cbot.c` shim, no frame hook in `cl_rust.c`, no
 binder crossing, no `runtime::cbot_host`, no `CBOT_CORRECTION`
 print in the vendored cgame. A shipped client therefore has no
 `cl_cbot` to enable, by cvar, URL, or console; setting it creates an
@@ -99,18 +101,36 @@ modified client rebuilt from source with the flag on; nothing
 client-side can be. What it guarantees is that the client we
 distribute cannot be switched into a bot by its user.
 
-Transition machinery, deleted when 7.2 moves the client frame order
-into Rust: the `rust/cbot` crate's binder crossings
+Transition machinery, deleted when the instrument is removed
+(Phase 9): the `rust/cbot` crate's binder crossings
 `idt3_rs_cbot_decide` and `idt3_rs_cbot_load_map` (AAS bytes on map
-change; `binder/seams.toml`,
-`removed_by = "7.2 Client host and network channel"`), one
+change; `binder/seams.toml`), one
 `runtime::CbotHost` field in the binder console `Engine` (no Rust
-global), the C shim `engine/code/client/cl_cbot.{c,h}`, and one
-branch in `CL_CreateCmd` plus weapon stamping after `CL_FinishMove`.
+global), the C shim `engine/code/client/cl_cbot.{c,h}`, and the
+`CL_Frame` hook in `cl_rust.c` that queues intent through
+`ClientCore::queue_injected_usercmd` (M7.3 interlace; the
+`CL_CreateCmd` branch in `cl_input.c` is gone).
 Cbot is removable by deleting the enumerated files and lines; the
 dry-run after slice 1b and at campaign end proves it.
 
 ## Server host
+
+Current crossing disposition is the landed M7.3 ledger in
+`binder/seams.toml` (311 seams after the botlib/PC interlace:
+300 at M7.3 plus 11 rust-pc feature seams from main, 106 retired),
+recorded in
+`docs/client-campaign-progress.md`. Where the M3-era `removed_by`
+statements below say 7.2 for every server-host entry, service, or
+observer, the landed disposition supersedes them: the four server
+netchan services internalized into the binder over
+`netcode::channel`, `game_command` retagged 8.1, bot goal-spoil
+retagged 8.2, and twenty crossings retagged Phase 9 instead of
+deleting (eight `idt3_rs_sv_host_*` entries because `Com_Frame`
+frame order and packet routing stayed C composition, eleven server
+services for platform DNS/send and `files.c` search-path semantics,
+and the md5 GUID leg retagged 8.1). Deleting those twenty would
+have been renaming, not an ownership move; they are the Phase 9
+punch list, judged justified at the M7.3 audit.
 
 The server host is the M3 cutover of `engine/code/server/sv_*.c` into
 Rust, built in crate slices (M3.2–M3.9) behind one flip (M3.11–M3.13)
@@ -408,3 +428,101 @@ the exact trap transcript (M3.7/M3.8 fixtures), botlib behavior
 and M3.12 corpus run can judge. An acceptance item the dry run
 cannot reach yet is recorded as an ignored test naming the slice
 that unblocks it, never silently dropped.
+
+## Client host and transport
+
+The client host is the 7.2 cutover of `cl_main.c`, `cl_parse.c`,
+`cl_input.c`, `cl_net_chan.c`, `cl_cgame.c`, `cl_scrn.c`, and
+`cl_keys.c`, plus the product paths in `net_chan.c`, `net_ip.c`, and
+`msg_rust.c`, into Rust. Since the M7.3 deletion the Rust client is
+the only product client: those ten C files are out of the build and
+their source stays in the tree as reference, not built. There is no
+flag and no C fallback. The frame-order and packet-routing paths in
+`common.c` did not move; they are Phase 9 composition (see the
+twenty-crossing disposition above), and `NET_Event`/`NET_SendPacket`
+in `net_retained.c` remain the Phase 9 platform dispatch under them.
+`docs/client-campaign-plan.md` carries the binding rules and slice
+acceptance; `docs/client-campaign-progress.md` carries the landed
+deletion set, retained-service owners, and crossing arithmetic
+(328 seams before, 300 after, 106 retired; deletions and retags
+reported separately; 311 after merging main's 11 rust-pc feature
+seams at M8.3 hand-off).
+
+### Ownership
+
+- `rust/client` is the domain state: connection/session state,
+  snapshot ring and parse state, configstrings, reliable commands
+  both ways, downloads, demo state, server-browser state, key/button
+  state, bindings needed by input, usercmd generation, and client
+  timing state. It stays `no_std` with `forbid(unsafe_code)` and only
+  the sanctioned deps `abi`, `netcode`, and `formats`. Prediction
+  movement stays in the cgame guest; the host moves commands, snapshot
+  state, and timing inputs, not physics.
+- `runtime::ClientHost` is the composition root: cgame VM ownership,
+  trap routing, frame order with `ServerHost`, transport intake, and
+  renderer/audio/UI/console/cinematic retained-service calls. Settings
+  arrive as plain values through the runtime console API, never as
+  `cvar_t *`.
+- The binder is the C ABI and nothing else: pointer lifetimes,
+  `repr(C)` layouts, and span/arena marshaling. No decisions live in
+  the binder.
+- Guest memory stays guest memory. Snapshot entities and player state
+  are read and written through `abi` views where the protocol or guest
+  owns them; Rust does not mirror `clientActive_t`,
+  `clientConnection_t`, or `clientStatic_t` field by field.
+
+### Errors and requests
+
+No longjmp crosses a Rust frame. Errors are values. A C operation that
+may raise, or that re-enters the client at the top level, is returned
+as a request and performed by the shim with no Rust frame live, then
+resumed with the result. Direct Rust-to-C services must be unable to
+raise under a stated precondition, with that justification copied into
+`binder/seams.toml` when the symbol lands.
+
+### Transport
+
+Engine and game code see unreliable, unordered datagrams addressed to
+an opaque endpoint. In-memory transport serves lockstep tests, native
+UDP serves standalone use, and a browser datagram callback serves an
+unordered/unreliable WebRTC DataChannel. Signaling and portal
+integration are outside the engine contract.
+
+The adapter supplies endpoint identity, display spelling, local/LAN
+classification, optional IP facts for legacy ban/status behavior,
+maximum datagram size, and explicit capabilities for broadcast,
+multicast, discovery, master-server, and authorize-server
+reachability. Engine code does not parse socket addresses. Qport,
+challenge numbers, sequencing, fragments, reliable commands, rate
+limiting, and snapshot delta state are engine protocol, not transport
+behavior. Send outcomes are explicit, and an adapter must not silently
+add ordering, retransmission, reliability, or truncation.
+
+Loopback/listen-server traffic is an in-memory adapter endpoint, not a
+special protocol mode. Demo playback is a client input source with
+stock demo semantics, not a transport adapter.
+
+### Retained services
+
+The retained surface lives in two adapters extracted from the
+reference files with provenance comments: `cl_retained.c` (8.1 key
+bindings/chat/console fields, input command registration, screen
+draw helpers, cgame trap service and VM lifecycle, retained command
+handlers, `CL_InitRetained` registration; 8.3 VoIP/Mumble; 8.4 video
+command handlers; Phase 9 mirror globals, renderer init/shutdown,
+hunk/memory flush, harness ledger, and the `CL_FirstSnapshot`
+first-snapshot mirror leg) and `net_retained.c` (Phase 9 platform
+sockets/DNS, loopback buffers, packet queue, `NET_Event` dispatch,
+`NET_SendPacket` routing, OOB print, address spelling/compare/LAN
+classification, multicast, `Netchan_Init` cvars, plus `MSG_Init` and
+the empty `MSG_ReportChangeVectors_f`). UI host, console, and
+cinematics remain 8.1 (`cl_ui.c`/`cl_cin.c` stay in the build, their
+definitions renamed `*_C` where the shim owns the entry); botlib
+remains 8.2; VoIP and Mumble remain 8.3; AVI remains 8.4 (`cl_avi.c`
+stays in the build); platform, filesystem shim, collision shim,
+sound glue, renderer shim, `sv_rust.c` request/observer shim, and
+harness observers remain Phase 9. Nothing in either adapter parses
+server messages, generates usercmds, owns connection state, or
+sequences channels; those are Rust. Packet dispatch and routing of
+already-composed datagrams do remain in `net_retained.c` as Phase 9
+platform surface.

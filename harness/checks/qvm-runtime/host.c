@@ -30,6 +30,29 @@ void QDECL Com_Error( int level, const char *fmt, ... ) {
 	abort();
 }
 void QDECL Com_Printf( const char *fmt, ... ) {}
+/* Pending-error legs vm_rust.c raises through (M7.1b), semantics
+ * copied from common.c: first pending error wins, raise clears
+ * then Com_Errors. Without these the check host does not link. */
+static int pending_active;
+static int pending_code;
+static char pending_message[1024];
+void Com_SetPendingError( int code, const char *message ) {
+	if ( !pending_active ) {
+		pending_active = 1;
+		pending_code = code;
+		snprintf( pending_message, sizeof( pending_message ), "%s", message ? message : "" );
+	}
+}
+qboolean Com_HasPendingError( void ) { return pending_active; }
+void Com_RaisePendingError( void ) {
+	if ( pending_active ) {
+		int code = pending_code;
+		char message[1024];
+		snprintf( message, sizeof( message ), "%s", pending_message );
+		pending_active = 0;
+		Com_Error( code, "%s", message );
+	}
+}
 void *Hunk_Alloc( int size, ha_pref preference ) { return calloc( size, 1 ); }
 void VM_Debug( int level ) {}
 const char *VM_ValueToSymbol( vm_t *vm, int value ) { return ""; }

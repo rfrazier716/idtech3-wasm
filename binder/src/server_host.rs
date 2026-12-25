@@ -208,7 +208,7 @@ pub mod request {
 /// `Redirect` codes for `RUN_COMMAND`.
 pub mod redirect {
     pub const NONE: i32 = 0;
-    pub const CLIENT: i32 = 1;
+    // 1 was the deleted client-seat redirect; packet keeps its code.
     pub const PACKET: i32 = 2;
 }
 
@@ -408,33 +408,25 @@ impl Host {
     }
 }
 
-/// The `Engine` over the C services. Stateless: the per-seat
-/// `netchan_t` array, the authorize/master caches, and the
-/// harness ledger all live shim-side; every method is one
+/// The `Engine` over the C services. The per-seat channel
+/// state is binder-owned below (M7.3: `net_chan.c` left the
+/// build and the four `idt3_c_sv_netchan_*` services
+/// internalized over `netcode::channel`); the
+/// authorize/master caches and the harness ledger live
+/// shim-side. Every other method is one
 /// `idt3_c_sv_*` / `idt3_c_bot_*` call under its cannot-raise
 /// precondition (architecture.md, Engine services; the shim
 /// asserts preconditions in debug builds).
-pub struct CEngine;
+#[derive(Default)]
+pub struct CEngine {
+    channels: Vec<Option<SeatChannel>>,
+}
 
 unsafe extern "C" {
     fn idt3_c_sv_milliseconds() -> i32;
     fn idt3_c_sv_send_packet(peer: *const CPeer, packet: *const u8, length: i32);
-    fn idt3_c_sv_netchan_setup(
-        seat: i32,
-        peer: *const CPeer,
-        qport: i32,
-        challenge: i32,
-        compat: i32,
-    );
-    fn idt3_c_sv_netchan_transmit(seat: i32, message: *const u8, length: i32);
-    fn idt3_c_sv_netchan_transmit_next_fragment(seat: i32, size: *mut i32) -> i32;
-    fn idt3_c_sv_netchan_process(
-        seat: i32,
-        packet: *const u8,
-        length: i32,
-        message: *mut u8,
-        capacity: i32,
-    ) -> i32;
+    fn idt3_c_sv_netchan_observe(seat: i32, incoming: i32, outgoing: i32);
+    fn idt3_c_sv_netchan_rewind_pending(sequence: *mut i32) -> i32;
     fn idt3_c_sv_fs_open_read(name: *const c_char, length: *mut i32) -> u32;
     fn idt3_c_sv_fs_read(file: u32, buffer: *mut u8, length: i32) -> i32;
     fn idt3_c_sv_fs_write(file: u32, bytes: *const u8, length: i32) -> i32;
@@ -670,6 +662,66 @@ fn address_peer(to: &Address) -> CPeer {
     CPeer::from_parts(kind, to.bytes, i32::from(to.port), to.scope)
 }
 
+
+/// One seat's packet channel, formerly `netchan_t` in the shim
+/// (net_chan.c `Netchan_Setup/Transmit/TransmitNextFragment/
+/// Process`). Sequencing, fragmenting and arrival judging are
+/// `netcode::channel`; the datagram itself still leaves through
+/// the retained platform send service (`idt3_c_sv_send_packet`,
+/// Phase 9). Owned by `CEngine`; harness observer sequences
+/// mirror to the shim cache after every channel operation.
+struct SeatChannel {
+    peer: Peer,
+    challenge: i32,
+    compat: bool,
+    sending: netcode::channel::Sending,
+    receiving: netcode::channel::Receiving,
+    held: Vec<u8>,
+    pieces: Vec<u8>,
+}
+
+impl SeatChannel {
+    fn link(&self) -> netcode::channel::Link {
+        netcode::channel::Link {
+            client: false,
+            port: 0,
+            challenge: self.challenge,
+            checksummed: !self.compat,
+        }
+    }
+    fn send(&self, datagram: &netcode::channel::Datagram) {
+        let peer = CPeer::of(&self.peer);
+        unsafe {
+            idt3_c_sv_send_packet(&peer, datagram.bytes.as_ptr(), datagram.bytes.len() as i32);
+        }
+    }
+}
+
+impl CEngine {
+    fn seat_channel(&mut self, seat: usize) -> &mut Option<SeatChannel> {
+        if self.channels.len() <= seat {
+            self.channels.resize_with(seat + 1, || None);
+        }
+        &mut self.channels[seat]
+    }
+    /// Mirror sequences to the shim's harness observer cache
+    /// (sv_net_harness.c reads them C-internally; the old-packet
+    /// fault's rewind arrives back through the pending service
+    /// and is applied before the next arrival is judged, which
+    /// is where Netchan_Process would have seen it).
+    fn observe(&self, seat: usize) {
+        if let Some(Some(chan)) = self.channels.get(seat) {
+            unsafe {
+                idt3_c_sv_netchan_observe(
+                    seat as i32,
+                    chan.receiving.sequence,
+                    chan.sending.sequence,
+                );
+            }
+        }
+    }
+}
+
 impl Engine for CEngine {
     fn milliseconds(&mut self) -> i32 {
         unsafe { idt3_c_sv_milliseconds() }
@@ -684,44 +736,88 @@ impl Engine for CEngine {
         &mut self,
         seat: usize,
         peer: &Peer,
-        qport: i32,
+        _qport: i32,
         challenge: i32,
         compat: bool,
     ) {
-        let peer = CPeer::of(peer);
-        unsafe {
-            idt3_c_sv_netchan_setup(seat as i32, &peer, qport, challenge, i32::from(compat));
-        }
+        // Netchan_Setup (net_chan.c): fresh sequencing both ways.
+        // qport is the client's; the server link never sends it.
+        *self.seat_channel(seat) = Some(SeatChannel {
+            peer: *peer,
+            challenge,
+            compat,
+            sending: netcode::channel::Sending::new(),
+            receiving: netcode::channel::Receiving::default(),
+            held: alloc::vec![0; 16384],
+            pieces: alloc::vec![0; 16384],
+        });
+        self.observe(seat);
     }
     fn netchan_transmit(&mut self, seat: usize, message: &[u8]) {
-        unsafe {
-            idt3_c_sv_netchan_transmit(seat as i32, message.as_ptr(), message.len() as i32);
+        // Netchan_Transmit: ERR_DROP over MAX_MSGLEN in C; the
+        // host's messages are bounded by construction.
+        assert!(message.len() <= 16384, "netchan message over MAX_MSGLEN");
+        if let Some(chan) = self.seat_channel(seat).as_mut() {
+            let link = chan.link();
+            let datagram = chan.sending.emit(&link, message, &mut chan.held);
+            chan.send(&datagram);
         }
+        self.observe(seat);
     }
     fn netchan_transmit_next_fragment(&mut self, seat: usize) -> (bool, usize) {
-        let mut size = 0i32;
-        let remains = unsafe { idt3_c_sv_netchan_transmit_next_fragment(seat as i32, &mut size) };
-        (remains != 0, size.max(0) as usize)
+        // The fragment size the rate accounting charges: the
+        // unsent remainder the channel still holds.
+        let result = match self.seat_channel(seat).as_mut() {
+            Some(chan) => {
+                let link = chan.link();
+                let datagram = chan.sending.next_fragment(&link, &chan.held);
+                chan.send(&datagram);
+                let result = (
+                    chan.sending.unfinished,
+                    if chan.sending.unfinished {
+                        chan.sending.length
+                    } else {
+                        0
+                    },
+                );
+                result
+            }
+            None => (false, 0),
+        };
+        self.observe(seat);
+        result
     }
     fn netchan_process(&mut self, seat: usize, packet: &[u8], message: &mut Vec<u8>) -> bool {
-        // The shim assembles into its own buffer and copies
-        // the payload out; 64 KiB covers MAX_MSGLEN assembly.
-        let mut buffer = alloc::vec![0u8; 65536];
-        let length = unsafe {
-            idt3_c_sv_netchan_process(
-                seat as i32,
-                packet.as_ptr(),
-                packet.len() as i32,
-                buffer.as_mut_ptr(),
-                buffer.len() as i32,
-            )
-        };
-        if length < 0 {
-            return false;
+        use netcode::channel::Verdict;
+        let mut rewind = 0i32;
+        if unsafe { idt3_c_sv_netchan_rewind_pending(&mut rewind) } != 0 {
+            for chan in self.channels.iter_mut().flatten() {
+                if chan.peer.kind == 2 {
+                    chan.receiving.sequence = rewind;
+                }
+            }
         }
-        message.clear();
-        message.extend_from_slice(&buffer[..(length as usize).min(buffer.len())]);
-        true
+        let Some(chan) = self.seat_channel(seat).as_mut() else {
+            return false;
+        };
+        let link = chan.link();
+        // Netchan_Process assembled into a MAX_MSGLEN msg_t; the
+        // payload starts past the channel header it consumed.
+        let mut buffer = alloc::vec![0u8; 16384];
+        let size = packet.len().min(buffer.len());
+        buffer[..size].copy_from_slice(&packet[..size]);
+        let arrival = chan.receiving.arrive(&link, &mut buffer, size, &mut chan.pieces);
+        let result = match arrival.verdict {
+            Verdict::Whole | Verdict::Assembled => {
+                let start = arrival.position.min(arrival.size);
+                message.clear();
+                message.extend_from_slice(&buffer[start..arrival.size]);
+                true
+            }
+            _ => false,
+        };
+        self.observe(seat);
+        result
     }
     fn fs_open_read(&mut self, name: &[u8]) -> Option<(FileHandle, usize)> {
         let name = terminated(name);
@@ -1314,10 +1410,6 @@ fn fill_answer(
                     text = command;
                     match redir {
                         Redirect::None => {}
-                        Redirect::Client(seat) => {
-                            answer.redirect = redirect::CLIENT;
-                            answer.redirect_seat = seat as i32;
-                        }
                         Redirect::Packet(to) => {
                             answer.redirect = redirect::PACKET;
                             answer.redirect_peer = address_peer(&to);
@@ -1426,7 +1518,7 @@ pub unsafe extern "C" fn idt3_rs_sv_host_init(
     let e = unsafe { &mut *e };
     if e.host_mut().is_none() {
         let console = e.take_console();
-        let mut host = ServerHost::new(CEngine, QvmGame::empty());
+        let mut host = ServerHost::new(CEngine::default(), QvmGame::empty());
         // The live host does not record traps; the recording
         // is a dry-run/test surface and grows without bound.
         host.set_record_traps(false);
@@ -1566,7 +1658,11 @@ pub unsafe extern "C" fn idt3_rs_sv_host_packet_event(
     // else is a shim bug answered as the base game.
     let game_dir: &'static [u8] = match unsafe { c_bytes(ext.game_dir) } {
         b"missionpack" => b"missionpack",
-        _ => b"baseoa",
+        // BASEGAME passes through as itself. Substituting the
+        // content pack's directory here made product download
+        // judgment refuse baseoa/pak0..8 instead of baseq3/pak0..8
+        // (M6 audit punch, fixed M7.1).
+        _ => b"baseq3",
     };
     let mission_paks = if ext.mission_dir.is_null() {
         None
@@ -1699,7 +1795,7 @@ fn load_space(host: &mut Host) {
     name.extend_from_slice(b"maps/");
     name.extend_from_slice(&host.pending_map);
     name.extend_from_slice(b".bsp");
-    let mut engine = CEngine;
+    let mut engine = CEngine::default();
     let Some((file, len)) = engine.fs_open_read(&name) else {
         return;
     };

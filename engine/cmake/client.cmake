@@ -9,16 +9,17 @@ include(shared_sources)
 include(renderer_common)
 
 set(CLIENT_SOURCES
-    ${SOURCE_DIR}/client/cl_cgame.c
+    # idtech3-wasm M7.3: the Rust client host is the only product
+    # client. cl_main.c, cl_parse.c, cl_input.c, cl_net_chan.c,
+    # cl_cgame.c, cl_scrn.c and cl_keys.c left the build (source
+    # stays as reference); cl_rust.c defines the CL_* entry points
+    # and cl_retained.c carries only the interleaved retained
+    # services (8.1/8.3/8.4/Phase 9, documented in that file).
+    ${SOURCE_DIR}/client/cl_rust.c
+    ${SOURCE_DIR}/client/cl_retained.c
     ${SOURCE_DIR}/client/cl_cin.c
     ${SOURCE_DIR}/client/cl_console.c
     ${SOURCE_DIR}/client/cl_harness.c # idtech3-wasm: fixed scenes for harness/checks/renderer-scenes
-    ${SOURCE_DIR}/client/cl_input.c
-    ${SOURCE_DIR}/client/cl_keys.c
-    ${SOURCE_DIR}/client/cl_main.c
-    ${SOURCE_DIR}/client/cl_net_chan.c
-    ${SOURCE_DIR}/client/cl_parse.c
-    ${SOURCE_DIR}/client/cl_scrn.c
     ${SOURCE_DIR}/client/cl_ui.c
     ${SOURCE_DIR}/client/cl_avi.c
     ${SOURCE_DIR}/client/libmumblelink.c
@@ -29,6 +30,14 @@ set(CLIENT_SOURCES
     ${SOURCE_DIR}/sdl/sdl_snd.c
     ${CLIENT_PLATFORM_SOURCES}
 )
+
+# Retained files whose definitions the shim wraps (LAN trap routing
+# in cl_ui.c, cinematic command/draw legs in cl_cin.c) rename *_C;
+# cl_rust.c defines the public entry points.
+set_source_files_properties(${SOURCE_DIR}/client/cl_ui.c PROPERTIES
+    COMPILE_DEFINITIONS "CL_UISystemCalls=CL_UISystemCalls_C;CL_InitUI=CL_InitUI_C")
+set_source_files_properties(${SOURCE_DIR}/client/cl_cin.c PROPERTIES
+    COMPILE_DEFINITIONS "CL_PlayCinematic_f=CL_PlayCinematic_f_C;SCR_DrawCinematic=SCR_DrawCinematic_C")
 
 # idtech3-wasm: cbot test instrument shim, only in IDT3_CBOT=ON
 # profiling/harness builds. Distribution builds (the default) do not
