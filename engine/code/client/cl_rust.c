@@ -440,6 +440,7 @@ static void cmd_demo(void){
  {char buf[1024];Com_sprintf(buf,sizeof(buf),"%s\x1f%d",arg,protocol);idt3_rs_client_command(ENGINE,IDT3_CMD_DEMO,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
  while(clc.state>=CA_CONNECTED&&clc.state<CA_PRIMED&&clc.demofile)CL_ReadDemoMessage();
  clc.firstDemoFrameSkipped=qfalse;
+ {char buf[1024];Com_sprintf(buf,sizeof(buf),"%s\x1f%d",arg,protocol);idt3_rs_client_command(ENGINE,IDT3_CMD_DEMO,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
 }
 static void cmd_input(void){char buf[512];idt3_cl_answer_t ans;Com_sprintf(buf,sizeof(buf),"%s\x1f%s\x1f%s",Cmd_Argv(0),Cmd_Argc()>1?Cmd_Argv(1):"",Cmd_Argc()>2?Cmd_Argv(2):"");idt3_rs_client_command(ENGINE,IDT3_CMD_INPUT,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
 static void cmd_vid_restart(void){
