@@ -698,6 +698,7 @@ mod tests {
             .resolve(server_addr.to_string().as_bytes())
             .expect("resolve server");
         facts.locality = Locality::Remote;
+        host.client_init();
         host.connect_to(facts, 10_000);
         assert_eq!(host.core.state, SessionState::Connecting);
         // Server receives getchallenge over real UDP.
@@ -719,13 +720,24 @@ mod tests {
             }
         }
         assert!(received.ends_with(b"getchallenge 42 Quake3Arena"));
-        host.poll_transport(10_100, &PakFacts::default());
-        assert_eq!(host.core.state, SessionState::Challenging);
-        host.client_init();
-        host.frame(16, 10_101, &PakFacts::default()).unwrap();
-        // Server receives squeezed connect, replies connectResponse.
-        let mut connect_packet = Vec::new();
+        // UDP loopback delivery is fast but not synchronous; poll
+        // bounded instead of assuming one poll sees the response.
         for _ in 0..200 {
+            host.poll_transport(10_100, &PakFacts::default());
+            if host.core.state == SessionState::Challenging {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(host.core.state, SessionState::Challenging);
+        // Server receives squeezed connect, replies connectResponse.
+        // Frame like the real client: CL_CheckForResend retransmits
+        // connect every 3000ms of frame time, so a lost datagram is
+        // recovered by later frames rather than failing the leg.
+        let mut connect_packet = Vec::new();
+        for attempt in 0..200 {
+            host.frame(100, 10_101 + attempt * 100, &PakFacts::default())
+                .unwrap();
             match server.recv_from(&mut buffer) {
                 Ok((size, from)) => {
                     connect_packet = buffer[..size].to_vec();
@@ -740,7 +752,12 @@ mod tests {
                 Err(error) => panic!("server recv connect: {error}"),
             }
         }
-        assert!(connect_packet.starts_with(&[0xff, 0xff, 0xff, 0xff]));
+        assert!(
+            connect_packet.starts_with(&[0xff, 0xff, 0xff, 0xff])
+                && connect_packet[4..].starts_with(b"connect "),
+            "state {:?}, connect packet {connect_packet:?}",
+            host.core.state
+        );
         host.poll_transport(10_200, &PakFacts::default());
         assert_eq!(host.core.state, SessionState::Connected);
         host.disconnect(b"quit");
