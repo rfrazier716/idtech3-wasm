@@ -9,6 +9,7 @@ pub mod bsp;
 mod fields;
 pub mod image;
 pub mod model;
+pub mod roq;
 pub mod script;
 pub mod tokens;
 pub mod wav;

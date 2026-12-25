@@ -643,3 +643,13 @@ Checks: cargo test idt3-client 37 passed, idt3-host-web 27
 passed; clippy both crates all-targets clean under
 `-D warnings`; guardrails source ok (300 seams, 106 retired);
 sanity --quick clean.
+
+## E2 MAX_KEYS accepted, E2.2 scaffold
+
+MAX_KEYS fix accepted 2026-12-25 at `b2e491b`, independently
+reran client tests (37 passed). Drift guard mirrors the bound
+as a literal with the three change-together files named;
+single-source re-export is a named follow-up. E2.2 scaffold:
+`rust/formats/src/roq.rs` decoder API with error values and
+frame shape; executor fills decoder, synthetic fixtures, and
+the differential check against C before cl_cin.c moves.
