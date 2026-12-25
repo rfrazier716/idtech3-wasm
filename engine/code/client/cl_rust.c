@@ -592,6 +592,7 @@ void CL_Init(void) {
 	CL_Init_C();
 	idt3_rs_client_init(ENGINE, &answer);
 	rust_client_started = qtrue;
+	Com_Printf("cl_rust init done\n");
 	settle(&answer);
 }
 
@@ -605,7 +606,7 @@ void CL_Frame(int msec) {
 	settle(&answer);
 	{
 		static int dbg;
-		if (++dbg % 120 == 0) {
+		if (++dbg <= 3 || dbg % 60 == 0) {
 			Com_Printf("cl_rust frame %d catcher %d state %d uivm %p realtime %d\n",
 				dbg, Key_GetCatcher(), clc.state, (void *)uivm, cls.realtime);
 		}
