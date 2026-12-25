@@ -117,6 +117,21 @@ pub struct CAnswer {
     pub mirror: CMirror,
 }
 
+impl Default for CAnswer {
+    fn default() -> Self {
+        Self {
+            step: 0,
+            request: 0,
+            value: 0,
+            text: core::ptr::null(),
+            arena: core::ptr::null(),
+            lines: core::ptr::null(),
+            line_count: 0,
+            mirror: CMirror::default(),
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CLine {
@@ -604,10 +619,6 @@ impl BinderClient {
                     checksum_feed,
                     client_num,
                 } => {
-                    {
-                        let cs = self.host.core.configstrings.get(20).cloned().unwrap_or_default();
-                        service(80, 0, 0, &cs);
-                    }
                     service(77, *checksum_feed, *client_num, mapname);
                     // Retained CL_InitCGame loaded the guest and ran
                     // CG_INIT through the trap entry; domain state
@@ -935,15 +946,59 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
     if argv.is_empty() {
         return 0;
     }
-let trap = Trap::new(argv[0], &argv[1..]);
-    let Some(sink) = client(e).and_then(|c| c.sink) else {
-        // Trap outside a host guest call (retained path): service.
-        return unsafe { idt3_c_client_cgame_service_trap(args, count) };
-    };
+    let trap = Trap::new(argv[0], &argv[1..]);
     let mut base: *mut u8 = core::ptr::null_mut();
     let mut mask: u32 = 0;
     unsafe { idt3_c_client_cgame_data(&mut base, &mut mask) };
     let mut guest = GuestMem { base, mask };
+    let Some(sink) = client(e).and_then(|c| c.sink) else {
+        // Trap outside a host guest call: retained CL_InitCGame
+        // runs CG_INIT through VM_Call. Domain traps still answer
+        // from Rust state; service traps delegate inside dispatch.
+        let Some(c) = client(e) else { return 0 };
+        let step = match c.host.dispatch_external_trap(&trap, &mut guest) {
+            Ok((step, effects, requests)) => {
+                let mut out = CAnswer::default();
+                c.answer(
+                    runtime::client_host::HostStep {
+                        effects: client::Effects {
+                            effects,
+                            step: Some(client::Step::Done),
+                        },
+                        requests,
+                    },
+                    &mut out,
+                );
+                step
+            }
+            Err(_) => return 0,
+        };
+        return match step {
+            CgameTrapStep::Answer(value) => value,
+            CgameTrapStep::Nested(call) => {
+                let (export, a, _n) = call.export();
+                let value = unsafe { idt3_c_client_cgame_call(export, a[0], a[1], a[2]) };
+                let Some(c) = client(e) else { return 0 };
+                match c.host.nested_external_trap(call, Ok(value), &mut guest) {
+                    Ok((CgameTrapStep::Answer(v), effects, requests)) => {
+                        let mut out = CAnswer::default();
+                        c.answer(
+                            runtime::client_host::HostStep {
+                                effects: client::Effects {
+                                    effects,
+                                    step: Some(client::Step::Done),
+                                },
+                                requests,
+                            },
+                            &mut out,
+                        );
+                        v
+                    }
+                    _ => 0,
+                }
+            }
+        };
+    };
     let sink = unsafe { &mut *sink };
     match sink.dispatch(&trap, &mut guest) {
         Ok(CgameTrapStep::Answer(value)) => value,

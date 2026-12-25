@@ -1029,6 +1029,72 @@ where
         result.map(|value| (value, effects))
     }
 
+    /// Trap re-entry outside a host guest call (retained
+    /// CL_InitCGame runs CG_INIT through VM_Call): dispatch with
+    /// the same sink call_cgame builds. Nested steps return to
+    /// the caller, which performs the guest call and reports
+    /// through nested_external_trap.
+    pub fn dispatch_external_trap(
+        &mut self,
+        trap: &Trap,
+        guest: &mut dyn GuestAccess,
+    ) -> Result<(CgameTrapStep, Vec<Effect>, Vec<Request>), Fault> {
+        let mut effects = Vec::new();
+        let mut requests = Vec::new();
+        let frame = FrameArgs {
+            now_ms: self.core.realtime_ms,
+            server_time_ms: self.core.server_time_ms,
+            snapshot_num: self.core.snap.summary.message_num,
+            usercmd_time_ms: self.core.cmd_at(self.core.cmd_number).server_time_ms,
+        };
+        let mut sink = Dispatch {
+            core: &mut self.core,
+            services: &mut self.services,
+            effects: &mut effects,
+            requests: &mut requests,
+            transcript: &mut self.cgame_transcript,
+            frame,
+            screen_facts: self.screen_facts,
+            pending_screen: Vec::new(),
+            pending_trap: None,
+        };
+        let step = sink.dispatch(trap, guest)?;
+        // Pending screen/trap state for a nested step rides the
+        // sink; stash it on the host for nested_external_trap.
+        self.pending_screen = sink.pending_screen;
+        self.pending_trap = sink.pending_trap;
+        Ok((step, effects, requests))
+    }
+
+    pub fn nested_external_trap(
+        &mut self,
+        call: CgameCall,
+        answer: Result<i32, Fault>,
+        guest: &mut dyn GuestAccess,
+    ) -> Result<(CgameTrapStep, Vec<Effect>, Vec<Request>), Fault> {
+        let mut effects = Vec::new();
+        let mut requests = Vec::new();
+        let frame = FrameArgs {
+            now_ms: self.core.realtime_ms,
+            server_time_ms: self.core.server_time_ms,
+            snapshot_num: self.core.snap.summary.message_num,
+            usercmd_time_ms: self.core.cmd_at(self.core.cmd_number).server_time_ms,
+        };
+        let mut sink = Dispatch {
+            core: &mut self.core,
+            services: &mut self.services,
+            effects: &mut effects,
+            requests: &mut requests,
+            transcript: &mut self.cgame_transcript,
+            frame,
+            screen_facts: self.screen_facts,
+            pending_screen: core::mem::take(&mut self.pending_screen),
+            pending_trap: self.pending_trap.take(),
+        };
+        let step = sink.nested_done(call, answer, guest)?;
+        Ok((step, effects, requests))
+    }
+
     fn host_step(&mut self, effects: Vec<Effect>) -> super::HostStep {
         let requests = core::mem::take(&mut self.requests);
         super::HostStep {

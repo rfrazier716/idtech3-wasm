@@ -185,6 +185,8 @@ pub struct ClientHost<T, G, S, I> {
     /// packets until the message completes (net_chan.c fragment
     /// buffer in netchan_t).
     pub fragment_pieces: Vec<u8>,
+    pub pending_screen: Vec<client::ScreenCall>,
+    pub pending_trap: Option<crate::server_host::Trap>,
 }
 
 impl<T, G, S, I> ClientHost<T, G, S, I>
@@ -206,6 +208,8 @@ where
             screen_facts: ScreenFacts::default(),
             lifecycle_transcript: Vec::new(),
             fragment_pieces: alloc::vec![0u8; 16384],
+            pending_screen: Vec::new(),
+            pending_trap: None,
         }
     }
 

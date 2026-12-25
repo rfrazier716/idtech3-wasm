@@ -392,7 +392,6 @@ int idt3_c_client_service(int code, int a, int b,
 		Cvar_Set("cl_autoRecordStamp", buf);
 		break;
 	case 79: break;
-	case 80: Com_Printf("cl_rust cs20 [%s]\n", buf); break;
 	case 77: /* load level: cgame init retained */
 		clc.checksumFeed = a;
 		clc.clientNum = b;
