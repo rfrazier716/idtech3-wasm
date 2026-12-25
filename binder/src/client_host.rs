@@ -967,7 +967,15 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
         // runs CG_INIT through VM_Call. Domain traps still answer
         // from Rust state; service traps delegate inside dispatch.
         let Some(c) = client(e) else { return 0 };
-        service(80, trap.number, trap.arg(1), b"");
+        {
+            let name = if trap.number == 6 {
+                use runtime::server_host::GuestAccess as _;
+                guest.string(trap.arg(1) as u32)
+            } else {
+                Vec::new()
+            };
+            service(80, trap.number, trap.arg(1), &name);
+        }
         let step = match c.host.dispatch_external_trap(&trap, &mut guest) {
             Ok((step, effects, requests)) => {
                 let mut out = CAnswer::default();
