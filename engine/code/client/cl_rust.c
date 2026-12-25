@@ -224,7 +224,11 @@ static int capture_pak(void *ctxv){capture_ctx_t*c=ctxv;const char*text="";char 
   case 1:text=FS_ReferencedPakNames();break;case 2:text=FS_ReferencedPakChecksums();break;case 3:text=FS_ReferencedPakPureChecksums();break;
   case 4:FS_ComparePaks(tmp,sizeof(tmp),qfalse);text=tmp;break;
   case 5:FS_ComparePaks(tmp,sizeof(tmp),qtrue);text=tmp;break;
-  case 6:text=(download_temp_path[0]&&!FS_CompareZipChecksum(download_temp_path))?"0":"1";break;
+  case 6:{/* CL_NextDownload checksum (cl_main.c:2252-2256): OS
+   * path of the renamed download under home data. */
+   if(!download_temp_path[0])text="1";
+   else{char*zippath=FS_BaseDir_BuildOSPath(Cvar_VariableString("fs_homedatapath"),download_temp_path);
+    text=FS_CompareZipChecksum(zippath)?"1":"0";}break;}
   case 9:text=Cvar_InfoString(CVAR_USERINFO);break;
   case 10:{int n=(int)sizeof(cls.glconfig);if(n>c->cap)n=c->cap;memcpy(c->buf,&cls.glconfig,n);c->result=n;return 0;}
   case 11:text=BASEGAME;break;
@@ -272,7 +276,7 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
  case 71:if(!fx_file||strcmp(fx_path,buf)){if(fx_file)FS_FCloseFile(fx_file);Q_strncpyz(fx_path,buf,sizeof(fx_path));fx_file=FS_FOpenFileAppend_HomeData(fx_path);}return fx_file?0:-1;
  case 72:if(fx_file&&len>0)FS_Write(text,len,fx_file);break;
  case 73:Q_strncpyz(fx_from,buf,sizeof(fx_from));break;
- case 74:if(fx_file&&!strcmp(fx_path,fx_from)){FS_FCloseFile(fx_file);fx_file=0;fx_path[0]=0;}FS_BaseDir_Rename_HomeData(fx_from,buf,qfalse);break;
+ case 74:if(fx_file&&!strcmp(fx_path,fx_from)){FS_FCloseFile(fx_file);fx_file=0;fx_path[0]=0;}FS_BaseDir_Rename_HomeData(fx_from,buf,qfalse);Q_strncpyz(download_temp_path,buf,sizeof(download_temp_path));break;
  case 75:if(fx_file){FS_FCloseFile(fx_file);fx_file=0;fx_path[0]=0;}break;
  case 76:if(b)FS_ConditionalRestart(a,qfalse);else FS_Restart(a);break;
  case 78:Q_strncpyz(clc.demoName,buf,sizeof(clc.demoName));clc.demorecording=qtrue;break;
@@ -317,6 +321,7 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
  case 95:{char*p=strchr(buf,0x1f);if(p){*p=0;Cvar_Set(buf,p+1);}break;}
  case 96:{char*parts[4];char*p=buf;int i;for(i=0;i<4;i++){parts[i]=p;p=strchr(p,0x1f);if(p)*p++=0;else p=buf+strlen(buf);}FS_PureServerSetLoadedPaks(parts[0],parts[1]);FS_PureServerSetReferencedPaks(parts[2],parts[3]);break;}
  case 97:break; /* InitDownloads handled in settle resume */
+ case 100:break; /* NextDownload handled in settle resume */
  case 98:Cvar_Set("nextdemo","");break;
  case 99:Com_SetPendingError(a,buf);break;
  default:break;
@@ -357,6 +362,7 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
   case IDT3_ACT_SERVICE:{
     int rc=service_impl(act->a,act->b,act->c,text,len);
     if(act->a==97){idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,14,0,NULL,0,&ans);settle(&ans);}
+    else if(act->a==100){idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,18,0,NULL,0,&ans);settle(&ans);}
     else if(rc<0&&(act->a==70||act->a==71)){
       /* File create failure feedback: download temp vs demo. */
       idt3_cl_answer_t ans;

@@ -403,6 +403,7 @@ impl RetainedServices for ShimServices {
             L::SetCvar { name, value } => { let mut t=name.clone(); t.push(0x1f); t.extend_from_slice(value); return { service(95,0,0,&t); Step::Done }; },
             L::InstallPurePaks { loaded_sums, loaded_names, referenced_sums, referenced_names } => { let mut t=Vec::new(); for part in [loaded_sums,loaded_names,referenced_sums,referenced_names]{t.extend_from_slice(part);t.push(0x1f);} return { service(96,0,0,&t); Step::Done }; },
             L::InitDownloads => (97, b""),
+            L::NextDownload => (100, b""),
             L::ClearNextDemo => (98, b""),
             L::RunCommand { .. } => (0, b""),
         };
@@ -781,7 +782,7 @@ impl BinderClient {
             L::ShutdownTail=>(92,0,0,vec![]),L::VidRestartPrimitive=>(93,0,0,vec![]),L::SndShutdownPrimitive=>(94,0,0,vec![]),
             L::SetCvar{name,value}=>{let mut t=name.clone();t.push(0x1f);t.extend_from_slice(value);(95,0,0,t)}
             L::InstallPurePaks{loaded_sums,loaded_names,referenced_sums,referenced_names}=>{let mut t=Vec::new();for part in [loaded_sums,loaded_names,referenced_sums,referenced_names]{t.extend_from_slice(part);t.push(0x1f);}(96,0,0,t)}
-            L::InitDownloads=>(97,0,0,vec![]),L::ClearNextDemo=>(98,0,0,vec![]),
+            L::InitDownloads=>(97,0,0,vec![]),L::NextDownload=>(100,0,0,vec![]),L::ClearNextDemo=>(98,0,0,vec![]),
             L::RunCommand{command,execute_now}=>{self.push_action(4,5,*execute_now as i32,command);return;}
             L::AudioUpdate=>(40,0,0,vec![]),L::VoiceFrame=>(43,0,0,vec![]),L::ConsoleRun=>(42,0,0,vec![]),L::AviFrame=>(44,0,0,vec![]),
         };
@@ -1165,7 +1166,8 @@ pub unsafe extern "C" fn idt3_rs_client_input_event(e: *mut crate::console::Engi
 
 /// Resume kinds: 0 request done, 9 demo feed, 12 shutdown,
 /// 13 loadlevel finish, 14 init downloads, 15 vid finish,
-/// 16 download create failed, 17 demo create failed.
+/// 16 download create failed, 17 demo create failed,
+/// 18 next download after rename.
 /// # Safety
 /// Shim-only entry; text readable for len.
 #[unsafe(no_mangle)]
@@ -1189,6 +1191,7 @@ pub unsafe extern "C" fn idt3_rs_client_request_resume(e: *mut crate::console::E
         14=>c.host.init_downloads(&paks),
         15=>c.host.vid_restart_finish(value!=0,&paks),
         16=>c.host.download_create_failed(&paks),
+        18=>c.host.next_download(&paks),
         17=>c.host.demo_create_failed(),
         _=>c.host.resume(Resume::Done),
     };

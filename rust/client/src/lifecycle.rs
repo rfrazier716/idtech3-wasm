@@ -98,6 +98,9 @@ pub enum LifecycleCall {
     /// Deferred CL_InitDownloads after FS install/restart; host
     /// resumes with fresh FS_ComparePaks facts (cl_main.c:2344).
     InitDownloads,
+    /// Deferred CL_NextDownload after download rename settles;
+    /// host resumes with fresh checksum fact (cl_main.c:2244).
+    NextDownload,
     ClearNextDemo,
     RunCommand {
         command: Vec<u8>,

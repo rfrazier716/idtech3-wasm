@@ -3285,7 +3285,8 @@ removed_by = "9 Emscripten removal"
 #     78/79 auto-record, 83 cgame draw, 84 snapshot mirror,
 #     88 first snapshot, 90/91 disconnect head/tail, 92 shutdown
 #     tail, 93 vid primitive, 94 snd shutdown, 96 install pure paks,
-#     97 init-downloads resume marker, 99 set pending error.
+#     97 init-downloads resume marker, 99 set pending error,
+#     100 next-download resume marker.
 #   Codes 19-23 are request markers, never performed as services.
 #
 # idt3_c_client_cgame_service_trap traps by owner:

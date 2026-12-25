@@ -935,7 +935,15 @@ impl ClientCore {
             };
             effects.extend(self.write_packet().effects);
             effects.extend(self.write_packet().effects);
-            self.next_download(paks, effects);
+            if self.defer_download_init {
+                // Checksum fact is only true after the rename
+                // effect settles in the host (cl_main.c:2252-2256).
+                effects.push(Effect::Lifecycle {
+                    call: crate::LifecycleCall::NextDownload,
+                });
+            } else {
+                self.next_download(paks, effects);
+            }
         }
         true
     }
