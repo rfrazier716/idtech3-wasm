@@ -3297,7 +3297,8 @@ removed_by = "9 Emscripten removal"
 #     82-84/88 collision, 28-48/57/59/69/73/79-81/85-87 sound and
 #     renderer, 58 memory remaining, 70 real time, 103-108/111 math.
 #
-# Command kind 26 (file-create-failed) and resume kind 19
+# Command kinds 26 (file-create-failed) and 27 (reconnect
+# args query) and resume kind 19
 # (vid-restart cp) ride idt3_rs_client_command/request_resume;
 # owners Phase 9 filesystem / 7.2 pure-report domain.
 #

@@ -102,6 +102,7 @@ static qboolean rust_client_started;
 static qboolean shim_busy;
 static qboolean ui_fullscreen_cache;
 static qboolean no_game_restart_shim;
+static qboolean browser_seeded_shim;
 static char download_temp_path[MAX_OSPATH];
 void idt3_rs_md5_hex(const byte*prefix,int prefix_length,const byte*data,int data_length,byte*out);
 /* CL_UpdateGUID (cl_main.c:1347-1370): retained leg for connect
@@ -315,12 +316,11 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
    * every domain drop runs this, so connect-internal, timeout
    * and demo drops restore fs_game exactly where C
    * CL_Disconnect does; noGameRestart is consumed here. */
-  int feed=clc.checksumFeed;
   FS_PureServerSetLoadedPaks("","");FS_PureServerSetReferencedPaks("","");
   CL_ClearState();Com_Memset(&clc,0,sizeof(clc));clc.state=CA_DISCONNECTED;
   Cvar_Set("sv_cheats","1");cl_connectedToPureServer=qfalse;
   update_guid(NULL);
-  if(!no_game_restart_shim){if(cl_oldGameSet){cl_oldGameSet=qfalse;Cvar_Set2("fs_game",cl_oldGame,qtrue);FS_ConditionalRestart(feed,qfalse);}}
+  if(!no_game_restart_shim){if(cl_oldGameSet){cl_oldGameSet=qfalse;Cvar_Set2("fs_game",cl_oldGame,qtrue);FS_ConditionalRestart(0,qfalse); /* clc wiped first in C */}}
   else no_game_restart_shim=qfalse;
   break;}
  case 92:{ /* ShutdownTail cl_main.c:3783 */
@@ -362,7 +362,7 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
   CL_SystemInfoChanged_C();
   /* Capture only when fs_game actually changed (gamestate
    * entry, cl_parse.c:539-543), not on cs updates inside a mod. */
-  if(!cl_oldGameSet&&strcmp(oldGame,Cvar_VariableString("fs_game"))&&(Cvar_Flags("fs_game")&CVAR_MODIFIED)){cl_oldGameSet=qtrue;Q_strncpyz(cl_oldGame,oldGame,sizeof(cl_oldGame));}
+  if(a&&!cl_oldGameSet&&strcmp(oldGame,Cvar_VariableString("fs_game"))&&(Cvar_Flags("fs_game")&CVAR_MODIFIED)){cl_oldGameSet=qtrue;Q_strncpyz(cl_oldGame,oldGame,sizeof(cl_oldGame));}
   break;}
  case 103:Key_SetCatcher(a|(Key_GetCatcher()&KEYCATCH_CONSOLE));break;
  case 104:{ /* download cvars (cl_main.c:2178-2181) */
@@ -484,10 +484,13 @@ static void cmd_connect(void){
  if(!strcmp(server,"localhost")&&Cvar_VariableIntegerValue("sv_running"))SV_Shutdown("Server quit");
  Cvar_Set("sv_killserver","1");SV_Frame(0);
  no_game_restart_shim=qtrue;Con_Close();
- {int ok;idt3_rs_client_command(ENGINE,IDT3_CMD_CONNECT,(const unsigned char*)argv_buf,(int)strlen(argv_buf),&ans);ok=ans.value;settle(&ans);
-  /* Bad address returns before catcher/current-address legs
-   * (cl_main.c:1760-1764,1792-1799). */
-  if(ok){Key_SetCatcher(0);Cvar_Set("cl_currentServerAddress",server);}}
+ {int ok;char guid_prefix[MAX_OSPATH];idt3_rs_client_command(ENGINE,IDT3_CMD_CONNECT,(const unsigned char*)argv_buf,(int)strlen(argv_buf),&ans);ok=ans.value;
+  Q_strncpyz(guid_prefix,ans.text?ans.text:"",sizeof(guid_prefix));settle(&ans);
+  /* Bad address returns before GUID/catcher/current-address
+   * legs (cl_main.c:1760-1764,1772-1799). GUID after the
+   * disconnect legs settle, so DisconnectTail plain GUID does
+   * not overwrite the server-uniq GUID. */
+  if(ok){service_impl(101,0,0,(const unsigned char*)guid_prefix,(int)strlen(guid_prefix));Key_SetCatcher(0);Cvar_Set("cl_currentServerAddress",server);}}
 }
 static void disconnect_now(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_DISCONNECT,(const unsigned char*)"1",1,&ans);settle(&ans);}
 static void cmd_disconnect(void){
@@ -502,7 +505,7 @@ static void cmd_reconnect(void){
   * otherwise rerun connect with saved args (re-resolve, kill,
   * GUID, catcher, current address all ride cmd_connect). */
  idt3_cl_answer_t ans;char cmd[1200];
- idt3_rs_client_command(ENGINE,27,NULL,0,&ans);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_RECONNECT_ARGS,NULL,0,&ans);
  if(!ans.value||!ans.text||!ans.text[0])return;
  Cvar_Set("ui_singlePlayerActive","0");
  Com_sprintf(cmd,sizeof(cmd),"connect %s\n",ans.text);
@@ -539,10 +542,10 @@ static void cmd_demo(void){
    else{char retry[MAX_OSPATH];Com_Printf("Protocol %d not supported for demos\n",want);
     Q_strncpyz(retry,arg,(int)(ext-arg)+1);
     for(i=0;protocols[i]&&!clc.demofile;i++){Com_sprintf(name,sizeof(name),"demos/%s.dm_%d",retry,protocols[i]);FS_FOpenFileRead(name,&clc.demofile,qtrue);
-     if(clc.demofile){Com_Printf("Demo file: %s\n",name);protocol=protocols[i];}else if(i>=2)Com_Printf("Not found: %s\n",name);}}
+     if(clc.demofile){Com_Printf("Demo file: %s\n",name);protocol=protocols[i];}else if(i>=(legacy>0?1:0))Com_Printf("Not found: %s\n",name);}}
   }}
  if(!clc.demofile&&protocol<0)for(i=0;protocols[i];i++){Com_sprintf(name,sizeof(name),"demos/%s.dm_%d",arg,protocols[i]);FS_FOpenFileRead(name,&clc.demofile,qtrue);
-  if(clc.demofile){Com_Printf("Demo file: %s\n",name);protocol=protocols[i];break;}if(i>=2)Com_Printf("Not found: %s\n",name);}
+  if(clc.demofile){Com_Printf("Demo file: %s\n",name);protocol=protocols[i];break;}if(i>=(legacy>0?1:0))Com_Printf("Not found: %s\n",name);}
  if(!clc.demofile){Com_Error(ERR_DROP,"couldn't open %s",name);return;}
  Q_strncpyz(clc.demoName,arg,sizeof(clc.demoName));Con_Close();clc.state=CA_CONNECTED;clc.demoplaying=qtrue;Q_strncpyz(clc.servername,arg,sizeof(clc.servername));
  /* Rust demo_playing before first feed: CL_SystemInfoChanged
@@ -583,7 +586,7 @@ void CL_Init(void){
  replace_command("ping",cmd_ping);replace_command("serverstatus",cmd_serverstatus);
  {const char*inputs[]={"centerview","+moveup","-moveup","+movedown","-movedown","+left","-left","+right","-right","+forward","-forward","+back","-back","+lookup","-lookup","+lookdown","-lookdown","+strafe","-strafe","+moveleft","-moveleft","+moveright","-moveright","+speed","-speed","+attack","-attack","+button0","-button0","+button1","-button1","+button2","-button2","+button3","-button3","+button4","-button4","+button5","-button5","+button6","-button6","+button7","-button7","+button8","-button8","+button9","-button9","+button10","-button10","+button11","-button11","+button12","-button12","+button13","-button13","+button14","-button14","+mlook","-mlook","+voiprecord","-voiprecord",NULL};int i;for(i=0;inputs[i];i++)replace_command(inputs[i],cmd_input);}
  idt3_rs_client_init(ENGINE,&ans);rust_client_started=qtrue;settle(&ans);
- browser_seed_from_cache();
+ browser_seeded_shim=qfalse;browser_seed_from_cache();
 }
 void CL_Frame(int msec){
  idt3_cl_answer_t ans;if(!rust_client_started){CL_Frame_C(msec);return;}
@@ -607,8 +610,8 @@ void CL_Disconnect(qboolean showMainMenu){
  if(!rust_client_started){CL_Disconnect_C(showMainMenu);return;}
  {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_DISCONNECT,(const unsigned char*)(showMainMenu?"1":"0"),1,&ans);settle(&ans);}
  if(CL_VideoRecording()){SCR_UpdateScreen();CL_CloseAVI();}
- if(!no_game_restart_shim){if(cl_oldGameSet){cl_oldGameSet=qfalse;Cvar_Set2("fs_game",cl_oldGame,qtrue);FS_ConditionalRestart(clc.checksumFeed,qfalse);}}
- else no_game_restart_shim=qfalse;
+ /* oldGame restore + noGameRestart consumption live in
+  * DisconnectTail service 91, the one disconnect leg. */
 }
 void CL_Shutdown(char*finalmsg,qboolean disconnect,qboolean quit){
  if(!rust_client_started){CL_Shutdown_C(finalmsg,disconnect,quit);return;}
@@ -675,11 +678,12 @@ static void browser_seed_from_cache(void){
  /* Seed Rust from retained cache before any mirror. Length-
   * prefixed fields (hostname/map/game may contain any byte but
   * NUL); buffer grows, never truncates an entry mid-field. */
- static qboolean seeded;int cap=65536,len=0,i;char*buf;
- /* Seed once: LAN_LoadCachedServers overwrites retained arrays,
-  * so a UI reload after Rust is authoritative would lose
-  * discovered globals/unsaved favorites in the saved cache. */
- if(seeded)return;seeded=qtrue;
+ int cap=65536,len=0,i;char*buf;
+ /* Seed once per client init: LAN_LoadCachedServers overwrites
+  * retained arrays, so a UI reload after Rust is authoritative
+  * would lose discovered globals/unsaved favorites in the
+  * saved cache. CL_Init resets the flag for the fresh host. */
+ if(browser_seeded_shim)return;browser_seeded_shim=qtrue;
  buf=malloc(cap);if(!buf)return;
  LAN_LoadCachedServers();
  for(i=0;i<cls.numglobalservers+cls.numfavoriteservers;i++){

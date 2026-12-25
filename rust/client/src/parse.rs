@@ -347,11 +347,11 @@ impl ClientCore {
         }
         self.configstrings[index as usize] = value;
         if index == 1 {
-            self.system_info_changed(effects);
+            self.system_info_changed(effects, false);
         }
     }
 
-    fn system_info_changed(&mut self, effects: &mut Vec<Effect>) {
+    fn system_info_changed(&mut self, effects: &mut Vec<Effect>, capture_old_game: bool) {
         self.ensure_parse_state();
         self.systeminfo = self.configstrings[1].clone();
         self.server_id = atoi(&info_value(&self.systeminfo, b"sv_serverid"));
@@ -376,6 +376,7 @@ impl ClientCore {
         effects.push(Effect::Lifecycle {
             call: LifecycleCall::SystemInfo {
                 info: self.systeminfo.clone(),
+                capture_old_game,
             },
         });
         // fs_game handling + disallowed-cvar warnings: cvar store is
@@ -469,7 +470,7 @@ impl ClientCore {
         self.client_num = r.long().unwrap_or(-1);
         self.checksum_feed = r.long().unwrap_or(-1);
         self.parse_server_info();
-        self.system_info_changed(effects);
+        self.system_info_changed(effects, true);
         if self.settings.auto_record_demo && self.demo_recording {
             effects.extend(self.stop_record().effects);
         }
@@ -1199,6 +1200,7 @@ impl ClientCore {
                 break;
             }
             if len < 0 {
+                Self::console(&mut effects, b"Demo file was truncated.\n".to_vec(), false);
                 effects.extend(self.demo_completed(now_ms).effects);
                 break;
             }

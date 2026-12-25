@@ -407,7 +407,7 @@ impl RetainedServices for ShimServices {
             L::InitDownloads => (97, b""),
             L::NextDownload => (100, b""),
             L::ClearNextDemo => (98, b""),
-            L::SystemInfo { info } => return { service(102,0,0,info); Step::Done },
+            L::SystemInfo { info, capture_old_game } => return { service(102,*capture_old_game as i32,0,info); Step::Done },
             L::SetKeyCatcher { catcher } => return { service(103,*catcher,0,b""); Step::Done },
             L::RunCommand { .. } => (0, b""),
         };
@@ -663,7 +663,9 @@ fn refresh_settings(host: &mut Host) {
     // rcon_endpoint is cls.rconAddress (last rcon target), not
     // the configured address; command 6 resolves rconAddress
     // per use as C does (cl_main.c:1901).
-    s.paused = cvar_i(b"cl_paused", 0) != 0;
+    // CL_CheckTimeout pause gate (cl_main.c:2919): paused only
+    // suppresses timeout when the local server is paused too.
+    s.paused = cvar_i(b"cl_paused", 0) != 0 && cvar_i(b"sv_paused", 0) != 0;
 }
 
 /// Demo/timing facts C reads at use site every frame
@@ -785,7 +787,7 @@ impl BinderClient {
             L::SetCvar{name,value}=>{let mut t=name.clone();t.push(0x1f);t.extend_from_slice(value);(95,0,0,t)}
             L::InstallPurePaks{loaded_sums,loaded_names,referenced_sums,referenced_names}=>{let mut t=Vec::new();for part in [loaded_sums,loaded_names,referenced_sums,referenced_names]{t.extend_from_slice(part);t.push(0x1f);}(96,0,0,t)}
             L::InitDownloads=>(97,0,0,vec![]),L::NextDownload=>(100,0,0,vec![]),L::ClearNextDemo=>(98,0,0,vec![]),
-            L::SystemInfo{info}=>(102,0,0,info.clone()),L::SetKeyCatcher{catcher}=>(103,*catcher,0,vec![]),
+            L::SystemInfo{info,capture_old_game}=>(102,*capture_old_game as i32,0,info.clone()),L::SetKeyCatcher{catcher}=>(103,*catcher,0,vec![]),
             L::RunCommand{command,execute_now}=>{self.push_action(4,5,*execute_now as i32,command);return;}
             L::AudioUpdate=>(40,0,0,vec![]),L::VoiceFrame=>(43,0,0,vec![]),L::ConsoleRun=>(42,0,0,vec![]),L::AviFrame=>(44,0,0,vec![]),
         };
@@ -845,7 +847,7 @@ impl BinderClient {
             let mut blob=Vec::new();
             for (list,which) in [(0,client::BrowserList::Local),(1,client::BrowserList::Global),(2,client::BrowserList::Favorites)]{
                 for (i,e) in self.host.browser_entries(which).iter().enumerate(){
-                    blob.extend_from_slice(format!("{list}:{i}:{:?}:{:?}:{:?}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}\n",e.hostname,e.mapname,e.game,e.clients,e.max_clients,e.ping_ms,e.game_type,e.net_type,e.min_ping,e.max_ping,e.visible,alloc::string::String::from_utf8_lossy(&e.endpoint.display),e.human_players,e.punkbuster,e.need_pass).as_bytes());
+                    blob.extend_from_slice(format!("{list}:{i}:{:?}:{:?}:{:?}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}\n",e.hostname,e.mapname,e.game,e.clients,e.max_clients,e.ping_ms,e.game_type,e.net_type,e.min_ping,e.max_ping,e.visible,alloc::string::String::from_utf8_lossy(&e.endpoint.display),e.human_players,e.punkbuster,e.need_pass,alloc::string::String::from_utf8_lossy(&e.raw_adr)).as_bytes());
                 }
             }
             if blob!=self.mirrored_browser{
@@ -1051,14 +1053,24 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                 // server resolve succeeds.
                 if c.host.core.settings.motd_enabled {
                     let name=c.host.core.settings.motd_name.clone();
-                    if let Ok(facts)=c.host.transport.resolve_family(&name,4,27951) {
-                        c.host.core.settings.motd_facts=Some(facts);
-                        c.host.core.settings.motd_challenge=cvar(b"__challenge");
+                    match c.host.transport.resolve_family(&name,4,27951) {
+                        Ok(facts)=>{
+                            c.host.core.settings.motd_facts=Some(facts);
+                            c.host.core.settings.motd_resolve_failed=false;
+                            c.host.core.settings.motd_challenge=cvar(b"__challenge");
+                        }
+                        Err(_)=>{
+                            // No stale facts/challenge, no retry
+                            // send (cl_main.c:1540-1558).
+                            c.host.core.settings.motd_facts=None;
+                            c.host.core.settings.motd_resolve_failed=true;
+                            c.host.core.settings.motd_challenge.clear();
+                        }
                     }
                 }
                 c.host.core.settings.server_name=server.clone();
                 let mut step=match c.host.transport.resolve_family(&server,family,27960){
-                    Ok(facts)=>{ value=1; if facts.locality!=Locality::Local { c.host.core.settings.client_challenge=cvar_i(b"__challenge_i",0); } service(101,0,0,&facts.display); c.host.connect_to(facts,now) }
+                    Ok(facts)=>{ value=1; answer_text=facts.display.clone(); if facts.locality!=Locality::Local { c.host.core.settings.client_challenge=cvar_i(b"__challenge_i",0); } c.host.connect_to(facts,now) }
                     Err(_)=>c.host.connect_failed()
                 };
                 if !prefix.is_empty(){
@@ -1085,7 +1097,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
             // still sends to the bad address and records it
             // (cl_main.c:1901-1908), modeled as endpoint 0.
             let connected=matches!(c.host.core.state,client::SessionState::Connected|client::SessionState::Loading|client::SessionState::Primed|client::SessionState::Active);
-            if !connected && !c.host.core.settings.rcon_address.is_empty() {
+            if !connected && !c.host.core.settings.rcon_password.is_empty() && !c.host.core.settings.rcon_address.is_empty() {
                 let addr=c.host.core.settings.rcon_address.clone();
                 c.host.core.settings.rcon_endpoint=Some(match c.host.transport.resolve_family(&addr,0,27960){Ok(f)=>f.id,Err(_)=>EndpointId(0)});
             }

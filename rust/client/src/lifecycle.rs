@@ -102,6 +102,9 @@ pub enum LifecycleCall {
     /// already recorded server_id/cheat/pure/fs_game facts.
     SystemInfo {
         info: Vec<u8>,
+        /// Capture cl_oldGame only on gamestate entry
+        /// (cl_parse.c:539-543), not cs systeminfo updates.
+        capture_old_game: bool,
     },
     /// CG_KEY_SETCATCHER retained leg as ordered action, never a
     /// synchronous call under dispatch (Key_ClearStates re-enters

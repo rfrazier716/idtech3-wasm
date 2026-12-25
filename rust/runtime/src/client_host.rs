@@ -382,7 +382,7 @@ where
             let name = self.core.settings.authorize_name.clone();
             self.core.settings.authorize_facts = self.transport.resolve(&name).ok();
         }
-        if self.core.settings.motd_facts.is_none() {
+        if self.core.settings.motd_facts.is_none() && !self.core.settings.motd_resolve_failed {
             let name = self.core.settings.motd_name.clone();
             self.core.settings.motd_facts = self.transport.resolve(&name).ok();
         }

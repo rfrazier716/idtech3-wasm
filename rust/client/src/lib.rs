@@ -76,6 +76,7 @@ pub struct ClientSettings {
     pub motd_enabled: bool,
     pub motd_endpoint: Option<EndpointId>,
     pub motd_facts: Option<EndpointFacts>,
+    pub motd_resolve_failed: bool,
     pub motd_name: Vec<u8>,
     pub master_servers: Vec<Vec<u8>>,
     pub net_enabled_v4: bool,
@@ -173,6 +174,7 @@ impl Default for ClientSettings {
             motd_enabled: true,
             motd_endpoint: None,
             motd_facts: None,
+            motd_resolve_failed: false,
             motd_name: b"update.quake3arena.com".to_vec(),
             master_servers: alloc::vec![Vec::new(); 5],
             net_enabled_v4: true,
@@ -1257,7 +1259,14 @@ impl ClientCore {
         // rconAddress prints must-connect even if a previous
         // rcon target exists (cl_main.c:1895-1908).
         let target = if connected {
-            self.server
+            // Demo playback: C sends to the (bad/zero) netchan
+            // remote address and records it, no must-connect
+            // print (cl_main.c:1895-1908).
+            self.server.or(if self.demo_playing {
+                Some(EndpointId(0))
+            } else {
+                None
+            })
         } else if self.settings.rcon_address.is_empty() {
             None
         } else {

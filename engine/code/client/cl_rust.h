@@ -129,7 +129,8 @@ enum {
 	IDT3_CMD_START_DEMO_LOOP = 23,
 	IDT3_CMD_INIT_DOWNLOADS = 24,
 	IDT3_CMD_NEXT_DOWNLOAD = 25,
-	IDT3_CMD_FILE_CREATE_FAILED = 26
+	IDT3_CMD_FILE_CREATE_FAILED = 26,
+	IDT3_CMD_RECONNECT_ARGS = 27
 };
 
 void idt3_rs_client_init(idt3_console_t *e, idt3_cl_answer_t *out);
