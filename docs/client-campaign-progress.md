@@ -1159,3 +1159,109 @@ flip verdict withheld. The must-fix list is in-scope M7.1
 behavior, not a waiver menu for Ryan. M7.1b fixes it, records
 fresh evidence, and re-audits. Only a PASS/PASS WITH PUNCH LIST
 that leaves no flip-blocking defect stops for Ryan flip verdict.
+
+## M7.1b must-fix slice (2026-12-25)
+
+Fixes per audit item, all behind IDT3_RUST_CLIENT (default OFF),
+no C deletion, no merge. Commits 28e10da..9831521 on
+client-host-campaign; evidence tip c747a46 (9831521 is a seams
+comment only).
+
+1. Silent error drops: typed Effect::Error{code,reason}; CG_ERROR
+   and bad traps fault in dispatch, binder sets a pending
+   Com_Error raised by vm_rust.c after the trap handler returns
+   and before the guest resumes. Runtime test
+   m71b_trap_faults_and_catcher_deferred pins exact wording.
+2. Cannot-raise: ordered host actions settle in C after the Rust
+   entry returns (LoadLevel CL_InitCGame, draw, requests, sends,
+   file effects); synchronous Rust-to-C calls run under
+   Com_CaptureError (common.c) and return code/message instead of
+   longjmping through Rust; dead guest-call crossings deleted.
+   Mirror applied once before actions; nested settles mirror
+   their own newer answers (an outer final mirror reverted
+   nested state and broke S1/S2/S7). Draw no longer forces
+   CA_ACTIVE; first snapshot owns primed->active.
+3. Double authority: retained CL_Init_C first, then Rust-owned
+   command handlers replaced (no already-defined spam, no second
+   init banner); disconnect/shutdown/vid/snd single-owner with
+   retained head/tail primitives and FS-conditional-restart
+   resume; key argv key/time facts reach Rust two-key/msec;
+   joystick events route to Rust; cgame console argv fresh at
+   CL_GameCommand; ping/serverstatus and UI LAN traps route to
+   Rust browser; CG_KEY_SETCATCHER retained leg runs in deferred
+   mode; GUID connect/disconnect legs restored.
+4. Settings supplied as boundary facts: per-connect client and
+   MOTD challenges drawn once at connect (not per refresh, which
+   consumed the seeded rand stream), master servers, authorize/
+   MOTD names/ports/cdkey/anonymous/renderer/version, rconAddress
+   endpoint, globalservers argv, connect -4/-6 with C wording,
+   joystick/mouse-accel cvars, gamename/protocol/legacy from
+   cvars. Demo timing facts refreshed at frame/feed entries;
+   full refresh no longer runs on demo-feed resume.
+5. Pak downloads: InstallPurePaks installs server referenced
+   paks, deferred InitDownloads resumes with FS_ComparePaks
+   missing/download lists, deferred NextDownload resumes after
+   rename with fresh FS_CompareZipChecksum fact, create-failure
+   feedback resumes domain. Product flipped missing-pak scenario
+   still not run end-to-end (named limitation below).
+6. Browser favorites: seeded from retained cache before any
+   mirror, UI LAN add/remove/ping/status route to Rust, mirror
+   only after seed; domain test
+   m71b_seeded_favorites_ping_status_nextdemo. Product cache
+   save roundtrip not separately run (named limitation).
+7. Endpoint identity: exact type/address/port/scope identity,
+   only exact localhost canonicalizes to loopback, generation-
+   encoded ids so ring eviction makes stale ids unknown instead
+   of aliasing a live endpoint.
+8. Demo EOF/nextdemo: nextdemo clears and executes after
+   disconnect, demo loop, truncated/oversize wording, first-
+   frame skip, demo_playing set before gamestate feed.
+9. Seams: per-service-code and per-trap owner table in
+   seams.toml (8.1/8.3/8.4/Phase 9; traps 8.1/8.2/Phase 9),
+   error contract recorded, 16 flip crossings. Flag-on linker
+   map carries exactly the 7 idt3_rs_client_* entries and 9
+   idt3_c_client_* services; flag-off map carries none.
+10. Screenshots: [gate] ec9a260 bot/status route with four-point
+    record; negative run with addbot lines removed fails the
+    route assertions (console missing all four bots, exit 1).
+    Ten shots in harness/out/m71/shot-{off,on}-{menu,map,bots,
+    status,demo}.jpg, visually inspected: scoreboard lists
+    Penguin/Angelyss/UnnamedPlayer/Beret/Sarge both flags,
+    status console shows map aggressor and five seat rows.
+    Pair diffs (mean abs, fraction >16): menu 1.344/0.0012,
+    map 1.923/0.0307, bots 0.117/0.0006, status 0.259/0.0014,
+    demo byte-identical.
+
+Evidence on GCP instance-20261221-044228 at c747a46, golden
+pack be71a6f9, corpus v3 goldens: flag-on build pass, wasm
+3,118,174 / JS 228,353 report-only; flag-off build pass, wasm
+2,853,784 / JS 228,353. Both flags: menu/map/timedemo/bot-status
+smoke pass; corpus S1-S7 pass; S8 summary golden same, fails
+only the known virtual-clock stall subcheck (max delta 18ms <
+130ms). Checks pass with --negative-test: remote-clients (17
+legs, stub and 11 faults caught), connectionless, pure-clients,
+download-requests, status-table, network-schedule,
+snapshot-codec, bot-match; assembled-client --assets dist/baseoa
+11 legs, deterministic rerun identical, stub and 10 faults
+caught, per-family ledger datagrams/delivered 902, frames 86,
+snapshots 422, usercmds 395, demo hash fc20a3d519bc8092, demo
+ledger 10 demos / 11,748 snapshots / 0 errors. Artifact
+guardrails pass with reference map built (size report only).
+Local: cargo test 704 passed, 0 failed, 2 ignored; clippy
+client+runtime+host-native --all-targets -D warnings pass; fmt
+pass; guardrails source pass (326 seams, 97 retired); sanity
+clean; diff check clean. Dedicated mode never starts the Rust
+client; dedicated UDP and browser callback covered by
+remote-clients/assembled-client crates-native legs on GCP (this
+VM UDP sendto EPERM is a named limitation, not a pass).
+
+Remaining limitations named for re-audit: product flipped
+missing-pak download scenario and browser cache save roundtrip
+not run end-to-end in the product build (domain/checks cover
+the legs); VoIP capture no-op (8.3); input bindings not
+transferred (retained Key_* is the 8.1 adapter); endpoint
+table still capped at 8192 with generation invalidation;
+file-create failure classification by path heuristic in settle.
+
+Next: independent M7.1b re-audit. Only PASS/PASS WITH PUNCH
+LIST with no flip-blocking defect stops for Ryan flip verdict.
