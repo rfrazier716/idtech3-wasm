@@ -677,3 +677,48 @@ Checks run (local VM unless named):
   clean locally.
 
 Next: M6.3 input and usercmd path. Ready for arbiter audit.
+
+Audit fix pass (2026-12-24, independent audit FAIL, three must-fix):
+
+1. `fs_game` systeminfo leg: pair scan now skips the leading empty
+   field (Info_NextPair shape, cl_parse.c:392-430), so `fs_game`
+   actually matches; invalid check is `FS_InvalidGameDir` exactly
+   (files.c:3138: ".", "..", '/', '\\' — `baseoa.v2` is valid).
+   Tests assert set (incl. dotted), invalid warning + cleared for
+   `..` and `a/b`, and absent-clears.
+2. Pure checksums: `downloads_complete` queues `cp`
+   unconditionally, matching `CL_DownloadsComplete` ->
+   `CL_SendPureChecksums` (cl_main.c:2161, 1914); the pure-server
+   gate is gone. Judgment refusal remains the host-fact check in
+   `send_pure_checksums`. Test: non-pure gamestate queues `cp 77`.
+3. Real demos through the Rust client: durable runner
+   `rust/client/examples/demo_replay.rs` feeds pack demos record by
+   record through `ClientCore::feed_demo` and prints observable
+   state. Run on GCP instance-20261221-044228,
+   ~/idtech3-client-host-check at 1f1e921, demos extracted from
+   dist/baseoa pk3s: all 10 demos, 11,758 messages, 11,748
+   snapshots, 197 server commands, 0 invalid deltas, zero errors,
+   final snapshot valid in every demo (e.g. demo088-test1:
+   client_num 0, mapname oa_shouse, 27 nonempty configstrings,
+   final snap time 307200, 31 entities, final command seq 214).
+   Snapshot total matches the snapshot-codec C-driver total over
+   the same 10 demos at the same commit (50,260 cases, 11,748
+   snapshots, 159,714 entity updates, 0 illegible, 0 differences,
+   negative test pass). Coverage demo row cites this evidence.
+   Punch: demo protocol retry/open selection is the host's
+   CL_WalkDemoExt walk, recorded at `start_demo_playback`.
+
+Checks for the fix pass: fmt pass; full cargo test 677 passed,
+0 failed, 6 ignored; clippy client+runtime --all-targets
+-D warnings pass; guardrails source pass (310 seams, 97 retired);
+remote-clients negative 17 legs, stub and 11/11 faults; full
+sanity clean; git diff --check pass. B3 rerun on GCP at 1f1e921:
+product build pass, wasm 2,853,009 bytes / JS 228,353 report-only;
+artifact guardrails pass; menu smoke pass; map smoke (aggressor)
+pass; network-schedule --negative-test pass; snapshot-codec
+--negative-test pass (above); corpus `tools/corpus.py run --all`
+S1-S7 pass, S8 synthvm fails only the known virtual-clock
+subcheck (max delta 18ms < 130ms). No corpus or golden changes,
+no new crossings.
+
+Next: M6.3 input and usercmd path. Ready for re-audit.
