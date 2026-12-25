@@ -1394,3 +1394,11 @@ Net size method: product wasm size before and after that
 diff, same build shape, reported in the wiring entry.
 Acceptance there: seeded demo recording frame count,
 contents, and audio length match C, screenshot decode-back.
+
+## E3.1 accepted
+
+JPEG encode and AVI writer accepted 2026-12-25 at
+`18e1635`; arbiter reran formats tests. Dependency audit
+landed as standing rule with jpeg-encoder utilization at
+13 percent of Encoder methods. Next E3.2: our Vorbis
+decoder, Ogg demux, Opus file decode.
