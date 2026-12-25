@@ -16,11 +16,11 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   verdict, default-on then Ryan deletion verdict, deletion, M8
   closeout. Keep slices moving; escalate only plan changes,
   flip/default/deletion verdicts, and scope-changing defects.
-- Current slice: M6.6 assembled dry run complete, ready for
-  M6.6/M6 audit. M5 and M6.1-M6.5 accepted with punch-list
-  dispositions recorded in progress. Next after M6 acceptance:
-  M7.1 flip behind a build flag, then stop for Ryan flip
-  verdict.
+- Current slice: M7.1b must-fix after M7.1 audit FAIL for
+  flip/default-on at a1e851f. M5 and M6 accepted; M7.1
+  behind-flag evidence accepted, flip verdict not ready.
+  Fix the audit must-fix list in progress, re-audit, then stop
+  for Ryan flip verdict. No default-on or deletion before it.
 - Scope that must not drift: clean datagram transport contract under
   unchanged engine/game code; client-redirect and packet-external pak
   punch items in M6.1; all ten unlinked seams retire by default;

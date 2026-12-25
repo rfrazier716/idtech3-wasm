@@ -1152,5 +1152,10 @@ endpoint identity collapse/ring reuse consequence, demo EOF/
 nextdemo, seam multiplexing owners, bot/status screenshots
 missing. Gate settle window re-proven: activation asserted at
 original 40-tick bound before settle, floor unchanged.
-Build flag env now explicit ON/OFF. Stop for Ryan verdict:
-accept behind-flag and fix must-fix list, or waive per item.
+Build flag env now explicit ON/OFF.
+
+Arbiter decision (2026-12-25): behind-flag evidence accepted;
+flip verdict withheld. The must-fix list is in-scope M7.1
+behavior, not a waiver menu for Ryan. M7.1b fixes it, records
+fresh evidence, and re-audits. Only a PASS/PASS WITH PUNCH LIST
+that leaves no flip-blocking defect stops for Ryan flip verdict.
