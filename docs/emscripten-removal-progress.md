@@ -945,3 +945,398 @@ cinematics decoder plus player, console presentation, UI
 guest. Wiring and C deletions wait for the 7.2 merge.
 Next: E3 VoIP, Mumble, AVI, codec dependency spikes
 measured for Ryan's per-dependency verdicts.
+
+## E3 boundary ledger and codec measurements
+
+Inventory and spike measurements 2026-12-25 on this branch.
+No product dependency added; spike crates lived outside the
+workspace and only measurements land here. Every codec crate
+below still needs Ryan's individual verdict under
+`rust/DEPENDENCIES.md` before it enters a lockfile.
+
+### 1. VoIP surface
+
+Voice is half ported and currently inaudible end to end.
+Capture and encode live in retained C, the send leg and the
+receive leg left the build with the C client, and the server
+relay is already Rust.
+
+- Capture: SDL capture device in `engine/code/sdl/sdl_snd.c`
+  (`SNDDMA_StartCapture` and friends, `s_sdlCapture` latch,
+  mono 16-bit at 48 kHz), reached through `S_StartCapture`,
+  `S_AvailableCaptureSamples`, `S_Capture`, `S_StopCapture`,
+  and `S_MasterGain` in `snd_rust.c`. The host contract
+  already names the replacement shape: microphone arrivals
+  queue host-side and land as step inputs, with an
+  `audio_capture` capability bit in
+  `rust/host-web/src/contract.rs`. Browser capture is
+  permission-gated and asynchronous, so capture start is a
+  host request with a queued grant or denial, never a
+  synchronous open.
+- Encode: `CL_CaptureVoip` in `cl_retained.c` owns the
+  whole outgoing state machine. Cvars `cl_voipSend`,
+  `cl_voipSendTarget`, `cl_voipGainDuringCapture` (0.2),
+  `cl_voipCaptureMult` (2.0), `cl_voipUseVAD`,
+  `cl_voipVADThreshold` (0.25), `cl_voipShowMeter`,
+  `cl_voip`, and ROM userinfo `cl_voipProtocol` register in
+  the retained init leg. Encoder is one
+  `opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP)`;
+  packets are 1 to 3 frames of 960 samples (20 ms at
+  48 kHz, `VOIP_MAX_FRAME_SAMPLES`, `VOIP_MAX_PACKET_FRAMES`
+  in `client.h`), encoded into a 1024-byte outgoing buffer
+  with generation and sequence counters, target bitmask,
+  and spatial/direct flags (`VOIP_SPATIAL`, `VOIP_DIRECT`
+  in `q_shared.h`). VAD drops the packet and bumps the
+  generation when power is under threshold. The `voip`
+  command (ignore, unignore, muteall, unmuteall, gain) and
+  target parsing (`CL_VoipParseTargets`, spatial default)
+  are retained C; `+voiprecord`/`-voiprecord` key state is
+  already Rust client input.
+- Send leg: missing. `cl_input.c` wrote `clc_voipOpus`
+  packets (generation, sequence, frames, targets, flags,
+  size, payload) and a local loopback fake message; that
+  file left the build in M7.3 and no Rust client code
+  writes the packet today. Encoded voice accumulates in
+  retained state and goes nowhere.
+- Receive leg: missing. Rust client parse recognizes
+  `svc_voipSpeex` (9) and `svc_voipOpus` (10) and skips
+  the payload (`skip_voip` in `rust/client/src/parse.rs`,
+  wire shape only, comment says playback is 8.3). The C
+  reference in `cl_parse.c` decodes per sender with one
+  decoder per client slot (`MAX_CLIENTS` decoders created
+  beside the encoder), resets on generation change,
+  misordered sequence, or excessive drop, fills sequence
+  gaps with packet-loss concealment decodes, applies
+  ignore/muteall/gain/own-voice rules, and plays through
+  `S_RawSamples` twice: direct at sender gain on stream
+  sender+1, spatial at unity gain on stream
+  sender+MAX_CLIENTS+1 with the sender as spatial entity.
+  Raw stream mixing itself is already Rust
+  (`rust/audio/src/stream.rs` raw stream pool, resample,
+  spatial legs), so decode output has a home.
+- Meter: `SCR_DrawVoipMeter` retained C, settled as
+  service code 60; the screen call and its fact bit are
+  already Rust client. Voice frame and cleanup are service
+  codes 43 and 16, both no-ops in `cl_rust.c` today, which
+  means capture never runs in the product either. The
+  lifecycle requests (`VoiceFrame`, `VoiceCleanup`) and
+  the retained-services `voice_frame` leg already exist
+  and name 8.3 as owner.
+- Server: done. Seat voice state, ignore/muteall, the
+  `voip` user command, packet queue and relay, and
+  `cl_voipProtocol` userinfo gating are Rust in
+  `rust/server` (`SeatVoice`, `ucmds.rs`, `settings.rs`).
+  The server never decodes; it relays opaque packets, so
+  no codec is needed server-side.
+- Seams: three crossings carry the 8.3 tag today, all raw
+  stream legs (`idt3_rs_snd_push_raw`,
+  `idt3_rs_snd_reset_raw`, `idt3_rs_snd_raw_end`, called
+  from background track code in `snd_rust.c`), plus the
+  service-code owner table entries 16, 43, and 60. No seam
+  names the codec itself because retained C calls libopus
+  directly. E3 deletes the three raw seams when background
+  track internalizes with the codec ports, and retires the
+  three service codes when voice ownership moves.
+
+### 2. Mumble link surface
+
+`libmumblelink.c` (188 lines) is the upstream MumbleLink
+shared-memory writer: `mumble_link` opens the
+`MumbleLink` file mapping (Windows) or `/MumbleLink.<uid>`
+POSIX shared memory, and update calls write avatar and
+camera position, front, and top vectors, version 2, a tick,
+and wide-char name, identity, context, and description
+into the `LinkedMem` struct. Retained C links on first
+active frame when `cl_useMumble` is set, suppresses VoIP
+capture while Mumble is in use, and `CL_UpdateMumble`
+publishes snapshot origin and view angles with the axis
+swap and `cl_mumbleScale` (0.0254) applied. Identity,
+context, and description setters have no caller in the
+retained surface; only link, islinked, update coordinates,
+and unlink are used.
+
+A browser has no shared memory and no Mumble client to
+link to, so the pure wasm shape is the fix-plan shape: the
+engine computes the same position and identity values and
+offers them to the embedder through the host contract, off
+by default, and the JS host decides whether anything
+consumes them. Nothing in the wasm product may call
+`shm_open` or `mmap`; those imports die with the C file.
+The native runner keeps a real shared-memory writer behind
+the platform contract so the values stay testable, which
+is also the acceptance evidence: position and identity
+data matches C, checked natively, with the browser leg
+asserting the embedder offer is absent when disabled.
+`libmumblelink.c` is listed twice in `client.cmake` (once
+in client sources, once appended under `USE_MUMBLE`);
+the wiring slice removes both entries.
+
+### 3. AVI surface
+
+`cl_avi.c` (669 lines) is a RIFF writer with a temp index
+file: header written twice (placeholder, then real counts
+and sizes on close), `00dc` video chunks, `01wb` audio
+chunks buffered to one frame of PCM, `idx1` index appended
+from the temp file, and file-size rollover to a suffixed
+name. Open refuses without `cl_aviFrameRate` (default 25),
+takes dimensions from glconfig, and records audio only
+when sound is initialized, the backend is not OpenAL, and
+the format is 16-bit stereo. `cl_aviMotionJpeg` defaults
+on. The `video` and `stopvideo` commands are retained C;
+video only records during demo playback.
+
+Frame production is already Rust. The renderer captures,
+converts, and either hands raw RGB or asks the host to
+JPEG-encode at `avi_motion_jpeg_quality` 90, then calls
+`write_avi_frame`; binder legs reach C through
+`idt3_c_ref_encode_jpeg` and `idt3_c_ref_write_avi` in
+`tr_rust.c`, and `CL_TakeVideoFrame` is service code 44.
+Audio PCM is already Rust too: the audio engine taps
+mixed PCM and `snd_rust.c` forwards it to
+`CL_WriteAVIAudioFrame` when `avi_fps` is set. Seams
+tagged 8.4: `idt3_rs_snd_avi_pcm`,
+`idt3_rs_ref_take_video_frame`, `idt3_c_ref_write_avi`.
+Screenshot JPEG shares the encoder: `RE_SaveJPG` and
+`RE_SaveJPGToBuffer` in `tr_image_jpg.c` (480 lines) wrap
+the jpeg-9f encoder subset, flip rows, set quality with
+baseline limiting, and disable chroma subsampling at
+quality 85 and above. Screenshot quality defaults to 90,
+so the no-subsampling leg is the common path. One JPEG
+encoder port serves AVI motion frames and screenshots;
+the renderer host trait already separates `save_jpeg`
+from `encode_jpeg`.
+
+### 4. Codec needs exactly
+
+- Vorbis decode, for `.ogg` sounds and background music.
+  Call sites: `S_OGG_CodecLoad` (whole-file decode into
+  the Rust sound bank) and `S_OGG_CodecOpenStream` plus
+  read (background track streaming) in `snd_codec_ogg.c`
+  (475 lines), dispatched from `snd_rust.c` by the Rust
+  probe plan (wav, then ogg, then opus fallback order).
+  The stream must be seekable and single-stream; channels
+  and rate come from the header, output is signed 16-bit
+  interleaved. Music warns unless 22 kHz stereo, so
+  content is mono or stereo at arbitrary rates; the bank
+  accepts mono and stereo layouts only. Looping reopens
+  or seeks the stream. Current C: libogg 1.3.6 (2 files,
+  3,227 lines) plus libvorbis 1.3.7 (21 files, 15,062
+  lines, encoder included in the glob) plus vorbisfile.
+- Opus encode and decode, for VoIP packets. Mono 48 kHz,
+  20 ms frames, up to 3 frames per packet, application
+  VOIP, default bitrate and complexity (no control calls
+  in retained C beyond reset). Decode needs packet-loss
+  concealment on empty input and state reset per sender.
+  Packets are raw Opus with no container; the wire format
+  is the protocol, so any conforming codec interoperates
+  with C clients and the Rust server relay unchanged.
+- Opus file decode, for `.opus` sounds and music.
+  `snd_codec_opus.c` (449 lines) uses opusfile: seekable,
+  single stream, 1 or 2 channels, PCM total for sizing,
+  16-bit interleaved read. This is Ogg demux plus
+  `OpusHead` parsing plus the same decoder as VoIP, with
+  pre-skip trimming and granule-position length. Current
+  C: opus 1.5.2 (134 files, 37,348 lines in tree) plus
+  opusfile 0.12 (6 files, 8,337 lines), shared with VoIP.
+- JPEG encode, for screenshots and AVI motion frames.
+  Baseline, RGB input, quality parameter, subsampling
+  off at quality 85 and above, row flip handled by the
+  caller or encoder wrapper. Current C: jpeg-9f encoder
+  subset after the decoder filter in `jpeg.cmake`
+  (25 files, 15,590 lines) plus `tr_image_jpg.c`.
+  JPEG decode is already Rust in `rust/formats` and is
+  not part of this need.
+
+### 5. Candidate measurements
+
+Method: one scratch cdylib per candidate outside the
+workspace, release profile matching the binder (panic
+abort, fat LTO, one codegen unit), built for
+`wasm32-unknown-unknown`, exporting an exercise function
+that runs the codec so nothing is dead-code eliminated.
+Baseline empty cdylib is 482 bytes; deltas below are
+module size minus baseline. This is a spike comparison,
+not the product measurement `rust/DEPENDENCIES.md`
+requires at acceptance; the accepting slice remeasures
+on `dist/ioquake3.wasm`. Versions and licenses verified
+from the registry metadata of the downloaded crates on
+2026-12-25. A no_std system can only use a no_std crate,
+so std-only candidates are disqualified for placement in
+`rust/formats` or `rust/audio` regardless of size.
+
+Vorbis decode:
+
+| Crate | Version | License | Deps | Delta | Verdict shape |
+|---|---|---|---|---|---|
+| `rustb-vorbis` | 0.3.0 | MIT OR Unlicense | none | +127,385 | qualifies |
+| `lewton` | 0.10.2 | MIT OR Apache-2.0 | `ogg` 0.8.0, `byteorder`, `tinyvec` | +181,256 | std-only, disqualified |
+| `symphonia` (ogg+vorbis only) | 0.6.1 | MPL-2.0 | 12 crates incl. metadata | +494,477 | framework, disproportionate |
+
+`rustb-vorbis` is a function-for-function port of
+`stb_vorbis` with bit-identical output, `#![forbid(unsafe_code)]`,
+no mandatory dependencies, and the full in-memory pull,
+push, and packet API in no_std plus alloc, including
+seeking and stream length. Floor 0 and Floor 1 both
+decode. Known stb limits carry over: output downmixes to
+mono or stereo, which matches the bank layouts, and
+crafted-input allocation behavior needs fault tests in
+the accepting slice. `lewton` is the mature pure-Rust
+decoder but is std `io::Read` shaped, unmaintained since
+0.10.2, and larger. `symphonia` is excellent and
+MPL-2.0, but even minimal features drag a demuxer,
+metadata, and registry framework at roughly four times
+the size for one codec; it also dictates architecture,
+which the dependency test forbids. Newer packet decoders
+(`ruvorbis` 0.1.0, `soundkit-vorbis` 0.14.0,
+`rusty_vorbis` 0.6.0 Apache-2.0 only) exist; the first
+two are very young, and Apache-2.0 alone is not GPLv2
+compatible. Writing our own Vorbis decoder is a
+4,000 to 6,000 line port at stb scale with high
+correctness risk in codebooks, floor curves, and IMDCT;
+not recommended.
+
+Opus encode plus decode:
+
+| Crate | Version | License | Deps | Delta | Verdict shape |
+|---|---|---|---|---|---|
+| `opus-rs` (no_std, libm) | 0.1.42 | BSD-3-Clause | `libm` 0.2.16 | +631,030 | qualifies |
+| `kodecs-opus` | 0.3.0 | BSD-3-Clause | `thiserror` | +490,415 | std-only, disqualified for systems |
+| `cranpose-opus-pure` | 0.2.2 | BSD-3-Clause | none | +627,070 | std-only, disqualified for systems |
+| `audiopus`, `opus` | 0.3.0-rc.0, 0.4.0 | various | `audiopus_sys`, `opusic-sys`, `cc`, `cmake` | n/a | C wrappers, disqualified |
+
+Opus is big in every implementation; the tables are the
+codec. `opus-rs` is a pure-Rust port of libopus 1.6,
+no_std with no alloc in the measured configuration,
+`libm` for float math, and a claimed verified
+`wasm32-unknown-unknown` target, which the spike build
+confirms. It is the only candidate that fits a no_std
+system crate today. Caveats: 0.1.x with rapid releases,
+decode output is f32 (conversion to i16 is ours), no
+explicit reset call found (recreate the decoder, state
+size to confirm), and packet-loss concealment behavior
+on empty input must be proven against the C reference,
+since the receive leg depends on it. `kodecs-opus` is
+smaller and safe-Rust with bit-exact scalar libopus
+harness claims, and `cranpose-opus-pure` adds a real Ogg
+container layer, but both use std throughout; either
+would need an upstream no_std configuration or placement
+outside the systems crates, which breaks the audio
+ownership shape. Writing our own Opus is not a serious
+option: libopus is 37k lines of SILK, CELT, and hybrid
+mode logic, and a compatible encoder is a multi-month
+correctness project. The `libm` transitive dependency is
+already a likely-accepted candidate in
+`rust/DEPENDENCIES.md` and would be shared.
+
+Opus file container: no separate crate recommended. Ogg
+demux (page parse, CRC, packet reassembly, granule
+tracking) plus `OpusHead` parse and pre-skip trim is
+roughly 800 to 1,200 lines of our own code in
+`rust/formats`, shared shape with nothing else since
+`rustb-vorbis` demuxes its own container. The `ogg`
+crate (0.9.2, BSD-3-Clause, `byteorder`) measured
++37,430 and is std `io` shaped; writing the demux is
+tedious, not hard, so the dependency rules say write it.
+
+JPEG encode:
+
+| Crate | Version | License | Deps | Delta | Verdict shape |
+|---|---|---|---|---|---|
+| `jpeg-encoder` (no default features) | 0.7.1 | (MIT OR Apache-2.0) AND IJG | none | +61,512 | qualifies |
+| `mozjpeg-rs` | 0.10.0 | BSD-3-Clause | 10 crates incl. SIMD stack | +224,961 | disproportionate |
+
+`jpeg-encoder` is the image-rs ecosystem encoder,
+no_std plus alloc without default features, unsafe
+forbidden without the simd feature, with quality and
+sampling factor control including the 1x1 factor the
+quality-85 rule needs. The IJG license term is the same
+family as the jpeg-9f code it replaces. `mozjpeg-rs`
+buys trellis quantization the product does not need at
+four times the size and a SIMD dependency stack.
+Writing our own baseline encoder is 800 to 1,200 lines
+(DCT, quantization, Huffman) at moderate risk; feasible,
+but the crate is proportionate and battle-tested, so
+measurement favors taking it. Either way the accepting
+slice proves decode-back equivalence with our own Rust
+JPEG decoder and pixel tolerance against C output, since
+encoded bytes will not match libjpeg exactly.
+
+### 6. Proposed slice order
+
+- E3.1 JPEG encode plus AVI writer. Waits on Ryan's
+  `jpeg-encoder` verdict. Encoder lands in
+  `rust/formats`, renderer host legs settle in Rust, AVI
+  RIFF writer ports beside the product with the temp
+  index file replaced by in-memory index accumulation,
+  then wiring deletes `cl_avi.c`, `tr_image_jpg.c`, the
+  jpeg-9f encoder subset, and the three 8.4 seams.
+  Acceptance: seeded demo recording gives a valid file
+  whose frame count, frame contents, and audio length
+  match C (fix-plan 8.4), screenshot decode-back check,
+  fault cases for truncated frames and rollover.
+- E3.2 Vorbis and Opus file decode. Waits on Ryan's
+  `rustb-vorbis` verdict and the `opus-rs` plus `libm`
+  verdicts (decoder half). Sound and music load paths
+  internalize in `snd_rust.c` replacement shape, Ogg
+  demux for Opus files written in `rust/formats`, then
+  `snd_codec_ogg.c`, `snd_codec_opus.c`, libogg,
+  libvorbis, and opusfile leave the build. Acceptance:
+  differential decode against C on synthetic and pack
+  files (sample counts exact, PCM within stated
+  tolerance, bit-exact for Vorbis), loop and seek legs,
+  crafted-header fault cases with bounded allocation.
+- E3.3 VoIP and Mumble. Waits on the same `opus-rs`
+  verdict (encoder half) and on host capture contract
+  work in host-web. Outgoing state machine, send packet
+  writing in Rust client, receive decode with PLC and
+  per-sender state, meter from Rust power values, Mumble
+  values offered to the embedder off by default with a
+  native shared-memory writer for tests. Deletes the
+  retained VoIP legs, `libmumblelink.c`, libopus, service
+  codes 16, 43, and 60, and the three 8.3 raw seams with
+  E3.2. Acceptance: capture, encode, channel, decode,
+  mix round trip with mute, target, and gain matching C
+  (fix-plan 8.3), interop packet decode against C
+  libopus vectors, Mumble data match natively.
+
+E3.1 is independent and can go first. E3.2 and E3.3 share
+the opus verdict; if Ryan declines `opus-rs`, both wait
+on a no_std configuration from `kodecs-opus` or
+`opus-pure` upstream, or on a placement decision that
+moves voice out of the systems crates, which is a plan
+change for Ryan, not a slice detail.
+
+### 7. Defect flags
+
+1. Voice is currently broken in both directions in the
+   product, not merely unported: capture service code 43
+   is a no-op, the send packet leg left with `cl_input.c`,
+   and receive payloads are skipped in Rust parse. E3.3
+   restores a feature, so its acceptance must compare
+   against C behavior from source and vectors, not
+   against current product behavior.
+2. The 8.3 seam tags name background-track raw legs, not
+   voice; retagging belongs to the E3.2/E3.3 wiring so
+   tags match ownership, same shape as the E2.1 retag.
+3. `libmumblelink.c` appears twice in `client.cmake`;
+   harmless today, removed with the file.
+4. `opus-rs` has no explicit decoder reset and f32 decode
+   output; per-sender recreate cost and i16 conversion
+   rounding must be pinned by test in E3.3, and PLC on
+   empty packets proven, before the receive leg trusts it.
+5. `rustb-vorbis` inherits stb_vorbis limits: downmix
+   beyond stereo and possible large allocations on
+   crafted headers. Content is mono/stereo, but the
+   accepting slice needs bounded-allocation fault tests
+   because packs are untrusted.
+6. AVI audio leg depends on `avi_fps` and the Rust PCM
+   tap already; the writer port must preserve the
+   one-frame audio buffering and rollover naming, or
+   seeded-demo frame and audio counts will drift.
+7. Codec sizes are spike deltas, not product deltas.
+   Opus at roughly +631k against a roughly 3.1 MB product
+   wasm is the largest single dependency decision in the
+   campaign; the accepting slice remeasures on the
+   product artifact with libopus, opusfile, libvorbis,
+   libogg, and jpeg-9f removed in the same diff, which is
+   the honest net number for Ryan's verdict.
