@@ -468,7 +468,10 @@ impl ClientCore {
             ..Snapshot::default()
         };
         new_snap.summary.server_time_ms = r.long().unwrap_or(-1);
-        self.server_time_ms = new_snap.summary.server_time_ms;
+        // cl.serverTime is prediction time (CL_SetCGameTime,
+        // cl_cgame.c:1129), never assigned by snapshot parse;
+        // overwriting it here made usercmd times snap-exact and
+        // erased the adjust-time-delta drift.
         new_snap.summary.message_num = self.server_message_sequence;
         let delta_byte = r.byte().map(i32::from).unwrap_or(-1);
         new_snap.summary.delta_num = if delta_byte == 0 {
