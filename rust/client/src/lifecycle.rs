@@ -276,7 +276,15 @@ impl ClientCore {
                 call: LifecycleCall::UpdateScreen,
             });
         } else {
+            // C resolves localhost into clc.serverAddress after
+            // CL_Disconnect (cl_main.c:1314-1320); the host set
+            // that endpoint before this call, preserve it across
+            // the drop.
+            let server = self.server;
+            let server_facts = self.server_facts.clone();
             effects.extend(self.drop_to_menu(true).effects);
+            self.server = server;
+            self.server_facts = server_facts;
             self.state = SessionState::Challenging;
             self.challenge = 0;
             self.input.catcher = 0;
