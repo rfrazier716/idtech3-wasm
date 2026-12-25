@@ -1,0 +1,235 @@
+# Perf campaign
+
+Long-running optimization campaign for idtech3-wasm, started
+2026-12-25 after the renderer cutover (PR #8) changed the perf
+picture. This doc is the campaign contract: shape, measurement
+protocol, ranked backlog, collision notes, and the attempts
+ledger. Tool usage lives in docs/perf.md.
+
+## Shape
+
+- **Any hot path in the product is fair game.** The campaign is
+  not scoped to the renderer or to rewrite-campaign territory:
+  server tick, snapshot building, prediction, netcode, filesystem,
+  QVM execution, the game-module interface, botlib-adjacent costs,
+  startup and load paths, and harness/tooling hot paths where they
+  gate iteration speed. Candidates rank by measured cost and
+  expected mechanism, wherever the cost lives.
+- **One PR per fix.** Every fix lands as its own PR for review and
+  merge, carrying its before-and-after quantification.
+- **One bounded execution per attempt.** Each optimization attempt
+  is a single executor run that ends in a verdict, keep or
+  discard, with the numbers recorded either way. A flat or failed
+  attempt is not ground on; a retry is a new attempt with a new
+  hypothesis.
+- **Requirements are a hard gate, not a tradeoff.** Behavior is
+  the contract: corpus goldens, renderer scenes, checks, and CI
+  stay green or the fix does not land. No optimization loosens a
+  check or changes behavior disguised as perf. Measurement-harness
+  changes prove they tighten or faithfully restore behavior, with
+  negative-test evidence; a faster number from a weaker
+  measurement is fraud, not perf.
+- **Negative results are recorded**, in the ledger below with
+  their numbers, not merged on hope and not silently dropped.
+- **Wasm size is reported, never gated** (2026-12-24 decision).
+  Every PR records its size delta; nothing blocks on it until
+  Phase 9.
+- **Execution runs on the remote GCP host**, not a loaded dev VM:
+  measurement numbers taken under contention are marked contended
+  or not taken. Load and co-tenant processes are recorded with
+  every floor/overhead measurement.
+
+## Measurement protocol
+
+- **Baseline is the parent commit**, not the C build. A fix claims
+  a before-and-after within the rewrite; the C ratio is rechecked
+  only periodically against the 2026-12-23 reference (800x600
+  Rust/C fps 0.927, 1920x1080 0.985, real GPU, headed Firefox).
+- **Interleaved randomized pairs** (tools/perf.py): candidate and
+  baseline alternate in shuffled order so drift hits both alike.
+  Report ratios with raw run values and paired 95% CIs, never a
+  single cherry-picked run.
+- **Resolutions:** 800x600 primary (CPU submission cost is visible
+  there; the 2026-12-23 gap was 1.41 ms/frame), 1920x1080 as a
+  regression guard (gap 0.54 ms, mostly GPU-bound).
+- **Frame metrics:** median frame time is primary. p95/p99 frame
+  time, jitter (p99 - p50 spread), and hitch rate (fraction of
+  frames over twice the median) are reported pooled across pairs
+  and act as a guardrail on every attempt. Per-frame times are
+  captured in-engine behind the `r_perfCounters` gate; timedemo
+  is uncapped, so they measure work per frame, not vsync pacing
+  (docs/perf.md). Server tick time gets the same tail treatment.
+- **Host proxy honesty:** headless-host numbers are software-GL
+  (llvmpipe) CPU-rasterizer throughput. Direction transfers to
+  real GPUs, magnitude does not. Real-GPU confirmation is batched
+  on a desktop machine, not per attempt.
+- **A/A noise floor first.** Same build both sides, interleaved,
+  establishes how large a delta must be to count as real on each
+  metric, before any fix is judged against it. Rerun after any
+  transition that moves absolute numbers (Emscripten removal, host
+  change).
+
+### Keep thresholds
+
+An attempt keeps only if one of these holds, with the correctness
+gate green:
+
+1. Median frame time (or the native metric of the hot path)
+   improves at least 1.5% with the paired CI excluding zero; or
+2. The targeted counter drops at least 20% with no frame-time
+   regression beyond the A/A noise floor (mechanism-proven fixes
+   whose frame effect is below resolution); or
+3. p99 frame time or hitch rate improves beyond the A/A floor
+   with the median not regressing (hitch-targeting fixes).
+
+Symmetrically, a median win that degrades p99/jitter beyond the
+noise floor does not merge until the tail regression is
+explained. Anything else is a negative result: ledger row,
+branch preserved, no PR.
+
+## Ranked backlog
+
+Renderer items rank first only because they are the area already
+quantified (PR #9 host counters, software GL, 800x600,
+demo088-test1: draws/indices identical to C, state changes 4x
+lower, uniform sets 1369.4/frame vs C 321.4, VAO+buffer binds
+439/frame vs 40, texture binds 71.2 vs 59.4). A hot-path census
+after Attempt 0 measures the rest on native metrics and re-ranks
+by measured share.
+
+1. **Uniform-set deduplication.** Cache last-set values per
+   program, upload only what changed (10.8 sets/draw vs C 2.5).
+   Measured by uniform sets/frame (target toward ~350) plus
+   interleaved frame time. UBO redesign only if dedup leaves a
+   measured remainder.
+2. **VAO/buffer bind churn.** Persistent VAOs for static
+   geometry, ring-buffer path for streaming vertices. Measured
+   by VAO+buffer binds/frame (439 toward C's 40) plus frame time.
+3. **Buffer-upload bytes.** Instrument and publish bytes/frame
+   first, then orphaning/double-buffering if bytes justify it.
+4. **Texture-bind caching.** Last-bound texture per unit
+   (71.2 vs 59.4). Standalone only if still visible after 1-3.
+5. **Per-frame allocations in rust/render.** Scratch-buffer reuse
+   in scene/batch building. Measured by an allocation counter
+   behind the same gate, plus profile stacks.
+6. **Per-frame lookup cost** (material catalog, program
+   selection). Profile-guided only: enters the queue when a stack
+   sample names it, not on suspicion.
+7. **Hot-path census areas**, each measured on its native metric
+   before candidates rank: server tick (ms/tick, ticks/sec on
+   aggressor and bot matches), snapshot/delta encode (us and
+   bytes per snapshot), prediction/client frame cost, QVM
+   execution and trap-crossing share, filesystem/pak/map load
+   and time-to-first-frame, sound mixing, harness/corpus wall
+   time.
+
+## Collision notes
+
+Collisions are named per candidate and sequenced with the owning
+campaign, never handled by excluding territory:
+
+- **Botlib campaign:** fixes inside botlib or the shared script
+  crate sequence so they cannot contaminate the mixed-lib
+  statistical evaluation.
+- **7.2 client/network:** client/snapshot/prediction candidates
+  rebase over that campaign's churn; its merge triggers a
+  re-baseline note here, not a redo of merged fixes.
+- **Emscripten removal:** uniform sets and binds cross the
+  wasm-to-JS boundary, so the hand-written host will move
+  absolute numbers; parent-relative baselines survive by
+  construction, and the A/A floor plus C-ratio sanity rerun after
+  the flip. Optimize above the `Gpu` trait so work survives the
+  host swap; optimizing Emscripten glue that campaign deletes is
+  deprioritized as likely waste unless cheap with payoff before
+  deletion.
+
+## Attempts ledger
+
+| # | Date | Hypothesis | Verdict | Numbers |
+|---|------|-----------|---------|---------|
+| 0 | 2026-12-25 | Measurement foundation: rebase PR #9 onto main, gate counters/marks behind `r_perfCounters` (default off), in-engine per-frame capture with p50/p95/p99/jitter/hitch reporting, A/A noise floor | foundation landed in PR #9, awaiting merge | A/A median ratio 0.997 (pairs 1-6: 0.995-0.999, pair 7 contended); gate overhead undetectable, paired ratio 0.983 +/- 0.036 contended; evidence below |
+
+### Attempt 0 evidence
+
+All numbers below are host proxy: remote GCP host, 8 vCPU,
+software GL (llvmpipe), Firefox, demo088-test1, 800x600, 1200
+presented frames per run, 60 warmup, interleaved randomized
+pairs, seed 20261225. Direction transfers to a real GPU,
+magnitude does not. Measurements were taken on dist built from
+branch head be406a9 (gate-overhead run) and its immediate
+predecessor 8d4c4cc (A/A run; the only change between them is
+the frame clock moving from EM_ASM_DOUBLE/performance.now to
+clock_gettime and a rebase, no rendering or counting change).
+ioquake3.wasm 2,863,493 bytes at be406a9 (size reported, not
+gated).
+
+A/A noise floor, same dist both sides, gate on, 7 pairs,
+2026-12-25 22:32-22:46 UTC. Host load 0.58 at start; pairs 1-6
+ran with no co-tenant compute (only idle http servers from
+another worktree), load during the run was the measurement's
+own software-GL Firefox. Pair 7 was hit by a co-tenant
+campaign's browser arriving mid-pair: both sides slowed
+(aa-b 46.29 ms avg, aa-a 55.46 ms) and load read 7.44 at
+completion. The pair is kept in the record, not discarded.
+
+- Per-pair fps ratio aa-a/aa-b: 0.997 0.998 0.995 0.999 0.997
+  0.998 0.835. Median 0.997, mean 0.974 +/- 0.057 (95% CI);
+  excluding the contended pair 7, ratios span 0.995-0.999.
+- Paired p50 ms ratio: 1.000 in every uncontended pair, 1.098
+  in pair 7. Median 1.000, mean 1.014 +/- 0.034.
+- Paired p99 ms ratio: 1.000 0.971 1.015 0.985 1.000 1.000
+  1.753. Median 1.000, mean 1.103 +/- 0.265.
+- Paired jitter ms ratio: 1.000 0.920 1.040 0.958 1.000 1.000
+  2.615. Median 1.000, mean 1.219 +/- 0.570.
+- Pooled frame ms (n=8400 per side, includes contended pair 7,
+  so tails are not a clean floor): aa-a p50 44.00 p95 66.00
+  p99 103.00 jitter 59.00 hitch 1.87%; aa-b p50 43.00 p95
+  62.00 p99 70.00 jitter 27.00 hitch 0.19%.
+- Verdict from perf.py: CI includes 1.0, no significant
+  difference. Working floor on a quiet host: median frame time
+  resolves well under 1%; p99 resolves to about +/-3% and
+  jitter to about +/-8% at 7 pairs. Tail claims need a quiet
+  host or more pairs.
+
+Counter overhead, gate off vs gate on, same dist, 7 pairs,
+2026-12-25 23:05-23:23 UTC. This run is contended and marked
+as such: load 1.15 at start with a co-tenant Web Content
+process at 99% CPU, ramping to load 7.86 at completion as the
+co-tenant campaign's Firefox runs cycled through. Interleaving
+keeps the comparison paired, but the noise band is wide.
+
+- gate-off median 19.4 fps, 51.58 ms avg; gate-on median
+  20.1 fps, 49.73 ms avg (raw medians under drifting load;
+  paired ratios are the evidence).
+- Paired fps ratio gate-off/gate-on: median 0.996, mean
+  0.983 +/- 0.036 (95% CI), per pair 0.996 1.019 0.951 1.023
+  0.958 0.924 1.012. CI includes 1.0: no gate overhead is
+  detectable at this noise level, and the point estimate does
+  not favor gate-off. A tighter bound needs a quiet host; the
+  gate-off path is a bool check per counter site with no
+  allocation, and unit tests pin that disabled counters stay
+  zero while calls still forward.
+- Gate state evidence in the same runs: gate-off produced no
+  gpu-counters line; gate-on produced the toggle line and
+  counters (draws/frame 210.3, uniforms/frame 2292.5,
+  vao/frame 381.4, bufbind/frame 342.1, texbind/frame 118.4,
+  bufbytes/frame 933861, over 1297 presented frames including
+  load).
+
+Checks executed on the remote host at be406a9: full
+tools/sanity.py --baseline origin/main clean (forbidden-paths,
+check-no-assets, rust-guardrails, rewrite-stats, cargo-fmt,
+cargo-check, cargo-clippy, cargo-test, python-syntax,
+check-specs); artifact guardrails pass (445 host imports,
+exact match; the EM_ASM_DOUBLE import that failed CI at
+8d4c4cc is gone); renderer scenes --negative-test PASS, 56 of
+56 identical to the bit and 56 of 56 golden pictures match,
+faults noticed; tools/tests/test_perf.py 5 tests OK;
+git diff --check clean; corpus goldens verify against
+goldens.lock (8 sessions) with the pinned harness pack.
+loop evaluate could not run in this worktree: its baseline is
+the local main branch, which is checked out stale in a sibling
+worktree, so its trusted sanity judged the branch by an old
+rewrite-stats generation. Direct sanity against origin/main
+is the evidence instead. CI green on be406a9 (loop-tests,
+rust-guardrails, wasm, each x2).
