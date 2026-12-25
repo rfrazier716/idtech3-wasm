@@ -8,6 +8,7 @@ extern crate alloc;
 pub mod buffer;
 #[cfg(feature = "cbot")]
 pub mod cbot_host;
+pub mod cinematics;
 pub mod client_host;
 pub mod commands;
 pub mod console;

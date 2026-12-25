@@ -732,3 +732,13 @@ tests; clippy idt3-formats all-targets clean under
 PASS (12 frames exact, 10 faults caught, negative caught);
 guardrails source and sanity --quick recorded in the commit
 report.
+
+## E2.2 decoder accepted, player scaffold
+
+Decoder accepted 2026-12-25 at `2a38dab`; arbiter reran the
+cinematics differential check: 12 frames exact, faults and
+negative test caught. Player scaffold in
+`rust/runtime/src/cinematics.rs`: handle table, bits, status,
+and request values beside the product. Wiring trap answers
+and deleting cl_cin.c wait for the 7.2 merge collision in
+cl_rust.c to clear.
