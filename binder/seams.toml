@@ -1036,11 +1036,13 @@ callers = ["engine/code/qcommon/cm_rust.c (CM_LoadMap)"]
 pointers = [{ name = "data", owner = "C, FS_ReadFile buffer", lifetime = "call" }]
 removed_by = "9 Emscripten removal"
 
+# GUID leg: qkey read through retained base-dir file semantics and
+# cl_guid set by retained callers; owner 8.1 (cvar surface), not 7.2.
 [[seam]]
 symbol = "idt3_rs_md5_hex"
 kind = "contract"
 direction = "c-to-rust"
-callers = ["engine/code/client/cl_main.c (CL_UpdateGUID)"]
+callers = ["engine/code/client/cl_retained.c (CL_UpdateGUID)", "engine/code/client/cl_rust.c (update_guid)"]
 pointers = [
   { name = "prefix", owner = "C, caller text", lifetime = "call" },
   { name = "data", owner = "C, stack buffer", lifetime = "call" },

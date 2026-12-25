@@ -9,7 +9,9 @@
  * idt3_rs_chan_* crossings are gone from the product.
  *
  * What remains here is the Phase 9 platform surface retained
- * callers still use, extracted verbatim with provenance:
+ * callers still use, extracted from the reference files with
+ * provenance comments (renamed or adapted only where the
+ * retained surface differs, e.g. harness hooks already present):
  * sockets and DNS (net_ip.c whole: NET_Init/Shutdown/Restart/
  * Sleep/Event, Sys_SendPacket, NET_GetPacket, address
  * spelling/compare/LAN classification, multicast, local
@@ -20,6 +22,15 @@
  * showpackets/showdrop/net_qport cvar registration.
  * NET_OutOfBandData is not copied: its only caller was the
  * reference cl_main.c connect path.
+ *
+ * Packet dispatch does live here, as Phase 9 platform surface:
+ * NET_Event (via NET_Sleep) reads datagrams and dispatches each
+ * to Com_RunAndTimeServerPacket or CL_PacketEvent, and
+ * NET_SendPacket routes an already-composed datagram to
+ * loopback, the packet-delay queue, or Sys_SendPacket. What
+ * left is channel sequencing and message parsing (Rust), not
+ * this dispatch; frame order and packet routing move at
+ * Phase 9 with Com_Frame.
  *
  * Also here: the two msg_t legs retained common.c still calls
  * (MSG_Init buffer shape for the event loop, and the empty
