@@ -796,19 +796,28 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
 /// # Safety
 /// Shim-only entry; `out` writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_client_frame(e: *mut crate::console::Engine, msec: i32, out: *mut CAnswer) {
+pub unsafe extern "C" fn idt3_rs_client_frame(e: *mut crate::console::Engine, msec: i32, phase: i32, out: *mut CAnswer) {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_FRAME);
     let Some(c) = client(e) else {
         return no_client(out);
     };
-    c.frame_count += 1;
-    if c.frame_count % 30 == 1 {
+    if phase != 2 {
+        c.frame_count += 1;
+    }
+    if phase != 2 && c.frame_count % 30 == 1 {
         refresh_settings(&mut c.host);
         c.cached_paks = Some(pak_facts());
     }
     let now = unsafe { idt3_c_client_now_ms() };
     let paks = c.cached_paks.clone().unwrap_or_default();
-    match c.host.frame(msec, now, &paks) {
+    // phase: 0 full frame, 1 head through set-cgame-time,
+    // 2 screen tail (demo feed sits between 1 and 2).
+    let result = match phase {
+        1 => c.host.frame_head(msec, &paks, &mut |_| client::Effects::default()),
+        2 => c.host.frame_tail(),
+        _ => c.host.frame(msec, now, &paks),
+    };
+    match result {
         Ok(step) => c.answer(step, out),
         Err(fault) => {
             let step = c.host.error_drop(format!("{fault:?}").as_bytes());

@@ -86,7 +86,7 @@ enum {
 };
 
 void idt3_rs_client_init(idt3_console_t *e, idt3_cl_answer_t *out);
-void idt3_rs_client_frame(idt3_console_t *e, int msec, idt3_cl_answer_t *out);
+void idt3_rs_client_frame(idt3_console_t *e, int msec, int phase, idt3_cl_answer_t *out);
 void idt3_rs_client_packet(idt3_console_t *e, const idt3_cl_endpoint_t *from,
 	const unsigned char *packet, int len, idt3_cl_answer_t *out);
 void idt3_rs_client_command(idt3_console_t *e, int kind, const unsigned char *text, int len,

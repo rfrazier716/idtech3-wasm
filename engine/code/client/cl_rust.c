@@ -456,6 +456,8 @@ int idt3_c_client_service(int code, int a, int b,
 	}
 	case 83: /* cgame draw: stereo in a, serverTime in b */
 		cl.serverTime = b;
+		if (clc.state == CA_PRIMED)
+			clc.state = CA_ACTIVE;
 		CL_CGameRendering_C((stereoFrame_t)a);
 		break;
 	case 77: /* load level: cgame init retained */
@@ -777,36 +779,23 @@ void CL_Frame(int msec) {
 		return;
 	}
 	if (clc.demoplaying && clc.demofile) {
-		/* CL_SetCGameTime demo feed (cl_cgame.c:1197-1205):
-		   read until snap is ahead of cgame serverTime.
-		   Timedemo samples are base + frames*50; mirror
-		   carries snap serverTime, updated per record. */
-		static int demo_frames;
-		static int demo_base;
+		/* CL_SetCGameTime demo order (cl_cgame.c:1077-1205):
+		   primed skip, primed read one, first snapshot, timedemo
+		   serverTime, then feed while serverTime >= snap time,
+		   then draw. Head/tail split puts the feed at that point. */
 		if (clc.state == CA_PRIMED && !clc.firstDemoFrameSkipped) {
-			/* first frame skipped (cl_cgame.c:1077), next
-			   primed frame reads one record (1082) */
 			clc.firstDemoFrameSkipped = qtrue;
 		} else if (clc.state == CA_PRIMED) {
 			CL_ReadDemoMessage();
-		} else if (clc.state == CA_ACTIVE) {
-			int target;
-			if (Cvar_VariableIntegerValue("timedemo")) {
-				if (!demo_frames)
-					demo_base = cl.snap.serverTime;
-				demo_frames++;
-				target = demo_base + demo_frames * 50;
-			} else {
-				target = cl.serverTime;
-			}
-			while (clc.demoplaying && clc.state == CA_ACTIVE &&
-			       target >= cl.snap.serverTime)
-				CL_ReadDemoMessage();
 		}
-		if (!clc.demoplaying) {
-			demo_frames = 0;
-			demo_base = 0;
-		}
+		idt3_rs_client_frame(ENGINE, msec, 1, &answer);
+		settle(&answer);
+		while (clc.demoplaying && clc.demofile &&
+		       clc.state == CA_ACTIVE && cl.serverTime >= cl.snap.serverTime)
+			CL_ReadDemoMessage();
+		idt3_rs_client_frame(ENGINE, msec, 2, &answer);
+		settle(&answer);
+		return;
 	}
 	/* CL_CheckUserinfo (cl_main.c:2958): reliable userinfo
 	   update before sendcmd when userinfo cvars changed. */
@@ -817,7 +806,7 @@ void CL_Frame(int msec) {
 			va("userinfo \"%s\"", Cvar_InfoString(CVAR_USERINFO)),
 			qfalse);
 	}
-	idt3_rs_client_frame(ENGINE, msec, &answer);
+	idt3_rs_client_frame(ENGINE, msec, 0, &answer);
 	settle(&answer);
 }
 

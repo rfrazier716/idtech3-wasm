@@ -665,6 +665,24 @@ where
         paks: &PakFacts,
         server_frame: &mut dyn FnMut(i32) -> Effects,
     ) -> Result<HostStep, crate::output::Fault> {
+        let mut step = self.frame_head(msec, paks, server_frame)?;
+        let tail = self.frame_tail()?;
+        step.effects.effects.extend(tail.effects.effects);
+        step.requests.extend(tail.requests);
+        step.effects.step = Some(Step::Done);
+        Ok(step)
+    }
+
+    /// Frame legs through CL_SetCGameTime. Split from the screen
+    /// tail so the demo host can feed records after timedemo
+    /// serverTime is set and before draw, as CL_SetCGameTime does
+    /// (cl_cgame.c:1195-1205).
+    pub fn frame_head(
+        &mut self,
+        msec: i32,
+        paks: &PakFacts,
+        server_frame: &mut dyn FnMut(i32) -> Effects,
+    ) -> Result<HostStep, crate::output::Fault> {
         let mut all = Effects::default();
         let mut requests = Vec::new();
         let merge = |step: HostStep, all: &mut Effects, requests: &mut Vec<Request>| {
@@ -710,6 +728,24 @@ where
         let effects = self.core.set_cgame_time(now_ms);
         let step = self.perform(effects);
         merge(step, &mut all, &mut requests);
+        all.step = Some(Step::Done);
+        Ok(HostStep {
+            effects: all,
+            requests,
+        })
+    }
+
+    /// Screen and frame tail after CL_SetCGameTime.
+    pub fn frame_tail(&mut self) -> Result<HostStep, crate::output::Fault> {
+        let mut all = Effects::default();
+        let mut requests = Vec::new();
+        let merge = |step: HostStep, all: &mut Effects, requests: &mut Vec<Request>| {
+            all.effects.extend(step.effects.effects);
+            requests.extend(step.requests);
+        };
+        if !self.core.lifecycle.running {
+            return Ok(HostStep::default());
+        }
         // Screen through cgame host, then audio/voice/cinematic/console.
         let step = self.update_screen()?;
         merge(step, &mut all, &mut requests);
