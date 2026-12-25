@@ -727,3 +727,69 @@ Arbiter verdict (2026-12-24): M6.2 accepted. Re-audit PASS WITH
 PUNCH LIST at d7b5cd9. Non-blocking punch: demo-replay state hashes
 printed without C-derived ledger yet; record as regression ledger
 in a later slice. M6.3 starts.
+
+### M6.3 Input and usercmd path (2026-12-24)
+
+Executor fill (`rust/client/src/input.rs`, usercmd-bearing
+`write_packet`, host input/send methods). Domain now owns:
+kbutton state with two-key holding and partial-frame msec
+(cl_input.c IN_KeyDown/Up, CL_KeyState), bindings needed by input
+(set/get/key-for/unbindall, CL_ParseBinding `+` command key/time
+discrimination, catcher rules, non-button commands as ordered
+console effects for the 8.1 boundary), key down/up state and
+anykeydown, mouse intake with filter/accel (both styles, pure-Rust
+no_std sqrt/pow), joystick axis intake/move, view angles
+(adjust/mouse/joystick, pitch wrap clamp, centerview), command
+creation (buttons incl. talk/any/walking, key/mouse/joystick move,
+weapon/server-time/angle finish), cmd ring, packet writing
+(reliable piggyback, clc_move/clc_moveNoDelta, packetdup count
+clamped 0-5, MAX_PACKET_USERCMDS wording, checksum-feed key),
+maxpackets pacing (clamp 15-125, download 50ms, connect 1000ms,
+loopback/LAN force), and prediction timing inputs
+(first-snapshot, adjust-time-delta reset/fast/slow/extrapolated,
+timeNudge clamp, never-backwards). Cbot injection preserved
+exactly: `ClientCore::inject_usercmd` enters the same ring/packet
+path, removable with its host wrapper, no second transport.
+Signature additions recorded: `InputAction`, `KeyButton`,
+`OutPacket`, `PredictionTiming`, expanded `InputState`,
+ClientSettings input plain values (cl_main.c defaults), core
+cmds/cmd_number/out_packet_info/last_packet_sent/prediction,
+host key/action/mouse/joystick/binding/send_cmd/prediction
+methods. No new crossings; 310 seams, 97 retired. Size
+report-only (Ryan 2026-12-24 ceiling nuked on main; this branch
+artifact output still prints the old budget wording, numbers only
+used).
+
+Limitations, exact: escape/console/UI/cgame key delivery and
+console editing remain 8.1/M6.4 (catcher state recorded, bound
+commands returned as effects); VoIP record button state only,
+voice 8.3; cgame prediction movement M6.4 (timing inputs here);
+rate is userinfo/server snapshot pacing, client packet pacing is
+maxpackets as in C.
+
+Checks run:
+
+- fmt pass; full cargo test 684 passed, 0 failed, 5 ignored
+  (M6.4-M6.6 plus pre-existing). New tests: scripted input packet
+  decoded byte-level (header longs, reliable, clc_move, count,
+  delta usercmd) and deterministic identical bytes on rerun,
+  partial-frame/two-key, packetdup/maxpackets/reliable overflow,
+  joystick/mouse-filter/inject, prediction loss/latency samples,
+  binding/catcher/talk/any; host M6.3 acceptance test un-ignored.
+- Clippy client+runtime --all-targets -D warnings: pass.
+  Guardrails source: pass, 310/97. remote-clients negative:
+  17 legs, stub and 11/11 faults.
+- Review triggers vs cl_input.c: 188 findings repo-wide,
+  reviewed as behavior naming/output-parameter shape.
+- Full sanity: clean. `git diff --check`: pass.
+- B3 on GCP instance-20261221-044228, checkout
+  ~/idtech3-client-host-check at 4f5e8c1: product build pass,
+  wasm 2,853,009 / JS 228,353 report-only; artifact guardrails
+  pass after reference map; menu smoke pass; map smoke
+  (aggressor) pass; network-schedule --negative-test pass, six
+  faults caught, prediction misses settle after drain.
+- Corpus on GCP at 4f5e8c1: S1-S7 pass; S8 synthvm fails only
+  known virtual-clock subcheck (max delta 18ms < 130ms). No
+  corpus/golden changes.
+
+Next: M6.4 cgame host and screen orchestration. Ready for audit.
