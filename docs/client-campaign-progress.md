@@ -451,3 +451,87 @@ remote-clients negative test, and `git diff --check`.
 Arbiter verdict: M5 accepted after amendment. Next is M6.1 executor
 fill: connection/session, pure/download facts including the
 PakChecksums fix, and client-redirect disposition.
+
+### M6.1 Connection and session (2026-12-24)
+
+Executor fill behind the amended M5 scaffold. `rust/client` now owns
+connection/session domain behavior: connect (local skips challenge,
+remote challenge with client-challenge echo), resend at
+RETRANSMIT_TIMEOUT 3000, disconnect/reconnect, timeout after >5
+frames, connectionless challengeResponse/connectResponse/infoResponse/
+statusResponse/echo/print/keyAuthorize/motd/getserversResponse,
+server browser entries with ping, status requests, MOTD request and
+packet, authorization request (IPv4 non-LAN only, standalone off),
+rcon wording and send, pure checksum command, and PakFacts judgment
+with names/checksums separate. `runtime::ClientHost` performs ordered
+effects through the transport contract (in-memory/UDP/browser peer
+alike), drains intake, and resumes captured redirect output as an
+effect. Small signature additions recorded: ClientSettings plain
+values (protocol/legacy/gamename/qport/client_challenge/server_name/
+standalone/anonymous/cdkey/authorize+motd+rcon endpoints and text),
+ClientCore session fields, connect_to/reconnect/rcon/ping/status/
+connectionless methods, ClientHost disconnect/reconnect/rcon/ping/
+status/poll_transport. No new crossings; 310 seams, 97 retired.
+
+Product fixes:
+
+- PakChecksums mismatch fixed: host download policy passes
+  `checksums.referenced_names` (names) to `server::download::judge`,
+  not `referenced` (checksum numbers). Dry-run fake and
+  remote-clients fake are binder-accurate.
+- Packet-external pak facts fixed in `sv_rust.c` SV_PacketEvent:
+  `BASEGAME`/`NUM_ID_PAKS` (9) and `BASETA`/`NUM_TA_PAKS` (4), mission
+  NULL/0 only under STANDALONE, matching sv_client.c
+  SV_WriteDownloadToClient (lines 1314-1319). No current-dir
+  substitution.
+- Client-redirect disposition: dead scaffolding deleted. Producer
+  evidence: no Rust producer of `Redirect::Client` existed
+  (producers were None and Packet/rcon at server_host mod.rs), binder
+  only marshaled it, shim only fell through to console; C has no
+  client-seat redirect either (rcon packet redirect in sv_main.c
+  SVC_RemoteCommand, seat output via SV_SendServerCommand print).
+  Deleted the arm from runtime Redirect, binder redirect codes
+  (packet keeps code 2), sv_rust.h enum, and shim fallthrough
+  comment. Seat delivery is proven by the remote-clients leg posting
+  a real print server command to Alpha's seat.
+
+Gate transition (`[M6.1][gate]`, four-point record): C behavior is
+seat print delivery (sv_main.c SV_SendServerCommand) and id/Team
+Arena download refusal (sv_client.c:1138-1142, 1314-1319). Old shape:
+15 required legs plus two exact known-failure signatures modeled in
+the drive. New shape: 17 required legs, zero known failures,
+expectations unchanged, volume floors unchanged; signature faults now
+spoil the seat target (Alpha->Bravo) and pak facts (C-correct ->
+counts-zero/NULL/current-dir). Positive evidence: clean run 17 legs
+pass, 512 datagrams/87 frames (above 474/73 floors). Negative
+evidence: stub and all 11 faults caught, including both signature
+faults. This tightens the check; no fault or case volume dropped.
+
+Checks run (`.venv` absent in this worktree, `python3` used):
+
+- `cargo fmt --manifest-path rust/Cargo.toml --all --check`: pass.
+- Full `cargo test --manifest-path rust/Cargo.toml`: 663 passed,
+  0 failed, 7 ignored (M6.2-M6.6 acceptance plus pre-existing).
+- Clippy `idt3-client` + `idt3-runtime` `--all-targets -D warnings`:
+  pass.
+- Guardrails source: pass, 310 seams, 97 retired.
+- `remote-clients --negative-test`: 17 legs pass, 0 known failures,
+  stub and 11/11 faults caught.
+- `connectionless --negative-test`: pass, 12/12 faults caught.
+- `pure-clients --negative-test`: pass, 8/8 faults caught.
+- `download-requests --negative-test`: pass, 10/10 faults caught.
+- Review triggers vs cl_main.c: 7 naming findings, reviewed as
+  behavior-contract naming, no 1:1 port structure.
+- Full `./tools/sanity.py`: clean. `git diff --check`: pass.
+- Product build: pass (`tools/build.sh`, emsdk from
+  ~/workspace/emsdk). Wasm 2,853,051 bytes, report-only per Ryan
+  2026-12-24 (ceiling nuked, Phase 9 keeps size discipline).
+- Artifact guardrails: pass after building reference map
+  (189 exported, 121 imported, retired C gone, 445 host imports).
+- Binder wasm32 check: pass.
+- Menu/map smoke and network-schedule negative test: not run to
+  completion in this worktree; no harness pack present and
+  network-schedule reference match did not finish without it.
+  Recorded as environment blocker, not a pass.
+
+Next: M6.2 snapshots, gamestate, downloads, demo.

@@ -31,15 +31,13 @@ REQUIRED_LEGS = [
     "pure-refusal",
     "download-refusal",
     "rcon",
+    "client-redirect",
+    "packet-external-paks",
 ]
 
-# C-correct legs the current product cannot pass until M6.1. The signature
-# is exact: a different failure is a defect, and M6.1 must turn the leg
-# green without changing this expectation.
-KNOWN_FAILURES = {
-    "client-redirect": "known-failure client-redirect output-to-console-not-seat",
-    "packet-external-paks": "known-failure packet-external-paks counts-zero-null",
-}
+# M6.1 gate transition: both punch legs are required legs now.
+# Expectations unchanged (seat output; id/Team Arena refusals).
+KNOWN_FAILURES = {}
 
 # Clean-run case-volume floors. Printed volume is not enforced volume:
 # a future edit must not shrink the scenario family while keeping every

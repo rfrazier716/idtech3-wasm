@@ -29,10 +29,9 @@ packet-external pak/download judgment, dedicated-mode no-local-client
 operation, and listen-server/local-client operation.
 
 The client-redirect and packet-external pak/download legs encode
-C-correct behavior from the start. Until M6.1 they are named known
-failures with exact signatures; M6.1 turns them green without changing
-the expectation. Encoding current wrong behavior and flipping the
-expectation later is a gate defect.
+C-correct behavior from the start. M6.1 turned them green without
+changing the expectation: both are required legs, zero known
+failures.
 
 ## Faults
 
@@ -66,9 +65,10 @@ Four scenario families, ten scripted clients, virtual clock only, seed
 - Pure: honest `cp` accepted; wrong-checksum client dropped on first
   move with the `Unpure Client...` disconnect and broadcast.
 
-Clean-run case volume: 474 datagrams scheduled and delivered, 1 dropped,
-2 duplicated, 2 reordered, 2 delayed, 73 frames, 15 legs, 11 faults,
-2 known failures. Impairment is named per datagram in the schedule;
+Clean-run case volume after M6.1: 512 datagrams scheduled and
+delivered, 1 dropped, 2 duplicated, 2 reordered, 2 delayed, 87
+frames, 17 legs, 11 faults, 0 known failures. Floors in check.py are
+unchanged (474 datagrams / 73 frames minimum). Impairment is named per datagram in the schedule;
 faults spoil an input, act, or schedule entry (dropped redundant move
 packet, dropped final fragment, skipped reliable sequence, spoiled
 rate, keepalive during timeout, wrong reconnect challenge, honest `cp`
@@ -80,23 +80,19 @@ Snapshot parsing is protocol-level: header, areamask, player delta
 against the retained frame, and the entity terminator. The synthetic
 world links no guest entities, so entity-delta parsing is not claimed.
 
-Two legs model the current shim explicitly because no crates-native
-producer/fact source exists yet:
+M6.1 disposition of the two former known failures:
 
-- Client-redirect: no Rust producer of `Redirect::Client(seat)` was
-  found; the request shape is performed through a faithful model of
-  `PerformRunCommand` in `sv_rust.c` (packet redirect captures output
-  OOB; client redirect falls through to `Cmd_ExecuteString` and prints
-  to the console). M6.1 proves reachability or deletes the scaffolding.
-- Packet-external paks: intake facts model the shim
-  (`game_dir` = current dir, `game_paks = 0`, mission NULL/0), so
-  `baseq3/pak0.pk3` and `missionpack/pak2.pk3` are served instead of
-  refused as id/Team Arena paks. The signature fault supplies C-correct
-  facts (`baseq3`, 9, `missionpack`, 4) and the refusals appear.
-
-Named interface defect found by this fill, for M6.1: the host download
-policy reads referenced pak names from `PakChecksums.referenced`, but
-the binder fills that field from `FS_ReferencedPakChecksums()` and puts
-names in `referenced_names`. The drive fake follows the field the host
-reads (the dry-run convention) so the pak-count known failure is
-isolated; the product field mismatch is not fixed here.
+- Client-redirect: no producer of `Redirect::Client(seat)` existed
+  in C or Rust (producers were None and Packet/rcon; C seat output
+  rides `SV_SendServerCommand` print). The dead arm was deleted from
+  runtime/binder/shim, and this leg now posts a real print server
+  command to Alpha's seat and observes delivery to Alpha only. The
+  signature fault spoils the target seat to Bravo.
+- Packet-external paks: intake facts are C-correct
+  (`BASEGAME`/`NUM_ID_PAKS` 9, `BASETA`/`NUM_TA_PAKS` 4 unless
+  standalone), so `baseq3/pak0.pk3` and `missionpack/pak2.pk3` are
+  refused with C wording. The signature fault spoils facts back to
+  counts-zero/NULL/current-dir and both files are served, so it is
+  caught. The fake `PakChecksums` is binder-accurate: `referenced`
+  holds checksum numbers, `referenced_names` holds names, and host
+  download policy reads `referenced_names` (M6.1 fix).

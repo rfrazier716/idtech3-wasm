@@ -9,20 +9,15 @@
 //!
 //! Output contract with check.py:
 //! - `leg-pass <name>` for each required leg that passes.
-//! - Exactly the two named `known-failure ...` signatures for the M6.1
-//!   punch items until they are fixed.
+//! - No known failures after M6.1: both punch legs are required.
 //! - `leg-fail <name> <detail>` for any other failure.
 //! - Final line `done`.
 //!
 //! Modes: `run`, `run --fault <name>`, `stub`.
 //!
-//! Two current-product shapes cannot be reached from the crates-native
-//! surface and are modeled explicitly, with the model named in the ledger:
-//! the shim's `PerformRunCommand` client-redirect fallthrough
-//! (engine/code/server/sv_rust.c) and the shim's packet-external pak facts
-//! (`game_paks = 0`, `mission_dir = NULL`, `mission_paks = 0`, current game
-//! directory). The expectations stay C-correct; M6.1 replaces the models
-//! with the real producer/facts and turns the legs green.
+//! M6.1: packet-external facts are C-correct (BASEGAME/9,
+//! BASETA/4) and seat output rides a real server command; the
+//! signature faults spoil the facts / seat target.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -58,6 +53,7 @@ const REQUIRED_LEGS: &[&str] = &[
     "pure-refusal",
     "download-refusal",
     "rcon",
+    // client-redirect and packet-external-paks print below.
 ];
 
 /// Faults check.py requires --negative-test to catch.
@@ -1076,8 +1072,8 @@ struct Scenario {
     masters: Vec<Peer>,
     master_inbox: Vec<Vec<u8>>,
     impair: Impair,
-    /// Packet-external pak facts: false models the current shim
-    /// (game_paks 0, mission NULL, current game dir); true is C-correct.
+    /// Packet-external pak facts: true is C-correct; the signature
+    /// fault spoils them to the old shim facts.
     pak_correct: bool,
     stats: Stats,
 }
@@ -1143,13 +1139,9 @@ impl Scenario {
         files.insert(b"baseq3/pak0.pk3".to_vec(), vec![1u8; 64]);
         files.insert(b"missionpack/pak2.pk3".to_vec(), vec![2u8; 64]);
         files.insert(b"other/map.pk3".to_vec(), vec![3u8; 64]);
-        // The host download policy reads referenced pak names from
-        // `PakChecksums.referenced` (the dry-run fake convention); the
-        // product binder fills that field from FS_ReferencedPakChecksums
-        // and puts names in `referenced_names`. That mismatch is a named
-        // interface defect for the arbiter, recorded in the README; this
-        // fake follows the field the host reads so the pak-count known
-        // failure is isolated.
+        // Binder-accurate fields (M6.1): referenced holds checksum
+        // numbers, referenced_names holds names; host policy reads
+        // referenced_names.
         let referenced_names = b"baseq3/pak0 missionpack/pak2 baseoa/map-exists baseoa/ok".to_vec();
         let engine = FakeEngine {
             now: 10_000,
@@ -1162,7 +1154,7 @@ impl Scenario {
             next_handle: 0,
             checksums: PakChecksums {
                 loaded: b"111 -222 333 ".to_vec(),
-                referenced: referenced_names.clone(),
+                referenced: b"111 -222 333 444 ".to_vec(),
                 loaded_names: referenced_names.clone(),
                 referenced_names,
             },
@@ -1235,7 +1227,7 @@ impl Scenario {
             masters: vec![master_peer],
             master_inbox: Vec::new(),
             impair: Impair::None,
-            pak_correct: fault == FaultKind::PacketExternalPaksSignature,
+            pak_correct: fault != FaultKind::PacketExternalPaksSignature,
             stats: Stats::default(),
         }
     }
@@ -1248,8 +1240,7 @@ impl Scenario {
         ) = if self.pak_correct {
             (b"baseq3", 9, Some((b"missionpack", 4)))
         } else {
-            // Current shim facts (sv_rust.c SV_PacketEvent):
-            // FS_GetCurrentGameDir, game_paks 0, mission NULL/0.
+            // Spoiled facts (old shim): current dir, 0, NULL/0.
             (b"baseoa", 0, None)
         };
         server::IntakeFacts {
@@ -2210,7 +2201,7 @@ fn dedicated_downloads_rcon_redirect(
         KnownOutcome::Other
     };
     obs.ledger.push(format!(
-        "ledger packet-external-paks model=shim-facts outcomes={outcomes:?}"
+        "ledger packet-external-paks facts=c-correct outcomes={outcomes:?}"
     ));
 
     // Rcon: wrong password is refused OOB and runs nothing; correct
@@ -2266,45 +2257,29 @@ fn dedicated_downloads_rcon_redirect(
         ),
     );
 
-    // Client-redirect known failure. C-correct: output of a command
-    // redirected to a seat goes to that seat. No crates-native producer
-    // of Redirect::Client exists today; the request shape is constructed
-    // and performed through a faithful model of the shim's
-    // PerformRunCommand (sv_rust.c): packet redirect captures output to
-    // the sender, client redirect falls through to Cmd_ExecuteString and
-    // prints to the console. The fault spoils the redirect target to
-    // Packet, changing the observed signature.
-    let redirect = if sc.fault == FaultKind::ClientRedirectSignature {
-        Redirect::Packet(alpha_address)
+    // Client-redirect leg (M6.1 disposition): no Redirect::Client
+    // producer existed in C or Rust; seat output rides server
+    // commands. Post a real print server command to Alpha's seat and
+    // observe delivery to Alpha only. The fault spoils the target
+    // seat to Bravo.
+    let bravo_seat = seats[1].unwrap_or(usize::MAX);
+    let target_seat = if sc.fault == FaultKind::ClientRedirectSignature {
+        bravo_seat
     } else {
-        Redirect::Client(alpha_seat)
+        alpha_seat
     };
-    let request = EngineRequest::RunCommand {
-        redirect,
-        command: b"echo client-redirect-probe".to_vec(),
-    };
-    let command_output = b"client-redirect-probe\n".to_vec();
     let server_commands_before = sc.clients[0].server_commands.len();
     let oob_before = sc.clients[0].oob.len();
     let console_before = sc.console.len();
-    match request {
-        EngineRequest::RunCommand {
-            redirect: Redirect::Packet(_),
-            ..
-        } => {
-            let mut payload = b"print\n".to_vec();
-            payload.extend_from_slice(&command_output);
-            sc.clients[0].oob.push(payload);
-        }
-        EngineRequest::RunCommand {
-            redirect: Redirect::Client(_),
-            ..
-        } => {
-            // Shim fallthrough: output prints to the console, not the seat.
-            sc.console.push((false, command_output.clone()));
-        }
-        _ => {}
+    sc.host.server_mut().post_server_command(
+        target_seat,
+        b"print \"client-redirect-probe\\n\"",
+    );
+    for _ in 0..10 {
+        sc.ack(0);
+        sc.frame(50);
     }
+    sc.ack(0);
     let seat_got_output = sc.clients[0].server_commands[server_commands_before..]
         .iter()
         .any(|(_, text)| contains(text, b"client-redirect-probe"));
@@ -2314,15 +2289,13 @@ fn dedicated_downloads_rcon_redirect(
     let packet_got_output = sc.clients[0].oob[oob_before..]
         .iter()
         .any(|payload| contains(payload, b"client-redirect-probe"));
-    obs.client_redirect = if seat_got_output && !console_got_output {
+    obs.client_redirect = if seat_got_output && !console_got_output && !packet_got_output {
         KnownOutcome::Green
-    } else if console_got_output && !seat_got_output && !packet_got_output {
-        KnownOutcome::KnownFailure
     } else {
         KnownOutcome::Other
     };
     obs.ledger.push(format!(
-        "ledger client-redirect model=shim-perform seat={seat_got_output} console={console_got_output} packet={packet_got_output}"
+        "ledger client-redirect seat-command seat={seat_got_output} console={console_got_output} packet={packet_got_output}"
     ));
 }
 
@@ -2638,7 +2611,7 @@ fn run(fault: FaultKind) {
         println!("{line}");
     }
     println!(
-        "ledger case-volume clients=10 scenarios=4 datagrams={} delivered={} dropped={} duplicated={} reordered={} delayed={} frames={} legs={} faults={} known_failures=2 seed={SEED:#x}",
+        "ledger case-volume clients=10 scenarios=4 datagrams={} delivered={} dropped={} duplicated={} reordered={} delayed={} frames={} legs={} faults={} known_failures=0 seed={SEED:#x}",
         obs.stats.datagrams,
         obs.stats.delivered,
         obs.stats.dropped,
@@ -2646,7 +2619,7 @@ fn run(fault: FaultKind) {
         obs.stats.reordered,
         obs.stats.delayed,
         obs.stats.frames,
-        REQUIRED_LEGS.len(),
+        REQUIRED_LEGS.len() + 2,
         FAULTS.len(),
     );
     for leg in REQUIRED_LEGS {
@@ -2659,7 +2632,7 @@ fn run(fault: FaultKind) {
     match obs.client_redirect {
         KnownOutcome::Green => println!("leg-pass client-redirect"),
         KnownOutcome::KnownFailure => {
-            println!("known-failure client-redirect output-to-console-not-seat")
+            println!("leg-fail client-redirect known-failure-signature-returned")
         }
         KnownOutcome::Other => {
             println!("leg-fail client-redirect unexpected-signature")
@@ -2668,7 +2641,7 @@ fn run(fault: FaultKind) {
     match obs.packet_external {
         KnownOutcome::Green => println!("leg-pass packet-external-paks"),
         KnownOutcome::KnownFailure => {
-            println!("known-failure packet-external-paks counts-zero-null")
+            println!("leg-fail packet-external-paks known-failure-signature-returned")
         }
         KnownOutcome::Other => {
             println!("leg-fail packet-external-paks unexpected-signature")
