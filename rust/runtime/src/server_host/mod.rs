@@ -172,12 +172,14 @@ pub struct QueuedOutcome {
     pub step: Step,
 }
 
-/// Where a command's output is redirected (`redirect_t`): nowhere, to
-/// a seat's console, or back to the packet's sender (rcon).
+/// Where a command's output is redirected: nowhere, or back to the
+/// packet's sender (rcon, sv_main.c SVC_RemoteCommand). There is no
+/// client-seat redirect producer in C or Rust: seat output rides
+/// server commands (`print "..."`), so the former Client arm was dead
+/// scaffolding and was deleted in M6.1 with producer evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Redirect {
     None,
-    Client(usize),
     Packet(Address),
 }
 
@@ -2583,7 +2585,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         if self.server.seats()[seat].download.handle.is_none() {
             let checksums = self.engine.fs_checksums();
             let policy = server::DownloadPolicy {
-                referenced: &checksums.referenced,
+                referenced: &checksums.referenced_names,
                 allow: facts.allow_download,
                 pure: facts.pure,
                 game: server::Paks {

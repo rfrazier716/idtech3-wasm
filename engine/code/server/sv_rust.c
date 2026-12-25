@@ -505,11 +505,10 @@ static void PrintLines( const idt3_sv_answer_t *answer ) {
 	}
 }
 
-/* Redirect state for a RunCommand request, as C's
- * com_redirect: client commands print to the seat, packet
- * commands answer the peer. The host's redirect target is
- * applied by capturing Com_Printf output through the console
- * redirect the engine already has. */
+/* Redirect state for a RunCommand request: packet commands
+ * (rcon) answer the peer through the console redirect the
+ * engine already has. Seat output rides server commands;
+ * there is no client-seat redirect producer (M6.1). */
 static netadr_t redirect_address;
 static char redirect_buffer[4096];
 
@@ -530,9 +529,6 @@ static void PerformRunCommand( const idt3_sv_answer_t *answer,
 		Com_EndRedirect();
 		return;
 	}
-	/* IDT3_REDIRECT_CLIENT output belongs to the seat; the
-	 * shim has no server-command route back into the host,
-	 * so it prints to the console (recorded divergence). */
 	Cmd_ExecuteString( command );
 }
 
@@ -815,10 +811,18 @@ void SV_PacketEvent( netadr_t from, msg_t *msg ) {
 		&& FS_FileIsInPAK( "vm/ui.qvm", &ui_checksum );
 	external.purity_game[0] = cgame_checksum;
 	external.purity_game[1] = ui_checksum;
-	external.game_dir = FS_GetCurrentGameDir();
-	external.game_paks = 0;
+	/* Download judgment uses base-game identity, as
+	 * sv_client.c SV_WriteDownloadToClient: BASEGAME/NUM_ID_PAKS
+	 * and BASETA/NUM_TA_PAKS unless STANDALONE. */
+	external.game_dir = BASEGAME;
+	external.game_paks = NUM_ID_PAKS;
+#ifndef STANDALONE
+	external.mission_dir = BASETA;
+	external.mission_paks = NUM_TA_PAKS;
+#else
 	external.mission_dir = NULL;
 	external.mission_paks = 0;
+#endif
 	idt3_rs_sv_host_packet_event( idt3_c_console_engine(), &peer,
 		msg->data, msg->cursize, &external, &answer );
 	Settle( &answer );

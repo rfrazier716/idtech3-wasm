@@ -47,7 +47,6 @@ enum {
 /* Redirect codes for IDT3_REQ_RUN_COMMAND. */
 enum {
 	IDT3_REDIRECT_NONE = 0,
-	IDT3_REDIRECT_CLIENT = 1,
 	IDT3_REDIRECT_PACKET = 2
 };
 

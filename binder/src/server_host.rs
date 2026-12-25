@@ -208,7 +208,7 @@ pub mod request {
 /// `Redirect` codes for `RUN_COMMAND`.
 pub mod redirect {
     pub const NONE: i32 = 0;
-    pub const CLIENT: i32 = 1;
+    // 1 was the deleted client-seat redirect; packet keeps its code.
     pub const PACKET: i32 = 2;
 }
 
@@ -1314,10 +1314,6 @@ fn fill_answer(
                     text = command;
                     match redir {
                         Redirect::None => {}
-                        Redirect::Client(seat) => {
-                            answer.redirect = redirect::CLIENT;
-                            answer.redirect_seat = seat as i32;
-                        }
                         Redirect::Packet(to) => {
                             answer.redirect = redirect::PACKET;
                             answer.redirect_peer = address_peer(&to);

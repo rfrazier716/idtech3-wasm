@@ -169,20 +169,109 @@ where
         }
     }
 
-    /// M6.1 connection/session over transport intake.
-    pub fn connect(&mut self, server: EndpointId, now_ms: i32) -> HostStep {
-        self.core.connect(server, now_ms).into()
+    fn perform(&mut self, effects: Effects) -> HostStep {
+        for effect in &effects.effects {
+            if let client::Effect::Send { to, bytes } = effect {
+                // Explicit outcomes stay visible to caller through
+                // send_datagram; session sends are best-effort
+                // datagrams exactly as C NET_OutOfBandPrint.
+                let _ = self.transport.send(*to, bytes);
+            }
+        }
+        effects.into()
     }
 
-    /// M6.1/M6.2 packet intake: connectionless, gamestate, snapshots,
-    /// server commands, downloads.
-    pub fn packet(&mut self, _inbound: Inbound, _now_ms: i32, _paks: &PakFacts) -> HostStep {
-        Effects::unimplemented("M6.1/M6.2 packet intake").into()
+    /// M6.1 connection/session over transport intake.
+    pub fn connect(&mut self, server: EndpointId, now_ms: i32) -> HostStep {
+        let effects = match self.transport.endpoint_facts(server) {
+            Some(facts) => self.core.connect_to(facts, now_ms),
+            None => self.core.connect(server, now_ms),
+        };
+        self.perform(effects)
+    }
+
+    pub fn disconnect(&mut self, reason: &[u8]) -> HostStep {
+        {
+            let effects = self.core.disconnect(reason);
+            self.perform(effects)
+        }
+    }
+
+    pub fn reconnect(&mut self, now_ms: i32) -> HostStep {
+        {
+            let effects = self.core.reconnect(now_ms);
+            self.perform(effects)
+        }
+    }
+
+    pub fn rcon(&mut self, command: &[u8]) -> HostStep {
+        {
+            let effects = self.core.rcon(command);
+            self.perform(effects)
+        }
+    }
+
+    pub fn ping(&mut self, server: EndpointId, now_ms: i32) -> HostStep {
+        match self.transport.endpoint_facts(server) {
+            Some(facts) => {
+                let effects = self.core.ping(facts, now_ms);
+                self.perform(effects)
+            }
+            None => Effects::default().into(),
+        }
+    }
+
+    pub fn request_status(&mut self, server: EndpointId, now_ms: i32) -> HostStep {
+        {
+            let effects = self.core.request_status(server, now_ms);
+            self.perform(effects)
+        }
+    }
+
+    /// M6.1 connectionless intake; sequenced gamestate/snapshot/
+    /// download intake is M6.2.
+    pub fn packet(&mut self, inbound: Inbound, now_ms: i32, paks: &PakFacts) -> HostStep {
+        if inbound.bytes.starts_with(&[0xff, 0xff, 0xff, 0xff]) {
+            let _ = self.core.pure_facts_ok(paks);
+            let effects = self
+                .core
+                .connectionless(&inbound.from, &inbound.bytes, now_ms);
+            return self.perform(effects);
+        }
+        self.core.last_packet_ms = now_ms;
+        Effects::unimplemented("M6.2 snapshots, gamestate, downloads, demo").into()
+    }
+
+    /// Drain transport intake (browser peer / UDP / in-memory alike).
+    pub fn poll_transport(&mut self, now_ms: i32, paks: &PakFacts) -> HostStep {
+        let mut all = Effects::default();
+        while let Ok(Some(inbound)) = self.transport.recv() {
+            let step = self.packet(inbound, now_ms, paks);
+            all.effects.extend(step.effects.effects);
+        }
+        all.step = Some(Step::Done);
+        all.into()
     }
 
     /// Resume after the shim performs a raising request.
-    pub fn resume(&mut self, _resume: Resume) -> HostStep {
-        Effects::unimplemented("M6.5 frame and lifecycle").into()
+    pub fn resume(&mut self, resume: Resume) -> HostStep {
+        match resume {
+            Resume::Captured { target, bytes } => Effects {
+                effects: alloc::vec![client::Effect::RedirectOutput { target, bytes }],
+                step: Some(Step::Done),
+            }
+            .into(),
+            Resume::Done => Effects {
+                effects: Vec::new(),
+                step: Some(Step::Done),
+            }
+            .into(),
+            Resume::Failed { reason } => Effects {
+                effects: alloc::vec![client::Effect::Error { reason }],
+                step: Some(Step::Done),
+            }
+            .into(),
+        }
     }
 
     /// M6.3 usercmd generation and packet writing, including cbot
@@ -197,8 +286,12 @@ where
 
     /// M6.4/M6.5 frame order: transport intake, cgame frame, screen
     /// orchestration, retained services, local-server interaction.
-    pub fn frame(&mut self, _args: FrameArgs) -> HostStep {
-        Effects::unimplemented("M6.5 frame and lifecycle").into()
+    pub fn frame(&mut self, args: FrameArgs) -> HostStep {
+        // M6.1 session timers; full frame order is M6.5.
+        let mut effects = self.core.check_for_resend(args.now_ms);
+        let timeout = self.core.check_timeout(args.now_ms);
+        effects.effects.extend(timeout.effects);
+        self.perform(effects)
     }
 
     /// Send one datagram through the transport contract. Send failure
