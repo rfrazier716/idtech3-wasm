@@ -219,16 +219,35 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SV_BOT_IN_PVS: usize = 186;
     pub(crate) const IDT3_RS_SV_BOT_BSP_ENTITY_DATA: usize = 187;
     pub(crate) const IDT3_RS_SV_BOT_MODEL_BOUNDS: usize = 188;
+    #[cfg(feature = "rust-pc")]
+    pub(crate) const IDT3_RS_PC_NEW: usize = 189 + 0;
+    #[cfg(feature = "rust-pc")]
+    pub(crate) const IDT3_RS_PC_ADD_GLOBAL_DEFINE: usize = 189 + 1;
+    #[cfg(feature = "rust-pc")]
+    pub(crate) const IDT3_RS_PC_LOAD_SOURCE: usize = 189 + 2;
+    #[cfg(feature = "rust-pc")]
+    pub(crate) const IDT3_RS_PC_FREE_SOURCE: usize = 189 + 3;
+    #[cfg(feature = "rust-pc")]
+    pub(crate) const IDT3_RS_PC_READ_TOKEN: usize = 189 + 4;
+    #[cfg(feature = "rust-pc")]
+    pub(crate) const IDT3_RS_PC_SOURCE_FILE_AND_LINE: usize = 189 + 5;
+    #[cfg(feature = "rust-pc")]
+    pub(crate) const IDT3_RS_PC_REMOVE_ALL_GLOBAL_DEFINES: usize = 189 + 6;
+    #[cfg(feature = "rust-pc")]
+    pub(crate) const IDT3_RS_PC_CHECK_OPEN_HANDLES: usize = 189 + 7;
+    #[cfg(feature = "rust-pc")]
+    pub(crate) const IDT3_RS_PC_OUTPUT: usize = 189 + 8;
     #[cfg(feature = "cbot")]
-    pub(crate) const IDT3_RS_CBOT_DECIDE: usize = 189;
+    pub(crate) const IDT3_RS_CBOT_DECIDE: usize =
+        189 + if cfg!(feature = "rust-pc") { 9 } else { 0 } + 0;
     #[cfg(feature = "cbot")]
-    pub(crate) const IDT3_RS_CBOT_LOAD_MAP: usize = 190;
+    pub(crate) const IDT3_RS_CBOT_LOAD_MAP: usize =
+        189 + if cfg!(feature = "rust-pc") { 9 } else { 0 } + 1;
 }
 
-#[cfg(feature = "cbot")]
-pub(crate) const SEAM_COUNT: usize = 191;
-#[cfg(not(feature = "cbot"))]
-pub(crate) const SEAM_COUNT: usize = 189;
+pub(crate) const SEAM_COUNT: usize = 189
+    + if cfg!(feature = "rust-pc") { 9 } else { 0 }
+    + if cfg!(feature = "cbot") { 2 } else { 0 };
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.

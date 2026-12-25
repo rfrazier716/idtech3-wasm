@@ -83,6 +83,14 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   CMake option that compiles `cl_cbot.c`. Artifact guardrails
   require these seams absent without `--feature cbot` and present
   with it.
+- **PC parser** (`src/pc.rs`, feature `rust-pc`). The script parser
+  crossings behind `engine/code/qcommon/pc_rust.c`, declared
+  `feature = "rust-pc"` in `seams.toml`. Off by default:
+  `tools/build.sh` enables the feature only for `IDT3_RUST_PC=1`,
+  together with the CMake `IDT3_RUST_PC` option that repoints the
+  botlib export table and compiles the shim. Artifact guardrails
+  require these seams absent without `--feature rust-pc` and present
+  with it, so a flag-off build cannot silently carry the parser.
 - **Heap** (`src/heap.rs`). Rust allocates with C's `malloc` and `free`, the
   only calls from Rust to C. Decoded guest code lives there, owned by Rust,
   and is freed through `vm_t.destroy`. The codec allocates only for the
@@ -95,6 +103,8 @@ CI compares `seams.toml` with the library's symbols. After
 python3 tools/check-rust-guardrails.py artifact
 # after an IDT3_CBOT=1 profiling build instead:
 python3 tools/check-rust-guardrails.py artifact --feature cbot
+# after an IDT3_RUST_PC=1 build instead:
+python3 tools/check-rust-guardrails.py artifact --feature rust-pc
 ```
 
 ## Retiring C

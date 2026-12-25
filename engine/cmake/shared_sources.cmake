@@ -25,6 +25,13 @@ set(COMMON_SOURCES
 
 add_git_dependency(${SOURCE_DIR}/qcommon/common.c)
 
+# idtech3-wasm: Rust PC parser shim, only in IDT3_RUST_PC=ON builds
+# (binder feature "rust-pc"). Flag-off builds compile none of it, so
+# the declared feature seams are absent as the guardrails require.
+if(IDT3_RUST_PC)
+    list(APPEND COMMON_SOURCES ${SOURCE_DIR}/qcommon/pc_rust.c)
+endif()
+
 # idtech3-wasm: in the C-renderer baseline, BoxOnPlaneSide asks rust/render through
 # the legacy seams; q_math.c keeps its C as the reference (harness/checks/box-side).
 # The product's renderer is Rust and nothing else in it calls BoxOnPlaneSide.

@@ -39,6 +39,14 @@ endif()
 # server files are retired (binder/retired.toml) and sv_rust.c's SV_*
 # wrappers serve callers (binder rule 8).
 
+# idtech3-wasm: PC script parser flip. OFF keeps l_precomp.c behind the
+# botlib export table; ON repoints it at rust/script (pc_rust.c). Build
+# flag only, no runtime switch (binder rule 7). Default on after the
+# differential evidence verdict, then the flag and C guest path delete.
+option(IDT3_RUST_PC "Serve PC_* traps from the Rust script parser" OFF)
+if(IDT3_RUST_PC)
+    add_compile_definitions(IDT3_RUST_PC)
+endif()
 option(USE_RENDERER_DLOPEN "Dynamically load the renderer(s)" ON)
 option(USE_OPENAL "OpenAL audio" ON)
 option(USE_OPENAL_DLOPEN "Dynamically load OpenAL" ON)
