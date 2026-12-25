@@ -3317,14 +3317,6 @@ pointers = [{ name = "text", owner = "C caller's frame", lifetime = "call" }, { 
 removed_by = "9 Emscripten removal"
 
 [[seam]]
-symbol = "idt3_rs_client_browser"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/client/cl_rust.c (retained UI browser read)"]
-pointers = [{ name = "buf", owner = "C caller's frame", lifetime = "call" }, { name = "ping", owner = "C caller's frame", lifetime = "call" }]
-removed_by = "8.1 cvars/commands/console/UI/cinematics"
-
-[[seam]]
 symbol = "idt3_rs_client_cgame_trap"
 kind = "seam"
 direction = "c-to-rust"

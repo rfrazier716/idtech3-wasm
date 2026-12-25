@@ -1102,58 +1102,6 @@ pub unsafe extern "C" fn idt3_rs_client_request_resume(e: *mut crate::console::E
 /// Returns 0 when index out of range.
 ///
 /// # Safety
-/// Shim-only entry; buf writable for cap.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_client_browser(e: *mut crate::console::Engine, 
-    list: i32,
-    index: i32,
-    buf: *mut u8,
-    cap: i32,
-    ping: *mut i32,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_BROWSER);
-    let Some(c) = client(e) else { return 0 };
-    let which = match list {
-        0 => client::BrowserList::Local,
-        1 => client::BrowserList::Global,
-        _ => client::BrowserList::Favorites,
-    };
-    let entries = c.host.browser_entries(which);
-    let Some(entry) = entries.get(index as usize) else {
-        return 0;
-    };
-    // LAN_GetServerInfo info string (cl_ui.c), same key order.
-    let mut text = Vec::new();
-    let mut kv = |k: &[u8], v: &[u8]| {
-        text.push(b'\\');
-        text.extend_from_slice(k);
-        text.push(b'\\');
-        text.extend_from_slice(v);
-    };
-    kv(b"hostname", &entry.hostname);
-    kv(b"mapname", &entry.mapname);
-    kv(b"clients", format!("{}", entry.clients).as_bytes());
-    kv(b"sv_maxclients", format!("{}", entry.max_clients).as_bytes());
-    kv(b"ping", format!("{}", entry.ping_ms).as_bytes());
-    kv(b"minping", format!("{}", entry.min_ping).as_bytes());
-    kv(b"maxping", format!("{}", entry.max_ping).as_bytes());
-    kv(b"game", &entry.game);
-    kv(b"gametype", format!("{}", entry.game_type).as_bytes());
-    kv(b"nettype", format!("{}", entry.net_type).as_bytes());
-    kv(b"addr", &entry.endpoint.display);
-    kv(b"punkbuster", format!("{}", entry.punkbuster).as_bytes());
-    kv(b"g_needpass", format!("{}", entry.need_pass).as_bytes());
-    kv(b"g_humanplayers", format!("{}", entry.human_players).as_bytes());
-    let n = text.len().min(cap.max(0) as usize);
-    unsafe {
-        core::ptr::copy_nonoverlapping(text.as_ptr(), buf, n);
-        if !ping.is_null() {
-            *ping = entry.ping_ms;
-        }
-    }
-    n as i32
-}
-
 /// Cgame trap re-entry from VM_Call. Domain traps answer from Rust
 /// state; service traps delegate to retained C. Updatescreen
 /// nesting performs the nested draw before returning.

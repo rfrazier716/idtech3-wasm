@@ -102,8 +102,6 @@ void idt3_rs_client_input_event(idt3_console_t *e, int kind, int a, int b, int t
 	idt3_cl_answer_t *out);
 void idt3_rs_client_request_resume(idt3_console_t *e, int kind, int value,
 	const unsigned char *text, int len, idt3_cl_answer_t *out);
-int idt3_rs_client_browser(idt3_console_t *e, int list, int index, unsigned char *buf,
-	int cap, int *ping);
 int idt3_rs_client_cgame_trap(idt3_console_t *e, const int *args, int count);
 
 #endif
