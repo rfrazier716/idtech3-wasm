@@ -514,7 +514,7 @@ impl ClientWrap {
         for effect in step.effects.effects {
             match effect {
                 Effect::Console { line, .. } => self.console.push(line),
-                Effect::Error { reason } => self.errors.push(reason),
+                Effect::Error { reason, .. } => self.errors.push(reason),
                 Effect::FileAppend { bytes, .. } => self.demo_bytes.extend_from_slice(&bytes),
                 _ => {}
             }
@@ -2016,7 +2016,7 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
             for effect in step.effects.effects {
                 match effect {
                     Effect::Console { line, .. } => console.push(line),
-                    Effect::Error { reason } => errors.push(reason),
+                    Effect::Error { reason, .. } => errors.push(reason),
                     _ => {}
                 }
             }
