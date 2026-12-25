@@ -2,6 +2,10 @@
 """Snapshot codec check: the Rust codec against msg.c and huffman.c.
 
 Links driver.c with each of the two and compares what they print, case by
+case. The Rust arm is msg_rust.c (reference) over the check-local shim
+in shim/, which calls the rust/netcode domain API directly: the
+idt3_rs_msg_* binder crossings left the product at M7.3, and this
+re-root keeps case volume and fault count unchanged.
 case. The cases are generated messages, states, commands, texts and connect
 packets, intact and damaged, and every message of the demos in the build's
 packs, decoded and encoded again.
@@ -46,6 +50,26 @@ def build(out: Path, name: str, sources, env) -> Path:
     return module
 
 
+def build_shim(out: Path, env) -> Path:
+    """The check-local domain shim (shim/), wasm32 staticlib."""
+    target_dir = out / "shim-target"
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked",
+         "--target", "wasm32-unknown-emscripten",
+         "--target-dir", str(target_dir),
+         "--manifest-path", str(HERE / "shim" / "Cargo.toml")],
+        env=env, check=True)
+    lib = target_dir / "wasm32-unknown-emscripten" / "release" / "libidt3_snapshot_codec_shim.a"
+    # Same compiler_builtins strip as binder/build.sh: both languages
+    # use Emscripten's memcpy and friends.
+    members = subprocess.run(["emar", "t", str(lib)], env=env,
+                             capture_output=True, text=True, check=True).stdout.split()
+    builtins = [m for m in members if m.startswith("compiler_builtins-")]
+    if builtins:
+        subprocess.run(["emar", "d", str(lib), *builtins], env=env, check=True)
+    return lib
+
+
 def run(module: Path, fault=0, part=1, demos=()) -> list[str]:
     r = subprocess.run(["node", str(module), str(fault), str(part), *map(str, demos)],
                        capture_output=True, text=True)
@@ -83,10 +107,9 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     env = environment()
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
+    shim = build_shim(out, env)
     c = build(out, "c", [QCOMMON / "msg.c", QCOMMON / "huffman.c"], env)
-    rust = build(out, "rust_codec",
-                 [QCOMMON / "msg_rust.c", out / "rust" / "libidt3_binder.a"], env)
+    rust = build(out, "rust_codec", [QCOMMON / "msg_rust.c", shim], env)
 
     demos = extract_demos(args.dist, out)
     expected, got = run(c, demos=demos), run(rust, demos=demos)

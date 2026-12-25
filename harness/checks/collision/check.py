@@ -2,7 +2,10 @@
 """Collision check: Rust collision crate against cm_*.c.
 
 Links driver.c with the five C collision files (cm_load.c, cm_patch.c,
-cm_polylib.c, cm_test.c, cm_trace.c) and with cm_rust.c + libidt3_binder.a,
+cm_polylib.c, cm_test.c, cm_trace.c) and with cm_rust.c + the
+check-local shim in shim/ over the rust/collision domain API (the
+seven unlinked idt3_rs_cm_* binder crossings retired at M7.3; this
+re-root keeps case volume and fault count unchanged),
 then compares outputs across the build's real .bsp maps and generated
 synthetic maps (bevels, curved/wrapped patches, capsules, rotated submodels,
 zero-length traces, starts in solid, PVS, area portals, debug polygons, and
@@ -69,6 +72,24 @@ def build(out: Path, name: str, sources, env, flags=()) -> Path:
     return module
 
 
+def build_shim(out: Path, env) -> Path:
+    """The check-local domain shim (shim/), wasm32 staticlib."""
+    target_dir = out / "shim-target"
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked",
+         "--target", "wasm32-unknown-emscripten",
+         "--target-dir", str(target_dir),
+         "--manifest-path", str(HERE / "shim" / "Cargo.toml")],
+        env=env, check=True)
+    lib = target_dir / "wasm32-unknown-emscripten" / "release" / "libidt3_collision_shim.a"
+    members = subprocess.run(["emar", "t", str(lib)], env=env,
+                             capture_output=True, text=True, check=True).stdout.split()
+    builtins = [m for m in members if m.startswith("compiler_builtins-")]
+    if builtins:
+        subprocess.run(["emar", "d", str(lib), *builtins], env=env, check=True)
+    return lib
+
+
 def run(module: Path, corpus_dir: Path, maps: list[Path], fault=0, section="all") -> list[str]:
     cmd = ["node", str(module), str(fault), str(corpus_dir), section, *map(str, maps)]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -102,7 +123,7 @@ def main() -> int:
     maps = extract_maps(dist, out / "maps")
     env = environment()
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
+    shim = build_shim(out, env)
 
     faults_text = (HERE / "faults.c").read_text()
     header_text = (QCOMMON / "cm_rust.h").read_text()
@@ -114,7 +135,7 @@ def main() -> int:
     c_mod = build(out, "c", c_sources, env)
     rust_mod = build(
         out, "rust_cm",
-        [QCOMMON / "cm_rust.c", HERE / "faults.c", out / "rust" / "libidt3_binder.a"],
+        [QCOMMON / "cm_rust.c", HERE / "faults.c", shim],
         env, wraps)
 
     with ThreadPoolExecutor(2) as pool:

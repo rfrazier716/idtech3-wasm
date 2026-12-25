@@ -95,6 +95,20 @@ deps = ["runtime", "server", "collision", "vfs"]
 std = true
 unsafe = true
 
+# Check-only domain shims (M7.3 gate re-roots): snapshot-codec and
+# collision coverage calls the domain crates through these instead of
+# the retired binder crossings. Never shipped; nothing may depend on
+# them (no other crate lists them).
+[crate.snapshot-codec-shim]
+path = "harness/checks/snapshot-codec/shim"
+deps = ["abi", "netcode"]
+unsafe = true
+
+[crate.collision-shim]
+path = "harness/checks/collision/shim"
+deps = ["collision", "formats"]
+unsafe = true
+
 # Crates that must not appear in any Cargo.lock, not even through another
 # crate or with a row in DEPENDENCIES.md, which has the reasons. `*` matches
 # anything; `_` and `-` are the same.

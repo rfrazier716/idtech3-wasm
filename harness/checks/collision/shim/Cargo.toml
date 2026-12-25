@@ -1,0 +1,24 @@
+[package]
+name = "idt3-collision-shim"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "Check-only domain shim for harness/checks/collision; never shipped"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+collision = { package = "idt3-collision", path = "../../../../rust/collision" }
+formats = { package = "idt3-formats", path = "../../../../rust/formats" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = "fat"
+codegen-units = 1
+
+[workspace]
