@@ -306,6 +306,46 @@ class NoGlobals(Fixture):
         self.append("binder/src/lib.rs", "static mut X: u8 = 0;")
         self.rejected("binder/src/lib.rs:.*static mut", self.CHECK)
 
+    def test_allocator_exemption_is_exact(self):
+        # GlobalAlloc is static by language design, so exactly
+        # one interior-mutable static is exempt: HEAP, in
+        # rust/host-web/src/wasm.rs, once. The detail counts it
+        # so the exemption stays visible in every run.
+        heap = "static HEAP: core::sync::atomic::AtomicU32 = todo!();\n"
+        self.write("rust/host-web/src/wasm.rs", heap)
+        errors, detail = self.CHECK(g.Repo(self.root))
+        self.assertEqual(errors, [])
+        self.assertIn("1 allocator exemption", detail)
+
+    def test_allocator_exemption_rejects_everything_else(self):
+        heap = "static HEAP: core::sync::atomic::AtomicU32 = todo!();\n"
+        events = "static EVENTS: core::sync::atomic::AtomicU32 = todo!();\n"
+        cases = {
+            # HEAP in any other file.
+            ("rust/qvm/src/opcode.rs", heap):
+                "opcode.rs:1: static HEAP: AtomicU32 is interior",
+            # A second interior-mutable static beside HEAP.
+            ("rust/host-web/src/wasm.rs", heap + events):
+                "wasm.rs:2: static EVENTS: AtomicU32 is interior",
+            # A differently named static in the exempt file.
+            ("rust/host-web/src/wasm.rs", events):
+                "wasm.rs:1: static EVENTS: AtomicU32 is interior",
+            # A second HEAP in the exempt file: count is exact.
+            ("rust/host-web/src/wasm.rs", heap + heap):
+                "wasm.rs:2: static HEAP: AtomicU32 is interior",
+            # The exemption covers interior mutability only.
+            ("rust/host-web/src/wasm.rs",
+             "static HEAP: *const u8 = core::ptr::null();\n"):
+                "wasm.rs:1: static HEAP: raw pointer",
+            ("rust/host-web/src/wasm.rs", "static mut HEAP: u8 = 0;\n"):
+                "wasm.rs:1: static mut",
+        }
+        for (file, code), pattern in cases.items():
+            with self.subTest(file=file, code=code):
+                self.setUp()
+                self.write(file, code)
+                self.rejected(pattern, self.CHECK)
+
 
 class FfiInPlace(Fixture):
     CHECK = staticmethod(g.check_ffi_in_place)

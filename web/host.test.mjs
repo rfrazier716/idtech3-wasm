@@ -47,4 +47,22 @@ test("queued keys drain as one frame, then the queue is empty", async () => {
   assert.equal(host.drainFrame(50), 3);
   assert.equal(host.drainFrame(66), 0);
   assert.equal(host.dropped(), 0);
+  host.destroy();
+});
+
+test("two instances are independent, destroy releases the handle", async () => {
+  const first = await load();
+  const second = await load();
+  first.queueKey(97, true, false, 16);
+  // The event lives on first's handle only.
+  assert.equal(second.drainFrame(50), 0);
+  assert.equal(first.drainFrame(50), 1);
+  first.destroy();
+  second.destroy();
+  // After destroy the handle is null: queue is a no-op and
+  // drain and dropped return 0. Destroy is idempotent.
+  first.queueKey(97, true, false, 16);
+  assert.equal(first.drainFrame(66), 0);
+  assert.equal(first.dropped(), 0);
+  first.destroy();
 });

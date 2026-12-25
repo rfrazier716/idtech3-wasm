@@ -11,6 +11,15 @@
 //! milestones; the export names and ownership rules are the
 //! contract that survives.
 //!
+//! Host state is handle-based. The shell calls `idt3_create`
+//! once, passes the returned opaque handle back to every
+//! stateful export, and calls `idt3_destroy` at teardown.
+//! Handles are independent: two live handles share nothing
+//! but the allocator. A null handle is safe everywhere:
+//! queue and destroy are no-ops, drain and dropped return 0.
+//! Using a handle after destroy, or destroying one twice, is
+//! a shell bug with the same standing as a double free.
+//!
 //! Memory layout: the linker places static data and the stack
 //! first and exports `__heap_base` at the first address past
 //! both. The heap starts there and only ever grows memory
@@ -18,6 +27,7 @@
 //! stack. Nothing else in the module writes above
 //! `__heap_base` except through this allocator.
 
+use alloc::boxed::Box;
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -72,14 +82,13 @@ impl Grow for WasmMemory {
 /// Single-threaded cell behind a spinlock. Wasm here runs on
 /// one thread and the shell never re-enters an export while
 /// another is running, so the lock is uncontended in correct
-/// use; it exists to make the shared statics sound to name,
-/// and to turn a future re-entrancy bug into a hang the
-/// harness catches rather than silent corruption. The safety
+/// use; it exists to make the heap static sound to name, and
+/// to turn a future re-entrancy bug into a hang the harness
+/// catches rather than silent corruption. The safety
 /// argument: every access goes through `with`, which holds
 /// the lock for the whole closure, and closures never call
 /// back into code that takes the same lock (allocation does
-/// not allocate, queue pushes allocate only through the heap
-/// lock, never the queue lock).
+/// not allocate).
 struct Locked<T> {
     locked: AtomicBool,
     value: UnsafeCell<Option<T>>,
@@ -116,8 +125,15 @@ impl<T> Locked<T> {
     }
 }
 
+/// The one interior-mutable static in the product, and the
+/// single named exemption in the no-globals guardrail.
+/// `GlobalAlloc` is static by language design: the allocator
+/// is reached through a `#[global_allocator]` static, so the
+/// heap behind it cannot be handle-based the way host state
+/// is. Exactly one such static is the honest price of owning
+/// the heap once libc leaves. The guardrail allows this
+/// name, in this file, once, and rejects everything else.
 static HEAP: Locked<Heap<WasmMemory>> = Locked::new();
-static EVENTS: Locked<EventQueue> = Locked::new();
 
 fn with_heap<R>(f: impl FnOnce(&mut Heap<WasmMemory>) -> R) -> R {
     HEAP.with(
@@ -129,8 +145,27 @@ fn with_heap<R>(f: impl FnOnce(&mut Heap<WasmMemory>) -> R) -> R {
     )
 }
 
-fn with_events<R>(f: impl FnOnce(&mut EventQueue) -> R) -> R {
-    EVENTS.with(|| EventQueue::new(EVENT_QUEUE_CAPACITY), f)
+/// Opaque host state behind the handle exports. The shell
+/// holds only the pointer; layout is not part of the ABI.
+pub struct HostState {
+    events: EventQueue,
+}
+
+/// Borrow the state behind a handle, if any.
+///
+/// # Safety
+/// A non-null handle must come from `idt3_create`, must not
+/// have been destroyed, and must not be borrowed re-entrantly
+/// while another export on the same handle is running. The
+/// shell contract in the module docs is what guarantees this.
+unsafe fn state_mut<'a>(handle: *mut HostState) -> Option<&'a mut HostState> {
+    if handle.is_null() {
+        None
+    } else {
+        // SAFETY: the caller contract above makes this the
+        // only live reference for the export's duration.
+        Some(unsafe { &mut *handle })
+    }
 }
 
 /// Global allocator over the heap above `__heap_base`.
@@ -198,37 +233,84 @@ pub extern "C" fn idt3_free(ptr: *mut u8, size: u32, align: u32) {
     unsafe { ALLOCATOR.dealloc(ptr, layout) }
 }
 
-/// Queue one keyboard transition into the host event queue.
-/// `key` is an engine key number; flags are 0/1.
+/// Create one host state and return its opaque handle. The
+/// shell owns the handle until it pairs this with
+/// `idt3_destroy`. Allocation failure traps through the
+/// global allocator's error path rather than returning null;
+/// the null handle exists so the other exports have a safe
+/// no-state value, not as a create failure report.
 #[unsafe(no_mangle)]
-pub extern "C" fn idt3_queue_key(key: u32, down: u32, repeat: u32, time_ms: u32) {
+pub extern "C" fn idt3_create() -> *mut HostState {
+    Box::into_raw(Box::new(HostState {
+        events: EventQueue::new(EVENT_QUEUE_CAPACITY),
+    }))
+}
+
+/// Destroy a handle from `idt3_create`, freeing its state.
+/// A null handle is a no-op. Destroying a handle twice, or
+/// using it afterwards, is a shell bug.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_destroy(handle: *mut HostState) {
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: the shell contract pairs this with exactly one
+    // idt3_create and no use after destroy, so reclaiming the
+    // box frees the state exactly once.
+    drop(unsafe { Box::from_raw(handle) });
+}
+
+/// Queue one keyboard transition into the handle's event
+/// queue. `key` is an engine key number; flags are 0/1. A
+/// null handle is a no-op.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_queue_key(
+    handle: *mut HostState,
+    key: u32,
+    down: u32,
+    repeat: u32,
+    time_ms: u32,
+) {
     // Engine key numbers fit u16 (MAX_KEYS is 372); a larger
     // value is a shell bug, dropped rather than truncated
     // into a different key.
     let Ok(key) = u16::try_from(key) else {
         return;
     };
-    with_events(|queue| {
-        queue.push_event(HostEvent::Key(KeyEvent {
+    // SAFETY: handle validity is the shell contract; null is
+    // handled inside state_mut.
+    if let Some(state) = unsafe { state_mut(handle) } {
+        state.events.push_event(HostEvent::Key(KeyEvent {
             key,
             down: down != 0,
             repeat: repeat != 0,
             time_ms,
         }));
-    });
+    }
 }
 
-/// Drain the queue as one frame; returns how many events the
-/// frame carried. E1 proves the round trip; frame contents
-/// join engine composition later.
+/// Drain the handle's queue as one frame; returns how many
+/// events the frame carried. A null handle returns 0. E1
+/// proves the round trip; frame contents join engine
+/// composition later.
 #[unsafe(no_mangle)]
-pub extern "C" fn idt3_drain_frame(now_ms: u32) -> u32 {
-    let frame = with_events(|queue| queue.drain_frame(now_ms));
-    frame.events.len() as u32
+pub extern "C" fn idt3_drain_frame(handle: *mut HostState, now_ms: u32) -> u32 {
+    // SAFETY: handle validity is the shell contract; null is
+    // handled inside state_mut.
+    match unsafe { state_mut(handle) } {
+        Some(state) => state.events.drain_frame(now_ms).events.len() as u32,
+        None => 0,
+    }
 }
 
-/// Events dropped to queue overflow since module start.
+/// Events dropped to queue overflow on this handle since
+/// create. A null handle returns 0.
 #[unsafe(no_mangle)]
-pub extern "C" fn idt3_dropped() -> u32 {
-    with_events(|queue| queue.dropped().min(u32::MAX as u64) as u32)
+pub extern "C" fn idt3_dropped(handle: *mut HostState) -> u32 {
+    // SAFETY: handle validity is the shell contract; null is
+    // handled inside state_mut.
+    match unsafe { state_mut(handle) } {
+        Some(state) => state.events.dropped().min(u32::MAX as u64) as u32,
+        None => 0,
+    }
 }

@@ -16,6 +16,10 @@
 // caller writes into and later frees at the same size and
 // align. Memory growth detaches old ArrayBuffers, so read
 // api.memory.buffer fresh after any call that may allocate.
+//
+// Host state is handle-based: loadHost creates one handle,
+// the api methods close over it, and api.destroy() releases
+// it. Two loadHost instances are fully independent.
 
 const ABI_VERSION = 1;
 
@@ -86,6 +90,11 @@ export async function loadHost(source, imports = {}) {
     );
   }
 
+  let handle = exports.idt3_create();
+  if (handle === 0) {
+    throw new Error("loadHost: idt3_create returned null");
+  }
+
   return {
     abiVersion,
     /// The module memory. Its buffer detaches on growth; take
@@ -110,17 +119,32 @@ export async function loadHost(source, imports = {}) {
     /// Queue one keyboard transition. key is an engine key
     /// number; down and repeat are booleans.
     queueKey(key, down, repeat, timeMs) {
-      exports.idt3_queue_key(key, down ? 1 : 0, repeat ? 1 : 0, timeMs >>> 0);
+      exports.idt3_queue_key(
+        handle,
+        key,
+        down ? 1 : 0,
+        repeat ? 1 : 0,
+        timeMs >>> 0,
+      );
     },
 
     /// Drain the queue as one frame; returns the event count.
     drainFrame(nowMs) {
-      return exports.idt3_drain_frame(nowMs >>> 0);
+      return exports.idt3_drain_frame(handle, nowMs >>> 0);
     },
 
-    /// Events dropped to queue overflow since module start.
+    /// Events dropped to queue overflow since create.
     dropped() {
-      return exports.idt3_dropped();
+      return exports.idt3_dropped(handle);
+    },
+
+    /// Release the host state handle. Idempotent: the handle
+    /// becomes null, and the stateful methods above degrade
+    /// to the module's null-handle behavior (queue no-op,
+    /// drain and dropped return 0).
+    destroy() {
+      exports.idt3_destroy(handle);
+      handle = 0;
     },
   };
 }

@@ -145,3 +145,43 @@ hiding it in heap memory to evade the scan would be gaming
 the check. The arbiter owns the resolution: a named
 exemption for the host-web wasm statics in the guardrail, or
 a scaffold redesign around an explicit handle.
+
+## E1.1 handle-based host state, named allocator exemption
+
+Arbiter resolution of the E1 defect flag, split by what each
+static actually is. The event queue had no reason to be a
+global: it is ordinary host state, so it moved behind an
+explicit handle instead of earning an exemption.
+`idt3_create` returns an opaque `*mut HostState`
+(`Box::into_raw` over the queue), `idt3_destroy` frees it,
+and `idt3_queue_key`, `idt3_drain_frame`, and `idt3_dropped`
+take the handle. Null is safe everywhere: queue and destroy
+are no-ops, drain and dropped return 0. The shell creates
+the handle in `loadHost`, closes over it, and releases it
+through `api.destroy()`; two instances share nothing but the
+allocator, which the Node test now asserts directly.
+
+The heap is different. `GlobalAlloc` is static by language
+design, reached through a `#[global_allocator]` static, so
+the heap behind it cannot be handle-based. Hiding it in heap
+memory to evade the scan would be gaming the check, so it
+stays visible as the single named exemption: the no-globals
+guardrail allows exactly one interior-mutable static, named
+`HEAP`, in exactly `rust/host-web/src/wasm.rs`, and counts
+it in every run (`1 allocator exemption`). Everything else
+still rejects, with negative tests proving each edge: `HEAP`
+in another file, a second interior-mutable static beside it,
+a differently named static in the same file, a second `HEAP`,
+and non-interior findings (`static mut`, raw pointer) on
+`HEAP` itself. `rust/README.md` records the exception and
+why beside the no-globals rule.
+
+Checks: `cargo test -p idt3-host-web` 26 passed.
+`tools/build-host-web.sh` built and ran the Node shell test,
+4 passed including two-instance independence and destroy;
+wasm size 16,116 bytes, report-only (15,386 before, the
+handle surface is the growth). Guardrails test module 81
+tests OK (6 skipped), including the new exemption cases.
+Guardrails source ok, no-globals line reading 265 files, 14
+statics, 1 allocator exemption. `sanity.py --quick` clean.
+No defect flags.

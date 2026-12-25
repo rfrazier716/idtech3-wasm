@@ -313,6 +313,10 @@ def static_type(toks, i):
     return out
 
 
+ALLOCATOR_EXEMPTION_FILE = "rust/host-web/src/wasm.rs"
+ALLOCATOR_EXEMPTION_NAME = "HEAP"
+
+
 def check_no_globals(repo: Repo):
     files = repo.rust_files(product_only=True)
     defs: dict[str, set[str]] = {}
@@ -342,7 +346,8 @@ def check_no_globals(repo: Repo):
             break
         tainted |= more
 
-    errors, count = [], 0
+    errors, count, exemptions = [], 0, 0
+    exemption_seen = False
     for file in files:
         toks = repo.tokens(file)
         for i, tok in enumerate(toks):
@@ -366,6 +371,20 @@ def check_no_globals(repo: Repo):
             if after[1:] != [":"]:
                 errors.append(f"{where}: cannot read this static's type")
                 continue
+            # The one named exemption: GlobalAlloc is static by
+            # language design, so the wasm heap cannot be
+            # handle-based. File, name, and count are all exact;
+            # a second HEAP here, HEAP anywhere else, and every
+            # other interior-mutable static still reject. Only
+            # the interior-mutability finding is exempted, so a
+            # raw pointer or unreadable type in HEAP still fails.
+            exempt = (file == ALLOCATOR_EXEMPTION_FILE
+                      and after[0] == ALLOCATOR_EXEMPTION_NAME
+                      and not exemption_seen)
+            if file == ALLOCATOR_EXEMPTION_FILE \
+                    and after[0] == ALLOCATOR_EXEMPTION_NAME:
+                exemption_seen = True
+            exemption_used = False
             ty = static_type(toks, i + 3)
             for j, (kind, text, _) in enumerate(ty):
                 if text in NOT_ALLOWED_IN_STATIC:
@@ -373,13 +392,20 @@ def check_no_globals(repo: Repo):
                 elif kind != "ident" or [t[1] for t in ty[j + 1:j + 3]] == [":", ":"]:
                     continue
                 elif mutable(text) or text in tainted:
+                    if exempt:
+                        exemption_used = True
+                        continue
                     problem = f"{text} is interior-mutable"
                 elif known(text):
                     continue
                 else:
                     problem = f"cannot tell whether {text} is immutable; use a const"
                 errors.append(f"{where}: static {after[0]}: {problem}")
-    return errors, f"{len(files)} files, {count} statics"
+            if exemption_used:
+                exemptions += 1
+    return errors, (f"{len(files)} files, {count} statics, "
+                    f"{exemptions} allocator exemption"
+                    f"{'s' if exemptions != 1 else ''}")
 
 
 FFI_WORDS = {"no_mangle", "export_name", "link_name", "link_section",
