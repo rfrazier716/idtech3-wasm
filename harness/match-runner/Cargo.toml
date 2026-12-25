@@ -16,6 +16,7 @@ runtime = { package = "idt3-runtime", path = "../../rust/runtime" }
 server = { package = "idt3-server", path = "../../rust/server" }
 collision = { package = "idt3-collision", path = "../../rust/collision" }
 vfs = { package = "idt3-vfs", path = "../../rust/vfs" }
+bots = { package = "idt3-bots", path = "../../rust/bots" }
 
 [profile.release]
 debug = false

@@ -35,7 +35,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use script::FileLoader;
+pub use script::FileLoader;
 
 use crate::Vec3;
 use crate::aas::{Aas, AreaInfo, Error as AasError};

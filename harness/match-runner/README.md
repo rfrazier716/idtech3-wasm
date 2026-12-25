@@ -52,7 +52,7 @@ asset failure, 2 bad configuration.
 | `--pack PK3\|DIR` | Harness pack (default `dist/baseoa/harness.pk3`). A pk3 is extracted (botfiles, scripts, the map's BSP/AAS, `vm/qagame.qvm`) under `<out>/pack` for botlib's C FS; an extracted directory is used as-is. |
 | `--out DIR` | Output directory (default `harness/out/match-runner`). The record lands at `<out>/record.jsonl`. |
 | `--record per-tick\|none` | Schema-2 per-tick full bot rows (ammo, powerup expiries incl. flags, stats, persistant, weapon_state) plus entity event/item change rows (default), or meta and summary only. |
-| `--lib-assignment c,c,…` | Per-slot botlib assignment, recorded in the record meta. Only all-`c` is accepted for now; a `rust` slot fails loudly until the mixed-lib dispatch lands (campaign M3). |
+| `--lib-assignment c,rust,…` | Per-slot botlib assignment in roster order (roster order is seat order), recorded in the record meta. A `rust` slot is served by the Rust botlib instance through mixed-lib dispatch (campaign M3): per-slot traps route by owner, world-global traps fan out to both implementations, and the summary gains a `dispatch` object with served-trap counts per side. All-`c` runs keep the pure C path. |
 | `--gametype N` | Override the gametype (default 0, or 4 for `ctf` maps). |
 | `--matches N` | Sweep mode: run N matches (default 1, a single match). Match *i* uses seed `base + i` (wrapping), recorded in its record meta and in the aggregate summary. |
 | `--jobs J` | Sweep concurrency cap (default 1). `J > N` is fine; effective concurrency caps at N. `--jobs 0` and `--matches 0` are errors. |
