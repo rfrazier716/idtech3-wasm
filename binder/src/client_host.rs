@@ -959,6 +959,7 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
         service(80, trap.number, trap.arg(1), b"");
         let step = match c.host.dispatch_external_trap(&trap, &mut guest) {
             Ok((step, effects, requests)) => {
+                service(80, 900 + effects.len() as i32, requests.len() as i32, b"");
                 let mut out = CAnswer::default();
                 c.answer(
                     runtime::client_host::HostStep {
