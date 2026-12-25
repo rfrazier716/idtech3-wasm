@@ -565,7 +565,7 @@ source = "engine/code/qcommon/net_ip.c"
 slice = "7.2 Client host and network channel"
 check = "network-schedule"
 
-[[retired]]
-source = "engine/code/qcommon/msg_rust.c"
-slice = "7.2 Client host and network channel"
-check = "snapshot-codec"
+# msg_rust.c also left the build at M7.3 but has no retired entry:
+# the all-C reference builds msg.c/huffman.c (already retired
+# above), never msg_rust.c, so the map proof cannot name it. Its
+# absence is proven by the deleted idt3_rs_msg_* seams.
