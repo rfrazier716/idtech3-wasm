@@ -1675,3 +1675,110 @@ report-only, never a gate or escalation (Ryan, 2026-12-24).
 Next: full M7.2 acceptance evidence on the default build
 (no flag forcing ON), then independent audit. No C
 deletion, no merge before Ryan's deletion verdict.
+
+## M7.2 default-on evidence (2026-12-25)
+
+Commits: e182f88 default-on (CMake option and tools/build.sh
+default ON, explicit OFF preserved), 02a3863 [gate] corpus
+v3 test pin, afe57a9 UDP scenario test hardening. Evidence
+on GCP instance-20261221-044228 checkout
+~/idtech3-client-host-check, golden pack be71a6f9, corpus
+v3, logs and screenshots under harness/out/m72/ there (shots
+also copied to the local worktree harness/out/m72/).
+
+Default proof, no flag env forcing ON: fresh build dir,
+`env -u IDT3_RUST_CLIENT ./tools/build.sh` pass, CMake cache
+IDT3_RUST_CLIENT:BOOL=ON, wasm 3,126,595 / JS 228,353
+report-only (byte-size equal to M7.1g flag-on). A bare
+emcmake configure with no -DIDT3_RUST_CLIENT also caches ON,
+so the CMake option default alone selects the Rust client.
+Linker map carries 8 idt3_rs_client_* entries and 9
+idt3_c_client_* services, cl_rust.c.o linked. Explicit OFF
+still builds: IDT3_RUST_CLIENT=OFF ./tools/build.sh pass,
+cache OFF, wasm 2,853,794 / JS 228,353, no rs_client entry
+symbols in the map, menu smoke pass. Default rebuilt after,
+cache ON, same sizes. Artifact guardrails pass both times
+(196 exported / 130 imported seams, 97 retired, 10 unlinked
+within expiry, 445 host imports, size report only).
+
+Default-build behavior: menu, map (aggressor 1200 frames),
+timedemo (600), and bot-status smoke all pass. Corpus
+--all: S1 demo, S2 ffa, S3 ffa-shouse, S4 ctf, S5
+lifecycle, S6 netsched, S7 scenes pass; S8 synthvm fails
+only the known virtual-clock stall subcheck (max delta
+18ms < 130ms), threshold untouched, no golden moved.
+Checks pass with --negative-test, no fault or volume drop:
+remote-clients (17 legs, stub and faults caught; dedicated-
+mode no-local-client, rcon, pure, download, reconnect,
+redirect legs), connectionless (challenge/rcon/bans),
+pure-clients, download-requests, status-table,
+network-schedule, snapshot-codec (38494 do-nothing
+differences, 179/179 bit flips caught), bot-match,
+assembled-client --assets dist/baseoa (11 legs over
+in-memory and native UDP loopback, deterministic rerun
+identical, stub and 10 faults caught, demo ledger 10 demos
+/ 11,748 snapshots / 0 errors), renderer-scenes (56 scenes,
+negative faults noticed), qvm-traps (table 5 tests, ui
+negative-test, cgame and game transcript checks on the
+default dist). Plan legs map explicitly: remote/N-client =
+remote-clients + assembled-client; dedicated-mode UDP =
+remote-clients dedicated legs + assembled-client UDP
+loopback legs + host-native UDP tests; browser transport
+callback = idt3-host-web callback tests (8 pass, in cargo
+test); pure/download/rcon/reconnect = pure-clients,
+download-requests, connectionless, remote-clients and
+assembled-client reconnect/pure legs. Local: cargo test
+--locked 704 passed / 0 failed / 2 ignored, clippy
+--workspace --all-targets -D warnings pass, fmt pass,
+guardrails source pass (326 seams, 97 retired), sanity
+full clean, git diff --check clean.
+
+Screenshots harness/out/m72/shot-default-{menu,map,bots,
+status,demo}.jpg 800x600, visually inspected: OpenArena
+menu, aggressor corridor HUD, scoreboard Penguin 4 /
+Angelyss 1 / UnnamedPlayer / Beret / Sarge, status console
+map aggressor with five seat rows, demo frag frame. Pair
+diff vs M7.1 shot-on (mean abs / fraction >16): menu
+1.292/0.0016, bots 0.134/0.0008, status 0.288/0.0016; map
+and demo shots are not frame-paired with the M7.1 route, so
+their diffs (4.371/0.0869, 30.534/0.7379) measure frame
+timing, not a visual regression claim either way.
+
+CI disposition: branch CI failed on every push back through
+M7.1 (e.g. e182f88 run 51822612077: wasm pass, loop-tests
+and rust-guardrails fail; 9f6892b all three fail). Neither
+failure was default-on-caused. (1) loop-tests
+test_corpus_toml_sessions pinned corpus_version 2 against
+the locked v3 corpus; pre-existing since the v3 bump, main
+fixed the same pin in 9ca3fb3. Fixed in 02a3863 [gate]:
+pin 3, exact version and session map still asserted, no
+golden/session/volume change; before AssertionError 3 != 2,
+after pass. (2) rust-guardrails
+udp_client_host_challenge_connect_disconnect_scenario
+panicked at the connect-packet assert deterministically in
+CI while passing locally (30/30 stress) and on GCP. Test
+defects, not product: connect before client_init
+(client_init resets realtime and disconnects a not-running
+core), one poll assumed to see challengeResponse, single
+frame with no connect retransmit. Fixed in afe57a9: C init
+order, bounded poll/frame loops, virtual-time frames so
+CL_CheckForResend retransmits every 3000ms, stronger assert
+(OOB marker plus connect verb, state/packet in message).
+CI at afe57a9 (run 51825615646): wasm, loop-tests, and
+rust-guardrails all success. The wasm job builds with
+tools/build.sh defaults, so CI also proves default-on
+build plus menu/map/timedemo/seeded-playback smoke.
+
+Limitations carried, unchanged from M7.1 acceptance:
+staged missing-pak download and browser-cache save/load
+roundtrip not run end-to-end against a staged product
+server; VoIP/Mumble 8.3; input bindings retained 8.1
+adapter; endpoint table capped at 8192; settings refresh
+can read some facts up to 30 frames old; mirror-prepend
+actions can ride trap settles; localhost connect userinfo
+can carry the pre-connect GUID until the following update;
+legacy/current protocol 67/66 demo walk does not replicate
+C's hang; S8 virtual-clock known, threshold untouched.
+
+Next: independent M7.2 audit. No C deletion and no campaign
+merge before Ryan's deletion verdict.
