@@ -179,8 +179,6 @@ unsafe extern "C" {
     /// Retained cgame service trap handler (cl_cgame.c switch).
     fn idt3_c_client_cgame_service_trap(args: *const i32, count: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
     /// VM_Call(cgvm, export, a, b, c); traps re-enter the binder.
-    fn idt3_c_client_cgame_call(export: i32, a: i32, b: i32, c: i32) -> i32;
-    fn idt3_c_client_cgame_loaded() -> i32;
     fn idt3_c_client_cgame_data(base: *mut *mut u8, mask: *mut u32);
     /// Cvar plain value by name into buf; returns length or -1.
     fn idt3_c_client_cvar(name: *const u8, len: i32, buf: *mut u8, cap: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
@@ -423,33 +421,20 @@ impl InputService for ShimInput {
 }
 
 pub struct ShimGuest {
-    /// Trap sink slot in BinderClient, set around VM_Call; nested
-    /// updatescreen replaces and restores it. Address is stable:
-    /// BinderClient is boxed in the console Engine.
     pub sink_slot: *mut Option<*mut (dyn CgameTrapSink + 'static)>,
 }
 impl CgameGuest for ShimGuest {
-    fn call(&mut self, sink: &mut dyn CgameTrapSink, call: CgameCall) -> Result<i32, Fault> {
-        let (export, args, _n) = call.export();
-        let prev = unsafe { *self.sink_slot };
-        unsafe {
-            *self.sink_slot = Some(core::mem::transmute::<
-                *mut (dyn CgameTrapSink + '_),
-                *mut (dyn CgameTrapSink + 'static),
-            >(sink as *mut (dyn CgameTrapSink + '_)))
-        };
-        // Draw goes through retained CL_CGameRendering (harness
-        // scene/ledger legs live there, cl_cgame.c:888-922).
-        let value = if export == 3 {
-            service(83, args[1], args[0], &[])
-        } else {
-            unsafe { idt3_c_client_cgame_call(export, args[0], args[1], args[2]) }
-        };
-        unsafe { *self.sink_slot = prev };
-        Ok(value)
+    /// Product guest calls are retained settle/shim calls with no
+    /// Rust host frame live (M7.1b). This path must never run in
+    /// the flipped product; fail loudly instead of aliasing the
+    /// host through a sink slot during VM_Call.
+    fn call(&mut self, _sink: &mut dyn CgameTrapSink, _call: CgameCall) -> Result<i32, Fault> {
+        Err(Fault::Drop(alloc::string::String::from(
+            "product cgame call bypassed settle",
+        )))
     }
     fn loaded(&self) -> bool {
-        unsafe { idt3_c_client_cgame_loaded() != 0 }
+        false
     }
 }
 

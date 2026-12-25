@@ -3407,25 +3407,6 @@ callers = ["binder/src/client_host.rs (RetainedServices::cgame_trap)"]
 pointers = [{ name = "args", owner = "Rust caller's frame", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
 removed_by = "9 Emscripten removal"
 
-# cannot-raise: loaded-flag query only; product guest calls are
-# retained settle/shim calls, not ShimGuest::call.
-[[seam]]
-symbol = "idt3_c_client_cgame_call"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/client_host.rs (ShimGuest fallback)"]
-pointers = []
-removed_by = "9 Emscripten removal"
-
-# cannot-raise: cgvm null check only.
-[[seam]]
-symbol = "idt3_c_client_cgame_loaded"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/client_host.rs (ShimGuest)"]
-pointers = []
-removed_by = "9 Emscripten removal"
-
 # cannot-raise: cgvm dataBase/dataMask read only.
 [[seam]]
 symbol = "idt3_c_client_cgame_data"

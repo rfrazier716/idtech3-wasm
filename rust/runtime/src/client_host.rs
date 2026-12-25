@@ -186,8 +186,6 @@ pub const EXPECTED_FLIP_CROSSINGS: &[(&str, &str)] = &[
         "idt3_c_client_cgame_service_trap",
         "8.1/8.2/Phase 9 by trap",
     ),
-    ("idt3_c_client_cgame_call", "Phase 9 binder deletion"),
-    ("idt3_c_client_cgame_loaded", "Phase 9 binder deletion"),
     ("idt3_c_client_cgame_data", "Phase 9 binder deletion"),
     (
         "idt3_c_client_cvar",

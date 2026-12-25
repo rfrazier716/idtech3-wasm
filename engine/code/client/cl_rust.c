@@ -240,8 +240,6 @@ int idt3_c_client_cgame_service_trap(const int*args,int count,int*err_code,unsig
  (void)count;capture_ctx_t c={0};c.args=(int*)args;
  if(Com_CaptureError(capture_trap,&c,err_code,(char*)err_msg,err_cap)<0)return 0;return c.result;
 }
-int idt3_c_client_cgame_call(int export_,int a,int b,int cc){if(!cgvm)return 0;return VM_Call(cgvm,export_,a,b,cc);}
-int idt3_c_client_cgame_loaded(void){return cgvm!=NULL;}
 void idt3_c_client_cgame_data(unsigned char**base,unsigned int*mask){if(cgvm){*base=cgvm->dataBase;*mask=cgvm->dataMask;}else{*base=NULL;*mask=0;}}
 
 /* Retained service/screen/lifecycle codes. Performed by settle
