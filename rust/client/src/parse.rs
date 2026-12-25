@@ -368,6 +368,16 @@ impl ClientCore {
             },
         });
         self.pure_server = atoi(&info_value(&self.systeminfo, b"sv_pure")) != 0;
+        // Retained cvar store leg (cl_parse.c:392-438): fs_game,
+        // sv_pure, pmove_*, server-created cvars, cheat state and
+        // cl_connectedToPureServer live in retained store until 8.1.
+        // Emitted after InstallPurePaks in C order; retained leg
+        // re-installs same pak lists idempotently.
+        effects.push(Effect::Lifecycle {
+            call: LifecycleCall::SystemInfo {
+                info: self.systeminfo.clone(),
+            },
+        });
         // fs_game handling + disallowed-cvar warnings: cvar store is
         // 8.1, domain records the observable warning/fs_game value.
         // Info_NextPair shape: leading backslash, then key/value
@@ -390,10 +400,7 @@ impl ClientCore {
                 // baseoa.v2 is valid.
                 if value == b"." || value == b".." || value.iter().any(|&b| b == b'/' || b == b'\\')
                 {
-                    let mut line = b"^3WARNING: Server sent invalid fs_game value ".to_vec();
-                    line.extend_from_slice(value);
-                    line.push(b'\n');
-                    Self::console(effects, line, false);
+                    // Retained leg prints the C warning once.
                     continue;
                 }
                 game_set = true;
@@ -1933,12 +1940,19 @@ mod tests {
             core.state = SessionState::Connected;
             core.settings.fs_game = b"oldgame".to_vec();
             let e = core.parse_server_message(&gamestate_sys(bad), &valid_paks());
+            // Retained CL_SystemInfoChanged leg prints the C
+            // warning once; domain emits the ordered leg instead
+            // of a duplicate console line.
+            assert!(e.effects.iter().any(|x| matches!(
+                x,
+                Effect::Lifecycle {
+                    call: LifecycleCall::SystemInfo { .. }
+                }
+            )));
             assert!(
-                consoles(&e)
+                !consoles(&e)
                     .iter()
-                    .any(|l| l.starts_with(b"^3WARNING: Server sent invalid fs_game value ")),
-                "{:?}",
-                consoles(&e)
+                    .any(|l| l.starts_with(b"^3WARNING: Server sent invalid fs_game value "))
             );
             assert!(core.settings.fs_game.is_empty());
         }

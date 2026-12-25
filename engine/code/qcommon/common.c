@@ -346,6 +346,11 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 	if (code != ERR_DISCONNECT && code != ERR_NEED_CD)
 		Cvar_Set("com_errorMessage", com_errorMessage);
 
+	if (!idt3_capture_active) {
+		/* A direct raise supersedes any captured pending error:
+		 * it must not fire stale in a later settle/trap. */
+		idt3_pending_active = qfalse;
+	}
 	if (idt3_capture_active) {
 		idt3_capture_code = code;
 		Q_strncpyz(idt3_capture_message, com_errorMessage, sizeof(idt3_capture_message));

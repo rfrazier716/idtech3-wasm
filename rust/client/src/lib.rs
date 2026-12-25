@@ -715,9 +715,15 @@ impl ClientCore {
     pub fn connect_to(&mut self, facts: EndpointFacts, now_ms: i32) -> Effects {
         let now_ms = self.observe_time(now_ms);
         let mut effects = Vec::new();
-        // CL_Connect_f disconnects and clears the old connection first
-        // (cl_main.c:1753), saving reconnect args before resolution.
-        if self.state != SessionState::Disconnected {
+        // CL_Connect_f order (cl_main.c:1742-1754): MOTD request,
+        // clear server message, full CL_Disconnect(qtrue) legs.
+        if self.settings.motd_enabled {
+            effects.extend(self.request_motd().effects);
+        }
+        self.server_message.clear();
+        if self.lifecycle.running {
+            effects.extend(self.drop_to_menu(true).effects);
+        } else if self.state != SessionState::Disconnected {
             effects.extend(self.disconnect(b"connect").effects);
         }
         self.reconnect_args = if self.settings.server_name.is_empty() {
@@ -726,10 +732,6 @@ impl ClientCore {
             self.settings.server_name.clone()
         };
         self.reconnect_facts = Some(facts.clone());
-        if self.settings.motd_enabled {
-            effects.extend(self.request_motd().effects);
-        }
-        self.server_message.clear();
         let name = if self.settings.server_name.is_empty() {
             facts.display.clone()
         } else {
@@ -1201,7 +1203,13 @@ impl ClientCore {
                     b"\nServer connection timed out.\n".to_vec(),
                     false,
                 );
-                effects.extend(self.disconnect(b"timeout").effects);
+                // CL_CheckTimeout calls CL_Disconnect(qtrue)
+                // (cl_main.c:2912): full head/tail legs.
+                if self.lifecycle.running {
+                    effects.extend(self.drop_to_menu(true).effects);
+                } else {
+                    effects.extend(self.disconnect(b"timeout").effects);
+                }
             }
         } else {
             self.timeout_count = 0;
@@ -1244,7 +1252,8 @@ impl ClientCore {
         let mut packet = Self::oob(&text);
         packet.push(0);
         Self::send(&mut effects, Destination::Endpoint(target), packet);
-        self.settings.rcon_endpoint = Some(target);
+        // Do not overwrite configured rconAddress endpoint with the
+        // connected server (cl_main.c CL_Rcon_f resolves per use).
         Self::done(effects)
     }
 
@@ -1491,11 +1500,21 @@ impl ClientCore {
         let judgment = self.judge_pak_facts(paks);
         self.last_pak_judgment = Some(judgment);
         if judgment != PakJudgment::Ok {
+            // Never sit primed silently: print and disconnect with
+            // full legs; server would kick on missing cp anyway.
+            let mut effects = Vec::new();
+            Self::console(
+                &mut effects,
+                format!("pure pak facts refused: {judgment:?}\n").into_bytes(),
+                false,
+            );
+            if self.lifecycle.running {
+                effects.extend(self.drop_to_menu(true).effects);
+            } else {
+                effects.extend(self.disconnect(b"pure").effects);
+            }
             return Effects {
-                effects: alloc::vec![Effect::Error {
-                    code: 0,
-                    reason: format!("pure pak facts refused: {judgment:?}").into_bytes(),
-                }],
+                effects,
                 step: Some(Step::Done),
             };
         }
@@ -1994,6 +2013,12 @@ impl ClientCore {
                     == self.settings.motd_challenge.as_slice()
                 {
                     self.motd = netcode::info::value(info, b"motd").to_vec();
+                    effects.push(Effect::Lifecycle {
+                        call: LifecycleCall::SetCvar {
+                            name: b"cl_motdString".to_vec(),
+                            value: self.motd.clone(),
+                        },
+                    });
                 }
             }
         } else if cmd.eq_ignore_ascii_case(b"print") {
@@ -3130,8 +3155,9 @@ mod tests {
         bad.referenced_pure_report = b"111 -222 @ 1 2 3 4".to_vec();
         assert_eq!(core.judge_pak_facts(&bad), PakJudgment::ReportMismatch);
         let e = core.send_pure_checksums(&bad);
-        assert!(matches!(&e.effects[0], Effect::Error { .. }));
-        assert_eq!(core.reliable_out.len(), 1);
+        // Refusal prints and disconnects, never sits primed silent.
+        assert!(matches!(&e.effects[0], Effect::Console { .. }));
+        assert_eq!(core.state, SessionState::Disconnected);
         let mut bad = paks.clone();
         bad.mission_paks = 0;
         assert_eq!(core.judge_pak_facts(&bad), PakJudgment::BadMissionIdentity);

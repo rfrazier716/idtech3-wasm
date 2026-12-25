@@ -52,6 +52,7 @@ pub struct CEndpoint {
     pub ip_kind: i32,  // 0 none 4 v4 6 v6
     pub ip: [u8; 16],
     pub port: i32,
+    pub scope: i32,
     pub display: [u8; 64],
 }
 
@@ -75,7 +76,7 @@ impl CEndpoint {
                 6 => Some(IpFacts::V6 {
                     address: self.ip,
                     port: self.port as u16,
-                    scope: 0,
+                    scope: self.scope as u32,
                 }),
                 _ => None,
             },
@@ -110,13 +111,14 @@ pub struct CMirror {
     pub reliable_seq: i32,
     pub reliable_ack: i32,
     pub snap_flags: i32,
+    pub server_id: i32,
     pub server_name: [u8; 64],
     pub server_message: [u8; 128],
 }
 
 impl Default for CMirror {
     fn default() -> Self {
-        Self { state:0,realtime:0,frametime:0,real_frametime:0,framecount:0,connect_packet_count:0,server_time:0,snap_valid:0,snap_server_time:0,demo_playing:0,ui_started:0,key_catcher:0,num_local:0,num_global:0,num_favorite:0,snap_message_num:0,snap_num_entities:0,snap_parse_entities_num:0,incoming_seq:0,server_cmd_seq:0,reliable_seq:0,reliable_ack:0,snap_flags:0,server_name:[0;64],server_message:[0;128] }
+        Self { state:0,realtime:0,frametime:0,real_frametime:0,framecount:0,connect_packet_count:0,server_time:0,snap_valid:0,snap_server_time:0,demo_playing:0,ui_started:0,key_catcher:0,num_local:0,num_global:0,num_favorite:0,snap_message_num:0,snap_num_entities:0,snap_parse_entities_num:0,incoming_seq:0,server_cmd_seq:0,reliable_seq:0,reliable_ack:0,snap_flags:0,server_id:0,server_name:[0;64],server_message:[0;128] }
     }
 }
 
@@ -231,7 +233,7 @@ pub struct ShimTransport {
 impl ShimTransport {
     fn resolve_family(&mut self, name:&[u8], family:i32, default_port:i32)->Result<EndpointFacts,ResolveError>{
         let mut encoded=Vec::new(); encoded.extend_from_slice(format!("{family}:{default_port}:").as_bytes()); encoded.extend_from_slice(name);
-        let mut out=CEndpoint{id:0,locality:0,ip_kind:0,ip:[0;16],port:0,display:[0;64]};
+        let mut out=CEndpoint{id:0,locality:0,ip_kind:0,ip:[0;16],port:0,scope:0,display:[0;64]};
         let mut err=ErrBuf::new();
         let rc=unsafe{idt3_c_client_resolve(encoded.as_ptr(),encoded.len() as i32,&mut out,&mut err.code,err.msg.as_mut_ptr(),512)};
         err.check(); if rc!=0{return Err(ResolveError::NotFound);} let facts=out.facts(); self.remember(&facts); Ok(facts)
@@ -405,6 +407,8 @@ impl RetainedServices for ShimServices {
             L::InitDownloads => (97, b""),
             L::NextDownload => (100, b""),
             L::ClearNextDemo => (98, b""),
+            L::SystemInfo { info } => return { service(102,0,0,info); Step::Done },
+            L::SetKeyCatcher { catcher } => return { service(103,*catcher,0,b""); Step::Done },
             L::RunCommand { .. } => (0, b""),
         };
         if code != 0 {
@@ -658,10 +662,13 @@ fn refresh_settings(host: &mut Host) {
     if !s.motd_name.is_empty() { host.transport.resolve_overrides.push((s.motd_name.clone(),4,27951)); }
     for name in s.master_servers.clone() { if !name.is_empty() { host.transport.resolve_overrides.push((name,0,27950)); } }
     // rconAddress endpoint fact, resolved only when changed.
+    let _ = old_rcon_address;
     if s.rcon_address.is_empty() { s.rcon_endpoint = None; }
-    else if s.rcon_address != old_rcon_address || s.rcon_endpoint.is_none() {
+    else {
+        // C resolves rconAddress per rcon use; never keep a stale
+        // endpoint from a previous server or failed resolve.
         let addr=s.rcon_address.clone();
-        if let Ok(facts)=host.transport.resolve_family(&addr,0,27960) { s.rcon_endpoint=Some(facts.id); }
+        s.rcon_endpoint=host.transport.resolve_family(&addr,0,27960).ok().map(|f|f.id);
     }
 }
 
@@ -716,6 +723,7 @@ impl BinderClient {
             reliable_seq: core.reliable_sequence,
             reliable_ack: core.reliable_acknowledge,
             snap_flags: core.snap.snap_flags,
+            server_id: core.server_id,
             ..CMirror::default()
         };
         let name = &core.settings.server_name;
@@ -735,7 +743,7 @@ impl BinderClient {
         match effect {
             E::Console{line,developer}=>{self.push_action(1,*developer as i32,0,line); let start=self.actions.last().unwrap().start; let end=self.actions.last().unwrap().end; self.lines.push(CLine{developer:*developer as i32,start,end});}
             E::Error{code,reason}=>{
-                if *code==0 { if !reason.starts_with(b"pure pak facts refused") { self.push_action(1,0,0,reason); } }
+                if *code==0 { self.push_action(1,0,0,reason); }
                 else { self.push_action(5,*code,0,reason); }
             }
             E::Send{to,bytes}=>{
@@ -783,6 +791,7 @@ impl BinderClient {
             L::SetCvar{name,value}=>{let mut t=name.clone();t.push(0x1f);t.extend_from_slice(value);(95,0,0,t)}
             L::InstallPurePaks{loaded_sums,loaded_names,referenced_sums,referenced_names}=>{let mut t=Vec::new();for part in [loaded_sums,loaded_names,referenced_sums,referenced_names]{t.extend_from_slice(part);t.push(0x1f);}(96,0,0,t)}
             L::InitDownloads=>(97,0,0,vec![]),L::NextDownload=>(100,0,0,vec![]),L::ClearNextDemo=>(98,0,0,vec![]),
+            L::SystemInfo{info}=>(102,0,0,info.clone()),L::SetKeyCatcher{catcher}=>(103,*catcher,0,vec![]),
             L::RunCommand{command,execute_now}=>{self.push_action(4,5,*execute_now as i32,command);return;}
             L::AudioUpdate=>(40,0,0,vec![]),L::VoiceFrame=>(43,0,0,vec![]),L::ConsoleRun=>(42,0,0,vec![]),L::AviFrame=>(44,0,0,vec![]),
         };
@@ -826,7 +835,11 @@ impl BinderClient {
                 HostAction::DrawCgame{stereo,server_time_ms}=>self.push_action(8,stereo.as_i32(),*server_time_ms,b""),
             }
         }
-        // Pending captured errors raise in settle after actions.
+        // Mirror actions ride before step actions: configstrings,
+        // browser entries, snapshot payload and the first-snapshot
+        // leg must be current before draw/load actions run, and
+        // must not execute stale after nested settles.
+        let step_action_count=self.actions.len();
         // Configstring mirror if changed and not already in LoadLevel.
         if self.host.core.configstrings != self.mirrored_cs {
             self.push_action(2,82,0,b"");
@@ -838,7 +851,7 @@ impl BinderClient {
             let mut blob=Vec::new();
             for (list,which) in [(0,client::BrowserList::Local),(1,client::BrowserList::Global),(2,client::BrowserList::Favorites)]{
                 for (i,e) in self.host.browser_entries(which).iter().enumerate(){
-                    blob.extend_from_slice(format!("{list}:{i}:{:?}:{:?}:{:?}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}\n",e.hostname,e.mapname,e.game,e.clients,e.max_clients,e.ping_ms,e.game_type,e.net_type,e.min_ping,e.max_ping,e.visible,alloc::string::String::from_utf8_lossy(&e.endpoint.display),e.human_players).as_bytes());
+                    blob.extend_from_slice(format!("{list}:{i}:{:?}:{:?}:{:?}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}\n",e.hostname,e.mapname,e.game,e.clients,e.max_clients,e.ping_ms,e.game_type,e.net_type,e.min_ping,e.max_ping,e.visible,alloc::string::String::from_utf8_lossy(&e.endpoint.display),e.human_players,e.punkbuster,e.need_pass).as_bytes());
                 }
             }
             if blob!=self.mirrored_browser{
@@ -864,6 +877,16 @@ impl BinderClient {
             self.push_action_c(2,88,self.host.core.snap.snap_flags,0,b"");
         }
         self.prev_state=state;
+        // Download cvars for UI (cl_main.c:2178-2181,2260).
+        {
+            let core=&self.host.core;
+            let mut text=core.download_name.clone(); text.push(0x1f);
+            text.extend_from_slice(format!("{}\x1f{}",core.download_size,core.download_count).as_bytes());
+            self.push_action_c(2,104,0,0,&text);
+        }
+        let mut ordered:Vec<CAction>=self.actions.drain(step_action_count..).collect();
+        ordered.extend(self.actions.drain(..));
+        self.actions=ordered;
         self.fill(out);
     }
     fn fill(&mut self, out: *mut CAnswer) {
@@ -1025,12 +1048,14 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                         (0,argv[2].clone())
                     }
                 } else {(0,argv[1].clone())};
-                c.host.core.settings.client_challenge=cvar_i(b"__challenge_i",0);
+                // C rand order (cl_main.c:1743,1778): MOTD challenge
+                // first, client challenge only for non-local server
+                // after resolve succeeds.
                 c.host.core.settings.motd_challenge=cvar(b"__challenge");
                 c.host.core.settings.server_name=server.clone();
                 let mut step=match c.host.transport.resolve_family(&server,family,27960){
-                    Ok(facts)=>{ service(101,0,0,&facts.display); c.host.connect_to(facts,now) }
-                    Err(_)=>{ c.host.core.state=client::SessionState::Disconnected; console_step(b"Bad server address\n") }
+                    Ok(facts)=>{ if facts.locality!=Locality::Local { c.host.core.settings.client_challenge=cvar_i(b"__challenge_i",0); } service(101,0,0,&facts.display); c.host.connect_to(facts,now) }
+                    Err(_)=>{ let mut s=c.host.drop_to_menu(true); s.actions.push(HostAction::Effect(client::Effect::Console{line:b"Bad server address\n".to_vec(),developer:false})); s }
                 };
                 if !prefix.is_empty(){
                     let mut effects=prefix;
@@ -1043,7 +1068,11 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
         2=>{ // disconnect [showMainMenu in text]
             let show=text!=b"0"; c.host.drop_to_menu(show)
         }
-        3=>{ let fresh=cvar_i(b"__challenge_i",0); c.host.core.settings.motd_challenge=cvar(b"__challenge"); let name=c.host.core.settings.server_name.clone(); service(101,0,0,&name); c.host.reconnect(now,fresh) }
+        3=>{ c.host.core.settings.motd_challenge=cvar(b"__challenge");
+            let facts=c.host.core.reconnect_facts.clone().or_else(||c.host.core.server_facts.clone());
+            let fresh=match &facts{Some(f) if f.locality!=Locality::Local=>cvar_i(b"__challenge_i",0),_=>0};
+            if let Some(f)=&facts{service(101,0,0,&f.display);}
+            c.host.reconnect(now,fresh) }
         4=>c.host.local_servers_scan(),
         5=>{ // globalservers <master> <protocol> [keywords]
             if argv.len()<3 { console_step(b"usage: globalservers <master# 0-5> <protocol> [keywords]\n") }
@@ -1129,25 +1158,55 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
         19=>{ // gamecommand argv: set fresh argv only; shim calls retained
             c.host.core.set_command_argv(argv); runtime::client_host::HostStep::default()
         }
-        20=>{ // browser seed: lines list|hostname|map|game|clients|max|ping|gametype|nettype|min|max|addr|pb|need|human|visible
+        20=>{ // browser seed: length-prefixed fields per entry,
+            // list,hostname,map,game,clients,max,ping,gametype,
+            // nettype,min,max,addr,pb,need,human,visible
+            if c.browser_seeded {
+                // Rust browser state is authoritative after first
+                // seed; a cache reload must not wipe discovered
+                // globals or unsaved favorite adds.
+                runtime::client_host::HostStep::default()
+            } else {
             let mut global=Vec::new();let mut favorites=Vec::new();
-            for line in text.split(|b|*b==b'\n').filter(|l|!l.is_empty()){
-                let f:Vec<&[u8]>=line.split(|b|*b==b'|').collect(); if f.len()<16{continue;}
-                let addr=f[11].to_vec(); let Ok(facts)=c.host.transport.resolve_family(&addr,0,27960) else{continue;};
+            let mut rest=&text[..];
+            while !rest.is_empty() {
+                let mut f:Vec<Vec<u8>>=Vec::new();
+                for _ in 0..16 {
+                    let Some(colon)=rest.iter().position(|b|*b==b':') else{break;};
+                    let Ok(n)=core::str::from_utf8(&rest[..colon]).unwrap_or("").parse::<usize>() else{break;};
+                    let start=colon+1; if start+n>rest.len(){break;}
+                    f.push(rest[start..start+n].to_vec()); rest=&rest[start+n..];
+                }
+                if f.len()<16{break;}
+                let addr=f[11].clone();
+                let facts=match c.host.transport.resolve_family(&addr,0,27960){
+                    Ok(facts)=>facts,
+                    // Keep unresolvable cached entries visible with
+                    // display identity instead of dropping them and
+                    // mirroring the loss over the retained cache.
+                    Err(_)=>EndpointFacts{id:EndpointId(0),display:addr.clone(),locality:Locality::Unknown,ip:None},
+                };
                 let mut e=client::BrowserEntry::new(facts);
-                e.hostname=f[1].to_vec();e.mapname=f[2].to_vec();e.game=f[3].to_vec();
-                let pi=|i:usize|core::str::from_utf8(f[i]).ok().and_then(|v|v.parse().ok()).unwrap_or(0);
+                e.hostname=f[1].clone();e.mapname=f[2].clone();e.game=f[3].clone();
+                let pi=|i:usize|core::str::from_utf8(&f[i]).ok().and_then(|v|v.parse().ok()).unwrap_or(0);
                 e.clients=pi(4);e.max_clients=pi(5);e.ping_ms=pi(6);e.game_type=pi(7);e.net_type=pi(8);e.min_ping=pi(9);e.max_ping=pi(10);e.punkbuster=pi(12);e.need_pass=pi(13);e.human_players=pi(14);e.visible=pi(15)!=0;
                 if f[0]==b"3"{e.favorite=true;favorites.push(e);}else{global.push(e);}
             }
             c.host.seed_browser_cache(global,favorites); c.browser_seeded=true; c.mirrored_browser.clear();
             runtime::client_host::HostStep::default()
+            }
         }
         21=>match c.host.update_screen(){Ok(s)=>s,Err(f)=>c.host.error_drop(match &f{Fault::Drop(m)|Fault::Fatal(m)=>m.as_bytes()})},
         22=>c.host.next_demo(),
         23=>c.host.start_demo_loop(),
         24=>c.host.init_downloads(&paks),
         25=>c.host.next_download(&paks),
+        26=>{ // file create failed: domain state decides leg, not
+            // a path substring (record names are user-chosen)
+            if !c.host.core.download_temp_name.is_empty() && text==c.host.core.download_temp_name {
+                c.host.download_create_failed(&paks)
+            } else { c.host.demo_create_failed() }
+        }
         _=>runtime::client_host::HostStep::default(),
     };
     c.answer_value=value; c.answer_text=answer_text; c.answer(step,out);
@@ -1192,6 +1251,11 @@ pub unsafe extern "C" fn idt3_rs_client_request_resume(e: *mut crate::console::E
         15=>c.host.vid_restart_finish(value!=0,&paks),
         16=>c.host.download_create_failed(&paks),
         18=>c.host.next_download(&paks),
+        19=>{ // vid_restart cgame re-init done; cp via domain pure
+            // judgment with real server_id (cl_main.c:2010)
+            let mut paks=paks; paks.server_id=c.host.core.server_id;
+            runtime::client_host::HostStep::from(c.host.core.send_pure_checksums(&paks))
+        }
         17=>c.host.demo_create_failed(),
         _=>c.host.resume(Resume::Done),
     };

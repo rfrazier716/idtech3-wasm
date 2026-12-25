@@ -17,6 +17,7 @@ typedef struct {
 	int ip_kind;
 	unsigned char ip[16];
 	int port;
+	int scope;
 	unsigned char display[64];
 } idt3_cl_endpoint_t;
 
@@ -44,6 +45,7 @@ typedef struct {
 	int reliable_seq;
 	int reliable_ack;
 	int snap_flags;
+	int server_id;
 	unsigned char server_name[64];
 	unsigned char server_message[128];
 } idt3_cl_mirror_t;
@@ -126,7 +128,8 @@ enum {
 	IDT3_CMD_NEXT_DEMO = 22,
 	IDT3_CMD_START_DEMO_LOOP = 23,
 	IDT3_CMD_INIT_DOWNLOADS = 24,
-	IDT3_CMD_NEXT_DOWNLOAD = 25
+	IDT3_CMD_NEXT_DOWNLOAD = 25,
+	IDT3_CMD_FILE_CREATE_FAILED = 26
 };
 
 void idt3_rs_client_init(idt3_console_t *e, idt3_cl_answer_t *out);

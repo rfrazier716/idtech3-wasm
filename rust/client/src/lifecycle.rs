@@ -97,6 +97,18 @@ pub enum LifecycleCall {
     },
     /// Deferred CL_InitDownloads after FS install/restart; host
     /// resumes with fresh FS_ComparePaks facts (cl_main.c:2344).
+    /// Retained CL_SystemInfoChanged leg (cl_parse.c:343): systeminfo
+    /// cvars applied to retained store (8.1) in C order; domain has
+    /// already recorded server_id/cheat/pure/fs_game facts.
+    SystemInfo {
+        info: Vec<u8>,
+    },
+    /// CG_KEY_SETCATCHER retained leg as ordered action, never a
+    /// synchronous call under dispatch (Key_ClearStates re-enters
+    /// CL_KeyEvent). Owner 8.1.
+    SetKeyCatcher {
+        catcher: i32,
+    },
     InitDownloads,
     /// Deferred CL_NextDownload after download rename settles;
     /// host resumes with fresh checksum fact (cl_main.c:2244).

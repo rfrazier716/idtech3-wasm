@@ -155,7 +155,7 @@ static qboolean endpoint_adr(uint64_t id, netadr_t *adr){
 }
 static void fill_endpoint(netadr_t adr, idt3_cl_endpoint_t *out){
  memset(out,0,sizeof(*out)); out->id=endpoint_id(adr); out->port=BigShort(adr.port);
- out->locality=adr.type==NA_LOOPBACK?1:(Sys_IsLANAddress(adr)?2:3);
+ out->locality=adr.type==NA_LOOPBACK?1:(Sys_IsLANAddress(adr)?2:3);out->scope=(int)adr.scope_id;
  if(adr.type==NA_IP){out->ip_kind=4;memcpy(out->ip,adr.ip,4);}
  else if(adr.type==NA_IP6||adr.type==NA_MULTICAST6){out->ip_kind=6;memcpy(out->ip,adr.ip6,16);}
  Q_strncpyz((char*)out->display,NET_AdrToStringwPort(adr),sizeof(out->display));
@@ -326,8 +326,9 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
   cls.rendererStarted=qfalse;cls.uiStarted=qfalse;cls.cgameStarted=qfalse;cls.soundRegistered=qfalse;
   Cvar_Set("cl_paused","0");CL_InitRef();CL_StartHunkUsers(qfalse);
   if(clc.state>CA_CONNECTED&&clc.state!=CA_CINEMATIC){cls.cgameStarted=qtrue;CL_InitCGame();
-   {char msg[MAX_STRING_CHARS];Com_sprintf(msg,sizeof(msg),"cp %d %s",cl.serverId,FS_ReferencedPakPureChecksums());
-    idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_RELIABLE,(const unsigned char*)msg,(int)strlen(msg),&ans);settle(&ans);}}
+   /* cp through domain pure judgment/server_id (resume 19),
+    * never retained cl.serverId text built here. */
+   {idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,19,0,NULL,0,&ans);settle(&ans);}}
   break;}
  case 94:S_Shutdown();cls.soundStarted=qfalse;break;
  case 95:{char*p=strchr(buf,0x1f);if(p){*p=0;Cvar_Set(buf,p+1);}break;}
@@ -339,6 +340,23 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
   else update_guid(NULL);
   break;
  case 98:Cvar_Set("nextdemo","");break;
+ case 102:{ /* retained CL_SystemInfoChanged (cl_parse.c:343):
+   * write CS_SYSTEMINFO slot, apply systeminfo cvars to retained
+   * store, capture old fs_game for disconnect restore
+   * (cl_parse.c:539-543). */
+  char oldGame[MAX_QPATH];int l=(int)strlen(buf);
+  Cvar_VariableStringBuffer("fs_game",oldGame,sizeof(oldGame));
+  if(l+1+cl.gameState.dataCount<=MAX_GAMESTATE_CHARS){cl.gameState.stringOffsets[CS_SYSTEMINFO]=cl.gameState.dataCount;memcpy(cl.gameState.stringData+cl.gameState.dataCount,buf,l+1);cl.gameState.dataCount+=l+1;}
+  CL_SystemInfoChanged_C();
+  if(!cl_oldGameSet&&(Cvar_Flags("fs_game")&CVAR_MODIFIED)){cl_oldGameSet=qtrue;Q_strncpyz(cl_oldGame,oldGame,sizeof(cl_oldGame));}
+  break;}
+ case 103:Key_SetCatcher(a|(Key_GetCatcher()&KEYCATCH_CONSOLE));break;
+ case 104:{ /* download cvars (cl_main.c:2178-2181) */
+  static char last[512];char*p1=strchr(buf,0x1f);char*p2=p1?strchr(p1+1,0x1f):NULL;
+  if(p1&&p2&&strcmp(last,buf)){Q_strncpyz(last,buf,sizeof(last));*p1=0;*p2=0;
+   if(buf[0]&&strcmp(Cvar_VariableString("cl_downloadName"),buf))Cvar_SetValue("cl_downloadTime",cls.realtime);
+   Cvar_Set("cl_downloadName",buf);Cvar_Set("cl_downloadSize",p1+1);Cvar_Set("cl_downloadCount",p2+1);}
+  break;}
  case 99:Com_SetPendingError(a,buf);break;
  default:break;
  }
@@ -357,7 +375,7 @@ static void apply_mirror(const idt3_cl_mirror_t*m){
  clc.connectPacketCount=m->connect_packet_count;cl.serverTime=m->server_time;cl.snap.valid=m->snap_valid?qtrue:qfalse;cl.snap.snapFlags=m->snap_flags;
  cl.snap.serverTime=m->snap_server_time;cl.snap.messageNum=m->snap_message_num;cl.snap.numEntities=m->snap_num_entities;cl.snap.parseEntitiesNum=m->snap_parse_entities_num;
  clc.netchan.incomingSequence=m->incoming_seq;clc.serverCommandSequence=m->server_cmd_seq;clc.reliableSequence=m->reliable_seq;clc.reliableAcknowledge=m->reliable_ack;
- clc.demoplaying=m->demo_playing?qtrue:qfalse;cls.numlocalservers=m->num_local;cls.numglobalservers=m->num_global;cls.numfavoriteservers=m->num_favorite;
+ cl.serverId=m->server_id;clc.demoplaying=m->demo_playing?qtrue:qfalse;cls.numlocalservers=m->num_local;cls.numglobalservers=m->num_global;cls.numfavoriteservers=m->num_favorite;
  Q_strncpyz(clc.servername,(const char*)m->server_name,sizeof(clc.servername));Q_strncpyz(clc.serverMessage,(const char*)m->server_message,sizeof(clc.serverMessage));
 }
 static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_flag){
@@ -377,16 +395,21 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
   case IDT3_ACT_CONSOLE:if(act->a)Com_DPrintf("%s",buf);else Com_Printf("%s",buf);break;
   case IDT3_ACT_SERVICE:{
     int rc=service_impl(act->a,act->b,act->c,text,len);
-    if(act->a==97){idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,14,0,NULL,0,&ans);settle(&ans);}
+    if(act->a==97){download_temp_path[0]=0;idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,14,0,NULL,0,&ans);settle(&ans);}
     else if(act->a==100){idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,18,0,NULL,0,&ans);settle(&ans);}
     else if(rc<0&&(act->a==70||act->a==71)){
-      /* File create failure feedback: download temp vs demo. */
-      idt3_cl_answer_t ans;
-      if(strstr(buf,".tmp")||strstr(buf,"download")){Q_strncpyz(download_temp_path,buf,sizeof(download_temp_path));idt3_rs_client_request_resume(ENGINE,16,0,(const unsigned char*)buf,(int)strlen(buf),&ans);}
-      else idt3_rs_client_request_resume(ENGINE,17,0,(const unsigned char*)buf,(int)strlen(buf),&ans);
+      /* File create failure: domain state classifies download
+       * vs demo (command 26); remaining append/close/rename
+       * actions for this file in the outer list are skipped so
+       * append cannot recreate it after stopdl/error. */
+      idt3_cl_answer_t ans;int j;
+      idt3_rs_client_command(ENGINE,IDT3_CMD_FILE_CREATE_FAILED,(const unsigned char*)buf,(int)strlen(buf),&ans);
       settle(&ans);
-      /* Skip append/close actions for failed path: mark by clearing fx */
       fx_path[0]=0;
+      for(j=i+1;j<count;j++){
+        if(actions[j].kind==IDT3_ACT_SERVICE&&(actions[j].a==71||actions[j].a==72||actions[j].a==75))actions[j].kind=0;
+        else if(actions[j].kind==IDT3_ACT_SERVICE&&actions[j].a==70)break;
+      }
     }
     break;}
   case IDT3_ACT_LOAD_LEVEL:{
@@ -405,8 +428,8 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
     default:break;}
     break;}
   case IDT3_ACT_ERROR:Com_Error(act->a,"%s",buf);break;
-  case IDT3_ACT_SEND:{uint64_t id;memcpy(&id,text,8);netadr_t adr;if(endpoint_adr(id,&adr))NET_SendPacket(NS_CLIENT,len-8,text+8,adr);break;}
-  case IDT3_ACT_SEND_DEST:{int err=0;char em[512];idt3_c_client_send_dest(act->a,act->b,text,len,&err,(unsigned char*)em,sizeof(em));if(err)Com_Error(err,"%s",em);break;}
+  case IDT3_ACT_SEND:{uint64_t id;memcpy(&id,text,8);netadr_t adr;if(endpoint_adr(id,&adr))NET_SendPacket(NS_CLIENT,len-8,text+8,adr);else Com_DPrintf("CL_WritePacket: unknown endpoint, packet dropped\n");break;}
+  case IDT3_ACT_SEND_DEST:{int err=0;char em[512];int rc=idt3_c_client_send_dest(act->a,act->b,text,len,&err,(unsigned char*)em,sizeof(em));if(err)Com_Error(err,"%s",em);else if(rc)Com_Printf("WARNING: couldn't resolve %s server address\n",act->a==2?"master":(act->a==3?"authorize":"destination"));break;}
   /* State authority is the domain mirror: primed->active only
    * via first snapshot (CL_FirstSnapshot cl_cgame.c:1000), never
    * as a draw side effect; forcing CA_ACTIVE here starved the
@@ -432,15 +455,26 @@ static void cmd_connect(void){
  /* C connect legs retained: local server kill/GUID/noGameRestart
   * (cl_main.c:1709-1800); session/resolve/challenge Rust. */
  const char*server=Cmd_Argc()==3?Cmd_Argv(2):Cmd_Argv(1);
- if(server&&(!strcmp(server,"localhost")||!strncmp(server,"localhost:",10))){
-   if(Cvar_VariableIntegerValue("sv_running")){Cvar_Set("sv_killserver","1");SV_Frame(0);}
- }
+ /* CL_Connect_f retained legs (cl_main.c:1738-1754,1792-1799):
+  * ui_singlePlayerActive, local server kill on every connect,
+  * noGameRestart, console close, catcher, current address. */
+ Cvar_Set("ui_singlePlayerActive","0");
+ if(server&&!strcmp(server,"localhost")&&Cvar_VariableIntegerValue("sv_running"))SV_Shutdown("Server quit");
+ Cvar_Set("sv_killserver","1");SV_Frame(0);
  no_game_restart_shim=qtrue;Con_Close();
  cmd_argv(IDT3_CMD_CONNECT);
+ Key_SetCatcher(0);
  Cvar_Set("cl_currentServerAddress",server?server:"");
 }
-static void cmd_disconnect(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_DISCONNECT,(const unsigned char*)"1",1,&ans);settle(&ans);}
-static void cmd_reconnect(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_RECONNECT,NULL,0,&ans);settle(&ans);}
+static void disconnect_now(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_DISCONNECT,(const unsigned char*)"1",1,&ans);settle(&ans);}
+static void cmd_disconnect(void){
+ /* CL_Disconnect_f (cl_main.c:1679): cinematic stop, single
+  * player clear, ERR_DISCONNECT (local server shutdown, client
+  * disconnect, flush memory in common.c). */
+ SCR_StopCinematic();Cvar_Set("ui_singlePlayerActive","0");
+ if(clc.state!=CA_DISCONNECTED&&clc.state!=CA_CINEMATIC)Com_Error(ERR_DISCONNECT,"Disconnected from server");
+}
+static void cmd_reconnect(void){idt3_cl_answer_t ans;Cvar_Set("ui_singlePlayerActive","0");idt3_rs_client_command(ENGINE,IDT3_CMD_RECONNECT,NULL,0,&ans);settle(&ans);Key_SetCatcher(0);}
 static void cmd_localservers(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_LOCALSERVERS,NULL,0,&ans);settle(&ans);}
 static void cmd_globalservers(void){cmd_argv(IDT3_CMD_GLOBALSERVERS);}
 static void cmd_rcon(void){const char*cmd=Cmd_Cmd();const char*text=cmd;idt3_cl_answer_t ans;if(!strncmp(cmd,"rcon ",5))text=cmd+5;idt3_rs_client_command(ENGINE,IDT3_CMD_RCON,(const unsigned char*)text,(int)strlen(text),&ans);settle(&ans);}
@@ -457,8 +491,22 @@ static void cmd_demo(void){
  if(current&&current!=legacy)protocols[np++]=current;
  for(i=0;demo_protocols[i];i++){int j,seen=0;for(j=0;j<np;j++)if(protocols[j]==demo_protocols[i])seen=1;if(!seen)protocols[np++]=demo_protocols[i];}
  protocols[np]=0;
- Cvar_Set("sv_killserver","2");cmd_disconnect();
- for(i=0;protocols[i];i++){Com_sprintf(name,sizeof(name),"demos/%s.dm_%d",arg,protocols[i]);FS_FOpenFileRead(name,&clc.demofile,qtrue);
+ Cvar_Set("sv_killserver","2");disconnect_now();
+ {const char*ext=strrchr(arg,'.');
+  if(ext&&!Q_stricmpn(ext+1,"dm_",3)){
+   /* CL_PlayDemo_f extension leg (cl_main.c:1099-1133): supported
+    * protocol opens demos/<arg> directly; unsupported prints and
+    * retries the walk on the stripped name. */
+   int want=atoi(ext+4);int supported=want==current||want==legacy;
+   for(i=0;demo_protocols[i];i++)if(demo_protocols[i]==want)supported=1;
+   if(supported){Com_sprintf(name,sizeof(name),"demos/%s",arg);FS_FOpenFileRead(name,&clc.demofile,qtrue);
+    if(clc.demofile){Com_Printf("Demo file: %s\n",name);protocol=want;}}
+   else{char retry[MAX_OSPATH];Com_Printf("Protocol %d not supported for demos\n",want);
+    Q_strncpyz(retry,arg,(int)(ext-arg)+1);
+    for(i=0;protocols[i]&&!clc.demofile;i++){Com_sprintf(name,sizeof(name),"demos/%s.dm_%d",retry,protocols[i]);FS_FOpenFileRead(name,&clc.demofile,qtrue);
+     if(clc.demofile){Com_Printf("Demo file: %s\n",name);protocol=protocols[i];}else Com_Printf("Not found: %s\n",name);}}
+  }}
+ if(!clc.demofile&&protocol<0)for(i=0;protocols[i];i++){Com_sprintf(name,sizeof(name),"demos/%s.dm_%d",arg,protocols[i]);FS_FOpenFileRead(name,&clc.demofile,qtrue);
   if(clc.demofile){Com_Printf("Demo file: %s\n",name);protocol=protocols[i];break;}Com_Printf("Not found: %s\n",name);}
  if(!clc.demofile){Com_Error(ERR_DROP,"couldn't open %s",name);return;}
  Q_strncpyz(clc.demoName,arg,sizeof(clc.demoName));Con_Close();clc.state=CA_CONNECTED;clc.demoplaying=qtrue;Q_strncpyz(clc.servername,arg,sizeof(clc.servername));
@@ -468,7 +516,10 @@ static void cmd_demo(void){
  {char buf[1024];Com_sprintf(buf,sizeof(buf),"%s\x1f%d",arg,protocol);idt3_rs_client_command(ENGINE,IDT3_CMD_DEMO,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
  while(clc.state>=CA_CONNECTED&&clc.state<CA_PRIMED&&clc.demofile)CL_ReadDemoMessage();
  clc.firstDemoFrameSkipped=qfalse;
- {char buf[1024];Com_sprintf(buf,sizeof(buf),"%s\x1f%d",arg,protocol);idt3_rs_client_command(ENGINE,IDT3_CMD_DEMO,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
+ /* Second call only if priming did not hit EOF: demo_completed
+  * already disconnected and closed the file; restarting here
+  * would resurrect a file-less demo. */
+ if(clc.demofile&&clc.demoplaying){char buf[1024];Com_sprintf(buf,sizeof(buf),"%s\x1f%d",arg,protocol);idt3_rs_client_command(ENGINE,IDT3_CMD_DEMO,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
 }
 static void cmd_input(void){char buf[512];idt3_cl_answer_t ans;Com_sprintf(buf,sizeof(buf),"%s\x1f%s\x1f%s",Cmd_Argv(0),Cmd_Argc()>1?Cmd_Argv(1):"",Cmd_Argc()>2?Cmd_Argv(2):"");idt3_rs_client_command(ENGINE,IDT3_CMD_INPUT,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
 static void cmd_vid_restart(void){
@@ -572,7 +623,7 @@ void CL_ReadDemoMessage(void){
  if(len==-1){idt3_rs_client_request_resume(ENGINE,9,1,record,8,&ans);settle(&ans);return;}
  if(len<0||len>MAX_MSGLEN){Com_Error(ERR_DROP,"CL_ReadDemoMessage: demoMsglen > MAX_MSGLEN");return;}
  r=FS_Read(record+8,len,clc.demofile);
- if(r!=len){Com_Printf("Demo file was truncated.\n");idt3_rs_client_request_resume(ENGINE,9,1,record,8+r,&ans);settle(&ans);return;}
+ if(r!=len){idt3_rs_client_request_resume(ENGINE,9,1,record,8+r,&ans);settle(&ans);return;}
  clc.lastPacketTime=cls.realtime;idt3_rs_client_request_resume(ENGINE,9,0,record,8+len,&ans);settle(&ans);
 }
 void CL_NextDemo(void){if(!rust_client_started){CL_NextDemo_C();return;}{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_NEXT_DEMO,NULL,0,&ans);settle(&ans);}}
@@ -583,11 +634,38 @@ static int browser_op(const char*text,char*out_text,int out_cap){
  {int v=ans.value;settle(&ans);return v;}
 }
 static void browser_seed_from_cache(void){
- /* Seed Rust from retained cache before any mirror. */
- char*buf=malloc(1024*1024);int len=0,i;if(!buf)return;buf[0]=0;
+ /* Seed Rust from retained cache before any mirror. Length-
+  * prefixed fields (hostname/map/game may contain any byte but
+  * NUL); buffer grows, never truncates an entry mid-field. */
+ int cap=65536,len=0,i;char*buf=malloc(cap);if(!buf)return;
  LAN_LoadCachedServers();
- for(i=0;i<cls.numglobalservers&&i<MAX_GLOBAL_SERVERS;i++){serverInfo_t*s=&cls.globalServers[i];len+=snprintf(buf+len,1024*1024-len,"2|%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%d|%d|%d|%d\n",s->hostName,s->mapName,s->game,s->clients,s->maxClients,s->ping,s->gameType,s->netType,s->minPing,s->maxPing,NET_AdrToStringwPort(s->adr),s->punkbuster,s->g_needpass,s->g_humanplayers,s->visible?1:0);}
- for(i=0;i<cls.numfavoriteservers&&i<MAX_OTHER_SERVERS;i++){serverInfo_t*s=&cls.favoriteServers[i];len+=snprintf(buf+len,1024*1024-len,"3|%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%d|%d|%d|%d\n",s->hostName,s->mapName,s->game,s->clients,s->maxClients,s->ping,s->gameType,s->netType,s->minPing,s->maxPing,NET_AdrToStringwPort(s->adr),s->punkbuster,s->g_needpass,s->g_humanplayers,s->visible?1:0);}
+ for(i=0;i<cls.numglobalservers+cls.numfavoriteservers;i++){
+  serverInfo_t*sv=i<cls.numglobalservers?&cls.globalServers[i]:&cls.favoriteServers[i-cls.numglobalservers];
+  const char*fields[16];char nums[9][32];int f;
+  if(i>=cls.numglobalservers&&i-cls.numglobalservers>=MAX_OTHER_SERVERS)break;
+  if(i<cls.numglobalservers&&i>=MAX_GLOBAL_SERVERS)continue;
+  Com_sprintf(nums[0],sizeof(nums[0]),"%d",i<cls.numglobalservers?2:3);
+  Com_sprintf(nums[1],sizeof(nums[1]),"%d",sv->clients);
+  Com_sprintf(nums[2],sizeof(nums[2]),"%d",sv->maxClients);
+  Com_sprintf(nums[3],sizeof(nums[3]),"%d",sv->ping);
+  Com_sprintf(nums[4],sizeof(nums[4]),"%d",sv->gameType);
+  Com_sprintf(nums[5],sizeof(nums[5]),"%d",sv->netType);
+  Com_sprintf(nums[6],sizeof(nums[6]),"%d",sv->minPing);
+  Com_sprintf(nums[7],sizeof(nums[7]),"%d",sv->maxPing);
+  Com_sprintf(nums[8],sizeof(nums[8]),"%d",sv->visible?1:0);
+  fields[0]=nums[0];fields[1]=sv->hostName;fields[2]=sv->mapName;fields[3]=sv->game;
+  fields[4]=nums[1];fields[5]=nums[2];fields[6]=nums[3];fields[7]=nums[4];fields[8]=nums[5];
+  fields[9]=nums[6];fields[10]=nums[7];fields[11]=NET_AdrToStringwPort(sv->adr);
+  {static char pb[32],np[32],hp[32];
+   Com_sprintf(pb,sizeof(pb),"%d",sv->punkbuster);Com_sprintf(np,sizeof(np),"%d",sv->g_needpass);
+   Com_sprintf(hp,sizeof(hp),"%d",sv->g_humanplayers);
+   fields[12]=pb;fields[13]=np;fields[14]=hp;fields[15]=nums[8];}
+  for(f=0;f<16;f++){
+   int fl=(int)strlen(fields[f]);int need=len+fl+16;
+   if(need>cap){while(cap<need)cap*=2;buf=realloc(buf,cap);if(!buf)return;}
+   len+=snprintf(buf+len,cap-len,"%d:",fl);memcpy(buf+len,fields[f],fl);len+=fl;
+  }
+ }
  {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_BROWSER_SEED,(const unsigned char*)buf,len,&ans);settle(&ans);}
  free(buf);
 }

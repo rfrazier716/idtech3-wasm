@@ -744,12 +744,20 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                     .core
                     .set_key_catcher(catcher, self.core.realtime_ms as u32);
                 self.effects.extend(effects.effects);
-                // Retained Key_SetCatcher leg (cl_cgame.c:702-705)
-                // runs in both modes: it cannot raise
-                // (cl_keys.c:1452-1458) and refresh_settings syncs
-                // Rust catcher from retained, so skipping it here
-                // would lose cgame catcher changes entirely.
-                self.services.cgame_trap(trap, guest)?;
+                // Retained Key_SetCatcher leg (cl_cgame.c:702-705):
+                // in defer mode it rides as an ordered action,
+                // because Key_ClearStates re-enters CL_KeyEvent,
+                // which re-enters the Rust host; calling it here
+                // would alias this dispatch borrow. Settle performs
+                // it after the trap answer returns to C.
+                if self.defer {
+                    self.actions
+                        .push(super::HostAction::Effect(client::Effect::Lifecycle {
+                            call: client::LifecycleCall::SetKeyCatcher { catcher },
+                        }));
+                } else {
+                    self.services.cgame_trap(trap, guest)?;
+                }
                 self.answer(trap, 0)
             }
             71 => {
