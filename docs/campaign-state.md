@@ -16,9 +16,11 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   verdict, default-on then Ryan deletion verdict, deletion, M8
   closeout. Keep slices moving; escalate only plan changes,
   flip/default/deletion verdicts, and scope-changing defects.
-- Current slice: M6.2 connection and session, after M5 audit
-  scaffold amendment. M5 boundary/transport/harness/scaffold is
-  accepted with punch-list dispositions recorded in progress.
+- Current slice: M6.6 assembled dry run complete, ready for
+  M6.6/M6 audit. M5 and M6.1-M6.5 accepted with punch-list
+  dispositions recorded in progress. Next after M6 acceptance:
+  M7.1 flip behind a build flag, then stop for Ryan flip
+  verdict.
 - Scope that must not drift: clean datagram transport contract under
   unchanged engine/game code; client-redirect and packet-external pak
   punch items in M6.1; all ten unlinked seams retire by default;
@@ -31,8 +33,8 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   loosen standards, move a golden, drop a fault, or lower case volume
   without Ryan.
 - Corpus: v3, S1-S7 pass, S8 only known virtual-clock failure.
-  Threshold untouched. Wasm about 2.85M of 2.9M; size discipline
-  returns Phase 9.
+  Threshold untouched. Wasm/JS size report-only, never gated
+  (nuked on main 2026-12-24); size discipline returns Phase 9.
 - Loop/systemd stays off. Say subsystem, never "organ".
 
 ## Previous campaign: server cutover

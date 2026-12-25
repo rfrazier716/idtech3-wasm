@@ -953,3 +953,120 @@ Arbiter verdict (2026-12-24): M6.5 accepted. Audit PASS WITH PUNCH
 LIST at 414f679. Flip punch: monotonic realtime contract or domain
 accumulation; auto-record demo start/stop named/wired; dead lifecycle
 variants emitted or deleted. M6.6 starts.
+
+## M6.6 Assembled dry run (2026-12-24)
+
+Gate: harness/checks/assembled-client (check.json roots
+idt3-runtime/client/server/netcode/host-native, expires
+2027-06-30, sweep --negative-test; README; check.py; drive.rs).
+Four-point record: (1) C behavior: connect squeeze
+(cl_main.c CL_CheckForResend + net_chan.c:510 Huff_Compress
+offset 12), challenge/connect/gamestate/snapshot/usercmd flow
+(cl_main.c, cl_parse.c, cl_input.c), pure refusal
+(sv_client.c SV_VerifyPaks_f), packet-external refusal
+(sv_client.c:1142,1174 BASEGAME/NUM_ID_PAKS, BASETA/NUM_TA_PAKS),
+demo record/playback (cl_main.c demo legs), cgame init/draw and
+server-command polling (cl_cgame.c). (2) Old shape: remote-clients
+scripted protocol clients against the Rust server; client-host
+unit tests with fake transport/cgame; no full ClientHost family
+against ServerHost, so client/server framing disagreements were
+invisible. (3) New shape: one local + four remote full
+runtime::ClientHost instances (fake retained services/input,
+fake cgame guests, real pack cgame for the local client with
+--assets) plus two bot seats against runtime::ServerHost, one
+deterministic scenario family per transport (in-memory and
+native UDP loopback through a driver impairment proxy), virtual
+clock, named impairment (delay/duplicate/reorder/dropped
+redundant usercmd), reconnect, pure refusal, packet-external
+refusal, demo record/playback with final-state hash match;
+optional real qagame init/run-frame and real pack-demo replay
+ledger. Eleven required legs, case-volume floors from the clean
+run (clients 10, scenarios 2, datagrams/delivered 1200,
+dropped 2, duplicated 4, reordered 6, delayed 6, frames 150,
+snapshots 600, usercmds 500), deterministic rerun ledger
+compared byte for byte. (4) Evidence: positive clean runs
+below; negative stub plus 10 faults (local, sequencing,
+impairment, bots, reconnect, pure, packet-external-paks, demo,
+udp, qvm) each spoil an input/schedule/fact and are caught.
+No corpus session, no golden; demo hashes are printed ledger
+values, not compared goldens. Size report-only.
+
+Defect found by the assembled run and fixed in 5bd63e1: the
+Rust client Huffman-packed the whole `connect "..."` text,
+while C squeezes past offset 12 (marker + `connect ` raw, only
+the quoted userinfo packed) and the server decompresses past
+the same twelve bytes. Every Rust-client connect was a bad
+connectionless packet to the Rust server. Unit test updated to
+the C framing; assembled legs then pass on both transports.
+
+Punch items: demo hash ledger captured with --assets (below),
+Rust-derived regression values, not C-derived and not goldens;
+snapshot total 11,748 still matches the snapshot-codec C-driver
+total. Packet-external leg runs assembled through the real
+client download state and server refusal wording for
+baseq3/pak0.pk3 and missionpack/pak2.pk3, modeling C
+BASEGAME/BASETA intake facts crates-natively; it does not
+execute the C shim, and the product binder currently
+substitutes baseoa for the game directory
+(binder/src/server_host.rs), a divergence named for the
+arbiter. Product-scenario closure remains a follow-up.
+
+Limitations, exact: retained-service bodies stay with owners
+(8.1/8.3/8.4/Phase 9); fake services answer cgame service
+traps 0, so real-cgame evidence is guest execution/trap order
+(83,364 transcript events), not flipped rendering/HUD. Server
+game is the permissive fake except the real-qagame
+init/run-frame leg; bot seats are allocated seats with
+bot-frame calls, not botlib thinking (8.2). UDP remotes are
+loopback sockets presented Remote to the client domain so the
+challenge path runs; impairment determinism comes from the
+driver proxy. This VM refuses UDP sendto (EPERM): the UDP leg
+fails loudly locally and passes on GCP; never skipped into a
+pass. Remaining ignored tests: server_host traps M3.12
+transcript fixture and server frame M3.6 ledger entity set,
+both pre-existing with reasons in place; the M6.6 runtime
+acceptance test is un-ignored and pins the check contract.
+
+Checks run:
+
+- B0 local: fmt pass; full cargo test 697 passed, 0 failed,
+  2 ignored; clippy client+runtime+host-native --all-targets
+  -D warnings pass; guardrails source pass (310 seams, 97
+  retired, assembled-client in checks-have-teeth); full sanity
+  clean; git diff --check pass. Local assembled run: memory
+  family all legs pass, UDP leg fails EPERM as named above.
+- Assembled on GCP instance-20261221-044228 at 7269f4b,
+  --negative-test --assets dist/baseoa: 11 legs pass,
+  deterministic rerun identical, stub and 10/10 faults caught.
+  Ledger per transport identical: datagrams/delivered 854,
+  dropped 1, duplicated 2, reordered 3, delayed 3, frames 83,
+  snapshots 407, usercmds 389, demo 375 bytes hash
+  fc20a3d519bc8092 both families. Real qagame located=1.
+  Real demos (10): snapshots 11,748 total, zero errors, hashes
+  demo088-test1 e1e7db3d048b68df, flyby_compromise
+  895793ddaf459b64, flyby_hydronex 06b2749cbba32d9d,
+  flyby_oa_dm3 47399fcd57e61fad, flyby_oaspirit
+  745b5243f4094934, flyby_suspended 40e9f79402680b59,
+  stress_bases3 8e2bd5510c015ce1, stress_q3dm6ishv2
+  7ce3702634460260, stress_sago 4ec817dca137657f,
+  stress_schism 7129ac8c05af38bc.
+- B3 on GCP at 4a8230e: product build pass, wasm 2,853,009 /
+  JS 228,353 report-only (branch artifact output still prints
+  old budget wording, numbers only used); artifact guardrails
+  pass (189 exported, 121 imported, 445 host imports); menu
+  smoke pass (82,908 bytes, non-black 0.104); map smoke
+  aggressor pass (102,495 bytes, non-black 0.821);
+  remote-clients, connectionless, pure-clients,
+  download-requests negative pass; network-schedule negative
+  pass (six faults, 15 prediction misses during impairment, 0
+  after drain); snapshot-codec negative pass; qvm-traps table
+  5 pass.
+  qvm-traps cgame transcript --debug --repeat 2 pass
+  (determinism identical sha256 368cd372d47f11a4).
+- Corpus on GCP at 4a8230e, v3 goldens: S1 demo, S2 ffa,
+  S3 ffa-shouse, S4 ctf, S5 lifecycle, S6 netsched, S7 scenes
+  pass; S8 synthvm fails only known virtual-clock subcheck
+  (max delta 18ms < 130ms). No corpus/golden changes.
+
+Next: M6.6/M6 audit. After M6 acceptance, M7.1 flip behind a
+build flag, then stop for Ryan flip verdict. Ready for audit.
