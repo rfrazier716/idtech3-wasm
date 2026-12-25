@@ -93,7 +93,10 @@ pub fn parents_and_child(rng: &mut BotRng, ranks: &[f32]) -> Option<(usize, usiz
         return None;
     }
     // C counts a rank valid unless it is < 0, so NaN counts.
-    let valid = ranks.iter().filter(|&&rank| !(rank < 0.0)).count();
+    let valid = ranks
+        .iter()
+        .filter(|&&rank| rank.partial_cmp(&0.0) != Some(core::cmp::Ordering::Less))
+        .count();
     if valid < 3 {
         return None;
     }

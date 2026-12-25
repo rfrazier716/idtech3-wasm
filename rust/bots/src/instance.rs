@@ -417,10 +417,10 @@ impl BotLibInstance {
             entity.valid = false;
         }
         if self.aas_loaded && !self.aas_initialized {
-            if self.router_state.is_none() {
-                if let Some(aas) = self.aas.as_deref() {
-                    self.router_state = Some(RouterState::new(aas));
-                }
+            if self.router_state.is_none()
+                && let Some(aas) = self.aas.as_deref()
+            {
+                self.router_state = Some(RouterState::new(aas));
             }
             self.aas_initialized = true;
         }
@@ -745,6 +745,7 @@ impl BotLibInstance {
         let numareas = aas.areas.len();
         // (valid, starttime, goaltime) per area.
         let mut midrange: Vec<Option<(i32, i32)>> = vec![None; numareas];
+        #[allow(clippy::needless_range_loop)]
         for i in 1..numareas {
             if ty & ALTROUTEGOAL_ALL == 0 {
                 let contents = aas.settings(i as i32).map_or(0, |s| s.contents);
@@ -821,8 +822,8 @@ impl BotLibInstance {
                 }
             }
             if !cluster.is_empty() {
-                for axis in 0..3 {
-                    mid[axis] /= cluster.len() as f32;
+                for component in mid.iter_mut() {
+                    *component /= cluster.len() as f32;
                 }
             }
             let mut bestareanum = 0;
@@ -1485,7 +1486,7 @@ impl BotLibInstance {
             time: self.time,
         };
         let entities = self.bsp_entities.clone();
-        let mut goal = core::mem::replace(&mut self.goal, GoalAi::new());
+        let mut goal = core::mem::take(&mut self.goal);
         goal.init_level_items(&adapter, &entities, &mut self.libvars);
         self.goal = goal;
         self.router_state = Some(adapter.router.into_state());

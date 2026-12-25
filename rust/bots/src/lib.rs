@@ -25,6 +25,7 @@ pub mod aas;
 pub mod character;
 pub mod chat;
 pub mod config;
+pub mod dispatch;
 pub mod ea;
 pub mod genetic;
 pub mod goal;
