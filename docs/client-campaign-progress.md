@@ -1265,3 +1265,124 @@ file-create failure classification by path heuristic in settle.
 
 Next: independent M7.1b re-audit. Only PASS/PASS WITH PUNCH
 LIST with no flip-blocking defect stops for Ryan flip verdict.
+
+## M7.1c re-audit defect fixes (2026-12-25)
+
+Independent re-audit of M7.1b at 1d431a3 returned FAIL for the
+flip verdict with ten flip-blocking defect clusters. M7.1c fixes
+them in f168663, 97d0752, 4183d96, aa8a778, 708695f:
+
+1. Vid-restart cp: service 93 no longer builds cp text from
+   retained cl.serverId; resume 19 queues cp through domain
+   pure judgment with real server_id, and the mirror carries
+   server_id into cl.serverId. CL_SendPureChecksums shape
+   restored exactly (cl_main.c:1914): cp is always sent and the
+   server judges the report; the client never self-disconnects
+   on its own judgment. An intermediate self-disconnect shape
+   broke S8 demo/live cgame frames (synthetic cgame pak facts
+   judge bad) and was replaced with the C shape.
+2. Systeminfo retained leg: domain emits ordered SystemInfo
+   lifecycle (service 102); shim writes the CS_SYSTEMINFO slot,
+   calls retained CL_SystemInfoChanged (cl_parse.c:343), and
+   captures cl_oldGame for disconnect restore
+   (cl_parse.c:539-543). fs_game/sv_pure/pmove/server-created
+   cvars, cheat state and cl_connectedToPureServer now reach
+   the retained store. Invalid fs_game warning prints once,
+   from the retained leg.
+3. Connect/disconnect completeness: bad-address connect runs
+   full drop-to-menu legs before the Bad server address line;
+   connect_to/timeout use drop-to-menu head/tail in C order
+   (MOTD, clear message, CL_Disconnect); local server kill on
+   every connect (cl_main.c:1748-1752) plus ui_singlePlayerActive
+   and Key_SetCatcher(0) legs; disconnect command is the
+   CL_Disconnect_f shape (cinematic stop, ui_singlePlayerActive,
+   ERR_DISCONNECT with local-server shutdown and flush memory);
+   connect argv is captured before SV_Frame, which tokenizes
+   another command and clobbers Cmd_Argv (probe found usage:
+   connect after the kill leg). Challenge rand order matches C:
+   MOTD challenge first, client challenge only for non-local
+   after resolve.
+4. Browser seed: length-prefixed fields in a growing buffer
+   (no 1 MiB snprintf overflow, no pipe corruption),
+   unresolvable cached entries kept with display identity,
+   re-seed after first seed is a no-op so discovered globals
+   and unsaved favorites survive, mirror change detection
+   includes punkbuster/needpass.
+5. Pending error: a direct Com_Error supersedes and clears
+   any captured pending error, so it cannot fire stale in a
+   later settle or trap.
+6. Trap 62: retained Key_SetCatcher rides as ordered service
+   103 action in defer mode, never a synchronous call under
+   dispatch (Key_ClearStates re-enters CL_KeyEvent). Mirror
+   actions (configstrings, browser, snapshot payload,
+   first-snapshot) ride before step actions, so they cannot
+   execute stale after nested settles and first-snapshot
+   precedes first draw.
+7. Demo: second demo command only when the file is still open
+   and playing (EOF during priming no longer resurrects a
+   file-less demo); truncated demo prints once (domain);
+   explicit .dm_<protocol> extension follows CL_PlayDemo_f
+   (cl_main.c:1099-1133).
+8. Downloads: create-failure classification by domain state
+   (command 26), remaining append/close actions for the failed
+   file are skipped in settle so append cannot recreate it
+   after stopdl; cl_downloadName/Size/Count/Time maintained
+   (service 104); checksum temp path cleared at InitDownloads.
+   HTTP redirect: USE_HTTP is OFF in the Emscripten product
+   build (engine/cmake/platforms/emscripten.cmake:16), so the
+   UDP path is the product C behavior; no HTTP leg is missing
+   in this build.
+9. Silent drops: pure cp always sent (above); send-dest
+   resolve failure prints a warning; unknown/evicted endpoint
+   send prints a developer line; cl_motdString set from the
+   MOTD response via SetCvar.
+10. Rcon: configured rconAddress endpoint is never overwritten
+    by the connected server and is re-resolved on refresh;
+    failed resolve clears it. Endpoint scope now rides the
+    binder endpoint facts, so scope-distinct IPv6 endpoints do
+    not collapse in domain matching.
+
+Evidence on GCP instance-20261221-044228, golden pack be71a6f9,
+corpus v3: flag-on at f168663 then 4183d96 (pure cp shape) then
+708695f (connect argv capture; build, probes, map smoke,
+artifact guardrails rerun at tip). Flag-on wasm 3,122,533 / JS
+228,353 report-only; flag-off at f168663 wasm 2,853,794 / JS
+228,353. Both flags menu/map/timedemo/bot-status smoke pass;
+corpus S1-S7 pass both flags; S8 fails only the known
+virtual-clock stall subcheck (max delta 18ms) both flags, demo
+RNG/sound leg passes flag-on at 4183d96. Checks pass with
+--negative-test at f168663: remote-clients, connectionless,
+pure-clients, download-requests, status-table,
+network-schedule, snapshot-codec, bot-match, assembled-client
+--assets. Artifact guardrails pass. Product probes flag-on at
+708695f pass: vid_restart in map (no cp 0, no pure refusal),
+disconnect command shuts down the local server (Server
+Shutdown (Server disconnected)), bad-address connect while in
+map prints Bad server address after full disconnect legs.
+Screenshots harness/out/m71/shot-{off,on}-{menu,map,bots,
+status,demo}.jpg, 800x600, visually inspected; pair diffs
+(mean abs / fraction >16): menu 0.975/0.0002, map
+1.839/0.0278, bots 0.116/0.0006, status 0.260/0.0014, demo
+byte-identical. Linker map flag-on: 7 idt3_rs_client_*
+entries and 9 idt3_c_client_* services (16 flip crossings,
+owners in seams.toml incl. services 102/103/104); flag-off
+none. Local: cargo test 704 passed, 0 failed, 2 ignored;
+clippy workspace --all-targets -D warnings pass; fmt pass;
+guardrails source pass (326 seams, 97 retired); diff check
+clean. Dedicated mode never starts the Rust client; this VM
+UDP sendto EPERM remains a named limitation, UDP legs run on
+GCP.
+
+Remaining limitations named for re-audit: product flipped
+missing-pak download and browser cache save/load roundtrip
+still not run end-to-end in the product build (domain, checks
+and probes cover the legs; no product server with a pak the
+client lacks was staged); VoIP capture/cleanup no-op (8.3);
+input bindings not transferred (retained Key_* is the 8.1
+adapter); endpoint table capped at 8192 with generation
+invalidation and linear scan; settings refresh cadence
+(command/input/every 30 frames) can read facts up to 30
+frames old on packet/trap legs.
+
+Next: independent M7.1c re-audit. Only PASS/PASS WITH PUNCH
+LIST with no flip-blocking defect stops for Ryan flip verdict.
