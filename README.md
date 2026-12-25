@@ -271,7 +271,7 @@ sudo apt install git curl cmake build-essential xz-utils python3 python3-venv un
 ```bash
 ./tools/setup.sh                     # emsdk 6.0.12 + Rust + venv + Firefox
 source ~/.emsdk/emsdk_env.sh         # setup.sh installs emsdk there
-./tools/build.sh                     # engine -> dist/ (ioquake3.wasm ~2.85MB)
+./tools/build.sh                     # engine -> dist/ (ioquake3.wasm ~2.90MB)
 ./tools/fetch-assets.sh              # OpenArena 0.8.8 -> dist/baseoa/
 python3 tools/make-harness-pack.py   # minimal ~45MB harness pack
 python3 -m http.server -d dist 8000  # open http://localhost:8000/ and pick a game

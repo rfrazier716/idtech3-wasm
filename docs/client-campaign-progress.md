@@ -2068,3 +2068,95 @@ not replicate C's hang; S8 virtual-clock known, threshold
 untouched; the 20-crossing Phase 9/8.1 residue above; cbot
 intent queued once per frame from CL_Frame (profiling only,
 default-off).
+
+## M8.1 full verification, M8.2 docs (2026-12-25)
+
+Verification at fba0e82 (punch tip) plus the [gate] fix
+below; docs at 31e2d3e. Exact commands and outcomes; known
+failure is only S8 virtual-clock, threshold untouched, no
+golden moved. Evidence log: harness/out/m8/evidence-gcp.log
+(GCP checkout ~/idtech3-client-host-check, distribution build
+wasm 2,903,331 / JS 228,064 report-only).
+
+Local:
+- (cd rust && cargo test --locked): 734 passed, 0 failed,
+  2 ignored. cargo test --locked -p idt3-runtime
+  --features cbot: 92 passed, 0 failed, 1 ignored.
+- (cd rust && cargo fmt --check): clean. cargo clippy
+  --locked --all-targets (and -- -D warnings): 0 warnings.
+- python3 tools/check-rust-guardrails.py source: pass
+  (300 seams, 2 feature-gated, 106 retired).
+- (cd binder && cargo check --locked --target
+  wasm32-unknown-unknown), with and without --features cbot:
+  pass both (kind 28 gate compiles both ways).
+- python3 -m unittest discover tools/tests: 128 tests OK,
+  6 skipped.
+- ./tools/sanity.py --baseline 25533c4: clean, all ten
+  checks pass.
+- python3 harness/checks/client-guid/check.py
+  --negative-test: PASS (1500 digests, 0 differences; stub
+  and 5/5 faults caught). Changed-root negative tests: the
+  M8 diff touches binder/C retained/seams, no check root
+  crate; cbot-match and client-guid are the changed-path
+  checks and both ran --negative-test.
+
+GCP (pack/UDP legs, each rc recorded in the evidence log):
+- ./tools/build.sh: rc 0. tools/build-reference-map.sh:
+  rc 0. Guardrails source and artifact: rc 0 both.
+  Linker maps: ten deleted objects 0 in product
+  (net_ip substring hits are the net_ip/net_ip6 cvar globals
+  in net_retained.o), present in reference (cl_main 153,
+  cl_parse 11, cl_input 94, cl_net_chan 2, cl_cgame 17,
+  cl_scrn 22, cl_keys 48, net_chan 24, net_ip 53, msg_rust
+  0 in both); cl_rust 94, cl_retained 265, net_retained 61
+  linked; no cl_cbot in distribution map.
+  CL_SetCGameTime/CL_AdjustTimeDelta 0 in product, 2 in
+  reference; CL_FirstSnapshot 2 in both.
+- Smoke menu, --map aggressor --wait-frames 1200,
+  --timedemo --wait-frames 600, --seeded-playback
+  --seed 1337 --samples 20: rc 0 each.
+- ./tools/corpus.py run --all: S1 demo, S2 ffa,
+  S3 ffa-shouse, S4 ctf, S5 lifecycle, S6 netsched,
+  S7 scenes pass; S8 synthvm FAIL only the known
+  virtual-clock subcheck (max delta 18ms < 130ms). rc 1
+  for that leg alone.
+- Named checks, each --negative-test, rc 0:
+  renderer-scenes, network-schedule, connectionless,
+  pure-clients, download-requests, collision,
+  snapshot-codec, remote-clients (N-client/dedicated-mode),
+  bot-match, assembled-client --assets dist/baseoa
+  (remote/N-client plus assembled client, in-memory and
+  UDP), qvm-traps sweep commands (test_table, ui/cgame/game
+  record --repeat 2, ui --negative-test).
+- qvm-runtime --negative-test initially rc 1: check host
+  failed to link, undefined Com_RaisePendingError (M7.1b
+  added the call to vm_rust.c; the check host had no
+  definition). Defect, not prose: fixed in 9a3e36b [gate]
+  with pending-error stubs copied from common.c semantics
+  (first pending wins, raise clears then Com_Errors); no
+  case/fault/golden change. Rerun on GCP at 9a3e36b:
+  QVM RUNTIME CHECK PASS, rc 0, stub and wrong-trap-arg
+  negative tests caught.
+- Cbot profiling: IDT3_CBOT=1 ./tools/build.sh rc 0
+  (wasm 2,960,400), cbot-match --negative-test rc 0,
+  CBOT MATCH CHECK PASS with fault legs caught.
+
+CI: run 51852716855 success at fba0e82, 51854214933 success
+at 31e2d3e; final-tip run recorded in the PR.
+
+M8.2 docs truth-up (31e2d3e): README (Rust client only
+product client, C source retained reference not built,
+retained owners, seams 300/106, build/run, Next phases),
+architecture (landed disposition, 20-crossing residue,
+retained adapters), coverage (connection/session, client
+downloads, server browser rows naming remote-clients,
+assembled-client, connectionless, download-requests;
+protocol 67/66 divergence on the demo row), campaign-state,
+AGENTS binder paragraph. Canonical screenshots:
+docs/images/rust-client-menu.jpg and rust-client-map.jpg
+(post-deletion menu/map). Full sets stay harness/out/m71,
+m72, m73 for the PR; only the canonical pair is in the repo.
+
+Next: M8.3 final audit and hand-off. PR to main opens from
+client-host-campaign; merge remains Ryan's. Punch carried is
+the list in the M7.3 acceptance entry above.
