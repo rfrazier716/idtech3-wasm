@@ -742,3 +742,77 @@ negative test caught. Player scaffold in
 and request values beside the product. Wiring trap answers
 and deleting cl_cin.c wait for the 7.2 merge collision in
 cl_rust.c to clear.
+
+## E2.2b cinematic player beside the product
+
+Landed 2026-12-25. `rust/runtime/src/cinematics.rs` fills
+the scaffold with no signature changes: 16-slot handle
+table, first-free allocation, non-system name reuse with
+`video/` normalization, system plays always fresh, timing
+at C's hardcoded `elapsed*3/100` due frames (declared
+`roqFPS` is stored in C and never paces playback; the new
+`RoqDecoder::frame_rate` accessor in formats makes the
+fact explicit anyway), catch-up decode in one `run`,
+shader gap pause over 100 ms, hold before loop at clean
+end of stream, decode errors ending or looping without
+the hold leg, silent suppressing audio, shader resample
+to 256x256 with the `CIN_ResampleCinematic` branch math,
+extents and draw info, and request values for upload,
+audio, and alter-game-state. One-frame lookahead makes
+end of stream settle in the `run` that decoded the last
+frame, as C reading the next chunk header does. Formats
+also gained `RoqDecoder::from_owned` (owned bytes behind
+the same API) so a slot can own its decoder beside the
+stream bytes without unsafe code; chunk payloads are
+copied out of the stream before processing, capped at
+64 KiB by the existing chunk size check.
+
+Scaffold defect flagged and fixed: `CinStatus`
+discriminants had Eof and Idle swapped against
+`q_shared.h` (`FMV_IDLE` 0, `FMV_PLAY` 1, `FMV_EOF` 2);
+values now match, pinned by test. Scaffold gaps recorded
+in the module docs: `play` carries no extents or clock,
+so extents default to zero until `set_extents` and time
+starts at first `run`; the system alter-game-state start
+leg queues and drains on first `run` or `stop`; no
+`cl_inGameVideo`/`playonwalls` or client-state input, so
+the wiring slice owns those guards. Deliberate
+divergences, documented in the module: slots decode
+independently where C shares one global decoder state and
+resets on handle switch; a full table answers -1 where C
+raises `ERR_DROP`; bad bytes answer -1 and consume no
+slot; stop before the first frame frees the slot; mono
+audio submits as the duplicated stereo buffer with
+`channels` 2 where C passes 1 to `S_RawSamples`.
+
+Tests: 10 new player tests with synthetic RoQ bytes
+(lifecycle and timing boundaries, loop wrap, hold idle,
+system request order including stop-before-run, silent
+and mono audio shape, shader resample size and gap pause,
+resample branch math at 512x512 and 512x256, handle reuse
+and exhaustion, extents, decode error end/loop, status
+values) plus a formats frame-rate and owned-constructor
+test.
+
+Wiring slice still needs, once the 7.2 `cl_rust.c`
+collision clears: UI and cgame `CIN_*` trap answers over
+this player (play leg reads file bytes through VFS, calls
+`set_extents` with trap arguments, drains queued
+requests), renderer shader callbacks
+(`play_cinematic`/`run_cinematic`/`upload_cinematic`)
+settling upload requests, the `cinematic` console command
+and screen legs (`CL_PlayCinematic_f`, `SCR_*`) including
+hold/loop argument bits and first-frame wait, the
+alter-game-state settlement (menu close, key catcher,
+sound stop, disconnect and `nextmap` on end), the
+`cl_inGameVideo` play-on-walls leg, deletion of
+`cl_cin.c` from the build, the three `idt3_c_ref_cin_*`
+crossings, and shim service codes 14/41/53.
+
+Checks: cargo test idt3-runtime 57 passed plus 10 and 26
+in integration suites (1 ignored), idt3-formats 19 plus 2
+script tests; clippy both crates all-targets clean under
+`-D warnings`; cinematics check with `--negative-test`
+PASS (12 frames exact, faults and negative caught);
+guardrails source ok (300 seams, 106 retired); sanity
+--quick clean.

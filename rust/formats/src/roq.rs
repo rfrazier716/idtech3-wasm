@@ -30,6 +30,7 @@
 //!   player submits is the player slice's call, this module
 //!   returns the decoded buffer as stereo.
 
+use alloc::borrow::Cow;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -135,12 +136,9 @@ fn dpcm_delta(byte: u8) -> i32 {
 /// decode in stream order; motion compensation state lives
 /// here, playback timing lives in the runtime player.
 pub struct RoqDecoder<'a> {
-    bytes: &'a [u8],
+    bytes: Cow<'a, [u8]>,
     cursor: usize,
     /// Frames per second from the signature chunk argument.
-    /// No accessor in the scaffold API; the player slice
-    /// decides how timing facts cross.
-    #[allow(dead_code)]
     fps: u32,
     width: u32,
     height: u32,
@@ -165,6 +163,10 @@ impl<'a> RoqDecoder<'a> {
     /// truncated first chunk; dimension validation happens
     /// when the video info chunk arrives.
     pub fn new(bytes: &'a [u8]) -> Result<Self, RoqError> {
+        Self::with_bytes(Cow::Borrowed(bytes))
+    }
+
+    fn with_bytes(bytes: Cow<'a, [u8]>) -> Result<Self, RoqError> {
         if bytes.len() < 8 {
             return Err(RoqError::Truncated);
         }
@@ -189,6 +191,22 @@ impl<'a> RoqDecoder<'a> {
             pending_pcm: Vec::new(),
             tables: YuvTables::new(),
         })
+    }
+
+    /// Owned-bytes constructor for owners that keep the
+    /// decoder beside the stream (the runtime player slot).
+    /// Same header validation as `new`.
+    pub fn from_owned(bytes: Vec<u8>) -> Result<RoqDecoder<'static>, RoqError> {
+        RoqDecoder::with_bytes(Cow::Owned(bytes))
+    }
+
+    /// Frames per second declared in the signature chunk,
+    /// defaulting to 30 when the stream declares zero
+    /// (`RoQ_init`). Note the C player timing ignores this
+    /// and advances at a hardcoded 30 fps; the accessor
+    /// exists so timing facts cross explicitly.
+    pub fn frame_rate(&self) -> u32 {
+        self.fps
     }
 
     /// Decode the next frame. `Ok(None)` at clean end of
@@ -219,18 +237,21 @@ impl<'a> RoqDecoder<'a> {
             if self.bytes.len() - payload_start < size {
                 return Err(RoqError::Truncated);
             }
-            let payload = &self.bytes[payload_start..payload_start + size];
+            // Copied so chunk processing can take `&mut self`
+            // while reading the payload; payloads are capped
+            // at 64 KiB by the chunk size check above.
+            let payload: Vec<u8> = self.bytes[payload_start..payload_start + size].to_vec();
             // Advance before processing: a malformed payload
             // is one error value, the walk can continue.
             self.cursor = payload_start + size;
 
             match id {
-                ROQ_QUAD_INFO => self.read_quad_info(payload)?,
-                ROQ_CODEBOOK => self.decode_codebook(payload, flags)?,
-                ZA_SOUND_MONO => self.decode_mono(payload, flags),
-                ZA_SOUND_STEREO => self.decode_stereo(payload, flags)?,
+                ROQ_QUAD_INFO => self.read_quad_info(&payload)?,
+                ROQ_CODEBOOK => self.decode_codebook(&payload, flags)?,
+                ZA_SOUND_MONO => self.decode_mono(&payload, flags),
+                ZA_SOUND_STEREO => self.decode_stereo(&payload, flags)?,
                 ROQ_QUAD_VQ => {
-                    let frame = self.decode_vq(payload, flags)?;
+                    let frame = self.decode_vq(&payload, flags)?;
                     return Ok(Some(frame));
                 }
                 // C ignores JPEG quads and hangs; a packet
@@ -631,6 +652,20 @@ mod tests {
             Err(RoqError::BadMagic) | Err(RoqError::Truncated)
         ));
         assert!(matches!(RoqDecoder::new(b""), Err(RoqError::Truncated)));
+    }
+
+    #[test]
+    fn frame_rate_accessor_and_owned_constructor() {
+        // Signature argument is the declared fps (`RoQ_init`
+        // reads cin.file[6..8]); zero defaults to 30.
+        let bytes = chunk(ROQ_SIGNATURE, 15, &[]);
+        assert_eq!(RoqDecoder::new(&bytes).unwrap().frame_rate(), 15);
+        let bytes = chunk(ROQ_SIGNATURE, 0, &[]);
+        assert_eq!(RoqDecoder::from_owned(bytes).unwrap().frame_rate(), 30);
+        assert!(matches!(
+            RoqDecoder::from_owned(vec![0; 8]),
+            Err(RoqError::BadMagic)
+        ));
     }
 
     #[test]
