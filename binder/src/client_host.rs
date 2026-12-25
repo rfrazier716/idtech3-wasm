@@ -486,6 +486,16 @@ fn refresh_settings(host: &mut Host) {
     host.screen_facts.ui_fullscreen = cvar_i(b"ui_fullscreen", 0) != 0;
     host.screen_facts.vid_width = cvar_i(b"vid_width", 640);
     host.screen_facts.vid_height = cvar_i(b"vid_height", 480);
+    host.core.glconfig = {
+        let mut buf = alloc::vec![0u8; 16384];
+        let n = unsafe { idt3_c_client_pak_text(10, buf.as_mut_ptr(), 16384) };
+        if n <= 0 {
+            Vec::new()
+        } else {
+            buf.truncate((n as usize).min(16384));
+            buf
+        }
+    };
     let s = &mut host.core.settings;
     s.rate = cvar_i(b"rate", 25000);
     s.snaps = cvar_i(b"snaps", 20);
@@ -956,10 +966,8 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
         // runs CG_INIT through VM_Call. Domain traps still answer
         // from Rust state; service traps delegate inside dispatch.
         let Some(c) = client(e) else { return 0 };
-        service(80, trap.number, trap.arg(1), b"");
         let step = match c.host.dispatch_external_trap(&trap, &mut guest) {
             Ok((step, effects, requests)) => {
-                service(80, 900 + effects.len() as i32, requests.len() as i32, b"");
                 let mut out = CAnswer::default();
                 c.answer(
                     runtime::client_host::HostStep {
@@ -971,7 +979,6 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
                     },
                     &mut out,
                 );
-                service(80, 901, 0, b"");
                 step
             }
             Err(_) => return 0,

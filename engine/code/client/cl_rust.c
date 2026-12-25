@@ -263,6 +263,12 @@ int idt3_c_client_pak_text(int query, unsigned char *buf, int cap) {
 	case 2: text = FS_ReferencedPakChecksums(); break;
 	case 3: text = FS_ReferencedPakPureChecksums(); break;
 	case 9: text = Cvar_InfoString(CVAR_USERINFO); break;
+	case 10: {
+		int n = (int)sizeof(cls.glconfig);
+		if (n > cap) n = cap;
+		memcpy(buf, &cls.glconfig, n);
+		return n;
+	}
 	default: break;
 	}
 	{
@@ -392,7 +398,6 @@ int idt3_c_client_service(int code, int a, int b,
 		Cvar_Set("cl_autoRecordStamp", buf);
 		break;
 	case 79: break;
-	case 80: Com_Printf("cl_rust trap %d arg1 %d\n", a, b); break;
 	case 77: /* load level: cgame init retained */
 		clc.checksumFeed = a;
 		clc.clientNum = b;
