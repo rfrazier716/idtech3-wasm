@@ -12,6 +12,7 @@ pub mod cinematics;
 pub mod client_host;
 pub mod commands;
 pub mod console;
+pub mod console_ui;
 pub mod cvars;
 pub mod number;
 pub mod output;
