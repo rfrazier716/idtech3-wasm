@@ -1149,7 +1149,7 @@ impl ClientCore {
             self.timedemo.last_frame_ms = now_ms;
             self.timedemo.min_duration = i32::MAX;
             self.timedemo.max_duration = 0;
-            self.timedemo.base_time_ms = self.snap.summary.server_time_ms;
+            // base_time_ms set at first snapshot (cl_cgame.c:1011)
         }
         let duration = now_ms - self.timedemo.last_frame_ms;
         self.timedemo.last_frame_ms = now_ms;
