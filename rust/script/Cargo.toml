@@ -1,0 +1,10 @@
+[package]
+name = "idt3-script"
+version = "0.0.0"
+description = "Preprocessor script tokenizer service (the PC_* host traps)"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "script"

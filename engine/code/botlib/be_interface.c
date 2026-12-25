@@ -51,6 +51,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "be_ai_chat.h"
 #include "be_ai_char.h"
 #include "be_ai_gen.h"
+#include "../qcommon/pc_rust.h" // idtech3-wasm: Rust PC parser wrappers
 
 //library globals in a structure
 botlib_globals_t botlibglobals;
@@ -201,7 +202,11 @@ int Export_BotLibShutdown(void)
 	//free all libvars
 	LibVarDeAllocAll();
 	//remove all global defines from the pre compiler
+#ifdef IDT3_RUST_PC
+	PC_Rust_RemoveAllGlobalDefines();
+#else
 	PC_RemoveAllGlobalDefines();
+#endif
 
 	//dump all allocated memory
 //	DumpMemory();
@@ -214,7 +219,11 @@ int Export_BotLibShutdown(void)
 	botlibsetup = qfalse;
 	botlibglobals.botlibsetup = qfalse;
 	// print any files still open
+#ifdef IDT3_RUST_PC
+	PC_Rust_CheckOpenSourceHandles();
+#else
 	PC_CheckOpenSourceHandles();
+#endif
 	//
 	return BLERR_NOERROR;
 } //end of the function Export_BotLibShutdown
@@ -874,11 +883,20 @@ botlib_export_t *GetBotLibAPI(int apiVersion, botlib_import_t *import) {
 	be_botlib_export.BotLibVarSet = Export_BotLibVarSet;
 	be_botlib_export.BotLibVarGet = Export_BotLibVarGet;
 
+#ifdef IDT3_RUST_PC
+	/* idtech3-wasm: PC parser served by rust/script (pc_rust.c). */
+	be_botlib_export.PC_AddGlobalDefine = PC_Rust_AddGlobalDefine;
+	be_botlib_export.PC_LoadSourceHandle = PC_Rust_LoadSourceHandle;
+	be_botlib_export.PC_FreeSourceHandle = PC_Rust_FreeSourceHandle;
+	be_botlib_export.PC_ReadTokenHandle = PC_Rust_ReadTokenHandle;
+	be_botlib_export.PC_SourceFileAndLine = PC_Rust_SourceFileAndLine;
+#else
 	be_botlib_export.PC_AddGlobalDefine = PC_AddGlobalDefine;
 	be_botlib_export.PC_LoadSourceHandle = PC_LoadSourceHandle;
 	be_botlib_export.PC_FreeSourceHandle = PC_FreeSourceHandle;
 	be_botlib_export.PC_ReadTokenHandle = PC_ReadTokenHandle;
 	be_botlib_export.PC_SourceFileAndLine = PC_SourceFileAndLine;
+#endif
 
 	be_botlib_export.BotLibStartFrame = Export_BotLibStartFrame;
 	be_botlib_export.BotLibLoadMap = Export_BotLibLoadMap;

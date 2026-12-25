@@ -1,0 +1,382 @@
+<!doctype html><meta charset="utf-8"><title>match viewer — perfetto-style mockup</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#14161a;color:#dde3ea;font-size:13px}
+header{display:flex;gap:10px;align-items:center;padding:8px 14px;background:#1c1f26;border-bottom:1px solid #333a45;flex-wrap:wrap}
+header h1{font-size:15px;margin:0}
+select,button,input,textarea{background:#262b34;color:#dde3ea;border:1px solid #454e5c;border-radius:4px;padding:4px 8px}
+button{cursor:pointer}button.on{background:#2f5d8a}
+#grid{display:grid;grid-template-columns:1.25fr 1fr;gap:10px;padding:10px}
+.panel{background:#1c1f26;border:1px solid #333a45;border-radius:6px;padding:8px 10px}
+.panel h2{font-size:13px;margin:0 0 6px;color:#cfe0f2}
+canvas{width:100%;background:#101820;border:1px solid #333a45;border-radius:4px}
+#transport{display:flex;gap:8px;align-items:center;margin:0 10px}
+#scrub{flex:1}
+table{border-collapse:collapse;width:100%;font-size:12px}
+td,th{padding:2px 6px;border-bottom:1px solid #2b3038;text-align:right}
+td:first-child,th:first-child{text-align:left}
+.tabs button{margin-right:4px}
+.note{color:#8b98a9;font-size:11.5px}
+#events{max-height:340px;overflow:auto;font-size:12px}
+#evhead{display:flex;gap:10px;align-items:center;padding:4px 2px 8px;flex-wrap:wrap}
+#evhead .count{font-weight:700;color:#cfe0f2}
+#evtable{font-size:12px}
+#evtable th{position:sticky;top:0;background:#232833;text-align:left;z-index:1}
+#evtable td{text-align:left;vertical-align:top}
+#evtable td.num,#evtable th.num{text-align:right}
+#evtable tr:hover td{background:#262b34}
+#evtable .ticklink{color:#79c0ff;cursor:pointer;text-decoration:underline;white-space:nowrap}
+#evtable .payload{color:#8b98a9;font-family:ui-monospace,monospace;font-size:11px;word-break:break-all}
+.evtag{display:inline-block;padding:0 7px;border-radius:8px;border:1px solid;font-weight:700;font-size:11px;white-space:nowrap}
+tr.evrow-frag td:first-child{border-left:3px solid #7ee787}
+tr.evrow-death td:first-child,tr.evrow-score_down td:first-child{border-left:3px solid #f0883e}
+tr.evrow-spawn td:first-child,tr.evrow-respawn td:first-child{border-left:3px solid #79c0ff}
+tr.evrow-stall td:first-child{border-left:3px solid #f2cc60}
+tr.evrow-weapon_swap td:first-child{border-left:3px solid #55606e}
+.tag{font-weight:700}.frag{color:#7ee787}.death{color:#f0883e}.respawn,.spawn{color:#79c0ff}
+.weapon_swap{color:#9fb0c3}.stall{color:#f2cc60}.score_down{color:#ff7b72}
+#sqlbox{width:100%;height:74px;font-family:ui-monospace,monospace;font-size:12px;box-sizing:border-box}
+#sqlout{max-height:240px;overflow:auto;margin-top:6px}
+.runrow{display:block;padding:2px 0}
+#summary{max-height:492px;overflow:auto;margin-top:6px}
+#summary table{font-size:11.5px}
+#summary td,#summary th{padding:1.5px 5px;white-space:nowrap}
+#summary tr.matchhead td{background:#232833;color:#cfe0f2;font-weight:700;text-align:left}
+#summary tr.alt td{background:rgba(255,255,255,.025)}
+</style>
+<header>
+<h1>match viewer</h1><span class="note">perfetto-style: matches are traces, bots are tracks, panels are SQL slices</span>
+<label>load directory <input type="file" id="loaddir" webkitdirectory directory multiple></label>
+<label>or record file <input type="file" id="loadfile" accept=".jsonl"></label>
+<label>or path <input id="loadpath" size="36" placeholder="harness/out/match-runner/<sweep>"></label>
+<button id="loadbtn">load</button><button id="browsebtn">browse…</button>
+<span id="cwdnote" class="note"></span>
+<span id="loadmsg" class="note"></span>
+<div id="browser" style="display:none;flex-basis:100%"></div>
+</header>
+<div id="grid">
+<div class="panel"><h2>map — <span id="mapname"></span>
+<select id="mapfilter"><option value="all">positions+markers</option><option value="markers">markers only (frag/spawn/stall)</option><option value="positions">positions only</option></select>
+<select id="zband"><option value="all">all floors</option><option value="low">lower z</option><option value="mid">mid z</option><option value="high">upper z</option></select>
+<span class="note" id="mapnote"></span></h2>
+<canvas id="map" width="760" height="520"></canvas></div>
+<div class="panel"><div class="tabs">
+<button id="tabSummary" class="on">Summary</button><button id="tabRuns">Runs</button>
+<span class="note" id="sumnote"></span>
+<div style="margin-top:6px"><button id="sumMatch" class="on">by match</button>
+<button id="sumPooled">pooled (same roster only)</button></div></div>
+<div id="summary"></div><div id="runs" style="display:none"></div></div>
+</div>
+<div id="transport">
+<button id="play">play</button><button id="back">-1s</button><button id="fwd">+1s</button>
+<input type="range" id="scrub" min="1" value="600">
+<span id="pos"></span><button id="clearregion">clear region</button>
+<span class="note">drag on timeline below to select a region; all panels slice to it</span>
+</div>
+<div style="padding:6px 10px"><canvas id="timeline" width="1400" height="54"></canvas></div>
+<div class="panel" style="margin:0 10px 10px"><div class="tabs">
+<button id="tabLanes" class="on">Timeline</button><button id="tabEvents">Events</button><button id="tabSql">SQL</button>
+</div>
+<div id="lanes"></div>
+<div id="evpane" style="display:none">
+<div id="evhead"><span class="count" id="evcount">Events</span>
+<label>type <select id="evtype"><option value="">all types</option></select></label>
+<input id="evsearch" placeholder="search type / bot / payload" size="34">
+<span class="note">click tick to jump playhead; slice = enabled runs + region/playhead</span></div>
+<div id="events"></div></div>
+<div id="sqlpane" style="display:none">
+<div id="examples"></div>
+<textarea id="sqlbox"></textarea>
+<button id="runsql">run query</button> <span class="note">read-only SELECT over runs/tracks/frames/events; same API agents use via curl</span>
+<div id="sqlout"></div></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const COLORS=["#ff7b72","#7ee787","#79c0ff","#f2cc60","#d2a8ff","#ffa657","#56d4dd","#f778ba"];
+const WEAPONS=["none","gauntlet","machinegun","shotgun","grenade","rocket","lightning","railgun","plasma","bfg","grapple"];
+let runs=[],run=null,tick=600,region=null,playing=false,geom=null,markers=[],positions=[],trackData=null,sumMode="match";
+const params=new URLSearchParams(location.search);
+async function api(path,opts){const r=await fetch(path,opts);const j=await r.json();if(j.error)throw new Error(j.error);return j}
+function table(cols,rows){return "<table><tr>"+cols.map(c=>`<th>${c}</th>`).join("")+"</tr>"+
+ rows.map(r=>"<tr>"+r.map(v=>`<td>${v}</td>`).join("")+"</tr>").join("")+"</table>"}
+async function refreshRuns(){
+ const j=await api("/api/runs");const ci={};j.columns.forEach((c,i)=>ci[c]=i);
+ runs=j.rows.map(r=>({id:r[ci.run_id],map:r[ci.map],seed:r[ci.seed],ticks:r[ci.ticks],
+   enabled:!!r[ci.enabled],label:r[ci.label],events:r[ci.events]}));
+ if(!run||!runs.find(r=>r.id===run.id))run=runs.find(r=>r.enabled)||runs[0];
+ $("runs").innerHTML=runs.map(r=>`<label class="runrow"><input type="checkbox" data-run="${r.id}" ${r.enabled?"checked":""}>
+  <b>${r.label}</b> · ${r.map} · seed ${r.seed} · ${r.ticks} ticks · ${r.events} events
+  <button data-focus="${r.id}">focus</button></label>`).join("")+
+  `<p class="note">Disabled runs stay loaded/cached, they leave every slice. Summary breaks down by match with roster field context; pooling only within identical map + roster composition, never bot name.</p>`;
+ document.querySelectorAll("[data-run]").forEach(c=>c.onchange=async()=>{
+   await api(`/api/runs/${c.dataset.run}/enabled`,{method:"POST",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({enabled:c.checked})});refreshAll()});
+ document.querySelectorAll("[data-focus]").forEach(b=>b.onclick=()=>{
+   run=runs.find(r=>r.id===b.dataset.focus);refreshAll()});
+ if(run){$("scrub").max=run.ticks;$("mapname").textContent=`${run.map} · seed ${run.seed}`;
+   if(!geom)geom=await api("/api/map/"+run.map);
+   trackData=await api("/api/tracks?run="+run.id);}
+}
+function fieldLabel(field){const c={};field.split(",").forEach(d=>c[d]=(c[d]||0)+1);
+ return Object.keys(c).sort().map(d=>`${d}×${c[d]}`).join(" ")}
+function renderSummary(s){const ci={};s.columns.forEach((c,i)=>ci[c]=i);
+ const cols=["backend","difficulty","bots","opp_mean","frags","deaths","weapon_swaps","stalls","stall_s","powerups","fires","hits","pickups","flag_pickups","captures"]
+   .filter(c=>c in ci);
+ let h="<table><tr>"+cols.map(c=>`<th>${c==="opp_mean"?"opp mean":c.replace("_"," ")}</th>`).join("")+"</tr>";
+ let lastKey=null,alt=false;
+ s.rows.forEach(r=>{
+  const key=sumMode==="match"?r[ci.match]:r[ci.map]+"|"+r[ci.field];
+  if(key!==lastKey){lastKey=key;alt=!alt;
+   const head=sumMode==="match"
+     ?`${r[ci.match]} · seed ${r[ci.seed]} · ${r[ci.map]} · field ${fieldLabel(r[ci.field])}`
+     :`${r[ci.map]} · field ${fieldLabel(r[ci.field])} · ${r[ci.matches]} matches pooled`;
+   h+=`<tr class="matchhead"><td colspan="${cols.length}">${head}</td></tr>`}
+  h+=`<tr class="${alt?"alt":""}">`+cols.map(c=>`<td>${r[ci[c]]}</td>`).join("")+"</tr>"});
+ return h+"</table>"}
+function renderEvents(e){
+ const sel=$("evtype"),cur=sel.value;
+ sel.innerHTML='<option value="">all types</option>'+
+  e.types.map(t=>`<option value="${t[0]}">${t[0]} (${t[1]})</option>`).join("");
+ sel.value=cur;
+ $("evcount").textContent=`Events — ${e.total} messages`+
+  (e.rows.length<e.total?` (showing ${e.rows.length})`:"");
+ const cols=["tick / time","run","seat","bot","type","backend","difficulty","payload"];
+ let h='<table id="evtable"><tr>'+cols.map((c,i)=>
+   `<th class="${i===0||i===2||i===6?"num":""}">${c}</th>`).join("")+"</tr>";
+ h+=e.rows.map(r=>{const[tickv,label,seed,seat,bot,type,backend,diff,payload]=r;
+  return `<tr class="evrow-${type}"><td class="num"><span class="ticklink" data-tick="${tickv}">${tickv} · ${(tickv/20).toFixed(1)}s</span></td>`+
+   `<td>${label} · seed ${seed}</td><td class="num">${seat}</td><td>${bot}</td>`+
+   `<td><span class="evtag ${type}">${type}</span></td><td>${backend}</td>`+
+   `<td class="num">${diff}</td><td class="payload">${payload}</td></tr>`}).join("");
+ $("events").innerHTML=h+"</table>";
+ document.querySelectorAll(".ticklink").forEach(el=>el.onclick=()=>{
+   tick=+el.dataset.tick;$("scrub").value=tick;refreshPanels()});
+}
+function slice(){return region?region:[0,tick]}
+async function refreshPanels(){
+ if(!run)return;
+ const[t0,t1]=slice();
+ $("pos").textContent=`tick ${tick}/${run.ticks} · ${(tick/20).toFixed(1)}s`+
+   (region?` · region ${region[0]}–${region[1]}`:" · cumulative to playhead");
+ $("sumnote").textContent=region?`region ${region[0]}–${region[1]} ticks`:`cumulative to tick ${tick}`;
+ const s=await api(`/api/summary?t0=${t0}&t1=${t1}&mode=${sumMode}`);
+ $("summary").innerHTML=renderSummary(s)+
+  (sumMode==="match"
+   ?`<p class="note">By match: a difficulty-2 bot vs all 5s is a different measurement than vs other 2s, so each match carries its field (roster difficulty composition) and mean opponent difficulty. Powerup/fire/hit/pickup/flag columns populate from record schema 2; schema-1 runs read zero there.</p>`
+   :`<p class="note">Pooled only within identical map + roster composition; never pooled across maps or fields. Powerup/fire/hit/pickup/flag columns populate from record schema 2; schema-1 runs read zero there.</p>`);
+ const m=await api(`/api/markers?t0=${t0}&t1=${t1}`);markers=m.rows;
+ const p=await api(`/api/positions?run=${run.id}&tick=${tick}`);positions=p.rows;
+ $("mapnote").textContent=`${markers.length} markers in slice`;
+ drawMap();drawTimeline();drawLanes();
+ const search=$("evsearch").value;
+ const e=await api(`/api/events?t0=${t0}&t1=${t1}&search=${encodeURIComponent(search)}&type=${encodeURIComponent($("evtype").value)}`);
+ renderEvents(e);
+}
+function projector(cv){const[loX,loY,hiX,hiY]=geom.bounds;
+ const s=Math.min(cv.width/(hiX-loX),cv.height/(hiY-loY));
+ const ox=(cv.width-(hiX-loX)*s)/2,oy=(cv.height-(hiY-loY)*s)/2;
+ return p=>[ox+(p[0]-loX)*s,cv.height-oy-(p[1]-loY)*s,s]}
+function zcolor(z){const t=Math.max(0,Math.min(1,(z-geom.zlo)/Math.max(1,geom.zhi-geom.zlo)));
+ return t<.5?`rgb(${24+44*t},${68+84*t},${72+36*t})`:`rgb(${46+208*(t-.5)},${110-20*(t-.5)},${70-52*(t-.5)})`}
+function drawMap(){if(!geom)return;const cv=$("map"),ctx=cv.getContext("2d"),P=projector(cv);
+ ctx.clearRect(0,0,cv.width,cv.height);
+ const zb=$("zband").value, zspan=geom.zhi-geom.zlo,
+  zlo=zb==="mid"?geom.zlo+zspan/3:zb==="high"?geom.zlo+2*zspan/3:-1e9,
+  zhi=zb==="low"?geom.zlo+zspan/3:zb==="mid"?geom.zlo+2*zspan/3:1e9;
+ geom.floors.filter(f=>f[0]>=zlo&&f[0]<zhi).forEach(f=>{ctx.fillStyle=zcolor(f[0]);ctx.beginPath();
+   for(let i=0;i<3;i++){const[x,y]=P([f[1+i*2],f[2+i*2]]);i?ctx.lineTo(x,y):ctx.moveTo(x,y)}
+   ctx.closePath();ctx.fill()});
+ ctx.strokeStyle="rgba(200,215,230,.16)";
+ geom.walls.filter(f=>f[0]>=zlo-64&&f[0]<zhi+64).forEach(f=>{ctx.beginPath();
+   for(let i=0;i<3;i++){const[x,y]=P([f[1+i*2],f[2+i*2]]);i?ctx.lineTo(x,y):ctx.moveTo(x,y)}
+   ctx.closePath();ctx.stroke()});
+ const mode=$("mapfilter").value;
+ if(mode!=="positions"){const cols={frag:"#7ee787",spawn:"#79c0ff",respawn:"#79c0ff",stall:"#f2cc60",death:"#f0883e"};
+  markers.forEach(m=>{const[x,y]=P([m[1],m[2]]);ctx.fillStyle=cols[m[0]]||"#fff";
+   ctx.globalAlpha=m[0]==="stall"?.55:.9;ctx.beginPath();
+   ctx.arc(x,y,m[0]==="frag"?4:3,0,7);ctx.fill()});ctx.globalAlpha=1}
+ if(mode!=="markers")positions.forEach(p=>{const[seat,name,backend,diff,x,y,z,yaw,hp,armor,weap,score]=p;
+  const[px,py]=P([x,y]),c=COLORS[seat%8],ang=-yaw*Math.PI/180;
+  ctx.fillStyle=c;ctx.beginPath();
+  ctx.moveTo(px+Math.cos(ang)*13,py+Math.sin(ang)*13);
+  ctx.lineTo(px+Math.cos(ang+2.6)*9,py+Math.sin(ang+2.6)*9);
+  ctx.lineTo(px+Math.cos(ang-2.6)*9,py+Math.sin(ang-2.6)*9);ctx.closePath();ctx.fill();
+  ctx.fillStyle="#e6edf3";ctx.font="bold 11px system-ui";
+  ctx.fillText(`${seat} ${name}`,px+11,py-5);
+  ctx.font="10px system-ui";ctx.fillStyle="#b7c4d4";
+  ctx.fillText(`hp ${hp} ${WEAPONS[weap]} score ${score}`,px+11,py+7)});
+}
+function drawTimeline(){if(!run||!trackData)return;const cv=$("timeline"),ctx=cv.getContext("2d");
+ ctx.clearRect(0,0,cv.width,cv.height);
+ ctx.fillStyle="#262b34";ctx.fillRect(0,22,cv.width,10);
+ if(region){ctx.fillStyle="rgba(47,93,138,.65)";
+   ctx.fillRect(region[0]/run.ticks*cv.width,4,(region[1]-region[0])/run.ticks*cv.width,46)}
+ const cols={frag:"#7ee787",death:"#f0883e",respawn:"#79c0ff",spawn:"#79c0ff",weapon_swap:"#55606e",stall:"#f2cc60",score_down:"#ff7b72"};
+ trackData.events.forEach(e=>{ctx.fillStyle=cols[e[2]]||"#fff";
+   ctx.fillRect(e[1]/run.ticks*cv.width,e[2]==="weapon_swap"?24:6,2,e[2]==="weapon_swap"?6:42)});
+ ctx.fillStyle="#fff";ctx.fillRect(tick/run.ticks*cv.width,0,2,54);
+ ctx.fillStyle="#9fb0c3";ctx.font="11px system-ui";
+ ctx.fillText(`0`,4,52);ctx.fillText(`${run.ticks} ticks · ${(run.ticks/20)}s`,cv.width-110,52)}
+function drawLanes(){if(!trackData)return;const[t0,t1]=slice();
+ const evBySeat={};trackData.events.forEach(e=>{(evBySeat[e[0]]=evBySeat[e[0]]||[]).push(e)});
+ const hpBySeat={};trackData.hp.forEach(h=>{(hpBySeat[h[0]]=hpBySeat[h[0]]||[]).push(h)});
+ $("lanes").innerHTML=trackData.tracks.map(t=>`<div style="display:flex;gap:8px;align-items:center">
+   <div style="width:170px"><span style="color:${COLORS[t[0]%8]}">●</span> ${t[0]} ${t[1]}
+   <span class="note">${t[2]} skill ${t[3]}</span></div>
+   <canvas class="lane" data-seat="${t[0]}" width="1100" height="34" style="flex:1"></canvas></div>`).join("");
+ document.querySelectorAll(".lane").forEach(cv=>{const seat=+cv.dataset.seat,ctx=cv.getContext("2d");
+  const X=tk=>(tk-t0)/Math.max(1,t1-t0)*cv.width;
+  ctx.strokeStyle="#3a4353";ctx.beginPath();
+  (hpBySeat[seat]||[]).forEach((h,i)=>{const x=X(h[1]),y=30-Math.max(0,Math.min(140,h[2]))/140*26;
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();
+  const cols={frag:"#7ee787",death:"#f0883e",respawn:"#79c0ff",spawn:"#79c0ff",weapon_swap:"#8b98a9",stall:"#f2cc60",score_down:"#ff7b72"};
+  (evBySeat[seat]||[]).forEach(e=>{if(e[1]<t0||e[1]>t1)return;ctx.fillStyle=cols[e[2]]||"#fff";
+    ctx.fillRect(X(e[1]),e[2]==="weapon_swap"?14:3,2,e[2]==="weapon_swap"?8:28)});
+  if(!region){ctx.fillStyle="#fff";ctx.fillRect(X(tick),0,1.5,34)}})}
+async function refreshAll(){await refreshRuns();await refreshPanels()}
+function showTab(which){["Lanes","Events","Sql"].forEach(t=>{
+  $("tab"+t).className=t===which?"on":""});
+ $("lanes").style.display=which==="Lanes"?"":"none";
+ $("evpane").style.display=which==="Events"?"":"none";
+ $("sqlpane").style.display=which==="Sql"?"":"none"}
+$("tabLanes").onclick=()=>showTab("Lanes");
+$("tabEvents").onclick=()=>showTab("Events");
+$("tabSql").onclick=()=>showTab("Sql");
+$("tabSummary").onclick=()=>{$("tabSummary").className="on";$("tabRuns").className="";
+ $("summary").style.display="";$("runs").style.display="none"};
+$("tabRuns").onclick=()=>{$("tabRuns").className="on";$("tabSummary").className="";
+ $("summary").style.display="none";$("runs").style.display=""};
+function setSumMode(m){sumMode=m;$("sumMatch").className=m==="match"?"on":"";
+ $("sumPooled").className=m==="pooled"?"on":"";refreshPanels()}
+$("sumMatch").onclick=()=>setSumMode("match");
+$("sumPooled").onclick=()=>setSumMode("pooled");
+$("scrub").oninput=e=>{tick=+e.target.value;refreshPanels()};
+$("back").onclick=()=>{tick=Math.max(1,tick-20);$("scrub").value=tick;refreshPanels()};
+$("fwd").onclick=()=>{tick=Math.min(run.ticks,tick+20);$("scrub").value=tick;refreshPanels()};
+$("play").onclick=()=>{playing=!playing;$("play").textContent=playing?"pause":"play"};
+setInterval(()=>{if(playing&&run){tick=tick>=run.ticks?1:tick+1;$("scrub").value=tick;refreshPanels()}},60);
+$("clearregion").onclick=()=>{region=null;refreshPanels()};
+$("mapfilter").onchange=drawMap;$("zband").onchange=drawMap;
+$("evsearch").oninput=()=>refreshPanels();
+$("evtype").onchange=()=>refreshPanels();
+let dragStart=null;
+$("timeline").onmousedown=e=>{const r=e.target.getBoundingClientRect();
+ dragStart=Math.round((e.clientX-r.left)/r.width*run.ticks)};
+$("timeline").onmouseup=e=>{const r=e.target.getBoundingClientRect();
+ const end=Math.round((e.clientX-r.left)/r.width*run.ticks);
+ if(dragStart!==null&&Math.abs(end-dragStart)>10){region=[Math.min(dragStart,end),Math.max(dragStart,end)];
+   tick=region[1];$("scrub").value=tick}
+ else{tick=Math.max(1,end);$("scrub").value=tick}
+ dragStart=null;refreshPanels()};
+$("loadbtn").onclick=async()=>{try{const j=await api("/api/load",{method:"POST",
+ headers:{"Content-Type":"application/json"},body:JSON.stringify({path:$("loadpath").value})});
+ $("loadmsg").textContent=`loaded ${j.loaded.length}, already present ${j.already_present.length}`+((j.warnings||[]).length?" WARNING: "+j.warnings.join("; "):"");
+ run=null;geom=null;refreshAll()}catch(e){$("loadmsg").textContent="error: "+e.message}};
+$("loadfile").onchange=async e=>{const f=e.target.files[0];if(!f)return;
+ const j=await api("/api/load",{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({text:await f.text(),label:f.name})});
+ $("loadmsg").textContent=`loaded ${j.loaded.length}, already present ${j.already_present.length}`;
+ run=null;refreshAll()};
+$("loaddir").onchange=async e=>{
+ const picked=[...e.target.files];
+ const records=picked.filter(f=>f.name==="record.jsonl");
+ if(!records.length){$("loadmsg").textContent=
+   "error: no record.jsonl in picked directory";return}
+ $("loadmsg").textContent=`uploading ${records.length} records…`;
+ try{
+  const files=await Promise.all(records.map(async f=>(
+   {path:f.webkitRelativePath||f.name,text:await f.text()})));
+  const j=await api("/api/load",{method:"POST",
+   headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({files})});
+  $("loadmsg").textContent=
+   `loaded ${j.loaded.length}, already present ${j.already_present.length}`+
+   ((j.warnings||[]).length?" WARNING: "+j.warnings.join("; "):"");
+  run=null;geom=null;refreshAll();
+ }catch(err){$("loadmsg").textContent="error: "+err.message}
+ e.target.value=""};
+async function showBrowse(path){
+ const j=await api("/api/browse?path="+encodeURIComponent(path||"."));
+ const rows=j.entries.filter(en=>en.dir).map(en=>
+  `<div><a href="#" data-browse="${en.path}">${en.name}/</a>`+
+  (en.records?` <span class="note">${en.records} record(s)</span>`:"")+
+  ` <button data-loadpath="${en.path}">load</button></div>`).join("");
+ $("browser").innerHTML=
+  `<div class="note">server cwd ${j.cwd} · browsing ${j.path}`+
+  (j.parent!==null?` · <a href="#" data-browse="${j.parent}">..</a>`:"")+
+  (j.records_here?` · <button data-loadpath="${j.path}">load this directory (${j.records_here} records)</button>`:"")+
+  `</div>`+(rows||'<div class="note">no subdirectories</div>');
+ $("browser").style.display="";
+ document.querySelectorAll("[data-browse]").forEach(a=>a.onclick=ev=>{
+   ev.preventDefault();showBrowse(a.dataset.browse)});
+ document.querySelectorAll("[data-loadpath]").forEach(b=>b.onclick=()=>{
+   $("loadpath").value=b.dataset.loadpath;$("loadbtn").click()});}
+$("browsebtn").onclick=()=>{const b=$("browser");
+ if(b.style.display==="none")showBrowse(".").catch(e=>{
+   $("loadmsg").textContent="error: "+e.message});
+ else b.style.display="none"};
+api("/api/info").then(j=>{$("cwdnote").textContent=
+ `relative paths resolve against server cwd: ${j.cwd}`}).catch(()=>{});
+const EXAMPLES={
+ "summary by match (field = roster composition)":
+ `SELECT r.label "match", r.seed, r.map,
+  (SELECT group_concat(difficulty, ',') FROM
+     (SELECT difficulty FROM tracks t2
+      WHERE t2.run_id=r.run_id ORDER BY difficulty)) field,
+  e.backend, e.difficulty, count(DISTINCT e.seat) bots,
+  sum(e.type='frag') frags, sum(e.type='death') deaths,
+  sum(e.type='weapon_swap') weapon_swaps, sum(e.type='stall') stalls
+FROM events e JOIN runs r ON r.run_id=e.run_id
+WHERE r.enabled=1
+GROUP BY r.run_id, e.backend, e.difficulty
+ORDER BY r.seed, e.backend, e.difficulty`,
+ "frag share by backend/difficulty/map":
+ `SELECT r.map, e.backend, e.difficulty, count(*) frags,
+  round(100.0*count(*)/sum(count(*)) OVER (PARTITION BY r.map),1) frag_share_pct
+FROM events e JOIN runs r ON r.run_id=e.run_id
+WHERE r.enabled=1 AND e.type='frag'
+GROUP BY r.map, e.backend, e.difficulty ORDER BY r.map, frags DESC`,
+ "stall clusters (wall-stall hotspots)":
+ `SELECT round(json_extract(payload,'$.x')/128)*128 cell_x,
+  round(json_extract(payload,'$.y')/128)*128 cell_y,
+  count(*) stalls, sum(json_extract(payload,'$.duration_ticks'))/20.0 stall_s,
+  count(DISTINCT run_id) runs, count(DISTINCT seat) seats
+FROM events WHERE type='stall' GROUP BY cell_x, cell_y
+ORDER BY stall_s DESC LIMIT 12`,
+ "time to first frag by difficulty":
+ `SELECT difficulty, count(*) tracks,
+  round(avg(first_tick)/20.0,1) avg_first_frag_s,
+  round(min(first_tick)/20.0,1) min_s, round(max(first_tick)/20.0,1) max_s
+FROM (SELECT run_id, seat, difficulty, min(tick) first_tick
+      FROM events WHERE type='frag' GROUP BY run_id, seat)
+GROUP BY difficulty ORDER BY difficulty`,
+ "aggregate by bot_id (cross-match bot identity)":
+ `SELECT e.bot_id, t.name, r.map, e.backend, e.difficulty,
+  count(DISTINCT e.run_id) matches,
+  sum(e.type='frag') frags, sum(e.type='death') deaths,
+  sum(e.type='stall') stalls
+FROM events e JOIN runs r ON r.run_id=e.run_id
+JOIN tracks t ON t.run_id=e.run_id AND t.seat=e.seat
+WHERE r.enabled=1
+GROUP BY e.bot_id, e.backend, e.difficulty
+ORDER BY frags DESC`,
+ "weapon swap counts":
+ `SELECT backend, difficulty, json_extract(payload,'$.to') weapon, count(*) swaps
+FROM events WHERE type='weapon_swap'
+GROUP BY backend, difficulty, weapon ORDER BY swaps DESC LIMIT 15`};
+$("examples").innerHTML=Object.keys(EXAMPLES).map(k=>`<button data-ex="${k}">${k}</button>`).join(" ");
+document.querySelectorAll("[data-ex]").forEach(b=>b.onclick=()=>{
+ $("sqlbox").value=EXAMPLES[b.dataset.ex];$("runsql").click()});
+$("runsql").onclick=async()=>{try{const j=await api("/api/query",{method:"POST",
+ headers:{"Content-Type":"application/json"},body:JSON.stringify({sql:$("sqlbox").value})});
+ $("sqlout").innerHTML=table(j.columns,j.rows)+(j.truncated?'<p class="note">truncated</p>':"")}
+ catch(e){$("sqlout").innerHTML='<p class="note">error: '+e.message+"</p>"}};
+$("sqlbox").value=EXAMPLES["frag share by backend/difficulty/map"];
+if(params.get("summode")==="pooled"){sumMode="pooled";$("sumMatch").className="";$("sumPooled").className="on"}
+if(params.has("tick")){tick=+params.get("tick");$("scrub").value=tick}
+if(params.has("region")){const[a,b]=params.get("region").split("-").map(Number);region=[a,b];tick=b;$("scrub").value=tick}
+refreshAll().then(()=>{if(params.get("tab")==="runs")$("tabRuns").click();
+ if(params.get("tab")==="sql"){showTab("Sql");$("runsql").click()}
+ if(params.get("tab")==="events")showTab("Events");
+ if(params.has("evtype")){$("evtype").value=params.get("evtype");refreshPanels()}
+ if(params.get("mapfilter")){$("mapfilter").value=params.get("mapfilter");drawMap()}});
+</script>

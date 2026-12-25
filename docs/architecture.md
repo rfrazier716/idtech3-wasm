@@ -116,7 +116,9 @@ dry-run after slice 1b and at campaign end proves it.
 ## Server host
 
 Current crossing disposition is the landed M7.3 ledger in
-`binder/seams.toml` (300 seams, 106 retired), recorded in
+`binder/seams.toml` (311 seams after the botlib/PC interlace:
+300 at M7.3 plus 11 rust-pc feature seams from main, 106 retired),
+recorded in
 `docs/client-campaign-progress.md`. Where the M3-era `removed_by`
 statements below say 7.2 for every server-host entry, service, or
 observer, the landed disposition supersedes them: the four server
@@ -296,6 +298,10 @@ differently; neither is a plain `Engine` method.
 
 ### Botlib
 
+The engine/game boundary for bots — what is clean engine work, what
+is game policy, and where game concepts cross into engine space — is
+inventoried in [botlib-architecture.md](botlib-architecture.md).
+
 Botlib stays C (`removed_by = "8.2 Bots"` for everything in this
 subsection). The game trap range for bots goes through one adapter
 seam, `idt3_c_bot_trap(n, args, guest_base, mask)`, implemented in
@@ -439,7 +445,8 @@ in `net_retained.c` remain the Phase 9 platform dispatch under them.
 acceptance; `docs/client-campaign-progress.md` carries the landed
 deletion set, retained-service owners, and crossing arithmetic
 (328 seams before, 300 after, 106 retired; deletions and retags
-reported separately).
+reported separately; 311 after merging main's 11 rust-pc feature
+seams at M8.3 hand-off).
 
 ### Ownership
 

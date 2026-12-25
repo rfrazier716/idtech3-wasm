@@ -269,7 +269,7 @@ impl Engine for BotEngine {
         self.open.insert(raw, (name.to_vec(), 0));
         Some((FileHandle::new(raw), len))
     }
-    fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> usize {
+    fn fs_read(&mut self, file: FileHandle, buffer: &mut [u8]) -> i32 {
         let Some((name, pos)) = self.open.get_mut(&file.raw()) else {
             return 0;
         };
@@ -277,7 +277,7 @@ impl Engine for BotEngine {
         let n = buffer.len().min(data.len().saturating_sub(*pos));
         buffer[..n].copy_from_slice(&data[*pos..*pos + n]);
         *pos += n;
-        n
+        n as i32
     }
     fn fs_write(&mut self, _file: FileHandle, bytes: &[u8]) -> usize {
         bytes.len()
@@ -345,13 +345,15 @@ impl Engine for BotEngine {
     fn bot_spoil_goal(&mut self, handle: i32) {
         unsafe { idt3_c_bot_spoil_goal(handle) }
     }
-    fn harness_usercmd(&mut self, _seat: usize, _cmd: &mut server::UserCmd) {
+    fn harness_usercmd(&mut self, _seat: usize, _bot: bool, _cmd: &mut server::UserCmd) {
         self.usercmds += 1;
     }
     fn harness_entity_fault(&mut self, _bots: &[usize]) -> Option<usize> {
         None
     }
-    fn harness_tick(&mut self, _tick: &HarnessTick) {}
+    fn harness_tick(&mut self, _tick: &HarnessTick) -> (i32, i32) {
+        (0, 0)
+    }
     fn bot_debug_polygon_create(&mut self, color: i32, points: &[[f32; 3]]) -> i32 {
         unsafe { idt3_c_bot_debug_polygon_create(color, points.len() as c_int, points.as_ptr()) }
     }
@@ -444,9 +446,13 @@ fn main() {
     }
 
     unsafe {
-        let name = CString::new("bot_maxdebugpolys").unwrap();
-        let value = CString::new("1024").unwrap();
-        idt3_botdry_set_cvar(name.as_ptr(), value.as_ptr());
+        // bot_enable must be in the stub cvar table before
+        // botlib init reads it, or bots never actually run.
+        for (name, value) in [("bot_maxdebugpolys", "1024"), ("bot_enable", "1")] {
+            let name = CString::new(name).unwrap();
+            let value = CString::new(value).unwrap();
+            idt3_botdry_set_cvar(name.as_ptr(), value.as_ptr());
+        }
         idt3_c_bot_init();
     }
 

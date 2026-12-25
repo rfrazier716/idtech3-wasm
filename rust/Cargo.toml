@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["abi", "audio", "cbot", "client", "collision", "formats", "host-native", "host-web", "netcode", "qvm", "render", "server", "runtime", "vfs"]
+members = ["abi", "audio", "bots", "cbot", "client", "collision", "formats", "host-native", "host-web", "netcode", "qvm", "render", "script", "server", "runtime", "vfs"]
 
 [workspace.package]
 edition = "2024"

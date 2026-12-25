@@ -178,8 +178,8 @@ frames are byte-identical. Menu and map comparisons:
   platform sockets/DNS, loopback, packet dispatch and routing of
   composed datagrams). Channel sequencing and message parsing are
   Rust (`rust/netcode`), including the server seat channels.
-  Crossings: 300 seams in `binder/seams.toml` (2 cbot
-  feature-gated), 106 retired C sources in `binder/retired.toml`.
+  Crossings: 311 seams in `binder/seams.toml` (2 cbot and
+  11 rust-pc feature-gated), 106 retired C sources in `binder/retired.toml`.
   Corpus S1-S7 pass on the product build; S8 fails only the known
   virtual-clock subcheck. Details:
   [docs/client-campaign-progress.md](docs/client-campaign-progress.md).
@@ -284,8 +284,6 @@ python3 -m http.server -d dist 8000  # open http://localhost:8000/ and pick a ga
 # tools need the host compiler; build.sh scopes emcc/em++ to the engine.
 .venv/bin/python harness/smoke.py    # headless smoke test
 ./tools/sanity.py                    # cheap rules, ~10-60s; run before every commit
-./tools/corpus.py list               # fixed corpus sessions S1-S8 (harness/corpus/)
-./tools/corpus.py run S1             # one corpus session vs its locked golden
 ./tools/corpus.py list               # fixed corpus sessions S1-S8 (harness/corpus/)
 ./tools/corpus.py run S1             # one corpus session vs its locked golden
 ```

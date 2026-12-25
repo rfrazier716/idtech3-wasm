@@ -18,6 +18,11 @@ legacy-renderer = []
 # enables it only for IDT3_CBOT=1 profiling/harness builds, together
 # with the CMake IDT3_CBOT option that compiles cl_cbot.c.
 cbot = ["runtime/cbot"]
+# The PC parser crossings (src/pc.rs) and rust/script. Off by default:
+# tools/build.sh enables it only for IDT3_RUST_PC=1, together with the
+# CMake IDT3_RUST_PC option that repoints the botlib export table.
+# Flag-off builds carry neither the seams nor the parser.
+rust-pc = ["dep:script"]
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../rust/abi" }
@@ -29,6 +34,7 @@ netcode = { package = "idt3-netcode", path = "../rust/netcode" }
 qvm = { package = "idt3-qvm", path = "../rust/qvm" }
 render = { package = "idt3-render", path = "../rust/render" }
 runtime = { package = "idt3-runtime", path = "../rust/runtime" }
+script = { package = "idt3-script", path = "../rust/script", optional = true }
 server = { package = "idt3-server", path = "../rust/server" }
 vfs = { package = "idt3-vfs", path = "../rust/vfs" }
 

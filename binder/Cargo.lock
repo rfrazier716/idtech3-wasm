@@ -33,6 +33,7 @@ dependencies = [
  "idt3-qvm",
  "idt3-render",
  "idt3-runtime",
+ "idt3-script",
  "idt3-server",
  "idt3-vfs",
 ]
@@ -98,6 +99,10 @@ dependencies = [
  "idt3-server",
  "idt3-vfs",
 ]
+
+[[package]]
+name = "idt3-script"
+version = "0.0.0"
 
 [[package]]
 name = "idt3-server"
