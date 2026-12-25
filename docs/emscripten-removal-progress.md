@@ -61,3 +61,14 @@ update its lock file under `--locked`, failing 5 guardrail
 checks. Verified identical at scaffold tip `ecbc57b` with the
 fill stashed. The lock file is in `harness/`, outside this
 slice; arbiter owns the fix.
+
+## E0 accepted
+
+Arbiter verdict 2026-12-25: accepted. Independently reran
+`cargo test -p idt3-host-web` (18 passed) on the pushed fill
+`e85cd06`. The guardrails defect was merge integration, not the
+fill: main's match-runner lock predates the 7.2 runtime gaining
+its `idt3-client` dependency, so `--locked` metadata failed.
+Regenerated `harness/match-runner/Cargo.lock` (adds `idt3-client`
+only); guardrails source ok (300 seams, 106 retired) and
+`sanity.py --quick` clean. Next: E1 host-web beside the product.
