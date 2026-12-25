@@ -1753,6 +1753,10 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
     let mut legs: BTreeMap<&'static str, (bool, String)> = BTreeMap::new();
     let mut scenario = Scenario::new(fault, udp, assets);
     scenario.connect_all();
+    // Settle window: cp/write ordering now activates clients
+    // sooner; keep frame volume at the floor by playing longer,
+    // never by lowering the floor.
+    scenario.ticks(20);
     let states = scenario.client_states();
     let seats: BTreeSet<usize> = scenario.clients.iter().filter_map(|c| c.seat).collect();
     let local_seat = scenario.clients[0].seat;
