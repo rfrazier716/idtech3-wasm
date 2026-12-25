@@ -289,6 +289,10 @@ differently; neither is a plain `Engine` method.
 
 ### Botlib
 
+The engine/game boundary for bots — what is clean engine work, what
+is game policy, and where game concepts cross into engine space — is
+inventoried in [botlib-architecture.md](botlib-architecture.md).
+
 Botlib stays C (`removed_by = "8.2 Bots"` for everything in this
 subsection). The game trap range for bots goes through one adapter
 seam, `idt3_c_bot_trap(n, args, guest_base, mask)`, implemented in
