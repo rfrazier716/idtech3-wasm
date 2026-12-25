@@ -799,3 +799,41 @@ fn m7_1_frame_realtime_accumulation_auto_record_restart_requests() {
     assert!(fx.requests.contains(&Request::RestartSound));
     assert!(fx.requests.contains(&Request::RestartRenderer));
 }
+
+#[test]
+fn m71b_trap_faults_and_catcher_deferred() {
+    // M7.1b must-fix 1/3: CG_ERROR and bad traps fault with C
+    // wording (never silent 0), and CG_KEY_SETCATCHER reaches the
+    // retained Key_SetCatcher leg even in deferred product mode.
+    let mut host = ClientHost::new(
+        ClientCore::default(),
+        FakeTransport,
+        FakeCgame::default(),
+        FakeServices::default(),
+        FakeInput,
+    );
+    host.defer_host_actions = true;
+    let mut guest = GuestBytes::new(65536);
+    guest.write_bytes(100, b"boom %s\0");
+    let err = host
+        .dispatch_external_trap(&Trap::new(1, &[100]), &mut guest)
+        .unwrap_err();
+    assert_eq!(err, runtime::Fault::Drop("boom %s".to_string()));
+    let err = host
+        .dispatch_external_trap(&Trap::new(999, &[]), &mut guest)
+        .unwrap_err();
+    assert_eq!(
+        err,
+        runtime::Fault::Drop("Bad cgame system trap: 999".to_string())
+    );
+    host.core.input.catcher = client::KEYCATCH_CONSOLE;
+    let (step, ..) = host
+        .dispatch_external_trap(&Trap::new(62, &[client::KEYCATCH_CGAME]), &mut guest)
+        .unwrap();
+    assert_eq!(step, CgameTrapStep::Answer(0));
+    assert_eq!(
+        host.core.input.catcher,
+        client::KEYCATCH_CGAME | client::KEYCATCH_CONSOLE
+    );
+    assert_eq!(host.services.traps, vec![62]);
+}
