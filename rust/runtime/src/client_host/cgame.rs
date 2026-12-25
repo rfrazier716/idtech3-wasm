@@ -118,6 +118,17 @@ pub enum CgameTrapStep {
     Nested(CgameCall),
 }
 
+/// External trap result: step plus ordered effects/requests/actions.
+pub type ExternalTrapResult = Result<
+    (
+        CgameTrapStep,
+        Vec<Effect>,
+        Vec<Request>,
+        Vec<super::HostAction>,
+    ),
+    Fault,
+>;
+
 pub trait CgameTrapSink {
     fn dispatch(
         &mut self,
@@ -956,15 +967,7 @@ where
         &mut self,
         trap: &Trap,
         guest: &mut dyn GuestAccess,
-    ) -> Result<
-        (
-            CgameTrapStep,
-            Vec<Effect>,
-            Vec<Request>,
-            Vec<super::HostAction>,
-        ),
-        Fault,
-    > {
+    ) -> ExternalTrapResult {
         let mut effects = Vec::new();
         let mut requests = Vec::new();
         let mut actions = Vec::new();
@@ -1004,15 +1007,7 @@ where
         call: CgameCall,
         answer: Result<i32, Fault>,
         guest: &mut dyn GuestAccess,
-    ) -> Result<
-        (
-            CgameTrapStep,
-            Vec<Effect>,
-            Vec<Request>,
-            Vec<super::HostAction>,
-        ),
-        Fault,
-    > {
+    ) -> ExternalTrapResult {
         let mut effects = Vec::new();
         let mut requests = Vec::new();
         let mut actions = Vec::new();
