@@ -464,6 +464,7 @@ fn is_service_trap(number: i32) -> bool {
         | 69 | 80 | 81   // sound, Phase 9
         | 70             // real time, platform Phase 9
         | 74..=78        // cinematics, 8.1
+        | 103..=108 | 111 // math: libm sin/cos/atan2/sqrt/floor/ceil/acos (cl_cgame.c:720)
     )
 }
 
@@ -751,20 +752,6 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                 }
                 self.answer(trap, arg(1))
             }
-            103..=108 | 111 => {
-                let a = f32::from_bits(arg(1) as u32);
-                let b = f32::from_bits(arg(2) as u32);
-                let value = match trap.number {
-                    103 => sin_f32(a),
-                    104 => cos_f32(a),
-                    105 => atan2_f32(a, b),
-                    106 => sqrt_f32(a),
-                    107 => floor_f32(a),
-                    108 => ceil_f32(a),
-                    _ => acos_f32(a),
-                };
-                self.answer(trap, value.to_bits() as i32)
-            }
             109 => {
                 self.effects.push(Effect::Console {
                     line: format!("{}\n", arg(1)).into_bytes(),
@@ -891,90 +878,6 @@ fn floor_f32(x: f32) -> f32 {
         i as f32
     }
 }
-fn ceil_f32(x: f32) -> f32 {
-    -floor_f32(-x)
-}
-fn sqrt_f32(x: f32) -> f32 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    let mut y = f32::from_bits((x.to_bits() >> 1) + 0x1fc0_0000);
-    for _ in 0..5 {
-        y = 0.5 * (y + x / y);
-    }
-    y
-}
-fn sin_f32(x: f32) -> f32 {
-    let pi = core::f32::consts::PI;
-    let mut x = x % (2.0 * pi);
-    if x > pi {
-        x -= 2.0 * pi;
-    } else if x < -pi {
-        x += 2.0 * pi;
-    }
-    let x2 = x * x;
-    x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0 * (1.0 - x2 / 72.0))))
-}
-fn cos_f32(x: f32) -> f32 {
-    let pi = core::f32::consts::PI;
-    let mut x = x % (2.0 * pi);
-    if x > pi {
-        x -= 2.0 * pi;
-    } else if x < -pi {
-        x += 2.0 * pi;
-    }
-    let x2 = x * x;
-    1.0 - x2 / 2.0 * (1.0 - x2 / 12.0 * (1.0 - x2 / 30.0 * (1.0 - x2 / 56.0 * (1.0 - x2 / 90.0))))
-}
-fn atan_f32(x: f32) -> f32 {
-    let sign = if x < 0.0 { -1.0 } else { 1.0 };
-    let ax = x.abs();
-    if ax > 0.41421356 && ax < 2.4142135 {
-        // atan(x) = pi/4 + atan((x-1)/(1+x)) for x > 0.
-        return sign * (core::f32::consts::FRAC_PI_4 + atan_f32((ax - 1.0) / (1.0 + ax)));
-    }
-    let (value, invert) = if ax > 1.0 {
-        (1.0 / ax, true)
-    } else {
-        (ax, false)
-    };
-    let v2 = value * value;
-    let series = value
-        * (1.0
-            - v2 / 3.0
-                * (1.0
-                    - v2 * 3.0 / 5.0
-                        * (1.0
-                            - v2 * 5.0 / 7.0 * (1.0 - v2 * 7.0 / 9.0 * (1.0 - v2 * 9.0 / 11.0)))));
-    sign * if invert {
-        core::f32::consts::FRAC_PI_2 - series
-    } else {
-        series
-    }
-}
-fn atan2_f32(y: f32, x: f32) -> f32 {
-    if x > 0.0 {
-        atan_f32(y / x)
-    } else if x < 0.0 {
-        atan_f32(y / x)
-            + if y >= 0.0 {
-                core::f32::consts::PI
-            } else {
-                -core::f32::consts::PI
-            }
-    } else if y > 0.0 {
-        core::f32::consts::FRAC_PI_2
-    } else if y < 0.0 {
-        -core::f32::consts::FRAC_PI_2
-    } else {
-        0.0
-    }
-}
-fn acos_f32(x: f32) -> f32 {
-    let x = x.clamp(-1.0, 1.0);
-    atan2_f32(sqrt_f32(1.0 - x * x), x)
-}
-
 /// Host-side cgame operations on ClientHost. Implemented here so
 /// client_host.rs stays the session/transport composition.
 impl<T, G, S, I> super::ClientHost<T, G, S, I>
@@ -1239,15 +1142,6 @@ where
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn math_traps_match_libm_shape() {
-        assert!((sin_f32(0.5) - 0.47942555).abs() < 1e-6);
-        assert!((cos_f32(0.5) - 0.8775826).abs() < 1e-6);
-        assert!((atan2_f32(1.0, 1.0) - core::f32::consts::FRAC_PI_4).abs() < 1e-6);
-        assert!((acos_f32(0.5) - core::f32::consts::FRAC_PI_3).abs() < 1e-5);
-        assert!((sqrt_f32(2.0) - core::f32::consts::SQRT_2).abs() < 1e-6);
-    }
 
     #[test]
     fn qvm_cgame_nested_updatescreen_activation() {

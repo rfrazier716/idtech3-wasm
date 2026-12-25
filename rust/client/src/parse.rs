@@ -696,7 +696,7 @@ impl ClientCore {
         self.downloads_complete(paks, effects);
     }
 
-    fn downloads_complete(&mut self, paks: &PakFacts, effects: &mut Vec<Effect>) {
+    fn downloads_complete(&mut self, _paks: &PakFacts, effects: &mut Vec<Effect>) {
         if self.download_restart {
             self.download_restart = false;
             effects.push(Effect::RestartFilesystem {
