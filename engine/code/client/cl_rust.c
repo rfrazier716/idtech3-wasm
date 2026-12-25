@@ -203,7 +203,7 @@ int idt3_c_client_send_dest(int kind, int port,
 		}
 		break;
 	}
-	Com_Printf("cl_rust send id %llu type %d len %d\n", (unsigned long long)id, adr.type, len);
+	Com_Printf("cl_rust send_dest kind %d type %d len %d\n", kind, adr.type, len);
 	NET_SendPacket(NS_CLIENT, len, bytes, adr);
 	return 0;
 }
