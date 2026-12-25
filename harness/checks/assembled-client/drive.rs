@@ -1133,6 +1133,9 @@ impl Scenario {
         );
         let _ = bulletin.post(2, b"\\mapname\\aggressor", false, &[]);
         let _ = bulletin.post(3, b"\\motd\\assembled clients", false, &[]);
+        // CS_GAME_VERSION (bg_public.h:20): the real cgame refuses
+        // init on a mismatch, as the pack game posts it at spawn.
+        let _ = bulletin.post(20, b"baseoa-1", false, &[]);
         let mut guest = vec![0u8; 1 << 16];
         for seat in 0..SEATS {
             let base = 32768 + seat * 1024;
