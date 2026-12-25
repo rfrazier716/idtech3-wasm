@@ -629,6 +629,15 @@ impl BinderClient {
                     checksum_feed,
                     client_num,
                 } => {
+                    // Mirror configstrings into retained cl.gameState
+                    // (CL_ParseGamestate packing, cl_parse.c:482-507)
+                    // before retained CL_InitCGame reads it.
+                    service(82, 0, 0, b"");
+                    for (i, value) in self.host.core.configstrings.iter().enumerate() {
+                        if !value.is_empty() {
+                            service(81, i as i32, 0, value);
+                        }
+                    }
                     service(77, *checksum_feed, *client_num, mapname);
                     // Retained CL_InitCGame loaded the guest and ran
                     // CG_INIT through the trap entry; domain state

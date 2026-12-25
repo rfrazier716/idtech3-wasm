@@ -439,6 +439,21 @@ int idt3_c_client_service(int code, int a, int b,
 	case 79:
 		clc.demorecording = qfalse;
 		break;
+	case 82: /* reset retained gamestate mirror */
+		memset(&cl.gameState, 0, sizeof(cl.gameState));
+		cl.gameState.dataCount = 1;
+		break;
+	case 81: { /* configstring mirror: index in a, value in buf */
+		int len = (int)strlen(buf);
+		if (a >= 0 && a < MAX_CONFIGSTRINGS &&
+		    len + 1 + cl.gameState.dataCount <= MAX_GAMESTATE_CHARS) {
+			cl.gameState.stringOffsets[a] = cl.gameState.dataCount;
+			memcpy(cl.gameState.stringData + cl.gameState.dataCount,
+				buf, len + 1);
+			cl.gameState.dataCount += len + 1;
+		}
+		break;
+	}
 	case 77: /* load level: cgame init retained */
 		clc.checksumFeed = a;
 		clc.clientNum = b;
