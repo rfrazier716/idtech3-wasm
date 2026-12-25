@@ -186,6 +186,8 @@ pub struct ClientHost<T, G, S, I> {
     /// buffer in netchan_t).
     pub fragment_pieces: Vec<u8>,
     pub pending_screen: Vec<(Vec<client::ScreenCall>, Option<crate::server_host::Trap>)>,
+    /// Last host pak facts, for cp after cgame init.
+    pub last_paks: Option<PakFacts>,
 }
 
 impl<T, G, S, I> ClientHost<T, G, S, I>
@@ -208,6 +210,7 @@ where
             lifecycle_transcript: Vec::new(),
             fragment_pieces: alloc::vec![0u8; 16384],
             pending_screen: Vec::new(),
+            last_paks: None,
         }
     }
 
@@ -382,6 +385,7 @@ where
     /// Connectionless intake (M6.1) plus sequenced gamestate/
     /// snapshot/download intake (M6.2, CL_PacketEvent shape).
     pub fn packet(&mut self, inbound: Inbound, now_ms: i32, paks: &PakFacts) -> HostStep {
+        self.last_paks = Some(paks.clone());
         // Arrival reading observed monotonically into the domain
         // clock; realtime itself accumulates by frametime in
         // frame() (cl_main.c:3087), never assigned from a caller.

@@ -1003,12 +1003,25 @@ where
             self.cgame.load(image)?;
         }
         let (message_num, last_command, client_num) = self.core.begin_cgame_init();
-        let (_, effects) = self.call_cgame(CgameCall::Init {
+        let (_, mut effects) = self.call_cgame(CgameCall::Init {
             server_message_num: message_num,
             last_executed_server_command: last_command,
             client_num,
         })?;
         self.core.finish_cgame_init();
+        // CL_DownloadsComplete host leg (cl_main.c:2159-2164):
+        // cp with fresh facts, then three writes.
+        if let Some(paks) = self.last_paks.clone() {
+            effects.extend(self.core.send_pure_checksums(&paks).effects);
+        }
+        for _ in 0..3 {
+            effects.extend(self.core.write_packet().effects);
+        }
+        for effect in &effects {
+            if let Effect::Send { to, bytes } = effect {
+                let _ = self.transport.send(*to, bytes);
+            }
+        }
         Ok(self.host_step(effects))
     }
 
