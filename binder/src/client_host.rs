@@ -1,5 +1,5 @@
-//! The client host C ABI (`IDT3_RUST_CLIENT`, default-on since M7.2;
-//! explicit OFF keeps the C client until the deletion verdict).
+//! The client host C ABI. The Rust client is the only product
+//! client since the M7.3 deletion; there is no C-client fallback.
 //!
 //! `runtime::ClientHost` is authoritative for session, parse, input,
 //! cgame dispatch, screen and frame order. Retained C (UI, console,
@@ -1229,6 +1229,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
         24=>c.host.init_downloads(&paks),
         25=>c.host.next_download(&paks),
         27=>{ answer_text=c.host.core.reconnect_args.clone(); value=!answer_text.is_empty() as i32; runtime::client_host::HostStep::default() }
+        #[cfg(feature = "cbot")]
         28=>{ // cbot inject (profiling only): fields has,pitch,yaw,roll,buttons,weapon,forward,right,up
             let num=|i:usize| argv.get(i).and_then(|v| core::str::from_utf8(v).ok()).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
             if num(0)!=0.0 {

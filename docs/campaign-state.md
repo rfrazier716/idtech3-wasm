@@ -16,9 +16,26 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   verdict, default-on then Ryan deletion verdict, deletion, M8
   closeout. Keep slices moving; escalate only plan changes,
   flip/default/deletion verdicts, and scope-changing defects.
-- Current slice: M7.2 Rust client by default accepted
-  after independent audit PASS WITH PUNCH LIST, no
-  deletion-blocking defect. Ryan deletion verdict next. Ryan flip verdict
+- Current slice: M8 done, PR #23 open to main, merge is Ryan's.
+  M8.3 hand-off merged main 4b10191 (botlib M2, PC parser,
+  record v2) into the branch; seams 311 (2 cbot + 11 rust-pc
+  feature-gated), retired 106. M7.3 deletion accepted after
+  independent audit PASS WITH PUNCH LIST, no must-fix; the
+  20-crossing Phase 9/8.1 deviation judged justified (deleting
+  would have been renaming). Rust client is the only product
+  client; ten C client/transport files out of the build, source
+  retained as reference; retained adapters cl_retained.c /
+  net_retained.c under 8.1/8.3/8.4/Phase 9. Cheap audit punch fixed
+  at fba0e82 (md5 caller/owner, net_retained dispatch wording,
+  dead CL_SetCGameTime/CL_AdjustTimeDelta deleted,
+  CL_FirstSnapshot owner named, provenance wording, binder
+  kind 28 cbot-gated, stale flag comments out). Punch carried:
+  staged missing-pak + browser-cache roundtrip unrun, VoIP 8.3,
+  bindings 8.1, endpoint cap 8192, refresh staleness, GUID
+  transient, protocol 67/66 hang non-replication, S8
+  virtual-clock, 20-crossing residue, cbot once-per-frame.
+  M8.1 full verification and M8.2 docs truth-up done.
+  Ryan flip verdict
   2026-12-25, exact words: "Approve the flip: make the Rust
   client default-on". M7.1 accepted behind IDT3_RUST_CLIENT
   at evidence tip 5f35f60 after independent M7.1g re-audit
@@ -30,8 +47,8 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   virtual-clock only, named checks pass, CI run 51825615646
   all jobs success after disposing two pre-existing CI
   failures (corpus v3 test pin, UDP scenario test order).
-  No C deletion or campaign merge before Ryan's deletion
-  verdict.
+  (Historical: deletion verdict given 2026-12-25, M7.3
+  landed and accepted; see current slice above.)
 - Scope that must not drift: clean datagram transport contract under
   unchanged engine/game code; client-redirect and packet-external pak
   punch items in M6.1; all ten unlinked seams retire by default;

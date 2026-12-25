@@ -21,6 +21,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-collision",
  "idt3-formats",
+ "idt3-vfs",
 ]
 
 [[package]]
@@ -30,6 +31,13 @@ dependencies = [
  "jpeg-encoder",
  "miniz_oxide",
  "opus-rs",
+]
+
+[[package]]
+name = "idt3-vfs"
+version = "0.0.0"
+dependencies = [
+ "miniz_oxide",
 ]
 
 [[package]]

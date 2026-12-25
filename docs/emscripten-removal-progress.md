@@ -2119,3 +2119,23 @@ before the E4.5 flip; the contract now reports latency
 and underruns so it can be measured. GL import shape is
 announced for the perf campaign by this entry: 56 `gl`
 imports, C field names, context lifecycle in the contract.
+
+## Main merged with 7.2, E4.1 accepted, wiring unblocked
+
+Main at `8d137d5`, including 7.2 PR #23 merge `7aa2199`
+(Rust client only product client, ten C client and
+transport files out of build, source retained), merged
+into the campaign branch 2026-12-25. E4.1 host contract
+completion, import allowlist, and seam retag accepted.
+E2 and E3 wiring legs that collided in `cl_rust.c` are
+unblocked.
+
+Conflict resolutions: `binder/seams.toml` keeps main's
+crossing set and caller truth (including the GUID leg
+callers in retained and Rust client code) with campaign
+E4.1 `removed_by` retags and owner-table comments on all
+311 surviving crossings; rewrite stats regenerated in
+the merge commit. `rust/guardrails.toml` unions both
+sides, collision shim deps gain `vfs` beside campaign
+codec and host-web rules. Collision shim lockfile
+regenerated rather than hand-merged.
