@@ -948,3 +948,8 @@ Checks run:
   changes.
 
 Next: M6.6 assembled dry run. Ready for audit.
+
+Arbiter verdict (2026-12-24): M6.5 accepted. Audit PASS WITH PUNCH
+LIST at 414f679. Flip punch: monotonic realtime contract or domain
+accumulation; auto-record demo start/stop named/wired; dead lifecycle
+variants emitted or deleted. M6.6 starts.
