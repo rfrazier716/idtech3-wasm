@@ -1428,3 +1428,13 @@ Opus file decode next needs from ogg demux: packet granule
 positions for total length and pre-skip trimming, which
 OggPacket already carries, plus OpusHead parsing in formats
 and the approved opus-rs decoder leg.
+
+## E3.2 accepted
+
+Our Vorbis decoder and Ogg demux accepted 2026-12-25 at
+`a599e91`; arbiter reran differential check, max 3 LSB
+against libvorbis across six fixtures. Floor 0 packet
+decode is named remainder returning Unsupported; encoders
+emit floor 1 exclusively since libvorbis 1.0. Next E3.3:
+Opus file decode, VoIP restoration, Mumble host values,
+with opus-rs and libm dependency audit.
