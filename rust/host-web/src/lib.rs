@@ -2,6 +2,10 @@
 //! surface an unordered/unreliable WebRTC DataChannel plugs into;
 //! signaling and portal integration live outside the engine contract.
 
+extern crate alloc;
+
+pub mod contract;
+
 use std::collections::{HashMap, VecDeque};
 
 use runtime::transport::{
