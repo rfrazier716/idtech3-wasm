@@ -541,6 +541,7 @@ impl ClientWrap {
 // ---- server-side fakes -------------------------------------------------
 
 struct SeatChannel {
+    endpoint: EndpointId,
     link: Link,
     sending: Sending,
     receiving: Receiving,
