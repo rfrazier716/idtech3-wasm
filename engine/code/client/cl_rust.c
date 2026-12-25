@@ -431,9 +431,12 @@ static void cmd_demo(void){
   if(clc.demofile){Com_Printf("Demo file: %s\n",name);protocol=protocols[i];break;}Com_Printf("Not found: %s\n",name);}
  if(!clc.demofile){Com_Error(ERR_DROP,"couldn't open %s",name);return;}
  Q_strncpyz(clc.demoName,arg,sizeof(clc.demoName));Con_Close();clc.state=CA_CONNECTED;clc.demoplaying=qtrue;Q_strncpyz(clc.servername,arg,sizeof(clc.servername));
+ /* Rust demo_playing before first feed: CL_SystemInfoChanged
+  * returns early for demos (cl_parse.c:370), so gamestate must
+  * not install pure paks or restart FS into an invalid folder. */
+ {char buf[1024];Com_sprintf(buf,sizeof(buf),"%s\x1f%d",arg,protocol);idt3_rs_client_command(ENGINE,IDT3_CMD_DEMO,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
  while(clc.state>=CA_CONNECTED&&clc.state<CA_PRIMED&&clc.demofile)CL_ReadDemoMessage();
  clc.firstDemoFrameSkipped=qfalse;
- {char buf[1024];Com_sprintf(buf,sizeof(buf),"%s\x1f%d",arg,protocol);idt3_rs_client_command(ENGINE,IDT3_CMD_DEMO,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
 }
 static void cmd_input(void){char buf[512];idt3_cl_answer_t ans;Com_sprintf(buf,sizeof(buf),"%s\x1f%s\x1f%s",Cmd_Argv(0),Cmd_Argc()>1?Cmd_Argv(1):"",Cmd_Argc()>2?Cmd_Argv(2):"");idt3_rs_client_command(ENGINE,IDT3_CMD_INPUT,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
 static void cmd_vid_restart(void){

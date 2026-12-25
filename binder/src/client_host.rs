@@ -1039,10 +1039,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
         9=>{ // demo name 0x1f protocol
             let name=argv.get(0).cloned().unwrap_or_default();
             let protocol=argv.get(1).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse().ok()).unwrap_or(c.host.core.settings.protocol);
-            if c.host.core.configstrings.iter().any(|v|!v.is_empty()){
-                c.host.core.demo_playing=true; c.host.core.demo_name=name;
-                runtime::client_host::HostStep::default()
-            } else { runtime::client_host::HostStep::from(c.host.core.start_demo_playback(&name,true,protocol)) }
+            runtime::client_host::HostStep::from(c.host.core.start_demo_playback(&name,true,protocol))
         }
         10=>c.host.drop_to_menu(true),
         11=>{ if let Ok(facts)=c.host.transport.resolve_family(b"localhost",0,27960){c.host.core.server=Some(facts.id);c.host.core.server_facts=Some(facts);c.host.core.settings.server_name=b"localhost".to_vec();} c.host.map_loading(&text,now) }
