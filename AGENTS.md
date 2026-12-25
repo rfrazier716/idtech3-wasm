@@ -14,12 +14,12 @@ bloaty libraries for one/two functions in the final Wasm
 (Emscripten is Phase 0 scaffolding only); idiomatic small Rust
 crates (itertools etc.) are fine, don't reinvent, but every
 dependency must earn its size/complexity. Assets are user-supplied
-or fetched separately, never bundled. Wasm size budget
-(`rust/guardrails.toml`) is a loose ceiling until Phase 9, not a
-per-attempt constraint: harness hooks ship in the build the checks
-play, so growth from corpus expansion is not bloat signal. Do not
-spend attempt effort shrinking code to fit it or bump it per hook;
-flag in the summary if you approach the ceiling. Principle and status:
+or fetched separately, never bundled. Wasm and JS size are reported
+numbers, never a failing guardrail (Ryan, 2026-12-24: nuke the size
+budget in general, all campaigns). Nothing blocks a merge or needs a
+raise decision because of size; do not shrink code to fit a ceiling
+that no longer exists. Real size discipline returns at Phase 9, when
+Emscripten goes and the harness compiles out of release. Principle and status:
 `README.md` (keep it up to date, screenshots in `docs/images/`).
 
 ## Layout
