@@ -699,6 +699,14 @@ impl BinderClient {
                             service(81, i as i32, 0, value);
                         }
                     }
+                    // CG_INIT args read clc.serverMessageSequence /
+                    // lastExecutedServerCommand (cl_cgame.c:842).
+                    service(
+                        85,
+                        self.host.core.server_message_sequence,
+                        self.host.core.last_executed_server_command,
+                        b"",
+                    );
                     service(77, *checksum_feed, *client_num, mapname);
                     // Retained CL_InitCGame loaded the guest and ran
                     // CG_INIT through the trap entry; domain state

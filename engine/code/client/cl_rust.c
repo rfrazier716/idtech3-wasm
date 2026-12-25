@@ -475,6 +475,10 @@ int idt3_c_client_service(int code, int a, int b,
 			clc.state = CA_ACTIVE;
 		CL_CGameRendering_C((stereoFrame_t)a);
 		break;
+	case 85: /* CG_INIT sequence args */
+		clc.serverMessageSequence = a;
+		clc.lastExecutedServerCommand = b;
+		break;
 	case 77: /* load level: cgame init retained */
 		cl.oldFrameServerTime = 0;
 		clc.checksumFeed = a;
