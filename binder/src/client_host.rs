@@ -423,6 +423,8 @@ type Host = ClientHost<ShimTransport, ShimGuest, ShimServices, ShimInput>;
 
 pub struct BinderClient {
     sink: Option<*mut (dyn CgameTrapSink + 'static)>,
+    frame_count: u32,
+    cached_paks: Option<PakFacts>,
     host: Host,
     arena: Vec<u8>,
     lines: Vec<CLine>,
@@ -546,6 +548,8 @@ impl BinderClient {
     }
 
     fn answer(&mut self, step: runtime::client_host::HostStep, out: *mut CAnswer) {
+        self.host.cgame_transcript.clear();
+        self.host.lifecycle_transcript.clear();
         self.arena.clear();
         self.lines.clear();
         for effect in &step.effects.effects {
@@ -676,6 +680,8 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
     );
     let mut boxed = Box::new(BinderClient {
         sink: None,
+        frame_count: 0,
+        cached_paks: None,
         host,
         arena: Vec::new(),
         lines: Vec::new(),
@@ -698,9 +704,13 @@ pub unsafe extern "C" fn idt3_rs_client_frame(e: *mut crate::console::Engine, ms
     let Some(c) = client(e) else {
         return no_client(out);
     };
-    refresh_settings(&mut c.host);
+    c.frame_count += 1;
+    if c.frame_count % 30 == 1 {
+        refresh_settings(&mut c.host);
+        c.cached_paks = Some(pak_facts());
+    }
     let now = unsafe { idt3_c_client_now_ms() };
-    let paks = pak_facts();
+    let paks = c.cached_paks.clone().unwrap_or_default();
     match c.host.frame(msec, now, &paks) {
         Ok(step) => c.answer(step, out),
         Err(fault) => {
