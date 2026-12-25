@@ -7,8 +7,10 @@
 use client::{ClientCore, ClientSettings, PakFacts, SessionState, Step};
 use runtime::ClientHost;
 use runtime::client_host::{
-    CgameGuest, EXPECTED_FLIP_CROSSINGS, FrameArgs, InputService, RetainedServices,
+    CgameCall, CgameEvent, CgameGuest, CgameTrapSink, CgameTrapStep, EXPECTED_FLIP_CROSSINGS,
+    FrameArgs, InputService, RetainedServices,
 };
+use runtime::server_host::{GuestAccess, GuestBytes, Trap};
 use runtime::transport::{
     AdapterError, Capabilities, Destination, EndpointFacts, EndpointId, InMemoryTransport, Inbound,
     Locality, ResolveError, SendOutcome, Transport,
@@ -46,24 +48,110 @@ impl Transport for FakeTransport {
     }
 }
 
-struct FakeCgame;
+/// Scripted cgame: on Init registers a command and reads gamestate;
+/// on Draw reads snapshot/usercmd/server command and updates screen
+/// once (nested draw guard via depth); console command claims
+/// "scores". Guest memory is a real GuestBytes allocation.
+struct FakeCgame {
+    guest: GuestBytes,
+    depth: usize,
+    claimed: bool,
+}
+impl Default for FakeCgame {
+    fn default() -> Self {
+        Self {
+            guest: GuestBytes::new(65536),
+            depth: 0,
+            claimed: false,
+        }
+    }
+}
+impl FakeCgame {
+    fn trap(
+        &mut self,
+        sink: &mut dyn CgameTrapSink,
+        number: i32,
+        args: &[i32],
+    ) -> Result<i32, runtime::Fault> {
+        let trap = Trap::new(number, args);
+        match sink.dispatch(&trap, &mut self.guest)? {
+            CgameTrapStep::Answer(value) => Ok(value),
+            CgameTrapStep::Nested(call) => {
+                let value = self.call(sink, call)?;
+                match sink.nested_done(call, Ok(value), &mut self.guest)? {
+                    CgameTrapStep::Answer(value) => Ok(value),
+                    CgameTrapStep::Nested(_) => Ok(0),
+                }
+            }
+        }
+    }
+}
 impl CgameGuest for FakeCgame {
-    fn init(&mut self, _server_time_ms: i32) -> Step {
-        Step::Done
+    fn call(
+        &mut self,
+        sink: &mut dyn CgameTrapSink,
+        call: CgameCall,
+    ) -> Result<i32, runtime::Fault> {
+        sink.enter(call, &self.guest);
+        self.depth += 1;
+        let result = (|| {
+            match call {
+                CgameCall::Init { .. } => {
+                    self.guest.write_bytes(100, b"scores\0");
+                    self.trap(sink, 15, &[100])?; // CG_ADDCOMMAND
+                    self.trap(sink, 50, &[1000])?; // CG_GETGAMESTATE
+                    self.trap(sink, 49, &[22000])?; // CG_GETGLCONFIG
+                    Ok(0)
+                }
+                CgameCall::DrawActiveFrame { .. } => {
+                    if self.depth == 1 {
+                        self.trap(sink, 51, &[100, 104])?; // current snapshot
+                        self.trap(sink, 52, &[3, 1000])?; // get snapshot 3
+                        self.trap(sink, 54, &[])?; // current cmd
+                        self.trap(sink, 55, &[1, 200])?; // get usercmd 1
+                        self.trap(sink, 53, &[6])?; // server command 6
+                        self.trap(sink, 7, &[])?; // argc after delivery
+                        self.trap(sink, 17, &[])?; // update screen (nested draw)
+                    }
+                    Ok(0)
+                }
+                CgameCall::ConsoleCommand => {
+                    let argc = self.trap(sink, 7, &[])?;
+                    self.claimed = argc > 0;
+                    Ok(self.claimed as i32)
+                }
+                _ => Ok(0),
+            }
+        })();
+        self.depth -= 1;
+        if let Ok(value) = result {
+            sink.exit(call, value, &self.guest);
+        }
+        result
     }
-    fn shutdown(&mut self) -> Step {
-        Step::Done
-    }
-    fn draw_active_frame(&mut self, _args: FrameArgs) -> Step {
-        Step::Done
-    }
-    fn trap(&mut self, _trap: i32, _args: &[i32]) -> i32 {
-        0
+    fn guest_data(&self) -> &[u8] {
+        self.guest.data()
     }
 }
 
-struct FakeServices;
+#[derive(Default)]
+struct FakeServices {
+    screen: Vec<client::ScreenCall>,
+    traps: Vec<i32>,
+}
 impl RetainedServices for FakeServices {
+    fn screen_call(&mut self, call: client::ScreenCall, _args: FrameArgs) -> Step {
+        self.screen.push(call);
+        Step::Done
+    }
+    fn cgame_trap(
+        &mut self,
+        trap: &Trap,
+        _guest: &mut dyn GuestAccess,
+    ) -> Result<i32, runtime::Fault> {
+        self.traps.push(trap.number);
+        Ok(0)
+    }
     fn render_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
     }
@@ -99,8 +187,8 @@ fn scaffold_host_composes_with_fakes() {
     let host = ClientHost::new(
         ClientCore::default(),
         FakeTransport,
-        FakeCgame,
-        FakeServices,
+        FakeCgame::default(),
+        FakeServices::default(),
         FakeInput,
     );
     assert!(host.browser_entries(client::BrowserList::Global).is_empty());
@@ -145,8 +233,8 @@ fn m6_1_connect_challenge_reconnect_timeout() {
     let mut host = ClientHost::new(
         ClientCore::new(settings),
         transport,
-        FakeCgame,
-        FakeServices,
+        FakeCgame::default(),
+        FakeServices::default(),
         FakeInput,
     );
     host.connect(EndpointId(1), 10_000);
@@ -235,8 +323,8 @@ fn m6_1_pure_facts_judgment_used_by_host() {
     let mut host = ClientHost::new(
         ClientCore::default(),
         transport,
-        FakeCgame,
-        FakeServices,
+        FakeCgame::default(),
+        FakeServices::default(),
         FakeInput,
     );
     host.core.state = SessionState::Active;
@@ -305,8 +393,8 @@ fn m6_2_gamestate_snapshot_demo() {
     let mut host = ClientHost::new(
         ClientCore::new(settings),
         transport,
-        FakeCgame,
-        FakeServices,
+        FakeCgame::default(),
+        FakeServices::default(),
         FakeInput,
     );
     host.core.state = SessionState::Connected;
@@ -385,8 +473,8 @@ fn m6_3_usercmd_packetdup_rate_cbot_injection() {
     let mut host = ClientHost::new(
         ClientCore::default(),
         FakeTransport,
-        FakeCgame,
-        FakeServices,
+        FakeCgame::default(),
+        FakeServices::default(),
         FakeInput,
     );
     host.core.state = SessionState::Active;
@@ -436,8 +524,96 @@ fn m6_3_usercmd_packetdup_rate_cbot_injection() {
 }
 
 #[test]
-#[ignore = "M6.4 cgame host and screen orchestration"]
-fn m6_4_cgame_traps_prediction_screen() {}
+fn m6_4_cgame_traps_prediction_screen() {
+    use client::{SessionState, StereoFrame};
+    let mut host = ClientHost::new(
+        ClientCore::default(),
+        FakeTransport,
+        FakeCgame::default(),
+        FakeServices::default(),
+        FakeInput,
+    );
+    // Gamestate/snapshot/server-command state as M6.2 parse leaves it.
+    host.core.configstrings = vec![Vec::new(); 1024];
+    host.core.configstrings[0] = br"\mapname\aggressor".to_vec();
+    host.core.configstrings[2] = b"hello".to_vec();
+    host.core.server_message_sequence = 3;
+    host.core.last_executed_server_command = 5;
+    host.core.client_num = 0;
+    host.core.server_commands = vec![Vec::new(); 64];
+    host.core.server_command_sequence = 6;
+    host.core.server_commands[6] = b"print \"hi\"".to_vec();
+    host.core.snap.summary.valid = true;
+    host.core.snap.summary.message_num = 3;
+    host.core.snap.summary.server_time_ms = 10_000;
+    host.core.snap.server_command_num = 6;
+    host.core.snapshot_ring = vec![client::Snapshot::default(); 32];
+    host.core.snapshot_ring[3] = host.core.snap.clone();
+    host.core.new_snapshots = true;
+    host.core.cmds = vec![client::UserCmd::default(); 64];
+    host.core.cmd_number = 1;
+    host.core.cmds[1].forward = 127;
+    host.core.cgame.screen_initialized = true;
+    host.screen_facts.demo_recording = true;
+
+    host.init_cgame(None).unwrap();
+    assert_eq!(host.core.state, SessionState::Primed);
+    assert!(host.core.is_cgame_command(b"scores"));
+    // Gamestate guest image: configstring 2 packed after serverinfo.
+    let guest = host.cgame.guest_data().to_vec();
+    let offset = i32::from_le_bytes(guest[1000 + 8..1000 + 12].try_into().unwrap());
+    assert!(offset > 1);
+    assert_eq!(&guest[1000 + 4096 + offset as usize..][..5], b"hello");
+
+    // First snapshot + screen: cgame draw, demo overlay, console.
+    let step = host.cgame_frame(9_900).unwrap();
+    let _ = step;
+    assert_eq!(host.core.state, SessionState::Active);
+    assert_eq!(host.core.server_time_ms, 10_000);
+    // Server command delivered to cgame argv exactly once.
+    assert_eq!(host.core.command_argv[0], b"print");
+    assert_eq!(host.core.last_executed_server_command, 6);
+    // Trap order: init traps, then draw traps, nested draw inside
+    // CG_UPDATESCREEN, screen calls in cl_scrn order.
+    let traps: Vec<i32> = host
+        .cgame_transcript
+        .iter()
+        .filter_map(|e| match e {
+            CgameEvent::Trap { number, .. } => Some(*number),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(&traps[..3], &[15, 50, 49]);
+    assert_eq!(&traps[3..9], &[51, 52, 54, 55, 53, 7]);
+    assert_eq!(traps[9], 17);
+    let enters = host
+        .cgame_transcript
+        .iter()
+        .filter(|e| matches!(e, CgameEvent::Enter(CgameCall::DrawActiveFrame { .. })))
+        .count();
+    assert_eq!(enters, 2, "outer draw plus nested updatescreen draw");
+    assert!(
+        host.services
+            .screen
+            .contains(&client::ScreenCall::DrawDemoRecording)
+    );
+    assert!(
+        host.services
+            .screen
+            .contains(&client::ScreenCall::ConsoleDraw)
+    );
+    // Console command claim through argv traps.
+    let (claimed, _) = host
+        .cgame_console_command(vec![b"scores".to_vec()])
+        .unwrap();
+    assert!(claimed);
+    // Shutdown clears catcher/started and unloads.
+    host.core.input.catcher = client::KEYCATCH_CGAME;
+    host.shutdown_cgame().unwrap();
+    assert!(!host.core.cgame.started);
+    assert_eq!(host.core.input.catcher & client::KEYCATCH_CGAME, 0);
+    let _ = StereoFrame::Center;
+}
 
 #[test]
 #[ignore = "M6.5 frame and lifecycle"]

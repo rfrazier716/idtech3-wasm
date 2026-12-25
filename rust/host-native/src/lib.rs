@@ -639,21 +639,18 @@ mod tests {
         if !udp_send_permitted() {
             return;
         }
-        use runtime::client_host::{CgameGuest, FrameArgs, InputService, RetainedServices};
+        use runtime::client_host::{
+            CgameCall, CgameGuest, CgameTrapSink, FrameArgs, InputService, RetainedServices,
+        };
         use runtime::{ClientCore, ClientHost, ClientSettings, PakFacts, SessionState, Step};
         struct Fake;
         impl CgameGuest for Fake {
-            fn init(&mut self, _t: i32) -> Step {
-                Step::Done
-            }
-            fn shutdown(&mut self) -> Step {
-                Step::Done
-            }
-            fn draw_active_frame(&mut self, _a: FrameArgs) -> Step {
-                Step::Done
-            }
-            fn trap(&mut self, _t: i32, _a: &[i32]) -> i32 {
-                0
+            fn call(
+                &mut self,
+                _sink: &mut dyn CgameTrapSink,
+                _call: CgameCall,
+            ) -> Result<i32, runtime::Fault> {
+                Ok(0)
             }
         }
         impl RetainedServices for Fake {

@@ -17,7 +17,14 @@
 use alloc::vec::Vec;
 use client::{
     BrowserEntry, BrowserList, ClientCore, Effect, Effects, InputAction, PakFacts, PakJudgment,
-    RedirectTarget, Step, UserCmd,
+    RedirectTarget, ScreenCall, ScreenFacts, Step, UserCmd,
+};
+
+mod cgame;
+use crate::output::Fault;
+use crate::server_host::{GuestAccess, Trap};
+pub use cgame::{
+    CgameCall, CgameEvent, CgameGuest, CgameTrapSink, CgameTrapStep, QvmCgame, trap_name,
 };
 use netcode::transport::{EndpointFacts, EndpointId, Inbound, SendOutcome, Transport};
 
@@ -87,15 +94,6 @@ pub struct FrameArgs {
     pub usercmd_time_ms: i32,
 }
 
-/// Cgame guest surface. Trap dispatch bodies land in M6.4; prediction
-/// movement stays in the guest.
-pub trait CgameGuest {
-    fn init(&mut self, server_time_ms: i32) -> Step;
-    fn shutdown(&mut self) -> Step;
-    fn draw_active_frame(&mut self, args: FrameArgs) -> Step;
-    fn trap(&mut self, trap: i32, args: &[i32]) -> i32;
-}
-
 /// Retained services with later owners. Every call site names its
 /// owner; nothing is silently dropped at deletion.
 pub trait RetainedServices {
@@ -113,6 +111,26 @@ pub trait RetainedServices {
     fn voice_frame(&mut self, args: FrameArgs) -> Step;
     /// AVI capture. Owner: 8.4.
     fn avi_frame(&mut self, args: FrameArgs) -> Step;
+    /// One retained-service cgame trap (cvar/fs/collision/sound/
+    /// renderer/cinematic/botlib-PC by number; owners in
+    /// docs/client-campaign-plan.md M6.4). Domain traps never reach
+    /// here. Default is the C bad-trap drop, so a service that does
+    /// not implement a trap fails loudly, never silently.
+    fn cgame_trap(&mut self, trap: &Trap, _guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+        Err(Fault::Drop(alloc::format!(
+            "Bad cgame system trap: {}",
+            trap.number
+        )))
+    }
+    /// One ordered screen call (cl_scrn.c order decided in client
+    /// domain). CgameDrawActiveFrame is performed by the host guest
+    /// call, never through here.
+    fn screen_call(&mut self, _call: ScreenCall, _args: FrameArgs) -> Step {
+        Step::Done
+    }
+    fn ui_is_fullscreen(&mut self) -> bool {
+        false
+    }
 }
 
 /// Input service intake. SDL/platform input remains Phase 9; gameplay
@@ -152,6 +170,10 @@ pub struct ClientHost<T, G, S, I> {
     pub services: S,
     pub input: I,
     pub requests: Vec<Request>,
+    /// Cgame call/trap/screen order transcript (M6.4 trap-order
+    /// evidence; qvm-traps compares the product transcript).
+    pub cgame_transcript: Vec<CgameEvent>,
+    pub screen_facts: ScreenFacts,
 }
 
 impl<T, G, S, I> ClientHost<T, G, S, I>
@@ -169,6 +191,8 @@ where
             services,
             input,
             requests: Vec::new(),
+            cgame_transcript: Vec::new(),
+            screen_facts: ScreenFacts::default(),
         }
     }
 

@@ -94,6 +94,7 @@ impl ClientCore {
         self.snapshots.clear();
         self.new_snapshots = false;
         self.parse_entities_num = 0;
+        self.parse_entities = alloc::vec![[Word::default(); 52]; MAX_PARSE_ENTITIES as usize];
         self.big_configstring.clear();
         self.mapname.clear();
     }
@@ -606,6 +607,10 @@ impl ClientCore {
         if state[0].as_u32() == 1023 {
             return;
         }
+        if self.parse_entities.len() != MAX_PARSE_ENTITIES as usize {
+            self.parse_entities = alloc::vec![[Word::default(); 52]; MAX_PARSE_ENTITIES as usize];
+        }
+        self.parse_entities[(self.parse_entities_num & (MAX_PARSE_ENTITIES - 1)) as usize] = state;
         self.parse_entities_num += 1;
         snap.entities.push(state);
     }

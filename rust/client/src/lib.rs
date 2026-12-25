@@ -17,9 +17,11 @@ use netcode::channel::{Link, Receiving, Sending};
 use netcode::transport::{Destination, EndpointFacts, EndpointId, IpFacts, Locality};
 use netcode::{Framing, Writer};
 
+mod cgame;
 mod input;
 mod parse;
 
+pub use cgame::{CgameState, ScreenCall, ScreenFacts, ScreenState, StereoFrame};
 pub use input::{
     InputAction, InputState, KEYCATCH_CGAME, KEYCATCH_CONSOLE, KEYCATCH_MESSAGE, KEYCATCH_UI,
     KeyButton, OutPacket, PredictionTiming,
@@ -123,6 +125,11 @@ pub struct ClientSettings {
     pub show_time_delta: bool,
     pub timescale: f32,
     pub freeze_demo: bool,
+    // M6.4 plain values.
+    pub active_action: Vec<u8>,
+    pub debug_graph: bool,
+    pub time_graph: bool,
+    pub memory_remaining: i32,
 }
 
 impl Default for ClientSettings {
@@ -203,6 +210,10 @@ impl Default for ClientSettings {
             show_time_delta: false,
             timescale: 1.0,
             freeze_demo: false,
+            active_action: Vec::new(),
+            debug_graph: false,
+            time_graph: false,
+            memory_remaining: 0,
         }
     }
 }
@@ -636,6 +647,11 @@ pub struct ClientCore {
     pub out_packet_info: Vec<OutPacket>,
     pub last_packet_sent_ms: i32,
     pub prediction: PredictionTiming,
+    // M6.4 cgame/screen state.
+    pub cgame: CgameState,
+    pub parse_entities: Vec<EntityState>,
+    pub command_argv: Vec<Vec<u8>>,
+    pub glconfig: Vec<u8>,
 }
 
 impl ClientCore {

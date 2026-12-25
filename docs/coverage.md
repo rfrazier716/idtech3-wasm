@@ -75,7 +75,7 @@ playback compare in the gate (`demo088-test1`).
 |---|---|---|---|
 | Snapshot and usercmd coding | COMPARED | `snapshot-codec`, demo, `bot-match` | |
 | Scripted input to usercmd to server | COMPARED | `bot-match` (key commands); M6.3 client tests: scripted binding/mouse packet decoded byte-level + deterministic rerun, partial-frame, packetdup/maxpackets, joystick, cbot injection | Touch; product flip wiring M7 |
-| Client prediction | PARTIAL, REPEATED | `bot-match`: view of every frame, cgame memory every second; `network-schedule`: prediction misses during impairment (`cg_showmiss 1`) and zero after queue drain | The predicted state by field |
+| Client prediction | PARTIAL, REPEATED | `bot-match`: view of every frame, cgame memory every second; `network-schedule`: prediction misses during impairment (`cg_showmiss 1`) and zero after queue drain; M6.4 Rust cgame host beside product: snapshot/usercmd trap access, first-snapshot/cgame-time, server-command delivery, trap-order transcript, nested CG_UPDATESCREEN QVM activation (runtime tests) | The predicted state by field; prediction through flipped product (M7) |
 | Loopback without loss | REPEATED | `bot-match` | |
 | Loss, latency, reordering, duplicates (loopback) | COMPARED (vs server at `snapTime` and lossless ref), REPEATED | `network-schedule`: seeded schedule in both directions, post-settle convergence, 6 hook faults | Other seeds/schedules, UDP/WebRTC transport |
 | Rate limits | PARTIAL | `remote-clients` (M5.3): `rate 1000` vs `rate 25000` and `snaps 5` vs `snaps 20` shape snapshot cadence observably under virtual clock | `sv_maxRate`/`sv_minRate` clamping, LAN force-rate |
@@ -89,7 +89,7 @@ playback compare in the gate (`demo088-test1`).
 | Behavior | Status | Exercised by | Not exercised |
 |---|---|---|---|
 | Main menu and two submenus, keyboard | REPEATED | `qvm-traps` ui, smoke (menu picture) | Every other menu, mouse, server list, in-game menu |
-| HUD, scoreboard, console | PARTIAL | Demo (HUD) | Scoreboard, console drawing and editing |
+| HUD, scoreboard, console | PARTIAL | Demo (HUD); M6.4 screen-field order tests (menu/connect/loading/active/demo-recording/console order as values) | Scoreboard, console drawing and editing; HUD through flipped Rust host (M7) |
 | Cvars: save and load, flags, latching, cheats, `vstr`, binds | UNKNOWN | | |
 | Cinematics (`.roq`), in menus and on walls | UNKNOWN | | The pack has none |
 | Sound: mixing, position, streaming, WAV | COMPARED | `sound` | Through the product's own output device |
