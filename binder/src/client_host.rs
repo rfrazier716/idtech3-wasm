@@ -665,7 +665,7 @@ fn refresh_settings(host: &mut Host) {
     // per use as C does (cl_main.c:1901).
     // CL_CheckTimeout pause gate (cl_main.c:2919): paused only
     // suppresses timeout when the local server is paused too.
-    s.paused = cvar_i(b"cl_paused", 0) != 0 && cvar_i(b"sv_paused", 0) != 0;
+    s.paused = cvar_i(b"__cl_paused_check", 0) != 0 && cvar_i(b"sv_paused", 0) != 0;
 }
 
 /// Demo/timing facts C reads at use site every frame
@@ -1063,6 +1063,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                             // No stale facts/challenge, no retry
                             // send (cl_main.c:1540-1558).
                             c.host.core.settings.motd_facts=None;
+                            c.host.core.settings.motd_endpoint=None;
                             c.host.core.settings.motd_resolve_failed=true;
                             c.host.core.settings.motd_challenge.clear();
                         }
