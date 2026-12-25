@@ -346,7 +346,7 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
  if(count>0){actions=malloc(sizeof(*actions)*count);memcpy(actions,answer->actions,sizeof(*actions)*count);
   for(i=0;i<count;i++)if(actions[i].end>arena_len)arena_len=actions[i].end;
   arena=malloc(arena_len>0?arena_len:1);if(arena_len>0)memcpy(arena,answer->arena,arena_len);}
- if(mirror_flag)apply_mirror(&mirror);
+ if(mirror_flag){int server_time=cl.serverTime;int realtime=cls.realtime;int framecount=cls.framecount;apply_mirror(&mirror);if(!server_time&&mirror.server_time)cl.serverTime=mirror.server_time;else cl.serverTime=server_time;cls.realtime=realtime;cls.framecount=framecount;}
  for(i=0;i<count;i++){
   idt3_cl_action_t*act=&actions[i];const unsigned char*text=arena+act->start;int len=act->end-act->start;char buf[8192];int n=len<(int)sizeof(buf)-1?len:(int)sizeof(buf)-1;memcpy(buf,text,n);buf[n]=0;
   switch(act->kind){
