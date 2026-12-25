@@ -16,7 +16,7 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   verdict, default-on then Ryan deletion verdict, deletion, M8
   closeout. Keep slices moving; escalate only plan changes,
   flip/default/deletion verdicts, and scope-changing defects.
-- Current slice: M6.1 connection and session, after M5 audit
+- Current slice: M6.2 connection and session, after M5 audit
   scaffold amendment. M5 boundary/transport/harness/scaffold is
   accepted with punch-list dispositions recorded in progress.
 - Scope that must not drift: clean datagram transport contract under

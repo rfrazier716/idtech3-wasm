@@ -602,3 +602,10 @@ Checks run for the fix pass:
   No corpus or golden changes.
 
 Next: M6.2 snapshots, gamestate, downloads, demo.
+
+Arbiter verdict (2026-12-24): M6.1 accepted. Independent re-audit
+PASS WITH PUNCH LIST at 4de4bb3; B3 at 948f14c covers accepted code
+(delta progress-only). Non-blocking punch: packet-external product
+evidence is source-observation plus build/artifact guardrails, not
+C shim execution; future product download scenario closes it.
+M6.2 starts.
