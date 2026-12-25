@@ -932,6 +932,7 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
     *engine.client_mut() = Some(boxed);
     let c = client(e).unwrap();
     refresh_settings(&mut c.host);
+    c.host.core.settings.init_banner_printed = true;
     let step = c.host.client_init();
     c.answer(step, out);
 }

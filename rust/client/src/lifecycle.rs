@@ -131,11 +131,13 @@ impl ClientCore {
     pub fn client_init(&mut self) -> Effects {
         self.cgame.screen_initialized = true;
         let mut effects = Vec::new();
-        Self::console(
-            &mut effects,
-            b"----- Client Initialization -----\n".to_vec(),
-            false,
-        );
+        if !self.settings.init_banner_printed {
+            Self::console(
+                &mut effects,
+                b"----- Client Initialization -----\n".to_vec(),
+                false,
+            );
+        }
         if !self.lifecycle.running {
             self.clear_parse_state();
             self.state = SessionState::Disconnected;

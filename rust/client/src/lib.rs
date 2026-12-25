@@ -64,6 +64,9 @@ pub struct ClientSettings {
     pub client_challenge: i32,
     pub server_name: Vec<u8>,
     pub standalone: bool,
+    /// Retained CL_Init already printed the init banner/Complete
+    /// (cl_main.c:3559,3773); domain must not print a second one.
+    pub init_banner_printed: bool,
     pub anonymous: i32,
     pub cdkey: Vec<u8>,
     pub authorize_endpoint: Option<EndpointId>,
@@ -159,6 +162,7 @@ impl Default for ClientSettings {
             client_challenge: 0,
             server_name: Vec::new(),
             standalone: false,
+            init_banner_printed: false,
             anonymous: 0,
             cdkey: Vec::new(),
             authorize_endpoint: None,
