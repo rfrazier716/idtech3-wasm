@@ -28,6 +28,7 @@ pub mod config;
 pub mod ea;
 pub mod genetic;
 pub mod goal;
+pub mod instance;
 pub mod move_ai;
 pub mod movement;
 pub mod rng;
