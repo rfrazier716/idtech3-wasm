@@ -609,3 +609,71 @@ PASS WITH PUNCH LIST at 4de4bb3; B3 at 948f14c covers accepted code
 evidence is source-observation plus build/artifact guardrails, not
 C shim execution; future product download scenario closes it.
 M6.2 starts.
+
+### M6.2 Snapshots, gamestate, downloads, and demo (2026-12-24)
+
+Executor fill behind the M5 scaffold (`rust/client/src/parse.rs`,
+host sequenced intake in `runtime::ClientHost::packet`). Domain now
+owns: server-message opcode loop with reliable-ack clamp, server
+command storage/dedupe and `get_server_command` intercepts
+(disconnect/bcs0-2/cs/map_restart/clientLevelShot), gamestate parse
+(configstrings, baselines, clientNum, checksumFeed, serverinfo/
+systeminfo legs, pure state), snapshot delta parse (areamask,
+playerstate, entity merge-walk vs old frame/baselines, removal,
+invalid-delta discard with C wording, ring validity, ping),
+download state machine (init/next/complete, block/EOF/refusal/
+wrong-block/create-failure/checksum legs, donedl restart), demo
+record (gamestate synthesis, demowaiting, seq/len framing, stop
+tail), demo playback (record parse, truncated/oversize wording,
+protocol check), and timedemo counters/summary/log. Host intake is
+channel-real: runt/wrong-endpoint/state gates, fragment assembly,
+stale drop, legacy decode. File/filesystem/cgame-load boundaries
+are ordered effects (`FileCreate/Append/Rename/Close`,
+`RestartFilesystem`, `LoadLevel`); cgame delivery timing and
+first-snapshot remain M6.4, frame lifecycle M6.5, voice playback
+8.3 (wire skip only). Signature additions recorded: `Snapshot`,
+`Timedemo`, effect file/load variants, PakFacts download/demo host
+facts, ClientSettings download/demo plain values, client->abi
+dependency (sanctioned in guardrails), host feed/record methods.
+No new crossings; 310 seams, 97 retired. Size report-only.
+
+Known limitations, exact: systeminfo cvar-store warnings need the
+8.1 cvar store (domain records serverId/pure/cheat/fs_game legs);
+HTTP download redirection is off in the Emscripten product
+(`USE_HTTP OFF`) and not modeled; demo auto-name existence scan is
+a host fact; packet-external product evidence remains the M6.1
+source-observation punch.
+
+Checks run (local VM unless named):
+
+- `cargo fmt --all --check`: pass.
+- Full cargo test: 675 passed, 0 failed, 6 ignored (M6.3-M6.6 plus
+  pre-existing). New client tests cover gamestate/snapshot delta/
+  removal/invalid-delta, malformed wording, bcs/cs/disconnect,
+  download flow and malformed cases, demo roundtrip/truncated/
+  oversize/timedemo, pure cp; host test covers channel-sequenced
+  gamestate+snapshot and duplicate drop.
+- Clippy client+runtime `--all-targets -D warnings`: pass.
+- Guardrails source: pass, 15 crates, 36 edges, 310/97.
+- remote-clients negative: 17 legs, stub and 11/11 faults.
+  download-requests 10/10, pure-clients 8/8, connectionless 12/12.
+- snapshot-codec locally: codec cases pass but demos not read (no
+  pack in this worktree), recorded as environment limit, not pass;
+  GCP run below covers it.
+- Review triggers vs cl_parse.c: 18 findings, reviewed as
+  behavior naming / output-parameter shape, no 1:1 structure.
+- Sanity quick: clean. `git diff --check`: pass.
+- B3 on GCP instance-20261221-044228, checkout
+  ~/idtech3-client-host-check at 05ea70d: product build pass, wasm
+  2,853,009 bytes / JS 228,353 report-only; artifact guardrails
+  pass after reference map; menu smoke pass; map smoke
+  (aggressor) pass; network-schedule --negative-test pass, six
+  faults caught; snapshot-codec --negative-test pass (50,260
+  cases, 10 demos, 11,748 snapshots, 0 differences).
+- Corpus on GCP at 05ea70d: S1 demo, S2 ffa, S3 ffa-shouse, S4
+  ctf, S5 lifecycle, S6 netsched, S7 scenes pass; S8 synthvm
+  fails only the known virtual-clock subcheck (normal play max
+  delta 18ms < 130ms). No corpus or golden changes. Full sanity
+  clean locally.
+
+Next: M6.3 input and usercmd path. Ready for arbiter audit.
