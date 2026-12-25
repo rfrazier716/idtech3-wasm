@@ -388,9 +388,7 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
   Com_RaisePendingError();
  }
  if(actions)free(actions);if(arena)free(arena);
- /* Mirror applies once before actions (M7.1 shape): retained
-  * actions (LoadLevel first snapshot, disconnect/shutdown tail)
-  * own cls/clc/cl after that and must not be clobbered. */
+ if(mirror_flag){int server_time=cl.serverTime;int realtime=cls.realtime;int framecount=cls.framecount;apply_mirror(&mirror);cl.serverTime=server_time;cls.realtime=realtime;cls.framecount=framecount;}
  Com_RaisePendingError();
  /* Refresh UI fullscreen cache outside Rust entries. Trap settle
   * skips mirror and UI call: retained cl.serverTime/cls fields
