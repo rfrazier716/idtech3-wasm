@@ -219,16 +219,25 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SV_BOT_IN_PVS: usize = 186;
     pub(crate) const IDT3_RS_SV_BOT_BSP_ENTITY_DATA: usize = 187;
     pub(crate) const IDT3_RS_SV_BOT_MODEL_BOUNDS: usize = 188;
+    pub(crate) const IDT3_RS_PC_NEW: usize = 189;
+    pub(crate) const IDT3_RS_PC_ADD_GLOBAL_DEFINE: usize = 190;
+    pub(crate) const IDT3_RS_PC_LOAD_SOURCE: usize = 191;
+    pub(crate) const IDT3_RS_PC_FREE_SOURCE: usize = 192;
+    pub(crate) const IDT3_RS_PC_READ_TOKEN: usize = 193;
+    pub(crate) const IDT3_RS_PC_SOURCE_FILE_AND_LINE: usize = 194;
+    pub(crate) const IDT3_RS_PC_REMOVE_ALL_GLOBAL_DEFINES: usize = 195;
+    pub(crate) const IDT3_RS_PC_CHECK_OPEN_HANDLES: usize = 196;
+    pub(crate) const IDT3_RS_PC_OUTPUT: usize = 197;
     #[cfg(feature = "cbot")]
-    pub(crate) const IDT3_RS_CBOT_DECIDE: usize = 189;
+    pub(crate) const IDT3_RS_CBOT_DECIDE: usize = 198;
     #[cfg(feature = "cbot")]
-    pub(crate) const IDT3_RS_CBOT_LOAD_MAP: usize = 190;
+    pub(crate) const IDT3_RS_CBOT_LOAD_MAP: usize = 199;
 }
 
 #[cfg(feature = "cbot")]
-pub(crate) const SEAM_COUNT: usize = 191;
+pub(crate) const SEAM_COUNT: usize = 200;
 #[cfg(not(feature = "cbot"))]
-pub(crate) const SEAM_COUNT: usize = 189;
+pub(crate) const SEAM_COUNT: usize = 198;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.

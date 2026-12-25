@@ -3275,6 +3275,125 @@ callers = ["binder/src/server_host.rs (trap facts)"]
 pointers = []
 removed_by = "9 Emscripten removal"
 
+# PC parser campaign: guest PC_* traps served by rust/script under
+# IDT3_RUST_PC (export table repointed in be_interface.c). One shared
+# SourceSet, as C shares one handle table. Deleted when the client/UI
+# host is Rust and calls script directly.
+
+[[seam]]
+symbol = "idt3_rs_pc_new"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = []
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_rs_pc_add_global_define"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = [
+    { name = "state", owner = "Rust; C keeps it opaque in pc_rust.c", lifetime = "program" },
+    { name = "define", owner = "C caller", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_rs_pc_load_source"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = [
+    { name = "state", owner = "Rust; C keeps it opaque in pc_rust.c", lifetime = "program" },
+    { name = "filename", owner = "C caller", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_rs_pc_free_source"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = [
+    { name = "state", owner = "Rust; C keeps it opaque in pc_rust.c", lifetime = "program" },
+]
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_rs_pc_read_token"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = [
+    { name = "state", owner = "Rust; C keeps it opaque in pc_rust.c", lifetime = "program" },
+    { name = "token", owner = "C caller", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_rs_pc_source_file_and_line"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = [
+    { name = "state", owner = "Rust; C keeps it opaque in pc_rust.c", lifetime = "program" },
+    { name = "filename", owner = "C caller", lifetime = "call" },
+    { name = "line", owner = "C caller", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_rs_pc_remove_all_global_defines"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = [
+    { name = "state", owner = "Rust; C keeps it opaque in pc_rust.c", lifetime = "program" },
+]
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_rs_pc_check_open_handles"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = [
+    { name = "state", owner = "Rust; C keeps it opaque in pc_rust.c", lifetime = "program" },
+]
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_rs_pc_output"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = [
+    { name = "state", owner = "Rust; C keeps it opaque in pc_rust.c", lifetime = "program" },
+]
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_c_pc_read_file"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = [
+    { name = "path", owner = "Rust caller frame", lifetime = "call" },
+    { name = "out_buf", owner = "C FS_ReadFile buffer, freed by idt3_c_pc_free_file", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
+[[seam]]
+symbol = "idt3_c_pc_free_file"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["engine/code/qcommon/pc_rust.c"]
+pointers = [
+    { name = "buf", owner = "C FS_ReadFile buffer", lifetime = "call" },
+]
+removed_by = "8.2 Bots"
+
 # cbot campaign slice 1a: the client-side bot instrument's one
 # crossing. Profiling builds only (feature = "cbot", IDT3_CBOT=1);
 # distribution builds exclude it entirely. Copied snapshot facts

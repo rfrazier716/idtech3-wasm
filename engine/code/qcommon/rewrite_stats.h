@@ -6,9 +6,9 @@
 /* Feature seams (cbot) exist only in IDT3_CBOT builds;
  * distribution builds carry neither them nor their names. */
 #ifdef IDT3_CBOT
-#define REWRITE_SEAM_COUNT 191
+#define REWRITE_SEAM_COUNT 200
 #else
-#define REWRITE_SEAM_COUNT 189
+#define REWRITE_SEAM_COUNT 198
 #endif
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
@@ -201,6 +201,15 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_bot_in_pvs",
 	"idt3_rs_sv_bot_bsp_entity_data",
 	"idt3_rs_sv_bot_model_bounds",
+	"idt3_rs_pc_new",
+	"idt3_rs_pc_add_global_define",
+	"idt3_rs_pc_load_source",
+	"idt3_rs_pc_free_source",
+	"idt3_rs_pc_read_token",
+	"idt3_rs_pc_source_file_and_line",
+	"idt3_rs_pc_remove_all_global_defines",
+	"idt3_rs_pc_check_open_handles",
+	"idt3_rs_pc_output",
 #ifdef IDT3_CBOT
 	"idt3_rs_cbot_decide",
 	"idt3_rs_cbot_load_map",

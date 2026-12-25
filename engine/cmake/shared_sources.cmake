@@ -10,6 +10,7 @@ set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/files.c # idtech3-wasm: rust/vfs replaces parts of it, unzip.c and ioapi.c
     # idtech3-wasm: md4.c and md5.c left; rust/vfs checksums maps and packs and hashes the client key
     ${SOURCE_DIR}/qcommon/msg_rust.c # idtech3-wasm: replaces msg.c and huffman.c
+    ${SOURCE_DIR}/qcommon/pc_rust.c # idtech3-wasm: Rust PC parser shim (IDT3_RUST_PC)
     ${SOURCE_DIR}/qcommon/net_chan.c
     ${SOURCE_DIR}/qcommon/net_ip.c
     ${SOURCE_DIR}/qcommon/q_math.c
