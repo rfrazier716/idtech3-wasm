@@ -380,8 +380,60 @@ fn m6_2_gamestate_snapshot_demo() {
 }
 
 #[test]
-#[ignore = "M6.3 input and usercmd path"]
-fn m6_3_usercmd_packetdup_rate_cbot_injection() {}
+fn m6_3_usercmd_packetdup_rate_cbot_injection() {
+    use client::{InputAction, SessionState, UserCmd};
+    let mut host = ClientHost::new(
+        ClientCore::default(),
+        FakeTransport,
+        FakeCgame,
+        FakeServices,
+        FakeInput,
+    );
+    host.core.state = SessionState::Active;
+    host.core.server = Some(EndpointId(1));
+    host.core.server_time_ms = 10_000;
+    host.core.snap.summary.valid = true;
+    host.core.snap.summary.message_num = 0;
+    host.set_binding(b'w' as i32, b"+forward");
+    host.key_event(b'w' as i32, true, 1000);
+    host.mouse_event(10, 0);
+    host.core.input.old_frame_time_ms = 1000;
+    let step = host.send_cmd(1050);
+    assert!(
+        step.effects
+            .effects
+            .iter()
+            .any(|e| matches!(e, client::Effect::Send { .. }))
+    );
+    assert_eq!(host.core.cmd_at(host.core.cmd_number).forward, 127);
+    // maxpackets gate: immediate second send at same realtime is
+    // choked for a remote server (30/s => 33ms), cmd still created.
+    let before = host.core.cmd_number;
+    let step = host.send_cmd(1051);
+    assert_eq!(host.core.cmd_number, before + 1);
+    assert!(
+        !step
+            .effects
+            .effects
+            .iter()
+            .any(|e| matches!(e, client::Effect::Send { .. }))
+    );
+    // cbot injection through same ring, then packetdup resend.
+    host.inject_usercmd(UserCmd {
+        server_time_ms: 10_100,
+        forward: 127,
+        buttons: 1,
+        ..UserCmd::default()
+    });
+    let step = host.send_cmd(1100);
+    assert!(
+        step.effects
+            .effects
+            .iter()
+            .any(|e| matches!(e, client::Effect::Send { .. }))
+    );
+    let _ = InputAction::Forward;
+}
 
 #[test]
 #[ignore = "M6.4 cgame host and screen orchestration"]

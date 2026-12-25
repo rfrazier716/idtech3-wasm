@@ -1,0 +1,1164 @@
+//! M6.3 input and usercmd path: key/button state, bindings needed by
+//! input, mouse/joystick intake, view angles, command creation,
+//! packet pacing/duplication inputs, and prediction timing inputs.
+//! C reference: cl_input.c, cl_keys.c binding parse, cl_cgame.c time
+//! delta. Console editing/UI/cgame key delivery remain 8.1/M6.4; this
+//! module returns bound non-button commands as ordered effects for
+//! the host console boundary instead of executing them.
+
+use super::{ClientCore, Effect, Effects, SessionState, Step, UserCmd};
+use alloc::{format, string::String, vec::Vec};
+
+pub const MAX_KEYS: usize = 356;
+const CMD_BACKUP: usize = 64;
+const PACKET_BACKUP: usize = 32;
+const MAX_PACKET_USERCMDS: i32 = 32;
+const BUTTON_TALK: u32 = 2;
+const BUTTON_WALKING: u32 = 16;
+const BUTTON_ANY: u32 = 2048;
+pub const KEYCATCH_CONSOLE: i32 = 1;
+pub const KEYCATCH_UI: i32 = 2;
+pub const KEYCATCH_MESSAGE: i32 = 4;
+pub const KEYCATCH_CGAME: i32 = 8;
+
+/// `kbutton_t` (client.h:488): two key sources may hold one button;
+/// partial-frame msec gives exact subframe movement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyButton {
+    pub down: [i32; 2],
+    pub downtime: u32,
+    pub msec: u32,
+    pub active: bool,
+    pub was_pressed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputAction {
+    Left,
+    Right,
+    Forward,
+    Back,
+    Lookup,
+    Lookdown,
+    MoveLeft,
+    MoveRight,
+    Strafe,
+    Speed,
+    Up,
+    Down,
+    Button(u8),
+    MLook,
+    VoipRecord,
+    CenterView,
+}
+
+impl InputAction {
+    fn from_command(name: &[u8]) -> Option<Self> {
+        Some(match name {
+            b"left" => Self::Left,
+            b"right" => Self::Right,
+            b"forward" => Self::Forward,
+            b"back" => Self::Back,
+            b"lookup" => Self::Lookup,
+            b"lookdown" => Self::Lookdown,
+            b"moveleft" => Self::MoveLeft,
+            b"moveright" => Self::MoveRight,
+            b"strafe" => Self::Strafe,
+            b"speed" => Self::Speed,
+            b"moveup" => Self::Up,
+            b"movedown" => Self::Down,
+            b"attack" | b"button0" => Self::Button(0),
+            b"button1" => Self::Button(1),
+            b"button2" => Self::Button(2),
+            b"button3" => Self::Button(3),
+            b"button4" => Self::Button(4),
+            b"button5" => Self::Button(5),
+            b"button6" => Self::Button(6),
+            b"button7" => Self::Button(7),
+            b"button8" => Self::Button(8),
+            b"button9" => Self::Button(9),
+            b"button10" => Self::Button(10),
+            b"button11" => Self::Button(11),
+            b"button12" => Self::Button(12),
+            b"button13" => Self::Button(13),
+            b"button14" => Self::Button(14),
+            b"button15" => Self::Button(15),
+            b"mlook" => Self::MLook,
+            b"voiprecord" => Self::VoipRecord,
+            _ => return None,
+        })
+    }
+}
+
+/// Gameplay input surface. `buttons`/`mouse_dx`/`mouse_dy` keep the
+/// M5 scaffold fields as the latest generated button bits and the
+/// current mouse accumulator view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputState {
+    pub buttons: u32,
+    pub view_angles: [f32; 3],
+    pub mouse_dx: i32,
+    pub mouse_dy: i32,
+    pub actions: [KeyButton; 12],
+    pub command_buttons: [KeyButton; 16],
+    pub voip_record: KeyButton,
+    pub mlooking: bool,
+    pub bindings: Vec<Vec<u8>>,
+    pub keys_down: Vec<bool>,
+    pub key_repeats: Vec<i32>,
+    pub any_key_down: i32,
+    pub catcher: i32,
+    pub mouse_accum_dx: [i32; 2],
+    pub mouse_accum_dy: [i32; 2],
+    pub mouse_index: usize,
+    pub joystick_axis: [i32; 16],
+    pub frame_time_ms: i32,
+    pub frame_msec: u32,
+    pub old_frame_time_ms: i32,
+    pub cgame_weapon: i32,
+    pub cgame_sensitivity: f32,
+    pub paused: bool,
+}
+
+impl Default for InputState {
+    fn default() -> Self {
+        Self {
+            buttons: 0,
+            view_angles: [0.0; 3],
+            mouse_dx: 0,
+            mouse_dy: 0,
+            actions: [KeyButton::default(); 12],
+            command_buttons: [KeyButton::default(); 16],
+            voip_record: KeyButton::default(),
+            mlooking: false,
+            bindings: alloc::vec![Vec::new(); MAX_KEYS],
+            keys_down: alloc::vec![false; MAX_KEYS],
+            key_repeats: alloc::vec![0; MAX_KEYS],
+            any_key_down: 0,
+            catcher: 0,
+            mouse_accum_dx: [0; 2],
+            mouse_accum_dy: [0; 2],
+            mouse_index: 0,
+            joystick_axis: [0; 16],
+            frame_time_ms: 0,
+            frame_msec: 1,
+            old_frame_time_ms: 0,
+            cgame_weapon: 0,
+            cgame_sensitivity: 1.0,
+            paused: false,
+        }
+    }
+}
+
+/// `outPacket_t`: cmd number/server time/realtime per sent packet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutPacket {
+    pub cmd_number: i32,
+    pub server_time_ms: i32,
+    pub realtime_ms: i32,
+}
+
+/// Prediction timing inputs (cl_cgame.c CL_AdjustTimeDelta /
+/// CL_SetCGameTime legs). Cgame prediction itself is M6.4.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PredictionTiming {
+    pub server_time_delta: i32,
+    pub old_server_time_ms: i32,
+    pub old_frame_server_time_ms: i32,
+    pub extrapolated_snapshot: bool,
+}
+
+fn clamp_char(v: i32) -> i8 {
+    v.clamp(-127, 127) as i8
+}
+fn angle_to_short(x: f32) -> i32 {
+    ((x * 65536.0 / 360.0) as i32) & 65535
+}
+
+impl ClientCore {
+    fn action_button(&mut self, action: InputAction) -> Option<&mut KeyButton> {
+        let index = match action {
+            InputAction::Left => 0,
+            InputAction::Right => 1,
+            InputAction::Forward => 2,
+            InputAction::Back => 3,
+            InputAction::Lookup => 4,
+            InputAction::Lookdown => 5,
+            InputAction::MoveLeft => 6,
+            InputAction::MoveRight => 7,
+            InputAction::Strafe => 8,
+            InputAction::Speed => 9,
+            InputAction::Up => 10,
+            InputAction::Down => 11,
+            InputAction::Button(n) => return self.input.command_buttons.get_mut(n as usize),
+            InputAction::VoipRecord => return Some(&mut self.input.voip_record),
+            InputAction::MLook | InputAction::CenterView => return None,
+        };
+        Some(&mut self.input.actions[index])
+    }
+    fn action_active(&self, action: InputAction) -> bool {
+        let index = match action {
+            InputAction::Left => 0,
+            InputAction::Right => 1,
+            InputAction::Forward => 2,
+            InputAction::Back => 3,
+            InputAction::Lookup => 4,
+            InputAction::Lookdown => 5,
+            InputAction::MoveLeft => 6,
+            InputAction::MoveRight => 7,
+            InputAction::Strafe => 8,
+            InputAction::Speed => 9,
+            InputAction::Up => 10,
+            InputAction::Down => 11,
+            _ => return false,
+        };
+        self.input.actions[index].active
+    }
+
+    /// IN_KeyDown (cl_input.c:73). `key: None` is typed at console.
+    pub fn input_action_down(
+        &mut self,
+        action: InputAction,
+        key: Option<i32>,
+        time_ms: u32,
+    ) -> Effects {
+        let mut effects = Vec::new();
+        match action {
+            InputAction::MLook => {
+                self.input.mlooking = true;
+                return Self::done(effects);
+            }
+            InputAction::CenterView => {
+                self.center_view();
+                return Self::done(effects);
+            }
+            _ => {}
+        }
+        let k = key.unwrap_or(-1);
+        let Some(b) = self.action_button(action) else {
+            return Self::done(effects);
+        };
+        if k == b.down[0] || k == b.down[1] {
+            return Self::done(effects);
+        }
+        if b.down[0] == 0 {
+            b.down[0] = k;
+        } else if b.down[1] == 0 {
+            b.down[1] = k;
+        } else {
+            Self::console(
+                &mut effects,
+                b"Three keys down for a button!\n".to_vec(),
+                false,
+            );
+            return Self::done(effects);
+        }
+        if b.active {
+            return Self::done(effects);
+        }
+        b.downtime = time_ms;
+        b.active = true;
+        b.was_pressed = true;
+        Self::done(effects)
+    }
+
+    /// IN_KeyUp (cl_input.c:103).
+    pub fn input_action_up(
+        &mut self,
+        action: InputAction,
+        key: Option<i32>,
+        time_ms: u32,
+    ) -> Effects {
+        let effects = Vec::new();
+        match action {
+            InputAction::MLook => {
+                self.input.mlooking = false;
+                if !self.settings.freelook {
+                    self.center_view();
+                }
+                return Self::done(effects);
+            }
+            InputAction::CenterView => return Self::done(effects),
+            _ => {}
+        }
+        let frame_msec = self.input.frame_msec;
+        let Some(b) = self.action_button(action) else {
+            return Self::done(effects);
+        };
+        let Some(k) = key else {
+            b.down = [0, 0];
+            b.active = false;
+            return Self::done(effects);
+        };
+        if b.down[0] == k {
+            b.down[0] = 0;
+        } else if b.down[1] == k {
+            b.down[1] = 0;
+        } else {
+            return Self::done(effects);
+        }
+        if b.down[0] != 0 || b.down[1] != 0 {
+            return Self::done(effects);
+        }
+        b.active = false;
+        if time_ms != 0 {
+            b.msec = b.msec.wrapping_add(time_ms.wrapping_sub(b.downtime));
+        } else {
+            b.msec += frame_msec / 2;
+        }
+        Self::done(effects)
+    }
+
+    /// IN_CenterView: pitch from snapshot delta angle word 0.
+    pub fn center_view(&mut self) {
+        let delta = self.snap.player[16].as_i32();
+        self.input.view_angles[0] = -((delta as f32) * (360.0 / 65536.0));
+    }
+
+    pub fn set_binding(&mut self, key: i32, binding: &[u8]) {
+        if (0..MAX_KEYS as i32).contains(&key) {
+            self.input.bindings[key as usize] = binding.to_vec();
+        }
+    }
+    pub fn binding(&self, key: i32) -> &[u8] {
+        if (0..MAX_KEYS as i32).contains(&key) {
+            &self.input.bindings[key as usize]
+        } else {
+            b""
+        }
+    }
+    pub fn key_for_binding(&self, binding: &[u8]) -> i32 {
+        self.input
+            .bindings
+            .iter()
+            .position(|b| b.eq_ignore_ascii_case(binding))
+            .map(|i| i as i32)
+            .unwrap_or(-1)
+    }
+    pub fn unbind_all(&mut self) {
+        for b in &mut self.input.bindings {
+            b.clear();
+        }
+    }
+
+    /// CL_ParseBinding (cl_keys.c:1192): `+` commands drive input
+    /// actions with key/time discrimination; other commands return as
+    /// console effects on press when catcher rules allow.
+    pub fn parse_binding(&mut self, key: i32, down: bool, time_ms: u32) -> Effects {
+        let mut effects = Vec::new();
+        if self.state == SessionState::Disconnected && self.input.catcher == 0 {
+            return Self::done(effects);
+        }
+        let binding = self.binding(key).to_vec();
+        if binding.is_empty() {
+            return Self::done(effects);
+        }
+        let all = self.input.catcher == 0;
+        let allow_up = self.state != SessionState::Disconnected;
+        for part in binding.split(|&b| b == b';') {
+            let part = trim(part);
+            if part.is_empty() {
+                continue;
+            }
+            if part[0] == b'+' {
+                if all || (allow_up && !down) {
+                    let name = trim(&part[1..]);
+                    let name = name
+                        .split(|b| b.is_ascii_whitespace())
+                        .next()
+                        .unwrap_or(name);
+                    if let Some(action) = InputAction::from_command(&lower(name)) {
+                        let e = if down {
+                            self.input_action_down(action, Some(key), time_ms)
+                        } else {
+                            self.input_action_up(action, Some(key), time_ms)
+                        };
+                        effects.extend(e.effects);
+                    } else {
+                        // Unknown +command stays a host console command
+                        // with C's key/time parameters appended.
+                        let sign = if down { '+' } else { '-' };
+                        Self::console(
+                            &mut effects,
+                            format!(
+                                "{}{} {} {}\n",
+                                sign,
+                                String::from_utf8_lossy(name),
+                                key,
+                                time_ms
+                            )
+                            .into_bytes(),
+                            false,
+                        );
+                    }
+                }
+            } else if down && (all || self.bind_ui_command(part)) {
+                let mut line = part.to_vec();
+                line.push(b'\n');
+                Self::console(&mut effects, line, false);
+            }
+        }
+        Self::done(effects)
+    }
+    fn bind_ui_command(&self, cmd: &[u8]) -> bool {
+        if self.input.catcher & KEYCATCH_CONSOLE != 0 {
+            return false;
+        }
+        cmd.eq_ignore_ascii_case(b"toggleconsole") || cmd.eq_ignore_ascii_case(b"togglemenu")
+    }
+
+    /// Gameplay leg of CL_KeyDownEvent/CL_KeyUpEvent: key state,
+    /// anykeydown, binding parse. Escape/console/UI/cgame delivery
+    /// are retained-service/host legs (8.1/M6.4), not dropped here:
+    /// catcher state is recorded and BUTTON_TALK derives from it.
+    pub fn key_event(&mut self, key: i32, down: bool, time_ms: u32) -> Effects {
+        let mut effects = Vec::new();
+        if !(0..MAX_KEYS as i32).contains(&key) {
+            return Self::done(effects);
+        }
+        let k = key as usize;
+        if down {
+            self.input.keys_down[k] = true;
+            self.input.key_repeats[k] += 1;
+            if self.input.key_repeats[k] == 1 {
+                self.input.any_key_down += 1;
+            }
+        } else {
+            self.input.key_repeats[k] = 0;
+            self.input.keys_down[k] = false;
+            self.input.any_key_down = (self.input.any_key_down - 1).max(0);
+        }
+        effects.extend(self.parse_binding(key, down, time_ms).effects);
+        Self::done(effects)
+    }
+
+    pub fn clear_key_states(&mut self, time_ms: u32) -> Effects {
+        let mut effects = Vec::new();
+        for key in 0..MAX_KEYS as i32 {
+            if self.input.keys_down[key as usize] {
+                effects.extend(self.key_event(key, false, time_ms).effects);
+            }
+            self.input.keys_down[key as usize] = false;
+            self.input.key_repeats[key as usize] = 0;
+        }
+        self.input.any_key_down = 0;
+        Self::done(effects)
+    }
+    pub fn set_key_catcher(&mut self, catcher: i32, time_ms: u32) -> Effects {
+        let mut effects = Vec::new();
+        if catcher != self.input.catcher {
+            effects.extend(self.clear_key_states(time_ms).effects);
+        }
+        self.input.catcher = catcher;
+        Self::done(effects)
+    }
+
+    /// CL_MouseEvent: UI/cgame catchers consume in host (M6.4/8.1);
+    /// gameplay accumulates. Returns true when accumulated.
+    pub fn mouse_event(&mut self, dx: i32, dy: i32) -> bool {
+        if self.input.catcher & (KEYCATCH_UI | KEYCATCH_CGAME) != 0 {
+            return false;
+        }
+        let i = self.input.mouse_index;
+        self.input.mouse_accum_dx[i] += dx;
+        self.input.mouse_accum_dy[i] += dy;
+        self.input.mouse_dx = self.input.mouse_accum_dx[i];
+        self.input.mouse_dy = self.input.mouse_accum_dy[i];
+        true
+    }
+
+    /// CL_JoystickEvent: values stay set until changed.
+    pub fn joystick_event(&mut self, axis: i32, value: i32) -> Effects {
+        let mut effects = Vec::new();
+        if !(0..16).contains(&axis) {
+            effects.push(Effect::Error {
+                reason: format!("CL_JoystickEvent: bad axis {axis}").into_bytes(),
+            });
+            return Self::done(effects);
+        }
+        self.input.joystick_axis[axis as usize] = value;
+        Self::done(effects)
+    }
+
+    fn key_state(&mut self, action: InputAction) -> f32 {
+        let frame_time = self.input.frame_time_ms;
+        let frame_msec = self.input.frame_msec.max(1);
+        let Some(b) = self.action_button(action) else {
+            return 0.0;
+        };
+        let mut msec = b.msec as i32;
+        b.msec = 0;
+        if b.active {
+            if b.downtime == 0 {
+                msec = frame_time;
+            } else {
+                msec += frame_time.wrapping_sub(b.downtime as i32);
+            }
+            b.downtime = frame_time as u32;
+        }
+        (msec as f32 / frame_msec as f32).clamp(0.0, 1.0)
+    }
+
+    fn adjust_angles(&mut self) {
+        let speed = if self.action_active(InputAction::Speed) {
+            0.001 * self.input.frame_msec as f32 * self.settings.angle_speed_key
+        } else {
+            0.001 * self.input.frame_msec as f32
+        };
+        if !self.action_active(InputAction::Strafe) {
+            let right = self.key_state(InputAction::Right);
+            let left = self.key_state(InputAction::Left);
+            self.input.view_angles[1] -= speed * self.settings.yaw_speed * right;
+            self.input.view_angles[1] += speed * self.settings.yaw_speed * left;
+        }
+        let lookup = self.key_state(InputAction::Lookup);
+        let lookdown = self.key_state(InputAction::Lookdown);
+        self.input.view_angles[0] -= speed * self.settings.pitch_speed * lookup;
+        self.input.view_angles[0] += speed * self.settings.pitch_speed * lookdown;
+    }
+
+    /// CL_CreateCmd + CL_CreateNewCommands frame timing. `now_ms` is
+    /// com_frameTime; server time comes from prediction timing state
+    /// (or snapshot time before first adjustment).
+    pub fn make_usercmd(&mut self, now_ms: i32) -> Result<UserCmd, Step> {
+        self.input.frame_time_ms = now_ms;
+        let frame_msec = now_ms
+            .wrapping_sub(self.input.old_frame_time_ms)
+            .clamp(1, 200);
+        self.input.frame_msec = frame_msec as u32;
+        self.input.old_frame_time_ms = now_ms;
+        let cmd = self.create_cmd();
+        self.cmd_number += 1;
+        if self.cmds.len() < CMD_BACKUP {
+            self.cmds.resize(CMD_BACKUP, UserCmd::default());
+        }
+        self.cmds[(self.cmd_number as usize) & (CMD_BACKUP - 1)] = cmd;
+        Ok(cmd)
+    }
+
+    fn create_cmd(&mut self) -> UserCmd {
+        let old_angles = self.input.view_angles;
+        self.adjust_angles();
+        let mut cmd = UserCmd::default();
+        // CL_CmdButtons: bits 0..14 (button15 has no bit in C loop).
+        for (i, b) in self.input.command_buttons.iter_mut().enumerate().take(15) {
+            if b.active || b.was_pressed {
+                cmd.buttons |= 1 << i;
+            }
+            b.was_pressed = false;
+        }
+        if self.input.catcher != 0 {
+            cmd.buttons |= BUTTON_TALK;
+        }
+        if self.input.any_key_down > 0 && self.input.catcher == 0 {
+            cmd.buttons |= BUTTON_ANY;
+        }
+        // CL_KeyMove
+        let running = self.action_active(InputAction::Speed) ^ self.settings.run;
+        let movespeed = if running {
+            cmd.buttons &= !BUTTON_WALKING;
+            127
+        } else {
+            cmd.buttons |= BUTTON_WALKING;
+            64
+        };
+        let mut forward = 0i32;
+        let mut side = 0i32;
+        let mut up = 0i32;
+        if self.action_active(InputAction::Strafe) {
+            side += (movespeed as f32 * self.key_state(InputAction::Right)) as i32;
+            side -= (movespeed as f32 * self.key_state(InputAction::Left)) as i32;
+        }
+        side += (movespeed as f32 * self.key_state(InputAction::MoveRight)) as i32;
+        side -= (movespeed as f32 * self.key_state(InputAction::MoveLeft)) as i32;
+        up += (movespeed as f32 * self.key_state(InputAction::Up)) as i32;
+        up -= (movespeed as f32 * self.key_state(InputAction::Down)) as i32;
+        forward += (movespeed as f32 * self.key_state(InputAction::Forward)) as i32;
+        forward -= (movespeed as f32 * self.key_state(InputAction::Back)) as i32;
+        cmd.forward = clamp_char(forward);
+        cmd.right = clamp_char(side);
+        cmd.up = clamp_char(up);
+        self.mouse_move(&mut cmd);
+        self.joystick_move(&mut cmd);
+        if self.input.view_angles[0] - old_angles[0] > 90.0 {
+            self.input.view_angles[0] = old_angles[0] + 90.0;
+        } else if old_angles[0] - self.input.view_angles[0] > 90.0 {
+            self.input.view_angles[0] = old_angles[0] - 90.0;
+        }
+        cmd.weapon = self.input.cgame_weapon as u8;
+        cmd.server_time_ms = if self.server_time_ms != 0 {
+            self.server_time_ms
+        } else {
+            self.snap.summary.server_time_ms
+        };
+        for (angle, view) in cmd.angles.iter_mut().zip(self.input.view_angles) {
+            *angle = angle_to_short(view);
+        }
+        self.input.buttons = cmd.buttons;
+        cmd
+    }
+
+    fn mouse_move(&mut self, cmd: &mut UserCmd) {
+        let (mut mx, mut my) = if self.settings.mouse_filter {
+            (
+                (self.input.mouse_accum_dx[0] + self.input.mouse_accum_dx[1]) as f32 * 0.5,
+                (self.input.mouse_accum_dy[0] + self.input.mouse_accum_dy[1]) as f32 * 0.5,
+            )
+        } else {
+            let i = self.input.mouse_index;
+            (
+                self.input.mouse_accum_dx[i] as f32,
+                self.input.mouse_accum_dy[i] as f32,
+            )
+        };
+        self.input.mouse_index ^= 1;
+        let i = self.input.mouse_index;
+        self.input.mouse_accum_dx[i] = 0;
+        self.input.mouse_accum_dy[i] = 0;
+        self.input.mouse_dx = 0;
+        self.input.mouse_dy = 0;
+        if mx == 0.0 && my == 0.0 {
+            return;
+        }
+        let frame_msec = self.input.frame_msec.max(1) as f32;
+        if self.settings.mouse_accel != 0.0 {
+            if self.settings.mouse_accel_style == 0 {
+                let rate = sqrt_f32(mx * mx + my * my) / frame_msec;
+                let accel = self.settings.sensitivity + rate * self.settings.mouse_accel;
+                mx *= accel;
+                my *= accel;
+            } else {
+                let offset = self.settings.mouse_accel_offset;
+                let px = powf_f32(mx.abs() / frame_msec / offset, self.settings.mouse_accel);
+                let py = powf_f32(my.abs() / frame_msec / offset, self.settings.mouse_accel);
+                mx = self.settings.sensitivity * (mx + if mx < 0.0 { -px } else { px } * offset);
+                my = self.settings.sensitivity * (my + if my < 0.0 { -py } else { py } * offset);
+            }
+        } else {
+            mx *= self.settings.sensitivity;
+            my *= self.settings.sensitivity;
+        }
+        mx *= self.input.cgame_sensitivity;
+        my *= self.input.cgame_sensitivity;
+        if self.action_active(InputAction::Strafe) {
+            cmd.right = clamp_char(cmd.right as i32 + (self.settings.mouse_side * mx) as i32);
+        } else {
+            self.input.view_angles[1] -= self.settings.mouse_yaw * mx;
+        }
+        if (self.input.mlooking || self.settings.freelook)
+            && !self.action_active(InputAction::Strafe)
+        {
+            self.input.view_angles[0] += self.settings.mouse_pitch * my;
+        } else {
+            cmd.forward =
+                clamp_char(cmd.forward as i32 - (self.settings.mouse_forward * my) as i32);
+        }
+    }
+
+    fn joystick_move(&mut self, cmd: &mut UserCmd) {
+        let axis = |n: i32| self.input.joystick_axis[n.clamp(0, 15) as usize] as f32;
+        let yaw = self.settings.joy_yaw * axis(self.settings.joy_yaw_axis);
+        let right = self.settings.joy_side * axis(self.settings.joy_side_axis);
+        let forward = self.settings.joy_forward * axis(self.settings.joy_forward_axis);
+        let pitch = self.settings.joy_pitch * axis(self.settings.joy_pitch_axis);
+        let up = self.settings.joy_up * axis(self.settings.joy_up_axis);
+        if !(self.action_active(InputAction::Speed) ^ self.settings.run) {
+            cmd.buttons |= BUTTON_WALKING;
+        }
+        let anglespeed = if self.action_active(InputAction::Speed) {
+            0.001 * self.input.frame_msec as f32 * self.settings.angle_speed_key
+        } else {
+            0.001 * self.input.frame_msec as f32
+        };
+        if !self.action_active(InputAction::Strafe) {
+            self.input.view_angles[1] += anglespeed * yaw;
+            cmd.right = clamp_char(cmd.right as i32 + right as i32);
+        } else {
+            self.input.view_angles[1] += anglespeed * right;
+            cmd.right = clamp_char(cmd.right as i32 + yaw as i32);
+        }
+        if self.input.mlooking {
+            self.input.view_angles[0] += anglespeed * forward;
+            cmd.forward = clamp_char(cmd.forward as i32 + pitch as i32);
+        } else {
+            self.input.view_angles[0] += anglespeed * pitch;
+            cmd.forward = clamp_char(cmd.forward as i32 + forward as i32);
+        }
+        cmd.up = clamp_char(cmd.up as i32 + up as i32);
+    }
+
+    /// Cbot injection point, preserved exactly: injected cmd enters
+    /// the same ring/packet path as generated cmds, never a second
+    /// transport. Removable by deleting this method and its host
+    /// wrapper; no other state depends on injection.
+    pub fn inject_usercmd(&mut self, cmd: UserCmd) -> Step {
+        self.cmd_number += 1;
+        if self.cmds.len() < CMD_BACKUP {
+            self.cmds.resize(CMD_BACKUP, UserCmd::default());
+        }
+        self.cmds[(self.cmd_number as usize) & (CMD_BACKUP - 1)] = cmd;
+        self.input.buttons = cmd.buttons;
+        Step::Done
+    }
+
+    pub fn cmd_at(&self, cmd_number: i32) -> UserCmd {
+        if self.cmds.len() < CMD_BACKUP {
+            return UserCmd::default();
+        }
+        self.cmds[(cmd_number as usize) & (CMD_BACKUP - 1)]
+    }
+
+    /// CL_ReadyToSendPacket (cl_input.c:665). Rate pacing for
+    /// snapshots is server-side from userinfo `rate`; client packet
+    /// pacing is maxpackets plus download/connect gates here.
+    pub fn ready_to_send_packet(&mut self, now_ms: i32) -> bool {
+        if self.demo_playing || self.state == SessionState::Demo {
+            return false;
+        }
+        if !self.download_temp_name.is_empty() && now_ms.wrapping_sub(self.last_packet_sent_ms) < 50
+        {
+            return false;
+        }
+        if self.state != SessionState::Active
+            && self.state != SessionState::Primed
+            && self.download_temp_name.is_empty()
+            && now_ms.wrapping_sub(self.last_packet_sent_ms) < 1000
+        {
+            return false;
+        }
+        if self
+            .server_facts
+            .as_ref()
+            .is_some_and(|f| f.locality == netcode::transport::Locality::Local)
+        {
+            return true;
+        }
+        if self.settings.lan_force_packets
+            && self
+                .server_facts
+                .as_ref()
+                .is_some_and(|f| f.locality == netcode::transport::Locality::Lan)
+        {
+            return true;
+        }
+        self.settings.max_packets = self.settings.max_packets.clamp(15, 125);
+        if self.out_packet_info.len() < PACKET_BACKUP {
+            self.out_packet_info
+                .resize(PACKET_BACKUP, OutPacket::default());
+        }
+        let old = ((self.outgoing.sequence - 1) & 31) as usize;
+        let delta = now_ms.wrapping_sub(self.out_packet_info[old].realtime_ms);
+        delta >= 1000 / self.settings.max_packets
+    }
+
+    /// CL_SendCmd: create (primed+) then ready-gate then write.
+    pub fn send_cmd(&mut self, now_ms: i32) -> Effects {
+        let mut effects = Vec::new();
+        if matches!(
+            self.state,
+            SessionState::Disconnected | SessionState::Connecting | SessionState::Challenging
+        ) {
+            return Self::done(effects);
+        }
+        if self.input.paused {
+            return Self::done(effects);
+        }
+        self.realtime_ms = now_ms;
+        if matches!(self.state, SessionState::Primed | SessionState::Active) {
+            let _ = self.make_usercmd(now_ms);
+        }
+        if !self.ready_to_send_packet(now_ms) {
+            if self.settings.show_send {
+                Self::console(&mut effects, b". ".to_vec(), false);
+            }
+            return Self::done(effects);
+        }
+        effects.extend(self.write_packet().effects);
+        Self::done(effects)
+    }
+
+    /// Prediction timing: first snapshot / adjust / set cgame time
+    /// legs. Returns server time for usercmd generation.
+    pub fn first_snapshot_timing(&mut self, now_ms: i32) {
+        self.prediction.server_time_delta = self.snap.summary.server_time_ms - now_ms;
+        self.prediction.old_server_time_ms = self.snap.summary.server_time_ms;
+    }
+    pub fn adjust_time_delta(&mut self, now_ms: i32) -> Effects {
+        let mut effects = Vec::new();
+        self.new_snapshots = false;
+        if self.demo_playing {
+            return Self::done(effects);
+        }
+        let new_delta = self.snap.summary.server_time_ms - now_ms;
+        let delta_delta = (new_delta - self.prediction.server_time_delta).abs();
+        if delta_delta > 500 {
+            self.prediction.server_time_delta = new_delta;
+            self.prediction.old_server_time_ms = self.snap.summary.server_time_ms;
+            self.server_time_ms = self.snap.summary.server_time_ms;
+            if self.settings.show_time_delta {
+                Self::console(&mut effects, b"<RESET> ".to_vec(), false);
+            }
+        } else if delta_delta > 100 {
+            if self.settings.show_time_delta {
+                Self::console(&mut effects, b"<FAST> ".to_vec(), false);
+            }
+            self.prediction.server_time_delta =
+                (self.prediction.server_time_delta + new_delta) >> 1;
+        } else if self.settings.timescale == 0.0 || self.settings.timescale == 1.0 {
+            if self.prediction.extrapolated_snapshot {
+                self.prediction.extrapolated_snapshot = false;
+                self.prediction.server_time_delta -= 2;
+            } else {
+                self.prediction.server_time_delta += 1;
+            }
+        }
+        if self.settings.show_time_delta {
+            Self::console(
+                &mut effects,
+                format!("{} ", self.prediction.server_time_delta).into_bytes(),
+                false,
+            );
+        }
+        Self::done(effects)
+    }
+    pub fn prediction_server_time(&mut self, now_ms: i32) -> Effects {
+        let mut effects = Vec::new();
+        if self.snap.summary.server_time_ms < self.prediction.old_frame_server_time_ms {
+            effects.push(Effect::Error {
+                reason: b"cl.snap.serverTime < cl.oldFrameServerTime".to_vec(),
+            });
+            return Self::done(effects);
+        }
+        self.prediction.old_frame_server_time_ms = self.snap.summary.server_time_ms;
+        if !(self.demo_playing && self.settings.freeze_demo) {
+            let tn = self.settings.time_nudge.clamp(-30, 30);
+            self.server_time_ms = now_ms + self.prediction.server_time_delta - tn;
+            if self.server_time_ms < self.prediction.old_server_time_ms {
+                self.server_time_ms = self.prediction.old_server_time_ms;
+            }
+            self.prediction.old_server_time_ms = self.server_time_ms;
+            if now_ms + self.prediction.server_time_delta >= self.snap.summary.server_time_ms - 5 {
+                self.prediction.extrapolated_snapshot = true;
+            }
+        }
+        if self.new_snapshots {
+            effects.extend(self.adjust_time_delta(now_ms).effects);
+        }
+        Self::done(effects)
+    }
+
+    pub(crate) fn packet_usercmd_count(&mut self) -> (i32, bool) {
+        self.settings.packet_dup = self.settings.packet_dup.clamp(0, 5);
+        if self.out_packet_info.len() < PACKET_BACKUP {
+            self.out_packet_info
+                .resize(PACKET_BACKUP, OutPacket::default());
+        }
+        let old = ((self.outgoing.sequence - 1 - self.settings.packet_dup) & 31) as usize;
+        let mut count = self.cmd_number - self.out_packet_info[old].cmd_number;
+        let overflow = count > MAX_PACKET_USERCMDS;
+        if overflow {
+            count = MAX_PACKET_USERCMDS;
+        }
+        (count, overflow)
+    }
+    pub(crate) fn record_out_packet(&mut self, last_cmd: UserCmd) {
+        if self.out_packet_info.len() < PACKET_BACKUP {
+            self.out_packet_info
+                .resize(PACKET_BACKUP, OutPacket::default());
+        }
+        if self.out_packets.len() < PACKET_BACKUP {
+            self.out_packets.resize(PACKET_BACKUP, (0, 0));
+        }
+        let slot = (self.outgoing.sequence & 31) as usize;
+        self.out_packet_info[slot] = OutPacket {
+            cmd_number: self.cmd_number,
+            server_time_ms: last_cmd.server_time_ms,
+            realtime_ms: self.realtime_ms,
+        };
+        self.out_packets[slot] = (last_cmd.server_time_ms, self.realtime_ms);
+        self.last_packet_sent_ms = self.realtime_ms;
+    }
+}
+
+/// Pure-Rust float math for mouse accel (client is no_std; no libm
+/// dependency for two call sites). Deterministic across hosts.
+fn sqrt_f32(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let mut y = f32::from_bits((x.to_bits() >> 1) + 0x1fc0_0000);
+    for _ in 0..5 {
+        y = 0.5 * (y + x / y);
+    }
+    y
+}
+fn ln_f32(x: f32) -> f32 {
+    if x <= 0.0 {
+        return f32::NEG_INFINITY;
+    }
+    let bits = x.to_bits();
+    let exp = ((bits >> 23) & 0xff) as i32 - 127;
+    let mantissa = f32::from_bits((bits & 0x7f_ffff) | 0x3f80_0000);
+    // ln(m) via atanh series, m in [1,2).
+    let t = (mantissa - 1.0) / (mantissa + 1.0);
+    let t2 = t * t;
+    let mut sum = 0.0f32;
+    let mut term = t;
+    for n in 0..12 {
+        sum += term / (2 * n + 1) as f32;
+        term *= t2;
+    }
+    exp as f32 * core::f32::consts::LN_2 + 2.0 * sum
+}
+fn exp_f32(x: f32) -> f32 {
+    let k = (x / core::f32::consts::LN_2) as i32;
+    let r = x - k as f32 * core::f32::consts::LN_2;
+    let mut sum = 1.0f32;
+    let mut term = 1.0f32;
+    for n in 1..14 {
+        term *= r / n as f32;
+        sum += term;
+    }
+    sum * f32::from_bits(((k + 127) as u32) << 23)
+}
+fn powf_f32(base: f32, exp: f32) -> f32 {
+    if base <= 0.0 {
+        return 0.0;
+    }
+    exp_f32(exp * ln_f32(base))
+}
+
+fn trim(mut s: &[u8]) -> &[u8] {
+    while s.first().is_some_and(|b| b.is_ascii_whitespace()) {
+        s = &s[1..];
+    }
+    while s.last().is_some_and(|b| b.is_ascii_whitespace()) {
+        s = &s[..s.len() - 1];
+    }
+    s
+}
+fn lower(s: &[u8]) -> Vec<u8> {
+    s.iter().map(|b| b.to_ascii_lowercase()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ClientSettings, Effect};
+    use netcode::transport::{EndpointFacts, EndpointId, IpFacts, Locality};
+
+    fn active_core() -> ClientCore {
+        let mut core = ClientCore::new(ClientSettings {
+            qport: 27961,
+            ..ClientSettings::default()
+        });
+        core.state = SessionState::Active;
+        core.server = Some(EndpointId(1));
+        core.server_facts = Some(EndpointFacts {
+            id: EndpointId(1),
+            display: b"203.0.113.1:27960".to_vec(),
+            locality: Locality::Remote,
+            ip: Some(IpFacts::V4 {
+                address: [203, 0, 113, 1],
+                port: 27960,
+            }),
+        });
+        core.challenge = 42;
+        core.server_id = 7;
+        core.checksum_feed = 99;
+        core.server_time_ms = 10_000;
+        core.snap.summary.valid = true;
+        core.snap.summary.message_num = 3;
+        core.server_message_sequence = 3;
+        core
+    }
+    fn sends(e: &Effects) -> Vec<Vec<u8>> {
+        e.effects
+            .iter()
+            .filter_map(|x| match x {
+                Effect::Send { bytes, .. } => Some(bytes.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn scripted_input_cmd_and_packet_bytes() {
+        let mut core = active_core();
+        core.set_binding(b'w' as i32, b"+forward");
+        core.set_binding(200, b"+attack");
+        core.key_event(b'w' as i32, true, 1000);
+        core.key_event(200, true, 1000);
+        core.mouse_event(10, -5);
+        core.input.old_frame_time_ms = 1000;
+        let cmd = core.make_usercmd(1050).unwrap();
+        assert_eq!(cmd.forward, 127);
+        assert_eq!(cmd.buttons & 1, 1);
+        assert_eq!(cmd.buttons & BUTTON_ANY, BUTTON_ANY);
+        // yaw -= 0.022*10*5 = -1.1deg; pitch += 0.022*-5*5=-0.55
+        assert_eq!(cmd.angles[1], angle_to_short(-1.1));
+        assert_eq!(cmd.angles[0], angle_to_short(-0.55));
+        core.add_reliable_command(b"say hi", false);
+        let packets = sends(&core.write_packet());
+        assert_eq!(packets.len(), 1);
+        // Decode payload after channel header via server wire reader
+        // shape: header longs, reliable, clc_move, count, delta cmd.
+        let p = &packets[0];
+        // channel: seq(4)+qport(2)+checksum(4)=10, then Huffman
+        // payload: serverId, messageSeq, commandSeq, reliable, move.
+        let mut r = netcode::Reader {
+            data: &p[10..],
+            framing: netcode::Framing::Compressed,
+            bit: 0,
+            position: 0,
+        };
+        assert_eq!(r.take(32), 7);
+        assert_eq!(r.take(32), 3);
+        assert_eq!(r.take(32), 0);
+        assert_eq!(r.take(8), 4); // clc_clientCommand
+        assert_eq!(r.take(32), 1);
+        assert_eq!(
+            r.text(netcode::TextEnd::Terminator).collect::<Vec<_>>(),
+            b"say hi"
+        );
+        assert_eq!(r.take(8), 2); // clc_move
+        assert_eq!(r.take(8), 1); // count
+        let key = 99 ^ 3 ^ netcode::command::text_key(b"");
+        let decoded = netcode::command::read(&mut r, key, &abi::UserCmd::default());
+        assert_eq!(decoded.server_time, 10_000);
+        assert_eq!(decoded.forward, 127);
+        assert_eq!(decoded.buttons & 1, 1);
+        // Deterministic: same script on fresh core, identical bytes.
+        let mut core2 = active_core();
+        core2.set_binding(b'w' as i32, b"+forward");
+        core2.set_binding(200, b"+attack");
+        core2.key_event(b'w' as i32, true, 1000);
+        core2.key_event(200, true, 1000);
+        core2.mouse_event(10, -5);
+        core2.input.old_frame_time_ms = 1000;
+        core2.make_usercmd(1050).unwrap();
+        core2.add_reliable_command(b"say hi", false);
+        assert_eq!(sends(&core2.write_packet()), packets);
+    }
+
+    #[test]
+    fn partial_frame_and_two_key_button() {
+        let mut core = active_core();
+        core.input.old_frame_time_ms = 1000;
+        core.input_action_down(InputAction::Forward, Some(1), 1025);
+        core.input_action_down(InputAction::Forward, Some(2), 1030);
+        core.input_action_up(InputAction::Forward, Some(1), 1040);
+        // still held by key2; frame 1000..1050, down 25ms of 50 = half
+        let cmd = core.make_usercmd(1050).unwrap();
+        assert_eq!(cmd.forward, 63); // 127*0.5 truncated
+        core.input_action_up(InputAction::Forward, Some(2), 1060);
+        core.input_action_up(InputAction::Forward, Some(2), 1060);
+    }
+
+    #[test]
+    fn packetdup_maxpackets_and_reliable_overflow() {
+        let mut core = active_core();
+        core.settings.packet_dup = 1;
+        for i in 0..4 {
+            core.server_time_ms = 10_000 + i * 50;
+            core.make_usercmd(1000 + i * 50).unwrap();
+            core.realtime_ms = 1000 + i * 50;
+            sends(&core.write_packet());
+        }
+        // packetdup 1: next packet resends previous packet's cmd
+        // plus the new one: count 2 after one more command.
+        core.make_usercmd(1200).unwrap();
+        let (count, overflow) = core.packet_usercmd_count();
+        assert_eq!((count, overflow), (2, false));
+        core.settings.packet_dup = 99;
+        let _ = core.packet_usercmd_count();
+        assert_eq!(core.settings.packet_dup, 5);
+        core.settings.max_packets = 1;
+        assert!(!core.ready_to_send_packet(1200) || core.settings.max_packets == 15);
+        assert_eq!(core.settings.max_packets, 15);
+        // Reliable overflow wording.
+        let mut core = active_core();
+        for _ in 0..64 {
+            core.add_reliable_command(b"x", false);
+        }
+        let e = core.add_reliable_command(b"y", false);
+        assert!(
+            matches!(&e.effects[0], Effect::Error { reason } if reason == b"Client command overflow")
+        );
+        // disconnect still allowed one extra.
+        let e = core.add_reliable_command(b"disconnect", true);
+        assert!(e.effects.is_empty());
+    }
+
+    #[test]
+    fn joystick_mouse_filter_and_inject() {
+        let mut core = active_core();
+        core.settings.mouse_filter = true;
+        core.mouse_event(10, 0);
+        let _ = core.make_usercmd(1050).unwrap();
+        core.mouse_event(20, 0);
+        let cmd = core.make_usercmd(1100).unwrap();
+        // filtered mx=(10+20)/2=15, yaw -= .022*15*5=1.65 more
+        assert!(cmd.angles[1] > 0); // negative angle wraps in short
+        core.joystick_event(0, 100);
+        core.joystick_event(1, -100);
+        let cmd = core.make_usercmd(1150).unwrap();
+        assert_eq!(cmd.right, 25); // j_side .25*100
+        assert_eq!(cmd.forward, 25); // j_forward -.25*-100
+        let bad = core.joystick_event(99, 1);
+        assert!(matches!(&bad.effects[0], Effect::Error { .. }));
+        // cbot injection enters same ring.
+        let injected = UserCmd {
+            server_time_ms: 20_000,
+            forward: 127,
+            buttons: 1,
+            ..UserCmd::default()
+        };
+        assert_eq!(core.inject_usercmd(injected), Step::Done);
+        assert_eq!(core.cmd_at(core.cmd_number), injected);
+        let packets = sends(&core.write_packet());
+        assert_eq!(packets.len(), 1);
+    }
+
+    #[test]
+    fn prediction_timing_loss_latency_samples() {
+        let mut core = active_core();
+        core.snap.summary.server_time_ms = 10_000;
+        core.first_snapshot_timing(9_900);
+        assert_eq!(core.prediction.server_time_delta, 100);
+        core.new_snapshots = true;
+        core.snap.summary.server_time_ms = 10_050;
+        core.prediction_server_time(9_960);
+        // extrapolated (9960+100>=10045) then adjust: delta 90,
+        // deltaDelta 10 slow drift, extrapolated -> -2.
+        assert_eq!(core.prediction.server_time_delta, 98);
+        assert_eq!(core.server_time_ms, 10_060);
+        // Loss burst: no new snapshot, time never flows backwards.
+        core.settings.time_nudge = 30;
+        core.prediction_server_time(9_970);
+        assert_eq!(core.server_time_ms, 10_060);
+        // Reset on >500 jump.
+        core.new_snapshots = true;
+        core.snap.summary.server_time_ms = 12_000;
+        core.adjust_time_delta(10_000);
+        assert_eq!(core.prediction.server_time_delta, 2000);
+    }
+
+    #[test]
+    fn binding_catcher_and_talk_any() {
+        let mut core = active_core();
+        core.set_binding(b'w' as i32, b"+forward; say hi");
+        let e = core.key_event(b'w' as i32, true, 100);
+        assert!(core.action_active(InputAction::Forward));
+        assert!(
+            e.effects
+                .iter()
+                .any(|x| matches!(x, Effect::Console{line,..} if line==b"say hi\n"))
+        );
+        core.set_key_catcher(KEYCATCH_UI, 200);
+        assert!(!core.action_active(InputAction::Forward));
+        let cmd = core.make_usercmd(250).unwrap();
+        assert_eq!(cmd.buttons & BUTTON_TALK, BUTTON_TALK);
+        assert_eq!(cmd.buttons & BUTTON_ANY, 0);
+    }
+}

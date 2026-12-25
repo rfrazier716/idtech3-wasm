@@ -17,7 +17,13 @@ use netcode::channel::{Link, Receiving, Sending};
 use netcode::transport::{Destination, EndpointFacts, EndpointId, IpFacts, Locality};
 use netcode::{Framing, Writer};
 
+mod input;
 mod parse;
+
+pub use input::{
+    InputAction, InputState, KEYCATCH_CGAME, KEYCATCH_CONSOLE, KEYCATCH_MESSAGE, KEYCATCH_UI,
+    KeyButton, OutPacket, PredictionTiming,
+};
 
 /// Connection/session state, named for behavior rather than mirrored
 /// from `clientConnection_t`/`clientActive_t` fields.
@@ -36,7 +42,7 @@ pub enum SessionState {
 
 /// Plain-value settings the runtime console API supplies. Never a
 /// `cvar_t *`; cvars/commands/console remain 8.1.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ClientSettings {
     pub rate: i32,
     pub snaps: i32,
@@ -83,6 +89,40 @@ pub struct ClientSettings {
     pub fs_game: Vec<u8>,
     pub next_demo: Vec<u8>,
     pub ui_record_sp_demo: bool,
+    // M6.3 plain values (cl_main.c:3601-3672 defaults).
+    pub yaw_speed: f32,
+    pub pitch_speed: f32,
+    pub angle_speed_key: f32,
+    pub run: bool,
+    pub sensitivity: f32,
+    pub mouse_accel: f32,
+    pub freelook: bool,
+    pub mouse_accel_style: i32,
+    pub mouse_accel_offset: f32,
+    pub show_mouse_rate: bool,
+    pub mouse_pitch: f32,
+    pub mouse_yaw: f32,
+    pub mouse_forward: f32,
+    pub mouse_side: f32,
+    pub mouse_filter: bool,
+    pub joy_pitch: f32,
+    pub joy_yaw: f32,
+    pub joy_forward: f32,
+    pub joy_side: f32,
+    pub joy_up: f32,
+    pub joy_pitch_axis: i32,
+    pub joy_yaw_axis: i32,
+    pub joy_forward_axis: i32,
+    pub joy_side_axis: i32,
+    pub joy_up_axis: i32,
+    pub lan_force_packets: bool,
+    pub no_delta: bool,
+    pub show_send: bool,
+    pub debug_move: i32,
+    pub time_nudge: i32,
+    pub show_time_delta: bool,
+    pub timescale: f32,
+    pub freeze_demo: bool,
 }
 
 impl Default for ClientSettings {
@@ -130,6 +170,39 @@ impl Default for ClientSettings {
             fs_game: Vec::new(),
             next_demo: Vec::new(),
             ui_record_sp_demo: false,
+            yaw_speed: 140.0,
+            pitch_speed: 140.0,
+            angle_speed_key: 1.5,
+            run: true,
+            sensitivity: 5.0,
+            mouse_accel: 0.0,
+            freelook: true,
+            mouse_accel_style: 0,
+            mouse_accel_offset: 5.0,
+            show_mouse_rate: false,
+            mouse_pitch: 0.022,
+            mouse_yaw: 0.022,
+            mouse_forward: 0.25,
+            mouse_side: 0.25,
+            mouse_filter: false,
+            joy_pitch: 0.022,
+            joy_yaw: -0.022,
+            joy_forward: -0.25,
+            joy_side: 0.25,
+            joy_up: 0.0,
+            joy_pitch_axis: 3,
+            joy_yaw_axis: 2,
+            joy_forward_axis: 1,
+            joy_side_axis: 0,
+            joy_up_axis: 4,
+            lan_force_packets: true,
+            no_delta: false,
+            show_send: false,
+            debug_move: 0,
+            time_nudge: 0,
+            show_time_delta: false,
+            timescale: 1.0,
+            freeze_demo: false,
         }
     }
 }
@@ -241,16 +314,6 @@ pub struct UserCmd {
     pub forward: i8,
     pub right: i8,
     pub up: i8,
-}
-
-/// Key/button and binding state needed by input. Console key editing
-/// remains 8.1; this is the gameplay input surface only.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct InputState {
-    pub buttons: u32,
-    pub view_angles: [f32; 3],
-    pub mouse_dx: i32,
-    pub mouse_dy: i32,
 }
 
 /// Snapshot ring summary the host and cgame trap route read. Entity and
@@ -567,6 +630,12 @@ pub struct ClientCore {
     pub timedemo: Timedemo,
     pub out_packets: Vec<(i32, i32)>,
     pub realtime_ms: i32,
+    // M6.3 command ring / packet pacing / prediction timing.
+    pub cmds: Vec<UserCmd>,
+    pub cmd_number: i32,
+    pub out_packet_info: Vec<OutPacket>,
+    pub last_packet_sent_ms: i32,
+    pub prediction: PredictionTiming,
 }
 
 impl ClientCore {
@@ -878,16 +947,49 @@ impl ClientCore {
         Self::done(Vec::new())
     }
 
-    /// One CL_WritePacket (cl_input.c:743) with no usercmds: header
-    /// longs, unacknowledged reliable commands, clc_EOF
-    /// (cl_net_chan.c:153), legacy encode when compat, then channel
-    /// sequencing/fragmentation. Usercmd-bearing writes are M6.3;
-    /// disconnect needs this packet now and it is packet-real.
+    /// CL_WritePacket (cl_input.c:743): header longs, unacknowledged
+    /// reliable commands piggybacked, then clc_move/clc_moveNoDelta
+    /// with packetdup usercmds delta-encoded under the checksum-feed
+    /// key. No usercmds yet (disconnect before primed): clc_EOF.
+    /// Legacy encode when compat, then channel sequencing.
     pub fn write_packet(&mut self) -> Effects {
         let mut effects = Vec::new();
         let Some(server) = self.server else {
             return Self::done(effects);
         };
+        if self.demo_playing {
+            return Self::done(effects);
+        }
+        let (count, overflow) = self.packet_usercmd_count();
+        if overflow {
+            Self::console(&mut effects, b"MAX_PACKET_USERCMDS\n".to_vec(), false);
+        }
+        if count >= 1 && self.settings.show_send {
+            Self::console(&mut effects, format!("({count})").into_bytes(), false);
+        }
+        let cmds: Vec<UserCmd> = if count >= 1 {
+            (0..count)
+                .map(|i| self.cmd_at(self.cmd_number - count + i + 1))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let last_cmd = cmds.last().copied().unwrap_or(UserCmd {
+            server_time_ms: self.server_time_ms,
+            ..UserCmd::default()
+        });
+        let acked_command = self
+            .server_commands
+            .get((self.server_command_sequence & 63) as usize)
+            .cloned()
+            .unwrap_or_default();
+        let key = self.checksum_feed
+            ^ self.server_message_sequence
+            ^ netcode::command::text_key(&acked_command);
+        let no_delta = self.settings.no_delta
+            || !self.snap.summary.valid
+            || self.demo_waiting
+            || self.server_message_sequence != self.snap.summary.message_num;
         let mut buffer = alloc::vec![0u8; 16384];
         let size = {
             let mut writer = Writer {
@@ -908,7 +1010,26 @@ impl ClientCore {
                     writer.text(text);
                 }
             }
-            writer.put(5, 8); // clc_EOF
+            if count >= 1 {
+                writer.put(if no_delta { 3 } else { 2 }, 8);
+                writer.put(count as u32, 8);
+                let mut old = abi::UserCmd::default();
+                for cmd in &cmds {
+                    let wire = abi::UserCmd {
+                        server_time: cmd.server_time_ms,
+                        angles: cmd.angles,
+                        buttons: cmd.buttons as i32,
+                        weapon: cmd.weapon,
+                        forward: cmd.forward,
+                        right: cmd.right,
+                        up: cmd.up,
+                    };
+                    netcode::command::write(&mut writer, key, &old, &wire);
+                    old = wire;
+                }
+            } else {
+                writer.put(5, 8); // clc_EOF
+            }
             writer.size
         };
         buffer.truncate(size);
@@ -936,11 +1057,14 @@ impl ClientCore {
                 *slot ^= key;
             }
         }
-        if self.out_packets.len() < 32 {
-            self.out_packets.resize(32, (0, 0));
+        if self.settings.show_send {
+            Self::console(
+                &mut effects,
+                format!("{} ", buffer.len()).into_bytes(),
+                false,
+            );
         }
-        let slot = (self.outgoing.sequence & 31) as usize;
-        self.out_packets[slot] = (self.server_time_ms, self.realtime_ms);
+        self.record_out_packet(last_cmd);
         let link = Link {
             client: true,
             port: self.settings.qport,
@@ -2257,19 +2381,6 @@ impl ClientCore {
                 }
             }
         }
-    }
-
-    /// M6.3: key/button state, bindings, mouse/joystick intake, view
-    /// angles, command creation, packet writing, packetdup/rate,
-    /// reliable piggybacking, prediction timing inputs. The cbot
-    /// injection point is preserved here: an injected usercmd enters
-    /// through `inject_usercmd`, never through a second transport.
-    pub fn make_usercmd(&mut self, _now_ms: i32) -> Result<UserCmd, Step> {
-        Err(Step::Unimplemented("M6.3 input and usercmd path"))
-    }
-
-    pub fn inject_usercmd(&mut self, _cmd: UserCmd) -> Step {
-        Step::Unimplemented("M6.3 input and usercmd path")
     }
 
     /// Server-browser read surface for retained UI (8.1).

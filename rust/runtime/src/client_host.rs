@@ -16,8 +16,8 @@
 
 use alloc::vec::Vec;
 use client::{
-    BrowserEntry, BrowserList, ClientCore, Effect, Effects, PakFacts, PakJudgment, RedirectTarget,
-    Step, UserCmd,
+    BrowserEntry, BrowserList, ClientCore, Effect, Effects, InputAction, PakFacts, PakJudgment,
+    RedirectTarget, Step, UserCmd,
 };
 use netcode::transport::{EndpointFacts, EndpointId, Inbound, SendOutcome, Transport};
 
@@ -495,6 +495,48 @@ where
 
     pub fn inject_usercmd(&mut self, cmd: UserCmd) -> Step {
         self.core.inject_usercmd(cmd)
+    }
+
+    /// Platform input intake (Phase 9 SDL shape): key/mouse/joystick
+    /// events enter domain state; bound non-button commands return
+    /// as console effects for the 8.1 console boundary.
+    pub fn key_event(&mut self, key: i32, down: bool, time_ms: u32) -> HostStep {
+        let effects = self.core.key_event(key, down, time_ms);
+        self.perform(effects)
+    }
+    pub fn input_action(
+        &mut self,
+        action: InputAction,
+        down: bool,
+        key: Option<i32>,
+        time_ms: u32,
+    ) -> HostStep {
+        let effects = if down {
+            self.core.input_action_down(action, key, time_ms)
+        } else {
+            self.core.input_action_up(action, key, time_ms)
+        };
+        self.perform(effects)
+    }
+    pub fn mouse_event(&mut self, dx: i32, dy: i32) -> bool {
+        self.core.mouse_event(dx, dy)
+    }
+    pub fn joystick_event(&mut self, axis: i32, value: i32) -> HostStep {
+        let effects = self.core.joystick_event(axis, value);
+        self.perform(effects)
+    }
+    pub fn set_binding(&mut self, key: i32, binding: &[u8]) {
+        self.core.set_binding(key, binding);
+    }
+    /// CL_SendCmd leg: create, maxpackets/rate gate, write packet
+    /// with reliable piggyback and packetdup usercmds.
+    pub fn send_cmd(&mut self, now_ms: i32) -> HostStep {
+        let effects = self.core.send_cmd(now_ms);
+        self.perform(effects)
+    }
+    pub fn prediction_server_time(&mut self, now_ms: i32) -> HostStep {
+        let effects = self.core.prediction_server_time(now_ms);
+        self.perform(effects)
     }
 
     /// M6.4/M6.5 frame order: transport intake, cgame frame, screen
