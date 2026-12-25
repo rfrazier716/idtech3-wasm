@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+pub mod avi;
 pub mod bsp;
 mod fields;
 pub mod image;

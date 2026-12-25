@@ -1351,3 +1351,46 @@ rustb-vorbis 388 downloads, five weeks old. Vorbis decoder
 is rolled our own as an stb_vorbis-shaped port in
 rust/formats, validated differentially against libvorbis.
 Ogg demux also ours. E3.1 JPEG plus AVI first.
+
+## E3.1 JPEG encode and AVI writer beside the product
+
+Landed 2026-12-25. `jpeg-encoder` 0.7.1 exact-pinned, no
+default features, in `rust/formats`; row and dependency
+audit in `rust/DEPENDENCIES.md`, including Ryan's standing
+audit rule recorded in Accepting a crate. Audit summary:
+3 of 23 public Encoder methods used (13 percent), 3 of 11
+re-exported types (27 percent), baseline encode path is
+the bulk of the linked code; reuse approved over rolling
+our own; 14.3M downloads since 2021; +61,512 bytes spike
+delta, product net at wiring.
+
+JPEG encode API in `rust/formats/src/image/encode.rs`
+matches `RE_SaveJPGToBuffer`: RGB, stride padding, quality
+clamped to baseline 1..=100, subsampling 2x2 below quality
+85 and 1x1 at 85 and above, explicit row order with the
+bottom-up renderer flip. Tests decode back through our
+Rust decoder with stated tolerance, quality extremes, odd
+dimensions, stride padding, faults as values.
+
+AVI writer in `rust/formats/src/avi.rs` (file format
+ownership; recording state stays runtime wiring): header
+placeholder then rewritten header, `00dc` and `01wb`
+chunks, one-frame PCM buffering with capture cap, in-memory
+index replacing the temp index file, 2 GiB rollover
+predicate and underscore naming, frame that triggers
+rollover dropped as in C. One divergence to name at
+wiring: C PCM buffer is a function static surviving
+close and rollover; the writer instance resets per file,
+so leftover sub-frame audio drops at rollover instead of
+carrying into the next file.
+
+Wiring needs: renderer host `save_jpeg` and `encode_jpeg`
+legs settle in Rust, `video` and `stopvideo` commands and
+demo-only gating, audio gate (16-bit stereo, backend),
+file legs settling header, chunks, index, and rewritten
+header in order, then `cl_avi.c`, `tr_image_jpg.c`, the
+jpeg-9f encoder subset, and the three 8.4 seams delete.
+Net size method: product wasm size before and after that
+diff, same build shape, reported in the wiring entry.
+Acceptance there: seeded demo recording frame count,
+contents, and audio length match C, screenshot decode-back.
