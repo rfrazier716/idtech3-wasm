@@ -147,10 +147,89 @@ campaign, never handled by excluding territory:
 
 | # | Date | Hypothesis | Verdict | Numbers |
 |---|------|-----------|---------|---------|
-| 0 | 2026-12-25 | Measurement foundation: rebase PR #9 onto main, gate counters/marks behind `r_perfCounters` (default off), in-engine per-frame capture with p50/p95/p99/jitter/hitch reporting, A/A noise floor | see PR #9 | filled in below |
+| 0 | 2026-12-25 | Measurement foundation: rebase PR #9 onto main, gate counters/marks behind `r_perfCounters` (default off), in-engine per-frame capture with p50/p95/p99/jitter/hitch reporting, A/A noise floor | foundation landed in PR #9, awaiting merge | A/A median ratio 0.997 (pairs 1-6: 0.995-0.999, pair 7 contended); gate overhead undetectable, paired ratio 0.983 +/- 0.036 contended; evidence below |
 
 ### Attempt 0 evidence
 
-Filled in with the executed checks, counter-overhead comparison,
-and A/A noise floor (host proxy, load recorded) before PR #9 is
-presented for merge.
+All numbers below are host proxy: remote GCP host, 8 vCPU,
+software GL (llvmpipe), Firefox, demo088-test1, 800x600, 1200
+presented frames per run, 60 warmup, interleaved randomized
+pairs, seed 20261225. Direction transfers to a real GPU,
+magnitude does not. Measurements were taken on dist built from
+branch head be406a9 (gate-overhead run) and its immediate
+predecessor 8d4c4cc (A/A run; the only change between them is
+the frame clock moving from EM_ASM_DOUBLE/performance.now to
+clock_gettime and a rebase, no rendering or counting change).
+ioquake3.wasm 2,863,493 bytes at be406a9 (size reported, not
+gated).
+
+A/A noise floor, same dist both sides, gate on, 7 pairs,
+2026-12-25 22:32-22:46 UTC. Host load 0.58 at start; pairs 1-6
+ran with no co-tenant compute (only idle http servers from
+another worktree), load during the run was the measurement's
+own software-GL Firefox. Pair 7 was hit by a co-tenant
+campaign's browser arriving mid-pair: both sides slowed
+(aa-b 46.29 ms avg, aa-a 55.46 ms) and load read 7.44 at
+completion. The pair is kept in the record, not discarded.
+
+- Per-pair fps ratio aa-a/aa-b: 0.997 0.998 0.995 0.999 0.997
+  0.998 0.835. Median 0.997, mean 0.974 +/- 0.057 (95% CI);
+  excluding the contended pair 7, ratios span 0.995-0.999.
+- Paired p50 ms ratio: 1.000 in every uncontended pair, 1.098
+  in pair 7. Median 1.000, mean 1.014 +/- 0.034.
+- Paired p99 ms ratio: 1.000 0.971 1.015 0.985 1.000 1.000
+  1.753. Median 1.000, mean 1.103 +/- 0.265.
+- Paired jitter ms ratio: 1.000 0.920 1.040 0.958 1.000 1.000
+  2.615. Median 1.000, mean 1.219 +/- 0.570.
+- Pooled frame ms (n=8400 per side, includes contended pair 7,
+  so tails are not a clean floor): aa-a p50 44.00 p95 66.00
+  p99 103.00 jitter 59.00 hitch 1.87%; aa-b p50 43.00 p95
+  62.00 p99 70.00 jitter 27.00 hitch 0.19%.
+- Verdict from perf.py: CI includes 1.0, no significant
+  difference. Working floor on a quiet host: median frame time
+  resolves well under 1%; p99 resolves to about +/-3% and
+  jitter to about +/-8% at 7 pairs. Tail claims need a quiet
+  host or more pairs.
+
+Counter overhead, gate off vs gate on, same dist, 7 pairs,
+2026-12-25 23:05-23:23 UTC. This run is contended and marked
+as such: load 1.15 at start with a co-tenant Web Content
+process at 99% CPU, ramping to load 7.86 at completion as the
+co-tenant campaign's Firefox runs cycled through. Interleaving
+keeps the comparison paired, but the noise band is wide.
+
+- gate-off median 19.4 fps, 51.58 ms avg; gate-on median
+  20.1 fps, 49.73 ms avg (raw medians under drifting load;
+  paired ratios are the evidence).
+- Paired fps ratio gate-off/gate-on: median 0.996, mean
+  0.983 +/- 0.036 (95% CI), per pair 0.996 1.019 0.951 1.023
+  0.958 0.924 1.012. CI includes 1.0: no gate overhead is
+  detectable at this noise level, and the point estimate does
+  not favor gate-off. A tighter bound needs a quiet host; the
+  gate-off path is a bool check per counter site with no
+  allocation, and unit tests pin that disabled counters stay
+  zero while calls still forward.
+- Gate state evidence in the same runs: gate-off produced no
+  gpu-counters line; gate-on produced the toggle line and
+  counters (draws/frame 210.3, uniforms/frame 2292.5,
+  vao/frame 381.4, bufbind/frame 342.1, texbind/frame 118.4,
+  bufbytes/frame 933861, over 1297 presented frames including
+  load).
+
+Checks executed on the remote host at be406a9: full
+tools/sanity.py --baseline origin/main clean (forbidden-paths,
+check-no-assets, rust-guardrails, rewrite-stats, cargo-fmt,
+cargo-check, cargo-clippy, cargo-test, python-syntax,
+check-specs); artifact guardrails pass (445 host imports,
+exact match; the EM_ASM_DOUBLE import that failed CI at
+8d4c4cc is gone); renderer scenes --negative-test PASS, 56 of
+56 identical to the bit and 56 of 56 golden pictures match,
+faults noticed; tools/tests/test_perf.py 5 tests OK;
+git diff --check clean; corpus goldens verify against
+goldens.lock (8 sessions) with the pinned harness pack.
+loop evaluate could not run in this worktree: its baseline is
+the local main branch, which is checked out stale in a sibling
+worktree, so its trusted sanity judged the branch by an old
+rewrite-stats generation. Direct sanity against origin/main
+is the evidence instead. CI green on be406a9 (loop-tests,
+rust-guardrails, wasm, each x2).
