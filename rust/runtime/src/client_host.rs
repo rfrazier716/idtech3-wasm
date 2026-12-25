@@ -152,19 +152,24 @@ pub const EXPECTED_FLIP_CROSSINGS: &[(&str, &str)] = &[
     ("idt3_rs_client_init", "Phase 9 binder deletion"),
     ("idt3_rs_client_frame", "Phase 9 binder deletion"),
     ("idt3_rs_client_packet", "Phase 9 binder deletion"),
-    ("idt3_rs_client_connect", "Phase 9 binder deletion"),
-    ("idt3_rs_client_disconnect", "Phase 9 binder deletion"),
-    (
-        "idt3_rs_client_browser",
-        "8.1 UI host reads through ClientHost",
-    ),
+    ("idt3_rs_client_command", "8.1 cvars/commands/console/UI/cinematics"),
+    ("idt3_rs_client_input_event", "Phase 9 platform input"),
     ("idt3_rs_client_request_resume", "Phase 9 binder deletion"),
     ("idt3_rs_client_cgame_trap", "Phase 9 binder deletion"),
-    ("idt3_rs_client_input_event", "Phase 9 platform input"),
+    ("idt3_c_client_service", "8.1/8.3/8.4/Phase 9 by service code"),
+    ("idt3_c_client_send", "Phase 9 binder deletion"),
+    ("idt3_c_client_send_dest", "Phase 9 binder deletion"),
+    ("idt3_c_client_resolve", "Phase 9 binder deletion"),
     (
-        "idt3_rs_client_retained_service",
-        "8.1/8.3/8.4/Phase 9 by service",
+        "idt3_c_client_cgame_service_trap",
+        "8.1/8.2/Phase 9 by trap",
     ),
+    ("idt3_c_client_cgame_call", "Phase 9 binder deletion"),
+    ("idt3_c_client_cgame_loaded", "Phase 9 binder deletion"),
+    ("idt3_c_client_cgame_data", "Phase 9 binder deletion"),
+    ("idt3_c_client_cvar", "8.1 cvars/commands/console/UI/cinematics"),
+    ("idt3_c_client_pak_text", "Phase 9 binder deletion"),
+    ("idt3_c_client_now_ms", "Phase 9 binder deletion"),
 ];
 
 /// Client host beside the product. No product wiring in M5.4.

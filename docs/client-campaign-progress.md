@@ -1135,3 +1135,22 @@ remote-clients/assembled-client crates-native legs.
 
 Next: independent M7.1 audit, then stop for Ryan flip verdict.
 No default-on, deletion, or campaign merge before that verdict.
+
+Arbiter audit (2026-12-25): FAIL for flip/default-on, accept
+M7.1 behind-flag evidence. Must-fix before Ryan flip verdict:
+silent error drops (CG_ERROR/bad traps return 0), cannot-raise
+claim false (answer calls CL_InitCGame, service traps can
+Com_Error, aliased Dispatch reentry), double-authority legs
+(startup already-defined spam, disconnect/shutdown, vid/snd
+restart twice, key two-key/msec loss, joystick never reaches
+Rust, cgame console argv stale, ping/status bypass), settings
+never supplied (challenge, master servers, authorize/MOTD,
+rconAddress, globalservers args, connect -4/-6, joystick/mouse
+accel, gamename/protocol hardcoded), pak download list empty
+so missing paks never download, browser favorites overwritten,
+endpoint identity collapse/ring reuse consequence, demo EOF/
+nextdemo, seam multiplexing owners, bot/status screenshots
+missing. Gate settle window re-proven: activation asserted at
+original 40-tick bound before settle, floor unchanged.
+Build flag env now explicit ON/OFF. Stop for Ryan verdict:
+accept behind-flag and fix must-fix list, or waive per item.

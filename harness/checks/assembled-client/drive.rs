@@ -1753,9 +1753,14 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
     let mut legs: BTreeMap<&'static str, (bool, String)> = BTreeMap::new();
     let mut scenario = Scenario::new(fault, udp, assets);
     scenario.connect_all();
-    // Settle window: cp/write ordering now activates clients
-    // sooner; keep frame volume at the floor by playing longer,
-    // never by lowering the floor.
+    // Activation asserted at the original connect_all bound
+    // (40 ticks) before the settle window; settle only keeps
+    // frame volume at the floor after cp/write ordering began
+    // activating clients sooner. Floor unchanged.
+    let active_at_bound = scenario
+        .clients
+        .iter()
+        .all(|client| client.host.core.state == SessionState::Active);
     scenario.ticks(20);
     let states = scenario.client_states();
     let seats: BTreeSet<usize> = scenario.clients.iter().filter_map(|c| c.seat).collect();
@@ -1763,10 +1768,7 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
     let local_loopback = local_seat.is_some_and(|seat| {
         matches!(scenario.host.server().seats()[seat].occupant, SeatOccupant::Client(peer) if peer.kind == server::peer_kind::LOOPBACK)
     });
-    let all_active = scenario
-        .clients
-        .iter()
-        .all(|client| client.host.core.state == SessionState::Active);
+    let all_active = active_at_bound;
     legs.insert(
         "local-four-remote",
         (

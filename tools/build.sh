@@ -21,7 +21,7 @@ IDT3_PRODUCT_BUILD=1 binder/build.sh build/rust
 # and a global CC=emcc would poison host tools (lburg). After a failed
 # configure, rm -rf build before retrying.
 emcmake cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
-    ${IDT3_RUST_CLIENT:+-DIDT3_RUST_CLIENT=ON} \
+    -DIDT3_RUST_CLIENT=${IDT3_RUST_CLIENT:-OFF} \
     -DCMAKE_C_COMPILER=emcc -DCMAKE_CXX_COMPILER=em++ \
     -DIDT3_RUST_LIB="$PWD/build/rust/libidt3_binder.a" \
     -DCMAKE_EXE_LINKER_FLAGS="-Wl,-Map=$PWD/build/ioquake3.map"

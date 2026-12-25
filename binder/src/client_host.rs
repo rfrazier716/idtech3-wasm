@@ -976,7 +976,7 @@ pub unsafe extern "C" fn idt3_rs_client_frame(e: *mut crate::console::Engine, ms
 /// # Safety
 /// Shim-only entry; packet readable for len.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_client_packet(e: *mut crate::console::Engine, 
+pub unsafe extern "C" fn idt3_rs_client_packet(e: *mut crate::console::Engine,
     from: *const CEndpoint,
     packet: *const u8,
     len: i32,
@@ -1004,7 +1004,7 @@ pub unsafe extern "C" fn idt3_rs_client_packet(e: *mut crate::console::Engine,
 /// # Safety
 /// Shim-only entry; text readable for len.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
+pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine,
     kind: i32,
     text: *const u8,
     len: i32,
@@ -1083,7 +1083,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine,
 /// # Safety
 /// Shim-only entry.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_client_input_event(e: *mut crate::console::Engine, 
+pub unsafe extern "C" fn idt3_rs_client_input_event(e: *mut crate::console::Engine,
     kind: i32,
     a: i32,
     b: i32,
@@ -1112,7 +1112,7 @@ pub unsafe extern "C" fn idt3_rs_client_input_event(e: *mut crate::console::Engi
 /// # Safety
 /// Shim-only entry; text readable for len.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_client_request_resume(e: *mut crate::console::Engine, 
+pub unsafe extern "C" fn idt3_rs_client_request_resume(e: *mut crate::console::Engine,
     kind: i32,
     value: i32,
     text: *const u8,
