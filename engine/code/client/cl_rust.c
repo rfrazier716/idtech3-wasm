@@ -38,6 +38,7 @@ void CL_MouseEvent_C(int dx, int dy, int time);
 void CL_JoystickEvent_C(int axis, int value, int time);
 intptr_t CL_UISystemCalls_C(intptr_t *args);
 void CL_InitUI_C(void);
+intptr_t CL_UISystemCalls(intptr_t *args);
 void SCR_UpdateScreen_C(void);
 int CL_CgameSystemCalls_C(int *args);
 void CL_MapLoading_C(void);
