@@ -471,7 +471,39 @@ fn pak_facts() -> PakFacts {
         }
     };
     let names = text(1);
+    // FS_ReferencedPakPureChecksums report: "cgame ui @ general...
+    // folded" (files.c:3979). Parse it back into the judgment
+    // inputs; checksum_feed is recovered from the folded token.
+    let report = text(3);
+    let tokens: Vec<&[u8]> = report
+        .split(|b| *b <= b' ')
+        .filter(|t| !t.is_empty())
+        .collect();
+    let parse_i32 = |t: &[u8]| {
+        core::str::from_utf8(t)
+            .ok()
+            .and_then(|s| s.parse::<i32>().ok())
+    };
+    let (cgame_sum, ui_sum, general, feed) =
+        if tokens.len() >= 4 && tokens[2] == b"@" {
+            let general: Vec<i32> = tokens[3..tokens.len() - 1]
+                .iter()
+                .filter_map(|t| parse_i32(t))
+                .collect();
+            let folded = parse_i32(tokens[tokens.len() - 1]).unwrap_or(0);
+            let mut feed = folded ^ general.len() as i32;
+            for sum in &general {
+                feed ^= sum;
+            }
+            (parse_i32(tokens[0]), parse_i32(tokens[1]), general, feed)
+        } else {
+            (None, None, Vec::new(), 0)
+        };
     PakFacts {
+        cgame_pure_checksum: cgame_sum,
+        ui_pure_checksum: ui_sum,
+        general_pure_checksums: general,
+        checksum_feed: feed,
         referenced_names: names
             .split(|b| *b == b' ')
             .filter(|s| !s.is_empty())
@@ -483,7 +515,7 @@ fn pak_facts() -> PakFacts {
         mission_dir: Some(b"missionpack".to_vec()),
         mission_paks: 4,
         current_game_dir: cvar(b"fs_game"),
-        referenced_pure_report: text(3),
+        referenced_pure_report: report,
         ..PakFacts::default()
     }
 }
