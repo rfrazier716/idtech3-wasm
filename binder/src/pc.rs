@@ -138,7 +138,8 @@ pub unsafe extern "C" fn idt3_rs_pc_read_token(
             out.subtype = t.subtype;
             out.int_value = t.int_value;
             out.float_value = t.float_value;
-            let bytes = t.text.as_bytes();
+            // Token text is latin-1 mapped bytes; write bytes back 1:1.
+            let bytes: Vec<u8> = t.text.chars().map(|c| c as u32 as u8).collect();
             let n = bytes.len().min(1023);
             out.string[..n].copy_from_slice(&bytes[..n]);
             out.string[n] = 0;

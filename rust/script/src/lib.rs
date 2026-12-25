@@ -78,7 +78,7 @@ struct Tok {
     text: String,
     ty: TokenType,
     subtype: i32,
-    int_value: u32,
+    int_value: u64,
     float_value: f32,
     line: i32,
     lines_crossed: i32,
@@ -390,7 +390,7 @@ impl Script {
         }
         out.push(quote);
         tok.subtype = out.len() as i32;
-        tok.text = String::from_utf8_lossy(&out).into_owned();
+        tok.text = out.iter().map(|&b| b as char).collect();
         true
     }
 
@@ -410,7 +410,7 @@ impl Script {
             }
         }
         tok.subtype = out.len() as i32;
-        tok.text = String::from_utf8_lossy(&out).into_owned();
+        tok.text = out.iter().map(|&b| b as char).collect();
         true
     }
 
@@ -486,7 +486,7 @@ impl Script {
                 tok.subtype |= TT_UNSIGNED;
             }
         }
-        tok.text = String::from_utf8_lossy(&out).into_owned();
+        tok.text = out.iter().map(|&b| b as char).collect();
         let (iv, fv) = number_value(&tok.text, tok.subtype);
         tok.int_value = iv;
         tok.float_value = fv;
@@ -546,7 +546,7 @@ impl Script {
     }
 }
 
-fn number_value(s: &str, subtype: i32) -> (u32, f32) {
+fn number_value(s: &str, subtype: i32) -> (u64, f32) {
     let bytes = s.as_bytes();
     if subtype & TT_FLOAT != 0 {
         let mut fv: f32 = 0.0;
@@ -555,52 +555,52 @@ fn number_value(s: &str, subtype: i32) -> (u32, f32) {
         while i < bytes.len() {
             if bytes[i] == b'.' {
                 if dotfound != 0 {
-                    return (fv as u32, fv);
+                    return (0, fv); // C returns before setting intvalue
                 }
                 dotfound = 10;
                 i += 1;
-                if i >= bytes.len() {
-                    break;
-                }
             }
+            // C reads the terminating NUL here on a trailing dot:
+            // (0 - '0') / 10, so "5." is 0.2. Kept exact.
+            let digit = bytes.get(i).copied().unwrap_or(0) as i32 - b'0' as i32;
             if dotfound != 0 {
-                fv += (bytes[i].wrapping_sub(b'0')) as f32 / dotfound as f32;
+                fv += digit as f32 / dotfound as f32;
                 dotfound *= 10;
             } else {
-                fv = fv * 10.0 + (bytes[i].wrapping_sub(b'0')) as f32;
+                fv = fv * 10.0 + digit as f32;
             }
             i += 1;
         }
-        (fv as u32, fv)
+        (fv as u64, fv)
     } else if subtype & TT_DECIMAL != 0 {
-        let mut iv: u32 = 0;
+        let mut iv: u64 = 0;
         for &b in bytes {
             iv = iv
                 .wrapping_mul(10)
-                .wrapping_add(b.wrapping_sub(b'0') as u32);
+                .wrapping_add(b.wrapping_sub(b'0') as u64);
         }
         (iv, iv as f32)
     } else if subtype & TT_HEX != 0 {
-        let mut iv: u32 = 0;
+        let mut iv: u64 = 0;
         for &b in &bytes[2.min(bytes.len())..] {
             iv <<= 4;
             iv = iv.wrapping_add(match b {
-                b'a'..=b'f' => (b - b'a' + 10) as u32,
-                b'A'..=b'F' => (b - b'A' + 10) as u32,
-                _ => b.wrapping_sub(b'0') as u32,
+                b'a'..=b'f' => (b - b'a' + 10) as u64,
+                b'A'..=b'F' => (b - b'A' + 10) as u64,
+                _ => b.wrapping_sub(b'0') as u64,
             });
         }
         (iv, iv as f32)
     } else if subtype & TT_OCTAL != 0 {
-        let mut iv: u32 = 0;
+        let mut iv: u64 = 0;
         for &b in &bytes[1.min(bytes.len())..] {
-            iv = (iv << 3).wrapping_add(b.wrapping_sub(b'0') as u32);
+            iv = (iv << 3).wrapping_add(b.wrapping_sub(b'0') as u64);
         }
         (iv, iv as f32)
     } else if subtype & TT_BINARY != 0 {
-        let mut iv: u32 = 0;
+        let mut iv: u64 = 0;
         for &b in &bytes[2.min(bytes.len())..] {
-            iv = (iv << 1).wrapping_add(b.wrapping_sub(b'0') as u32);
+            iv = (iv << 1).wrapping_add(b.wrapping_sub(b'0') as u64);
         }
         (iv, iv as f32)
     } else {
@@ -958,7 +958,7 @@ impl Source {
         match builtin {
             1 => {
                 t.text = format!("{}", deftoken.line);
-                t.int_value = deftoken.line as u32;
+                t.int_value = deftoken.line as u64;
                 t.float_value = deftoken.line as f32;
                 t.ty = TokenType::Number;
                 t.subtype = TT_DECIMAL | TT_INTEGER;
@@ -1668,7 +1668,7 @@ impl Source {
             t.text = format!("{}", iv.abs());
             t.subtype = TT_INTEGER | TT_LONG | TT_DECIMAL;
             if dollar {
-                t.int_value = iv.unsigned_abs() as u32;
+                t.int_value = iv.unsigned_abs();
                 t.float_value = t.int_value as f32;
             }
             self.unread_source(t);
@@ -1680,7 +1680,7 @@ impl Source {
             t.subtype = TT_FLOAT | TT_LONG | TT_DECIMAL;
             if dollar {
                 t.float_value = fv.abs();
-                t.int_value = t.float_value as u32;
+                t.int_value = t.float_value as u64;
             }
             self.unread_source(t);
             if fv < 0.0 {
@@ -1862,7 +1862,7 @@ impl Source {
             text: token.text,
             ty: token.ty,
             subtype: token.subtype,
-            int_value: token.int_value as u32,
+            int_value: token.int_value as u32 as u64,
             float_value: token.float_value,
             line: token.line,
             lines_crossed: token.lines_crossed,
