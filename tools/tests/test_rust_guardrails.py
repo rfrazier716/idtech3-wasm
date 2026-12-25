@@ -476,6 +476,17 @@ class Manifests(Fixture):
                 self.append("binder/retired.toml", RETIRED.replace(old, new))
                 self.rejected(pattern, self.CHECK)
 
+    def test_feature_seam(self):
+        # feature = "cbot" (profiling-only seam): accepted only when
+        # the binder declares that Cargo feature. A typo would make
+        # the seam unconditionally absent and the artifact check
+        # vacuous, so it is rejected here.
+        self.append("binder/seams.toml", 'feature = "cbot"\n')
+        self.rejected("feature 'cbot' is not a binder Cargo feature",
+                      self.CHECK)
+        self.append("binder/Cargo.toml", '\n[features]\ncbot = []\n')
+        self.ok(self.CHECK)
+
     def test_unknown_table(self):
         self.append("binder/retired.toml", RETIRED.replace("[[retired]]", "[[retird]]"))
         self.rejected("unknown keys", self.CHECK)
@@ -506,6 +517,47 @@ class SeamsDeclared(Fixture):
         self.append("binder/seams.toml", '[[seam]]\nsymbol = "f"\ndirection = "rust-to-c"\n')
         self.assertIn("f is a rust-to-c seam in seams.toml but not imported",
                       self.check(self.EXPORT))
+
+    def feature_seam(self):
+        self.append("binder/seams.toml", 'feature = "cbot"\n')
+        self.append("binder/Cargo.toml", '\n[features]\ncbot = []\n')
+
+    def test_feature_seam_absent_without_feature(self):
+        # Distribution build: the gated seam must be absent, and its
+        # absence is required, not a missing-seam error.
+        self.feature_seam()
+        self.assertEqual(self.check(self.TABLE), "")
+
+    def test_feature_seam_present_without_feature(self):
+        # The leak: cbot exported in a build that must not carry it.
+        self.feature_seam()
+        self.assertIn("feature 'cbot' seam but is exported in a build "
+                      "without that feature", self.check(self.EXPORT))
+
+    def test_feature_seam_with_feature(self):
+        self.feature_seam()
+        nm = self.root / "nm"
+        nm.write_text("#!/bin/sh\ncat <<'X'\nlib.o:\n" + self.EXPORT + "\nX\n")
+        nm.chmod(0o755)
+        self.ok(g.check_seams_declared, Path("lib.a"), str(nm),
+                features=("cbot",))
+        # With the feature declared, absence is again an error: the
+        # profiling build was supposed to carry it.
+        nm.write_text("#!/bin/sh\ncat <<'X'\nlib.o:\n" + self.TABLE + "\nX\n")
+        self.rejected("but not exported", g.check_seams_declared,
+                      Path("lib.a"), str(nm), features=("cbot",))
+
+    def test_unknown_feature_flag(self):
+        # A typo'd --feature must not silently judge the wrong build.
+        self.assertEqual(g.unknown_features([], ("nope",)),
+                         ["--feature nope: no seam in seams.toml "
+                          "declares it"])
+        self.feature_seam()
+        nm = self.root / "nm"
+        nm.write_text("#!/bin/sh\ncat <<'X'\nlib.o:\n" + self.TABLE + "\nX\n")
+        nm.chmod(0o755)
+        self.rejected("--feature nope: no seam", g.check_seams_declared,
+                      Path("lib.a"), str(nm), features=("nope",))
 
     def test_nm_failure(self):
         self.rejected("lib.a", g.check_seams_declared, Path("/nonexistent/lib.a"), "false")
@@ -584,6 +636,31 @@ class Retired(Fixture):
         self.write("c.map", f"       -    540a7      1c4         {self.VM}:(f)")
         self.rejected("has expired", g.check_retired,
                       self.root / "c.map", Path("x"))
+
+    def test_feature_seam_unlinked_without_feature(self):
+        # Distribution map: gated seam absent is required and noted,
+        # not "not linked into the product".
+        self.append("binder/seams.toml", 'feature = "cbot"\n')
+        # A map without PROBE (link_map always links it).
+        self.write("c.map", f"       -    540a7      1c4         {self.VM}:(f)")
+        errors, note = g.check_retired(
+            g.Repo(self.root), self.root / "c.map", Path("x"))
+        self.assertEqual(errors, [])
+        self.assertIn("feature seam(s) absent as required", note)
+
+    def test_feature_seam_linked_without_feature(self):
+        self.append("binder/seams.toml", 'feature = "cbot"\n')
+        self.rejected("feature 'cbot' seam but is linked into a build "
+                      "without that feature",
+                      g.check_retired, self.link_map("p.map"), Path("x"))
+
+    def test_feature_seam_with_feature(self):
+        self.append("binder/seams.toml", 'feature = "cbot"\n')
+        self.ok(g.check_retired, self.link_map("p.map"), Path("x"),
+                features=("cbot",))
+        self.write("c.map", f"       -    540a7      1c4         {self.VM}:(f)")
+        self.rejected(f"seam {PROBE} is not linked", g.check_retired,
+                      self.root / "c.map", Path("x"), features=("cbot",))
 
     def test_missing_or_foreign_inputs(self):
         self.write("empty.map", "")

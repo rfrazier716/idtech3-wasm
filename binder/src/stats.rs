@@ -219,11 +219,16 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_SV_BOT_IN_PVS: usize = 186;
     pub(crate) const IDT3_RS_SV_BOT_BSP_ENTITY_DATA: usize = 187;
     pub(crate) const IDT3_RS_SV_BOT_MODEL_BOUNDS: usize = 188;
+    #[cfg(feature = "cbot")]
     pub(crate) const IDT3_RS_CBOT_DECIDE: usize = 189;
+    #[cfg(feature = "cbot")]
     pub(crate) const IDT3_RS_CBOT_LOAD_MAP: usize = 190;
 }
 
+#[cfg(feature = "cbot")]
 pub(crate) const SEAM_COUNT: usize = 191;
+#[cfg(not(feature = "cbot"))]
+pub(crate) const SEAM_COUNT: usize = 189;
 // END GENERATED SEAM TABLE
 
 /// RAII guard placed at the top of every binder seam function.

@@ -14,7 +14,27 @@ if ! command -v emcmake >/dev/null; then
     exit 1
 fi
 
-IDT3_PRODUCT_BUILD=1 binder/build.sh build/rust
+# Cbot, the client-side bot test instrument, is excluded from
+# distribution builds: a shipped client must not be able to turn it
+# on, so the default build compiles none of it (no cl_cbot, no shim,
+# no binder/runtime host). IDT3_CBOT=1 opts in for local profiling
+# and harness runs only; even then cl_cbot defaults off. Never set
+# it for a build anyone else receives.
+cbot_cmake=OFF
+binder_features="${IDT3_BINDER_FEATURES:-}"
+case "${IDT3_CBOT:-}" in
+    ""|0) ;;
+    1)
+        cbot_cmake=ON
+        binder_features="${binder_features:+$binder_features,}cbot"
+        echo "IDT3_CBOT=1: profiling build with the cbot instrument; do not distribute" >&2
+        ;;
+    *)
+        echo "IDT3_CBOT must be unset, 0, or 1 (got '${IDT3_CBOT}')" >&2
+        exit 1
+        ;;
+esac
+IDT3_PRODUCT_BUILD=1 IDT3_BINDER_FEATURES="$binder_features" binder/build.sh build/rust
 # The linker map names every linked function and the object it came from;
 # the product itself has no names. tools/check-rust-guardrails.py reads it.
 # Scoped emcc/em++: cmake 4.2.3 fails compiler detection via emcmake alone,
@@ -23,6 +43,7 @@ IDT3_PRODUCT_BUILD=1 binder/build.sh build/rust
 emcmake cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER=emcc -DCMAKE_CXX_COMPILER=em++ \
     -DIDT3_RUST_LIB="$PWD/build/rust/libidt3_binder.a" \
+    -DIDT3_CBOT="$cbot_cmake" \
     -DCMAKE_EXE_LINKER_FLAGS="-Wl,-Map=$PWD/build/ioquake3.map"
 cmake --build build -j"$(nproc)"
 

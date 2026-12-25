@@ -20,6 +20,13 @@ jobs:
       - name: Rust crate tests
         working-directory: rust
         run: cargo test --locked
+      # The cbot host is feature-gated off by default (distribution
+      # builds exclude it); test it explicitly so default-off does
+      # not silently drop its coverage. The wasm job below still
+      # builds the default distribution configuration.
+      - name: Rust cbot host tests (profiling feature)
+        working-directory: rust
+        run: cargo test --locked -p idt3-runtime --features cbot
       - name: Guardrails, source checks (docs/fix-plan.md 3.4)
         run: python3 tools/check-rust-guardrails.py source
       - name: Guardrails reject seeded violations
