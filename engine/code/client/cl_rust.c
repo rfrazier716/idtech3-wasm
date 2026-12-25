@@ -100,8 +100,18 @@ static uint64_t endpoint_id(netadr_t adr) {
 		/* NET_CompareAdr rejects loopback/bot types; identity for
 		 * those is the type itself (C compares serverAddress
 		 * loopback by type in CL_ConnectionlessPacket paths). */
-		if ((adr.type == NA_LOOPBACK || adr.type == NA_BOT) &&
-		    endpoints[i].type == adr.type) {
+		if (adr.type == NA_BOT && endpoints[i].type == NA_BOT) {
+			return (uint64_t)(i + 1);
+		}
+		/* Loopback queue source is NA_LOOPBACK while the
+		 * Emscripten resolver spells localhost 127.0.0.1; one
+		 * endpoint identity for both (C native resolver gives
+		 * NA_LOOPBACK for localhost, cl_main.c:1320). */
+		if ((adr.type == NA_LOOPBACK ||
+		     (adr.type == NA_IP && adr.ip[0] == 127)) &&
+		    (endpoints[i].type == NA_LOOPBACK ||
+		     (endpoints[i].type == NA_IP &&
+		      endpoints[i].ip[0] == 127))) {
 			return (uint64_t)(i + 1);
 		}
 		if (NET_CompareAdr(endpoints[i], adr)) {
