@@ -41,7 +41,6 @@ IDT3_PRODUCT_BUILD=1 IDT3_BINDER_FEATURES="$binder_features" binder/build.sh bui
 # and a global CC=emcc would poison host tools (lburg). After a failed
 # configure, rm -rf build before retrying.
 emcmake cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
-    -DIDT3_RUST_CLIENT=${IDT3_RUST_CLIENT:-ON} \
     -DCMAKE_C_COMPILER=emcc -DCMAKE_CXX_COMPILER=em++ \
     -DIDT3_RUST_LIB="$PWD/build/rust/libidt3_binder.a" \
     -DIDT3_CBOT="$cbot_cmake" \

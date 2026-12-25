@@ -1,10 +1,10 @@
 /*
- * idtech3-wasm: Rust client host flip shim (M7.1).
+ * idtech3-wasm: Rust client host shim (M7.1 flip, M7.3 deletion).
  *
- * Compiled only with IDT3_RUST_CLIENT. Defines the CL_* entry
- * points callers already use (the C definitions are renamed *_C
- * per-file in client.cmake and stay linked as retained services
- * until M7.3 deletion), the idt3_c_client_* service definitions
+ * The Rust client is the only product client: the C client files
+ * left the build at M7.3 and cl_retained.c carries the retained
+ * services. Defines the CL_* entry points callers already use,
+ * the idt3_c_client_* service definitions
  * the binder imports, the endpoint table (netadr_t identity the
  * transport contract keeps opaque), and the mirror writes into
  * cls/clc/cl fields retained readers use.
@@ -29,77 +29,21 @@ static char fx_path[MAX_QPATH];
 static char fx_from[MAX_QPATH];
 #define ENGINE idt3_c_console_engine()
 
-/* Renamed C definitions (client.cmake compile definitions). */
-void CL_Init_C(void);
-void CL_Frame_C(int msec);
-void CL_Disconnect_C(qboolean showMainMenu);
-void CL_Shutdown_C(char *finalmsg, qboolean disconnect, qboolean quit);
-void CL_PacketEvent_C(netadr_t from, msg_t *msg);
-void CL_KeyEvent_C(int key, qboolean down, unsigned time);
-void CL_CharEvent_C(int key);
-void CL_MouseEvent_C(int dx, int dy, int time);
-void CL_JoystickEvent_C(int axis, int value, int time);
+/* Retained services (cl_retained.c; owners documented there) and
+ * the two retained files whose definitions rename *_C in
+ * client.cmake (cl_ui.c LAN trap routing, cl_cin.c cinematic). */
+void CL_InitRetained(void);
+void CL_KeyEvent_Retained(int key, qboolean down, unsigned time);
+void CL_CharEvent_Retained(int key);
+void CL_MouseEvent_Retained(int dx, int dy, int time);
+void CL_JoystickEvent_Retained(int axis, int value, int time);
 intptr_t CL_UISystemCalls_C(intptr_t *args);
-void CL_InitUI_C(void);
 intptr_t CL_UISystemCalls(intptr_t *args);
-void SCR_UpdateScreen_C(void);
-int CL_CgameSystemCalls_C(int *args);
-void CL_MapLoading_C(void);
-void CL_FlushMemory_C(void);
-void CL_ShutdownAll_C(qboolean shutdownRef);
-void CL_StartHunkUsers_C(qboolean rendererOnly);
-void CL_Vid_Restart_f_C(void);
-void CL_Snd_Restart_f_C(void);
-qboolean CL_GameCommand_C(void);
-void CL_CGameRendering_C(stereoFrame_t stereo);
-void CL_SetCGameTime_C(void);
-void CL_FirstSnapshot_C(void);
-void CL_AddReliableCommand_C(const char *cmd, qboolean isDisconnectCmd);
-void CL_ForwardCommandToServer_C(const char *string);
-void CL_ReadDemoMessage_C(void);
-void CL_NextDemo_C(void);
-void CL_StartDemoLoop_C(void);
-int CL_ServerStatus_C(char *serverAddress, char *serverStatusString, int maxLen);
-void CL_GetPing_C(int n, char *buf, int buflen, int *pingtime);
-void CL_GetPingInfo_C(int n, char *buf, int buflen);
-void CL_ClearPing_C(int n);
-int CL_GetPingQueueCount_C(void);
-qboolean CL_UpdateVisiblePings_f_C(int source);
-void CL_SetModel_f_C(void);
-void CL_Video_f_C(void);
-void CL_StopVideo_f_C(void);
+intptr_t CL_CgameSystemCalls_Retained(intptr_t *args);
+qboolean CL_GameCommand_Retained(void);
+void CL_SystemInfoChanged_Retained(void);
 void CL_PlayCinematic_f_C(void);
 void SCR_DrawCinematic_C(void);
-void SCR_DrawDemoRecording_C(void);
-void SCR_DrawVoipMeter_C(void);
-void SCR_DrawDebugGraph_C(void);
-void CL_ShaderStateChanged_C(void);
-qboolean CL_CheckPaused_C(void);
-void CL_InitDownloads_C(void);
-void CL_NextDownload_C(void);
-void CL_VerifyCode_C(void);
-void CL_SystemInfoChanged_C(void);
-void CL_ParseServerMessage_C(msg_t *msg);
-void CL_WritePacket_C(void);
-void CL_Disconnect_f_C(void);
-void CL_Record_f_C(void);
-void CL_StopRecord_f_C(void);
-void CL_PlayDemo_f_C(void);
-void CL_Connect_f_C(void);
-void CL_Reconnect_f_C(void);
-void CL_LocalServers_f_C(void);
-void CL_GlobalServers_f_C(void);
-void CL_Rcon_f_C(void);
-void CL_Ping_f_C(void);
-void CL_ServerStatus_f_C(void);
-void CL_ShowIP_f_C(void);
-void CL_OpenedPK3List_f_C(void);
-void CL_ReferencedPK3List_f_C(void);
-void CL_Configstrings_f_C(void);
-void CL_Clientinfo_f_C(void);
-void CL_ForwardToServer_f_C(void);
-void CL_Sayto_f_C(void);
-void CL_Voip_f_C(void);
 
 static qboolean rust_client_started;
 static qboolean shim_busy;
@@ -255,7 +199,7 @@ int idt3_c_client_pak_text(int query,unsigned char*buf,int cap,int*err_code,unsi
  capture_ctx_t c={0};c.query=query;c.buf=buf;c.cap=cap;
  if(Com_CaptureError(capture_pak,&c,err_code,(char*)err_msg,err_cap)<0)return 0;return c.result;
 }
-static int capture_trap(void *ctxv){capture_ctx_t*c=ctxv;c->result=CL_CgameSystemCalls_C(c->args);return 0;}
+static int capture_trap(void *ctxv){capture_ctx_t*c=ctxv;c->result=CL_CgameSystemCalls_Retained((intptr_t*)c->args);return 0;}
 int idt3_c_client_cgame_service_trap(const int*args,int count,int*err_code,unsigned char*err_msg,int err_cap){
  (void)count;capture_ctx_t c={0};c.args=(int*)args;
  if(Com_CaptureError(capture_trap,&c,err_code,(char*)err_msg,err_cap)<0)return 0;return c.result;
@@ -268,13 +212,13 @@ void idt3_c_client_cgame_data(unsigned char**base,unsigned int*mask){if(cgvm){*b
 static int service_impl(int code,int a,int b,const unsigned char*text,int len){
  char buf[8192];int n=len<(int)sizeof(buf)-1?len:(int)sizeof(buf)-1;if(n>0&&text)memcpy(buf,text,n);buf[n>0?n:0]=0;
  switch(code){
- case 1:case 2:case 3:case 4:case 5:break; /* init once by CL_Init_C */
+ case 1:case 2:case 3:case 4:case 5:break; /* init once by CL_InitRetained */
  case 6:CL_ShutdownCGame();break;case 7:CL_ShutdownUI();break;case 8:CL_ShutdownRef();break;
  case 9:S_Shutdown();cls.soundStarted=qfalse;break;case 10:CL_ShutdownInput();break;case 11:Con_Shutdown();break;
  case 12:S_DisableSounds();break;case 13:S_ClearSoundBuffer();break;case 14:CIN_CloseAllVideos();break;
  case 15:CL_CloseAVI();break;case 16:break; /* voice cleanup 8.3 */
  case 17:if(uivm)VM_Call(uivm,UI_SET_ACTIVE_MENU,UIMENU_NONE);break;
- case 18:CL_FlushMemory_C();break;
+ case 18:CL_FlushMemory();break;
  case 19:case 20:case 21:case 22:case 23:break; /* requests */
  case 24:{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_UPDATE_SCREEN,NULL,0,&ans);settle(&ans);break;}
  case 40:S_Update();break;case 41:CIN_RunCinematic(-1);break;case 42:Con_RunConsole();break;
@@ -286,8 +230,8 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
  case 55:if(uivm)VM_Call(uivm,UI_SET_ACTIVE_MENU,UIMENU_MAIN);break;
  case 56:if(uivm)VM_Call(uivm,UI_REFRESH,cls.realtime);break;
  case 57:if(uivm)VM_Call(uivm,UI_DRAW_CONNECT_SCREEN,a);break;
- case 58:break;case 59:SCR_DrawDemoRecording_C();break;case 60:SCR_DrawVoipMeter_C();break;
- case 61:Con_DrawConsole();break;case 62:SCR_DrawDebugGraph_C();break;case 63:re.EndFrame(NULL,NULL);break;
+ case 58:break;case 59:SCR_DrawDemoRecording();break;case 60:SCR_DrawVoipMeter();break;
+ case 61:Con_DrawConsole();break;case 62:SCR_DrawDebugGraph();break;case 63:re.EndFrame(NULL,NULL);break;
  case 70:if(fx_file)FS_FCloseFile(fx_file);Q_strncpyz(fx_path,buf,sizeof(fx_path));fx_file=FS_FOpenFileWrite_HomeData(fx_path);return fx_file?0:-1;
  case 71:if(!fx_file||strcmp(fx_path,buf)){if(fx_file)FS_FCloseFile(fx_file);Q_strncpyz(fx_path,buf,sizeof(fx_path));fx_file=FS_FOpenFileAppend_HomeData(fx_path);}return fx_file?0:-1;
  case 72:if(fx_file&&len>0)FS_Write(text,len,fx_file);break;
@@ -300,13 +244,13 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
  case 82:memset(&cl.gameState,0,sizeof(cl.gameState));cl.gameState.dataCount=1;break;
  case 81:{int l=(int)strlen(buf);if(a>=0&&a<MAX_CONFIGSTRINGS&&l+1+cl.gameState.dataCount<=MAX_GAMESTATE_CHARS){cl.gameState.stringOffsets[a]=cl.gameState.dataCount;memcpy(cl.gameState.stringData+cl.gameState.dataCount,buf,l+1);cl.gameState.dataCount+=l+1;}break;}
  case 84:{const unsigned char*p=text;int i;if(len>=(int)sizeof(cl.snap.ps)){memcpy(&cl.snap.ps,p,sizeof(cl.snap.ps));p+=sizeof(cl.snap.ps);for(i=0;i<b;i++){memcpy(&cl.parseEntities[(a+i)&(MAX_PARSE_ENTITIES-1)],p,sizeof(entityState_t));p+=sizeof(entityState_t);}}break;}
- case 83:cl.serverTime=b;CL_CGameRendering_C((stereoFrame_t)a);break;
+ case 83:cl.serverTime=b;CL_CGameRendering((stereoFrame_t)a);break;
  case 86:{serverInfo_t*server=NULL;if(a==0&&b>=0&&b<MAX_OTHER_SERVERS)server=&cls.localServers[b];else if(a==1&&b>=0&&b<MAX_GLOBAL_SERVERS)server=&cls.globalServers[b];else if(a==2&&b>=0&&b<MAX_OTHER_SERVERS)server=&cls.favoriteServers[b];
   if(server){memset(server,0,sizeof(*server));{const char*raw=Info_ValueForKey(buf,"rawadr");
    if(raw&&*raw){unsigned char bytes[32];int i;for(i=0;i<32&&raw[2*i]&&raw[2*i+1];i++){char h[3]={raw[2*i],raw[2*i+1],0};bytes[i]=(unsigned char)strtol(h,NULL,16);}
     memset(&server->adr,0,sizeof(server->adr));server->adr.type=(netadrtype_t)bytes[0];memcpy(&server->adr.port,bytes+1,2);memcpy(server->adr.ip,bytes+3,4);memcpy(server->adr.ip6,bytes+7,16);memcpy(&server->adr.scope_id,bytes+23,4);}
    else NET_StringToAdr(Info_ValueForKey(buf,"addr"),&server->adr,NA_UNSPEC);}Q_strncpyz(server->hostName,Info_ValueForKey(buf,"hostname"),sizeof(server->hostName));Q_strncpyz(server->mapName,Info_ValueForKey(buf,"mapname"),sizeof(server->mapName));Q_strncpyz(server->game,Info_ValueForKey(buf,"game"),sizeof(server->game));server->clients=atoi(Info_ValueForKey(buf,"clients"));server->maxClients=atoi(Info_ValueForKey(buf,"sv_maxclients"));server->ping=atoi(Info_ValueForKey(buf,"ping"));server->minPing=atoi(Info_ValueForKey(buf,"minping"));server->maxPing=atoi(Info_ValueForKey(buf,"maxping"));server->gameType=atoi(Info_ValueForKey(buf,"gametype"));server->netType=atoi(Info_ValueForKey(buf,"nettype"));server->punkbuster=atoi(Info_ValueForKey(buf,"punkbuster"));server->g_needpass=atoi(Info_ValueForKey(buf,"g_needpass"));server->g_humanplayers=atoi(Info_ValueForKey(buf,"g_humanplayers"));server->visible=atoi(Info_ValueForKey(buf,"visible"))?qtrue:qfalse;}break;}
- case 88:cl.snap.snapFlags=a;CL_FirstSnapshot_C();break;
+ case 88:cl.snap.snapFlags=a;CL_FirstSnapshot();break;
  case 87:if(a)Com_DPrintf("%s",buf);else Com_Printf("%s",buf);break;
  case 85:clc.serverMessageSequence=a;clc.lastExecutedServerCommand=b;break;
  case 77:cl.oldFrameServerTime=0;clc.checksumFeed=a;clc.clientNum=b;CL_InitCGame();break;
@@ -363,7 +307,7 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
   /* Mirror may already have written this exact slot; appending
    * again inflates dataCount beyond C. */
   if(strcmp(slot,buf)&&l+1+cl.gameState.dataCount<=MAX_GAMESTATE_CHARS){cl.gameState.stringOffsets[CS_SYSTEMINFO]=cl.gameState.dataCount;memcpy(cl.gameState.stringData+cl.gameState.dataCount,buf,l+1);cl.gameState.dataCount+=l+1;}
-  CL_SystemInfoChanged_C();
+  CL_SystemInfoChanged_Retained();
   /* Capture only when fs_game actually changed (gamestate
    * entry, cl_parse.c:539-543), not on cs updates inside a mod. */
   if(a&&!cl_oldGameSet&&strcmp(oldGame,Cvar_VariableString("fs_game"))&&(Cvar_Flags("fs_game")&CVAR_MODIFIED)){cl_oldGameSet=qtrue;Q_strncpyz(cl_oldGame,oldGame,sizeof(cl_oldGame));}
@@ -454,7 +398,7 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
    * via first snapshot (CL_FirstSnapshot cl_cgame.c:1000), never
    * as a draw side effect; forcing CA_ACTIVE here starved the
    * primed demo feed in CL_Frame. */
-  case IDT3_ACT_DRAW_CGAME:cl.serverTime=act->b;CL_CGameRendering_C((stereoFrame_t)act->a);break;
+  case IDT3_ACT_DRAW_CGAME:cl.serverTime=act->b;CL_CGameRendering((stereoFrame_t)act->a);break;
   default:break;
   }
   Com_RaisePendingError();
@@ -592,10 +536,10 @@ static void replace_command(const char*name,xcommand_t fn){
 }
 void CL_Init(void){
  idt3_cl_answer_t ans;
- if(com_dedicated&&com_dedicated->integer){CL_Init_C();return;}
+ if(com_dedicated&&com_dedicated->integer){CL_InitRetained();return;}
  /* Retained init first: no already-defined spam. Then replace
   * Rust-owned handlers, preserving demo/rcon completion. */
- CL_Init_C();
+ CL_InitRetained();
  replace_command("connect",cmd_connect);replace_command("disconnect",cmd_disconnect);replace_command("reconnect",cmd_reconnect);
  replace_command("localservers",cmd_localservers);replace_command("globalservers",cmd_globalservers);replace_command("rcon",cmd_rcon);
  replace_command("record",cmd_record);replace_command("stoprecord",cmd_stoprecord);replace_command("demo",cmd_demo);
@@ -606,7 +550,7 @@ void CL_Init(void){
  browser_seeded_shim=qfalse;browser_seed_from_cache();
 }
 void CL_Frame(int msec){
- idt3_cl_answer_t ans;if(!rust_client_started){CL_Frame_C(msec);return;}
+ idt3_cl_answer_t ans;
  ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
  if(clc.demoplaying&&clc.demofile){
   if(clc.state==CA_PRIMED&&!clc.firstDemoFrameSkipped)clc.firstDemoFrameSkipped=qtrue;
@@ -630,50 +574,44 @@ void CL_Frame(int msec){
 #endif
  idt3_rs_client_frame(ENGINE,msec,0,&ans);settle(&ans);
 }
-void CL_PacketEvent(netadr_t from,msg_t*msg){idt3_cl_answer_t ans;idt3_cl_endpoint_t ep;if(!rust_client_started){CL_PacketEvent_C(from,msg);return;}fill_endpoint(from,&ep);idt3_rs_client_packet(ENGINE,&ep,msg->data,msg->cursize,&ans);settle(&ans);}
-void CL_KeyEvent(int key,qboolean down,unsigned time){idt3_cl_answer_t ans;CL_KeyEvent_C(key,down,time);if(rust_client_started){idt3_rs_client_input_event(ENGINE,1,key,down?1:0,(int)time,&ans);settle(&ans);}}
-void CL_CharEvent(int key){CL_CharEvent_C(key);}
-void CL_MouseEvent(int dx,int dy,int time){idt3_cl_answer_t ans;CL_MouseEvent_C(dx,dy,time);if(rust_client_started){idt3_rs_client_input_event(ENGINE,2,dx,dy,time,&ans);settle(&ans);}}
-void CL_JoystickEvent(int axis,int value,int time){idt3_cl_answer_t ans;if(!rust_client_started){CL_JoystickEvent_C(axis,value,time);return;}idt3_rs_client_input_event(ENGINE,3,axis,value,time,&ans);settle(&ans);}
+void CL_PacketEvent(netadr_t from,msg_t*msg){idt3_cl_answer_t ans;idt3_cl_endpoint_t ep;if(!rust_client_started)return;fill_endpoint(from,&ep);idt3_rs_client_packet(ENGINE,&ep,msg->data,msg->cursize,&ans);settle(&ans);}
+void CL_KeyEvent(int key,qboolean down,unsigned time){idt3_cl_answer_t ans;CL_KeyEvent_Retained(key,down,time);if(rust_client_started){idt3_rs_client_input_event(ENGINE,1,key,down?1:0,(int)time,&ans);settle(&ans);}}
+void CL_CharEvent(int key){CL_CharEvent_Retained(key);}
+void CL_MouseEvent(int dx,int dy,int time){idt3_cl_answer_t ans;CL_MouseEvent_Retained(dx,dy,time);if(rust_client_started){idt3_rs_client_input_event(ENGINE,2,dx,dy,time,&ans);settle(&ans);}}
+void CL_JoystickEvent(int axis,int value,int time){idt3_cl_answer_t ans;if(!rust_client_started){CL_JoystickEvent_Retained(axis,value,time);return;}idt3_rs_client_input_event(ENGINE,3,axis,value,time,&ans);settle(&ans);}
 void CL_Disconnect(qboolean showMainMenu){
- if(!rust_client_started){CL_Disconnect_C(showMainMenu);return;}
+ if(!rust_client_started)return;
  {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_DISCONNECT,(const unsigned char*)(showMainMenu?"1":"0"),1,&ans);settle(&ans);}
  if(CL_VideoRecording()){SCR_UpdateScreen();CL_CloseAVI();}
  /* oldGame restore + noGameRestart consumption live in
   * DisconnectTail service 91, the one disconnect leg. */
 }
 void CL_Shutdown(char*finalmsg,qboolean disconnect,qboolean quit){
- if(!rust_client_started){CL_Shutdown_C(finalmsg,disconnect,quit);return;}
+ if(!rust_client_started)return;
  no_game_restart_shim=quit;
  {idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,12,disconnect?1:0,(const unsigned char*)(finalmsg?finalmsg:""),finalmsg?(int)strlen(finalmsg):0,&ans);settle(&ans);}
  rust_client_started=qfalse;
 }
 void SCR_UpdateScreen(void){
- if(!rust_client_started){SCR_UpdateScreen_C();return;}
+ if(!rust_client_started)return;
  ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
  {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_UPDATE_SCREEN,NULL,0,&ans);settle(&ans);}
 }
 int CL_CgameSystemCalls(int*args){idt3_cl_answer_t ans;int value=idt3_rs_client_cgame_trap(ENGINE,args,16,&ans);settle_ex(&ans,qfalse,qfalse);return value;}
 void CL_MapLoading(void){
- idt3_cl_answer_t ans;if(!rust_client_started){CL_MapLoading_C();return;}
+ idt3_cl_answer_t ans;if(!rust_client_started)return;
  Con_Close();Key_SetCatcher(0);
  {const char*mapname=Cvar_VariableString("mapname");idt3_rs_client_command(ENGINE,IDT3_CMD_MAP_LOADING,(const unsigned char*)mapname,(int)strlen(mapname),&ans);settle(&ans);}
 }
-void CL_FlushMemory(void){CL_FlushMemory_C();}
-void CL_ShutdownAll(qboolean shutdownRef){CL_ShutdownAll_C(shutdownRef);}
-void CL_StartHunkUsers(qboolean rendererOnly){CL_StartHunkUsers_C(rendererOnly);}
 void CL_Vid_Restart_f(void){cmd_vid_restart();}
 void CL_Snd_Restart_f(void){cmd_snd_restart();}
 qboolean CL_GameCommand(void){
- if(!rust_client_started)return CL_GameCommand_C();
+ if(!rust_client_started)return CL_GameCommand_Retained();
  {char buf[4096];idt3_cl_answer_t ans;join_argv(buf,sizeof(buf));idt3_rs_client_command(ENGINE,IDT3_CMD_GAMECOMMAND,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
- return CL_GameCommand_C();
+ return CL_GameCommand_Retained();
 }
-void CL_CGameRendering(stereoFrame_t stereo){CL_CGameRendering_C(stereo);}
-void CL_SetCGameTime(void){CL_SetCGameTime_C();}
-void CL_FirstSnapshot(void){CL_FirstSnapshot_C();}
 void CL_AddReliableCommand(const char*cmd,qboolean isDisconnectCmd){
- idt3_cl_answer_t ans;(void)isDisconnectCmd;if(!rust_client_started){CL_AddReliableCommand_C(cmd,isDisconnectCmd);return;}
+ idt3_cl_answer_t ans;(void)isDisconnectCmd;if(!rust_client_started)return;
  idt3_rs_client_command(ENGINE,IDT3_CMD_RELIABLE,(const unsigned char*)cmd,(int)strlen(cmd),&ans);settle(&ans);
 }
 void CL_ForwardCommandToServer(const char*string){
@@ -696,8 +634,8 @@ void CL_ReadDemoMessage(void){
  if(r!=len){idt3_rs_client_request_resume(ENGINE,9,1,record,8+r,&ans);settle(&ans);return;}
  clc.lastPacketTime=cls.realtime;idt3_rs_client_request_resume(ENGINE,9,0,record,8+len,&ans);settle(&ans);
 }
-void CL_NextDemo(void){if(!rust_client_started){CL_NextDemo_C();return;}{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_NEXT_DEMO,NULL,0,&ans);settle(&ans);}}
-void CL_StartDemoLoop(void){if(!rust_client_started){CL_StartDemoLoop_C();return;}{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_START_DEMO_LOOP,NULL,0,&ans);settle(&ans);}}
+void CL_NextDemo(void){if(!rust_client_started)return;{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_NEXT_DEMO,NULL,0,&ans);settle(&ans);}}
+void CL_StartDemoLoop(void){if(!rust_client_started)return;{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_START_DEMO_LOOP,NULL,0,&ans);settle(&ans);}}
 static int browser_op(const char*text,char*out_text,int out_cap){
  idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_BROWSER,(const unsigned char*)text,(int)strlen(text),&ans);
  if(out_text&&out_cap>0)Q_strncpyz(out_text,ans.text?ans.text:"",out_cap);
@@ -750,32 +688,27 @@ static void browser_seed_from_cache(void){
  free(buf);
 }
 int CL_ServerStatus(char*serverAddress,char*serverStatusString,int maxLen){
- if(!rust_client_started)return CL_ServerStatus_C(serverAddress,serverStatusString,maxLen);
+ if(!rust_client_started)return 0;
  {char buf[1024];Com_sprintf(buf,sizeof(buf),"status\x1f%s\x1f%d",serverAddress?serverAddress:"",serverStatusString?1:0);
   return browser_op(buf,serverStatusString,maxLen);}
 }
 void CL_GetPing(int n,char*buf,int buflen,int*pingtime){
- if(!rust_client_started){CL_GetPing_C(n,buf,buflen,pingtime);return;}
+ if(!rust_client_started){*pingtime=0;if(buflen>0)buf[0]=0;return;}
  {char op[64];Com_sprintf(op,sizeof(op),"getping\x1f%d",n);*pingtime=browser_op(op,buf,buflen);}
 }
 void CL_GetPingInfo(int n,char*buf,int buflen){
- if(!rust_client_started){CL_GetPingInfo_C(n,buf,buflen);return;}
+ if(!rust_client_started){if(buflen>0)buf[0]=0;return;}
  {char op[64];Com_sprintf(op,sizeof(op),"getpinginfo\x1f%d",n);browser_op(op,buf,buflen);}
 }
-void CL_ClearPing(int n){if(!rust_client_started){CL_ClearPing_C(n);return;}{char op[64];Com_sprintf(op,sizeof(op),"clearping\x1f%d",n);browser_op(op,NULL,0);}}
-int CL_GetPingQueueCount(void){if(!rust_client_started)return CL_GetPingQueueCount_C();return browser_op("pingqueue",NULL,0);}
+void CL_ClearPing(int n){if(!rust_client_started)return;{char op[64];Com_sprintf(op,sizeof(op),"clearping\x1f%d",n);browser_op(op,NULL,0);}}
+int CL_GetPingQueueCount(void){if(!rust_client_started)return 0;return browser_op("pingqueue",NULL,0);}
 qboolean CL_UpdateVisiblePings_f(int source){
- if(!rust_client_started)return CL_UpdateVisiblePings_f_C(source);
+ if(!rust_client_started)return qfalse;
  {char op[64];Com_sprintf(op,sizeof(op),"updatevisible\x1f%d",source);return browser_op(op,NULL,0)?qtrue:qfalse;}
 }
-void CL_ShaderStateChanged(void){CL_ShaderStateChanged_C();}
-qboolean CL_CheckPaused(void){return CL_CheckPaused_C();}
-void CL_InitDownloads(void){if(!rust_client_started){CL_InitDownloads_C();return;}{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_INIT_DOWNLOADS,NULL,0,&ans);settle(&ans);}}
-void CL_NextDownload(void){if(!rust_client_started){CL_NextDownload_C();return;}{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_NEXT_DOWNLOAD,NULL,0,&ans);settle(&ans);}}
-void CL_VerifyCode(void){CL_VerifyCode_C();}
-void CL_SystemInfoChanged(void){CL_SystemInfoChanged_C();}
-void CL_ParseServerMessage(msg_t*msg){CL_ParseServerMessage_C(msg);}
-void CL_WritePacket(void){CL_WritePacket_C();}
+void CL_InitDownloads(void){if(!rust_client_started)return;{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_INIT_DOWNLOADS,NULL,0,&ans);settle(&ans);}}
+void CL_NextDownload(void){if(!rust_client_started)return;{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_NEXT_DOWNLOAD,NULL,0,&ans);settle(&ans);}}
+void CL_SystemInfoChanged(void){CL_SystemInfoChanged_Retained();}
 /* CL_InitUI (cl_ui.c:1106) with wrapper handler: renaming the
  * definition alone would pass CL_UISystemCalls_C to VM_Create and
  * bypass the LAN adapter, so shim installs CL_UISystemCalls. */
@@ -791,7 +724,6 @@ void CL_InitUI(void){
 }
 /* UI LAN traps route to Rust browser domain (8.1 UI host adapter). */
 intptr_t CL_UISystemCalls(intptr_t*args){
- if(!rust_client_started)return CL_UISystemCalls_C(args);
  switch(args[0]){
  case UI_LAN_LOADCACHEDSERVERS:browser_seed_from_cache();return 0;
  case UI_LAN_SAVECACHEDSERVERS:LAN_SaveServersToCache();return 0;
@@ -814,7 +746,6 @@ intptr_t CL_UISystemCalls(intptr_t*args){
  default:return CL_UISystemCalls_C(args);
  }
 }
-void CL_Voip_f(void){CL_Voip_f_C();}
 void CL_Disconnect_f(void){cmd_disconnect();}
 void CL_PlayCinematic_f(void){CL_PlayCinematic_f_C();}
 void CL_StopRecord_f(void){cmd_stoprecord();}
@@ -827,14 +758,4 @@ void CL_GlobalServers_f(void){cmd_globalservers();}
 void CL_Rcon_f(void){cmd_rcon();}
 void CL_Ping_f(void){cmd_ping();}
 void CL_ServerStatus_f(void){cmd_serverstatus();}
-void CL_ShowIP_f(void){CL_ShowIP_f_C();}
-void CL_OpenedPK3List_f(void){CL_OpenedPK3List_f_C();}
-void CL_ReferencedPK3List_f(void){CL_ReferencedPK3List_f_C();}
-void CL_Configstrings_f(void){CL_Configstrings_f_C();}
-void CL_Clientinfo_f(void){CL_Clientinfo_f_C();}
-void CL_ForwardToServer_f(void){CL_ForwardToServer_f_C();}
-void CL_Sayto_f(void){CL_Sayto_f_C();}
-void CL_SetModel_f(void){CL_SetModel_f_C();}
-void CL_Video_f(void){CL_Video_f_C();}
-void CL_StopVideo_f(void){CL_StopVideo_f_C();}
 void SCR_DrawCinematic(void){SCR_DrawCinematic_C();}
