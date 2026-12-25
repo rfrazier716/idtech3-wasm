@@ -161,17 +161,49 @@ Angelyss and Beret after 1200 fixed-time frames; the bot-match
 frames are byte-identical. Menu and map comparisons:
 `docs/images/compare-server-menu.jpg`,
 `docs/images/compare-server-aggressor.jpg`.*
+- **The client is Rust** (2026-12-25, client campaign M5-M8,
+  Phase 7.2). `rust/client` owns connection/session state, snapshot
+  parse, input and usercmd generation, downloads, demo state, and
+  the server browser; `runtime::ClientHost` owns cgame dispatch,
+  screen orchestration, and client frame order behind the
+  `cl_rust.c` shim. It is the only product client: the ten C client
+  and transport files (`cl_main.c`, `cl_parse.c`, `cl_input.c`,
+  `cl_net_chan.c`, `cl_cgame.c`, `cl_scrn.c`, `cl_keys.c`,
+  `net_chan.c`, `net_ip.c`, `msg_rust.c`) left the build at M7.3 and
+  their source stays in the tree as reference, not built. There is
+  no flag and no C fallback. What C remains is two retained
+  adapters with named later owners: `cl_retained.c` (8.1 key
+  bindings/console/UI surface, 8.3 VoIP/Mumble, 8.4 video commands,
+  Phase 9 mirrors/renderer/harness) and `net_retained.c` (Phase 9
+  platform sockets/DNS, loopback, packet dispatch and routing of
+  composed datagrams). Channel sequencing and message parsing are
+  Rust (`rust/netcode`), including the server seat channels.
+  Crossings: 300 seams in `binder/seams.toml` (2 cbot
+  feature-gated), 106 retired C sources in `binder/retired.toml`.
+  Corpus S1-S7 pass on the product build; S8 fails only the known
+  virtual-clock subcheck. Details:
+  [docs/client-campaign-progress.md](docs/client-campaign-progress.md).
+
+![OpenArena menu on the Rust client](docs/images/rust-client-menu.jpg)
+![Live play on aggressor on the Rust client](docs/images/rust-client-map.jpg)
+
+*Menu and live play on `aggressor`, Rust client and Rust renderer,
+in-engine screenshots from the smoke harness after the M7.3
+deletion.*
 - Rust is a static library linked into the C engine's Wasm module, behind a
   thin binder (`binder/`).
 - CI checks the architecture rules for Rust code: dependency direction, no
   globals or unsafe code outside the boundary, declared C/Rust crossings,
-  approved and banned crates, size budget, host imports
-  (`tools/check-rust-guardrails.py`). `tools/check-review-triggers.py`
-  flags symptoms of a 1:1 port for review.
+  approved and banned crates, host imports
+  (`tools/check-rust-guardrails.py`). Wasm/JS size is reported, never
+  gated; size discipline returns at Phase 9.
+  `tools/check-review-triggers.py` flags symptoms of a 1:1 port for
+  review.
 
-Next: M4.3 final audit and hand-off for the server campaign, then
-the client host and network channel (Phase 7.2), botlib (8.2), and
-Emscripten removal (Phase 9). See
+Next: UI/console/cinematics (8.1), botlib (8.2), VoIP/Mumble (8.3),
+AVI (8.4), then binder deletion and Emscripten removal (Phase 9),
+which also takes `Com_Frame` frame order, packet routing, and the
+twenty crossings retagged there at M7.3. See
 [docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
 the decisions behind it: [docs/fix-plan.md](docs/fix-plan.md), based on
 [an architecture proposal](docs/architecture-proposal-claude-opus.md).

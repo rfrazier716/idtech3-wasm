@@ -115,13 +115,20 @@ dry-run after slice 1b and at campaign end proves it.
 
 ## Server host
 
-Current crossing disposition after the server campaign is in
-`docs/client-campaign-plan.md` §3. Where the M3-era `removed_by`
+Current crossing disposition is the landed M7.3 ledger in
+`binder/seams.toml` (300 seams, 106 retired), recorded in
+`docs/client-campaign-progress.md`. Where the M3-era `removed_by`
 statements below say 7.2 for every server-host entry, service, or
-observer, plan §3 supersedes them: eight host entries and fifteen
-services delete/internalize in 7.2, `game_command` retags 8.1, bot
-goal-spoil retags 8.2, and the remaining harness observers retag
-Phase 9.
+observer, the landed disposition supersedes them: the four server
+netchan services internalized into the binder over
+`netcode::channel`, `game_command` retagged 8.1, bot goal-spoil
+retagged 8.2, and twenty crossings retagged Phase 9 instead of
+deleting (eight `idt3_rs_sv_host_*` entries because `Com_Frame`
+frame order and packet routing stayed C composition, eleven server
+services for platform DNS/send and `files.c` search-path semantics,
+and the md5 GUID leg retagged 8.1). Deleting those twenty would
+have been renaming, not an ownership move; they are the Phase 9
+punch list, judged justified at the M7.3 audit.
 
 The server host is the M3 cutover of `engine/code/server/sv_*.c` into
 Rust, built in crate slices (M3.2–M3.9) behind one flip (M3.11–M3.13)
@@ -420,14 +427,19 @@ that unblocks it, never silently dropped.
 
 The client host is the 7.2 cutover of `cl_main.c`, `cl_parse.c`,
 `cl_input.c`, `cl_net_chan.c`, `cl_cgame.c`, `cl_scrn.c`, and
-`cl_keys.c`, plus the product paths in `net_chan.c`, `net_ip.c`,
-`msg_rust.c`, and the frame-order/packet-routing paths in `common.c`,
-into Rust, default-on since M7.2 behind `IDT3_RUST_CLIENT`
-(explicit OFF keeps the C client until the deletion verdict).
-`docs/client-campaign-plan.md` carries the binding rules,
-slice acceptance, deletion set, retained-service owners, and crossing
-ledger. Where this section and the plan disagree, the plan wins and
-the disagreement is an escalation.
+`cl_keys.c`, plus the product paths in `net_chan.c`, `net_ip.c`, and
+`msg_rust.c`, into Rust. Since the M7.3 deletion the Rust client is
+the only product client: those ten C files are out of the build and
+their source stays in the tree as reference, not built. There is no
+flag and no C fallback. The frame-order and packet-routing paths in
+`common.c` did not move; they are Phase 9 composition (see the
+twenty-crossing disposition above), and `NET_Event`/`NET_SendPacket`
+in `net_retained.c` remain the Phase 9 platform dispatch under them.
+`docs/client-campaign-plan.md` carries the binding rules and slice
+acceptance; `docs/client-campaign-progress.md` carries the landed
+deletion set, retained-service owners, and crossing arithmetic
+(328 seams before, 300 after, 106 retired; deletions and retags
+reported separately).
 
 ### Ownership
 
@@ -485,14 +497,25 @@ stock demo semantics, not a transport adapter.
 
 ### Retained services
 
-UI host, console, and cinematics remain 8.1; botlib remains 8.2; VoIP
-and Mumble remain 8.3; AVI remains 8.4; platform, filesystem shim,
-collision shim, sound glue, renderer shim, `sv_rust.c` request/
-observer shim, and harness observers remain Phase 9 unless the
-campaign plan names an earlier owner. Retained `cl_ui.c` reads
-server-browser state through an explicit `ClientHost` service, with
-address facts from transport, not `net_ip.c`.
-Interleaved calls from deleted client files move behind explicit
-retained services before deletion. The flip evidence lists every such
-service and its later owner; nothing is dropped because it was
-interleaved.
+The retained surface lives in two adapters extracted from the
+reference files with provenance comments: `cl_retained.c` (8.1 key
+bindings/chat/console fields, input command registration, screen
+draw helpers, cgame trap service and VM lifecycle, retained command
+handlers, `CL_InitRetained` registration; 8.3 VoIP/Mumble; 8.4 video
+command handlers; Phase 9 mirror globals, renderer init/shutdown,
+hunk/memory flush, harness ledger, and the `CL_FirstSnapshot`
+first-snapshot mirror leg) and `net_retained.c` (Phase 9 platform
+sockets/DNS, loopback buffers, packet queue, `NET_Event` dispatch,
+`NET_SendPacket` routing, OOB print, address spelling/compare/LAN
+classification, multicast, `Netchan_Init` cvars, plus `MSG_Init` and
+the empty `MSG_ReportChangeVectors_f`). UI host, console, and
+cinematics remain 8.1 (`cl_ui.c`/`cl_cin.c` stay in the build, their
+definitions renamed `*_C` where the shim owns the entry); botlib
+remains 8.2; VoIP and Mumble remain 8.3; AVI remains 8.4 (`cl_avi.c`
+stays in the build); platform, filesystem shim, collision shim,
+sound glue, renderer shim, `sv_rust.c` request/observer shim, and
+harness observers remain Phase 9. Nothing in either adapter parses
+server messages, generates usercmds, owns connection state, or
+sequences channels; those are Rust. Packet dispatch and routing of
+already-composed datagrams do remain in `net_retained.c` as Phase 9
+platform surface.

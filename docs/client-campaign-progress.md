@@ -2019,3 +2019,52 @@ list is the deviation set above (frame order/packet routing,
 server-host entries, spell/classify/send/FS services, md5
 GUID leg) for Phase 9, plus the retained adapters for
 8.1/8.3/8.4. No PR opened and no merge to main in M7.3.
+
+## M7.3 deletion acceptance (2026-12-25)
+
+Independent M7.3 audit returned PASS WITH PUNCH LIST, no
+must-fix. Arbiter accepts M7.3: the Rust client is the only
+product client, the ten named C client/transport files are out
+of the build with source retained as reference, retained C
+remains in cl_retained.c/net_retained.c under 8.1/8.3/8.4/
+Phase 9 owners, and binder deletion stays Phase 9. The
+20-crossing deviation from plan 3.1 (crossings retagged
+Phase 9/8.1 instead of deleting: eight idt3_rs_sv_host_*
+entries, eleven server services, the md5 GUID leg) is judged
+justified: deleting them without moving Com_Frame frame order,
+packet routing, platform DNS/send, and files.c search-path
+semantics would have been renaming, not an ownership move.
+They are Phase 9/8.1 punch, recorded in the M7.3 entry above
+and in docs/architecture.md.
+
+Audit punch list, cheap items fixed in M8 (fba0e82): md5_hex
+seam caller corrected from reference cl_main.c to the retained
+cl_retained.c/cl_rust.c legs with 8.1 owner clarified;
+net_retained wording corrected (NET_Event/NET_SendPacket are
+Phase 9 platform dispatch and routing of composed datagrams,
+not "nothing routes packets"; the M7.3 entry's sentence to
+that effect is superseded by this note); dead
+CL_SetCGameTime/CL_AdjustTimeDelta deleted from cl_retained.c
+(no product caller: only reference cl_main.c and each other;
+linker-map proof in the M8.1 entry), CL_FirstSnapshot kept
+with owner named (Phase 9 mirror leg carrying 8.3 VoIP/Mumble
+init, called by the cl_rust.c shim); provenance wording in
+both retained adapters now matches renamed/adapted extraction
+instead of claiming verbatim; binder command kind 28
+(cbot inject) cfg-gated under the cbot feature, so
+distribution binder builds compile none of it (the
+ClientCore::queue_injected_usercmd domain API stays, tested
+in rust/client); stale IDT3_RUST_CLIENT comments removed
+(binder/src/client_host.rs, cl_rust.h).
+
+Punch carried past M8, unchanged: staged missing-pak download
+and browser-cache save/load roundtrip unrun end-to-end against
+a staged product server; VoIP/Mumble 8.3; input bindings
+retained 8.1 adapter; endpoint table capped at 8192; settings
+refresh can read some facts up to 30 frames old; localhost
+connect userinfo can carry the pre-connect GUID until the
+following update; legacy/current protocol 67/66 demo walk does
+not replicate C's hang; S8 virtual-clock known, threshold
+untouched; the 20-crossing Phase 9/8.1 residue above; cbot
+intent queued once per frame from CL_Frame (profiling only,
+default-off).
