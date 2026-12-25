@@ -613,15 +613,48 @@ static void cmd_stoprecord(void) {
 	idt3_rs_client_command(ENGINE, IDT3_CMD_STOPRECORD, NULL, 0, &answer);
 	settle(&answer);
 }
+void CL_ReadDemoMessage(void);
 static void cmd_demo(void) {
-	/* Retained demo file walk (CL_WalkDemoExt in CL_PlayDemo_f_C)
-	 * opens the file and reads until primed; each record feeds
-	 * the Rust host through CL_ReadDemoMessage below, so domain
-	 * configstrings/snapshots are authoritative for cgame traps.
-	 * Domain playback state then starts in Rust. */
+	/* Host demo file walk (CL_WalkDemoExt, cl_main.c:995-1052):
+	 * current protocol, then demo_protocols {67, 66}. Retained
+	 * CL_PlayDemo_f_C cannot be used: its internal calls rename
+	 * to *_C, bypassing the Rust feed. Records feed the Rust
+	 * host through CL_ReadDemoMessage below. */
 	idt3_cl_answer_t answer;
 	const char *arg = Cmd_Argv(1);
-	CL_PlayDemo_f_C();
+	char name[MAX_OSPATH];
+	static const int protocols[] = {71, 67, 66, 0};
+	int i, protocol = -1;
+	if (Cmd_Argc() != 2) {
+		Com_Printf("demo <demoname>\n");
+		return;
+	}
+	Cvar_Set("sv_killserver", "2");
+	cmd_disconnect();
+	for (i = 0; protocols[i]; i++) {
+		Com_sprintf(name, sizeof(name), "demos/%s.dm_%d", arg, protocols[i]);
+		FS_FOpenFileRead(name, &clc.demofile, qtrue);
+		if (clc.demofile) {
+			Com_Printf("Demo file: %s\n", name);
+			protocol = protocols[i];
+			break;
+		}
+		Com_Printf("Not found: %s\n", name);
+	}
+	if (!clc.demofile) {
+		Com_Error(ERR_DROP, "couldn't open %s", name);
+		return;
+	}
+	(void)protocol;
+	Q_strncpyz(clc.demoName, arg, sizeof(clc.demoName));
+	Con_Close();
+	clc.state = CA_CONNECTED;
+	clc.demoplaying = qtrue;
+	Q_strncpyz(clc.servername, arg, sizeof(clc.servername));
+	while (clc.state >= CA_CONNECTED && clc.state < CA_PRIMED) {
+		CL_ReadDemoMessage();
+	}
+	clc.firstDemoFrameSkipped = qfalse;
 	idt3_rs_client_command(ENGINE, IDT3_CMD_DEMO,
 		(const unsigned char *)arg, (int)strlen(arg), &answer);
 	settle(&answer);
