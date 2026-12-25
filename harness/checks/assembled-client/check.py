@@ -36,15 +36,15 @@ REQUIRED_LEGS = [
 VOLUME_FLOORS = {
     "clients": 10,
     "scenarios": 2,
-    "datagrams": 200,
-    "delivered": 200,
+    "datagrams": 1200,
+    "delivered": 1200,
     "dropped": 2,
-    "duplicated": 2,
-    "reordered": 2,
-    "delayed": 2,
-    "frames": 40,
-    "snapshots": 40,
-    "usercmds": 40,
+    "duplicated": 4,
+    "reordered": 6,
+    "delayed": 6,
+    "frames": 150,
+    "snapshots": 600,
+    "usercmds": 500,
 }
 
 FAULTS = [
@@ -118,8 +118,9 @@ def extract_assets(assets: Path, out: Path) -> list[str]:
                 found[name] = path
             elif name.startswith("demos/") and ".dm_" in name:
                 path = dest / Path(name).name
-                if not path.exists():
-                    path.write_bytes(archive.read(name))
+                if path not in demos:
+                    if not path.exists():
+                        path.write_bytes(archive.read(name))
                     demos.append(path)
     args = []
     if "vm/qagame.qvm" in found:
