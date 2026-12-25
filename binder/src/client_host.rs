@@ -629,14 +629,6 @@ impl BinderClient {
                     checksum_feed,
                     client_num,
                 } => {
-                    {
-                        let total: usize = self.host.core.configstrings.iter().map(|v| if v.is_empty() {0} else {v.len()+1}).sum();
-                        let nonempty = self.host.core.configstrings.iter().filter(|v| !v.is_empty()).count();
-                        service(80, 2000 + total as i32, nonempty as i32, b"cs-total");
-                        let gl = &self.host.core.glconfig;
-                        let vidw = if gl.len() >= 11332 { i32::from_le_bytes(gl[11320..11324].try_into().unwrap()) } else { -1 };
-                        service(80, 3000 + gl.len() as i32, vidw, b"glconfig");
-                    }
                     service(77, *checksum_feed, *client_num, mapname);
                     // Retained CL_InitCGame loaded the guest and ran
                     // CG_INIT through the trap entry; domain state
@@ -754,7 +746,6 @@ pub unsafe extern "C" fn idt3_rs_client_frame(e: *mut crate::console::Engine, ms
     }
     let now = unsafe { idt3_c_client_now_ms() };
     let paks = c.cached_paks.clone().unwrap_or_default();
-    service(80, 1000 + c.host.core.state as i32, c.frame_count as i32, b"");
     match c.host.frame(msec, now, &paks) {
         Ok(step) => c.answer(step, out),
         Err(fault) => {
@@ -975,15 +966,6 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
         // runs CG_INIT through VM_Call. Domain traps still answer
         // from Rust state; service traps delegate inside dispatch.
         let Some(c) = client(e) else { return 0 };
-        {
-            let name = if trap.number == 6 {
-                use runtime::server_host::GuestAccess as _;
-                guest.string(trap.arg(1) as u32)
-            } else {
-                Vec::new()
-            };
-            service(80, trap.number, trap.arg(1), &name);
-        }
         let step = match c.host.dispatch_external_trap(&trap, &mut guest) {
             Ok((step, effects, requests)) => {
                 let mut out = CAnswer::default();

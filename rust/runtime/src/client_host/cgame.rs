@@ -1060,9 +1060,13 @@ where
         };
         let step = sink.dispatch(trap, guest)?;
         // Pending screen/trap state for a nested step rides the
-        // sink; stash it on the host for nested_external_trap.
-        self.pending_screen = sink.pending_screen;
-        self.pending_trap = sink.pending_trap;
+        // sink; stash it on the host stack for nested_external_trap.
+        // Inner traps during the nested call dispatch externally
+        // too and must not clobber the outer pending state.
+        if matches!(step, CgameTrapStep::Nested(_)) {
+            self.pending_screen
+                .push((sink.pending_screen, sink.pending_trap));
+        }
         Ok((step, effects, requests))
     }
 
@@ -1080,6 +1084,7 @@ where
             snapshot_num: self.core.snap.summary.message_num,
             usercmd_time_ms: self.core.cmd_at(self.core.cmd_number).server_time_ms,
         };
+        let (pending_screen, pending_trap) = self.pending_screen.pop().unwrap_or_default();
         let mut sink = Dispatch {
             core: &mut self.core,
             services: &mut self.services,
@@ -1088,8 +1093,8 @@ where
             transcript: &mut self.cgame_transcript,
             frame,
             screen_facts: self.screen_facts,
-            pending_screen: core::mem::take(&mut self.pending_screen),
-            pending_trap: self.pending_trap.take(),
+            pending_screen,
+            pending_trap,
         };
         let step = sink.nested_done(call, answer, guest)?;
         Ok((step, effects, requests))
