@@ -827,7 +827,7 @@ fn m71b_trap_faults_and_catcher_deferred() {
         runtime::Fault::Drop("Bad cgame system trap: 999".to_string())
     );
     host.core.input.catcher = client::KEYCATCH_CONSOLE;
-    let (step, ..) = host
+    let (step, _, _, actions) = host
         .dispatch_external_trap(&Trap::new(62, &[client::KEYCATCH_CGAME]), &mut guest)
         .unwrap();
     assert_eq!(step, CgameTrapStep::Answer(0));
@@ -835,5 +835,11 @@ fn m71b_trap_faults_and_catcher_deferred() {
         host.core.input.catcher,
         client::KEYCATCH_CGAME | client::KEYCATCH_CONSOLE
     );
-    assert_eq!(host.services.traps, vec![62]);
+    assert!(host.services.traps.is_empty());
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        runtime::client_host::HostAction::Effect(client::Effect::Lifecycle {
+            call: client::LifecycleCall::SetKeyCatcher { .. }
+        })
+    )));
 }

@@ -525,7 +525,13 @@ where
                         code: 0,
                         reason: alloc::format!("pure pak facts refused: {judgment:?}").into_bytes(),
                     });
-                    effects.effects.extend(self.core.drop_to_menu(true).effects);
+                    if self.core.lifecycle.running {
+                        effects.effects.extend(self.core.drop_to_menu(true).effects);
+                    } else {
+                        effects
+                            .effects
+                            .extend(self.core.disconnect(b"pure").effects);
+                    }
                 } else if self.core.pure_report_sent_for != Some(paks.server_id) {
                     effects
                         .effects
