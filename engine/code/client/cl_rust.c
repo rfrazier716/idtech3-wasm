@@ -17,6 +17,9 @@
 #include "../qcommon/vm_local.h"
 #include "../qcommon/console_rust.h"
 #include "../ui/ui_public.h"
+#ifdef IDT3_CBOT /* profiling instrument only; distribution excludes it */
+#include "cl_cbot.h"
+#endif
 
 idt3_console_t *idt3_c_console_engine(void);
 
@@ -393,6 +396,7 @@ static void apply_mirror(const idt3_cl_mirror_t*m){
  clc.netchan.incomingSequence=m->incoming_seq;clc.serverCommandSequence=m->server_cmd_seq;clc.reliableSequence=m->reliable_seq;clc.reliableAcknowledge=m->reliable_ack;
  cl.serverId=m->server_id;clc.demoplaying=m->demo_playing?qtrue:qfalse;cls.numlocalservers=m->num_local;cls.numglobalservers=m->num_global;cls.numfavoriteservers=m->num_favorite;
  Q_strncpyz(clc.servername,(const char*)m->server_name,sizeof(clc.servername));Q_strncpyz(clc.serverMessage,(const char*)m->server_message,sizeof(clc.serverMessage));
+ cl.viewangles[0]=m->view_angles[0];cl.viewangles[1]=m->view_angles[1];cl.viewangles[2]=m->view_angles[2];cl.parseEntitiesNum=m->parse_entities_num;
 }
 static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_flag){
  /* Copy actions/arena: resume entries overwrite binder storage. */
@@ -612,6 +616,18 @@ void CL_Frame(int msec){
   idt3_rs_client_frame(ENGINE,msec,2,&ans);settle(&ans);return;
  }
  if(clc.state>=CA_CONNECTED&&(cvar_modifiedFlags&CVAR_USERINFO)){cvar_modifiedFlags&=~CVAR_USERINFO;CL_AddReliableCommand(va("userinfo \"%s\"",Cvar_InfoString(CVAR_USERINFO)),qfalse);}
+#ifdef IDT3_CBOT
+ /* M7.3 interlace: cbot intent re-rooted from CL_CreateCmd
+  * (cl_input.c, leaving the build) onto the Rust client host.
+  * The shim still gathers facts from the retained mirrors and
+  * crosses idt3_rs_cbot_decide; the intent queues through
+  * ClientCore::queue_injected_usercmd and the next generated
+  * usercmd stamps serverTime/angles/weapon in Rust. */
+ {idt3_cbot_answer_t cbot;char buf[256];idt3_cl_answer_t ians;
+  if(CL_CbotIntent(&cbot))Com_sprintf(buf,sizeof(buf),"1\x1f%f\x1f%f\x1f%f\x1f%d\x1f%d\x1f%d\x1f%d\x1f%d",cbot.view_angles[0],cbot.view_angles[1],cbot.view_angles[2],cbot.buttons,cbot.weapon,cbot.forward,cbot.right,cbot.up);
+  else Com_sprintf(buf,sizeof(buf),"0");
+  idt3_rs_client_command(ENGINE,IDT3_CMD_CBOT_INJECT,(const unsigned char*)buf,(int)strlen(buf),&ians);settle(&ians);}
+#endif
  idt3_rs_client_frame(ENGINE,msec,0,&ans);settle(&ans);
 }
 void CL_PacketEvent(netadr_t from,msg_t*msg){idt3_cl_answer_t ans;idt3_cl_endpoint_t ep;if(!rust_client_started){CL_PacketEvent_C(from,msg);return;}fill_endpoint(from,&ep);idt3_rs_client_packet(ENGINE,&ep,msg->data,msg->cursize,&ans);settle(&ans);}

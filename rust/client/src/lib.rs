@@ -24,7 +24,8 @@ mod parse;
 
 pub use cgame::{CgameState, ScreenCall, ScreenFacts, ScreenState, StereoFrame};
 pub use input::{
-    InputAction, InputState, KEYCATCH_CGAME, KEYCATCH_CONSOLE, KEYCATCH_MESSAGE, KEYCATCH_UI,
+    InjectedCmd, InputAction, InputState, KEYCATCH_CGAME, KEYCATCH_CONSOLE, KEYCATCH_MESSAGE,
+    KEYCATCH_UI,
     KeyButton, OutPacket, PredictionTiming,
 };
 pub use lifecycle::{Lifecycle, LifecycleCall};

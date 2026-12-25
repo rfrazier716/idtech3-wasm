@@ -3464,14 +3464,16 @@ removed_by = "9 Emscripten removal"
 # crossing. Profiling builds only (feature = "cbot", IDT3_CBOT=1);
 # distribution builds exclude it entirely. Copied snapshot facts
 # in, one usercmd intent out;
-# the host instance lives in the console Engine. Deleted when
-# 7.2 moves the client frame order into Rust.
+# the host instance lives in the console Engine. M7.3
+# interlace: intent queues through the Rust client host
+# (ClientCore::queue_injected_usercmd); the crossing remains
+# profiling-only until the instrument is removed (Phase 9).
 [[seam]]
 symbol = "idt3_rs_cbot_decide"
 kind = "seam"
 feature = "cbot"
 direction = "c-to-rust"
-callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent)"]
+callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent, called from cl_rust.c CL_Frame)"]
 pointers = [
     { name = "console", owner = "Rust; C keeps it opaque in console_rust.c", lifetime = "call" },
     { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "call" },
@@ -3483,13 +3485,13 @@ removed_by = "7.2 Client host and network channel"
 # cbot campaign slice 3: AAS bytes for navigation, offered on map
 # change. The entity lump comes from the collision world inside
 # Rust; only the .aas file bytes cross. Deleted with the decide
-# crossing when 7.2 moves the client frame order into Rust.
+# crossing when the instrument is removed (Phase 9).
 [[seam]]
 symbol = "idt3_rs_cbot_load_map"
 kind = "seam"
 feature = "cbot"
 direction = "c-to-rust"
-callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent)"]
+callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent, called from cl_rust.c CL_Frame)"]
 pointers = [
     { name = "console", owner = "Rust; C keeps it opaque in console_rust.c", lifetime = "call" },
     { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "call" },

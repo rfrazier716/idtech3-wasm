@@ -1877,3 +1877,22 @@ in rust/runtime/src/lib.rs, fixed with cargo fmt in rust/
 
 Next: cbot re-root onto the Rust client host, then M7.3
 deletion (build only, source retained).
+
+Cbot re-root (interlace commit): the CL_CreateCmd branch in
+cl_input.c is removed (stock human path restored in the
+reference source). cl_rust.c CL_Frame, only under IDT3_CBOT,
+calls CL_CbotIntent (facts from retained mirrors; mirror now
+carries view_angles and parse_entities_num so facts are the
+Rust client's, not stale C input state) and queues the intent
+through command kind 28 into
+ClientCore::queue_injected_usercmd. The next make_usercmd
+consumes it once in place of keyboard/mouse/joystick
+sampling, stamping serverTime, angle shorts, and weapon in
+Rust, entering the same ring/packet path; clearing the queue
+(instrument off) never injects. New client test
+queued_cbot_intent_replaces_sampling_once. IDT3_CBOT remains
+default-off; distribution builds compile none of the hook,
+shim, or crossings. Evidence local: idt3-client and
+idt3-runtime (cbot feature) tests pass; binder cargo check
+--target wasm32-unknown-unknown passes with and without
+--features cbot; guardrails source pass (328 seams).

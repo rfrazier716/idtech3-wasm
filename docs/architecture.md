@@ -57,8 +57,9 @@ datagram transport) behind the embedding API.
 Cbot is a client-side bot used as a test instrument, not a player
 replacement and not botlib dragged client-side. It connects like a
 player, decides from client-visible snapshot state only, and emits
-usercmds through `CL_CreateCmd`, where the engine stamps
-`serverTime`; packet encoding, server intake, and cgame prediction
+usercmds through the Rust client host's injection point
+(`ClientCore::queue_injected_usercmd`, M7.3 interlace), where
+the engine stamps `serverTime`; packet encoding, server intake, and cgame prediction
 all see the same intent a human would have produced. It never reads
 cgame guest memory, server-only state, or out-of-PVS entity truth,
 and the QVM trap contract does not change for it. The full plan,
@@ -84,7 +85,7 @@ Build flag, and who can turn it on: cbot is compiled in only with
 `IDT3_CBOT=ON`, which `tools/build.sh` sets solely from the explicit
 opt-in `IDT3_CBOT=1` for local profiling and harness runs. The
 default build is the distribution build and excludes the instrument
-entirely: no `cl_cbot.c` shim, no branch in `CL_CreateCmd`, no
+entirely: no `cl_cbot.c` shim, no frame hook in `cl_rust.c`, no
 binder crossing, no `runtime::cbot_host`, no `CBOT_CORRECTION`
 print in the vendored cgame. A shipped client therefore has no
 `cl_cbot` to enable, by cvar, URL, or console; setting it creates an
@@ -100,14 +101,15 @@ modified client rebuilt from source with the flag on; nothing
 client-side can be. What it guarantees is that the client we
 distribute cannot be switched into a bot by its user.
 
-Transition machinery, deleted when 7.2 moves the client frame order
-into Rust: the `rust/cbot` crate's binder crossings
+Transition machinery, deleted when the instrument is removed
+(Phase 9): the `rust/cbot` crate's binder crossings
 `idt3_rs_cbot_decide` and `idt3_rs_cbot_load_map` (AAS bytes on map
-change; `binder/seams.toml`,
-`removed_by = "7.2 Client host and network channel"`), one
+change; `binder/seams.toml`), one
 `runtime::CbotHost` field in the binder console `Engine` (no Rust
-global), the C shim `engine/code/client/cl_cbot.{c,h}`, and one
-branch in `CL_CreateCmd` plus weapon stamping after `CL_FinishMove`.
+global), the C shim `engine/code/client/cl_cbot.{c,h}`, and the
+`CL_Frame` hook in `cl_rust.c` that queues intent through
+`ClientCore::queue_injected_usercmd` (M7.3 interlace; the
+`CL_CreateCmd` branch in `cl_input.c` is gone).
 Cbot is removable by deleting the enumerated files and lines; the
 dry-run after slice 1b and at campaign end proves it.
 

@@ -709,6 +709,13 @@ where
         self.core.inject_usercmd(cmd)
     }
 
+    /// Cbot interlace (M7.3): queue the instrument's intent for
+    /// the next generated usercmd, or clear it when the
+    /// instrument is off. Distribution builds never call this.
+    pub fn queue_injected_usercmd(&mut self, injected: Option<client::InjectedCmd>) {
+        self.core.queue_injected_usercmd(injected)
+    }
+
     /// Platform input intake (Phase 9 SDL shape): key/mouse/joystick
     /// events enter domain state; bound non-button commands return
     /// as console effects for the 8.1 console boundary.

@@ -49,6 +49,8 @@ typedef struct {
 	int server_id;
 	unsigned char server_name[64];
 	unsigned char server_message[128];
+	float view_angles[3]; /* retained readers (cbot facts) */
+	int parse_entities_num;
 } idt3_cl_mirror_t;
 
 typedef struct {
@@ -131,7 +133,8 @@ enum {
 	IDT3_CMD_INIT_DOWNLOADS = 24,
 	IDT3_CMD_NEXT_DOWNLOAD = 25,
 	IDT3_CMD_FILE_CREATE_FAILED = 26,
-	IDT3_CMD_RECONNECT_ARGS = 27
+	IDT3_CMD_RECONNECT_ARGS = 27,
+	IDT3_CMD_CBOT_INJECT = 28 /* profiling only; see CL_Frame */
 };
 
 void idt3_rs_client_init(idt3_console_t *e, idt3_cl_answer_t *out);

@@ -118,6 +118,24 @@ pub struct InputState {
     pub cgame_weapon: i32,
     pub cgame_sensitivity: f32,
     pub paused: bool,
+    /// Cbot intent queued for the next generated usercmd (M7.3
+    /// interlace). Profiling instrument only; distribution builds
+    /// never queue one. Consumed by `make_usercmd` in place of
+    /// keyboard/mouse/joystick sampling, entering the same
+    /// ring/packet path as a generated cmd.
+    pub pending_injected: Option<InjectedCmd>,
+}
+
+/// One cbot intent in usercmd space (angles already converted
+/// from absolute by the shim's delta-angle leg).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InjectedCmd {
+    pub view_angles: [f32; 3],
+    pub buttons: u32,
+    pub weapon: u8,
+    pub forward: i8,
+    pub right: i8,
+    pub up: i8,
 }
 
 impl Default for InputState {
@@ -146,6 +164,7 @@ impl Default for InputState {
             cgame_weapon: 0,
             cgame_sensitivity: 1.0,
             paused: false,
+            pending_injected: None,
         }
     }
 }
@@ -548,7 +567,22 @@ impl ClientCore {
             .clamp(1, 200);
         self.input.frame_msec = frame_msec as u32;
         self.input.old_frame_time_ms = now_ms;
-        let cmd = self.create_cmd();
+        let cmd = match self.input.pending_injected.take() {
+            Some(injected) => {
+                self.input.view_angles = injected.view_angles;
+                self.input.buttons = injected.buttons;
+                UserCmd {
+                    server_time_ms: self.server_time_ms,
+                    angles: injected.view_angles.map(angle_to_short),
+                    buttons: injected.buttons,
+                    weapon: injected.weapon,
+                    forward: injected.forward,
+                    right: injected.right,
+                    up: injected.up,
+                }
+            }
+            None => self.create_cmd(),
+        };
         self.cmd_number += 1;
         if self.cmds.len() < CMD_BACKUP {
             self.cmds.resize(CMD_BACKUP, UserCmd::default());
@@ -710,6 +744,14 @@ impl ClientCore {
     /// the same ring/packet path as generated cmds, never a second
     /// transport. Removable by deleting this method and its host
     /// wrapper; no other state depends on injection.
+    /// Queue one cbot intent for the next `make_usercmd`, which
+    /// stamps server time and angles exactly as generated cmds
+    /// are stamped. `None` clears a queued intent (instrument
+    /// turned off mid-frame).
+    pub fn queue_injected_usercmd(&mut self, injected: Option<InjectedCmd>) {
+        self.input.pending_injected = injected;
+    }
+
     pub fn inject_usercmd(&mut self, cmd: UserCmd) -> Step {
         self.cmd_number += 1;
         if self.cmds.len() < CMD_BACKUP {
@@ -1181,6 +1223,32 @@ mod tests {
         assert_eq!(core.cmd_at(core.cmd_number), injected);
         let packets = sends(&core.write_packet());
         assert_eq!(packets.len(), 1);
+    }
+
+    #[test]
+    fn queued_cbot_intent_replaces_sampling_once() {
+        let mut core = active_core();
+        core.server_time_ms = 12_345;
+        core.input_action_down(InputAction::Forward, Some(1), 1000);
+        core.queue_injected_usercmd(Some(InjectedCmd {
+            view_angles: [10.0, -20.0, 0.0],
+            buttons: 1,
+            weapon: 7,
+            forward: 127,
+            right: -5,
+            up: 3,
+        }));
+        let cmd = core.make_usercmd(1050).unwrap();
+        assert_eq!(cmd.server_time_ms, 12_345);
+        assert_eq!(cmd.weapon, 7);
+        assert_eq!((cmd.forward, cmd.right, cmd.up, cmd.buttons), (127, -5, 3, 1));
+        assert_eq!(core.input.view_angles, [10.0, -20.0, 0.0]);
+        assert_eq!(core.cmd_at(core.cmd_number), cmd);
+        // Consumed once: the next cmd samples input again, and a
+        // cleared queue never injects.
+        core.queue_injected_usercmd(None);
+        let next = core.make_usercmd(1100).unwrap();
+        assert_ne!(next.weapon, 7);
     }
 
     #[test]

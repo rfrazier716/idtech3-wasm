@@ -115,11 +115,13 @@ pub struct CMirror {
     pub server_id: i32,
     pub server_name: [u8; 64],
     pub server_message: [u8; 128],
+    pub view_angles: [f32; 3],
+    pub parse_entities_num: i32,
 }
 
 impl Default for CMirror {
     fn default() -> Self {
-        Self { state:0,realtime:0,frametime:0,real_frametime:0,framecount:0,connect_packet_count:0,server_time:0,snap_valid:0,snap_server_time:0,demo_playing:0,ui_started:0,key_catcher:0,num_local:0,num_global:0,num_favorite:0,snap_message_num:0,snap_num_entities:0,snap_parse_entities_num:0,incoming_seq:0,server_cmd_seq:0,reliable_seq:0,reliable_ack:0,snap_flags:0,server_id:0,server_name:[0;64],server_message:[0;128] }
+        Self { state:0,realtime:0,frametime:0,real_frametime:0,framecount:0,connect_packet_count:0,server_time:0,snap_valid:0,snap_server_time:0,demo_playing:0,ui_started:0,key_catcher:0,num_local:0,num_global:0,num_favorite:0,snap_message_num:0,snap_num_entities:0,snap_parse_entities_num:0,incoming_seq:0,server_cmd_seq:0,reliable_seq:0,reliable_ack:0,snap_flags:0,server_id:0,server_name:[0;64],server_message:[0;128],view_angles:[0.0;3],parse_entities_num:0 }
     }
 }
 
@@ -722,6 +724,8 @@ impl BinderClient {
             reliable_ack: core.reliable_acknowledge,
             snap_flags: core.snap.snap_flags,
             server_id: core.server_id,
+            view_angles: core.input.view_angles,
+            parse_entities_num: core.parse_entities_num,
             ..CMirror::default()
         };
         let name = &core.settings.server_name;
@@ -1225,6 +1229,22 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
         24=>c.host.init_downloads(&paks),
         25=>c.host.next_download(&paks),
         27=>{ answer_text=c.host.core.reconnect_args.clone(); value=!answer_text.is_empty() as i32; runtime::client_host::HostStep::default() }
+        28=>{ // cbot inject (profiling only): fields has,pitch,yaw,roll,buttons,weapon,forward,right,up
+            let num=|i:usize| argv.get(i).and_then(|v| core::str::from_utf8(v).ok()).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+            if num(0)!=0.0 {
+                c.host.queue_injected_usercmd(Some(client::InjectedCmd{
+                    view_angles:[num(1),num(2),num(3)],
+                    buttons:num(4) as u32,
+                    weapon:num(5) as u8,
+                    forward:num(6) as i8,
+                    right:num(7) as i8,
+                    up:num(8) as i8,
+                }));
+            } else {
+                c.host.queue_injected_usercmd(None);
+            }
+            runtime::client_host::HostStep::default()
+        }
         26=>{ // file create failed: domain state decides leg, not
             // a path substring (record names are user-chosen)
             if !c.host.core.download_temp_name.is_empty() && text==c.host.core.download_temp_name {
