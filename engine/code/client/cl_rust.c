@@ -121,6 +121,12 @@ static uint64_t endpoint_id(netadr_t adr) {
 	if (num_endpoints >= MAX_ENDPOINTS) {
 		num_endpoints = 0;
 	}
+	if (adr.type == NA_IP && adr.ip[0] == 127) {
+		/* Deliver through the loopback queue, as the native
+		 * localhost resolver's NA_LOOPBACK would. */
+		memset(&adr, 0, sizeof(adr));
+		adr.type = NA_LOOPBACK;
+	}
 	endpoints[num_endpoints] = adr;
 	return (uint64_t)(++num_endpoints);
 }
