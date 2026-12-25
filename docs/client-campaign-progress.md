@@ -1530,3 +1530,48 @@ prepend actions ride trap settles.
 
 Next: independent M7.1e re-audit. Only PASS/PASS WITH PUNCH
 LIST with no flip-blocking defect stops for Ryan flip verdict.
+
+## M7.1f re-audit residual fixes (2026-12-25)
+
+Independent M7.1e re-audit at e57a9fe returned FAIL with
+three flip-blocking residuals. M7.1f fixes them in bd46d98:
+
+1. Timeout pause gate reads cl_paused integer||modified via
+   shim __cl_paused_check (CL_CheckPaused, cl_main.c:2944);
+   modified clears on new snapshot mirror (cl_parse.c:227).
+2. MOTD resolve failure also clears motd_endpoint, so an
+   unsolicited motd packet from the old endpoint with empty
+   challenge cannot set cl_motdString (C NA_BAD compare,
+   cl_main.c:2469).
+3. Demo walk is CL_WalkDemoExt shape (cl_main.c:995-1047):
+   legacy try silent, current try skipped when equal, one
+   Not found for the last name tried (including shared
+   legacy/current protocol and com_protocol 0 dm_0), then
+   demo_protocols tries with prints.
+
+Evidence on GCP instance-20261221-044228 at bd46d98, golden
+pack be71a6f9, corpus v3, single tip both flags: flag-on
+wasm 3,126,351 / JS 228,353 report-only; flag-off wasm
+2,853,794 / JS 228,353. Both flags menu/map/timedemo/
+bot-status smoke pass; corpus S1-S7 pass both flags; S8
+fails only known virtual-clock stall (18ms on, 17ms off).
+Checks pass with --negative-test: remote-clients,
+connectionless, pure-clients, download-requests,
+status-table, network-schedule, snapshot-codec, bot-match,
+assembled-client --assets. Artifact guardrails pass.
+Product probes flag-on pass. Screenshots harness/out/m71/
+shot-{off,on}-{menu,map,bots,status,demo}.jpg 800x600
+inspected; pair diffs (mean abs / fraction >16): menu
+1.020/0.0004, map 1.780/0.0279, bots 0.116/0.0006, status
+0.260/0.0014, demo byte-identical. Local: cargo test
+704/0/2, clippy, fmt, guardrails source (326 seams, 97
+retired), sanity clean, diff check clean.
+
+Remaining limitations: product missing-pak download and
+browser cache roundtrip unrun end-to-end; VoIP 8.3;
+bindings 8.1; endpoint cap 8192; refresh cadence; mirror
+prepend actions ride trap settles; localhost connect packet
+carries pre-connect GUID in userinfo until userinfo update.
+
+Next: independent M7.1f re-audit. Only PASS/PASS WITH PUNCH
+LIST with no flip-blocking defect stops for Ryan flip verdict.
