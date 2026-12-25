@@ -602,6 +602,12 @@ void CL_Frame(int msec) {
 		CL_Frame_C(msec);
 		return;
 	}
+	{
+		static int dbg;
+		if (++dbg % 10 == 0) {
+			Com_Printf("cl_rust frame %d state %d catcher %d\n", dbg, clc.state, Key_GetCatcher());
+		}
+	}
 	idt3_rs_client_frame(ENGINE, msec, &answer);
 	settle(&answer);
 }
