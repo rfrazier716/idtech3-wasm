@@ -7,6 +7,7 @@
 extern crate alloc;
 
 pub mod buffer;
+pub mod cbot_host;
 pub mod commands;
 pub mod console;
 pub mod cvars;
@@ -16,6 +17,7 @@ pub mod server_host;
 pub mod tokens;
 
 pub use buffer::Reading;
+pub use cbot_host::CbotHost;
 pub use commands::{Builtin, Handler};
 pub use console::{Console, Outcome};
 pub use cvars::{Cvars, GuestCopy, Range, flag};

@@ -56,6 +56,7 @@ A crate is created **with its first slice, not before**. Planned:
 | `server` | Client slots, linking, tick, snapshot selection |
 | `client` | Connection state, usercmds, snapshot history, demos |
 | `bots` | AAS, routing, movement and goal services |
+| `cbot` | Client-side bot test instrument: snapshot-only decisions, usercmd intent (default off; see `docs/cbot-campaign-plan.md`) |
 | `runtime` | Composition root: frame order, trap routing, cvars, console |
 | `host-web` | Wasm imports and exports; the only product target |
 | `host-native` | Headless runner for tests |
@@ -68,6 +69,7 @@ product crate depends on it.
 ```
 host-web, host-native -> runtime -> every system
 collision, render, audio, bots -> formats -> abi
+cbot -> abi, formats (runtime names cbot; no cbot -> collision edge)
 qvm, netcode -> abi
 ```
 

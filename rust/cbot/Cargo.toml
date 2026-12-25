@@ -1,0 +1,12 @@
+[package]
+name = "idt3-cbot"
+version = "0.0.0"
+description = "Client-side bot test instrument: decides usercmd intent from client-visible snapshot state"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "cbot"
+
+[dependencies]

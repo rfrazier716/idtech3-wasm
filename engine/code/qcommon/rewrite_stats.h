@@ -3,7 +3,7 @@
 #ifndef REWRITE_STATS_H
 #define REWRITE_STATS_H
 
-#define REWRITE_SEAM_COUNT 189
+#define REWRITE_SEAM_COUNT 191
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -195,6 +195,8 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_bot_in_pvs",
 	"idt3_rs_sv_bot_bsp_entity_data",
 	"idt3_rs_sv_bot_model_bounds",
+	"idt3_rs_cbot_decide",
+	"idt3_rs_cbot_load_map",
 };
 
 #endif
