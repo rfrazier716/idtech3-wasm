@@ -500,7 +500,10 @@ seat print delivery (sv_main.c SV_SendServerCommand) and id/Team
 Arena download refusal (sv_client.c:1138-1142, 1314-1319). Old shape:
 15 required legs plus two exact known-failure signatures modeled in
 the drive. New shape: 17 required legs, zero known failures,
-expectations unchanged, volume floors unchanged; signature faults now
+volume floors unchanged; packet-external expectation unchanged, while
+the client-redirect leg is disposition-driven re-rooting to the
+surviving C seat print mechanism, not a literally unchanged
+expectation; signature faults now
 spoil the seat target (Alpha->Bravo) and pak facts (C-correct ->
 counts-zero/NULL/current-dir). Positive evidence: clean run 17 legs
 pass, 512 datagrams/87 frames (above 474/73 floors). Negative
@@ -533,5 +536,69 @@ Checks run (`.venv` absent in this worktree, `python3` used):
   completion in this worktree; no harness pack present and
   network-schedule reference match did not finish without it.
   Recorded as environment blocker, not a pass.
+
+Audit fix pass (2026-12-24, independent audit FAIL): server browser
+completed (local broadcast/multicast scan on four ports, global/master
+request generation including IPv6/extended and legacy gamename forms,
+favorites refresh, visible-ping queue with overflow replacement,
+getserversResponse/getserversExtResponse IPv4/IPv6 parse with dedupe,
+global/overflow caps and parsed/total counts, infoResponse gamename
+and protocol rejection with matching-ping and local-scan-only entry
+rules, statusResponse matching-request only with C settings/players
+print format). Packet-real disconnect queues reliable `disconnect`
+and emits three sequenced packet writes; reconnect disconnects/clears
+and requires a host-drawn fresh client challenge. Client PakFacts
+judgment is real (pure report computation, name/checksum count,
+base/mission identity, exact report match) and the host disconnects
+on bad judgment, queues `cp` once per server id on clean facts.
+Connectionless fixes: challengeResponse records state and connect is
+emitted by next-frame check_for_resend; cdkey is first 32 bytes then
+alphanumeric filter; authorize/MOTD resolution goes through the
+transport adapter with C resolving/resolved/failure lines and no send
+on failure; print is MSG_ReadString-truncated and sanitized; stale
+client RedirectTarget::Client deleted. Signature additions recorded:
+Destination::Multicast { port }, reconnect(now_ms,
+fresh_client_challenge), expanded PakFacts/PakJudgment,
+StatusRequest facts/time_ms, PingRequest ring behavior, browser list
+split (local/global/overflow/favorites, num_global_servers -1
+awaiting), ClientSettings authorize/MOTD/master/net/max-ping fields,
+ClientHost browser and service-resolution methods, runtime Step
+re-export. No new crossings; 310 seams, 97 retired.
+
+Packet-external limitation, exact: the remote-clients drive models
+intake facts crates-natively and does not execute the C shim.
+Product-level evidence is tools/tests/test_packet_external_shim.py
+(shim assignments plus binder mapping, negative mutations caught)
+with the product build and artifact guardrails below.
+
+Checks run for the fix pass:
+
+- Full cargo test: 668 passed, 0 failed, 7 ignored. Client tests
+  cover browser parse/dedupe/overflow, scan/request generation,
+  info/status rules, packet disconnect sequences 1/2/3, reconnect
+  fresh challenge, cdkey/authorize/MOTD/print, pure judgment.
+- Clippy touched crates (client/runtime/netcode/host-native/host-web)
+  --all-targets -D warnings: pass. Guardrails source: pass.
+- Named checks: remote-clients 17 legs, stub and 11/11 faults;
+  connectionless 12/12; pure-clients 8/8; download-requests 10/10.
+- Shim test: 3 tests pass, negative mutations caught.
+- Full sanity: clean. Review triggers vs cl_main.c/cl_net_chan.c:
+  7 findings, reviewed as behavior naming, no 1:1 structure.
+- UDP client-host scenario: in-memory host test passes locally; UDP
+  test skips loudly on this VM (sendto EPERM) and executed on GCP
+  instance-20261221-044228 at 948f14c: getchallenge, challengeResponse,
+  squeezed connect, connectResponse, three disconnect packets
+  sequences 1/2/3, pass.
+- B3 on GCP instance-20261221-044228, checkout
+  ~/idtech3-client-host-check at 948f14c, legitimate pinned pack
+  (sha256 be71a6f9...c2f30, copied from the m4-closeout tree on that
+  host) and v3 gate cache from that host's main tree: product build
+  pass, wasm 2,853,273 bytes report-only; artifact guardrails pass
+  after reference map; menu smoke pass; map smoke (aggressor) pass;
+  network-schedule --negative-test pass, six faults caught.
+- Corpus on GCP: S1 demo, S2 ffa, S3 ffa-shouse, S4 ctf, S5
+  lifecycle, S6 netsched, S7 scenes pass; S8 synthvm fails only the
+  known virtual-clock subcheck (normal play max delta 18ms < 130ms).
+  No corpus or golden changes.
 
 Next: M6.2 snapshots, gamestate, downloads, demo.
