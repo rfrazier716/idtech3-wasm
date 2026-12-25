@@ -85,6 +85,12 @@ pub struct ClientSettings {
     // M6.2 plain values (recorded in progress).
     pub allow_download: i32,
     pub auto_record_demo: bool,
+    /// Host-refreshed `Com_RealTime` stamp (`%04d%02d%02d%02d%02d%02d`,
+    /// cl_main.c:3056-3063) for the auto-record demo name. Calendar
+    /// formatting is the platform/host leg; the domain only assembles
+    /// `stamp-server-map` (cl_main.c:3072-3073). Empty until the host
+    /// supplies it.
+    pub auto_record_stamp: Vec<u8>,
     pub synchronous_clients: bool,
     pub local_server: bool,
     pub shownet: i32,
@@ -171,6 +177,7 @@ impl Default for ClientSettings {
             rcon_endpoint: None,
             allow_download: 1,
             auto_record_demo: false,
+            auto_record_stamp: Vec::new(),
             synchronous_clients: false,
             local_server: false,
             shownet: 0,
@@ -692,6 +699,7 @@ impl ClientCore {
     /// C: CL_Connect_f (cl_main.c:1709) then CL_CheckForResend fires
     /// immediately because connectTime is -99999.
     pub fn connect_to(&mut self, facts: EndpointFacts, now_ms: i32) -> Effects {
+        let now_ms = self.observe_time(now_ms);
         let mut effects = Vec::new();
         // CL_Connect_f disconnects and clears the old connection first
         // (cl_main.c:1753), saving reconnect args before resolution.
@@ -866,6 +874,7 @@ impl ClientCore {
 
     /// CL_CheckForResend (cl_main.c:2387), RETRANSMIT_TIMEOUT 3000.
     pub fn check_for_resend(&mut self, now_ms: i32) -> Effects {
+        let now_ms = self.observe_time(now_ms);
         let mut effects = Vec::new();
         if self.state == SessionState::Demo {
             return Self::done(effects);
@@ -979,8 +988,9 @@ impl ClientCore {
     /// CL_WritePacket (cl_input.c:743): header longs, unacknowledged
     /// reliable commands piggybacked, then clc_move/clc_moveNoDelta
     /// with packetdup usercmds delta-encoded under the checksum-feed
-    /// key. No usercmds yet (disconnect before primed): clc_EOF.
-    /// Legacy encode when compat, then channel sequencing.
+    /// key. CL_Netchan_Transmit (cl_net_chan.c:152-160) appends
+    /// clc_EOF after the move (and after a moveless packet), before
+    /// any legacy encode and channel sequencing.
     pub fn write_packet(&mut self) -> Effects {
         let mut effects = Vec::new();
         let Some(server) = self.server else {
@@ -1057,9 +1067,8 @@ impl ClientCore {
                     netcode::command::write(&mut writer, key, &old, &wire);
                     old = wire;
                 }
-            } else {
-                writer.put(5, 8); // clc_EOF
             }
+            writer.put(5, 8); // clc_EOF (cl_net_chan.c:153)
             writer.size
         };
         buffer.truncate(size);
@@ -1160,6 +1169,7 @@ impl ClientCore {
 
     /// CL_CheckTimeout (cl_main.c:2912): >5 frames past timeout.
     pub fn check_timeout(&mut self, now_ms: i32) -> Effects {
+        let now_ms = self.observe_time(now_ms);
         let mut effects = Vec::new();
         let connected = matches!(
             self.state,
@@ -1810,6 +1820,7 @@ impl ClientCore {
     /// info/status, MOTD, echo/print, keyAuthorize, servers response
     /// endpoint facts supplied by host for master lists.
     pub fn connectionless(&mut self, from: &EndpointFacts, bytes: &[u8], now_ms: i32) -> Effects {
+        let now_ms = self.observe_time(now_ms);
         let mut effects = Vec::new();
         self.last_packet_ms = now_ms;
         let Some(payload) = bytes.strip_prefix(&[0xff, 0xff, 0xff, 0xff]) else {

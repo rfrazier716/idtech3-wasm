@@ -193,6 +193,7 @@ impl ClientCore {
     /// frame accounting stay with the host/demo state (M6.2/M6.5):
     /// the returned step tells the host whether cgame time is set.
     pub fn set_cgame_time(&mut self, now_ms: i32) -> Effects {
+        let now_ms = self.observe_time(now_ms);
         let mut effects = Vec::new();
         if self.state != SessionState::Active {
             if self.state != SessionState::Primed {

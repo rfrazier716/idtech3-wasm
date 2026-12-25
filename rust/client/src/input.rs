@@ -765,7 +765,10 @@ impl ClientCore {
         if self.input.paused {
             return Self::done(effects);
         }
-        self.realtime_ms = now_ms;
+        // CL_SendCmd reads cls.realtime; a standalone caller reading
+        // is observed monotonically, never assigned (see
+        // advance_frame_time/observe_time).
+        let now_ms = self.observe_time(now_ms);
         if matches!(self.state, SessionState::Primed | SessionState::Active) {
             let _ = self.make_usercmd(now_ms);
         }
@@ -1041,6 +1044,44 @@ mod tests {
         core2.make_usercmd(1050).unwrap();
         core2.add_reliable_command(b"say hi", false);
         assert_eq!(sends(&core2.write_packet()), packets);
+    }
+
+    #[test]
+    fn write_packet_matches_c_derived_fixture() {
+        // Expected bytes derived from the C algorithm, not from
+        // this writer: a native driver linked engine msg.c +
+        // huffman.c and replayed CL_WritePacket (cl_input.c:743)
+        // for serverId 7, serverMessageSequence 3,
+        // serverCommandSequence 0, one unacknowledged reliable
+        // command (clc_clientCommand 4, seq 1, "say hi"), clc_move
+        // (2) count 1, key = checksumFeed 99 ^ messageSequence 3 ^
+        // MSG_HashKey("", 32) = 96 (cl_input.c:868-870, msg.c:558),
+        // MSG_WriteDeltaUsercmdKey (msg.c:646) from the null cmd to
+        // {serverTime 10000, angles 100/-200/0, forward 127,
+        // right -10, up 5, buttons 0x123, weapon 3}, then the
+        // clc_EOF byte CL_Netchan_Transmit appends
+        // (cl_net_chan.c:152-160). Netchan header: sequence 1,
+        // qport 27961, checksum challenge 42 ^ 1 * 42 = 0. C cursize
+        // was 31 payload bytes (bit 240, trailing zero byte).
+        let expected: &[u8] = &[
+            0x01, 0x00, 0x00, 0x00, 0x39, 0x6d, 0x00, 0x00, 0x00, 0x00, 0xbf, 0xca, 0x56, 0x55,
+            0x43, 0xb7, 0x9a, 0xc7, 0x13, 0x7e, 0x73, 0x28, 0x22, 0xb7, 0x52, 0xf3, 0x7a, 0x77,
+            0xcd, 0xef, 0xd9, 0x9b, 0xac, 0x06, 0x04, 0x5e, 0xbb, 0xe1, 0x79, 0x11, 0x00,
+        ];
+        let mut core = active_core();
+        core.inject_usercmd(UserCmd {
+            server_time_ms: 10_000,
+            angles: [100, -200, 0],
+            buttons: 0x123,
+            weapon: 3,
+            forward: 127,
+            right: -10,
+            up: 5,
+        });
+        core.add_reliable_command(b"say hi", false);
+        let packets = sends(&core.write_packet());
+        assert_eq!(packets.len(), 1);
+        assert_eq!(packets[0].as_slice(), expected);
     }
 
     #[test]

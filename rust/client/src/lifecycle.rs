@@ -34,12 +34,37 @@ pub enum LifecycleCall {
     VoiceCleanup,     // 8.3 Mumble unlink + VoIP codec teardown
     SetMainMenu,      // 8.1 UI_SET_ACTIVE_MENU UIMENU_MAIN
     SetNoMenu,        // 8.1 UIMENU_NONE
-    FlushMemory,      // CL_FlushMemory raising request
-    LoadMap { mapname: Vec<u8> },
-    LocalServerStart { mapname: Vec<u8> },
-    LocalServerStop { reason: Vec<u8> },
+    /// CL_FlushMemory (cl_main.c:1273): clear client hunk memory and
+    /// restart hunk users (renderer/sound/UI). Owner: Phase 9
+    /// renderer/sound plus 8.1 UI; emitted by downloads-complete
+    /// (cl_main.c:2154) and error-drop (common.c:332) domain paths.
+    FlushMemory,
+    LoadMap {
+        mapname: Vec<u8>,
+    },
+    LocalServerStart {
+        mapname: Vec<u8>,
+    },
+    LocalServerStop {
+        reason: Vec<u8>,
+    },
+    /// CL_Vid_Restart_f non-early-return leg (cl_main.c:1944):
+    /// raising request the shim performs; the ordered
+    /// shutdown/init calls around it are the retained-service legs.
+    /// Owner: Phase 9 renderer.
     RestartRenderer,
+    /// CL_Snd_Restart_f (cl_main.c:2030): sound shutdown, then the
+    /// vid restart that reinitializes it. Owner: Phase 9 sound.
     RestartSound,
+    /// CL_Frame auto-record start (cl_main.c:3043-3073): the domain
+    /// demo recorder owns start/stop and the file effects that
+    /// follow this call; the host only performs those file effects.
+    StartAutoRecordDemo {
+        name: Vec<u8>,
+    },
+    /// CL_Frame auto-record stop (cl_main.c:3075-3078), same owner
+    /// as `StartAutoRecordDemo`.
+    StopAutoRecordDemo,
     UpdateScreen,
     AudioUpdate, // S_Update Phase 9
     VoiceFrame,  // CL_CaptureVoip + Mumble, 8.3
@@ -204,6 +229,11 @@ impl ClientCore {
         line.push(b'\n');
         Self::console(&mut effects, line, false);
         effects.extend(self.drop_to_menu(true).effects);
+        // Com_Error ERR_DROP (common.c:324-336): CL_Disconnect, then
+        // CL_FlushMemory before the frame aborts.
+        effects.push(Effect::Lifecycle {
+            call: LifecycleCall::FlushMemory,
+        });
         effects.push(Effect::Error {
             reason: message.to_vec(),
         });
@@ -214,6 +244,7 @@ impl ClientCore {
     /// localhost connection, otherwise disconnects and challenges
     /// localhost with no challenge, screen updated either way.
     pub fn map_loading(&mut self, mapname: &[u8], now_ms: i32) -> Effects {
+        let now_ms = self.observe_time(now_ms);
         if self.lifecycle.dedicated {
             self.state = SessionState::Disconnected;
             self.input.catcher = super::KEYCATCH_CONSOLE;
@@ -317,6 +348,9 @@ impl ClientCore {
         if fs_restarted {
             return Self::done(effects);
         }
+        effects.push(Effect::Lifecycle {
+            call: LifecycleCall::RestartRenderer,
+        });
         for call in [
             LifecycleCall::ShutdownUi,
             LifecycleCall::ShutdownCgame,
@@ -355,11 +389,93 @@ impl ClientCore {
     /// CL_Snd_Restart_f: sound shutdown, then vid_restart (sound
     /// reinitializes there). Handles invalidate, hence full path.
     pub fn snd_restart(&mut self, fs_restarted: bool, paks: &super::PakFacts) -> Effects {
-        let mut effects = vec![Effect::Lifecycle {
-            call: LifecycleCall::ShutdownSound,
-        }];
+        let mut effects = vec![
+            Effect::Lifecycle {
+                call: LifecycleCall::RestartSound,
+            },
+            Effect::Lifecycle {
+                call: LifecycleCall::ShutdownSound,
+            },
+        ];
         self.lifecycle.sound_started = false;
         effects.extend(self.vid_restart(fs_restarted, paks).effects);
+        Self::done(effects)
+    }
+
+    /// CL_Frame time leg (cl_main.c:3082-3087): the domain owns
+    /// `cls.realtime` and accumulates it by this frame's frametime,
+    /// exactly `cls.realtime += cls.frametime`. A caller clock
+    /// reading never assigns it, so a stale, jumpy, or backwards
+    /// `now_ms` cannot move realtime backwards or skip it ahead;
+    /// frame legs (timeout, sendcmd, resend, cgame time) all read
+    /// the accumulated value this returns.
+    pub fn advance_frame_time(&mut self, msec: i32) -> i32 {
+        self.lifecycle.real_frametime_ms = msec;
+        self.lifecycle.frametime_ms = msec;
+        self.realtime_ms = self.realtime_ms.wrapping_add(msec);
+        self.realtime_ms
+    }
+
+    /// Observe a caller clock reading outside a frame (packet
+    /// arrival, demo feed, standalone sendcmd/cgame leg). C stamps
+    /// those with the current `cls.realtime`; the host API instead
+    /// hands the arrival reading in, so it is adopted only when it
+    /// is ahead of the accumulated realtime. Realtime is therefore
+    /// monotonic (wrapping-aware) across frame accumulation and
+    /// packet stamps alike, and `last_packet_ms`/ping arithmetic
+    /// stays in the one domain clock.
+    pub fn observe_time(&mut self, now_ms: i32) -> i32 {
+        if now_ms.wrapping_sub(self.realtime_ms) > 0 {
+            self.realtime_ms = now_ms;
+        }
+        self.realtime_ms
+    }
+
+    /// CL_Frame auto-record leg (cl_main.c:3043-3080), run after
+    /// the menu/AVI retained head and before realtime advances:
+    /// active and not recording/playing starts a demo named
+    /// `stamp-server-map` (first `:` in the server name becomes
+    /// `.`, map basename without extension); not active while
+    /// recording stops it. Owner: the client demo recorder domain
+    /// (`start_record`/`stop_record` file effects follow the
+    /// lifecycle call in the same ordered effects); the host stamp
+    /// is `settings.auto_record_stamp`.
+    pub fn frame_auto_record(&mut self, paks: &super::PakFacts) -> Effects {
+        let mut effects = Vec::new();
+        if !self.settings.auto_record_demo {
+            return Self::done(effects);
+        }
+        if self.state == SessionState::Active && !self.demo_recording && !self.demo_playing {
+            let mut server = if !self.settings.server_name.is_empty() {
+                self.settings.server_name.clone()
+            } else if let Some(facts) = &self.server_facts {
+                facts.display.clone()
+            } else {
+                Vec::new()
+            };
+            if let Some(colon) = server.iter().position(|&b| b == b':') {
+                server[colon] = b'.';
+            }
+            let map = self.mapname.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
+            let map = match map.iter().rposition(|&b| b == b'.') {
+                Some(dot) => &map[..dot],
+                None => map,
+            };
+            let mut name = self.settings.auto_record_stamp.clone();
+            name.push(b'-');
+            name.extend_from_slice(&server);
+            name.push(b'-');
+            name.extend_from_slice(map);
+            effects.push(Effect::Lifecycle {
+                call: LifecycleCall::StartAutoRecordDemo { name: name.clone() },
+            });
+            effects.extend(self.start_record(Some(&name), paks).effects);
+        } else if self.state != SessionState::Active && self.demo_recording {
+            effects.push(Effect::Lifecycle {
+                call: LifecycleCall::StopAutoRecordDemo,
+            });
+            effects.extend(self.stop_record().effects);
+        }
         Self::done(effects)
     }
 
@@ -468,12 +584,108 @@ mod tests {
                 < order.iter().position(|c| *c == LifecycleCall::InitRenderer)
         );
         assert!(core.vid_restart(true, &PakFacts::default()).effects.len() < fx.effects.len());
+        // Restart variants are emitted from the real paths, not
+        // dead: vid restart raises RestartRenderer only on the
+        // non-early-return leg; snd restart raises RestartSound
+        // and then the vid leg.
+        assert!(order.contains(&LifecycleCall::RestartRenderer));
+        let early = core.vid_restart(true, &PakFacts::default());
+        assert!(!calls(&early).contains(&LifecycleCall::RestartRenderer));
+        let snd = core.snd_restart(false, &PakFacts::default());
+        assert!(calls(&snd).contains(&LifecycleCall::RestartSound));
+        assert!(calls(&snd).contains(&LifecycleCall::RestartRenderer));
         core.lifecycle.local_server_running = true;
         let fx = core.error_drop(b"boom");
         assert!(matches!(
             calls(&fx).first(),
             Some(LifecycleCall::LocalServerStop { .. })
         ));
+        // ERR_DROP flushes client memory after the drop
+        // (common.c:332), before the Error effect.
+        assert!(calls(&fx).contains(&LifecycleCall::FlushMemory));
         assert_eq!(core.state, SessionState::Disconnected);
+    }
+
+    #[test]
+    fn realtime_accumulates_by_frametime_and_never_goes_backwards() {
+        let mut core = running();
+        assert_eq!(core.realtime_ms, 0);
+        assert_eq!(core.advance_frame_time(16), 16);
+        assert_eq!(core.advance_frame_time(16), 32);
+        assert_eq!(core.lifecycle.frametime_ms, 16);
+        assert_eq!(core.lifecycle.real_frametime_ms, 16);
+        // A packet/connect clock reading ahead is observed; a
+        // stale or backwards reading cannot move realtime back,
+        // and accumulation continues from the observed value.
+        assert_eq!(core.observe_time(1_000), 1_000);
+        assert_eq!(core.observe_time(500), 1_000);
+        assert_eq!(core.observe_time(1_000), 1_000);
+        assert_eq!(core.advance_frame_time(50), 1_050);
+        // Wrapping accumulation, as C int realtime.
+        core.realtime_ms = i32::MAX - 10;
+        assert_eq!(core.advance_frame_time(20), i32::MIN + 9);
+    }
+
+    #[test]
+    fn frame_auto_record_start_stop_named_owner() {
+        let mut core = running();
+        core.settings.auto_record_demo = true;
+        core.settings.auto_record_stamp = b"20261224210000".to_vec();
+        core.settings.server_name = b"203.0.113.1:27960".to_vec();
+        core.mapname = b"maps/oa_shouse.bsp".to_vec();
+        // Not active yet: nothing starts.
+        assert!(
+            core.frame_auto_record(&PakFacts::default())
+                .effects
+                .is_empty()
+        );
+        core.state = SessionState::Active;
+        let fx = core.frame_auto_record(&PakFacts::default());
+        let name = b"20261224210000-203.0.113.1.27960-oa_shouse".to_vec();
+        assert_eq!(
+            calls(&fx),
+            vec![LifecycleCall::StartAutoRecordDemo { name: name.clone() }]
+        );
+        assert!(core.demo_recording);
+        let mut file = b"demos/".to_vec();
+        file.extend_from_slice(&name);
+        file.extend_from_slice(b".dm_71");
+        assert!(
+            fx.effects
+                .iter()
+                .any(|e| matches!(e, Effect::FileCreate { path } if *path == file))
+        );
+        // Already recording while active: no second start.
+        assert!(
+            core.frame_auto_record(&PakFacts::default())
+                .effects
+                .is_empty()
+        );
+        // Leaving active stops it, lifecycle call first.
+        core.state = SessionState::Primed;
+        let fx = core.frame_auto_record(&PakFacts::default());
+        assert_eq!(calls(&fx), vec![LifecycleCall::StopAutoRecordDemo]);
+        assert!(!core.demo_recording);
+        assert!(
+            fx.effects
+                .iter()
+                .any(|e| matches!(e, Effect::FileClose { path } if *path == file))
+        );
+        // Demo playback never auto-records; setting off never does.
+        core.state = SessionState::Active;
+        core.demo_playing = true;
+        assert!(
+            core.frame_auto_record(&PakFacts::default())
+                .effects
+                .is_empty()
+        );
+        core.demo_playing = false;
+        core.settings.auto_record_demo = false;
+        assert!(
+            core.frame_auto_record(&PakFacts::default())
+                .effects
+                .is_empty()
+        );
+        assert!(!core.demo_recording);
     }
 }

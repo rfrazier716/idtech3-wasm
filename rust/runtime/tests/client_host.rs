@@ -726,3 +726,74 @@ fn m6_6_local_four_remote_bots_impairment_reconnect_pure_demo() {
         assert!(drive.contains(fault), "fault {fault}");
     }
 }
+
+#[test]
+fn m7_1_frame_realtime_accumulation_auto_record_restart_requests() {
+    use client::LifecycleCall;
+    use runtime::client_host::Request;
+    let mut host = ClientHost::new(
+        ClientCore::default(),
+        FakeTransport,
+        FakeCgame::default(),
+        FakeServices::default(),
+        FakeInput,
+    );
+    host.client_init();
+    // Realtime accumulates by msec; caller readings that jump or
+    // go backwards do not assign it.
+    host.frame(16, 10_000, &PakFacts::default()).unwrap();
+    assert_eq!(host.core.realtime_ms, 16);
+    host.frame(16, 5, &PakFacts::default()).unwrap();
+    assert_eq!(host.core.realtime_ms, 32);
+    // A packet arrival reading ahead is observed monotonically;
+    // the next frame accumulates on top of it.
+    host.packet(
+        Inbound {
+            from: EndpointFacts {
+                id: EndpointId(1),
+                display: b"203.0.113.1:27960".to_vec(),
+                locality: Locality::Remote,
+                ip: None,
+            },
+            bytes: b"\xff\xff\xff\xffprint\nhello\n".to_vec(),
+        },
+        1_000,
+        &PakFacts::default(),
+    );
+    assert_eq!(host.core.realtime_ms, 1_000);
+    assert_eq!(host.core.last_packet_ms, 1_000);
+    host.frame(50, 900, &PakFacts::default()).unwrap();
+    assert_eq!(host.core.realtime_ms, 1_050);
+    // Auto-record through the frame leg: start while active with
+    // the stamp-server-map name, stop on leaving active.
+    host.core.settings.auto_record_demo = true;
+    host.core.settings.auto_record_stamp = b"20261224210000".to_vec();
+    host.core.settings.server_name = b"203.0.113.1:27960".to_vec();
+    host.core.mapname = b"maps/oa_shouse.bsp".to_vec();
+    host.core.state = SessionState::Active;
+    host.core.snap.summary.valid = true;
+    let step = host.frame(16, 1_066, &PakFacts::default()).unwrap();
+    assert!(host.core.demo_recording);
+    assert!(step.effects.effects.iter().any(|e| matches!(
+        e,
+        client::Effect::Lifecycle {
+            call: LifecycleCall::StartAutoRecordDemo { name }
+        } if name == b"20261224210000-203.0.113.1.27960-oa_shouse"
+    )));
+    host.core.state = SessionState::Primed;
+    let step = host.frame(16, 1_082, &PakFacts::default()).unwrap();
+    assert!(!host.core.demo_recording);
+    assert!(step.effects.effects.iter().any(|e| matches!(
+        e,
+        client::Effect::Lifecycle {
+            call: LifecycleCall::StopAutoRecordDemo
+        }
+    )));
+    // Restart variants reach the request mapping from the real
+    // vid/snd restart paths.
+    let fx = host.vid_restart(false, &PakFacts::default());
+    assert!(fx.requests.contains(&Request::RestartRenderer));
+    let fx = host.snd_restart(false, &PakFacts::default());
+    assert!(fx.requests.contains(&Request::RestartSound));
+    assert!(fx.requests.contains(&Request::RestartRenderer));
+}

@@ -364,7 +364,10 @@ where
     /// Connectionless intake (M6.1) plus sequenced gamestate/
     /// snapshot/download intake (M6.2, CL_PacketEvent shape).
     pub fn packet(&mut self, inbound: Inbound, now_ms: i32, paks: &PakFacts) -> HostStep {
-        self.core.realtime_ms = now_ms;
+        // Arrival reading observed monotonically into the domain
+        // clock; realtime itself accumulates by frametime in
+        // frame() (cl_main.c:3087), never assigned from a caller.
+        let now_ms = self.core.observe_time(now_ms);
         if inbound.bytes.starts_with(&[0xff, 0xff, 0xff, 0xff]) {
             let mut effects = self
                 .core
@@ -503,7 +506,7 @@ where
 
     /// Demo playback feed / record controls (M6.2).
     pub fn feed_demo(&mut self, bytes: &[u8], eof: bool, now_ms: i32, paks: &PakFacts) -> HostStep {
-        self.core.realtime_ms = now_ms;
+        let now_ms = self.core.observe_time(now_ms);
         let effects = self.core.feed_demo(bytes, eof, now_ms, paks);
         self.perform(effects)
     }
@@ -636,16 +639,21 @@ where
     /// Com_Frame + CL_Frame order (common.c:3290, cl_main.c:2981):
     /// input poll, event-loop intake, server frame, second intake
     /// (no frame of latency for server packets), then client frame:
-    /// menu/AVI head, timeout, sendcmd, resend, cgame time, screen,
+    /// menu/AVI head, auto-record start/stop, realtime accumulation
+    /// by `msec`, timeout, sendcmd, resend, cgame time, screen,
     /// audio, voice, cinematic, console, framecount. Raising work
     /// returns as requests; error-drop aborts via effects, no
     /// longjmp. `server_frame` is the Rust ServerHost leg supplied
     /// by the composition root (listen server); remote-only passes
-    /// a no-op.
+    /// a no-op. `_now_ms` is the caller's intake clock reading: it
+    /// is not assigned to realtime (packet/connect legs observe
+    /// readings monotonically outside the frame); intake packets
+    /// stamp the pre-advance realtime, as in C, and the frame legs
+    /// read the accumulated realtime.
     pub fn frame_with_server(
         &mut self,
         msec: i32,
-        now_ms: i32,
+        _now_ms: i32,
         paks: &PakFacts,
         server_frame: &mut dyn FnMut(i32) -> Effects,
     ) -> Result<HostStep, crate::output::Fault> {
@@ -659,19 +667,18 @@ where
             return Ok(HostStep::default());
         }
         self.input.poll(&mut self.core);
-        let step = self.poll_transport(now_ms, paks);
+        let step = self.poll_transport(self.core.realtime_ms, paks);
         merge(step, &mut all, &mut requests);
         if self.core.lifecycle.local_server_running {
             let effects = server_frame(msec);
             let step = self.perform(effects);
             merge(step, &mut all, &mut requests);
         }
-        let step = self.poll_transport(now_ms, paks);
+        let step = self.poll_transport(self.core.realtime_ms, paks);
         merge(step, &mut all, &mut requests);
-        // CL_Frame.
-        self.core.lifecycle.real_frametime_ms = msec;
-        self.core.lifecycle.frametime_ms = msec;
-        self.core.realtime_ms = now_ms;
+        // CL_Frame (cl_main.c:2981): menu/AVI head, auto-record,
+        // then cls.realtime += cls.frametime; every leg below reads
+        // the accumulated realtime.
         for call in self.core.frame_retained_calls(msec) {
             let step = self.perform(Effects {
                 effects: alloc::vec![Effect::Lifecycle { call }],
@@ -679,6 +686,10 @@ where
             });
             merge(step, &mut all, &mut requests);
         }
+        let effects = self.core.frame_auto_record(paks);
+        let step = self.perform(effects);
+        merge(step, &mut all, &mut requests);
+        let now_ms = self.core.advance_frame_time(msec);
         let effects = self.core.check_timeout(now_ms);
         let step = self.perform(effects);
         merge(step, &mut all, &mut requests);

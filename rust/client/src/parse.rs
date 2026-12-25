@@ -690,6 +690,12 @@ impl ClientCore {
             return;
         }
         self.state = SessionState::Loading;
+        // CL_DownloadsComplete (cl_main.c:2154): CL_FlushMemory
+        // clears client memory and restarts hunk users before
+        // CL_InitCGame loads the level.
+        effects.push(Effect::Lifecycle {
+            call: crate::LifecycleCall::FlushMemory,
+        });
         effects.push(Effect::LoadLevel {
             mapname: self.mapname.clone(),
             checksum_feed: self.checksum_feed,
@@ -1021,13 +1027,19 @@ impl ClientCore {
     }
 
     /// CL_PlayDemo_f domain leg; host supplies file existence/open
-    /// via `opened` and feeds bytes with feed_demo. Host boundary,
-    /// exact: extension retry/open selection is the host's
-    /// CL_WalkDemoExt walk (legacy protocol name, then current,
-    /// cl_main.c:995-1136) — the host resolves which file opened
-    /// and passes its protocol; the domain only prints the
-    /// unsupported-protocol line and records playback state for the
-    /// file the host actually opened.
+    /// via `opened` and feeds bytes with feed_demo. Domain/host
+    /// boundary, exact: the host owns the filesystem walk —
+    /// CL_WalkDemoExt (cl_main.c:995-1045) tries the legacy
+    /// protocol name, then the current protocol, then
+    /// `demo_protocols` {67, 66} (common.c:36-37) skipping ones
+    /// already tried, printing `Demo file:`/`Not found:` per try,
+    /// and on an unsupported `.dm_<proto>` extension the host
+    /// retries the walk with the extension stripped
+    /// (cl_main.c:1115-1136). The host passes the protocol of the
+    /// file it actually opened; the domain owns only the
+    /// `Protocol <n> not supported for demos` line
+    /// (cl_main.c:1119) and the playback state for that file. The
+    /// domain never opens, stats, or names a demo file itself.
     pub fn start_demo_playback(&mut self, arg: &[u8], opened: bool, protocol: i32) -> Effects {
         let mut effects = Vec::new();
         let arg = &arg[..arg.len().min(255)];
@@ -1081,6 +1093,7 @@ impl ClientCore {
     /// Feed demo file bytes; parse complete records. `eof` = host
     /// read returned short at file end.
     pub fn feed_demo(&mut self, bytes: &[u8], eof: bool, now_ms: i32, paks: &PakFacts) -> Effects {
+        let now_ms = self.observe_time(now_ms);
         let mut effects = Vec::new();
         self.demo_buffer.extend_from_slice(bytes);
         loop {
@@ -1692,6 +1705,75 @@ mod tests {
                 .any(|l| l.starts_with(b"3 frames 0.1 seconds")),
             "{:?}",
             consoles(&e)
+        );
+    }
+
+    #[test]
+    fn demo_playback_unsupported_protocol_line_and_host_walk() {
+        // Host walk (CL_WalkDemoExt) opened a retry file at the
+        // current protocol; the domain still prints the
+        // unsupported-extension line (cl_main.c:1119) and records
+        // playback for the opened file.
+        let mut core = ClientCore::default();
+        let e = core.start_demo_playback(b"match.dm_99", true, 71);
+        assert!(
+            consoles(&e)
+                .iter()
+                .any(|l| l == b"Protocol 99 not supported for demos\n"),
+            "{:?}",
+            consoles(&e)
+        );
+        assert!(core.demo_playing);
+        assert_eq!(core.state, SessionState::Connected);
+        // Supported extensions (current 71, demo_protocols 67/66)
+        // print no such line.
+        for arg in [&b"match.dm_71"[..], b"match.dm_67", b"match.dm_66"] {
+            let mut core = ClientCore::default();
+            let e = core.start_demo_playback(arg, true, 71);
+            assert!(
+                !consoles(&e).iter().any(|l| l.starts_with(b"Protocol ")),
+                "{arg:?}: {:?}",
+                consoles(&e)
+            );
+        }
+        // Walk found nothing: line first, then the couldn't-open
+        // error, and no playback state.
+        let mut core = ClientCore::default();
+        let e = core.start_demo_playback(b"match.dm_99", false, -1);
+        assert!(
+            consoles(&e)
+                .iter()
+                .any(|l| l == b"Protocol 99 not supported for demos\n")
+        );
+        assert_eq!(
+            errors(&e),
+            vec![b"couldn't open demos/match.dm_99".to_vec()]
+        );
+        assert!(!core.demo_playing);
+    }
+
+    #[test]
+    fn downloads_complete_flushes_memory_before_load_level() {
+        let mut core = ClientCore::default();
+        core.state = SessionState::Connected;
+        core.server = Some(EndpointId(1));
+        let e = core.parse_server_message(&gamestate(false), &valid_paks());
+        let flush = e.effects.iter().position(|x| {
+            matches!(
+                x,
+                Effect::Lifecycle {
+                    call: crate::LifecycleCall::FlushMemory
+                }
+            )
+        });
+        let load = e
+            .effects
+            .iter()
+            .position(|x| matches!(x, Effect::LoadLevel { .. }));
+        assert!(
+            flush.is_some() && load.is_some() && flush < load,
+            "{:?}",
+            e.effects
         );
     }
 

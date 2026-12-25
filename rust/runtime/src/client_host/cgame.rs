@@ -1167,7 +1167,7 @@ where
     /// Set cgame time then render one screen update: the M6.4
     /// frame leg (full frame order with server is M6.5).
     pub fn cgame_frame(&mut self, now_ms: i32) -> Result<super::HostStep, Fault> {
-        self.core.realtime_ms = now_ms;
+        let now_ms = self.core.observe_time(now_ms);
         let time_effects = self.core.set_cgame_time(now_ms);
         let mut step = self.update_screen()?;
         let mut effects = time_effects.effects;
