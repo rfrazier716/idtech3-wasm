@@ -19,6 +19,7 @@ use netcode::{Framing, Writer};
 
 mod cgame;
 mod input;
+mod lifecycle;
 mod parse;
 
 pub use cgame::{CgameState, ScreenCall, ScreenFacts, ScreenState, StereoFrame};
@@ -26,6 +27,7 @@ pub use input::{
     InputAction, InputState, KEYCATCH_CGAME, KEYCATCH_CONSOLE, KEYCATCH_MESSAGE, KEYCATCH_UI,
     KeyButton, OutPacket, PredictionTiming,
 };
+pub use lifecycle::{Lifecycle, LifecycleCall};
 
 /// Connection/session state, named for behavior rather than mirrored
 /// from `clientConnection_t`/`clientActive_t` fields.
@@ -437,6 +439,10 @@ pub enum Effect {
         checksum_feed: i32,
         client_num: i32,
     },
+    /// M6.5 ordered lifecycle/retained-service call.
+    Lifecycle {
+        call: LifecycleCall,
+    },
 }
 
 /// Where captured command output belongs. There is no client-seat
@@ -652,6 +658,8 @@ pub struct ClientCore {
     pub parse_entities: Vec<EntityState>,
     pub command_argv: Vec<Vec<u8>>,
     pub glconfig: Vec<u8>,
+    // M6.5 frame/lifecycle state.
+    pub lifecycle: Lifecycle,
 }
 
 impl ClientCore {
@@ -973,7 +981,8 @@ impl ClientCore {
         let Some(server) = self.server else {
             return Self::done(effects);
         };
-        if self.demo_playing {
+        // CA_CINEMATIC gate (cl_input.c:754).
+        if self.demo_playing || self.cgame.cinematic {
             return Self::done(effects);
         }
         let (count, overflow) = self.packet_usercmd_count();

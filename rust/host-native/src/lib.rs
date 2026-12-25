@@ -721,10 +721,8 @@ mod tests {
         assert!(received.ends_with(b"getchallenge 42 Quake3Arena"));
         host.poll_transport(10_100, &PakFacts::default());
         assert_eq!(host.core.state, SessionState::Challenging);
-        host.frame(FrameArgs {
-            now_ms: 10_101,
-            ..FrameArgs::default()
-        });
+        host.client_init();
+        host.frame(16, 10_101, &PakFacts::default()).unwrap();
         // Server receives squeezed connect, replies connectResponse.
         let mut connect_packet = Vec::new();
         for _ in 0..200 {

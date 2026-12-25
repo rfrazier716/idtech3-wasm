@@ -237,6 +237,7 @@ fn m6_1_connect_challenge_reconnect_timeout() {
         FakeServices::default(),
         FakeInput,
     );
+    host.client_init();
     host.connect(EndpointId(1), 10_000);
     assert_eq!(host.core.state, SessionState::Connecting);
     assert!(host.transport.take_sent().is_some());
@@ -250,10 +251,7 @@ fn m6_1_connect_challenge_reconnect_timeout() {
     );
     assert_eq!(host.core.state, SessionState::Challenging);
     // Connect packet goes out next frame, not inline.
-    host.frame(FrameArgs {
-        now_ms: 10_101,
-        ..FrameArgs::default()
-    });
+    host.frame(16, 10_101, &PakFacts::default()).unwrap();
     host.packet(
         Inbound {
             from: facts,
@@ -265,10 +263,7 @@ fn m6_1_connect_challenge_reconnect_timeout() {
     assert_eq!(host.core.state, SessionState::Connected);
     host.core.settings.timeout_ms = 10;
     for i in 0..6 {
-        host.frame(FrameArgs {
-            now_ms: 20_000 + i,
-            ..FrameArgs::default()
-        });
+        host.frame(16, 20_000 + i, &PakFacts::default()).unwrap();
     }
     assert_eq!(host.core.state, SessionState::Disconnected);
     host.reconnect(21_000, 4242);
@@ -616,8 +611,74 @@ fn m6_4_cgame_traps_prediction_screen() {
 }
 
 #[test]
-#[ignore = "M6.5 frame and lifecycle"]
-fn m6_5_listen_remote_demo_menu_map_restart() {}
+fn m6_5_listen_remote_demo_menu_map_restart() {
+    use client::LifecycleCall;
+    let mut host = ClientHost::new(
+        ClientCore::default(),
+        FakeTransport,
+        FakeCgame::default(),
+        FakeServices::default(),
+        FakeInput,
+    );
+    let init = host.client_init();
+    assert!(init.effects.effects.iter().any(|e| matches!(
+        e,
+        client::Effect::Console { line, .. } if line.starts_with(b"----- Client Initialization")
+    )));
+    // Menu frame while disconnected: main menu + tail order.
+    host.frame(16, 1000, &PakFacts::default()).unwrap();
+    let tail: Vec<_> = host.lifecycle_transcript.iter().rev().take(5).collect();
+    assert_eq!(
+        tail,
+        vec![
+            &LifecycleCall::ConsoleRun,
+            &LifecycleCall::RunCinematic,
+            &LifecycleCall::VoiceFrame,
+            &LifecycleCall::AudioUpdate,
+            &LifecycleCall::SetMainMenu
+        ]
+    );
+    // Listen server: map loading, server frame leg, map change.
+    let step = host.local_server(true, b"oa_shouse", 2000);
+    assert!(step.requests.iter().any(|r| matches!(
+        r,
+        runtime::client_host::Request::LocalServer { start: true, .. }
+    )));
+    let mut server_frames = 0;
+    host.frame_with_server(16, 2016, &PakFacts::default(), &mut |msec| {
+        server_frames += msec;
+        client::Effects::default()
+    })
+    .unwrap();
+    assert_eq!(server_frames, 16);
+    host.map_loading(b"oa_dm1", 3000);
+    assert_eq!(host.core.mapname, b"oa_dm1".to_vec());
+    // Restart paths keep order; error drop returns to menu.
+    host.core.state = SessionState::Active;
+    let fx = host.vid_restart(false, &PakFacts::default());
+    assert!(
+        fx.requests
+            .iter()
+            .any(|r| matches!(r, runtime::client_host::Request::LoadMap { .. }))
+    );
+    host.snd_restart(true, &PakFacts::default());
+    let fx = host.error_drop(b"boom");
+    assert!(fx.effects.effects.iter().any(|e| matches!(
+        e,
+        client::Effect::Error { reason } if reason == b"boom"
+    )));
+    assert_eq!(host.core.state, SessionState::Disconnected);
+    // Demo + cinematic send gate.
+    host.core.demo_playing = true;
+    assert!(!host.core.ready_to_send_packet(4000));
+    host.core.demo_playing = false;
+    host.core.cgame.cinematic = true;
+    assert!(!host.core.ready_to_send_packet(4000));
+    assert!(host.core.write_packet().effects.is_empty());
+    host.core.cgame.cinematic = false;
+    host.client_shutdown(b"quit", true);
+    assert!(!host.core.lifecycle.running);
+}
 
 #[test]
 #[ignore = "M6.6 assembled dry run"]

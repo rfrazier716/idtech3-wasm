@@ -16,8 +16,8 @@
 
 use alloc::vec::Vec;
 use client::{
-    BrowserEntry, BrowserList, ClientCore, Effect, Effects, InputAction, PakFacts, PakJudgment,
-    RedirectTarget, ScreenCall, ScreenFacts, Step, UserCmd,
+    BrowserEntry, BrowserList, ClientCore, Effect, Effects, InputAction, LifecycleCall, PakFacts,
+    PakJudgment, RedirectTarget, ScreenCall, ScreenFacts, Step, UserCmd,
 };
 
 mod cgame;
@@ -131,6 +131,11 @@ pub trait RetainedServices {
     fn ui_is_fullscreen(&mut self) -> bool {
         false
     }
+    /// One ordered M6.5 lifecycle/retained call. Owners per
+    /// client::LifecycleCall variant (8.1/8.3/8.4/Phase 9).
+    fn lifecycle_call(&mut self, _call: &LifecycleCall, _args: FrameArgs) -> Step {
+        Step::Done
+    }
 }
 
 /// Input service intake. SDL/platform input remains Phase 9; gameplay
@@ -174,6 +179,8 @@ pub struct ClientHost<T, G, S, I> {
     /// evidence; qvm-traps compares the product transcript).
     pub cgame_transcript: Vec<CgameEvent>,
     pub screen_facts: ScreenFacts,
+    /// Ordered lifecycle calls performed (M6.5 order evidence).
+    pub lifecycle_transcript: Vec<LifecycleCall>,
 }
 
 impl<T, G, S, I> ClientHost<T, G, S, I>
@@ -193,11 +200,41 @@ where
             requests: Vec::new(),
             cgame_transcript: Vec::new(),
             screen_facts: ScreenFacts::default(),
+            lifecycle_transcript: Vec::new(),
         }
     }
 
     fn perform(&mut self, effects: Effects) -> HostStep {
+        let mut requests = Vec::new();
         for effect in &effects.effects {
+            if let client::Effect::Lifecycle { call } = effect {
+                self.lifecycle_transcript.push(call.clone());
+                match call {
+                    LifecycleCall::LoadMap { mapname } => requests.push(Request::LoadMap {
+                        mapname: mapname.clone(),
+                    }),
+                    LifecycleCall::LocalServerStart { mapname } => {
+                        requests.push(Request::LocalServer {
+                            start: true,
+                            mapname: mapname.clone(),
+                        })
+                    }
+                    LifecycleCall::LocalServerStop { .. } => requests.push(Request::LocalServer {
+                        start: false,
+                        mapname: Vec::new(),
+                    }),
+                    LifecycleCall::RestartRenderer => requests.push(Request::RestartRenderer),
+                    LifecycleCall::RestartSound => requests.push(Request::RestartSound),
+                    _ => {}
+                }
+                self.services.lifecycle_call(
+                    call,
+                    FrameArgs {
+                        now_ms: self.core.realtime_ms,
+                        ..FrameArgs::default()
+                    },
+                );
+            }
             if let client::Effect::Send { to, bytes } = effect {
                 // Explicit outcomes stay visible to caller through
                 // send_datagram; session sends are best-effort
@@ -205,7 +242,7 @@ where
                 let _ = self.transport.send(*to, bytes);
             }
         }
-        effects.into()
+        HostStep { effects, requests }
     }
 
     /// Host resolution boundary: authorize/MOTD names resolve
@@ -563,14 +600,122 @@ where
         self.perform(effects)
     }
 
-    /// M6.4/M6.5 frame order: transport intake, cgame frame, screen
-    /// orchestration, retained services, local-server interaction.
-    pub fn frame(&mut self, args: FrameArgs) -> HostStep {
-        // M6.1 session timers; full frame order is M6.5.
-        let mut effects = self.core.check_for_resend(args.now_ms);
-        let timeout = self.core.check_timeout(args.now_ms);
-        effects.effects.extend(timeout.effects);
+    pub fn client_init(&mut self) -> HostStep {
+        let effects = self.core.client_init();
         self.perform(effects)
+    }
+    pub fn client_shutdown(&mut self, final_msg: &[u8], disconnect: bool) -> HostStep {
+        let effects = self.core.client_shutdown(final_msg, disconnect);
+        self.perform(effects)
+    }
+    pub fn drop_to_menu(&mut self, show_main_menu: bool) -> HostStep {
+        let effects = self.core.drop_to_menu(show_main_menu);
+        self.perform(effects)
+    }
+    pub fn error_drop(&mut self, message: &[u8]) -> HostStep {
+        let effects = self.core.error_drop(message);
+        self.perform(effects)
+    }
+    pub fn map_loading(&mut self, mapname: &[u8], now_ms: i32) -> HostStep {
+        let effects = self.core.map_loading(mapname, now_ms);
+        self.perform(effects)
+    }
+    pub fn local_server(&mut self, start: bool, mapname: &[u8], now_ms: i32) -> HostStep {
+        let effects = self.core.local_server(start, mapname, now_ms);
+        self.perform(effects)
+    }
+    pub fn vid_restart(&mut self, fs_restarted: bool, paks: &PakFacts) -> HostStep {
+        let effects = self.core.vid_restart(fs_restarted, paks);
+        self.perform(effects)
+    }
+    pub fn snd_restart(&mut self, fs_restarted: bool, paks: &PakFacts) -> HostStep {
+        let effects = self.core.snd_restart(fs_restarted, paks);
+        self.perform(effects)
+    }
+
+    /// Com_Frame + CL_Frame order (common.c:3290, cl_main.c:2981):
+    /// input poll, event-loop intake, server frame, second intake
+    /// (no frame of latency for server packets), then client frame:
+    /// menu/AVI head, timeout, sendcmd, resend, cgame time, screen,
+    /// audio, voice, cinematic, console, framecount. Raising work
+    /// returns as requests; error-drop aborts via effects, no
+    /// longjmp. `server_frame` is the Rust ServerHost leg supplied
+    /// by the composition root (listen server); remote-only passes
+    /// a no-op.
+    pub fn frame_with_server(
+        &mut self,
+        msec: i32,
+        now_ms: i32,
+        paks: &PakFacts,
+        server_frame: &mut dyn FnMut(i32) -> Effects,
+    ) -> Result<HostStep, crate::output::Fault> {
+        let mut all = Effects::default();
+        let mut requests = Vec::new();
+        let merge = |step: HostStep, all: &mut Effects, requests: &mut Vec<Request>| {
+            all.effects.extend(step.effects.effects);
+            requests.extend(step.requests);
+        };
+        if !self.core.lifecycle.running {
+            return Ok(HostStep::default());
+        }
+        self.input.poll(&mut self.core);
+        let step = self.poll_transport(now_ms, paks);
+        merge(step, &mut all, &mut requests);
+        if self.core.lifecycle.local_server_running {
+            let effects = server_frame(msec);
+            let step = self.perform(effects);
+            merge(step, &mut all, &mut requests);
+        }
+        let step = self.poll_transport(now_ms, paks);
+        merge(step, &mut all, &mut requests);
+        // CL_Frame.
+        self.core.lifecycle.real_frametime_ms = msec;
+        self.core.lifecycle.frametime_ms = msec;
+        self.core.realtime_ms = now_ms;
+        for call in self.core.frame_retained_calls(msec) {
+            let step = self.perform(Effects {
+                effects: alloc::vec![Effect::Lifecycle { call }],
+                step: Some(Step::Done),
+            });
+            merge(step, &mut all, &mut requests);
+        }
+        let effects = self.core.check_timeout(now_ms);
+        let step = self.perform(effects);
+        merge(step, &mut all, &mut requests);
+        let effects = self.core.send_cmd(now_ms);
+        let step = self.perform(effects);
+        merge(step, &mut all, &mut requests);
+        let effects = self.core.check_for_resend(now_ms);
+        let step = self.perform(effects);
+        merge(step, &mut all, &mut requests);
+        let effects = self.core.set_cgame_time(now_ms);
+        let step = self.perform(effects);
+        merge(step, &mut all, &mut requests);
+        // Screen through cgame host, then audio/voice/cinematic/console.
+        let step = self.update_screen()?;
+        merge(step, &mut all, &mut requests);
+        for call in self.core.frame_tail_calls().into_iter().skip(1) {
+            let step = self.perform(Effects {
+                effects: alloc::vec![Effect::Lifecycle { call }],
+                step: Some(Step::Done),
+            });
+            merge(step, &mut all, &mut requests);
+        }
+        self.core.lifecycle.frame_count += 1;
+        all.step = Some(Step::Done);
+        Ok(HostStep {
+            effects: all,
+            requests,
+        })
+    }
+
+    pub fn frame(
+        &mut self,
+        msec: i32,
+        now_ms: i32,
+        paks: &PakFacts,
+    ) -> Result<HostStep, crate::output::Fault> {
+        self.frame_with_server(msec, now_ms, paks, &mut |_| Effects::default())
     }
 
     /// Send one datagram through the transport contract. Send failure

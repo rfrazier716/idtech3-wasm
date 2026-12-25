@@ -712,7 +712,9 @@ impl ClientCore {
     /// snapshots is server-side from userinfo `rate`; client packet
     /// pacing is maxpackets plus download/connect gates here.
     pub fn ready_to_send_packet(&mut self, now_ms: i32) -> bool {
-        if self.demo_playing || self.state == SessionState::Demo {
+        // CA_CINEMATIC gate (cl_input.c:677,754): demo or cinematic
+        // sends nothing, in ready check and packet write alike.
+        if self.demo_playing || self.state == SessionState::Demo || self.cgame.cinematic {
             return false;
         }
         if !self.download_temp_name.is_empty() && now_ms.wrapping_sub(self.last_packet_sent_ms) < 50
