@@ -615,14 +615,16 @@ static void cmd_stoprecord(void) {
 }
 static void cmd_demo(void) {
 	/* Retained demo file walk (CL_WalkDemoExt in CL_PlayDemo_f_C)
-	 * opens the file; domain playback state starts in Rust and
-	 * frames feed through CL_ReadDemoMessage below. */
+	 * opens the file and reads until primed; each record feeds
+	 * the Rust host through CL_ReadDemoMessage below, so domain
+	 * configstrings/snapshots are authoritative for cgame traps.
+	 * Domain playback state then starts in Rust. */
 	idt3_cl_answer_t answer;
 	const char *arg = Cmd_Argv(1);
+	CL_PlayDemo_f_C();
 	idt3_rs_client_command(ENGINE, IDT3_CMD_DEMO,
 		(const unsigned char *)arg, (int)strlen(arg), &answer);
 	settle(&answer);
-	CL_PlayDemo_f_C();
 }
 static void cmd_vid_restart(void) {
 	idt3_cl_answer_t answer;
@@ -798,7 +800,37 @@ void CL_ForwardCommandToServer(const char *string) {
 }
 
 void CL_ReadDemoMessage(void) {
-	CL_ReadDemoMessage_C();
+	/* Read one demo record (seq, len, message) and feed the
+	 * Rust host; domain parse owns gamestate/snapshot state. */
+	static byte record[MAX_MSGLEN + 8];
+	int r, len;
+	idt3_cl_answer_t answer;
+	if (!clc.demofile) {
+		idt3_rs_client_request_resume(ENGINE, 9, 1, NULL, 0, &answer);
+		settle(&answer);
+		return;
+	}
+	r = FS_Read(record, 8, clc.demofile);
+	if (r != 8) {
+		idt3_rs_client_request_resume(ENGINE, 9, 1, NULL, 0, &answer);
+		settle(&answer);
+		return;
+	}
+	len = LittleLong(*(int *)(record + 4));
+	if (len == -1 || len < 0 || len > MAX_MSGLEN) {
+		idt3_rs_client_request_resume(ENGINE, 9, 1, record, 8, &answer);
+		settle(&answer);
+		return;
+	}
+	r = FS_Read(record + 8, len, clc.demofile);
+	if (r != len) {
+		idt3_rs_client_request_resume(ENGINE, 9, 1, record, 8 + r, &answer);
+		settle(&answer);
+		return;
+	}
+	clc.lastPacketTime = cls.realtime;
+	idt3_rs_client_request_resume(ENGINE, 9, 0, record, 8 + len, &answer);
+	settle(&answer);
 }
 
 void CL_NextDemo(void) { CL_NextDemo_C(); }

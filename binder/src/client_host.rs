@@ -828,9 +828,18 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine,
         7 => c.host.start_record(Some(&text), &paks),
         8 => c.host.stop_record(),
         9 => {
-            // demo <name>: host opened file bytes ride service 80;
-            // domain playback starts, frames feed via resume kind 9.
-            runtime::client_host::HostStep::from(c.host.core.start_demo_playback(&text, true, 71))
+            // demo <name>: retained CL_WalkDemoExt opened the file
+            // and CL_ReadDemoMessage fed the gamestate record
+            // through resume kind 9 before this command entry.
+            if c.host.core.configstrings.iter().any(|v| !v.is_empty()) {
+                c.host.core.demo_playing = true;
+                c.host.core.demo_name = text.clone();
+                runtime::client_host::HostStep::default()
+            } else {
+                runtime::client_host::HostStep::from(
+                    c.host.core.start_demo_playback(&text, true, 71),
+                )
+            }
         }
         10 => c.host.drop_to_menu(true),
         11 => {
