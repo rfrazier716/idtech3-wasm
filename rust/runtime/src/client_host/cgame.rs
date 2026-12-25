@@ -657,8 +657,11 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                     Some(cmd) => {
                         if cmd.starts_with(b"map_restart") {
                             // Con_ClearNotify + cmds cleared (cl_cgame.c:428).
-                            self.core.cmds.clear();
-                            self.core.cmd_number = 0;
+                            // C memsets cl.cmds only; cmdNumber
+                            // keeps counting (cl_cgame.c:424).
+                            for cmd in &mut self.core.cmds {
+                                *cmd = Default::default();
+                            }
                             self.services
                                 .screen_call(ScreenCall::ConsoleDraw, self.frame);
                         }
