@@ -795,7 +795,16 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine,
             runtime::client_host::HostStep::from(c.host.core.start_demo_playback(&text, true, 71))
         }
         10 => c.host.drop_to_menu(true),
-        11 => c.host.map_loading(&text, now),
+        11 => {
+            // CL_MapLoading resolves localhost into serverAddress
+            // (cl_main.c:1320) before CL_CheckForResend.
+            if let Ok(facts) = c.host.transport.resolve(b"localhost") {
+                c.host.core.server = Some(facts.id);
+                c.host.core.server_facts = Some(facts);
+                c.host.core.settings.server_name = b"localhost".to_vec();
+            }
+            c.host.map_loading(&text, now)
+        }
         12 => c.host.vid_restart(false, &paks),
         13 => c.host.snd_restart(false, &paks),
         _ => runtime::client_host::HostStep::default(),

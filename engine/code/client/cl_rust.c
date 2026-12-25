@@ -204,7 +204,6 @@ int idt3_c_client_resolve(const unsigned char *name, int len,
 		adr.port = BigShort(PORT_SERVER);
 	}
 	fill_endpoint(adr, out);
-	Com_Printf("cl_rust resolve %s type %d port %d id %llu\n", buf, adr.type, BigShort(adr.port), (unsigned long long)out->id);
 	return 0;
 }
 
@@ -596,7 +595,6 @@ void CL_PacketEvent(netadr_t from, msg_t *msg) {
 		return;
 	}
 	fill_endpoint(from, &endpoint);
-	Com_Printf("cl_rust packet type %d port %d id %llu len %d\n", from.type, BigShort(from.port), (unsigned long long)endpoint.id, msg->cursize);
 	idt3_rs_client_packet(ENGINE, &endpoint, msg->data, msg->cursize, &answer);
 	settle(&answer);
 }
