@@ -1945,7 +1945,7 @@ before the next arrival is judged.
 
 Binder crossings: 328 seams before (181 tagged 7.2 including
 2 cbot feature seams; 97 retired), 300 after (2 feature-gated;
-107 retired with the ten C files above). Deleted or retired:
+106 retired (nine of the ten C files; msg_rust.c has no retired entry because the all-C reference builds msg.c/huffman.c, already retired, never msg_rust.c)). Deleted or retired:
 30 (msg codec and packet recode 15, channel 3, seven
 unlinked cm plus cmd_sanitize, four server netchan services).
 Retagged, reported separately from deletions: 152 (8.1: 9,
@@ -1985,11 +1985,37 @@ build wasm 3,183,966 bytes with cl_cbot in the map, and
 harness/checks/cbot-match/check.py --negative-test PASS on
 that profiling build (cbot-on 2394 cmds, 2250 moving, 678
 attack; fault legs caught). Local: guardrails source pass
-(300 seams, 107 retired); binder cargo check
+(300 seams, 106 retired); binder cargo check
 --target wasm32-unknown-unknown pass with and without
 --features cbot; rust cargo test --locked pass (0 failed);
-git diff --check pass. Deletion-tip product build, artifact
-guardrails, linker-map proof, smoke, corpus, named negative
-checks and screenshots under harness/out/m73/ are still
-pending at this entry and must land before M7.3 is called
-done; CI on the deletion commits is the first gate.
+git diff --check pass. Deletion evidence at 82f1416 (GCP checkout, distribution
+build, wasm 2,903,859 / JS 228,064 report-only, down from
+3,127,431 wasm at the cbot interlace tip): reference map and
+artifact + source guardrails pass; linker map shows all ten
+deleted objects at 0 in the product (cl_main reference 153,
+cl_parse 11, cl_input 94, cl_net_chan 2, cl_cgame 17,
+cl_scrn 22, cl_keys 48, net_chan 24, net_ip 51; msg_rust 0
+in both, see retired note) with cl_rust 94, cl_retained 265,
+net_retained 61 linked and no cl_cbot in the distribution
+map. Menu, map, timedemo and bot-status smoke pass (shots
+refreshed under harness/out/m73/). Corpus v3 --all: S1-S7
+pass, S8 synthvm fails only the known virtual-clock subcheck,
+threshold untouched, no golden moved. Named checks pass with
+--negative-test and no fault or volume drop: remote-clients,
+connectionless, pure-clients, download-requests,
+status-table, network-schedule, snapshot-codec (re-rooted
+shim), bot-match, assembled-client --assets dist/baseoa,
+renderer-scenes, collision (re-rooted shim, after 5984db2
+answered block checksum from the domain), and qvm-traps via
+its check.json sweep commands (test_table plus ui/cgame/game
+record, ui with --negative-test; there is no check.py there).
+CI green on the pushed tip: run 51850003516 at 5984db2
+(51846818872 at 82f1416 also success). Sanity --quick clean;
+rust clippy --all-targets clean. Evidence log:
+harness/out/m73/evidence.log on GCP, copied locally.
+
+Next: M8 docs are not done in this slice. Remaining punch
+list is the deviation set above (frame order/packet routing,
+server-host entries, spell/classify/send/FS services, md5
+GUID leg) for Phase 9, plus the retained adapters for
+8.1/8.3/8.4. No PR opened and no merge to main in M7.3.
