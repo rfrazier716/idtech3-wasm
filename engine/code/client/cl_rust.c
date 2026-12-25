@@ -454,15 +454,21 @@ static void cmd_argv(int kind){char buf[4096];idt3_cl_answer_t ans;join_argv(buf
 static void cmd_connect(void){
  /* C connect legs retained: local server kill/GUID/noGameRestart
   * (cl_main.c:1709-1800); session/resolve/challenge Rust. */
+ char server_buf[MAX_OSPATH];char argv_buf[4096];idt3_cl_answer_t ans;
  const char*server=Cmd_Argc()==3?Cmd_Argv(2):Cmd_Argv(1);
+ /* Capture argv before SV_Frame: it can tokenize another
+  * command and clobber Cmd_Argv (C copies server first,
+  * cl_main.c:1722). */
+ Q_strncpyz(server_buf,server?server:"",sizeof(server_buf));server=server_buf;
+ join_argv(argv_buf,sizeof(argv_buf));
  /* CL_Connect_f retained legs (cl_main.c:1738-1754,1792-1799):
   * ui_singlePlayerActive, local server kill on every connect,
   * noGameRestart, console close, catcher, current address. */
  Cvar_Set("ui_singlePlayerActive","0");
- if(server&&!strcmp(server,"localhost")&&Cvar_VariableIntegerValue("sv_running"))SV_Shutdown("Server quit");
+ if(!strcmp(server,"localhost")&&Cvar_VariableIntegerValue("sv_running"))SV_Shutdown("Server quit");
  Cvar_Set("sv_killserver","1");SV_Frame(0);
  no_game_restart_shim=qtrue;Con_Close();
- cmd_argv(IDT3_CMD_CONNECT);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CONNECT,(const unsigned char*)argv_buf,(int)strlen(argv_buf),&ans);settle(&ans);
  Key_SetCatcher(0);
  Cvar_Set("cl_currentServerAddress",server?server:"");
 }
