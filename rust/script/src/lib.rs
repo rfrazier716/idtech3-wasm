@@ -1635,7 +1635,18 @@ impl Source {
                 }
                 _ => {}
             }
-            if !unary && op.op != 43 && vi + 1 < values.len() {
+            // C removes the second value for every binary
+            // operator except `?`, where it removes the
+            // condition value itself (l_precomp.c value
+            // removal after the operator switch). Keeping the
+            // condition shifts every later operand by one:
+            // `(0.0/20 < 0 ? 1 : 0.0/20)` then divides the
+            // true branch by the false branch's numerator and
+            // errors divide-by-zero, which is how the OA
+            // penguin item weights (FLW 0.0) failed to load.
+            if op.op == 43 {
+                values.remove(vi);
+            } else if !unary && vi + 1 < values.len() {
                 values.remove(vi + 1);
             }
             ops.remove(oi);

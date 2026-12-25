@@ -1063,12 +1063,15 @@ impl BotDispatch {
                     None => 0,
                 }
             }
+            // BotGetNextCampSpotGoal returns num + 1, or 0 past
+            // the end; the guest iterates while nonzero, so -1
+            // here spins it forever.
             567 => match self.rust.get_next_camp_spot_goal(args[1]) {
                 Some((index, goal)) => {
                     guest.write_goal(args[2], &goal);
                     index
                 }
-                None => -1,
+                None => 0,
             },
             568 => {
                 let name = guest.string(args[1]).unwrap_or_default();
@@ -1621,6 +1624,11 @@ impl BotDispatch {
                 self.rust.remove_console_message(handle, args[2]);
                 0
             }
+            // BotNextConsoleMessage returns the message handle
+            // itself (0 when the queue is empty); the guest
+            // loops on it and removes by it, so answering a
+            // boolean spins the guest forever on any handle
+            // other than 1.
             511 => match self.rust.next_console_message(handle) {
                 Some(message) => {
                     if let Some(at) = guest.offset(args[2]) {
@@ -1630,7 +1638,7 @@ impl BotDispatch {
                         guest.write_i32(at + 8, message.ty);
                         guest.write_string((at + 12) as i32, &message.message, 256);
                     }
-                    1
+                    message.handle
                 }
                 None => 0,
             },
@@ -2120,6 +2128,43 @@ mod tests {
             .trap(&mut host, &mut c, &args(529, &[goal]), &mut guest)
             .unwrap();
         assert_eq!(c.traps.len(), c_before);
+        // Console queue: next returns the message handle, the
+        // guest removes by it, and the queue drains.
+        let chat = dispatch
+            .trap(&mut host, &mut c, &args(507, &[]), &mut guest)
+            .unwrap()
+            .value;
+        assert_ne!(chat, 0);
+        guest[2048..2048 + 6].copy_from_slice(b"hello\0");
+        for _ in 0..2 {
+            dispatch
+                .trap(&mut host, &mut c, &args(509, &[chat, 1, 2048]), &mut guest)
+                .unwrap();
+        }
+        let mut drained = Vec::new();
+        loop {
+            let handle = dispatch
+                .trap(&mut host, &mut c, &args(511, &[chat, 4096]), &mut guest)
+                .unwrap()
+                .value;
+            if handle == 0 {
+                break;
+            }
+            drained.push(handle);
+            dispatch
+                .trap(&mut host, &mut c, &args(510, &[chat, handle]), &mut guest)
+                .unwrap();
+            assert!(drained.len() <= 2, "console queue does not drain");
+        }
+        assert_eq!(drained, vec![1, 2]);
+        // Camp-spot iteration ends at 0, not -1.
+        assert_eq!(
+            dispatch
+                .trap(&mut host, &mut c, &args(567, &[0, 4096]), &mut guest)
+                .unwrap()
+                .value,
+            0
+        );
         // Bad handle fails loudly, never falls back.
         assert_eq!(
             dispatch.trap(&mut host, &mut c, &args(529, &[99]), &mut guest),

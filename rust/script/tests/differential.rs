@@ -191,3 +191,22 @@ fn unterminated_conditional_warns() {
             .any(|x| x.contains("missing #endif"))
     );
 }
+
+#[test]
+fn evalfloat_ternary_removes_condition_like_c() {
+    // The OA penguin item weights define FLW as 0.0 and expand
+    // PS(FLW) through FP(x) = (x < 0 ? 1 : x): the middle
+    // $evalfloat is (0.0/20 < 0 ? 1 : 0.0/20). C removes the
+    // condition value when it applies `?`, so the false
+    // branch divides 0.0 by 20 and the result is 0.00.
+    let texts = texts(
+        "#define FLW 0.0\n\
+         #define FP(x) (x < 0 ? 1 : x)\n\
+         #define PS(x) balance($evalfloat(FP(x)), $evalfloat(FP(x/20)), $evalfloat(FP(x*20)))\n\
+         PS(FLW)\n",
+    );
+    assert_eq!(
+        texts,
+        ["balance", "(", "0.00", ",", "0.00", ",", "0.00", ")"]
+    );
+}
