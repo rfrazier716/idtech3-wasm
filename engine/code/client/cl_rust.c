@@ -339,14 +339,14 @@ static void apply_mirror(const idt3_cl_mirror_t*m){
  clc.demoplaying=m->demo_playing?qtrue:qfalse;cls.numlocalservers=m->num_local;cls.numglobalservers=m->num_global;cls.numfavoriteservers=m->num_favorite;
  Q_strncpyz(clc.servername,(const char*)m->server_name,sizeof(clc.servername));Q_strncpyz(clc.serverMessage,(const char*)m->server_message,sizeof(clc.serverMessage));
 }
-static void settle(idt3_cl_answer_t*answer){
+static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_flag){
  /* Copy actions/arena: resume entries overwrite binder storage. */
  int count=answer->action_count;idt3_cl_action_t*actions=NULL;unsigned char*arena=NULL;int arena_len=0,i;
  idt3_cl_mirror_t mirror=answer->mirror;
  if(count>0){actions=malloc(sizeof(*actions)*count);memcpy(actions,answer->actions,sizeof(*actions)*count);
   for(i=0;i<count;i++)if(actions[i].end>arena_len)arena_len=actions[i].end;
   arena=malloc(arena_len>0?arena_len:1);if(arena_len>0)memcpy(arena,answer->arena,arena_len);}
- apply_mirror(&mirror);
+ if(mirror_flag)apply_mirror(&mirror);
  for(i=0;i<count;i++){
   idt3_cl_action_t*act=&actions[i];const unsigned char*text=arena+act->start;int len=act->end-act->start;char buf[8192];int n=len<(int)sizeof(buf)-1?len:(int)sizeof(buf)-1;memcpy(buf,text,n);buf[n]=0;
   switch(act->kind){
@@ -388,11 +388,14 @@ static void settle(idt3_cl_answer_t*answer){
   Com_RaisePendingError();
  }
  if(actions)free(actions);if(arena)free(arena);
- apply_mirror(&mirror);
+ if(mirror_flag)apply_mirror(&mirror);
  Com_RaisePendingError();
- /* Refresh UI fullscreen cache outside Rust entries. */
- ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
+ /* Refresh UI fullscreen cache outside Rust entries. Trap settle
+  * skips mirror and UI call: retained cl.serverTime/cls fields
+  * are live during draw and must not be clobbered by trap answer. */
+ if(ui_flag)ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
 }
+static void settle(idt3_cl_answer_t*answer){settle_ex(answer,qtrue,qtrue);}
 
 /* ---- CL_* entry points (Rust authoritative) ---- */
 static void join_argv(char*buf,int cap){int i;buf[0]=0;for(i=0;i<Cmd_Argc();i++){if(i)Q_strcat(buf,cap,"\x1f");Q_strcat(buf,cap,Cmd_Argv(i));}}
@@ -501,7 +504,7 @@ void SCR_UpdateScreen(void){
  if(!rust_client_started){SCR_UpdateScreen_C();return;}
  {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_UPDATE_SCREEN,NULL,0,&ans);settle(&ans);}
 }
-int CL_CgameSystemCalls(int*args){idt3_cl_answer_t ans;int value=idt3_rs_client_cgame_trap(ENGINE,args,16,&ans);settle(&ans);return value;}
+int CL_CgameSystemCalls(int*args){idt3_cl_answer_t ans;int value=idt3_rs_client_cgame_trap(ENGINE,args,16,&ans);settle_ex(&ans,qfalse,qfalse);return value;}
 void CL_MapLoading(void){
  idt3_cl_answer_t ans;if(!rust_client_started){CL_MapLoading_C();return;}
  Con_Close();Key_SetCatcher(0);
