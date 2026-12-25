@@ -17,7 +17,7 @@
 use alloc::vec::Vec;
 use client::{
     BrowserEntry, BrowserList, ClientCore, Effect, Effects, InputAction, LifecycleCall, PakFacts,
-    PakJudgment, RedirectTarget, ScreenCall, ScreenFacts, Step, UserCmd,
+    RedirectTarget, ScreenCall, ScreenFacts, Step, UserCmd,
 };
 
 mod cgame;
@@ -516,12 +516,10 @@ where
             }
             // On a pure server queue cp once per server id, as C
             // does (cl_main.c:1914); server judges the report.
-            if self.core.pure_server {
-                if self.core.pure_report_sent_for != Some(paks.server_id) {
-                    effects
-                        .effects
-                        .extend(self.core.send_pure_checksums(paks).effects);
-                }
+            if self.core.pure_server && self.core.pure_report_sent_for != Some(paks.server_id) {
+                effects
+                    .effects
+                    .extend(self.core.send_pure_checksums(paks).effects);
             }
             return self.perform(effects);
         }
