@@ -28,6 +28,10 @@ pub use cgame::{
     CgameCall, CgameEvent, CgameGuest, CgameTrapSink, CgameTrapStep, QvmCgame, trap_name,
 };
 use netcode::transport::{EndpointFacts, EndpointId, Inbound, SendOutcome, Transport};
+pub use ui::{
+    QvmUi, UiCall, UiDispatch, UiEvent, UiFileLoader, UiGuest, UiTrapGroup, UiTrapRoute,
+    UiTrapSink, classify as classify_ui_trap, keynum_to_string, ui_trap_name,
+};
 
 /// Operations that may raise or re-enter at the top level. The shim
 /// performs them; Rust resumes with the result.
@@ -136,6 +140,16 @@ pub trait RetainedServices {
     fn cgame_trap(&mut self, trap: &Trap, _guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         Err(Fault::Drop(alloc::format!(
             "Bad cgame system trap: {}",
+            trap.number
+        )))
+    }
+    /// One retained-service UI trap (cvar/fs/renderer/sound/
+    /// browser/misc by number; groups in client_host::ui).
+    /// Domain, PC, cinematic, and CD-key traps never reach
+    /// here. Default is the C bad-trap drop.
+    fn ui_trap(&mut self, trap: &Trap, _guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+        Err(Fault::Drop(alloc::format!(
+            "Bad UI system trap: {}",
             trap.number
         )))
     }

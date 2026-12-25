@@ -684,6 +684,17 @@ impl ConsoleUi {
         }
     }
 
+    /// Key_GetOverstrikeMode (cl_retained.c:967-969): the
+    /// one overstrike state, shared by field editing and
+    /// the UI_KEY_*OVERSTRIKEMODE traps.
+    pub fn overstrike(&self) -> bool {
+        self.overstrike
+    }
+
+    pub fn set_overstrike(&mut self, overstrike: bool) {
+        self.overstrike = overstrike;
+    }
+
     pub fn catcher(&self) -> i32 {
         self.catcher
     }

@@ -882,3 +882,55 @@ recorded for wiring. E2.1 scaffold: `client_host/ui.rs`
 UiCall table beside QvmCgame; executor fills guest holder,
 96-trap classification, domain answers, service routing,
 PC/cinematic/CD-key legs beside the product.
+
+## E2.1 UI guest ownership beside the product
+
+Landed 2026-12-25. `rust/runtime/src/client_host/ui.rs`
+fills the scaffold with no UiCall signature changes:
+`QvmUi` guest holder mirroring `QvmCgame` (suspend on
+trap, split borrows, transcript), export table pinned
+against ui_public.h, and trap classification covering all
+96 dispatched traps in ledger groups (misc 22, cvar 9,
+command 3, filesystem 6, renderer 15, sound 4, key/input
+9, PC 5, cinematics 5, server browser 18). Count
+reconciliation: uiImport_t names 97 traps; UI_CM_LOADMODEL
+(30) has no C case and drops with the C bad-trap wording
+here too. Domain traps answer from Rust state: print,
+error, argv, command execute with the EXEC_NOW rewrite
+rule preserved (strncmp prefixes, quit exact), key names
+(249-entry keynames table with keycodes.h values, hex
+fallback quirk for keys above 255), bindings and is-down
+from client input, overstrike and catcher from ConsoleUi
+with the cannot-close-console rule, glconfig, configstring,
+memset/memcpy/strncpy, PunkBuster stub. Service traps
+route to the new `RetainedServices::ui_trap`, defaulting
+to the C bad-trap drop so nothing returns a silent zero.
+PC traps answer from rust/script (runtime gains the script
+dependency guardrails already allowed) with pc_token_t
+guest layout and warnings as console effects. Cinematic
+traps answer from the runtime player, frame and audio
+requests collected in order for wiring. CD key traps
+answer empty state with no storage, pinned by test.
+Eight tests: export table, classification completeness,
+domain and CD-key answers, EXEC_NOW rule, key state,
+service routing and loud default, PC token leg, cinematic
+play/run/stop leg.
+
+Flags for wiring: EXEC_INSERT versus EXEC_APPEND collapses
+into the queued RunCommand request, which needs an insert
+leg; catcher truth for UI traps is ConsoleUi while the
+client core catcher mirrors on set, and wiring names the
+single owner; UI_UPDATESCREEN, client state, clipboard,
+milliseconds, memory, real time, and math route as service
+traps until their owners land beside the product; draw
+cinematic settles from draw_info in wiring.
+
+Wiring slice needs, after the 7.2 cl_rust.c collision
+clears: QvmUi lifecycle replacing uivm VM_Create/VM_Call
+legs (init with in-game-load fact, shutdown clearing the
+UI catcher bit, refresh, menu, connect screen, fullscreen
+query, key and mouse delivery under catcher rules);
+ui_trap settlement for cvar, filesystem, renderer, sound,
+and browser groups, including LAN cache seed/save legs and
+the shim LAN adapter deletion; seam retag pass so 8.1 tags
+match ownership; then cl_ui.c leaves the build.
