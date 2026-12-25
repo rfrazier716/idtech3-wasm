@@ -1,0 +1,26 @@
+[package]
+name = "match-runner"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Headless bot-match runner (botlib campaign M1): host-links
+# real botlib through the M3.7 adapter against the Rust
+# server host, outside the product build and the rust
+# workspace, like harness/bot-dry-run. See README.md.
+
+[workspace]
+
+[dependencies]
+runtime = { package = "idt3-runtime", path = "../../rust/runtime" }
+server = { package = "idt3-server", path = "../../rust/server" }
+collision = { package = "idt3-collision", path = "../../rust/collision" }
+vfs = { package = "idt3-vfs", path = "../../rust/vfs" }
+
+[profile.release]
+debug = false
+# Trap dispatch is the hot path; fat LTO lets it inline
+# across the runtime/server/qvm crates. Tool-only profile.
+lto = "fat"
+codegen-units = 1
+panic = "abort"
