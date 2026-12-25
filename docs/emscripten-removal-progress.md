@@ -32,3 +32,32 @@ Arbiter scaffold landed first, executor fill follows:
 
 Defect flag carried to E2: `rust/client` `MAX_KEYS` 356 versus C
 `MAX_KEYS` 372; pad/console keys above 355 ignored by Rust input.
+
+## E0 executor fill
+
+The five scaffold bodies in `rust/host-web/src/contract.rs` are
+implemented with no signature, type, constant, or scaffold-test
+changes. Controller diffs emit key events in standard button
+order; a disconnected next snapshot releases every held button
+and a disconnected prev snapshot counts as nothing held. The
+event queue is bounded drop-oldest with a dropped count; an
+evicted key release is synthesized at the head of the next
+drain, deduplicated per key in latest-eviction order, including
+at capacity 0. Storage completions queue unbounded in arrival
+order. Controller snapshots replace by id in first-seen order
+and persist across drains as state; a disconnected snapshot is
+reported once, then removed. Three tests pin the persistence,
+zero-capacity, and synthesis-order behavior. One private field
+holds synthesized releases between eviction and drain. The
+module stays alloc-only (`rg "std::"` finds nothing), and
+`cargo fmt` reformatted scaffold enum variants in the same file.
+
+Checks: `cargo test -p idt3-host-web` 18 passed, 0 failed.
+Clippy with `-D warnings` clean. `cargo fmt --check` clean
+after formatting. Guardrails source and `sanity.py --quick`
+fail on a pre-existing branch defect, not this fill:
+`cargo metadata` for `harness/match-runner/Cargo.toml` cannot
+update its lock file under `--locked`, failing 5 guardrail
+checks. Verified identical at scaffold tip `ecbc57b` with the
+fill stashed. The lock file is in `harness/`, outside this
+slice; arbiter owns the fix.

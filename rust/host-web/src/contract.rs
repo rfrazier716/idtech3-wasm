@@ -112,8 +112,25 @@ pub fn controller_key_events(
     next: &ControllerSnapshot,
     time_ms: u32,
 ) -> Vec<KeyEvent> {
-    let _ = (prev, next, time_ms);
-    unimplemented!("E0 executor fill: controller diff")
+    // A disconnected snapshot carries no button state: on the prev
+    // side it means nothing was held, on the next side it means
+    // everything held is released, whatever `buttons` says.
+    let prev_buttons = if prev.connected { prev.buttons } else { 0 };
+    let next_buttons = if next.connected { next.buttons } else { 0 };
+    let mut events = Vec::new();
+    for (button, &key) in STANDARD_BUTTON_KEYS.iter().enumerate() {
+        let was_down = prev_buttons & (1 << button) != 0;
+        let is_down = next_buttons & (1 << button) != 0;
+        if was_down != is_down {
+            events.push(KeyEvent {
+                key,
+                down: is_down,
+                repeat: false,
+                time_ms,
+            });
+        }
+    }
+    events
 }
 
 /// Everything the host tells the engine that is not a datagram.
@@ -122,22 +139,50 @@ pub fn controller_key_events(
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostEvent {
     Resize(CanvasSize),
-    Focus { focused: bool },
-    Visibility { visible: bool },
+    Focus {
+        focused: bool,
+    },
+    Visibility {
+        visible: bool,
+    },
     Key(KeyEvent),
     /// Layout-dependent text input, for console and chat editing.
-    Text { text: String, time_ms: u32 },
-    MouseMotion { dx: i32, dy: i32, time_ms: u32 },
-    MouseButton { button: u8, down: bool, time_ms: u32 },
-    Wheel { dx: i32, dy: i32, time_ms: u32 },
-    ControllerConnected { id: u32 },
-    ControllerDisconnected { id: u32 },
+    Text {
+        text: String,
+        time_ms: u32,
+    },
+    MouseMotion {
+        dx: i32,
+        dy: i32,
+        time_ms: u32,
+    },
+    MouseButton {
+        button: u8,
+        down: bool,
+        time_ms: u32,
+    },
+    Wheel {
+        dx: i32,
+        dy: i32,
+        time_ms: u32,
+    },
+    ControllerConnected {
+        id: u32,
+    },
+    ControllerDisconnected {
+        id: u32,
+    },
     /// A file the user dropped on the canvas, bytes included. The
     /// engine decides what it is; the host does not parse it.
-    DropFile { name: String, bytes: Vec<u8> },
+    DropFile {
+        name: String,
+        bytes: Vec<u8>,
+    },
     /// Clipboard text delivered after a paste gesture. Reading the
     /// clipboard is never synchronous.
-    Paste { text: String },
+    Paste {
+        text: String,
+    },
 }
 
 /// Storage is named byte blobs, not a filesystem: pk3 packs,
@@ -201,17 +246,25 @@ pub struct FrameInput {
 /// into the engine synchronously.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostRequest {
-    Log { text: String },
+    Log {
+        text: String,
+    },
     Storage(StorageRequest),
-    SetPointerLock { locked: bool },
-    SetFullscreen { fullscreen: bool },
+    SetPointerLock {
+        locked: bool,
+    },
+    SetFullscreen {
+        fullscreen: bool,
+    },
     Rumble {
         controller: u32,
         strong: u16,
         weak: u16,
         duration_ms: u32,
     },
-    WriteClipboard { text: String },
+    WriteClipboard {
+        text: String,
+    },
     /// The engine is done (`quit`). The host tears down; it does
     /// not step again.
     Exit,
@@ -234,6 +287,10 @@ pub struct EventQueue {
     events: Vec<HostEvent>,
     controllers: Vec<ControllerSnapshot>,
     storage: Vec<StorageCompletion>,
+    /// Key releases evicted by overflow, synthesized at the head of
+    /// the next drain. Deduplicated per key, in eviction order, so
+    /// a dropped release can never leave a key stuck down.
+    synthesized_releases: Vec<KeyEvent>,
     dropped: u64,
 }
 
@@ -244,30 +301,76 @@ impl EventQueue {
             events: Vec::new(),
             controllers: Vec::new(),
             storage: Vec::new(),
+            synthesized_releases: Vec::new(),
             dropped: 0,
         }
     }
 
     pub fn push_event(&mut self, event: HostEvent) {
-        let _ = event;
-        unimplemented!("E0 executor fill: bounded event queue")
+        if self.capacity == 0 {
+            self.drop_event(event);
+            return;
+        }
+        while self.events.len() >= self.capacity {
+            let evicted = self.events.remove(0);
+            self.drop_event(evicted);
+        }
+        self.events.push(event);
+    }
+
+    /// Count one overflow drop, preserving key releases for
+    /// synthesis at the next drain.
+    fn drop_event(&mut self, event: HostEvent) {
+        self.dropped += 1;
+        if let HostEvent::Key(release) = event
+            && !release.down
+        {
+            self.synthesized_releases
+                .retain(|held| held.key != release.key);
+            self.synthesized_releases.push(release);
+        }
     }
 
     /// Latest snapshot per controller wins; snapshots never queue.
+    /// Order is by first-seen controller id.
     pub fn set_controller(&mut self, snapshot: ControllerSnapshot) {
-        let _ = snapshot;
-        unimplemented!("E0 executor fill: controller snapshot table")
+        match self
+            .controllers
+            .iter_mut()
+            .find(|held| held.id == snapshot.id)
+        {
+            Some(held) => *held = snapshot,
+            None => self.controllers.push(snapshot),
+        }
     }
 
+    /// Completions answer earlier requests, so they queue in
+    /// arrival order without a bound: dropping one would hang the
+    /// engine waiting for an answer that already arrived.
     pub fn push_storage(&mut self, completion: StorageCompletion) {
-        let _ = completion;
-        unimplemented!("E0 executor fill: storage completion queue")
+        self.storage.push(completion);
     }
 
-    /// Take everything queued as one frame's input.
+    /// Take everything queued as one frame's input. Synthesized
+    /// key releases lead the event list, ahead of surviving
+    /// events. Controller snapshots are state, not events: they
+    /// persist across drains until replaced, except a disconnected
+    /// snapshot, which is reported once and then removed.
     pub fn drain_frame(&mut self, now_ms: u32) -> FrameInput {
-        let _ = now_ms;
-        unimplemented!("E0 executor fill: frame drain")
+        let mut events: Vec<HostEvent> = self
+            .synthesized_releases
+            .drain(..)
+            .map(HostEvent::Key)
+            .collect();
+        events.append(&mut self.events);
+        let controllers = self.controllers.clone();
+        self.controllers.retain(|snapshot| snapshot.connected);
+        FrameInput {
+            now_ms,
+            events,
+            controllers,
+            storage: core::mem::take(&mut self.storage),
+        }
     }
 
     /// Events dropped to overflow since creation.
@@ -301,14 +404,29 @@ mod tests {
         assert_eq!(
             events,
             vec![
-                KeyEvent { key: 340, down: true, repeat: false, time_ms: 100 },
-                KeyEvent { key: 342, down: true, repeat: false, time_ms: 100 },
+                KeyEvent {
+                    key: 340,
+                    down: true,
+                    repeat: false,
+                    time_ms: 100
+                },
+                KeyEvent {
+                    key: 342,
+                    down: true,
+                    repeat: false,
+                    time_ms: 100
+                },
             ]
         );
         let events = controller_key_events(&pad(0b101), &pad(0b100), 116);
         assert_eq!(
             events,
-            vec![KeyEvent { key: 340, down: false, repeat: false, time_ms: 116 }]
+            vec![KeyEvent {
+                key: 340,
+                down: false,
+                repeat: false,
+                time_ms: 116
+            }]
         );
     }
 
@@ -319,7 +437,12 @@ mod tests {
         let events = controller_key_events(&pad(1 << 9), &gone, 200);
         assert_eq!(
             events,
-            vec![KeyEvent { key: 346, down: false, repeat: false, time_ms: 200 }]
+            vec![KeyEvent {
+                key: 346,
+                down: false,
+                repeat: false,
+                time_ms: 200
+            }]
         );
     }
 
@@ -334,7 +457,10 @@ mod tests {
         let frame = queue.drain_frame(16);
         assert_eq!(frame.now_ms, 16);
         assert_eq!(frame.events.len(), 2);
-        assert!(matches!(frame.events[0], HostEvent::Focus { focused: true }));
+        assert!(matches!(
+            frame.events[0],
+            HostEvent::Focus { focused: true }
+        ));
         assert!(queue.drain_frame(32).events.is_empty());
     }
 
@@ -342,7 +468,11 @@ mod tests {
     fn queue_overflow_drops_oldest_and_counts() {
         let mut queue = EventQueue::new(2);
         for i in 0..4 {
-            queue.push_event(HostEvent::Wheel { dx: 0, dy: i, time_ms: i as u32 });
+            queue.push_event(HostEvent::Wheel {
+                dx: 0,
+                dy: i,
+                time_ms: i as u32,
+            });
         }
         let frame = queue.drain_frame(100);
         assert_eq!(frame.events.len(), 2);
@@ -359,13 +489,25 @@ mod tests {
             repeat: false,
             time_ms: 1,
         }));
-        queue.push_event(HostEvent::Wheel { dx: 0, dy: 1, time_ms: 2 });
-        queue.push_event(HostEvent::Wheel { dx: 0, dy: 1, time_ms: 3 });
+        queue.push_event(HostEvent::Wheel {
+            dx: 0,
+            dy: 1,
+            time_ms: 2,
+        });
+        queue.push_event(HostEvent::Wheel {
+            dx: 0,
+            dy: 1,
+            time_ms: 3,
+        });
         let frame = queue.drain_frame(100);
         assert!(
             frame.events.iter().any(|e| matches!(
                 e,
-                HostEvent::Key(KeyEvent { key: 340, down: false, .. })
+                HostEvent::Key(KeyEvent {
+                    key: 340,
+                    down: false,
+                    ..
+                })
             )),
             "evicted key release must be synthesized at drain: {:?}",
             frame.events
@@ -380,6 +522,86 @@ mod tests {
         let frame = queue.drain_frame(16);
         assert_eq!(frame.controllers.len(), 1);
         assert_eq!(frame.controllers[0].buttons, 2);
+    }
+
+    #[test]
+    fn controller_snapshots_persist_and_disconnect_reports_once() {
+        let mut queue = EventQueue::new(8);
+        queue.set_controller(pad(1));
+        assert_eq!(queue.drain_frame(16).controllers.len(), 1);
+        // State, not an event: still reported next frame.
+        assert_eq!(queue.drain_frame(32).controllers.len(), 1);
+        let mut gone = pad(0);
+        gone.connected = false;
+        queue.set_controller(gone);
+        let frame = queue.drain_frame(48);
+        assert_eq!(frame.controllers.len(), 1);
+        assert!(!frame.controllers[0].connected);
+        // The disconnect was reported once; the slot is gone.
+        assert!(queue.drain_frame(64).controllers.is_empty());
+    }
+
+    #[test]
+    fn zero_capacity_drops_everything_but_synthesizes_releases() {
+        let mut queue = EventQueue::new(0);
+        queue.push_event(HostEvent::Wheel {
+            dx: 0,
+            dy: 1,
+            time_ms: 1,
+        });
+        queue.push_event(HostEvent::Key(KeyEvent {
+            key: 340,
+            down: false,
+            repeat: false,
+            time_ms: 2,
+        }));
+        let frame = queue.drain_frame(100);
+        assert_eq!(queue.dropped(), 2);
+        assert_eq!(
+            frame.events,
+            vec![HostEvent::Key(KeyEvent {
+                key: 340,
+                down: false,
+                repeat: false,
+                time_ms: 2,
+            })]
+        );
+    }
+
+    #[test]
+    fn evicted_releases_synthesize_first_deduplicated_per_key() {
+        let release = |key: u16, time_ms: u32| {
+            HostEvent::Key(KeyEvent {
+                key,
+                down: false,
+                repeat: false,
+                time_ms,
+            })
+        };
+        let mut queue = EventQueue::new(1);
+        queue.push_event(release(340, 1));
+        queue.push_event(release(341, 2));
+        queue.push_event(release(340, 3));
+        queue.push_event(HostEvent::Wheel {
+            dx: 0,
+            dy: 1,
+            time_ms: 4,
+        });
+        let frame = queue.drain_frame(100);
+        // Latest eviction order wins per key; releases lead the
+        // surviving wheel event.
+        assert_eq!(
+            frame.events,
+            vec![
+                release(341, 2),
+                release(340, 3),
+                HostEvent::Wheel {
+                    dx: 0,
+                    dy: 1,
+                    time_ms: 4
+                },
+            ]
+        );
     }
 
     /// Fake host: records requests, answers storage from a table.
@@ -410,7 +632,9 @@ mod tests {
 
     #[test]
     fn fake_host_records_requests_in_order() {
-        let mut host = FakeHost { requests: Vec::new() };
+        let mut host = FakeHost {
+            requests: Vec::new(),
+        };
         assert!(host.capabilities().gamepad);
         assert!(!host.capabilities().rumble);
         host.request(HostRequest::SetPointerLock { locked: true });
