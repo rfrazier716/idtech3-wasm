@@ -2128,7 +2128,18 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
         });
     legs.insert(
         "qvm-guests",
-        (guests_ok, format!("{label} guests={}", draws.join(","))),
+        (
+            guests_ok,
+            format!(
+                "{label} guests={} errors={:?}",
+                draws.join(","),
+                scenario.clients[0]
+                    .errors
+                    .iter()
+                    .map(|line| String::from_utf8_lossy(line).into_owned())
+                    .collect::<Vec<_>>()
+            ),
+        ),
     );
 
     let snapshots: usize = scenario.clients.iter().map(|c| c.snap_times.len()).sum();
