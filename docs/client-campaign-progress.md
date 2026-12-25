@@ -2157,6 +2157,30 @@ docs/images/rust-client-menu.jpg and rust-client-map.jpg
 (post-deletion menu/map). Full sets stay harness/out/m71,
 m72, m73 for the PR; only the canonical pair is in the repo.
 
-Next: M8.3 final audit and hand-off. PR to main opens from
-client-host-campaign; merge remains Ryan's. Punch carried is
-the list in the M7.3 acceptance entry above.
+M8.3 final audit and hand-off (2026-12-25): hand-off audit
+initially FAILed on hand-off grounds only (PR conflicting
+after main moved, screenshots not embedded, doc staleness);
+repaired by merging main 4b10191 (botlib M2, PC parser,
+record v2; 5 union conflicts, all preserved), embedding 19
+screenshots in PR #23 via commit-then-prune raw URLs
+(verified 200, canonical pair only in repo), and fixing the
+stale docs. Seams after the botlib interlace: 311 (2 cbot
++ 11 rust-pc feature-gated), 106 retired. Evidence on the
+merged tip bc566ea: cargo 831 passed, 0 failed, 4 ignored;
+clippy/fmt clean; guardrails source and artifact pass;
+sanity clean; tools tests 134 OK; GCP distribution build
+wasm 2,903,764 bytes, JS 228,064 bytes, report-only;
+linker maps prove the ten deleted objects absent in the
+product and present in the reference; smoke menu, map,
+timedemo, bot-status, and seeded playback pass; corpus
+S1-S7 pass with S8 failing only the known virtual-clock
+subcheck; named negative checks all pass (remote-clients,
+connectionless, pure-clients, download-requests,
+status-table, network-schedule, snapshot-codec, collision,
+bot-match, assembled-client, renderer-scenes, qvm-traps,
+qvm-runtime, client-guid, cbot-match, rust-pc build and
+smoke). CI runs 51858939802 and 51858937039 success.
+Ryan merged PR #23 on 2026-12-25 (merge 7aa2199). The 7.2
+client host and network channel campaign is complete.
+Punch carried is the list in the M7.3 acceptance entry
+above.
