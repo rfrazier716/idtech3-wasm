@@ -712,7 +712,17 @@ fn m6_6_local_four_remote_bots_impairment_reconnect_pure_demo() {
     ] {
         assert!(drive.contains(leg), "leg {leg}");
     }
-    for fault in ["local", "sequencing", "impairment", "bots", "reconnect", "pure", "demo", "udp", "qvm"] {
+    for fault in [
+        "local",
+        "sequencing",
+        "impairment",
+        "bots",
+        "reconnect",
+        "pure",
+        "demo",
+        "udp",
+        "qvm",
+    ] {
         assert!(drive.contains(fault), "fault {fault}");
     }
 }
