@@ -156,12 +156,17 @@ maps or roster compositions is impossible by construction.
 Same map name with multiple BSP checksums loads with a warning.
 
 Derived schema-1 events (spawn/respawn/death/frag/score_down/
-weapon_swap/stall) carry `provenance='derived'` and positions
-in payload. No invented data: powerups, weapon fire, frag
-attribution, and damage are absent from schema 1 and labeled
-as such in the UI; record v2 types are reserved in the schema
-doc. Stall is a displacement/speed proxy; holding a position
-looks the same.
+weapon_swap/stall) carry `provenance='derived'`; schema-1
+records still load. Schema-2 records add recorded host events:
+powerup_start/end spans, flag_pickup/capture/return/drop plus
+objective_complete, weapon_fire, hit (proxy, payload-labeled),
+pickup identity, attributed frag/death/teamkill/suicide from
+EV_OBITUARY, jump/jumppad/teleport, score_change. Summary
+gains powerups/fires/hits/pickups/flag_pickups/captures
+columns (zero for schema-1 runs). Exact damage amounts stay
+absent (guest hook not taken) and are never invented. Stall
+is a displacement/speed proxy; holding a position looks the
+same.
 
 ## Map geometry
 

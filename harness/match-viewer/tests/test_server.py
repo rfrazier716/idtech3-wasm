@@ -90,10 +90,87 @@ class StoreTest(unittest.TestCase):
         maps = {r[0] for r in pooled["rows"]}
         self.assertEqual(maps, {"aggressor", "oa_shouse"})
         by_match = store.summary(mode="match", db_path=self.db)
-        self.assertEqual(by_match["schema_version"], 1)
+        self.assertEqual(by_match["schema_version"], 2)
         frags = sum(r[by_match["columns"].index("frags")]
                     for r in by_match["rows"])
         self.assertEqual(frags, 2)
+
+    def test_record_v2_events(self):
+        # Synthetic schema-2: quad span, flag carry -> capture,
+        # fire/hit/pickup, attributed frag + teamkill.
+        meta = {"t": "meta", "schema": 2, "map": "oa_ctf2",
+                "seed": 5, "ticks": 40, "gametype": 4,
+                "roster": [{"name": "skelebot", "lib": "c", "skill": 5},
+                           {"name": "beret", "lib": "rust", "skill": 2},
+                           {"name": "sarge", "lib": "c", "skill": 3}]}
+        lines = [json.dumps(meta)]
+        for tick in range(1, 41):
+            for seat in range(3):
+                pw = [0] * 16
+                if seat == 0 and 5 <= tick < 25:
+                    pw[1] = 99999          # quad
+                if seat == 0 and 10 <= tick < 30:
+                    pw[8] = 99999          # blue flag carry
+                pers = [0] * 16
+                pers[3] = [1, 2, 1][seat]  # teams red/blue/red
+                if seat == 0 and tick >= 30:
+                    pers[15] = 1           # capture
+                lines.append(json.dumps({
+                    "t": "bot", "tick": tick, "c": seat,
+                    "o": [tick * 10.0, seat * 50.0, 0.0],
+                    "v": [0.0, 0.0, 0.0], "a": [0.0, 90.0, 0.0],
+                    "hp": 100, "armor": 0, "weap": 5,
+                    "score": 3 if seat == 0 and tick >= 30 else 0,
+                    "ammo": [0] * 16, "pw": pw, "stats": [0] * 16,
+                    "pers": pers, "ws": 0, "ef": 0, "pm": 0,
+                    "pmf": 0, "ge": 1023}))
+        def ev(tick, code, parm=0, other=0, other2=0, client=0,
+               weap=5, owner=1023, eid=0):
+            return json.dumps({"t": "ev", "tick": tick, "id": eid,
+                               "et": 1, "ev": code, "parm": parm,
+                               "other": other, "other2": other2,
+                               "model": 0, "weap": weap,
+                               "owner": owner, "client": client,
+                               "o": [1.0, 2.0, 3.0]})
+        lines.append(ev(6, 23, client=0))                    # fire
+        lines.append(ev(6, 48, parm=1, other=0, eid=99))     # hit flesh
+        lines.append(ev(5, 19, parm=28, client=0))           # quad pickup
+        lines.append(ev(5, 20, parm=28, client=0))           # global dup
+        lines.append(ev(12, 60, parm=6, other=1, other2=0,
+                        client=0, eid=98))                   # frag
+        lines.append(ev(14, 60, parm=6, other=2, other2=0,
+                        client=0, eid=97))                   # teamkill
+        store.load_text("\n".join(lines) + "\n", "v2", self.db)
+        _, rows = store.query(
+            "SELECT type, seat, payload, provenance FROM events "
+            "ORDER BY tick, type", db_path=self.db)
+        by = {}
+        for typ, seat, payload, prov in rows:
+            by.setdefault(typ, []).append(
+                (seat, json.loads(payload), prov))
+        self.assertEqual(by["powerup_start"][0][1]["powerup"], "quad")
+        self.assertEqual(by["powerup_start"][0][1]["duration_ticks"], 20)
+        self.assertEqual(by["powerup_end"][0][1]["reason"], "expired")
+        self.assertEqual(by["flag_pickup"][0][1]["flag_team"], "blue")
+        self.assertEqual(by["flag_pickup"][0][1]["duration_ticks"], 20)
+        self.assertEqual(len(by["flag_capture"]), 1)
+        self.assertEqual(by["objective_complete"][0][1]["objective"],
+                         "flag_capture")
+        self.assertNotIn("flag_drop", by)
+        self.assertEqual(len(by["weapon_fire"]), 1)
+        self.assertEqual(by["hit"][0][1]["victim_seat"], 1)
+        self.assertEqual(len(by["pickup"]), 1)
+        self.assertEqual(by["pickup"][0][1]["item"], "item_quad")
+        self.assertEqual(by["frag"][0][1]["means"], "MOD_ROCKET")
+        self.assertEqual(by["frag"][0][1]["victim_backend"], "rust")
+        self.assertEqual(len(by["teamkill"]), 1)
+        self.assertEqual(len(by["death"]), 2)
+        summary = store.summary(db_path=self.db)
+        cols = summary["columns"]
+        self.assertEqual(sum(r[cols.index("captures")]
+                             for r in summary["rows"]), 1)
+        self.assertEqual(sum(r[cols.index("powerups")]
+                             for r in summary["rows"]), 1)
 
     def test_query_readonly_and_bot_id_aggregate(self):
         store.load_text(record(seed=1), "a", self.db)

@@ -1,10 +1,14 @@
 # Match viewer event schema (versioned contract)
 
-Status: schema_version 1, aggregation_version 1. This is the
+Status: schema_version 2, aggregation_version 2. This is the
 contract between record producers, the store loader
 (`harness/match-viewer/store.py`), SQL consumers (UI panels,
 CLI, REST, agents), and record v2. Changes follow the versioning
 rules below; the catalog body is grounded in code (issue #18).
+Schema-1 records still load (derived events only); schema-2
+records add host-observation widening (Ryan, host-only,
+2026-12-25): full player rows and entity event/item change
+rows, no guest QVM change.
 
 ## Versioning
 
@@ -21,7 +25,7 @@ rules below; the catalog body is grounded in code (issue #18).
 - A type keeps its name when it graduates derived -> recorded;
   only provenance and payload completeness change.
 
-## Envelope (schema_version 1)
+## Envelope (schema_version 2)
 
 | field | type | meaning |
 |---|---|---|
@@ -53,14 +57,32 @@ schema, enabled, label.
 | weapon_swap | x,y,z float, from string, to string | weapon id change while alive |
 | stall | x,y,z float, duration_ticks int | merged 1s windows, displacement <40u and mean speed <80u/s while alive; proxy, holding position looks the same |
 
-Reserved v2 types (recorded; payload schemas in catalog):
-weapon_fire, hit, damage_dealt, damage_taken, pickup,
-powerup_start, powerup_end, jump, jumppad, teleport,
+Recorded in schema 2 (host observation, payloads pinned by
+tests): weapon_fire, hit (proxy), pickup, powerup_start,
+powerup_end, jump, jumppad, teleport, flag_pickup,
+flag_capture, flag_return, flag_drop, objective_complete,
+teamkill, suicide, score_change, and attributed frag/death
+(EV_OBITUARY eventParm=means, other=victim, other2=killer;
+derived frag/death/score_down are suppressed for schema 2 so
+counts never double). Still reserved: damage_dealt,
+damage_taken (exact amounts need a guest hook; not taken),
 fall_damage, goal_set, goal_reached, move_blocked,
-weapon_choice, flag_pickup, flag_capture, flag_return,
-flag_drop, teamkill, chat, target_acquired, target_lost.
-Powerups, fire, attribution, and damage are absent from
-schema 1 and must be labeled as such, never invented.
+weapon_choice, chat, target_acquired, target_lost.
+Powerups, fire, and attribution are absent from schema 1 and
+labeled as such; damage amounts are absent from both and
+never invented.
+
+Schema-2 record rows: `bot` rows add `ammo[16]`, `pw[16]`
+(powerup expiry ms, flags ride indices 7/8/9), `stats[16]`,
+`pers[16]` (score/hits/team/attacker/captures), `ws`
+(weapon_state), `ef`, `pm`, `pmf`, `ge`. `ev` rows are
+entity EV_* changes (temp entities encode ET_EVENTS+event in
+e_type, toggle bits masked) with `parm` (means or item
+modelindex), `other`, `other2`, `model`, `weap`, `owner`,
+`client`, origin. `item` rows are ET_ITEM state changes
+(model/model2/e_flags; origin keys flag items only).
+Pickup identity is the bg_itemlist index in parm; the
+viewer's ITEMS table mirrors bg_misc.c missionpack layout.
 
 ---
 ## Payload conventions

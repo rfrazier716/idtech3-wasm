@@ -51,7 +51,7 @@ asset failure, 2 bad configuration.
 | `--skills s,s,…` | Override roster skills; one per bot. |
 | `--pack PK3\|DIR` | Harness pack (default `dist/baseoa/harness.pk3`). A pk3 is extracted (botfiles, scripts, the map's BSP/AAS, `vm/qagame.qvm`) under `<out>/pack` for botlib's C FS; an extracted directory is used as-is. |
 | `--out DIR` | Output directory (default `harness/out/match-runner`). The record lands at `<out>/record.jsonl`. |
-| `--record per-tick\|none` | Per-tick bot rows plus 1 Hz entity snapshots (default), or meta and summary only. |
+| `--record per-tick\|none` | Schema-2 per-tick full bot rows (ammo, powerup expiries incl. flags, stats, persistant, weapon_state) plus entity event/item change rows (default), or meta and summary only. |
 | `--lib-assignment c,c,…` | Per-slot botlib assignment, recorded in the record meta. Only all-`c` is accepted for now; a `rust` slot fails loudly until the mixed-lib dispatch lands (campaign M3). |
 | `--gametype N` | Override the gametype (default 0, or 4 for `ctf` maps). |
 | `--matches N` | Sweep mode: run N matches (default 1, a single match). Match *i* uses seed `base + i` (wrapping), recorded in its record meta and in the aggregate summary. |
@@ -130,23 +130,33 @@ musl's, as in bot-dry-run — so cross-path comparison is
 statistical (scores and milestones), which is the
 campaign's evaluation shape anyway.
 
-## Record schema (version 1)
+## Record schema (version 2)
 
 JSONL at `<out>/record.jsonl`:
 
-- `{"t":"meta","schema":1,"map":…,"seed":…,"ticks":…,"gametype":…,"record":…,"roster":[{"name":…,"skill":…,"lib":"c"},…]}`
+- `{"t":"meta","schema":2,"map":…,"seed":…,"ticks":…,"gametype":…,"record":…,"roster":[{"name":…,"skill":…,"lib":"c"},…]}`
   — one line, first.
-- `{"t":"bot","tick":N,"c":seat,"o":[x,y,z],"v":[x,y,z],"a":[pitch,yaw,roll],"hp":…,"armor":…,"weap":…,"score":…}`
-  — one row per bot per tick, floats at 0.1 precision,
-  roughly 120 bytes. Tick 1 is the first match tick after
-  roster warmup.
-- `{"t":"snap","tick":N,"ents":[[id,e_type,x,y,z,weapon,event,owner],…]}`
-  — linked entities every 20 ticks (1 Hz).
+- `{"t":"bot","tick":N,"c":seat,"o":[x,y,z],"v":[x,y,z],"a":[pitch,yaw,roll],"hp":…,"armor":…,"weap":…,"score":…,"ammo":[16],"pw":[16],"stats":[16],"pers":[16],"ws":…,"ef":…,"pm":…,"pmf":…,"ge":…}`
+  — one full player row per bot per tick (schema 2 host
+  widening: ammo, powerup expiry ms with flags at pw 7/8/9,
+  stats, persistant score/hits/team/attacker/captures,
+  weapon_state, e_flags, pm_type/pm_flags, ground entity),
+  floats at 0.1 precision. Tick 1 is the first match tick
+  after roster warmup.
+- `{"t":"ev","tick":N,"id":…,"et":…,"ev":…,"parm":…,"other":…,"other2":…,"model":…,"weap":…,"owner":…,"client":…,"o":[x,y,z]}`
+  — entity EV_* changes only (the event field persists;
+  toggle bits distinguish repeats; temp entities encode
+  ET_EVENTS+event in `et`). `parm` is means-of-death on
+  EV_OBITUARY (other=victim, other2=killer) and the
+  bg_itemlist index on item pickups.
+- `{"t":"item","tick":N,"id":…,"model":…,"model2":…,"ef":…,"o":[x,y,z]}`
+  — ET_ITEM state changes (pickup/respawn/drop/flag state;
+  origin keys flag items only, dropped weapons bounce).
 - `{"t":"summary","ticks":…,"scores":[…],"deaths":[…],"score_sum":…,"bot_traps":…,"usercmds":…,"guest_hash":"…","record_hash":"…","path_units":[…],"sim_s":…,"ticks_per_s":…,"wall_s":…}`
   — one line, last, also printed to stdout. `path_units`
   is per-bot traveled distance with teleport/respawn jumps
-  excluded. `record_hash` is FNV-1a over the meta, bot, and
-  snap lines plus the final guest-memory hash, so
+  excluded. `record_hash` is FNV-1a over the meta, bot, ev,
+  and item lines plus the final guest-memory hash, so
   `--record none` still self-checks the match outcome.
 
 ## Measured throughput
