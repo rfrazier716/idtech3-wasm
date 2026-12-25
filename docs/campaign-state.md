@@ -55,8 +55,9 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   wording and pak list against C. The 7.2 plan must name
   a slice for each. S8 virtual-clock: threshold untouched,
   test against a real build later (Ryan 2026-12-24).
-- Wasm size budget: not a concern for this campaign (2026-12-23
-  direction); do not shrink code to fit it.
+- Wasm/JS size: reported only, never gated (Ryan, 2026-12-24,
+  all campaigns). No merge or slice waits on size; discipline
+  returns at Phase 9.
 - Scaffold locations: M3.1b `rust/server/src/server.rs` (`Server`),
   `rust/runtime/src/server_host/` (`ServerHost`, `Engine`,
   `Step`/`EngineRequest`, `Game`/`call_game`), dry run in
