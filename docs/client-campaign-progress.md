@@ -722,3 +722,8 @@ subcheck (max delta 18ms < 130ms). No corpus or golden changes,
 no new crossings.
 
 Next: M6.3 input and usercmd path. Ready for re-audit.
+
+Arbiter verdict (2026-12-24): M6.2 accepted. Re-audit PASS WITH
+PUNCH LIST at d7b5cd9. Non-blocking punch: demo-replay state hashes
+printed without C-derived ledger yet; record as regression ledger
+in a later slice. M6.3 starts.
