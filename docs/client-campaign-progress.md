@@ -1070,3 +1070,11 @@ Checks run:
 
 Next: M6.6/M6 audit. After M6 acceptance, M7.1 flip behind a
 build flag, then stop for Ryan flip verdict. Ready for audit.
+
+Arbiter verdict (2026-12-24): M6.6 and M6 accepted. Milestone audit
+PASS WITH PUNCH LIST at aeec309. M7.1 early items: merge main (size
+report-only guardrails), fix binder baseoa game-dir substitution +
+tighten shim test, retained-service traps through binder, glconfig
+real config, C-derived usercmd fixture, realtime/auto-record/dead
+lifecycle variants, real pack cgame/HUD/prediction flip evidence.
+Stop for Ryan flip verdict after M7.1.
