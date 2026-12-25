@@ -1,0 +1,6 @@
+# Host-only harness tool: build for the machine that runs
+# it. Rust does not contract float operations, so this
+# does not change match arithmetic; it lets the trap
+# dispatch and observer hash use host instructions.
+[build]
+rustflags = ["-C", "target-cpu=native"]
