@@ -707,7 +707,33 @@ void CL_Frame(int msec) {
 		return;
 	}
 	if (clc.demoplaying && clc.demofile) {
-		CL_ReadDemoMessage();
+		/* CL_SetCGameTime demo feed (cl_cgame.c:1197-1205):
+		   read until snap is ahead of cgame serverTime.
+		   Timedemo samples are base + frames*50; mirror
+		   carries snap serverTime, updated per record. */
+		static int demo_frames;
+		static int demo_base;
+		if (clc.state == CA_PRIMED && !clc.firstDemoFrameSkipped) {
+			/* first-snapshot leg reads one record */
+			CL_ReadDemoMessage();
+		} else if (clc.state == CA_ACTIVE) {
+			int target;
+			if (Cvar_VariableIntegerValue("timedemo")) {
+				if (!demo_frames)
+					demo_base = cl.snap.serverTime;
+				demo_frames++;
+				target = demo_base + demo_frames * 50;
+			} else {
+				target = cl.serverTime;
+			}
+			while (clc.demoplaying && clc.state == CA_ACTIVE &&
+			       target >= cl.snap.serverTime)
+				CL_ReadDemoMessage();
+		}
+		if (!clc.demoplaying) {
+			demo_frames = 0;
+			demo_base = 0;
+		}
 	}
 	idt3_rs_client_frame(ENGINE, msec, &answer);
 	settle(&answer);

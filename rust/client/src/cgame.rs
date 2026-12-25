@@ -221,6 +221,12 @@ impl ClientCore {
             return Self::done(effects);
         }
         effects.extend(self.prediction_server_time(now_ms).effects);
+        if self.demo_playing && self.settings.timedemo {
+            // CL_SetCGameTime timedemo leg (cl_cgame.c:1164-1195):
+            // deterministic serverTime samples; host feeds demo
+            // records until snap is ahead (shim CL_Frame loop).
+            self.server_time_ms = self.timedemo_frame(now_ms);
+        }
         Self::done(effects)
     }
 
