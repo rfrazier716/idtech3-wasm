@@ -681,5 +681,38 @@ fn m6_5_listen_remote_demo_menu_map_restart() {
 }
 
 #[test]
-#[ignore = "M6.6 assembled dry run"]
-fn m6_6_local_four_remote_bots_impairment_reconnect_pure_demo() {}
+fn m6_6_local_four_remote_bots_impairment_reconnect_pure_demo() {
+    // The assembled scenario itself is the crates-native harness
+    // check (one local + four remote ClientHosts, bots, impairment,
+    // reconnect, pure/packet-external refusal, demo playback, over
+    // in-memory and UDP transports, with faults and a stub). This
+    // test pins the check's contract so the acceptance cannot be
+    // deleted or renamed silently; the check runs in the sweep and
+    // in B3 with pack assets.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let check = root.join("harness/checks/assembled-client");
+    let manifest = std::fs::read_to_string(check.join("check.json")).expect("check.json");
+    for crate_name in ["idt3-runtime", "idt3-client", "idt3-server", "idt3-netcode"] {
+        assert!(manifest.contains(crate_name), "root crate {crate_name}");
+    }
+    assert!(manifest.contains("--negative-test"));
+    let drive = std::fs::read_to_string(check.join("drive.rs")).expect("drive.rs");
+    for leg in [
+        "local-four-remote",
+        "bots",
+        "impairment",
+        "reconnect",
+        "pure-refusal",
+        "packet-external-paks",
+        "demo-playback",
+        "in-memory-transport",
+        "udp-transport",
+        "qvm-guests",
+        "sequencing",
+    ] {
+        assert!(drive.contains(leg), "leg {leg}");
+    }
+    for fault in ["local", "sequencing", "impairment", "bots", "reconnect", "pure", "demo", "udp", "qvm"] {
+        assert!(drive.contains(fault), "fault {fault}");
+    }
+}

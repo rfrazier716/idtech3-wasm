@@ -931,10 +931,15 @@ impl ClientCore {
                     b"challenge",
                     format!("{}", self.challenge).as_bytes(),
                 );
-                let mut data = b"connect \"".to_vec();
+                // NET_OutOfBandData squeezes past offset 12
+                // (net_chan.c:510): marker and `connect ` stay raw,
+                // only the quoted userinfo is Huffman-packed. The
+                // server decompresses past the same twelve bytes.
+                let mut data = b"\"".to_vec();
                 data.extend_from_slice(&info);
                 data.push(b'"');
                 let mut packet = alloc::vec![0xff, 0xff, 0xff, 0xff];
+                packet.extend_from_slice(b"connect ");
                 packet.extend_from_slice(&netcode::packet::pack(&data));
                 Self::send(&mut effects, Destination::Endpoint(server), packet);
             }
@@ -2645,8 +2650,9 @@ mod tests {
         assert!(sends(&e).is_empty());
         let e = core.check_for_resend(13_101);
         let connect = sends(&e).pop().unwrap();
-        let unpacked = netcode::packet::unpack(&connect[4..], 1024);
-        assert!(unpacked.starts_with(b"connect \""));
+        assert!(connect.starts_with(b"\xff\xff\xff\xffconnect "));
+        let unpacked = netcode::packet::unpack(&connect[12..], 1024);
+        assert!(unpacked.starts_with(b"\""));
         assert!(unpacked.windows(14).any(|w| w == br"\challenge\777"));
         core.connectionless(
             &facts(1, Locality::Remote),
