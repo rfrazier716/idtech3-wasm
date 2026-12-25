@@ -408,7 +408,9 @@ static void settle(idt3_cl_answer_t *answer) {
 		}
 	}
 	apply_mirror(&answer->mirror);
-	while (answer->step == 1) {
+	{
+	int guard = 0;
+	while (answer->step == 1 && guard++ < 64) {
 		int request = answer->request;
 		char text[1024];
 		Q_strncpyz(text, answer->text ? answer->text : "", sizeof(text));
@@ -454,6 +456,10 @@ static void settle(idt3_cl_answer_t *answer) {
 			Com_Printf("%s", buf);
 		}
 		apply_mirror(&answer->mirror);
+	}
+	if (answer->step == 1) {
+		Com_Printf("cl_rust: request loop guard tripped\n");
+	}
 	}
 }
 
