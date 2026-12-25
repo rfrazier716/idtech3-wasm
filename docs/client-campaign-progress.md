@@ -797,3 +797,91 @@ Next: M6.4 cgame host and screen orchestration. Ready for audit.
 Arbiter verdict (2026-12-24): M6.3 accepted. Audit PASS WITH PUNCH
 LIST at 7555bea. Punch: C-derived usercmd packet fixture at flip;
 cinematic send gate recorded in M6.5 lifecycle. M6.4 starts.
+
+## M6.4 cgame host and screen orchestration (executor, ready for audit)
+
+Commit 55e6f42. Built beside product: cgame VM lifecycle
+(init args in C order, primed, shutdown clearing catcher/commands
+before guest shutdown), trap dispatch for the domain-owned cgame
+traps (print/error, argc/argv/args, add/remove command, send
+client command, updatescreen nested draw, glconfig/gamestate
+guest images, snapshot number/get-snapshot guest image,
+server-command delivery with map_restart/clientLevelShot
+intercepts, current/get/set usercmd, key state/catcher/binding,
+snapvector, guest memset/memcpy/strncpy, math, testprint; bad
+trap wording incl. CG_CM_LOADMODEL and camera traps C leaves
+unhandled), snapshot/usercmd access for prediction (parse-entity
+ring 8192, get_parse_entity/current_snapshot_number bounds and
+wording), configstring modification through gamestate image and
+server-command delivery, first-snapshot (NOT_ACTIVE does not
+activate, active-action effect), cgame time adjustment
+(primed first snapshot, demo first-frame skip, invalid-snap
+wording, local pause, timeNudge/never-backwards via M6.3
+prediction timing), rendering/screen-field orchestration as
+ordered ScreenCall values matching SCR_DrawScreenField /
+SCR_UpdateScreen (stereo fields, disconnected/connect/loading/
+active/cinematic legs, UI fullscreen/catcher refresh, console,
+debug graph, EndFrame last), real QvmCgame owner with nested
+activation for CG_UPDATESCREEN reentry, and a transcript
+(enter/trap/ret/screen) for trap-order tests. Signature
+additions recorded: client CgameState/ScreenCall/ScreenFacts/
+ScreenState/StereoFrame, core cgame/parse_entities/command_argv/
+glconfig fields, settings active_action/debug_graph/time_graph/
+memory_remaining; runtime CgameCall/CgameEvent/CgameGuest/
+CgameTrapSink/CgameTrapStep/QvmCgame/trap_name, RetainedServices
+cgame_trap/screen_call/ui_is_fullscreen default methods, host
+transcript/screen_facts and init/shutdown/console-command/key/
+mouse/event-handling/update-screen/cgame-frame methods. No new
+crossings; 310 seams, 97 retired. Size report-only.
+
+Limitations, exact: retained-service trap bodies (cvars 8.1,
+cinematics 8.1, botlib PC 8.2, filesystem/collision/renderer/
+sound Phase 9) route to RetainedServices::cgame_trap and drop
+with C bad-trap wording if unimplemented, never silent zero;
+console-command execution queues Request::RunCommand for 8.1;
+Mumble/VoIP first-snapshot hooks 8.3; demo feeding/timedemo
+accounting and full frame order M6.5; glconfig supplied as host
+bytes for the flip binder to fill; prediction movement stays in
+the cgame guest, host supplies snapshot/usercmd/time; real pack
+cgame QVM beside the Rust host is flip evidence (M7), here fake
+guest plus synthetic QVM nested-updatescreen test plus product
+qvm-traps transcript are separate evidence, not conflated.
+
+Checks run:
+
+- fmt pass; full cargo test 692 passed, 0 failed, 4 ignored
+  (M6.5/M6.6 plus pre-existing). New tests: first-snapshot/
+  cgame-time, usercmd/parse-entity bounds, screen order by
+  state, lifecycle, math, synthetic QVM nested CG_UPDATESCREEN
+  (traps [17,17], outer returns 42), host M6.4 acceptance test
+  un-ignored (trap order init [15,50,49], draw
+  [51,52,54,55,53,7] then 17, two DrawActiveFrame enters,
+  server-command argv, gamestate guest image, shutdown).
+- Clippy client+runtime+host-native --all-targets -D warnings:
+  pass. Guardrails source: pass, 310/97. remote-clients
+  negative: 17 legs, stub and 11/11 faults. qvm-traps table
+  tests: 5 pass.
+- Review triggers vs cl_cgame.c: 17 findings, reviewed as
+  behavior naming (first_snapshot/set_cgame_time) and output
+  shape.
+- Full sanity: clean. `git diff --check`: pass.
+- B3 on GCP instance-20261221-044228, checkout
+  ~/idtech3-client-host-check at 55e6f42: product build pass,
+  wasm 2,853,009 / JS 228,353 report-only (branch artifact
+  output still prints old budget wording, numbers only used);
+  artifact guardrails pass; menu smoke pass (screenshot
+  harness/out/smoke.jpg 82,796 bytes, non-black 0.104); map
+  smoke aggressor pass (100,363 bytes, non-black 0.821);
+  network-schedule --negative-test pass, six faults caught,
+  prediction misses 15 during impairment, 0 after drain;
+  qvm-traps cgame transcript --debug --repeat 2 pass
+  (36,538 lines, 36,388 traps, 56 unique, 37 reentrant,
+  determinism identical sha256 368cd372d47f11a4);
+  renderer-scenes --negative-test pass (56/56 golden pictures);
+  bot-match --negative-test pass (deterministic rerun, four
+  faults noticed).
+- Corpus on GCP at 55e6f42: S1-S7 pass; S8 synthvm fails only
+  known virtual-clock subcheck (max delta 20ms < 130ms). No
+  corpus/golden changes.
+
+Next: M6.5 frame ordering and lifecycle. Ready for audit.
