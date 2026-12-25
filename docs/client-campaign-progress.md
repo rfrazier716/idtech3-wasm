@@ -793,3 +793,7 @@ Checks run:
   corpus/golden changes.
 
 Next: M6.4 cgame host and screen orchestration. Ready for audit.
+
+Arbiter verdict (2026-12-24): M6.3 accepted. Audit PASS WITH PUNCH
+LIST at 7555bea. Punch: C-derived usercmd packet fixture at flip;
+cinematic send gate recorded in M6.5 lifecycle. M6.4 starts.
