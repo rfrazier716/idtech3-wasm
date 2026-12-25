@@ -385,7 +385,11 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
   case IDT3_ACT_ERROR:Com_Error(act->a,"%s",buf);break;
   case IDT3_ACT_SEND:{uint64_t id;memcpy(&id,text,8);netadr_t adr;if(endpoint_adr(id,&adr))NET_SendPacket(NS_CLIENT,len-8,text+8,adr);break;}
   case IDT3_ACT_SEND_DEST:{int err=0;char em[512];idt3_c_client_send_dest(act->a,act->b,text,len,&err,(unsigned char*)em,sizeof(em));if(err)Com_Error(err,"%s",em);break;}
-  case IDT3_ACT_DRAW_CGAME:cl.serverTime=act->b;if(clc.state==CA_PRIMED)clc.state=CA_ACTIVE;CL_CGameRendering_C((stereoFrame_t)act->a);break;
+  /* State authority is the domain mirror: primed->active only
+   * via first snapshot (CL_FirstSnapshot cl_cgame.c:1000), never
+   * as a draw side effect; forcing CA_ACTIVE here starved the
+   * primed demo feed in CL_Frame. */
+  case IDT3_ACT_DRAW_CGAME:cl.serverTime=act->b;CL_CGameRendering_C((stereoFrame_t)act->a);break;
   default:break;
   }
   Com_RaisePendingError();
@@ -477,14 +481,10 @@ void CL_Frame(int msec){
  idt3_cl_answer_t ans;if(!rust_client_started){CL_Frame_C(msec);return;}
  ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
  if(clc.demoplaying&&clc.demofile){
-  static int dbg=0; if(dbg<12)Com_Printf("M71DBG frame %d pre state=%d serverTime=%d snap=%d skip=%d realtime=%d\n",dbg,clc.state,cl.serverTime,cl.snap.serverTime,clc.firstDemoFrameSkipped,cls.realtime);
   if(clc.state==CA_PRIMED&&!clc.firstDemoFrameSkipped)clc.firstDemoFrameSkipped=qtrue;
   else if(clc.state==CA_PRIMED)CL_ReadDemoMessage();
   idt3_rs_client_frame(ENGINE,msec,1,&ans);settle(&ans);
-  if(dbg<12)Com_Printf("M71DBG frame %d head state=%d serverTime=%d snap=%d demoplaying=%d\n",dbg,clc.state,cl.serverTime,cl.snap.serverTime,clc.demoplaying);
   while(clc.demoplaying&&clc.demofile&&clc.state==CA_ACTIVE&&cl.serverTime>=cl.snap.serverTime)CL_ReadDemoMessage();
-  if(dbg<12)Com_Printf("M71DBG frame %d fed state=%d serverTime=%d snap=%d\n",dbg,clc.state,cl.serverTime,cl.snap.serverTime);
-  dbg++;
   idt3_rs_client_frame(ENGINE,msec,2,&ans);settle(&ans);return;
  }
  if(clc.state>=CA_CONNECTED&&(cvar_modifiedFlags&CVAR_USERINFO)){cvar_modifiedFlags&=~CVAR_USERINFO;CL_AddReliableCommand(va("userinfo \"%s\"",Cvar_InfoString(CVAR_USERINFO)),qfalse);}
