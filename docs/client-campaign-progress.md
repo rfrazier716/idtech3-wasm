@@ -885,3 +885,8 @@ Checks run:
   corpus/golden changes.
 
 Next: M6.5 frame ordering and lifecycle. Ready for audit.
+
+Arbiter verdict (2026-12-24): M6.4 accepted. Audit PASS WITH PUNCH
+LIST at 3885f84. Flip must implement retained-service traps through
+binder and fill glconfig from real renderer config; real pack cgame
+beside Rust host is M7 evidence. M6.5 starts.
