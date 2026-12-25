@@ -1078,3 +1078,60 @@ tighten shim test, retained-service traps through binder, glconfig
 real config, C-derived usercmd fixture, realtime/auto-record/dead
 lifecycle variants, real pack cgame/HUD/prediction flip evidence.
 Stop for Ryan flip verdict after M7.1.
+
+## M7.1 flip behind IDT3_RUST_CLIENT (2026-12-25)
+
+Rust client host is authoritative behind the build flag (default
+OFF): binder client host, cl_rust shim, retained C services linked
+until M7.3. Early items landed: main merge (size report-only),
+binder baseoa->baseq3 fix with tightened shim test [gate],
+retained-service traps through binder (milliseconds, memory, key,
+math delegate to retained C/libm), real glconfig, C-derived
+usercmd fixture (caught missing clc_EOF), realtime accumulation,
+auto-record, dead lifecycle variants emitted, WalkDemoExt shim
+walk. Corpus bring-up defects fixed in C order: snapshot parse
+overwriting prediction serverTime, gamestate clear-state, demo
+feed at CL_SetCGameTime point, snapshot/configstring/browser
+mirrors, CG_INIT sequence args, primed usercmd serverTime zero,
+cp + three writes after CL_InitCGame only, retained
+CL_FirstSnapshot leg (RNG reseed, activeAction), CG_INIT console
+prints preserved through reentrant answers. Dedicated mode never
+starts the Rust client host. Uncalled browser entry deleted;
+mirror into retained server arrays is the browser read.
+
+Evidence on GCP instance-20261221-044228, golden pack
+be71a6f9: flag-on tip 143b74e build pass, wasm 3,050,430 /
+JS 228,353 report-only; menu/map/timedemo smoke pass; corpus
+S1-S7 pass, S8 fails only known virtual-clock stall subcheck
+(max delta 18ms < 130ms). Flag-off tip fec9aad build pass,
+wasm 2,853,644 / JS 228,353; smoke pass; corpus S1-S7 pass,
+S8 known only. Checks pass with --negative-test: remote-clients,
+connectionless, pure-clients, download-requests, status-table,
+network-schedule, snapshot-codec, bot-match (flag-off dist);
+assembled-client at 2c756f8 with --assets, 11 legs, stub and
+faults caught ([gate] settle window keeps frame volume floor
+after cp ordering activated clients sooner; floor unchanged).
+Local: cargo test 702 passed, 0 failed, 2 ignored; clippy
+client+runtime+host-native --all-targets -D warnings pass; fmt
+pass; guardrails source pass (328 seams, 97 retired); sanity
+clean. Linker map flag-on: 7 idt3_rs_client_* entries and 11
+idt3_c_client_* services, matching the 18 flip crossings in
+seams.toml with owners (Phase 9 / 8.1). Screenshots left/right
+menu/map/demo in harness/out/m71/shot-{off,on}-{menu,map,demo}.jpg
+(bot/status visual is map HUD plus corpus bot-match/lifecycle
+ledgers; no bot/status screenshot route in smoke harness).
+
+Limitations named: settings/pak-facts refresh partial (download
+list/missing files default), endpoint table ring eviction at
+8192, VoIP capture service no-op (8.3), file-effect failures not
+fed back to domain, demo EOF terminal state and next-demo routes
+retained, input bindings not transferred (key traps delegate to
+retained Key_*), explicit SCR_UpdateScreen outside CL_Frame uses
+retained path on mirrored state, reentrancy of answer/LoadLevel
+proven only by corpus behavior. Pure/download/rcon/reconnect
+covered by pure-clients/download-requests/connectionless checks
+and corpus; dedicated UDP and browser callback by
+remote-clients/assembled-client crates-native legs.
+
+Next: independent M7.1 audit, then stop for Ryan flip verdict.
+No default-on, deletion, or campaign merge before that verdict.
