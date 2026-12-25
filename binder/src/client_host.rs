@@ -656,8 +656,6 @@ fn refresh_settings(host: &mut Host) {
     if !s.authorize_name.is_empty() { host.transport.resolve_overrides.push((s.authorize_name.clone(),4,27952)); }
     if !s.motd_name.is_empty() { host.transport.resolve_overrides.push((s.motd_name.clone(),4,27951)); }
     for name in s.master_servers.clone() { if !name.is_empty() { host.transport.resolve_overrides.push((name,0,27950)); } }
-    // Fresh MOTD challenge host fact per refresh before connect.
-    s.motd_challenge = cvar(b"__challenge");
     // rconAddress endpoint fact, resolved only when changed.
     if s.rcon_address.is_empty() { s.rcon_endpoint = None; }
     else if s.rcon_address != old_rcon_address || s.rcon_endpoint.is_none() {
@@ -1007,6 +1005,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                     }
                 } else {(0,argv[1].clone())};
                 c.host.core.settings.client_challenge=cvar_i(b"__challenge_i",0);
+                c.host.core.settings.motd_challenge=cvar(b"__challenge");
                 c.host.core.settings.server_name=server.clone();
                 let mut step=match c.host.transport.resolve_family(&server,family,27960){
                     Ok(facts)=>c.host.connect_to(facts,now),
@@ -1023,7 +1022,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
         2=>{ // disconnect [showMainMenu in text]
             let show=text!=b"0"; c.host.drop_to_menu(show)
         }
-        3=>{ let fresh=cvar_i(b"__challenge_i",0); c.host.reconnect(now,fresh) }
+        3=>{ let fresh=cvar_i(b"__challenge_i",0); c.host.core.settings.motd_challenge=cvar(b"__challenge"); c.host.reconnect(now,fresh) }
         4=>c.host.local_servers_scan(),
         5=>{ // globalservers <master> <protocol> [keywords]
             if argv.len()<3 { console_step(b"usage: globalservers <master# 0-5> <protocol> [keywords]\n") }
@@ -1153,7 +1152,10 @@ pub unsafe extern "C" fn idt3_rs_client_input_event(e: *mut crate::console::Engi
 pub unsafe extern "C" fn idt3_rs_client_request_resume(e: *mut crate::console::Engine, kind: i32, value: i32, text: *const u8, len: i32, out: *mut CAnswer) {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_REQUEST_RESUME);
     let Some(c)=client(e) else { return no_client(out); };
-    refresh_settings(&mut c.host);
+    if kind==9 {
+        c.host.core.settings.next_demo=cvar(b"nextdemo");
+        c.host.core.settings.timedemo_log=cvar(b"cl_timedemoLog");
+    }
     let now=c.host.core.realtime_ms; let paks=pak_facts();
     let step=match kind{
         9=>c.host.feed_demo(unsafe{bytes(text,len)},value!=0,now,&paks),
@@ -1200,7 +1202,9 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
         Ok((step,effects,requests,actions))=>{
             match step{
                 CgameTrapStep::Answer(v)=>{
-                    c.answer(runtime::client_host::HostStep{effects:client::Effects{effects,step:Some(client::Step::Done)},requests,actions},out);
+                    let mut all_actions:Vec<HostAction>=effects.into_iter().map(HostAction::Effect).collect();
+                    all_actions.extend(actions);
+                    c.answer(runtime::client_host::HostStep{effects:client::Effects::default(),requests,actions:all_actions},out);
                     v
                 }
                 CgameTrapStep::Nested(call)=>{
@@ -1218,10 +1222,12 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
                     let Some(c)=client(e) else {no_client(out);return 0;};
                     match c.host.nested_external_trap(call,Ok(value),&mut guest){
                         Ok((CgameTrapStep::Answer(v),effects2,requests2,actions2))=>{
-                            let mut all_effects=effects; all_effects.extend(effects2);
                             let mut all_requests=requests; all_requests.extend(requests2);
-                            let mut all_actions=actions; all_actions.extend(actions2);
-                            c.answer(runtime::client_host::HostStep{effects:client::Effects{effects:all_effects,step:Some(client::Step::Done)},requests:all_requests,actions:all_actions},out);
+                            let mut all_actions:Vec<HostAction>=effects.into_iter().map(HostAction::Effect).collect();
+                            all_actions.extend(actions);
+                            all_actions.extend(effects2.into_iter().map(HostAction::Effect));
+                            all_actions.extend(actions2);
+                            c.answer(runtime::client_host::HostStep{effects:client::Effects::default(),requests:all_requests,actions:all_actions},out);
                             v
                         }
                         Ok(_)=>{no_client(out);0}
