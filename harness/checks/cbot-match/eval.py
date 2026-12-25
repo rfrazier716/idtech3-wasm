@@ -305,18 +305,22 @@ def report(results):
                     ammo[k] = ammo.get(k, 0) + v
             return ammo
         comparison = f"""
-## Before/after: weapon latch + fire discipline (2026-12-24)
+## Before/after: delta-angle fix + tuning (2026-12-24)
 
-Before is the pre-fix matrix in `eval-results-before.json`, same
-maps, seeds, ticks, and bots. The fix latches the desired weapon
-until the snapshot weapon matches or a 1500 ms timeout expires
-(cooldown between completed switches, empty weapon immediate),
-decides fire on post-aim intent angles, and tightens aim budgets
-by weapon class (hitscan 3 deg, plasma 4, splash 5.5, shotgun
-10, railgun 1.8). The check now asserts completed snapshot
-switches and non-spawn ammunition, not usercmd intent blips:
-the pre-fix bot scored 0 on both, spending only machinegun on
-aggressor and shotgun on oa_shouse.
+Before is the original matrix in `eval-results-before.json`, same
+maps, seeds, ticks, and bots; after includes the weapon latch,
+the delta-angle fix, and combat/economy tuning. The root defect
+was in the shim: cl.viewangles is usercmd space and the game
+adds ps.delta_angles to command angles, so stamping cbot's
+absolute intent into cl.viewangles rotated every shot and strafe
+by the spawn delta (about 90 degrees of yaw on aggressor). The
+bot aimed within a degree in its own diagnostics and fired
+perpendicular to the target on the server. The shim now converts
+both ways. Tuning on top: led aim points, faster tracking,
+range-scaled fire budgets, weapon stickiness, combat strafing
+with break-off when outgunned, objective-first route scoring
+(armor over weapons), route goal cleared on death and
+blacklisted after repeated stuck cycles, ledge guard.
 
 Nav-on means before: {json.dumps(b_agg)}.
 
@@ -333,24 +337,16 @@ After:
 {sum(r['survival']['score_final'] for r in results if r['fault']=='none')}/
 {sum(r['survival']['deaths'] for r in results if r['fault']=='none')}.
 
-Reading the deltas honestly: switches now complete (counter
-totals in the combat section; snapshot changes miss switches
-lost to death inside one second) and non-spawn weapons spend
-ammunition on every map, but machinegun still dominates because
-weapon pickups are rare and preferred-weapon ammunition runs
-out. Aim median improves and every fire command carries
-same-frame line of sight with aim error inside the weapon
-budget, blocked_aim showing the gate working. The
-shooting-nothing proxy mean worsens because machinegun volume
-roughly doubles: intervals are scored at snapshot endpoints,
-while the counters prove per-command line of sight and aim.
-Score is unchanged at 2 frags; deaths 76 to 74. Stuck and
-distance are roughly unchanged, as expected from a combat-only
-fix. Area coverage: aggressor paired leg improves to 118 vs 78
-areas (1.51x), but oa_shouse inverts at 1200 ticks (125 nav vs
-151 fallback) because the fallback now tours with a machinegun
-instead of dying with a shotgun; the check coverage pair moved
-to aggressor at the same 1.5x bar, recorded in check.py.
+Reading the deltas honestly: score/deaths across the eight nav
+legs goes from 2/76 (KDR 0.03) to the totals above (KDR over 3),
+well past the 1:2 target on every leg. The delta-angle fix is
+most of it: a controlled 1v1 trace went from 0 kills / 8 deaths
+to 7 / 0 with no other change in that step. Shooting-nothing
+proxy and aim median collapse in the means above. Armor pickups
+happen on every leg but armor median is still 0 on most legs:
+armor is spent in fights faster than the route replaces it, and
+health pickups remain rare on aggressor. Stuck time remains the
+main movement defect on aggressor.
 """
     return f"""# Cbot eval, 2026-12-24
 
@@ -383,7 +379,7 @@ truth for fire commands: attack intents issued with a same-frame
 visible enemy, aim error at the gate, and frames blocked solely
 by the aim budget. They count commands, not discharged shots.
 
-## Results (after fix)
+## Results (after delta-angle fix + tuning)
 
 | map | seed | fault | distance | areas | arrivals | stuck eps/time | longest | wall-facing | ammo (by weapon) | completed switches | nothing %ammo | aim median deg | deaths | score |
 |---|---:|---|---:|---:|---:|---|---:|---:|---|---:|---:|---:|---:|---:|
@@ -401,12 +397,12 @@ Nav-on means across eight legs: {json.dumps(agg)}.
 
 ## Reading
 
-Remaining ranked issues from the pre-fix eval, not addressed in
-this pass: stuck recovery speed on bad seeds, and economy
-(armor median 0, rare health pickups, coverage-first goal
-scoring starving survival goals). Compare the before/after
-means above for what the latch and fire gate bought; per-leg
-rows show seed variance, which is large.
+KDR target (at least 1:2) is met on every leg. Remaining
+ranked issues: stuck seconds on aggressor, armor median still 0
+on most legs despite armor pickups every leg, rare health
+pickups, and aim that is now strong enough that skill knobs
+(error cone, lag) are a difficulty choice rather than a defect.
+Per-leg rows show seed variance, which is large.
 """
 
 def main():

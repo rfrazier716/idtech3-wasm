@@ -1,51 +1,762 @@
 {
  "aggregate_nav_on": {
-  "distance": 18528.5,
-  "areas": 183.75,
-  "arrivals": 1.25,
-  "stuck_seconds": 8.75,
-  "stuck_pct": 8.54,
-  "wall_facing_seconds": 1.5,
-  "ammo_spent": 197.38,
-  "shooting_nothing_pct_ammo": 48.02,
-  "aim_median_deg": 45.59,
-  "deaths": 9.25,
-  "score": 0.25
+  "distance": 22595.62,
+  "areas": 178.88,
+  "arrivals": 1.62,
+  "stuck_seconds": 6.25,
+  "stuck_pct": 5.67,
+  "wall_facing_seconds": 0,
+  "ammo_spent": 230.12,
+  "shooting_nothing_pct_ammo": 5.59,
+  "aim_median_deg": 23.16,
+  "deaths": 4.25,
+  "score": 13.75
  },
  "legs": [
   {
    "base": {
     "cmds": 2394,
-    "moving_cmds": 2178,
-    "attack_cmds": 543,
+    "moving_cmds": 2250,
+    "attack_cmds": 678,
     "buttons": [
      0,
      1
     ],
-    "forward_values": 251,
+    "forward_values": 245,
     "right_values": 252,
     "up_values": [
      0,
      127
     ],
     "yaw_buckets": 16,
-    "pitch_buckets": 7,
-    "distance": 20243,
-    "cells": 33,
-    "ammo_spent": 145,
-    "shots_in_view_intervals": 27,
-    "weapon_switches": 6,
+    "pitch_buckets": 11,
+    "distance": 18936,
+    "cells": 26,
+    "ammo_spent": 221,
+    "shots_in_view_intervals": 48,
+    "weapon_switches": 7,
     "completed_switches": 6,
     "ammo_by_weapon": {
-     "2": 137,
-     "5": 8
+     "2": 127,
+     "5": 12,
+     "6": 57,
+     "8": 25
     },
-    "nonspawn_ammo": 8,
+    "nonspawn_ammo": 94,
     "weapons_carried": [
      2,
-     5
+     5,
+     6,
+     8
     ],
-    "weapon0_cmds": 210,
+    "weapon0_cmds": 140,
+    "packetless_ticks": 0,
+    "sceneless_ticks": 5,
+    "ticks": 2400
+   },
+   "nav": {
+    "load": {
+     "map": "maps/aggressor.bsp",
+     "loaded": 1,
+     "areas": 894,
+     "goals": 45,
+     "checksum": 1
+    },
+    "last": {
+     "areas_visited": 97,
+     "areas_total": 894,
+     "travel_mask": 132,
+     "arrivals": 1,
+     "nav_state": 1
+    }
+   },
+   "movement": {
+    "speed_ups": {
+     "n": 112,
+     "median": 299.84,
+     "p90": 318.75,
+     "max": 341.83
+    },
+    "slow_alive_snapshots_pct": 1.8,
+    "stuck_episodes": 5,
+    "stuck_seconds": 6,
+    "stuck_pct_alive_intervals": 5.4,
+    "longest_stuck_s": 2,
+    "wall_facing_episodes": 0,
+    "wall_facing_seconds": 0,
+    "jump_cmds": 80,
+    "top_stuck": [
+     {
+      "start_tick": 1400,
+      "seconds": 2,
+      "origin": [
+       -258.1,
+       126.1,
+       -231.9
+      ],
+      "health": 28,
+      "weapon": "rocket",
+      "nearest_enemy_dist": 246.8,
+      "wall_facing": false,
+      "attack_cmds": 9
+     },
+     {
+      "start_tick": 540,
+      "seconds": 1,
+      "origin": [
+       201.3,
+       -38.3,
+       183.6
+      ],
+      "health": 125,
+      "weapon": "machinegun",
+      "nearest_enemy_dist": 370.1,
+      "wall_facing": false,
+      "attack_cmds": 8
+     },
+     {
+      "start_tick": 1000,
+      "seconds": 1,
+      "origin": [
+       -263.3,
+       130.6,
+       -219.8
+      ],
+      "health": 90,
+      "weapon": "plasma",
+      "nearest_enemy_dist": 229.7,
+      "wall_facing": false,
+      "attack_cmds": 2
+     },
+     {
+      "start_tick": 1140,
+      "seconds": 1,
+      "origin": [
+       -265.6,
+       163.7,
+       -231.9
+      ],
+      "health": 64,
+      "weapon": "rocket",
+      "nearest_enemy_dist": 233.9,
+      "wall_facing": false,
+      "attack_cmds": 0
+     },
+     {
+      "start_tick": 1260,
+      "seconds": 1,
+      "origin": [
+       -254.1,
+       123.7,
+       -231.9
+      ],
+      "health": 62,
+      "weapon": "rocket",
+      "nearest_enemy_dist": 230.9,
+      "wall_facing": false,
+      "attack_cmds": 14
+     }
+    ]
+   },
+   "combat": {
+    "counters": {
+     "fire_cmds": 534,
+     "fire_los_cmds": 534,
+     "aim_le2": 518,
+     "aim_le5": 13,
+     "aim_gt5": 3,
+     "blocked_aim": 82,
+     "switches_completed": 5
+    },
+    "completed_switches_snapshots": 6,
+    "nonspawn_ammo": 94,
+    "ammo_by_weapon": {
+     "machinegun": 127,
+     "lightning": 57,
+     "rocket": 12,
+     "plasma": 25
+    },
+    "shot_intervals": 49,
+    "shooting_nothing_intervals": 1,
+    "shooting_nothing_pct_intervals": 2.0,
+    "shooting_nothing_ammo": 1,
+    "shooting_nothing_pct_ammo": 0.5,
+    "aim_angle_to_nearest_enemy_deg": {
+     "n": 112,
+     "median": 43.46,
+     "p90": 102.48,
+     "max": 147.41
+    },
+    "aim_within_10deg_pct_snapshots": 22.3,
+    "aim_within_40deg_pct_snapshots": 48.2,
+    "top_shooting_nothing": [
+     {
+      "tick": 1480,
+      "origin": [
+       -152.1,
+       180.1,
+       -231.9
+      ],
+      "health": 23,
+      "weapon": 5,
+      "spent": 1,
+      "nearest_enemy_dist": 194.8,
+      "best_aim_angle": 38.2
+     }
+    ]
+   },
+   "survival": {
+    "health": {
+     "n": 112,
+     "median": 78,
+     "p90": 124,
+     "max": 130
+    },
+    "armor": {
+     "n": 112,
+     "median": 0,
+     "p90": 17,
+     "max": 93
+    },
+    "critical_health_pct_snapshots": 2.7,
+    "deaths": 4,
+    "respawns": 4,
+    "score_final": 12,
+    "dead_snapshots": 8,
+    "snapshots": 120,
+    "pickups_proxy": {
+     "health_up_intervals": 0,
+     "armor_up_intervals": 2,
+     "ammo_up_intervals": 12,
+     "weapon_gain_intervals": 5
+    }
+   },
+   "trajectory": [
+    [
+     -627,
+     384
+    ],
+    [
+     -327,
+     416
+    ],
+    [
+     -9,
+     404
+    ],
+    [
+     117,
+     157
+    ],
+    [
+     95,
+     226
+    ],
+    [
+     77,
+     295
+    ],
+    [
+     133,
+     17
+    ],
+    [
+     349,
+     -99
+    ],
+    [
+     74,
+     -149
+    ],
+    [
+     4,
+     128
+    ],
+    [
+     -80,
+     25
+    ],
+    [
+     -165,
+     -58
+    ],
+    [
+     -117,
+     -276
+    ],
+    [
+     -102,
+     -364
+    ],
+    [
+     -95,
+     -193
+    ],
+    [
+     -32,
+     -210
+    ],
+    [
+     -31,
+     -30
+    ],
+    [
+     123,
+     -88
+    ],
+    [
+     3,
+     -66
+    ],
+    [
+     -133,
+     -184
+    ],
+    [
+     -190,
+     35
+    ],
+    [
+     -305,
+     174
+    ],
+    [
+     -151,
+     230
+    ],
+    [
+     16,
+     96
+    ],
+    [
+     -5,
+     -113
+    ],
+    [
+     0,
+     -117
+    ],
+    [
+     201,
+     -38
+    ],
+    [
+     186,
+     -20
+    ],
+    [
+     156,
+     6
+    ],
+    [
+     411,
+     -87
+    ],
+    [
+     407,
+     108
+    ],
+    [
+     334,
+     -22
+    ],
+    [
+     328,
+     131
+    ],
+    [
+     196,
+     396
+    ],
+    [
+     -94,
+     512
+    ],
+    [
+     -203,
+     775
+    ],
+    [
+     -331,
+     744
+    ],
+    [
+     -278,
+     773
+    ],
+    [
+     -175,
+     766
+    ],
+    [
+     -147,
+     566
+    ],
+    [
+     -115,
+     607
+    ],
+    [
+     -333,
+     458
+    ],
+    [
+     -610,
+     361
+    ],
+    [
+     -405,
+     198
+    ],
+    [
+     -217,
+     205
+    ],
+    [
+     -240,
+     134
+    ],
+    [
+     -33,
+     10
+    ],
+    [
+     -119,
+     -214
+    ],
+    [
+     -175,
+     29
+    ],
+    [
+     -263,
+     131
+    ],
+    [
+     -243,
+     124
+    ],
+    [
+     -80,
+     116
+    ],
+    [
+     -21,
+     -114
+    ],
+    [
+     -177,
+     -140
+    ],
+    [
+     -33,
+     -133
+    ],
+    [
+     -172,
+     -89
+    ],
+    [
+     -266,
+     164
+    ],
+    [
+     -255,
+     134
+    ],
+    [
+     -263,
+     181
+    ],
+    [
+     -245,
+     126
+    ],
+    [
+     -288,
+     87
+    ],
+    [
+     -222,
+     211
+    ],
+    [
+     -254,
+     124
+    ],
+    [
+     -255,
+     125
+    ],
+    [
+     -275,
+     86
+    ],
+    [
+     -100,
+     18
+    ],
+    [
+     -111,
+     -220
+    ],
+    [
+     -206,
+     68
+    ],
+    [
+     -259,
+     223
+    ],
+    [
+     -258,
+     126
+    ],
+    [
+     -254,
+     134
+    ],
+    [
+     -240,
+     162
+    ],
+    [
+     -263,
+     128
+    ],
+    [
+     -152,
+     180
+    ],
+    [
+     -263,
+     37
+    ],
+    [
+     -223,
+     15
+    ],
+    [
+     -406,
+     192
+    ],
+    [
+     -144,
+     124
+    ],
+    [
+     130,
+     215
+    ],
+    [
+     188,
+     -34
+    ],
+    [
+     147,
+     -1
+    ],
+    [
+     147,
+     -1
+    ],
+    [
+     -511,
+     192
+    ],
+    [
+     -439,
+     186
+    ],
+    [
+     -236,
+     103
+    ],
+    [
+     -16,
+     -13
+    ],
+    [
+     97,
+     -87
+    ],
+    [
+     -48,
+     123
+    ],
+    [
+     -16,
+     -3
+    ],
+    [
+     -122,
+     -228
+    ],
+    [
+     -97,
+     -190
+    ],
+    [
+     -13,
+     -45
+    ],
+    [
+     -119,
+     -211
+    ],
+    [
+     -214,
+     75
+    ],
+    [
+     -86,
+     29
+    ],
+    [
+     -90,
+     -227
+    ],
+    [
+     -175,
+     -291
+    ],
+    [
+     -168,
+     -84
+    ],
+    [
+     -261,
+     150
+    ],
+    [
+     -197,
+     203
+    ],
+    [
+     -34,
+     -4
+    ],
+    [
+     -128,
+     -267
+    ],
+    [
+     -44,
+     -91
+    ],
+    [
+     -159,
+     -136
+    ],
+    [
+     -247,
+     150
+    ],
+    [
+     -38,
+     -50
+    ],
+    [
+     -112,
+     -224
+    ],
+    [
+     -56,
+     -71
+    ],
+    [
+     -155,
+     -149
+    ],
+    [
+     -255,
+     143
+    ],
+    [
+     -57,
+     -13
+    ],
+    [
+     -68,
+     -222
+    ],
+    [
+     -260,
+     -99
+    ],
+    [
+     -256,
+     121
+    ],
+    [
+     -257,
+     18
+    ],
+    [
+     -266,
+     132
+    ],
+    [
+     -186,
+     241
+    ],
+    [
+     -78,
+     240
+    ],
+    [
+     -630,
+     377
+    ],
+    [
+     -335,
+     413
+    ]
+   ],
+   "map": "aggressor",
+   "seed": 1337,
+   "fault": "none",
+   "ledger_sha256": "28aa2c5e84ffeb9a18fdfc5857dcb9c7bdec18adc6fd7d844ee2d79a84992b6d"
+  },
+  {
+   "base": {
+    "cmds": 2394,
+    "moving_cmds": 2286,
+    "attack_cmds": 795,
+    "buttons": [
+     0,
+     1
+    ],
+    "forward_values": 247,
+    "right_values": 254,
+    "up_values": [
+     0,
+     127
+    ],
+    "yaw_buckets": 16,
+    "pitch_buckets": 9,
+    "distance": 19533,
+    "cells": 31,
+    "ammo_spent": 251,
+    "shots_in_view_intervals": 53,
+    "weapon_switches": 30,
+    "completed_switches": 29,
+    "ammo_by_weapon": {
+     "2": 129,
+     "3": 10,
+     "5": 2,
+     "7": 3,
+     "8": 107
+    },
+    "nonspawn_ammo": 122,
+    "weapons_carried": [
+     2,
+     3,
+     5,
+     7,
+     8
+    ],
+    "weapon0_cmds": 105,
     "packetless_ticks": 0,
     "sceneless_ticks": 7,
     "ticks": 2400
@@ -59,703 +770,701 @@
      "checksum": 1
     },
     "last": {
-     "areas_visited": 118,
+     "areas_visited": 106,
      "areas_total": 894,
      "travel_mask": 1156,
-     "arrivals": 3,
+     "arrivals": 4,
      "nav_state": 1
     }
    },
    "movement": {
     "speed_ups": {
-     "n": 109,
-     "median": 291.79,
-     "p90": 337.04,
-     "max": 722.72
+     "n": 115,
+     "median": 287.48,
+     "p90": 320.01,
+     "max": 541.46
     },
-    "slow_alive_snapshots_pct": 3.7,
-    "stuck_episodes": 2,
-    "stuck_seconds": 4,
-    "stuck_pct_alive_intervals": 3.7,
+    "slow_alive_snapshots_pct": 4.3,
+    "stuck_episodes": 5,
+    "stuck_seconds": 8,
+    "stuck_pct_alive_intervals": 7.0,
     "longest_stuck_s": 3,
     "wall_facing_episodes": 0,
     "wall_facing_seconds": 0,
-    "jump_cmds": 48,
+    "jump_cmds": 56,
     "top_stuck": [
      {
-      "start_tick": 2120,
+      "start_tick": 940,
       "seconds": 3,
       "origin": [
-       -294.2,
-       187.6,
+       -270.6,
+       133.5,
        -231.9
       ],
-      "health": 100,
-      "weapon": "rocket",
-      "nearest_enemy_dist": 195.1,
+      "health": 105,
+      "weapon": "shotgun",
+      "nearest_enemy_dist": 239.9,
       "wall_facing": false,
-      "attack_cmds": 28
+      "attack_cmds": 1
      },
      {
-      "start_tick": 2060,
-      "seconds": 1,
+      "start_tick": 860,
+      "seconds": 2,
       "origin": [
-       -290.8,
-       173.9,
+       -252.8,
+       138.7,
        -231.9
       ],
-      "health": 100,
-      "weapon": "rocket",
-      "nearest_enemy_dist": 325.2,
+      "health": 109,
+      "weapon": "shotgun",
+      "nearest_enemy_dist": 176.2,
+      "wall_facing": false,
+      "attack_cmds": 14
+     },
+     {
+      "start_tick": 1260,
+      "seconds": 1,
+      "origin": [
+       -189.1,
+       605.4,
+       -39.9
+      ],
+      "health": 118,
+      "weapon": "machinegun",
+      "nearest_enemy_dist": 316.6,
+      "wall_facing": false,
+      "attack_cmds": 17
+     },
+     {
+      "start_tick": 1880,
+      "seconds": 1,
+      "origin": [
+       -246.6,
+       152.0,
+       -231.9
+      ],
+      "health": 42,
+      "weapon": "railgun",
+      "nearest_enemy_dist": 202.1,
       "wall_facing": false,
       "attack_cmds": 0
+     },
+     {
+      "start_tick": 2020,
+      "seconds": 1,
+      "origin": [
+       -255.2,
+       131.8,
+       -231.9
+      ],
+      "health": 42,
+      "weapon": "railgun",
+      "nearest_enemy_dist": 272.8,
+      "wall_facing": false,
+      "attack_cmds": 20
      }
     ]
    },
    "combat": {
     "counters": {
-     "fire_cmds": 327,
-     "fire_los_cmds": 327,
-     "aim_le2": 168,
-     "aim_le5": 149,
-     "aim_gt5": 10,
-     "blocked_aim": 534,
-     "switches_completed": 5
+     "fire_cmds": 687,
+     "fire_los_cmds": 687,
+     "aim_le2": 668,
+     "aim_le5": 13,
+     "aim_gt5": 6,
+     "blocked_aim": 65,
+     "switches_completed": 27
     },
-    "completed_switches_snapshots": 6,
-    "nonspawn_ammo": 8,
+    "completed_switches_snapshots": 29,
+    "nonspawn_ammo": 122,
     "ammo_by_weapon": {
-     "machinegun": 137,
-     "rocket": 8
+     "machinegun": 129,
+     "plasma": 107,
+     "rocket": 2,
+     "shotgun": 10,
+     "railgun": 3
     },
-    "shot_intervals": 44,
-    "shooting_nothing_intervals": 17,
-    "shooting_nothing_pct_intervals": 38.6,
-    "shooting_nothing_ammo": 57,
-    "shooting_nothing_pct_ammo": 39.3,
+    "shot_intervals": 54,
+    "shooting_nothing_intervals": 1,
+    "shooting_nothing_pct_intervals": 1.9,
+    "shooting_nothing_ammo": 3,
+    "shooting_nothing_pct_ammo": 1.2,
     "aim_angle_to_nearest_enemy_deg": {
-     "n": 109,
-     "median": 48.87,
-     "p90": 108.67,
-     "max": 150.81
+     "n": 115,
+     "median": 33.18,
+     "p90": 93.21,
+     "max": 147.35
     },
-    "aim_within_10deg_pct_snapshots": 2.8,
-    "aim_within_40deg_pct_snapshots": 37.6,
+    "aim_within_10deg_pct_snapshots": 36.5,
+    "aim_within_40deg_pct_snapshots": 59.1,
     "top_shooting_nothing": [
      {
-      "tick": 240,
+      "tick": 160,
       "origin": [
-       -187.6,
-       588.8,
-       121.2
+       -184.2,
+       79.7,
+       -231.9
       ],
-      "health": 123,
+      "health": 113,
       "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 208.2,
-      "best_aim_angle": 39.7
-     },
-     {
-      "tick": 80,
-      "origin": [
-       -391.4,
-       504.6,
-       152.1
-      ],
-      "health": 142,
-      "weapon": 2,
-      "spent": 7,
-      "nearest_enemy_dist": 129.8,
-      "best_aim_angle": 81.4
-     },
-     {
-      "tick": 260,
-      "origin": [
-       -36.4,
-       651.6,
-       105.8
-      ],
-      "health": 122,
-      "weapon": 2,
-      "spent": 7,
-      "nearest_enemy_dist": 208.2,
-      "best_aim_angle": 36.3
-     },
-     {
-      "tick": 740,
-      "origin": [
-       -156.2,
-       213.7,
-       255.3
-      ],
-      "health": 123,
-      "weapon": 2,
-      "spent": 7,
-      "nearest_enemy_dist": 322.5,
-      "best_aim_angle": 59.2
-     },
-     {
-      "tick": 980,
-      "origin": [
-       -656.9,
-       363.0,
-       -39.9
-      ],
-      "health": 125,
-      "weapon": 2,
-      "spent": 6,
-      "nearest_enemy_dist": 100.1,
-      "best_aim_angle": 45.4
+      "spent": 3,
+      "nearest_enemy_dist": 278.2,
+      "best_aim_angle": 43.3
      }
     ]
    },
    "survival": {
     "health": {
-     "n": 109,
-     "median": 100,
-     "p90": 125,
-     "max": 144
+     "n": 115,
+     "median": 103,
+     "p90": 123,
+     "max": 130
     },
     "armor": {
-     "n": 109,
+     "n": 115,
      "median": 0,
-     "p90": 0,
+     "p90": 50,
      "max": 50
     },
-    "critical_health_pct_snapshots": 11.0,
-    "deaths": 6,
-    "respawns": 6,
-    "score_final": 0,
-    "dead_snapshots": 11,
+    "critical_health_pct_snapshots": 0.9,
+    "deaths": 3,
+    "respawns": 3,
+    "score_final": 19,
+    "dead_snapshots": 5,
     "snapshots": 120,
     "pickups_proxy": {
-     "health_up_intervals": 3,
-     "armor_up_intervals": 1,
-     "ammo_up_intervals": 7,
-     "weapon_gain_intervals": 4
+     "health_up_intervals": 0,
+     "armor_up_intervals": 3,
+     "ammo_up_intervals": 12,
+     "weapon_gain_intervals": 7
     }
    },
    "trajectory": [
     [
-     -715,
-     265
-    ],
-    [
-     -588,
-     497
-    ],
-    [
-     -486,
-     497
-    ],
-    [
-     -391,
-     505
-    ],
-    [
-     -319,
-     813
-    ],
-    [
-     -271,
-     647
-    ],
-    [
-     -381,
-     740
-    ],
-    [
-     -401,
-     639
-    ],
-    [
-     -401,
-     639
-    ],
-    [
-     -720,
-     369
-    ],
-    [
-     -456,
-     497
-    ],
-    [
-     -188,
-     589
-    ],
-    [
-     -36,
-     652
-    ],
-    [
-     -59,
-     512
-    ],
-    [
-     96,
-     320
-    ],
-    [
-     155,
-     7
-    ],
-    [
-     220,
-     -127
-    ],
-    [
-     431,
-     -61
-    ],
-    [
-     405,
-     242
-    ],
-    [
-     460,
-     194
-    ],
-    [
-     374,
-     310
-    ],
-    [
-     305,
-     203
-    ],
-    [
-     454,
-     9
-    ],
-    [
-     271,
-     163
-    ],
-    [
-     136,
-     406
-    ],
-    [
-     -177,
-     427
-    ],
-    [
-     -262,
-     670
-    ],
-    [
-     -307,
-     742
-    ],
-    [
-     -191,
-     825
-    ],
-    [
-     -48,
-     564
-    ],
-    [
-     -200,
-     428
-    ],
-    [
-     -167,
-     399
-    ],
-    [
-     -482,
-     399
-    ],
-    [
-     -578,
-     324
-    ],
-    [
-     89,
-     76
-    ],
-    [
-     90,
-     241
-    ],
-    [
-     -156,
-     214
-    ],
-    [
-     -288,
-     -83
-    ],
-    [
-     -50,
-     -385
-    ],
-    [
-     129,
-     -213
-    ],
-    [
-     67,
-     56
-    ],
-    [
-     -177,
-     -60
-    ],
-    [
-     -56,
-     -191
-    ],
-    [
-     -103,
-     91
-    ],
-    [
-     -167,
-     18
-    ],
-    [
-     -146,
-     -243
-    ],
-    [
-     -31,
-     -90
-    ],
-    [
-     -31,
-     -90
-    ],
-    [
-     -657,
-     363
-    ],
-    [
-     -609,
-     224
-    ],
-    [
-     -343,
-     143
-    ],
-    [
-     -22,
-     158
-    ],
-    [
-     17,
-     135
-    ],
-    [
-     606,
-     351
-    ],
-    [
-     625,
-     70
-    ],
-    [
-     496,
-     -177
-    ],
-    [
-     175,
-     -177
-    ],
-    [
-     -105,
-     -60
-    ],
-    [
-     -276,
-     241
-    ],
-    [
-     -234,
-     212
-    ],
-    [
-     -174,
-     207
-    ],
-    [
-     -7,
-     237
-    ],
-    [
-     17,
-     109
-    ],
-    [
-     81,
-     -141
-    ],
-    [
-     -58,
-     -314
-    ],
-    [
-     -305,
-     -199
-    ],
-    [
-     -354,
-     -20
-    ],
-    [
-     -393,
-     -58
-    ],
-    [
-     -361,
-     -27
-    ],
-    [
-     -282,
-     11
-    ],
-    [
-     -350,
-     164
-    ],
-    [
-     -624,
-     245
-    ],
-    [
-     -567,
-     459
-    ],
-    [
-     -507,
-     411
-    ],
-    [
-     -542,
-     258
-    ],
-    [
-     -554,
-     230
-    ],
-    [
-     -324,
-     659
-    ],
-    [
-     -255,
-     399
-    ],
-    [
-     25,
-     399
-    ],
-    [
-     214,
-     427
-    ],
-    [
-     -60,
-     516
-    ],
-    [
-     -191,
-     736
-    ],
-    [
-     -300,
-     757
-    ],
-    [
-     -217,
-     569
-    ],
-    [
-     -87,
-     720
-    ],
-    [
-     -191,
-     733
-    ],
-    [
-     -300,
-     756
-    ],
-    [
-     -222,
-     551
-    ],
-    [
-     -186,
-     673
-    ],
-    [
-     -313,
-     544
-    ],
-    [
-     -544,
-     481
-    ],
-    [
-     -612,
-     226
+     -627,
+     384
     ],
     [
      -327,
-     143
+     416
     ],
     [
-     -384,
-     -62
+     -9,
+     404
     ],
     [
-     -191,
-     -67
+     59,
+     171
     ],
     [
-     -82,
-     236
+     -64,
+     62
     ],
     [
-     -277,
-     180
+     -179,
+     67
     ],
     [
-     -190,
-     183
+     -251,
+     119
     ],
     [
-     -263,
-     117
+     -184,
+     80
     ],
     [
-     -220,
-     118
+     -105,
+     97
     ],
     [
-     -181,
-     214
+     -18,
+     -153
     ],
     [
-     -245,
-     103
+     52,
+     78
     ],
     [
-     -291,
-     174
+     -103,
+     88
     ],
     [
-     -305,
-     174
+     -45,
+     -63
     ],
     [
-     -87,
-     81
-    ],
-    [
-     -294,
-     188
-    ],
-    [
-     -305,
-     175
+     -155,
+     -151
     ],
     [
      -273,
-     154
+     108
     ],
     [
-     -299,
-     155
+     -305,
+     172
     ],
     [
-     43,
-     264
+     -274,
+     208
     ],
     [
-     -197,
-     47
+     -26,
+     173
     ],
     [
-     -358,
-     -45
+     119,
+     -82
     ],
     [
-     -324,
+     -110,
+     -11
+    ],
+    [
+     85,
+     -154
+    ],
+    [
+     -177,
+     -215
+    ],
+    [
+     -144,
+     60
+    ],
+    [
+     -54,
+     -43
+    ],
+    [
+     32,
+     -209
+    ],
+    [
+     32,
+     -209
+    ],
+    [
+     -616,
+     396
+    ],
+    [
+     -483,
+     450
+    ],
+    [
+     -175,
+     427
+    ],
+    [
+     54,
+     295
+    ],
+    [
+     81,
+     -16
+    ],
+    [
+     353,
      -125
     ],
     [
-     -72,
-     -214
+     519,
+     128
     ],
     [
-     84,
-     -208
+     420,
+     335
     ],
     [
-     84,
-     -208
+     160,
+     406
     ],
     [
-     47,
-     153
+     -144,
+     454
     ],
     [
-     301,
-     241
+     -458,
+     428
     ],
     [
-     625,
-     303
+     -539,
+     193
     ],
     [
-     625,
-     369
+     -442,
+     185
+    ],
+    [
+     -268,
+     194
+    ],
+    [
+     -10,
+     240
+    ],
+    [
+     -69,
+     155
+    ],
+    [
+     -253,
+     139
+    ],
+    [
+     -260,
+     137
+    ],
+    [
+     -265,
+     143
+    ],
+    [
+     -161,
+     205
+    ],
+    [
+     -271,
+     134
+    ],
+    [
+     -258,
+     122
+    ],
+    [
+     -260,
+     148
+    ],
+    [
+     -246,
+     132
+    ],
+    [
+     -162,
+     188
+    ],
+    [
+     -264,
+     142
+    ],
+    [
+     -116,
+     152
+    ],
+    [
+     -287,
+     160
+    ],
+    [
+     -241,
+     185
+    ],
+    [
+     200,
+     -28
+    ],
+    [
+     399,
+     -51
+    ],
+    [
+     341,
+     242
+    ],
+    [
+     103,
+     420
+    ],
+    [
+     -158,
+     585
+    ],
+    [
+     -214,
+     728
+    ],
+    [
+     -191,
+     857
+    ],
+    [
+     -189,
+     605
+    ],
+    [
+     -185,
+     634
+    ],
+    [
+     -395,
+     667
+    ],
+    [
+     -292,
+     628
+    ],
+    [
+     -195,
+     812
+    ],
+    [
+     -187,
+     680
+    ],
+    [
+     -198,
+     829
+    ],
+    [
+     -203,
+     1033
+    ],
+    [
+     -289,
+     805
+    ],
+    [
+     -143,
+     567
+    ],
+    [
+     142,
+     419
+    ],
+    [
+     316,
+     192
+    ],
+    [
+     166,
+     58
+    ],
+    [
+     29,
+     193
+    ],
+    [
+     -260,
+     49
+    ],
+    [
+     -188,
+     -199
+    ],
+    [
+     -92,
+     -320
+    ],
+    [
+     -129,
+     -262
+    ],
+    [
+     -99,
+     -136
+    ],
+    [
+     -54,
+     -324
+    ],
+    [
+     -131,
+     -221
+    ],
+    [
+     -106,
+     -344
+    ],
+    [
+     -51,
+     -330
+    ],
+    [
+     -119,
+     -129
+    ],
+    [
+     -70,
+     -119
+    ],
+    [
+     -225,
+     111
+    ],
+    [
+     -181,
+     46
+    ],
+    [
+     -242,
+     131
+    ],
+    [
+     -138,
+     172
+    ],
+    [
+     -259,
+     144
+    ],
+    [
+     -234,
+     88
+    ],
+    [
+     -247,
+     152
+    ],
+    [
+     -258,
+     125
+    ],
+    [
+     -207,
+     170
+    ],
+    [
+     -250,
+     131
+    ],
+    [
+     -109,
+     137
+    ],
+    [
+     -255,
+     139
+    ],
+    [
+     -252,
+     215
+    ],
+    [
+     -255,
+     132
+    ],
+    [
+     -277,
+     108
+    ],
+    [
+     -321,
+     132
+    ],
+    [
+     588,
+     341
+    ],
+    [
+     524,
+     86
+    ],
+    [
+     437,
+     10
+    ],
+    [
+     348,
+     194
+    ],
+    [
+     279,
+     112
+    ],
+    [
+     299,
+     231
+    ],
+    [
+     101,
+     422
+    ],
+    [
+     -160,
+     567
+    ],
+    [
+     -222,
+     833
+    ],
+    [
+     -191,
+     749
+    ],
+    [
+     -170,
+     673
+    ],
+    [
+     -314,
+     807
+    ],
+    [
+     -191,
+     775
+    ],
+    [
+     -205,
+     499
+    ],
+    [
+     -512,
+     425
+    ],
+    [
+     -511,
+     236
+    ],
+    [
+     -392,
+     213
     ]
    ],
    "map": "aggressor",
-   "seed": 1337,
+   "seed": 4242,
    "fault": "none",
-   "ledger_sha256": "3905f2037fc9cb69542bd8f87a32525f467808bae07ac6a262ecc5fc14f96b5f"
+   "ledger_sha256": "9d794bfb638e016133390b0103d261ea2a106e621a1d65fdb889cf1df9d510c9"
   },
   {
    "base": {
     "cmds": 2394,
-    "moving_cmds": 2106,
-    "attack_cmds": 646,
+    "moving_cmds": 2250,
+    "attack_cmds": 711,
     "buttons": [
      0,
      1
     ],
-    "forward_values": 238,
-    "right_values": 249,
+    "forward_values": 252,
+    "right_values": 252,
     "up_values": [
      0,
      127
     ],
     "yaw_buckets": 16,
-    "pitch_buckets": 5,
-    "distance": 15327,
-    "cells": 34,
-    "ammo_spent": 180,
-    "shots_in_view_intervals": 27,
-    "weapon_switches": 2,
-    "completed_switches": 0,
+    "pitch_buckets": 6,
+    "distance": 17741,
+    "cells": 26,
+    "ammo_spent": 284,
+    "shots_in_view_intervals": 48,
+    "weapon_switches": 17,
+    "completed_switches": 17,
     "ammo_by_weapon": {
-     "2": 180
+     "2": 116,
+     "6": 71,
+     "7": 4,
+     "8": 93
     },
-    "nonspawn_ammo": 0,
+    "nonspawn_ammo": 168,
     "weapons_carried": [
      2,
-     6
+     6,
+     7,
+     8
     ],
-    "weapon0_cmds": 280,
+    "weapon0_cmds": 140,
     "packetless_ticks": 0,
-    "sceneless_ticks": 9,
+    "sceneless_ticks": 5,
     "ticks": 2400
    },
    "nav": {
@@ -767,745 +1476,713 @@
      "checksum": 1
     },
     "last": {
-     "areas_visited": 88,
+     "areas_visited": 75,
      "areas_total": 894,
-     "travel_mask": 1028,
-     "arrivals": 0,
+     "travel_mask": 132,
+     "arrivals": 2,
      "nav_state": 1
     }
    },
    "movement": {
     "speed_ups": {
-     "n": 104,
-     "median": 243.69,
-     "p90": 327.47,
-     "max": 422.83
+     "n": 112,
+     "median": 297.31,
+     "p90": 321.05,
+     "max": 434.91
     },
-    "slow_alive_snapshots_pct": 21.2,
-    "stuck_episodes": 15,
-    "stuck_seconds": 15,
-    "stuck_pct_alive_intervals": 14.6,
-    "longest_stuck_s": 1,
-    "wall_facing_episodes": 5,
-    "wall_facing_seconds": 5,
-    "jump_cmds": 28,
+    "slow_alive_snapshots_pct": 4.5,
+    "stuck_episodes": 10,
+    "stuck_seconds": 17,
+    "stuck_pct_alive_intervals": 15.3,
+    "longest_stuck_s": 3,
+    "wall_facing_episodes": 0,
+    "wall_facing_seconds": 0,
+    "jump_cmds": 52,
     "top_stuck": [
      {
-      "start_tick": 300,
-      "seconds": 1,
+      "start_tick": 120,
+      "seconds": 3,
       "origin": [
-       312.5,
-       -79.1,
-       152.1
+       -248.3,
+       119.1,
+       -39.9
       ],
-      "health": 120,
+      "health": 108,
       "weapon": "machinegun",
-      "nearest_enemy_dist": 296.7,
-      "wall_facing": true,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 360,
-      "seconds": 1,
-      "origin": [
-       304.9,
-       -79.1,
-       152.1
-      ],
-      "health": 117,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 402.3,
-      "wall_facing": true,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 420,
-      "seconds": 1,
-      "origin": [
-       303.9,
-       -79.1,
-       152.1
-      ],
-      "health": 114,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 127.6,
+      "nearest_enemy_dist": 365.8,
       "wall_facing": false,
-      "attack_cmds": 11
+      "attack_cmds": 4
+     },
+     {
+      "start_tick": 320,
+      "seconds": 3,
+      "origin": [
+       -260.1,
+       153.3,
+       -231.9
+      ],
+      "health": 30,
+      "weapon": "plasma",
+      "nearest_enemy_dist": 291.1,
+      "wall_facing": false,
+      "attack_cmds": 5
      },
      {
       "start_tick": 500,
-      "seconds": 1,
+      "seconds": 3,
       "origin": [
-       356.2,
-       -79.1,
-       152.1
+       -261.8,
+       123.1,
+       -231.6
       ],
-      "health": 63,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 221.0,
-      "wall_facing": false,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 960,
-      "seconds": 1,
-      "origin": [
-       -507.5,
-       496.9,
-       -39.9
-      ],
-      "health": 23,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 210.9,
+      "health": 24,
+      "weapon": "plasma",
+      "nearest_enemy_dist": 360.1,
       "wall_facing": false,
       "attack_cmds": 2
+     },
+     {
+      "start_tick": 1400,
+      "seconds": 2,
+      "origin": [
+       -258.7,
+       117.3,
+       -231.8
+      ],
+      "health": 97,
+      "weapon": "lightning",
+      "nearest_enemy_dist": 409.2,
+      "wall_facing": false,
+      "attack_cmds": 5
+     },
+     {
+      "start_tick": 400,
+      "seconds": 1,
+      "origin": [
+       -279.3,
+       94.9,
+       -231.9
+      ],
+      "health": 30,
+      "weapon": "plasma",
+      "nearest_enemy_dist": 193.7,
+      "wall_facing": false,
+      "attack_cmds": 17
      }
     ]
    },
    "combat": {
     "counters": {
-     "fire_cmds": 358,
-     "fire_los_cmds": 358,
-     "aim_le2": 226,
-     "aim_le5": 132,
+     "fire_cmds": 571,
+     "fire_los_cmds": 571,
+     "aim_le2": 557,
+     "aim_le5": 14,
      "aim_gt5": 0,
-     "blocked_aim": 510,
-     "switches_completed": 1
+     "blocked_aim": 71,
+     "switches_completed": 13
     },
-    "completed_switches_snapshots": 0,
-    "nonspawn_ammo": 0,
+    "completed_switches_snapshots": 17,
+    "nonspawn_ammo": 168,
     "ammo_by_weapon": {
-     "machinegun": 180
+     "machinegun": 116,
+     "plasma": 93,
+     "railgun": 4,
+     "lightning": 71
     },
-    "shot_intervals": 48,
-    "shooting_nothing_intervals": 21,
-    "shooting_nothing_pct_intervals": 43.8,
-    "shooting_nothing_ammo": 91,
-    "shooting_nothing_pct_ammo": 50.6,
+    "shot_intervals": 50,
+    "shooting_nothing_intervals": 2,
+    "shooting_nothing_pct_intervals": 4.0,
+    "shooting_nothing_ammo": 2,
+    "shooting_nothing_pct_ammo": 0.7,
     "aim_angle_to_nearest_enemy_deg": {
-     "n": 104,
-     "median": 53.48,
-     "p90": 128.31,
-     "max": 153.12
+     "n": 112,
+     "median": 31.69,
+     "p90": 120.2,
+     "max": 164.04
     },
-    "aim_within_10deg_pct_snapshots": 7.7,
-    "aim_within_40deg_pct_snapshots": 41.3,
+    "aim_within_10deg_pct_snapshots": 35.7,
+    "aim_within_40deg_pct_snapshots": 55.4,
     "top_shooting_nothing": [
-     {
-      "tick": 920,
-      "origin": [
-       -595.4,
-       430.5,
-       -39.9
-      ],
-      "health": 124,
-      "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 265.8,
-      "best_aim_angle": 61.4
-     },
-     {
-      "tick": 2280,
-      "origin": [
-       -656.9,
-       283.8,
-       -39.9
-      ],
-      "health": 118,
-      "weapon": 2,
-      "spent": 8,
-      "nearest_enemy_dist": 178.7,
-      "best_aim_angle": 134.3
-     },
-     {
-      "tick": 2320,
-      "origin": [
-       -656.9,
-       363.5,
-       -39.9
-      ],
-      "health": 27,
-      "weapon": 2,
-      "spent": 8,
-      "nearest_enemy_dist": 290.6,
-      "best_aim_angle": 19.9
-     },
      {
       "tick": 740,
       "origin": [
-       167.6,
-       496.9,
-       -39.9
-      ],
-      "health": 122,
-      "weapon": 2,
-      "spent": 7,
-      "nearest_enemy_dist": 204.8,
-      "best_aim_angle": 47.7
-     },
-     {
-      "tick": 1620,
-      "origin": [
-       591.6,
-       -82.2,
+       -620.0,
+       332.1,
        152.1
       ],
-      "health": 121,
-      "weapon": 2,
-      "spent": 7,
-      "nearest_enemy_dist": 522.1,
-      "best_aim_angle": 110.1
+      "health": 122,
+      "weapon": 7,
+      "spent": 1,
+      "nearest_enemy_dist": 298.7,
+      "best_aim_angle": 57.4
+     },
+     {
+      "tick": 2220,
+      "origin": [
+       -191.2,
+       838.5,
+       -39.9
+      ],
+      "health": 43,
+      "weapon": 8,
+      "spent": 1,
+      "nearest_enemy_dist": 595.9,
+      "best_aim_angle": 42.1
      }
     ]
    },
    "survival": {
     "health": {
-     "n": 104,
-     "median": 117,
-     "p90": 134,
-     "max": 144
+     "n": 112,
+     "median": 106,
+     "p90": 124,
+     "max": 126
     },
     "armor": {
-     "n": 104,
+     "n": 112,
      "median": 0,
-     "p90": 6,
-     "max": 14
+     "p90": 50,
+     "max": 50
     },
-    "critical_health_pct_snapshots": 4.8,
-    "deaths": 8,
-    "respawns": 8,
-    "score_final": 1,
-    "dead_snapshots": 16,
+    "critical_health_pct_snapshots": 9.8,
+    "deaths": 4,
+    "respawns": 4,
+    "score_final": 19,
+    "dead_snapshots": 8,
     "snapshots": 120,
     "pickups_proxy": {
      "health_up_intervals": 1,
-     "armor_up_intervals": 3,
-     "ammo_up_intervals": 3,
-     "weapon_gain_intervals": 3
+     "armor_up_intervals": 1,
+     "ammo_up_intervals": 13,
+     "weapon_gain_intervals": 10
     }
    },
    "trajectory": [
     [
-     -715,
-     265
-    ],
-    [
-     -588,
-     497
-    ],
-    [
-     -487,
-     497
-    ],
-    [
-     -391,
-     505
-    ],
-    [
-     -323,
-     844
-    ],
-    [
-     -162,
-     1041
-    ],
-    [
-     -31,
-     944
-    ],
-    [
-     -31,
-     741
-    ],
-    [
-     -33,
-     559
-    ],
-    [
-     -19,
-     491
-    ],
-    [
-     148,
-     370
-    ],
-    [
-     145,
-     218
-    ],
-    [
-     145,
-     158
-    ],
-    [
-     235,
-     -41
-    ],
-    [
-     313,
-     -79
-    ],
-    [
-     313,
-     -79
-    ],
-    [
-     334,
-     -119
-    ],
-    [
-     305,
-     -79
-    ],
-    [
-     305,
-     -79
-    ],
-    [
-     328,
-     -117
-    ],
-    [
-     304,
-     -79
-    ],
-    [
-     308,
-     -79
-    ],
-    [
-     305,
-     -165
-    ],
-    [
-     229,
-     -35
-    ],
-    [
-     356,
-     -79
-    ],
-    [
-     364,
-     -114
-    ],
-    [
-     270,
-     -177
-    ],
-    [
-     187,
-     -147
-    ],
-    [
-     176,
-     -8
-    ],
-    [
-     176,
-     -8
-    ],
-    [
-     -115,
-     -279
-    ],
-    [
-     -30,
-     -242
-    ],
-    [
-     3,
-     -244
-    ],
-    [
-     -587,
-     439
-    ],
-    [
-     -301,
-     542
-    ],
-    [
-     -31,
-     576
-    ],
-    [
-     168,
-     497
-    ],
-    [
-     361,
-     291
-    ],
-    [
-     271,
-     198
-    ],
-    [
-     427,
-     87
-    ],
-    [
-     160,
-     76
-    ],
-    [
-     -89,
-     168
-    ],
-    [
-     -153,
-     -78
-    ],
-    [
-     -129,
-     -193
-    ],
-    [
-     -495,
-     348
-    ],
-    [
-     -595,
-     430
-    ],
-    [
-     -414,
-     497
-    ],
-    [
-     -508,
-     497
-    ],
-    [
-     -471,
-     497
-    ],
-    [
-     -457,
-     399
-    ],
-    [
-     -460,
-     399
-    ],
-    [
-     -601,
-     375
-    ],
-    [
-     -589,
-     304
-    ],
-    [
-     -430,
-     457
-    ],
-    [
-     -130,
-     454
-    ],
-    [
-     -171,
-     547
-    ],
-    [
-     -221,
-     736
-    ],
-    [
-     -191,
-     716
-    ],
-    [
-     -48,
-     447
-    ],
-    [
-     -58,
-     470
-    ],
-    [
-     -211,
-     720
-    ],
-    [
-     -191,
-     743
-    ],
-    [
-     -69,
-     464
-    ],
-    [
-     -28,
-     466
-    ],
-    [
-     -93,
-     661
-    ],
-    [
      -210,
-     848
+     -141
     ],
     [
-     -78,
-     1026
+     -193,
+     153
     ],
     [
-     -129,
-     735
+     -331,
+     203
     ],
     [
-     -191,
-     488
+     -389,
+     163
     ],
     [
-     -462,
-     402
+     -190,
+     74
     ],
     [
-     -558,
-     235
+     -248,
+     119
     ],
     [
-     -273,
-     166
+     -252,
+     119
     ],
     [
-     -93,
-     239
+     -239,
+     125
     ],
     [
-     62,
-     195
+     -216,
+     118
     ],
     [
-     -146,
-     168
+     -257,
+     124
     ],
     [
-     -203,
-     159
+     -219,
+     -25
     ],
     [
-     625,
-     369
+     -184,
+     201
     ],
     [
-     625,
-     246
+     -228,
+     151
     ],
     [
-     625,
-     89
+     -157,
+     240
     ],
     [
-     617,
-     -56
+     -52,
+     178
     ],
     [
-     592,
-     -82
+     -260,
+     153
     ],
     [
-     625,
-     128
+     -227,
+     149
     ],
     [
-     619,
-     369
+     -248,
+     160
     ],
     [
-     528,
-     368
+     -246,
+     126
     ],
     [
-     303,
-     369
+     -279,
+     95
     ],
     [
-     57,
+     -263,
+     123
+    ],
+    [
+     -172,
+     18
+    ],
+    [
+     -255,
+     130
+    ],
+    [
+     -173,
+     199
+    ],
+    [
+     -262,
+     123
+    ],
+    [
+     -246,
+     107
+    ],
+    [
+     -243,
+     130
+    ],
+    [
+     -257,
+     129
+    ],
+    [
+     -156,
+     175
+    ],
+    [
+     -262,
+     154
+    ],
+    [
+     -251,
+     133
+    ],
+    [
+     -302,
+     77
+    ],
+    [
+     -305,
+     98
+    ],
+    [
+     97,
+     196
+    ],
+    [
+     -109,
+     103
+    ],
+    [
+     -352,
+     205
+    ],
+    [
+     -620,
+     332
+    ],
+    [
+     -372,
+     413
+    ],
+    [
+     -54,
      407
     ],
     [
-     -274,
-     399
+     72,
+     233
     ],
     [
-     -68,
-     488
+     115,
+     -54
     ],
     [
-     -31,
-     700
+     335,
+     -92
     ],
     [
-     -31,
-     700
+     398,
+     124
     ],
     [
-     -41,
-     617
+     233,
+     384
     ],
     [
-     -41,
-     617
+     -67,
+     485
     ],
     [
-     101,
-     -39
+     -204,
+     734
     ],
     [
-     110,
-     -48
+     -192,
+     721
     ],
     [
-     384,
-     84
+     -196,
+     860
     ],
     [
-     300,
-     227
+     -173,
+     576
     ],
     [
-     326,
-     369
+     26,
+     404
     ],
     [
-     89,
-     497
+     29,
+     403
     ],
     [
-     -72,
-     656
+     109,
+     412
+    ],
+    [
+     -145,
+     570
+    ],
+    [
+     -197,
+     853
+    ],
+    [
+     -179,
+     588
+    ],
+    [
+     -167,
+     653
+    ],
+    [
+     -96,
+     579
+    ],
+    [
+     -53,
+     714
+    ],
+    [
+     -86,
+     565
+    ],
+    [
+     -384,
+     453
+    ],
+    [
+     -518,
+     254
+    ],
+    [
+     -205,
+     141
+    ],
+    [
+     69,
+     -81
+    ],
+    [
+     52,
+     -17
+    ],
+    [
+     -106,
+     53
+    ],
+    [
+     -150,
+     -251
+    ],
+    [
+     -90,
+     -317
+    ],
+    [
+     -56,
+     -282
+    ],
+    [
+     -177,
+     -45
+    ],
+    [
+     -259,
+     117
+    ],
+    [
+     -260,
+     154
+    ],
+    [
+     -257,
+     128
+    ],
+    [
+     -257,
+     140
+    ],
+    [
+     -257,
+     140
+    ],
+    [
+     -19,
+     202
+    ],
+    [
+     -203,
+     108
+    ],
+    [
+     -248,
+     -93
+    ],
+    [
+     28,
+     -127
+    ],
+    [
+     12,
+     53
+    ],
+    [
+     -266,
+     129
+    ],
+    [
+     -247,
+     140
+    ],
+    [
+     -19,
+     150
+    ],
+    [
+     -156,
+     -263
+    ],
+    [
+     -177,
+     -149
+    ],
+    [
+     -177,
+     -149
+    ],
+    [
+     -489,
+     407
+    ],
+    [
+     -209,
+     496
+    ],
+    [
+     -215,
+     746
     ],
     [
      -191,
-     792
+     705
     ],
     [
-     -347,
-     736
+     -58,
+     432
     ],
     [
-     -320,
-     435
+     -119,
+     547
     ],
     [
-     -44,
-     399
+     -209,
+     830
     ],
     [
-     16,
-     483
+     -208,
+     697
     ],
     [
-     182,
-     388
+     -192,
+     765
     ],
     [
-     182,
-     388
+     -104,
+     475
     ],
     [
-     -657,
-     366
+     -109,
+     554
     ],
     [
-     -657,
-     369
+     -213,
+     780
     ],
     [
-     -546,
-     221
+     -206,
+     696
     ],
     [
-     -590,
-     204
+     -193,
+     772
     ],
     [
-     -657,
-     273
+     -203,
+     502
     ],
     [
-     -631,
-     245
+     -510,
+     425
     ],
     [
-     -532,
-     146
+     -512,
+     238
     ],
     [
-     -657,
-     284
+     -435,
+     172
     ],
     [
-     -657,
-     271
+     -333,
+     222
     ],
     [
-     -657,
-     363
+     -543,
+     365
     ],
     [
-     -649,
-     347
+     -256,
+     449
     ],
     [
-     -590,
-     436
+     61,
+     433
     ],
     [
-     -609,
-     348
+     173,
+     387
     ],
     [
-     -319,
-     405
+     -104,
+     523
+    ],
+    [
+     -212,
+     800
+    ],
+    [
+     -191,
+     838
+    ],
+    [
+     -191,
+     802
+    ],
+    [
+     -191,
+     757
+    ],
+    [
+     -168,
+     1028
+    ],
+    [
+     -168,
+     1028
+    ],
+    [
+     -466,
+     428
+    ],
+    [
+     -159,
+     514
+    ],
+    [
+     -212,
+     797
+    ],
+    [
+     -167,
+     687
+    ],
+    [
+     -113,
+     680
     ]
    ],
    "map": "aggressor",
-   "seed": 4242,
+   "seed": 7,
    "fault": "none",
-   "ledger_sha256": "4d04321112ecce82fac367d95096a2f1965518e7c2ec52ec47d21dca5c871a7c"
+   "ledger_sha256": "7a407a844f1b88d24d51604e93a538145c325d5b85d983c94e4b0544b496fd20"
   },
   {
    "base": {
     "cmds": 2394,
-    "moving_cmds": 1962,
-    "attack_cmds": 874,
+    "moving_cmds": 2142,
+    "attack_cmds": 911,
     "buttons": [
      0,
      1
     ],
-    "forward_values": 243,
-    "right_values": 253,
+    "forward_values": 240,
+    "right_values": 252,
     "up_values": [
      0,
      127
     ],
     "yaw_buckets": 16,
     "pitch_buckets": 7,
-    "distance": 14667,
-    "cells": 33,
-    "ammo_spent": 196,
-    "shots_in_view_intervals": 31,
-    "weapon_switches": 4,
-    "completed_switches": 4,
+    "distance": 18355,
+    "cells": 39,
+    "ammo_spent": 235,
+    "shots_in_view_intervals": 52,
+    "weapon_switches": 21,
+    "completed_switches": 19,
     "ammo_by_weapon": {
-     "2": 190,
-     "5": 5,
-     "7": 1
+     "2": 174,
+     "3": 5,
+     "5": 11,
+     "6": 40,
+     "7": 5
     },
-    "nonspawn_ammo": 6,
+    "nonspawn_ammo": 61,
     "weapons_carried": [
      2,
+     3,
      5,
+     6,
      7
     ],
-    "weapon0_cmds": 420,
+    "weapon0_cmds": 245,
     "packetless_ticks": 0,
     "sceneless_ticks": 5,
     "ticks": 2400
@@ -1519,2238 +2196,710 @@
      "checksum": 1
     },
     "last": {
-     "areas_visited": 116,
+     "areas_visited": 122,
      "areas_total": 894,
      "travel_mask": 132,
-     "arrivals": 1,
+     "arrivals": 3,
      "nav_state": 1
     }
    },
    "movement": {
     "speed_ups": {
-     "n": 99,
-     "median": 243.97,
-     "p90": 328.26,
-     "max": 561.31
+     "n": 107,
+     "median": 292.28,
+     "p90": 318.82,
+     "max": 423.46
     },
-    "slow_alive_snapshots_pct": 19.2,
-    "stuck_episodes": 10,
-    "stuck_seconds": 12,
-    "stuck_pct_alive_intervals": 12.2,
-    "longest_stuck_s": 2,
-    "wall_facing_episodes": 2,
-    "wall_facing_seconds": 2,
-    "jump_cmds": 60,
+    "slow_alive_snapshots_pct": 0.9,
+    "stuck_episodes": 8,
+    "stuck_seconds": 13,
+    "stuck_pct_alive_intervals": 12.3,
+    "longest_stuck_s": 4,
+    "wall_facing_episodes": 0,
+    "wall_facing_seconds": 0,
+    "jump_cmds": 62,
     "top_stuck": [
      {
-      "start_tick": 40,
-      "seconds": 2,
+      "start_tick": 1040,
+      "seconds": 4,
       "origin": [
-       -429.2,
-       -15.1,
-       -39.9
+       -272.4,
+       160.4,
+       -231.9
       ],
-      "health": 124,
+      "health": 55,
       "weapon": "rocket",
-      "nearest_enemy_dist": 201.9,
+      "nearest_enemy_dist": 161.1,
       "wall_facing": false,
-      "attack_cmds": 17
+      "attack_cmds": 56
      },
      {
-      "start_tick": 1900,
+      "start_tick": 1640,
       "seconds": 2,
       "origin": [
-       89.9,
-       -384.9,
-       -135.9
+       155.4,
+       2.8,
+       328.1
       ],
-      "health": 123,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 616.1,
+      "health": 44,
+      "weapon": "shotgun",
+      "nearest_enemy_dist": 180.7,
       "wall_facing": false,
-      "attack_cmds": 36
+      "attack_cmds": 0
      },
      {
-      "start_tick": 300,
+      "start_tick": 2000,
+      "seconds": 2,
+      "origin": [
+       -255.7,
+       158.2,
+       -231.9
+      ],
+      "health": 87,
+      "weapon": "machinegun",
+      "nearest_enemy_dist": 378.2,
+      "wall_facing": false,
+      "attack_cmds": 0
+     },
+     {
+      "start_tick": 400,
       "seconds": 1,
       "origin": [
-       -304.0,
-       143.1,
-       152.1
+       -286.6,
+       174.9,
+       -231.9
+      ],
+      "health": 97,
+      "weapon": "rocket",
+      "nearest_enemy_dist": 59.0,
+      "wall_facing": false,
+      "attack_cmds": 0
+     },
+     {
+      "start_tick": 600,
+      "seconds": 1,
+      "origin": [
+       303.6,
+       -13.8,
+       -39.9
       ],
       "health": 121,
       "weapon": "machinegun",
-      "nearest_enemy_dist": 180.0,
+      "nearest_enemy_dist": 216.4,
       "wall_facing": false,
-      "attack_cmds": 8
-     },
-     {
-      "start_tick": 1000,
-      "seconds": 1,
-      "origin": [
-       -25.6,
-       240.9,
-       -207.8
-      ],
-      "health": 122,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 280.1,
-      "wall_facing": false,
-      "attack_cmds": 12
-     },
-     {
-      "start_tick": 1160,
-      "seconds": 1,
-      "origin": [
-       601.6,
-       -72.2,
-       152.1
-      ],
-      "health": 122,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 97.9,
-      "wall_facing": true,
-      "attack_cmds": 19
+      "attack_cmds": 11
      }
     ]
    },
    "combat": {
     "counters": {
-     "fire_cmds": 446,
-     "fire_los_cmds": 446,
-     "aim_le2": 274,
-     "aim_le5": 168,
-     "aim_gt5": 4,
-     "blocked_aim": 719,
-     "switches_completed": 3
+     "fire_cmds": 659,
+     "fire_los_cmds": 659,
+     "aim_le2": 646,
+     "aim_le5": 11,
+     "aim_gt5": 2,
+     "blocked_aim": 62,
+     "switches_completed": 16
     },
-    "completed_switches_snapshots": 4,
-    "nonspawn_ammo": 6,
+    "completed_switches_snapshots": 19,
+    "nonspawn_ammo": 61,
     "ammo_by_weapon": {
-     "rocket": 5,
-     "machinegun": 190,
-     "railgun": 1
+     "machinegun": 174,
+     "lightning": 40,
+     "shotgun": 5,
+     "rocket": 11,
+     "railgun": 5
     },
-    "shot_intervals": 52,
-    "shooting_nothing_intervals": 21,
-    "shooting_nothing_pct_intervals": 40.4,
-    "shooting_nothing_ammo": 105,
-    "shooting_nothing_pct_ammo": 53.6,
+    "shot_intervals": 54,
+    "shooting_nothing_intervals": 2,
+    "shooting_nothing_pct_intervals": 3.7,
+    "shooting_nothing_ammo": 14,
+    "shooting_nothing_pct_ammo": 6.0,
     "aim_angle_to_nearest_enemy_deg": {
-     "n": 99,
-     "median": 58.41,
-     "p90": 121.41,
-     "max": 156.1
+     "n": 107,
+     "median": 29.89,
+     "p90": 95.91,
+     "max": 144.08
     },
-    "aim_within_10deg_pct_snapshots": 4.0,
-    "aim_within_40deg_pct_snapshots": 37.4,
+    "aim_within_10deg_pct_snapshots": 34.6,
+    "aim_within_40deg_pct_snapshots": 55.1,
     "top_shooting_nothing": [
      {
       "tick": 1160,
       "origin": [
-       601.6,
-       -72.2,
-       152.1
+       -267.8,
+       143.4,
+       -231.9
       ],
-      "health": 122,
+      "health": 55,
       "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 97.9,
-      "best_aim_angle": 147.5
+      "spent": 8,
+      "nearest_enemy_dist": 193.7,
+      "best_aim_angle": 51.0
      },
      {
-      "tick": 1920,
+      "tick": 800,
       "origin": [
-       128.9,
-       -384.9,
-       -135.9
+       -270.4,
+       132.2,
+       184.1
       ],
-      "health": 122,
+      "health": 124,
       "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 461.0,
-      "best_aim_angle": 80.3
-     },
-     {
-      "tick": 1940,
-      "origin": [
-       101.1,
-       -384.9,
-       -135.9
-      ],
-      "health": 54,
-      "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 405.1,
-      "best_aim_angle": 80.3
-     },
-     {
-      "tick": 560,
-      "origin": [
-       -258.6,
-       1020.1,
-       -39.9
-      ],
-      "health": 34,
-      "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 332.9,
-      "best_aim_angle": 81.6
-     },
-     {
-      "tick": 1260,
-      "origin": [
-       -556.0,
-       469.8,
-       -39.9
-      ],
-      "health": 118,
-      "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 292.6,
-      "best_aim_angle": 99.7
+      "spent": 6,
+      "nearest_enemy_dist": 283.7,
+      "best_aim_angle": 69.9
      }
     ]
    },
    "survival": {
     "health": {
-     "n": 99,
-     "median": 87,
-     "p90": 125,
+     "n": 107,
+     "median": 100,
+     "p90": 124,
      "max": 125
     },
     "armor": {
-     "n": 99,
+     "n": 107,
      "median": 0,
-     "p90": 0,
-     "max": 0
+     "p90": 50,
+     "max": 93
     },
-    "critical_health_pct_snapshots": 24.2,
-    "deaths": 12,
-    "respawns": 12,
-    "score_final": 0,
-    "dead_snapshots": 21,
+    "critical_health_pct_snapshots": 0.9,
+    "deaths": 7,
+    "respawns": 7,
+    "score_final": 19,
+    "dead_snapshots": 13,
     "snapshots": 120,
     "pickups_proxy": {
      "health_up_intervals": 0,
-     "armor_up_intervals": 0,
-     "ammo_up_intervals": 2,
-     "weapon_gain_intervals": 2
+     "armor_up_intervals": 3,
+     "ammo_up_intervals": 9,
+     "weapon_gain_intervals": 6
     }
    },
    "trajectory": [
     [
-     -305,
-     -243
+     -589,
+     368
     ],
     [
-     -429,
-     -15
+     -306,
+     423
     ],
     [
-     -433,
-     -31
+     12,
+     404
     ],
     [
-     -433,
-     -15
+     55,
+     138
     ],
     [
-     -360,
-     -15
+     128,
+     38
     ],
     [
-     -126,
-     150
+     172,
+     -121
     ],
     [
-     14,
-     50
+     467,
+     -36
     ],
     [
-     -138,
-     -223
-    ],
-    [
-     -107,
-     -308
-    ],
-    [
-     -52,
-     -308
-    ],
-    [
-     125,
-     116
-    ],
-    [
-     -78,
-     241
-    ],
-    [
-     -407,
-     221
-    ],
-    [
-     -468,
-     143
-    ],
-    [
-     -304,
-     143
-    ],
-    [
-     -317,
-     143
-    ],
-    [
-     -115,
-     78
-    ],
-    [
-     10,
-     13
-    ],
-    [
-     74,
-     245
-    ],
-    [
-     98,
-     279
-    ],
-    [
-     143,
-     378
-    ],
-    [
-     68,
-     549
-    ],
-    [
-     107,
-     503
-    ],
-    [
-     45,
-     527
-    ],
-    [
-     -68,
-     481
-    ],
-    [
-     -85,
-     603
-    ],
-    [
-     -111,
-     838
-    ],
-    [
-     -259,
-     1020
-    ],
-    [
-     -247,
-     743
-    ],
-    [
-     -318,
-     570
-    ],
-    [
-     -64,
-     721
-    ],
-    [
-     -552,
-     321
-    ],
-    [
-     -366,
-     509
-    ],
-    [
-     -499,
-     397
-    ],
-    [
-     -372,
-     213
-    ],
-    [
-     -157,
-     68
-    ],
-    [
-     -86,
-     -91
-    ],
-    [
-     -58,
-     -209
-    ],
-    [
-     -170,
-     -71
-    ],
-    [
-     -144,
-     -136
-    ],
-    [
-     -83,
-     -263
-    ],
-    [
-     -48,
-     -81
-    ],
-    [
-     -177,
-     -166
-    ],
-    [
-     -129,
-     -12
-    ],
-    [
-     -79,
-     5
-    ],
-    [
-     -79,
-     5
-    ],
-    [
-     -500,
-     341
-    ],
-    [
-     -478,
-     159
-    ],
-    [
-     -238,
-     179
-    ],
-    [
-     -26,
-     241
-    ],
-    [
-     2,
-     241
-    ],
-    [
-     -67,
-     233
-    ],
-    [
-     -48,
-     154
-    ],
-    [
-     -48,
-     154
-    ],
-    [
-     197,
-     -49
-    ],
-    [
-     246,
-     -11
-    ],
-    [
-     479,
-     13
+     483,
+     265
     ],
     [
      602,
-     -72
+     185
     ],
     [
-     598,
-     -71
+     546,
+     -114
     ],
     [
-     625,
-     -30
+     242,
+     -171
     ],
     [
-     625,
-     -30
+     47,
+     -33
     ],
     [
-     -397,
-     582
+     -20,
+     135
     ],
     [
-     -556,
-     470
+     -3,
+     -36
     ],
     [
-     -638,
-     252
+     -80,
+     -154
     ],
     [
-     -561,
+     -170,
+     -177
+    ],
+    [
+     -68,
+     -295
+    ],
+    [
+     -32,
+     -149
+    ],
+    [
+     -170,
+     -70
+    ],
+    [
+     -287,
      175
     ],
     [
-     -569,
-     183
-    ],
-    [
-     -555,
-     169
-    ],
-    [
-     -555,
-     169
-    ],
-    [
-     124,
-     241
-    ],
-    [
-     -202,
-     202
-    ],
-    [
-     -307,
-     -41
-    ],
-    [
-     -186,
-     -302
-    ],
-    [
-     58,
-     -208
-    ],
-    [
-     129,
-     37
-    ],
-    [
-     129,
-     37
-    ],
-    [
-     -104,
-     -365
-    ],
-    [
-     44,
-     -335
-    ],
-    [
-     129,
-     -268
-    ],
-    [
-     129,
-     -250
-    ],
-    [
-     -369,
-     521
-    ],
-    [
-     -220,
-     399
-    ],
-    [
-     99,
-     401
-    ],
-    [
-     255,
-     419
-    ],
-    [
-     178,
-     407
-    ],
-    [
-     -139,
-     399
-    ],
-    [
-     -408,
-     399
-    ],
-    [
-     -645,
-     343
-    ],
-    [
-     -465,
-     168
-    ],
-    [
-     -183,
-     241
-    ],
-    [
-     17,
-     241
-    ],
-    [
-     -18,
-     241
-    ],
-    [
-     -18,
-     241
-    ],
-    [
      -250,
-     -385
+     188
     ],
     [
-     -224,
-     -385
+     -63,
+     167
     ],
     [
-     90,
-     -385
+     -256,
+     35
     ],
     [
-     129,
-     -385
+     -14,
+     -78
     ],
     [
-     101,
-     -385
+     -9,
+     -80
     ],
     [
-     -27,
-     -385
+     -413,
+     439
     ],
     [
-     129,
-     -385
+     -95,
+     448
     ],
     [
-     129,
-     -379
+     219,
+     406
     ],
     [
-     129,
-     -364
+     338,
+     117
     ],
     [
-     -551,
-     320
+     304,
+     -14
     ],
     [
-     -388,
+     318,
+     -31
+    ],
+    [
+     389,
+     -65
+    ],
+    [
+     375,
+     -65
+    ],
+    [
+     -259,
+     -226
+    ],
+    [
+     -174,
+     -110
+    ],
+    [
+     125,
+     -224
+    ],
+    [
+     -76,
+     -390
+    ],
+    [
+     -76,
+     -390
+    ],
+    [
+     -539,
+     192
+    ],
+    [
+     -270,
+     132
+    ],
+    [
+     -31,
+     73
+    ],
+    [
+     -124,
+     -204
+    ],
+    [
+     50,
+     -36
+    ],
+    [
+     -7,
+     -30
+    ],
+    [
+     -88,
+     -319
+    ],
+    [
+     -305,
+     -375
+    ],
+    [
+     -267,
+     -287
+    ],
+    [
+     -290,
+     24
+    ],
+    [
+     -463,
+     230
+    ],
+    [
+     -205,
+     220
+    ],
+    [
+     -32,
      241
     ],
     [
-     -98,
-     241
+     -272,
+     160
     ],
     [
-     17,
-     241
+     -263,
+     137
     ],
     [
-     17,
-     241
+     -271,
+     132
     ],
     [
-     -77,
-     225
+     -255,
+     107
     ],
     [
-     -97,
-     232
-    ],
-    [
-     606,
-     348
-    ],
-    [
-     611,
-     361
-    ],
-    [
-     447,
+     -255,
      123
     ],
     [
-     303,
-     30
+     -207,
+     180
     ],
     [
-     271,
-     215
-    ],
-    [
-     147,
-     395
-    ],
-    [
-     -145,
-     399
-    ],
-    [
-     -449,
-     399
-    ],
-    [
-     -495,
-     271
-    ],
-    [
-     -409,
-     241
-    ],
-    [
-     -409,
-     241
-    ],
-    [
-     -547,
+     -268,
      143
+    ],
+    [
+     -254,
+     150
+    ],
+    [
+     -269,
+     181
+    ],
+    [
+     588,
+     341
+    ],
+    [
+     368,
+     369
+    ],
+    [
+     68,
+     429
+    ],
+    [
+     -173,
+     616
+    ],
+    [
+     -197,
+     831
+    ],
+    [
+     -191,
+     858
+    ],
+    [
+     -143,
+     581
+    ],
+    [
+     96,
+     519
+    ],
+    [
+     134,
+     500
+    ],
+    [
+     131,
+     434
+    ],
+    [
+     139,
+     517
+    ],
+    [
+     157,
+     379
+    ],
+    [
+     121,
+     514
+    ],
+    [
+     -37,
+     478
+    ],
+    [
+     -352,
+     440
+    ],
+    [
+     -617,
+     343
+    ],
+    [
+     -440,
+     179
+    ],
+    [
+     -350,
+     199
+    ],
+    [
+     -140,
+     143
+    ],
+    [
+     97,
+     122
+    ],
+    [
+     317,
+     223
+    ],
+    [
+     155,
+     3
+    ],
+    [
+     166,
+     -7
+    ],
+    [
+     158,
+     -35
+    ],
+    [
+     148,
+     6
+    ],
+    [
+     -22,
+     199
+    ],
+    [
+     -61,
+     69
+    ],
+    [
+     -29,
+     -256
+    ],
+    [
+     129,
+     -385
+    ],
+    [
+     -276,
+     674
+    ],
+    [
+     -298,
+     812
+    ],
+    [
+     -231,
+     694
+    ],
+    [
+     -231,
+     694
+    ],
+    [
+     -363,
+     192
+    ],
+    [
+     -152,
+     240
+    ],
+    [
+     -207,
+     140
+    ],
+    [
+     -188,
+     -176
+    ],
+    [
+     -23,
+     4
+    ],
+    [
+     -225,
+     122
+    ],
+    [
+     -256,
+     158
+    ],
+    [
+     -258,
+     119
+    ],
+    [
+     -247,
+     112
+    ],
+    [
+     -164,
+     -180
+    ],
+    [
+     -84,
+     -192
+    ],
+    [
+     -71,
+     -253
+    ],
+    [
+     -162,
+     -79
+    ],
+    [
+     99,
+     -61
+    ],
+    [
+     -138,
+     38
+    ],
+    [
+     -263,
+     117
+    ],
+    [
+     -201,
+     195
+    ],
+    [
+     -246,
+     130
+    ],
+    [
+     -257,
+     129
+    ],
+    [
+     -257,
+     129
+    ],
+    [
+     387,
+     -92
+    ],
+    [
+     440,
+     143
+    ],
+    [
+     372,
+     -11
+    ],
+    [
+     359,
+     -32
+    ],
+    [
+     308,
+     139
+    ],
+    [
+     183,
+     398
+    ],
+    [
+     -103,
+     522
     ]
    ],
    "map": "aggressor",
-   "seed": 7,
+   "seed": 99,
    "fault": "none",
-   "ledger_sha256": "143003348bef04ad900c1cc990e9f4b8f4639c2e21b19d47331bdc811aee5627"
+   "ledger_sha256": "f26ca31e95b64046102f432e2613d62f8c06aad0a9344620969d2b9a114f9cc9"
   },
   {
    "base": {
     "cmds": 2394,
-    "moving_cmds": 2004,
-    "attack_cmds": 849,
+    "moving_cmds": 2178,
+    "attack_cmds": 885,
     "buttons": [
      0,
      1
     ],
-    "forward_values": 236,
+    "forward_values": 239,
     "right_values": 250,
     "up_values": [
      0,
      127
     ],
     "yaw_buckets": 16,
-    "pitch_buckets": 4,
-    "distance": 14520,
-    "cells": 33,
-    "ammo_spent": 222,
-    "shots_in_view_intervals": 31,
-    "weapon_switches": 4,
-    "completed_switches": 4,
+    "pitch_buckets": 9,
+    "distance": 25560,
+    "cells": 66,
+    "ammo_spent": 248,
+    "shots_in_view_intervals": 53,
+    "weapon_switches": 51,
+    "completed_switches": 51,
     "ammo_by_weapon": {
-     "2": 218,
-     "7": 1,
-     "8": 3
+     "2": 222,
+     "3": 9,
+     "6": 17
     },
-    "nonspawn_ammo": 4,
-    "weapons_carried": [
-     2,
-     7,
-     8
-    ],
-    "weapon0_cmds": 379,
-    "packetless_ticks": 0,
-    "sceneless_ticks": 9,
-    "ticks": 2400
-   },
-   "nav": {
-    "load": {
-     "map": "maps/aggressor.bsp",
-     "loaded": 1,
-     "areas": 894,
-     "goals": 45,
-     "checksum": 1
-    },
-    "last": {
-     "areas_visited": 92,
-     "areas_total": 894,
-     "travel_mask": 132,
-     "arrivals": 2,
-     "nav_state": 1
-    }
-   },
-   "movement": {
-    "speed_ups": {
-     "n": 101,
-     "median": 245.17,
-     "p90": 323.51,
-     "max": 485.34
-    },
-    "slow_alive_snapshots_pct": 18.8,
-    "stuck_episodes": 6,
-    "stuck_seconds": 16,
-    "stuck_pct_alive_intervals": 15.8,
-    "longest_stuck_s": 11,
-    "wall_facing_episodes": 2,
-    "wall_facing_seconds": 2,
-    "jump_cmds": 52,
-    "top_stuck": [
-     {
-      "start_tick": 1360,
-      "seconds": 11,
-      "origin": [
-       -304.9,
-       -384.9,
-       -39.9
-      ],
-      "health": 124,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 544.7,
-      "wall_facing": false,
-      "attack_cmds": 80
-     },
-     {
-      "start_tick": 120,
-      "seconds": 1,
-      "origin": [
-       -198.0,
-       834.3,
-       -39.9
-      ],
-      "health": 126,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 423.8,
-      "wall_facing": false,
-      "attack_cmds": 10
-     },
-     {
-      "start_tick": 560,
-      "seconds": 1,
-      "origin": [
-       -230.7,
-       151.2,
-       293.6
-      ],
-      "health": 124,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 340.7,
-      "wall_facing": false,
-      "attack_cmds": 2
-     },
-     {
-      "start_tick": 860,
-      "seconds": 1,
-      "origin": [
-       -377.3,
-       399.1,
-       152.1
-      ],
-      "health": 117,
-      "weapon": "railgun",
-      "nearest_enemy_dist": 230.6,
-      "wall_facing": true,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 1720,
-      "seconds": 1,
-      "origin": [
-       -191.1,
-       729.0,
-       -39.9
-      ],
-      "health": 112,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 708.5,
-      "wall_facing": true,
-      "attack_cmds": 0
-     }
-    ]
-   },
-   "combat": {
-    "counters": {
-     "fire_cmds": 459,
-     "fire_los_cmds": 459,
-     "aim_le2": 282,
-     "aim_le5": 177,
-     "aim_gt5": 0,
-     "blocked_aim": 593,
-     "switches_completed": 2
-    },
-    "completed_switches_snapshots": 4,
-    "nonspawn_ammo": 4,
-    "ammo_by_weapon": {
-     "machinegun": 218,
-     "plasma": 3,
-     "railgun": 1
-    },
-    "shot_intervals": 51,
-    "shooting_nothing_intervals": 20,
-    "shooting_nothing_pct_intervals": 39.2,
-    "shooting_nothing_ammo": 109,
-    "shooting_nothing_pct_ammo": 49.1,
-    "aim_angle_to_nearest_enemy_deg": {
-     "n": 101,
-     "median": 47.13,
-     "p90": 128.95,
-     "max": 156.04
-    },
-    "aim_within_10deg_pct_snapshots": 5.0,
-    "aim_within_40deg_pct_snapshots": 39.6,
-    "top_shooting_nothing": [
-     {
-      "tick": 1560,
-      "origin": [
-       -304.9,
-       -359.2,
-       -39.8
-      ],
-      "health": 16,
-      "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 253.0,
-      "best_aim_angle": 127.4
-     },
-     {
-      "tick": 320,
-      "origin": [
-       345.5,
-       344.4,
-       -39.9
-      ],
-      "health": 123,
-      "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 391.5,
-      "best_aim_angle": 49.7
-     },
-     {
-      "tick": 980,
-      "origin": [
-       -706.8,
-       370.7,
-       152.1
-      ],
-      "health": 144,
-      "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 558.1,
-      "best_aim_angle": 86.3
-     },
-     {
-      "tick": 1420,
-      "origin": [
-       -304.9,
-       -384.9,
-       -39.9
-      ],
-      "health": 121,
-      "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 478.6,
-      "best_aim_angle": 139.7
-     },
-     {
-      "tick": 1540,
-      "origin": [
-       -304.9,
-       -384.9,
-       -39.8
-      ],
-      "health": 16,
-      "weapon": 2,
-      "spent": 8,
-      "nearest_enemy_dist": 541.9,
-      "best_aim_angle": 108.9
-     }
-    ]
-   },
-   "survival": {
-    "health": {
-     "n": 101,
-     "median": 122,
-     "p90": 134,
-     "max": 144
-    },
-    "armor": {
-     "n": 101,
-     "median": 0,
-     "p90": 0,
-     "max": 10
-    },
-    "critical_health_pct_snapshots": 9.9,
-    "deaths": 11,
-    "respawns": 10,
-    "score_final": 0,
-    "dead_snapshots": 19,
-    "snapshots": 120,
-    "pickups_proxy": {
-     "health_up_intervals": 2,
-     "armor_up_intervals": 1,
-     "ammo_up_intervals": 5,
-     "weapon_gain_intervals": 4
-    }
-   },
-   "trajectory": [
-    [
-     -636,
-     186
-    ],
-    [
-     -721,
-     351
-    ],
-    [
-     -545,
-     497
-    ],
-    [
-     -463,
-     497
-    ],
-    [
-     -363,
-     584
-    ],
-    [
-     -198,
-     834
-    ],
-    [
-     -191,
-     842
-    ],
-    [
-     -191,
-     761
-    ],
-    [
-     -299,
-     955
-    ],
-    [
-     -50,
-     1031
-    ],
-    [
-     -31,
-     887
-    ],
-    [
-     -58,
-     814
-    ],
-    [
-     -83,
-     907
-    ],
-    [
-     517,
-     366
-    ],
-    [
-     341,
-     103
-    ],
-    [
-     346,
-     344
-    ],
-    [
-     97,
-     497
-    ],
-    [
-     -373,
-     648
-    ],
-    [
-     -374,
-     649
-    ],
-    [
-     384,
-     24
-    ],
-    [
-     318,
-     174
-    ],
-    [
-     275,
-     53
-    ],
-    [
-     329,
-     285
-    ],
-    [
-     5,
-     495
-    ],
-    [
-     -243,
-     642
-    ],
-    [
-     -332,
-     790
-    ],
-    [
-     65,
-     141
-    ],
-    [
-     -231,
-     151
-    ],
-    [
-     -213,
-     117
-    ],
-    [
-     -305,
-     74
-    ],
-    [
-     -199,
-     241
-    ],
-    [
-     -46,
-     76
-    ],
-    [
-     -145,
-     -36
-    ],
-    [
-     -177,
-     -64
-    ],
-    [
-     160,
-     80
-    ],
-    [
-     102,
-     241
-    ],
-    [
-     -231,
-     210
-    ],
-    [
-     -539,
-     143
-    ],
-    [
-     -464,
-     143
-    ],
-    [
-     -466,
-     241
-    ],
-    [
-     -559,
-     311
-    ],
-    [
-     -519,
-     399
-    ],
-    [
-     -377,
-     399
-    ],
-    [
-     -351,
-     399
-    ],
-    [
-     -216,
-     399
-    ],
-    [
-     -52,
-     399
-    ],
-    [
-     145,
-     338
-    ],
-    [
-     -576,
-     193
-    ],
-    [
-     -707,
-     371
-    ],
-    [
-     -538,
-     497
-    ],
-    [
-     -445,
-     497
-    ],
-    [
-     -327,
-     671
-    ],
-    [
-     -307,
-     962
-    ],
-    [
-     -48,
-     1030
-    ],
-    [
-     -31,
-     883
-    ],
-    [
-     -31,
-     813
-    ],
-    [
-     -37,
-     629
-    ],
-    [
-     -288,
-     515
-    ],
-    [
-     -392,
-     730
-    ],
-    [
-     -191,
-     872
-    ],
-    [
-     -174,
-     942
-    ],
-    [
-     -31,
-     984
-    ],
-    [
-     -31,
-     753
-    ],
-    [
-     -238,
-     579
-    ],
-    [
-     -401,
-     612
-    ],
-    [
-     -332,
-     790
-    ],
-    [
-     -257,
-     -340
-    ],
-    [
-     -305,
-     -385
-    ],
-    [
-     -305,
-     -385
-    ],
-    [
-     -305,
-     -385
-    ],
-    [
-     -305,
-     -385
-    ],
-    [
-     -305,
-     -385
-    ],
-    [
-     -305,
-     -382
-    ],
-    [
-     -305,
-     -385
-    ],
-    [
-     -305,
-     -385
-    ],
-    [
-     -305,
-     -378
-    ],
-    [
-     -305,
-     -385
-    ],
-    [
-     -305,
-     -359
-    ],
-    [
-     -305,
-     -366
-    ],
-    [
-     -304,
-     -385
-    ],
-    [
-     -304,
-     -385
-    ],
-    [
-     -167,
-     702
-    ],
-    [
-     -191,
-     740
-    ],
-    [
-     -191,
-     806
-    ],
-    [
-     -263,
-     834
-    ],
-    [
-     -191,
-     729
-    ],
-    [
-     -191,
-     751
-    ],
-    [
-     -264,
-     923
-    ],
-    [
-     -373,
-     697
-    ],
-    [
-     -210,
-     558
-    ],
-    [
-     -75,
-     676
-    ],
-    [
-     -80,
-     679
-    ],
-    [
-     -527,
-     345
-    ],
-    [
-     -453,
-     409
-    ],
-    [
-     -180,
-     408
-    ],
-    [
-     -111,
-     555
-    ],
-    [
-     -94,
-     507
-    ],
-    [
-     -197,
-     729
-    ],
-    [
-     -270,
-     727
-    ],
-    [
-     -154,
-     659
-    ],
-    [
-     -154,
-     659
-    ],
-    [
-     210,
-     -75
-    ],
-    [
-     438,
-     -64
-    ],
-    [
-     544,
-     161
-    ],
-    [
-     605,
-     271
-    ],
-    [
-     610,
-     -39
-    ],
-    [
-     350,
-     -177
-    ],
-    [
-     59,
-     -136
-    ],
-    [
-     0,
-     125
-    ],
-    [
-     -31,
-     241
-    ],
-    [
-     -31,
-     241
-    ],
-    [
-     131,
-     -49
-    ],
-    [
-     342,
-     200
-    ],
-    [
-     198,
-     427
-    ],
-    [
-     -90,
-     505
-    ],
-    [
-     -119,
-     483
-    ],
-    [
-     -391,
-     510
-    ],
-    [
-     -489,
-     485
-    ],
-    [
-     -601,
-     388
-    ],
-    [
-     -601,
-     388
-    ]
-   ],
-   "map": "aggressor",
-   "seed": 99,
-   "fault": "none",
-   "ledger_sha256": "0265dbf30be6032c8fb45df77842ced2017a1de192aff8c074d3730309a945ce"
-  },
-  {
-   "base": {
-    "cmds": 2394,
-    "moving_cmds": 2070,
-    "attack_cmds": 747,
-    "buttons": [
-     0,
-     1
-    ],
-    "forward_values": 242,
-    "right_values": 251,
-    "up_values": [
-     0,
-     127
-    ],
-    "yaw_buckets": 16,
-    "pitch_buckets": 4,
-    "distance": 18136,
-    "cells": 48,
-    "ammo_spent": 123,
-    "shots_in_view_intervals": 18,
-    "weapon_switches": 23,
-    "completed_switches": 25,
-    "ammo_by_weapon": {
-     "2": 110,
-     "3": 13
-    },
-    "nonspawn_ammo": 13,
-    "weapons_carried": [
-     2,
-     3
-    ],
-    "weapon0_cmds": 315,
-    "packetless_ticks": 0,
-    "sceneless_ticks": 5,
-    "ticks": 2400
-   },
-   "nav": {
-    "load": {
-     "map": "maps/oa_shouse.bsp",
-     "loaded": 1,
-     "areas": 3858,
-     "goals": 51,
-     "checksum": 1
-    },
-    "last": {
-     "areas_visited": 223,
-     "areas_total": 3858,
-     "travel_mask": 132,
-     "arrivals": 1,
-     "nav_state": 1
-    }
-   },
-   "movement": {
-    "speed_ups": {
-     "n": 105,
-     "median": 288.07,
-     "p90": 331.87,
-     "max": 448.94
-    },
-    "slow_alive_snapshots_pct": 15.2,
-    "stuck_episodes": 4,
-    "stuck_seconds": 8,
-    "stuck_pct_alive_intervals": 7.7,
-    "longest_stuck_s": 5,
-    "wall_facing_episodes": 1,
-    "wall_facing_seconds": 1,
-    "jump_cmds": 96,
-    "top_stuck": [
-     {
-      "start_tick": 440,
-      "seconds": 5,
-      "origin": [
-       -152.4,
-       15.1,
-       664.1
-      ],
-      "health": 123,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 646.6,
-      "wall_facing": false,
-      "attack_cmds": 42
-     },
-     {
-      "start_tick": 220,
-      "seconds": 1,
-      "origin": [
-       18.1,
-       35.2,
-       664.1
-      ],
-      "health": 119,
-      "weapon": "shotgun",
-      "nearest_enemy_dist": 513.4,
-      "wall_facing": false,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 2000,
-      "seconds": 1,
-      "origin": [
-       -143.1,
-       -417.1,
-       315.3
-      ],
-      "health": 100,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 169.9,
-      "wall_facing": true,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 2200,
-      "seconds": 1,
-      "origin": [
-       -143.1,
-       -335.1,
-       344.1
-      ],
-      "health": 82,
-      "weapon": "shotgun",
-      "nearest_enemy_dist": 138.7,
-      "wall_facing": false,
-      "attack_cmds": 0
-     }
-    ]
-   },
-   "combat": {
-    "counters": {
-     "fire_cmds": 423,
-     "fire_los_cmds": 423,
-     "aim_le2": 235,
-     "aim_le5": 132,
-     "aim_gt5": 56,
-     "blocked_aim": 230,
-     "switches_completed": 27
-    },
-    "completed_switches_snapshots": 25,
-    "nonspawn_ammo": 13,
-    "ammo_by_weapon": {
-     "machinegun": 110,
-     "shotgun": 13
-    },
-    "shot_intervals": 31,
-    "shooting_nothing_intervals": 13,
-    "shooting_nothing_pct_intervals": 41.9,
-    "shooting_nothing_ammo": 50,
-    "shooting_nothing_pct_ammo": 40.7,
-    "aim_angle_to_nearest_enemy_deg": {
-     "n": 105,
-     "median": 33.99,
-     "p90": 96.93,
-     "max": 134.99
-    },
-    "aim_within_10deg_pct_snapshots": 8.6,
-    "aim_within_40deg_pct_snapshots": 52.4,
-    "top_shooting_nothing": [
-     {
-      "tick": 20,
-      "origin": [
-       -1156.8,
-       -1110.4,
-       279.1
-      ],
-      "health": 125,
-      "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 1145.3,
-      "best_aim_angle": 48.1
-     },
-     {
-      "tick": 1900,
-      "origin": [
-       -358.5,
-       -75.8,
-       344.4
-      ],
-      "health": 125,
-      "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 660.1,
-      "best_aim_angle": 44.3
-     },
-     {
-      "tick": 1480,
-      "origin": [
-       -160.5,
-       -93.6,
-       403.8
-      ],
-      "health": 124,
-      "weapon": 2,
-      "spent": 8,
-      "nearest_enemy_dist": 301.5,
-      "best_aim_angle": 20.5
-     },
-     {
-      "tick": 1720,
-      "origin": [
-       -481.7,
-       -252.0,
-       346.1
-      ],
-      "health": 125,
-      "weapon": 3,
-      "spent": 6,
-      "nearest_enemy_dist": 568.0,
-      "best_aim_angle": 40.0
-     },
-     {
-      "tick": 260,
-      "origin": [
-       -94.1,
-       42.2,
-       664.1
-      ],
-      "health": 117,
-      "weapon": 2,
-      "spent": 3,
-      "nearest_enemy_dist": 158.7,
-      "best_aim_angle": 49.5
-     }
-    ]
-   },
-   "survival": {
-    "health": {
-     "n": 105,
-     "median": 118,
-     "p90": 124,
-     "max": 125
-    },
-    "armor": {
-     "n": 105,
-     "median": 0,
-     "p90": 0,
-     "max": 0
-    },
-    "critical_health_pct_snapshots": 2.9,
-    "deaths": 9,
-    "respawns": 9,
-    "score_final": 0,
-    "dead_snapshots": 15,
-    "snapshots": 120,
-    "pickups_proxy": {
-     "health_up_intervals": 1,
-     "armor_up_intervals": 0,
-     "ammo_up_intervals": 0,
-     "weapon_gain_intervals": 0
-    }
-   },
-   "trajectory": [
-    [
-     -1157,
-     -1110
-    ],
-    [
-     -916,
-     -943
-    ],
-    [
-     -810,
-     -965
-    ],
-    [
-     -804,
-     -967
-    ],
-    [
-     -260,
-     201
-    ],
-    [
-     2,
-     239
-    ],
-    [
-     212,
-     70
-    ],
-    [
-     194,
-     15
-    ],
-    [
-     131,
-     31
-    ],
-    [
-     85,
-     31
-    ],
-    [
-     18,
-     35
-    ],
-    [
-     48,
-     31
-    ],
-    [
-     -94,
-     42
-    ],
-    [
-     -135,
-     31
-    ],
-    [
-     -74,
-     161
-    ],
-    [
-     202,
-     68
-    ],
-    [
-     138,
-     21
-    ],
-    [
-     172,
-     181
-    ],
-    [
-     174,
-     182
-    ],
-    [
-     -495,
-     196
-    ],
-    [
-     -328,
-     18
-    ],
-    [
-     -152,
-     15
-    ],
-    [
-     -141,
-     15
-    ],
-    [
-     -141,
-     15
-    ],
-    [
-     -139,
-     15
-    ],
-    [
-     -142,
-     15
-    ],
-    [
-     -150,
-     39
-    ],
-    [
-     -204,
-     113
-    ],
-    [
-     -52,
-     85
-    ],
-    [
-     190,
-     31
-    ],
-    [
-     -546,
-     1348
-    ],
-    [
-     -807,
-     1334
-    ],
-    [
-     -880,
-     1200
-    ],
-    [
-     -889,
-     1174
-    ],
-    [
-     -415,
-     -198
-    ],
-    [
-     -162,
-     -140
-    ],
-    [
-     27,
-     32
-    ],
-    [
-     295,
-     172
-    ],
-    [
-     373,
-     406
-    ],
-    [
-     346,
-     657
-    ],
-    [
-     172,
-     861
-    ],
-    [
-     -103,
-     770
-    ],
-    [
-     -383,
-     668
-    ],
-    [
-     -414,
-     308
-    ],
-    [
-     -264,
-     111
-    ],
-    [
-     -85,
-     199
-    ],
-    [
-     203,
-     301
-    ],
-    [
-     241,
-     115
-    ],
-    [
-     -473,
-     1342
-    ],
-    [
-     -524,
-     1170
-    ],
-    [
-     -500,
-     927
-    ],
-    [
-     -271,
-     975
-    ],
-    [
-     -342,
-     1044
-    ],
-    [
-     -382,
-     988
-    ],
-    [
-     -136,
-     981
-    ],
-    [
-     111,
-     988
-    ],
-    [
-     426,
-     996
-    ],
-    [
-     720,
-     1085
-    ],
-    [
-     751,
-     1144
-    ],
-    [
-     880,
-     1296
-    ],
-    [
-     984,
-     1566
-    ],
-    [
-     773,
-     1741
-    ],
-    [
-     472,
-     1694
-    ],
-    [
-     426,
-     1598
-    ],
-    [
-     274,
-     1828
-    ],
-    [
-     51,
-     1635
-    ],
-    [
-     -164,
-     1479
-    ],
-    [
-     -486,
-     1295
-    ],
-    [
-     -726,
-     1145
-    ],
-    [
-     -1145,
-     979
-    ],
-    [
-     -1198,
-     818
-    ],
-    [
-     -1200,
-     806
-    ],
-    [
-     -445,
-     -145
-    ],
-    [
-     -160,
-     -94
-    ],
-    [
-     29,
-     -139
-    ],
-    [
-     67,
-     -452
-    ],
-    [
-     93,
-     -768
-    ],
-    [
-     93,
-     -1086
-    ],
-    [
-     64,
-     -1397
-    ],
-    [
-     -91,
-     -1621
-    ],
-    [
-     -382,
-     -1703
-    ],
-    [
-     -384,
-     -1646
-    ],
-    [
-     -230,
-     -1694
-    ],
-    [
-     -481,
-     -1710
-    ],
-    [
-     -509,
-     -1694
-    ],
-    [
-     -482,
-     -252
-    ],
-    [
-     -469,
-     -86
-    ],
-    [
-     -224,
-     -79
-    ],
-    [
-     -44,
-     -182
-    ],
-    [
-     93,
-     -427
-    ],
-    [
-     93,
-     -766
-    ],
-    [
-     93,
-     -895
-    ],
-    [
-     93,
-     -1024
-    ],
-    [
-     93,
-     -1024
-    ],
-    [
-     -359,
-     -76
-    ],
-    [
-     -195,
-     -196
-    ],
-    [
-     -166,
-     -298
-    ],
-    [
-     -330,
-     -387
-    ],
-    [
-     -150,
-     -503
-    ],
-    [
-     -143,
-     -417
-    ],
-    [
-     -143,
-     -399
-    ],
-    [
-     -216,
-     -450
-    ],
-    [
-     -364,
-     -587
-    ],
-    [
-     -400,
-     -554
-    ],
-    [
-     -416,
-     -193
-    ],
-    [
-     -273,
-     -380
-    ],
-    [
-     -143,
-     -418
-    ],
-    [
-     -143,
-     -335
-    ],
-    [
-     -213,
-     -335
-    ],
-    [
-     -143,
-     -335
-    ],
-    [
-     -144,
-     -335
-    ],
-    [
-     -143,
-     -294
-    ],
-    [
-     -77,
-     -152
-    ],
-    [
-     36,
-     -17
-    ],
-    [
-     -30,
-     -44
-    ],
-    [
-     92,
-     -95
-    ],
-    [
-     362,
-     -119
-    ],
-    [
-     684,
-     9
-    ],
-    [
-     680,
-     321
-    ],
-    [
-     600,
-     515
-    ]
-   ],
-   "map": "oa_shouse",
-   "seed": 1337,
-   "fault": "none",
-   "ledger_sha256": "4212966cbdad2561e39a92da43cc4e9476bf03b9cf3344206d49655aa959d8f0"
-  },
-  {
-   "base": {
-    "cmds": 2394,
-    "moving_cmds": 1998,
-    "attack_cmds": 1184,
-    "buttons": [
-     0,
-     1
-    ],
-    "forward_values": 234,
-    "right_values": 251,
-    "up_values": [
-     0,
-     127
-    ],
-    "yaw_buckets": 16,
-    "pitch_buckets": 3,
-    "distance": 22489,
-    "cells": 71,
-    "ammo_spent": 301,
-    "shots_in_view_intervals": 43,
-    "weapon_switches": 34,
-    "completed_switches": 32,
-    "ammo_by_weapon": {
-     "2": 270,
-     "3": 10,
-     "6": 21
-    },
-    "nonspawn_ammo": 31,
+    "nonspawn_ammo": 26,
     "weapons_carried": [
      2,
      3,
      6
     ],
-    "weapon0_cmds": 385,
+    "weapon0_cmds": 210,
     "packetless_ticks": 0,
     "sceneless_ticks": 5,
     "ticks": 2400
@@ -3764,718 +2913,7 @@
      "checksum": 1
     },
     "last": {
-     "areas_visited": 238,
-     "areas_total": 3858,
-     "travel_mask": 132,
-     "arrivals": 1,
-     "nav_state": 1
-    }
-   },
-   "movement": {
-    "speed_ups": {
-     "n": 101,
-     "median": 296.36,
-     "p90": 347.9,
-     "max": 446.22
-    },
-    "slow_alive_snapshots_pct": 7.9,
-    "stuck_episodes": 2,
-    "stuck_seconds": 3,
-    "stuck_pct_alive_intervals": 3.0,
-    "longest_stuck_s": 2,
-    "wall_facing_episodes": 0,
-    "wall_facing_seconds": 0,
-    "jump_cmds": 164,
-    "top_stuck": [
-     {
-      "start_tick": 1640,
-      "seconds": 2,
-      "origin": [
-       -143.1,
-       -359.7,
-       344.1
-      ],
-      "health": 115,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 761.5,
-      "wall_facing": false,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 680,
-      "seconds": 1,
-      "origin": [
-       281.8,
-       417.6,
-       344.1
-      ],
-      "health": 43,
-      "weapon": "shotgun",
-      "nearest_enemy_dist": 214.2,
-      "wall_facing": false,
-      "attack_cmds": 18
-     }
-    ]
-   },
-   "combat": {
-    "counters": {
-     "fire_cmds": 792,
-     "fire_los_cmds": 792,
-     "aim_le2": 544,
-     "aim_le5": 193,
-     "aim_gt5": 55,
-     "blocked_aim": 233,
-     "switches_completed": 31
-    },
-    "completed_switches_snapshots": 32,
-    "nonspawn_ammo": 31,
-    "ammo_by_weapon": {
-     "shotgun": 10,
-     "machinegun": 270,
-     "lightning": 21
-    },
-    "shot_intervals": 57,
-    "shooting_nothing_intervals": 14,
-    "shooting_nothing_pct_intervals": 24.6,
-    "shooting_nothing_ammo": 87,
-    "shooting_nothing_pct_ammo": 28.9,
-    "aim_angle_to_nearest_enemy_deg": {
-     "n": 101,
-     "median": 31.76,
-     "p90": 91.41,
-     "max": 160.58
-    },
-    "aim_within_10deg_pct_snapshots": 22.8,
-    "aim_within_40deg_pct_snapshots": 56.4,
-    "top_shooting_nothing": [
-     {
-      "tick": 1360,
-      "origin": [
-       1579.8,
-       131.6,
-       270.9
-      ],
-      "health": 133,
-      "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 1445.0,
-      "best_aim_angle": 9.7
-     },
-     {
-      "tick": 2100,
-      "origin": [
-       1022.7,
-       -1565.1,
-       382.4
-      ],
-      "health": 88,
-      "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 636.9,
-      "best_aim_angle": 91.4
-     },
-     {
-      "tick": 2300,
-      "origin": [
-       -304.2,
-       -1432.9,
-       284.5
-      ],
-      "health": 62,
-      "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 934.8,
-      "best_aim_angle": 50.2
-     },
-     {
-      "tick": 1040,
-      "origin": [
-       -1328.6,
-       -1235.1,
-       288.1
-      ],
-      "health": 125,
-      "weapon": 2,
-      "spent": 8,
-      "nearest_enemy_dist": 1345.4,
-      "best_aim_angle": 61.5
-     },
-     {
-      "tick": 1060,
-      "origin": [
-       -1402.7,
-       -974.9,
-       282.6
-      ],
-      "health": 124,
-      "weapon": 2,
-      "spent": 8,
-      "nearest_enemy_dist": 1412.5,
-      "best_aim_angle": 78.0
-     }
-    ]
-   },
-   "survival": {
-    "health": {
-     "n": 101,
-     "median": 100,
-     "p90": 125,
-     "max": 133
-    },
-    "armor": {
-     "n": 101,
-     "median": 0,
-     "p90": 0,
-     "max": 0
-    },
-    "critical_health_pct_snapshots": 3.0,
-    "deaths": 11,
-    "respawns": 11,
-    "score_final": 0,
-    "dead_snapshots": 19,
-    "snapshots": 120,
-    "pickups_proxy": {
-     "health_up_intervals": 3,
-     "armor_up_intervals": 0,
-     "ammo_up_intervals": 1,
-     "weapon_gain_intervals": 1
-    }
-   },
-   "trajectory": [
-    [
-     -486,
-     1347
-    ],
-    [
-     -184,
-     1375
-    ],
-    [
-     -145,
-     1318
-    ],
-    [
-     89,
-     1218
-    ],
-    [
-     403,
-     1249
-    ],
-    [
-     735,
-     1208
-    ],
-    [
-     852,
-     1438
-    ],
-    [
-     1074,
-     1575
-    ],
-    [
-     990,
-     1567
-    ],
-    [
-     690,
-     1528
-    ],
-    [
-     379,
-     1542
-    ],
-    [
-     149,
-     1666
-    ],
-    [
-     -35,
-     1504
-    ],
-    [
-     -234,
-     1289
-    ],
-    [
-     -519,
-     1143
-    ],
-    [
-     -630,
-     855
-    ],
-    [
-     -629,
-     537
-    ],
-    [
-     -626,
-     219
-    ],
-    [
-     -567,
-     -84
-    ],
-    [
-     -258,
-     -128
-    ],
-    [
-     -4,
-     -227
-    ],
-    [
-     4,
-     -532
-    ],
-    [
-     3,
-     -798
-    ],
-    [
-     2,
-     -1060
-    ],
-    [
-     -3,
-     -1369
-    ],
-    [
-     -118,
-     -1618
-    ],
-    [
-     -167,
-     -1637
-    ],
-    [
-     -530,
-     1337
-    ],
-    [
-     -397,
-     1266
-    ],
-    [
-     -143,
-     1071
-    ],
-    [
-     -82,
-     779
-    ],
-    [
-     14,
-     535
-    ],
-    [
-     224,
-     417
-    ],
-    [
-     282,
-     418
-    ],
-    [
-     296,
-     435
-    ],
-    [
-     301,
-     447
-    ],
-    [
-     -374,
-     -295
-    ],
-    [
-     -618,
-     -515
-    ],
-    [
-     -696,
-     -586
-    ],
-    [
-     -670,
-     -591
-    ],
-    [
-     -1252,
-     -1209
-    ],
-    [
-     -965,
-     -1210
-    ],
-    [
-     -848,
-     -1465
-    ],
-    [
-     -561,
-     -1629
-    ],
-    [
-     -306,
-     -1657
-    ],
-    [
-     -64,
-     -1580
-    ],
-    [
-     -56,
-     -1295
-    ],
-    [
-     -93,
-     -999
-    ],
-    [
-     -93,
-     -722
-    ],
-    [
-     -96,
-     -654
-    ],
-    [
-     -96,
-     -654
-    ],
-    [
-     -1329,
-     -1235
-    ],
-    [
-     -1403,
-     -975
-    ],
-    [
-     -1463,
-     -591
-    ],
-    [
-     -1474,
-     -450
-    ],
-    [
-     -408,
-     1343
-    ],
-    [
-     -344,
-     1242
-    ],
-    [
-     -85,
-     1202
-    ],
-    [
-     227,
-     1219
-    ],
-    [
-     531,
-     1218
-    ],
-    [
-     766,
-     1194
-    ],
-    [
-     837,
-     1407
-    ],
-    [
-     1157,
-     1453
-    ],
-    [
-     1364,
-     1220
-    ],
-    [
-     1370,
-     924
-    ],
-    [
-     1589,
-     717
-    ],
-    [
-     1547,
-     406
-    ],
-    [
-     1580,
-     132
-    ],
-    [
-     1623,
-     -154
-    ],
-    [
-     1621,
-     -458
-    ],
-    [
-     1599,
-     -760
-    ],
-    [
-     1483,
-     -1053
-    ],
-    [
-     1322,
-     -1308
-    ],
-    [
-     1033,
-     -1366
-    ],
-    [
-     786,
-     -1472
-    ],
-    [
-     632,
-     -1626
-    ],
-    [
-     543,
-     -1574
-    ],
-    [
-     543,
-     -1574
-    ],
-    [
-     -256,
-     -358
-    ],
-    [
-     -143,
-     -335
-    ],
-    [
-     -277,
-     -344
-    ],
-    [
-     -143,
-     -360
-    ],
-    [
-     -143,
-     -335
-    ],
-    [
-     -143,
-     -335
-    ],
-    [
-     -279,
-     -355
-    ],
-    [
-     -143,
-     -412
-    ],
-    [
-     -143,
-     -570
-    ],
-    [
-     -151,
-     -832
-    ],
-    [
-     -123,
-     -868
-    ],
-    [
-     -119,
-     -835
-    ],
-    [
-     -1128,
-     -1201
-    ],
-    [
-     -895,
-     -1350
-    ],
-    [
-     -709,
-     -1604
-    ],
-    [
-     -447,
-     -1725
-    ],
-    [
-     -203,
-     -1621
-    ],
-    [
-     -27,
-     -1426
-    ],
-    [
-     -40,
-     -1250
-    ],
-    [
-     2,
-     -1324
-    ],
-    [
-     2,
-     -1324
-    ],
-    [
-     750,
-     -1561
-    ],
-    [
-     549,
-     -1643
-    ],
-    [
-     334,
-     -1648
-    ],
-    [
-     864,
-     -1504
-    ],
-    [
-     894,
-     -1437
-    ],
-    [
-     1023,
-     -1565
-    ],
-    [
-     936,
-     -1536
-    ],
-    [
-     698,
-     -1666
-    ],
-    [
-     474,
-     -1745
-    ],
-    [
-     423,
-     -1744
-    ],
-    [
-     863,
-     -1502
-    ],
-    [
-     647,
-     -1430
-    ],
-    [
-     345,
-     -1482
-    ],
-    [
-     144,
-     -1286
-    ],
-    [
-     -62,
-     -1399
-    ],
-    [
-     -304,
-     -1433
-    ],
-    [
-     -678,
-     -1310
-    ],
-    [
-     -766,
-     -1280
-    ],
-    [
-     -743,
-     -1260
-    ],
-    [
-     -1296,
-     -1209
-    ],
-    [
-     -1174,
-     -964
-    ]
-   ],
-   "map": "oa_shouse",
-   "seed": 4242,
-   "fault": "none",
-   "ledger_sha256": "3369c19f74bd91fd7154a8ea29e097c3d7c5b62d92aa11710a12532fa02c780d"
-  },
-  {
-   "base": {
-    "cmds": 2394,
-    "moving_cmds": 2214,
-    "attack_cmds": 747,
-    "buttons": [
-     0,
-     1
-    ],
-    "forward_values": 249,
-    "right_values": 251,
-    "up_values": [
-     0,
-     127
-    ],
-    "yaw_buckets": 16,
-    "pitch_buckets": 5,
-    "distance": 22211,
-    "cells": 64,
-    "ammo_spent": 198,
-    "shots_in_view_intervals": 26,
-    "weapon_switches": 34,
-    "completed_switches": 30,
-    "ammo_by_weapon": {
-     "2": 189,
-     "3": 9
-    },
-    "nonspawn_ammo": 9,
-    "weapons_carried": [
-     2,
-     3,
-     5
-    ],
-    "weapon0_cmds": 175,
-    "packetless_ticks": 0,
-    "sceneless_ticks": 5,
-    "ticks": 2400
-   },
-   "nav": {
-    "load": {
-     "map": "maps/oa_shouse.bsp",
-     "loaded": 1,
-     "areas": 3858,
-     "goals": 51,
-     "checksum": 1
-    },
-    "last": {
-     "areas_visited": 273,
+     "areas_visited": 267,
      "areas_total": 3858,
      "travel_mask": 132,
      "arrivals": 2,
@@ -4484,707 +2922,1982 @@
    },
    "movement": {
     "speed_ups": {
-     "n": 111,
-     "median": 287.24,
-     "p90": 320.0,
-     "max": 348.16
+     "n": 108,
+     "median": 312.48,
+     "p90": 326.35,
+     "max": 496.99
     },
-    "slow_alive_snapshots_pct": 11.7,
-    "stuck_episodes": 6,
-    "stuck_seconds": 9,
-    "stuck_pct_alive_intervals": 8.2,
-    "longest_stuck_s": 3,
-    "wall_facing_episodes": 2,
-    "wall_facing_seconds": 2,
-    "jump_cmds": 154,
+    "slow_alive_snapshots_pct": 0.9,
+    "stuck_episodes": 1,
+    "stuck_seconds": 1,
+    "stuck_pct_alive_intervals": 0.9,
+    "longest_stuck_s": 1,
+    "wall_facing_episodes": 0,
+    "wall_facing_seconds": 0,
+    "jump_cmds": 100,
     "top_stuck": [
      {
-      "start_tick": 2340,
-      "seconds": 3,
-      "origin": [
-       -143.1,
-       1394.4,
-       328.8
-      ],
-      "health": 123,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 945.3,
-      "wall_facing": false,
-      "attack_cmds": 2
-     },
-     {
-      "start_tick": 1780,
-      "seconds": 2,
-      "origin": [
-       -275.8,
-       975.1,
-       344.1
-      ],
-      "health": 9,
-      "weapon": "shotgun",
-      "nearest_enemy_dist": 623.6,
-      "wall_facing": false,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 720,
+      "start_tick": 2040,
       "seconds": 1,
       "origin": [
-       -697.4,
-       1082.2,
-       282.5
+       -11.3,
+       -369.6,
+       392.1
       ],
-      "health": 123,
+      "health": 51,
       "weapon": "machinegun",
-      "nearest_enemy_dist": 921.0,
-      "wall_facing": true,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 1580,
-      "seconds": 1,
-      "origin": [
-       -271.1,
-       975.1,
-       344.1
-      ],
-      "health": 123,
-      "weapon": "shotgun",
-      "nearest_enemy_dist": 878.1,
-      "wall_facing": true,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 1680,
-      "seconds": 1,
-      "origin": [
-       -311.8,
-       989.3,
-       344.1
-      ],
-      "health": 9,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 244.2,
+      "nearest_enemy_dist": 131.8,
       "wall_facing": false,
-      "attack_cmds": 0
+      "attack_cmds": 5
      }
     ]
    },
    "combat": {
     "counters": {
-     "fire_cmds": 567,
-     "fire_los_cmds": 567,
-     "aim_le2": 394,
-     "aim_le5": 130,
-     "aim_gt5": 43,
-     "blocked_aim": 228,
-     "switches_completed": 30
+     "fire_cmds": 669,
+     "fire_los_cmds": 669,
+     "aim_le2": 663,
+     "aim_le5": 4,
+     "aim_gt5": 2,
+     "blocked_aim": 63,
+     "switches_completed": 49
     },
-    "completed_switches_snapshots": 30,
-    "nonspawn_ammo": 9,
+    "completed_switches_snapshots": 51,
+    "nonspawn_ammo": 26,
     "ammo_by_weapon": {
+     "machinegun": 222,
      "shotgun": 9,
-     "machinegun": 189
+     "lightning": 17
     },
-    "shot_intervals": 43,
-    "shooting_nothing_intervals": 17,
-    "shooting_nothing_pct_intervals": 39.5,
-    "shooting_nothing_ammo": 101,
-    "shooting_nothing_pct_ammo": 51.0,
+    "shot_intervals": 56,
+    "shooting_nothing_intervals": 3,
+    "shooting_nothing_pct_intervals": 5.4,
+    "shooting_nothing_ammo": 10,
+    "shooting_nothing_pct_ammo": 4.0,
     "aim_angle_to_nearest_enemy_deg": {
-     "n": 111,
-     "median": 26.65,
-     "p90": 91.62,
-     "max": 148.54
+     "n": 108,
+     "median": 12.07,
+     "p90": 91.99,
+     "max": 148.23
     },
-    "aim_within_10deg_pct_snapshots": 24.3,
-    "aim_within_40deg_pct_snapshots": 61.3,
+    "aim_within_10deg_pct_snapshots": 49.1,
+    "aim_within_40deg_pct_snapshots": 65.7,
     "top_shooting_nothing": [
      {
-      "tick": 1300,
+      "tick": 2080,
       "origin": [
-       -469.9,
-       -1686.3,
-       307.4
+       1.2,
+       -53.7,
+       408.1
       ],
-      "health": 194,
+      "health": 51,
       "weapon": 2,
-      "spent": 11,
-      "nearest_enemy_dist": 1202.5,
-      "best_aim_angle": 7.5
+      "spent": 5,
+      "nearest_enemy_dist": 295.8,
+      "best_aim_angle": 1.1
      },
      {
-      "tick": 2320,
+      "tick": 1600,
       "origin": [
-       -224.1,
-       1387.4,
-       338.2
+       1560.3,
+       363.1,
+       248.1
       ],
-      "health": 124,
-      "weapon": 2,
-      "spent": 11,
-      "nearest_enemy_dist": 945.3,
-      "best_aim_angle": 100.3
+      "health": 80,
+      "weapon": 3,
+      "spent": 4,
+      "nearest_enemy_dist": 1182.2,
+      "best_aim_angle": 1.6
      },
      {
-      "tick": 1040,
+      "tick": 1660,
       "origin": [
-       757.5,
-       1058.8,
-       300.6
+       1624.0,
+       -503.8,
+       248.1
       ],
-      "health": 73,
+      "health": 90,
       "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 495.9,
-      "best_aim_angle": 82.3
-     },
-     {
-      "tick": 1280,
-      "origin": [
-       -750.7,
-       -1597.7,
-       362.5
-      ],
-      "health": 195,
-      "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 1556.3,
-      "best_aim_angle": 3.5
-     },
-     {
-      "tick": 1020,
-      "origin": [
-       651.8,
-       1224.5,
-       311.5
-      ],
-      "health": 73,
-      "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 776.8,
-      "best_aim_angle": 84.8
+      "spent": 1,
+      "nearest_enemy_dist": 1576.5,
+      "best_aim_angle": 0.3
      }
     ]
    },
    "survival": {
     "health": {
-     "n": 111,
-     "median": 99,
-     "p90": 188,
-     "max": 199
+     "n": 108,
+     "median": 75,
+     "p90": 124,
+     "max": 125
     },
     "armor": {
-     "n": 111,
+     "n": 108,
      "median": 0,
-     "p90": 0,
-     "max": 0
+     "p90": 25,
+     "max": 100
     },
-    "critical_health_pct_snapshots": 25.2,
-    "deaths": 5,
-    "respawns": 5,
-    "score_final": 1,
-    "dead_snapshots": 9,
+    "critical_health_pct_snapshots": 16.7,
+    "deaths": 6,
+    "respawns": 6,
+    "score_final": 12,
+    "dead_snapshots": 12,
     "snapshots": 120,
     "pickups_proxy": {
-     "health_up_intervals": 1,
-     "armor_up_intervals": 0,
-     "ammo_up_intervals": 2,
+     "health_up_intervals": 4,
+     "armor_up_intervals": 5,
+     "ammo_up_intervals": 9,
      "weapon_gain_intervals": 1
     }
    },
    "trajectory": [
     [
-     -521,
-     1339
+     -1063,
+     -1236
     ],
     [
-     -301,
-     1181
+     -873,
+     -1444
     ],
     [
-     -17,
-     1213
+     -643,
+     -1669
     ],
     [
-     299,
-     1236
-    ],
-    [
-     592,
-     1172
-    ],
-    [
-     757,
-     1188
-    ],
-    [
-     864,
-     1447
-    ],
-    [
-     705,
-     1538
-    ],
-    [
-     406,
-     1532
-    ],
-    [
-     210,
-     1683
-    ],
-    [
-     46,
-     1580
-    ],
-    [
-     -187,
-     1459
-    ],
-    [
-     -332,
-     1152
-    ],
-    [
-     -572,
-     1051
-    ],
-    [
-     -628,
-     768
-    ],
-    [
-     -625,
-     451
-    ],
-    [
-     -624,
-     133
-    ],
-    [
-     -485,
-     -121
-    ],
-    [
-     -169,
-     -131
-    ],
-    [
-     2,
-     -324
-    ],
-    [
-     2,
-     -639
-    ],
-    [
-     1,
-     -935
-    ],
-    [
-     1,
-     -1242
-    ],
-    [
-     -56,
-     -1514
-    ],
-    [
-     -198,
-     -1691
-    ],
-    [
-     -470,
+     -354,
      -1678
     ],
     [
-     -699,
-     -1618
+     -75,
+     -1597
     ],
     [
-     -533,
-     -1602
+     -38,
+     -1332
     ],
     [
-     -235,
-     -1648
+     -75,
+     -1114
     ],
     [
-     -13,
-     -1560
+     -46,
+     -799
     ],
     [
-     2,
-     -1614
+     -35,
+     -688
     ],
     [
-     3,
-     -1306
+     -35,
+     -688
     ],
     [
-     7,
-     -1221
+     -213,
+     224
     ],
     [
-     -487,
-     1275
+     87,
+     288
     ],
     [
-     -721,
-     1208
+     326,
+     262
     ],
     [
-     -697,
-     1082
+     512,
+     474
     ],
     [
-     -721,
-     1081
+     669,
+     683
     ],
     [
-     -612,
-     1053
+     546,
+     939
     ],
     [
-     -360,
-     1125
-    ],
-    [
-     -113,
-     991
-    ],
-    [
-     137,
-     1154
-    ],
-    [
-     359,
-     973
-    ],
-    [
-     663,
-     975
-    ],
-    [
-     757,
-     1114
-    ],
-    [
-     745,
-     1169
-    ],
-    [
-     800,
-     1198
-    ],
-    [
-     895,
-     1318
-    ],
-    [
-     1083,
-     1558
-    ],
-    [
-     913,
-     1694
-    ],
-    [
-     673,
-     1576
-    ],
-    [
-     652,
-     1225
-    ],
-    [
-     757,
-     1059
-    ],
-    [
-     690,
-     989
-    ],
-    [
-     581,
-     787
-    ],
-    [
-     582,
-     783
-    ],
-    [
-     -1176,
-     -1240
-    ],
-    [
-     -1233,
-     -1125
-    ],
-    [
-     -1136,
-     -882
-    ],
-    [
-     -933,
-     -680
-    ],
-    [
-     -1013,
-     -723
-    ],
-    [
-     -1185,
-     -950
-    ],
-    [
-     -1165,
-     -1199
-    ],
-    [
-     -929,
-     -1344
-    ],
-    [
-     -751,
-     -1598
-    ],
-    [
-     -470,
-     -1686
-    ],
-    [
-     -171,
-     -1621
-    ],
-    [
-     -5,
-     -1429
-    ],
-    [
-     -2,
-     -1119
-    ],
-    [
-     -4,
-     -801
-    ],
-    [
-     -47,
-     -751
-    ],
-    [
-     -16,
-     -466
+     245,
+     1019
     ],
     [
      -1,
-     -169
+     1165
     ],
     [
-     99,
-     92
+     -1,
+     1482
     ],
     [
-     268,
-     175
+     -160,
+     1414
+    ],
+    [
+     -230,
+     1108
+    ],
+    [
+     -96,
+     886
+    ],
+    [
+     -45,
+     581
+    ],
+    [
+     53,
+     366
+    ],
+    [
+     287,
+     378
+    ],
+    [
+     287,
+     378
+    ],
+    [
+     -1277,
+     -1251
+    ],
+    [
+     -1037,
+     -1237
+    ],
+    [
+     -882,
+     -1474
+    ],
+    [
+     -652,
+     -1664
+    ],
+    [
+     -359,
+     -1676
+    ],
+    [
+     -355,
+     -1676
+    ],
+    [
+     -458,
+     1272
+    ],
+    [
+     -204,
+     1088
+    ],
+    [
+     -99,
+     797
+    ],
+    [
+     13,
+     512
+    ],
+    [
+     287,
+     395
+    ],
+    [
+     487,
+     490
+    ],
+    [
+     297,
+     700
+    ],
+    [
+     72,
+     676
+    ],
+    [
+     106,
+     612
+    ],
+    [
+     45,
+     427
+    ],
+    [
+     242,
+     321
+    ],
+    [
+     179,
+     109
+    ],
+    [
+     141,
+     15
+    ],
+    [
+     273,
+     15
+    ],
+    [
+     136,
+     136
+    ],
+    [
+     -4,
+     -118
+    ],
+    [
+     0,
+     -418
+    ],
+    [
+     1,
+     -728
+    ],
+    [
+     0,
+     -1045
+    ],
+    [
+     48,
+     -1270
+    ],
+    [
+     11,
+     -1338
+    ],
+    [
+     67,
+     -1592
+    ],
+    [
+     285,
+     -1687
+    ],
+    [
+     285,
+     -1687
+    ],
+    [
+     -261,
+     180
+    ],
+    [
+     -10,
+     163
+    ],
+    [
+     44,
+     266
+    ],
+    [
+     107,
+     315
+    ],
+    [
+     360,
+     336
+    ],
+    [
+     538,
+     446
+    ],
+    [
+     665,
+     703
+    ],
+    [
+     520,
+     961
+    ],
+    [
+     213,
+     1020
+    ],
+    [
+     1,
+     1193
+    ],
+    [
+     -4,
+     1498
+    ],
+    [
+     -1,
+     1422
+    ],
+    [
+     81,
+     1314
+    ],
+    [
+     -55,
+     1527
+    ],
+    [
+     44,
+     1392
+    ],
+    [
+     149,
+     1518
+    ],
+    [
+     317,
+     1630
+    ],
+    [
+     601,
+     1537
+    ],
+    [
+     910,
+     1526
+    ],
+    [
+     1189,
+     1419
+    ],
+    [
+     1400,
+     1183
+    ],
+    [
+     1404,
+     885
+    ],
+    [
+     1584,
+     671
+    ],
+    [
+     1560,
+     363
+    ],
+    [
+     1597,
+     104
+    ],
+    [
+     1631,
+     -194
+    ],
+    [
+     1624,
+     -504
+    ],
+    [
+     1597,
+     -813
+    ],
+    [
+     1405,
+     -1083
+    ],
+    [
+     1287,
+     -1340
+    ],
+    [
+     977,
+     -1358
+    ],
+    [
+     721,
+     -1494
+    ],
+    [
+     464,
+     -1543
     ],
     [
      137,
-     337
+     -1355
     ],
     [
-     137,
-     337
+     -97,
+     -1270
     ],
     [
-     -501,
-     1240
+     24,
+     -1312
     ],
     [
-     -527,
-     941
+     13,
+     -1308
     ],
     [
-     -271,
-     975
+     10,
+     -1299
     ],
     [
-     -271,
-     975
+     600,
+     -1582
     ],
     [
-     -278,
-     1028
+     307,
+     -1646
     ],
     [
-     -347,
-     973
+     46,
+     -1527
     ],
     [
-     -271,
-     975
+     -47,
+     -1392
     ],
     [
-     -312,
-     989
-    ],
-    [
-     -331,
-     976
-    ],
-    [
-     -276,
-     975
-    ],
-    [
-     -296,
-     999
-    ],
-    [
-     -394,
-     972
-    ],
-    [
-     -276,
-     975
-    ],
-    [
-     -305,
-     998
-    ],
-    [
-     -333,
-     984
-    ],
-    [
-     -276,
-     975
-    ],
-    [
-     -163,
-     932
-    ],
-    [
-     -154,
-     647
-    ],
-    [
-     -32,
-     374
-    ],
-    [
-     241,
-     311
-    ],
-    [
-     497,
-     431
-    ],
-    [
-     443,
-     659
-    ],
-    [
-     210,
-     831
-    ],
-    [
-     -106,
-     805
-    ],
-    [
-     -393,
-     753
-    ],
-    [
-     -496,
-     439
-    ],
-    [
-     -268,
-     502
-    ],
-    [
-     -294,
-     776
-    ],
-    [
-     -112,
-     687
-    ],
-    [
-     7,
-     881
-    ],
-    [
-     -237,
-     782
-    ],
-    [
-     -120,
-     670
-    ],
-    [
-     -41,
-     679
-    ],
-    [
-     732,
-     -1567
-    ],
-    [
-     663,
-     -1402
-    ],
-    [
-     788,
+     61,
      -1197
     ],
     [
-     786,
-     -1220
+     39,
+     -886
     ],
     [
-     759,
-     -1203
+     21,
+     -629
     ],
     [
-     -363,
+     -11,
+     -370
+    ],
+    [
+     -35,
+     -358
+    ],
+    [
+     1,
+     -54
+    ],
+    [
+     204,
+     124
+    ],
+    [
+     285,
+     365
+    ],
+    [
+     385,
+     597
+    ],
+    [
+     173,
+     810
+    ],
+    [
+     -90,
+     673
+    ],
+    [
+     -333,
+     693
+    ],
+    [
+     -376,
+     529
+    ],
+    [
+     -277,
+     784
+    ],
+    [
+     -47,
+     626
+    ],
+    [
+     -108,
+     518
+    ],
+    [
+     -100,
+     834
+    ],
+    [
+     -19,
+     1030
+    ],
+    [
+     182,
+     1092
+    ],
+    [
+     182,
+     1092
+    ],
+    [
+     -473,
+     1315
+    ],
+    [
+     -578,
+     1073
+    ]
+   ],
+   "map": "oa_shouse",
+   "seed": 1337,
+   "fault": "none",
+   "ledger_sha256": "a6e2fcecb669cfa5fde04851d0f3c8a3de412110495ec6f6481b79d7188b4263"
+  },
+  {
+   "base": {
+    "cmds": 2394,
+    "moving_cmds": 2322,
+    "attack_cmds": 601,
+    "buttons": [
+     0,
+     1
+    ],
+    "forward_values": 245,
+    "right_values": 251,
+    "up_values": [
+     0,
+     127
+    ],
+    "yaw_buckets": 16,
+    "pitch_buckets": 4,
+    "distance": 26839,
+    "cells": 61,
+    "ammo_spent": 191,
+    "shots_in_view_intervals": 41,
+    "weapon_switches": 48,
+    "completed_switches": 46,
+    "ammo_by_weapon": {
+     "2": 180,
+     "3": 11
+    },
+    "nonspawn_ammo": 11,
+    "weapons_carried": [
+     2,
+     3,
+     5
+    ],
+    "weapon0_cmds": 70,
+    "packetless_ticks": 0,
+    "sceneless_ticks": 5,
+    "ticks": 2400
+   },
+   "nav": {
+    "load": {
+     "map": "maps/oa_shouse.bsp",
+     "loaded": 1,
+     "areas": 3858,
+     "goals": 51,
+     "checksum": 1
+    },
+    "last": {
+     "areas_visited": 219,
+     "areas_total": 3858,
+     "travel_mask": 132,
+     "arrivals": 0,
+     "nav_state": 1
+    }
+   },
+   "movement": {
+    "speed_ups": {
+     "n": 117,
+     "median": 317.48,
+     "p90": 328.72,
+     "max": 554.75
+    },
+    "slow_alive_snapshots_pct": 0.9,
+    "stuck_episodes": 0,
+    "stuck_seconds": 0,
+    "stuck_pct_alive_intervals": 0.0,
+    "longest_stuck_s": 0,
+    "wall_facing_episodes": 0,
+    "wall_facing_seconds": 0,
+    "jump_cmds": 92,
+    "top_stuck": []
+   },
+   "combat": {
+    "counters": {
+     "fire_cmds": 529,
+     "fire_los_cmds": 529,
+     "aim_le2": 514,
+     "aim_le5": 12,
+     "aim_gt5": 3,
+     "blocked_aim": 83,
+     "switches_completed": 46
+    },
+    "completed_switches_snapshots": 46,
+    "nonspawn_ammo": 11,
+    "ammo_by_weapon": {
+     "shotgun": 11,
+     "machinegun": 180
+    },
+    "shot_intervals": 45,
+    "shooting_nothing_intervals": 4,
+    "shooting_nothing_pct_intervals": 8.9,
+    "shooting_nothing_ammo": 21,
+    "shooting_nothing_pct_ammo": 11.0,
+    "aim_angle_to_nearest_enemy_deg": {
+     "n": 117,
+     "median": 12.41,
+     "p90": 109.8,
+     "max": 165.03
+    },
+    "aim_within_10deg_pct_snapshots": 47.0,
+    "aim_within_40deg_pct_snapshots": 68.4,
+    "top_shooting_nothing": [
+     {
+      "tick": 2280,
+      "origin": [
+       524.5,
+       -94.0,
+       344.1
+      ],
+      "health": 100,
+      "weapon": 2,
+      "spent": 10,
+      "nearest_enemy_dist": 1533.5,
+      "best_aim_angle": 0.3
+     },
+     {
+      "tick": 2300,
+      "origin": [
+       696.2,
+       150.7,
+       344.1
+      ],
+      "health": 100,
+      "weapon": 2,
+      "spent": 9,
+      "nearest_enemy_dist": 1434.9,
+      "best_aim_angle": 0.3
+     },
+     {
+      "tick": 1280,
+      "origin": [
+       -91.0,
+       1202.9,
+       664.1
+      ],
+      "health": 100,
+      "weapon": 3,
+      "spent": 1,
+      "nearest_enemy_dist": 1326.6,
+      "best_aim_angle": 1.7
+     },
+     {
+      "tick": 1300,
+      "origin": [
+       2.6,
+       1484.3,
+       655.1
+      ],
+      "health": 100,
+      "weapon": 2,
+      "spent": 1,
+      "nearest_enemy_dist": 1542.3,
+      "best_aim_angle": 1.7
+     }
+    ]
+   },
+   "survival": {
+    "health": {
+     "n": 117,
+     "median": 100,
+     "p90": 121,
+     "max": 125
+    },
+    "armor": {
+     "n": 117,
+     "median": 20,
+     "p90": 25,
+     "max": 25
+    },
+    "critical_health_pct_snapshots": 8.5,
+    "deaths": 2,
+    "respawns": 2,
+    "score_final": 11,
+    "dead_snapshots": 3,
+    "snapshots": 120,
+    "pickups_proxy": {
+     "health_up_intervals": 0,
+     "armor_up_intervals": 5,
+     "ammo_up_intervals": 3,
+     "weapon_gain_intervals": 1
+    }
+   },
+   "trajectory": [
+    [
+     -586,
+     1355
+    ],
+    [
+     -439,
+     1367
+    ],
+    [
+     -256,
+     1399
+    ],
+    [
+     -309,
+     1306
+    ],
+    [
+     -277,
+     1149
+    ],
+    [
+     -78,
+     896
+    ],
+    [
+     -122,
+     717
+    ],
+    [
+     82,
+     764
+    ],
+    [
+     12,
+     455
+    ],
+    [
+     195,
+     321
+    ],
+    [
+     315,
+     177
+    ],
+    [
+     84,
+     73
+    ],
+    [
+     -6,
+     -205
+    ],
+    [
+     -1,
+     -504
+    ],
+    [
+     -1,
+     -812
+    ],
+    [
+     -1,
+     -1093
+    ],
+    [
+     -4,
+     -1370
+    ],
+    [
+     72,
+     -1533
+    ],
+    [
+     82,
+     -1619
+    ],
+    [
+     -480,
+     -256
+    ],
+    [
+     -306,
+     -126
+    ],
+    [
+     -22,
+     -121
+    ],
+    [
+     229,
+     -79
+    ],
+    [
+     339,
+     -79
+    ],
+    [
+     291,
+     -236
+    ],
+    [
+     59,
+     -95
+    ],
+    [
+     -32,
+     80
+    ],
+    [
+     165,
+     114
+    ],
+    [
+     207,
+     239
+    ],
+    [
+     308,
+     386
+    ],
+    [
+     467,
+     634
+    ],
+    [
+     266,
+     769
+    ],
+    [
+     -42,
+     752
+    ],
+    [
+     -336,
+     702
+    ],
+    [
+     -394,
+     410
+    ],
+    [
+     -227,
+     236
+    ],
+    [
+     81,
+     285
+    ],
+    [
+     411,
+     289
+    ],
+    [
+     604,
+     492
+    ],
+    [
+     652,
+     784
+    ],
+    [
+     447,
+     998
+    ],
+    [
+     131,
+     1033
+    ],
+    [
+     -6,
+     1277
+    ],
+    [
+     -76,
+     1541
+    ],
+    [
+     -90,
+     1265
+    ],
+    [
+     -105,
+     1170
+    ],
+    [
+     -20,
+     1046
+    ],
+    [
+     -8,
+     1319
+    ],
+    [
+     -123,
+     1536
+    ],
+    [
+     -95,
+     1257
+    ],
+    [
+     -104,
+     1158
+    ],
+    [
+     -15,
+     1382
+    ],
+    [
+     -134,
+     1485
+    ],
+    [
+     -38,
+     1339
+    ],
+    [
+     -86,
+     1572
+    ],
+    [
+     -88,
+     1297
+    ],
+    [
+     -9,
+     1416
+    ],
+    [
+     -124,
+     1467
+    ],
+    [
+     -77,
+     1275
+    ],
+    [
+     -20,
+     1549
+    ],
+    [
+     -105,
+     1403
+    ],
+    [
+     3,
+     1457
+    ],
+    [
+     -114,
+     1428
+    ],
+    [
+     -91,
+     1203
+    ],
+    [
+     3,
+     1484
+    ],
+    [
+     -109,
+     1437
+    ],
+    [
+     -1,
+     1442
+    ],
+    [
+     -117,
+     1433
+    ],
+    [
+     -102,
+     1170
+    ],
+    [
+     -1,
+     1448
+    ],
+    [
+     -115,
+     1432
+    ],
+    [
+     -13,
+     1397
+    ],
+    [
+     -127,
+     1482
+    ],
+    [
+     -105,
+     1215
+    ],
+    [
+     -105,
+     1170
+    ],
+    [
+     -73,
+     1042
+    ],
+    [
+     -11,
+     1289
+    ],
+    [
+     -101,
+     1549
+    ],
+    [
+     -83,
+     1308
+    ],
+    [
+     -67,
+     1251
+    ],
+    [
+     11,
+     1543
+    ],
+    [
+     -111,
+     1423
+    ],
+    [
+     -42,
+     1338
+    ],
+    [
+     -120,
+     1559
+    ],
+    [
+     -233,
+     1366
+    ],
+    [
+     -413,
+     1147
+    ],
+    [
+     -614,
+     970
+    ],
+    [
+     -629,
+     653
+    ],
+    [
+     -626,
+     335
+    ],
+    [
+     -620,
+     16
+    ],
+    [
+     -370,
+     -127
+    ],
+    [
+     -53,
+     -139
+    ],
+    [
+     4,
+     -435
+    ],
+    [
+     3,
+     -752
+    ],
+    [
+     -23,
+     -1045
+    ],
+    [
+     22,
+     -1269
+    ],
+    [
+     60,
+     -1547
+    ],
+    [
+     297,
+     -1674
+    ],
+    [
+     601,
+     -1565
+    ],
+    [
+     473,
+     -1289
+    ],
+    [
+     404,
+     -1070
+    ],
+    [
+     403,
+     -1067
+    ],
+    [
+     -1143,
+     -1223
+    ],
+    [
+     -921,
+     -1376
+    ],
+    [
+     -730,
+     -1593
+    ],
+    [
+     -442,
+     -1743
+    ],
+    [
+     -172,
+     -1619
+    ],
+    [
+     -2,
+     -1423
+    ],
+    [
+     33,
+     -1159
+    ],
+    [
+     22,
+     -906
+    ],
+    [
+     9,
+     -627
+    ],
+    [
+     10,
+     -344
+    ],
+    [
+     240,
+     -193
+    ],
+    [
+     525,
+     -94
+    ],
+    [
+     696,
+     151
+    ],
+    [
+     785,
+     447
+    ],
+    [
+     760,
+     738
+    ],
+    [
+     716,
+     1028
+    ],
+    [
+     749,
+     1210
+    ],
+    [
+     638,
+     1115
+    ]
+   ],
+   "map": "oa_shouse",
+   "seed": 4242,
+   "fault": "none",
+   "ledger_sha256": "ec62fa4de886a7510e7ac72611469cadd65a69e1cf04aafb48f4fc48f8250566"
+  },
+  {
+   "base": {
+    "cmds": 2394,
+    "moving_cmds": 2322,
+    "attack_cmds": 674,
+    "buttons": [
+     0,
+     1
+    ],
+    "forward_values": 246,
+    "right_values": 248,
+    "up_values": [
+     0,
+     127
+    ],
+    "yaw_buckets": 16,
+    "pitch_buckets": 6,
+    "distance": 29005,
+    "cells": 67,
+    "ammo_spent": 150,
+    "shots_in_view_intervals": 43,
+    "weapon_switches": 33,
+    "completed_switches": 34,
+    "ammo_by_weapon": {
+     "2": 116,
+     "3": 4,
+     "5": 19,
+     "6": 11
+    },
+    "nonspawn_ammo": 34,
+    "weapons_carried": [
+     2,
+     3,
+     5,
+     6
+    ],
+    "weapon0_cmds": 70,
+    "packetless_ticks": 0,
+    "sceneless_ticks": 5,
+    "ticks": 2400
+   },
+   "nav": {
+    "load": {
+     "map": "maps/oa_shouse.bsp",
+     "loaded": 1,
+     "areas": 3858,
+     "goals": 51,
+     "checksum": 1
+    },
+    "last": {
+     "areas_visited": 276,
+     "areas_total": 3858,
+     "travel_mask": 132,
+     "arrivals": 1,
+     "nav_state": 1
+    }
+   },
+   "movement": {
+    "speed_ups": {
+     "n": 118,
+     "median": 310.83,
+     "p90": 333.6,
+     "max": 418.0
+    },
+    "slow_alive_snapshots_pct": 2.5,
+    "stuck_episodes": 1,
+    "stuck_seconds": 2,
+    "stuck_pct_alive_intervals": 1.7,
+    "longest_stuck_s": 2,
+    "wall_facing_episodes": 0,
+    "wall_facing_seconds": 0,
+    "jump_cmds": 136,
+    "top_stuck": [
+     {
+      "start_tick": 1980,
+      "seconds": 2,
+      "origin": [
+       -138.9,
+       -84.8,
+       425.3
+      ],
+      "health": 54,
+      "weapon": "machinegun",
+      "nearest_enemy_dist": 709.8,
+      "wall_facing": false,
+      "attack_cmds": 1
+     }
+    ]
+   },
+   "combat": {
+    "counters": {
+     "fire_cmds": 602,
+     "fire_los_cmds": 602,
+     "aim_le2": 572,
+     "aim_le5": 23,
+     "aim_gt5": 7,
+     "blocked_aim": 65,
+     "switches_completed": 33
+    },
+    "completed_switches_snapshots": 34,
+    "nonspawn_ammo": 34,
+    "ammo_by_weapon": {
+     "machinegun": 116,
+     "shotgun": 4,
+     "rocket": 19,
+     "lightning": 11
+    },
+    "shot_intervals": 47,
+    "shooting_nothing_intervals": 4,
+    "shooting_nothing_pct_intervals": 8.5,
+    "shooting_nothing_ammo": 13,
+    "shooting_nothing_pct_ammo": 8.7,
+    "aim_angle_to_nearest_enemy_deg": {
+     "n": 118,
+     "median": 17.59,
+     "p90": 96.5,
+     "max": 157.34
+    },
+    "aim_within_10deg_pct_snapshots": 42.4,
+    "aim_within_40deg_pct_snapshots": 64.4,
+    "top_shooting_nothing": [
+     {
+      "tick": 1020,
+      "origin": [
+       683.9,
+       831.8,
+       344.1
+      ],
+      "health": 121,
+      "weapon": 5,
+      "spent": 7,
+      "nearest_enemy_dist": 1062.9,
+      "best_aim_angle": 0.7
+     },
+     {
+      "tick": 820,
+      "origin": [
+       1619.9,
+       -32.3,
+       248.1
+      ],
+      "health": 116,
+      "weapon": 5,
+      "spent": 3,
+      "nearest_enemy_dist": 1282.2,
+      "best_aim_angle": 0.5
+     },
+     {
+      "tick": 1100,
+      "origin": [
+       803.3,
+       1315.0,
+       369.2
+      ],
+      "health": 117,
+      "weapon": 2,
+      "spent": 2,
+      "nearest_enemy_dist": 1264.8,
+      "best_aim_angle": 1.3
+     },
+     {
+      "tick": 1880,
+      "origin": [
+       -630.7,
+       307.0,
+       344.1
+      ],
+      "health": 99,
+      "weapon": 5,
+      "spent": 1,
+      "nearest_enemy_dist": 1544.3,
+      "best_aim_angle": 2.6
+     }
+    ]
+   },
+   "survival": {
+    "health": {
+     "n": 118,
+     "median": 108,
+     "p90": 124,
+     "max": 128
+    },
+    "armor": {
+     "n": 118,
+     "median": 0,
+     "p90": 10,
+     "max": 20
+    },
+    "critical_health_pct_snapshots": 2.5,
+    "deaths": 2,
+    "respawns": 2,
+    "score_final": 8,
+    "dead_snapshots": 2,
+    "snapshots": 120,
+    "pickups_proxy": {
+     "health_up_intervals": 4,
+     "armor_up_intervals": 4,
+     "ammo_up_intervals": 6,
+     "weapon_gain_intervals": 2
+    }
+   },
+   "trajectory": [
+    [
+     -470,
+     1399
+    ],
+    [
+     -469,
+     1276
+    ],
+    [
+     -538,
+     1095
+    ],
+    [
+     -245,
+     1031
+    ],
+    [
+     -93,
+     789
+    ],
+    [
+     1,
+     491
+    ],
+    [
+     281,
+     391
+    ],
+    [
+     409,
+     581
+    ],
+    [
+     406,
+     755
+    ],
+    [
+     100,
+     767
+    ],
+    [
+     -184,
+     696
+    ],
+    [
+     104,
+     489
+    ],
+    [
+     162,
+     335
+    ],
+    [
+     225,
+     223
+    ],
+    [
+     18,
+     18
+    ],
+    [
+     85,
+     -230
+    ],
+    [
+     366,
+     -160
+    ],
+    [
+     599,
+     -20
+    ],
+    [
+     746,
+     241
+    ],
+    [
+     794,
+     529
+    ],
+    [
+     769,
+     664
+    ],
+    [
+     784,
+     353
+    ],
+    [
+     754,
+     33
+    ],
+    [
+     792,
+     -285
+    ],
+    [
+     888,
+     -300
+    ],
+    [
+     932,
+     -275
+    ],
+    [
+     -1244,
+     -1247
+    ],
+    [
+     -1012,
+     -1247
+    ],
+    [
+     -853,
+     -1485
+    ],
+    [
+     -604,
+     -1699
+    ],
+    [
+     -312,
+     -1697
+    ],
+    [
+     -15,
+     -1654
+    ],
+    [
+     284,
+     -1647
+    ],
+    [
+     570,
+     -1616
+    ],
+    [
+     836,
+     -1472
+    ],
+    [
+     1115,
+     -1312
+    ],
+    [
+     1330,
+     -1174
+    ],
+    [
+     1545,
+     -964
+    ],
+    [
+     1639,
+     -654
+    ],
+    [
+     1632,
+     -337
+    ],
+    [
+     1620,
+     -32
+    ],
+    [
+     1593,
+     244
+    ],
+    [
+     1549,
+     558
+    ],
+    [
+     1620,
+     816
+    ],
+    [
+     1397,
+     830
+    ],
+    [
+     1396,
+     1033
+    ],
+    [
+     1318,
+     1315
+    ],
+    [
+     1013,
+     1405
+    ],
+    [
+     799,
+     1304
+    ],
+    [
+     604,
+     1112
+    ],
+    [
+     684,
+     832
+    ],
+    [
+     772,
+     614
+    ],
+    [
+     711,
+     903
+    ],
+    [
+     657,
+     1144
+    ],
+    [
+     803,
+     1315
+    ],
+    [
+     841,
+     1493
+    ],
+    [
+     532,
+     1470
+    ],
+    [
+     535,
+     1226
+    ],
+    [
+     770,
+     1203
+    ],
+    [
+     869,
+     1467
+    ],
+    [
+     758,
+     1557
+    ],
+    [
+     449,
+     1527
+    ],
+    [
+     156,
+     1590
+    ],
+    [
+     -129,
+     1484
+    ],
+    [
+     -105,
+     1200
+    ],
+    [
+     -1,
+     1447
+    ],
+    [
+     -116,
+     1433
+    ],
+    [
+     -24,
+     1369
+    ],
+    [
+     -132,
+     1510
+    ],
+    [
+     -97,
+     1269
+    ],
+    [
+     3,
+     1454
+    ],
+    [
+     -110,
+     1423
+    ],
+    [
+     -79,
+     1187
+    ],
+    [
+     -79,
+     1096
+    ],
+    [
+     3,
+     1101
+    ],
+    [
+     1,
      1406
     ],
     [
-     -224,
-     1387
+     -137,
+     1489
     ],
     [
-     -143,
-     1394
+     -105,
+     1179
     ],
     [
-     -143,
-     1396
+     -6,
+     1058
     ],
     [
-     -143,
-     1393
+     4,
+     1374
     ],
     [
-     -143,
-     1396
+     -189,
+     1595
+    ],
+    [
+     -215,
+     1336
+    ],
+    [
+     -429,
+     1165
+    ],
+    [
+     -620,
+     958
+    ],
+    [
+     -632,
+     641
+    ],
+    [
+     -628,
+     324
+    ],
+    [
+     -630,
+     395
+    ],
+    [
+     -636,
+     712
+    ],
+    [
+     -562,
+     1010
+    ],
+    [
+     -254,
+     1067
+    ],
+    [
+     -364,
+     1062
+    ],
+    [
+     -636,
+     942
+    ],
+    [
+     -638,
+     624
+    ],
+    [
+     -631,
+     307
+    ],
+    [
+     -623,
+     6
+    ],
+    [
+     -634,
+     -187
+    ],
+    [
+     -651,
+     -81
+    ],
+    [
+     -397,
+     -130
+    ],
+    [
+     -139,
+     -85
+    ],
+    [
+     -147,
+     -79
+    ],
+    [
+     -145,
+     -109
+    ],
+    [
+     10,
+     -362
+    ],
+    [
+     13,
+     -637
+    ],
+    [
+     9,
+     -926
+    ],
+    [
+     4,
+     -1245
+    ],
+    [
+     -68,
+     -1541
+    ],
+    [
+     -258,
+     -1656
+    ],
+    [
+     -26,
+     -1532
+    ],
+    [
+     1,
+     -1235
+    ],
+    [
+     1,
+     -966
+    ],
+    [
+     1,
+     -651
+    ],
+    [
+     7,
+     -630
+    ],
+    [
+     -479,
+     -254
+    ],
+    [
+     -280,
+     -123
+    ],
+    [
+     -93,
+     -176
+    ],
+    [
+     142,
+     -176
+    ],
+    [
+     429,
+     -157
+    ],
+    [
+     155,
+     -107
+    ],
+    [
+     -15,
+     19
+    ],
+    [
+     281,
+     188
     ]
    ],
    "map": "oa_shouse",
    "seed": 7,
    "fault": "none",
-   "ledger_sha256": "57555f7e6168426ee47fdbed534699857331bde7039b528ad6ea54b9d2209f7c"
+   "ledger_sha256": "ecf8ec4a456dae93a546bde1efbb4b62fbb31fec772675fbf561b58cbcf1f956"
   },
   {
    "base": {
     "cmds": 2394,
-    "moving_cmds": 1962,
-    "attack_cmds": 954,
+    "moving_cmds": 2178,
+    "attack_cmds": 981,
     "buttons": [
      0,
      1
@@ -5196,23 +4909,26 @@
      127
     ],
     "yaw_buckets": 16,
-    "pitch_buckets": 4,
-    "distance": 20635,
-    "cells": 72,
-    "ammo_spent": 214,
-    "shots_in_view_intervals": 17,
-    "weapon_switches": 31,
-    "completed_switches": 27,
+    "pitch_buckets": 5,
+    "distance": 24796,
+    "cells": 67,
+    "ammo_spent": 261,
+    "shots_in_view_intervals": 48,
+    "weapon_switches": 50,
+    "completed_switches": 48,
     "ammo_by_weapon": {
-     "2": 211,
-     "3": 3
+     "2": 244,
+     "3": 10,
+     "5": 7
     },
-    "nonspawn_ammo": 3,
+    "nonspawn_ammo": 17,
     "weapons_carried": [
+     1,
      2,
-     3
+     3,
+     5
     ],
-    "weapon0_cmds": 420,
+    "weapon0_cmds": 210,
     "packetless_ticks": 0,
     "sceneless_ticks": 5,
     "ticks": 2400
@@ -5226,718 +4942,724 @@
      "checksum": 1
     },
     "last": {
-     "areas_visited": 322,
+     "areas_visited": 269,
      "areas_total": 3858,
-     "travel_mask": 148,
+     "travel_mask": 132,
      "arrivals": 0,
      "nav_state": 1
     }
    },
    "movement": {
     "speed_ups": {
-     "n": 99,
-     "median": 290.26,
-     "p90": 332.91,
-     "max": 633.83
+     "n": 108,
+     "median": 300.1,
+     "p90": 320.05,
+     "max": 479.5
     },
-    "slow_alive_snapshots_pct": 7.1,
+    "slow_alive_snapshots_pct": 0.9,
     "stuck_episodes": 3,
     "stuck_seconds": 3,
-    "stuck_pct_alive_intervals": 3.1,
+    "stuck_pct_alive_intervals": 2.8,
     "longest_stuck_s": 1,
     "wall_facing_episodes": 0,
     "wall_facing_seconds": 0,
-    "jump_cmds": 96,
+    "jump_cmds": 112,
     "top_stuck": [
      {
-      "start_tick": 700,
+      "start_tick": 80,
       "seconds": 1,
       "origin": [
-       407.0,
-       -1583.1,
-       296.1
-      ],
-      "health": 123,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 885.7,
-      "wall_facing": false,
-      "attack_cmds": 0
-     },
-     {
-      "start_tick": 1320,
-      "seconds": 1,
-      "origin": [
-       260.6,
-       492.0,
+       99.3,
+       394.4,
        344.1
       ],
-      "health": 120,
+      "health": 122,
       "weapon": "shotgun",
-      "nearest_enemy_dist": 543.7,
+      "nearest_enemy_dist": 169.8,
       "wall_facing": false,
       "attack_cmds": 0
      },
      {
-      "start_tick": 1460,
+      "start_tick": 160,
       "seconds": 1,
       "origin": [
-       -133.6,
-       835.6,
-       568.1
+       363.1,
+       434.8,
+       399.6
       ],
-      "health": 15,
+      "health": 91,
       "weapon": "shotgun",
-      "nearest_enemy_dist": 166.1,
+      "nearest_enemy_dist": 761.7,
       "wall_facing": false,
-      "attack_cmds": 20
+      "attack_cmds": 0
+     },
+     {
+      "start_tick": 840,
+      "seconds": 1,
+      "origin": [
+       138.4,
+       64.9,
+       408.1
+      ],
+      "health": 11,
+      "weapon": "rocket",
+      "nearest_enemy_dist": 140.3,
+      "wall_facing": false,
+      "attack_cmds": 6
      }
     ]
    },
    "combat": {
     "counters": {
-     "fire_cmds": 525,
-     "fire_los_cmds": 525,
-     "aim_le2": 412,
-     "aim_le5": 92,
-     "aim_gt5": 21,
-     "blocked_aim": 180,
-     "switches_completed": 30
+     "fire_cmds": 769,
+     "fire_los_cmds": 769,
+     "aim_le2": 747,
+     "aim_le5": 19,
+     "aim_gt5": 3,
+     "blocked_aim": 82,
+     "switches_completed": 50
     },
-    "completed_switches_snapshots": 27,
-    "nonspawn_ammo": 3,
+    "completed_switches_snapshots": 48,
+    "nonspawn_ammo": 17,
     "ammo_by_weapon": {
-     "machinegun": 211,
-     "shotgun": 3
+     "shotgun": 10,
+     "machinegun": 244,
+     "rocket": 7
     },
-    "shot_intervals": 41,
-    "shooting_nothing_intervals": 24,
-    "shooting_nothing_pct_intervals": 58.5,
-    "shooting_nothing_ammo": 152,
-    "shooting_nothing_pct_ammo": 71.0,
+    "shot_intervals": 55,
+    "shooting_nothing_intervals": 7,
+    "shooting_nothing_pct_intervals": 12.7,
+    "shooting_nothing_ammo": 33,
+    "shooting_nothing_pct_ammo": 12.6,
     "aim_angle_to_nearest_enemy_deg": {
-     "n": 99,
-     "median": 64.43,
-     "p90": 151.04,
-     "max": 164.98
+     "n": 108,
+     "median": 5.0,
+     "p90": 116.02,
+     "max": 158.69
     },
-    "aim_within_10deg_pct_snapshots": 8.1,
-    "aim_within_40deg_pct_snapshots": 40.4,
+    "aim_within_10deg_pct_snapshots": 58.3,
+    "aim_within_40deg_pct_snapshots": 79.6,
     "top_shooting_nothing": [
      {
-      "tick": 1140,
+      "tick": 1120,
       "origin": [
-       -1399.0,
-       -1065.0,
-       293.9
+       789.6,
+       410.3,
+       328.1
       ],
-      "health": 124,
+      "health": 117,
       "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 1247.1,
-      "best_aim_angle": 106.0
+      "spent": 11,
+      "nearest_enemy_dist": 768.3,
+      "best_aim_angle": 0.4
+     },
+     {
+      "tick": 1800,
+      "origin": [
+       -377.2,
+       -1674.8,
+       312.1
+      ],
+      "health": 34,
+      "weapon": 2,
+      "spent": 9,
+      "nearest_enemy_dist": 1488.3,
+      "best_aim_angle": 1.3
      },
      {
       "tick": 1740,
       "origin": [
-       -751.7,
-       -1656.9,
-       361.8
+       -95.0,
+       -1660.5,
+       392.1
       ],
-      "health": 119,
-      "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 1355.7,
-      "best_aim_angle": 148.1
+      "health": 34,
+      "weapon": 3,
+      "spent": 4,
+      "nearest_enemy_dist": 1475.6,
+      "best_aim_angle": 1.7
      },
      {
-      "tick": 800,
+      "tick": 1760,
       "origin": [
-       -466.3,
-       -1528.3,
-       281.0
+       -414.9,
+       -1624.7,
+       296.1
       ],
-      "health": 118,
+      "health": 34,
       "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 563.0,
-      "best_aim_angle": 17.2
+      "spent": 3,
+      "nearest_enemy_dist": 1486.3,
+      "best_aim_angle": 1.3
      },
      {
-      "tick": 2000,
+      "tick": 1960,
       "origin": [
-       -1402.4,
-       -1138.3,
-       304.5
-      ],
-      "health": 123,
-      "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 1368.1,
-      "best_aim_angle": 138.9
-     },
-     {
-      "tick": 580,
-      "origin": [
-       -1317.2,
-       -1238.3,
-       294.7
+       -1116.6,
+       -1213.0,
+       279.2
       ],
       "health": 125,
       "weapon": 3,
-      "spent": 8,
-      "nearest_enemy_dist": 1016.8,
-      "best_aim_angle": 34.0
+      "spent": 3,
+      "nearest_enemy_dist": 1539.0,
+      "best_aim_angle": 4.8
      }
     ]
    },
    "survival": {
     "health": {
-     "n": 99,
-     "median": 120,
-     "p90": 125,
+     "n": 108,
+     "median": 91,
+     "p90": 124,
      "max": 125
     },
     "armor": {
-     "n": 99,
+     "n": 108,
      "median": 0,
-     "p90": 0,
-     "max": 15
+     "p90": 40,
+     "max": 100
     },
-    "critical_health_pct_snapshots": 7.1,
-    "deaths": 12,
-    "respawns": 12,
-    "score_final": 0,
-    "dead_snapshots": 21,
+    "critical_health_pct_snapshots": 16.7,
+    "deaths": 6,
+    "respawns": 6,
+    "score_final": 10,
+    "dead_snapshots": 12,
     "snapshots": 120,
     "pickups_proxy": {
      "health_up_intervals": 0,
-     "armor_up_intervals": 2,
-     "ammo_up_intervals": 2,
-     "weapon_gain_intervals": 0
+     "armor_up_intervals": 4,
+     "ammo_up_intervals": 7,
+     "weapon_gain_intervals": 1
     }
    },
    "trajectory": [
     [
-     -297,
-     1246
+     -320,
+     1187
     ],
     [
-     19,
-     1217
+     -120,
+     949
     ],
     [
-     336,
-     1241
+     -80,
+     636
     ],
     [
-     628,
-     1158
+     99,
+     394
     ],
     [
-     806,
-     1321
+     124,
+     398
     ],
     [
-     918,
-     1555
+     95,
+     546
     ],
     [
-     983,
-     1686
+     277,
+     434
     ],
     [
-     835,
-     1557
+     363,
+     435
     ],
     [
-     815,
-     1513
+     338,
+     404
     ],
     [
-     511,
-     1477
+     241,
+     228
     ],
     [
-     339,
-     1345
-    ],
-    [
-     595,
-     1183
-    ],
-    [
-     648,
-     889
-    ],
-    [
-     780,
-     603
-    ],
-    [
-     777,
-     323
-    ],
-    [
-     768,
-     20
-    ],
-    [
-     563,
-     -171
-    ],
-    [
-     305,
-     -143
-    ],
-    [
-     49,
-     -266
+     -9,
+     129
     ],
     [
      4,
-     -573
+     -150
     ],
     [
-     -55,
-     -962
+     2,
+     -467
     ],
     [
-     -35,
-     -1206
+     1,
+     -729
     ],
     [
-     -77,
-     -1470
+     1,
+     -987
     ],
     [
-     -77,
-     -1470
+     -7,
+     -1233
     ],
     [
-     -643,
-     1249
+     -46,
+     -1484
     ],
     [
-     -963,
-     1046
+     80,
+     -1571
     ],
     [
-     -1176,
-     901
+     199,
+     -1692
     ],
     [
-     -1204,
-     879
+     173,
+     -1548
     ],
     [
-     -1317,
-     -1238
+     76,
+     -1375
     ],
     [
-     -1402,
-     -963
+     1,
+     -1229
     ],
     [
-     -1350,
-     -694
+     0,
+     -1234
     ],
     [
-     -1335,
-     -625
+     786,
+     -1566
     ],
     [
-     795,
-     -1510
+     526,
+     -1600
     ],
     [
-     635,
-     -1608
+     228,
+     -1626
     ],
     [
-     407,
-     -1583
+     7,
+     -1448
     ],
     [
-     428,
-     -1564
+     -8,
+     -1137
     ],
     [
-     391,
-     -1470
+     -49,
+     -1057
     ],
     [
-     123,
-     -1492
-    ],
-    [
-     -170,
-     -1503
-    ],
-    [
-     -466,
-     -1528
-    ],
-    [
-     -235,
-     -1606
-    ],
-    [
-     -71,
-     -1508
-    ],
-    [
-     -313,
-     -1435
-    ],
-    [
-     -195,
-     -1271
-    ],
-    [
-     -209,
-     -1277
-    ],
-    [
-     -536,
-     1343
-    ],
-    [
-     -657,
-     1195
-    ],
-    [
-     -902,
-     998
-    ],
-    [
-     -938,
-     915
-    ],
-    [
-     -937,
-     926
-    ],
-    [
-     -1227,
-     -1130
-    ],
-    [
-     -1232,
-     -868
-    ],
-    [
-     -986,
-     -931
-    ],
-    [
-     -841,
-     -1100
-    ],
-    [
-     -827,
-     -1132
-    ],
-    [
-     -1322,
-     -1247
-    ],
-    [
-     -1399,
-     -1065
-    ],
-    [
-     -1447,
+     59,
      -798
     ],
     [
-     -1411,
-     -640
+     23,
+     -513
     ],
     [
-     -1405,
-     -628
-    ],
-    [
-     -413,
-     -127
-    ],
-    [
-     -143,
-     -99
-    ],
-    [
-     20,
-     82
-    ],
-    [
-     294,
-     230
-    ],
-    [
-     280,
-     423
-    ],
-    [
-     261,
-     492
-    ],
-    [
-     268,
-     490
-    ],
-    [
-     318,
-     698
+     1,
+     -239
     ],
     [
      32,
-     728
+     -23
     ],
     [
-     -278,
-     733
+     188,
+     124
     ],
     [
-     -272,
-     773
+     346,
+     205
     ],
     [
-     -54,
-     743
+     379,
+     421
     ],
     [
-     -134,
-     836
+     398,
+     602
     ],
     [
-     -116,
-     871
+     192,
+     783
     ],
     [
-     369,
-     872
+     19,
+     638
     ],
     [
-     -475,
-     1347
+     45,
+     357
     ],
     [
-     -637,
-     1443
+     254,
+     241
     ],
     [
-     -797,
-     1388
+     138,
+     65
     ],
     [
-     -882,
+     123,
+     77
+    ],
+    [
+     -6,
+     -168
+    ],
+    [
+     -1,
+     -486
+    ],
+    [
+     -1,
+     -726
+    ],
+    [
+     -1,
+     -726
+    ],
+    [
+     -403,
+     -154
+    ],
+    [
+     -93,
+     -133
+    ],
+    [
+     3,
+     -408
+    ],
+    [
+     144,
+     -208
+    ],
+    [
+     429,
+     -122
+    ],
+    [
+     638,
+     43
+    ],
+    [
+     765,
+     327
+    ],
+    [
+     777,
+     633
+    ],
+    [
+     790,
+     410
+    ],
+    [
+     767,
+     109
+    ],
+    [
+     746,
+     -42
+    ],
+    [
+     774,
+     229
+    ],
+    [
+     791,
+     501
+    ],
+    [
+     730,
+     766
+    ],
+    [
+     691,
+     1066
+    ],
+    [
+     791,
+     1249
+    ],
+    [
+     901,
+     1494
+    ],
+    [
+     802,
+     1324
+    ],
+    [
+     612,
+     1138
+    ],
+    [
+     670,
+     855
+    ],
+    [
+     784,
+     572
+    ],
+    [
+     769,
+     273
+    ],
+    [
+     738,
+     -18
+    ],
+    [
+     581,
+     -267
+    ],
+    [
+     527,
+     -420
+    ],
+    [
+     662,
+     -490
+    ],
+    [
+     681,
+     -493
+    ],
+    [
+     -408,
      1329
     ],
     [
-     -873,
-     1301
+     -527,
+     1143
     ],
     [
-     847,
-     -1568
+     -663,
+     852
     ],
     [
-     692,
-     -1735
+     -685,
+     542
     ],
     [
-     394,
-     -1745
+     -651,
+     229
     ],
     [
-     117,
-     -1745
+     -579,
+     -67
     ],
     [
-     -210,
-     -1745
+     -309,
+     -127
     ],
     [
-     -499,
-     -1745
+     -34,
+     -161
     ],
     [
-     -752,
-     -1657
+     4,
+     -455
     ],
     [
-     -975,
-     -1427
+     -83,
+     -803
     ],
     [
-     -1213,
-     -1208
+     -41,
+     -1103
     ],
     [
-     -1405,
-     -978
+     -16,
+     -1394
     ],
     [
-     -1415,
-     -691
+     -95,
+     -1661
     ],
     [
-     -1430,
-     -618
+     -415,
+     -1625
     ],
     [
-     -479,
-     272
+     -665,
+     -1645
     ],
     [
-     -291,
-     159
+     -377,
+     -1675
     ],
     [
-     21,
-     230
+     -96,
+     -1590
     ],
     [
-     90,
-     402
+     15,
+     -1514
     ],
     [
-     111,
-     609
+     15,
+     -1514
     ],
     [
-     -1216,
-     -1278
+     -382,
+     -174
     ],
     [
-     -1313,
-     -1300
+     -271,
+     -440
     ],
     [
-     -1402,
-     -1138
+     -372,
+     -696
     ],
     [
-     -1458,
-     -905
+     -397,
+     -710
     ],
     [
-     -1520,
-     -657
+     -1117,
+     -1213
     ],
     [
-     -1560,
-     -447
+     -918,
+     -1380
     ],
     [
-     -1539,
-     -418
+     -640,
+     -1490
     ],
     [
-     -482,
-     1319
+     -350,
+     -1490
     ],
     [
-     -409,
-     1128
+     -37,
+     -1459
     ],
     [
-     -139,
-     1090
+     87,
+     -1454
     ],
     [
-     171,
-     1096
+     211,
+     -1374
     ],
     [
-     483,
-     1092
+     302,
+     -1155
     ],
     [
-     592,
-     1226
+     308,
+     -1140
     ],
     [
-     770,
+     -511,
+     1397
+    ],
+    [
+     -563,
+     1295
+    ],
+    [
+     -388,
+     1243
+    ],
+    [
+     -243,
      1088
     ],
     [
-     815,
-     1224
+     57,
+     1075
     ],
     [
-     941,
-     1484
+     314,
+     1159
     ],
     [
-     940,
-     1743
+     555,
+     1201
     ],
     [
-     647,
-     1726
+     782,
+     1203
     ],
     [
-     426,
-     1602
+     854,
+     1441
     ],
     [
-     316,
-     1771
+     682,
+     1506
     ],
     [
-     183,
-     1714
+     374,
+     1372
     ],
     [
-     -67,
-     1565
+     280,
+     1394
     ],
     [
-     -296,
-     1453
+     103,
+     1301
+    ],
+    [
+     296,
+     1273
     ]
    ],
    "map": "oa_shouse",
    "seed": 99,
    "fault": "none",
-   "ledger_sha256": "26873f3452afe4a15212a1f3d54af44365c2ea8e279739c0129e8167ab0fa5f6"
+   "ledger_sha256": "8722b9056112b92683c5bc82146c8c26557a376985de695776327ac5abf6f193"
   },
   {
    "base": {
     "cmds": 2394,
-    "moving_cmds": 2070,
-    "attack_cmds": 674,
+    "moving_cmds": 2142,
+    "attack_cmds": 957,
     "buttons": [
      0,
      1
     ],
-    "forward_values": 238,
-    "right_values": 252,
+    "forward_values": 246,
+    "right_values": 253,
     "up_values": [
      0,
      127
     ],
     "yaw_buckets": 16,
-    "pitch_buckets": 6,
-    "distance": 11867,
-    "cells": 30,
-    "ammo_spent": 168,
-    "shots_in_view_intervals": 22,
-    "weapon_switches": 2,
-    "completed_switches": 0,
+    "pitch_buckets": 11,
+    "distance": 15067,
+    "cells": 25,
+    "ammo_spent": 329,
+    "shots_in_view_intervals": 59,
+    "weapon_switches": 11,
+    "completed_switches": 9,
     "ammo_by_weapon": {
-     "2": 167,
-     "7": 1
+     "2": 288,
+     "5": 1,
+     "7": 2,
+     "8": 38
     },
-    "nonspawn_ammo": 1,
+    "nonspawn_ammo": 41,
     "weapons_carried": [
      2,
-     7
+     3,
+     5,
+     7,
+     8
     ],
-    "weapon0_cmds": 315,
+    "weapon0_cmds": 245,
     "packetless_ticks": 0,
-    "sceneless_ticks": 5,
+    "sceneless_ticks": 7,
     "ticks": 2400
    },
    "nav": {
@@ -5949,7 +5671,7 @@
      "checksum": 1
     },
     "last": {
-     "areas_visited": 78,
+     "areas_visited": 64,
      "areas_total": 894,
      "travel_mask": 0,
      "arrivals": 0,
@@ -5958,701 +5680,651 @@
    },
    "movement": {
     "speed_ups": {
-     "n": 102,
-     "median": 227.25,
-     "p90": 319.26,
-     "max": 336.74
+     "n": 108,
+     "median": 240.34,
+     "p90": 320.02,
+     "max": 358.36
     },
-    "slow_alive_snapshots_pct": 14.7,
-    "stuck_episodes": 11,
-    "stuck_seconds": 15,
-    "stuck_pct_alive_intervals": 14.9,
-    "longest_stuck_s": 3,
-    "wall_facing_episodes": 2,
-    "wall_facing_seconds": 2,
-    "jump_cmds": 49,
+    "slow_alive_snapshots_pct": 9.3,
+    "stuck_episodes": 10,
+    "stuck_seconds": 12,
+    "stuck_pct_alive_intervals": 11.2,
+    "longest_stuck_s": 2,
+    "wall_facing_episodes": 0,
+    "wall_facing_seconds": 0,
+    "jump_cmds": 144,
     "top_stuck": [
      {
-      "start_tick": 240,
-      "seconds": 3,
+      "start_tick": 540,
+      "seconds": 2,
       "origin": [
-       624.9,
-       368.9,
-       152.1
+       289.0,
+       -0.4,
+       -39.9
       ],
-      "health": 125,
+      "health": 58,
       "weapon": "machinegun",
-      "nearest_enemy_dist": 315.6,
+      "nearest_enemy_dist": 357.2,
       "wall_facing": false,
       "attack_cmds": 13
      },
      {
-      "start_tick": 940,
+      "start_tick": 2120,
       "seconds": 2,
       "origin": [
-       -31.1,
-       700.5,
-       -39.9
+       -116.3,
+       -321.9,
+       -71.9
       ],
       "health": 100,
       "weapon": "machinegun",
-      "nearest_enemy_dist": 472.7,
+      "nearest_enemy_dist": 709.3,
       "wall_facing": false,
-      "attack_cmds": 5
+      "attack_cmds": 0
      },
      {
-      "start_tick": 1940,
-      "seconds": 2,
+      "start_tick": 460,
+      "seconds": 1,
       "origin": [
-       307.6,
-       -2.3,
+       456.7,
+       230.3,
        -39.9
       ],
-      "health": 123,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 401.9,
+      "health": 58,
+      "weapon": "railgun",
+      "nearest_enemy_dist": 494.4,
       "wall_facing": false,
       "attack_cmds": 0
      },
      {
-      "start_tick": 20,
+      "start_tick": 660,
       "seconds": 1,
       "origin": [
-       -559.1,
-       306.7,
-       152.1
+       -193.9,
+       617.0,
+       -39.9
       ],
-      "health": 125,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 452.8,
+      "health": 30,
+      "weapon": "railgun",
+      "nearest_enemy_dist": 409.0,
       "wall_facing": false,
-      "attack_cmds": 0
+      "attack_cmds": 15
      },
      {
-      "start_tick": 380,
+      "start_tick": 880,
       "seconds": 1,
       "origin": [
-       624.9,
-       -37.6,
-       152.1
+       313.2,
+       19.7,
+       -39.9
       ],
-      "health": 94,
-      "weapon": "machinegun",
-      "nearest_enemy_dist": 550.4,
+      "health": 118,
+      "weapon": "plasma",
+      "nearest_enemy_dist": 374.4,
       "wall_facing": false,
-      "attack_cmds": 3
+      "attack_cmds": 7
      }
     ]
    },
    "combat": {
     "counters": {
-     "fire_cmds": 352,
-     "fire_los_cmds": 352,
-     "aim_le2": 249,
-     "aim_le5": 103,
+     "fire_cmds": 705,
+     "fire_los_cmds": 705,
+     "aim_le2": 693,
+     "aim_le5": 12,
      "aim_gt5": 0,
-     "blocked_aim": 524,
-     "switches_completed": 1
+     "blocked_aim": 107,
+     "switches_completed": 8
     },
-    "completed_switches_snapshots": 0,
-    "nonspawn_ammo": 1,
+    "completed_switches_snapshots": 9,
+    "nonspawn_ammo": 41,
     "ammo_by_weapon": {
-     "machinegun": 167,
-     "railgun": 1
+     "machinegun": 288,
+     "railgun": 2,
+     "plasma": 38,
+     "rocket": 1
     },
-    "shot_intervals": 46,
-    "shooting_nothing_intervals": 24,
-    "shooting_nothing_pct_intervals": 52.2,
-    "shooting_nothing_ammo": 94,
-    "shooting_nothing_pct_ammo": 56.0,
+    "shot_intervals": 60,
+    "shooting_nothing_intervals": 1,
+    "shooting_nothing_pct_intervals": 1.7,
+    "shooting_nothing_ammo": 6,
+    "shooting_nothing_pct_ammo": 1.8,
     "aim_angle_to_nearest_enemy_deg": {
-     "n": 102,
-     "median": 63.59,
-     "p90": 120.58,
-     "max": 153.0
+     "n": 108,
+     "median": 20.18,
+     "p90": 83.14,
+     "max": 158.9
     },
-    "aim_within_10deg_pct_snapshots": 5.9,
-    "aim_within_40deg_pct_snapshots": 27.5,
+    "aim_within_10deg_pct_snapshots": 34.3,
+    "aim_within_40deg_pct_snapshots": 66.7,
     "top_shooting_nothing": [
      {
-      "tick": 1100,
+      "tick": 1020,
       "origin": [
-       -304.9,
-       -270.9,
-       -39.9
-      ],
-      "health": 124,
-      "weapon": 2,
-      "spent": 10,
-      "nearest_enemy_dist": 111.7,
-      "best_aim_angle": 84.7
-     },
-     {
-      "tick": 860,
-      "origin": [
-       -260.3,
-       399.1,
-       -39.9
-      ],
-      "health": 124,
-      "weapon": 2,
-      "spent": 9,
-      "nearest_enemy_dist": 257.3,
-      "best_aim_angle": 104.1
-     },
-     {
-      "tick": 240,
-      "origin": [
-       624.9,
-       368.9,
-       152.1
-      ],
-      "health": 125,
-      "weapon": 2,
-      "spent": 7,
-      "nearest_enemy_dist": 315.6,
-      "best_aim_angle": 64.3
-     },
-     {
-      "tick": 1080,
-      "origin": [
-       -246.4,
-       -384.9,
-       -39.9
-      ],
-      "health": 125,
-      "weapon": 2,
-      "spent": 7,
-      "nearest_enemy_dist": 111.7,
-      "best_aim_angle": 84.7
-     },
-     {
-      "tick": 1640,
-      "origin": [
-       -562.1,
-       463.7,
+       279.0,
+       257.4,
        -39.9
       ],
       "health": 111,
-      "weapon": 2,
-      "spent": 7,
-      "nearest_enemy_dist": 171.1,
-      "best_aim_angle": 80.9
+      "weapon": 8,
+      "spent": 6,
+      "nearest_enemy_dist": 328.0,
+      "best_aim_angle": 59.2
      }
     ]
    },
    "survival": {
     "health": {
-     "n": 102,
-     "median": 112,
+     "n": 108,
+     "median": 100,
      "p90": 124,
      "max": 125
     },
     "armor": {
-     "n": 102,
+     "n": 108,
      "median": 0,
-     "p90": 0,
+     "p90": 50,
      "max": 50
     },
-    "critical_health_pct_snapshots": 3.9,
-    "deaths": 9,
-    "respawns": 9,
-    "score_final": 0,
-    "dead_snapshots": 18,
+    "critical_health_pct_snapshots": 13.9,
+    "deaths": 7,
+    "respawns": 7,
+    "score_final": 20,
+    "dead_snapshots": 12,
     "snapshots": 120,
     "pickups_proxy": {
-     "health_up_intervals": 1,
-     "armor_up_intervals": 1,
-     "ammo_up_intervals": 1,
-     "weapon_gain_intervals": 1
+     "health_up_intervals": 2,
+     "armor_up_intervals": 2,
+     "ammo_up_intervals": 8,
+     "weapon_gain_intervals": 8
     }
    },
    "trajectory": [
     [
-     -559,
-     307
+     -387,
+     164
     ],
     [
-     -559,
-     305
+     -286,
+     197
     ],
     [
-     -467,
-     185
+     -353,
+     174
     ],
     [
-     -453,
-     143
+     -227,
+     85
     ],
     [
-     -466,
-     191
+     -173,
+     -48
     ],
     [
-     -234,
-     241
-    ],
-    [
-     96,
-     241
-    ],
-    [
-     300,
-     110
-    ],
-    [
-     312,
-     15
-    ],
-    [
-     292,
-     60
-    ],
-    [
-     292,
-     60
-    ],
-    [
-     625,
-     369
-    ],
-    [
-     625,
-     369
-    ],
-    [
-     625,
-     361
-    ],
-    [
-     625,
-     369
-    ],
-    [
-     625,
-     234
-    ],
-    [
-     601,
-     -73
-    ],
-    [
-     511,
-     -163
-    ],
-    [
-     625,
-     -38
-    ],
-    [
-     621,
-     -51
-    ],
-    [
-     625,
-     86
-    ],
-    [
-     557,
-     -68
-    ],
-    [
-     625,
-     -7
-    ],
-    [
-     625,
-     -7
-    ],
-    [
-     -518,
-     143
-    ],
-    [
-     -386,
-     143
-    ],
-    [
-     -447,
-     241
-    ],
-    [
-     -531,
-     237
-    ],
-    [
-     -531,
-     237
-    ],
-    [
-     464,
-     288
-    ],
-    [
-     494,
-     13
-    ],
-    [
-     497,
-     90
-    ],
-    [
-     389,
-     367
-    ],
-    [
-     149,
-     393
-    ],
-    [
-     50,
-     399
-    ],
-    [
-     -56,
-     399
-    ],
-    [
-     -114,
-     399
-    ],
-    [
-     -186,
-     399
-    ],
-    [
-     -148,
-     584
-    ],
-    [
-     -147,
-     662
-    ],
-    [
-     -147,
-     662
-    ],
-    [
-     -492,
-     370
-    ],
-    [
-     -260,
-     399
-    ],
-    [
-     40,
-     399
-    ],
-    [
-     57,
-     497
-    ],
-    [
-     -31,
-     571
-    ],
-    [
-     -31,
-     700
-    ],
-    [
-     -31,
-     677
-    ],
-    [
-     -31,
-     638
-    ],
-    [
-     -111,
-     549
-    ],
-    [
-     -278,
-     489
-    ],
-    [
-     -504,
-     399
-    ],
-    [
-     -504,
-     399
-    ],
-    [
-     -246,
-     -385
-    ],
-    [
-     -305,
-     -271
-    ],
-    [
-     -177,
-     -295
-    ],
-    [
-     101,
-     -180
-    ],
-    [
-     109,
-     49
-    ],
-    [
-     78,
-     49
-    ],
-    [
-     58,
-     4
-    ],
-    [
-     111,
-     -49
-    ],
-    [
-     88,
-     -26
-    ],
-    [
-     77,
-     171
-    ],
-    [
-     262,
-     215
-    ],
-    [
-     202,
-     200
-    ],
-    [
-     127,
-     173
-    ],
-    [
-     127,
-     173
-    ],
-    [
-     -657,
-     368
-    ],
-    [
-     -644,
-     263
-    ],
-    [
-     -543,
-     224
-    ],
-    [
-     -633,
-     247
-    ],
-    [
-     -657,
-     359
-    ],
-    [
-     -657,
-     355
-    ],
-    [
-     -657,
-     272
-    ],
-    [
-     -657,
-     274
-    ],
-    [
-     -648,
-     378
-    ],
-    [
-     -524,
-     493
-    ],
-    [
-     -632,
-     394
-    ],
-    [
-     -623,
-     376
-    ],
-    [
-     -608,
-     245
-    ],
-    [
-     -479,
-     257
+     -69,
+     -401
     ],
     [
      -562,
-     464
+     192
     ],
     [
-     -422,
-     497
-    ],
-    [
-     -282,
-     604
-    ],
-    [
-     -189,
-     582
-    ],
-    [
-     -189,
-     582
-    ],
-    [
-     -411,
-     399
-    ],
-    [
-     -175,
-     399
-    ],
-    [
-     -129,
-     570
+     -508,
+     159
     ],
     [
      -229,
-     717
+     148
     ],
     [
-     -140,
-     900
+     -31,
+     38
     ],
     [
-     -178,
-     786
+     -91,
+     -173
     ],
     [
-     -92,
-     788
+     -46,
+     -128
     ],
     [
-     -92,
-     788
+     2,
+     -180
     ],
     [
-     362,
-     369
+     2,
+     -180
+    ],
+    [
+     -306,
+     824
+    ],
+    [
+     -292,
+     770
+    ],
+    [
+     -191,
+     826
+    ],
+    [
+     -153,
+     569
+    ],
+    [
+     -69,
+     508
+    ],
+    [
+     230,
+     403
+    ],
+    [
+     393,
+     316
+    ],
+    [
+     314,
+     233
+    ],
+    [
+     457,
+     230
+    ],
+    [
+     429,
+     249
+    ],
+    [
+     220,
+     416
+    ],
+    [
+     288,
+     177
+    ],
+    [
+     289,
+     0
     ],
     [
      271,
-     246
+     33
     ],
     [
-     308,
+     288,
      -2
     ],
     [
-     299,
-     20
+     427,
+     135
+    ],
+    [
+     203,
+     359
+    ],
+    [
+     -61,
+     496
+    ],
+    [
+     -194,
+     617
+    ],
+    [
+     -184,
+     633
+    ],
+    [
+     -264,
+     782
+    ],
+    [
+     -238,
+     831
+    ],
+    [
+     -552,
+     322
+    ],
+    [
+     -408,
+     464
+    ],
+    [
+     -100,
+     410
+    ],
+    [
+     223,
+     396
+    ],
+    [
+     344,
+     138
+    ],
+    [
+     293,
+     3
+    ],
+    [
+     358,
+     -10
     ],
     [
      313,
-     22
+     20
     ],
     [
-     460,
-     100
+     338,
+     13
     ],
     [
-     321,
-     206
-    ],
-    [
-     433,
-     293
-    ],
-    [
-     279,
-     221
-    ],
-    [
-     377,
-     255
-    ],
-    [
-     251,
-     422
-    ],
-    [
-     146,
-     399
-    ],
-    [
-     381,
-     189
-    ],
-    [
-     456,
-     226
-    ],
-    [
-     439,
-     299
-    ],
-    [
-     406,
-     236
+     309,
+     -23
     ],
     [
      271,
+     43
+    ],
+    [
+     271,
+     195
+    ],
+    [
+     284,
+     75
+    ],
+    [
+     287,
+     318
+    ],
+    [
+     279,
+     257
+    ],
+    [
+     439,
+     216
+    ],
+    [
+     353,
+     75
+    ],
+    [
+     253,
+     365
+    ],
+    [
+     257,
+     324
+    ],
+    [
+     252,
+     329
+    ],
+    [
+     378,
+     350
+    ],
+    [
+     447,
+     209
+    ],
+    [
+     453,
      122
     ],
     [
-     322,
-     37
+     453,
+     122
     ],
     [
-     332,
-     19
+     -475,
+     211
     ],
     [
-     285,
-     77
+     -234,
+     57
     ],
     [
-     363,
-     60
+     -160,
+     -250
     ],
     [
-     356,
-     282
+     -96,
+     -323
     ],
     [
-     312,
-     196
+     -101,
+     -314
     ],
     [
-     328,
-     202
+     29,
+     -312
     ],
     [
-     290,
-     182
+     -108,
+     -234
     ],
     [
-     346,
-     156
+     -47,
+     20
+    ],
+    [
+     -87,
+     -177
+    ],
+    [
+     -118,
+     -254
+    ],
+    [
+     -576,
+     192
+    ],
+    [
+     -491,
+     143
+    ],
+    [
+     -202,
+     123
+    ],
+    [
+     -207,
+     147
+    ],
+    [
+     -432,
+     192
+    ],
+    [
+     -272,
+     119
+    ],
+    [
+     -302,
+     -161
+    ],
+    [
+     15,
+     -146
+    ],
+    [
+     -177,
+     -223
+    ],
+    [
+     -67,
+     -193
+    ],
+    [
+     -74,
+     -134
+    ],
+    [
+     -145,
+     -251
+    ],
+    [
+     -66,
+     -204
+    ],
+    [
+     -97,
+     -111
+    ],
+    [
+     -113,
+     -248
+    ],
+    [
+     -86,
+     -192
+    ],
+    [
+     -141,
+     -73
+    ],
+    [
+     -96,
+     -214
+    ],
+    [
+     -49,
+     -184
+    ],
+    [
+     -48,
+     -180
+    ],
+    [
+     104,
+     -6
+    ],
+    [
+     77,
+     -4
+    ],
+    [
+     320,
+     203
+    ],
+    [
+     289,
+     -3
+    ],
+    [
+     281,
+     291
+    ],
+    [
+     131,
+     419
+    ],
+    [
+     12,
+     484
+    ],
+    [
+     -167,
+     601
+    ],
+    [
+     30,
+     433
+    ],
+    [
+     30,
+     433
+    ],
+    [
+     -606,
+     310
+    ],
+    [
+     -565,
+     426
+    ],
+    [
+     -524,
+     300
+    ],
+    [
+     -283,
+     160
+    ],
+    [
+     -204,
+     -16
+    ],
+    [
+     -116,
+     -322
+    ],
+    [
+     -96,
+     -320
+    ],
+    [
+     -99,
+     -317
+    ],
+    [
+     -149,
+     -284
+    ],
+    [
+     -77,
+     -318
+    ],
+    [
+     1,
+     -381
+    ],
+    [
+     0,
+     -310
+    ],
+    [
+     -80,
+     -296
+    ],
+    [
+     -53,
+     -248
+    ],
+    [
+     -69,
+     -120
+    ],
+    [
+     -79,
+     -203
+    ],
+    [
+     -142,
+     -237
+    ],
+    [
+     -58,
+     -129
+    ],
+    [
+     -57,
+     -134
+    ],
+    [
+     -116,
+     -15
     ]
    ],
    "map": "aggressor",
    "seed": 1337,
    "fault": "no-nav",
-   "ledger_sha256": "48d64533ac3cb539627591c7309e3cccf1f7f0681b6c46adfff198c643f2fbbc"
+   "ledger_sha256": "9a93df9354f90ee10695098aa9ab8f00c7b3838976392f9bceac09d1cd15b9ea"
   }
  ]
 }

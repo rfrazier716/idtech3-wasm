@@ -7,55 +7,48 @@ plus aggressor seed 1337 no-nav. Raw summary:
 `eval-results-before.json`). Trajectories:
 `docs/images/cbot-eval-trajectories.jpg`.
 
-## Before/after: weapon latch + fire discipline (2026-12-24)
+## Before/after: delta-angle fix + tuning (2026-12-24)
 
-Before is the pre-fix matrix in `eval-results-before.json`, same
-maps, seeds, ticks, and bots. The fix latches the desired weapon
-until the snapshot weapon matches or a 1500 ms timeout expires
-(cooldown between completed switches, empty weapon immediate),
-decides fire on post-aim intent angles, and tightens aim budgets
-by weapon class (hitscan 3 deg, plasma 4, splash 5.5, shotgun
-10, railgun 1.8). The check now asserts completed snapshot
-switches and non-spawn ammunition, not usercmd intent blips:
-the pre-fix bot scored 0 on both, spending only machinegun on
-aggressor and shotgun on oa_shouse.
+Before is the original matrix in `eval-results-before.json`, same
+maps, seeds, ticks, and bots; after includes the weapon latch,
+the delta-angle fix, and combat/economy tuning. The root defect
+was in the shim: cl.viewangles is usercmd space and the game
+adds ps.delta_angles to command angles, so stamping cbot's
+absolute intent into cl.viewangles rotated every shot and strafe
+by the spawn delta (about 90 degrees of yaw on aggressor). The
+bot aimed within a degree in its own diagnostics and fired
+perpendicular to the target on the server. The shim now converts
+both ways. Tuning on top: led aim points, faster tracking,
+range-scaled fire budgets, weapon stickiness, combat strafing
+with break-off when outgunned, objective-first route scoring
+(armor over weapons), route goal cleared on death and
+blacklisted after repeated stuck cycles, ledge guard.
 
 Nav-on means before: {"distance": 17807.62, "areas": 169.38, "arrivals": 1.38, "stuck_seconds": 9.12, "stuck_pct": 8.93, "wall_facing_seconds": 1.5, "ammo_spent": 91.38, "shooting_nothing_pct_ammo": 38.49, "aim_median_deg": 53.02, "deaths": 9.5, "score": 0.25}.
 
-Nav-on means after: {"distance": 18528.5, "areas": 183.75, "arrivals": 1.25, "stuck_seconds": 8.75, "stuck_pct": 8.54, "wall_facing_seconds": 1.5, "ammo_spent": 197.38, "shooting_nothing_pct_ammo": 48.02, "aim_median_deg": 45.59, "deaths": 9.25, "score": 0.25}.
+Nav-on means after: {"distance": 22595.62, "areas": 178.88, "arrivals": 1.62, "stuck_seconds": 6.25, "stuck_pct": 5.67, "wall_facing_seconds": 0, "ammo_spent": 230.12, "shooting_nothing_pct_ammo": 5.59, "aim_median_deg": 23.16, "deaths": 4.25, "score": 13.75}.
 
 Ammunition by weapon across nav legs, before:
 {"machinegun": 629, "shotgun": 102}. After:
-{"machinegun": 1505, "rocket": 13, "railgun": 2, "plasma": 3, "shotgun": 35, "lightning": 21}.
+{"machinegun": 1308, "lightning": 196, "rocket": 51, "plasma": 225, "shotgun": 49, "railgun": 12}.
 
-Score/deaths across nav legs, before:
-2/
-76.
 Score/deaths across nav legs, before:
 2/
 76.
 After:
-2/
-74.
+110/
+34.
 
-Reading the deltas honestly: switches now complete (counter
-totals in the combat section; snapshot changes miss switches
-lost to death inside one second) and non-spawn weapons spend
-ammunition on every map, but machinegun still dominates because
-weapon pickups are rare and preferred-weapon ammunition runs
-out. Aim median improves and every fire command carries
-same-frame line of sight with aim error inside the weapon
-budget, blocked_aim showing the gate working. The
-shooting-nothing proxy mean worsens because machinegun volume
-roughly doubles: intervals are scored at snapshot endpoints,
-while the counters prove per-command line of sight and aim.
-Score is unchanged at 2 frags; deaths 76 to 74. Stuck and
-distance are roughly unchanged, as expected from a combat-only
-fix. Area coverage: aggressor paired leg improves to 118 vs 78
-areas (1.51x), but oa_shouse inverts at 1200 ticks (125 nav vs
-151 fallback) because the fallback now tours with a machinegun
-instead of dying with a shotgun; the check coverage pair moved
-to aggressor at the same 1.5x bar, recorded in check.py.
+Reading the deltas honestly: score/deaths across the eight nav
+legs goes from 2/76 (KDR 0.03) to the totals above (KDR over 3),
+well past the 1:2 target on every leg. The delta-angle fix is
+most of it: a controlled 1v1 trace went from 0 kills / 8 deaths
+to 7 / 0 with no other change in that step. Shooting-nothing
+proxy and aim median collapse in the means above. Armor pickups
+happen on every leg but armor median is still 0 on most legs:
+armor is spent in fights faster than the route replaces it, and
+health pickups remain rare on aggressor. Stuck time remains the
+main movement defect on aggressor.
 
 ## Metric definitions and honesty limits
 
@@ -79,70 +72,67 @@ truth for fire commands: attack intents issued with a same-frame
 visible enemy, aim error at the gate, and frames blocked solely
 by the aim budget. They count commands, not discharged shots.
 
-## Results (after fix)
+## Results (after delta-angle fix + tuning)
 
 | map | seed | fault | distance | areas | arrivals | stuck eps/time | longest | wall-facing | ammo (by weapon) | completed switches | nothing %ammo | aim median deg | deaths | score |
 |---|---:|---|---:|---:|---:|---|---:|---:|---|---:|---:|---:|---:|---:|
-| aggressor | 1337 | none | 20243 | 118 | 3 | 2 / 4s (3.7%) | 3s | 0s | 145 (machinegun:137,rocket:8) | 6 | 39.3% | 48.87 | 6 | 0 |
-| aggressor | 4242 | none | 15327 | 88 | 0 | 15 / 15s (14.6%) | 1s | 5s | 180 (machinegun:180) | 0 | 50.6% | 53.48 | 8 | 1 |
-| aggressor | 7 | none | 14667 | 116 | 1 | 10 / 12s (12.2%) | 2s | 2s | 196 (rocket:5,machinegun:190,railgun:1) | 4 | 53.6% | 58.41 | 12 | 0 |
-| aggressor | 99 | none | 14520 | 92 | 2 | 6 / 16s (15.8%) | 11s | 2s | 222 (machinegun:218,plasma:3,railgun:1) | 4 | 49.1% | 47.13 | 11 | 0 |
-| oa_shouse | 1337 | none | 18136 | 223 | 1 | 4 / 8s (7.7%) | 5s | 1s | 123 (machinegun:110,shotgun:13) | 25 | 40.7% | 33.99 | 9 | 0 |
-| oa_shouse | 4242 | none | 22489 | 238 | 1 | 2 / 3s (3.0%) | 2s | 0s | 301 (shotgun:10,machinegun:270,lightning:21) | 32 | 28.9% | 31.76 | 11 | 0 |
-| oa_shouse | 7 | none | 22211 | 273 | 2 | 6 / 9s (8.2%) | 3s | 2s | 198 (shotgun:9,machinegun:189) | 30 | 51.0% | 26.65 | 5 | 1 |
-| oa_shouse | 99 | none | 20635 | 322 | 0 | 3 / 3s (3.1%) | 1s | 0s | 214 (machinegun:211,shotgun:3) | 27 | 71.0% | 64.43 | 12 | 0 |
-| aggressor | 1337 | no-nav | 11867 | 78 | 0 | 11 / 15s (14.9%) | 3s | 2s | 168 (machinegun:167,railgun:1) | 0 | 56.0% | 63.59 | 9 | 0 |
+| aggressor | 1337 | none | 18936 | 97 | 1 | 5 / 6s (5.4%) | 2s | 0s | 221 (machinegun:127,lightning:57,rocket:12,plasma:25) | 6 | 0.5% | 43.46 | 4 | 12 |
+| aggressor | 4242 | none | 19533 | 106 | 4 | 5 / 8s (7.0%) | 3s | 0s | 251 (machinegun:129,plasma:107,rocket:2,shotgun:10,railgun:3) | 29 | 1.2% | 33.18 | 3 | 19 |
+| aggressor | 7 | none | 17741 | 75 | 2 | 10 / 17s (15.3%) | 3s | 0s | 284 (machinegun:116,plasma:93,railgun:4,lightning:71) | 17 | 0.7% | 31.69 | 4 | 19 |
+| aggressor | 99 | none | 18355 | 122 | 3 | 8 / 13s (12.3%) | 4s | 0s | 235 (machinegun:174,lightning:40,shotgun:5,rocket:11,railgun:5) | 19 | 6.0% | 29.89 | 7 | 19 |
+| oa_shouse | 1337 | none | 25560 | 267 | 2 | 1 / 1s (0.9%) | 1s | 0s | 248 (machinegun:222,shotgun:9,lightning:17) | 51 | 4.0% | 12.07 | 6 | 12 |
+| oa_shouse | 4242 | none | 26839 | 219 | 0 | 0 / 0s (0.0%) | 0s | 0s | 191 (shotgun:11,machinegun:180) | 46 | 11.0% | 12.41 | 2 | 11 |
+| oa_shouse | 7 | none | 29005 | 276 | 1 | 1 / 2s (1.7%) | 2s | 0s | 150 (machinegun:116,shotgun:4,rocket:19,lightning:11) | 34 | 8.7% | 17.59 | 2 | 8 |
+| oa_shouse | 99 | none | 24796 | 269 | 0 | 3 / 3s (2.8%) | 1s | 0s | 261 (shotgun:10,machinegun:244,rocket:7) | 48 | 12.6% | 5.0 | 6 | 10 |
+| aggressor | 1337 | no-nav | 15067 | 64 | 0 | 10 / 12s (11.2%) | 2s | 0s | 329 (machinegun:288,railgun:2,plasma:38,rocket:1) | 9 | 1.8% | 20.18 | 7 | 20 |
 
-Nav-on means across eight legs: {"distance": 18528.5, "areas": 183.75, "arrivals": 1.25, "stuck_seconds": 8.75, "stuck_pct": 8.54, "wall_facing_seconds": 1.5, "ammo_spent": 197.38, "shooting_nothing_pct_ammo": 48.02, "aim_median_deg": 45.59, "deaths": 9.25, "score": 0.25}.
+Nav-on means across eight legs: {"distance": 22595.62, "areas": 178.88, "arrivals": 1.62, "stuck_seconds": 6.25, "stuck_pct": 5.67, "wall_facing_seconds": 0, "ammo_spent": 230.12, "shooting_nothing_pct_ammo": 5.59, "aim_median_deg": 23.16, "deaths": 4.25, "score": 13.75}.
 
 ## Combat counters (cbot-side)
 
-- aggressor seed 1337 none: fire_cmds 327 (LOS 327), aim error at fire le2 168 / le5 149 / gt5 10, blocked by aim budget 534, switches completed 5
-- aggressor seed 4242 none: fire_cmds 358 (LOS 358), aim error at fire le2 226 / le5 132 / gt5 0, blocked by aim budget 510, switches completed 1
-- aggressor seed 7 none: fire_cmds 446 (LOS 446), aim error at fire le2 274 / le5 168 / gt5 4, blocked by aim budget 719, switches completed 3
-- aggressor seed 99 none: fire_cmds 459 (LOS 459), aim error at fire le2 282 / le5 177 / gt5 0, blocked by aim budget 593, switches completed 2
-- oa_shouse seed 1337 none: fire_cmds 423 (LOS 423), aim error at fire le2 235 / le5 132 / gt5 56, blocked by aim budget 230, switches completed 27
-- oa_shouse seed 4242 none: fire_cmds 792 (LOS 792), aim error at fire le2 544 / le5 193 / gt5 55, blocked by aim budget 233, switches completed 31
-- oa_shouse seed 7 none: fire_cmds 567 (LOS 567), aim error at fire le2 394 / le5 130 / gt5 43, blocked by aim budget 228, switches completed 30
-- oa_shouse seed 99 none: fire_cmds 525 (LOS 525), aim error at fire le2 412 / le5 92 / gt5 21, blocked by aim budget 180, switches completed 30
-- aggressor seed 1337 no-nav: fire_cmds 352 (LOS 352), aim error at fire le2 249 / le5 103 / gt5 0, blocked by aim budget 524, switches completed 1
+- aggressor seed 1337 none: fire_cmds 534 (LOS 534), aim error at fire le2 518 / le5 13 / gt5 3, blocked by aim budget 82, switches completed 5
+- aggressor seed 4242 none: fire_cmds 687 (LOS 687), aim error at fire le2 668 / le5 13 / gt5 6, blocked by aim budget 65, switches completed 27
+- aggressor seed 7 none: fire_cmds 571 (LOS 571), aim error at fire le2 557 / le5 14 / gt5 0, blocked by aim budget 71, switches completed 13
+- aggressor seed 99 none: fire_cmds 659 (LOS 659), aim error at fire le2 646 / le5 11 / gt5 2, blocked by aim budget 62, switches completed 16
+- oa_shouse seed 1337 none: fire_cmds 669 (LOS 669), aim error at fire le2 663 / le5 4 / gt5 2, blocked by aim budget 63, switches completed 49
+- oa_shouse seed 4242 none: fire_cmds 529 (LOS 529), aim error at fire le2 514 / le5 12 / gt5 3, blocked by aim budget 83, switches completed 46
+- oa_shouse seed 7 none: fire_cmds 602 (LOS 602), aim error at fire le2 572 / le5 23 / gt5 7, blocked by aim budget 65, switches completed 33
+- oa_shouse seed 99 none: fire_cmds 769 (LOS 769), aim error at fire le2 747 / le5 19 / gt5 3, blocked by aim budget 82, switches completed 50
+- aggressor seed 1337 no-nav: fire_cmds 705 (LOS 705), aim error at fire le2 693 / le5 12 / gt5 0, blocked by aim budget 107, switches completed 8
 
 ## Failure episodes
 
-- stuck aggressor seed 1337 tick 2120: 3s at [-294.2, 187.6, -231.9], health 100, rocket, nearest enemy 195.1, wall-facing proxy False
-- shooting-nothing aggressor seed 1337 tick 240: 9 ammo in 1s at [-187.6, 588.8, 121.2], health 123, weapon 2, nearest enemy 208.2, best aim angle 39.7 deg
-- shooting-nothing aggressor seed 1337 tick 80: 7 ammo in 1s at [-391.4, 504.6, 152.1], health 142, weapon 2, nearest enemy 129.8, best aim angle 81.4 deg
-- shooting-nothing aggressor seed 4242 tick 920: 9 ammo in 1s at [-595.4, 430.5, -39.9], health 124, weapon 2, nearest enemy 265.8, best aim angle 61.4 deg
-- shooting-nothing aggressor seed 4242 tick 2280: 8 ammo in 1s at [-656.9, 283.8, -39.9], health 118, weapon 2, nearest enemy 178.7, best aim angle 134.3 deg
-- stuck aggressor seed 7 tick 40: 2s at [-429.2, -15.1, -39.9], health 124, rocket, nearest enemy 201.9, wall-facing proxy False
-- stuck aggressor seed 7 tick 1900: 2s at [89.9, -384.9, -135.9], health 123, machinegun, nearest enemy 616.1, wall-facing proxy False
-- shooting-nothing aggressor seed 7 tick 1160: 10 ammo in 1s at [601.6, -72.2, 152.1], health 122, weapon 2, nearest enemy 97.9, best aim angle 147.5 deg
-- shooting-nothing aggressor seed 7 tick 1920: 10 ammo in 1s at [128.9, -384.9, -135.9], health 122, weapon 2, nearest enemy 461.0, best aim angle 80.3 deg
-- stuck aggressor seed 99 tick 1360: 11s at [-304.9, -384.9, -39.9], health 124, machinegun, nearest enemy 544.7, wall-facing proxy False
-- shooting-nothing aggressor seed 99 tick 1560: 10 ammo in 1s at [-304.9, -359.2, -39.8], health 16, weapon 2, nearest enemy 253.0, best aim angle 127.4 deg
-- shooting-nothing aggressor seed 99 tick 320: 9 ammo in 1s at [345.5, 344.4, -39.9], health 123, weapon 2, nearest enemy 391.5, best aim angle 49.7 deg
-- stuck oa_shouse seed 1337 tick 440: 5s at [-152.4, 15.1, 664.1], health 123, machinegun, nearest enemy 646.6, wall-facing proxy False
-- shooting-nothing oa_shouse seed 1337 tick 20: 10 ammo in 1s at [-1156.8, -1110.4, 279.1], health 125, weapon 2, nearest enemy 1145.3, best aim angle 48.1 deg
-- shooting-nothing oa_shouse seed 1337 tick 1900: 9 ammo in 1s at [-358.5, -75.8, 344.4], health 125, weapon 2, nearest enemy 660.1, best aim angle 44.3 deg
-- stuck oa_shouse seed 4242 tick 1640: 2s at [-143.1, -359.7, 344.1], health 115, machinegun, nearest enemy 761.5, wall-facing proxy False
-- shooting-nothing oa_shouse seed 4242 tick 1360: 10 ammo in 1s at [1579.8, 131.6, 270.9], health 133, weapon 2, nearest enemy 1445.0, best aim angle 9.7 deg
-- shooting-nothing oa_shouse seed 4242 tick 2100: 10 ammo in 1s at [1022.7, -1565.1, 382.4], health 88, weapon 2, nearest enemy 636.9, best aim angle 91.4 deg
-- stuck oa_shouse seed 7 tick 2340: 3s at [-143.1, 1394.4, 328.8], health 123, machinegun, nearest enemy 945.3, wall-facing proxy False
-- stuck oa_shouse seed 7 tick 1780: 2s at [-275.8, 975.1, 344.1], health 9, shotgun, nearest enemy 623.6, wall-facing proxy False
-- shooting-nothing oa_shouse seed 7 tick 1300: 11 ammo in 1s at [-469.9, -1686.3, 307.4], health 194, weapon 2, nearest enemy 1202.5, best aim angle 7.5 deg
-- shooting-nothing oa_shouse seed 7 tick 2320: 11 ammo in 1s at [-224.1, 1387.4, 338.2], health 124, weapon 2, nearest enemy 945.3, best aim angle 100.3 deg
-- shooting-nothing oa_shouse seed 99 tick 1140: 10 ammo in 1s at [-1399.0, -1065.0, 293.9], health 124, weapon 2, nearest enemy 1247.1, best aim angle 106.0 deg
-- shooting-nothing oa_shouse seed 99 tick 1740: 10 ammo in 1s at [-751.7, -1656.9, 361.8], health 119, weapon 2, nearest enemy 1355.7, best aim angle 148.1 deg
-- stuck aggressor seed 1337 tick 240: 3s at [624.9, 368.9, 152.1], health 125, machinegun, nearest enemy 315.6, wall-facing proxy False
-- stuck aggressor seed 1337 tick 940: 2s at [-31.1, 700.5, -39.9], health 100, machinegun, nearest enemy 472.7, wall-facing proxy False
-- shooting-nothing aggressor seed 1337 tick 1100: 10 ammo in 1s at [-304.9, -270.9, -39.9], health 124, weapon 2, nearest enemy 111.7, best aim angle 84.7 deg
-- shooting-nothing aggressor seed 1337 tick 860: 9 ammo in 1s at [-260.3, 399.1, -39.9], health 124, weapon 2, nearest enemy 257.3, best aim angle 104.1 deg
+- stuck aggressor seed 1337 tick 1400: 2s at [-258.1, 126.1, -231.9], health 28, rocket, nearest enemy 246.8, wall-facing proxy False
+- shooting-nothing aggressor seed 1337 tick 1480: 1 ammo in 1s at [-152.1, 180.1, -231.9], health 23, weapon 5, nearest enemy 194.8, best aim angle 38.2 deg
+- stuck aggressor seed 4242 tick 940: 3s at [-270.6, 133.5, -231.9], health 105, shotgun, nearest enemy 239.9, wall-facing proxy False
+- stuck aggressor seed 4242 tick 860: 2s at [-252.8, 138.7, -231.9], health 109, shotgun, nearest enemy 176.2, wall-facing proxy False
+- shooting-nothing aggressor seed 4242 tick 160: 3 ammo in 1s at [-184.2, 79.7, -231.9], health 113, weapon 2, nearest enemy 278.2, best aim angle 43.3 deg
+- stuck aggressor seed 7 tick 120: 3s at [-248.3, 119.1, -39.9], health 108, machinegun, nearest enemy 365.8, wall-facing proxy False
+- stuck aggressor seed 7 tick 320: 3s at [-260.1, 153.3, -231.9], health 30, plasma, nearest enemy 291.1, wall-facing proxy False
+- shooting-nothing aggressor seed 7 tick 740: 1 ammo in 1s at [-620.0, 332.1, 152.1], health 122, weapon 7, nearest enemy 298.7, best aim angle 57.4 deg
+- shooting-nothing aggressor seed 7 tick 2220: 1 ammo in 1s at [-191.2, 838.5, -39.9], health 43, weapon 8, nearest enemy 595.9, best aim angle 42.1 deg
+- stuck aggressor seed 99 tick 1040: 4s at [-272.4, 160.4, -231.9], health 55, rocket, nearest enemy 161.1, wall-facing proxy False
+- stuck aggressor seed 99 tick 1640: 2s at [155.4, 2.8, 328.1], health 44, shotgun, nearest enemy 180.7, wall-facing proxy False
+- shooting-nothing aggressor seed 99 tick 1160: 8 ammo in 1s at [-267.8, 143.4, -231.9], health 55, weapon 2, nearest enemy 193.7, best aim angle 51.0 deg
+- shooting-nothing aggressor seed 99 tick 800: 6 ammo in 1s at [-270.4, 132.2, 184.1], health 124, weapon 2, nearest enemy 283.7, best aim angle 69.9 deg
+- shooting-nothing oa_shouse seed 1337 tick 2080: 5 ammo in 1s at [1.2, -53.7, 408.1], health 51, weapon 2, nearest enemy 295.8, best aim angle 1.1 deg
+- shooting-nothing oa_shouse seed 1337 tick 1600: 4 ammo in 1s at [1560.3, 363.1, 248.1], health 80, weapon 3, nearest enemy 1182.2, best aim angle 1.6 deg
+- shooting-nothing oa_shouse seed 4242 tick 2280: 10 ammo in 1s at [524.5, -94.0, 344.1], health 100, weapon 2, nearest enemy 1533.5, best aim angle 0.3 deg
+- shooting-nothing oa_shouse seed 4242 tick 2300: 9 ammo in 1s at [696.2, 150.7, 344.1], health 100, weapon 2, nearest enemy 1434.9, best aim angle 0.3 deg
+- stuck oa_shouse seed 7 tick 1980: 2s at [-138.9, -84.8, 425.3], health 54, machinegun, nearest enemy 709.8, wall-facing proxy False
+- shooting-nothing oa_shouse seed 7 tick 1020: 7 ammo in 1s at [683.9, 831.8, 344.1], health 121, weapon 5, nearest enemy 1062.9, best aim angle 0.7 deg
+- shooting-nothing oa_shouse seed 7 tick 820: 3 ammo in 1s at [1619.9, -32.3, 248.1], health 116, weapon 5, nearest enemy 1282.2, best aim angle 0.5 deg
+- shooting-nothing oa_shouse seed 99 tick 1120: 11 ammo in 1s at [789.6, 410.3, 328.1], health 117, weapon 2, nearest enemy 768.3, best aim angle 0.4 deg
+- shooting-nothing oa_shouse seed 99 tick 1800: 9 ammo in 1s at [-377.2, -1674.8, 312.1], health 34, weapon 2, nearest enemy 1488.3, best aim angle 1.3 deg
+- stuck aggressor seed 1337 tick 540: 2s at [289.0, -0.4, -39.9], health 58, machinegun, nearest enemy 357.2, wall-facing proxy False
+- stuck aggressor seed 1337 tick 2120: 2s at [-116.3, -321.9, -71.9], health 100, machinegun, nearest enemy 709.3, wall-facing proxy False
+- shooting-nothing aggressor seed 1337 tick 1020: 6 ammo in 1s at [279.0, 257.4, -39.9], health 111, weapon 8, nearest enemy 328.0, best aim angle 59.2 deg
 
 ## Reading
 
-Remaining ranked issues from the pre-fix eval, not addressed in
-this pass: stuck recovery speed on bad seeds, and economy
-(armor median 0, rare health pickups, coverage-first goal
-scoring starving survival goals). Compare the before/after
-means above for what the latch and fire gate bought; per-leg
-rows show seed variance, which is large.
+KDR target (at least 1:2) is met on every leg. Remaining
+ranked issues: stuck seconds on aggressor, armor median still 0
+on most legs despite armor pickups every leg, rare health
+pickups, and aim that is now strong enough that skill knobs
+(error cone, lag) are a difficulty choice rather than a defect.
+Per-leg rows show seed variance, which is large.
