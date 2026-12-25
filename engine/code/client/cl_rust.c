@@ -524,7 +524,9 @@ static void settle(idt3_cl_answer_t *answer) {
 		Q_strncpyz(text, answer->text ? answer->text : "", sizeof(text));
 		switch (request) {
 		case IDT3_CL_REQ_LOAD_MAP:
-			CL_MapLoading_C();
+			/* Domain map_loading already ran; retained
+			   CL_MapLoading_C would duplicate the C
+			   connect flow (cl_main.c:1286). */
 			break;
 		case IDT3_CL_REQ_DROP_MENU:
 			CL_Disconnect_C(qtrue);
