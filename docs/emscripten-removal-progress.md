@@ -653,3 +653,82 @@ single-source re-export is a named follow-up. E2.2 scaffold:
 `rust/formats/src/roq.rs` decoder API with error values and
 frame shape; executor fills decoder, synthetic fixtures, and
 the differential check against C before cl_cin.c moves.
+
+## E2.2 cinematics decoder and differential check
+
+Landed 2026-12-25. `rust/formats/src/roq.rs` is filled against
+the scaffold API with no signature changes: chunk walk
+(signature, quad info, codebook, quad VQ, mono/stereo sound,
+packet/hang/jpeg skipping), 2x2 and 4x4 codebooks with the
+8x8 entry as the 2x upscale C builds beside it, quad decode
+with motion compensation from the previous frame, YUV to
+RGBA through tables built with the C float constants and
+truncation, and DPCM audio through the square table.
+Malformed input returns `RoqError` values, never panics.
+
+C quirks preserved: the first codebook chroma byte is U
+(`decodeCodeBook` passes `cr, cb` into `yuv_to_rgb24(y, u,
+v)`); frames decode into alternating buffers, so a skip
+code shows the frame from two frames ago, not the previous
+frame; chunk size is 24 bits and payloads over 65536 bytes
+are refused where C ends playback; mono sound decodes to
+duplicated stereo pairs. Deliberate divergences, all where
+C reads garbage: out-of-frame motion sources clamp to the
+frame edge instead of reading adjacent buffer memory;
+dimensions that are zero, not whole 16x16 blocks, or over
+1024x1024 pixels return `BadDimensions` instead of
+desyncing the quad status list or overflowing the fixed
+512x512 buffer; truncated and short payloads return errors
+instead of reading into the next chunk. Audio chunks
+accumulate and attach to the next video frame; audio after
+the last video frame is dropped.
+
+Unit tests (7 new, synthetic encoder in test code): solid
+frame with known RGBA (Y=128 neutral chroma gives
+129,128,129 through the C tables, not gray), codebook
+quadrant placement with 2x2/4x4/8x8 blits, motion-compensated
+second frame, mean motion offset shift, skip staleness
+across the alternating buffers, mono and stereo DPCM with
+known PCM, and fault cases for truncated chunk header,
+truncated payload, oversize chunk, short codebook, odd
+stereo payload, bad dimensions, VQ before info, and unknown
+chunk id. Expected values carry file/line pointers into
+`cl_cin.c` tables in test comments.
+
+Differential check `harness/checks/cinematics/` (crates
+`idt3-formats`, expires 2027-06-30, when a corpus scenario
+plays a cinematic): synthetic fixtures generated in
+`check.py` (solid, pattern, motion-skip, audio,
+packet-hang-jpeg, seeded random 32x32 with four mixed-code
+frames) decode through the Rust arm (`drive.rs` over
+`rust/formats`, never the binder) and the C arm. Compiling
+`cl_cin.c` whole standalone is infeasible (it includes
+`client.h`/`snd_local.h` and names renderer, sound,
+filesystem, and VM surface), so `check.py` extracts the
+decoder region unmodified (tables, types, DPCM, codebook,
+quad decode, motion compensation) and `driver.c` stubs the
+named engine surface and walks chunks as `RoQInterrupt`
+dispatches them. Frame RGBA and PCM compare exactly: 12
+frames, 0 differences. Ten fault fixtures run the Rust arm
+only and must return the named error. Negative test spoils
+the first pixel and is caught.
+
+Flags for the runtime-player slice: the scaffold API has no
+frame-rate accessor, so the signature chunk fps is stored
+but unreachable; the player slice decides how timing facts
+cross. Mono sound submission in C passes `channels` 1 to
+`S_RawSamples` for the duplicated stereo buffer; the
+decoder returns the buffer as stereo and the player decides
+what to submit. `cl_cin.c` does not leave the build in this
+slice; the player (handle table, timing, loop/hold/silent/
+shader bits, extents, trap and renderer callback answers,
+resample and upload legs) and the deletion of `cl_cin.c`
+plus the three `idt3_c_ref_cin_*` crossings are next, now
+that the check is green.
+
+Checks: cargo test idt3-formats 18 passed plus 2 script
+tests; clippy idt3-formats all-targets clean under
+`-D warnings`; cinematics check with `--negative-test`
+PASS (12 frames exact, 10 faults caught, negative caught);
+guardrails source and sanity --quick recorded in the commit
+report.
