@@ -90,6 +90,10 @@ pub struct LifecycleFacts {
     /// in C. No new nondeterminism is introduced.
     pub real_time: i32,
     pub real_time_fields: [i32; 9],
+    /// `harness_seed` cvar: seeds the Rust botlib RNG stream
+    /// at bot setup, mirroring C `BotLib_Rand` seeding
+    /// (sv_harness.c). Zero outside the harness.
+    pub harness_seed: i32,
 }
 
 /// What kind of spawn the sequence is running. The
@@ -492,6 +496,7 @@ mod tests {
             atan2: |y, x| y.atan2(x),
             real_time: 0,
             real_time_fields: [0; 9],
+            harness_seed: 0,
         }
     }
 

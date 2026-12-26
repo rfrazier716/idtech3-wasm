@@ -286,6 +286,7 @@ pub struct CLifecycleFacts {
     pub error_entered: i32,
     pub real_time: i32,
     pub real_time_fields: [i32; 9],
+    pub harness_seed: i32,
 }
 
 /// The authorize state for one packet or ban command: resolution
@@ -429,6 +430,10 @@ pub struct CEngine {
     /// harness/match-runner instrument.
     #[cfg(feature = "rust-botlib")]
     dispatch: Option<Box<bots::dispatch::BotDispatch>>,
+    /// `harness_seed` for the Rust botlib stream, set at bot
+    /// setup before dispatch creation.
+    #[cfg(feature = "rust-botlib")]
+    bot_seed: i32,
 }
 
 impl CEngine {
@@ -436,7 +441,16 @@ impl CEngine {
     fn bot_dispatch(&mut self) -> &mut bots::dispatch::BotDispatch {
         self.dispatch.get_or_insert_with(|| {
             Box::new(bots::dispatch::BotDispatch::new(
-                bots::instance::BotLibInstance::default(),
+                // Own stream off harness_seed, distinct from the
+                // game and C botlib streams (match-runner shape).
+                // Zero (outside harness) keeps the default seed.
+                if self.bot_seed != 0 {
+                    bots::instance::BotLibInstance::new(bots::rng::BotRng::new(
+                        u64::from(self.bot_seed as u32) ^ 0x7275_7374,
+                    ))
+                } else {
+                    bots::instance::BotLibInstance::default()
+                },
                 // All seats rust (MAX_CLIENTS 64 in the guest
                 // contract; assignment lookup is bounds-checked).
                 alloc::vec![true; 64],
@@ -634,7 +648,7 @@ pub struct CHarnessEntity {
 const _: () = assert!(core::mem::size_of::<CHarnessPlayer>() == 340);
 const _: () = assert!(core::mem::size_of::<CHarnessEntity>() == 88);
 const _: () = assert!(core::mem::size_of::<CAnswer>() == 68);
-const _: () = assert!(core::mem::size_of::<CLifecycleFacts>() == 92);
+const _: () = assert!(core::mem::size_of::<CLifecycleFacts>() == 96);
 const _: () = assert!(core::mem::size_of::<CResume>() == 28);
 
 fn terminated(text: &[u8]) -> Vec<u8> {
@@ -1176,6 +1190,18 @@ impl Engine for CEngine {
             })
         }
     }
+    fn set_bot_seed(&mut self, seed: i32) {
+        #[cfg(feature = "rust-botlib")]
+        {
+            self.bot_seed = seed;
+            if seed != 0 {
+                self.bot_dispatch()
+                    .reseed(u64::from(seed as u32) ^ 0x7275_7374);
+            }
+        }
+        #[cfg(not(feature = "rust-botlib"))]
+        let _ = seed;
+    }
     fn bot_setup(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer {
         #[cfg(feature = "rust-botlib")]
         {
@@ -1682,6 +1708,7 @@ fn lifecycle_facts(c: &CLifecycleFacts) -> LifecycleFacts {
         atan2: platform_atan2,
         real_time: c.real_time,
         real_time_fields: c.real_time_fields,
+        harness_seed: c.harness_seed,
     }
 }
 

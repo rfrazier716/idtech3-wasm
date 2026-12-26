@@ -469,6 +469,13 @@ impl BotDispatch {
     }
 
     /// World-global setup: both implementations.
+    /// Reseed the Rust stream. Dispatch may be created by a
+    /// libvar trap before bot setup names the seed, so setup
+    /// reseeds rather than relying on construction order.
+    pub fn reseed(&mut self, seed: u64) {
+        *self.rust.rng_mut() = crate::rng::BotRng::new(seed);
+    }
+
     pub fn setup(&mut self, host: &mut dyn BotHost, c: &mut dyn CBackend) -> DispatchAnswer {
         let c_answer = c.setup();
         let rust_value = self.rust.setup(host);

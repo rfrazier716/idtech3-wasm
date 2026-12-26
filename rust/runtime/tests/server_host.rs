@@ -905,6 +905,7 @@ fn dry_run_spawn_restart_map_change_shutdown_real_qvm() {
         atan2: |y, x| y.atan2(x),
         real_time: 0,
         real_time_fields: [0; 9],
+        harness_seed: 0,
     };
     let order = server::MapOrder {
         single_player: false,
