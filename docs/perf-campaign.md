@@ -149,6 +149,8 @@ campaign, never handled by excluding territory:
 |---|------|-----------|---------|---------|
 | 0 | 2026-12-25 | Measurement foundation: rebase PR #9 onto main, gate counters/marks behind `r_perfCounters` (default off), in-engine per-frame capture with p50/p95/p99/jitter/hitch reporting, A/A noise floor | foundation landed in PR #9, awaiting merge | A/A median ratio 0.997 (pairs 1-6: 0.995-0.999, pair 7 contended); gate overhead undetectable, paired ratio 0.983 +/- 0.036 contended; evidence below |
 
+| 2 | 2026-12-25 | Client-host answer path: move owned step actions instead of cloning per trap, snapshot/download payloads straight into the arena, in-place action rotation, configstring generation counter replacing the 1024-entry table compare per answer | PR, measured improvement | 7 interleaved pairs vs parent main, demo088-test1 800x600 software GL: median fps ratio 1.076, p50 ratio 0.929, p99 ratio 0.911, jitter ratio 0.883, paired -3.72 +/- 0.21 ms/frame; clone/alloc elimination alone was -0.68 +/- 0.20 ms/frame, the generation counter the rest |
+
 ### Attempt 0 evidence
 
 All numbers below are host proxy: remote GCP host, 8 vCPU,
