@@ -526,10 +526,15 @@ where
                 .connectionless(&inbound.from, &inbound.bytes, now_ms);
             // Register master-listed addresses with the adapter so
             // browser entries carry adapter endpoint identity.
+            let mut resolved_any = false;
             for entry in &mut self.core.global_servers {
                 if let Ok(facts) = self.transport.resolve(&entry.endpoint.display.clone()) {
                     entry.endpoint = facts;
+                    resolved_any = true;
                 }
+            }
+            if resolved_any {
+                self.core.browser_generation = self.core.browser_generation.wrapping_add(1);
             }
             for facts in &mut self.core.global_overflow {
                 if let Ok(resolved) = self.transport.resolve(&facts.display.clone()) {
