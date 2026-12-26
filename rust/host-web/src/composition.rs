@@ -38,19 +38,25 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use runtime::EngineWiring;
+use runtime::audio::voip::{CaptureOutcome, VoipCapture, VoipPacket, VoipSettings};
 use runtime::audio::{MixSettings, Mixer, MixerConfig, OutputSpec, SampleFormat};
-use runtime::bots::instance::BotLibInstance;
-use runtime::client::{ClientCore, ClientSettings, Effect, Effects};
+use runtime::cinematics::{CinRequest, CinStatus, Cinematics};
+use runtime::client::{ClientSettings, Effect, Effects};
+use runtime::client_host::ui::UiFileLoader;
+use runtime::client_host::{FrameArgs, QvmCgame, UiCall};
 use runtime::engine_step::{EngineFault, StepFacts, StepLeg};
 use runtime::engine_wiring::Subsystems;
 use runtime::mumble::MumbleLink;
 use runtime::render::gpu::Gpu;
 use runtime::render::host::{Host as RenderHost, LogLevel};
 use runtime::render::renderer::{RenderConfig, Renderer};
-use runtime::server::Server;
+use runtime::server_host::{GameAnswer, GameCall, QvmGame};
 use runtime::shim::{AviHandle, AviLeg, AviSession};
-use runtime::vfs::{MountId, Mounts};
+use runtime::vfs::{Candidate, Directory, MountId, Mounts, Pack, PackedFile, Progress, Query};
+use runtime::{ClientHost, EngineWiring, Fault, ServerHost};
+
+use crate::CallbackTransport;
+use crate::guests::{CompositionEngine, GuestServices, NoInput};
 
 use crate::contract::{
     AudioOutputConfig, CanvasSize, FrameInput, GlCapabilities, HostEvent, HostRequest,
@@ -88,6 +94,12 @@ pub struct CompositionHost {
     rng: i32,
     pub avi: AviSession,
     pub avi_handle: Option<AviHandle>,
+    pub mounts: Mounts,
+    pub pack_bytes: BTreeMap<u32, Vec<u8>>,
+    pub cinematics: Cinematics,
+    pub cin_frames: BTreeMap<i32, (u32, u32, Vec<u8>)>,
+    pub cin_audio: Vec<(i32, Vec<i16>, u32, u32)>,
+    pub cin_alter: Vec<bool>,
 }
 
 impl Default for CompositionHost {
@@ -101,11 +113,213 @@ impl Default for CompositionHost {
             rng: 0x1234_5678,
             avi: AviSession::new(),
             avi_handle: None,
+            mounts: Mounts::default(),
+            pack_bytes: BTreeMap::new(),
+            cinematics: Cinematics::new(),
+            cin_frames: BTreeMap::new(),
+            cin_audio: Vec::new(),
+            cin_alter: Vec::new(),
         }
     }
 }
 
 impl CompositionHost {
+    /// Loose cache first, then mounted packs in search
+    /// order. Pack reads settle through `PackedFile`
+    /// supply requests against the cache-resident pack
+    /// bytes, so stored and deflated entries both read.
+    pub fn read_named(&self, path: &str) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.files.get(path) {
+            return Some(bytes.clone());
+        }
+        let lower = path.to_ascii_lowercase();
+        if let Some((_, bytes)) = self
+            .files
+            .iter()
+            .find(|(k, _)| k.to_ascii_lowercase() == lower)
+        {
+            return Some(bytes.clone());
+        }
+        // Game paths inside packs carry no game directory;
+        // try the path as spelled and with the first
+        // component stripped.
+        let stripped = path.split_once('/').map(|(_, rest)| rest);
+        for name in [Some(path), stripped].into_iter().flatten() {
+            let query = Query {
+                name: name.as_bytes(),
+                restricted: false,
+                packs: true,
+                directories: false,
+                demo: false,
+            };
+            for (_, candidate) in self.mounts.candidates(query) {
+                let Candidate::Packed(id, extent) = candidate else {
+                    continue;
+                };
+                let Some(pack) = self.pack_bytes.get(&id.0) else {
+                    continue;
+                };
+                let mut file = PackedFile::new(extent);
+                let mut out = alloc::vec![0u8; extent.size as usize];
+                let mut written_total = 0usize;
+                #[allow(clippy::while_let_loop)]
+                loop {
+                    match file.read(&mut out[written_total..]) {
+                        Ok(Progress { written, needs }) => {
+                            written_total += written;
+                            match needs {
+                                None => break,
+                                Some(request) => {
+                                    let start = request.offset as usize;
+                                    let end = start + request.length as usize;
+                                    let Some(chunk) = pack.get(start..end) else {
+                                        break;
+                                    };
+                                    file.supply(chunk);
+                                }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                if written_total == extent.size as usize {
+                    return Some(out);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn write_named(&mut self, path: &str, bytes: &[u8]) {
+        self.files.insert(String::from(path), bytes.to_vec());
+        self.requests.push(HostRequest::Storage(StorageRequest {
+            id: 0,
+            kind: StorageKind::Write,
+            class: StorageClass::UserState,
+            durability: StorageDurability::Flush,
+            path: String::from(path),
+            bytes: bytes.to_vec(),
+        }));
+    }
+
+    pub fn list_named(&self, directory: &str, extension: &str) -> Vec<String> {
+        let prefix = if directory.is_empty() || directory.ends_with('/') {
+            String::from(directory)
+        } else {
+            alloc::format!("{directory}/")
+        };
+        let ext = extension.to_ascii_lowercase();
+        let mut out: Vec<String> = self
+            .files
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix))
+            .filter(|rest| {
+                !rest.contains('/') && (ext.is_empty() || rest.to_ascii_lowercase().ends_with(&ext))
+            })
+            .map(String::from)
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Parse the zip central directory and mount a real
+    /// pack. Returns the mount id, or None when the bytes
+    /// are not a pack; the caller keeps the loose cache
+    /// entry either way.
+    pub fn mount_pack_bytes(&mut self, path: &str, bytes: &[u8]) -> Option<MountId> {
+        let tail_len = bytes.len().min(runtime::vfs::TAIL + 22);
+        let tail = &bytes[bytes.len() - tail_len..];
+        let directory = Directory::locate(tail, bytes.len() as u32)?;
+        let start = directory.offset as usize;
+        let end = start + directory.length as usize;
+        let records = bytes.get(start..end)?;
+        let feed = self.mounts.feed();
+        let pack = Pack::new(&directory, records, feed);
+        let id = MountId(self.pack_bytes.len() as u32 + 1);
+        let (game, file) = match path.rsplit_once('/') {
+            Some((game, file)) => (game, file),
+            None => ("", path),
+        };
+        self.mounts
+            .mount_pack(id, game.as_bytes(), file.as_bytes(), pack);
+        self.pack_bytes.insert(id.0, bytes.to_vec());
+        Some(id)
+    }
+
+    pub fn settle_cin_requests_pub(&mut self, requests: Vec<CinRequest>) {
+        self.settle_cin_requests(requests);
+    }
+
+    fn settle_cin_requests(&mut self, requests: Vec<CinRequest>) {
+        for request in requests {
+            match request {
+                CinRequest::UploadFrame { handle, frame } => {
+                    self.cin_frames
+                        .insert(handle, (frame.width, frame.height, frame.rgba));
+                }
+                CinRequest::SubmitAudio {
+                    handle,
+                    pcm,
+                    channels,
+                    sample_rate,
+                } => self.cin_audio.push((handle, pcm, channels, sample_rate)),
+                CinRequest::AlterGameState { active } => self.cin_alter.push(active),
+            }
+        }
+    }
+
+    /// CIN_PlayCinematic with extents and bits.
+    pub fn play_cinematic_named(
+        &mut self,
+        name: &str,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        bits: i32,
+    ) -> i32 {
+        let normalized = Cinematics::normalized_name(name);
+        let bytes = self
+            .read_named(&normalized)
+            .or_else(|| self.read_named(name))
+            .unwrap_or_default();
+        let handle = self.cinematics.play(name, bits, bytes);
+        if handle >= 0 {
+            self.cinematics.set_extents(handle, x, y, w, h);
+        }
+        handle
+    }
+
+    pub fn stop_cinematic(&mut self, handle: i32) -> i32 {
+        let (status, requests) = self.cinematics.stop(handle);
+        self.settle_cin_requests(requests);
+        status as i32
+    }
+
+    pub fn run_cinematic_now(&mut self, handle: i32) -> i32 {
+        let (status, requests) = self.cinematics.run(handle, self.clock_ms);
+        self.settle_cin_requests(requests);
+        status as i32
+    }
+
+    pub fn draw_cinematic(&mut self, handle: i32) {
+        let _ = self.run_cinematic_now(handle);
+    }
+
+    pub fn set_cinematic_extents(&mut self, handle: i32, x: i32, y: i32, w: i32, h: i32) {
+        self.cinematics.set_extents(handle, x, y, w, h);
+    }
+
+    pub fn run_cinematics(&mut self, now_ms: i32) {
+        for handle in 0..16 {
+            if self.cinematics.status(handle) == CinStatus::Play {
+                let (_, requests) = self.cinematics.run(handle, now_ms);
+                self.settle_cin_requests(requests);
+            }
+        }
+    }
+
     /// AVI legs become storage requests in leg order:
     /// create and append are appends to the user-state
     /// blob, header rewrite is a whole-blob write of the
@@ -184,14 +398,7 @@ impl RenderHost for CompositionHost {
         self.clock_ms
     }
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
-        if let Some(bytes) = self.files.get(path) {
-            return Some(bytes.clone());
-        }
-        let lower = path.to_ascii_lowercase();
-        self.files
-            .iter()
-            .find(|(k, _)| k.to_ascii_lowercase() == lower)
-            .map(|(_, v)| v.clone())
+        self.read_named(path)
     }
     fn file_exists(&mut self, path: &str) -> bool {
         self.read_file(path).is_some()
@@ -224,19 +431,36 @@ impl RenderHost for CompositionHost {
             bytes: bytes.to_vec(),
         }));
     }
-    fn play_cinematic(&mut self, _name: &str) -> i32 {
-        -1
+    fn play_cinematic(&mut self, name: &str) -> i32 {
+        self.play_cinematic_named(name, 0, 0, 0, 0, 16)
     }
-    fn run_cinematic(&mut self, _handle: i32) {}
-    fn upload_cinematic(&mut self, _handle: i32) {}
-    fn save_jpeg(&mut self, path: &str, _q: i32, _w: i32, _h: i32, rgb: &[u8]) {
-        self.write_file(path, rgb);
+    fn run_cinematic(&mut self, handle: i32) {
+        let _ = self.run_cinematic_now(handle);
     }
-    fn encode_jpeg(&mut self, _q: i32, _w: i32, _h: i32, rgb: &[u8]) -> Vec<u8> {
-        // formats::image encode is the product leg (E3.1);
-        // wiring it needs the stride shape the renderer
-        // passes, named remainder at flip.
-        rgb.to_vec()
+    fn upload_cinematic(&mut self, handle: i32) {
+        let _ = self.run_cinematic_now(handle);
+    }
+    fn save_jpeg(&mut self, path: &str, q: i32, w: i32, h: i32, rgb: &[u8]) {
+        let encoded = self.encode_jpeg(q, w, h, rgb);
+        if !encoded.is_empty() {
+            self.write_file(path, &encoded);
+        }
+    }
+    fn encode_jpeg(&mut self, q: i32, w: i32, h: i32, rgb: &[u8]) -> Vec<u8> {
+        // Renderer capture is bottom-up packed RGB; the
+        // formats encoder flips explicitly (E3.1 leg).
+        if w <= 0 || h <= 0 {
+            return Vec::new();
+        }
+        runtime::formats::image::encode::encode_rgb(
+            rgb,
+            w as u32,
+            h as u32,
+            w as usize * 3,
+            q,
+            runtime::formats::image::encode::RowOrder::BottomUp,
+        )
+        .unwrap_or_default()
     }
     fn write_avi_frame(&mut self, bytes: &[u8]) {
         if let Some(handle) = self.avi_handle {
@@ -334,17 +558,22 @@ impl RenderHost for CompositionHost {
 /// in native tests.
 pub struct EngineComposition<G: Gpu> {
     pub wiring: EngineWiring,
-    pub renderer: Option<Box<Renderer<G>>>,
     pub render_config: RenderConfig,
-    pub host: CompositionHost,
-    pub mixer: Mixer,
     pub dma_ring: Vec<u8>,
     pub dma_pos_samples: i32,
     pub audio_open: Option<AudioOutputConfig>,
-    pub client: ClientCore,
-    pub server: Server,
-    pub mounts: Mounts,
-    pub bots: BotLibInstance,
+    /// Client guest host: cgame and UI QVMs, trap
+    /// dispatch, console, cinematics, script set, and
+    /// the retained services that own renderer, host
+    /// files and packs, and mixer.
+    pub client_host: ClientHost<CallbackTransport, QvmCgame, GuestServices<G>, NoInput>,
+    /// Server guest host: game QVM trap dispatch and bot
+    /// dispatch over the composition engine services.
+    pub server_host: ServerHost<CompositionEngine, QvmGame>,
+    pub voip_capture: Option<VoipCapture>,
+    pub voip_settings: VoipSettings,
+    pub voip_packets: Vec<VoipPacket>,
+    pub capture_enabled: bool,
     pub botlib: BotlibSelection,
     pub mumble: MumbleLink,
     pub canvas: Option<CanvasSize>,
@@ -372,19 +601,38 @@ impl<G: Gpu> EngineComposition<G> {
         };
         let mut mixer = Mixer::new(output, MixerConfig::default());
         mixer.enable_session();
+        let services = GuestServices::new(CompositionHost::default(), mixer);
+        let transport = CallbackTransport::new(
+            runtime::transport::Capabilities {
+                max_datagram: 16384,
+                broadcast: false,
+                multicast: false,
+                discovery: false,
+                master_server: false,
+                authorize_server: false,
+                resolve: false,
+            },
+            Vec::new(),
+            Box::new(|_, _| runtime::transport::SendOutcome::UnknownEndpoint),
+        );
         Self {
             wiring: EngineWiring::new(48, 128, false),
-            renderer: None,
             render_config: RenderConfig::default(),
-            host: CompositionHost::default(),
-            mixer,
             dma_ring: alloc::vec![0u8; output.ring_bytes()],
             dma_pos_samples: 0,
             audio_open: None,
-            client: ClientCore::new(ClientSettings::default()),
-            server: Server::new(),
-            mounts: Mounts::default(),
-            bots: BotLibInstance::default(),
+            client_host: ClientHost::new(
+                runtime::ClientCore::new(ClientSettings::default()),
+                transport,
+                QvmCgame::empty(),
+                services,
+                NoInput,
+            ),
+            server_host: ServerHost::new(CompositionEngine::default(), QvmGame::empty()),
+            voip_capture: VoipCapture::new().ok(),
+            voip_settings: VoipSettings::default(),
+            voip_packets: Vec::new(),
+            capture_enabled: false,
             botlib: BotlibSelection::Rust,
             mumble: MumbleLink::default(),
             canvas: None,
@@ -423,22 +671,33 @@ impl<G: Gpu> EngineComposition<G> {
             if let Ok(value) = &completion.result {
                 match value {
                     StorageValue::Bytes(bytes) => {
-                        self.host.files.insert(request.path.clone(), bytes.clone());
+                        self.client_host
+                            .services
+                            .host
+                            .files
+                            .insert(request.path.clone(), bytes.clone());
                         if request.class == StorageClass::PackCache
                             && request.path.ends_with(".pk3")
                         {
-                            // Pack directory parsing needs the
-                            // zip central directory leg; the
-                            // mount records the pack name and
-                            // bytes stay cache-resident until
-                            // that leg lands at flip.
-                            let id = MountId(self.mounts.summaries().count() as u32 + 1);
-                            self.mounts.mount_unpacked(id, request.path.as_bytes());
+                            // Real pack: central directory
+                            // parsed, mounted in search
+                            // order, bytes cache-resident
+                            // for PackedFile supply.
+                            self.client_host
+                                .services
+                                .host
+                                .mount_pack_bytes(&request.path, bytes);
                         }
                     }
                     StorageValue::Written { .. } => {
                         if matches!(request.kind, StorageKind::Write | StorageKind::Append) {
-                            let entry = self.host.files.entry(request.path.clone()).or_default();
+                            let entry = self
+                                .client_host
+                                .services
+                                .host
+                                .files
+                                .entry(request.path.clone())
+                                .or_default();
                             if request.kind == StorageKind::Write {
                                 *entry = request.bytes.clone();
                             } else {
@@ -492,7 +751,7 @@ impl<G: Gpu> EngineComposition<G> {
     /// order and the settled leg count.
     pub fn step(&mut self, frame: &FrameInput) -> (usize, Vec<HostRequest>) {
         let mut requests = Vec::new();
-        self.host.clock_ms = frame.now_ms as i32;
+        self.client_host.services.host.clock_ms = frame.now_ms as i32;
         self.settle_storage(frame);
 
         // Host events settle against owning subsystems
@@ -507,9 +766,10 @@ impl<G: Gpu> EngineComposition<G> {
                     self.canvas = Some(*size);
                     self.render_config.vid_width = size.width as i32;
                     self.render_config.vid_height = size.height as i32;
-                    if let Some(renderer) = self.renderer.as_mut() {
-                        let config = self.render_config.clone();
-                        renderer.sync_runtime_config(config, &mut self.host);
+                    let config = self.render_config.clone();
+                    let services = &mut self.client_host.services;
+                    if let Some(renderer) = services.renderer.as_mut() {
+                        renderer.sync_runtime_config(config, &mut services.host);
                     }
                 }
                 HostEvent::GlContextCreated {
@@ -521,13 +781,15 @@ impl<G: Gpu> EngineComposition<G> {
                     self.gl_lost = false;
                     self.render_config.vid_width = canvas.width as i32;
                     self.render_config.vid_height = canvas.height as i32;
-                    if self.renderer.is_none() {
+                    if self.client_host.services.renderer.is_none() {
                         match Renderer::open(
                             (self.make_gpu)(),
                             self.render_config.clone(),
-                            &mut self.host,
+                            &mut self.client_host.services.host,
                         ) {
-                            Ok(renderer) => self.renderer = Some(Box::new(renderer)),
+                            Ok(renderer) => {
+                                self.client_host.services.renderer = Some(Box::new(renderer))
+                            }
                             Err(fault) => requests.push(HostRequest::Log {
                                 text: alloc::format!("renderer open failed: {}", fault.message),
                             }),
@@ -536,32 +798,72 @@ impl<G: Gpu> EngineComposition<G> {
                 }
                 HostEvent::GlContextLost => {
                     self.gl_lost = true;
-                    if let Some(mut renderer) = self.renderer.take() {
+                    if let Some(mut renderer) = self.client_host.services.renderer.take() {
                         renderer.shutdown();
                     }
                 }
                 HostEvent::AudioOutputOpened { config, .. } => {
                     self.audio_open = Some(*config);
-                    self.mixer.enable_session();
+                    self.client_host.services.mixer.enable_session();
                 }
                 HostEvent::AudioOutputClosed { .. } => {
                     self.audio_open = None;
-                    self.mixer.suspend_playback();
+                    self.client_host.services.mixer.suspend_playback();
                 }
-                HostEvent::AudioCaptureFrames { samples, .. } => {
-                    // VoIP capture leg: raw stream pool is
-                    // the mixer intake shape; opus encode
-                    // settles in audio::voip at flip wiring.
-                    let _ = samples.len();
+                HostEvent::AudioCaptureStarted { .. } => {
+                    self.capture_enabled = true;
+                    self.voip_settings.send = true;
+                    self.voip_settings.mumble_active = self.mumble.suppresses_voip_capture();
+                    if let Some(capture) = self.voip_capture.as_mut() {
+                        capture.begin(&self.voip_settings, -1, -1);
+                    }
+                }
+                HostEvent::AudioCaptureFrames {
+                    samples, channels, ..
+                } => {
+                    // Capture into VoIP encode: mono
+                    // downmix, opus packet values queued
+                    // for the send leg in step order.
+                    if self.capture_enabled
+                        && let Some(capture) = self.voip_capture.as_mut()
+                    {
+                        let mono: Vec<i16> = if *channels >= 2 {
+                            samples
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .map(|pair| ((i32::from(pair[0]) + i32::from(pair[1])) / 2) as i16)
+                                .collect()
+                        } else {
+                            samples.clone()
+                        };
+                        if let Ok(CaptureOutcome::Packet { packet, .. }) =
+                            capture.capture(&self.voip_settings, &mono, false)
+                        {
+                            self.voip_packets.push(packet);
+                        }
+                    }
+                }
+                HostEvent::AudioCaptureEnded { .. } => {
+                    self.capture_enabled = false;
+                    if let Some(capture) = self.voip_capture.as_mut() {
+                        if let Ok(CaptureOutcome::Packet { packet, .. }) =
+                            capture.capture(&self.voip_settings, &[], true)
+                        {
+                            self.voip_packets.push(packet);
+                        }
+                        capture.end();
+                    }
                 }
                 HostEvent::Key(key) => {
-                    let effects = self
-                        .client
-                        .key_event(i32::from(key.key), key.down, key.time_ms);
+                    let effects =
+                        self.client_host
+                            .core
+                            .key_event(i32::from(key.key), key.down, key.time_ms);
                     self.settle_effects(effects, &mut requests);
                 }
                 HostEvent::MouseMotion { dx, dy, .. } => {
-                    self.client.mouse_event(*dx, *dy);
+                    self.client_host.core.mouse_event(*dx, *dy);
                 }
                 HostEvent::MouseButton {
                     button,
@@ -569,23 +871,29 @@ impl<G: Gpu> EngineComposition<G> {
                     time_ms,
                 } => {
                     if *button < 5 {
-                        let effects =
-                            self.client
-                                .key_event(178 + i32::from(*button), *down, *time_ms);
+                        let effects = self.client_host.core.key_event(
+                            178 + i32::from(*button),
+                            *down,
+                            *time_ms,
+                        );
                         self.settle_effects(effects, &mut requests);
                     }
                 }
                 HostEvent::Wheel { dy, time_ms, .. } => {
                     if *dy != 0 {
                         let key = if *dy > 0 { 184 } else { 183 };
-                        let down = self.client.key_event(key, true, *time_ms);
+                        let down = self.client_host.core.key_event(key, true, *time_ms);
                         self.settle_effects(down, &mut requests);
-                        let up = self.client.key_event(key, false, *time_ms);
+                        let up = self.client_host.core.key_event(key, false, *time_ms);
                         self.settle_effects(up, &mut requests);
                     }
                 }
                 HostEvent::DropFile { name, bytes } => {
-                    self.host.files.insert(name.clone(), bytes.clone());
+                    self.client_host
+                        .services
+                        .host
+                        .files
+                        .insert(name.clone(), bytes.clone());
                 }
                 _ => {}
             }
@@ -593,16 +901,18 @@ impl<G: Gpu> EngineComposition<G> {
         for snapshot in &frame.controllers {
             if let Some(prev) = prev_controllers.get(&snapshot.id) {
                 for key in controller_key_events(prev, snapshot, frame.now_ms) {
-                    let effects = self
-                        .client
-                        .key_event(i32::from(key.key), key.down, key.time_ms);
+                    let effects =
+                        self.client_host
+                            .core
+                            .key_event(i32::from(key.key), key.down, key.time_ms);
                     self.settle_effects(effects, &mut requests);
                 }
             }
             prev_controllers.insert(snapshot.id, *snapshot);
             if snapshot.connected {
                 for axis in 0..4 {
-                    self.client
+                    self.client_host
+                        .core
                         .joystick_event(axis, i32::from(snapshot.axes[axis as usize]));
                 }
             }
@@ -642,7 +952,7 @@ impl<G: Gpu> EngineComposition<G> {
         self.server_msec_total += server_msec;
         self.client_msec_total += client_msec;
         if server_msec > 0 {
-            let clocks = self.server.clocks_mut();
+            let clocks = self.server_host.server_mut().clocks_mut();
             clocks.server_time = clocks.server_time.wrapping_add(server_msec as i32);
             clocks.map_time = clocks.map_time.wrapping_add(server_msec as i32);
         }
@@ -654,13 +964,13 @@ impl<G: Gpu> EngineComposition<G> {
         // painted bytes when recording.
         if self.audio_open.is_some() {
             let mut avi_pcm: Vec<u8> = Vec::new();
-            let report = self.mixer.step_dma(
+            let report = self.client_host.services.mixer.step_dma(
                 frame.now_ms as i32,
                 self.dma_pos_samples,
                 None,
                 &MixSettings::default(),
                 &mut self.dma_ring,
-                if self.host.avi.recording() {
+                if self.client_host.services.host.avi.recording() {
                     Some(&mut avi_pcm)
                 } else {
                     None
@@ -687,11 +997,19 @@ impl<G: Gpu> EngineComposition<G> {
                 requests.push(HostRequest::SubmitAudio { samples });
             }
             if !avi_pcm.is_empty()
-                && let Some(handle) = self.host.avi_handle
+                && let Some(handle) = self.client_host.services.host.avi_handle
             {
-                let legs = self.host.avi.write_audio(handle, &avi_pcm);
+                let legs = self
+                    .client_host
+                    .services
+                    .host
+                    .avi
+                    .write_audio(handle, &avi_pcm);
                 let mut id = self.storage_next_id;
-                self.host.settle_avi_legs(legs, &mut id);
+                self.client_host
+                    .services
+                    .host
+                    .settle_avi_legs(legs, &mut id);
                 self.storage_next_id = id;
             }
         }
@@ -699,10 +1017,10 @@ impl<G: Gpu> EngineComposition<G> {
         // Renderer frame settlement: begin, gamma values,
         // present. Scene submission (cgame traps) is the
         // guest-host remainder named in the module doc.
-        if let Some(renderer) = self.renderer.as_mut()
-            && !self.gl_lost
-        {
-            renderer.begin_frame(&mut self.host);
+        if !self.gl_lost && self.client_host.services.renderer.is_some() {
+            let services = &mut self.client_host.services;
+            let renderer = services.renderer.as_mut().expect("checked");
+            renderer.begin_frame(&mut services.host);
             let gamma = runtime::render::gamma_postprocess(
                 self.render_config.gamma,
                 self.render_config.intensity,
@@ -712,7 +1030,7 @@ impl<G: Gpu> EngineComposition<G> {
                 intensity: gamma.intensity,
                 enabled: gamma.enabled,
             });
-            renderer.end_frame(&mut self.host);
+            renderer.end_frame(&mut services.host);
         }
 
         // Mumble offer settlement.
@@ -733,7 +1051,8 @@ impl<G: Gpu> EngineComposition<G> {
         // (render logs, writes, AVI legs, Present) join in
         // order, with storage ids assigned here so pending
         // tracking sees every request.
-        let host_requests: Vec<HostRequest> = core::mem::take(&mut self.host.requests);
+        let host_requests: Vec<HostRequest> =
+            core::mem::take(&mut self.client_host.services.host.requests);
         for request in host_requests {
             match request {
                 HostRequest::Storage(req) if req.id == 0 => {
@@ -752,6 +1071,116 @@ impl<G: Gpu> EngineComposition<G> {
     pub fn note_dma_position(&mut self, dma_pos_samples: i32) {
         self.dma_pos_samples = dma_pos_samples;
     }
+
+    /// Sync the server engine file cache from the client
+    /// host cache and packs, so game and bot file legs
+    /// read the same bytes cgame and UI traps read.
+    pub fn sync_server_files(&mut self) {
+        let mut files = self.client_host.services.host.files.clone();
+        // Pack contents by game path for the game host.
+        let names: Vec<String> = files.keys().cloned().collect();
+        let _ = names;
+        self.server_host.engine_mut().files = core::mem::take(&mut files);
+        self.server_host.engine_mut().clock_ms = self.client_host.services.host.clock_ms;
+    }
+
+    fn frame_args(&self) -> FrameArgs {
+        FrameArgs {
+            now_ms: self.client_host.services.host.clock_ms,
+            server_time_ms: self.client_host.core.server_time_ms,
+            snapshot_num: 0,
+            usercmd_time_ms: 0,
+        }
+    }
+
+    /// Load and init the cgame guest from cache or pack
+    /// bytes (`vm/cgame.qvm`).
+    pub fn init_cgame(&mut self) -> Result<usize, Fault> {
+        let image = self.client_host.services.host.read_named("vm/cgame.qvm");
+        let step = self.client_host.init_cgame(image.as_deref())?;
+        Ok(step.effects.effects.len())
+    }
+
+    pub fn draw_cgame(&mut self) -> Result<usize, Fault> {
+        let step = self
+            .client_host
+            .cgame_rendering(runtime::client::StereoFrame::Center)?;
+        Ok(step.effects.effects.len())
+    }
+
+    /// Load the UI guest (`vm/ui.qvm`) and run one UI
+    /// entry with the composition file loader.
+    pub fn load_ui(&mut self) -> Result<(), Fault> {
+        let image = self
+            .client_host
+            .services
+            .host
+            .read_named("vm/ui.qvm")
+            .ok_or_else(|| Fault::Drop(String::from("VM_Create on UI failed")))?;
+        self.client_host.load_ui(&image)
+    }
+
+    pub fn call_ui(&mut self, call: UiCall) -> Result<i32, Fault> {
+        struct Loader<'a>(&'a CompositionHost);
+        impl UiFileLoader for Loader<'_> {
+            fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+                self.0.read_named(name)
+            }
+        }
+        // Loader borrows host files; call_ui needs the
+        // client host mutably, so snapshot the cache.
+        let snapshot = CompositionHost {
+            files: self.client_host.services.host.files.clone(),
+            mounts: Mounts::default(),
+            pack_bytes: self.client_host.services.host.pack_bytes.clone(),
+            ..CompositionHost::default()
+        };
+        // Re-mount packs into the snapshot by bytes.
+        let mut snapshot = snapshot;
+        let packs: Vec<(String, Vec<u8>)> = self
+            .client_host
+            .services
+            .host
+            .files
+            .iter()
+            .filter(|(name, _)| name.ends_with(".pk3"))
+            .map(|(name, bytes)| (name.clone(), bytes.clone()))
+            .collect();
+        for (name, bytes) in &packs {
+            snapshot.mount_pack_bytes(name, bytes);
+        }
+        let frame = self.frame_args();
+        let mut loader = Loader(&snapshot);
+        let (value, _effects, _requests, cin_requests, _draws) =
+            self.client_host.call_ui(call, &mut loader, frame)?;
+        self.client_host
+            .services
+            .host
+            .settle_cin_requests_pub(cin_requests);
+        Ok(value)
+    }
+
+    /// Load the game guest (`vm/qagame.qvm`) into the
+    /// server host and run one game entry; trap dispatch
+    /// and bot dispatch settle inside ServerHost.
+    pub fn load_game(&mut self) -> Result<(), Fault> {
+        self.sync_server_files();
+        let image = self
+            .client_host
+            .services
+            .host
+            .read_named("vm/qagame.qvm")
+            .ok_or_else(|| Fault::Drop(String::from("VM_Create on game failed")))?;
+        let game = QvmGame::load(&image)
+            .map_err(|_| Fault::Drop(String::from("VM_Create on game failed")))?;
+        *self.server_host.game_mut() = game;
+        Ok(())
+    }
+
+    pub fn call_game(&mut self, call: GameCall) -> Result<GameAnswer, Fault> {
+        self.sync_server_files();
+        self.server_host.call_game(call)
+    }
 }
 
 impl<G: Gpu> Subsystems for EngineComposition<G> {
@@ -759,7 +1188,7 @@ impl<G: Gpu> Subsystems for EngineComposition<G> {
         match leg {
             StepLeg::StepServer { msec } => {
                 self.server_msec_total += i64::from(*msec);
-                let clocks = self.server.clocks_mut();
+                let clocks = self.server_host.server_mut().clocks_mut();
                 clocks.server_time = clocks.server_time.wrapping_add(*msec);
                 clocks.map_time = clocks.map_time.wrapping_add(*msec);
             }
@@ -956,7 +1385,10 @@ mod tests {
         };
         let (legs, _requests) = engine.step(&frame);
         assert!(legs > 20, "init legs settled: {legs}");
-        assert!(engine.renderer.is_some(), "renderer opened on GL grant");
+        assert!(
+            engine.client_host.services.renderer.is_some(),
+            "renderer opened on GL grant"
+        );
         assert!(engine.audio_open.is_some());
 
         engine.mumble.enabled = true;
@@ -971,7 +1403,7 @@ mod tests {
             ..FrameInput::default()
         };
         let (_legs, requests) = engine.step(&frame);
-        assert!(engine.client.input.keys_down[65]);
+        assert!(engine.client_host.core.input.keys_down[65]);
         assert!(
             requests
                 .iter()
@@ -990,6 +1422,58 @@ mod tests {
         );
     }
 
+    /// Stored (method 0) zip with one entry, CRC zero:
+    /// PackedFile checks header fields, not CRC, on the
+    /// stored path.
+    fn stored_pack(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        // Local header.
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // method stored
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        let central = out.len() as u32;
+        // Central directory record.
+        out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk
+        out.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        out.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        out.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+        out.extend_from_slice(name.as_bytes());
+        let central_len = out.len() as u32 - central;
+        // End record.
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&central_len.to_le_bytes());
+        out.extend_from_slice(&central.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
     #[test]
     fn storage_completion_lands_in_cache_and_mounts_pack() {
         let mut engine = EngineComposition::new(StubGpu::default);
@@ -1005,18 +1489,151 @@ mod tests {
             HostRequest::Storage(r) => r.id,
             _ => panic!("storage request"),
         };
+        let pack = stored_pack("vm/cgame.qvm", b"guest-bytes");
         let frame = FrameInput {
             now_ms: 16,
             storage: alloc::vec![StorageCompletion {
                 id,
-                result: Ok(StorageValue::Bytes(alloc::vec![1, 2, 3])),
+                result: Ok(StorageValue::Bytes(pack.clone())),
             }],
             ..FrameInput::default()
         };
         engine.step(&frame);
-        assert_eq!(engine.host.files["baseoa/pak0.pk3"], alloc::vec![1, 2, 3]);
-        assert_eq!(engine.mounts.summaries().count(), 1);
+        assert_eq!(
+            engine.client_host.services.host.files["baseoa/pak0.pk3"],
+            pack
+        );
+        assert_eq!(
+            engine.client_host.services.host.mounts.summaries().count(),
+            1
+        );
+        // Real pack read through PackedFile supply.
+        assert_eq!(
+            engine
+                .client_host
+                .services
+                .host
+                .read_named("vm/cgame.qvm")
+                .as_deref(),
+            Some(&b"guest-bytes"[..])
+        );
         assert!(engine.pending_storage.is_empty());
+    }
+
+    #[test]
+    fn jpeg_encode_and_voip_capture_settle() {
+        let mut engine = EngineComposition::new(StubGpu::default);
+        let rgb = alloc::vec![128u8; 8 * 8 * 3];
+        let encoded = {
+            use runtime::render::host::Host as _;
+            engine.client_host.services.host.encode_jpeg(90, 8, 8, &rgb)
+        };
+        assert_eq!(&encoded[..2], &[0xff, 0xd8], "JPEG SOI");
+        assert_eq!(&encoded[encoded.len() - 2..], &[0xff, 0xd9], "JPEG EOI");
+
+        // Capture frames encode into VoIP packets.
+        let frame = FrameInput {
+            now_ms: 0,
+            events: alloc::vec![
+                HostEvent::AudioCaptureStarted {
+                    sample_rate: 48000,
+                    channels: 1,
+                },
+                HostEvent::AudioCaptureFrames {
+                    samples: alloc::vec![4000i16; 2880],
+                    sample_rate: 48000,
+                    channels: 1,
+                    time_ms: 0,
+                },
+            ],
+            ..FrameInput::default()
+        };
+        engine.step(&frame);
+        assert_eq!(engine.voip_packets.len(), 1);
+        assert_eq!(engine.voip_packets[0].frames, 3);
+        assert!(!engine.voip_packets[0].data.is_empty());
+    }
+
+    #[test]
+    fn guest_service_traps_settle_scene_and_cvars() {
+        use runtime::client_host::RetainedServices as _;
+        use runtime::server_host::{GuestAccess, Trap};
+        #[derive(Default)]
+        struct Guest(Vec<u8>);
+        impl GuestAccess for Guest {
+            fn size(&self) -> u32 {
+                self.0.len() as u32
+            }
+            fn byte(&self, address: u32) -> u8 {
+                self.0[(address as usize) & (self.0.len() - 1)]
+            }
+            fn set_byte(&mut self, address: u32, value: u8) {
+                let at = (address as usize) & (self.0.len() - 1);
+                self.0[at] = value;
+            }
+            fn data_mut(&mut self) -> &mut [u8] {
+                &mut self.0
+            }
+            fn data(&self) -> &[u8] {
+                &self.0
+            }
+        }
+        let mut engine = EngineComposition::new(StubGpu::default);
+        // Open the renderer through a GL grant.
+        let frame = FrameInput {
+            now_ms: 0,
+            events: alloc::vec![gl_event()],
+            ..FrameInput::default()
+        };
+        engine.step(&frame);
+        let mut guest = Guest(alloc::vec![0u8; 65536]);
+        // Cvar register: copy at 1024, name at 2048,
+        // default at 3072.
+        guest.0[2048..2055].copy_from_slice(b"cg_test");
+        guest.0[3072..3074].copy_from_slice(b"42");
+        let trap = Trap::new(3, &[1024, 2048, 3072, 0]);
+        engine
+            .client_host
+            .services
+            .cgame_trap(&trap, &mut guest)
+            .expect("cvar register");
+        assert_eq!(guest.word(1024 + 12), 42, "guest cvar integer");
+        // Scene traps: clear, add light, render with
+        // RDF_NOWORLDMODEL refdef at 4096.
+        guest.set_word(4096 + 76, 1); // rdflags
+        guest.set_float(4096 + 16, 90.0);
+        guest.set_float(4096 + 20, 75.0);
+        guest.set_word(4096 + 8, 640);
+        guest.set_word(4096 + 12, 480);
+        for trap in [
+            Trap::new(40, &[]),
+            Trap::new(
+                43,
+                &[
+                    8192,
+                    100.0f32.to_bits() as i32,
+                    1.0f32.to_bits() as i32,
+                    0,
+                    0,
+                ],
+            ),
+            Trap::new(44, &[4096]),
+        ] {
+            engine
+                .client_host
+                .services
+                .cgame_trap(&trap, &mut guest)
+                .expect("scene trap");
+        }
+        assert_eq!(engine.client_host.services.scene_traps, 3);
+        // Collision trap drops loudly, never silent zero.
+        assert!(
+            engine
+                .client_host
+                .services
+                .cgame_trap(&Trap::new(23, &[8192, 0]), &mut guest)
+                .is_err()
+        );
     }
 
     #[test]

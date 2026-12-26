@@ -1044,11 +1044,11 @@ test("capabilities, presentation requests, unknown types", async () => {
       { type: "Fatal", fault: { code: "EngineError", message: "boom" } },
       { type: "Exit" },
       // Storage is accepted; its completion queues for drain.
-      // Other legs refuse rather than pretend.
+      // Random settles into the next drain.
       { type: "Storage", request: { id: 1, kind: "Quota", class: "UserState", durability: "BestEffort", path: "baseoa" } },
       { type: "Random", id: 2, len: 16 },
     ]),
-    [true, true, true, true, true, false],
+    [true, true, true, true, true, true],
   );
   assert.deepEqual(seen, [
     ["log", "hello"],
@@ -1517,4 +1517,76 @@ test("wire codec refuses unknown shapes loudly", () => {
     /unknown tag 99/,
   );
   assert.throws(() => decodeHostRequests(Uint8Array.of(1, 2, 3)), /bad magic/);
+});
+
+test("audio, capture, random, and endpoint requests settle", async () => {
+  const submitted = [];
+  let closedEndpoints = [];
+  const { host } = makeHost({
+    options: {
+      audioOutput: async (config) => ({
+        sampleRate: config.sampleRate,
+        channels: config.channels,
+        submit: (floats) => submitted.push([...floats]),
+        latencySeconds: () => 0.01,
+        underruns: () => 0,
+        dmaPosition: () => 0,
+        close: async () => {},
+      }),
+      audioCapture: async ({ onArrival }) => {
+        onArrival({ samples: Float32Array.of(0.5, -0.5), sampleRate: 48000 });
+        return { sampleRate: 48000, close: async () => {} };
+      },
+      randomFill: (bytes) => bytes.fill(7),
+      onCloseEndpoint: async (endpoint) => {
+        closedEndpoints.push(endpoint);
+        return true;
+      },
+    },
+  });
+  host.drainFrame(1000);
+  assert.equal(
+    await host.execute({
+      type: "OpenAudioOutput",
+      config: { sampleRate: 48000, channels: 2 },
+    }),
+    true,
+  );
+  assert.equal(
+    await host.execute({ type: "SubmitAudio", samples: [16384, -16384] }),
+    true,
+  );
+  assert.deepEqual(submitted, [[0.5, -0.5]]);
+  assert.equal(
+    await host.execute({ type: "SetAudioCapture", enabled: true }),
+    true,
+  );
+  assert.equal(await host.execute({ type: "Random", id: 9, len: 4 }), true);
+  assert.equal(
+    await host.execute({ type: "CloseEndpoint", endpoint: 5 }),
+    true,
+  );
+  assert.deepEqual(closedEndpoints, [5]);
+  const frame = host.drainFrame(1016);
+  const types = frame.events.map((event) => event.type);
+  assert.ok(types.includes("AudioOutputOpened"), types.join(","));
+  assert.ok(types.includes("AudioCaptureStarted"), types.join(","));
+  const capture = frame.events.find(
+    (event) => event.type === "AudioCaptureFrames",
+  );
+  assert.deepEqual(capture.samples, [16384, -16384]);
+  assert.ok(types.includes("EndpointStateChanged"), types.join(","));
+  assert.deepEqual(
+    frame.random.map((r) => [r.id, [...r.bytes]]),
+    [[9, [7, 7, 7, 7]]],
+  );
+  assert.equal(
+    await host.execute({ type: "SetAudioCapture", enabled: false }),
+    true,
+  );
+  assert.equal(await host.execute({ type: "CloseAudioOutput" }), true);
+  const closing = host.drainFrame(1032).events.map((event) => event.type);
+  assert.ok(closing.includes("AudioCaptureEnded"), closing.join(","));
+  assert.ok(closing.includes("AudioOutputClosed"), closing.join(","));
+  host.detach();
 });

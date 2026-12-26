@@ -1348,6 +1348,10 @@ export function attachBrowserHost(canvas, options = {}) {
   let gammaValues = null;
   const storageCompletions = [];
   const storageProgress = new Map();
+  const randomCompletions = [];
+  let audioOut = null;
+  let audioCapture = null;
+  let lastUnderruns = 0;
   if (options.storage || typeof nav?.storage?.getDirectory === "function") {
     storageHost.persistence?.()
       .then((fact) => enqueue(fact))
@@ -1992,7 +1996,7 @@ export function attachBrowserHost(canvas, options = {}) {
       controllers,
       storage: storageCompletions.splice(0),
       storageProgress: [...storageProgress.values()],
-      random: [],
+      random: randomCompletions.splice(0),
     };
     hiddenAccumMs = 0;
     storageProgress.clear();
@@ -2007,15 +2011,6 @@ export function attachBrowserHost(canvas, options = {}) {
   // throws, because that is a caller bug, not a capability.
   // Tuple variants carry their payload in a named field:
   // Fatal is { type: "Fatal", fault: { code, message } }.
-  const OTHER_LEG_REQUESTS = new Set([
-    "Random",
-    "OpenAudioOutput",
-    "SubmitAudio",
-    "CloseAudioOutput",
-    "SetAudioCapture",
-    "CloseEndpoint",
-  ]);
-
   async function execute(request) {
     if (detached) return false;
     switch (request?.type) {
@@ -2259,8 +2254,122 @@ export function attachBrowserHost(canvas, options = {}) {
       }
       case "CancelStorage":
         return storageHost.cancel(request.id);
+      case "Random": {
+        const bytes = new Uint8Array(request.len ?? 0);
+        if (options.randomFill) options.randomFill(bytes);
+        else if (globalThis.crypto?.getRandomValues) {
+          // getRandomValues caps at 65536 bytes per call.
+          for (let at = 0; at < bytes.length; at += 65536) {
+            globalThis.crypto.getRandomValues(bytes.subarray(at, at + 65536));
+          }
+        } else return false;
+        randomCompletions.push({ id: request.id, bytes });
+        return true;
+      }
+      case "OpenAudioOutput": {
+        if (audioOut) return true;
+        try {
+          audioOut = options.audioOutput
+            ? await options.audioOutput(request.config)
+            : await openAudioOutput({
+                sampleRate: request.config?.sampleRate ?? 48000,
+                channels: request.config?.channels ?? 2,
+              });
+        } catch {
+          enqueue({ type: "AudioOutputClosed", outcome: "Denied" });
+          return false;
+        }
+        lastUnderruns = audioOut.underruns?.() ?? 0;
+        enqueue({
+          type: "AudioOutputOpened",
+          config: {
+            sampleRate: audioOut.sampleRate ?? request.config?.sampleRate ?? 48000,
+            channels: audioOut.channels ?? request.config?.channels ?? 2,
+          },
+          latencyMs: Math.round((audioOut.latencySeconds?.() ?? 0) * 1000),
+        });
+        return true;
+      }
+      case "SubmitAudio": {
+        if (!audioOut) return false;
+        const samples = request.samples ?? [];
+        const floats = new Float32Array(samples.length);
+        for (let i = 0; i < samples.length; i++) floats[i] = samples[i] / 32768;
+        audioOut.submit(floats);
+        const underruns = audioOut.underruns?.() ?? lastUnderruns;
+        if (underruns > lastUnderruns) {
+          enqueue({
+            type: "AudioOutputUnderrun",
+            framesMissing: underruns - lastUnderruns,
+          });
+          lastUnderruns = underruns;
+        }
+        options.onDmaPosition?.(audioOut.dmaPosition?.(16384));
+        return true;
+      }
+      case "CloseAudioOutput": {
+        if (!audioOut) return true;
+        const closing = audioOut;
+        audioOut = null;
+        await closing.close?.();
+        enqueue({ type: "AudioOutputClosed", outcome: "Granted" });
+        return true;
+      }
+      case "SetAudioCapture": {
+        if (!request.enabled) {
+          if (!audioCapture) return true;
+          const closing = audioCapture;
+          audioCapture = null;
+          await closing.close?.();
+          enqueue({ type: "AudioCaptureEnded", outcome: "Granted" });
+          return true;
+        }
+        if (audioCapture) return true;
+        const onArrival = (arrival) => {
+          const floats = arrival.samples ?? [];
+          const samples = new Int16Array(floats.length);
+          for (let i = 0; i < floats.length; i++) {
+            samples[i] = Math.max(
+              -32768,
+              Math.min(32767, Math.round(floats[i] * 32768)),
+            );
+          }
+          enqueue({
+            type: "AudioCaptureFrames",
+            samples: [...samples],
+            sampleRate: arrival.sampleRate ?? 48000,
+            channels: 1,
+            timeMs: nowMs(),
+          });
+        };
+        try {
+          audioCapture = options.audioCapture
+            ? await options.audioCapture({ onArrival })
+            : await openAudioCapture({ onArrival });
+        } catch {
+          enqueue({ type: "AudioCaptureEnded", outcome: "Denied" });
+          return false;
+        }
+        enqueue({
+          type: "AudioCaptureStarted",
+          sampleRate: audioCapture.sampleRate ?? 48000,
+          channels: 1,
+        });
+        return true;
+      }
+      case "CloseEndpoint": {
+        if (typeof options.onCloseEndpoint !== "function") return false;
+        const accepted = await options.onCloseEndpoint(request.endpoint);
+        if (accepted === false) return false;
+        enqueue({
+          type: "EndpointStateChanged",
+          endpoint: request.endpoint,
+          display: "",
+          state: "Closed",
+        });
+        return true;
+      }
       default:
-        if (OTHER_LEG_REQUESTS.has(request?.type)) return false;
         throw new TypeError(
           `attachBrowserHost: unknown request type ${request?.type}`,
         );
@@ -2298,6 +2407,10 @@ export function attachBrowserHost(canvas, options = {}) {
       else doc?.body?.removeChild?.(textElement);
       textElement = null;
     }
+    void audioOut?.close?.();
+    audioOut = null;
+    void audioCapture?.close?.();
+    audioCapture = null;
     queue.length = 0;
     heldKeys.clear();
     heldButtons.clear();
@@ -2318,6 +2431,8 @@ export function attachBrowserHost(canvas, options = {}) {
     glImports: (memory) => createGlImportModule({ getGl: () => gl, memory }),
     presentCount: () => presentCount,
     gammaValues: () => gammaValues,
+    audioOutput: () => audioOut,
+    audioCapture: () => audioCapture,
     mumble: mumbleOffer,
     detach,
   };

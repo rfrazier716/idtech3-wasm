@@ -3287,3 +3287,226 @@ and AVI storage host legs in the shipped page; harness
 C split out of release; C botlib flip decision above.
 The shipped product still enters through Emscripten and
 SDL; this slice does not claim the flip.
+
+### Guest-host composition
+
+The raw module now composes the guest hosts, not only
+the subsystems. EngineComposition owns a ClientHost
+(cgame and UI QVMs, trap dispatch, console, cinematics,
+script set) whose retained services are GuestServices:
+renderer, composition host, and mixer settled live in
+trap order. Scene submission through cgame traps is
+real: clear scene, add ref entity (140-byte guest layout
+parsed), add poly and polys, add light and additive
+light, render scene (368-byte refdef parsed), set
+color, draw stretch pic, register model, skin, shader,
+shader-no-mip, and font, load world, remap shader,
+model bounds, lerp tag, light for point, and entity
+token. UI renderer traps normalize onto the same scene
+table. Sound traps settle on the mixer bank and voices:
+register installs WAV, Ogg Vorbis, and Ogg Opus from
+cache and packs through the formats decoders, start,
+local, looping, ambient, stop, clear, update entity,
+respatialize, and background track values. Filesystem
+traps settle on the storage cache and mounted packs
+with open, read, write, close, seek, and get-file-list.
+Cvar traps settle on the runtime cvar store with the
+vmCvar_t guest copy written back. Cinematic traps
+settle on the composition player. Math traps settle on
+the host series. Collision traps (cgame 18-27, 82-84,
+88) and cgame PC traps (64-68) drop loudly with the
+bad-trap wording; no composed collision world exists
+yet, and the PC set lives on ClientHost for UI
+dispatch. Those are named remainders, not silent zeros.
+
+Server game host composition: EngineComposition owns a
+ServerHost over CompositionEngine and QvmGame. The
+engine services settle filesystem over the synced cache,
+packets and netchan transmits queue as values, and bot
+traps serve through BotDispatch with an all-Rust seat
+assignment over a BotHost built on the server world
+view (trace, entity trace, contents, PVS, entity data,
+model bounds, client commands captured). The C backend
+dispatch still names is a stub: lifecycle fan-out
+answers success-shaped zero, traps answer 0 and count.
+PC parser traps routed there are the bot dispatch
+remainder. Load and call entries exist for cgame
+(init, draw), UI (load, call with composition loader),
+and game (load, call) reading guest images from cache
+or packs.
+
+Pack central-directory parsing is real: storage pack
+completions parse the zip directory, mount a vfs Pack
+in search order, and keep bytes cache-resident;
+read_named settles loose cache first, then pack
+candidates through PackedFile supply, stored and
+deflated entries alike, with the game-directory prefix
+stripped as a second spelling. JPEG encode settles
+through formats encode_rgb with the bottom-up flip;
+save writes encoded bytes, never raw RGB. Cinematic
+host legs are real: play reads RoQ bytes from cache or
+packs into the player, run and upload advance it,
+frames, audio, and alter-game-state requests settle
+into composition values. Audio capture into VoIP
+encode is real: capture started begins a generation,
+frames downmix to mono and encode opus packets queued
+as VoipPacket values, capture ended flushes and ends.
+
+JS request settlement is complete for the named legs:
+OpenAudioOutput opens the AudioWorklet output and
+queues AudioOutputOpened with granted shape and
+latency, SubmitAudio converts i16 to float, submits,
+reports underrun growth and DMA position, CloseAudioOutput
+closes and queues the outcome, SetAudioCapture starts
+and stops getUserMedia capture with arrivals queued as
+AudioCaptureFrames i16 values and started and ended
+outcomes, Random fills through crypto (chunked at the
+65536 cap) into the next drain, and CloseEndpoint
+settles through the embedder handler and queues the
+closed state, refusing when no handler exists. No
+request type resolves false as an other-leg placeholder
+any more.
+
+Evidence: host-web Rust tests 43 pass including real
+stored-pack mount and PackedFile read, JPEG SOI and EOI,
+VoIP capture packet (3 frames), and guest service traps
+(cvar register guest copy, scene clear, light, render,
+collision loud drop). Runtime tests pass. Clippy clean
+with warnings denied, fmt clean. Host-web wasm builds
+and imports 53 gl functions, every one inside the
+80-name target allowlist, none outside it. Node host
+tests 39 pass including audio, capture, random, and
+endpoint settlement. Product evidence is recorded with
+the commit below.
+
+Exact remainder to entry flip: retained shim
+internalization (cl_rust.c, cl_retained.c, snd_rust.c,
+tr_rust.c, sv_rust.c, net_retained.c, sys and q_shared
+and q_math survivors); collision world composition for
+cgame collision traps and in-PVS; cgame PC traps on
+the shared script set; bot dispatch PC parser route
+off the C stub; client effects beyond console and file
+legs, transport and fault legs; background track
+streaming into the mixer music leg; files.c, common.c,
+vm.c, and vm_rust.c deletion when storage and guest
+lifecycle are the product path; sdl_input.c,
+sdl_glimp.c, sdl_snd.c, and cl_avi.c deletion in the
+same diff that makes input, GL context, audio device,
+and AVI storage host legs in the shipped page; harness
+C split out of release; C botlib flip decision. The
+shipped product still enters through Emscripten and
+SDL; this slice does not claim the flip.
+
+## Guest-host composition (2026-12-26, this slice)
+
+The raw module now owns the guest hosts themselves, not just the
+subsystems around them. `EngineComposition` owns a
+`ClientHost<CallbackTransport, QvmCgame, GuestServices, NoInput>` and a
+`ServerHost<CompositionEngine, QvmGame>`; the renderer, mixer, and host
+state live inside `GuestServices`, the `RetainedServices` the cgame and
+UI trap dispatch settles against. Guest entry points on the composition
+read `vm/cgame.qvm`, `vm/ui.qvm`, and `vm/qagame.qvm` through the
+storage cache and mounted packs and initialize each guest in the raw
+module. The shipped page still enters through the Emscripten main loop;
+this slice composes the hosts beside the product, it does not flip
+entry.
+
+What settled in this slice:
+
+- **Scene submission through cgame traps.** Clear scene, add entity
+  (the 140-byte guest `refEntity_t` layout), add poly and polys
+  (24-byte `polyVert_t`), add light and additive light, render scene
+  (the 368-byte guest `refdef_t`), set color, draw stretch pic,
+  register model, skin, shader, shader-no-mip, and font, load world,
+  remap shader, model bounds, lerp tag, light for point, and entity
+  token all settle live against the composed renderer. UI renderer
+  traps normalize onto the same table. Sound traps settle on the mixer
+  bank and voices: register sound installs WAV directly and Ogg
+  Vorbis and Ogg Opus through the formats decoders from cache or
+  packs, start spatial and local, looping, ambient, stop and clear
+  looping, entity position update, and respatialize. Filesystem traps
+  settle on the storage cache and mounted packs, cvar traps on the
+  runtime cvar table with the guest `vmCvar_t` copy written back, and
+  cinematic traps on the composition cinematic player. Collision
+  traps (18-27, 82-84, 88) and cgame PC traps (64-68) drop loudly
+  with named remainders: no composed collision world exists yet, and
+  the script set lives on the client host for UI dispatch.
+- **Server game host and bot dispatch.** `CompositionEngine` settles
+  the server host engine contract: milliseconds from the composition
+  clock, send packet and netchan transmit as queued values, netchan
+  process stripping the 6-byte sequence and qport prefix, filesystem
+  over the synced cache, pak checksums as stored values, and bot
+  setup, shutdown, load-map, trap, and spoil-goal through the bot
+  dispatch with all-Rust seat assignment. `WorldBotHost` supplies
+  trace, entity trace, point contents, PVS, BSP entity data, model
+  bounds, and file loads from the server world. The C backend is an
+  explicit stub: lifecycle fan-out answers success-shaped zero, traps
+  answer zero and count, and PC parser traps routed there are a named
+  remainder, not a settlement. Selecting C botlib still faults at
+  server init, per the keep-C escape hatch decision.
+- **Pack central-directory parsing into a real VFS Pack.** Storage
+  pack completions now locate the zip end record, parse the central
+  directory into `vfs::Pack`, and mount it in the composition mounts;
+  pack bytes stay cache-resident by mount id and `PackedFile` supply
+  requests read stored and deflated entries out of them. Named reads
+  resolve loose cache first, then mounted packs in search order.
+- **JPEG encode host leg.** `encode_jpeg` runs the formats encoder
+  over packed RGB with bottom-up row order, and `save_jpeg` writes
+  encoded JPEG bytes, never raw pixels.
+- **Cinematic host legs.** Play reads RoQ bytes from cache or packs,
+  extents, stop, run, draw, and set extents settle on the player, and
+  upload frame, upload audio, and alter-game-state requests settle
+  into composition values. The renderer host cinematic legs call the
+  real player instead of returning -1.
+- **Audio capture into VoIP encode.** Capture start enables the
+  capture generation and sets the Mumble suppression fact, captured
+  frames downmix to mono and encode through the VoIP capture into
+  queued packets, and capture end flushes the final frame.
+- **JS request settlement.** `web/host.js` no longer carries a
+  placeholder request set. `OpenAudioOutput`, `SubmitAudio`,
+  `CloseAudioOutput`, `SetAudioCapture`, `Random`, and
+  `CloseEndpoint` settle in the browser host: audio output opens the
+  real device or an injected fake and reports granted rate, channels,
+  and latency, submit converts samples and reports underrun growth
+  and DMA position, capture converts device frames to i16 and queues
+  them as capture events, random fills from `crypto.getRandomValues`
+  in 64 KiB chunks, and endpoint close requires a host handler and
+  queues the closed state. Denials queue the denied outcome and
+  return false. Detach closes output and capture.
+
+Evidence this slice: host-web tests 43 passed including a real
+stored-pack mount and packed read of `vm/cgame.qvm`, JPEG SOI and EOI
+bytes, a VoIP capture packet with three frames of non-empty opus
+data, and guest service traps (cvar register guest copy, scene clear,
+light, and render counted, collision trap loud drop). Runtime tests
+passed in the same run. Clippy clean for host-web and runtime with
+warnings denied. Node host tests 39 passed including the new audio,
+capture, random, and endpoint settlement test. The raw module builds
+at 1,489,188 bytes, report-only; the growth from 687,899 is the guest
+hosts, server host, bot dispatch, and codecs linking in. Its 53
+imports are all `gl.*` and every one is inside the 80-name target
+allowlist. Product build passed with wasm 3,280,630 bytes and JS
+228,166 bytes, report-only. Menu smoke passed, seeded playback passed
+with zero ledger differences and zero screenshot differences across 10
+pairs, the sound check passed with its negative tests, guardrails
+passed at 327 seams and 113 retired, and sanity quick was clean.
+Renderer scenes passed with negative tests. No new third-party library entered in this slice; the
+composition links subsystems already audited in
+`rust/DEPENDENCIES.md`.
+
+Exact remainder after this slice: retained shim internalization
+(`cl_rust.c`, `cl_retained.c`, `snd_rust.c`, `tr_rust.c`, `sv_rust.c`,
+`net_retained.c`, sys and `q_shared`/`q_math` survivors), collision
+world composition for the cgame collision traps and in-PVS, cgame PC
+traps on the shared script set, the bot dispatch PC parser route off
+the C stub, client effects beyond the console and file legs, transport
+and fault legs, background track streaming into the mixer music leg,
+`files.c`, `common.c`, `vm.c`, and `vm_rust.c` deletion when storage
+and guest lifecycle are the product path, `sdl_input.c`,
+`sdl_glimp.c`, `sdl_snd.c`, and `cl_avi.c` deletion in the same diff
+that makes input, GL context, audio device, and AVI storage host legs
+in the shipped page, harness C split out of release, and the C botlib
+flip decision. Then E5 binder deletion outside botlib and check
+re-rooting, E6 release and harness split with size options for a
+budget decision, and E7 final flip after the botlib disposition is
+clear.

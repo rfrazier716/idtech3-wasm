@@ -9,6 +9,7 @@ extern crate alloc;
 pub mod composition;
 pub mod contract;
 pub mod engine_adapter;
+pub mod guests;
 pub mod heap;
 pub mod wire;
 
