@@ -28,7 +28,21 @@ PROBE_SEQUENCE = [
     (105, 0, 0, 1291001),        # reentrancy: nested vmMain(200) -> 1000
     (107, 0, 0, 189894836),      # allocator stress
     (108, 0, 0, 20002003),       # i64-load hi-word regression
+    (109, 0, 0, 26),             # i64/u64 -> f32 table, all 26 exact
     (999, 0, 0, -1),             # unknown command
+]
+
+BIGSTATE_SEQUENCE = [
+    # 64 KiB state by value in the cell, no Box: fill, verify,
+    # re-enter mid-handler, verify again. Pattern byte sum is
+    # 8355840; command 2 is nested 1000 + buf[12345]=238 +
+    # buf[65535]=232.
+    (0, 0, 0, 8355840),
+    (1, 0, 0, 8355841),
+    (2, 0, 0, 1470),
+    (1, 0, 0, 8355842),
+    (3, 12345, 0, 238),
+    (999, 0, 0, -1),
 ]
 
 NEG_SEQUENCE = [
@@ -123,12 +137,24 @@ def main():
     second = check_sequence(runner, probe_qvm, sequence, "probe rerun")
     assert first == second, "probe transcripts differ between fresh runs"
     assert 'trap_Print "probe: frame 1 entities 32 score 129 pi 3.142\\n"' in first
+    assert 'trap_Print "fmt 1.50 -2.2 123456792.00 conv 26/26\\n"' in first
     assert "trap_ProbeReenter nested vmMain(200) -> 1000" in first
 
     # Panic maps to trap_Error with the fixed string, fresh module.
     panic = drive(runner, probe_qvm, [(0, 1000, 42, 111), (100, 0, 0, 0)])
     assert 'trap_Error "rust guest panic"' in panic, panic
     assert "vmMain(100,0,0) -> None" in panic, panic
+
+    # Large-state guest: in-place dispatch with a state larger than
+    # the shadow stack, nested activation mid-handler.
+    bigstate_qvm = out / "bigstate.qvm"
+    result = build_guest("guest/bigstate", bigstate_qvm,
+                         extra="guest/probe/probe_syscalls.asm")
+    assert result.returncode == 0, result.stdout + result.stderr
+    transcript = check_sequence(runner, bigstate_qvm,
+                                BIGSTATE_SEQUENCE, "bigstate")
+    assert 'trap_Print "bigstate: init\\n"' in transcript
+    assert "trap_ProbeReenter nested vmMain(200) -> 1000" in transcript
 
     # Negative guest correctness cases.
     neg_qvm = out / "neg.qvm"

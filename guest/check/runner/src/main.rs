@@ -70,7 +70,8 @@ fn drive(
                 return (log, Some(w.as_i32()));
             }
             Ok(Exit::Trap {
-                args: trap_args, ..
+                args: trap_args,
+                stack_top,
             }) => {
                 let number = word_at(&mem, trap_args);
                 let a1 = word_at(&mem, trap_args + 4);
@@ -101,8 +102,15 @@ fn drive(
                         assert!(depth < 4, "reenter trap recursion");
                         let mut nested_args = [Word::from_i32(0); VMMAIN_ARGS];
                         nested_args[0] = Word::from_i32(200);
-                        let mut nested =
-                            Activation::enter(&mut mem, size, &nested_args).expect("nested enter");
+                        // The nested program stack must start below
+                        // the outer activation's frames: stack_top
+                        // from the trap exit, not the memory size.
+                        // Starting at the top overwrites the outer
+                        // handler's frame slots, which the bigstate
+                        // fixture caught (its outer local read back
+                        // as the nested result).
+                        let mut nested = Activation::enter(&mut mem, stack_top, &nested_args)
+                            .expect("nested enter");
                         let mut nested_result = None;
                         for _ in 0..1_000_000 {
                             match nested.run(program, &mut mem) {

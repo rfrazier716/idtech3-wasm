@@ -19,12 +19,10 @@
 //! intended behavior is no print, which is what the recovered C
 //! module does and what this port does.
 //!
-//! State shape note: the runtime dispatch moves the state value out
-//! of its cell per activation, so a state holding 1024 entities
-//! cannot live in the cell by value. The cell holds a `Box<Game>`;
-//! the entity and client arrays are heap allocations at stable
-//! addresses, which `trap_LocateGameData` requires. A runtime
-//! in-place dispatch would remove the box; flagged for M4.
+//! State shape note: dispatch borrows the state in place, so `Game`
+//! lives in the cell by value with no `Box`. The entity and client
+//! arrays are heap allocations at stable addresses, which
+//! `trap_LocateGameData` requires.
 
 #![no_std]
 
@@ -32,7 +30,6 @@ extern crate alloc;
 
 mod types;
 
-use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::c_char;
@@ -46,7 +43,7 @@ mod traps;
 // not file size; see guest/README.md memory layout.
 qvm_runtime::arena_allocator!(768 * 1024);
 qvm_runtime::panic_handler!();
-qvm_runtime::guest_state!(Box<Game>);
+qvm_runtime::guest_state!(Game);
 
 const PLAYER_MINS_X: f32 = -15.0;
 const PLAYER_MAXS_X: f32 = 15.0;
@@ -118,8 +115,8 @@ struct Game {
 }
 
 impl Game {
-    fn new() -> Box<Game> {
-        Box::new(Game {
+    fn new() -> Game {
+        Game {
             entities: alloc::vec![Gentity::default(); MAX_GENTITIES],
             clients: alloc::vec![Gclient::default(); MAX_CLIENTS],
             num_entities: 0,
@@ -131,7 +128,7 @@ impl Game {
             have_spawn: false,
             world_message: String::new(),
             cube_model_name: String::new(),
-        })
+        }
     }
 
     fn ent_ptr(&mut self, i: usize) -> *mut Gentity {
@@ -780,7 +777,7 @@ qvm_runtime::vm_main!(|args: &[i32; 13]| {
         args,
         &STATE,
         |_| Game::new(),
-        |game: &mut Box<Game>, args| game.handle(args),
+        |game: &mut Game, args| game.handle(args),
         |_| -1,
     )
 });
@@ -912,11 +909,10 @@ fn short2angle(x: i32) -> f32 {
 }
 
 /// Integer formatting without core::fmt. Float formatting through
-/// format! pulls in f32.convert_i64_u (Grisu), which the translator
-/// rejects; the C module's va("%.0f") needs only round-to-nearest
-/// integer rendering, so both helpers are hand-rolled. This is a
-/// real author-facing constraint until the translator grows i64
-/// float conversion: guests format numbers themselves.
+/// format! works (the translator lowers f32.convert_i64_s/u), but
+/// it pulls the whole core::fmt float machinery into the guest for
+/// the C module's va("%.0f"), which needs only round-to-nearest
+/// integer rendering, so both helpers stay hand-rolled for size.
 fn push_i32(out: &mut String, value: i32) {
     let mut buf = [0u8; 12];
     let mut n = (value as i64).unsigned_abs();

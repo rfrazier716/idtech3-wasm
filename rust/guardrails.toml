@@ -162,6 +162,11 @@ path = "guest/neg"
 deps = []
 unsafe = true
 
+[crate.guest-bigstate]
+path = "guest/bigstate"
+deps = ["guest-runtime"]
+unsafe = true
+
 [crate.guest-runner]
 path = "guest/check/runner"
 deps = ["abi", "qvm"]

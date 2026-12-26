@@ -752,7 +752,11 @@ class Translator:
                     if offset:
                         self.const(offset); self.emit('ADDI4')
                     self.emit(qop)
-                    if sex:
+                    # sex == 4 is i64.load32_s: INDIRI4 already loads
+                    # the signed word, and CVII4 only takes 1 or 2
+                    # (q3asm rejects CVII4 4). The hi word below is
+                    # the sign extension.
+                    if sex in (1, 2):
                         self.emit(f'CVII4 {sex}')
                 self.store_slot_from(dst, prod)
                 if sex:
@@ -1099,6 +1103,18 @@ class Translator:
                 self.const(struct.unpack('<i', struct.pack('<f', 2147483648.0))[0]),
                 self.emit('ADDF4')))
             self.emit(f'LABEL {done}')
+            self.push('f32'); return True
+        if name in ('f32.convert_i64_s', 'f32.convert_i64_u'):
+            # Author code converting i64/u64 values (times, hashes,
+            # scores) to f32, including through float formatting of a
+            # converted value. QVM CVIF4 only converts i32, and a
+            # hi/lo float sum would round twice, so this is a
+            # bit-level correctly rounded sequence; see
+            # convert_i64_to_f32. f64.convert_* stays unsupported:
+            # the result would be an f64, which QVM cannot hold, and
+            # build_guest rejects every f64.* opcode by name.
+            self.pop('i64'); a = self.result_slot()
+            self.convert_i64_to_f32(a, signed=name.endswith('_s'))
             self.push('f32'); return True
         if name in ('i32.trunc_sat_f32_s', 'i32.trunc_sat_f32_u'):
             self.pop('f32'); a = self.result_slot()
@@ -1668,6 +1684,104 @@ class Translator:
         self.emit(f'CNSTI4 {done}'); self.emit('JUMPV')
         self.emit(f'LABEL {true_l}')
         self.store_slot_from(result, lambda: self.const(1))
+        self.emit(f'LABEL {done}')
+
+    def convert_i64_to_f32(self, a, signed):
+        """a pair = i64/u64 input, result f32 overwrites slot a.
+        Correctly rounded (nearest, ties to even) for every input.
+
+        Bit-level, not a hi/lo float sum: converting the two words
+        separately and adding rounds the hi word, the lo word, and
+        the sum, which can land one ulp off the true value. Instead
+        normalize the magnitude so its top bit is bit 63, take the
+        top 24 bits as the mantissa, and round on the next bit with
+        the remaining bits as sticky. The exponent field is
+        190 - clz(magnitude), at most 191 (u64::MAX rounds to 2^64),
+        so the result is never infinite and zero maps to +0.
+
+        Temps: 0/1 magnitude pair (clobbered by the clz count),
+        2/3 magnitude copy for the shift, 4 clz, 5/6 normalized
+        pair, 7 exponent field, 8 mantissa, 9 sign bit, 10 scratch.
+        """
+        self.copy_slots(a, self.temp(0), 2)
+        self.store_slot_from(self.temp(9), lambda: self.const(0))
+        done = self.new_label()
+        if signed:
+            pos = self.new_label()
+            self.load_slot(self.temp(1)); self.const(0)
+            self.emit(f'GEI4 {pos}')
+            self.store_slot_from(self.temp(9),
+                                 lambda: self.const(-2147483648))
+            # Magnitude; i64::MIN negates to 2^63, exact in u64.
+            self.i64_neg_pair(self.temp(0))
+            self.emit(f'LABEL {pos}')
+        # Zero: result +0 regardless of sign handling above.
+        nonzero = self.new_label()
+        self.load_slot(self.temp(0)); self.load_slot(self.temp(1))
+        self.emit('BORI4'); self.const(0)
+        self.emit(f'NEI4 {nonzero}')
+        self.store_slot_from(a, lambda: self.const(0))
+        self.emit(f'CNSTI4 {done}'); self.emit('JUMPV')
+        self.emit(f'LABEL {nonzero}')
+        # Preserve the magnitude: i64_count clobbers temp0/temp1.
+        self.copy_slots(self.temp(0), self.temp(2), 2)
+        self.i64_count('i64.clz', self.temp(4))
+        # Exponent field = (63 - clz) + 127.
+        self.store_slot_from(self.temp(7), lambda: (
+            self.const(190), self.load_slot(self.temp(4)),
+            self.emit('SUBI4')))
+        # Normalize: shift left by clz so the top bit is bit 63.
+        # i64_shift_pair assumes a nonzero amount (a zero shift
+        # would compute a 32-bit cross-word shift), so copy instead.
+        shift = self.new_label(); have_norm = self.new_label()
+        self.load_slot(self.temp(4)); self.const(0)
+        self.emit(f'NEI4 {shift}')
+        self.copy_slots(self.temp(2), self.temp(5), 2)
+        self.emit(f'CNSTI4 {have_norm}'); self.emit('JUMPV')
+        self.emit(f'LABEL {shift}')
+        self.i64_shift_pair('shl', self.temp(2), self.temp(4),
+                            self.temp(5))
+        self.emit(f'LABEL {have_norm}')
+        # Mantissa = top 24 bits (hi word >> 8, implicit bit set).
+        self.store_slot_from(self.temp(8), lambda: (
+            self.load_slot(self.temp(6)), self.const(8),
+            self.emit('RSHU4')))
+        # Round bit is hi bit 7; sticky is everything below it.
+        # Round up iff round bit set and (sticky set or mantissa odd).
+        round_up = self.new_label(); have_mant = self.new_label()
+        self.store_slot_from(self.temp(10), lambda: (
+            self.load_slot(self.temp(6)), self.const(7),
+            self.emit('RSHU4'), self.const(1), self.emit('BANDI4')))
+        self.load_slot(self.temp(10)); self.const(0)
+        self.emit(f'EQI4 {have_mant}')
+        self.store_slot_from(self.temp(10), lambda: (
+            self.load_slot(self.temp(6)), self.const(0x7F),
+            self.emit('BANDI4'), self.load_slot(self.temp(5)),
+            self.emit('BORI4')))
+        self.load_slot(self.temp(10)); self.const(0)
+        self.emit(f'NEI4 {round_up}')
+        self.load_slot(self.temp(8)); self.const(1)
+        self.emit('BANDI4'); self.const(0)
+        self.emit(f'EQI4 {have_mant}')
+        self.emit(f'LABEL {round_up}')
+        self.store_slot_from(self.temp(8), lambda: (
+            self.load_slot(self.temp(8)), self.const(1),
+            self.emit('ADDI4')))
+        # Mantissa overflow (all-ones rounding up) carries into the
+        # exponent: 2^24 becomes 2^23 with exponent + 1.
+        self.load_slot(self.temp(8)); self.const(0x1000000)
+        self.emit(f'NEI4 {have_mant}')
+        self.store_slot_from(self.temp(8), lambda: self.const(0x800000))
+        self.store_slot_from(self.temp(7), lambda: (
+            self.load_slot(self.temp(7)), self.const(1),
+            self.emit('ADDI4')))
+        self.emit(f'LABEL {have_mant}')
+        self.store_slot_from(a, lambda: (
+            self.load_slot(self.temp(9)),
+            self.load_slot(self.temp(7)), self.const(23),
+            self.emit('LSHI4'), self.emit('BORI4'),
+            self.load_slot(self.temp(8)), self.const(0x7FFFFF),
+            self.emit('BANDI4'), self.emit('BORI4')))
         self.emit(f'LABEL {done}')
 
     def trunc_sat_f32(self, a, unsigned):
