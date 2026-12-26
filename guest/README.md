@@ -43,6 +43,12 @@ one and loads in any engine that implements the trap table.
   draws nothing. Built and driven natively by the check; deliberately
   not packaged into the push-cube pk3, where it would replace the
   engine's menu UI with a blank screen.
+- `template/` -- the author starting point (M6): smallest honest
+  game module plus `entities.json`, the entity manifest declaring
+  its classnames and keys for map editors. One command builds and
+  packages it: `python3 tools/build-guest.py --kind game --crate
+  guest/template --manifest guest/template/entities.json --out
+  build/template/pak0.pk3`. Tutorial 03 is the walkthrough.
 - `neg/` -- negative-test guest: shapes that must translate correctly
   (truncating casts, i64 basics) and shapes that must fail loudly
   (f64, memory.grow), one cargo feature each.
@@ -166,6 +172,17 @@ rustc output; if the translator moves to Rust later, `wasmparser`
 gets the full dependency audit then, with measured size.
 
 ## Building a guest
+
+```
+python3 tools/build-guest.py --kind game --crate guest/template \
+    --manifest guest/template/entities.json \
+    --out build/template/pak0.pk3
+```
+
+`tools/build-guest.py` is the author-facing tool: it builds modules
+by kind (game/cgame/ui), packages pk3s with extra files, and
+validates and packages the entity manifest. The lower-level driver
+it calls remains available for fixtures:
 
 ```
 python3 tools/wasm2qvm/build_guest.py guest/probe \

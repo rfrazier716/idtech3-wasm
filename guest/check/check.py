@@ -11,9 +11,11 @@ Usage: check.py --out DIR [--negative-test]
 assertion machinery catches it.
 """
 import argparse
+import json
 import pathlib
 import subprocess
 import sys
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -269,6 +271,71 @@ def main():
         "pushcube ui transcripts differ between fresh runs"
     print(f"pushcube ui: rust qvm {ui_qvm.stat().st_size} bytes, "
           "UI_GETAPIVERSION -> 6")
+
+    # Template guest (M6): the author starting point builds through
+    # the one-command tool, packages with its entity manifest, and
+    # answers the export commands deterministically. The manifest
+    # parser accepts the shipped manifest and rejects a corrupted
+    # copy (negative test), and the classnames in the manifest agree
+    # with the constants in the template source.
+    sys.path.insert(0, str(ROOT / "tools"))
+    from entity_manifest import ManifestError, load_manifest, validate
+    manifest = load_manifest(ROOT / "guest/template/entities.json")
+    classnames = [e["classname"] for e in manifest["entities"]]
+    template_src = (ROOT / "guest/template/src/lib.rs").read_text()
+    for name in classnames:
+        assert f'"{name}"' in template_src, f"manifest classname {name} not in template"
+    bad = json.loads(json.dumps(manifest))
+    bad["entities"][0]["kind"] = "hovering"
+    try:
+        validate(bad)
+    except ManifestError:
+        print("entity manifest negative test: bad kind caught")
+    else:
+        raise AssertionError("entity manifest accepted kind=hovering")
+    template_pk3 = out / "template/pak0.pk3"
+    result = run([sys.executable, str(ROOT / "tools/build-guest.py"),
+                  "--kind", "game", "--crate", "guest/template",
+                  "--manifest", "guest/template/entities.json",
+                  "--module-out", str(out / "template-modules"),
+                  "--out", str(template_pk3)], cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    with zipfile.ZipFile(template_pk3) as z:
+        assert z.namelist() == ["vm/qagame.qvm", "entities.json"], z.namelist()
+    template_qvm = out / "template-modules/game.qvm"
+    template_seq = [(0, 1000, 42, 0), (8, 1050, 0, 1), (8, 1100, 0, 2),
+                    (1, 0, 0, 0), (999, 0, 0, -1)]
+    transcripts = []
+    for _ in range(2):
+        transcript = check_sequence(runner, template_qvm, template_seq,
+                                    "template")
+        assert 'trap_Print "template: game initialized\\n"' in transcript
+        transcripts.append(transcript)
+    assert transcripts[0] == transcripts[1], "template transcripts differ"
+    print(f"template: qvm {template_qvm.stat().st_size} bytes, "
+          f"pk3 {template_pk3.stat().st_size} bytes, manifest ok")
+
+    # C header package (M6): examples/c-guest compiles against the
+    # generated prototypes and shared types with q3lcc (the stddef
+    # shim compiles the host layout assertions away; they ran at
+    # generation time), links with the generated syscall table, and
+    # answers the same export sequence as the Rust template.
+    c_template_asm = out / "template-game-c.asm"
+    result = run([str(q3tools / "q3lcc"), "-DQAGAME", "-o",
+                  str(c_template_asm),
+                  str(ROOT / "examples/c-guest/template_game.c")], cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    c_template_qvm = out / "template-game-c.qvm"
+    result = run([str(q3tools / "q3asm"), "-o", str(c_template_qvm),
+                  str(c_template_asm),
+                  str(ROOT / "harness/checks/qvm-traps/generated/"
+                      "game_syscalls.asm")], cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    transcript = check_sequence(runner, c_template_qvm, template_seq,
+                                "c template")
+    assert 'trap_Print "c template: game initialized\\n"' in transcript
+    print(f"c template: qvm {c_template_qvm.stat().st_size} bytes, "
+          "generated headers drop in")
 
     # Push-cube game module (M3): Rust guest built with the generated
     # game syscall table, driven natively through the push-cube sink
