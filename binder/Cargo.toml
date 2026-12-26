@@ -23,11 +23,20 @@ cbot = ["runtime/cbot"]
 # CMake IDT3_RUST_PC option that repoints the botlib export table.
 # Flag-off builds carry neither the seams nor the parser.
 rust-pc = ["dep:script"]
+# The Rust botlib instance and mixed-lib dispatch (rust/bots), served
+# through server_host under this feature. Off by default: tools/build.sh
+# enables it only for IDT3_RUST_BOTLIB=1, together with the CMake
+# IDT3_RUST_BOTLIB option. Flag-off builds carry neither the instance
+# nor the dispatch; flag-on product builds run an empty (all-C)
+# assignment until a config source exists, so behavior stays C while
+# the Rust instance tracks world state through the lifecycle fan-out.
+rust-botlib = ["dep:bots"]
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../rust/abi" }
 client = { package = "idt3-client", path = "../rust/client" }
 audio = { package = "idt3-audio", path = "../rust/audio" }
+bots = { package = "idt3-bots", path = "../rust/bots", optional = true }
 collision = { package = "idt3-collision", path = "../rust/collision" }
 formats = { package = "idt3-formats", path = "../rust/formats" }
 netcode = { package = "idt3-netcode", path = "../rust/netcode" }

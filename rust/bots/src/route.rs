@@ -328,6 +328,30 @@ pub struct Router<'a> {
     portal_cache_order: VecDeque<(i32, i32)>,
 }
 
+/// The owned half of a [`Router`]: everything except the borrowed
+/// [`Aas`]. An owner that holds both the world and the router (the
+/// botlib instance facade) keeps this between calls and reborrows
+/// with [`Router::with_state`], so caches and disabled areas
+/// persist without a self-referential struct.
+pub struct RouterState {
+    reversed: Vec<Vec<RevLink>>,
+    area_travel_times: Vec<Vec<Vec<u16>>>,
+    portal_max_travel_times: Vec<i32>,
+    contents_travel_flags: Vec<i32>,
+    disabled: Vec<bool>,
+    area_caches: BTreeMap<(i32, i32, i32), Cache>,
+    area_cache_order: VecDeque<(i32, i32, i32)>,
+    portal_caches: BTreeMap<(i32, i32), Cache>,
+    portal_cache_order: VecDeque<(i32, i32)>,
+}
+
+impl RouterState {
+    /// Fresh routing state for `aas` (`AAS_InitRouting`).
+    pub fn new(aas: &Aas) -> RouterState {
+        Router::new(aas).into_state()
+    }
+}
+
 impl<'a> Router<'a> {
     /// `AAS_InitRouting` minus the route-cache file and
     /// reachability-area tracing.
@@ -432,6 +456,39 @@ impl<'a> Router<'a> {
 
     pub fn aas(&self) -> &'a Aas {
         self.aas
+    }
+
+    /// Reborrow `aas` with previously extracted state. The state
+    /// must come from a router over the same world; a state built
+    /// for another map answers for that map's geometry.
+    pub fn with_state(aas: &'a Aas, state: RouterState) -> Router<'a> {
+        Router {
+            aas,
+            reversed: state.reversed,
+            area_travel_times: state.area_travel_times,
+            portal_max_travel_times: state.portal_max_travel_times,
+            contents_travel_flags: state.contents_travel_flags,
+            disabled: state.disabled,
+            area_caches: state.area_caches,
+            area_cache_order: state.area_cache_order,
+            portal_caches: state.portal_caches,
+            portal_cache_order: state.portal_cache_order,
+        }
+    }
+
+    /// Extract the owned state, dropping the world borrow.
+    pub fn into_state(self) -> RouterState {
+        RouterState {
+            reversed: self.reversed,
+            area_travel_times: self.area_travel_times,
+            portal_max_travel_times: self.portal_max_travel_times,
+            contents_travel_flags: self.contents_travel_flags,
+            disabled: self.disabled,
+            area_caches: self.area_caches,
+            area_cache_order: self.area_cache_order,
+            portal_caches: self.portal_caches,
+            portal_cache_order: self.portal_cache_order,
+        }
     }
 
     /// `AAS_PortalMaxTravelTime` values, by portal number.

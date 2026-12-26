@@ -26,6 +26,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-abi",
  "idt3-audio",
+ "idt3-bots",
  "idt3-client",
  "idt3-collision",
  "idt3-formats",
@@ -36,6 +37,13 @@ dependencies = [
  "idt3-script",
  "idt3-server",
  "idt3-vfs",
+]
+
+[[package]]
+name = "idt3-bots"
+version = "0.0.0"
+dependencies = [
+ "idt3-script",
 ]
 
 [[package]]

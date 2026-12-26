@@ -13,6 +13,13 @@ name = "idt3-abi"
 version = "0.0.0"
 
 [[package]]
+name = "idt3-bots"
+version = "0.0.0"
+dependencies = [
+ "idt3-script",
+]
+
+[[package]]
 name = "idt3-client"
 version = "0.0.0"
 dependencies = [
@@ -63,6 +70,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "idt3-script"
+version = "0.0.0"
+
+[[package]]
 name = "idt3-server"
 version = "0.0.0"
 dependencies = [
@@ -83,6 +94,7 @@ dependencies = [
 name = "match-runner"
 version = "0.0.0"
 dependencies = [
+ "idt3-bots",
  "idt3-collision",
  "idt3-runtime",
  "idt3-server",

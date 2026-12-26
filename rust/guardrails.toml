@@ -118,10 +118,12 @@ unsafe = true
 
 # Botlib campaign M1 headless match runner, never shipped:
 # same host-link shape as bot-dry-run, driving the product
-# frame path; nothing may depend on it.
+# frame path; nothing may depend on it. The bots edge is the
+# M3 mixed-lib dispatch: rust slots are served by the Rust
+# botlib instance in the runner before the product flip.
 [crate.match-runner]
 path = "harness/match-runner"
-deps = ["runtime", "server", "collision", "vfs"]
+deps = ["runtime", "server", "collision", "vfs", "bots"]
 std = true
 unsafe = true
 
