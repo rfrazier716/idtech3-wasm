@@ -9,7 +9,6 @@ use core::slice;
 use alloc::boxed::Box;
 use alloc::ffi::CString;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use render::host::{Host, LogLevel, RenderFault};
@@ -64,21 +63,6 @@ unsafe extern "C" {
     fn idt3_c_ref_cin_play(name: *const c_char) -> i32;
     fn idt3_c_ref_cin_run(handle: i32);
     fn idt3_c_ref_cin_upload(handle: i32);
-    fn idt3_c_ref_save_jpeg(
-        path: *const c_char,
-        quality: i32,
-        width: i32,
-        height: i32,
-        rgb: *const u8,
-    );
-    fn idt3_c_ref_encode_jpeg(
-        out_buf: *mut u8,
-        out_cap: usize,
-        quality: i32,
-        width: i32,
-        height: i32,
-        rgb: *const u8,
-    ) -> usize;
     fn idt3_c_ref_write_avi(data: *const u8, size: i32);
     fn idt3_c_ref_swap();
     fn idt3_c_ref_perf_mark(name: *const c_char);
@@ -193,19 +177,29 @@ impl Host for CImportHost {
     }
 
     fn save_jpeg(&mut self, path: &str, quality: i32, width: i32, height: i32, rgb: &[u8]) {
-        if let Ok(cpath) = CString::new(path) {
-            unsafe { idt3_c_ref_save_jpeg(cpath.as_ptr(), quality, width, height, rgb.as_ptr()) };
+        // E4.5: encode in Rust beside tr_image_jpg.c, which
+        // stays in the build until the deletion verdict.
+        // File bytes settle through the existing write leg.
+        let encoded = self.encode_jpeg(quality, width, height, rgb);
+        if !encoded.is_empty() {
+            self.write_file(path, &encoded);
         }
     }
 
     fn encode_jpeg(&mut self, quality: i32, width: i32, height: i32, rgb: &[u8]) -> Vec<u8> {
-        let cap = (width.max(1) as usize) * (height.max(1) as usize) * 3;
-        let mut out = vec![0u8; cap];
-        let written = unsafe {
-            idt3_c_ref_encode_jpeg(out.as_mut_ptr(), cap, quality, width, height, rgb.as_ptr())
-        };
-        out.truncate(written.min(cap));
-        out
+        // Renderer capture is bottom-up; formats flips.
+        if width <= 0 || height <= 0 {
+            return Vec::new();
+        }
+        formats::image::encode::encode_rgb(
+            rgb,
+            width as u32,
+            height as u32,
+            width as usize * 3,
+            quality,
+            formats::image::encode::RowOrder::BottomUp,
+        )
+        .unwrap_or_default()
     }
 
     fn write_avi_frame(&mut self, bytes: &[u8]) {

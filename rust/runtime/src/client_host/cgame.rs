@@ -461,7 +461,7 @@ pub fn trap_name(number: i32) -> &'static str {
 }
 
 /// Service-owned trap numbers. Everything else is domain or bad.
-fn is_service_trap(number: i32) -> bool {
+pub(crate) fn is_service_trap(number: i32) -> bool {
     matches!(
         number,
         2                // CG_MILLISECONDS: Sys_Milliseconds (cl_cgame.c:502)
@@ -470,7 +470,6 @@ fn is_service_trap(number: i32) -> bool {
         | 18..=20 | 22..=27 | 82..=84 | 88 // collision, Phase 9
         | 28..=48 | 57 | 59 | 73 | 79 | 85..=87 // sound/renderer, Phase 9
         | 58             // CG_MEMORY_REMAINING: Hunk_MemoryRemaining (cl_cgame.c:696)
-        | 60 | 61 | 63   // key state/catcher/binding: retained Key_* (cl_cgame.c:698)
         | 64..=68        // botlib PC, 8.2
         | 69 | 80 | 81   // sound, Phase 9
         | 70             // real time, platform Phase 9
@@ -634,6 +633,7 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                     redirect: client::RedirectTarget::None,
                     capture: false,
                     execute_now: false,
+                    insert: false,
                 });
                 self.answer(trap, 0)
             }
@@ -712,6 +712,7 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                                 redirect: client::RedirectTarget::None,
                                 capture: false,
                                 execute_now: false,
+                                insert: false,
                             });
                         }
                         self.core.set_command_argv(tokenize(&cmd));
@@ -736,6 +737,14 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                 self.core
                     .set_usercmd_value(arg(1), f32::from_bits(arg(2) as u32));
                 self.answer(trap, 0)
+            }
+            // E4.6: key readers answer from the Rust owner,
+            // not the retained keys[]/keyCatchers mirror.
+            60 => self.answer(trap, self.core.key_is_down(arg(1)) as i32),
+            61 => self.answer(trap, self.core.input.catcher),
+            63 => {
+                let binding = text(guest, 1);
+                self.answer(trap, self.core.key_for_binding(&binding))
             }
             62 => {
                 // Don't allow the cgame module to close the console.

@@ -26,6 +26,26 @@ pub enum Gamma {
     Pictures,
 }
 
+/// Gamma as render postprocess values (E4.4): WebGL has no
+/// gamma ramp, so the final pass applies `pow(color, exponent)`
+/// scaled by intensity in shader, replacing `sdl_gamma.c`.
+/// `ramp` remains for screenshot correction and native hosts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GammaPostprocess {
+    pub exponent: f32,
+    pub intensity: f32,
+    pub enabled: bool,
+}
+
+pub fn gamma_postprocess(gamma: f32, intensity: f32) -> GammaPostprocess {
+    let gamma = gamma.clamp(0.5, 3.0);
+    GammaPostprocess {
+        exponent: 1.0 / gamma,
+        intensity,
+        enabled: (gamma - 1.0).abs() > f32::EPSILON || (intensity - 1.0).abs() > f32::EPSILON,
+    }
+}
+
 impl Brightness {
     /// `gamma` and `intensity` are taken as given (the caller clamps the
     /// cvars). `pow` is the platform's double `pow`, so the rounding matches.
@@ -80,7 +100,7 @@ fn byte(v: i32) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Brightness, Gamma};
+    use super::{Brightness, Gamma, gamma_postprocess};
 
     /// Enough of `pow` for the settings below (gamma 1 and 0.5).
     fn pow(x: f64, y: f64) -> f64 {
@@ -117,5 +137,14 @@ mod tests {
         let mut shot = [64u8; 5];
         b.screen(&mut shot);
         assert_eq!(shot, [b.ramp()[64]; 5]);
+    }
+
+    #[test]
+    fn gamma_postprocess_values_clamp_and_disable_at_neutral() {
+        assert!(!gamma_postprocess(1.0, 1.0).enabled);
+        let g = gamma_postprocess(2.0, 1.5);
+        assert!(g.enabled);
+        assert_eq!(g.exponent, 0.5);
+        assert_eq!(gamma_postprocess(99.0, 1.0).exponent, 1.0 / 3.0);
     }
 }

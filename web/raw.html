@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>idtech3-wasm raw host</title>
+<style>
+  body { margin: 0; background: #111; color: #eee;
+         font-family: system-ui, sans-serif; }
+  #game { display: block; width: 100vw; height: 100vh; }
+  #status { position: fixed; left: 1rem; bottom: 1rem;
+            background: rgba(0,0,0,.6); padding: .5rem .75rem;
+            border-radius: 8px; font-size: .85rem; }
+</style>
+<canvas id="game" tabindex="0"></canvas>
+<div id="status">loading raw host module</div>
+<script type="module">
+// Flip page beside the Emscripten page: raw
+// wasm32-unknown-unknown module plus the hand-written
+// shell in host.js. Input, GL context, audio device,
+// and OPFS storage settle through attachBrowserHost;
+// the composition requests the baseoa packs through
+// storage fetch on its first step and loads the UI
+// guest when they land. This page is not the default
+// entry yet; index.html still links ioquake3.html.
+import { loadHost, attachBrowserHost } from "./host.js";
+
+const status = document.getElementById("status");
+const canvas = document.getElementById("game");
+const browserHost = attachBrowserHost(canvas, {});
+const host = await loadHost("./host_web.wasm");
+host.setGlImports(browserHost.glImports(host.memory));
+canvas.focus();
+
+let frames = 0;
+let lastLog = "";
+const logs = [];
+window.__rawHost = { host, browserHost, logs, frames: () => frames };
+status.textContent = "raw host running, fetching packs";
+
+async function frame(now) {
+  const input = browserHost.drainFrame(Math.floor(now));
+  host.queueFrame(input);
+  const requests = host.takeRequests();
+  for (const request of requests) {
+    if (request.type === "Log") {
+      lastLog = request.text;
+      logs.push(request.text);
+      console.log(request.text);
+    }
+  }
+  await browserHost.executeRequests(requests);
+  const audio = browserHost.audioOutput?.();
+  if (audio?.dmaPosition) host.noteDma(audio.dmaPosition(16384).dmaPos);
+  frames++;
+  if (frames % 30 === 0) {
+    status.textContent =
+      `raw host frame ${frames} presents ${browserHost.presentCount()} ${lastLog}`;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>

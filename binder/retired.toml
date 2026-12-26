@@ -569,3 +569,56 @@ check = "network-schedule"
 # the all-C reference builds msg.c/huffman.c (already retired
 # above), never msg_rust.c, so the map proof cannot name it. Its
 # absence is proven by the deleted idt3_rs_msg_* seams.
+
+# E2 deletion (Ryan verdict 2026-12-25): cl_cin.c and cl_console.c
+# leave the build; source stays as reference. The Rust cinematic
+# player and ConsoleUi answer through the cl_rust.c shim entry
+# points.
+[[retired]]
+source = "engine/code/client/cl_cin.c"
+slice = "E2 UI, cinematics, console"
+check = "cinematics"
+
+[[retired]]
+source = "engine/code/client/cl_console.c"
+slice = "E2 UI, cinematics, console"
+check = "console-chat"
+
+# E2 deletion (Ryan verdict 2026-12-25): cl_ui.c leaves the
+# build with the Rust-owned UI guest lifecycle; source stays
+# as reference. Retained service handler in cl_retained.c
+# takes explicit guest base/mask.
+[[retired]]
+source = "engine/code/client/cl_ui.c"
+slice = "E2 UI, cinematics, console"
+check = "qvm-traps"
+
+# Host-entry flip slice (Ryan verdict 2026-12-26): sound codec
+# and JPEG C left the build; source stays as reference. Rust
+# formats decodes Ogg Vorbis/Ogg Opus and encodes JPEG.
+# SDL four files and cl_avi.c remain: SDL still provides
+# product input/GL/audio under the Emscripten entry.
+[[retired]]
+source = "engine/code/client/snd_codec_ogg.c"
+slice = "E4.5 sound and codec wiring, host-entry flip deletions"
+check = "sound"
+
+[[retired]]
+source = "engine/code/client/snd_codec_opus.c"
+slice = "E4.5 sound and codec wiring, host-entry flip deletions"
+check = "sound"
+
+[[retired]]
+source = "engine/code/renderercommon/tr_image_jpg.c"
+slice = "E4.5 sound and codec wiring, host-entry flip deletions"
+check = "image-jpeg"
+
+# Host-entry flip (Ryan verdict 2026-12-26): sdl_gamma.c
+# leaves the product build; source stays as reference and
+# the C-renderer baseline still builds it. WebGL has no
+# hardware gamma ramp; gamma is software today and the
+# gamma final pass at entry.
+[[retired]]
+source = "engine/code/sdl/sdl_gamma.c"
+slice = "E4.4 SDL exit, host-entry flip deletions"
+check = "picture-brightness"

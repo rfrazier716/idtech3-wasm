@@ -1,10 +1,11 @@
 include_guard(GLOBAL)
 
-# idtech3-wasm: the Rust renderer keeps only the JPEG writer (screenshots, AVI).
+# Host-entry flip slice (Ryan verdict 2026-12-26):
+# tr_image_jpg.c and the JPEG encoder subset left the product
+# build; Rust formats encodes screenshots and AVI frames.
+# The C-renderer comparison baseline still builds it.
 if(NOT IDT3_C_RENDERER)
-    set(RENDERER_COMMON_SOURCES
-        ${SOURCE_DIR}/renderercommon/tr_image_jpg.c
-    )
+    set(RENDERER_COMMON_SOURCES)
 else()
     set(RENDERER_COMMON_SOURCES
         ${SOURCE_DIR}/renderercommon/tr_font.c
@@ -14,10 +15,20 @@ else()
     )
 endif()
 
-set(SDL_RENDERER_SOURCES
-    ${SOURCE_DIR}/sdl/sdl_gamma.c
-    ${SOURCE_DIR}/sdl/sdl_glimp.c
-)
+# Host-entry flip: sdl_gamma.c left the product build. The
+# browser has no hardware gamma ramp; gamma is software in
+# render::Brightness today and the gamma final pass at entry.
+# The C-renderer baseline keeps sdl_gamma.c as reference.
+if(IDT3_C_RENDERER)
+    set(SDL_RENDERER_SOURCES
+        ${SOURCE_DIR}/sdl/sdl_gamma.c
+        ${SOURCE_DIR}/sdl/sdl_glimp.c
+    )
+else()
+    set(SDL_RENDERER_SOURCES
+        ${SOURCE_DIR}/sdl/sdl_glimp.c
+    )
+endif()
 
 set(DYNAMIC_RENDERER_SOURCES
     ${SOURCE_DIR}/renderercommon/tr_subs.c

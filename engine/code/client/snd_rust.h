@@ -122,6 +122,13 @@ int					idt3_rs_snd_install_wav( idt3_snd_engine_t *eng, int handle,
 int					idt3_rs_snd_install_pcm( idt3_snd_engine_t *eng, int handle,
 						const byte *data, size_t len, int channels, int width,
 						int rate, int frames, int now_ms );
+int					idt3_rs_snd_install_encoded( idt3_snd_engine_t *eng, int handle,
+						int codec, const byte *data, size_t len, int now_ms );
+int					idt3_rs_snd_bg_open_encoded( idt3_snd_engine_t *eng, int codec,
+						const byte *data, size_t len, int *rate_out, int *width_out,
+						int *channels_out );
+int					idt3_rs_snd_bg_read( idt3_snd_engine_t *eng, int max_bytes, byte *out );
+void				idt3_rs_snd_bg_close( idt3_snd_engine_t *eng );
 void				idt3_rs_snd_mark_missing( idt3_snd_engine_t *eng, int handle );
 
 int					idt3_rs_snd_play_spatial( idt3_snd_engine_t *eng, const float *origin_opt,

@@ -184,7 +184,8 @@ impl ClientCore {
                         break;
                     }
                 }
-                9 | 10 => self.skip_voip(&mut r),
+                9 => self.skip_voip(&mut r),
+                10 => self.parse_voip(&mut r, &mut effects),
                 _ => {
                     Self::error(
                         &mut effects,
@@ -197,8 +198,38 @@ impl ClientCore {
         Self::done(effects)
     }
 
+    fn parse_voip(&mut self, r: &mut Reader, effects: &mut Vec<Effect>) {
+        // E4.5 svc_voipOpus: header cl_parse.c:715-720,
+        // payload packetsize bytes, emitted as a value for
+        // audio decode and raw-stream settlement.
+        let sender = i32::from(r.short().unwrap_or(-1));
+        let generation = i32::from(r.byte().unwrap_or(0));
+        let sequence = r.long().unwrap_or(0);
+        let frames = i32::from(r.byte().unwrap_or(0));
+        let packetsize = r.short().unwrap_or(-1);
+        let flags = r.take(2) as i32;
+        let mut data = Vec::new();
+        if packetsize > 0 {
+            for _ in 0..packetsize {
+                if let Some(b) = r.byte() {
+                    data.push(b);
+                }
+            }
+        }
+        if sender >= 0 && !data.is_empty() {
+            effects.push(Effect::Voice {
+                sender,
+                generation,
+                sequence,
+                frames,
+                flags,
+                data,
+            });
+        }
+    }
+
     fn skip_voip(&mut self, r: &mut Reader) {
-        // Wire skip only; voice playback is 8.3. Header shape
+        // Speex wire skip only; reserved opcode. Header shape
         // cl_parse.c:715-720, payload packetsize bytes.
         let _sender = r.short();
         let _generation = r.byte();
@@ -1582,6 +1613,32 @@ mod tests {
         // get_snapshot bounds.
         assert!(core.get_snapshot(4).0.is_some());
         assert!(core.get_snapshot(99).0.is_none());
+    }
+
+    #[test]
+    fn voip_opus_packet_becomes_voice_effect() {
+        // E4.5: svc_voipOpus replaces the wire skip.
+        let mut core = ClientCore::default();
+        core.state = SessionState::Connected;
+        let msg = build(|w| {
+            w.put(0, 32);
+            w.put(10, 8);
+            w.put(3, 16);
+            w.put(2, 8);
+            w.put(9, 32);
+            w.put(1, 8);
+            w.put(3, 16);
+            w.put(3, 2);
+            for b in [0xaa_u32, 0xbb, 0xcc] {
+                w.put(b, 8);
+            }
+            w.put(8, 8);
+        });
+        let e = core.parse_server_message(&msg, &PakFacts::default());
+        assert!(errors(&e).is_empty());
+        assert!(e.effects.iter().any(|x| matches!(x,
+            Effect::Voice { sender: 3, generation: 2, sequence: 9, frames: 1, flags: 3, data }
+            if data == &alloc::vec![0xaa, 0xbb, 0xcc])));
     }
 
     #[test]

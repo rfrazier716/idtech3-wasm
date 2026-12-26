@@ -20,13 +20,18 @@ use client::{
     RedirectTarget, ScreenCall, ScreenFacts, Step, UserCmd,
 };
 
-mod cgame;
+pub(crate) mod cgame;
+pub mod ui;
 use crate::output::Fault;
 use crate::server_host::{GuestAccess, Trap};
 pub use cgame::{
     CgameCall, CgameEvent, CgameGuest, CgameTrapSink, CgameTrapStep, QvmCgame, trap_name,
 };
 use netcode::transport::{EndpointFacts, EndpointId, Inbound, SendOutcome, Transport};
+pub use ui::{
+    QvmUi, UiCall, UiDispatch, UiEvent, UiFileLoader, UiGuest, UiTrapGroup, UiTrapRoute,
+    UiTrapSink, classify as classify_ui_trap, keynum_to_string, ui_trap_name,
+};
 
 /// Operations that may raise or re-enter at the top level. The shim
 /// performs them; Rust resumes with the result.
@@ -49,6 +54,7 @@ pub enum Request {
         redirect: RedirectTarget,
         capture: bool,
         execute_now: bool,
+        insert: bool,
     },
     /// Start/stop a local server. Frame order: M6.5.
     LocalServer { start: bool, mapname: Vec<u8> },
@@ -138,6 +144,29 @@ pub trait RetainedServices {
             trap.number
         )))
     }
+    /// One retained-service UI trap (cvar/fs/renderer/sound/
+    /// browser/misc by number; groups in client_host::ui).
+    /// Domain, PC, cinematic, and CD-key traps never reach
+    /// here. Default is the C bad-trap drop.
+    fn ui_trap(&mut self, trap: &Trap, _guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+        Err(Fault::Drop(alloc::format!(
+            "Bad UI system trap: {}",
+            trap.number
+        )))
+    }
+    /// Transcript recorder hooks (qvm-traps): before/after
+    /// each UI guest entry and trap, with guest memory, so
+    /// the product recorder re-roots onto the Rust guest
+    /// path. Default inactive.
+    fn ui_call_hook(
+        &mut self,
+        _after: bool,
+        _call: ui::UiCall,
+        _guest: &dyn GuestAccess,
+        _value: i32,
+    ) {
+    }
+    fn ui_trap_hook(&mut self, _after: bool, _trap: &Trap, _guest: &dyn GuestAccess, _value: i32) {}
     /// One ordered screen call (cl_scrn.c order decided in client
     /// domain). CgameDrawActiveFrame is performed by the host guest
     /// call, never through here.
@@ -195,6 +224,16 @@ pub const EXPECTED_FLIP_CROSSINGS: &[(&str, &str)] = &[
     ("idt3_c_client_now_ms", "Phase 9 binder deletion"),
 ];
 
+/// One external UI trap outcome: value, effects, requests,
+/// cinematic requests, cinematic draw handles.
+pub type UiTrapOutcome = (
+    i32,
+    Vec<Effect>,
+    Vec<Request>,
+    Vec<crate::cinematics::CinRequest>,
+    Vec<i32>,
+);
+
 /// Client host beside the product. No product wiring in M5.4.
 pub struct ClientHost<T, G, S, I> {
     pub core: ClientCore,
@@ -218,6 +257,15 @@ pub struct ClientHost<T, G, S, I> {
     pub last_paks: Option<PakFacts>,
     pub defer_host_actions: bool,
     pub pending_actions: Vec<HostAction>,
+    /// E2 subsystems owned by the host. Product guest
+    /// lifecycle for UI remains C-loaded until deletion
+    /// verdict; trap dispatch, console, and cinematics run
+    /// from these values now.
+    pub ui_guest: QvmUi,
+    pub ui_transcript: Vec<UiEvent>,
+    pub console: crate::console_ui::ConsoleUi,
+    pub cinematics: crate::cinematics::Cinematics,
+    pub script: script::SourceSet,
 }
 
 impl<T, G, S, I> ClientHost<T, G, S, I>
@@ -243,7 +291,123 @@ where
             last_paks: None,
             defer_host_actions: false,
             pending_actions: Vec::new(),
+            ui_guest: QvmUi::empty(),
+            ui_transcript: Vec::new(),
+            console: crate::console_ui::ConsoleUi::new(),
+            cinematics: crate::cinematics::Cinematics::new(),
+            script: script::SourceSet::new(),
         }
+    }
+
+    /// External UI trap dispatch: C-loaded guest calls in,
+    /// domain/PC/cinematic/CD-key traps answer here, service
+    /// traps settle through RetainedServices::ui_trap.
+    pub fn dispatch_ui_trap(
+        &mut self,
+        trap: &Trap,
+        guest: &mut dyn GuestAccess,
+        loader: &mut dyn UiFileLoader,
+        frame: FrameArgs,
+    ) -> Result<UiTrapOutcome, Fault> {
+        let mut effects = Vec::new();
+        let mut requests = Vec::new();
+        let mut cin_requests = Vec::new();
+        let mut cin_draws = Vec::new();
+        let result = {
+            let mut dispatch = UiDispatch {
+                core: &mut self.core,
+                transport: &mut self.transport,
+                services: &mut self.services,
+                effects: &mut effects,
+                requests: &mut requests,
+                transcript: &mut self.ui_transcript,
+                frame,
+                console: &mut self.console,
+                cinematics: &mut self.cinematics,
+                cin_requests: &mut cin_requests,
+                cin_draws: &mut cin_draws,
+                script: &mut self.script,
+                loader,
+            };
+            dispatch.dispatch(trap, guest)
+        };
+        result.map(|value| (value, effects, requests, cin_requests, cin_draws))
+    }
+
+    /// Load the UI guest image (`vm/ui.qvm` bytes, read by
+    /// the wiring slice through the filesystem service).
+    /// Replaces `VM_Create("ui", ...)`; the API version check
+    /// and `UI_INIT` are `call_ui` entries the wiring slice
+    /// sequences exactly as CL_InitUI does.
+    pub fn load_ui(&mut self, image: &[u8]) -> Result<(), Fault> {
+        self.ui_guest.load(image)
+    }
+
+    pub fn ui_loaded(&self) -> bool {
+        self.ui_guest.loaded()
+    }
+
+    /// Guest memory bytes for the transcript recorder leg.
+    pub fn ui_guest_data(&self) -> &[u8] {
+        self.ui_guest.guest_data()
+    }
+
+    /// Unload the UI guest after its `UI_SHUTDOWN` call;
+    /// replaces `VM_Free(uivm)`. Clearing the UI catcher and
+    /// `cls.uiStarted` stay with the wiring slice, as
+    /// CL_ShutdownUI orders them before the guest call.
+    pub fn unload_ui(&mut self) {
+        self.ui_guest.unload();
+    }
+
+    /// One UI guest entry (init, shutdown, key/mouse under
+    /// the UI catcher, refresh, menu, connect screen,
+    /// fullscreen, console command) with trap dispatch over
+    /// host state. Outcome shape matches `dispatch_ui_trap`
+    /// so the wiring slice settles effects, requests, and
+    /// cinematic legs the same way. Not yet product-wired:
+    /// the C-loaded guest still serves until the retained
+    /// service handler takes a guest base, the LAN cache
+    /// seed/save legs internalize, and the transcript
+    /// recorder re-roots onto this path.
+    pub fn call_ui(
+        &mut self,
+        call: UiCall,
+        loader: &mut dyn UiFileLoader,
+        frame: FrameArgs,
+    ) -> Result<UiTrapOutcome, Fault> {
+        let mut effects = Vec::new();
+        let mut requests = Vec::new();
+        let mut cin_requests = Vec::new();
+        let mut cin_draws = Vec::new();
+        let Self {
+            core,
+            transport,
+            services,
+            ui_guest,
+            ui_transcript,
+            console,
+            cinematics,
+            script,
+            ..
+        } = self;
+        let mut dispatch = UiDispatch {
+            core,
+            transport,
+            services,
+            effects: &mut effects,
+            requests: &mut requests,
+            transcript: ui_transcript,
+            frame,
+            console,
+            cinematics,
+            cin_requests: &mut cin_requests,
+            cin_draws: &mut cin_draws,
+            script,
+            loader,
+        };
+        let value = ui_guest.call(&mut dispatch, call)?;
+        Ok((value, effects, requests, cin_requests, cin_draws))
     }
 
     fn perform(&mut self, effects: Effects) -> HostStep {
@@ -293,6 +457,7 @@ where
                             redirect: RedirectTarget::None,
                             capture: false,
                             execute_now: *execute_now,
+                            insert: false,
                         })),
                         _ => actions.push(HostAction::Effect(effect.clone())),
                     }
@@ -346,6 +511,7 @@ where
                         redirect: RedirectTarget::None,
                         capture: false,
                         execute_now: *execute_now,
+                        insert: false,
                     }),
                     _ => {}
                 }
@@ -746,6 +912,44 @@ where
     }
     pub fn set_binding(&mut self, key: i32, binding: &[u8]) {
         self.core.set_binding(key, binding);
+    }
+    pub fn binding(&self, key: i32) -> &[u8] {
+        self.core.binding(key)
+    }
+    pub fn key_is_down(&self, key: i32) -> bool {
+        self.core.key_is_down(key)
+    }
+    pub fn key_for_binding(&self, binding: &[u8]) -> i32 {
+        self.core.key_for_binding(binding)
+    }
+    pub fn unbind_all(&mut self) {
+        self.core.unbind_all();
+    }
+    pub fn key_catcher(&self) -> i32 {
+        self.core.input.catcher
+    }
+    /// `Key_WriteBindings` text over the Rust-owned bindings.
+    pub fn write_bindings(&self) -> Vec<u8> {
+        let mut out = b"unbindall\n".to_vec();
+        for (key, binding) in self.core.binding_entries() {
+            out.extend_from_slice(b"bind ");
+            out.extend_from_slice(&ui::keynum_to_string(key));
+            out.extend_from_slice(b" \"");
+            out.extend_from_slice(&binding);
+            out.extend_from_slice(b"\"\n");
+        }
+        out
+    }
+    /// `bindlist` text over the Rust-owned bindings.
+    pub fn bind_list(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (key, binding) in self.core.binding_entries() {
+            out.extend_from_slice(&ui::keynum_to_string(key));
+            out.extend_from_slice(b" \"");
+            out.extend_from_slice(&binding);
+            out.extend_from_slice(b"\"\n");
+        }
+        out
     }
     /// CL_SendCmd leg: create, maxpackets/rate gate, write packet
     /// with reliable piggyback and packetdup usercmds.

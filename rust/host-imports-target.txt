@@ -1,0 +1,111 @@
+# Target host import allowlist for the pure wasm product
+# (Emscripten removal E4.1). One import per line as
+# module.name, where module is the wasm import module the
+# shell provides. This is the contract E4 slices converge to:
+# the shipped module may import exactly these names, no more.
+# It does not describe today's Emscripten build; that list is
+# rust/wasm-imports.txt (444 imports) and only shrinks.
+#
+# Guardrails (check_target_imports, source mode) enforce the
+# shape: known groups only, no duplicates, and the gl group
+# must match the binder GL surface in binder/seams.toml and
+# the direct _gl imports in rust/wasm-imports.txt exactly, so
+# the renamed surface cannot drift from the calls the
+# renderer already makes. Adding a name here needs a reason
+# in the commit message, the way wasm-imports.txt does.
+#
+# Groups: log, clock, random are the shell groups E1 already
+# declares. gl is the renderer surface, field names kept as
+# the C names so the binding table maps one to one. audio,
+# storage, and net carry the large or async legs of the host
+# contract (rust/host-web/src/contract.rs); host carries
+# capability requests and lifecycle. Async completions never
+# arrive through imports: they queue shell-side and land in
+# the next frame input.
+#
+# Expected size: 56 gl plus 24 host functions, against 444
+# today. Emscripten GL library bulk, EGL, callback
+# registration, invoke trampolines, longjmp, syscalls, and
+# libc have no entries here because nothing may reintroduce
+# them.
+
+log.write
+clock.now_ms
+random.fill
+gl.glActiveTexture
+gl.glAttachShader
+gl.glBindAttribLocation
+gl.glBindBuffer
+gl.glBindTexture
+gl.glBindVertexArray
+gl.glBlendFunc
+gl.glBufferData
+gl.glBufferSubData
+gl.glClear
+gl.glClearColor
+gl.glClearDepthf
+gl.glCompileShader
+gl.glCreateProgram
+gl.glCreateShader
+gl.glCullFace
+gl.glDeleteBuffers
+gl.glDeleteProgram
+gl.glDeleteShader
+gl.glDeleteTextures
+gl.glDeleteVertexArrays
+gl.glDepthFunc
+gl.glDepthMask
+gl.glDepthRangef
+gl.glDetachShader
+gl.glDisable
+gl.glDrawElements
+gl.glEnable
+gl.glEnableVertexAttribArray
+gl.glFinish
+gl.glGenBuffers
+gl.glGenTextures
+gl.glGenVertexArrays
+gl.glGetError
+gl.glGetIntegerv
+gl.glGetProgramiv
+gl.glGetShaderiv
+gl.glGetUniformLocation
+gl.glLinkProgram
+gl.glPixelStorei
+gl.glPolygonOffset
+gl.glReadPixels
+gl.glScissor
+gl.glShaderSource
+gl.glTexImage2D
+gl.glTexParameterf
+gl.glTexParameteri
+gl.glTexSubImage2D
+gl.glUniform1f
+gl.glUniform1i
+gl.glUniform3f
+gl.glUniform4f
+gl.glUniformMatrix4fv
+gl.glUseProgram
+gl.glVertexAttribPointer
+gl.glViewport
+audio.open_output
+audio.submit
+audio.close_output
+audio.set_capture
+storage.request
+storage.cancel
+net.send
+net.close_endpoint
+host.query_capabilities
+host.create_gl_context
+host.set_pointer_lock
+host.set_fullscreen
+host.rumble
+host.write_clipboard
+host.read_clipboard
+host.set_window_title
+host.set_cursor
+host.set_text_input
+host.present
+host.exit
+host.fatal

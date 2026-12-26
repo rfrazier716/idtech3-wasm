@@ -34,8 +34,10 @@ use core::ffi::{c_char, c_void};
 
 use runtime::client_host::{
     CgameCall, CgameGuest, CgameTrapSink, CgameTrapStep, FrameArgs, HostAction, InputService,
-    Request, RetainedServices, Resume,
+    Request, RetainedServices, Resume, UiCall, UiFileLoader,
 };
+use runtime::cinematics::{CinRequest, CinStatus};
+use runtime::console_ui::{ConsoleConfig, ConsoleEffect, ConsoleFacts};
 use runtime::output::Fault;
 use runtime::server_host::{GuestAccess, Trap};
 use runtime::transport::{
@@ -190,6 +192,44 @@ unsafe extern "C" {
     /// Pak facts text by query (referenced names/checksums/report).
     fn idt3_c_client_pak_text(query: i32, buf: *mut u8, cap: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
     fn idt3_c_client_now_ms() -> i32;
+    /// Retained UI service trap handler with explicit guest
+    /// base/mask (Rust-owned guest; no C uivm dereference).
+    fn idt3_c_client_ui_service_trap(args: *const i32, count: i32, base: *mut u8, mask: u32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
+    /// servercache.dat bytes through the storage leg: kind 0
+    /// read (size query when buf null), 1 write home state.
+    fn idt3_c_client_cache_file(kind: i32, buf: *mut u8, cap: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
+    /// Transcript recorder hook: kind 0 load, 1 before call,
+    /// 2 after call, 3 before trap, 4 after trap, 5 free.
+    fn idt3_c_client_ui_transcript(kind: i32, call: i32, args: *const i32, count: i32, value: i32, base: *mut u8, mask: u32);
+    /// VFS file bytes: size query when buf null, else read.
+    fn idt3_c_client_read_file(name: *const u8, len: i32, buf: *mut u8, cap: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
+    /// Cinematic settlement: 1 draw 2 upload 3 audio 4 alter.
+    fn idt3_c_client_cin_settle(kind: i32, a: i32, b: i32, c: i32, d: i32, bytes: *const u8, len: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
+    /// E4.5 microphone capture read: fills i16 mono samples,
+    /// returns count. SDL capture stays C beside the leg.
+    fn idt3_c_client_capture(buf: *mut i16, cap: i32) -> i32;
+}
+
+fn read_file(name: &str) -> Option<Vec<u8>> {
+    let mut err = ErrBuf::new();
+    let n = unsafe { idt3_c_client_read_file(name.as_ptr(), name.len() as i32, core::ptr::null_mut(), 0, &mut err.code, err.msg.as_mut_ptr(), 512) };
+    err.check();
+    if n <= 0 { return None; }
+    let mut buf = alloc::vec![0u8; n as usize];
+    let mut err = ErrBuf::new();
+    let got = unsafe { idt3_c_client_read_file(name.as_ptr(), name.len() as i32, buf.as_mut_ptr(), n, &mut err.code, err.msg.as_mut_ptr(), 512) };
+    err.check();
+    if got != n { return None; }
+    Some(buf)
+}
+struct FileLoader;
+impl UiFileLoader for FileLoader {
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> { read_file(name) }
+}
+fn cin_settle(kind: i32, a: i32, b: i32, c: i32, d: i32, bytes: &[u8]) -> i32 {
+    let mut err = ErrBuf::new();
+    let v = unsafe { idt3_c_client_cin_settle(kind, a, b, c, d, bytes.as_ptr(), bytes.len() as i32, &mut err.code, err.msg.as_mut_ptr(), 512) };
+    err.check(); v
 }
 
 /// Pending error lives in C (common.c Com_SetPendingError, first
@@ -293,7 +333,12 @@ impl Transport for ShimTransport {
     }
 }
 
-pub struct ShimServices;
+pub struct ShimServices {
+    /// Owning BinderClient, for cache seed/save legs that
+    /// need host browser state during a UI trap. Set at
+    /// client init; null before.
+    client: *mut BinderClient,
+}
 
 fn service(code: i32, a: i32, b: i32, text: &[u8]) -> i32 {
     let mut err=ErrBuf::new();
@@ -322,7 +367,13 @@ impl RetainedServices for ShimServices {
         Step::Done
     }
     fn voice_frame(&mut self, _args: FrameArgs) -> Step {
-        service(43, 0, 0, b"");
+        // E4.5: capture encode and Mumble values in Rust;
+        // service 43 settles capture device and mumble
+        // publish legs in the shim.
+        if !self.client.is_null() {
+            let c = unsafe { &mut *self.client };
+            c.voice_frame();
+        }
         Step::Done
     }
     fn avi_frame(&mut self, _args: FrameArgs) -> Step {
@@ -339,6 +390,67 @@ impl RetainedServices for ShimServices {
         let v=unsafe { idt3_c_client_cgame_service_trap(args.as_ptr(), 16,&mut err.code,err.msg.as_mut_ptr(),512) };
         if err.code!=0 { let end=err.msg.iter().position(|b|*b==0).unwrap_or(512); set_pending(err.code,&err.msg[..end]); return Err(Fault::Drop(alloc::string::String::from_utf8_lossy(&err.msg[..end]).into_owned())); }
         Ok(v)
+    }
+    fn ui_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+        if trap.number == 71 || trap.number == 72 {
+            // LAN cache seed/save internalized: Rust parses
+            // and serializes servercache.dat values; the shim
+            // only moves bytes through the storage leg.
+            if !self.client.is_null() {
+                let c = unsafe { &mut *self.client };
+                if trap.number == 71 {
+                    seed_browser_cache(c);
+                } else {
+                    save_browser_cache(c);
+                }
+            }
+            return Ok(0);
+        }
+        let mut args = [0i32; 16];
+        args[0] = trap.number;
+        for (i, a) in trap.args.iter().take(15).enumerate() { args[i + 1] = *a; }
+        let data = guest.data_mut();
+        let (base, mask) = (data.as_mut_ptr(), (data.len() as u32).wrapping_sub(1));
+        let mut err = ErrBuf::new();
+        let v = unsafe { idt3_c_client_ui_service_trap(args.as_ptr(), 16, base, mask, &mut err.code, err.msg.as_mut_ptr(), 512) };
+        if err.code != 0 {
+            let end = err.msg.iter().position(|b| *b == 0).unwrap_or(512);
+            set_pending(err.code, &err.msg[..end]);
+            return Err(Fault::Drop(alloc::string::String::from_utf8_lossy(&err.msg[..end]).into_owned()));
+        }
+        Ok(v)
+    }
+    fn ui_call_hook(&mut self, after: bool, call: UiCall, guest: &dyn GuestAccess, value: i32) {
+        let (export, args, count) = call.export();
+        let data = guest.data();
+        unsafe {
+            idt3_c_client_ui_transcript(
+                if after { 2 } else { 1 },
+                export,
+                args.as_ptr(),
+                count as i32,
+                value,
+                data.as_ptr() as *mut u8,
+                (data.len() as u32).wrapping_sub(1),
+            )
+        };
+    }
+    fn ui_trap_hook(&mut self, after: bool, trap: &Trap, guest: &dyn GuestAccess, value: i32) {
+        let mut args = [0i32; 16];
+        args[0] = trap.number;
+        args[1..].copy_from_slice(&trap.args);
+        let data = guest.data();
+        unsafe {
+            idt3_c_client_ui_transcript(
+                if after { 4 } else { 3 },
+                trap.number,
+                args.as_ptr(),
+                16,
+                value,
+                data.as_ptr() as *mut u8,
+                (data.len() as u32).wrapping_sub(1),
+            )
+        };
     }
     fn screen_call(&mut self, call: client::ScreenCall, args: FrameArgs) -> Step {
         use client::ScreenCall as S;
@@ -412,6 +524,7 @@ impl RetainedServices for ShimServices {
             L::ClearNextDemo => (98, b""),
             L::SystemInfo { info, capture_old_game } => return { service(102,*capture_old_game as i32,0,info); Step::Done },
             L::SetKeyCatcher { catcher } => return { service(103,*catcher,0,b""); Step::Done },
+            L::ClearKeyStates => return { service(111,0,0,b""); Step::Done },
             L::ClearPausedModified => return { service(105,0,0,b""); Step::Done },
             L::RunCommand { .. } => (0, b""),
         };
@@ -500,6 +613,7 @@ pub struct BinderClient {
     lines: Vec<CLine>,
     text: Vec<u8>,
     pending_requests: VecDeque<Request>,
+    mirrored_bindings: Vec<Vec<u8>>,
     mirrored_cs_generation: u64,
     mirrored_browser: Vec<u8>,
     answer_depth: u32,
@@ -508,6 +622,17 @@ pub struct BinderClient {
     answer_value: i32,
     answer_text: Vec<u8>,
     browser_seeded: bool,
+    cin_frames: Vec<Option<(u32, u32, Vec<u8>)>>,
+    cin_dirty: Vec<bool>,
+    playonwalls: Vec<i32>,
+    system_cin: i32,
+    console_width: i32,
+    history_loaded: bool,
+    pending_menu_close: bool,
+    settled_catcher: i32,
+    voip_receive: audio::voip::VoipReceive,
+    voip_capture: Option<Box<audio::voip::VoipCapture>>,
+    voip_capturing: bool,
 }
 
 fn client(e: *mut crate::console::Engine) -> Option<&'static mut BinderClient> {
@@ -581,6 +706,14 @@ fn pak_facts() -> PakFacts {
 
 fn refresh_settings(host: &mut Host) {
     host.core.input.catcher = cvar_i(b"keycatcher", 0);
+    host.console.set_catcher(host.core.input.catcher);
+    host.console.set_overstrike(cvar_i(b"__overstrike", 0) != 0);
+    host.console.set_config(ConsoleConfig {
+        autoclear: cvar_i(b"con_autoclear", 1) != 0,
+        autochat: cvar_i(b"con_autochat", 1) != 0,
+        notify_ms: (cvar_f(b"con_notifytime", 3.0) * 1000.0) as i32,
+        notify_lines: cvar_i(b"con_notifylines", 3).max(0) as usize,
+    });
     host.screen_facts.ui_fullscreen = cvar_i(b"ui_fullscreen", 0) != 0;
     host.screen_facts.vid_width = cvar_i(b"vid_width", 640);
     host.screen_facts.vid_height = cvar_i(b"vid_height", 480);
@@ -796,6 +929,21 @@ impl BinderClient {
                 self.push_action(3,*checksum_feed,*client_num,mapname);
             }
             E::Lifecycle{call}=>self.lifecycle_action(call),
+            E::Voice{sender,generation,sequence,frames,flags,data}=>{
+                // E4.5 decode in audio, raw legs settle via
+                // service 106 in the shim (S_RawSamples).
+                self.voip_receive.set_demo_playing(self.host.core.demo_playing);
+                let legs = self.voip_receive.receive(*sender,*generation,*sequence,*frames,*flags,data);
+                for leg in legs {
+                    let mut packed = Vec::with_capacity(16 + leg.samples.len()*2);
+                    packed.extend_from_slice(&(leg.stream as i32).to_le_bytes());
+                    packed.extend_from_slice(&(leg.sample_rate as i32).to_le_bytes());
+                    packed.extend_from_slice(&leg.entity.to_le_bytes());
+                    packed.extend_from_slice(&leg.gain.to_le_bytes());
+                    for sample in &leg.samples { packed.extend_from_slice(&sample.to_le_bytes()); }
+                    self.push_action(2,106,leg.samples.len() as i32,&packed);
+                }
+            }
         }
     }
     fn lifecycle_action(&mut self, call:&client::LifecycleCall){
@@ -816,7 +964,7 @@ impl BinderClient {
             L::SetCvar{name,value}=>{let mut t=name.clone();t.push(0x1f);t.extend_from_slice(value);(95,0,0,t)}
             L::InstallPurePaks{loaded_sums,loaded_names,referenced_sums,referenced_names}=>{let mut t=Vec::new();for part in [loaded_sums,loaded_names,referenced_sums,referenced_names]{t.extend_from_slice(part);t.push(0x1f);}(96,0,0,t)}
             L::InitDownloads=>(97,0,0,vec![]),L::NextDownload=>(100,0,0,vec![]),L::ClearNextDemo=>(98,0,0,vec![]),
-            L::SystemInfo{info,capture_old_game}=>(102,*capture_old_game as i32,0,info.clone()),L::SetKeyCatcher{catcher}=>(103,*catcher,0,vec![]),L::ClearPausedModified=>(105,0,0,vec![]),
+            L::SystemInfo{info,capture_old_game}=>(102,*capture_old_game as i32,0,info.clone()),L::SetKeyCatcher{catcher}=>(103,*catcher,0,vec![]),L::ClearKeyStates=>(111,0,0,vec![]),L::ClearPausedModified=>(105,0,0,vec![]),
             L::RunCommand{command,execute_now}=>{self.push_action(4,5,*execute_now as i32,command);return;}
             L::AudioUpdate=>(40,0,0,vec![]),L::VoiceFrame=>(43,0,0,vec![]),L::ConsoleRun=>(42,0,0,vec![]),L::AviFrame=>(44,0,0,vec![]),
         };
@@ -828,7 +976,7 @@ impl BinderClient {
             Request::DropToMenu{reason}=>self.push_action(4,2,0,reason),
             Request::RestartRenderer=>self.push_action(4,3,0,b""),
             Request::RestartSound=>self.push_action(4,4,0,b""),
-            Request::RunCommand{command,execute_now,..}=>self.push_action(4,5,*execute_now as i32,command),
+            Request::RunCommand{command,execute_now,insert,..}=>self.push_action_c(4,5,*execute_now as i32,*insert as i32,command),
             Request::LocalServer{start,mapname}=>self.push_action(4,if *start{6}else{7},0,mapname),
         }
     }
@@ -838,6 +986,171 @@ impl BinderClient {
             S::BeginFrame(stereo)=>(50,stereo.as_i32()),S::UiIsFullscreen=>(51,0),S::WideAspectClear=>(52,0),S::DrawCinematic=>(53,0),S::StopAllSounds=>(54,0),S::UiSetActiveMenuMain=>(55,0),S::UiRefresh=>(56,args.now_ms),S::UiDrawConnectScreen{loading}=>(57,loading as i32),S::CgameDrawActiveFrame(_)=>(58,0),S::DrawDemoRecording=>(59,0),S::DrawVoipMeter=>(60,0),S::ConsoleDraw=>(61,0),S::DrawDebugGraph=>(62,0),S::EndFrame=>(63,0),
         };
         self.push_action_c(2,code,a,args.server_time_ms,b"");
+    }
+
+    fn voice_frame(&mut self) {
+        // Mumble values offer leg settles in shim service
+        // 108 over runtime::mumble values; capture below is
+        // suppressed while Mumble is enabled.
+        service(108, 0, 0, b"");
+        let mumble_active = cvar_i(b"cl_useMumble", 0) != 0;
+        let settings = audio::voip::VoipSettings {
+            enabled: cvar_i(b"cl_voip", 1) != 0,
+            send: cvar_i(b"cl_voipSend", 0) != 0,
+            use_vad: cvar_i(b"cl_voipUseVAD", 0) != 0,
+            vad_threshold: cvar_f(b"cl_voipVADThreshold", 0.25),
+            capture_mult: cvar_f(b"cl_voipCaptureMult", 2.0),
+            gain_during_capture: cvar_f(b"cl_voipGainDuringCapture", 0.2),
+            show_meter: cvar_i(b"cl_voipShowMeter", 1) != 0,
+            send_target: alloc::string::String::from_utf8_lossy(&cvar(b"cl_voipSendTarget")).into_owned(),
+            mumble_active,
+        };
+        let want = settings.enabled && (settings.send || settings.use_vad) && !mumble_active;
+        if want && !self.voip_capturing {
+            service(109, 1, 0, b""); // S_StartCapture leg
+            if self.voip_capture.is_none() {
+                self.voip_capture = audio::voip::VoipCapture::new().ok().map(Box::new);
+            }
+            if let Some(capture) = self.voip_capture.as_mut() {
+                capture.begin(&settings, -1, -1);
+            }
+            self.voip_capturing = true;
+        }
+        if !want && self.voip_capturing {
+            service(109, 0, 0, b""); // S_StopCapture leg
+            if let Some(capture) = self.voip_capture.as_mut() {
+                capture.end();
+            }
+            self.voip_capturing = false;
+            return;
+        }
+        if !self.voip_capturing {
+            return;
+        }
+        let mut samples = alloc::vec![0i16; 2880];
+        let got = unsafe { idt3_c_client_capture(samples.as_mut_ptr(), samples.len() as i32) };
+        if got <= 0 {
+            return;
+        }
+        samples.truncate(got as usize);
+        if let Some(capture) = self.voip_capture.as_mut() {
+            if let Ok(audio::voip::CaptureOutcome::Packet { packet, .. }) =
+                capture.capture(&settings, &samples, false)
+            {
+                self.host.core.queue_voice(client::OutgoingVoice {
+                    generation: packet.generation,
+                    sequence: packet.sequence,
+                    frames: packet.frames,
+                    targets: packet.targets,
+                    flags: packet.flags,
+                    data: packet.data,
+                });
+            }
+        }
+    }
+
+    fn settle_cin(&mut self, requests: Vec<CinRequest>) {
+        for request in requests {
+            match request {
+                CinRequest::UploadFrame { handle, frame } => {
+                    let (width, height, rgba) = (frame.width, frame.height, frame.rgba);
+                    if let Ok(i) = usize::try_from(handle) {
+                        if i < 16 {
+                            self.cin_frames[i] = Some((width, height, rgba));
+                            self.cin_dirty[i] = true;
+                        }
+                    }
+                }
+                CinRequest::SubmitAudio { pcm, channels, sample_rate, .. } => {
+                    let mut bytes = Vec::with_capacity(pcm.len() * 2);
+                    for sample in &pcm { bytes.extend_from_slice(&sample.to_le_bytes()); }
+                    cin_settle(3, channels as i32, sample_rate as i32, 0, 0, &bytes);
+                }
+                CinRequest::AlterGameState { active: start } => {
+                    cin_settle(4, start as i32, 0, 0, 0, &[]);
+                    if start {
+                        self.host.console.close();
+                        self.pending_menu_close = true;
+                    } else { self.system_cin = -1; }
+                }
+            }
+        }
+    }
+    fn cin_draw(&mut self, handle: i32) {
+        let Ok(i) = usize::try_from(handle) else { return };
+        if i >= 16 { return; }
+        let Some((cols, rows, rgba)) = self.cin_frames[i].clone() else { return };
+        let info = self.host.cinematics.draw_info(handle);
+        let (x, y, w, h) = info.map_or((0, 0, 640, 480), |d| (d.0, d.1, d.2, d.3));
+        cin_settle(1, x, y, w, h, &{
+            let mut bytes = Vec::with_capacity(12 + rgba.len());
+            bytes.extend_from_slice(&handle.to_le_bytes());
+            bytes.extend_from_slice(&(cols as i32).to_le_bytes());
+            bytes.extend_from_slice(&(rows as i32).to_le_bytes());
+            bytes.extend_from_slice(&rgba);
+            bytes
+        });
+        self.cin_dirty[i] = false;
+    }
+    fn cin_upload(&mut self, handle: i32) {
+        let Ok(i) = usize::try_from(handle) else { return };
+        if i >= 16 { return; }
+        let Some((cols, rows, rgba)) = self.cin_frames[i].clone() else { return };
+        // playonwalls countdown (cl_cin.c CIN_UploadCinematic).
+        let in_game = cvar_i(b"cl_inGameVideo", 1);
+        let mut dirty = self.cin_dirty[i];
+        if self.playonwalls[i] <= 0 && dirty {
+            if self.playonwalls[i] == 0 { self.playonwalls[i] = -1; }
+            else if self.playonwalls[i] == -1 { self.playonwalls[i] = -2; }
+            else { dirty = false; }
+        }
+        let info = self.host.cinematics.draw_info(handle);
+        let (w, h) = info.map_or((cols as i32, rows as i32), |d| (d.4 as i32, d.5 as i32));
+        cin_settle(2, w, h, dirty as i32, handle, &{
+            let mut bytes = Vec::with_capacity(8 + rgba.len());
+            bytes.extend_from_slice(&(cols as i32).to_le_bytes());
+            bytes.extend_from_slice(&(rows as i32).to_le_bytes());
+            bytes.extend_from_slice(&rgba);
+            bytes
+        });
+        self.cin_dirty[i] = false;
+        if in_game == 0 && self.playonwalls[i] == 1 { self.playonwalls[i] -= 1; }
+        else if in_game != 0 && self.playonwalls[i] != 1 { self.playonwalls[i] = 1; }
+    }
+    fn console_effects_step(&mut self, effects: Vec<ConsoleEffect>) -> runtime::client_host::HostStep {
+        let mut out: Vec<client::Effect> = Vec::new();
+        let mut requests: Vec<Request> = Vec::new();
+        let save_history = effects.iter().any(|e| matches!(e, ConsoleEffect::Echo(_)));
+        for effect in effects {
+            match effect {
+                ConsoleEffect::None => {}
+                ConsoleEffect::Echo(line) => out.push(client::Effect::Console { line: line.into_bytes(), developer: false }),
+                ConsoleEffect::Execute(command) => {
+                    let mut bytes = command.into_bytes();
+                    bytes.push(b'\n');
+                    requests.push(Request::RunCommand { command: bytes, redirect: client::RedirectTarget::None, capture: false, execute_now: false, insert: false });
+                }
+                ConsoleEffect::Chat { team, target, text } => {
+                    let command = match target {
+                        Some(player) => format!("cmd tell {player} \"{text}\"\n"),
+                        None if team => format!("cmd say_team \"{text}\"\n"),
+                        None => format!("cmd say \"{text}\"\n"),
+                    };
+                    requests.push(Request::RunCommand { command: command.into_bytes(), redirect: client::RedirectTarget::None, capture: false, execute_now: false, insert: false });
+                }
+                ConsoleEffect::CatcherChanged(catcher) => {
+                    self.host.core.input.catcher = catcher;
+                    out.push(client::Effect::Lifecycle { call: client::LifecycleCall::SetKeyCatcher { catcher } });
+                }
+            }
+        }
+        if save_history {
+            let history = self.host.console.history_file();
+            out.push(client::Effect::FileCreate { path: b"q3history".to_vec() });
+            out.push(client::Effect::FileAppend { path: b"q3history".to_vec(), bytes: history.into_bytes() });
+            out.push(client::Effect::FileClose { path: b"q3history".to_vec() });
+        }
+        runtime::client_host::HostStep { effects: client::Effects { effects: out, step: Some(client::Step::Done) }, requests, actions: Vec::new() }
     }
     fn host_action(&mut self, action:&HostAction){
         match action{
@@ -868,6 +1181,30 @@ impl BinderClient {
         // browser entries, snapshot payload and the first-snapshot
         // leg must be current before draw/load actions run, and
         // must not execute stale after nested settles.
+        if self.pending_menu_close {
+            self.pending_menu_close = false;
+            self.push_action(2, 17, 0, b"");
+        }
+        {
+            let catcher = self.host.console.catcher();
+            self.host.core.input.catcher = catcher;
+            if catcher != self.settled_catcher {
+                self.settled_catcher = catcher;
+                self.push_action(2, 103, catcher, b"");
+            }
+        }
+        // E4.6 binding mirror diff: trap and command writes
+        // land in the Rust owner first; the retained keys[]
+        // copy follows here so retained key routing stays
+        // current until the mirror deletes. Trap readers no
+        // longer read the mirror.
+        if self.host.core.input.bindings != self.mirrored_bindings {
+            let changed:Vec<(i32,Vec<u8>)>=self.host.core.input.bindings.iter().enumerate()
+                .filter(|(key,binding)| self.mirrored_bindings.get(*key) != Some(*binding))
+                .map(|(key,binding)| (key as i32,binding.clone())).collect();
+            for (key,binding) in &changed { self.push_action_c(2,110,*key,0,binding); }
+            self.mirrored_bindings=self.host.core.input.bindings.clone();
+        }
         let step_action_count=self.actions.len();
         // Configstring mirror if changed and not already in LoadLevel.
         if self.host.core.configstrings_generation != self.mirrored_cs_generation {
@@ -974,7 +1311,7 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
         core,
         ShimTransport { inbox: VecDeque::new(), known: Vec::new(), resolve_overrides: Vec::new(), deferred_sends: Vec::new(), defer_sends: true },
         ShimGuest { sink_slot: core::ptr::null_mut() },
-        ShimServices,
+        ShimServices { client: core::ptr::null_mut() },
         ShimInput,
     );
     let mut boxed = Box::new(BinderClient {
@@ -986,15 +1323,16 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
         lines: Vec::new(),
         text: Vec::new(),
         pending_requests: VecDeque::new(),
-        mirrored_cs_generation: u64::MAX,
+        mirrored_bindings: Vec::new(), mirrored_cs_generation: u64::MAX,
         mirrored_browser: Vec::new(),
         answer_depth: 0,
         prev_state: client::SessionState::Disconnected,
-        actions: Vec::new(), answer_value: 0, answer_text: Vec::new(), browser_seeded: false,
+        actions: Vec::new(), answer_value: 0, answer_text: Vec::new(), browser_seeded: false, cin_frames: alloc::vec![None; 16], cin_dirty: alloc::vec![false; 16], playonwalls: alloc::vec![1; 16], system_cin: -1, console_width: 78, history_loaded: false, pending_menu_close: false, settled_catcher: -1, voip_receive: audio::voip::VoipReceive::new(-1), voip_capture: None, voip_capturing: false,
     });
     boxed.host.defer_host_actions = true;
     boxed.host.core.defer_download_init = true;
     boxed.host.cgame.sink_slot = &mut boxed.sink;
+    boxed.host.services.client = &mut *boxed;
     let engine = unsafe { &mut *e };
     *engine.client_mut() = Some(boxed);
     let c = client(e).unwrap();
@@ -1064,6 +1402,180 @@ pub unsafe extern "C" fn idt3_rs_client_packet(e: *mut crate::console::Engine,
     };
     let step = c.host.packet(inbound, now, &paks);
     c.answer(step, out);
+}
+
+/// servercache.dat values (cl_ui.c LAN_Load/SaveCachedServers
+/// format preserved): three i32 counts/size, then
+/// MAX_GLOBAL_SERVERS global and MAX_OTHER_SERVERS favorite
+/// serverInfo_t records (220 bytes wasm32 layout). Rust
+/// parses and serializes; the shim moves bytes only.
+const CACHE_RECORD: usize = 220;
+const CACHE_GLOBAL: usize = 4096;
+const CACHE_FAVORITE: usize = 128;
+
+fn cache_file(kind: i32, buf: &mut [u8]) -> i32 {
+    let mut err = ErrBuf::new();
+    let v = unsafe {
+        idt3_c_client_cache_file(kind, buf.as_mut_ptr(), buf.len() as i32, &mut err.code, err.msg.as_mut_ptr(), 512)
+    };
+    err.check();
+    v
+}
+
+fn seed_browser_cache(c: &mut BinderClient) {
+    if c.browser_seeded {
+        return;
+    }
+    c.browser_seeded = true;
+    c.mirrored_browser.clear();
+    let size = cache_file(0, &mut []);
+    if size <= 12 {
+        return;
+    }
+    let mut bytes = alloc::vec![0u8; size as usize];
+    if cache_file(0, &mut bytes) != size {
+        return;
+    }
+    let i32_at = |b: &[u8], at: usize| i32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let num_global = i32_at(&bytes, 0);
+    let num_favorite = i32_at(&bytes, 4);
+    let declared = i32_at(&bytes, 8) as usize;
+    let expect = (CACHE_GLOBAL + CACHE_FAVORITE) * CACHE_RECORD;
+    if declared != expect || bytes.len() < 12 + expect {
+        return;
+    }
+    let parse = |rec: &[u8], favorite: bool| -> client::BrowserEntry {
+        let text = |at: usize, cap: usize| {
+            let end = rec[at..at + cap].iter().position(|b| *b == 0).unwrap_or(cap);
+            rec[at..at + end].to_vec()
+        };
+        let num = |at: usize| i32_at(rec, at);
+        // netadr_t: type, ip, ip6, port (network order), scope.
+        let adr_type = num(0);
+        let port = u16::from_be_bytes([rec[24], rec[25]]);
+        let display = match adr_type {
+            4 => format!("{}.{}.{}.{}:{}", rec[4], rec[5], rec[6], rec[7], port).into_bytes(),
+            2 => format!("localhost:{port}").into_bytes(),
+            _ => {
+                let mut parts = Vec::new();
+                for i in 0..8 {
+                    parts.push(format!("{:x}", u16::from_be_bytes([rec[8 + 2 * i], rec[9 + 2 * i]])));
+                }
+                format!("[{}]:{}", parts.join(":"), port).into_bytes()
+            }
+        };
+        let facts = EndpointFacts {
+            id: EndpointId(0),
+            display,
+            locality: Locality::Unknown,
+            ip: if adr_type == 4 {
+                Some(IpFacts::V4 { address: [rec[4], rec[5], rec[6], rec[7]], port })
+            } else {
+                None
+            },
+        };
+        let mut e = client::BrowserEntry::new(facts);
+        e.hostname = text(32, 80);
+        e.mapname = text(112, 32);
+        e.game = text(144, 32);
+        e.net_type = num(176);
+        e.game_type = num(180);
+        e.clients = num(184);
+        e.max_clients = num(188);
+        e.min_ping = num(192);
+        e.max_ping = num(196);
+        e.ping_ms = num(200);
+        e.visible = num(204) != 0;
+        e.punkbuster = num(208);
+        e.human_players = num(212);
+        e.need_pass = num(216);
+        e.favorite = favorite;
+        // Raw netadr hex in the seed shape the mirror uses.
+        let mut raw = Vec::new();
+        raw.push(adr_type as u8);
+        raw.extend_from_slice(&rec[24..26]);
+        raw.extend_from_slice(&rec[4..8]);
+        raw.extend_from_slice(&rec[8..24]);
+        raw.extend_from_slice(&rec[28..32]);
+        e.raw_adr = raw.iter().map(|b| format!("{b:02x}")).collect::<alloc::string::String>().into_bytes();
+        e
+    };
+    let mut global = Vec::new();
+    let mut favorites = Vec::new();
+    for i in 0..(num_global.max(0) as usize).min(CACHE_GLOBAL) {
+        let at = 12 + i * CACHE_RECORD;
+        global.push(parse(&bytes[at..at + CACHE_RECORD], false));
+    }
+    for i in 0..(num_favorite.max(0) as usize).min(CACHE_FAVORITE) {
+        let at = 12 + (CACHE_GLOBAL + i) * CACHE_RECORD;
+        favorites.push(parse(&bytes[at..at + CACHE_RECORD], true));
+    }
+    c.host.seed_browser_cache(global, favorites);
+}
+
+fn save_browser_cache(c: &mut BinderClient) {
+    let global: Vec<client::BrowserEntry> =
+        c.host.browser_entries(client::BrowserList::Global).into_iter().cloned().collect();
+    let favorites: Vec<client::BrowserEntry> =
+        c.host.browser_entries(client::BrowserList::Favorites).into_iter().cloned().collect();
+    let mut bytes = alloc::vec![0u8; 12 + (CACHE_GLOBAL + CACHE_FAVORITE) * CACHE_RECORD];
+    let put_i32 = |b: &mut [u8], at: usize, v: i32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    put_i32(&mut bytes, 0, global.len().min(CACHE_GLOBAL) as i32);
+    put_i32(&mut bytes, 4, favorites.len().min(CACHE_FAVORITE) as i32);
+    put_i32(&mut bytes, 8, ((CACHE_GLOBAL + CACHE_FAVORITE) * CACHE_RECORD) as i32);
+    let write = |bytes: &mut [u8], slot: usize, e: &client::BrowserEntry| {
+        let at = 12 + slot * CACHE_RECORD;
+        let rec = &mut bytes[at..at + CACHE_RECORD];
+        // Raw netadr hex roundtrip when present; else resolve
+        // display spelling into an IPv4 record when it parses.
+        let raw: Vec<u8> = (0..e.raw_adr.len() / 2)
+            .filter_map(|i| {
+                core::str::from_utf8(&e.raw_adr[2 * i..2 * i + 2])
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+            })
+            .collect();
+        if raw.len() >= 27 {
+            rec[0] = raw[0];
+            rec[24..26].copy_from_slice(&raw[1..3]);
+            rec[4..8].copy_from_slice(&raw[3..7]);
+            rec[8..24].copy_from_slice(&raw[7..23]);
+            rec[28..32].copy_from_slice(&raw[23..27]);
+        } else if let Some(IpFacts::V4 { address, port }) = e.endpoint.ip {
+            rec[0] = 4;
+            rec[4..8].copy_from_slice(&address);
+            rec[24..26].copy_from_slice(&port.to_be_bytes());
+        }
+        let put_text = |rec: &mut [u8], at: usize, cap: usize, value: &[u8]| {
+            let n = value.len().min(cap - 1);
+            rec[at..at + n].copy_from_slice(&value[..n]);
+        };
+        put_text(rec, 32, 80, &e.hostname);
+        put_text(rec, 112, 32, &e.mapname);
+        put_text(rec, 144, 32, &e.game);
+        for (at, v) in [
+            (176, e.net_type),
+            (180, e.game_type),
+            (184, e.clients),
+            (188, e.max_clients),
+            (192, e.min_ping),
+            (196, e.max_ping),
+            (200, e.ping_ms),
+            (204, e.visible as i32),
+            (208, e.punkbuster),
+            (212, e.human_players),
+            (216, e.need_pass),
+        ] {
+            rec[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+    };
+    for (i, e) in global.iter().take(CACHE_GLOBAL).enumerate() {
+        write(&mut bytes, i, e);
+    }
+    for (i, e) in favorites.iter().take(CACHE_FAVORITE).enumerate() {
+        write(&mut bytes, CACHE_GLOBAL + i, e);
+    }
+    cache_file(1, &mut bytes);
 }
 
 fn fields(text:&[u8])->Vec<Vec<u8>>{ if text.is_empty(){Vec::new()}else{text.split(|b|*b==0x1f).map(|v|v.to_vec()).collect()} }
@@ -1293,6 +1805,240 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                 c.host.download_create_failed(&paks)
             } else { c.host.demo_create_failed() }
         }
+
+        29=>{ // console print: text, argv0 width argv1 now argv2 developer
+            let width=argv.get(1).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse().ok()).unwrap_or(78);
+            let when=argv.get(2).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse().ok()).unwrap_or(now);
+            c.console_width=width;
+            if !c.history_loaded {
+                c.history_loaded=true;
+                if let Some(bytes)=read_file("q3history") { c.host.console.load_history_file(&bytes); }
+            }
+            let line=alloc::string::String::from_utf8_lossy(argv.get(0).map(|v|v.as_slice()).unwrap_or(b"")).into_owned();
+            c.host.console.print(&line, when, width.max(1) as usize);
+            runtime::client_host::HostStep::default()
+        }
+        30=>{ // console key/char: key, ch, ctrl, shift, clipboard
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            let facts=ConsoleFacts{ctrl:arg(2)!=0,shift:arg(3)!=0,clipboard:argv.get(4).map(|v|alloc::string::String::from_utf8_lossy(v).into_owned()),disconnected:matches!(c.host.core.state,client::SessionState::Disconnected),active:matches!(c.host.core.state,client::SessionState::Active),now_ms:now};
+            let ch=if arg(1)>0{char::from_u32(arg(1) as u32)}else{None};
+            let effects=c.host.console.key_facts(arg(0),ch,true,&facts);
+            c.console_effects_step(effects)
+        }
+        31=>{ // console char event
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            let facts=ConsoleFacts{ctrl:arg(1)!=0,shift:arg(2)!=0,clipboard:argv.get(3).map(|v|alloc::string::String::from_utf8_lossy(v).into_owned()),disconnected:matches!(c.host.core.state,client::SessionState::Disconnected),active:matches!(c.host.core.state,client::SessionState::Active),now_ms:now};
+            match char::from_u32(arg(0) as u32){Some(ch)=>{let effects=c.host.console.char_event(ch,&facts);c.console_effects_step(effects)}None=>runtime::client_host::HostStep::default()}
+        }
+        32=>{ // toggleconsole: argv0 disconnected
+            let disconnected=argv.get(0).map(|v|v.as_slice())==Some(b"1".as_slice());
+            let effect=c.host.console.toggle_console(disconnected);
+            c.console_effects_step(alloc::vec![effect])
+        }
+        33=>{ // messagemode: team, target (-1 none)
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            let target=if arg(1)>=0{Some(arg(1))}else{None};
+            let effect=c.host.console.toggle_chat(arg(0)!=0,target);
+            c.console_effects_step(alloc::vec![effect])
+        }
+        34=>{ c.host.console.clear(); runtime::client_host::HostStep::default() }
+        35=>{ answer_text=c.host.console.dump().into_bytes(); value=answer_text.len() as i32; runtime::client_host::HostStep::default() }
+        36=>{ // console draw data: rows, now; length-prefixed lines
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            let draw=c.host.console.draw(arg(0).max(0) as usize,arg(1));
+            let mut out=Vec::new();
+            let push_line=|out:&mut Vec<u8>,text:&str|{out.extend_from_slice(format!("{}:",text.len()).as_bytes());out.extend_from_slice(text.as_bytes());};
+            out.extend_from_slice(format!("{}:{}:{}:{}:{}:{}:{}:{}:{}:",draw.lines.len(),draw.notify.len(),draw.field_cursor,draw.field_scroll,draw.chat_cursor,draw.chat_scroll,draw.chat_team as i32,draw.backscrolled as i32,draw.width).as_bytes());
+            push_line(&mut out,&draw.field); push_line(&mut out,&draw.chat);
+            for line in &draw.lines{push_line(&mut out,&line.text);}
+            for line in &draw.notify{push_line(&mut out,&line.text);}
+            answer_text=out; value=1; runtime::client_host::HostStep::default()
+        }
+        37=>{ // cinematic play: name, x,y,w,h,bits
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            let name=alloc::string::String::from_utf8_lossy(argv.get(0).map(|v|v.as_slice()).unwrap_or(b"")).into_owned();
+            let load_name=runtime::cinematics::Cinematics::normalized_name(&name);
+            let bytes=read_file(&load_name).or_else(||read_file(&name));
+            value=match bytes{Some(bytes)=>c.host.cinematics.play(&name,arg(5),bytes),None=>-1};
+            if value>=0{
+                c.host.cinematics.set_extents(value,arg(1),arg(2),arg(3),arg(4));
+                if c.host.cinematics.is_system(value){c.system_cin=value;}
+                if let Ok(i)=usize::try_from(value){if i<16{c.cin_frames[i]=None;c.playonwalls[i]=if c.host.cinematics.is_system(value){1}else{cvar_i(b"cl_inGameVideo",1)};}}
+                let requests=c.host.cinematics.run(value,now).1;
+                c.settle_cin(requests);
+            }
+            runtime::client_host::HostStep::default()
+        }
+        38=>{ // cinematic run handle (-1 system)
+            let handle=argv.get(0).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse().ok()).unwrap_or(-1);
+            let handle=if handle<0{c.system_cin}else{handle};
+            if handle>=0 && !(c.host.cinematics.is_system(handle) && cvar_i(b"__ca_cinematic",0)==0){
+                let (status,requests)=c.host.cinematics.run(handle,now);
+                value=status as i32; c.settle_cin(requests);
+            } else { value=CinStatus::Eof as i32; }
+            runtime::client_host::HostStep::default()
+        }
+        39=>{ // cinematic stop handle (-1 system)
+            let handle=argv.get(0).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse().ok()).unwrap_or(-1);
+            let handle=if handle<0{c.system_cin}else{handle};
+            if handle>=0 && !(c.host.cinematics.is_system(handle) && cvar_i(b"__ca_cinematic",0)==0){
+                let (status,requests)=c.host.cinematics.stop(handle);
+                value=status as i32; c.settle_cin(requests);
+            } else { value=CinStatus::Eof as i32; }
+            runtime::client_host::HostStep::default()
+        }
+        40=>{ // cinematic draw handle (-1 system)
+            let handle=argv.get(0).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse().ok()).unwrap_or(-1);
+            let handle=if handle<0{c.system_cin}else{handle};
+            if handle>=0{c.cin_draw(handle);}
+            runtime::client_host::HostStep::default()
+        }
+        41=>{ // cinematic upload handle
+            let handle=argv.get(0).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse().ok()).unwrap_or(-1);
+            if handle>=0{
+                if c.host.cinematics.status(handle)==CinStatus::Play{
+                    let requests=c.host.cinematics.run(handle,now).1;
+                    c.settle_cin(requests);
+                }
+                c.cin_upload(handle);
+            }
+            runtime::client_host::HostStep::default()
+        }
+        42=>{ // close all cinematics
+            let requests=c.host.cinematics.close_all();
+            c.settle_cin(requests);
+            runtime::client_host::HostStep::default()
+        }
+        43=>{ // cinematic status
+            let handle=argv.get(0).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse().ok()).unwrap_or(-1);
+            value=c.host.cinematics.status(handle) as i32;
+            runtime::client_host::HostStep::default()
+        }
+        44=>{ // console close
+            let effect=c.host.console.close();
+            c.console_effects_step(alloc::vec![effect])
+        }
+        45=>{ // console resize width
+            let width=argv.get(0).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(78);
+            c.console_width=width;
+            c.host.console.resize(width.max(1) as usize);
+            runtime::client_host::HostStep::default()
+        }
+        46=>{ // set console field (completion sync)
+            c.host.console.set_field_text(&alloc::string::String::from_utf8_lossy(&text));
+            runtime::client_host::HostStep::default()
+        }
+        47=>{ c.host.console.clear_notify(); runtime::client_host::HostStep::default() }
+        48=>{ // cinematic set extents: handle, x, y, w, h
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            c.host.cinematics.set_extents(arg(0),arg(1),arg(2),arg(3),arg(4));
+            runtime::client_host::HostStep::default()
+        }
+        49=>{ // cinematic set looping: handle, loop
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            c.host.cinematics.set_looping(arg(0),arg(1)!=0);
+            runtime::client_host::HostStep::default()
+        }
+        50=>{ // UI load: text in_game_load; reads vm/ui.qvm,
+            // API version check and UI_INIT in CL_InitUI order.
+            let in_game=text==b"1";
+            match read_file("vm/ui.qvm") {
+                Some(image)=>{
+                    match c.host.load_ui(&image) {
+                        Ok(())=>{
+                            { let data=c.host.ui_guest_data(); unsafe { idt3_c_client_ui_transcript(0,0,core::ptr::null(),0,image.len() as i32,data.as_ptr() as *mut u8,(data.len() as u32).wrapping_sub(1)); } }
+                            let mut loader=FileLoader;
+                            let frame=FrameArgs{now_ms:now,..FrameArgs::default()};
+                            match c.host.call_ui(UiCall::GetApiVersion,&mut loader,frame) {
+                                Ok((v,_,_,_,_)) if v==4||v==6=>{
+                                    value=1;
+                                    match c.host.call_ui(UiCall::Init{in_game_load:in_game},&mut loader,frame) {
+                                        Ok((_,effects,requests,cin_requests,cin_draws))=>{
+                                            c.settle_cin(cin_requests);
+                                            for h in cin_draws{c.cin_draw(h);}
+                                            let actions:Vec<HostAction>=effects.into_iter().map(HostAction::Effect).collect();
+                                            runtime::client_host::HostStep{effects:client::Effects::default(),requests,actions}
+                                        }
+                                        Err(f)=>{ set_pending(1,match &f{Fault::Drop(m)|Fault::Fatal(m)=>m.as_bytes()}); c.host.unload_ui(); value=0; runtime::client_host::HostStep::default() }
+                                    }
+                                }
+                                Ok((v,_,_,_,_))=>{ c.host.unload_ui(); answer_text=format!("{v}").into_bytes(); value=-1; runtime::client_host::HostStep::default() }
+                                Err(f)=>{ set_pending(1,match &f{Fault::Drop(m)|Fault::Fatal(m)=>m.as_bytes()}); c.host.unload_ui(); runtime::client_host::HostStep::default() }
+                            }
+                        }
+                        Err(f)=>{ set_pending(2,match &f{Fault::Drop(m)|Fault::Fatal(m)=>m.as_bytes()}); runtime::client_host::HostStep::default() }
+                    }
+                }
+                None=>{ set_pending(2,b"VM_Create on UI failed"); runtime::client_host::HostStep::default() }
+            }
+        }
+        51=>{ // UI call: export, a, b fields
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            if !c.host.ui_loaded() { runtime::client_host::HostStep::default() }
+            else {
+                let call=match arg(0){
+                    0=>UiCall::GetApiVersion,
+                    1=>UiCall::Init{in_game_load:arg(1)!=0},
+                    2=>UiCall::Shutdown,
+                    3=>UiCall::KeyEvent{key:arg(1),down:arg(2)!=0},
+                    4=>UiCall::MouseEvent{dx:arg(1),dy:arg(2)},
+                    5=>UiCall::Refresh{time_ms:arg(1)},
+                    6=>UiCall::IsFullscreen,
+                    7=>UiCall::SetActiveMenu{menu:arg(1)},
+                    8=>UiCall::ConsoleCommand{real_time_ms:arg(1)},
+                    9=>UiCall::DrawConnectScreen{overlay:arg(1)!=0},
+                    _=>UiCall::HasUniqueCdKey,
+                };
+                let mut loader=FileLoader;
+                let frame=FrameArgs{now_ms:now,..FrameArgs::default()};
+                match c.host.call_ui(call,&mut loader,frame){
+                    Ok((v,effects,requests,cin_requests,cin_draws))=>{
+                        value=v;
+                        c.settle_cin(cin_requests);
+                        for h in cin_draws{c.cin_draw(h);}
+                        if c.host.cinematics.is_system(v) && arg(0)==3 { }
+                        let actions:Vec<HostAction>=effects.into_iter().map(HostAction::Effect).collect();
+                        runtime::client_host::HostStep{effects:client::Effects::default(),requests,actions}
+                    }
+                    Err(f)=>{ set_pending(1,match &f{Fault::Drop(m)|Fault::Fatal(m)=>m.as_bytes()}); runtime::client_host::HostStep::default() }
+                }
+            }
+        }
+        52=>{ // UI unload after shutdown call in shim order
+            { let data=c.host.ui_guest_data(); unsafe { idt3_c_client_ui_transcript(5,0,core::ptr::null(),0,0,data.as_ptr() as *mut u8,(data.len() as u32).wrapping_sub(1)); } }
+            c.host.unload_ui(); runtime::client_host::HostStep::default()
+        }
+        53=>{ value=c.host.ui_loaded() as i32; runtime::client_host::HostStep::default() }
+        54=>{ seed_browser_cache(c); runtime::client_host::HostStep::default() }
+        55=>{ // key state: op, key, binding fields; Rust is owner,
+              // retained keys[] mirrors for trap readers until deletion.
+            let op=argv.get(0).map(|v|v.as_slice()).unwrap_or(b"");
+            let key=argv.get(1).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(-1);
+            match op {
+                b"set"=>c.host.set_binding(key, argv.get(2).map(|v|v.as_slice()).unwrap_or(b"")),
+                b"get"=>{answer_text=c.host.binding(key).to_vec(); value=answer_text.len() as i32;}
+                b"isdown"=>value=c.host.key_is_down(key) as i32,
+                b"getkey"=>value=c.host.key_for_binding(argv.get(2).map(|v|v.as_slice()).unwrap_or(b"")),
+                b"unbindall"=>c.host.unbind_all(),
+                b"bindlist"=>{answer_text=c.host.bind_list(); value=answer_text.len() as i32;}
+                b"write"=>{answer_text=c.host.write_bindings(); value=answer_text.len() as i32;}
+                b"catcher"=>value=c.host.key_catcher(),
+                b"seed"=>{ // retained bindings transfer ownership at init:
+                           // records key 0x1f binding, separated 0x1e.
+                    for rec in text.split(|b|*b==0x1e) {
+                        let f=fields(rec);
+                        if f.len()>=2 { if let Ok(k)=core::str::from_utf8(&f[0]).unwrap_or("").parse::<i32>() { c.host.set_binding(k,&f[1]); } }
+                    }
+                    // Seeded values already sit in the retained
+                    // mirror; recording them here keeps the
+                    // answer diff from rewriting them (and
+                    // tripping the archive flag) at init.
+                    c.mirrored_bindings=c.host.core.input.bindings.clone();
+                }
+                _=>{}
+            }
+            runtime::client_host::HostStep::default()
+        }
         _=>runtime::client_host::HostStep::default(),
     };
     c.answer_value=value; c.answer_text=answer_text; c.answer(step,out);
@@ -1367,6 +2113,31 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
     if base.is_null(){ set_pending(1,format!("Bad cgame system trap: {}",argv[0]).as_bytes()); no_client(out); return 0; }
     let mut guest=GuestMem{base,mask};
     let Some(c)=client(e) else { set_pending(1,format!("Bad cgame system trap: {}",argv[0]).as_bytes()); no_client(out); return 0; };
+    if (74..=78).contains(&argv[0]) {
+        // Cgame cinematic traps answer over the Rust player.
+        let now = c.host.core.realtime_ms;
+        let value = match argv[0] {
+            74 => {
+                let name = alloc::string::String::from_utf8_lossy(&guest.string(argv[1] as u32)).into_owned();
+                let load_name = runtime::cinematics::Cinematics::normalized_name(&name);
+                let bytes = read_file(&load_name).or_else(|| read_file(&name));
+                let handle = match bytes { Some(bytes) => c.host.cinematics.play(&name, argv[6], bytes), None => -1 };
+                if handle >= 0 {
+                    c.host.cinematics.set_extents(handle, argv[2], argv[3], argv[4], argv[5]);
+                    if c.host.cinematics.is_system(handle) { c.system_cin = handle; }
+                    let requests = c.host.cinematics.run(handle, now).1;
+                    c.settle_cin(requests);
+                }
+                handle
+            }
+            75 => { let (status, requests) = c.host.cinematics.stop(argv[1]); c.settle_cin(requests); status as i32 }
+            76 => { let (status, requests) = c.host.cinematics.run(argv[1], now); c.settle_cin(requests); status as i32 }
+            77 => { c.cin_draw(argv[1]); 0 }
+            _ => { c.host.cinematics.set_extents(argv[1], argv[2], argv[3], argv[4], argv[5]); 0 }
+        };
+        c.answer(runtime::client_host::HostStep::default(), out);
+        return value;
+    }
     // Product guest calls are settle/shim retained calls, so traps
     // are external dispatch; sink path remains for crates-native
     // QvmCgame only and is not used by product binder.
@@ -1413,3 +2184,42 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
 }
 
 pub fn _unused(_: *mut c_void) {}
+
+
+/// E4.5 Mumble host values: runtime transform over
+/// snapshot origin and view angles. Returns 1 and fills
+/// out[9] position, front, top when enabled.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_mumble_values(
+    origin: *const f32,
+    angles: *const f32,
+    scale: f32,
+    enabled: i32,
+    out: *mut f32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MUMBLE_VALUES);
+    if origin.is_null() || angles.is_null() || out.is_null() || enabled == 0 {
+        return 0;
+    }
+    // SAFETY: Caller provides 3-float origin/angles and 9-float out.
+    let origin = unsafe { core::slice::from_raw_parts(origin, 3) };
+    let angles = unsafe { core::slice::from_raw_parts(angles, 3) };
+    let link = runtime::mumble::MumbleLink { enabled: true, scale };
+    let Some(values) = link.values(
+        [origin[0], origin[1], origin[2]],
+        [angles[0], angles[1], angles[2]],
+    ) else {
+        return 0;
+    };
+    let flat = [
+        values.avatar_position,
+        values.avatar_front,
+        values.avatar_top,
+    ];
+    for (i, part) in flat.iter().enumerate() {
+        for (j, v) in part.iter().enumerate() {
+            unsafe { *out.add(i * 3 + j) = *v };
+        }
+    }
+    1
+}

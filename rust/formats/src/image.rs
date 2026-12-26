@@ -5,6 +5,7 @@
 //! size, so that the caller can provide the memory. [`Picture::decode`] fills
 //! it.
 mod bmp;
+pub mod encode;
 pub mod jpeg;
 mod pcx;
 mod png;
