@@ -1,16 +1,41 @@
-//! Shared types crossing the trap boundary, mirrored from the C headers.
+//! Shared types crossing the trap boundary, generated from the C
+//! headers, plus the hand-defined constants the game logic uses.
 //!
-//! The M1 generated bindings (`game_traps.rs`) deliberately carry opaque
-//! `c_void` aliases for struct types; the guest replaces them with
-//! `repr(C)` types of the same layout. These definitions are that
-//! replacement for the game family, hand-mirrored from
-//! `engine/code/qcommon/q_shared.h` and `engine/code/game/g_public.h`
-//! with size and offset assertions pinning the layout the engine reads.
-//! Generating these from the same source as the C headers is M4 work;
-//! until then every field order here is load-bearing and the assertions
-//! below are the check.
+//! The struct layouts are the M4 generated shared types
+//! (`harness/checks/qvm-traps/generated/shared_types.rs`), harvested
+//! from `q_shared.h` / `g_public.h` with size and offset assertions
+//! proven against the real headers by `shared_types_assert.c`. They
+//! replace the hand-mirrored definitions this file used to carry.
+//!
+//! Inclusion mechanism: the same `#[path]` module include `lib.rs`
+//! already uses for the generated `game_traps.rs` bindings. There is
+//! no copied file to drift and no build script to keep in sync; cargo
+//! tracks the included file as crate source, so editing the registry
+//! and regenerating rebuilds this guest. Both build paths
+//! (`examples/push-cube/build-rust.py` and `guest/check/check.py`)
+//! build this crate in place through `tools/wasm2qvm/build_guest.py`,
+//! so the relative path resolves in the repository tree. The tradeoff
+//! is that this crate is not standalone-packagable as-is: publishing
+//! it outside the tree would need the generated file vendored, which
+//! is a packaging decision for when a guest SDK is cut, not now.
+//!
+//! What remains hand-defined here, and why: the constants below.
+//! They are configstring indices, flag values, limits, and export
+//! numbers, not struct layouts, so the shared-type generator does not
+//! own them. Generating them from the headers is separate work; until
+//! then each group names its source header. The `UserCmd` alias keeps
+//! this crate's spelling of the generated `Usercmd` (the trap binding
+//! alias name). The module-private tails of `Gentity` and `Gclient`
+//! stay hand-defined in `lib.rs`; only their published prefixes
+//! (`EntityState`, `EntityShared`, `PlayerState`) are generated.
 
-pub type Vec3 = [f32; 3];
+#[path = "../../../harness/checks/qvm-traps/generated/shared_types.rs"]
+mod generated;
+
+pub use generated::*;
+
+/// This crate's spelling of the generated `usercmd_t` type.
+pub type UserCmd = Usercmd;
 
 pub const MAX_CLIENTS: usize = 64;
 pub const MAX_GENTITIES: usize = 1024;
@@ -60,178 +85,3 @@ pub const GAME_CLIENT_THINK: i32 = 7;
 pub const GAME_RUN_FRAME: i32 = 8;
 pub const GAME_CONSOLE_COMMAND: i32 = 9;
 pub const BOTAI_START_FRAME: i32 = 10;
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Trajectory {
-    pub tr_type: i32,
-    pub tr_time: i32,
-    pub tr_duration: i32,
-    pub tr_base: Vec3,
-    pub tr_delta: Vec3,
-}
-
-/// entityState_t, 208 bytes.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct EntityState {
-    pub number: i32,
-    pub e_type: i32,
-    pub e_flags: i32,
-    pub pos: Trajectory,
-    pub apos: Trajectory,
-    pub time: i32,
-    pub time2: i32,
-    pub origin: Vec3,
-    pub origin2: Vec3,
-    pub angles: Vec3,
-    pub angles2: Vec3,
-    pub other_entity_num: i32,
-    pub other_entity_num2: i32,
-    pub ground_entity_num: i32,
-    pub constant_light: i32,
-    pub loop_sound: i32,
-    pub modelindex: i32,
-    pub modelindex2: i32,
-    pub client_num: i32,
-    pub frame: i32,
-    pub solid: i32,
-    pub event: i32,
-    pub event_parm: i32,
-    pub powerups: i32,
-    pub weapon: i32,
-    pub legs_anim: i32,
-    pub torso_anim: i32,
-    pub generic1: i32,
-}
-
-/// entityShared_t, 308 bytes. The first field is a full entityState_t
-/// kept for compatibility as a struct pad (see g_public.h); the engine
-/// reads and writes the fields after it.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct EntityShared {
-    pub unused: EntityState,
-    pub linked: i32,
-    pub linkcount: i32,
-    pub sv_flags: i32,
-    pub single_client: i32,
-    pub bmodel: i32,
-    pub mins: Vec3,
-    pub maxs: Vec3,
-    pub contents: i32,
-    pub absmin: Vec3,
-    pub absmax: Vec3,
-    pub current_origin: Vec3,
-    pub current_angles: Vec3,
-    pub owner_num: i32,
-}
-
-/// playerState_t, 468 bytes.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct PlayerState {
-    pub command_time: i32,
-    pub pm_type: i32,
-    pub bob_cycle: i32,
-    pub pm_flags: i32,
-    pub pm_time: i32,
-    pub origin: Vec3,
-    pub velocity: Vec3,
-    pub weapon_time: i32,
-    pub gravity: i32,
-    pub speed: i32,
-    pub delta_angles: [i32; 3],
-    pub ground_entity_num: i32,
-    pub legs_timer: i32,
-    pub legs_anim: i32,
-    pub torso_timer: i32,
-    pub torso_anim: i32,
-    pub movement_dir: i32,
-    pub grapple_point: Vec3,
-    pub e_flags: i32,
-    pub event_sequence: i32,
-    pub events: [i32; 2],
-    pub event_parms: [i32; 2],
-    pub external_event: i32,
-    pub external_event_parm: i32,
-    pub external_event_time: i32,
-    pub client_num: i32,
-    pub weapon: i32,
-    pub weaponstate: i32,
-    pub viewangles: Vec3,
-    pub viewheight: i32,
-    pub damage_event: i32,
-    pub damage_yaw: i32,
-    pub damage_pitch: i32,
-    pub damage_count: i32,
-    pub stats: [i32; 16],
-    pub persistant: [i32; 16],
-    pub powerups: [i32; 16],
-    pub ammo: [i32; 16],
-    pub generic1: i32,
-    pub loop_sound: i32,
-    pub jumppad_ent: i32,
-    pub ping: i32,
-    pub pmove_framecount: i32,
-    pub jumppad_frame: i32,
-    pub entity_event_sequence: i32,
-}
-
-/// usercmd_t, 24 bytes.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct UserCmd {
-    pub server_time: i32,
-    pub angles: [i32; 3],
-    pub buttons: i32,
-    pub weapon: u8,
-    pub forwardmove: i8,
-    pub rightmove: i8,
-    pub upmove: i8,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct CPlane {
-    pub normal: Vec3,
-    pub dist: f32,
-    pub plane_type: u8,
-    pub signbits: u8,
-    pub pad: [u8; 2],
-}
-
-/// trace_t, 56 bytes.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Trace {
-    pub allsolid: i32,
-    pub startsolid: i32,
-    pub fraction: f32,
-    pub endpos: Vec3,
-    pub plane: CPlane,
-    pub surface_flags: i32,
-    pub contents: i32,
-    pub entity_num: i32,
-}
-
-const _: () = {
-    assert!(core::mem::size_of::<Trajectory>() == 36);
-    assert!(core::mem::size_of::<EntityState>() == 208);
-    assert!(core::mem::size_of::<EntityShared>() == 308);
-    assert!(core::mem::size_of::<PlayerState>() == 468);
-    assert!(core::mem::size_of::<UserCmd>() == 24);
-    assert!(core::mem::size_of::<Trace>() == 56);
-    assert!(core::mem::offset_of!(EntityState, pos) == 12);
-    assert!(core::mem::offset_of!(EntityState, origin) == 92);
-    assert!(core::mem::offset_of!(EntityState, solid) == 176);
-    assert!(core::mem::offset_of!(EntityShared, linked) == 208);
-    assert!(core::mem::offset_of!(EntityShared, mins) == 228);
-    assert!(core::mem::offset_of!(EntityShared, current_origin) == 280);
-    assert!(core::mem::offset_of!(EntityShared, owner_num) == 304);
-    assert!(core::mem::offset_of!(PlayerState, origin) == 20);
-    assert!(core::mem::offset_of!(PlayerState, viewangles) == 152);
-    assert!(core::mem::offset_of!(PlayerState, stats) == 184);
-    assert!(core::mem::offset_of!(Trace, fraction) == 8);
-    assert!(core::mem::offset_of!(Trace, entity_num) == 52);
-};

@@ -18,7 +18,10 @@ one and loads in any engine that implements the trap table.
   surface a game module needs; the census and breadth fixture.
 - `pushcube-game/` -- the push-cube game module in Rust (M3 proof):
   a behavior port of the C example using the generated game trap
-  bindings, packaged beside the C cgame by
+  bindings and the generated shared types (both included by `#[path]`
+  from `harness/checks/qvm-traps/generated/`; see the ledger of what
+  stays hand-defined in `pushcube-game/src/types.rs`), packaged
+  beside the C cgame by
   `examples/push-cube/build-rust.py` and verified in-engine by
   `examples/push-cube/verify-rust.py`.
 - `neg/` -- negative-test guest: shapes that must translate correctly

@@ -8,8 +8,10 @@
 //! with the generated game syscall table) and runs beside the C
 //! cgame in the same pk3 overlay as the C example.
 //!
-//! Trap declarations come from the M1 generated bindings; shared
-//! struct layouts are in `types.rs` with size/offset assertions.
+//! Trap declarations come from the M1 generated bindings and shared
+//! struct layouts from the M4 generated shared types, both included
+//! by path; `types.rs` carries the include and the hand-defined
+//! constants.
 //! One deliberate difference from the C source: the stray fragment at
 //! pushcube_game.c:909 (the tail of a debug print that q3lcc rejects
 //! and recovers from) is not reproduced. It was meant to print the
