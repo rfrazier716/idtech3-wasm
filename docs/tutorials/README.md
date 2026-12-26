@@ -17,6 +17,13 @@ little linear algebra) and explain the rest as they go.
    built end to end on the ideas from tutorial 1, so you can see the trap
    interface in your fingers rather than just in your head.
 
+3. [Writing a game module in Rust](03-rust-game-module.md) — The same
+   trap interface from the Rust side: a `no_std` crate against generated
+   bindings and shared types, one-command pk3 builds, the entity
+   manifest map editors read, determinism rules, and the measured costs
+   ledger. C authors get the generated header package from the same
+   trap table.
+
 ## How these docs work
 
 These tutorials are plain Markdown, kept in the repo next to the code they

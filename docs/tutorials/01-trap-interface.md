@@ -384,11 +384,14 @@ same one every long-lived syscall interface converges on: never renumber, only a
 negotiate. Concretely, our design keeps the original 390 traps bit-for-bit compatible, so OpenArena,
 Enemy Territory, and retail content run untouched, the Wine strategy. New capability is offered
 through a query trap: the module asks, by name, whether an extension exists and at what version, and
-only then uses the new trap numbers, with a fallback path if the answer is no. Compatibility is
-one-directional by design. Old modules run on the new engine forever; new modules that use
-extensions degrade, rather than crash, on an old engine. That is also how the editor's game-pack
-registry should think about it: a pack declares which extension traps it requires, the engine
-declares which it provides, and the match is checked at load, not discovered mid-match.
+only then uses the new trap numbers. Compatibility is one-directional by design, and the
+direction is the engine's: old modules run on the new engine forever, because the original
+390 traps never move. New games built for this engine owe stock Quake III nothing; a module
+that uses extension traps requires this engine, and on an old engine it simply does not run.
+Graceful degradation there is not a design goal. What is worth having is a readable failure:
+the editor's game-pack registry should let a pack declare which extension traps it requires,
+the engine declares which it provides, and the match is checked at load, not discovered
+mid-match as a bad-trap drop.
 
 One more design rule worth stating, because it keeps the kernel honest: a new trap should be a
 measurement or an output, not a policy. `trap_VehicleSetControls` is a good trap.

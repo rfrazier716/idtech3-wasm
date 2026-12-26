@@ -327,7 +327,13 @@ def static_type(toks, i):
 
 
 def check_no_globals(repo: Repo):
-    files = repo.rust_files(product_only=True)
+    # Guest crates are the sanctioned exception: a QVM guest has no
+    # caller to own state and vmMain is re-entrant, so the runtime
+    # provides exactly one interior-mutable state cell per guest
+    # (guest/README.md, "State ownership and re-entrancy"). Engine
+    # crates keep the full rule.
+    files = [f for f in repo.rust_files(product_only=True)
+             if not f.startswith("guest/")]
     defs: dict[str, set[str]] = {}
     aliases: dict[str, set[str]] = {}
     consts = set()
