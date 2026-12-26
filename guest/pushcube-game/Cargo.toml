@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 qvm-runtime = { path = "../qvm-runtime" }
+qvm-movement = { path = "../qvm-movement" }
 
 [workspace]
 

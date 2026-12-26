@@ -10,6 +10,10 @@
 //!
 //! Trap declarations come from the M1 generated bindings; shared
 //! struct layouts are in `types.rs` with size/offset assertions.
+//! Player movement is not in this file: it lives in the shared
+//! `qvm-movement` crate (the bg-shaped core a cgame guest predicts
+//! with), and this module supplies the game-trap world adapter
+//! plus the cube-push slide hook, which is game policy.
 //! One deliberate difference from the C source: the stray fragment at
 //! pushcube_game.c:909 (the tail of a debug print that q3lcc rejects
 //! and recovers from) is not reproduced. It was meant to print the
@@ -34,6 +38,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::c_char;
+use qvm_movement::game_adapter::{GameTraps, GameWorld};
+use qvm_movement::vec::{add, length, ma};
+use qvm_movement::{MoveConfig, Pmove, SlideHit, World};
 use qvm_runtime::math;
 use types::*;
 
@@ -51,12 +58,10 @@ const PLAYER_MAXS_X: f32 = 15.0;
 const PLAYER_MINS_Z: f32 = -24.0;
 const PLAYER_MAXS_Z: f32 = 32.0;
 
-const MOVE_SPEED: f32 = 320.0;
-const MOVE_ACCEL: f32 = 10.0;
-const MOVE_AIR_ACCEL: f32 = 1.0;
-const MOVE_FRICTION: f32 = 6.0;
-const MOVE_GRAVITY: f32 = 800.0;
-const JUMP_VELOCITY: f32 = 270.0;
+// Movement tuning lives in qvm-movement; spawn and cube gravity
+// read the same values from there so the two cannot drift apart.
+const MOVE_SPEED: f32 = MoveConfig::PUSHCUBE.speed;
+const MOVE_GRAVITY: f32 = MoveConfig::PUSHCUBE.gravity;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -490,146 +495,6 @@ impl Game {
         Some(tr.fraction)
     }
 
-    fn ground_check(&self, client_num: usize, origin: Vec3) -> i32 {
-        let mins = [PLAYER_MINS_X, PLAYER_MINS_X, PLAYER_MINS_Z];
-        let maxs = [PLAYER_MAXS_X, PLAYER_MAXS_X, PLAYER_MAXS_Z];
-        let mut end = origin;
-        end[2] -= 1.0;
-        let tr = trace(origin, mins, maxs, end, client_num as i32, MASK_PLAYERSOLID);
-        if tr.fraction < 1.0 && tr.plane.normal[2] > 0.7 {
-            tr.entity_num
-        } else {
-            ENTITYNUM_NONE
-        }
-    }
-
-    fn slide_move(&mut self, client_num: usize, dt: f32) {
-        let mins = [PLAYER_MINS_X, PLAYER_MINS_X, PLAYER_MINS_Z];
-        let maxs = [PLAYER_MAXS_X, PLAYER_MAXS_X, PLAYER_MAXS_Z];
-        let ps = &mut self.clients[client_num].ps;
-        let mut remaining = scale(ps.velocity, dt);
-
-        for _ in 0..4 {
-            if length(remaining) < 0.001 {
-                break;
-            }
-            let origin = self.clients[client_num].ps.origin;
-            let end = add(origin, remaining);
-            let tr = trace(origin, mins, maxs, end, client_num as i32, MASK_PLAYERSOLID);
-
-            if tr.startsolid != 0 || tr.allsolid != 0 {
-                self.clients[client_num].ps.origin = end;
-                break;
-            }
-
-            self.clients[client_num].ps.origin = tr.endpos;
-            if tr.fraction >= 1.0 {
-                break;
-            }
-            remaining = scale(remaining, 1.0 - tr.fraction);
-
-            let hit = tr.entity_num;
-            if hit >= MAX_CLIENTS as i32
-                && (hit as usize) < self.num_entities
-                && self.entities[hit as usize].kind == Kind::Cube as i32
-            {
-                let push_delta = [remaining[0], remaining[1], 0.0];
-                if length(push_delta) > 0.001 {
-                    if let Some(moved) = self.try_push_cube(hit as usize, push_delta) {
-                        if moved < 1.0 {
-                            remaining = scale(remaining, moved);
-                        }
-                        continue;
-                    }
-                }
-            }
-
-            let into = dot(remaining, tr.plane.normal);
-            if into < 0.0 {
-                remaining = ma(remaining, -into, tr.plane.normal);
-            }
-            let ps = &mut self.clients[client_num].ps;
-            let into = dot(ps.velocity, tr.plane.normal);
-            if into < 0.0 {
-                ps.velocity = ma(ps.velocity, -into, tr.plane.normal);
-            }
-            if tr.plane.normal[2] > 0.7 {
-                ps.ground_entity_num = tr.entity_num;
-            }
-        }
-    }
-
-    fn move_step(&mut self, client_num: usize, cmd: &UserCmd, dt: f32) {
-        let mut on_ground =
-            self.clients[client_num].ps.ground_entity_num != ENTITYNUM_NONE;
-
-        if on_ground {
-            let ps = &mut self.clients[client_num].ps;
-            let speed =
-                math::sqrtf(ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1]);
-            if speed > 0.0 {
-                let drop = speed * MOVE_FRICTION * dt;
-                let scale = if speed - drop > 0.0 {
-                    (speed - drop) / speed
-                } else {
-                    0.0
-                };
-                ps.velocity[0] *= scale;
-                ps.velocity[1] *= scale;
-            }
-        }
-
-        let yaw = self.clients[client_num].ps.viewangles[YAW];
-        let (forward, right) = angle_vectors_yaw(yaw);
-        let mut wish_dir = [
-            forward[0] * cmd.forwardmove as f32 + right[0] * cmd.rightmove as f32,
-            forward[1] * cmd.forwardmove as f32 + right[1] * cmd.rightmove as f32,
-            0.0,
-        ];
-        let mut wish_speed = normalize(&mut wish_dir) * (MOVE_SPEED / 127.0);
-        if wish_speed > MOVE_SPEED {
-            wish_speed = MOVE_SPEED;
-        }
-
-        let accel = if on_ground { MOVE_ACCEL } else { MOVE_AIR_ACCEL };
-        let ps = &mut self.clients[client_num].ps;
-        let current_speed = dot(ps.velocity, wish_dir);
-        let add_speed = wish_speed - current_speed;
-        if add_speed > 0.0 {
-            let mut accel_speed = accel * dt * wish_speed;
-            if accel_speed > add_speed {
-                accel_speed = add_speed;
-            }
-            ps.velocity = ma(ps.velocity, accel_speed, wish_dir);
-        }
-
-        if on_ground && cmd.upmove > 10 {
-            ps.velocity[2] = JUMP_VELOCITY;
-            ps.ground_entity_num = ENTITYNUM_NONE;
-            on_ground = false;
-        } else {
-            ps.velocity[2] -= MOVE_GRAVITY * dt;
-            if ps.velocity[2] < -1000.0 {
-                ps.velocity[2] = -1000.0;
-            }
-        }
-        let _ = on_ground;
-
-        self.slide_move(client_num, dt);
-
-        if self.clients[client_num].ps.velocity[2] <= 0.0 {
-            let origin = self.clients[client_num].ps.origin;
-            let ground = self.ground_check(client_num, origin);
-            let ps = &mut self.clients[client_num].ps;
-            ps.ground_entity_num = ground;
-            if ps.ground_entity_num != ENTITYNUM_NONE && ps.velocity[2] < 0.0 {
-                ps.velocity[2] = 0.0;
-            }
-        } else {
-            self.clients[client_num].ps.ground_entity_num = ENTITYNUM_NONE;
-        }
-    }
-
     fn client_think(&mut self, client_num: i32) {
         if client_num < 0 || client_num >= self.max_clients {
             return;
@@ -650,33 +515,39 @@ impl Game {
             )
         };
 
+        // Movement runs on a copy of the playerState: the world
+        // adapter borrows the game for the cube-push hook, so it
+        // cannot also borrow the client slot. The copy is written
+        // back before any entity sync, and no trap in the move can
+        // observe the slot mid-move (nested vmMain activations see
+        // an empty state cell by design).
+        let mut ps = self.clients[idx].ps;
         if self.clients[idx].need_spawn_angles != 0 {
             let spawn_yaw = self.clients[idx].spawn_yaw;
-            let ps = &mut self.clients[idx].ps;
             ps.delta_angles[PITCH] = -cmd.angles[PITCH];
-            ps.delta_angles[YAW] = angle2short(spawn_yaw) - cmd.angles[YAW];
+            ps.delta_angles[YAW] = qvm_movement::angle2short(spawn_yaw) - cmd.angles[YAW];
             ps.delta_angles[ROLL] = -cmd.angles[ROLL];
             self.clients[idx].need_spawn_angles = 0;
-            self.clients[idx].ps.command_time = cmd.server_time;
+            ps.command_time = cmd.server_time;
         }
-        for i in 0..3 {
-            let delta = self.clients[idx].ps.delta_angles[i];
-            self.clients[idx].ps.viewangles[i] = short2angle(cmd.angles[i] + delta);
-        }
+        qvm_movement::update_view_angles(&mut ps, &cmd);
 
-        let mut msec = cmd.server_time - self.clients[idx].ps.command_time;
-        if msec < 1 {
+        let moved = {
+            let mut world = PushWorld { game: self };
+            let mut pm = Pmove {
+                ps: &mut ps,
+                cmd,
+                tracemask: MASK_PLAYERSOLID,
+                pass_entity_num: client_num,
+                config: MoveConfig::PUSHCUBE,
+                trig: qvm_movement::PolynomialTrig,
+                world: &mut world,
+            };
+            qvm_movement::pmove(&mut pm)
+        };
+        self.clients[idx].ps = ps;
+        if !moved {
             return;
-        }
-        if msec > 100 {
-            msec = 100;
-        }
-        self.clients[idx].ps.command_time = cmd.server_time;
-
-        let steps = (msec + 19) / 20;
-        let dt = (msec as f32 / 1000.0) / steps as f32;
-        for _ in 0..steps {
-            self.move_step(idx, &cmd, dt);
         }
         self.sync_player_entity(idx);
     }
@@ -783,6 +654,86 @@ qvm_runtime::vm_main!(|args: &[i32; 13]| {
     )
 });
 
+
+/// The game-side world for shared movement: game traps for
+/// trace/point-contents/snap, plus the cube-push slide hook. The
+/// hook is the one piece of movement that is game policy rather
+/// than physics: when a slide hits a cube, shove it by the
+/// remaining horizontal motion first and let the player follow by
+/// however far the cube actually moved. A predicting cgame has no
+/// such hook and clips instead; that divergence is inherent to
+/// pushing and is ledgered in qvm-movement.
+struct PushWorld<'a> {
+    game: &'a mut Game,
+}
+
+impl World for PushWorld<'_> {
+    fn trace(
+        &mut self,
+        start: Vec3,
+        mins: Vec3,
+        maxs: Vec3,
+        end: Vec3,
+        pass_entity_num: i32,
+        content_mask: i32,
+    ) -> Trace {
+        game_world().trace(start, mins, maxs, end, pass_entity_num, content_mask)
+    }
+
+    fn point_contents(&mut self, point: Vec3, pass_entity_num: i32) -> i32 {
+        game_world().point_contents(point, pass_entity_num)
+    }
+
+    fn snap_vector(&mut self, v: &mut Vec3) {
+        game_world().snap_vector(v)
+    }
+
+    fn slide_hit(&mut self, entity_num: i32, remaining: &mut Vec3) -> SlideHit {
+        let game = &mut *self.game;
+        if entity_num >= MAX_CLIENTS as i32
+            && (entity_num as usize) < game.num_entities
+            && game.entities[entity_num as usize].kind == Kind::Cube as i32
+        {
+            let push_delta = [remaining[0], remaining[1], 0.0];
+            if length(push_delta) > 0.001 {
+                if let Some(moved) = game.try_push_cube(entity_num as usize, push_delta) {
+                    if moved < 1.0 {
+                        *remaining = qvm_movement::vec::scale(*remaining, moved);
+                    }
+                    return SlideHit::Consumed;
+                }
+            }
+        }
+        SlideHit::Clip
+    }
+}
+
+/// Wire the generated game trap bindings into the movement
+/// adapter. The casts replace the bindings' opaque struct aliases
+/// with qvm-movement's repr(C) Trace, same layout.
+fn game_world() -> GameWorld {
+    GameWorld {
+        traps: GameTraps {
+            trace: unsafe {
+                core::mem::transmute::<
+                    unsafe extern "C" fn(
+                        *mut traps::Trace,
+                        *const f32,
+                        *const f32,
+                        *const f32,
+                        *const f32,
+                        i32,
+                        i32,
+                    ),
+                    qvm_movement::game_adapter::TraceFn,
+                >(traps::trap_Trace)
+            },
+            point_contents: traps::trap_PointContents,
+            snap_vector: traps::trap_SnapVector,
+        },
+    }
+}
+
 // ------------------------------------------------------------- helpers
 
 fn nul(text: &str) -> Vec<u8> {
@@ -858,55 +809,6 @@ fn trace(
         )
     };
     result
-}
-
-fn add(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-fn scale(a: Vec3, s: f32) -> Vec3 {
-    [a[0] * s, a[1] * s, a[2] * s]
-}
-
-fn ma(a: Vec3, s: f32, b: Vec3) -> Vec3 {
-    [a[0] + s * b[0], a[1] + s * b[1], a[2] + s * b[2]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn length(a: Vec3) -> f32 {
-    math::sqrtf(dot(a, a))
-}
-
-/// VectorNormalize: returns the original length.
-fn normalize(v: &mut Vec3) -> f32 {
-    let mut len = dot(*v, *v);
-    if len != 0.0 {
-        let ilength = 1.0 / math::sqrtf(len);
-        len *= ilength;
-        *v = scale(*v, ilength);
-    }
-    len
-}
-
-/// AngleVectors for pitch=roll=0, as MoveStep uses it. The C guest
-/// gets sin/cos from the bg_lib table; the runtime polynomials differ
-/// by about 2e-6, which is the open trig decision (see guest/README).
-fn angle_vectors_yaw(yaw_degrees: f32) -> (Vec3, Vec3) {
-    let angle = yaw_degrees * (core::f32::consts::TAU / 360.0);
-    let sy = math::sinf(angle);
-    let cy = math::cosf(angle);
-    ([cy, sy, 0.0], [sy, -cy, 0.0])
-}
-
-fn angle2short(x: f32) -> i32 {
-    ((x * 65536.0 / 360.0) as i32) & 65535
-}
-
-fn short2angle(x: i32) -> f32 {
-    x as f32 * (360.0 / 65536.0)
 }
 
 /// Integer formatting without core::fmt. Float formatting through
