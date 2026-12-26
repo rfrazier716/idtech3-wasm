@@ -127,6 +127,15 @@ deps = ["runtime", "server", "collision", "vfs", "bots"]
 std = true
 unsafe = true
 
+# Generated Rust guest trap bindings (M1, Rust QVM game libraries):
+# not a Cargo package yet, the M2 guest crate consumes these files.
+# unsafe because the extern declarations are the QVM trap boundary
+# itself, the guest-side mirror of the binder crossings.
+[crate.qvm-guest-bindings]
+path = "harness/checks/qvm-traps/generated"
+deps = []
+unsafe = true
+
 # Crates that must not appear in any Cargo.lock, not even through another
 # crate or with a row in DEPENDENCIES.md, which has the reasons. `*` matches
 # anything; `_` and `-` are the same.
