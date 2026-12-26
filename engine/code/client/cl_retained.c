@@ -44,10 +44,15 @@ extern botlib_export_t *botlib_export;
 void CL_InitRetained(void);
 void CL_KeyEvent_Retained(int key, qboolean down, unsigned time);
 void CL_CharEvent_Retained(int key);
+void idt3_console_key(int key);
+void idt3_console_char(int key);
 void CL_MouseEvent_Retained(int dx, int dy, int time);
 void CL_JoystickEvent_Retained(int axis, int value, int time);
 void CL_SystemInfoChanged_Retained(void);
 intptr_t CL_CgameSystemCalls_Retained(intptr_t *args);
+intptr_t CL_UISystemCalls_Retained(intptr_t *args, unsigned char *guestBase, unsigned int guestMask);
+int CL_UiCall(int export, int a, int b);
+qboolean CL_UiLoaded(void);
 qboolean CL_GameCommand_Retained(void);
 /* Command handlers defined by the Rust client shim (cl_rust.c),
  * registered here by CL_InitRetained. */
@@ -786,138 +791,7 @@ Handles history and console scrollback
 ====================
 */
 void Console_Key (int key) {
-	// ctrl-L clears screen
-	if ( key == 'l' && keys[K_CTRL].down ) {
-		Cbuf_AddText ("clear\n");
-		return;
-	}
-
-	// enter finishes the line
-	if ( key == K_ENTER || key == K_KP_ENTER ) {
-		// if not in the game explicitly prepend a slash if needed
-		if ( clc.state != CA_ACTIVE && con_autochat->integer &&
-				g_consoleField.buffer[0] &&
-				g_consoleField.buffer[0] != '\\' &&
-				g_consoleField.buffer[0] != '/' ) {
-			char	temp[MAX_EDIT_LINE-1];
-
-			Q_strncpyz( temp, g_consoleField.buffer, sizeof( temp ) );
-			Com_sprintf( g_consoleField.buffer, sizeof( g_consoleField.buffer ), "\\%s", temp );
-			g_consoleField.cursor++;
-		}
-
-		Com_Printf ( "]%s\n", g_consoleField.buffer );
-
-		// leading slash is an explicit command
-		if ( g_consoleField.buffer[0] == '\\' || g_consoleField.buffer[0] == '/' ) {
-			Cbuf_AddText( g_consoleField.buffer+1 );	// valid command
-			Cbuf_AddText ("\n");
-		} else {
-			// other text will be chat messages
-			if ( !g_consoleField.buffer[0] ) {
-				return;	// empty lines just scroll the console without adding to history
-			} else {
-				if ( con_autochat->integer ) {
-					Cbuf_AddText ("cmd say ");
-				}
-
-				Cbuf_AddText( g_consoleField.buffer );
-				Cbuf_AddText ("\n");
-			}
-		}
-
-		// copy line to history buffer
-		historyEditLines[nextHistoryLine % COMMAND_HISTORY] = g_consoleField;
-		nextHistoryLine++;
-		historyLine = nextHistoryLine;
-
-		Field_Clear( &g_consoleField );
-
-		g_consoleField.widthInChars = g_console_field_width;
-
-		CL_SaveConsoleHistory( );
-
-		if ( clc.state == CA_DISCONNECTED ) {
-			SCR_UpdateScreen ();	// force an update, because the command
-		}							// may take some time
-		return;
-	}
-
-	// command completion
-
-	if (key == K_TAB) {
-		Field_AutoComplete(&g_consoleField);
-		return;
-	}
-
-	// command history (ctrl-p ctrl-n for unix style)
-
-	if ( (key == K_MWHEELUP && keys[K_SHIFT].down) || ( key == K_UPARROW ) || ( key == K_KP_UPARROW ) ||
-		 ( ( tolower(key) == 'p' ) && keys[K_CTRL].down ) ) {
-		if ( nextHistoryLine - historyLine < COMMAND_HISTORY 
-			&& historyLine > 0 ) {
-			historyLine--;
-		}
-		g_consoleField = historyEditLines[ historyLine % COMMAND_HISTORY ];
-		return;
-	}
-
-	if ( (key == K_MWHEELDOWN && keys[K_SHIFT].down) || ( key == K_DOWNARROW ) || ( key == K_KP_DOWNARROW ) ||
-		 ( ( tolower(key) == 'n' ) && keys[K_CTRL].down ) ) {
-		historyLine++;
-		if (historyLine >= nextHistoryLine) {
-			historyLine = nextHistoryLine;
-			Field_Clear( &g_consoleField );
-			g_consoleField.widthInChars = g_console_field_width;
-			return;
-		}
-		g_consoleField = historyEditLines[ historyLine % COMMAND_HISTORY ];
-		return;
-	}
-
-	// console scrolling
-	if ( key == K_PGUP ) {
-		Con_PageUp();
-		return;
-	}
-
-	if ( key == K_PGDN) {
-		Con_PageDown();
-		return;
-	}
-
-	if ( key == K_MWHEELUP) {	//----(SA)	added some mousewheel functionality to the console
-		Con_PageUp();
-		if(keys[K_CTRL].down) {	// hold <ctrl> to accelerate scrolling
-			Con_PageUp();
-			Con_PageUp();
-		}
-		return;
-	}
-
-	if ( key == K_MWHEELDOWN) {	//----(SA)	added some mousewheel functionality to the console
-		Con_PageDown();
-		if(keys[K_CTRL].down) {	// hold <ctrl> to accelerate scrolling
-			Con_PageDown();
-			Con_PageDown();
-		}
-		return;
-	}
-
-	// ctrl-home = top of console
-	if ( key == K_HOME && keys[K_CTRL].down ) {
-		Con_Top();
-		return;
-	}
-
-	// ctrl-end = bottom of console
-	if ( key == K_END && keys[K_CTRL].down ) {
-		Con_Bottom();
-		return;
-	}
-
-	// pass to the normal editline routine
-	Field_KeyDownEvent( &g_consoleField, key );
+	idt3_console_key(key);
 }
 
 //============================================================================
@@ -931,39 +805,7 @@ In game talk message
 ================
 */
 void Message_Key( int key ) {
-
-	char	buffer[MAX_STRING_CHARS];
-
-
-	if (key == K_ESCAPE) {
-		Key_SetCatcher( Key_GetCatcher( ) & ~KEYCATCH_MESSAGE );
-		Field_Clear( &chatField );
-		return;
-	}
-
-	if ( key == K_ENTER || key == K_KP_ENTER )
-	{
-		if ( chatField.buffer[0] && clc.state == CA_ACTIVE ) {
-			if (chat_playerNum != -1 )
-
-				Com_sprintf( buffer, sizeof( buffer ), "tell %i \"%s\"\n", chat_playerNum, chatField.buffer );
-
-			else if (chat_team)
-
-				Com_sprintf( buffer, sizeof( buffer ), "say_team \"%s\"\n", chatField.buffer );
-			else
-				Com_sprintf( buffer, sizeof( buffer ), "say \"%s\"\n", chatField.buffer );
-
-
-
-			CL_AddReliableCommand(buffer, qfalse);
-		}
-		Key_SetCatcher( Key_GetCatcher( ) & ~KEYCATCH_MESSAGE );
-		Field_Clear( &chatField );
-		return;
-	}
-
-	Field_KeyDownEvent( &chatField, key );
+	idt3_console_key(key);
 }
 
 //============================================================================
@@ -1228,18 +1070,11 @@ Key_WriteBindings
 Writes lines containing "bind key value"
 ============
 */
+void idt3_key_write_bindings( fileHandle_t f );
 void Key_WriteBindings( fileHandle_t f ) {
-	int		i;
-
-	FS_Printf (f, "unbindall\n" );
-
-	for (i=0 ; i<MAX_KEYS ; i++) {
-		if (keys[i].binding && keys[i].binding[0] ) {
-			FS_Printf (f, "bind %s \"%s\"\n", Key_KeynumToString(i), keys[i].binding);
-
-		}
-
-	}
+	/* E4.4: Rust client input owns bindings; retained keys[]
+	 * mirrors until the combined deletion verdict. */
+	idt3_key_write_bindings( f );
 }
 
 
@@ -1435,8 +1270,7 @@ void CL_KeyDownEvent( int key, unsigned time )
 	// console key is hardcoded, so the user can never unbind it
 	if( key == K_CONSOLE || ( keys[K_SHIFT].down && key == K_ESCAPE ) )
 	{
-		Con_ToggleConsole_f ();
-		Key_ClearStates ();
+		Cbuf_AddText("toggleconsole\n");Cbuf_Execute();
 		return;
 	}
 
@@ -1468,17 +1302,17 @@ void CL_KeyDownEvent( int key, unsigned time )
 
 		if ( !( Key_GetCatcher( ) & KEYCATCH_UI ) ) {
 			if ( clc.state == CA_ACTIVE && !clc.demoplaying ) {
-				VM_Call( uivm, UI_SET_ACTIVE_MENU, UIMENU_INGAME );
+				CL_UiCall(UI_SET_ACTIVE_MENU, UIMENU_INGAME, 0);
 			}
 			else if ( clc.state != CA_DISCONNECTED ) {
 				CL_Disconnect_f();
 				S_StopAllSounds();
-				VM_Call( uivm, UI_SET_ACTIVE_MENU, UIMENU_MAIN );
+				CL_UiCall(UI_SET_ACTIVE_MENU, UIMENU_MAIN, 0);
 			}
 			return;
 		}
 
-		VM_Call( uivm, UI_KEY_EVENT, key, qtrue );
+		CL_UiCall(UI_KEY_EVENT, key, qtrue);
 		return;
 	}
 
@@ -1489,8 +1323,8 @@ void CL_KeyDownEvent( int key, unsigned time )
 	if ( Key_GetCatcher( ) & KEYCATCH_CONSOLE ) {
 		Console_Key( key );
 	} else if ( Key_GetCatcher( ) & KEYCATCH_UI ) {
-		if ( uivm ) {
-			VM_Call( uivm, UI_KEY_EVENT, key, qtrue );
+		if ( CL_UiLoaded() ) {
+			CL_UiCall(UI_KEY_EVENT, key, qtrue);
 		} 
 	} else if ( Key_GetCatcher( ) & KEYCATCH_CGAME ) {
 		if ( cgvm ) {
@@ -1532,8 +1366,8 @@ void CL_KeyUpEvent( int key, unsigned time )
 	//
 	CL_ParseBinding( key, qfalse, time );
 
-	if ( Key_GetCatcher( ) & KEYCATCH_UI && uivm ) {
-		VM_Call( uivm, UI_KEY_EVENT, key, qfalse );
+	if ( Key_GetCatcher( ) & KEYCATCH_UI && CL_UiLoaded() ) {
+		CL_UiCall(UI_KEY_EVENT, key, qfalse);
 	} else if ( Key_GetCatcher( ) & KEYCATCH_CGAME && cgvm ) {
 		VM_Call( cgvm, CG_KEY_EVENT, key, qfalse );
 	}
@@ -1570,19 +1404,19 @@ void CL_CharEvent_Retained( int key ) {
 	// distribute the key down event to the appropriate handler
 	if ( Key_GetCatcher( ) & KEYCATCH_CONSOLE )
 	{
-		Field_CharEvent( &g_consoleField, key );
+		idt3_console_char(key);
 	}
 	else if ( Key_GetCatcher( ) & KEYCATCH_UI )
 	{
-		VM_Call( uivm, UI_KEY_EVENT, key | K_CHAR_FLAG, qtrue );
+		CL_UiCall(UI_KEY_EVENT, key | K_CHAR_FLAG, qtrue);
 	}
 	else if ( Key_GetCatcher( ) & KEYCATCH_MESSAGE ) 
 	{
-		Field_CharEvent( &chatField, key );
+		idt3_console_char(key);
 	}
 	else if ( clc.state == CA_DISCONNECTED )
 	{
-		Field_CharEvent( &g_consoleField, key );
+		idt3_console_char(key);
 	}
 }
 
@@ -2094,7 +1928,7 @@ cvar_t *cl_anglespeedkey;
 /* retained from cl_input.c: CL_MouseEvent (UI/cgame catcher leg; gameplay sampling is Rust) */
 void CL_MouseEvent_Retained( int dx, int dy, int time ) {
 	if ( Key_GetCatcher( ) & KEYCATCH_UI ) {
-		VM_Call( uivm, UI_MOUSE_EVENT, dx, dy );
+		CL_UiCall(UI_MOUSE_EVENT, dx, dy);
 	} else if (Key_GetCatcher( ) & KEYCATCH_CGAME) {
 		VM_Call (cgvm, CG_MOUSE_EVENT, dx, dy);
 	} else {
@@ -3540,21 +3374,10 @@ void CL_FirstSnapshot( void ) {
 #ifdef USE_VOIP
 	if (!clc.voipCodecInitialized) {
 		int i;
-		int error;
-
-		clc.opusEncoder = opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, &error);
-
-		if ( error ) {
-			Com_DPrintf("VoIP: Error opus_encoder_create %d\n", error);
-			return;
-		}
-
+		/* Host-entry flip slice: libopus left the build.
+		   Rust audio::voip owns encoder/decoder state
+		   (opus-rs); retained C keeps only flags/targets. */
 		for (i = 0; i < MAX_CLIENTS; i++) {
-			clc.opusDecoder[i] = opus_decoder_create(48000, 1, &error);
-			if ( error ) {
-				Com_DPrintf("VoIP: Error opus_decoder_create(%d) %d\n", i, error);
-				return;
-			}
 			clc.voipIgnore[i] = qfalse;
 			clc.voipGain[i] = 1.0f;
 		}
@@ -3804,7 +3627,7 @@ void CL_VoipNewGeneration(void)
 	clc.voipPower = 0.0f;
 	clc.voipOutgoingSequence = 0;
 
-	opus_encoder_ctl(clc.opusEncoder, OPUS_RESET_STATE);
+	/* Rust VoipCapture resets on generation bump. */
 }
 
 /* retained from cl_main.c: CL_VoipParseTargets */
@@ -3998,10 +3821,8 @@ void CL_CaptureVoip(void)
 				sampbuffer[i] = (int16_t) ((flsamp) * audioMult);
 			}
 
-			// encode raw audio samples into Opus data...
-			bytes = opus_encode(clc.opusEncoder, sampbuffer, samples,
-									(unsigned char *) clc.voipOutgoingData,
-									sizeof (clc.voipOutgoingData));
+			/* Dead retained leg: Rust voice_frame encodes and queues clc_voipOpus. */
+			bytes = 0;
 			if ( bytes <= 0 ) {
 				Com_DPrintf("VoIP: Error encoding %d samples\n", samples);
 				bytes = 0;
@@ -4902,3 +4723,427 @@ void CL_InitRetained( void ) {
 
 	Com_Printf( "----- Client Initialization Complete -----\n" );
 }
+
+/* Retained UI service trap handler (E2 deletion): extracted
+ * from cl_ui.c CL_UISystemCalls, which left the build with
+ * the Rust-owned UI guest. Guest pointers resolve through
+ * the explicit base/mask the binder passes from the Rust
+ * guest memory, never through a C uivm. Domain, PC,
+ * cinematic, CD-key, and LAN traps answer in Rust dispatch
+ * and never reach here; argv and key-state traps do until
+ * the key-state single-owner move (E4.4). */
+#define UI_VMA(x) ((void *)(guestBase + ((unsigned int)args[x] & guestMask)))
+static void GetClientState( uiClientState_t *state ) {
+	state->connectPacketCount = clc.connectPacketCount;
+	state->connState = clc.state;
+	Q_strncpyz( state->servername, clc.servername, sizeof( state->servername ) );
+	Q_strncpyz( state->updateInfoString, cls.updateInfoString, sizeof( state->updateInfoString ) );
+	Q_strncpyz( state->messageString, clc.serverMessage, sizeof( state->messageString ) );
+	state->clientNum = cl.snap.ps.clientNum;
+}
+
+/*
+====================
+CL_GetClipboardData
+====================
+*/
+static void CL_GetClipboardData( char *buf, int buflen ) {
+	char	*cbd;
+
+	cbd = Sys_GetClipboardData();
+
+	if ( !cbd ) {
+		*buf = 0;
+		return;
+	}
+
+	Q_strncpyz( buf, cbd, buflen );
+
+	Z_Free( cbd );
+}
+
+/*
+====================
+Key_KeynumToStringBuf
+====================
+*/
+static void Key_KeynumToStringBuf( int keynum, char *buf, int buflen ) {
+	Q_strncpyz( buf, Key_KeynumToString( keynum ), buflen );
+}
+
+/*
+====================
+Key_GetBindingBuf
+====================
+*/
+static void Key_GetBindingBuf( int keynum, char *buf, int buflen ) {
+	char	*value;
+
+	value = Key_GetBinding( keynum );
+	if ( value ) {
+		Q_strncpyz( buf, value, buflen );
+	}
+	else {
+		*buf = 0;
+	}
+}
+
+static void CLUI_GetCDKey( char *buf, int buflen ) {
+#ifndef STANDALONE
+	const char *gamedir;
+	gamedir = Cvar_VariableString( "fs_game" );
+	if (UI_usesUniqueCDKey() && gamedir[0] != 0) {
+		Com_Memcpy( buf, &cl_cdkey[16], 16);
+		buf[16] = 0;
+	} else {
+		Com_Memcpy( buf, cl_cdkey, 16);
+		buf[16] = 0;
+	}
+#else
+	*buf = 0;
+#endif
+}
+
+
+/*
+====================
+CLUI_SetCDKey
+====================
+*/
+#ifndef STANDALONE
+static void CLUI_SetCDKey( char *buf ) {
+	const char *gamedir;
+	gamedir = Cvar_VariableString( "fs_game" );
+	if (UI_usesUniqueCDKey() && gamedir[0] != 0) {
+		Com_Memcpy( &cl_cdkey[16], buf, 16 );
+		cl_cdkey[32] = 0;
+		// set the flag so the fle will be written at the next opportunity
+		cvar_modifiedFlags |= CVAR_ARCHIVE;
+	} else {
+		Com_Memcpy( cl_cdkey, buf, 16 );
+		// set the flag so the fle will be written at the next opportunity
+		cvar_modifiedFlags |= CVAR_ARCHIVE;
+	}
+}
+#endif
+
+static int GetConfigString(int index, char *buf, int size)
+{
+	int		offset;
+
+	if (index < 0 || index >= MAX_CONFIGSTRINGS)
+		return qfalse;
+
+	offset = cl.gameState.stringOffsets[index];
+	if (!offset) {
+		if( size ) {
+			buf[0] = 0;
+		}
+		return qfalse;
+	}
+
+	Q_strncpyz( buf, cl.gameState.stringData+offset, size);
+ 
+	return qtrue;
+}
+
+intptr_t CL_UISystemCalls_Retained( intptr_t *args, unsigned char *guestBase, unsigned int guestMask ) {
+	switch( args[0] ) {
+	case UI_ERROR:
+		Com_Error( ERR_DROP, "%s", (const char*)UI_VMA(1) );
+		return 0;
+
+	case UI_PRINT:
+		Com_Printf( "%s", (const char*)UI_VMA(1) );
+		return 0;
+
+	case UI_MILLISECONDS:
+		return Sys_Milliseconds();
+
+	case UI_CVAR_REGISTER:
+		Cvar_Register( UI_VMA(1), UI_VMA(2), UI_VMA(3), args[4] ); 
+		return 0;
+
+	case UI_CVAR_UPDATE:
+		Cvar_Update( UI_VMA(1) );
+		return 0;
+
+	case UI_CVAR_SET:
+		Cvar_SetSafe( UI_VMA(1), UI_VMA(2) );
+		return 0;
+
+	case UI_CVAR_VARIABLEVALUE:
+		return FloatAsInt( Cvar_VariableValue( UI_VMA(1) ) );
+
+	case UI_CVAR_VARIABLESTRINGBUFFER:
+		Cvar_VariableStringBuffer( UI_VMA(1), UI_VMA(2), args[3] );
+		return 0;
+
+	case UI_CVAR_SETVALUE:
+		Cvar_SetValueSafe( UI_VMA(1), VMF(2) );
+		return 0;
+
+	case UI_CVAR_RESET:
+		Cvar_Reset( UI_VMA(1) );
+		return 0;
+
+	case UI_CVAR_CREATE:
+		Cvar_Register( NULL, UI_VMA(1), UI_VMA(2), args[3] );
+		return 0;
+
+	case UI_CVAR_INFOSTRINGBUFFER:
+		Cvar_InfoStringBuffer( args[1], UI_VMA(2), args[3] );
+		return 0;
+
+	case UI_ARGC:
+		return Cmd_Argc();
+
+	case UI_ARGV:
+		Cmd_ArgvBuffer( args[1], UI_VMA(2), args[3] );
+		return 0;
+
+	case UI_CMD_EXECUTETEXT:
+		if(args[1] == EXEC_NOW
+		&& (!strncmp(UI_VMA(2), "snd_restart", 11)
+		|| !strncmp(UI_VMA(2), "vid_restart", 11)
+		|| !strncmp(UI_VMA(2), "quit", 5)))
+		{
+			Com_Printf (S_COLOR_YELLOW "turning EXEC_NOW '%.11s' into EXEC_INSERT\n", (const char*)UI_VMA(2));
+			args[1] = EXEC_INSERT;
+		}
+		Cbuf_ExecuteText( args[1], UI_VMA(2) );
+		return 0;
+
+	case UI_FS_FOPENFILE:
+		return FS_FOpenFileByMode( UI_VMA(1), UI_VMA(2), args[3] );
+
+	case UI_FS_READ:
+		FS_Read( UI_VMA(1), args[2], args[3] );
+		return 0;
+
+	case UI_FS_WRITE:
+		FS_Write( UI_VMA(1), args[2], args[3] );
+		return 0;
+
+	case UI_FS_FCLOSEFILE:
+		FS_FCloseFile( args[1] );
+		return 0;
+
+	case UI_FS_GETFILELIST:
+		return FS_GetFileList( UI_VMA(1), UI_VMA(2), UI_VMA(3), args[4] );
+
+	case UI_FS_SEEK:
+		return FS_Seek( args[1], args[2], args[3] );
+	
+	case UI_R_REGISTERMODEL:
+		return re.RegisterModel( UI_VMA(1) );
+
+	case UI_R_REGISTERSKIN:
+		return re.RegisterSkin( UI_VMA(1) );
+
+	case UI_R_REGISTERSHADERNOMIP:
+		return re.RegisterShaderNoMip( UI_VMA(1) );
+
+	case UI_R_CLEARSCENE:
+		re.ClearScene();
+		return 0;
+
+	case UI_R_ADDREFENTITYTOSCENE:
+		re.AddRefEntityToScene( UI_VMA(1) );
+		return 0;
+
+	case UI_R_ADDPOLYTOSCENE:
+		re.AddPolyToScene( args[1], args[2], UI_VMA(3), 1 );
+		return 0;
+
+	case UI_R_ADDLIGHTTOSCENE:
+		re.AddLightToScene( UI_VMA(1), VMF(2), VMF(3), VMF(4), VMF(5) );
+		return 0;
+
+	case UI_R_RENDERSCENE:
+		re.RenderScene( UI_VMA(1) );
+		return 0;
+
+	case UI_R_SETCOLOR:
+		re.SetColor( UI_VMA(1) );
+		return 0;
+
+	case UI_R_DRAWSTRETCHPIC:
+		re.DrawStretchPic( VMF(1), VMF(2), VMF(3), VMF(4), VMF(5), VMF(6), VMF(7), VMF(8), args[9] );
+		return 0;
+
+  case UI_R_MODELBOUNDS:
+		re.ModelBounds( args[1], UI_VMA(2), UI_VMA(3) );
+		return 0;
+
+	case UI_UPDATESCREEN:
+		SCR_UpdateScreen();
+		return 0;
+
+	case UI_CM_LERPTAG:
+		re.LerpTag( UI_VMA(1), args[2], args[3], args[4], VMF(5), UI_VMA(6) );
+		return 0;
+
+	case UI_S_REGISTERSOUND:
+		return S_RegisterSound( UI_VMA(1), args[2] );
+
+	case UI_S_STARTLOCALSOUND:
+		S_StartLocalSound( args[1], args[2] );
+		return 0;
+
+	case UI_KEY_KEYNUMTOSTRINGBUF:
+		Key_KeynumToStringBuf( args[1], UI_VMA(2), args[3] );
+		return 0;
+
+	case UI_KEY_GETBINDINGBUF:
+		Key_GetBindingBuf( args[1], UI_VMA(2), args[3] );
+		return 0;
+
+	case UI_KEY_SETBINDING:
+		Key_SetBinding( args[1], UI_VMA(2) );
+		return 0;
+
+	case UI_KEY_ISDOWN:
+		return Key_IsDown( args[1] );
+
+	case UI_KEY_GETOVERSTRIKEMODE:
+		return Key_GetOverstrikeMode();
+
+	case UI_KEY_SETOVERSTRIKEMODE:
+		Key_SetOverstrikeMode( args[1] );
+		return 0;
+
+	case UI_KEY_CLEARSTATES:
+		Key_ClearStates();
+		return 0;
+
+	case UI_KEY_GETCATCHER:
+		return Key_GetCatcher();
+
+	case UI_KEY_SETCATCHER:
+		// Don't allow the ui module to close the console
+		Key_SetCatcher( args[1] | ( Key_GetCatcher( ) & KEYCATCH_CONSOLE ) );
+		return 0;
+
+	case UI_GETCLIPBOARDDATA:
+		CL_GetClipboardData( UI_VMA(1), args[2] );
+		return 0;
+
+	case UI_GETCLIENTSTATE:
+		GetClientState( UI_VMA(1) );
+		return 0;		
+
+	case UI_GETGLCONFIG:
+		CL_GetGlconfig( UI_VMA(1) );
+		return 0;
+
+	case UI_GETCONFIGSTRING:
+		return GetConfigString( args[1], UI_VMA(2), args[3] );
+
+	/* LAN traps answer from the Rust browser domain in
+	 * dispatch; cache seed/save are Rust values through the
+	 * storage leg. No LAN case reaches this handler. */
+	case UI_MEMORY_REMAINING:
+		return Hunk_MemoryRemaining();
+
+	case UI_GET_CDKEY:
+		CLUI_GetCDKey( UI_VMA(1), args[2] );
+		return 0;
+
+	case UI_SET_CDKEY:
+#ifndef STANDALONE
+		CLUI_SetCDKey( UI_VMA(1) );
+#endif
+		return 0;
+	
+	case UI_SET_PBCLSTATUS:
+		return 0;	
+
+	case UI_R_REGISTERFONT:
+		re.RegisterFont( UI_VMA(1), args[2], UI_VMA(3));
+		return 0;
+
+	case UI_MEMSET:
+		Com_Memset( UI_VMA(1), args[2], args[3] );
+		return 0;
+
+	case UI_MEMCPY:
+		Com_Memcpy( UI_VMA(1), UI_VMA(2), args[3] );
+		return 0;
+
+	case UI_STRNCPY:
+		strncpy( UI_VMA(1), UI_VMA(2), args[3] );
+		return args[1];
+
+	case UI_SIN:
+		return FloatAsInt( sin( VMF(1) ) );
+
+	case UI_COS:
+		return FloatAsInt( cos( VMF(1) ) );
+
+	case UI_ATAN2:
+		return FloatAsInt( atan2( VMF(1), VMF(2) ) );
+
+	case UI_SQRT:
+		return FloatAsInt( sqrt( VMF(1) ) );
+
+	case UI_FLOOR:
+		return FloatAsInt( floor( VMF(1) ) );
+
+	case UI_CEIL:
+		return FloatAsInt( ceil( VMF(1) ) );
+
+	case UI_PC_ADD_GLOBAL_DEFINE:
+		return botlib_export->PC_AddGlobalDefine( UI_VMA(1) );
+	case UI_PC_LOAD_SOURCE:
+		return botlib_export->PC_LoadSourceHandle( UI_VMA(1) );
+	case UI_PC_FREE_SOURCE:
+		return botlib_export->PC_FreeSourceHandle( args[1] );
+	case UI_PC_READ_TOKEN:
+		return botlib_export->PC_ReadTokenHandle( args[1], UI_VMA(2) );
+	case UI_PC_SOURCE_FILE_AND_LINE:
+		return botlib_export->PC_SourceFileAndLine( args[1], UI_VMA(2), UI_VMA(3) );
+
+	case UI_S_STOPBACKGROUNDTRACK:
+		S_StopBackgroundTrack();
+		return 0;
+	case UI_S_STARTBACKGROUNDTRACK:
+		S_StartBackgroundTrack( UI_VMA(1), UI_VMA(2));
+		return 0;
+
+	case UI_REAL_TIME:
+		return Com_RealTime( UI_VMA(1) );
+
+	case UI_CIN_PLAYCINEMATIC:
+	  Com_DPrintf("UI_CIN_PlayCinematic\n");
+	  return CIN_PlayCinematic(UI_VMA(1), args[2], args[3], args[4], args[5], args[6]);
+
+	case UI_CIN_STOPCINEMATIC:
+	  return CIN_StopCinematic(args[1]);
+
+	case UI_CIN_RUNCINEMATIC:
+	  return CIN_RunCinematic(args[1]);
+
+	case UI_CIN_DRAWCINEMATIC:
+	  CIN_DrawCinematic(args[1]);
+	  return 0;
+
+	case UI_CIN_SETEXTENTS:
+	  CIN_SetExtents(args[1], args[2], args[3], args[4], args[5]);
+	  return 0;
+
+	case UI_R_REMAP_SHADER:
+		re.RemapShader( UI_VMA(1), UI_VMA(2), UI_VMA(3) );
+		return 0;
+
+	case UI_VERIFY_CDKEY:
+		return CL_CDKeyValidate(UI_VMA(1), UI_VMA(2));
+		
+	default:
+		Com_Error( ERR_DROP, "Bad UI system trap: %ld", (long int) args[0] );
+
+	}
+
+	return 0;
+}
+#undef UI_VMA

@@ -5,11 +5,16 @@
 
 extern crate alloc;
 
+pub mod avi;
 pub mod bsp;
 mod fields;
 pub mod image;
 pub mod model;
+pub mod ogg;
+pub mod opus;
+pub mod roq;
 pub mod script;
 pub mod tokens;
+pub mod vorbis;
 pub mod wav;
 pub mod words;

@@ -17,27 +17,28 @@ set(CLIENT_SOURCES
     # services (8.1/8.3/8.4/Phase 9, documented in that file).
     ${SOURCE_DIR}/client/cl_rust.c
     ${SOURCE_DIR}/client/cl_retained.c
-    ${SOURCE_DIR}/client/cl_cin.c
-    ${SOURCE_DIR}/client/cl_console.c
     ${SOURCE_DIR}/client/cl_harness.c # idtech3-wasm: fixed scenes for harness/checks/renderer-scenes
-    ${SOURCE_DIR}/client/cl_ui.c
     ${SOURCE_DIR}/client/cl_avi.c
     ${SOURCE_DIR}/client/libmumblelink.c
     ${SOURCE_DIR}/client/snd_rust.c # idtech3-wasm: replaces snd_main, snd_dma, snd_mix, snd_mem, snd_adpcm, snd_wavelet, snd_altivec, snd_codec, snd_codec_wav, snd_openal, qal
-    ${SOURCE_DIR}/client/snd_codec_ogg.c
-    ${SOURCE_DIR}/client/snd_codec_opus.c
+    # SDL stays until host entry flips: sdl_input/sdl_snd still
+    # provide product input and audio under the Emscripten entry.
     ${SOURCE_DIR}/sdl/sdl_input.c
     ${SOURCE_DIR}/sdl/sdl_snd.c
     ${CLIENT_PLATFORM_SOURCES}
 )
 
-# Retained files whose definitions the shim wraps (LAN trap routing
-# in cl_ui.c, cinematic command/draw legs in cl_cin.c) rename *_C;
-# cl_rust.c defines the public entry points.
-set_source_files_properties(${SOURCE_DIR}/client/cl_ui.c PROPERTIES
-    COMPILE_DEFINITIONS "CL_UISystemCalls=CL_UISystemCalls_C;CL_InitUI=CL_InitUI_C")
-set_source_files_properties(${SOURCE_DIR}/client/cl_cin.c PROPERTIES
-    COMPILE_DEFINITIONS "CL_PlayCinematic_f=CL_PlayCinematic_f_C;SCR_DrawCinematic=SCR_DrawCinematic_C")
+# idtech3-wasm E2 deletion (Ryan verdict 2026-12-25): cl_cin.c,
+# cl_console.c, and cl_ui.c left the build; source stays as
+# reference. cl_rust.c defines their entry points over the
+# Rust cinematic player, ConsoleUi, and Rust-owned UI guest;
+# the retained UI service trap handler lives in cl_retained.c
+# with explicit guest base/mask.
+
+# Host-entry flip slice (Ryan verdict 2026-12-26): snd_codec_ogg.c
+# and snd_codec_opus.c left the build with libvorbis/libogg/
+# libopus/opusfile; source stays as reference. Rust formats
+# decode Ogg Vorbis and Ogg Opus (E3/E4.5 wiring).
 
 # idtech3-wasm: cbot test instrument shim, only in IDT3_CBOT=ON
 # profiling/harness builds. Distribution builds (the default) do not
@@ -45,8 +46,6 @@ set_source_files_properties(${SOURCE_DIR}/client/cl_cin.c PROPERTIES
 if(IDT3_CBOT)
     list(APPEND CLIENT_SOURCES ${SOURCE_DIR}/client/cl_cbot.c)
 endif()
-
-add_git_dependency(${SOURCE_DIR}/client/cl_console.c)
 
 # idtech3-wasm: off in normal play, so small matters more than fast
 set_source_files_properties(${SOURCE_DIR}/client/cl_harness.c PROPERTIES COMPILE_OPTIONS "-Oz")
@@ -73,7 +72,9 @@ endif()
 
 if(USE_MUMBLE)
     list(APPEND CLIENT_DEFINITIONS USE_MUMBLE)
-    list(APPEND CLIENT_LIBRARY_SOURCES ${SOURCE_DIR}/client/libmumblelink.c)
+    # libmumblelink.c is already in CLIENT_SOURCES above; the
+    # duplicate append here was removed in the host-entry flip
+    # slice (E4.5 held deletions).
 endif()
 
 list(APPEND CLIENT_BINARY_SOURCES

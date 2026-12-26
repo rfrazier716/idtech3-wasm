@@ -40,6 +40,7 @@ static qboolean				snd_tap_enabled = qfalse;
 typedef struct {
 	qboolean		active;
 	qboolean		is_wav;
+	qboolean		is_rust_codec; /* idtech3-wasm E4.5 */
 	fileHandle_t	wav_file;
 	int				wav_pos;
 	int				wav_size;
@@ -155,46 +156,29 @@ static qboolean LoadSoundIntoSlot( int handle, const char *name ) {
 			Com_Printf( S_COLOR_RED "ERROR: Incorrect/unsupported format in \"%s\"\n", probe_path );
 			continue;
 		}
-#ifdef USE_CODEC_VORBIS
-		if ( codec == IDT3_SND_CODEC_OGG ) {
-			snd_info_t	info;
-			void		*pcm = S_OGG_CodecLoad( probe_path, &info );
-			if ( pcm ) {
-				int err = idt3_rs_snd_install_pcm( snd_engine, handle,
-					(const byte *)pcm + info.dataofs, (size_t)info.size,
-					info.channels, info.width, info.rate, info.samples, now_ms );
-				Hunk_FreeTempMemory( pcm );
-				if ( err == IDT3_SND_ERR_OK ) {
-					if ( is_fallback ) {
-						Com_DPrintf( S_COLOR_YELLOW "WARNING: %s not present, using %s instead\n",
-							name, probe_path );
-					}
-					return qtrue;
+		/* idtech3-wasm E4.5: Ogg Vorbis and Opus decode in
+		 * Rust beside the C codec bodies, which stay in
+		 * the build until the deletion verdict. */
+		if ( codec == IDT3_SND_CODEC_OGG || codec == IDT3_SND_CODEC_OPUS ) {
+			void *file_buf = NULL;
+			int file_len = FS_ReadFile( probe_path, &file_buf );
+			int err = IDT3_SND_ERR_INVALID_PCM;
+			if ( file_len > 0 && file_buf ) {
+				err = idt3_rs_snd_install_encoded( snd_engine, handle, codec,
+					(const byte *)file_buf, (size_t)file_len, now_ms );
+			}
+			if ( file_buf ) {
+				FS_FreeFile( file_buf );
+			}
+			if ( err == IDT3_SND_ERR_OK ) {
+				if ( is_fallback ) {
+					Com_DPrintf( S_COLOR_YELLOW "WARNING: %s not present, using %s instead\n",
+						name, probe_path );
 				}
+				return qtrue;
 			}
 			continue;
 		}
-#endif
-#ifdef USE_CODEC_OPUS
-		if ( codec == IDT3_SND_CODEC_OPUS ) {
-			snd_info_t	info;
-			void		*pcm = S_OggOpus_CodecLoad( probe_path, &info );
-			if ( pcm ) {
-				int err = idt3_rs_snd_install_pcm( snd_engine, handle,
-					(const byte *)pcm + info.dataofs, (size_t)info.size,
-					info.channels, info.width, info.rate, info.samples, now_ms );
-				Hunk_FreeTempMemory( pcm );
-				if ( err == IDT3_SND_ERR_OK ) {
-					if ( is_fallback ) {
-						Com_DPrintf( S_COLOR_YELLOW "WARNING: %s not present, using %s instead\n",
-							name, probe_path );
-					}
-					return qtrue;
-				}
-			}
-			continue;
-		}
-#endif
 	}
 
 	Com_Printf( S_COLOR_YELLOW "WARNING: Failed to load sound %s!\n", name );
@@ -210,6 +194,8 @@ static void CloseBackgroundStream( void ) {
 		if ( bg_track.wav_file ) {
 			FS_FCloseFile( bg_track.wav_file );
 		}
+	} else if ( bg_track.is_rust_codec ) {
+		idt3_rs_snd_bg_close( snd_engine );
 	} else if ( bg_track.codec_stream ) {
 		bg_track.codec_stream->codec->close( bg_track.codec_stream );
 	}
@@ -293,36 +279,36 @@ static void OpenBackgroundStream( const char *filename ) {
 			}
 			continue;
 		}
-#ifdef USE_CODEC_VORBIS
-		if ( codec == IDT3_SND_CODEC_OGG ) {
-			snd_stream_t *s = S_OGG_CodecOpenStream( probe_path );
-			if ( s ) {
+		/* idtech3-wasm E4.5: background decode in Rust. */
+		if ( codec == IDT3_SND_CODEC_OGG || codec == IDT3_SND_CODEC_OPUS ) {
+			void *file_buf = NULL;
+			int file_len = FS_ReadFile( probe_path, &file_buf );
+			int rate = 0, width = 0, channels = 0;
+			qboolean opened = qfalse;
+			if ( file_len > 0 && file_buf ) {
+				opened = idt3_rs_snd_bg_open_encoded( snd_engine, codec,
+					(const byte *)file_buf, (size_t)file_len,
+					&rate, &width, &channels ) ? qtrue : qfalse;
+			}
+			if ( file_buf ) {
+				FS_FreeFile( file_buf );
+			}
+			if ( opened ) {
 				bg_track.active = qtrue;
 				bg_track.is_wav = qfalse;
-				bg_track.rate = s->info.rate;
-				bg_track.width = s->info.width;
-				bg_track.channels = s->info.channels;
-				bg_track.codec_stream = s;
+				bg_track.is_rust_codec = qtrue;
+				bg_track.rate = rate;
+				bg_track.width = width;
+				bg_track.channels = channels;
+				bg_track.codec_stream = NULL;
+				if ( is_fallback ) {
+					Com_DPrintf( S_COLOR_YELLOW "WARNING: %s not present, using %s instead\n",
+						filename, probe_path );
+				}
 				break;
 			}
 			continue;
 		}
-#endif
-#ifdef USE_CODEC_OPUS
-		if ( codec == IDT3_SND_CODEC_OPUS ) {
-			snd_stream_t *s = S_OggOpus_CodecOpenStream( probe_path );
-			if ( s ) {
-				bg_track.active = qtrue;
-				bg_track.is_wav = qfalse;
-				bg_track.rate = s->info.rate;
-				bg_track.width = s->info.width;
-				bg_track.channels = s->info.channels;
-				bg_track.codec_stream = s;
-				break;
-			}
-			continue;
-		}
-#endif
 	}
 
 	if ( !bg_track.active ) {
@@ -679,6 +665,8 @@ void S_UpdateBackgroundTrack( void ) {
 					bg_track.wav_pos += r;
 				}
 			}
+		} else if ( bg_track.is_rust_codec ) {
+			r = idt3_rs_snd_bg_read( snd_engine, file_bytes, raw );
 		} else if ( bg_track.codec_stream ) {
 			r = bg_track.codec_stream->codec->read( bg_track.codec_stream, file_bytes, raw );
 		}

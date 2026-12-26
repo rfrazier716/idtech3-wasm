@@ -28,7 +28,10 @@ and file names, integer status returns, output parameters, `MAX_*` arrays.
 A finding starts a review and proves nothing.
 
 There are no globals: no `static mut`, no `static` with interior mutability,
-the binder included. State belongs to a value that the caller owns.
+the binder included. State belongs to a value that the caller owns. The one
+exception is `HEAP` in `host-web/src/wasm.rs`, because `GlobalAlloc` is static
+by language design and the heap behind it cannot be handle-based; the
+guardrail allows that name, in that file, once, and counts it in every run.
 
 ## Crates
 

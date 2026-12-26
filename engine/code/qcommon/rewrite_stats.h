@@ -15,7 +15,7 @@
 #else
 #define IDT3_CBOT_SEAMS 0
 #endif
-#define REWRITE_SEAM_COUNT (170 + IDT3_RUST_PC_SEAMS + IDT3_CBOT_SEAMS)
+#define REWRITE_SEAM_COUNT (169 + IDT3_RUST_PC_SEAMS + IDT3_CBOT_SEAMS)
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -76,6 +76,10 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_snd_parse_wav_header",
 	"idt3_rs_snd_install_wav",
 	"idt3_rs_snd_install_pcm",
+	"idt3_rs_snd_install_encoded",
+	"idt3_rs_snd_bg_open_encoded",
+	"idt3_rs_snd_bg_read",
+	"idt3_rs_snd_bg_close",
 	"idt3_rs_snd_mark_missing",
 	"idt3_rs_snd_play_spatial",
 	"idt3_rs_snd_attach_loop",
@@ -175,12 +179,6 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_sv_host_game_command",
 	"idt3_rs_sv_host_shutdown_game_progs",
 	"idt3_rs_sv_host_resume",
-	"idt3_rs_sv_bot_trace",
-	"idt3_rs_sv_bot_entity_trace",
-	"idt3_rs_sv_bot_point_contents",
-	"idt3_rs_sv_bot_in_pvs",
-	"idt3_rs_sv_bot_bsp_entity_data",
-	"idt3_rs_sv_bot_model_bounds",
 	"idt3_rs_client_init",
 	"idt3_rs_client_frame",
 	"idt3_rs_client_packet",
@@ -188,6 +186,7 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_client_input_event",
 	"idt3_rs_client_request_resume",
 	"idt3_rs_client_cgame_trap",
+	"idt3_rs_mumble_values",
 #ifdef IDT3_RUST_PC
 	"idt3_rs_pc_new",
 	"idt3_rs_pc_add_global_define",

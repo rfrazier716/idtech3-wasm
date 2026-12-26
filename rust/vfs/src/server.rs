@@ -76,6 +76,15 @@ impl Mounts {
         names.collect::<Vec<_>>().join(&b' ')
     }
 
+    /// Pure checksums of packs referenced for general use,
+    /// in search order: the general leg of the proof.
+    pub fn referenced_pure_checksums(&self) -> Vec<u32> {
+        self.packs()
+            .filter(|mounted| mounted.references.contains(References::GENERAL))
+            .map(|mounted| mounted.pack.pure_checksum())
+            .collect()
+    }
+
     /// A client's answer to a pure server: the packs its cgame and ui came
     /// from, all packs it used, and a number that depends on all of these.
     pub fn proof(&self) -> Vec<u8> {

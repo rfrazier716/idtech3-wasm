@@ -478,16 +478,13 @@ unsafe extern "C" {
     fn idt3_c_sv_fs_close(file: u32);
     fn idt3_c_sv_fs_checksums(which: i32) -> *const c_char;
     fn idt3_c_sv_classify(peer: *const CPeer, text: *mut c_char, capacity: i32) -> i32;
-    fn idt3_c_bot_trap(
-        world: *mut c_void,
-        args: *const i32,
-        guest: *mut u8,
-        mask: u32,
-    ) -> *const CBotAnswer;
-    fn idt3_c_bot_setup(world: *mut c_void) -> *const CBotAnswer;
-    fn idt3_c_bot_shutdown(world: *mut c_void) -> *const CBotAnswer;
-    fn idt3_c_bot_load_map(world: *mut c_void, name: *const c_char) -> *const CBotAnswer;
-    fn idt3_c_bot_spoil_goal(handle: i32);
+    // PC parser shim (pc_rust.c): bot PC traps settle on
+    // rust/script after C botlib deletion.
+    fn PC_Rust_AddGlobalDefine(define: *mut c_char) -> i32;
+    fn PC_Rust_LoadSourceHandle(filename: *mut c_char) -> i32;
+    fn PC_Rust_FreeSourceHandle(handle: i32) -> i32;
+    fn PC_Rust_ReadTokenHandle(handle: i32, token: *mut c_void) -> i32;
+    fn PC_Rust_SourceFileAndLine(handle: i32, filename: *mut c_char, line: *mut i32) -> i32;
     // The adapter's order is (color, numPoints, points)
     // (sv_bot_rust.c:238); the scaffold import had the last
     // two swapped (M3.11 fill amendment).
@@ -531,28 +528,6 @@ unsafe extern "C" {
     safe fn cos(x: f64) -> f64;
     safe fn atan2(y: f64, x: f64) -> f64;
 }
-
-/// `idt3_bot_answer_t` in `sv_bot_rust.c`: adapter-static storage,
-/// valid until the next adapter call; the binder copies out.
-/// Layout asserted on both sides.
-#[repr(C)]
-pub struct CBotAnswer {
-    pub value: i32,
-    pub has_exit: i32,
-    pub exit_text: [u8; 2064],
-    pub command_count: i32,
-    pub commands: [CBotCommand; 64],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct CBotCommand {
-    pub client: i32,
-    pub command: [u8; 1024],
-}
-
-const _: () = assert!(core::mem::size_of::<CBotAnswer>() == 8 + 2064 + 4 + 64 * 1028);
-const _: () = assert!(core::mem::offset_of!(CBotAnswer, commands) == 2076);
 
 /// `usercmd_t` as the harness observer mutates it in place.
 /// Layout mirrors `abi::UserCmd`; asserted here.
@@ -685,23 +660,6 @@ fn with_world<R>(world: &mut dyn BotWorld, f: impl FnOnce(*mut c_void) -> R) -> 
     let out = f(token);
     drop(unsafe { Box::from_raw(token as *mut *mut (dyn BotWorld + 'static)) });
     out
-}
-
-fn world_mut<'a>(token: *mut c_void) -> &'a mut dyn BotWorld {
-    let ptr = unsafe { *(token as *const *mut (dyn BotWorld + 'static)) };
-    unsafe { &mut *ptr }
-}
-
-fn settle_bot(answer: *const CBotAnswer) -> BotTrapAnswer {
-    let answer = unsafe { &*answer };
-    BotTrapAnswer {
-        value: answer.value,
-        exit: (answer.has_exit != 0).then(|| c_string(&answer.exit_text)),
-        client_commands: answer.commands[..(answer.command_count.max(0) as usize).min(64)]
-            .iter()
-            .map(|cmd| (cmd.client.max(0) as usize, c_string(&cmd.command)))
-            .collect(),
-    }
 }
 
 /// Mixed-lib dispatch adapters (campaign M3). Both hold the
@@ -854,30 +812,49 @@ impl BinderCBackend {
 #[cfg(feature = "rust-botlib")]
 impl bots::dispatch::CBackend for BinderCBackend {
     fn trap(&mut self, args: &[i32; 16], guest: &mut [u8]) -> bots::dispatch::DispatchAnswer {
-        let mask = guest.len().saturating_sub(1) as u32;
-        let guest = guest.as_mut_ptr();
-        let answer = self.with(|token| {
-            settle_bot(unsafe { idt3_c_bot_trap(token, args.as_ptr(), guest, mask) })
-        });
-        self.convert(answer)
+        // C botlib deleted from the product build (Ryan,
+        // 2026-12-26; source retained as reference, C-only
+        // golden buildable from history). Dispatch is
+        // all-Rust; the only traps routed here are PC
+        // parser traps, settled on rust/script through the
+        // pc_rust shim. Anything else is a defect, named
+        // in the exit slot rather than answered silently.
+        let mask = guest.len().saturating_sub(1);
+        let ptr = |guest: &mut [u8], offset: i32| {
+            guest
+                .as_mut_ptr()
+                .wrapping_add((offset as usize) & mask)
+                .cast::<c_char>()
+        };
+        let value = match args[0] {
+            204 => unsafe { PC_Rust_AddGlobalDefine(ptr(guest, args[1])) },
+            578 => unsafe { PC_Rust_LoadSourceHandle(ptr(guest, args[1])) },
+            579 => unsafe { PC_Rust_FreeSourceHandle(args[1]) },
+            580 => unsafe { PC_Rust_ReadTokenHandle(args[1], ptr(guest, args[2]).cast()) },
+            581 => unsafe {
+                PC_Rust_SourceFileAndLine(args[1], ptr(guest, args[2]), ptr(guest, args[3]).cast())
+            },
+            trap => {
+                self.exit =
+                    Some(alloc::format!("bot trap {trap} routed to deleted C botlib").into_bytes());
+                0
+            }
+        };
+        bots::dispatch::DispatchAnswer {
+            value,
+            client_commands: Vec::new(),
+        }
     }
     fn setup(&mut self) -> bots::dispatch::DispatchAnswer {
-        let answer = self.with(|token| settle_bot(unsafe { idt3_c_bot_setup(token) }));
-        self.convert(answer)
+        bots::dispatch::DispatchAnswer::default()
     }
     fn shutdown(&mut self) -> bots::dispatch::DispatchAnswer {
-        let answer = self.with(|token| settle_bot(unsafe { idt3_c_bot_shutdown(token) }));
-        self.convert(answer)
+        bots::dispatch::DispatchAnswer::default()
     }
-    fn load_map(&mut self, name: &str) -> bots::dispatch::DispatchAnswer {
-        let name = alloc::ffi::CString::new(name).unwrap_or_default();
-        let answer = self
-            .with(|token| settle_bot(unsafe { idt3_c_bot_load_map(token, name.as_ptr().cast()) }));
-        self.convert(answer)
+    fn load_map(&mut self, _name: &str) -> bots::dispatch::DispatchAnswer {
+        bots::dispatch::DispatchAnswer::default()
     }
-    fn spoil_goal(&mut self, handle: i32) {
-        unsafe { idt3_c_bot_spoil_goal(handle) }
-    }
+    fn spoil_goal(&mut self, _handle: i32) {}
 }
 
 #[cfg(feature = "rust-botlib")]
@@ -934,7 +911,6 @@ fn address_peer(to: &Address) -> CPeer {
     };
     CPeer::from_parts(kind, to.bytes, i32::from(to.port), to.scope)
 }
-
 
 /// One seat's packet channel, formerly `netchan_t` in the shim
 /// (net_chan.c `Netchan_Setup/Transmit/TransmitNextFragment/
@@ -1079,7 +1055,9 @@ impl Engine for CEngine {
         let mut buffer = alloc::vec![0u8; 16384];
         let size = packet.len().min(buffer.len());
         buffer[..size].copy_from_slice(&packet[..size]);
-        let arrival = chan.receiving.arrive(&link, &mut buffer, size, &mut chan.pieces);
+        let arrival = chan
+            .receiving
+            .arrive(&link, &mut buffer, size, &mut chan.pieces);
         let result = match arrival.verdict {
             Verdict::Whole | Verdict::Assembled => {
                 let start = arrival.position.min(arrival.size);
@@ -1162,6 +1140,7 @@ impl Engine for CEngine {
             referenced: read(1),
             loaded_names: read(2),
             referenced_names: read(3),
+            loaded_pure: read(4),
         }
     }
     fn bot_trap(&mut self, world: &mut dyn BotWorld, trap: &Trap) -> BotTrapAnswer {
@@ -1181,14 +1160,7 @@ impl Engine for CEngine {
             };
         }
         #[cfg(not(feature = "rust-botlib"))]
-        {
-            let guest = world.guest_data();
-            let mask = guest.len().saturating_sub(1) as u32;
-            let guest = guest.as_mut_ptr();
-            with_world(world, |token| {
-                settle_bot(unsafe { idt3_c_bot_trap(token, args.as_ptr(), guest, mask) })
-            })
-        }
+        panic!("C botlib deleted; rust-botlib feature required")
     }
     fn set_bot_seed(&mut self, seed: i32) {
         #[cfg(feature = "rust-botlib")]
@@ -1210,9 +1182,7 @@ impl Engine for CEngine {
             return dispatch_answer(answer, host, c);
         }
         #[cfg(not(feature = "rust-botlib"))]
-        with_world(world, |token| {
-            settle_bot(unsafe { idt3_c_bot_setup(token) })
-        })
+        panic!("C botlib deleted; rust-botlib feature required")
     }
     fn bot_shutdown(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer {
         #[cfg(feature = "rust-botlib")]
@@ -1222,9 +1192,7 @@ impl Engine for CEngine {
             return dispatch_answer(answer, host, c);
         }
         #[cfg(not(feature = "rust-botlib"))]
-        with_world(world, |token| {
-            settle_bot(unsafe { idt3_c_bot_shutdown(token) })
-        })
+        panic!("C botlib deleted; rust-botlib feature required")
     }
     fn bot_load_map(&mut self, world: &mut dyn BotWorld, name: &[u8]) -> BotTrapAnswer {
         #[cfg(feature = "rust-botlib")]
@@ -1235,12 +1203,7 @@ impl Engine for CEngine {
             return dispatch_answer(answer, host, c);
         }
         #[cfg(not(feature = "rust-botlib"))]
-        {
-            let name = terminated(name);
-            with_world(world, |token| {
-                settle_bot(unsafe { idt3_c_bot_load_map(token, name.as_ptr().cast()) })
-            })
-        }
+        panic!("C botlib deleted; rust-botlib feature required")
     }
     fn harness_game_trap(&mut self, trap: &Trap, ret: i32, guest: &dyn GuestAccess) -> Option<i32> {
         let mut args = [0i32; 16];
@@ -1294,9 +1257,7 @@ impl Engine for CEngine {
             self.bot_dispatch().spoil_goal(handle, &mut c);
         }
         #[cfg(not(feature = "rust-botlib"))]
-        unsafe {
-            idt3_c_bot_spoil_goal(handle)
-        }
+        panic!("C botlib deleted; rust-botlib feature required")
     }
     fn harness_usercmd(&mut self, seat: usize, loopback: bool, cmd: &mut server::UserCmd) {
         let mut c = CUserCmd {
@@ -1513,174 +1474,6 @@ impl Engine for CEngine {
 // adapter call, boxed for the call's span; valid only during
 // that call. Trace layout is `idt3_bot_trace_t` in
 // `sv_bot_rust.c`, asserted both sides.
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct CBotTrace {
-    pub all_solid: i32,
-    pub start_solid: i32,
-    pub fraction: f32,
-    pub end_pos: [f32; 3],
-    pub plane_dist: f32,
-    pub plane_normal: [f32; 3],
-    pub plane_sign_bits: u8,
-    pub plane_type: u8,
-    pub surface_flags: i32,
-    pub entity: i32,
-}
-
-const _: () = assert!(core::mem::size_of::<CBotTrace>() == 52);
-
-impl From<BspTrace> for CBotTrace {
-    fn from(trace: BspTrace) -> Self {
-        CBotTrace {
-            all_solid: i32::from(trace.all_solid),
-            start_solid: i32::from(trace.start_solid),
-            fraction: trace.fraction,
-            end_pos: trace.end_pos,
-            plane_dist: trace.plane_dist,
-            plane_normal: trace.plane_normal,
-            plane_sign_bits: trace.plane_sign_bits,
-            plane_type: trace.plane_type,
-            surface_flags: trace.surface_flags,
-            entity: trace.entity,
-        }
-    }
-}
-
-fn read_vec3(p: *const f32) -> [f32; 3] {
-    if p.is_null() {
-        [0.0; 3]
-    } else {
-        unsafe { [*p, *p.add(1), *p.add(2)] }
-    }
-}
-
-fn write_vec3(p: *mut f32, v: [f32; 3]) {
-    unsafe {
-        core::ptr::copy_nonoverlapping(v.as_ptr(), p, 3);
-    }
-}
-
-/// # Safety
-/// `world` is the binder's boxed view for this adapter call;
-/// pointers are readable vec3s or null; `out` is writable.
-#[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_sv_bot_trace(
-    world: *mut c_void,
-    start: *const f32,
-    mins: *const f32,
-    maxs: *const f32,
-    end: *const f32,
-    passent: i32,
-    contentmask: i32,
-    out: *mut CBotTrace,
-) {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_TRACE);
-    let trace = world_mut(world).trace(
-        read_vec3(start),
-        read_vec3(mins),
-        read_vec3(maxs),
-        read_vec3(end),
-        passent,
-        contentmask,
-    );
-    unsafe { *out = CBotTrace::from(trace) };
-}
-
-/// # Safety
-/// As `idt3_rs_sv_bot_trace`.
-#[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_sv_bot_entity_trace(
-    world: *mut c_void,
-    start: *const f32,
-    mins: *const f32,
-    maxs: *const f32,
-    end: *const f32,
-    entnum: i32,
-    contentmask: i32,
-    out: *mut CBotTrace,
-) {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_ENTITY_TRACE);
-    let trace = world_mut(world).entity_trace(
-        read_vec3(start),
-        read_vec3(mins),
-        read_vec3(maxs),
-        read_vec3(end),
-        entnum,
-        contentmask,
-    );
-    unsafe { *out = CBotTrace::from(trace) };
-}
-
-/// # Safety
-/// As `idt3_rs_sv_bot_trace`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_sv_bot_point_contents(
-    world: *mut c_void,
-    point: *const f32,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_POINT_CONTENTS);
-    world_mut(world).point_contents(read_vec3(point))
-}
-
-/// # Safety
-/// As `idt3_rs_sv_bot_trace`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_sv_bot_in_pvs(
-    world: *mut c_void,
-    p1: *const f32,
-    p2: *const f32,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_IN_PVS);
-    i32::from(world_mut(world).in_pvs(read_vec3(p1), read_vec3(p2)))
-}
-
-/// # Safety
-/// `buffer` is writable for `size` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_sv_bot_bsp_entity_data(
-    world: *mut c_void,
-    buffer: *mut c_char,
-    size: i32,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_BSP_ENTITY_DATA);
-    let data = world_mut(world).bsp_entity_data();
-    let n = data.len().min(size.max(0) as usize);
-    unsafe {
-        core::ptr::copy_nonoverlapping(data.as_ptr(), buffer.cast::<u8>(), n);
-        if n < size as usize {
-            *buffer.add(n) = 0;
-        }
-    }
-    data.len() as i32
-}
-
-/// # Safety
-/// As `idt3_rs_sv_bot_trace`; outputs are writable vec3s.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_sv_bot_model_bounds(
-    world: *mut c_void,
-    modelnum: i32,
-    angles: *const f32,
-    mins: *mut f32,
-    maxs: *mut f32,
-    origin: *mut f32,
-) {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SV_BOT_MODEL_BOUNDS);
-    let (lo, hi, org) = world_mut(world).model_bounds(modelnum, read_vec3(angles));
-    write_vec3(mins, lo);
-    write_vec3(maxs, hi);
-    write_vec3(origin, org);
-}
-
-// ---------------------------------------------------------------------
-// Host entries (C to Rust). Each takes the console Engine, fills
-// `out`, and returns `out.step`. The shim loops on requests and
-// raises after return; console lines print shim-side in order
-// before the request is performed, as C printed them inline.
 
 fn trig(x: f64) -> (f64, f64) {
     (sin(x), cos(x))

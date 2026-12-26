@@ -79,8 +79,10 @@ jobs:
       - name: Install pinned Rust (binder/rust-toolchain.toml)
         working-directory: binder
         run: rustup toolchain install
-      - name: Build engine to Wasm
+      - name: Build product (raw host, default entry)
         run: ./tools/build.sh
+      - name: Build harness/reference (Emscripten)
+        run: ./tools/build-harness.sh
       - name: Build the all-C reference, once C has been retired
         run: |
           if python3 tools/check-rust-guardrails.py needs-reference; then
@@ -102,18 +104,18 @@ jobs:
           .venv/bin/pip install -q playwright pillow
           .venv/bin/playwright install --with-deps firefox
           sudo apt-get install -y -q xvfb libgl1-mesa-dri
-          .venv/bin/python harness/smoke.py
-          .venv/bin/python harness/smoke.py --map aggressor --wait-frames 1200
-          .venv/bin/python harness/smoke.py --timedemo --wait-frames 600
-          .venv/bin/python harness/smoke.py --seeded-playback --seed 1337 --samples 10
+          .venv/bin/python harness/smoke.py --dist dist-harness
+          .venv/bin/python harness/smoke.py --dist dist-harness --map aggressor --wait-frames 1200
+          .venv/bin/python harness/smoke.py --dist dist-harness --timedemo --wait-frames 600
+          .venv/bin/python harness/smoke.py --dist dist-harness --seeded-playback --seed 1337 --samples 10
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:
           name: dist
           retention-days: 7
           path: |
-            dist/ioquake3.html
-            dist/ioquake3.js
-            dist/ioquake3.wasm
-            dist/ioquake3-config.json
+            dist/index.html
+            dist/raw.html
+            dist/host.js
+            dist/host_web.wasm
           if-no-files-found: error

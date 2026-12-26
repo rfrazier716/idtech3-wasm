@@ -14,6 +14,8 @@ use audio::{
     AudioError, BankError, CodecKind, MixReport, MixSettings, Mixer, MixerConfig, OutputSpec,
     Reservation, SampleFormat, SoundId, SpatialVec, StartStatus, TapKind, build_probe_plan,
 };
+use formats::opus::decode_opus_file;
+use formats::vorbis::VorbisDecoder;
 use formats::wav::parse_wav;
 
 /// Opaque sound mixer handle owned by `snd_rust.c`.
@@ -21,6 +23,14 @@ pub struct AudioEngine {
     mixer: Mixer,
     avi_pcm: Vec<u8>,
     tap_buf: Vec<CTapEntry>,
+    /// E4.5 background track decoded by Rust codecs beside
+    /// the C codec bodies: interleaved i16 PCM, read cursor
+    /// in samples. Whole-file decode; streaming packet
+    /// window is a later optimization, stated in progress.
+    bg_pcm: Vec<i16>,
+    bg_pos: usize,
+    bg_channels: i32,
+    bg_rate: i32,
 }
 
 /// `idt3_snd_spec_t`
@@ -225,6 +235,10 @@ pub extern "C" fn idt3_rs_snd_new(spec: *const CSoundSpec) -> *mut AudioEngine {
         mixer: Mixer::new(output, MixerConfig::default()),
         avi_pcm: Vec::new(),
         tap_buf: Vec::with_capacity(256),
+        bg_pcm: Vec::new(),
+        bg_pos: 0,
+        bg_channels: 0,
+        bg_rate: 0,
     };
     Box::into_raw(Box::new(engine))
 }
@@ -465,6 +479,164 @@ pub extern "C" fn idt3_rs_snd_install_pcm(
         Ok(_) => ERR_OK,
         Err(e) => map_error(e),
     }
+}
+
+
+/// Decode a whole encoded sound with the Rust codecs
+/// (E4.5): Vorbis ours, Opus file over opus-rs. Returns
+/// channels, rate, interleaved i16 PCM.
+fn decode_encoded(codec: i32, bytes: &[u8]) -> Option<(i32, i32, Vec<i16>)> {
+    match codec {
+        CODEC_OGG => {
+            let mut decoder = VorbisDecoder::new(bytes).ok()?;
+            let info = decoder.info();
+            let mut pcm = Vec::new();
+            loop {
+                let chunk = decoder.read(16384).ok()?;
+                if chunk.is_empty() {
+                    break;
+                }
+                pcm.extend_from_slice(&chunk);
+            }
+            Some((info.channels as i32, info.sample_rate as i32, pcm))
+        }
+        CODEC_OPUS => {
+            let (info, pcm) = decode_opus_file(bytes).ok()?;
+            Some((info.channels as i32, info.sample_rate as i32, pcm))
+        }
+        _ => None,
+    }
+}
+
+fn pcm_bytes(pcm: &[i16]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(pcm.len() * 2);
+    for sample in pcm {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    bytes
+}
+
+/// E4.5: install an Ogg Vorbis or Opus file into the bank,
+/// decoded in Rust. Replaces the C S_OGG_CodecLoad and
+/// S_OggOpus_CodecLoad legs in LoadSoundIntoSlot; the C
+/// codec bodies stay in the build until Ryan deletion
+/// verdict.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_snd_install_encoded(
+    eng: *mut AudioEngine,
+    handle: i32,
+    codec: i32,
+    data: *const u8,
+    len: usize,
+    now_ms: i32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_INSTALL_ENCODED);
+    if eng.is_null() || data.is_null() || handle < 0 {
+        return ERR_NULL_ARG;
+    }
+    // SAFETY: Caller provides a readable buffer of `len` bytes and valid engine.
+    let bytes = unsafe { slice::from_raw_parts(data, len) };
+    let Some((channels, rate, pcm)) = decode_encoded(codec, bytes) else {
+        return ERR_INVALID_PCM;
+    };
+    let frames = if channels > 0 { pcm.len() / channels as usize } else { 0 };
+    let raw = pcm_bytes(&pcm);
+    // SAFETY: Valid engine pointer for this call.
+    let engine = unsafe { &mut *eng };
+    match engine.mixer.install_pcm_bytes(
+        SoundId(handle as usize),
+        &raw,
+        channels as u16,
+        2,
+        rate as u32,
+        frames,
+        now_ms,
+    ) {
+        Ok(_) => ERR_OK,
+        Err(e) => map_error(e),
+    }
+}
+
+/// E4.5: open the background track from encoded bytes,
+/// decoded in Rust. Info outs mirror snd_stream_t info
+/// (rate, width 2, channels). Returns 1 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_snd_bg_open_encoded(
+    eng: *mut AudioEngine,
+    codec: i32,
+    data: *const u8,
+    len: usize,
+    rate_out: *mut i32,
+    width_out: *mut i32,
+    channels_out: *mut i32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_BG_OPEN_ENCODED);
+    if eng.is_null() || data.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller provides a readable buffer of `len` bytes and valid engine.
+    let bytes = unsafe { slice::from_raw_parts(data, len) };
+    let Some((channels, rate, pcm)) = decode_encoded(codec, bytes) else {
+        return 0;
+    };
+    if pcm.is_empty() || channels <= 0 || rate <= 0 {
+        return 0;
+    }
+    // SAFETY: Valid engine and output pointers for this call.
+    let engine = unsafe { &mut *eng };
+    engine.bg_pcm = pcm;
+    engine.bg_pos = 0;
+    engine.bg_channels = channels;
+    engine.bg_rate = rate;
+    unsafe {
+        if !rate_out.is_null() { *rate_out = rate; }
+        if !width_out.is_null() { *width_out = 2; }
+        if !channels_out.is_null() { *channels_out = channels; }
+    }
+    1
+}
+
+/// E4.5: read background PCM bytes, codec read shape:
+/// up to max_bytes, whole frames only, 0 at end.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_snd_bg_read(
+    eng: *mut AudioEngine,
+    max_bytes: i32,
+    out: *mut u8,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_BG_READ);
+    if eng.is_null() || out.is_null() || max_bytes <= 0 {
+        return 0;
+    }
+    // SAFETY: Valid engine; caller buffer holds max_bytes.
+    let engine = unsafe { &mut *eng };
+    let frame_samples = engine.bg_channels.max(1) as usize;
+    let avail_frames = engine.bg_pcm.len().saturating_sub(engine.bg_pos) / frame_samples;
+    let want_frames = (max_bytes as usize) / (2 * frame_samples);
+    let frames = avail_frames.min(want_frames);
+    if frames == 0 {
+        return 0;
+    }
+    let samples = &engine.bg_pcm[engine.bg_pos..engine.bg_pos + frames * frame_samples];
+    let raw = pcm_bytes(samples);
+    unsafe { core::ptr::copy_nonoverlapping(raw.as_ptr(), out, raw.len()) };
+    engine.bg_pos += frames * frame_samples;
+    raw.len() as i32
+}
+
+/// E4.5: close the Rust background track.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_snd_bg_close(eng: *mut AudioEngine) {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_BG_CLOSE);
+    if eng.is_null() {
+        return;
+    }
+    // SAFETY: Valid engine pointer for this call.
+    let engine = unsafe { &mut *eng };
+    engine.bg_pcm.clear();
+    engine.bg_pos = 0;
+    engine.bg_channels = 0;
+    engine.bg_rate = 0;
 }
 
 #[unsafe(no_mangle)]

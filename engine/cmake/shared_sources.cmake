@@ -70,33 +70,8 @@ set(SERVER_SOURCES
 # idtech3-wasm: off in normal play, so small matters more than fast
 set_source_files_properties(${SOURCE_DIR}/server/sv_harness.c ${SOURCE_DIR}/server/sv_net_harness.c PROPERTIES COMPILE_OPTIONS "-Oz")
 
-set(BOTLIB_SOURCES
-    ${SOURCE_DIR}/botlib/be_aas_bspq3.c
-    ${SOURCE_DIR}/botlib/be_aas_cluster.c
-    ${SOURCE_DIR}/botlib/be_aas_debug.c
-    ${SOURCE_DIR}/botlib/be_aas_entity.c
-    ${SOURCE_DIR}/botlib/be_aas_file.c
-    ${SOURCE_DIR}/botlib/be_aas_main.c
-    ${SOURCE_DIR}/botlib/be_aas_move.c
-    ${SOURCE_DIR}/botlib/be_aas_optimize.c
-    ${SOURCE_DIR}/botlib/be_aas_reach.c
-    ${SOURCE_DIR}/botlib/be_aas_route.c
-    ${SOURCE_DIR}/botlib/be_aas_routealt.c
-    ${SOURCE_DIR}/botlib/be_aas_sample.c
-    ${SOURCE_DIR}/botlib/be_ai_char.c
-    ${SOURCE_DIR}/botlib/be_ai_chat.c
-    ${SOURCE_DIR}/botlib/be_ai_gen.c
-    ${SOURCE_DIR}/botlib/be_ai_goal.c
-    ${SOURCE_DIR}/botlib/be_ai_move.c
-    ${SOURCE_DIR}/botlib/be_ai_weap.c
-    ${SOURCE_DIR}/botlib/be_ai_weight.c
-    ${SOURCE_DIR}/botlib/be_ea.c
-    ${SOURCE_DIR}/botlib/be_interface.c
-    ${SOURCE_DIR}/botlib/l_crc.c
-    ${SOURCE_DIR}/botlib/l_libvar.c
-    ${SOURCE_DIR}/botlib/l_log.c
-    ${SOURCE_DIR}/botlib/l_memory.c
-    ${SOURCE_DIR}/botlib/l_precomp.c
-    ${SOURCE_DIR}/botlib/l_script.c
-    ${SOURCE_DIR}/botlib/l_struct.c
-)
+# idtech3-wasm: C botlib deleted from the product build
+# 2026-12-26 (Ryan verdict). Source retained in
+# engine/code/botlib as reference; C-only golden
+# buildable from history. Rust botlib serves every seat.
+set(BOTLIB_SOURCES)

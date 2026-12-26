@@ -15,6 +15,7 @@ pub mod render;
 pub mod spatial;
 pub mod stream;
 pub mod voices;
+pub mod voip;
 
 use alloc::vec;
 use alloc::vec::Vec;

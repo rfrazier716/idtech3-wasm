@@ -9,7 +9,12 @@
 use super::{ClientCore, Effect, Effects, SessionState, Step, UserCmd};
 use alloc::{format, string::String, vec::Vec};
 
-pub const MAX_KEYS: usize = 356;
+/// Engine key count from `engine/code/client/keycodes.h`: the
+/// gamepad block runs `K_PAD0_A` 340 through the triggers
+/// `K_PAD0_LEFTTRIGGER` 363 and `K_PAD0_RIGHTTRIGGER` 364, then
+/// misc/paddle/touchpad keys to `K_CONSOLE` 371, and `MAX_KEYS`
+/// is the next enumerator, 372. Keys are `0..MAX_KEYS`.
+pub const MAX_KEYS: usize = 372;
 const CMD_BACKUP: usize = 64;
 const PACKET_BACKUP: usize = 32;
 const MAX_PACKET_USERCMDS: i32 = 32;
@@ -378,6 +383,21 @@ impl ClientCore {
         for b in &mut self.input.bindings {
             b.clear();
         }
+    }
+    /// Single-owner key state (E4.4): retained C `keys[]` is a
+    /// mirror named for deletion; these accessors are the truth
+    /// bind commands, UI traps, and gameplay all read.
+    pub fn key_is_down(&self, key: i32) -> bool {
+        (0..MAX_KEYS as i32).contains(&key) && self.input.keys_down[key as usize]
+    }
+    pub fn binding_entries(&self) -> Vec<(i32, Vec<u8>)> {
+        self.input
+            .bindings
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.is_empty())
+            .map(|(k, b)| (k as i32, b.clone()))
+            .collect()
     }
 
     /// CL_ParseBinding (cl_keys.c:1192): `+` commands drive input
@@ -1294,5 +1314,37 @@ mod tests {
         let cmd = core.make_usercmd(250).unwrap();
         assert_eq!(cmd.buttons & BUTTON_TALK, BUTTON_TALK);
         assert_eq!(cmd.buttons & BUTTON_ANY, 0);
+    }
+
+    #[test]
+    fn pad_and_console_keys_bind_and_fire() {
+        // keycodes.h tail: 355 last stick-direction key kept under
+        // the old 356 bound, 363/364 pad triggers, 371 K_CONSOLE.
+        // 372 is MAX_KEYS itself and stays rejected.
+        let mut core = active_core();
+        for key in [355, 363, 364, 371] {
+            core.set_binding(key, b"+attack");
+            assert_eq!(core.binding(key), b"+attack", "key {key}");
+        }
+        core.set_binding(372, b"+attack");
+        assert_eq!(core.binding(372), b"");
+
+        core.key_event(363, true, 100);
+        assert!(core.input.keys_down[363]);
+        assert_eq!(core.input.any_key_down, 1);
+        core.key_event(363, false, 116);
+        assert!(!core.input.keys_down[363]);
+        assert_eq!(core.input.any_key_down, 0);
+
+        core.key_event(364, true, 132);
+        assert!(core.input.keys_down[364]);
+        core.clear_key_states(148);
+        assert!(!core.input.keys_down[364]);
+        assert_eq!(core.input.any_key_down, 0);
+
+        let before = core.input.clone();
+        let e = core.key_event(372, true, 164);
+        assert!(e.effects.is_empty());
+        assert_eq!(core.input, before);
     }
 }

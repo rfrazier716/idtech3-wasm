@@ -21,9 +21,13 @@ abi = { package = "idt3-abi", path = "../abi" }
 cbot = { package = "idt3-cbot", path = "../cbot", optional = true }
 collision = { package = "idt3-collision", path = "../collision" }
 qvm = { package = "idt3-qvm", path = "../qvm" }
+script = { package = "idt3-script", path = "../script" }
 formats = { package = "idt3-formats", path = "../formats" }
 netcode = { package = "idt3-netcode", path = "../netcode" }
 server = { package = "idt3-server", path = "../server" }
 vfs = { package = "idt3-vfs", path = "../vfs" }
 
 client = { package = "idt3-client", path = "../client" }
+audio = { package = "idt3-audio", path = "../audio" }
+render = { package = "idt3-render", path = "../render" }
+bots = { package = "idt3-bots", path = "../bots" }

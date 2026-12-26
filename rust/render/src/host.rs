@@ -89,6 +89,144 @@ pub fn floor_f64(x: f64) -> f64 {
     }
 }
 
+/// Host math for `no_std` hosts: the renderer calls these through
+/// [`Host`] where the product host answers with C libm. Accuracy is
+/// part of the contract, not an implementation detail: texture mip
+/// generation (`shrink::Halver`) raises pixels to the 2.2 power and
+/// back through `1.0 / 2.2` at every level, and the gamma tables
+/// raise through `1.0 / gamma`. An approximation that treats a
+/// fractional exponent as a square root darkens every mip level
+/// again, which is how the raw page rendered systematically darker
+/// than the product while geometry stayed correct. These series
+/// implementations match libm closely enough that the halver
+/// roundtrip is the identity within a byte.
+pub fn sin_f64(x: f64) -> f64 {
+    let tau = core::f64::consts::TAU;
+    let mut t = x - floor_f64((x + core::f64::consts::PI) / tau) * tau;
+    if t > core::f64::consts::FRAC_PI_2 {
+        t = core::f64::consts::PI - t;
+    } else if t < -core::f64::consts::FRAC_PI_2 {
+        t = -core::f64::consts::PI - t;
+    }
+    let t2 = t * t;
+    t * (1.0 - t2 / 6.0 * (1.0 - t2 / 20.0 * (1.0 - t2 / 42.0 * (1.0 - t2 / 72.0))))
+}
+
+pub fn cos_f64(x: f64) -> f64 {
+    sin_f64(x + core::f64::consts::FRAC_PI_2)
+}
+
+/// atan2 through acos of the normalized x, sign from y:
+/// the trap-facts atan2 the server host takes as a
+/// function pointer, accurate beside sin/cos above.
+pub fn atan2_f64(y: f64, x: f64) -> f64 {
+    if x == 0.0 && y == 0.0 {
+        return 0.0;
+    }
+    let r = sqrt_f64(x * x + y * y);
+    let a = acos_f64((x / r).clamp(-1.0, 1.0));
+    if y < 0.0 { -a } else { a }
+}
+
+pub fn tan_f64(x: f64) -> f64 {
+    sin_f64(x) / cos_f64(x)
+}
+
+pub fn acos_f64(x: f64) -> f64 {
+    let clamped = x.clamp(-1.0, 1.0);
+    // Abramowitz & Stegun approximation.
+    let neg = clamped < 0.0;
+    let a = clamped.abs();
+    let mut r = -0.0187293;
+    r = r * a + 0.0742610;
+    r = r * a - 0.2121144;
+    r = r * a + core::f64::consts::FRAC_PI_2;
+    r *= sqrt_f64(1.0 - a);
+    if neg { core::f64::consts::PI - r } else { r }
+}
+
+pub fn sqrt_f64(x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let mut g = x;
+    for _ in 0..24 {
+        g = 0.5 * (g + x / g);
+    }
+    g
+}
+
+pub fn pow_f64(base: f64, exp: f64) -> f64 {
+    if base <= 0.0 {
+        return if exp == 0.0 { 1.0 } else { 0.0 };
+    }
+    if (exp - 1.0).abs() < 1e-12 {
+        return base;
+    }
+    if (exp - 0.5).abs() < 1e-12 {
+        return sqrt_f64(base);
+    }
+    // exp(exp * ln(base)) via range-reduced ln and Taylor exp.
+    let mut y = base;
+    let mut k = 0i32;
+    while y >= 2.0 {
+        y *= 0.5;
+        k += 1;
+    }
+    while y < 0.5 {
+        y *= 2.0;
+        k -= 1;
+    }
+    let u = (y - 1.0) / (y + 1.0);
+    let u2 = u * u;
+    let mut sum = 0.0;
+    let mut term = u;
+    for n in 0..16 {
+        sum += term / (2 * n + 1) as f64;
+        term *= u2;
+    }
+    let ln = 2.0 * sum + f64::from(k) * core::f64::consts::LN_2;
+    let p = exp * ln;
+    let kf = floor_f64(p / core::f64::consts::LN_2 + 0.5);
+    let r = p - kf * core::f64::consts::LN_2;
+    let mut e = 1.0;
+    let mut t = 1.0;
+    for n in 1..20 {
+        t *= r / f64::from(n);
+        e += t;
+    }
+    let ki = kf as i32;
+    if ki >= 0 {
+        e * f64::from(1u64.checked_shl(ki as u32).unwrap_or(1) as u32)
+    } else {
+        e / f64::from(1u64.checked_shl((-ki) as u32).unwrap_or(1) as u32)
+    }
+}
+
+pub fn powf_f32(base: f32, exp: f32) -> f32 {
+    pow_f64(f64::from(base), f64::from(exp)) as f32
+}
+
+pub fn log2_f64(x: f64) -> f64 {
+    if x <= 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    let mut y = x;
+    let mut k = 0i32;
+    while y >= 2.0 {
+        y *= 0.5;
+        k += 1;
+    }
+    while y < 1.0 {
+        y *= 2.0;
+        k -= 1;
+    }
+    let z = (y - 1.0) / (y + 1.0);
+    let z2 = z * z;
+    let ln_y = 2.0 * z * (1.0 + z2 / 3.0 + z2 * z2 / 5.0 + z2 * z2 * z2 / 7.0);
+    f64::from(k) + ln_y * core::f64::consts::LOG2_E
+}
+
 #[cfg(test)]
 #[derive(Default)]
 pub struct MemoryHost {
@@ -200,118 +338,91 @@ impl Host for MemoryHost {
     }
 
     fn sin(&self, x: f64) -> f64 {
-        // Simple range-reduced Taylor series for unit tests (no std in no_std lib).
-        let tau = core::f64::consts::TAU;
-        let mut t = x - floor_f64((x + core::f64::consts::PI) / tau) * tau;
-        if t > core::f64::consts::FRAC_PI_2 {
-            t = core::f64::consts::PI - t;
-        } else if t < -core::f64::consts::FRAC_PI_2 {
-            t = -core::f64::consts::PI - t;
-        }
-        let t2 = t * t;
-        t * (1.0 - t2 / 6.0 * (1.0 - t2 / 20.0 * (1.0 - t2 / 42.0 * (1.0 - t2 / 72.0))))
+        sin_f64(x)
     }
 
     fn cos(&self, x: f64) -> f64 {
-        self.sin(x + core::f64::consts::FRAC_PI_2)
+        cos_f64(x)
     }
 
     fn tan(&self, x: f64) -> f64 {
-        self.sin(x) / self.cos(x)
+        tan_f64(x)
     }
 
     fn acos(&self, x: f64) -> f64 {
-        let clamped = x.clamp(-1.0, 1.0);
-        // Abramowitz & Stegun approximation adequate for unit tests.
-        let neg = clamped < 0.0;
-        let a = clamped.abs();
-        let mut r = -0.0187293;
-        r = r * a + 0.0742610;
-        r = r * a - 0.2121144;
-        r = r * a + core::f64::consts::FRAC_PI_2;
-        r *= self.sqrt(1.0 - a);
-        if neg { core::f64::consts::PI - r } else { r }
+        acos_f64(x)
     }
 
     fn sqrt(&self, x: f64) -> f64 {
-        if x <= 0.0 {
-            return 0.0;
-        }
-        let mut g = x;
-        for _ in 0..24 {
-            g = 0.5 * (g + x / g);
-        }
-        g
+        sqrt_f64(x)
     }
 
     fn pow(&self, base: f64, exp: f64) -> f64 {
-        if base <= 0.0 {
-            return if exp == 0.0 { 1.0 } else { 0.0 };
-        }
-        if (exp - 1.0).abs() < 1e-12 {
-            return base;
-        }
-        if (exp - 0.5).abs() < 1e-12 {
-            return self.sqrt(base);
-        }
-        // exp(exp * ln(base)) via Newton-reduced ln and Taylor exp.
-        let mut y = base;
-        let mut k = 0i32;
-        while y >= 2.0 {
-            y *= 0.5;
-            k += 1;
-        }
-        while y < 0.5 {
-            y *= 2.0;
-            k -= 1;
-        }
-        let u = (y - 1.0) / (y + 1.0);
-        let u2 = u * u;
-        let mut sum = 0.0;
-        let mut term = u;
-        for n in 0..16 {
-            sum += term / (2 * n + 1) as f64;
-            term *= u2;
-        }
-        let ln = 2.0 * sum + f64::from(k) * core::f64::consts::LN_2;
-        let p = exp * ln;
-        let kf = floor_f64(p / core::f64::consts::LN_2 + 0.5);
-        let r = p - kf * core::f64::consts::LN_2;
-        let mut e = 1.0;
-        let mut t = 1.0;
-        for n in 1..20 {
-            t *= r / f64::from(n);
-            e += t;
-        }
-        let ki = kf as i32;
-        if ki >= 0 {
-            e * f64::from(1u64.checked_shl(ki as u32).unwrap_or(1) as u32)
-        } else {
-            e / f64::from(1u64.checked_shl((-ki) as u32).unwrap_or(1) as u32)
-        }
+        pow_f64(base, exp)
     }
 
     fn powf(&self, base: f32, exp: f32) -> f32 {
-        self.pow(f64::from(base), f64::from(exp)) as f32
+        powf_f32(base, exp)
     }
 
     fn log2(&self, x: f64) -> f64 {
-        if x <= 0.0 {
-            return f64::NEG_INFINITY;
+        log2_f64(x)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(actual: f64, expected: f64, tol: f64) {
+        assert!(
+            (actual - expected).abs() <= tol,
+            "expected {expected} +- {tol}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn pow_matches_libm_on_fractional_exponents() {
+        // The mip halver raises through 2.2 and back through
+        // 1.0 / 2.2 at every level. Treating the fractional part
+        // as a square root gives 0.5^2.5 = 0.1768 and
+        // sqrt(0.25) = 0.5 here, and darkens each mip level
+        // again; these values pin the faithful answers.
+        close(pow_f64(0.5, 2.2), 0.217_637_640_824_031_02, 1e-9);
+        close(pow_f64(0.25, 1.0 / 2.2), 0.532_520_544_719_981_3, 1e-9);
+        close(pow_f64(2.0, 0.5), core::f64::consts::SQRT_2, 1e-12);
+        close(pow_f64(0.75, 1.0), 0.75, 1e-12);
+        close(pow_f64(0.0, 2.2), 0.0, 0.0);
+        close(pow_f64(0.0, 0.0), 1.0, 0.0);
+    }
+
+    #[test]
+    fn halver_roundtrip_is_identity_within_a_byte() {
+        for byte in 0..=255u32 {
+            let c = f64::from(byte) / 255.0;
+            let back = pow_f64(pow_f64(c, 2.2), 1.0 / 2.2) * 255.0;
+            assert!(
+                (back - f64::from(byte)).abs() < 1.0,
+                "byte {byte} roundtrips to {back}"
+            );
         }
-        let mut y = x;
-        let mut k = 0i32;
-        while y >= 2.0 {
-            y *= 0.5;
-            k += 1;
-        }
-        while y < 1.0 {
-            y *= 2.0;
-            k -= 1;
-        }
-        let z = (y - 1.0) / (y + 1.0);
-        let z2 = z * z;
-        let ln_y = 2.0 * z * (1.0 + z2 / 3.0 + z2 * z2 / 5.0 + z2 * z2 * z2 / 7.0);
-        f64::from(k) + ln_y * core::f64::consts::LOG2_E
+    }
+
+    #[test]
+    fn trig_and_log_match_libm() {
+        close(sin_f64(0.7), 0.644_217_687_237_691, 1e-6);
+        close(cos_f64(0.7), 0.764_842_187_284_488_5, 1e-6);
+        close(tan_f64(0.7), 0.842_288_380_463_079_4, 1e-5);
+        close(acos_f64(0.7), 0.795_398_830_184_143_6, 1e-4);
+        close(sqrt_f64(2.0), core::f64::consts::SQRT_2, 1e-12);
+        close(log2_f64(0.3), -1.736_965_594_166_206_3, 1e-6);
+        close(log2_f64(1024.0), 10.0, 1e-9);
+        close(atan2_f64(1.0, 1.0), core::f64::consts::FRAC_PI_4, 1e-4);
+        close(
+            atan2_f64(-1.0, -1.0),
+            -3.0 * core::f64::consts::FRAC_PI_4,
+            1e-4,
+        );
+        close(atan2_f64(0.0, 0.0), 0.0, 0.0);
     }
 }

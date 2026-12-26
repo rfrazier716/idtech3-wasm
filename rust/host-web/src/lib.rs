@@ -2,7 +2,25 @@
 //! surface an unordered/unreliable WebRTC DataChannel plugs into;
 //! signaling and portal integration live outside the engine contract.
 
-use std::collections::{HashMap, VecDeque};
+#![cfg_attr(target_arch = "wasm32", no_std)]
+
+extern crate alloc;
+
+pub mod composition;
+pub mod contract;
+pub mod engine_adapter;
+pub mod guests;
+pub mod heap;
+pub mod wire;
+
+#[cfg(target_arch = "wasm32")]
+pub mod gl_imports;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::vec::Vec;
 
 use runtime::transport::{
     AdapterError, Capabilities, Capability, Destination, EndpointFacts, EndpointId, Inbound,
@@ -30,7 +48,10 @@ pub const MAX_INBOX: usize = 256;
 
 pub struct CallbackTransport {
     capabilities: Capabilities,
-    endpoints: HashMap<EndpointId, EndpointFacts>,
+    // BTreeMap, not HashMap: the crate is no_std+alloc on
+    // wasm32, and id order makes resolve-by-label deterministic
+    // when two endpoints share a display string.
+    endpoints: BTreeMap<EndpointId, EndpointFacts>,
     inbox: VecDeque<Inbound>,
     dropped_inbound: u64,
     send: SendCallback,

@@ -43,7 +43,9 @@ Emscripten goes and the harness compiles out of release. Principle and status:
   `cl_rust.c` (Rust client is the only product client since M7.3;
   ten C client/transport files out of the build, source retained
   as reference; retained adapters `cl_retained.c`/`net_retained.c`
-  under 8.1/8.3/8.4/Phase 9; 311 seams, 106 retired).
+  under 8.1/8.3/8.4/Phase 9; cl_cin.c and cl_console.c out
+  at E2 deletion, cl_ui.c stays until the UI guest lifecycle
+  lands; 320 seams, 108 retired).
   `binder/build.sh` builds it and is called by
   the engine build scripts; rustc is pinned in
   `binder/rust-toolchain.toml`. Findings: `docs/fix-plan.md` 2.2. Rules:

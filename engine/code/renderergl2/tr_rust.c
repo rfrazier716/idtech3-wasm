@@ -19,8 +19,6 @@
 #include "../renderercommon/tr_public.h"
 
 /* Provided by renderercommon/tr_image_jpg.c */
-extern void RE_SaveJPG( char *filename, int quality, int image_width, int image_height, byte *image_buffer, int padding );
-extern size_t RE_SaveJPGToBuffer( byte *buffer, size_t bufSize, int quality, int image_width, int image_height, byte *image_buffer, int padding );
 
 /* Globals required by sdl_glimp.c, sdl_gamma.c, and tr_image_jpg.c */
 refimport_t ri;
@@ -305,14 +303,6 @@ void idt3_c_ref_cin_upload( int handle ) {
 	ri.CIN_UploadCinematic( handle );
 }
 
-void idt3_c_ref_save_jpeg( const char *path, int quality, int width, int height, const byte *rgb ) {
-	RE_SaveJPG( (char *)path, quality, width, height, (byte *)rgb, 0 );
-}
-
-size_t idt3_c_ref_encode_jpeg( byte *out_buf, size_t out_cap, int quality, int width, int height, const byte *rgb ) {
-	return RE_SaveJPGToBuffer( out_buf, out_cap, quality, width, height, (byte *)rgb, 0 );
-}
-
 void idt3_c_ref_write_avi( const byte *data, int size ) {
 	ri.CL_WriteAVIVideoFrame( data, size );
 }
@@ -342,7 +332,12 @@ void idt3_c_ref_swap( void ) {
 }
 
 void idt3_c_ref_set_gamma( const byte *ramp ) {
-	GLimp_SetGamma( (byte *)ramp, (byte *)ramp, (byte *)ramp );
+	/* idtech3-wasm host-entry flip: sdl_gamma.c left the
+	   product build. WebGL has no hardware gamma ramp, so
+	   there is nothing to settle here; gamma is software in
+	   render::Brightness and the gamma final pass at entry.
+	   The ramp argument stays for the binder shape. */
+	(void)ramp;
 }
 
 int idt3_c_ref_low_mem( void ) {

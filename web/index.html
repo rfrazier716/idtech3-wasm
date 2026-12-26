@@ -12,10 +12,10 @@
   small { color: #999; max-width: 34rem; text-align: center; }
 </style>
 <h1>idtech3-wasm</h1>
-<!-- Explicit com_basegame on both links: the generated shell defaults
-     to baseq3, so a bare ioquake3.html never loads OpenArena. -->
-<a href="ioquake3.html?com_basegame=baseoa">OpenArena</a>
-<a href="ioquake3.html?com_basegame=baseq3">Quake III Arena (your files)</a>
+<!-- Entry flip 2026-12-26: the raw host page is the default
+     entry. The Emscripten page is the harness/reference build
+     (tools/build-harness.sh), not shipped in dist/. -->
+<a href="raw.html">OpenArena</a>
 <small>OpenArena assets come from <code>./tools/fetch-assets.sh</code> into
 <code>dist/baseoa/</code>. For retail Quake III, copy your own
 <code>pak*.pk3</code> files into <code>dist/baseq3/</code> first; they stay

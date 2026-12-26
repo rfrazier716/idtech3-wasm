@@ -1,5 +1,6 @@
 build/
 dist/
+dist-host/
 target/
 *.pk3
 *.data
@@ -27,3 +28,4 @@ build-profile/
 dist-profile/
 build-profile-hook.o
 loop/.gate-cache/
+dist-harness/

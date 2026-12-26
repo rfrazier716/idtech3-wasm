@@ -22,6 +22,7 @@ mod packed_file;
 mod path;
 mod pattern;
 mod server;
+pub mod storage;
 
 pub use digest::checksum_bytes as block_checksum;
 pub use identity::md5_hex;
