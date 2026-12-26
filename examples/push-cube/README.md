@@ -43,13 +43,16 @@ engine falls back to OpenArena's.
 - `code/build-qvms.sh` — builds q3lcc/q3asm from `engine/code/tools`
   and compiles both modules to QVM bytecode.
 - `build.sh` — all of the above, packaged as `pak0.pk3`.
-- `build-rust.py` — same pk3 overlay with the game module written
-  in Rust (`guest/pushcube-game`, compiled to QVM through
-  `tools/wasm2qvm` with the generated game syscall table) beside
-  the C cgame; also packages the C baseline pk3 for comparison.
+- `build-rust.py` — same pk3 overlay with the game and cgame modules
+  written in Rust (`guest/pushcube-game`, `guest/pushcube-cgame`,
+  compiled to QVM through `tools/wasm2qvm` with the generated
+  syscall tables). Packages all four Rust/C combinations
+  (`rust-rust`, `c-rust`, `rust-c`, `c-c`) for comparison, and builds
+  the `guest/pushcube-ui` scaffold to `ui.qvm` without packaging it.
 - `verify-rust.py` — headless in-engine proof: scripted `+forward`
   under fixedtime, demo recorded and played back through the
-  harness ledger, C baseline vs Rust final player/cube origins.
+  harness ledger; C baseline vs Rust variants final player/cube
+  origins and byte-identical screenshots.
 
 ## Verified
 
