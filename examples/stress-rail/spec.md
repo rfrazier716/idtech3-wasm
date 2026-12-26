@@ -10,14 +10,14 @@ through `generated/spec_constants.h` / `generated/spec_constants.rs`
 (regenerate with `tools/gen_spec.py`, verify with `--check`).
 
 Status: S2 landed in both guests, pins reconciled to the single
-set below; S3 (turrets/stress room) implemented in the C guest,
-Rust guest in parallel. Both guest scaffolds, the rail rider,
-zone gating, checkpoint checksums, the four-variant build, and
-the parity harness exist (S1a); movers (S1b), grenades/rockets
-(S2), and turrets/stress room (S3) think logic is implemented
-per zone below, completing think logic for all zones. Pins are
-marked "S1a pin" / "S1b pin" / "S2 pin" / "S3 pin" below and
-recorded in S1-REPORT.md / S2-REPORT.md / S3-REPORT.md.
+set below; S3 (turrets/stress room) is implemented in the Rust
+guest with pins marked "S3 pin" below, C side in parallel, pins
+to reconcile at merge. Both guest scaffolds, the rail rider, zone
+gating, checkpoint checksums, the four-variant build, and the
+parity harness exist (S1a); movers (S1b), grenades/rockets (S2),
+and turrets/stress room (S3) think logic is implemented per zone
+below. Pins are marked "S1a pin" / "S1b pin" / "S2 pin" / "S3
+pin" below and recorded in S1-REPORT.md / S2-REPORT.md.
 
 ## Shape
 
@@ -435,35 +435,26 @@ an implementation prefers, it may leave angles zero; screenshots
 then differ and that is a divergence to ledger, so both should
 implement the angles.)
 
-S3 pins (turrets): the trace is a point trace (zero mins/maxs,
-not the turret hull), from the turret origin to the target point
-whose x is the rail x and whose y/z are the rail y/z plus the
-offsets above; pass entity is the turret itself. Turrets think
-in pool index order, trace first, then angles, then the tracer
-event when `(tick + i) % 4 == 0`, subject to the temp budget
-keyed to the active zone (so under `stress_all_zones_think`
-with zone 4 active, 8 tracers a tick against the budget of 7
-drops one and counts it). No trace state is stored; the hashed
-life/phase field stays 0 and hashed velocity stays zero.
-Presentation angles, operation order normative:
-`yaw = atan2(dy, dx) * 180.0f / pi`,
-`pitch = -atan2(dz, sqrt(dx*dx + dy*dy)) * 180.0f / pi` with
-d = target - origin and pi = 3.14159265358979323846f, roll 0;
-angles are excluded from the qagame checksum. On zone entry
-turrets resume from frozen state (no respawn); under
-`stress_all_zones_think` they think unlinked with the same
-equations and emit events. Cgame beam: on a tracer event the
-beam start is the origin of the `eventParm`-th turret-class
-entity in that snapshot in snapshot order (absent turret, no
-beam; the tracer sound still plays), the end is the event
-origin, birth is the snapshot tick in milliseconds, alive on
-`[birth, birth + 100)`. Beams live in a 64-entry ring, oldest
-overwritten, rendered as camera-facing ribbons: side =
-normalize(cross(end - start, view forward (1,0,0))), fallback
-side (0,0,1) when the cross length is < 0.001, half-width 2,
-`smokePuff` shader, modulate (255, 180, 80, 255), st (0,0)
-(1,0) (1,1) (0,1) at start-side, end-side, end+side,
-start+side.
+S3 pins (turrets, Rust implementation; C must match or the pin
+changes): the trace uses the turret's own mins/maxs, pass self,
+from the fixed origin to the target point (rail x at the current
+tick, offsets as above); the trace fraction is stored quantized
+to 1/256 as `floor(fraction * 256.0f + 0.5f)` and hashed in the
+checkpoint exactly as mover trace state, otherwise turret trace
+state would be in no checkpoint hash. Angles: yaw =
+`atan2(dy, dx)`, pitch = `-atan2(dz, sqrt(dx*dx + dy*dy))` for
+d = target - origin, converted to degrees as `* 180.0f / pi`
+after the atan2; presentation only, excluded from the checksum.
+Tracer events emit in pool index order, subject to the temp
+budget keyed to the active zone. Turrets think unlinked under
+`stress_all_zones_think` with the same equations and events.
+Maintained velocity stays zero. Cgame beam: source is the
+`eventParm`-th turret-class entity in snapshot order; if absent
+(truncation) the beam is skipped and the sound still plays.
+Beams live [birth, birth + 100 ms) in tick milliseconds, stored
+in event order, drawn as smoke-shader quads start to end with
+half-width 2 units along viewaxis[2], modulate (255, 200, 80),
+alpha fading linearly over life with truncating conversion.
 
 ### Stress room (zone 4)
 
@@ -498,34 +489,34 @@ checkpoint line; exact particle positions are presentation and are
 not parity-checked beyond the alive count at checkpoints under
 `fixedtime` (where frame count is deterministic).
 
-S3 pins (stress room): zone 4 think order is the visible pool
-then the thinker pool, allocation order, each in pool index
-order. Visible origin is recomputed from the grid formula every
-tick with the absolute tick in the bob phase and yaw, so zone
-entry jumps to the current bob/yaw rather than catching up;
-pitch and roll are 0, hashed velocity zero, hashed life/phase
-field 0. Thinkers resume from frozen state on entry (no
-catch-up); per tick, in order: state steps xorshift once,
-accumulator gains `(state >> 8) as f32 * (1.0f / 16777216.0f)`,
-then on `(tick + i) % 16 == 0` a point trace (zero mins/maxs,
-pass `ENTITYNUM_NONE`) from zone center + (0, -320 + (i % 16) *
-40, 64) to that start plus (512, 0, 0) adds its fraction to
-the accumulator. Under `stress_all_zones_think` visible
-entities think unlinked and thinkers think as usual. Zone 4
-emits no temp events of its own and starts no sounds; the temp
-budget of 7 in zone 4 is headroom that binds only when inactive
-zones emit under `stress_all_zones_think` (budget keyed to the
-active zone, S2 pin). Particle flood: 128 spawns per rendered
-frame after the entity loop, so the checkpoint particle count
-excludes that frame's flood spawns, as with rocket trails;
-positions hashed from (frame count, spawn index 0..127) with
-seed `frame_count*668265263 + index*2246822519 + 374761393`
-(wrapping u32), one xorshift step per axis in x, y, z order,
-fraction `(h >> 8) * (1.0f / 16777216.0f)`; x = zone 4 center
-- 440 + fraction * 880, y = -330 + fraction * 660, z = 48 +
-fraction * 256. Velocity (0, 0, -32), life 2000 ms, size 16,
-same ring pool and smoke billboard as trail/explosion
-particles, birth at the snapshot tick in milliseconds.
+S3 pins (stress room, Rust implementation; C must match or the
+pin changes): per tick visible entities update first in pool
+order, then thinkers in pool order, then the sound-start events
+below. Visible origin is recomputed from the grid formula each
+tick with bob phase from the current tick, so on zone entry the
+pool jumps to the current tick's bob/yaw rather than resuming a
+frozen phase. Thinkers think while zone 4 is active and also
+unlinked under `stress_all_zones_think`; their trace is a point
+trace (zero mins/maxs), pass `ENTITYNUM_NONE`, from zone center
++ (0, -320 + (i % 16) * 40, 64) to that start + (512, 0, 0), and
+the raw trace fraction is added to the accumulator after the
+xorshift draw. Maintained velocity stays zero for both pools.
+Sound starts: this spec gives zone 4 a 7-temp budget but no
+event source, so each tick zone 4 thinks it emits 7 launch
+events (the launch sound in cgame) at visible entities
+`(tick * 7 + k) % visible_count` for k in 0..7, `eventParm` 0,
+subject to the budget; with no visible entities it emits none.
+Particle flood: spawn after the snapshot entities (and their
+rocket trails) in scene build, into the same ring pool; spawn
+index k in 0..128 within the frame; position from one xorshift
+step over `frame_count*668265263 + k*2246822519 + 2654435769`
+(wrapping u32), bytes low to high, mapped into the volume
+center (zone 4 center x, 0, 128) with extents x +/-440,
+y +/-330, z +/-96 as `((byte/255) - 0.5) * extent*2` per axis;
+velocity (0, 0, -32), life 2000 ms, size 16; birth is the
+current tick time, so a checkpoint count (printed during
+snapshot walk, before that frame's spawns) counts flood
+particles from earlier frames still alive.
 
 ## cgame presentation duties
 

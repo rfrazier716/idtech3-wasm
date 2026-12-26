@@ -1,11 +1,10 @@
-//! Stress-rail game module in Rust (S2: grenades/rockets).
+//! Stress-rail game module in Rust (S3: turrets/stress room).
 //!
 //! Written against `examples/stress-rail/spec.md` and the generated
 //! spec constants. Scope so far: full dispatch, cvar registration,
 //! entity allocation in spec order, initial pool state, rail rider,
 //! zone gating, xorshift32 RNG, checkpoint checksums, and zone
-//! 0-2 think logic. Zones 3-4 think logic is stubbed at
-//! `think_zone` (turrets/stress room S3).
+//! 0-4 think logic; all zone think logic is implemented.
 //!
 //! State shape: entity/client arrays are heap allocations at stable
 //! addresses for `trap_LocateGameData`, as in pushcube-game.
@@ -648,7 +647,10 @@ impl Game {
         if thinker {
             hash = hash_i32(hash, ent.thinker_state as i32);
             hash = hash_i32(hash, quantize(ent.accumulator));
-        } else if ent.class_tag == STRESS_CLASS_MOVER {
+        } else if ent.class_tag == STRESS_CLASS_MOVER || ent.class_tag == STRESS_CLASS_TURRET {
+            // S3 pin: turrets hash their trace fraction quantized
+            // to 1/256, as movers do; otherwise turret trace state
+            // would be in no checkpoint hash.
             hash = hash_i32(hash, ent.trace_q);
         } else if ent.class_tag == STRESS_CLASS_GRENADE || ent.class_tag == STRESS_CLASS_ROCKET {
             hash = hash_i32(hash, ent.life);
@@ -685,14 +687,131 @@ impl Game {
         print(&line);
     }
 
-    /// Zone think logic. Zones 0-2 are implemented per spec;
-    /// zones 3-4 stay stubbed (S3).
+    /// Zone think logic. All zones are implemented per spec.
     fn think_zone(&mut self, zone: i32) {
         match zone {
             0 => self.think_movers(),
             1 => self.think_grenades(),
             2 => self.think_rockets(),
+            3 => self.think_turrets(),
+            4 => self.think_stress_room(),
             _ => {}
+        }
+    }
+
+    /// Turrets (spec zone 3). S3 pins: the trace uses the
+    /// turret's own mins/maxs (as movers/projectiles trace with
+    /// theirs), pass self, from the fixed origin to the target
+    /// point on the rail; the trace fraction is stored quantized
+    /// to 1/256 exactly as movers store theirs and hashed the
+    /// same way. Angles are presentation only (excluded from the
+    /// checksum): yaw = atan2(dy, dx), pitch = -atan2(dz,
+    /// sqrt(dx*dx + dy*dy)), both converted radians to degrees
+    /// as `* 180.0 / PI` after the atan2, using the runtime
+    /// polynomial atan2 and the sqrt trap. Tracer events emit in
+    /// pool index order on (tick + i) % 4 == 0, subject to the
+    /// temp budget keyed to the active zone. Turrets think
+    /// unlinked under stress_all_zones_think with the same
+    /// equations and events. Maintained velocity stays zero.
+    fn think_turrets(&mut self) {
+        let rail_x = self.rail_x(self.tick);
+        for i in 0..self.counts[3] {
+            let idx = self.pool_start[3] + i as usize;
+            let origin = self.entities[idx].origin;
+            let target = [
+                rail_x,
+                ((i % 5) - 2) as f32 * 32.0,
+                STRESS_RAIL_Z + ((i % 3) - 1) as f32 * 32.0,
+            ];
+            let trace = self.trace_segment(idx, origin, target);
+            let d = [
+                target[0] - origin[0],
+                target[1] - origin[1],
+                target[2] - origin[2],
+            ];
+            let yaw = qvm_runtime::math::atan2f(d[1], d[0]) * 180.0 / core::f32::consts::PI;
+            let horiz = qvm_runtime::math::sqrtf(d[0] * d[0] + d[1] * d[1]);
+            let pitch = -qvm_runtime::math::atan2f(d[2], horiz) * 180.0 / core::f32::consts::PI;
+            let ent = &mut self.entities[idx];
+            ent.trace_q = (trace.fraction * 256.0 + 0.5) as i32;
+            ent.s.angles = [pitch, yaw, 0.0];
+            self.relink_or_sync(idx);
+            if (self.tick + i) % 4 == 0 {
+                self.spawn_temp_event(STRESS_EV_TRACER, trace.endpos, i);
+            }
+        }
+    }
+
+    /// Stress room (spec zone 4). S3 pins: visible entities
+    /// update first (pool order), then thinkers (pool order),
+    /// then the zone's sound-start events. Visible origin is
+    /// recomputed from the grid formula each tick with bob phase
+    /// from the current tick, so on zone entry the pool jumps
+    /// straight to the current tick's bob/yaw rather than
+    /// resuming a frozen phase; yaw is the spec's integer
+    /// formula. Thinkers think while zone 4 is active and also
+    /// unlinked under stress_all_zones_think (the load-stacking
+    /// exception); their trace is a point trace (zero
+    /// mins/maxs), pass ENTITYNUM_NONE, from zone center +
+    /// (0, -320 + (i % 16) * 40, 64) to that start + (512, 0, 0),
+    /// and the raw trace fraction is added to the accumulator
+    /// after the xorshift draw. Sound starts: the spec gives
+    /// zone 4 a 7-temp budget but no event source, so each tick
+    /// zone 4 thinks it emits 7 launch events (launch sound in
+    /// cgame) at visible entities (tick * 7 + k) % visible_count
+    /// for k in 0..7, eventParm 0, subject to the budget; with
+    /// no visible entities it emits none. Maintained velocity
+    /// stays zero for both pools.
+    fn think_stress_room(&mut self) {
+        let cx = self.zone_center_x[4];
+        for i in 0..self.counts[4] {
+            let idx = self.pool_start[4] + i as usize;
+            let g = i % 240;
+            let p = ((self.tick + i * 7) % 80) as f32 / 80.0;
+            let ent = &mut self.entities[idx];
+            ent.origin = [
+                cx + (-440.0 + (g % 12) as f32 * 80.0),
+                -330.0 + ((g / 12) % 5) as f32 * 165.0,
+                48.0 + (g / 60) as f32 * 80.0 + 16.0 * (i / 240) as f32 + 24.0 * tri(p),
+            ];
+            ent.s.angles = [0.0, ((self.tick * 2 + i * 15) % 360) as f32, 0.0];
+            self.relink_or_sync(idx);
+        }
+        for i in 0..self.counts[5] {
+            let idx = self.pool_start[5] + i as usize;
+            let mut state = self.entities[idx].thinker_state;
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            self.entities[idx].thinker_state = state;
+            self.entities[idx].accumulator += (state >> 8) as f32 * (1.0 / 16777216.0);
+            if (self.tick + i) % 16 == 0 {
+                let start = [cx, -320.0 + (i % 16) as f32 * 40.0, 64.0];
+                let end = [start[0] + 512.0, start[1], start[2]];
+                let zero = [0.0f32; 3];
+                let mut trace = Trace::default();
+                unsafe {
+                    traps::trap_Trace(
+                        &mut trace as *mut Trace as *mut traps::Trace,
+                        start.as_ptr(),
+                        zero.as_ptr(),
+                        zero.as_ptr(),
+                        end.as_ptr(),
+                        ENTITYNUM_NONE,
+                        MASK_SOLID,
+                    );
+                }
+                self.entities[idx].accumulator += trace.fraction;
+            }
+            self.sync_entity_state(idx);
+        }
+        if self.counts[4] > 0 {
+            for k in 0..7 {
+                let i = (self.tick * 7 + k) % self.counts[4];
+                let idx = self.pool_start[4] + i as usize;
+                let origin = self.entities[idx].origin;
+                self.spawn_temp_event(STRESS_EV_LAUNCH, origin, 0);
+            }
         }
     }
 

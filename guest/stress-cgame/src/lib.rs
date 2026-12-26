@@ -1,12 +1,12 @@
-//! Stress-rail cgame module in Rust (S2: trails/lights/particles).
+//! Stress-rail cgame module in Rust (S3: beams/particle flood).
 //!
 //! Written against `examples/stress-rail/spec.md`. Media
 //! registration in spec order, snapshot interpolation,
 //! known-class rendering, rail camera, one-line HUD, event
 //! sounds, rocket trails + dynamic lights, explosion smoke
-//! particles with honest alive count, cgame checkpoint checksum
-//! + screenshot command. Stubbed: tracer beams and particle
-//! flood (S3).
+//! particles with honest alive count, tracer beams, stress-room
+//! particle flood, cgame checkpoint checksum + screenshot
+//! command.
 //!
 //! State is boxed zeroed in place (two snapshots + gameState +
 //! glconfig exceed the shadow stack), as in pushcube-cgame.
@@ -74,6 +74,17 @@ impl Particle {
     };
 }
 
+/// One tracer beam (S3 pin): from the turret origin looked up
+/// by eventParm index among turret-class snapshot entities to
+/// the tracer event origin, alive [birth, birth + 100 ms) in
+/// tick milliseconds.
+#[derive(Clone, Copy)]
+struct Beam {
+    start: Vec3,
+    end: Vec3,
+    birth_ms: i32,
+}
+
 struct Cgame {
     client_num: i32,
     glconfig: Glconfig,
@@ -91,6 +102,7 @@ struct Cgame {
     smoke_shader: i32,
     particles: Vec<Particle>,
     particle_cursor: usize,
+    beams: Vec<Beam>,
     frame_count: i32,
     cur_snapshot: Snapshot,
     prev_snapshot: Snapshot,
@@ -142,6 +154,7 @@ impl Cgame {
         self.have_checkpoint_hash = false;
         self.particles.clear();
         self.particle_cursor = 0;
+        self.beams.clear();
         self.frame_count = 0;
 
         let mut cv_particles = VmCvar::default();
@@ -408,7 +421,34 @@ impl Cgame {
         if state.e_type - ET_EVENTS == STRESS_EV_EXPLOSION {
             self.spawn_explosion_particles(state);
         }
-        // STUB (S3): tracer beam.
+        if state.e_type - ET_EVENTS == STRESS_EV_TRACER {
+            // S3 pin: beam source is the eventParm-th turret-class
+            // entity in snapshot order (pool index order in the
+            // snapshot); if it is absent (truncation) the beam is
+            // skipped, the sound still plays. Beams are stored
+            // in event order and pruned when expired.
+            let count = self
+                .cur_snapshot
+                .num_entities
+                .clamp(0, MAX_ENTITIES_IN_SNAPSHOT as i32) as usize;
+            let mut seen = 0;
+            for i in 0..count {
+                let ent = self.cur_snapshot.entities[i];
+                if ent.e_type == ET_GENERAL && ent.generic1 == STRESS_CLASS_TURRET {
+                    if seen == state.event_parm {
+                        let now = self.particle_now_ms();
+                        self.beams.retain(|b| now < b.birth_ms + 100);
+                        self.beams.push(Beam {
+                            start: ent.origin,
+                            end: state.origin,
+                            birth_ms: now,
+                        });
+                        break;
+                    }
+                    seen += 1;
+                }
+            }
+        }
     }
 
     fn add_entities_to_scene(&mut self, lerp_frac: f32) {
@@ -460,6 +500,89 @@ impl Cgame {
                     traps::trap_R_AddLightToScene(origin.as_ptr(), 128.0, 1.0, 0.6, 0.3)
                 };
             }
+        }
+    }
+
+    /// Stress-room particle flood (spec zone 4). S3 pins: while
+    /// the current snapshot contains any visible-class entity,
+    /// spawn 128 particles per rendered frame, after the
+    /// snapshot entities (and their rocket trails) in scene
+    /// build, into the same ring pool. Spawn index k in 0..128
+    /// within the frame; position hashed by one xorshift step
+    /// over frame_count*668265263 + k*2246822519 + 2654435769
+    /// (wrapping u32), bytes low to high, mapped into the stress
+    /// room volume center (zone 4 center x, 0, 128) with
+    /// extents x +/-440, y +/-330, z +/-96 as
+    /// ((byte/255) - 0.5) * extent*2 per axis. Velocity
+    /// (0, 0, -32), life 2000 ms, size 16. Birth is the current
+    /// tick time, so the checkpoint count (printed during
+    /// snapshot walk, before this frame's spawns) counts flood
+    /// particles from earlier frames still alive.
+    fn spawn_particle_flood(&mut self) {
+        let count = self
+            .cur_snapshot
+            .num_entities
+            .clamp(0, MAX_ENTITIES_IN_SNAPSHOT as i32) as usize;
+        let any_visible = self.cur_snapshot.entities[..count]
+            .iter()
+            .any(|e| e.e_type == ET_GENERAL && e.generic1 == STRESS_CLASS_VISIBLE);
+        if !any_visible {
+            return;
+        }
+        for k in 0..128i32 {
+            let mut h = (self.frame_count as u32)
+                .wrapping_mul(668265263)
+                .wrapping_add((k as u32).wrapping_mul(2246822519))
+                .wrapping_add(2654435769);
+            h ^= h << 13;
+            h ^= h >> 17;
+            h ^= h << 5;
+            let bx = (h & 255) as f32;
+            let by = ((h >> 8) & 255) as f32;
+            let bz = ((h >> 16) & 255) as f32;
+            let origin = [
+                STRESS_ZONE_CENTERS_X[4] as f32 + (bx / 255.0 - 0.5) * 880.0,
+                (by / 255.0 - 0.5) * 660.0,
+                128.0 + (bz / 255.0 - 0.5) * 192.0,
+            ];
+            self.spawn_particle(origin, [0.0, 0.0, -32.0], 2000, 16.0);
+        }
+    }
+
+    /// Tracer beams (S3 pin): smoke-shader quads from start to
+    /// end, half-width 2 units along viewaxis[2], modulate
+    /// (255, 200, 80), alpha fading linearly over the 100 ms
+    /// life (truncating conversion, as particle alpha).
+    fn add_beams_to_scene(&self) {
+        if self.smoke_shader == 0 {
+            return;
+        }
+        let now = self.particle_now_ms();
+        let axis = angles_to_axis([0.0; 3]);
+        for b in self.beams.iter() {
+            if now < b.birth_ms || now >= b.birth_ms + 100 {
+                continue;
+            }
+            let alpha = ((1.0 - (now - b.birth_ms) as f32 / 100.0) * 255.0) as u8;
+            let mut verts = [PolyVert {
+                xyz: [0.0; 3],
+                st: [0.0; 2],
+                modulate: [255, 200, 80, alpha],
+            }; 4];
+            let points = [(b.start, -1.0f32), (b.start, 1.0), (b.end, 1.0), (b.end, -1.0)];
+            for (v, &(point, sy)) in verts.iter_mut().zip(points.iter()) {
+                for axis_i in 0..3 {
+                    v.xyz[axis_i] = point[axis_i] + axis[2][axis_i] * sy * 2.0;
+                }
+                v.st = [(sy + 1.0) * 0.5, 0.0];
+            }
+            unsafe {
+                traps::trap_R_AddPolyToScene(
+                    self.smoke_shader,
+                    4,
+                    verts.as_ptr() as *const traps::PolyVert,
+                )
+            };
         }
     }
 
@@ -568,6 +691,8 @@ impl Cgame {
         };
         unsafe { traps::trap_R_ClearScene() };
         self.add_entities_to_scene(lerp_frac);
+        self.spawn_particle_flood();
+        self.add_beams_to_scene();
         self.add_particles_to_scene();
 
         let mut refdef = Refdef::default();
