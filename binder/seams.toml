@@ -1454,6 +1454,16 @@ removed_by = "E4.6 renderer and shim internalization"
 # What the renderer asks of the engine: files, the clock, the console,
 # cinematics, JPEG and AVI output, the swap. Each is a thin function in
 # tr_rust.c around ri.* that cannot raise an error, so no longjmp crosses Rust.
+#
+# E2 deletion remainder (2026-12-25): the three cinematic crossings
+# below now land in the cl_rust.c shim over the Rust player, not in
+# cl_cin.c (out of the build). They stay because the renderer entries
+# carry no console Engine pointer and the player state is borrowed by
+# the client host across service traps, so direct sharing would need
+# an interior-mutable static (guardrail-banned) or alias the live host
+# borrow when shader registration plays a cinematic inside a trap.
+# E4.6 renderer and shim internalization owns the shared-queue or
+# ownership move that deletes them.
 
 [[seam]]
 symbol = "idt3_c_ref_cin_play"
@@ -1461,7 +1471,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (play_cinematic)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "E4.4 SDL exit and E2 wiring"
+removed_by = "E4.6 renderer and shim internalization"
 
 [[seam]]
 symbol = "idt3_c_ref_cin_run"
@@ -1469,7 +1479,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (run_cinematic)"]
 pointers = []
-removed_by = "E4.4 SDL exit and E2 wiring"
+removed_by = "E4.6 renderer and shim internalization"
 
 [[seam]]
 symbol = "idt3_c_ref_cin_upload"
@@ -1477,7 +1487,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (upload_cinematic)"]
 pointers = []
-removed_by = "E4.4 SDL exit and E2 wiring"
+removed_by = "E4.6 renderer and shim internalization"
 
 [[seam]]
 symbol = "idt3_c_ref_encode_jpeg"
@@ -2941,17 +2951,20 @@ removed_by = "E4.6 renderer and shim internalization"
 # to leave, earlier owners delete their codes/traps first.
 #
 # idt3_c_client_service codes by owner:
-#   E4.4: 1-5 init (no-op, CL_Init_C), 7 UI shutdown, 11 console
-#     shutdown, 14 cinematic stop, 17/55 UI menu, 24 update screen,
-#     41 cinematic run, 53 cinematic draw, 56/57 UI refresh/connect,
-#     61 console draw, 81/82 configstring mirror, 85 CG_INIT args,
+#   E4.4: 1-5 init (no-op, CL_Init_C), 7 UI shutdown, 17/55 UI menu,
+#     24 update screen, 56/57 UI refresh/connect,
+#     81/82 configstring mirror, 85 CG_INIT args,
 #     86 browser mirror, 87 console print, 95 set cvar, 98 nextdemo,
 #     102 systeminfo cvar leg, 103 key catcher, 104 download cvars,
 #     105 clear cl_paused modified.
 #   E4.5: 16 voice cleanup (no-op), 43 voice frame (no-op),
 #     60 VoIP meter.
 #   E4.5: 15 AVI close, 44 AVI frame, 59 demo-recording draw.
-#   E4.6: 6 cgame shutdown, 8 renderer shutdown, 9/12/13/40/54
+#   E4.6: 6 cgame shutdown, 8 renderer shutdown, 9/12/13/40/54,
+#     11 console shutdown, 14 cinematic close-all, 41 cinematic run,
+#     42 console run, 53 cinematic draw, 61 console draw (all shim
+#     legs over Rust state since the E2 deletion of cl_cin.c and
+#     cl_console.c; no C body remains behind them),
 #     sound, 10 input shutdown, 18 flush memory, 50-52/58/62/63
 #     screen/renderer, 70-76 file effects/FS restart, 77 load level,
 #     78/79 auto-record, 83 cgame draw, 84 snapshot mirror,
@@ -3186,7 +3199,7 @@ kind = "seam"
 direction = "rust-to-c"
 callers = ["binder/src/client_host.rs (settle_cin, cin_draw, cin_upload)"]
 pointers = [{ name = "bytes", owner = "binder frame", lifetime = "call" }]
-removed_by = "E4.4 SDL exit and E2 wiring"
+removed_by = "E4.6 renderer and shim internalization"
 
 # PC parser campaign: guest PC_* traps served by rust/script under
 # IDT3_RUST_PC (export table repointed in be_interface.c). One shared

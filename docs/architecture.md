@@ -516,8 +516,10 @@ sockets/DNS, loopback buffers, packet queue, `NET_Event` dispatch,
 `NET_SendPacket` routing, OOB print, address spelling/compare/LAN
 classification, multicast, `Netchan_Init` cvars, plus `MSG_Init` and
 the empty `MSG_ReportChangeVectors_f`). UI host, console, and
-cinematics remain 8.1 (`cl_ui.c`/`cl_cin.c` stay in the build, their
-definitions renamed `*_C` where the shim owns the entry); botlib
+cinematics remain 8.1 (`cl_cin.c` and `cl_console.c` left the
+build at E2 deletion, shim entry points over Rust state;
+`cl_ui.c` stays until the UI guest lifecycle lands, its trap
+handler renamed `*_C` where the shim owns the entry); botlib
 remains 8.2; VoIP and Mumble remain 8.3; AVI remains 8.4 (`cl_avi.c`
 stays in the build); platform, filesystem shim, collision shim,
 sound glue, renderer shim, `sv_rust.c` request/observer shim, and

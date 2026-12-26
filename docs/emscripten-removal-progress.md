@@ -2275,3 +2275,86 @@ campaign, perf crossings tagged E4.6 with sibling renderer
 shim entries. Rewrite stats regenerated. E2 wiring
 evidence is in and awaiting Ryan deletion verdict before
 cl_ui.c, cl_cin.c, and cl_console.c leave the build.
+
+## E2 deletion: cl_cin.c and cl_console.c out, UI lifecycle remainder
+
+Ryan verdict 2026-12-25 executed for cinematics and console.
+`cl_cin.c` and `cl_console.c` left the build (source stays as
+reference, retired entries added, 106 to 108 retired). Their
+rename properties and the `cl_console.c` git dependency left
+`engine/cmake/client.cmake`; every `*_C` declaration and call
+left `cl_rust.c`. The shim now defines the full entry surface:
+cinematic play/run/stop/draw/upload/extents/looping/close-all
+and the `cinematic` command over the Rust player (extents on a
+real handle and `CIN_SetLooping` were shim gaps, now command
+kinds 48/49 over `Cinematics::set_extents`/`set_looping`), and
+console print/close/clear-notify/run/draw plus `Con_Init` and
+`Con_Shutdown` over `ConsoleUi`. `Con_Init` registers the
+console cvars (`con_notifytime`, `con_notifylines` with range,
+`scr_conspeed`, `con_autoclear`, `con_scale` with range), the
+retained field and history copies, history load, and the
+console commands with the shim handlers including `togglemenu`
+and the `condump` txt completion; `CL_Init` replace_command
+re-registers the same handlers preserving completion. The
+fallback scrollback copy is gone: print queues in the shim
+even before `CL_Init`, so boot prints reach the Rust
+scrollback at the first settle. Service codes 11, 14, 41, 42,
+53, and 61 now land in shim legs over Rust state with no C
+body behind them; the seams owner table retags them E4.6.
+
+Renderer cinematic crossings remainder, plainly: the three
+`idt3_c_ref_cin_*` crossings stay, retagged E4.6 in
+`binder/seams.toml`. They now land in the shim over the Rust
+player, not in `cl_cin.c`. Direct sharing was not done
+safely in this slice: renderer entries carry no console
+Engine pointer, the player state is borrowed by the client
+host across service traps, and shader registration can play
+a cinematic inside a trap, so a shared player would need an
+interior-mutable static (guardrail-banned) or would alias
+the live host borrow. The shim provisional-handle queue now
+also refuses to flush under a Rust frame (frame depth tracked
+in the capture wrappers), so a play inside a service trap
+stays provisional until settle, as the wiring design stated.
+E4.6 owns the shared-queue or ownership move that deletes
+the three crossings. Seam count 320 before and after; no
+crossing was added or deleted in this slice.
+
+UI guest lifecycle progress, remainder plainly: `cl_ui.c`
+stays in the build. Landed in runtime: `UiCall::GetApiVersion`
+(export 0), `ClientHost::load_ui`/`ui_loaded`/`unload_ui`/
+`call_ui` running the `QvmUi` guest with trap dispatch over
+host state and the same outcome shape as external trap
+dispatch, and LAN traps answering from the Rust browser
+domain in dispatch (count, ping queue, add/remove, status,
+compare, visibility, update-visible with effects), with
+cache seed/save traps 71/72 still service-routed to the
+retained cache legs. Product wiring did not land because
+three pieces must move together and none is safe alone:
+the retained service trap handler (`CL_UISystemCalls_C`)
+dereferences guest pointers through the C `uivm`, so it must
+take an explicit guest base and mask before the guest can be
+Rust-owned; the LAN cache seed/save legs read and write
+`servercache.dat` through retained `cls` arrays and must
+internalize or stay a named adapter; and the qvm-traps
+transcript recorder hooks the C VM (`vm_transcript.c`), so
+it must re-root onto the Rust guest path or the UI scenario
+records nothing. Key/mouse delivery, menu, refresh, connect
+screen, fullscreen, and console-command entries still call
+the C-loaded guest through the shim and retained routing.
+That is the next E2 slice; nothing here fakes it.
+
+Evidence, all 2026-12-25 in this worktree. Product build
+green; wasm 3,011,897 bytes (net +11,540 against the E2
+wiring 3,000,357; LAN domain dispatch and the lifecycle
+entries are the growth, size report-only) and JS 228,166
+bytes. Menu smoke pass, non-black fraction 0.086. Seeded
+playback pass: two runs, 10 state samples, 2943 sound events
+each, ledger diff 0, screenshot pairs identical. qvm-traps
+UI scenario with debug hashing and repeat 2 pass: 6,777
+traps, 28 unique, 0 unpredicted guest writes, transcripts
+identical across runs. Cinematics differential check pass,
+12 frames compared exactly. Console-chat check pass, 13,761
+lines and 0 differences. Runtime tests 82 plus 10 plus 26
+pass, 1 ignored. Guardrails source ok, 320 seams, 108
+retired. Sanity quick clean. No visual change, so no new
+screenshots.

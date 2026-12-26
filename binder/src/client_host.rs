@@ -1552,6 +1552,16 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
             runtime::client_host::HostStep::default()
         }
         47=>{ c.host.console.clear_notify(); runtime::client_host::HostStep::default() }
+        48=>{ // cinematic set extents: handle, x, y, w, h
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            c.host.cinematics.set_extents(arg(0),arg(1),arg(2),arg(3),arg(4));
+            runtime::client_host::HostStep::default()
+        }
+        49=>{ // cinematic set looping: handle, loop
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            c.host.cinematics.set_looping(arg(0),arg(1)!=0);
+            runtime::client_host::HostStep::default()
+        }
         _=>runtime::client_host::HostStep::default(),
     };
     c.answer_value=value; c.answer_text=answer_text; c.answer(step,out);

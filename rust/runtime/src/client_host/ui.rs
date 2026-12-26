@@ -8,9 +8,10 @@
 //! guests. PC parser traps answer from `rust/script`;
 //! cinematic traps answer from the runtime player; CD key
 //! traps answer empty state, a named cut with no storage.
-//! Server browser traps route as service traps to the Rust
-//! browser domain behind the shim adapter today; cache
-//! seed/save legs are named in the ledger for wiring.
+//! Server browser traps answer from the Rust browser domain
+//! in dispatch; cache seed/save (71/72) still route as
+//! service traps to the retained cache legs, named remainder
+//! for the guest-lifecycle wiring slice.
 //!
 //! Trap count reconciliation: `uiImport_t` names 97 traps
 //! (0..=87, 100..=108). `CL_UISystemCalls_C` plus the LAN
@@ -35,6 +36,7 @@ use crate::server_host::{BufferFill, GuestAccess, Trap};
 /// One entry into the UI module (`uiExport_t`, ui_public.h).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiCall {
+    GetApiVersion,
     Init { in_game_load: bool },
     Shutdown,
     KeyEvent { key: i32, down: bool },
@@ -49,10 +51,11 @@ pub enum UiCall {
 
 impl UiCall {
     /// Export number and arguments, `uiExport_t` order.
-    /// `UI_GETAPIVERSION` is 0 and host-asked only, so the
-    /// first guest call here is `UI_INIT` at 1.
+    /// `UI_GETAPIVERSION` is 0, asked by the host at load
+    /// before `UI_INIT` at 1 (cl_ui.c CL_InitUI).
     pub fn export(self) -> (i32, [i32; 3], usize) {
         match self {
+            Self::GetApiVersion => (0, [0; 3], 0),
             Self::Init { in_game_load } => (1, [in_game_load as i32, 0, 0], 1),
             Self::Shutdown => (2, [0; 3], 0),
             Self::KeyEvent { key, down } => (3, [key, down as i32, 0], 2),
@@ -262,7 +265,8 @@ pub fn classify(number: i32) -> Option<(UiTrapGroup, UiTrapRoute)> {
         42 => (G::Misc, R::Service),
         43 | 45 => (G::Misc, R::Domain),
         44 => (G::Misc, R::Service),
-        46..=49 | 65..=74 | 82..=85 => (G::ServerBrowser, R::Service),
+        46..=49 | 65..=70 | 73 | 74 | 82..=85 => (G::ServerBrowser, R::Domain),
+        71 | 72 => (G::ServerBrowser, R::Service),
         52 => (G::Misc, R::Service),
         53 | 54 | 81 => (G::Misc, R::CdKey),
         57..=61 => (G::PcParser, R::PcParser),
@@ -397,12 +401,21 @@ const GLCONFIG_SIZE: usize = 1024 * 3 + 8192 + 17 * 4;
 /// `cbufExec_t` (q_shared.h:259-264).
 const EXEC_NOW: i32 = 0;
 
+fn browser_list(source: i32) -> client::BrowserList {
+    match source {
+        0 => client::BrowserList::Local,
+        3 => client::BrowserList::Favorites,
+        _ => client::BrowserList::Global,
+    }
+}
+
 /// Host trap dispatch sink: split borrows, ordered effects.
 /// Catcher truth for UI traps is `ConsoleUi` (E2.3); the
 /// client core catcher mirrors on set until wiring names
 /// the single owner and deletes the other copy.
-pub struct UiDispatch<'a, S: RetainedServices> {
+pub struct UiDispatch<'a, S: RetainedServices, T: netcode::transport::Transport> {
     pub core: &'a mut ClientCore,
+    pub transport: &'a mut T,
     pub services: &'a mut S,
     pub effects: &'a mut Vec<Effect>,
     pub requests: &'a mut Vec<Request>,
@@ -418,7 +431,7 @@ pub struct UiDispatch<'a, S: RetainedServices> {
     pub loader: &'a mut dyn UiFileLoader,
 }
 
-impl<S: RetainedServices> UiDispatch<'_, S> {
+impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T> {
     fn answer(&mut self, trap: &Trap, ret: i32) -> Result<i32, Fault> {
         self.transcript.push(UiEvent::Trap {
             number: trap.number,
@@ -440,7 +453,7 @@ impl<S: RetainedServices> UiDispatch<'_, S> {
     }
 }
 
-impl<S: RetainedServices> UiTrapSink for UiDispatch<'_, S> {
+impl<S: RetainedServices, T: netcode::transport::Transport> UiTrapSink for UiDispatch<'_, S, T> {
     fn enter(&mut self, call: UiCall, _guest: &dyn GuestAccess) {
         self.transcript.push(UiEvent::Enter(call));
     }
@@ -589,6 +602,127 @@ impl<S: RetainedServices> UiTrapSink for UiDispatch<'_, S> {
                         }
                     }
                 }
+                // Server browser (cl_ui.c LAN_* through the shim
+                // adapter): answers from the Rust browser domain.
+                // Source mapping matches the shim adapter:
+                // 0 local, 3 favorites, anything else global.
+                46 => self.answer(trap, self.core.ping_queue_count()),
+                47 => {
+                    self.core.clear_ping(arg(1));
+                    self.answer(trap, 0)
+                }
+                48 => {
+                    let (display, ping) = self.core.get_ping(arg(1), self.frame.now_ms);
+                    guest.write_buffer(arg(2) as u32, arg(3), &display, BufferFill::Strncpyz);
+                    guest.set_word(arg(4) as u32, ping);
+                    self.answer(trap, 0)
+                }
+                49 => {
+                    let info = self.core.get_ping_info(arg(1));
+                    guest.write_buffer(arg(2) as u32, arg(3), &info, BufferFill::Strncpyz);
+                    self.answer(trap, 0)
+                }
+                65 => self.answer(trap, self.core.browser_count(browser_list(arg(1)))),
+                66 => {
+                    let display = self
+                        .core
+                        .browser_entries(browser_list(arg(1)))
+                        .get(arg(2) as usize)
+                        .map(|entry| entry.endpoint.display.clone())
+                        .unwrap_or_default();
+                    guest.write_buffer(arg(3) as u32, arg(4), &display, BufferFill::Strncpyz);
+                    self.answer(trap, 0)
+                }
+                67 => {
+                    let info = self
+                        .core
+                        .browser_entries(browser_list(arg(1)))
+                        .get(arg(2) as usize)
+                        .map(|entry| {
+                            format!(
+                                "\\hostname\\{}\\mapname\\{}\\clients\\{}\\sv_maxclients\\{}\\ping\\{}\\minping\\{}\\maxping\\{}\\game\\{}\\gametype\\{}\\nettype\\{}\\addr\\{}\\punkbuster\\{}\\g_needpass\\{}\\g_humanplayers\\{}",
+                                String::from_utf8_lossy(&entry.hostname),
+                                String::from_utf8_lossy(&entry.mapname),
+                                entry.clients,
+                                entry.max_clients,
+                                entry.ping_ms,
+                                entry.min_ping,
+                                entry.max_ping,
+                                String::from_utf8_lossy(&entry.game),
+                                entry.game_type,
+                                entry.net_type,
+                                String::from_utf8_lossy(&entry.endpoint.display),
+                                entry.punkbuster,
+                                entry.need_pass,
+                                entry.human_players,
+                            )
+                            .into_bytes()
+                        })
+                        .unwrap_or_default();
+                    guest.write_buffer(arg(3) as u32, arg(4), &info, BufferFill::Strncpyz);
+                    self.answer(trap, 0)
+                }
+                68 => {
+                    self.core
+                        .mark_server_visible(browser_list(arg(1)), arg(2), arg(3) != 0);
+                    self.answer(trap, 0)
+                }
+                69 => {
+                    let (status, effects) = self
+                        .core
+                        .update_visible_pings(browser_list(arg(1)), self.frame.now_ms);
+                    self.effects.extend(effects.effects);
+                    self.answer(trap, status as i32)
+                }
+                73 => {
+                    let name = text(guest, 2);
+                    let address = text(guest, 3);
+                    let value = match self.transport.resolve(&address) {
+                        Ok(facts) => self.core.add_server(browser_list(arg(1)), &name, facts),
+                        Err(_) => -1,
+                    };
+                    self.answer(trap, value)
+                }
+                74 => {
+                    let address = text(guest, 2);
+                    if let Ok(facts) = self.transport.resolve(&address) {
+                        self.core.remove_server(browser_list(arg(1)), &facts);
+                    }
+                    self.answer(trap, 0)
+                }
+                82 => {
+                    let address = text(guest, 1);
+                    if address.is_empty() {
+                        self.core.reset_status_requests();
+                        self.answer(trap, 0)
+                    } else {
+                        match self.transport.resolve(&address) {
+                            Ok(facts) => {
+                                let (ok, status, effects) =
+                                    self.core.poll_status(facts, self.frame.now_ms);
+                                self.effects.extend(effects.effects);
+                                guest.write_buffer(
+                                    arg(2) as u32,
+                                    arg(3),
+                                    &status,
+                                    BufferFill::Strncpyz,
+                                );
+                                self.answer(trap, ok as i32)
+                            }
+                            Err(_) => self.answer(trap, 0),
+                        }
+                    }
+                }
+                83 => self.answer(trap, self.core.server_ping(browser_list(arg(1)), arg(2))),
+                84 => self.answer(
+                    trap,
+                    self.core.server_visible(browser_list(arg(1)), arg(2)) as i32,
+                ),
+                85 => self.answer(
+                    trap,
+                    self.core
+                        .compare_servers(browser_list(arg(1)), arg(2), arg(3), arg(4), arg(5)),
+                ),
                 87 => self.answer(trap, 0),
                 100 => {
                     let len = arg(3).max(0) as usize;
@@ -625,7 +759,7 @@ impl<S: RetainedServices> UiTrapSink for UiDispatch<'_, S> {
     }
 }
 
-impl<S: RetainedServices> UiDispatch<'_, S> {
+impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T> {
     fn pc_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         let arg = |n: usize| trap.arg(n);
         match trap.number {
@@ -1069,6 +1203,7 @@ mod tests {
 
     struct Harness {
         core: ClientCore,
+        transport: netcode::transport::InMemoryTransport,
         services: Services,
         effects: Vec<Effect>,
         requests: Vec<Request>,
@@ -1085,6 +1220,18 @@ mod tests {
         fn new() -> Self {
             Self {
                 core: ClientCore::default(),
+                transport: netcode::transport::InMemoryTransport::new(
+                    netcode::transport::Capabilities {
+                        max_datagram: 1400,
+                        broadcast: true,
+                        multicast: true,
+                        discovery: true,
+                        master_server: true,
+                        authorize_server: true,
+                        resolve: true,
+                    },
+                    Vec::new(),
+                ),
                 services: Services::default(),
                 effects: Vec::new(),
                 requests: Vec::new(),
@@ -1101,6 +1248,7 @@ mod tests {
         fn trap(&mut self, number: i32, args: &[i32]) -> Result<i32, Fault> {
             let mut dispatch = UiDispatch {
                 core: &mut self.core,
+                transport: &mut self.transport,
                 services: &mut self.services,
                 effects: &mut self.effects,
                 requests: &mut self.requests,
@@ -1127,6 +1275,7 @@ mod tests {
     #[test]
     fn export_table_matches_ui_public() {
         let cases = [
+            (UiCall::GetApiVersion, (0, [0; 3], 0)),
             (UiCall::Init { in_game_load: true }, (1, [1, 0, 0], 1)),
             (UiCall::Shutdown, (2, [0; 3], 0)),
             (
@@ -1286,8 +1435,11 @@ mod tests {
     fn service_traps_route_and_drop_loudly_by_default() {
         let mut h = Harness::new();
         assert_eq!(h.trap(18, &[100]), Ok(1018));
-        assert_eq!(h.trap(65, &[1]), Ok(1065));
-        assert_eq!(h.services.ui_traps, alloc::vec![18, 65]);
+        // LAN count answers from the browser domain (empty
+        // global list); cache seed stays a service trap.
+        assert_eq!(h.trap(65, &[1]), Ok(0));
+        assert_eq!(h.trap(71, &[]), Ok(1071));
+        assert_eq!(h.services.ui_traps, alloc::vec![18, 71]);
         struct Bare;
         impl RetainedServices for Bare {
             fn render_frame(&mut self, _a: FrameArgs) -> Step {

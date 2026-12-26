@@ -303,6 +303,7 @@ where
         let result = {
             let mut dispatch = UiDispatch {
                 core: &mut self.core,
+                transport: &mut self.transport,
                 services: &mut self.services,
                 effects: &mut effects,
                 requests: &mut requests,
@@ -318,6 +319,77 @@ where
             dispatch.dispatch(trap, guest)
         };
         result.map(|value| (value, effects, requests, cin_requests, cin_draws))
+    }
+
+    /// Load the UI guest image (`vm/ui.qvm` bytes, read by
+    /// the wiring slice through the filesystem service).
+    /// Replaces `VM_Create("ui", ...)`; the API version check
+    /// and `UI_INIT` are `call_ui` entries the wiring slice
+    /// sequences exactly as CL_InitUI does.
+    pub fn load_ui(&mut self, image: &[u8]) -> Result<(), Fault> {
+        self.ui_guest.load(image)
+    }
+
+    pub fn ui_loaded(&self) -> bool {
+        self.ui_guest.loaded()
+    }
+
+    /// Unload the UI guest after its `UI_SHUTDOWN` call;
+    /// replaces `VM_Free(uivm)`. Clearing the UI catcher and
+    /// `cls.uiStarted` stay with the wiring slice, as
+    /// CL_ShutdownUI orders them before the guest call.
+    pub fn unload_ui(&mut self) {
+        self.ui_guest.unload();
+    }
+
+    /// One UI guest entry (init, shutdown, key/mouse under
+    /// the UI catcher, refresh, menu, connect screen,
+    /// fullscreen, console command) with trap dispatch over
+    /// host state. Outcome shape matches `dispatch_ui_trap`
+    /// so the wiring slice settles effects, requests, and
+    /// cinematic legs the same way. Not yet product-wired:
+    /// the C-loaded guest still serves until the retained
+    /// service handler takes a guest base, the LAN cache
+    /// seed/save legs internalize, and the transcript
+    /// recorder re-roots onto this path.
+    pub fn call_ui(
+        &mut self,
+        call: UiCall,
+        loader: &mut dyn UiFileLoader,
+        frame: FrameArgs,
+    ) -> Result<UiTrapOutcome, Fault> {
+        let mut effects = Vec::new();
+        let mut requests = Vec::new();
+        let mut cin_requests = Vec::new();
+        let mut cin_draws = Vec::new();
+        let Self {
+            core,
+            transport,
+            services,
+            ui_guest,
+            ui_transcript,
+            console,
+            cinematics,
+            script,
+            ..
+        } = self;
+        let mut dispatch = UiDispatch {
+            core,
+            transport,
+            services,
+            effects: &mut effects,
+            requests: &mut requests,
+            transcript: ui_transcript,
+            frame,
+            console,
+            cinematics,
+            cin_requests: &mut cin_requests,
+            cin_draws: &mut cin_draws,
+            script,
+            loader,
+        };
+        let value = ui_guest.call(&mut dispatch, call)?;
+        Ok((value, effects, requests, cin_requests, cin_draws))
     }
 
     fn perform(&mut self, effects: Effects) -> HostStep {

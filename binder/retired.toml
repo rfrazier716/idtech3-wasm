@@ -569,3 +569,18 @@ check = "network-schedule"
 # the all-C reference builds msg.c/huffman.c (already retired
 # above), never msg_rust.c, so the map proof cannot name it. Its
 # absence is proven by the deleted idt3_rs_msg_* seams.
+
+# E2 deletion (Ryan verdict 2026-12-25): cl_cin.c and cl_console.c
+# leave the build; source stays as reference. The Rust cinematic
+# player and ConsoleUi answer through the cl_rust.c shim entry
+# points. cl_ui.c is not listed: it stays in the build until the
+# UI guest lifecycle lands.
+[[retired]]
+source = "engine/code/client/cl_cin.c"
+slice = "E2 UI, cinematics, console"
+check = "cinematics"
+
+[[retired]]
+source = "engine/code/client/cl_console.c"
+slice = "E2 UI, cinematics, console"
+check = "console-chat"

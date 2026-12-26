@@ -437,6 +437,18 @@ impl Cinematics {
         }
     }
 
+    /// `CIN_SetLooping`: toggle the loop bit on a live slot.
+    /// Invalid handles are a no-op, as in C.
+    pub fn set_looping(&mut self, handle: i32, looping: bool) {
+        if let Some(slot) = self.slot(handle) {
+            if looping {
+                slot.bits |= CIN_LOOP;
+            } else {
+                slot.bits &= !CIN_LOOP;
+            }
+        }
+    }
+
     /// Extents and current frame size for draw, when handle
     /// has a frame ready. Frame size is the uploaded size:
     /// native dimensions, or 256x256 for shader cinematics.

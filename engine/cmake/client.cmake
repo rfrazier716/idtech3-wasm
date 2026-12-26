@@ -17,8 +17,6 @@ set(CLIENT_SOURCES
     # services (8.1/8.3/8.4/Phase 9, documented in that file).
     ${SOURCE_DIR}/client/cl_rust.c
     ${SOURCE_DIR}/client/cl_retained.c
-    ${SOURCE_DIR}/client/cl_cin.c
-    ${SOURCE_DIR}/client/cl_console.c
     ${SOURCE_DIR}/client/cl_harness.c # idtech3-wasm: fixed scenes for harness/checks/renderer-scenes
     ${SOURCE_DIR}/client/cl_ui.c
     ${SOURCE_DIR}/client/cl_avi.c
@@ -31,17 +29,14 @@ set(CLIENT_SOURCES
     ${CLIENT_PLATFORM_SOURCES}
 )
 
-# Retained files whose definitions the shim wraps (LAN trap routing
-# in cl_ui.c, cinematic command/draw legs in cl_cin.c) rename *_C;
-# cl_rust.c defines the public entry points.
+# idtech3-wasm E2 deletion (Ryan verdict 2026-12-25): cl_cin.c
+# and cl_console.c left the build; source stays as reference.
+# cl_rust.c defines their entry points over the Rust cinematic
+# player and ConsoleUi. cl_ui.c stays until the UI guest
+# lifecycle lands; its trap handler renames *_C and the shim
+# defines CL_UISystemCalls/CL_InitUI.
 set_source_files_properties(${SOURCE_DIR}/client/cl_ui.c PROPERTIES
     COMPILE_DEFINITIONS "CL_UISystemCalls=CL_UISystemCalls_C;CL_InitUI=CL_InitUI_C")
-set_source_files_properties(${SOURCE_DIR}/client/cl_cin.c PROPERTIES
-    COMPILE_DEFINITIONS "CL_PlayCinematic_f=CL_PlayCinematic_f_C;SCR_DrawCinematic=SCR_DrawCinematic_C;CIN_PlayCinematic=CIN_PlayCinematic_C;CIN_RunCinematic=CIN_RunCinematic_C;CIN_StopCinematic=CIN_StopCinematic_C;CIN_DrawCinematic=CIN_DrawCinematic_C;CIN_UploadCinematic=CIN_UploadCinematic_C;CIN_SetExtents=CIN_SetExtents_C;CIN_CloseAllVideos=CIN_CloseAllVideos_C;SCR_RunCinematic=SCR_RunCinematic_C;SCR_StopCinematic=SCR_StopCinematic_C")
-# E2 wiring: cl_console.c stays in the build as fallback/reference;
-# shim defines print/draw/close/run over Rust ConsoleUi.
-set_source_files_properties(${SOURCE_DIR}/client/cl_console.c PROPERTIES
-    COMPILE_DEFINITIONS "CL_ConsolePrint=CL_ConsolePrint_C;Con_DrawConsole=Con_DrawConsole_C;Con_Close=Con_Close_C;Con_RunConsole=Con_RunConsole_C;Con_ClearNotify=Con_ClearNotify_C")
 
 # idtech3-wasm: cbot test instrument shim, only in IDT3_CBOT=ON
 # profiling/harness builds. Distribution builds (the default) do not
@@ -49,8 +44,6 @@ set_source_files_properties(${SOURCE_DIR}/client/cl_console.c PROPERTIES
 if(IDT3_CBOT)
     list(APPEND CLIENT_SOURCES ${SOURCE_DIR}/client/cl_cbot.c)
 endif()
-
-add_git_dependency(${SOURCE_DIR}/client/cl_console.c)
 
 # idtech3-wasm: off in normal play, so small matters more than fast
 set_source_files_properties(${SOURCE_DIR}/client/cl_harness.c PROPERTIES COMPILE_OPTIONS "-Oz")

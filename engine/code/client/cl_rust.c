@@ -31,8 +31,11 @@ static char fx_from[MAX_QPATH];
 #define ENGINE idt3_c_console_engine()
 
 /* Retained services (cl_retained.c; owners documented there) and
- * the two retained files whose definitions rename *_C in
- * client.cmake (cl_ui.c LAN trap routing, cl_cin.c cinematic). */
+ * cl_ui.c, whose trap handler renames *_C in client.cmake until
+ * the UI guest lifecycle lands. cl_cin.c and cl_console.c left
+ * the build at the E2 deletion verdict (2026-12-25); source
+ * stays as reference and this shim defines their entry points
+ * over the Rust player and ConsoleUi. */
 void CL_InitRetained(void);
 void CL_KeyEvent_Retained(int key, qboolean down, unsigned time);
 void CL_CharEvent_Retained(int key);
@@ -43,28 +46,16 @@ intptr_t CL_UISystemCalls(intptr_t *args);
 intptr_t CL_CgameSystemCalls_Retained(intptr_t *args);
 qboolean CL_GameCommand_Retained(void);
 void CL_SystemInfoChanged_Retained(void);
-void CL_PlayCinematic_f_C(void);
-void SCR_DrawCinematic_C(void);
-void CL_ConsolePrint_C(char *txt);
-void Con_DrawConsole_C(void);
-void Con_Close_C(void);
-void Con_RunConsole_C(void);
-void Con_ClearNotify_C(void);
-int CIN_PlayCinematic_C(const char *arg,int x,int y,int w,int h,int bits);
-e_status CIN_RunCinematic_C(int handle);
-e_status CIN_StopCinematic_C(int handle);
-void CIN_DrawCinematic_C(int handle);
-void CIN_UploadCinematic_C(int handle);
-void CIN_SetExtents_C(int handle,int x,int y,int w,int h);
-void CIN_CloseAllVideos_C(void);
-void SCR_RunCinematic_C(void);
-void SCR_StopCinematic_C(void);
 void SCR_DrawDemoRecording(void);
 void SCR_DrawVoipMeter(void);
 void SCR_DrawDebugGraph(void);
 
 static qboolean rust_client_started;
-static qboolean shim_busy;
+/* Depth of synchronous retained calls under a Rust frame.
+ * Bracketed outside Com_CaptureError so a captured longjmp
+ * cannot leak it. cin_flush refuses to re-enter the client
+ * command entry while this is nonzero. */
+static int rust_frame_depth;
 static qboolean ui_fullscreen_cache;
 static qboolean no_game_restart_shim;
 static qboolean browser_seeded_shim;
@@ -224,13 +215,17 @@ int idt3_c_client_pak_text(int query,unsigned char*buf,int cap,int*err_code,unsi
 static int capture_trap(void *ctxv){capture_ctx_t*c=ctxv;c->result=CL_CgameSystemCalls_Retained((intptr_t*)c->args);return 0;}
 int idt3_c_client_cgame_service_trap(const int*args,int count,int*err_code,unsigned char*err_msg,int err_cap){
  (void)count;capture_ctx_t c={0};c.args=(int*)args;
- if(Com_CaptureError(capture_trap,&c,err_code,(char*)err_msg,err_cap)<0)return 0;return c.result;
+ rust_frame_depth++;
+ if(Com_CaptureError(capture_trap,&c,err_code,(char*)err_msg,err_cap)<0){rust_frame_depth--;return 0;}
+ rust_frame_depth--;return c.result;
 }
 void idt3_c_client_cgame_data(unsigned char**base,unsigned int*mask){if(cgvm){*base=cgvm->dataBase;*mask=cgvm->dataMask;}else{*base=NULL;*mask=0;}}
 static int capture_ui_trap(void *ctxv){capture_ctx_t*c=ctxv;c->result=(int)CL_UISystemCalls_C((intptr_t*)c->args);return 0;}
 int idt3_c_client_ui_service_trap(const int*args,int count,int*err_code,unsigned char*err_msg,int err_cap){
  (void)count;capture_ctx_t c={0};c.args=(int*)args;
- if(Com_CaptureError(capture_ui_trap,&c,err_code,(char*)err_msg,err_cap)<0)return 0;return c.result;
+ rust_frame_depth++;
+ if(Com_CaptureError(capture_ui_trap,&c,err_code,(char*)err_msg,err_cap)<0){rust_frame_depth--;return 0;}
+ rust_frame_depth--;return c.result;
 }
 void idt3_c_client_ui_data(unsigned char**base,unsigned int*mask){if(uivm){*base=uivm->dataBase;*mask=uivm->dataMask;}else{*base=NULL;*mask=0;}}
 static int capture_read_file(void *ctxv){capture_ctx_t*c=ctxv;fileHandle_t f;int len=FS_FOpenFileRead(c->name,&f,qfalse);
@@ -273,7 +268,9 @@ static int capture_cin_settle(void *ctxv){capture_ctx_t*c=ctxv;
  c->result=0;return 0;}
 int idt3_c_client_cin_settle(int kind,int a,int b,int c,int d,const unsigned char*bytes,int len,int*err_code,unsigned char*err_msg,int err_cap){
  capture_ctx_t ctx={0};ctx.kind=kind;ctx.a=a;ctx.b=b;ctx.c=c;ctx.d=d;ctx.bytes=bytes;ctx.len=len;
- if(Com_CaptureError(capture_cin_settle,&ctx,err_code,(char*)err_msg,err_cap)<0)return -1;return ctx.result;
+ rust_frame_depth++;
+ if(Com_CaptureError(capture_cin_settle,&ctx,err_code,(char*)err_msg,err_cap)<0){rust_frame_depth--;return -1;}
+ rust_frame_depth--;return ctx.result;
 }
 
 
@@ -400,7 +397,9 @@ typedef struct{int code,a,b;const unsigned char*text;int len;int result;} servic
 static int capture_service(void*ctxv){service_ctx_t*c=ctxv;c->result=service_impl(c->code,c->a,c->b,c->text,c->len);return 0;}
 int idt3_c_client_service(int code,int a,int b,const unsigned char*text,int len,int*err_code,unsigned char*err_msg,int err_cap){
  service_ctx_t c={code,a,b,text,len,0};
- if(Com_CaptureError(capture_service,&c,err_code,(char*)err_msg,err_cap)<0)return -1;return c.result;
+ rust_frame_depth++;
+ if(Com_CaptureError(capture_service,&c,err_code,(char*)err_msg,err_cap)<0){rust_frame_depth--;return -1;}
+ rust_frame_depth--;return c.result;
 }
 
 /* ---- answer handling: ordered actions, mirror ---- */
@@ -503,21 +502,27 @@ static void con_queue_print(const char *txt){
  }
  memcpy(con_queue+con_queue_len,txt,len);con_queue_len+=len;con_queue[con_queue_len]=0;
 }
+/* Console globals cl_console.c defined (client.h externs). */
+int g_console_field_width = 78;
+int g_smallchar_width = SMALLCHAR_WIDTH;
+int g_smallchar_height = SMALLCHAR_HEIGHT;
 void CL_ConsolePrint(char *txt){
- CL_ConsolePrint_C(txt);
- if(rust_client_started)con_queue_print(txt);
+ /* Queue even before CL_Init: boot prints belong in the
+  * scrollback, and flush_queues drains at the first settle
+  * after the Rust client starts. */
+ con_queue_print(txt);
 }
 void Con_Close(void){
- Con_Close_C();
+ if(com_cl_running&&!com_cl_running->integer)return;
+ Field_Clear(&g_consoleField);
+ Key_SetCatcher(Key_GetCatcher()&~KEYCATCH_CONSOLE);
  con_frac=0;con_final_frac=0;
- if(rust_client_started)con_close_pending=qtrue;
+ con_close_pending=qtrue;
 }
 void Con_ClearNotify(void){
- Con_ClearNotify_C();
- if(rust_client_started)con_notify_pending=qtrue;
+ con_notify_pending=qtrue;
 }
 void Con_RunConsole(void){
- Con_RunConsole_C();
  con_final_frac=(Key_GetCatcher()&KEYCATCH_CONSOLE)?0.5f:0;
  if(con_final_frac<con_frac){con_frac-=Cvar_VariableValue("scr_conspeed")*cls.realFrametime*0.001f;if(con_final_frac>con_frac)con_frac=con_final_frac;}
  else if(con_final_frac>con_frac){con_frac+=Cvar_VariableValue("scr_conspeed")*cls.realFrametime*0.001f;if(con_final_frac<con_frac)con_frac=con_final_frac;}
@@ -577,6 +582,60 @@ void idt3_console_char(int key){
  Com_sprintf(buf,sizeof(buf),"%d\x1f%d\x1f%d\x1f%s",key,keys[K_CTRL].down?1:0,keys[K_SHIFT].down?1:0,clip);
  idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_CHAR,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);
 }
+static void cmd_toggle_console(void);
+static void cmd_messagemode(void);
+static void cmd_messagemode2(void);
+static void cmd_messagemode3(void);
+static void cmd_messagemode4(void);
+static void cmd_console_clear(void);
+static void cmd_condump(void);
+static void cmd_toggle_menu(void){
+ CL_KeyEvent(K_ESCAPE,qtrue,Sys_Milliseconds());
+ CL_KeyEvent(K_ESCAPE,qfalse,Sys_Milliseconds());
+}
+static void complete_txt_name(char *args,int argNum){
+ (void)args;
+ if(argNum==2)Field_CompleteFilename("","txt",NULL,qfalse,qtrue);
+}
+/* Con_Init (cl_console.c:365) registration leg: cvars and
+ * commands the Rust ConsoleUi reads through refresh. The
+ * console commands register with the shim handlers here;
+ * CL_Init replace_command re-registers the same handlers
+ * after CL_InitRetained, preserving completion. */
+void Con_Init(void){
+ int i;
+ Cvar_Get("con_notifytime","3",CVAR_ARCHIVE);
+ Cvar_CheckRange(Cvar_Get("con_notifylines","3",CVAR_ARCHIVE),1,16,qtrue);
+ Cvar_Get("scr_conspeed","3",CVAR_ARCHIVE);
+ Cvar_Get("con_autoclear","1",CVAR_ARCHIVE);
+ Cvar_CheckRange(Cvar_Get("con_scale","1",CVAR_ARCHIVE),1.0f,4.0f,qfalse);
+ Field_Clear(&g_consoleField);
+ g_consoleField.widthInChars=g_console_field_width;
+ for(i=0;i<COMMAND_HISTORY;i++){
+  Field_Clear(&historyEditLines[i]);
+  historyEditLines[i].widthInChars=g_console_field_width;
+ }
+ CL_LoadConsoleHistory();
+ Cmd_AddCommand("toggleconsole",cmd_toggle_console);
+ Cmd_AddCommand("togglemenu",cmd_toggle_menu);
+ Cmd_AddCommand("messagemode",cmd_messagemode);
+ Cmd_AddCommand("messagemode2",cmd_messagemode2);
+ Cmd_AddCommand("messagemode3",cmd_messagemode3);
+ Cmd_AddCommand("messagemode4",cmd_messagemode4);
+ Cmd_AddCommand("clear",cmd_console_clear);
+ Cmd_AddCommand("condump",cmd_condump);
+ Cmd_SetCommandCompletionFunc("condump",complete_txt_name);
+}
+void Con_Shutdown(void){
+ Cmd_RemoveCommand("toggleconsole");
+ Cmd_RemoveCommand("togglemenu");
+ Cmd_RemoveCommand("messagemode");
+ Cmd_RemoveCommand("messagemode2");
+ Cmd_RemoveCommand("messagemode3");
+ Cmd_RemoveCommand("messagemode4");
+ Cmd_RemoveCommand("clear");
+ Cmd_RemoveCommand("condump");
+}
 static void cmd_toggle_console(void){
  char buf[8];idt3_cl_answer_t ans;flush_queues();
  Com_sprintf(buf,sizeof(buf),"%d",clc.state==CA_DISCONNECTED?1:0);
@@ -634,7 +693,7 @@ void Con_DrawConsole(void){
  int nlines,nnotify,fcursor,fscroll,ccursor,cscroll,team,back,width,i;
  char field[512],chat[512];
  flush_queues();
- if(!rust_client_started){Con_DrawConsole_C();return;}
+ if(!rust_client_started)return;
  Com_sprintf(buf,sizeof(buf),"%d\x1f%d",(cls.glconfig.vidHeight/g_smallchar_height)+4,cls.realtime);
  idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_DRAW,(const unsigned char*)buf,(int)strlen(buf),&ans);
  p=ans.text;
@@ -715,7 +774,11 @@ static int cin_translate(int handle){
 }
 static void cin_flush(void){
  int i;
- if(!rust_client_started||cin_flush_busy)return;
+ /* A play that arrives under a Rust frame (shader
+  * registration inside a service trap) stays provisional
+  * until settle flushes it; entering the client command
+  * entry here would alias the live host borrow. */
+ if(!rust_client_started||cin_flush_busy||rust_frame_depth>0)return;
  cin_flush_busy=qtrue;
  for(i=0;i<CIN_PROVISIONAL_MAX;i++){
   if(cin_map[i]==-2){
@@ -767,17 +830,24 @@ void CIN_UploadCinematic(int handle){
  idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_UPLOAD,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);
 }
 void CIN_SetExtents(int handle,int x,int y,int w,int h){
- int real=cin_translate(handle);
- if(real>=0&&real<16){char buf[64];idt3_cl_answer_t ans;
-  /* Extents ride the next play/run through draw_info; store
-   * provisionally in pending args for unmapped handles. */
-  (void)buf;(void)ans;
- }
+ int real;
  if(handle>=CIN_PROVISIONAL_BASE&&handle<CIN_PROVISIONAL_BASE+CIN_PROVISIONAL_MAX){
   int slot=handle-CIN_PROVISIONAL_BASE;
   cin_pending_args[slot][0]=x;cin_pending_args[slot][1]=y;cin_pending_args[slot][2]=w;cin_pending_args[slot][3]=h;
+  if(cin_map[slot]==-2)return;
  }
- (void)real;
+ cin_flush();real=cin_translate(handle);
+ if(real>=0){char buf[96];idt3_cl_answer_t ans;
+  Com_sprintf(buf,sizeof(buf),"%d\x1f%d\x1f%d\x1f%d\x1f%d",real,x,y,w,h);
+  idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_SET_EXTENTS,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);
+ }
+}
+void CIN_SetLooping(int handle,qboolean loop){
+ int real;char buf[64];idt3_cl_answer_t ans;
+ cin_flush();real=cin_translate(handle);
+ if(real<0)return;
+ Com_sprintf(buf,sizeof(buf),"%d\x1f%d",real,loop?1:0);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_SET_LOOPING,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);
 }
 void CIN_CloseAllVideos(void){
  idt3_cl_answer_t ans;cin_flush();

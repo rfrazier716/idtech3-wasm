@@ -178,8 +178,11 @@ frames are byte-identical. Menu and map comparisons:
   platform sockets/DNS, loopback, packet dispatch and routing of
   composed datagrams). Channel sequencing and message parsing are
   Rust (`rust/netcode`), including the server seat channels.
-  Crossings: 311 seams in `binder/seams.toml` (2 cbot and
-  11 rust-pc feature-gated), 106 retired C sources in `binder/retired.toml`.
+  Crossings: 320 seams in `binder/seams.toml` (15 feature-gated),
+  108 retired C sources in `binder/retired.toml`. `cl_cin.c` and
+  `cl_console.c` left the build at the E2 deletion verdict; the
+  Rust cinematic player and ConsoleUi answer through the shim.
+  `cl_ui.c` stays until the UI guest lifecycle lands.
   Corpus S1-S7 pass on the product build; S8 fails only the known
   virtual-clock subcheck. Details:
   [docs/client-campaign-progress.md](docs/client-campaign-progress.md).
