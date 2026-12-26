@@ -162,6 +162,88 @@ def main():
         checksums.append(result.stdout.split("checksum=Some(")[1].split(")")[0])
     assert checksums[0] == checksums[1], f"bench checksums differ: {checksums}"
 
+    # Push-cube cgame module (M4): Rust guest built with the generated
+    # cgame syscall table, driven natively through the cgame sink
+    # (init, six draw frames with fresh snapshots/usercmds, a repeat
+    # frame, an aged-out snapshot, the remaining exports, an unknown
+    # command), twice for transcript determinism, and against the C
+    # module driven identically. The sink logs every scene submission
+    # with float bit patterns and full refEntity/refdef bytes, so
+    # transcript equality is scene-submission equality. The first
+    # line (guest memory size) legitimately differs and is excluded.
+    cgame_qvm = out / "pushcube-cgame.qvm"
+    result = build_guest(
+        "guest/pushcube-cgame", cgame_qvm,
+        syscalls="harness/checks/qvm-traps/generated/cgame_syscalls.asm")
+    assert result.returncode == 0, result.stdout + result.stderr
+    print(result.stdout.strip().splitlines()[-2])  # census line
+    cgame_transcripts = []
+    for _ in range(2):
+        result = run([str(runner), "--pushcube-cgame", str(cgame_qvm), "6"],
+                     cwd=ROOT)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "trap_unknown" not in result.stdout, result.stdout
+        assert "fault" not in result.stdout, result.stdout
+        assert 'trap_Print "pushcube cgame: initialized for ' \
+            'maps/pushcube.bsp, client 0\\n"' in result.stdout
+        assert "vmMain(999,0,0) -> Some(-1)" in result.stdout
+        cgame_transcripts.append(result.stdout)
+    assert cgame_transcripts[0] == cgame_transcripts[1], \
+        "pushcube cgame transcripts differ between fresh runs"
+
+    c_cgame_asm = []
+    for src in ("examples/push-cube/code/cgame/pushcube_cgame.c",
+                "engine/code/game/bg_lib.c",
+                "engine/code/qcommon/q_shared.c",
+                "engine/code/qcommon/q_math.c"):
+        asm = out / (pathlib.Path(src).stem + "-pushcube-cgame.asm")
+        result = run([str(q3tools / "q3lcc"), "-DCGAME", "-o", str(asm),
+                      str(ROOT / src)], cwd=ROOT)
+        assert result.returncode == 0, result.stdout + result.stderr
+        c_cgame_asm.append(str(asm))
+    c_cgame_qvm = out / "pushcube-cgame-c.qvm"
+    result = run([str(q3tools / "q3asm"), "-o", str(c_cgame_qvm),
+                  *c_cgame_asm,
+                  str(ROOT / "engine/code/cgame/cg_syscalls.asm")], cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    result = run([str(runner), "--pushcube-cgame", str(c_cgame_qvm), "6"],
+                 cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    rust_lines = cgame_transcripts[0].splitlines()[1:]
+    c_lines = result.stdout.splitlines()[1:]
+    assert rust_lines == c_lines, \
+        "pushcube cgame transcript differs from C module:\n" + "\n".join(
+            f"rust: {r}\nc:    {c}"
+            for r, c in zip(rust_lines, c_lines) if r != c)
+    print(f"pushcube cgame: rust qvm {cgame_qvm.stat().st_size} bytes, "
+          f"c qvm {c_cgame_qvm.stat().st_size} bytes, "
+          f"transcripts identical ({len(rust_lines)} lines)")
+
+    # UI scaffold (M4): generated UI bindings compile and link, the
+    # export commands answer safely, twice for determinism. Not
+    # packaged into any pk3; see guest/pushcube-ui/src/lib.rs.
+    ui_qvm = out / "pushcube-ui.qvm"
+    result = build_guest(
+        "guest/pushcube-ui", ui_qvm,
+        syscalls="harness/checks/qvm-traps/generated/ui_syscalls.asm")
+    assert result.returncode == 0, result.stdout + result.stderr
+    print(result.stdout.strip().splitlines()[-2])  # census line
+    ui_transcripts = []
+    for _ in range(2):
+        result = run([str(runner), "--pushcube-ui", str(ui_qvm)], cwd=ROOT)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "trap_unknown" not in result.stdout, result.stdout
+        assert "fault" not in result.stdout, result.stdout
+        assert result.stdout.count("vmMain(0,0,0) -> Some(6)") == 2, \
+            result.stdout
+        assert 'trap_Print "pushcube ui: initialized\\n"' in result.stdout
+        assert "vmMain(999,0,0) -> Some(-1)" in result.stdout
+        ui_transcripts.append(result.stdout)
+    assert ui_transcripts[0] == ui_transcripts[1], \
+        "pushcube ui transcripts differ between fresh runs"
+    print(f"pushcube ui: rust qvm {ui_qvm.stat().st_size} bytes, "
+          "UI_GETAPIVERSION -> 6")
+
     # Push-cube game module (M3): Rust guest built with the generated
     # game syscall table, driven natively through the push-cube sink
     # (200 forward usercmds), twice for transcript determinism, and

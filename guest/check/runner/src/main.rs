@@ -3,7 +3,9 @@
 //! Usage:
 //!   runner <file.qvm> [command arg0 arg1]...   drive and print transcript
 //!   runner --bench <file.qvm> <frames> <reps>  time command 106
-//!   runner --pushcube <file.qvm> <thinks>      push-cube sink drive
+//!   runner --pushcube <file.qvm> <thinks>      push-cube game sink drive
+//!   runner --pushcube-cgame <file.qvm> <frames>  push-cube cgame sink
+//!   runner --pushcube-ui <file.qvm>            UI scaffold drive
 //!
 //! Trap sink: trap_Print (0), trap_Error (1, drops activation),
 //! trap_GetUsercmd (36), shared sqrt/floor/ceil (106/110/111), and the
@@ -14,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 mod pushcube;
+mod pushcube_cgame;
 
 use abi::{Word, VMMAIN_ARGS};
 use qvm::{Activation, Exit, GuestMemory, Module};
@@ -161,6 +164,70 @@ fn drive(
     (log, None)
 }
 
+/// Drive the UI scaffold through every uiExport_t command plus an
+/// unknown one. The UI family swaps the first two trap numbers
+/// relative to game/cgame: trap_Error is 0, trap_Print is 1.
+fn run_ui(module: &mut Module) {
+    println!("memory_size {}", module.memory_size());
+    for (cmd, a0, a1) in [
+        (0, 0, 0),    // UI_GETAPIVERSION
+        (1, 0, 0),    // UI_INIT
+        (5, 1000, 0), // UI_REFRESH
+        (6, 0, 0),    // UI_IS_FULLSCREEN
+        (7, 1, 0),    // UI_SET_ACTIVE_MENU
+        (3, 65, 0),   // UI_KEY_EVENT
+        (4, 3, -2),   // UI_MOUSE_EVENT
+        (8, 1000, 0), // UI_CONSOLE_COMMAND
+        (9, 0, 0),    // UI_DRAW_CONNECT_SCREEN
+        (10, 0, 0),   // UI_HASUNIQUECDKEY
+        (999, 0, 0),  // unknown
+        (2, 0, 0),    // UI_SHUTDOWN
+        (0, 0, 0),    // UI_GETAPIVERSION again
+    ] {
+        let mut args = [Word::from_i32(0); VMMAIN_ARGS];
+        args[0] = Word::from_i32(cmd);
+        args[1] = Word::from_i32(a0);
+        args[2] = Word::from_i32(a1);
+        let size = module.memory_size();
+        let (program, data) = module.program_and_data_mut();
+        let mut mem = GuestMemory::new(data).expect("guest memory");
+        let mut act = Activation::enter(&mut mem, size, &args).expect("enter");
+        let mut ret = None;
+        for _ in 0..1_000_000 {
+            match act.run(program, &mut mem) {
+                Ok(Exit::Return(w)) => {
+                    ret = Some(w.as_i32());
+                    break;
+                }
+                Ok(Exit::Trap { args: trap_args, .. }) => {
+                    let number = word_at(&mem, trap_args);
+                    let x = word_at(&mem, trap_args + 4);
+                    let result = match number {
+                        0 => {
+                            println!("  trap_Error {:?}", read_cstr(&mem, x as u32));
+                            break;
+                        }
+                        1 => {
+                            println!("  trap_Print {:?}", read_cstr(&mem, x as u32));
+                            0
+                        }
+                        n => {
+                            println!("  trap_unknown {n}");
+                            0
+                        }
+                    };
+                    act.answer(&mem, Word::from_i32(result)).expect("answer");
+                }
+                Err(e) => {
+                    println!("  fault {e:?}");
+                    break;
+                }
+            }
+        }
+        println!("vmMain({cmd},{a0},{a1}) -> {ret:?}");
+    }
+}
+
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
     if argv.len() > 1 && argv[1] == "--bench" {
@@ -188,6 +255,19 @@ fn main() {
         let thinks: i32 = argv[3].parse().unwrap();
         let mut module = Module::load(&image).expect("Module::load");
         pushcube::run(&mut module, thinks);
+        return;
+    }
+    if argv.len() > 1 && argv[1] == "--pushcube-cgame" {
+        let image = std::fs::read(&argv[2]).expect("read qvm");
+        let frames: i32 = argv[3].parse().unwrap();
+        let mut module = Module::load(&image).expect("Module::load");
+        pushcube_cgame::run(&mut module, frames);
+        return;
+    }
+    if argv.len() > 1 && argv[1] == "--pushcube-ui" {
+        let image = std::fs::read(&argv[2]).expect("read qvm");
+        let mut module = Module::load(&image).expect("Module::load");
+        run_ui(&mut module);
         return;
     }
     let image = std::fs::read(&argv[1]).expect("read qvm");

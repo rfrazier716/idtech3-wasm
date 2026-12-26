@@ -1,0 +1,30 @@
+[package]
+name = "pushcube-ui"
+version = "0.0.0"
+edition = "2021"
+description = "Minimal UI guest scaffold in Rust, compiled to QVM (M4 bindings proof)"
+license = "GPL-2.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+qvm-runtime = { path = "../qvm-runtime" }
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+debug-assertions = false
+overflow-checks = false
+lto = true
+codegen-units = 1
+strip = true
+# Guest crates import trap symbols the engine provides at load time;
+# the link must leave them undefined. The build driver passes the
+# full layout flags; this keeps a plain `cargo build --target
+# wasm32-unknown-unknown` (the guardrails no_std proof) working too.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--allow-undefined"]
