@@ -2312,7 +2312,9 @@ fn draw_sky_batch<G: Gpu>(
                 }
                 let tex = renderer.textures.resolve(far_box[SKY_TEXORDER[side]]);
                 renderer.device.bind_texture_2d(0, tex);
-                renderer.device.upload_stream(&side_verts, &side_indices);
+                renderer
+                    .device
+                    .upload_stream(&side_verts, &side_indices, true);
                 renderer.device.draw_stream(side_indices.len());
             }
 
@@ -2444,10 +2446,20 @@ fn draw_generic_batch<G: Gpu>(
     lights: &[SceneLight],
     host: &mut impl Host,
 ) {
-    renderer.device.upload_stream(&batch.verts, &batch.indices);
+    let mat = renderer.catalog.entry(shader).material.clone();
+    // Only the lit program reads tangent/light direction; batches
+    // with no lit pass upload the reduced vertex layout. Fog and
+    // dynamic-light passes after the material passes read only
+    // position/normal, which the reduced layout carries.
+    let reduced = !mat
+        .passes
+        .iter()
+        .any(|pass| matches!(pass.program, PassProgram::Lit(_)));
+    renderer
+        .device
+        .upload_stream(&batch.verts, &batch.indices, reduced);
     let index_count = batch.indices.len();
 
-    let mat = renderer.catalog.entry(shader).material.clone();
     let cull = CullState::from_sides(mat.sides, view.is_mirror ^ entity_ctx.mirrored);
     renderer.device.set_cull(cull);
 

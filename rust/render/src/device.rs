@@ -211,12 +211,14 @@ impl CullState {
     }
 }
 
-/// Shadow of the stream bindings `Device` owns. The renderer has one
-/// dynamic-stream VAO and nothing else binds VAOs or buffers, so these
-/// three values name all binding state the stream path can observe:
-/// the bound VAO, the global ARRAY_BUFFER binding, and the
-/// ELEMENT_ARRAY_BUFFER association stored inside the stream VAO (GL
-/// keeps that association per VAO, so it survives unbinding). Cleared
+/// Shadow of the stream bindings `Device` owns. The renderer has two
+/// dynamic-stream VAOs (full and reduced vertex formats) and nothing
+/// else binds VAOs or buffers, so these two values name all binding
+/// state the stream path can observe: the bound VAO and the global
+/// ARRAY_BUFFER binding. Each stream's ELEMENT_ARRAY_BUFFER
+/// association is set once at setup inside its own VAO and never
+/// changes while that VAO lives (GL keeps it per VAO, buffer realloc
+/// on the same handle preserves it), so it needs no shadow. Cleared
 /// on shutdown, when the handles are deleted and may be reused. No
 /// context-loss restore path exists today; if one is added it must
 /// clear this shadow with the other state shadows.
@@ -224,7 +226,6 @@ impl CullState {
 struct BindShadow {
     bound_vao: VaoHandle,
     bound_array_buffer: BufferHandle,
-    stream_element_buffer: BufferHandle,
 }
 
 impl BindShadow {
@@ -242,23 +243,42 @@ impl BindShadow {
         }
     }
 
-    /// Ensure the stream VAO's element association is `buffer`. The
-    /// caller must have the stream VAO bound: an ELEMENT_ARRAY_BUFFER
-    /// bind writes into whichever VAO is current.
-    fn bind_stream_element_buffer(&mut self, gpu: &mut impl Gpu, buffer: BufferHandle) {
-        if self.stream_element_buffer != buffer {
-            gpu.bind_buffer(BufferKind::ElementArray, buffer);
-            self.stream_element_buffer = buffer;
-        }
-    }
-
     fn clear(&mut self) {
         *self = Self::default();
     }
 }
 
+/// Vertex layout a stream uploads. `Full` carries every attribute
+/// (84 bytes); `Reduced` drops tangent and light direction, which
+/// only the lit program reads, for batches no lit pass draws
+/// (56 bytes). Values are identical either way; only the uploaded
+/// byte count changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StreamFormat {
+    Full,
+    Reduced,
+}
+
+impl StreamFormat {
+    const fn stride(self) -> usize {
+        match self {
+            Self::Full => StreamVertex::STRIDE,
+            Self::Reduced => (3 + 2 + 2 + 3 + 4) * 4,
+        }
+    }
+
+    /// Byte offset of the color attribute in this layout.
+    const fn color_offset(self) -> usize {
+        match self {
+            Self::Full => StreamVertex::OFF_COLOR,
+            Self::Reduced => (3 + 2 + 2 + 3) * 4,
+        }
+    }
+}
+
 /// Dynamic vertex/index buffer pair with reusable serialization scratch space.
 struct DynamicStream {
+    format: StreamFormat,
     vao: VaoHandle,
     vbo: BufferHandle,
     ibo: BufferHandle,
@@ -269,7 +289,7 @@ struct DynamicStream {
 }
 
 impl DynamicStream {
-    fn open(gpu: &mut impl Gpu) -> (Self, BindShadow) {
+    fn open(gpu: &mut impl Gpu, format: StreamFormat) -> Self {
         let vao = gpu.create_vao();
         let vbo = gpu.create_buffer();
         let ibo = gpu.create_buffer();
@@ -278,11 +298,11 @@ impl DynamicStream {
         gpu.bind_buffer(BufferKind::Array, vbo);
         gpu.buffer_alloc(
             BufferKind::Array,
-            STREAM_VERT_CAP * StreamVertex::STRIDE,
+            STREAM_VERT_CAP * format.stride(),
             BufferUsage::StreamDraw,
         );
 
-        let stride = StreamVertex::STRIDE as i32;
+        let stride = format.stride() as i32;
         gpu.enable_vertex_attrib(ATTR_POSITION);
         gpu.vertex_attrib_pointer(
             ATTR_POSITION,
@@ -319,24 +339,26 @@ impl DynamicStream {
             stride,
             StreamVertex::OFF_NORMAL,
         );
-        gpu.enable_vertex_attrib(ATTR_TANGENT);
-        gpu.vertex_attrib_pointer(
-            ATTR_TANGENT,
-            4,
-            AttribType::Float,
-            false,
-            stride,
-            StreamVertex::OFF_TANGENT,
-        );
-        gpu.enable_vertex_attrib(ATTR_LIGHTDIR);
-        gpu.vertex_attrib_pointer(
-            ATTR_LIGHTDIR,
-            3,
-            AttribType::Float,
-            false,
-            stride,
-            StreamVertex::OFF_LIGHTDIR,
-        );
+        if format == StreamFormat::Full {
+            gpu.enable_vertex_attrib(ATTR_TANGENT);
+            gpu.vertex_attrib_pointer(
+                ATTR_TANGENT,
+                4,
+                AttribType::Float,
+                false,
+                stride,
+                StreamVertex::OFF_TANGENT,
+            );
+            gpu.enable_vertex_attrib(ATTR_LIGHTDIR);
+            gpu.vertex_attrib_pointer(
+                ATTR_LIGHTDIR,
+                3,
+                AttribType::Float,
+                false,
+                stride,
+                StreamVertex::OFF_LIGHTDIR,
+            );
+        }
         gpu.enable_vertex_attrib(ATTR_COLOR);
         gpu.vertex_attrib_pointer(
             ATTR_COLOR,
@@ -344,9 +366,11 @@ impl DynamicStream {
             AttribType::Float,
             false,
             stride,
-            StreamVertex::OFF_COLOR,
+            format.color_offset(),
         );
 
+        // The element association lives inside this VAO from here on;
+        // nothing rebinds it while the VAO lives.
         gpu.bind_buffer(BufferKind::ElementArray, ibo);
         gpu.buffer_alloc(
             BufferKind::ElementArray,
@@ -355,24 +379,16 @@ impl DynamicStream {
         );
         gpu.bind_vao(VaoHandle(0));
 
-        let stream = Self {
+        Self {
+            format,
             vao,
             vbo,
             ibo,
             vert_cap: STREAM_VERT_CAP,
             index_cap: STREAM_INDEX_CAP,
-            vertex_bytes: Vec::with_capacity(STREAM_VERT_CAP * StreamVertex::STRIDE),
+            vertex_bytes: Vec::with_capacity(STREAM_VERT_CAP * format.stride()),
             index_bytes: Vec::with_capacity(STREAM_INDEX_CAP * 2),
-        };
-        // Setup leaves VAO 0 bound, the stream VBO as the global
-        // ARRAY_BUFFER binding, and the stream IBO associated inside
-        // the stream VAO.
-        let shadow = BindShadow {
-            bound_vao: VaoHandle(0),
-            bound_array_buffer: vbo,
-            stream_element_buffer: ibo,
-        };
-        (stream, shadow)
+        }
     }
 
     fn upload(
@@ -384,7 +400,7 @@ impl DynamicStream {
     ) {
         self.vertex_bytes.clear();
         self.vertex_bytes
-            .reserve(verts.len() * StreamVertex::STRIDE);
+            .reserve(verts.len() * self.format.stride());
         for v in verts {
             for f in v.xyz {
                 self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
@@ -398,11 +414,13 @@ impl DynamicStream {
             for f in v.normal {
                 self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
             }
-            for f in v.tangent {
-                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
-            }
-            for f in v.lightdir {
-                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+            if self.format == StreamFormat::Full {
+                for f in v.tangent {
+                    self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+                }
+                for f in v.lightdir {
+                    self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+                }
             }
             for f in v.color {
                 self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
@@ -421,13 +439,12 @@ impl DynamicStream {
             self.vert_cap = verts.len().next_power_of_two();
             gpu.buffer_alloc(
                 BufferKind::Array,
-                self.vert_cap * StreamVertex::STRIDE,
+                self.vert_cap * self.format.stride(),
                 BufferUsage::StreamDraw,
             );
         }
         gpu.buffer_sub_data(BufferKind::Array, 0, &self.vertex_bytes);
 
-        shadow.bind_stream_element_buffer(gpu, self.ibo);
         if indices.len() > self.index_cap {
             self.index_cap = indices.len().next_power_of_two();
             gpu.buffer_alloc(
@@ -439,9 +456,7 @@ impl DynamicStream {
         gpu.buffer_sub_data(BufferKind::ElementArray, 0, &self.index_bytes);
     }
 
-    fn release(&mut self, gpu: &mut impl Gpu, shadow: &mut BindShadow) {
-        shadow.bind_vao(gpu, VaoHandle(0));
-        shadow.clear();
+    fn release(&mut self, gpu: &mut impl Gpu) {
         gpu.delete_vao(self.vao);
         gpu.delete_buffer(self.vbo);
         gpu.delete_buffer(self.ibo);
@@ -457,6 +472,9 @@ pub struct Device<G: Gpu> {
     pub limits: GpuLimits,
     programs: ProgramCache,
     stream: DynamicStream,
+    reduced_stream: DynamicStream,
+    /// Which stream the last upload wrote; `draw_stream` draws it.
+    active_reduced: bool,
     bind_shadow: BindShadow,
     state: PipelineState,
     cull: CullState,
@@ -474,7 +492,14 @@ pub struct Device<G: Gpu> {
 impl<G: Gpu> Device<G> {
     pub fn open(mut gpu: G, offset_factor: f32, offset_units: f32) -> Self {
         let limits = gpu.limits();
-        let (stream, bind_shadow) = DynamicStream::open(&mut gpu);
+        let stream = DynamicStream::open(&mut gpu, StreamFormat::Full);
+        let reduced_stream = DynamicStream::open(&mut gpu, StreamFormat::Reduced);
+        // Setup leaves VAO 0 bound and the reduced stream VBO as the
+        // global ARRAY_BUFFER binding (it was opened last).
+        let bind_shadow = BindShadow {
+            bound_vao: VaoHandle(0),
+            bound_array_buffer: reduced_stream.vbo,
+        };
 
         gpu.clear_depth(1.0);
         gpu.clear_color(0.0, 0.0, 0.0, 1.0);
@@ -495,6 +520,8 @@ impl<G: Gpu> Device<G> {
             limits,
             programs: ProgramCache::default(),
             stream,
+            reduced_stream,
+            active_reduced: false,
             bind_shadow,
             state: PipelineState {
                 blend: None,
@@ -518,7 +545,10 @@ impl<G: Gpu> Device<G> {
     }
 
     pub fn shutdown(&mut self) {
-        self.stream.release(&mut self.gpu, &mut self.bind_shadow);
+        self.bind_shadow.bind_vao(&mut self.gpu, VaoHandle(0));
+        self.bind_shadow.clear();
+        self.stream.release(&mut self.gpu);
+        self.reduced_stream.release(&mut self.gpu);
         self.programs.release(&mut self.gpu);
         self.bound_program = ProgramHandle(0);
         self.bound_2d = [TextureHandle(0); TRACKED_UNITS];
@@ -695,16 +725,32 @@ impl<G: Gpu> Device<G> {
         Ok(prog)
     }
 
-    pub fn upload_stream(&mut self, verts: &[StreamVertex], indices: &[u16]) {
-        self.stream
-            .upload(&mut self.gpu, &mut self.bind_shadow, verts, indices);
+    /// Upload a batch to the stream `draw_stream` will draw.
+    /// `reduced` selects the 56-byte layout without tangent and
+    /// light direction; the caller must guarantee no lit program
+    /// draws this batch, since only the lit program reads those
+    /// attributes. Generic, fog, dynamic-light, and texture-color
+    /// programs are all served by the reduced layout.
+    pub fn upload_stream(&mut self, verts: &[StreamVertex], indices: &[u16], reduced: bool) {
+        self.active_reduced = reduced;
+        if reduced {
+            self.reduced_stream
+                .upload(&mut self.gpu, &mut self.bind_shadow, verts, indices);
+        } else {
+            self.stream
+                .upload(&mut self.gpu, &mut self.bind_shadow, verts, indices);
+        }
     }
 
     pub fn draw_stream(&mut self, index_count: usize) {
         if index_count == 0 {
             return;
         }
-        let vao = self.stream.vao;
+        let vao = if self.active_reduced {
+            self.reduced_stream.vao
+        } else {
+            self.stream.vao
+        };
         self.bind_shadow.bind_vao(&mut self.gpu, vao);
         self.gpu
             .draw_elements(DrawMode::Triangles, index_count as i32, IndexKind::U16, 0);
@@ -738,7 +784,7 @@ impl<G: Gpu> Device<G> {
             },
         ];
         let indices = [0u16, 1, 2, 0, 2, 3];
-        self.upload_stream(&quad, &indices);
+        self.upload_stream(&quad, &indices, true);
         self.draw_stream(6);
     }
 
@@ -977,15 +1023,15 @@ mod bind_shadow_tests {
         let mut d = device();
         let verts = [StreamVertex::default(); 3];
         let indices = [0u16, 1, 2];
-        d.upload_stream(&verts, &indices);
+        d.upload_stream(&verts, &indices, false);
         d.draw_stream(3);
-        d.upload_stream(&verts, &indices);
+        d.upload_stream(&verts, &indices, false);
         d.draw_stream(3);
-        // Setup left VAO 0 bound with the stream VBO/IBO already
-        // associated, so the first upload binds the stream VAO once
-        // and no buffer binds reach the GPU at all.
+        // Setup left VAO 0 bound with the reduced VBO array-bound
+        // (opened last), so the first full upload binds the full VAO
+        // and VBO once; the repeat binds nothing.
         assert_eq!(d.gpu.counters.vao_binds, 1);
-        assert_eq!(d.gpu.counters.buffer_binds, 0);
+        assert_eq!(d.gpu.counters.buffer_binds, 1);
         assert_eq!(d.gpu.counters.buffer_uploads, 4);
         assert_eq!(d.gpu.counters.draw_calls, 2);
     }
@@ -999,20 +1045,43 @@ mod bind_shadow_tests {
         shadow.bind_vao(&mut gpu, VaoHandle(5));
         shadow.bind_array_buffer(&mut gpu, BufferHandle(6));
         shadow.bind_array_buffer(&mut gpu, BufferHandle(6));
-        shadow.bind_stream_element_buffer(&mut gpu, BufferHandle(7));
-        shadow.bind_stream_element_buffer(&mut gpu, BufferHandle(7));
         assert_eq!(gpu.counters.vao_binds, 1);
-        assert_eq!(gpu.counters.buffer_binds, 2);
+        assert_eq!(gpu.counters.buffer_binds, 1);
         // Switching away and back rebinds: the shadow names current
-        // state, it is not a set of everything ever bound. The element
-        // association is per-VAO state, so it does not rebind.
+        // state, it is not a set of everything ever bound.
         shadow.bind_vao(&mut gpu, VaoHandle(0));
         shadow.bind_vao(&mut gpu, VaoHandle(5));
         shadow.bind_array_buffer(&mut gpu, BufferHandle(9));
         shadow.bind_array_buffer(&mut gpu, BufferHandle(6));
-        shadow.bind_stream_element_buffer(&mut gpu, BufferHandle(7));
         assert_eq!(gpu.counters.vao_binds, 3);
-        assert_eq!(gpu.counters.buffer_binds, 4);
+        assert_eq!(gpu.counters.buffer_binds, 3);
+    }
+
+    #[test]
+    fn reduced_upload_moves_fewer_bytes_and_switches_streams() {
+        let mut d = device();
+        let verts = [StreamVertex::default(); 3];
+        let indices = [0u16, 1, 2];
+        d.upload_stream(&verts, &indices, true);
+        d.draw_stream(3);
+        let reduced_bytes = d.gpu.counters.buffer_upload_bytes;
+        assert_eq!(reduced_bytes, (3 * 56 + 3 * 2) as u64);
+        d.upload_stream(&verts, &indices, false);
+        d.draw_stream(3);
+        assert_eq!(
+            d.gpu.counters.buffer_upload_bytes - reduced_bytes,
+            (3 * StreamVertex::STRIDE + 3 * 2) as u64
+        );
+        // Switching streams rebinds VAO and array buffer each time;
+        // repeating the same stream binds nothing.
+        let vao_binds = d.gpu.counters.vao_binds;
+        let buffer_binds = d.gpu.counters.buffer_binds;
+        d.upload_stream(&verts, &indices, false);
+        assert_eq!(d.gpu.counters.vao_binds, vao_binds);
+        assert_eq!(d.gpu.counters.buffer_binds, buffer_binds);
+        d.upload_stream(&verts, &indices, true);
+        assert_eq!(d.gpu.counters.vao_binds, vao_binds + 1);
+        assert_eq!(d.gpu.counters.buffer_binds, buffer_binds + 1);
     }
 
     #[test]
@@ -1020,7 +1089,7 @@ mod bind_shadow_tests {
         let mut d = device();
         let verts = [StreamVertex::default(); 3];
         let indices = [0u16, 1, 2];
-        d.upload_stream(&verts, &indices);
+        d.upload_stream(&verts, &indices, false);
         assert_eq!(d.gpu.counters.vao_binds, 1);
         d.shutdown();
         // Release unbinds the stream VAO, then the shadow forgets

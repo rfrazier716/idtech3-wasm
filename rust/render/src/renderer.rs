@@ -1138,8 +1138,9 @@ impl<G: Gpu> Renderer<G> {
             return;
         }
 
+        // 2D passes draw with the generic program only.
         self.device
-            .upload_stream(&self.batch_verts, &self.batch_indices);
+            .upload_stream(&self.batch_verts, &self.batch_indices, true);
         let index_count = self.batch_indices.len();
 
         let entry = self.catalog.entry(handle);
