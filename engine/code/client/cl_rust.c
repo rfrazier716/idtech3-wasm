@@ -566,6 +566,11 @@ int g_console_field_width = 78;
 int g_smallchar_width = SMALLCHAR_WIDTH;
 int g_smallchar_height = SMALLCHAR_HEIGHT;
 void CL_ConsolePrint(char *txt){
+ /* cl_console.c:462: for some demos we don't want to ever
+  * show anything on the console. The E2 wiring dropped this
+  * gate, so prints entered Rust notify under cl_noprint 1
+  * and drew over renderer scene screenshots. */
+ if(cl_noprint&&cl_noprint->integer)return;
  /* Queue even before CL_Init: boot prints belong in the
   * scrollback, and flush_queues drains at the first settle
   * after the Rust client starts. */

@@ -2870,3 +2870,23 @@ Diff statistics at 64x48. Mean is mean absolute channel delta, max is the larges
 | terrain | 1.22 | 83 | 4.10% | +1.31/+1.28/+1.07 |
 | vertex-light | 0.79 | 81 | 4.17% | +0.28/+0.81/+1.18 |
 | view-weapon | 0.70 | 47 | 3.81% | +0.61/+0.71/+0.76 |
+
+### cl_noprint gate restored
+
+Ryan approved restoring the gate over refreshing goldens or
+suppressing notify in the harness. `CL_ConsolePrint` in
+`cl_rust.c` now returns early when `cl_noprint` is set,
+faithful to `cl_console.c:462`. The renderer-scenes check
+gained `--noprint-negative`: a `cl_noprint 0` draw must
+differ from golden on most scenes, proving notify still
+shows when the gate is off.
+
+Evidence: product build green, wasm 2,972,061 bytes
+report-only. Renderer scenes drawn twice, 56 of 56
+identical to the bit, golden pictures 56 of 56 match.
+Negative: `cl_noprint 0` differs on 56 of 56 scenes.
+Menu smoke pass, non-black fraction 0.104. Seeded
+playback pass, samples identical. Guardrails source ok,
+326 seams, 109 retired. Sanity quick clean. Goldens were
+not refreshed; they match again because the overlay is
+gone.

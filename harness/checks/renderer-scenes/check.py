@@ -110,7 +110,7 @@ def image_warnings(console) -> int:
     return sum("R_FindImageFile" in line for line in console)
 
 
-def draw(run: str, dist: Path, out: Path, args, fault=False) -> dict:
+def draw(run: str, dist: Path, out: Path, args, fault=False, startup=None) -> dict:
     """{scene: (picture, number of mark pieces)}"""
     started = time.time()
     folder = out / run
@@ -124,7 +124,7 @@ def draw(run: str, dist: Path, out: Path, args, fault=False) -> dict:
             corpus = [s for s in corpus if any(x in s.name for x in args.only)]
         write_pack(folder / "scenes.pk3", pack, corpus, fault)
     (folder / "scenes.cfg").write_text(script(corpus))
-    cmds = [f"+set {k} {v}" for k, v in STARTUP.items()] + ["+exec scenes.cfg"]
+    cmds = [f"+set {k} {v}" for k, v in {**STARTUP, **(startup or {})}.items()] + ["+exec scenes.cfg"]
     smoke.PORT = free_port()
     console, shots = smoke.run_engine(
         SimpleNamespace(browser="firefox", full=False, timeout=args.timeout), cmds, dist,
@@ -211,6 +211,10 @@ def main() -> int:
     ap.add_argument("--single-run", action="store_true",
                     help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
     ap.add_argument("--negative-test", action="store_true")
+    ap.add_argument("--noprint-negative", action="store_true",
+                    help="also draw with cl_noprint 0: notify text must show, "
+                         "so most scenes must differ from golden (the normal "
+                         "cl_noprint 1 run must match)")
     ap.add_argument("--write-golden", action="store_true")
     ap.add_argument("--golden-dir", type=Path, default=HERE,
                     help="directory holding the golden file(s) "
@@ -280,6 +284,15 @@ def main() -> int:
         extra = set(noticed) - set().union(*(n for n, _ in expected))
         errors += [f"negative test: {n} has no fault but differs: {noticed[n]}"
                    for n in sorted(extra)]
+
+    if args.noprint_negative:
+        shown = draw("noprint-off", dist, out, args, startup={"cl_noprint": 0})
+        differ = compare(golden, shown, REDUCED, shrink=True)
+        print(f"cl_noprint 0 negative: {len(differ)} of {len(golden)} scenes "
+              f"differ from golden (notify text shown)")
+        if len(differ) < len(golden) // 2:
+            errors.append("cl_noprint negative: notify text did not show "
+                          "with cl_noprint 0")
 
     for e in errors:
         print("FAIL:", e, file=sys.stderr)
