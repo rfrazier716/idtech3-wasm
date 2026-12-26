@@ -7,6 +7,7 @@
 extern crate alloc;
 
 pub mod contract;
+pub mod engine_adapter;
 pub mod heap;
 
 #[cfg(target_arch = "wasm32")]

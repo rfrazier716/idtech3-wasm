@@ -2408,3 +2408,121 @@ source ok, 320 seams, 109 retired. Sanity quick clean.
 Remainder: retained service handler bodies internalize at
 E4.6, key state single owner at E4.4, cache storage backend
 policy at E4.2.
+
+## E4.3 common step, fault values, VM lifecycle beside product
+
+Landed 2026-12-25 beside the product; `common.c`, `vm.c`,
+and `vm_rust.c` stay in the build and no seam was added or
+deleted. Runtime and host-web only, plus this entry.
+
+Engine step (`rust/runtime/src/engine_step.rs`):
+`EngineStep` owns phase, the system event queue, frame
+clock, fault policy, and arena policy, and answers init,
+step, and shutdown as ordered `StepLeg` values mirroring
+`Com_Init`, `Com_Frame`, and `Com_Quit_f`/`Com_Shutdown`
+order, including the second event drain and command buffer
+execution before the client leg so loopback packets keep
+their no-frame-latency property. Pacing is a wait value,
+not a sleep loop. The event queue preserves mouse-motion
+coalescing, 256-event drop-oldest overflow, zero-time
+stamping, and the 1024 pushed-back queue `Com_Milliseconds`
+used. Timing preserves `Com_ModifyMsec` exactly: fixedtime
+wins, timescale truncates, never below 1 while scaled,
+200 ms clamp only for a local listen server, 5000 otherwise;
+pacing bias and dedicated, minimized, unfocused, timedemo,
+and virtual-clock minimums are values from cvar facts.
+
+Faults are values with recovery legs. `FaultPolicy`
+preserves `Com_Error` publication (`com_errorCode` before
+escalation, `com_errorMessage` withheld for disconnect and
+need-CD), build-script escalation to fatal, the drop-stream
+rule (more than three errors inside 100 ms windows becomes
+fatal, so the fifth rapid drop escalates), and the recursive
+error naming the earlier message. Recovery legs settle in C
+order: forced VM unload, server shutdown with the C reason
+strings, optional client restart, disconnect, memory flush,
+forced unload done, pure-list clear, CD dialog, and on the
+fatal path client and server shutdown, common shutdown, and
+embedder presentation. No longjmp crosses a Rust frame; the
+step that raised the fault has already returned.
+
+Zone and hunk are allocation policy over the host heap
+(`ArenaPolicy`): Rust `alloc` owns bytes, so what survives
+is observable accounting and lifetime. Tags, small-zone
+512 KiB budget, main-zone 48-meg floor, hunk floors (128
+megs client, 1 dedicated), zone tokens with double-free
+refusal, free-by-tag, per-tag bytes for `meminfo`, hunk
+low/high permanent and temp banks with preference, mark,
+clear-to-mark, remaining, and C failure kinds (zone fatal,
+hunk drop). Pointer-returning C callers still need the
+wiring slice to move them onto owned Rust allocations or a
+token-to-allocation table; the policy alone does not give
+C a pointer, stated plainly.
+
+VM lifecycle (`rust/runtime/src/vm_lifecycle.rs`):
+`VmRegistry` owns the three guest slots with generation
+handles, existing-name reuse without regard to case,
+no-free-slot and bad-parms fatals, restart in place with
+the drop message, call-level tracking with current/last
+guest restoration matching `VM_Call`, forced unload during
+recovery with call levels cleared for survivors, running
+guest free refusal, symbol loading from `.map` text
+(code segment only, developer-gated), and transcript hook
+values for load, free, call enter and exit, and traps.
+Call frames zero-pad unused arguments. DLL guests stay a
+named cut. The guest hosts still own their modules
+directly; routing them through the registry is wiring.
+
+Console completion (`rust/runtime/src/completion.rs`):
+`Field_AutoComplete` as a pure function over field text,
+command and cvar registries, registered argument kinds,
+and caller-supplied file, key, and player candidates.
+Preserved behavior: case-insensitive prefix match, shortest
+common prefix, trailing space on a unique match, `]field`
+echo with match list, cvar values in the list, compound
+commands after `;`, autochat backslash insertion, config
+and cvar argument kinds from the C registrations, foreign
+callbacks returned as dispatch values, and player-name tab
+cycling with `\0xXX` field escaping. Console presentation
+tab wiring is a following leg; candidates for files wait
+on E4.2 listing.
+
+Host adapter (`rust/host-web/src/engine_adapter.rs`):
+`FrameInput` system events translate to engine events
+(keys, text as chars, mouse motion, buttons as
+`K_MOUSE1`..`K_MOUSE5`, wheel as press and release), other
+host events pass through untouched for their owning
+subsystem, fatal faults become `HostRequest::Fatal`, and
+exit legs become `HostRequest::Exit`. Pacing stays a value
+for native hosts; animation frames pace the browser.
+
+Wiring and deletion slice needs, in order: settle step
+legs against live subsystems (console, filesystem after
+E4.2, server host, client host) from the host-web entry
+point; route the three guest hosts through `VmRegistry`
+and re-root the transcript recorder onto its hook values;
+wire console tab to `complete` with file candidates from
+storage listing; move zone and hunk C callers onto owned
+allocations; then delete `common.c`, `vm.c`, and
+`vm_rust.c` from the build with transcript behind the E6
+harness split. Expected seam deletions are the 43 tagged
+E4.3: VM 4 (`idt3_rs_vm_load/free/enter/run`), console,
+cvar, command, and command-buffer 36, and token, info, and
+pattern 3. Acceptance for that slice stays corpus seeded
+playback, qvm-traps, console-chat, config round trip, and
+error fault tests, per the E4 ledger.
+
+Flags: journaling, pipe file, CD key file legs, and
+harness hooks in `common.c` have no beside-product values
+yet beyond named legs; journal and pipe settle with E4.2
+storage, CD key stays a named cut, harness clock and seed
+facts arrive through `StepFacts` and init legs. Startup
+variable and command-line parsing legs are named in order
+but their parsers stay with the console and cvar wiring.
+
+Evidence, 2026-12-25 in this worktree: runtime tests 98
+plus 10 plus 26 pass, 1 ignored; host-web tests 36 pass;
+clippy clean for both crates with warnings denied;
+host-web checks for wasm32-unknown-unknown; guardrails
+source ok at 320 seams, 109 retired; sanity quick clean.
+No product build change, so no screenshots.
