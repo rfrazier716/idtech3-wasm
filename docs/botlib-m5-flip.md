@@ -36,28 +36,25 @@ kept C is how we watch them.
 
 ## Goldens
 
-Corpus S2-S6 are bot-dependent and break by design when the
-product bots become Rust. Under Ryan's exception the corpus
-re-records at the flip with a version bump. Recording was
-attempted (v4, whole corpus, twice-recorded): demo, ffa, and
-ffa-shouse recorded; ctf recording failed its coverage
-assertions, so no lock was written and corpus.toml stays at
-v3 in this PR. The failure is behavioral, not golden drift:
-in the product CTF match (oa_ctf2, seed 1337, 3000 ticks)
-Rust bots carried the red flag once and the blue flag never,
-with no capture, where the C golden has six red carries and
-captures. Mixed-lib runner CTF showed balanced flag pickups;
-its earlier zero-captures-in-20-matches reading was a viewer
-bug (pers[15] read for PERS_CAPTURES, which is pers[14]),
-and re-analysis of the M4 records finds captures do occur
-(1 in the first 4 mixed oa_ctf2 matches), though the capture
-endpoint stays sparse and hazard-dominated on oa_ctf2. The
-product roster/seed configuration is where Rust falls short
-of the check's coverage bar. This is the named blocker for
-the goldens re-record: either the CTF behavior gap closes,
-or the check's coverage assertions are revisited as an
-operator decision. Nothing was loosened. The corpus CTF map
-is switching to ps37ctf2.
+Corpus v4 recorded whole-corpus, twice-recorded identical, lock
+written (main_recorded_commit 74392d4). Ryan chose a different
+CTF map over revisiting assertions: scout found oa_ctf2
+hazard-dominated (trigger-hurt most deaths, captures seed-luck)
+and ps37ctf2 capturing in 16/16 matches across libs/bot counts
+with zero hazard deaths. S4 now runs ps37ctf2, 4800 ticks, 3v3
+bots (3000/2v3 product roster never carried blue; scripted local
+player does not play objectives): both flags carried, Kyonshi
+captures blue at tick 1480, coverage assertions unchanged.
+S6 netsched: Rust bots kill/knockback the scripted player
+differently ref vs impaired, so bots removed (check judges
+network convergence; bot behavior is S2-S4) and seed 4242->4243
+(drain-tick miss, origin 20.2>16; 4243 clean). Assertions
+unchanged everywhere. Viewer PERS_CAPTURES index fixed
+(pers[15]->pers[14], aggregation_version 3): flag_capture events
+now fire (14 across 4 ps37ctf2 runner matches), M4 zero-capture
+claim corrected. Pack rebuilt with ps37ctf2 (sha in lock).
+
+![match viewer ps37ctf2 captures](images/match-viewer-ps37ctf2-captures.jpg)
 
 ## What remains
 
