@@ -446,6 +446,8 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
   }
   break;}
  case 109:if(a)S_StartCapture();else S_StopCapture();break;
+ case 110:Key_SetBinding(a,buf);break; /* E4.6 binding mirror write */
+ case 111:{int i;anykeydown=0;for(i=0;i<MAX_KEYS;i++){keys[i].down=0;keys[i].repeats=0;}break;} /* E4.6 key mirror clear */
  default:break;
  }
  return 0;
@@ -1034,11 +1036,13 @@ static void replace_command(const char*name,xcommand_t fn){
  if(complete)idt3_rs_cmd_set_completion(ENGINE,name,complete);
 }
 
-/* E4.4 key-state single owner: Rust client input owns bindings,
- * down state, and catcher. Retained keys[]/keyCatchers mirror for
- * trap readers and delete with the combined SDL verdict. Bind
- * commands write Rust first, then mirror; config bindings seeded
- * into Rust at CL_Init transfer ownership. */
+/* E4.4 key-state single owner, E4.6 trap readers: Rust client
+ * input owns bindings, down state, and catcher, and UI/cgame
+ * key traps answer from it. Retained keys[]/keyCatchers mirror
+ * for retained key routing only, written by the binder binding
+ * diff (service 110) and clear leg (111); the mirror deletes
+ * with the combined SDL verdict. Config bindings seeded into
+ * Rust at CL_Init transfer ownership. */
 static void key_state_cmd(const char *op,int key,const char *binding,idt3_cl_answer_t *ans){
  char buf[4096];Com_sprintf(buf,sizeof(buf),"%s\x1f%d\x1f%s",op,key,binding?binding:"");
  idt3_rs_client_command(ENGINE,IDT3_CMD_KEY_STATE,(const unsigned char*)buf,(int)strlen(buf),ans);settle(ans);
@@ -1052,7 +1056,7 @@ static void cmd_bind(void){
   cmd[0]=0;for(i=2;i<c;i++){strcat(cmd,Cmd_Argv(i));if(i!=c-1)strcat(cmd," ");}Key_SetBinding(b,cmd);return;}
  if(c==2){key_state_cmd("get",b,"",&ans);if(ans.text&&ans.text[0])Com_Printf("\"%s\" = \"%s\"\n",Key_KeynumToString(b),ans.text);else Com_Printf("\"%s\" is not bound\n",Key_KeynumToString(b));return;}
  cmd[0]=0;for(i=2;i<c;i++){strcat(cmd,Cmd_Argv(i));if(i!=c-1)strcat(cmd," ");}
- key_state_cmd("set",b,cmd,&ans);Key_SetBinding(b,cmd); /* mirror */
+ key_state_cmd("set",b,cmd,&ans); /* binder diff mirrors */
 }
 static void cmd_unbind(void){
  int b;idt3_cl_answer_t ans;
@@ -1060,12 +1064,12 @@ static void cmd_unbind(void){
  b=Key_StringToKeynum(Cmd_Argv(1));
  if(b==-1){Com_Printf("\"%s\" isn't a valid key\n",Cmd_Argv(1));return;}
  if(rust_client_started)key_state_cmd("set",b,"",&ans);
- Key_SetBinding(b,"");
+ else Key_SetBinding(b,"");
 }
 static void cmd_unbindall(void){
  int i;idt3_cl_answer_t ans;
  if(rust_client_started)key_state_cmd("unbindall",0,"",&ans);
- for(i=0;i<MAX_KEYS;i++)if(keys[i].binding)Key_SetBinding(i,"");
+ else for(i=0;i<MAX_KEYS;i++)if(keys[i].binding)Key_SetBinding(i,"");
 }
 static void cmd_bindlist(void){
  idt3_cl_answer_t ans;int i;
@@ -1263,6 +1267,9 @@ qboolean UI_usesUniqueCDKey(void){
 #endif
 qboolean UI_GameCommand(void){
  if(!ui_loaded_shim)return qfalse;
+ /* E4.6: UI_ARGC/UI_ARGV answer from Rust command_argv;
+  * seed it from the current command before the call. */
+ {char buf[4096];idt3_cl_answer_t ans;join_argv(buf,sizeof(buf));idt3_rs_client_command(ENGINE,IDT3_CMD_GAMECOMMAND,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
  return CL_UiCall(UI_CONSOLE_COMMAND,cls.realtime,0);
 }
 void CL_Disconnect_f(void){cmd_disconnect();}

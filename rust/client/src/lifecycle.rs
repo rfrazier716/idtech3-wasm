@@ -106,6 +106,10 @@ pub enum LifecycleCall {
         /// (cl_parse.c:539-543), not cs systeminfo updates.
         capture_old_game: bool,
     },
+    /// Retained key mirror clear leg (E4.6): zero the
+    /// mirror down/repeat copy in settle after the Rust
+    /// owner cleared its state. Deletes with the mirror.
+    ClearKeyStates,
     /// CG_KEY_SETCATCHER retained leg as ordered action, never a
     /// synchronous call under dispatch (Key_ClearStates re-enters
     /// CL_KeyEvent). Owner 8.1.

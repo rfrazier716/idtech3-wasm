@@ -20,7 +20,7 @@ use client::{
     RedirectTarget, ScreenCall, ScreenFacts, Step, UserCmd,
 };
 
-mod cgame;
+pub(crate) mod cgame;
 pub mod ui;
 use crate::output::Fault;
 use crate::server_host::{GuestAccess, Trap};

@@ -524,6 +524,7 @@ impl RetainedServices for ShimServices {
             L::ClearNextDemo => (98, b""),
             L::SystemInfo { info, capture_old_game } => return { service(102,*capture_old_game as i32,0,info); Step::Done },
             L::SetKeyCatcher { catcher } => return { service(103,*catcher,0,b""); Step::Done },
+            L::ClearKeyStates => return { service(111,0,0,b""); Step::Done },
             L::ClearPausedModified => return { service(105,0,0,b""); Step::Done },
             L::RunCommand { .. } => (0, b""),
         };
@@ -593,6 +594,7 @@ pub struct BinderClient {
     text: Vec<u8>,
     pending_requests: VecDeque<Request>,
     mirrored_cs: Vec<Vec<u8>>,
+    mirrored_bindings: Vec<Vec<u8>>,
     mirrored_browser: Vec<u8>,
     answer_depth: u32,
     prev_state: client::SessionState,
@@ -939,7 +941,7 @@ impl BinderClient {
             L::SetCvar{name,value}=>{let mut t=name.clone();t.push(0x1f);t.extend_from_slice(value);(95,0,0,t)}
             L::InstallPurePaks{loaded_sums,loaded_names,referenced_sums,referenced_names}=>{let mut t=Vec::new();for part in [loaded_sums,loaded_names,referenced_sums,referenced_names]{t.extend_from_slice(part);t.push(0x1f);}(96,0,0,t)}
             L::InitDownloads=>(97,0,0,vec![]),L::NextDownload=>(100,0,0,vec![]),L::ClearNextDemo=>(98,0,0,vec![]),
-            L::SystemInfo{info,capture_old_game}=>(102,*capture_old_game as i32,0,info.clone()),L::SetKeyCatcher{catcher}=>(103,*catcher,0,vec![]),L::ClearPausedModified=>(105,0,0,vec![]),
+            L::SystemInfo{info,capture_old_game}=>(102,*capture_old_game as i32,0,info.clone()),L::SetKeyCatcher{catcher}=>(103,*catcher,0,vec![]),L::ClearKeyStates=>(111,0,0,vec![]),L::ClearPausedModified=>(105,0,0,vec![]),
             L::RunCommand{command,execute_now}=>{self.push_action(4,5,*execute_now as i32,command);return;}
             L::AudioUpdate=>(40,0,0,vec![]),L::VoiceFrame=>(43,0,0,vec![]),L::ConsoleRun=>(42,0,0,vec![]),L::AviFrame=>(44,0,0,vec![]),
         };
@@ -1164,6 +1166,18 @@ impl BinderClient {
                 self.push_action(2, 103, catcher, b"");
             }
         }
+        // E4.6 binding mirror diff: trap and command writes
+        // land in the Rust owner first; the retained keys[]
+        // copy follows here so retained key routing stays
+        // current until the mirror deletes. Trap readers no
+        // longer read the mirror.
+        if self.host.core.input.bindings != self.mirrored_bindings {
+            let changed:Vec<(i32,Vec<u8>)>=self.host.core.input.bindings.iter().enumerate()
+                .filter(|(key,binding)| self.mirrored_bindings.get(*key) != Some(*binding))
+                .map(|(key,binding)| (key as i32,binding.clone())).collect();
+            for (key,binding) in &changed { self.push_action_c(2,110,*key,0,binding); }
+            self.mirrored_bindings=self.host.core.input.bindings.clone();
+        }
         let step_action_count=self.actions.len();
         // Configstring mirror if changed and not already in LoadLevel.
         if self.host.core.configstrings != self.mirrored_cs {
@@ -1268,7 +1282,7 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
         lines: Vec::new(),
         text: Vec::new(),
         pending_requests: VecDeque::new(),
-        mirrored_cs: Vec::new(),
+        mirrored_cs: Vec::new(), mirrored_bindings: Vec::new(),
         mirrored_browser: Vec::new(),
         answer_depth: 0,
         prev_state: client::SessionState::Disconnected,
@@ -1974,6 +1988,11 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                         let f=fields(rec);
                         if f.len()>=2 { if let Ok(k)=core::str::from_utf8(&f[0]).unwrap_or("").parse::<i32>() { c.host.set_binding(k,&f[1]); } }
                     }
+                    // Seeded values already sit in the retained
+                    // mirror; recording them here keeps the
+                    // answer diff from rewriting them (and
+                    // tripping the archive flag) at init.
+                    c.mirrored_bindings=c.host.core.input.bindings.clone();
                 }
                 _=>{}
             }

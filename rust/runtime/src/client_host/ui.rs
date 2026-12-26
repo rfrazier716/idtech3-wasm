@@ -270,16 +270,17 @@ pub fn classify(number: i32) -> Option<(UiTrapGroup, UiTrapRoute)> {
         0 | 1 => (G::Misc, R::Domain),
         2 => (G::Misc, R::Service),
         3..=9 | 50 | 51 => (G::Cvar, R::Service),
-        // Argv and key state stay retained-owned until the
-        // key-state single-owner move (E4.4); dispatch routes
-        // them as service traps with explicit guest base.
-        10 | 11 => (G::Command, R::Service),
+        // E4.6: argv and key traps answer from the Rust
+        // owner (command_argv seeded by the shim before the
+        // UI console-command call; bindings/down state in
+        // client input). The retained keys[] mirror is
+        // written by the binder diff, never read by traps.
+        10 | 11 => (G::Command, R::Domain),
         12 => (G::Command, R::Domain),
         13..=17 | 86 => (G::Filesystem, R::Service),
         18..=29 | 55 | 56 | 80 => (G::Renderer, R::Service),
         31 | 32 | 62 | 63 => (G::Sound, R::Service),
-        33 | 37 | 38 | 40 | 41 => (G::KeyInput, R::Domain),
-        34 | 35 | 36 | 39 => (G::KeyInput, R::Service),
+        33..=41 => (G::KeyInput, R::Domain),
         42 => (G::Misc, R::Service),
         43 | 45 => (G::Misc, R::Domain),
         44 => (G::Misc, R::Service),
@@ -592,6 +593,13 @@ impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T>
                 39 => {
                     let effects = self.core.clear_key_states(self.frame.now_ms as u32);
                     self.effects.extend(effects.effects);
+                    // Mirror leg: retained down/repeat copy
+                    // zeroes in settle, without re-entering
+                    // key routing (Rust already parsed the
+                    // binding-up effects above).
+                    self.effects.push(Effect::Lifecycle {
+                        call: client::LifecycleCall::ClearKeyStates,
+                    });
                     self.answer(trap, 0)
                 }
                 40 => self.answer(trap, self.console.catcher()),
@@ -1361,9 +1369,13 @@ mod tests {
     #[test]
     fn domain_answers_and_cdkey_empty() {
         let mut h = Harness::new();
-        // Argv traps route to retained state (E4.4 owner).
-        assert_eq!(h.trap(10, &[]), Ok(1010));
-        assert_eq!(h.trap(11, &[1, 100, 16]), Ok(1011));
+        // E4.6: argv traps answer from Rust command_argv.
+        h.core
+            .set_command_argv(alloc::vec![b"ui".to_vec(), b"arg".to_vec()]);
+        assert_eq!(h.trap(10, &[]), Ok(2));
+        assert_eq!(h.trap(11, &[1, 100, 16]), Ok(0));
+        assert_eq!(h.guest.string(100), b"arg");
+        assert!(h.services.ui_traps.is_empty());
         h.put_str(200, "hello\n");
         assert_eq!(h.trap(1, &[200]), Ok(0));
         assert!(matches!(&h.effects[0], Effect::Console { line, .. } if line == b"hello\n"));
@@ -1429,12 +1441,19 @@ mod tests {
     #[test]
     fn key_traps_read_rust_state() {
         let mut h = Harness::new();
-        // Binding and key-down traps route to retained key
-        // state until the single-owner move (E4.4).
-        assert_eq!(h.trap(35, &[340, 100]), Ok(1035));
-        assert_eq!(h.trap(34, &[340, 200, 16]), Ok(1034));
-        assert_eq!(h.trap(36, &[363]), Ok(1036));
-        assert_eq!(h.trap(39, &[]), Ok(1039));
+        // E4.6: binding and key-down traps answer from the
+        // Rust input owner, never the retained mirror.
+        h.put_str(100, "+attack");
+        assert_eq!(h.trap(35, &[340, 100]), Ok(0));
+        assert_eq!(h.core.binding(340), b"+attack");
+        assert_eq!(h.trap(34, &[340, 200, 16]), Ok(0));
+        assert_eq!(h.guest.string(200), b"+attack");
+        assert_eq!(h.trap(36, &[363]), Ok(0));
+        h.core.input.keys_down[363] = true;
+        assert_eq!(h.trap(36, &[363]), Ok(1));
+        assert_eq!(h.trap(39, &[]), Ok(0));
+        assert!(!h.core.input.keys_down[363]);
+        assert!(h.services.ui_traps.is_empty());
         assert_eq!(h.trap(37, &[]), Ok(0));
         assert_eq!(h.trap(38, &[1]), Ok(0));
         assert_eq!(h.trap(37, &[]), Ok(1));

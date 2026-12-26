@@ -20,6 +20,7 @@ pub mod mumble;
 pub mod number;
 pub mod output;
 pub mod server_host;
+pub mod shim;
 pub mod tokens;
 pub mod vm_lifecycle;
 
@@ -44,4 +45,5 @@ pub use engine_step::{
 };
 pub use output::{Fault, Output};
 pub use server_host::ServerHost;
+pub use shim::{AviHandle, AviLeg, AviSession, CinPlayRequest, CinQueue, ServiceOwner};
 pub use vm_lifecycle::{VmCall, VmHandle, VmRegistry, VmTranscriptEvent};

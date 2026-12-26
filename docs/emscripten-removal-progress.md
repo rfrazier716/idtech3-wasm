@@ -2683,3 +2683,111 @@ seeded playback pass, two runs, 10 samples, 2943 sound
 events each, ledger diff 0, screenshots identical;
 guardrails source ok at 326 seams, 109 retired; sanity
 quick clean after formatting.
+
+## E4.6 shim internalization beside C bodies
+
+Ryan verdict: combined SDL and sound deletions hold until
+E4.6 shims. This slice internalizes beside the C bodies and
+deletes nothing from the build. Seam count stays 326; no
+crossing was added or deleted.
+
+Trap readers off the retained key mirror, product-wired.
+UI traps 10, 11, 34, 35, 36, and 39 and cgame traps 60,
+61, and 63 answer from the Rust input owner and
+`command_argv`; the shim seeds argv before the UI
+console-command call so UI_ARGC and UI_ARGV read current
+values. The retained `keys[]` copy is now write-only from
+Rust: the binder diffs bindings each answer and settles
+changes through service 110, clear-states zeroes the
+mirror down and repeat copy through service 111 without
+re-entering key routing, and bind, unbind, and unbindall
+no longer write the mirror in the shim. Retained key
+routing still reads the mirror, so the mirror itself
+deletes with the combined SDL verdict, not here. Cgame
+trap 62 keeps its retained setcatcher leg, because
+Key_ClearStates re-enters CL_KeyEvent.
+
+Retained service handler bodies, named and pinned.
+`runtime::shim` carries the settlement table for every UI
+and cgame service trap the retained handler still
+answers: cvars, filesystem, renderer, collision, sound,
+cinematics, host clock and clipboard, client state, arena
+accounting, browser cache, PC parser, and platform math.
+Coverage tests pin both tables to the dispatch
+classification, so a service trap cannot lose its owner
+silently. Math traps settle through injected platform
+facts at deletion, like the server trap facts, so guest
+float bits match the C libm exactly; the beside trig
+values are not the guest path.
+
+Cinematic renderer crossings, direct sharing shape.
+`CinQueue` in `runtime::shim` is the provisional-handle
+queue as a Rust value: ring of 64, base 100, pending
+plays with extents, flush refusal under a live Rust frame
+or a running flush, resolve to player handles, failed
+plays refuse, close-all clears. The three
+`idt3_c_ref_cin_*` crossings stay in this slice. The flip
+gives the binder renderer handle and the client host one
+shared queue instance and deletes the crossings and the C
+queue in `cl_rust.c`; no interior-mutable static is
+involved, and the player borrow rules do not change.
+
+AVI writer session handle across hosts. `AviSession` in
+`runtime::shim` wraps the formats writer behind a
+generation-stamped handle the command, renderer, and
+sound hosts share: open, video, audio, and close settle
+file legs as values in C order, rollover closes and
+reopens under the suffixed name dropping the triggering
+frame, a stale generation refuses, and the frame-count
+line keeps C wording. `cl_avi.c` stays reachable in this
+slice. Flag: the C audio capture buffer is a static that
+survives close and reopen, while the Rust writer buffers
+per session; the flip must decide whether that residue is
+behavior or accident, with a seeded AVI comparison.
+
+`q_math.c` and `q_shared.c` deleting slice, named and
+landed beside. Linker-map audit: 34 symbols survive in
+the product link. `SHARED_SURVIVORS` in `runtime::shim`
+names each with its deleting slice: shim, botlib, E4.2
+files, E4.3 common, or already Rust-owned with the C body
+as differential reference. The pure values land beside
+the C bodies in `shim::shared` with C quirks preserved,
+including suffix extension comparison, strtod-shaped
+number judgment, the 64-byte truncate elision, and
+vectoangles pitch sign. Guest QVM sources compile their
+own copies; that is guest code, not engine code, and
+stays. `Com_sprintf` and `va` delete at E4.3 with common
+formatting; no beside value pretends to replace them.
+
+Deletion readiness for the combined SDL and sound
+package, updated: the E4.4 and E4.5 blockers stand as
+recorded there (product entry, GL import wiring, DMA
+position shape, gamma final-pass wiring with brightness
+evidence, Mumble host offer as product path). This slice
+removes the key-mirror trap-reader blocker and lands the
+AVI session handle and cinematic queue shapes the
+deletion diff wires. `cl_avi.c` joins the package only
+when the session wiring lands in the same diff; until
+then it stays, as E4.5 recorded.
+
+Evidence, all 2026-12-25 in this worktree. Product build
+green; wasm 2,972,036 bytes (net +3,232 against the E4.4
+2,968,804, size report-only), JS 228,166 bytes unchanged.
+Menu smoke pass, non-black fraction 0.102. Seeded
+playback pass: two runs, 10 state samples, 2943 sound
+events each, ledger diff 0, screenshot pairs identical.
+Renderer scenes with negative tests: 56 scenes drawn
+twice identical to the bit and every injected fault
+noticed, but 0 of 56 golden pictures match. That failure
+is pre-existing at the E4.4 tip: one scene rerun on a
+clean ce04f2c build fails with identical numbers
+(aggressor-hall mean 1.83, 4.69 percent off), so this
+slice neither caused nor fixed it; golden refresh is a
+separate decision, not a silent re-record here. Runtime
+tests 106 pass, 1 ignored, including 8 new shim tests;
+client tests 38 pass; clippy clean for both crates with
+warnings denied. Guardrails source ok at 326 seams, 109
+retired. Guardrails artifact reports the two known
+items: unused C JPEG and capture seam declarations from
+E4.5 and a missing reference map; host imports 444, size
+report matches the build. Sanity quick clean.

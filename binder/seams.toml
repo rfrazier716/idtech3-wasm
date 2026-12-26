@@ -3001,7 +3001,8 @@ removed_by = "E4.6 renderer and shim internalization"
 #     102 systeminfo cvar leg, 103 key catcher, 104 download cvars,
 #     105 clear cl_paused modified.
 #   E4.5: 16 voice cleanup (no-op), 43 voice frame (no-op),
-#     60 VoIP meter.
+#     60 VoIP meter, 106 voice playback, 108 Mumble publish,
+#     109 capture device.
 #   E4.5: 15 AVI close, 44 AVI frame, 59 demo-recording draw.
 #   E4.6: 6 cgame shutdown, 8 renderer shutdown, 9/12/13/40/54,
 #     11 console shutdown, 14 cinematic close-all, 41 cinematic run,
@@ -3014,11 +3015,16 @@ removed_by = "E4.6 renderer and shim internalization"
 #     88 first snapshot, 90/91 disconnect head/tail, 92 shutdown
 #     tail, 93 vid primitive, 94 snd shutdown, 96 install pure paks,
 #     97 init-downloads resume marker, 99 set pending error,
-#     100 next-download resume marker, 101 connect GUID leg.
+#     100 next-download resume marker, 101 connect GUID leg,
+#     110 key binding mirror write, 111 key mirror clear
+#     (both delete with the retained keys[] mirror).
 #   Codes 19-23 are request markers, never performed as services.
 #
 # idt3_c_client_cgame_service_trap traps by owner:
-#   E4.4: 3-6 cvars, 60-63 key state/catcher, 74-78 cinematics.
+#   E4.4: 3-6 cvars, 62 key setcatcher retained leg,
+#     74-78 cinematics. Traps 60/61/63 answer from the Rust
+#     input owner since E4.6 and never reach this handler;
+#     UI traps 10/11/34/35/36/39 likewise answer in domain.
 #   botlib: 64-68 botlib PC.
 #   E4.6: 2 milliseconds, 10-13/89 filesystem, 18-20/22-27/
 #     82-84/88 collision, 28-48/57/59/69/73/79-81/85-87 sound and
