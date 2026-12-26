@@ -155,12 +155,13 @@ and a simulation that reads `trap_Milliseconds` has chosen to be
 non-deterministic. Floats are f32 end to end. `sqrt`, `floor`, and
 `ceil` go through the shared trap symbols and match the C guest
 library exactly. `sin`, `cos`, and `atan2` are deterministic
-polynomials in the runtime, not the `bg_lib` table values and not
-libm-exact; measured over all 65536 usercmd yaws, polynomial sine
-diverges from the C table by at most 0.001534, and swapping only the
-trig source over a 221-command movement sequence moves the origin by
-at most 0.451 units. Whether guests should match the C tables bit for
-bit is an open decision, so do not build gameplay that depends on the
+polynomials in the runtime. C guests call the host sin/cos/atan2
+traps (the `bg_lib` table is `#if 0` dead code), so C values are the
+host libm's; measured over all 65536 usercmd yaws, polynomial sine
+diverges from that dead table by at most 0.001534, and swapping only
+the trig source over a 221-command movement sequence moves the origin
+by at most 0.451 units. Whether guests should call the host traps
+like C does is an open decision, so do not build gameplay that depends on the
 last ulp of a sine. Hash-map iteration order must never reach
 simulation state; the probe guest uses `BTreeMap` for that reason.
 

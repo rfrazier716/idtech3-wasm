@@ -551,7 +551,7 @@ qvm_runtime::vm_main!(|args: &[i32; 13]| {
     qvm_runtime::dispatch(
         args,
         &STATE,
-        |_| Cgame::new(),
+        |slot, _| { slot.write(Cgame::new()); },
         |cgame: &mut Box<Cgame>, args| cgame.handle(args),
         // No trap this module calls re-enters vmMain; a nested
         // activation is answered without touching state.

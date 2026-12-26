@@ -9,7 +9,8 @@
 //!   runner --pushcube-ui <file.qvm>            UI scaffold drive
 //!
 //! Trap sink: trap_Print (0), trap_Error (1, drops activation),
-//! trap_GetUsercmd (36), shared sqrt/floor/ceil (106/110/111), and the
+//! trap_GetUsercmd (36), memset/memcpy (100/101), shared
+//! sqrt/floor/ceil (106/110/111), and the
 //! probe-only reenter trap (900), answered by running a nested vmMain
 //! activation (command 200) on the same module before answering the
 //! outer trap. That is the reentrancy test: guest state taken by the
@@ -81,6 +82,7 @@ fn drive(
                 let number = word_at(&mem, trap_args);
                 let a1 = word_at(&mem, trap_args + 4);
                 let a2 = word_at(&mem, trap_args + 8);
+                let a3 = word_at(&mem, trap_args + 12);
                 let result = match number {
                     0 => {
                         log.push(format!("trap_Print {:?}", read_cstr(&mem, a1 as u32)));
@@ -96,6 +98,29 @@ fn drive(
                         let d = mem.host_data_mut();
                         d[base..base + 4].copy_from_slice(&5000i32.to_le_bytes());
                         d[base + 21] = 127; // forwardmove
+                        0
+                    }
+                    // memset/memcpy traps (100/101 in every family):
+                    // the translator outlines memory.fill/copy onto
+                    // these, so the generic sink answers them like
+                    // the push-cube sinks do. Forward byte copy for
+                    // memcpy, matching the engine trap; overlap is
+                    // the guest helper's backward loop, not ours.
+                    100 => {
+                        let base = a1 as usize;
+                        let n = a3.max(0) as usize;
+                        for b in &mut mem.host_data_mut()[base..base + n] {
+                            *b = a2 as u8;
+                        }
+                        0
+                    }
+                    101 => {
+                        let (dst, src, n) =
+                            (a1 as usize, a2 as usize, a3.max(0) as usize);
+                        for i in 0..n {
+                            let byte = mem.host_data()[src + i];
+                            mem.host_data_mut()[dst + i] = byte;
+                        }
                         0
                     }
                     106 => f32::from_bits(a1 as u32).sqrt().to_bits() as i32,
@@ -212,6 +237,8 @@ fn run_ui(module: &mut Module) {
                 Ok(Exit::Trap { args: trap_args, .. }) => {
                     let number = word_at(&mem, trap_args);
                     let x = word_at(&mem, trap_args + 4);
+                    let y = word_at(&mem, trap_args + 8);
+                    let z = word_at(&mem, trap_args + 12);
                     let result = match number {
                         0 => {
                             println!("  trap_Error {:?}", read_cstr(&mem, x as u32));
@@ -219,6 +246,25 @@ fn run_ui(module: &mut Module) {
                         }
                         1 => {
                             println!("  trap_Print {:?}", read_cstr(&mem, x as u32));
+                            0
+                        }
+                        // memset/memcpy, as in the generic sink:
+                        // outlined memory.fill/copy land here.
+                        100 => {
+                            let base = x as usize;
+                            let n = z.max(0) as usize;
+                            for b in &mut mem.host_data_mut()[base..base + n] {
+                                *b = y as u8;
+                            }
+                            0
+                        }
+                        101 => {
+                            let (dst, src, n) =
+                                (x as usize, y as usize, z.max(0) as usize);
+                            for i in 0..n {
+                                let byte = mem.host_data()[src + i];
+                                mem.host_data_mut()[dst + i] = byte;
+                            }
                             0
                         }
                         n => {

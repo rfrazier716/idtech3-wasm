@@ -157,7 +157,7 @@ qvm_runtime::vm_main!(|args: &[i32; 13]| {
     qvm_runtime::dispatch(
         args,
         &STATE,
-        |_| PlayerState::default(),
+        |slot, _| { slot.write(PlayerState::default()); },
         |ps: &mut PlayerState, args| match args[0] {
             0 => run_prediction(ps),
             _ => -1,

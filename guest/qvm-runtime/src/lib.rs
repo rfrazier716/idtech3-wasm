@@ -92,7 +92,7 @@ pub fn fatal(message: &'static [u8]) -> ! {
 pub const DEFAULT_ARENA_BYTES: usize = 256 * 1024;
 
 const MIN_BLOCK: usize = 16;
-const NIL: usize = usize::MAX;
+const NIL: usize = u32::MAX as usize;
 
 pub struct ArenaAllocator {
     arena: UnsafeCell<*mut u8>,
@@ -123,12 +123,14 @@ impl ArenaAllocator {
         unsafe { *self.arena.get() }
     }
 
+    // Header words are 32-bit: guest usize is 32-bit, and spelling
+    // u32 keeps the layout identical (and host-testable) anywhere.
     unsafe fn read_word(&self, offset: usize) -> usize {
-        (self.base().add(offset) as *const usize).read_unaligned()
+        (self.base().add(offset) as *const u32).read_unaligned() as usize
     }
 
     unsafe fn write_word(&self, offset: usize, value: usize) {
-        (self.base().add(offset) as *mut usize).write_unaligned(value)
+        (self.base().add(offset) as *mut u32).write_unaligned(value as u32)
     }
 
     fn ensure_init(&self) {
@@ -151,22 +153,45 @@ unsafe impl GlobalAlloc for ArenaAllocator {
         let align = layout.align().max(8);
         // Every allocation carries an 8-byte header (block size) so
         // dealloc can recover the block extent without the layout size
-        // being trusted for coalescing.
-        let want = (layout.size() + 8 + MIN_BLOCK - 1) & !(MIN_BLOCK - 1);
+        // being trusted for coalescing. Checked arithmetic: an
+        // overflowing layout is an allocation failure (null), never
+        // a wrapped small block.
+        let Some(want) = layout
+            .size()
+            .checked_add(8 + MIN_BLOCK - 1)
+            .map(|n| n & !(MIN_BLOCK - 1))
+        else {
+            return core::ptr::null_mut();
+        };
         let want = want.max(MIN_BLOCK * 2);
         let mut prev = NIL;
         let mut cur = self.head.load(Ordering::Relaxed);
         while cur != NIL {
             let size = self.read_word(cur);
             let next = self.read_word(cur + 4);
-            // Payload starts after the header, aligned up. The header
-            // word for the allocated block lives 8 bytes before the
-            // payload, which may not be `cur` if alignment padding was
-            // needed; padding below 16 bytes is absorbed by requiring
-            // the block to cover it.
-            let payload = (cur + 8 + align - 1) & !(align - 1);
-            let total = payload - cur + (want - 8);
-            let total = (total + MIN_BLOCK - 1) & !(MIN_BLOCK - 1);
+            // Payload starts after the header, aligned up. Align
+            // the absolute address, not the arena offset: the arena
+            // cell is only 16-byte aligned, so offset arithmetic
+            // alone hands out misaligned pointers for align > 16
+            // layouts (Neon review, Dec 2026). The header words live
+            // 8 bytes before the payload, which may not be `cur` if
+            // alignment padding was needed; the block must cover it.
+            let base = self.base() as usize;
+            let Some(payload_abs) = base
+                .checked_add(cur + 8)
+                .and_then(|n| n.checked_add(align - 1))
+                .map(|n| n & !(align - 1))
+            else {
+                return core::ptr::null_mut();
+            };
+            let payload = payload_abs - base;
+            let Some(total) = (payload - cur)
+                .checked_add(want - 8)
+                .and_then(|n| n.checked_add(MIN_BLOCK - 1))
+                .map(|n| n & !(MIN_BLOCK - 1))
+            else {
+                return core::ptr::null_mut();
+            };
             if size >= total {
                 let rest = size - total;
                 if rest >= MIN_BLOCK * 2 {
@@ -250,8 +275,8 @@ macro_rules! arena_allocator {
 }
 
 /// A static byte arena with interior mutability for the allocator.
-/// 16-byte aligned so payload alignment arithmetic on offsets is
-/// also absolute alignment.
+/// 16-byte aligned; the allocator aligns payloads by absolute
+/// address, so layouts with larger alignment still work.
 #[repr(align(16))]
 pub struct ArenaCell<const N: usize>(UnsafeCell<[u8; N]>);
 
@@ -304,8 +329,9 @@ macro_rules! panic_handler {
 // tables), so results match the C guest library bit for bit on the
 // host's libm. sin/cos/atan2 are computed in-guest with fixed
 // polynomials: deterministic across hosts, no trap round trip, and the
-// accuracy is documented rather than implied. Whether trig should
-// match bg_lib's table values instead is an open arbiter decision;
+// accuracy is documented rather than implied. C guests call the
+// host sin/cos/atan2 traps (bg_lib's table is #if 0 dead code), so
+// whether trig should call those traps instead is an open decision;
 // these implementations are measured in the qvm-movement parity
 // test: sin max error against true sine is 1.569e-4, not the
 // about-1-ulp an earlier revision of this comment claimed.
@@ -573,30 +599,35 @@ macro_rules! guest_state {
 
 /// Dispatch one `vmMain` activation against the state cell.
 ///
-/// `make` constructs the state on first use (typically on GAME_INIT,
+/// `init` constructs the state on first use (typically on GAME_INIT,
 /// where the seed arrives; it receives the full argument list so it can
-/// read the seed from whichever slot the module family uses).
-/// `handle` receives `&mut State` for a top-level activation.
+/// read the seed from whichever slot the module family uses). It
+/// receives the cell slot as `&mut MaybeUninit<T>` and must initialize
+/// it in place: `slot.write(value)` for ordinary states, field-by-field
+/// writes through `slot.as_mut_ptr()` for states larger than the
+/// shadow stack. Returning `T` by value relied on copy elision the
+/// language does not guarantee (Neon review, Dec 2026).
+/// `handle` receives `&mut T` for a top-level activation.
 /// `nested` is called when the cell is borrowed because an outer
 /// handler is already running (re-entrant trap callback), or when a
 /// nested activation arrives before construction; it deliberately
 /// does not receive the state.
 ///
-/// The state is borrowed in place, never moved: construction writes
+/// The state is borrowed in place, never moved: init writes
 /// directly into the cell slot, and each handler receives a pointer
 /// into the slot. A panic in `make` or `handle` leaves the cell
 /// borrowed, which is terminal in the same way the old take-based
 /// dispatch left the cell empty: `trap_Error` drops the activation,
 /// and later activations are answered by `nested`.
-pub fn dispatch<T, Make, Handle, Nested>(
+pub fn dispatch<T, Init, Handle, Nested>(
     args: &[i32; 13],
     cell: &StateCell<T>,
-    make: Make,
+    init: Init,
     handle: Handle,
     nested: Nested,
 ) -> i32
 where
-    Make: FnOnce(&[i32; 13]) -> T,
+    Init: FnOnce(&mut core::mem::MaybeUninit<T>, &[i32; 13]),
     Handle: FnOnce(&mut T, &[i32; 13]) -> i32,
     Nested: FnOnce(&[i32; 13]) -> i32,
 {
@@ -623,15 +654,16 @@ where
             if DEPTH.depth() > 1 {
                 return nested(args);
             }
-            // Borrow before construction so a trap inside make that
+            // Borrow before construction so a trap inside init that
             // re-enters vmMain observes a borrowed cell, not an
             // empty one it could construct a second state into.
             cell.set_phase(PHASE_BORROWED);
-            // SAFETY: empty phase means the slot is uninitialized;
-            // writing the constructed value into it is the
-            // construction. The return slot of make is this slot, so
-            // a large state is built in place, not copied in.
-            unsafe { core::ptr::write(cell.slot_ptr(), make(args)) };
+            // SAFETY: empty phase means the slot is uninitialized.
+            // init initializes it in place through MaybeUninit; the
+            // contract above requires it to leave a live T. No value
+            // crosses a return slot, so a large state is built in
+            // the cell, not copied in.
+            init(unsafe { &mut *cell.slot.get() }, args);
             // SAFETY: the slot now holds a live T; same borrowed
             // phase argument as the present arm.
             let result = handle(unsafe { &mut *cell.slot_ptr() }, args);
@@ -686,7 +718,7 @@ pub static DEPTH: DepthCell = DepthCell::new();
 /// documented exports are zero.
 ///
 /// ```ignore
-/// qvm_runtime::vm_main!(|args| dispatch(args, &STATE, make, handle, nested));
+/// qvm_runtime::vm_main!(|args| dispatch(args, &STATE, init, handle, nested));
 /// ```
 #[macro_export]
 macro_rules! vm_main {
@@ -714,4 +746,39 @@ macro_rules! vm_main {
             result
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::boxed::Box;
+    use alloc::vec;
+
+    #[test]
+    fn alloc_aligns_absolute_address_beyond_arena_alignment() {
+        // Arena base deliberately offset by one byte: offset-only
+        // alignment arithmetic would hand out a pointer that is
+        // 64-aligned relative to the base but not absolutely.
+        let backing = vec![0u8; 8192].into_boxed_slice();
+        let backing = Box::leak(backing);
+        let base = unsafe { backing.as_mut_ptr().add(1) };
+        let alloc = ArenaAllocator::new(base, 4096);
+        for align in [16usize, 32, 64, 256] {
+            let layout = Layout::from_size_align(24, align).unwrap();
+            let ptr = unsafe { alloc.alloc(layout) };
+            assert!(!ptr.is_null(), "align {align}");
+            assert_eq!(ptr as usize % align, 0, "align {align}");
+            unsafe { alloc.dealloc(ptr, layout) };
+        }
+    }
+
+    #[test]
+    fn alloc_overflow_layout_returns_null() {
+        let backing = vec![0u8; 4096].into_boxed_slice();
+        let backing = Box::leak(backing);
+        let alloc = ArenaAllocator::new(backing.as_mut_ptr(), 4096);
+        let layout =
+            Layout::from_size_align(isize::MAX as usize - 16, 8).unwrap();
+        assert!(unsafe { alloc.alloc(layout) }.is_null());
+    }
 }

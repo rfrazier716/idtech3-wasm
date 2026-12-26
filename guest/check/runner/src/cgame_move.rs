@@ -313,6 +313,24 @@ pub fn run(module: &mut Module) {
                         }
                         0
                     }
+                    // memset/memcpy: outlined memory.fill/copy.
+                    100 => {
+                        let base = a(1) as usize;
+                        let n = a(3).max(0) as usize;
+                        for b in &mut mem.host_data_mut()[base..base + n] {
+                            *b = a(2) as u8;
+                        }
+                        0
+                    }
+                    101 => {
+                        let (dst, src, n) =
+                            (a(1) as usize, a(2) as usize, a(3).max(0) as usize);
+                        for i in 0..n {
+                            let byte = mem.host_data()[src + i];
+                            mem.host_data_mut()[dst + i] = byte;
+                        }
+                        0
+                    }
                     106 => f32::from_bits(a(1) as u32).sqrt().to_bits() as i32,
                     107 => f32::from_bits(a(1) as u32).floor().to_bits() as i32,
                     108 => f32::from_bits(a(1) as u32).ceil().to_bits() as i32,

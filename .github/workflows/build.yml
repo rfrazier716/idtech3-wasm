@@ -41,6 +41,34 @@ jobs:
         run: python3 tools/check-rust-guardrails.py source
       - name: Guardrails reject seeded violations
         run: python3 -m unittest discover tools/tests -v
+  guest-qvm:
+    # Rust QVM guest libraries: trap single-source checks, translator
+    # unit regressions, and the full guest check (probe/neg/bench,
+    # push-cube parity, template, C header package). Separate job so
+    # its few minutes run beside the wasm job, not inside it. Guest
+    # crates are isolated workspaces, so qvm-runtime/qvm-movement
+    # rebuild per guest; unifying them is a named follow-up.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust (binder/rust-toolchain.toml)
+        working-directory: binder
+        run: rustup toolchain install
+      - name: Install wasm32-unknown-unknown target (pinned toolchain)
+        working-directory: binder
+        run: rustup target add wasm32-unknown-unknown
+      - name: Trap table single-source check and tests
+        run: |
+          python3 harness/checks/qvm-traps/gen_trap_table.py --check
+          python3 harness/checks/qvm-traps/test_table.py
+      - name: Translator unit regressions
+        run: python3 tools/wasm2qvm/test_wasm2qvm.py
+      - name: Guest runtime and movement tests
+        run: |
+          cargo test --manifest-path guest/qvm-runtime/Cargo.toml
+          cargo test --manifest-path guest/qvm-movement/Cargo.toml
+      - name: Guest check with negative test
+        run: python3 guest/check/check.py --negative-test --out /tmp/rust-guest-check
   wasm:
     runs-on: ubuntu-24.04
     steps:

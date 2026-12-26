@@ -64,6 +64,11 @@ NEG_SEQUENCE = [
     (27, 6, 0, -1),              # negative i64 rem
     (28, 0, 0, 2000),            # 20-byte copy_from_slice
     (29, 0, 0, 1122),            # unaligned u64 read/write copy
+    (30, 0, 0, 92517),           # i64 cmp false paths, lo nonzero
+    (31, 0, 0, -1430532899),     # i64 block carry overlap by one slot
+    (32, -1073741681, 0, 1329594369),  # u32 0xC000017F as f32 bits
+    (33, 0, 0, 822),             # overlapping memory.copy + fill
+    (34, 8192, 0, 1181000),      # large outlined copy + fill via traps
 ]
 
 
@@ -109,6 +114,13 @@ def main():
     args = parser.parse_args()
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+
+    # Translator unit regressions (i64 cmp false paths, slot-copy
+    # order): shapes LLVM canonicalization keeps out of guests.
+    result = run([sys.executable,
+                  str(ROOT / "tools/wasm2qvm/test_wasm2qvm.py")], cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    print("translator unit regressions: ok")
 
     # Runner (host binary over rust/qvm).
     cargo = pathlib.Path.home() / ".cargo/bin/cargo"

@@ -29,8 +29,9 @@
 //! directly so the crate does not depend on the runtime (host
 //! tests stub the symbol). Sin/cos are the runtime's deterministic
 //! polynomials, copied here for the same reason; the duplication
-//! is flagged in the ledger. Whether trig should match
-//! the `bg_lib` table bit for bit is an open campaign decision; the
+//! is flagged in the ledger. C guests call the host sin/cos traps
+//! (the `bg_lib` table is `#if 0` dead code); whether trig should
+//! call those traps is an open campaign decision; the
 //! [`Trig`] trait exists so the divergence can be measured (the
 //! parity test does) without deciding it.
 

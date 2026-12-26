@@ -93,7 +93,7 @@ qvm_runtime::vm_main!(|args: &[i32; 13]| {
     qvm_runtime::dispatch(
         args,
         &STATE,
-        |_| Ui::default(),
+        |slot, _| { slot.write(Ui::default()); },
         |ui: &mut Ui, args| ui.handle(args),
         // A nested activation cannot see state; the API version
         // answer does not need it, everything else is declined.

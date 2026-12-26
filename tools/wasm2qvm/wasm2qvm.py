@@ -214,6 +214,9 @@ class Translator:
         out.extend(self.emit_wrapper())
         for i in range(self.n_imports, len(self.funcs)):
             out.extend(self.translate_func(self.funcs[i], dry=False))
+        if any(op[0] == 'memory.copy'
+               for f in self.funcs for op in f.body):
+            out.extend(self.emit_memmove_helper())
         out.extend(self.emit_data())
         return '\n'.join(out) + '\n'
 
@@ -252,6 +255,40 @@ class Translator:
         out.append('CALL')
         out.append('RET')
         out.append('endproc vmMain 8 52')
+        return out
+
+    def emit_memmove_helper(self):
+        # __qvm_memmove(dst, src, len): wasm memory.copy semantics.
+        # Non-overlapping ranges (and dst <= src) delegate to the
+        # memcpy trap, which the host runs natively; the trap copy
+        # is forward byte-wise, so the one case it would corrupt,
+        # src < dst < src + len, copies backward here. Locals:
+        # 0=dst 1=src 2=len 3=i (byte offsets 0,4,8,12).
+        out = ['proc __qvm_memmove 16 12']
+        for i in range(3):
+            out += [f'ADDRL {4 * i}', f'ADDRF {4 * i}', 'INDIRI4', 'ASGNI4']
+        def load(i):
+            out.extend([f'ADDRL {4 * i}', 'INDIRI4'])
+        # dst <= src -> trap
+        load(0); load(1); out.append('LEU4 $qvm_mm_trap')
+        # dst >= src + len -> trap
+        load(0); load(1); load(2); out += ['ADDI4', 'GEU4 $qvm_mm_trap']
+        # backward byte loop: i = len; while i { i -= 1; dst[i] = src[i] }
+        out += ['ADDRL 12', 'ADDRL 8', 'INDIRI4', 'ASGNI4']
+        out.append('LABEL $qvm_mm_loop')
+        load(3); out += ['CNSTI4 0', 'EQI4 $qvm_mm_done']
+        out += ['ADDRL 12', 'ADDRL 12', 'INDIRI4', 'CNSTI4 1',
+                'SUBI4', 'ASGNI4']
+        load(0); load(3); out.append('ADDI4')
+        load(1); load(3); out += ['ADDI4', 'INDIRU1', 'ASGNI1']
+        out += ['CNSTI4 $qvm_mm_loop', 'JUMPV']
+        out.append('LABEL $qvm_mm_done')
+        out += ['CNSTI4 0', 'RET']
+        out.append('LABEL $qvm_mm_trap')
+        for i in range(3):
+            load(i); out.append('ARG')
+        out += ['CNSTI4 memcpy', 'CALL', 'RET']
+        out.append('endproc __qvm_memmove 16 12')
         return out
 
     def emit_data(self):
@@ -388,11 +425,13 @@ class Translator:
         return self.stack_base_slot + sum(slots(t) for t in self.stack)
 
     def copy_slots(self, src, dst, n):
-        # Overlap-safe order: branch carry copies move values down to
-        # the block base (dst < src), where forward copying overwrites
-        # a source slot before it is read. That corrupted fmt state
-        # in the probe guest while every small test passed.
-        order = range(n - 1, -1, -1) if dst < src else range(n)
+        # Overlap-safe order, as memmove: dst < src copies forward
+        # (each source slot is read before the destination reaches
+        # it), dst > src copies backward. Branch carry copies move
+        # values down to the block base, so the forward case is the
+        # hot one; reversing it overwrites lo with hi before lo is
+        # read (Neon review, Dec 2026).
+        order = range(n) if dst < src else range(n - 1, -1, -1)
         for s in order:
             if src + s != dst + s:
                 self.store_slot_from(dst + s, lambda s=s: self.load_slot(src + s))
@@ -805,56 +844,29 @@ class Translator:
         if name == 'memory.grow':
             raise TranslateError('memory.grow unsupported: guest memory is fixed at load')
         if name in ('memory.copy', 'memory.fill'):
+            # Outlined, never a byte loop at the call site: fill is
+            # the memset trap directly, copy goes through the shared
+            # __qvm_memmove helper (emit_memmove_helper), which uses
+            # the memcpy trap for non-overlapping ranges and a
+            # backward loop only for the overlapping case the trap's
+            # forward copy would corrupt. The inline byte loop cost
+            # roughly 32 QVM instructions per byte and expanded at
+            # every site (Neon review, Dec 2026: a 53,772-byte
+            # snapshot copy in pushcube-cgame was ~1.7M instructions).
+            # memcpy/memset equ symbols exist in every module
+            # family's syscall table (game/cgame/ui all define them).
             self.pop('i32'); len_slot = self.result_slot()
             self.pop('i32'); src_slot = self.result_slot()
             self.pop('i32'); dst_slot = self.result_slot()
-            # temps: 0=dst 1=src/val 2=len 3=step
-            self.copy_slots(dst_slot, self.temp(0), 1)
-            self.copy_slots(src_slot, self.temp(1), 1)
-            self.copy_slots(len_slot, self.temp(2), 1)
-            if name == 'memory.copy':
-                # direction: if dst > src and overlap, copy backwards
-                fwd = self.new_label(); loop = self.new_label(); done = self.new_label()
-                self.store_slot_from(self.temp(3), lambda: self.const(1))
-                self.load_slot(self.temp(0)); self.load_slot(self.temp(1))
-                self.emit(f'LEU4 {fwd}')
-                # dst > src: start at end, step -1 (only matters on overlap;
-                # harmless otherwise)
-                for tmp in (0, 1):
-                    self.store_slot_from(self.temp(tmp), lambda tmp=tmp: (
-                        self.load_slot(self.temp(tmp)),
-                        self.load_slot(self.temp(2)), self.emit('ADDI4'),
-                        self.const(1), self.emit('SUBI4')))
-                self.store_slot_from(self.temp(3), lambda: self.const(-1))
-                self.emit(f'LABEL {fwd}')
-                self.emit(f'LABEL {loop}')
-                self.load_slot(self.temp(2)); self.const(0)
-                self.emit(f'EQI4 {done}')
-                self.load_slot(self.temp(0))
-                self.load_slot(self.temp(1)); self.emit('INDIRU1')
-                self.emit('ASGNI1')
-                for tmp in (0, 1):
-                    self.store_slot_from(self.temp(tmp), lambda tmp=tmp: (
-                        self.load_slot(self.temp(tmp)),
-                        self.load_slot(self.temp(3)), self.emit('ADDI4')))
-                self.store_slot_from(self.temp(2), lambda: (
-                    self.load_slot(self.temp(2)), self.const(1), self.emit('SUBI4')))
-                self.emit(f'CNSTI4 {loop}'); self.emit('JUMPV')
-                self.emit(f'LABEL {done}')
-            else:
-                loop = self.new_label(); done = self.new_label()
-                self.emit(f'LABEL {loop}')
-                self.load_slot(self.temp(2)); self.const(0)
-                self.emit(f'EQI4 {done}')
-                self.load_slot(self.temp(0))
-                self.load_slot(self.temp(1))
-                self.emit('ASGNI1')
-                self.store_slot_from(self.temp(0), lambda: (
-                    self.load_slot(self.temp(0)), self.const(1), self.emit('ADDI4')))
-                self.store_slot_from(self.temp(2), lambda: (
-                    self.load_slot(self.temp(2)), self.const(1), self.emit('SUBI4')))
-                self.emit(f'CNSTI4 {loop}'); self.emit('JUMPV')
-                self.emit(f'LABEL {done}')
+            if not self.emitting:
+                self.max_outgoing = max(self.max_outgoing, 3)
+            for slot in (dst_slot, src_slot, len_slot):
+                self.load_slot(slot)
+                self.emit('ARG')
+            self.emit('CNSTI4 __qvm_memmove' if name == 'memory.copy'
+                      else 'CNSTI4 memset')
+            self.emit('CALL')
+            self.emit('pop')
             return
         # --- numeric i32/f32 ---
         if name in BIN_I32 or name in BIN_F32:
@@ -1096,12 +1108,19 @@ class Translator:
                 self.load_slot(self.temp(0)), self.emit('CVIF4')))
             self.emit(f'CNSTI4 {done}'); self.emit('JUMPV')
             self.emit(f'LABEL {neg_l}')
-            # (x & 0x7fffffff) as f32 + 2^31
+            # x >= 2^31: ((x >>u 1) | (x & 1)) as f32 * 2. The
+            # shifted value fits i32 and the sticky low bit makes
+            # the single CVIF4 rounding land on the correctly
+            # rounded result; (x & 0x7fffffff) + 2^31 rounded twice
+            # (Neon review, Dec 2026: 0xC000017F was one ulp high).
             self.store_slot_from(a, lambda: (
-                self.load_slot(self.temp(0)), self.const(0x7FFFFFFF),
-                self.emit('BANDI4'), self.emit('CVIF4'),
-                self.const(struct.unpack('<i', struct.pack('<f', 2147483648.0))[0]),
-                self.emit('ADDF4')))
+                self.load_slot(self.temp(0)), self.const(1),
+                self.emit('RSHU4'),
+                self.load_slot(self.temp(0)), self.const(1),
+                self.emit('BANDI4'), self.emit('BORI4'),
+                self.emit('CVIF4'),
+                self.const(struct.unpack('<i', struct.pack('<f', 2.0))[0]),
+                self.emit('MULF4')))
             self.emit(f'LABEL {done}')
             self.push('f32'); return True
         if name in ('f32.convert_i64_s', 'f32.convert_i64_u'):
@@ -1653,7 +1672,7 @@ class Translator:
 
     def i64_cmp(self, name, result):
         # temps 0,1 = a lo,hi ; 2,3 = b lo,hi
-        true_l = self.new_label(); done = self.new_label()
+        true_l = self.new_label(); false_l = self.new_label(); done = self.new_label()
         signed = name.endswith('_s')
         if name in ('i64.eq', 'i64.ne'):
             self.load_slot(self.temp(0)); self.load_slot(self.temp(2))
@@ -1671,15 +1690,16 @@ class Translator:
             hi_gt = 'GTI4' if signed else 'GTU4'
             lo_lt = self.new_label()
             self.load_slot(ah); self.load_slot(bh)
-            self.emit(f'{hi_cmp} {true_l if not negate else done}')
+            self.emit(f'{hi_cmp} {true_l if not negate else false_l}')
             self.load_slot(ah); self.load_slot(bh)
-            self.emit(f'{hi_gt} {done if not negate else true_l}')
+            self.emit(f'{hi_gt} {false_l if not negate else true_l}')
             self.load_slot(al); self.load_slot(bl)
-            self.emit(f'LTU4 {true_l if not negate else done}')
+            self.emit(f'LTU4 {true_l if not negate else false_l}')
             if negate:
                 # not lt: fallthrough here means a>=b... careful:
                 # hi equal and lo not less => ge true
                 self.emit(f'CNSTI4 {true_l}'); self.emit('JUMPV')
+        self.emit(f'LABEL {false_l}')
         self.store_slot_from(result, lambda: self.const(0))
         self.emit(f'CNSTI4 {done}'); self.emit('JUMPV')
         self.emit(f'LABEL {true_l}')

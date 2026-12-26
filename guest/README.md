@@ -151,15 +151,17 @@ name at build time: QVM has no 64-bit float to hold the result.
 
 Math: `sqrt`/`floor`/`ceil` go through the shared trap symbols, so
 they match the C guest library exactly. `sin`/`cos`/`atan2` are
-deterministic polynomials in the runtime, not the `bg_lib` table
-values and not libm-exact. Measured (qvm-movement parity test,
+deterministic polynomials in the runtime. C guests do not use a
+table here: `bg_lib.c`'s sintable and its sin/cos/atan2 are inside
+`#if 0`, and C modules call the host sin/cos/atan2 traps, so the
+C values are the host libm's. Measured (qvm-movement parity test,
 all 65536 usercmd yaws): polynomial sin max error against true
-sine is 1.569e-4, divergence from the bg_lib table is max
+sine is 1.569e-4, divergence from the (dead) bg_lib table is max
 0.001534, and swapping only the trig source over a 221-command
 movement sequence diverges origin by at most 0.451 units. An
 earlier revision of this paragraph claimed 2e-6 polynomial
 error; that was wrong by two orders of magnitude. Whether guests
-should match the C tables bit for bit, improve the polynomial, or
+should call the host traps like C does, improve the polynomial, or
 keep it is an open campaign decision; the probe math sweep pins
 current values either way.
 

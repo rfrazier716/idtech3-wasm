@@ -121,7 +121,7 @@ qvm_runtime::vm_main!(|args: &[i32; 13]| {
     qvm_runtime::dispatch(
         args,
         &STATE,
-        |_| Game::new(),
+        |slot, _| { slot.write(Game::new()); },
         |game: &mut Game, args| game.handle(args),
         // A nested activation cannot see state; decline it. Real
         // guests answer the nested commands they must (see

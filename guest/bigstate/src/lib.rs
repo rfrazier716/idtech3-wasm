@@ -40,10 +40,13 @@ const _: () = assert!(core::mem::size_of::<Big>() > STATE_BYTES);
 
 qvm_runtime::guest_state!(Big);
 
-fn make(_args: &[i32; 13]) -> Big {
-    Big {
-        buf: [0; STATE_BYTES],
-        frame: 0,
+fn init(slot: &mut core::mem::MaybeUninit<Big>, _args: &[i32; 13]) {
+    // Field-by-field in place: the state is larger than the shadow
+    // stack, so no Big value may ever exist outside the cell slot.
+    let ptr = slot.as_mut_ptr();
+    unsafe {
+        core::ptr::addr_of_mut!((*ptr).buf).write([0; STATE_BYTES]);
+        core::ptr::addr_of_mut!((*ptr).frame).write(0);
     }
 }
 
@@ -87,4 +90,4 @@ fn nested(args: &[i32; 13]) -> i32 {
     }
 }
 
-qvm_runtime::vm_main!(|args: &[i32; 13]| qvm_runtime::dispatch(args, &STATE, make, handle, nested));
+qvm_runtime::vm_main!(|args: &[i32; 13]| qvm_runtime::dispatch(args, &STATE, init, handle, nested));

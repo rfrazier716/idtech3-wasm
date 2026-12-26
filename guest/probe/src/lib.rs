@@ -199,15 +199,15 @@ struct Game {
 
 qvm_runtime::guest_state!(Game);
 
-fn make(args: &[i32; 13]) -> Game {
+fn init(slot: &mut core::mem::MaybeUninit<Game>, args: &[i32; 13]) {
     // GAME_INIT(level_time, random_seed, restart): seed is args[2].
-    Game {
+    slot.write(Game {
         rng: Rng::new(args[2]),
         frame: 0,
         entities: Vec::new(),
         player: PlayerState::default(),
         score: 0,
-    }
+    });
 }
 
 fn nested(args: &[i32; 13]) -> i32 {
@@ -508,4 +508,4 @@ fn handle(game: &mut Game, args: &[i32; 13]) -> i32 {
     }
 }
 
-qvm_runtime::vm_main!(|args: &[i32; 13]| qvm_runtime::dispatch(args, &STATE, make, handle, nested));
+qvm_runtime::vm_main!(|args: &[i32; 13]| qvm_runtime::dispatch(args, &STATE, init, handle, nested));
