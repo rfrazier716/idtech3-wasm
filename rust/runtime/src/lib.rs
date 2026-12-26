@@ -27,6 +27,7 @@ pub mod vm_lifecycle;
 
 /// Datagram transport contract, re-exported so host crates depend only
 /// on `runtime`.
+pub use netcode;
 pub use netcode::transport;
 
 /// Subsystem crates re-exported for the composition root in the

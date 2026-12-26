@@ -116,6 +116,18 @@ pub fn cos_f64(x: f64) -> f64 {
     sin_f64(x + core::f64::consts::FRAC_PI_2)
 }
 
+/// atan2 through acos of the normalized x, sign from y:
+/// the trap-facts atan2 the server host takes as a
+/// function pointer, accurate beside sin/cos above.
+pub fn atan2_f64(y: f64, x: f64) -> f64 {
+    if x == 0.0 && y == 0.0 {
+        return 0.0;
+    }
+    let r = sqrt_f64(x * x + y * y);
+    let a = acos_f64((x / r).clamp(-1.0, 1.0));
+    if y < 0.0 { -a } else { a }
+}
+
 pub fn tan_f64(x: f64) -> f64 {
     sin_f64(x) / cos_f64(x)
 }
@@ -405,5 +417,12 @@ mod tests {
         close(sqrt_f64(2.0), core::f64::consts::SQRT_2, 1e-12);
         close(log2_f64(0.3), -1.736_965_594_166_206_3, 1e-6);
         close(log2_f64(1024.0), 10.0, 1e-9);
+        close(atan2_f64(1.0, 1.0), core::f64::consts::FRAC_PI_4, 1e-4);
+        close(
+            atan2_f64(-1.0, -1.0),
+            -3.0 * core::f64::consts::FRAC_PI_4,
+            1e-4,
+        );
+        close(atan2_f64(0.0, 0.0), 0.0, 0.0);
     }
 }

@@ -266,6 +266,10 @@ pub struct ClientHost<T, G, S, I> {
     pub console: crate::console_ui::ConsoleUi,
     pub cinematics: crate::cinematics::Cinematics,
     pub script: script::SourceSet,
+    /// Harness scene draw replaces the cgame screen, as
+    /// cl_harness does in CL_DrawScreen: the client frame
+    /// still settles, the draw leg does not run.
+    pub screen_suppressed: bool,
 }
 
 impl<T, G, S, I> ClientHost<T, G, S, I>
@@ -296,6 +300,7 @@ where
             console: crate::console_ui::ConsoleUi::new(),
             cinematics: crate::cinematics::Cinematics::new(),
             script: script::SourceSet::new(),
+            screen_suppressed: false,
         }
     }
 

@@ -3875,3 +3875,85 @@ Flip state: not flipped, no deletions. The raw scene
 gate is closed. Flip gate now is seeded frame-locked
 screenshots, server datagram exchange for loopback
 connect, and the C botlib decision.
+
+## Flip gate: seeded pairs, loopback seat, effects (2026-12-26)
+
+Seeded frame-locked screenshots pass in the raw page.
+`harness/raw-seeded.py` runs the demo twice under
+`harness_seed 1337`, `fixedtime 50`, and `timedemo`,
+captures `screenshotJPEG` at two wait-locked demo
+frames, and the pairs are byte-identical across runs
+(92,942 and 97,281 bytes), nonblank, and different
+from each other. Side by side:
+`docs/images/raw-seeded-pairs.jpg`.
+
+Server datagram exchange passes for loopback connect.
+The map leg spawns the composed server (SV_Init once,
+SV_SpawnServer with lifecycle settlement: CM_LoadMap
+into collision space, operator commands, console
+lines), reopens the renderer, loads the world, and
+connects the loopback seat. Client datagrams drain
+into the server packet leg, one server frame settles
+per composition step, server datagrams drain into the
+client packet leg, and the client frame writes the
+usercmd. Seat netchans are real netcode Sending and
+Receiving values in the composition engine, the
+binder SeatChannel shape. The seat reaches Active:
+gamestate, cgame guest initialized, first snapshot
+seat active, and the harness reseed now rides that
+first snapshot (CL_FirstSnapshot) instead of the map
+leg, for demo and loopback alike. Screenshot:
+`docs/images/raw-loopback-seat.jpg`. Three legs had
+to land for the seat to activate: the client core
+initializes on connect, userinfo carries a cl_guid
+from a persisted qkey (generated off the host rand
+stream, since Com_Init already modeled the fresh-home
+qkey draws), and cp names the current server
+generation (init_cgame stamps fresh server_id and
+checksum_feed into the pak facts, as the binder does).
+The raw local server runs `sv_pure 0` until the
+referenced-pack checksum report joins the mount
+table; that report is a named remainder, not a
+product default change.
+
+Client effects remainder settles in the composition:
+file rename and close flush through storage, redirect
+output logs, error faults drop demo and loopback legs
+as values, filesystem restart re-syncs the server
+file view, voice decodes through VoipReceive into
+the mixer, sends queue to the loopback seat or log
+unresolved, and client requests for renderer restart,
+sound restart, and local server start/stop settle.
+Harness scene draw suppresses the cgame screen leg,
+as cl_harness does in CL_DrawScreen.
+
+Raw scenes regressed to 49 of 56 golden matches with
+loopback gameplay in the corpus sequence. The seven
+mismatches are deform x3, sky-box, sky-box-up,
+sky-clouds, and terrain, all in the scenes map, all
+deterministic across runs, scene frame 3 at capture.
+Filtered to sky and deform the sky scenes match, so
+the offset rides prior-map state (noise table stream
+position and sky texture registration across maps),
+not scene timing. No golden refreshed, no tolerance
+loosened. This is the flip-blocking remainder from
+this slice, beside the C botlib decision, the pure
+checksum report, full pack fetch and OPFS proof, and
+the harness split.
+
+Flip state: not flipped, no deletions. Seeded pairs
+and the loopback snapshot seat pass; raw scenes at
+49 of 56 and the C botlib decision hold the flip.
+
+Evidence: raw seeded pairs identical, raw loopback
+map smoke passes with first snapshot seat active,
+raw scenes 49 of 56 (above), product build green,
+product menu smoke pass, product seeded playback
+pass, product renderer scenes 56 of 56 single run.
+Host-web 51 tests, runtime 111, render 80, clippy
+and fmt clean, guardrails source ok 327 seams 113
+retired, sanity quick clean. Sizes report-only:
+raw module about 4.05 MB (server lifecycle and
+netchan now link into the composition), product
+wasm 3,280,853, JS 228,166. No new third-party
+library, so no new dependency audit row.

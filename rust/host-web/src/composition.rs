@@ -33,12 +33,15 @@
 //! it. That choice is Ryan's at flip, recorded here so it
 //! cannot be lost.
 
+use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
-use runtime::audio::voip::{CaptureOutcome, VoipCapture, VoipPacket, VoipSettings};
+use runtime::audio::voip::{CaptureOutcome, VoipCapture, VoipPacket, VoipReceive, VoipSettings};
 use runtime::audio::{MixSettings, Mixer, MixerConfig, OutputSpec, SampleFormat};
 use runtime::cinematics::{CinRequest, CinStatus, Cinematics};
 use runtime::client::{ClientSettings, Effect, Effects};
@@ -50,7 +53,10 @@ use runtime::mumble::MumbleLink;
 use runtime::render::gpu::Gpu;
 use runtime::render::host::{Host as RenderHost, LogLevel};
 use runtime::render::renderer::{RenderConfig, Renderer};
-use runtime::server_host::{GameAnswer, GameCall, QvmGame};
+use runtime::server_host::{
+    EngineRequest, FrameExternal, GameAnswer, GameCall, LifecycleFacts, LifecycleOutcome,
+    PacketExternal, QvmGame, ResumeResult, SpawnKind, Step as ServerStep,
+};
 use runtime::shim::{AviHandle, AviLeg, AviSession};
 use runtime::vfs::{
     Candidate, Directory, Listing, MountId, Mounts, Pack, PackedFile, Progress, Query,
@@ -580,6 +586,20 @@ pub struct EngineComposition<G: Gpu> {
     pub harness_seed: u32,
     pub cmd_wait: i32,
     pub loopback_connected: bool,
+    /// Client datagrams for the loopback server seat,
+    /// queued by the transport send callback and drained
+    /// into the server packet leg each step.
+    pub loopback_client_outbox: Rc<RefCell<VecDeque<Vec<u8>>>>,
+    pub server_initialized: bool,
+    pub server_running: bool,
+    pub voip_receive: VoipReceive,
+    /// First-snapshot reseed latch: CL_FirstSnapshot pins
+    /// the harness seed at first active play, per map and
+    /// per demo. The map leg carried it until the loopback
+    /// snapshot leg landed; now the seat snapshot does.
+    pub snapshot_reseeded: bool,
+    pub loopback_datagrams: u64,
+    pub loopback_snapshots: u64,
     pub view_origin: [f32; 3],
     pub view_angles: [f32; 3],
     make_gpu: fn() -> G,
@@ -597,6 +617,9 @@ impl<G: Gpu> EngineComposition<G> {
         let mut mixer = Mixer::new(output, MixerConfig::default());
         mixer.enable_session();
         let services = GuestServices::new(CompositionHost::default(), mixer);
+        let loopback_client_outbox: Rc<RefCell<VecDeque<Vec<u8>>>> =
+            Rc::new(RefCell::new(VecDeque::new()));
+        let outbox = Rc::clone(&loopback_client_outbox);
         let transport = CallbackTransport::new(
             runtime::transport::Capabilities {
                 max_datagram: 16384,
@@ -608,7 +631,13 @@ impl<G: Gpu> EngineComposition<G> {
                 resolve: false,
             },
             Vec::new(),
-            Box::new(|_, _| runtime::transport::SendOutcome::UnknownEndpoint),
+            Box::new(move |to, bytes| match to {
+                runtime::transport::Destination::Endpoint(id) if id.0 == 1 => {
+                    outbox.borrow_mut().push_back(bytes.to_vec());
+                    runtime::transport::SendOutcome::Sent
+                }
+                _ => runtime::transport::SendOutcome::UnknownEndpoint,
+            }),
         );
         Self {
             wiring: EngineWiring::new(48, 128, false),
@@ -663,6 +692,13 @@ impl<G: Gpu> EngineComposition<G> {
             harness_seed: 0,
             cmd_wait: 0,
             loopback_connected: false,
+            loopback_client_outbox,
+            server_initialized: false,
+            server_running: false,
+            voip_receive: VoipReceive::new(-1),
+            snapshot_reseeded: false,
+            loopback_datagrams: 0,
+            loopback_snapshots: 0,
             view_origin: [0.0; 3],
             view_angles: [0.0; 3],
             make_gpu,
@@ -840,10 +876,142 @@ impl<G: Gpu> EngineComposition<G> {
                     });
                     requests.push(r);
                 }
-                // Send, Error, and the rest settle through
-                // transport and fault legs at flip; counting
-                // them here would fake settlement.
-                _ => {}
+                Effect::FileRename { from, to } => {
+                    // Downloads rename temp to final: move the
+                    // cache entry and write the final blob
+                    // through storage; the temp delete rides
+                    // the same request order.
+                    let from = String::from_utf8_lossy(&from).into_owned();
+                    let to = String::from_utf8_lossy(&to).into_owned();
+                    let bytes = self
+                        .client_host
+                        .services
+                        .host
+                        .files
+                        .remove(&from)
+                        .unwrap_or_default();
+                    self.client_host
+                        .services
+                        .host
+                        .files
+                        .insert(to.clone(), bytes.clone());
+                    let write = self.storage_request(StorageRequest {
+                        id: 0,
+                        kind: StorageKind::Write,
+                        class: StorageClass::UserState,
+                        durability: StorageDurability::Flush,
+                        path: to,
+                        bytes,
+                    });
+                    requests.push(write);
+                    let delete = self.storage_request(StorageRequest {
+                        id: 0,
+                        kind: StorageKind::Delete,
+                        class: StorageClass::UserState,
+                        durability: StorageDurability::BestEffort,
+                        path: from,
+                        bytes: Vec::new(),
+                    });
+                    requests.push(delete);
+                }
+                Effect::FileClose { path } => {
+                    // Close is the flush point: rewrite the
+                    // cache bytes with flush durability.
+                    let path = String::from_utf8_lossy(&path).into_owned();
+                    if let Some(bytes) = self.client_host.services.host.files.get(&path).cloned() {
+                        let r = self.storage_request(StorageRequest {
+                            id: 0,
+                            kind: StorageKind::Write,
+                            class: StorageClass::UserState,
+                            durability: StorageDurability::Flush,
+                            path,
+                            bytes,
+                        });
+                        requests.push(r);
+                    }
+                }
+                Effect::RedirectOutput { bytes, .. } => requests.push(HostRequest::Log {
+                    text: String::from_utf8_lossy(&bytes).into_owned(),
+                }),
+                Effect::Error { code, reason } => {
+                    // Fault value, never a longjmp across a
+                    // Rust frame: code 0 is the non-raising
+                    // refusal line, the rest drop the demo
+                    // and loopback legs and log the reason.
+                    let text = String::from_utf8_lossy(&reason).into_owned();
+                    if code != 0 {
+                        self.demo_feed = None;
+                        self.loopback_connected = false;
+                        self.snapshot_reseeded = false;
+                    }
+                    requests.push(HostRequest::Log {
+                        text: alloc::format!("raw client error {code}: {text}"),
+                    });
+                }
+                Effect::RestartFilesystem { checksum_feed, .. } => {
+                    // Packs are cache-resident and mounted by
+                    // name; a restart re-syncs the server file
+                    // view and records the feed. No pack is
+                    // dropped: OPFS cache eviction is the
+                    // storage leg, not a restart side effect.
+                    self.sync_server_files();
+                    requests.push(HostRequest::Log {
+                        text: alloc::format!("raw: filesystem restart feed {checksum_feed}"),
+                    });
+                }
+                Effect::Voice {
+                    sender,
+                    generation,
+                    sequence,
+                    frames,
+                    flags,
+                    data,
+                } => {
+                    self.voip_receive
+                        .set_demo_playing(self.client_host.core.demo_playing);
+                    let legs = self
+                        .voip_receive
+                        .receive(sender, generation, sequence, frames, flags, &data);
+                    for leg in legs {
+                        let mut bytes = Vec::with_capacity(leg.samples.len() * 2);
+                        for sample in &leg.samples {
+                            bytes.extend_from_slice(&sample.to_le_bytes());
+                        }
+                        self.client_host.services.mixer.push_raw_samples(
+                            leg.stream,
+                            leg.samples.len(),
+                            leg.sample_rate,
+                            2,
+                            1,
+                            &bytes,
+                            leg.gain,
+                            leg.entity,
+                            &MixSettings::default(),
+                        );
+                    }
+                }
+                Effect::Send { to, bytes } => {
+                    // Session sends settle in perform through
+                    // the transport; an effect reaching here
+                    // came from a core call that bypassed it.
+                    // Loopback queues to the server seat,
+                    // anything else logs unresolved rather
+                    // than faking a remote send.
+                    match to {
+                        runtime::transport::Destination::Endpoint(id) if id.0 == 1 => {
+                            self.loopback_client_outbox.borrow_mut().push_back(bytes);
+                        }
+                        other => requests.push(HostRequest::Log {
+                            text: alloc::format!(
+                                "raw: send to {other:?} unresolved (no remote endpoint leg)"
+                            ),
+                        }),
+                    }
+                }
+                // LoadLevel settles in settle_host_step with
+                // the cgame init leg; Lifecycle settles in
+                // perform into requests plus service calls.
+                Effect::LoadLevel { .. } | Effect::Lifecycle { .. } => {}
             }
         }
     }
@@ -892,7 +1060,10 @@ impl<G: Gpu> EngineComposition<G> {
                     self.client_host.services.queue_screenshot(arg);
                     Self::log_req(
                         requests,
-                        alloc::format!("raw exec: screenshot {arg} queued"),
+                        alloc::format!(
+                            "raw exec: screenshot {arg} queued scene_frame {}",
+                            self.harness_scene.as_ref().map(|(_, f)| *f).unwrap_or(-1)
+                        ),
                     );
                 }
                 "echo" => Self::log_req(requests, alloc::format!("raw exec: {arg}")),
@@ -1053,6 +1224,7 @@ impl<G: Gpu> EngineComposition<G> {
                             );
                             self.demo_feed = Some((bytes, 0));
                             self.demo_frames = 0;
+                            self.snapshot_reseeded = false;
                         }
                         None => Self::log_req(
                             requests,
@@ -1062,6 +1234,8 @@ impl<G: Gpu> EngineComposition<G> {
                 }
                 "disconnect" => {
                     self.demo_feed = None;
+                    self.loopback_connected = false;
+                    self.snapshot_reseeded = false;
                     let step = self.client_host.disconnect(b"");
                     self.settle_effects(step.effects, requests);
                     Self::log_req(requests, String::from("raw exec: disconnected"));
@@ -1084,12 +1258,21 @@ impl<G: Gpu> EngineComposition<G> {
                             locality: runtime::transport::Locality::Local,
                             ip: None,
                         };
+                        if !self.client_host.core.lifecycle.running {
+                            let e = self.client_host.core.client_init();
+                            self.settle_effects(e, requests);
+                        }
+                        self.seed_userinfo(now_ms, requests);
+                        self.client_host.transport.set_endpoint(facts.clone());
+                        self.snapshot_reseeded = false;
                         let step = self.client_host.connect_to(facts, now_ms);
                         self.settle_effects(step.effects, requests);
                         self.loopback_connected = true;
                         Self::log_req(
                             requests,
-                            String::from("raw exec: connect localhost loopback endpoint settled"),
+                            String::from(
+                                "raw exec: connect localhost loopback datagram exchange settled",
+                            ),
                         );
                     } else {
                         let step = self.client_host.connect_failed();
@@ -1103,73 +1286,65 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 "map" => {
-                    if !self.ui_menu_active || !self.pending_storage.is_empty() {
+                    if !self.ui_menu_active
+                        || self
+                            .pending_storage
+                            .values()
+                            .any(|r| r.class == StorageClass::PackCache)
+                    {
                         return false;
                     }
-                    // Local map leg: load game guest and BSP into
-                    // collision space; listen-server frame and
-                    // client connect over loopback are the named
-                    // remainder, not faked here.
+                    // Local map leg: spawn the composed
+                    // server (game guest, settle frames,
+                    // baselines, publish), reopen the
+                    // renderer as CL_FlushMemory plus
+                    // CL_StartHunkUsers does, load the world,
+                    // then connect the loopback seat. The
+                    // harness reseed no longer rides this
+                    // leg: CL_FirstSnapshot pins it when the
+                    // seat snapshot first activates play.
                     let bsp = self
                         .client_host
                         .services
                         .host
                         .read_named(&alloc::format!("maps/{arg}.bsp"));
-                    match (bsp, self.load_game()) {
-                        (Some(bytes), Ok(())) => {
-                            // SV_SpawnServer draws the two
-                            // checksum-feed rand() values, then
-                            // CL_FlushMemory shuts the renderer
-                            // down and CL_StartHunkUsers reopens
-                            // it, so the noise table redraws
-                            // from the stream at every map.
-                            // Mirror both legs in that order.
-                            {
-                                let host = &mut self.client_host.services.host;
-                                let _ = host.rand_next();
-                                let _ = host.rand_next();
+                    match bsp {
+                        Some(bytes) => match self.spawn_server(arg, now_ms, requests) {
+                            Ok(()) => {
+                                self.reopen_renderer(requests, false);
+                                let _ = self.client_host.services.load_collision(&bytes);
+                                let world = self
+                                    .client_host
+                                    .services
+                                    .load_world(&alloc::format!("maps/{arg}.bsp"));
+                                Self::log_req(
+                                    requests,
+                                    alloc::format!(
+                                        "raw exec: map {arg} world {}",
+                                        if world.is_ok() {
+                                            "loaded"
+                                        } else {
+                                            "load failed"
+                                        }
+                                    ),
+                                );
+                                Self::log_req(
+                                    requests,
+                                    alloc::format!(
+                                        "raw exec: map {arg} loaded ({} bsp bytes, server spawned)",
+                                        bytes.len()
+                                    ),
+                                );
+                                self.queue_command("connect localhost");
                             }
-                            self.reopen_renderer(requests, false);
-                            let _ = self.client_host.services.load_collision(&bytes);
-                            let world = self
-                                .client_host
-                                .services
-                                .load_world(&alloc::format!("maps/{arg}.bsp"));
-                            Self::log_req(
+                            Err(reason) => Self::log_req(
                                 requests,
-                                alloc::format!(
-                                    "raw exec: map {arg} world {}",
-                                    if world.is_ok() {
-                                        "loaded"
-                                    } else {
-                                        "load failed"
-                                    }
-                                ),
-                            );
-                            Self::log_req(
-                                requests,
-                                alloc::format!(
-                                    "raw exec: map {arg} loaded ({} bsp bytes, game guest up)",
-                                    bytes.len()
-                                ),
-                            );
-                            // CL_FirstSnapshot pins the harness
-                            // seed at first active play on each
-                            // map. The raw loopback snapshot leg
-                            // is pending, so the map leg carries
-                            // the reseed until it lands.
-                            if self.harness_seed != 0 {
-                                let host = &mut self.client_host.services.host;
-                                host.seed_rng(self.harness_seed);
-                            }
-                        }
-                        (None, _) => Self::log_req(
+                                alloc::format!("raw exec: map {arg} spawn failed {reason}"),
+                            ),
+                        },
+                        None => Self::log_req(
                             requests,
                             alloc::format!("raw exec: map {arg} bsp not found"),
-                        ),
-                        (_, Err(f)) => Self::log_req(
-                            requests,
-                            alloc::format!("raw exec: map {arg} game load failed {f:?}"),
                         ),
                     }
                 }
@@ -1299,10 +1474,506 @@ impl<G: Gpu> EngineComposition<G> {
                     );
                     self.demo_feed = None;
                 }
-                other => Self::log_req(
+                ClientRequest::RestartRenderer => {
+                    self.reopen_renderer(requests, true);
+                }
+                ClientRequest::RestartSound => {
+                    self.client_host.services.mixer.flush_playback();
+                    self.client_host.services.mixer.enable_session();
+                }
+                ClientRequest::LocalServer { start, mapname } => {
+                    if start {
+                        let map = String::from_utf8_lossy(&mapname).into_owned();
+                        self.queue_command(&alloc::format!("map {map}"));
+                    } else {
+                        self.server_running = false;
+                        self.loopback_connected = false;
+                        Self::log_req(requests, String::from("raw: local server stopped"));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Userinfo the binder console supplies in the
+    /// product (Cvar_InfoString over USERINFO cvars):
+    /// name, rate, snaps, and cl_guid as the MD5 of the
+    /// qkey file. The raw page generates and persists a
+    /// qkey through storage on first connect, as
+    /// CL_GenerateQKey does on a fresh home; without a
+    /// GUID the game rejects the seat.
+    fn seed_userinfo(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) {
+        if !self.client_host.core.settings.userinfo.is_empty() {
+            return;
+        }
+        let qkey = match self.client_host.services.host.read_named("qkey") {
+            Some(bytes) if bytes.len() == 2048 => bytes,
+            _ => {
+                // QKey bytes come off the host stream:
+                // Com_Init already modeled the fresh-home
+                // qkey draws before the first renderer
+                // open, and drawing 2048 more here would
+                // shift the renderer noise stream.
+                let mut state = (now_ms as u32 as u64) ^ 0x9e37_79b9_7f4a_7c15;
+                let bytes: Vec<u8> = (0..2048)
+                    .map(|_| {
+                        state = state
+                            .wrapping_mul(6_364_136_223_846_793_005)
+                            .wrapping_add(1);
+                        (state >> 33) as u8
+                    })
+                    .collect();
+                self.client_host
+                    .services
+                    .host
+                    .files
+                    .insert(String::from("qkey"), bytes.clone());
+                let write = self.storage_request(StorageRequest {
+                    id: 0,
+                    kind: StorageKind::Write,
+                    class: StorageClass::UserState,
+                    durability: StorageDurability::Flush,
+                    path: String::from("qkey"),
+                    bytes: bytes.clone(),
+                });
+                requests.push(write);
+                bytes
+            }
+        };
+        let guid = runtime::vfs::md5_hex(qkey.iter().copied());
+        let mut info = Vec::new();
+        for (key, value) in [
+            (b"name".as_slice(), b"UnnamedPlayer".as_slice()),
+            (b"rate".as_slice(), b"25000".as_slice()),
+            (b"snaps".as_slice(), b"20".as_slice()),
+            (b"cl_guid".as_slice(), guid.as_slice()),
+        ] {
+            info.push(b'\\');
+            info.extend_from_slice(key);
+            info.push(b'\\');
+            info.extend_from_slice(value);
+        }
+        self.client_host.core.settings.userinfo = info;
+    }
+
+    fn lifecycle_facts(&mut self, now_ms: i32, spawn: bool) -> LifecycleFacts {
+        // SV_SpawnServer checksum feed draws two rand()
+        // values (sv_init.c:589); they come from the host
+        // stream in order, as the map leg drew them before.
+        let host = &mut self.client_host.services.host;
+        let checksum_rand = if spawn {
+            [host.rand_next() as u32, host.rand_next() as u32]
+        } else {
+            [0, 0]
+        };
+        LifecycleFacts {
+            dedicated: false,
+            standalone: false,
+            running: self.server_running,
+            max_clients: 8,
+            max_clients_modified: false,
+            frame_time: now_ms,
+            milliseconds: now_ms,
+            checksum_rand,
+            pure: false,
+            bot_enable: false,
+            killserver: 0,
+            error_entered: false,
+            trig: |x| {
+                (
+                    runtime::render::host::sin_f64(x),
+                    runtime::render::host::cos_f64(x),
+                )
+            },
+            atan2: runtime::render::host::atan2_f64,
+            real_time: 0,
+            real_time_fields: [0; 9],
+            harness_seed: self.harness_seed as i32,
+        }
+    }
+
+    /// Settle one lifecycle outcome: console lines log,
+    /// requests perform here and resume, bounded so a
+    /// sequence that never finishes faults loudly.
+    fn settle_lifecycle(
+        &mut self,
+        mut outcome: LifecycleOutcome,
+        requests: &mut Vec<HostRequest>,
+    ) -> Result<(), String> {
+        for _ in 0..64 {
+            for line in outcome.console.drain(..) {
+                let text = String::from_utf8_lossy(&line).trim().to_owned();
+                if !text.is_empty() {
+                    Self::log_req(requests, alloc::format!("raw server: {text}"));
+                }
+            }
+            match outcome.step {
+                ServerStep::Done => return Ok(()),
+                ServerStep::Request(EngineRequest::CmLoadMap { map }) => {
+                    let name = String::from_utf8_lossy(&map).into_owned();
+                    let bytes = self
+                        .client_host
+                        .services
+                        .host
+                        .read_named(&alloc::format!("maps/{name}.bsp"))
+                        .ok_or_else(|| alloc::format!("CM_LoadMap: no maps/{name}.bsp"))?;
+                    let mut space = runtime::collision::Space::default();
+                    let mut scratch = runtime::collision::Scratch::default();
+                    space
+                        .load(&bytes, &mut scratch)
+                        .map_err(|e| alloc::format!("CM_LoadMap failed: {e:?}"))?;
+                    let entity_string = space.entity_bytes().unwrap_or(&[]).to_vec();
+                    let checksum = runtime::vfs::block_checksum(bytes.iter().copied()) as i32;
+                    self.server_host.set_space(space);
+                    outcome = self.server_host.resume(ResumeResult::MapLoaded {
+                        checksum,
+                        entity_string,
+                    });
+                }
+                ServerStep::Request(EngineRequest::RunCommand { command, .. }) => {
+                    // Operator commands settle on the server
+                    // host (rehashbans at init); the rest are
+                    // console lines for the composition.
+                    let word = command
+                        .split(|b| b.is_ascii_whitespace())
+                        .next()
+                        .unwrap_or(&[]);
+                    if let Some(op) = runtime::server_host::OPERATOR_COMMANDS
+                        .iter()
+                        .position(|name| *name == word)
+                    {
+                        self.server_host.console_mut().tokens.split(&command, false);
+                        let ext = runtime::server_host::OperatorExternal {
+                            same_frame: false,
+                            changed: false,
+                            authorize: runtime::server_host::AuthorizeAddress::Bad,
+                        };
+                        match self.server_host.operator_entry(op, &ext) {
+                            Ok(done) => {
+                                for line in done.console {
+                                    let text =
+                                        String::from_utf8_lossy(&line.text).trim().to_owned();
+                                    if !text.is_empty() {
+                                        Self::log_req(
+                                            requests,
+                                            alloc::format!("raw server: {text}"),
+                                        );
+                                    }
+                                }
+                            }
+                            Err(fault) => Self::log_req(
+                                requests,
+                                alloc::format!("raw server: operator fault {fault:?}"),
+                            ),
+                        }
+                    } else {
+                        self.queue_command(&String::from_utf8_lossy(&command));
+                    }
+                    outcome = self.server_host.resume(ResumeResult::Completed);
+                }
+                ServerStep::Request(EngineRequest::RaiseDrop(message))
+                | ServerStep::Request(EngineRequest::RaiseFatal(message)) => {
+                    return Err(message);
+                }
+                ServerStep::Request(other) => {
+                    // ClientMapLoading, ClientShutdownAll,
+                    // HunkClear/SetMark, FsRestart,
+                    // ObserverSetup, multicast, master and
+                    // disconnect legs: composition state
+                    // already holds what they name, so they
+                    // complete as values. Spawn/Shutdown/
+                    // MapRestart re-entries never arrive
+                    // here; the map command calls spawn.
+                    let _ = other;
+                    outcome = self.server_host.resume(ResumeResult::Completed);
+                }
+            }
+        }
+        Err(String::from("lifecycle sequence did not finish"))
+    }
+
+    /// SV_Init once, then SV_SpawnServer for the map leg.
+    fn spawn_server(
+        &mut self,
+        map: &str,
+        now_ms: i32,
+        requests: &mut Vec<HostRequest>,
+    ) -> Result<(), String> {
+        self.sync_server_files();
+        self.server_host.set_record_traps(false);
+        if !self.server_initialized {
+            self.server_initialized = true;
+            let facts = self.lifecycle_facts(now_ms, false);
+            let outcome = self.server_host.init(&facts);
+            self.settle_lifecycle(outcome, requests)?;
+            // Common cvars the binder console shares with
+            // the server host in the product; the raw
+            // server console is its own, so stamp the
+            // protocol the client speaks.
+            let console = self.server_host.console_mut();
+            let _ = console
+                .cvars
+                .set_safe(b"com_protocol", Some(b"71"), &mut console.out);
+            let _ = console
+                .cvars
+                .set_safe(b"com_gamename", Some(b"baseoa"), &mut console.out);
+            // Pure validation needs the referenced-pack
+            // checksum report from the mount table, which
+            // the composition does not carry yet; until it
+            // does, the raw local server runs unpure rather
+            // than dropping its own loopback seat at the
+            // moves gate. Named remainder, not a default
+            // change for the product server.
+            let _ = console
+                .cvars
+                .set_safe(b"sv_pure", Some(b"0"), &mut console.out);
+        }
+        let facts = self.lifecycle_facts(now_ms, true);
+        let order = runtime::server::MapOrder {
+            single_player: false,
+            cheats: false,
+            kick_bots: false,
+            gametype: None,
+        };
+        let outcome = self
+            .server_host
+            .spawn(map.as_bytes(), order, SpawnKind::Ordered, &facts);
+        self.settle_lifecycle(outcome, requests)?;
+        self.server_running = true;
+        self.snapshot_reseeded = false;
+        Ok(())
+    }
+
+    /// First-snapshot reseed: when the client first
+    /// reaches Active play (loopback seat snapshot or demo
+    /// snapshot), pin the harness seed, CL_FirstSnapshot.
+    fn note_snapshot_seat(&mut self, requests: &mut Vec<HostRequest>) {
+        if self.snapshot_reseeded
+            || self.client_host.core.state != runtime::client::SessionState::Active
+        {
+            return;
+        }
+        self.snapshot_reseeded = true;
+        self.loopback_snapshots += 1;
+        if self.harness_seed != 0 {
+            self.client_host.services.host.seed_rng(self.harness_seed);
+        }
+        Self::log_req(
+            requests,
+            alloc::format!(
+                "raw: first snapshot seat active server_time {}",
+                self.client_host.core.server_time_ms
+            ),
+        );
+    }
+
+    /// Loopback datagram exchange: client sends drain into
+    /// the server packet leg, server sends drain into the
+    /// client packet leg, server frame and queued sends
+    /// settle between rounds, bounded per step. The seat
+    /// snapshot arriving here is what activates play.
+    fn pak_facts(&self) -> runtime::client::PakFacts {
+        // Pure report inputs the composition owns today:
+        // the gamestate server id and checksum feed, so the
+        // cp command names the current generation. Referenced
+        // pack checksums join when the mount table carries
+        // them; sv_pure is off in the raw local server.
+        runtime::client::PakFacts {
+            server_id: self.client_host.core.server_id,
+            checksum_feed: self.client_host.core.checksum_feed,
+            ..runtime::client::PakFacts::default()
+        }
+    }
+
+    fn drain_client_datagrams(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) -> bool {
+        let client_datagrams: Vec<Vec<u8>> =
+            self.loopback_client_outbox.borrow_mut().drain(..).collect();
+        let moved = !client_datagrams.is_empty();
+        for packet in client_datagrams {
+            self.loopback_datagrams += 1;
+            if self.loopback_datagrams <= 40 {
+                Self::log_req(
                     requests,
-                    alloc::format!("raw: client request pending {other:?}"),
+                    alloc::format!(
+                        "raw loopback: client datagram {} bytes client state {:?}",
+                        packet.len(),
+                        self.client_host.core.state
+                    ),
+                );
+            }
+            self.sync_server_files();
+            self.server_host.engine_mut().clock_ms = now_ms;
+            let ext = PacketExternal {
+                clock_ms: now_ms,
+                from_text: b"localhost".to_vec(),
+                from_lan: true,
+                from_local: true,
+                dedicated: 0,
+                authorize: None,
+                purity_game: None,
+                game_dir: b"baseq3",
+                game_paks: 0,
+                mission_paks: None,
+            };
+            let from = runtime::server::Peer {
+                kind: runtime::server::peer_kind::LOOPBACK,
+                address: [0; 16],
+                port: 0,
+                scope: 0,
+            };
+            let host = &mut self.client_host.services.host;
+            match self
+                .server_host
+                .packet_entry(from, &packet, &ext, &mut || host.rand_next())
+            {
+                Ok(outcome) => {
+                    for line in outcome.console {
+                        let text = String::from_utf8_lossy(&line.text).trim().to_owned();
+                        if !text.is_empty() {
+                            Self::log_req(requests, alloc::format!("raw server: {text}"));
+                        }
+                    }
+                    if let ServerStep::Request(req) = outcome.step {
+                        Self::log_req(
+                            requests,
+                            alloc::format!("raw server: packet request {req:?}"),
+                        );
+                    }
+                }
+                Err(fault) => Self::log_req(
+                    requests,
+                    alloc::format!("raw server: packet fault {fault:?}"),
                 ),
+            }
+        }
+        moved
+    }
+
+    fn drain_server_datagrams(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) -> bool {
+        let server_datagrams: Vec<Vec<u8>> =
+            core::mem::take(&mut self.server_host.engine_mut().loopback_outbox);
+        let moved = !server_datagrams.is_empty();
+        for packet in server_datagrams {
+            self.loopback_datagrams += 1;
+            let size = packet.len();
+            let inbound = runtime::transport::Inbound {
+                from: runtime::transport::EndpointFacts {
+                    id: runtime::transport::EndpointId(1),
+                    display: b"localhost".to_vec(),
+                    locality: runtime::transport::Locality::Local,
+                    ip: None,
+                },
+                bytes: packet,
+            };
+            let paks = self.pak_facts();
+            let step = self.client_host.packet(inbound, now_ms, &paks);
+            self.settle_host_step(step, requests);
+            if self.loopback_datagrams <= 40 {
+                Self::log_req(
+                    requests,
+                    alloc::format!(
+                        "raw loopback: server datagram {size} bytes client state {:?}",
+                        self.client_host.core.state
+                    ),
+                );
+            }
+            self.note_snapshot_seat(requests);
+        }
+        moved
+    }
+
+    fn settle_loopback(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) {
+        if !self.server_running {
+            // Connect without a spawned local server: the
+            // challenge datagrams have nowhere to go. Drop
+            // them loudly once, as a loopback queue with no
+            // server behind it would, instead of answering
+            // from an uninitialized lobby.
+            if self.loopback_connected {
+                self.loopback_connected = false;
+                self.loopback_client_outbox.borrow_mut().clear();
+                Self::log_req(
+                    requests,
+                    String::from("raw: connect localhost with no local server running"),
+                );
+            }
+            return;
+        }
+        let msec = if self.fixedtime_ms > 0 {
+            self.fixedtime_ms
+        } else {
+            50
+        };
+        // One server frame per step, as Com_Frame settles
+        // SV_Frame once; datagram drains around it settle
+        // the challenge/connect/cp sequence without running
+        // sixteen server frames per composition step.
+        for round in 0..4 {
+            let moved_client = self.drain_client_datagrams(now_ms, requests);
+            if round == 0 {
+                self.server_host.engine_mut().clock_ms = now_ms;
+                let ext = FrameExternal {
+                    dedicated: 0,
+                    cl_paused: false,
+                    heartbeat_public: false,
+                    masters: Vec::new(),
+                    master_names: Vec::new(),
+                    heartbeat_message: Vec::new(),
+                    serverinfo: None,
+                    systeminfo: None,
+                };
+                match self.server_host.frame_entry(msec, &ext) {
+                    Ok(outcome) => {
+                        for line in outcome.console {
+                            let text = String::from_utf8_lossy(&line.text).trim().to_owned();
+                            if !text.is_empty() {
+                                Self::log_req(requests, alloc::format!("raw server: {text}"));
+                            }
+                        }
+                    }
+                    Err(fault) => Self::log_req(
+                        requests,
+                        alloc::format!("raw server: frame fault {fault:?}"),
+                    ),
+                }
+                if let Err(fault) = self.server_host.send_queued_entry() {
+                    Self::log_req(
+                        requests,
+                        alloc::format!("raw server: send queued fault {fault:?}"),
+                    );
+                }
+            }
+            let moved_server = self.drain_server_datagrams(now_ms, requests);
+            if !moved_client && !moved_server {
+                break;
+            }
+        }
+        // Client frame for the loopback seat: usercmd,
+        // snapshot ack, cgame draw. Demo frames own their
+        // own leg in settle_demo.
+        if self.loopback_connected && self.demo_feed.is_none() {
+            self.client_host.screen_suppressed = self.harness_scene.is_some();
+            let paks = self.pak_facts();
+            match self.client_host.frame(msec, now_ms, &paks) {
+                Ok(step) => {
+                    self.settle_host_step(step, requests);
+                    self.note_snapshot_seat(requests);
+                }
+                Err(fault) => Self::log_req(
+                    requests,
+                    alloc::format!("raw loopback frame fault: {fault:?}"),
+                ),
+            }
+            // Tail drain so the usercmd the frame wrote
+            // reaches the seat this step; its snapshot
+            // settles next step, one frame of loopback
+            // latency as the product queue carries.
+            for _ in 0..4 {
+                let moved_client = self.drain_client_datagrams(now_ms, requests);
+                let moved_server = self.drain_server_datagrams(now_ms, requests);
+                if !moved_client && !moved_server {
+                    break;
+                }
             }
         }
     }
@@ -1343,6 +2014,7 @@ impl<G: Gpu> EngineComposition<G> {
             Ok(step) => self.settle_host_step(step, requests),
             Err(f) => Self::log_req(requests, alloc::format!("raw demo frame fault: {f:?}")),
         }
+        self.note_snapshot_seat(requests);
         self.demo_frames += 1;
         if self.demo_frames.is_multiple_of(60) {
             Self::log_req(
@@ -1766,6 +2438,7 @@ impl<G: Gpu> EngineComposition<G> {
         }
 
         self.settle_demo(frame.now_ms as i32, &mut requests);
+        self.settle_loopback(frame.now_ms as i32, &mut requests);
         // Renderer frame settlement: begin, gamma values,
         // present. Scene submission (cgame traps) is the
         // guest-host remainder named in the module doc.
@@ -1811,7 +2484,7 @@ impl<G: Gpu> EngineComposition<G> {
                         self.harness_scene = None;
                     }
                 }
-            } else if self.ui_menu_active && self.demo_feed.is_none() {
+            } else if self.ui_menu_active && self.demo_feed.is_none() && !self.loopback_connected {
                 let _ = self.call_ui(UiCall::Refresh {
                     time_ms: frame.now_ms as i32,
                 });
@@ -2668,7 +3341,7 @@ mod tests {
         );
         assert!(
             logs.iter()
-                .any(|l| l.contains("connect localhost loopback endpoint settled")),
+                .any(|l| l.contains("connect localhost loopback datagram exchange settled")),
             "{logs:?}"
         );
         assert!(
@@ -2676,7 +3349,14 @@ mod tests {
             "{logs:?}"
         );
         assert_eq!(engine.fixedtime_ms, 50);
-        assert!(engine.loopback_connected);
+        // No local server spawned, so the loopback leg
+        // drops the challenge loudly instead of answering
+        // from an uninitialized lobby.
+        assert!(!engine.loopback_connected);
+        assert!(
+            logs.iter().any(|l| l.contains("no local server running")),
+            "{logs:?}"
+        );
     }
 
     #[test]

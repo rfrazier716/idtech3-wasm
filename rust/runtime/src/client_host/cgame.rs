@@ -1083,7 +1083,12 @@ where
         self.core.finish_cgame_init();
         // CL_DownloadsComplete host leg (cl_main.c:2159-2164):
         // cp with fresh facts, then three writes.
-        if let Some(paks) = self.last_paks.clone() {
+        if let Some(mut paks) = self.last_paks.clone() {
+            // Fresh generation facts: last_paks was stamped
+            // before the gamestate parse set server_id, so
+            // cp would name generation 0 and read outdated.
+            paks.server_id = self.core.server_id;
+            paks.checksum_feed = self.core.checksum_feed;
             effects.extend(self.core.send_pure_checksums(&paks).effects);
         }
         for _ in 0..3 {
@@ -1162,6 +1167,9 @@ where
     /// SCR_UpdateScreen through the host: ordered screen calls,
     /// cgame draw at its field position, retained UI/console order.
     pub fn update_screen(&mut self) -> Result<super::HostStep, Fault> {
+        if self.screen_suppressed {
+            return Ok(super::HostStep::default());
+        }
         let mut effects = Vec::new();
         let requests = Vec::new();
         // Reuse dispatch screen performance without a guest trap:

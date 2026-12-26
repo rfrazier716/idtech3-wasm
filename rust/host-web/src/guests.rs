@@ -1902,8 +1902,39 @@ impl BotHost for WorldBotHost<'_> {
 }
 
 /// Server host engine services over composition state.
+/// One seat's netchan in the raw composition, the binder
+/// SeatChannel shape: sequencing and fragmentation are
+/// netcode values, datagrams queue to the loopback client
+/// instead of a socket.
+pub struct SeatChannel {
+    pub peer: runtime::server::Peer,
+    pub challenge: i32,
+    pub compat: bool,
+    pub sending: runtime::netcode::channel::Sending,
+    pub receiving: runtime::netcode::channel::Receiving,
+    pub held: Vec<u8>,
+    pub pieces: Vec<u8>,
+}
+
+impl SeatChannel {
+    fn link(&self) -> runtime::netcode::channel::Link {
+        runtime::netcode::channel::Link {
+            client: false,
+            port: 0,
+            challenge: self.challenge,
+            checksummed: !self.compat,
+        }
+    }
+}
+
 pub struct CompositionEngine {
     pub clock_ms: i32,
+    /// Datagrams for the loopback client seat, in send
+    /// order: OOB replies and netchan-wrapped messages.
+    /// Composition drains them into the client packet leg
+    /// each step; nothing here touches a socket.
+    pub loopback_outbox: Vec<Vec<u8>>,
+    pub channels: Vec<Option<SeatChannel>>,
     pub files: BTreeMap<String, Vec<u8>>,
     /// Mounted packs for pack-only server reads: game
     /// files that exist only inside a pk3 resolve here,
@@ -1922,6 +1953,8 @@ impl Default for CompositionEngine {
     fn default() -> Self {
         Self {
             clock_ms: 0,
+            loopback_outbox: Vec::new(),
+            channels: Vec::new(),
             files: BTreeMap::new(),
             packs: alloc::boxed::Box::default(),
             sent: Vec::new(),
@@ -1941,6 +1974,13 @@ impl Default for CompositionEngine {
 }
 
 impl CompositionEngine {
+    fn seat_channel(&mut self, seat: usize) -> &mut Option<SeatChannel> {
+        if self.channels.len() <= seat {
+            self.channels.resize_with(seat + 1, || None);
+        }
+        &mut self.channels[seat]
+    }
+
     fn bot_answer(
         &mut self,
         world: &mut dyn BotWorld,
@@ -1972,22 +2012,78 @@ impl Engine for CompositionEngine {
     }
     fn send_packet(&mut self, to: &Address, packet: &[u8]) {
         self.sent.push((*to, packet.to_vec()));
+        // Loopback is the only peer the raw page serves
+        // today; its datagrams queue to the client seat.
+        // Other kinds stay recorded values until a remote
+        // transport endpoint leg exists.
+        if to.kind == runtime::server_host::AddressKind::Loopback {
+            self.loopback_outbox.push(packet.to_vec());
+        }
+    }
+    fn netchan_setup(
+        &mut self,
+        seat: usize,
+        peer: &runtime::server::Peer,
+        _qport: i32,
+        challenge: i32,
+        compat: bool,
+    ) {
+        *self.seat_channel(seat) = Some(SeatChannel {
+            peer: *peer,
+            challenge,
+            compat,
+            sending: runtime::netcode::channel::Sending::new(),
+            receiving: runtime::netcode::channel::Receiving::default(),
+            held: alloc::vec![0; 16384],
+            pieces: alloc::vec![0; 16384],
+        });
     }
     fn netchan_transmit(&mut self, seat: usize, message: &[u8]) {
         self.transmitted.push((seat, message.to_vec()));
-    }
-    fn netchan_transmit_next_fragment(&mut self, _seat: usize) -> (bool, usize) {
-        (false, 0)
-    }
-    fn netchan_process(&mut self, _seat: usize, packet: &[u8], message: &mut Vec<u8>) -> bool {
-        // Payload past sequence and qport, the normalized
-        // shape the service contract names.
-        if packet.len() < 6 {
-            return false;
+        if let Some(chan) = self.seat_channel(seat).as_mut() {
+            let link = chan.link();
+            let datagram = chan.sending.emit(&link, message, &mut chan.held);
+            self.loopback_outbox.push(datagram.bytes);
         }
-        message.clear();
-        message.extend_from_slice(&packet[6..]);
-        true
+    }
+    fn netchan_transmit_next_fragment(&mut self, seat: usize) -> (bool, usize) {
+        let Some(chan) = self.seat_channel(seat).as_mut() else {
+            return (false, 0);
+        };
+        let link = chan.link();
+        let datagram = chan.sending.next_fragment(&link, &chan.held);
+        let result = (
+            chan.sending.unfinished,
+            if chan.sending.unfinished {
+                chan.sending.length
+            } else {
+                0
+            },
+        );
+        self.loopback_outbox.push(datagram.bytes);
+        result
+    }
+    fn netchan_process(&mut self, seat: usize, packet: &[u8], message: &mut Vec<u8>) -> bool {
+        use runtime::netcode::channel::Verdict;
+        let Some(chan) = self.seat_channel(seat).as_mut() else {
+            return false;
+        };
+        let link = chan.link();
+        let mut buffer = alloc::vec![0u8; 16384];
+        let size = packet.len().min(buffer.len());
+        buffer[..size].copy_from_slice(&packet[..size]);
+        let arrival = chan
+            .receiving
+            .arrive(&link, &mut buffer, size, &mut chan.pieces);
+        match arrival.verdict {
+            Verdict::Whole | Verdict::Assembled => {
+                let start = arrival.position.min(arrival.size);
+                message.clear();
+                message.extend_from_slice(&buffer[start..arrival.size]);
+                true
+            }
+            _ => false,
+        }
     }
     fn fs_open_read(&mut self, name: &[u8]) -> Option<(FileHandle, usize)> {
         let name = String::from_utf8_lossy(name).into_owned();
