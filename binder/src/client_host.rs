@@ -1955,6 +1955,30 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
         }
         53=>{ value=c.host.ui_loaded() as i32; runtime::client_host::HostStep::default() }
         54=>{ seed_browser_cache(c); runtime::client_host::HostStep::default() }
+        55=>{ // key state: op, key, binding fields; Rust is owner,
+              // retained keys[] mirrors for trap readers until deletion.
+            let op=argv.get(0).map(|v|v.as_slice()).unwrap_or(b"");
+            let key=argv.get(1).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(-1);
+            match op {
+                b"set"=>c.host.set_binding(key, argv.get(2).map(|v|v.as_slice()).unwrap_or(b"")),
+                b"get"=>{answer_text=c.host.binding(key).to_vec(); value=answer_text.len() as i32;}
+                b"isdown"=>value=c.host.key_is_down(key) as i32,
+                b"getkey"=>value=c.host.key_for_binding(argv.get(2).map(|v|v.as_slice()).unwrap_or(b"")),
+                b"unbindall"=>c.host.unbind_all(),
+                b"bindlist"=>{answer_text=c.host.bind_list(); value=answer_text.len() as i32;}
+                b"write"=>{answer_text=c.host.write_bindings(); value=answer_text.len() as i32;}
+                b"catcher"=>value=c.host.key_catcher(),
+                b"seed"=>{ // retained bindings transfer ownership at init:
+                           // records key 0x1f binding, separated 0x1e.
+                    for rec in text.split(|b|*b==0x1e) {
+                        let f=fields(rec);
+                        if f.len()>=2 { if let Ok(k)=core::str::from_utf8(&f[0]).unwrap_or("").parse::<i32>() { c.host.set_binding(k,&f[1]); } }
+                    }
+                }
+                _=>{}
+            }
+            runtime::client_host::HostStep::default()
+        }
         _=>runtime::client_host::HostStep::default(),
     };
     c.answer_value=value; c.answer_text=answer_text; c.answer(step,out);

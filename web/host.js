@@ -260,3 +260,1313 @@ export function createMumbleOffer() {
     suppressesVoipCapture() { return listener !== null; },
   };
 }
+
+// E4.4 browser host legs beside the SDL input, window, and
+// GL context bodies. Deletions are held: nothing here is
+// wired into the product build yet, and the SDL legs keep
+// owning the shipped page until the flip verdict.
+//
+// Values mirror rust/host-web/src/contract.rs. Event and
+// request objects carry the Rust variant name in `type` and
+// camelCase fields, so the bridge that eventually feeds the
+// wasm module maps names, not meanings:
+//
+//   { type: "Key", key, down, repeat, timeMs }
+//   { type: "Text", text, timeMs }
+//   { type: "MouseMotion", dx, dy, timeMs }
+//   { type: "MouseButton", button, down, timeMs }
+//   { type: "Wheel", dx, dy, timeMs }
+//   { type: "Resize", size: { width, height, scaleMilli } }
+//   { type: "Focus", focused } / { type: "Visibility", visible }
+//   { type: "ControllerConnected", id } and Disconnected
+//   { type: "DropFile", name, bytes } with bytes a Uint8Array
+//   { type: "DropRejected", name, sizeBytes, reason }
+//   { type: "Paste", text }
+//   { type: "ClipboardRead", id, result } where result is
+//     { ok: true, text } or { ok: false, error }
+//   { type: "TextComposition", text, cursor }
+//   { type: "PointerLockChanged", locked, outcome }
+//   { type: "FullscreenChanged", fullscreen, outcome }
+//   { type: "GlContextCreated", capabilities, canvas }
+//   { type: "GlContextLost" }
+//
+// Enum values are the Rust variant spellings ("Granted",
+// "Denied", "RevokedByUser", "Unsupported", "Standard",
+// "NonStandard", "TooLarge", "Directory", "Unreadable").
+//
+// MouseButton.button is zero-based in engine K_MOUSE order:
+// 0 left (K_MOUSE1), 1 right, 2 middle, 3 back, 4 forward.
+// The DOM order (left, middle, right) is translated here so
+// no consumer has to know it, and the adapter adds
+// K_MOUSE1. Wheel dx/dy are whole wheel steps in SDL sign:
+// dy positive is wheel up (K_MWHEELUP in the adapter), so
+// the DOM deltaY sign flips here. Sub-step trackpad deltas
+// accumulate host-side instead of vanishing.
+//
+// Nothing calls into the engine from a DOM callback. Every
+// arrival queues, drainFrame(nowMs) hands back one
+// FrameInput-shaped value, and execute(request) runs one
+// HostRequest-shaped value after the step returns. Async
+// outcomes (pointer lock, fullscreen, clipboard, drops) land
+// in the queue as events; the executor promise only reports
+// whether the request was accepted or refused up front.
+
+/// Largest dropped file delivered as bytes. Mirrors
+/// MAX_DROP_BYTES in the contract: a larger file is rejected
+/// whole, never truncated and never read.
+export const MAX_DROP_BYTES = 64 * 1024 * 1024;
+
+export function dropAccepted(sizeBytes) {
+  return sizeBytes <= MAX_DROP_BYTES;
+}
+
+// Engine key numbers from engine/code/client/keycodes.h.
+// Normal keys are lowercased ASCII; the named block starts
+// at K_COMMAND 128. Backquote maps to K_CONSOLE (371), the
+// pseudo-key that brings the console down, not to '`' (96):
+// the physical key toggles the console on every layout,
+// which is what SDL delivered for the grave key. The cost
+// is that a bind on '`' never fires from this host; the
+// console key is the behavior players observe.
+const KEY_CODE_MAP = {
+  Tab: 9,
+  Enter: 13,
+  Escape: 27,
+  Space: 32,
+  Backspace: 127,
+  MetaLeft: 128,
+  MetaRight: 128,
+  OSLeft: 128,
+  OSRight: 128,
+  CapsLock: 129,
+  Pause: 131,
+  ArrowUp: 132,
+  ArrowDown: 133,
+  ArrowLeft: 134,
+  ArrowRight: 135,
+  AltLeft: 136,
+  AltRight: 136,
+  ControlLeft: 137,
+  ControlRight: 137,
+  ShiftLeft: 138,
+  ShiftRight: 138,
+  Insert: 139,
+  Delete: 140,
+  PageDown: 141,
+  PageUp: 142,
+  Home: 143,
+  End: 144,
+  Numpad7: 160,
+  Numpad8: 161,
+  Numpad9: 162,
+  Numpad4: 163,
+  Numpad5: 164,
+  Numpad6: 165,
+  Numpad1: 166,
+  Numpad2: 167,
+  Numpad3: 168,
+  NumpadEnter: 169,
+  Numpad0: 170,
+  NumpadDecimal: 171,
+  NumpadDivide: 172,
+  NumpadSubtract: 173,
+  NumpadAdd: 174,
+  NumLock: 175,
+  NumpadMultiply: 176,
+  NumpadEqual: 177,
+  PrintScreen: 333,
+  ScrollLock: 335,
+  ContextMenu: 337,
+  Backquote: 371,
+  Minus: 45,
+  Equal: 61,
+  BracketLeft: 91,
+  BracketRight: 93,
+  Backslash: 92,
+  IntlBackslash: 92,
+  Semicolon: 59,
+  Quote: 39,
+  Comma: 44,
+  Period: 46,
+  Slash: 47,
+};
+
+const KEY_NAME_MAP = {
+  Tab: 9,
+  Enter: 13,
+  Escape: 27,
+  Esc: 27,
+  " ": 32,
+  Spacebar: 32,
+  Backspace: 127,
+  CapsLock: 129,
+  Pause: 131,
+  ArrowUp: 132,
+  ArrowDown: 133,
+  ArrowLeft: 134,
+  ArrowRight: 135,
+  Alt: 136,
+  Control: 137,
+  Shift: 138,
+  Insert: 139,
+  Delete: 140,
+  PageDown: 141,
+  PageUp: 142,
+  Home: 143,
+  End: 144,
+  Meta: 128,
+  ContextMenu: 337,
+  PrintScreen: 333,
+  ScrollLock: 335,
+  NumLock: 175,
+  Dead: null,
+  Unidentified: null,
+  Process: null,
+};
+
+/// Engine key number for a keyboard event shape, or null
+/// when the host has no engine key for it. Physical `code`
+/// wins so binds follow key position across layouts; the
+/// layout-dependent character arrives as a Text event.
+/// `key` is the fallback for virtual keyboards that report
+/// no code: a single ASCII character lowercases to itself.
+export function engineKeyForEvent({ code, key } = {}, { apple = false } = {}) {
+  if (code === "MetaLeft" || code === "MetaRight" ||
+      code === "OSLeft" || code === "OSRight") {
+    // SDL delivered K_COMMAND on Apple platforms and
+    // K_SUPER (329) elsewhere; keep the split.
+    return apple ? 128 : 329;
+  }
+  if (code) {
+    if (code in KEY_CODE_MAP) return KEY_CODE_MAP[code];
+    let match = /^Key([A-Z])$/.exec(code);
+    if (match) return match[1].toLowerCase().charCodeAt(0);
+    match = /^Digit([0-9])$/.exec(code);
+    if (match) return 48 + Number(match[1]);
+    match = /^F([1-9]|1[0-5])$/.exec(code);
+    if (match) return 144 + Number(match[1]);
+  }
+  if (key) {
+    if (key in KEY_NAME_MAP) return KEY_NAME_MAP[key];
+    const match = /^F([1-9]|1[0-5])$/.exec(key);
+    if (match) return 144 + Number(match[1]);
+    if ([...key].length === 1) {
+      const lowered = key.toLowerCase();
+      const codePoint = lowered.codePointAt(0);
+      if (codePoint < 128) return codePoint;
+    }
+  }
+  return null;
+}
+
+/// DOM MouseEvent.button to the contract button number
+/// (zero-based K_MOUSE order), or null for buttons the
+/// engine has no name for.
+export function engineMouseButton(domButton) {
+  const table = [0, 2, 1, 3, 4];
+  return Number.isInteger(domButton) && domButton in table
+    ? table[domButton]
+    : null;
+}
+
+/// Whole wheel steps from one DOM wheel delta, carrying the
+/// sub-step remainder. deltaMode 0 is pixels (100 per step,
+/// the common notch), 1 is lines (3 per step), 2 is pages
+/// (1 step per page; magnitude beyond sign is not useful
+/// input for weapon cycling). Sign is preserved both ways.
+export function wheelSteps(delta, deltaMode, remainder = 0) {
+  const scale = deltaMode === 1 ? 3 : deltaMode === 2 ? 1 : 100;
+  const total = remainder + (delta || 0);
+  const steps = Math.trunc(total / scale);
+  return { steps, remainder: total - steps * scale };
+}
+
+/// CanvasSize value from CSS size and device pixel ratio.
+/// The engine renders at device pixels; scaleMilli is
+/// device pixels per CSS pixel times 1000.
+export function canvasSizeFor(cssWidth, cssHeight, devicePixelRatio) {
+  const scale =
+    Number.isFinite(devicePixelRatio) && devicePixelRatio > 0
+      ? devicePixelRatio
+      : 1;
+  return {
+    width: Math.max(0, Math.round((cssWidth || 0) * scale)),
+    height: Math.max(0, Math.round((cssHeight || 0) * scale)),
+    scaleMilli: Math.round(scale * 1000),
+  };
+}
+
+/// CSS cursor for a contract CursorShape value.
+export function cursorCssFor(shape) {
+  const table = {
+    Default: "default",
+    Pointer: "pointer",
+    Text: "text",
+    Crosshair: "crosshair",
+    None: "none",
+  };
+  return table[shape] ?? "default";
+}
+
+function clampUnit(value) {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(-1, Math.min(1, value));
+}
+
+function axisToI16(value) {
+  const unit = clampUnit(value);
+  return unit < 0 ? Math.round(unit * 32768) : Math.round(unit * 32767);
+}
+
+/// ControllerSnapshot value from a Gamepad-shaped object.
+/// A standard mapping fills buttons, axes, and triggers; a
+/// non-standard pad reports raw counts and zeroed state, per
+/// the contract, until a mapping exists for it.
+export function gamepadSnapshot(pad) {
+  const buttons = pad?.buttons ?? [];
+  const axes = pad?.axes ?? [];
+  const standard = pad?.mapping === "standard";
+  let mask = 0;
+  const triggers = [0, 0];
+  if (standard) {
+    for (let i = 0; i < Math.min(buttons.length, 17); i++) {
+      if (buttons[i]?.pressed) mask |= 1 << i;
+    }
+    for (let i = 0; i < 2; i++) {
+      const value = clampUnit(Math.max(0, buttons[6 + i]?.value ?? 0));
+      triggers[i] = Math.round(value * 65535);
+    }
+  }
+  return {
+    id: (pad?.index ?? 0) >>> 0,
+    connected: pad?.connected !== false,
+    mapping: standard ? "Standard" : "NonStandard",
+    buttonCount: Math.min(255, buttons.length),
+    axisCount: Math.min(255, axes.length),
+    buttons: mask >>> 0,
+    axes: standard
+      ? [0, 1, 2, 3].map((i) => axisToI16(axes[i] ?? 0))
+      : [0, 0, 0, 0],
+    triggers,
+  };
+}
+
+/// GlCapabilities value read from a WebGL context. Version
+/// comes from the VERSION string; extension flags name the
+/// extensions the renderer checks, and the full list rides
+/// along for the console. maxTextureUnits is the combined
+/// unit count, the number shader programs are limited by.
+export function glCapabilitiesFromContext(gl) {
+  const param = (name, fallback) => {
+    try {
+      const value = gl.getParameter(gl[name] ?? fallback);
+      return value ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const versionText = String(param("VERSION", 0x1f02) ?? "");
+  const versionMatch = /WebGL\s+(\d+)(?:\.(\d+))?/.exec(versionText);
+  const versionMajor = versionMatch ? Number(versionMatch[1]) : 1;
+  const versionMinor = versionMatch ? Number(versionMatch[2] ?? 0) : 0;
+  let extensions = [];
+  try {
+    extensions = [...(gl.getSupportedExtensions() ?? [])];
+  } catch {
+    extensions = [];
+  }
+  const has = (...names) => names.some((name) => extensions.includes(name));
+  return {
+    versionMajor,
+    versionMinor,
+    maxTextureSize: param("MAX_TEXTURE_SIZE", 0x0d33) ?? 0,
+    maxTextureUnits:
+      param("MAX_COMBINED_TEXTURE_IMAGE_UNITS", 0x8b4d) ??
+      param("MAX_TEXTURE_IMAGE_UNITS", 0x8872) ??
+      0,
+    anisotropicFiltering: has(
+      "EXT_texture_filter_anisotropic",
+      "WEBKIT_EXT_texture_filter_anisotropic",
+      "MOZ_EXT_texture_filter_anisotropic",
+    ),
+    floatColorBuffer: has("EXT_color_buffer_float"),
+    depthTexture: versionMajor >= 2 || has("WEBGL_depth_texture"),
+    extensions,
+  };
+}
+
+/// Attach the browser host legs to a canvas. Options inject
+/// the platform for tests and embedders: window, document,
+/// navigator, now (monotonic ms), capacity (event queue
+/// bound, default 1024), ResizeObserver (null disables),
+/// capabilities (overrides merged over the detected set),
+/// and onLog / onPresent / onFatal / onExit callbacks for
+/// the requests that are pure presentation.
+///
+/// The returned host is the contract surface:
+/// capabilities(), drainFrame(nowMs), execute(request),
+/// executeRequests(list), queue(event) for embedder
+/// arrivals, dropped(), pending(), size(), gl(), detach().
+/// detach removes every listener, the IME element, and any
+/// pointer lock or fullscreen this host holds; it is
+/// idempotent, and arrivals after detach are ignored.
+export function attachBrowserHost(canvas, options = {}) {
+  const win = options.window ?? globalThis.window ?? globalThis;
+  const doc = options.document ?? win.document ?? globalThis.document;
+  const nav = options.navigator ?? win.navigator ?? globalThis.navigator;
+  const nowMs = () =>
+    Math.floor(options.now ? options.now() : performance.now()) >>> 0;
+  const eventTime = (event) =>
+    Number.isFinite(event?.timeStamp)
+      ? Math.floor(event.timeStamp) >>> 0
+      : nowMs();
+  const capacity = Math.max(1, options.capacity ?? 1024);
+  const applePlatform = /Mac|iPhone|iPad|iPod/.test(
+    nav?.userAgentData?.platform ?? nav?.platform ?? "",
+  );
+
+  let detached = false;
+  const queue = [];
+  let droppedCount = 0;
+  // Releases evicted by overflow are synthesized at the head
+  // of the next drain, mirroring the Rust EventQueue rule:
+  // a key or button must never stick down because its
+  // release fell out of a full queue.
+  const evictedKeyReleases = new Set();
+  const evictedButtonReleases = new Set();
+
+  function enqueue(event) {
+    if (detached) return false;
+    queue.push(event);
+    while (queue.length > capacity) {
+      const evicted = queue.shift();
+      droppedCount++;
+      if (evicted.type === "Key" && !evicted.down) {
+        evictedKeyReleases.add(evicted.key);
+      }
+      if (evicted.type === "MouseButton" && !evicted.down) {
+        evictedButtonReleases.add(evicted.button);
+      }
+    }
+    return true;
+  }
+
+  // Listener registry so detach removes exactly what attach
+  // added, on exactly the targets it added them to.
+  const listeners = [];
+  function listen(target, type, handler, listenerOptions) {
+    if (!target?.addEventListener) return;
+    target.addEventListener(type, handler, listenerOptions);
+    listeners.push([target, type, handler, listenerOptions]);
+  }
+
+  // Canvas size and DPR. The host owns the backing store:
+  // canvas.width/height track device pixels, and a Resize
+  // event queues whenever the device-pixel size or the
+  // scale changes. ResizeObserver and window resize call
+  // checkSize promptly; drainFrame also polls, which catches
+  // DPR changes (browser zoom, moving across monitors) that
+  // fire neither reliably.
+  let lastSize = null;
+  function currentSize() {
+    const cssWidth = canvas.clientWidth || canvas.width || 0;
+    const cssHeight = canvas.clientHeight || canvas.height || 0;
+    return canvasSizeFor(cssWidth, cssHeight, win.devicePixelRatio);
+  }
+  function checkSize(force = false) {
+    if (detached) return lastSize;
+    const size = currentSize();
+    if (size.width > 0 && canvas.width !== size.width) {
+      canvas.width = size.width;
+    }
+    if (size.height > 0 && canvas.height !== size.height) {
+      canvas.height = size.height;
+    }
+    const changed =
+      !lastSize ||
+      size.width !== lastSize.width ||
+      size.height !== lastSize.height ||
+      size.scaleMilli !== lastSize.scaleMilli;
+    lastSize = size;
+    if (changed || force) enqueue({ type: "Resize", size });
+    return size;
+  }
+  checkSize(true);
+  listen(win, "resize", () => checkSize());
+  const ResizeObserverCtor =
+    "ResizeObserver" in options
+      ? options.ResizeObserver
+      : globalThis.ResizeObserver;
+  let resizeObserver = null;
+  if (ResizeObserverCtor) {
+    try {
+      resizeObserver = new ResizeObserverCtor(() => checkSize());
+      resizeObserver.observe(canvas);
+    } catch {
+      resizeObserver = null;
+    }
+  }
+  // A resolution media query fires when DPR crosses the
+  // value it was armed at; rearm after each change so zoom
+  // steps keep reporting instead of only the first.
+  let dprQuery = null;
+  const armDprWatch = () => {
+    if (!win.matchMedia || detached) return;
+    try {
+      dprQuery = win.matchMedia(
+        `(resolution: ${win.devicePixelRatio || 1}dppx)`,
+      );
+      dprQuery.addEventListener?.("change", onDprChange);
+    } catch {
+      dprQuery = null;
+    }
+  };
+  const onDprChange = () => {
+    dprQuery?.removeEventListener?.("change", onDprChange);
+    checkSize();
+    armDprWatch();
+  };
+  armDprWatch();
+
+  // Held input, for focus-loss release synthesis.
+  const heldKeys = new Set();
+  const heldButtons = new Set();
+  function releaseHeld(timeMs) {
+    for (const key of [...heldKeys].sort((a, b) => a - b)) {
+      enqueue({ type: "Key", key, down: false, repeat: false, timeMs });
+    }
+    heldKeys.clear();
+    for (const button of [...heldButtons].sort((a, b) => a - b)) {
+      enqueue({ type: "MouseButton", button, down: false, timeMs });
+    }
+    heldButtons.clear();
+  }
+
+  // Keyboard and text. Key events carry engine numbers from
+  // the physical code; Text carries the layout character.
+  // Ctrl/Meta/Alt chords produce no layout text. Ctrl-letter
+  // chords belong to the engine (binds and console editing,
+  // as SDL delivered them); Meta chords and F12 stay with
+  // the browser and devtools. Composition keydowns (isComposing, keyCode
+  // 229) belong to the IME and queue nothing here.
+  let composing = false;
+  let pendingKeyText = null;
+  function onKey(down) {
+    return (event) => {
+      if (composing || event.isComposing || event.keyCode === 229) return;
+      const target = event.target;
+      if (
+        target &&
+        target !== textElement &&
+        (target.isContentEditable ||
+          ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+      ) {
+        return;
+      }
+      const key = engineKeyForEvent(event, { apple: applePlatform });
+      const timeMs = eventTime(event);
+      if (key !== null) {
+        if (down) heldKeys.add(key);
+        else heldKeys.delete(key);
+        enqueue({
+          type: "Key",
+          key,
+          down,
+          repeat: Boolean(event.repeat),
+          timeMs,
+        });
+        const ctrlLetter =
+          event.ctrlKey && key >= 97 && key <= 122;
+        const browserShortcut =
+          (event.ctrlKey && !ctrlLetter) ||
+          event.metaKey ||
+          event.code === "F12";
+        if (!browserShortcut) event.preventDefault?.();
+      }
+      if (down && key === 127) {
+        // SDL sent backspace as a Ctrl-H char event too;
+        // console field editing reads the char, not the key.
+        enqueue({ type: "Text", text: "\b", timeMs });
+      } else if (
+        down &&
+        event.ctrlKey &&
+        key !== null &&
+        key >= 97 &&
+        key <= 122
+      ) {
+        // Ctrl-letter char events (Ctrl-A home, Ctrl-E end
+        // in field editing), as SDL delivered them.
+        enqueue({
+          type: "Text",
+          text: String.fromCharCode(key - 96),
+          timeMs,
+        });
+      } else if (
+        down &&
+        event.code !== "Backquote" &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        typeof event.key === "string" &&
+        [...event.key].length === 1
+      ) {
+        enqueue({ type: "Text", text: event.key, timeMs });
+        pendingKeyText = { text: event.key, timeMs };
+      }
+    };
+  }
+  listen(win, "keydown", onKey(true));
+  listen(win, "keyup", onKey(false));
+
+  // Mouse. Motion listens on the window so pointer-locked
+  // movement and drags outside the canvas keep reporting;
+  // movementX/Y is the locked source, client deltas are the
+  // fallback. Button down is canvas-only (clicks elsewhere
+  // on the page are not game input), button up is window so
+  // a release outside still lands.
+  let lastClient = null;
+  listen(win, "mousemove", (event) => {
+    const overCanvas = !event.target || event.target === canvas;
+    if (!pointerLockHeld && !overCanvas && heldButtons.size === 0) {
+      if (typeof event.clientX === "number") {
+        lastClient = { x: event.clientX, y: event.clientY };
+      }
+      return;
+    }
+    let dx;
+    let dy;
+    if (
+      typeof event.movementX === "number" &&
+      typeof event.movementY === "number" &&
+      (event.movementX !== 0 || event.movementY !== 0)
+    ) {
+      dx = Math.round(event.movementX);
+      dy = Math.round(event.movementY);
+    } else if (
+      lastClient &&
+      typeof event.clientX === "number" &&
+      typeof event.clientY === "number"
+    ) {
+      dx = Math.round(event.clientX - lastClient.x);
+      dy = Math.round(event.clientY - lastClient.y);
+    } else {
+      dx = 0;
+      dy = 0;
+    }
+    if (typeof event.clientX === "number") {
+      lastClient = { x: event.clientX, y: event.clientY };
+    }
+    if (dx !== 0 || dy !== 0) {
+      enqueue({ type: "MouseMotion", dx, dy, timeMs: eventTime(event) });
+    }
+  });
+  listen(canvas, "mousedown", (event) => {
+    const button = engineMouseButton(event.button);
+    if (button === null) return;
+    heldButtons.add(button);
+    enqueue({
+      type: "MouseButton",
+      button,
+      down: true,
+      timeMs: eventTime(event),
+    });
+    event.preventDefault?.();
+    try {
+      canvas.focus?.();
+    } catch {
+      // Focus is a nicety; input already queued.
+    }
+  });
+  listen(win, "mouseup", (event) => {
+    const button = engineMouseButton(event.button);
+    if (button === null || !heldButtons.has(button)) return;
+    heldButtons.delete(button);
+    enqueue({
+      type: "MouseButton",
+      button,
+      down: false,
+      timeMs: eventTime(event),
+    });
+  });
+  listen(canvas, "contextmenu", (event) => event.preventDefault?.());
+
+  let wheelRemainderX = 0;
+  let wheelRemainderY = 0;
+  listen(
+    canvas,
+    "wheel",
+    (event) => {
+      event.preventDefault?.();
+      const x = wheelSteps(event.deltaX, event.deltaMode, wheelRemainderX);
+      const y = wheelSteps(event.deltaY, event.deltaMode, wheelRemainderY);
+      wheelRemainderX = x.remainder;
+      wheelRemainderY = y.remainder;
+      if (x.steps !== 0 || y.steps !== 0) {
+        enqueue({
+          type: "Wheel",
+          dx: x.steps,
+          // DOM deltaY positive is down; contract dy
+          // positive is up, as SDL reported it.
+          dy: -y.steps,
+          timeMs: eventTime(event),
+        });
+      }
+    },
+    { passive: false },
+  );
+
+  // Focus and visibility. Blur releases held input so alt-tab
+  // cannot leave a key stuck. Hidden time accumulates from
+  // the visibility change and reports once, as hiddenMs on
+  // the first drain after the tab returns; the clock itself
+  // never freezes.
+  let hiddenSince = null;
+  let hiddenAccumMs = 0;
+  listen(win, "focus", () => enqueue({ type: "Focus", focused: true }));
+  listen(win, "blur", (event) => {
+    releaseHeld(eventTime(event));
+    enqueue({ type: "Focus", focused: false });
+  });
+  listen(doc, "visibilitychange", () => {
+    const visible = !(doc.hidden ?? doc.visibilityState === "hidden");
+    if (!visible) {
+      if (hiddenSince === null) hiddenSince = nowMs();
+      releaseHeld(nowMs());
+    } else if (hiddenSince !== null) {
+      hiddenAccumMs =
+        (hiddenAccumMs + ((nowMs() - hiddenSince) >>> 0)) >>> 0;
+      hiddenSince = null;
+    }
+    enqueue({ type: "Visibility", visible });
+  });
+
+  // Pointer lock and fullscreen outcomes. Engine state
+  // reconciles from the change events, never from assuming
+  // a request worked: a granted lock queues Granted, a user
+  // Esc queues RevokedByUser, a refused request queues
+  // Denied once (promise rejection and the error event can
+  // both fire for one refusal), and a host without the API
+  // queues Unsupported. A requested exit queues Granted,
+  // because the engine asked for exactly that state.
+  let pointerLockHeld = false;
+  let pointerLockExpectExit = false;
+  let pointerLockRefusalQueued = false;
+  listen(doc, "pointerlockchange", () => {
+    const locked = doc.pointerLockElement === canvas;
+    const outcome = locked
+      ? "Granted"
+      : pointerLockExpectExit
+        ? "Granted"
+        : "RevokedByUser";
+    pointerLockHeld = locked;
+    pointerLockExpectExit = false;
+    enqueue({ type: "PointerLockChanged", locked, outcome });
+  });
+  listen(doc, "pointerlockerror", () => {
+    if (pointerLockRefusalQueued) return;
+    pointerLockRefusalQueued = true;
+    enqueue({
+      type: "PointerLockChanged",
+      locked: false,
+      outcome: "Denied",
+    });
+  });
+
+  let fullscreenHeld = false;
+  let fullscreenExpectExit = false;
+  let fullscreenRefusalQueued = false;
+  listen(doc, "fullscreenchange", () => {
+    const fullscreen = doc.fullscreenElement === canvas;
+    const outcome = fullscreen
+      ? "Granted"
+      : fullscreenExpectExit
+        ? "Granted"
+        : "RevokedByUser";
+    fullscreenHeld = fullscreen;
+    fullscreenExpectExit = false;
+    checkSize();
+    enqueue({ type: "FullscreenChanged", fullscreen, outcome });
+  });
+  listen(doc, "fullscreenerror", () => {
+    if (fullscreenRefusalQueued) return;
+    fullscreenRefusalQueued = true;
+    enqueue({
+      type: "FullscreenChanged",
+      fullscreen: false,
+      outcome: "Denied",
+    });
+  });
+
+  // Gamepads. Connect and disconnect are events; state is a
+  // snapshot polled at drain time, latest per controller.
+  // Browsers hide pads until a button press, so revealed
+  // stays false until a connect event or a polled pad says
+  // otherwise: false with no snapshots means unknown, not
+  // absent.
+  let gamepadsRevealed = false;
+  listen(win, "gamepadconnected", (event) => {
+    gamepadsRevealed = true;
+    enqueue({
+      type: "ControllerConnected",
+      id: (event.gamepad?.index ?? 0) >>> 0,
+    });
+  });
+  listen(win, "gamepaddisconnected", (event) => {
+    enqueue({
+      type: "ControllerDisconnected",
+      id: (event.gamepad?.index ?? 0) >>> 0,
+    });
+  });
+  function pollGamepads() {
+    let pads = [];
+    try {
+      pads = [...(nav?.getGamepads?.() ?? [])];
+    } catch {
+      pads = [];
+    }
+    const snapshots = pads
+      .filter((pad) => pad && pad.connected !== false)
+      .map(gamepadSnapshot)
+      .sort((a, b) => a.id - b.id);
+    if (snapshots.length > 0) gamepadsRevealed = true;
+    return snapshots;
+  }
+
+  // Drag and drop. Each file is accepted whole at or under
+  // MAX_DROP_BYTES or rejected whole with the reason; an
+  // oversized file is never read. Results queue in drop
+  // order even though reads finish out of order. Directory
+  // drops reject as Directory; the engine takes files, not
+  // trees.
+  async function handleDrop(event) {
+    event.preventDefault?.();
+    const transfer = event.dataTransfer;
+    if (!transfer) return;
+    const entries = [];
+    const items = transfer.items ? [...transfer.items] : [];
+    const fileItems = items.filter((item) => item.kind === "file");
+    if (fileItems.length > 0) {
+      for (const item of fileItems) {
+        const entry = item.webkitGetAsEntry?.();
+        if (entry?.isDirectory) {
+          entries.push({
+            type: "DropRejected",
+            name: entry.name ?? "",
+            sizeBytes: 0,
+            reason: "Directory",
+          });
+        } else {
+          const file = item.getAsFile?.();
+          if (file) entries.push(file);
+        }
+      }
+    } else {
+      entries.push(...(transfer.files ?? []));
+    }
+    const results = await Promise.all(
+      entries.map(async (entry) => {
+        if (entry.type === "DropRejected") return entry;
+        const name = entry.name ?? "";
+        const sizeBytes = entry.size ?? 0;
+        if (!dropAccepted(sizeBytes)) {
+          return {
+            type: "DropRejected",
+            name,
+            sizeBytes,
+            reason: "TooLarge",
+          };
+        }
+        try {
+          const buffer = await entry.arrayBuffer();
+          return { type: "DropFile", name, bytes: new Uint8Array(buffer) };
+        } catch {
+          return {
+            type: "DropRejected",
+            name,
+            sizeBytes,
+            reason: "Unreadable",
+          };
+        }
+      }),
+    );
+    for (const result of results) enqueue(result);
+  }
+  listen(canvas, "dragenter", (event) => event.preventDefault?.());
+  listen(canvas, "dragover", (event) => event.preventDefault?.());
+  listen(canvas, "drop", (event) => {
+    void handleDrop(event);
+  });
+
+  // Paste arrives as a gesture event with text attached;
+  // reading the clipboard on request is the executor leg
+  // below. Both queue values; neither is synchronous.
+  listen(win, "paste", (event) => {
+    const text = event.clipboardData?.getData?.("text");
+    if (text) {
+      event.preventDefault?.();
+      enqueue({ type: "Paste", text });
+    }
+  });
+
+  // Text input (IME and virtual keyboard). A hidden textarea
+  // is the composition surface: SetTextInput focuses it at
+  // the field rect so the candidate window lands near the
+  // console or chat field, composition updates queue as
+  // TextComposition, and committed text queues as Text. The
+  // textarea value is cleared after every input so it never
+  // accumulates a document the engine does not own. Input
+  // events that duplicate a keydown Text (physical keyboard
+  // into the focused textarea) are dropped; input with no
+  // keydown behind it is the virtual keyboard and queues.
+  let textElement = null;
+  if (doc?.createElement) {
+    try {
+      textElement = doc.createElement("textarea");
+      textElement.setAttribute?.("aria-hidden", "true");
+      textElement.setAttribute?.("autocomplete", "off");
+      textElement.setAttribute?.("autocapitalize", "off");
+      Object.assign(textElement.style ?? {}, {
+        position: "fixed",
+        opacity: "0",
+        pointerEvents: "none",
+        left: "0px",
+        top: "0px",
+        width: "1px",
+        height: "1px",
+      });
+      doc.body?.appendChild?.(textElement);
+    } catch {
+      textElement = null;
+    }
+  }
+  if (textElement) {
+    listen(textElement, "compositionstart", () => {
+      composing = true;
+    });
+    listen(textElement, "compositionupdate", (event) => {
+      const text = event.data ?? "";
+      enqueue({
+        type: "TextComposition",
+        text,
+        cursor: [...text].length,
+      });
+    });
+    listen(textElement, "compositionend", (event) => {
+      composing = false;
+      const text = event.data ?? "";
+      if (text) enqueue({ type: "Text", text, timeMs: eventTime(event) });
+      enqueue({ type: "TextComposition", text: "", cursor: 0 });
+      textElement.value = "";
+    });
+    listen(textElement, "input", (event) => {
+      const text = event.data ?? "";
+      textElement.value = "";
+      if (composing || event.isComposing || !text) return;
+      const duplicate =
+        pendingKeyText &&
+        pendingKeyText.text === text &&
+        ((eventTime(event) - pendingKeyText.timeMs) >>> 0) < 100;
+      pendingKeyText = null;
+      if (!duplicate) {
+        enqueue({ type: "Text", text, timeMs: eventTime(event) });
+      }
+    });
+  }
+
+  // GL context lifecycle. Creation is a request; the grant
+  // is GlContextCreated with fresh capabilities, and the
+  // same event is the restore signal after GlContextLost.
+  // The contract has no creation-failure variant, so a
+  // refused creation queues GlContextLost (no context
+  // exists; GL imports must not be called) and the executor
+  // resolves false. That gap is named here rather than
+  // papered over with an invented variant.
+  let gl = null;
+  let glLost = false;
+  listen(canvas, "webglcontextlost", (event) => {
+    // preventDefault is what allows the browser to restore.
+    event.preventDefault?.();
+    glLost = true;
+    enqueue({ type: "GlContextLost" });
+  });
+  listen(canvas, "webglcontextrestored", () => {
+    glLost = false;
+    if (gl) {
+      enqueue({
+        type: "GlContextCreated",
+        capabilities: glCapabilitiesFromContext(gl),
+        canvas: checkSize(),
+      });
+    }
+  });
+
+  function capabilities() {
+    let rawPads = [];
+    try {
+      rawPads = [...(nav?.getGamepads?.() ?? [])];
+    } catch {
+      rawPads = [];
+    }
+    const detected = {
+      pointerLock: typeof canvas.requestPointerLock === "function",
+      fullscreen:
+        typeof canvas.requestFullscreen === "function" &&
+        doc?.fullscreenEnabled !== false,
+      gamepad: typeof nav?.getGamepads === "function",
+      rumble:
+        rawPads.some((pad) => pad?.vibrationActuator) ||
+        Boolean(
+          globalThis.Gamepad?.prototype &&
+            "vibrationActuator" in globalThis.Gamepad.prototype,
+        ),
+      glContext: typeof canvas.getContext === "function",
+      audioOutput: typeof globalThis.AudioContext === "function",
+      audioCapture:
+        typeof nav?.mediaDevices?.getUserMedia === "function",
+      clipboardRead: typeof nav?.clipboard?.readText === "function",
+      clipboardWrite: typeof nav?.clipboard?.writeText === "function",
+      dragDropFiles: true,
+      persistentStorage: typeof nav?.storage?.persist === "function",
+      textInput: textElement !== null,
+      windowTitle: Boolean(doc),
+      cursorShape: Boolean(canvas.style),
+    };
+    return { ...detected, ...(options.capabilities ?? {}) };
+  }
+
+  /// One FrameInput-shaped value: queued events in arrival
+  /// order (synthesized releases first), latest controller
+  /// snapshots, hidden time since the last drain, and empty
+  /// storage/random legs for the subsystems that own them.
+  function drainFrame(now) {
+    checkSize();
+    const frameNow = Math.floor(now ?? nowMs()) >>> 0;
+    const events = [];
+    for (const key of [...evictedKeyReleases].sort((a, b) => a - b)) {
+      events.push({
+        type: "Key",
+        key,
+        down: false,
+        repeat: false,
+        timeMs: frameNow,
+      });
+    }
+    evictedKeyReleases.clear();
+    for (const button of [...evictedButtonReleases].sort((a, b) => a - b)) {
+      events.push({
+        type: "MouseButton",
+        button,
+        down: false,
+        timeMs: frameNow,
+      });
+    }
+    evictedButtonReleases.clear();
+    events.push(...queue.splice(0));
+    // Poll before reading gamepadsRevealed: a visible pad
+    // reveals presence in this same frame.
+    const controllers = pollGamepads();
+    const frame = {
+      nowMs: frameNow,
+      hiddenMs: hiddenAccumMs,
+      gamepadsRevealed,
+      events,
+      controllers,
+      storage: [],
+      storageProgress: [],
+      random: [],
+    };
+    hiddenAccumMs = 0;
+    return frame;
+  }
+
+  // Request executor. One HostRequest-shaped value in, a
+  // promise for accepted-or-refused out; outcomes that the
+  // contract models as events queue as events. Requests
+  // owned by other legs (storage, random, audio, endpoints)
+  // resolve false rather than pretending; an unknown type
+  // throws, because that is a caller bug, not a capability.
+  // Tuple variants carry their payload in a named field:
+  // Fatal is { type: "Fatal", fault: { code, message } }.
+  const OTHER_LEG_REQUESTS = new Set([
+    "Storage",
+    "CancelStorage",
+    "Random",
+    "OpenAudioOutput",
+    "SubmitAudio",
+    "CloseAudioOutput",
+    "SetAudioCapture",
+    "CloseEndpoint",
+  ]);
+
+  async function execute(request) {
+    if (detached) return false;
+    switch (request?.type) {
+      case "Log":
+        (options.onLog ?? ((text) => console.log(text)))(request.text);
+        return true;
+      case "Present":
+        options.onPresent?.();
+        return true;
+      case "Fatal":
+        options.onFatal?.(request.fault);
+        return true;
+      case "Exit":
+        options.onExit?.();
+        return true;
+      case "SetWindowTitle":
+        if (!doc) return false;
+        doc.title = request.title;
+        return true;
+      case "SetCursor":
+        if (!canvas.style) return false;
+        canvas.style.cursor = cursorCssFor(request.cursor);
+        return true;
+      case "SetTextInput": {
+        if (!textElement) return false;
+        if (request.enabled) {
+          if (request.rect) {
+            const scale = (lastSize?.scaleMilli ?? 1000) / 1000;
+            Object.assign(textElement.style, {
+              left: `${Math.round(request.rect.x / scale)}px`,
+              top: `${Math.round(request.rect.y / scale)}px`,
+              width: `${Math.max(1, Math.round(request.rect.width / scale))}px`,
+              height: `${Math.max(1, Math.round(request.rect.height / scale))}px`,
+            });
+          }
+          textElement.focus?.();
+        } else {
+          composing = false;
+          textElement.value = "";
+          textElement.blur?.();
+        }
+        return true;
+      }
+      case "SetPointerLock": {
+        if (!request.locked) {
+          if (!pointerLockHeld) return true;
+          pointerLockExpectExit = true;
+          doc?.exitPointerLock?.();
+          return true;
+        }
+        if (pointerLockHeld) return true;
+        if (typeof canvas.requestPointerLock !== "function") {
+          enqueue({
+            type: "PointerLockChanged",
+            locked: false,
+            outcome: "Unsupported",
+          });
+          return false;
+        }
+        pointerLockRefusalQueued = false;
+        try {
+          await canvas.requestPointerLock();
+          return true;
+        } catch {
+          if (!pointerLockRefusalQueued) {
+            pointerLockRefusalQueued = true;
+            enqueue({
+              type: "PointerLockChanged",
+              locked: false,
+              outcome: "Denied",
+            });
+          }
+          return false;
+        }
+      }
+      case "SetFullscreen": {
+        if (!request.fullscreen) {
+          if (!fullscreenHeld) return true;
+          fullscreenExpectExit = true;
+          try {
+            await doc?.exitFullscreen?.();
+          } catch {
+            fullscreenExpectExit = false;
+            return false;
+          }
+          return true;
+        }
+        if (fullscreenHeld) return true;
+        if (
+          typeof canvas.requestFullscreen !== "function" ||
+          doc?.fullscreenEnabled === false
+        ) {
+          enqueue({
+            type: "FullscreenChanged",
+            fullscreen: false,
+            outcome: "Unsupported",
+          });
+          return false;
+        }
+        fullscreenRefusalQueued = false;
+        try {
+          await canvas.requestFullscreen();
+          return true;
+        } catch {
+          if (!fullscreenRefusalQueued) {
+            fullscreenRefusalQueued = true;
+            enqueue({
+              type: "FullscreenChanged",
+              fullscreen: false,
+              outcome: "Denied",
+            });
+          }
+          return false;
+        }
+      }
+      case "Rumble": {
+        let pads = [];
+        try {
+          pads = [...(nav?.getGamepads?.() ?? [])];
+        } catch {
+          pads = [];
+        }
+        const pad = pads.find(
+          (candidate) => candidate && candidate.index === request.controller,
+        );
+        const actuator = pad?.vibrationActuator;
+        if (!actuator?.playEffect) return false;
+        try {
+          await actuator.playEffect("dual-rumble", {
+            duration: request.durationMs,
+            startDelay: 0,
+            strongMagnitude: clampUnit(request.strong / 65535),
+            weakMagnitude: clampUnit(request.weak / 65535),
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      case "WriteClipboard": {
+        if (typeof nav?.clipboard?.writeText !== "function") return false;
+        try {
+          await nav.clipboard.writeText(request.text);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      case "ReadClipboard": {
+        if (typeof nav?.clipboard?.readText !== "function") {
+          enqueue({
+            type: "ClipboardRead",
+            id: request.id,
+            result: { ok: false, error: "Unsupported" },
+          });
+          return false;
+        }
+        try {
+          const text = await nav.clipboard.readText();
+          enqueue({
+            type: "ClipboardRead",
+            id: request.id,
+            result: text
+              ? { ok: true, text }
+              : { ok: false, error: "Empty" },
+          });
+          return true;
+        } catch {
+          enqueue({
+            type: "ClipboardRead",
+            id: request.id,
+            result: { ok: false, error: "Denied" },
+          });
+          return false;
+        }
+      }
+      case "CreateGlContext": {
+        const attributes = request.attributes ?? {};
+        if (gl && glLost) return false;
+        if (!gl) {
+          if (typeof canvas.getContext !== "function") {
+            enqueue({ type: "GlContextLost" });
+            return false;
+          }
+          const powerPreference = {
+            Default: "default",
+            LowPower: "low-power",
+            HighPerformance: "high-performance",
+          }[attributes.powerPreference ?? "Default"];
+          gl = canvas.getContext("webgl2", {
+            alpha: Boolean(attributes.alpha),
+            depth: (attributes.depthBits ?? 24) > 0,
+            stencil: (attributes.stencilBits ?? 0) > 0,
+            antialias: Boolean(attributes.antialias),
+            preserveDrawingBuffer: Boolean(
+              attributes.preserveDrawingBuffer,
+            ),
+            powerPreference,
+            failIfMajorPerformanceCaveat: false,
+          });
+          if (!gl) {
+            enqueue({ type: "GlContextLost" });
+            return false;
+          }
+          glLost = false;
+        }
+        enqueue({
+          type: "GlContextCreated",
+          capabilities: glCapabilitiesFromContext(gl),
+          canvas: checkSize(),
+        });
+        return true;
+      }
+      default:
+        if (OTHER_LEG_REQUESTS.has(request?.type)) return false;
+        throw new TypeError(
+          `attachBrowserHost: unknown request type ${request?.type}`,
+        );
+    }
+  }
+
+  async function executeRequests(requests) {
+    const results = [];
+    for (const request of requests) {
+      results.push(await execute(request));
+    }
+    return results;
+  }
+
+  function detach() {
+    if (detached) return;
+    detached = true;
+    for (const [target, type, handler, listenerOptions] of listeners) {
+      target.removeEventListener?.(type, handler, listenerOptions);
+    }
+    listeners.length = 0;
+    resizeObserver?.disconnect?.();
+    dprQuery?.removeEventListener?.("change", onDprChange);
+    if (pointerLockHeld) {
+      pointerLockHeld = false;
+      doc?.exitPointerLock?.();
+    }
+    if (fullscreenHeld) {
+      fullscreenHeld = false;
+      void doc?.exitFullscreen?.();
+    }
+    if (textElement) {
+      textElement.blur?.();
+      if (textElement.remove) textElement.remove();
+      else doc?.body?.removeChild?.(textElement);
+      textElement = null;
+    }
+    queue.length = 0;
+    heldKeys.clear();
+    heldButtons.clear();
+    evictedKeyReleases.clear();
+    evictedButtonReleases.clear();
+  }
+
+  return {
+    capabilities,
+    drainFrame,
+    execute,
+    executeRequests,
+    queue: enqueue,
+    dropped: () => droppedCount,
+    pending: () => queue.length,
+    size: () => lastSize,
+    gl: () => gl,
+    detach,
+  };
+}

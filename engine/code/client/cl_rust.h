@@ -160,7 +160,8 @@ enum {
 	IDT3_CMD_UI_CALL = 51,
 	IDT3_CMD_UI_UNLOAD = 52,
 	IDT3_CMD_UI_LOADED = 53,
-	IDT3_CMD_UI_CACHE_SEED = 54
+	IDT3_CMD_UI_CACHE_SEED = 54,
+	IDT3_CMD_KEY_STATE = 55 /* E4.4 single-owner key state */
 };
 
 void idt3_rs_client_init(idt3_console_t *e, idt3_cl_answer_t *out);

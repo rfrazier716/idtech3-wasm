@@ -913,6 +913,44 @@ where
     pub fn set_binding(&mut self, key: i32, binding: &[u8]) {
         self.core.set_binding(key, binding);
     }
+    pub fn binding(&self, key: i32) -> &[u8] {
+        self.core.binding(key)
+    }
+    pub fn key_is_down(&self, key: i32) -> bool {
+        self.core.key_is_down(key)
+    }
+    pub fn key_for_binding(&self, binding: &[u8]) -> i32 {
+        self.core.key_for_binding(binding)
+    }
+    pub fn unbind_all(&mut self) {
+        self.core.unbind_all();
+    }
+    pub fn key_catcher(&self) -> i32 {
+        self.core.input.catcher
+    }
+    /// `Key_WriteBindings` text over the Rust-owned bindings.
+    pub fn write_bindings(&self) -> Vec<u8> {
+        let mut out = b"unbindall\n".to_vec();
+        for (key, binding) in self.core.binding_entries() {
+            out.extend_from_slice(b"bind ");
+            out.extend_from_slice(&ui::keynum_to_string(key));
+            out.extend_from_slice(b" \"");
+            out.extend_from_slice(&binding);
+            out.extend_from_slice(b"\"\n");
+        }
+        out
+    }
+    /// `bindlist` text over the Rust-owned bindings.
+    pub fn bind_list(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (key, binding) in self.core.binding_entries() {
+            out.extend_from_slice(&ui::keynum_to_string(key));
+            out.extend_from_slice(b" \"");
+            out.extend_from_slice(&binding);
+            out.extend_from_slice(b"\"\n");
+        }
+        out
+    }
     /// CL_SendCmd leg: create, maxpackets/rate gate, write packet
     /// with reliable piggyback and packetdup usercmds.
     pub fn send_cmd(&mut self, now_ms: i32) -> HostStep {

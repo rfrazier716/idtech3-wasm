@@ -1033,6 +1033,60 @@ static void replace_command(const char*name,xcommand_t fn){
  Cmd_RemoveCommand(name);Cmd_AddCommand(name,fn);
  if(complete)idt3_rs_cmd_set_completion(ENGINE,name,complete);
 }
+
+/* E4.4 key-state single owner: Rust client input owns bindings,
+ * down state, and catcher. Retained keys[]/keyCatchers mirror for
+ * trap readers and delete with the combined SDL verdict. Bind
+ * commands write Rust first, then mirror; config bindings seeded
+ * into Rust at CL_Init transfer ownership. */
+static void key_state_cmd(const char *op,int key,const char *binding,idt3_cl_answer_t *ans){
+ char buf[4096];Com_sprintf(buf,sizeof(buf),"%s\x1f%d\x1f%s",op,key,binding?binding:"");
+ idt3_rs_client_command(ENGINE,IDT3_CMD_KEY_STATE,(const unsigned char*)buf,(int)strlen(buf),ans);settle(ans);
+}
+static void cmd_bind(void){
+ int i,c=Cmd_Argc(),b;char cmd[1024];idt3_cl_answer_t ans;
+ if(c<2){Com_Printf("bind <key> [command] : attach a command to a key\n");return;}
+ b=Key_StringToKeynum(Cmd_Argv(1));
+ if(b==-1){Com_Printf("\"%s\" isn't a valid key\n",Cmd_Argv(1));return;}
+ if(!rust_client_started){if(c==2){if(keys[b].binding&&keys[b].binding[0])Com_Printf("\"%s\" = \"%s\"\n",Key_KeynumToString(b),keys[b].binding);else Com_Printf("\"%s\" is not bound\n",Key_KeynumToString(b));return;}
+  cmd[0]=0;for(i=2;i<c;i++){strcat(cmd,Cmd_Argv(i));if(i!=c-1)strcat(cmd," ");}Key_SetBinding(b,cmd);return;}
+ if(c==2){key_state_cmd("get",b,"",&ans);if(ans.text&&ans.text[0])Com_Printf("\"%s\" = \"%s\"\n",Key_KeynumToString(b),ans.text);else Com_Printf("\"%s\" is not bound\n",Key_KeynumToString(b));return;}
+ cmd[0]=0;for(i=2;i<c;i++){strcat(cmd,Cmd_Argv(i));if(i!=c-1)strcat(cmd," ");}
+ key_state_cmd("set",b,cmd,&ans);Key_SetBinding(b,cmd); /* mirror */
+}
+static void cmd_unbind(void){
+ int b;idt3_cl_answer_t ans;
+ if(Cmd_Argc()!=2){Com_Printf("unbind <key> : remove commands from a key\n");return;}
+ b=Key_StringToKeynum(Cmd_Argv(1));
+ if(b==-1){Com_Printf("\"%s\" isn't a valid key\n",Cmd_Argv(1));return;}
+ if(rust_client_started)key_state_cmd("set",b,"",&ans);
+ Key_SetBinding(b,"");
+}
+static void cmd_unbindall(void){
+ int i;idt3_cl_answer_t ans;
+ if(rust_client_started)key_state_cmd("unbindall",0,"",&ans);
+ for(i=0;i<MAX_KEYS;i++)if(keys[i].binding)Key_SetBinding(i,"");
+}
+static void cmd_bindlist(void){
+ idt3_cl_answer_t ans;int i;
+ if(!rust_client_started){for(i=0;i<MAX_KEYS;i++)if(keys[i].binding&&keys[i].binding[0])Com_Printf("%s \"%s\"\n",Key_KeynumToString(i),keys[i].binding);return;}
+ key_state_cmd("bindlist",0,"",&ans);if(ans.text)Com_Printf("%s",ans.text);
+}
+void idt3_key_write_bindings(fileHandle_t f){
+ idt3_cl_answer_t ans;
+ if(!rust_client_started){int i;FS_Printf(f,"unbindall\n");for(i=0;i<MAX_KEYS;i++)if(keys[i].binding&&keys[i].binding[0])FS_Printf(f,"bind %s \"%s\"\n",Key_KeynumToString(i),keys[i].binding);return;}
+ key_state_cmd("write",0,"",&ans);if(ans.text)FS_Write(ans.text,(int)strlen(ans.text),f);
+}
+static void seed_key_bindings(void){
+ /* Transfer retained config bindings into the Rust owner. */
+ int i,len=0,cap=65536;char *buf=malloc(cap);idt3_cl_answer_t ans;
+ for(i=0;i<MAX_KEYS;i++)if(keys[i].binding&&keys[i].binding[0]){
+  int n=snprintf(buf+len,cap-len,"%s%d\x1f%s\x1e",len?"":"seed\x1f" "0\x1f",i,keys[i].binding);
+  if(n<0||len+n>=cap)break;len+=n;
+ }
+ if(len>0){idt3_rs_client_command(ENGINE,IDT3_CMD_KEY_STATE,(const unsigned char*)buf,len,&ans);settle(&ans);}
+ free(buf);
+}
 void CL_Init(void){
  idt3_cl_answer_t ans;
  if(com_dedicated&&com_dedicated->integer){CL_InitRetained();return;}
@@ -1048,8 +1102,9 @@ void CL_Init(void){
  replace_command("messagemode2",cmd_messagemode2);replace_command("messagemode3",cmd_messagemode3);
  replace_command("messagemode4",cmd_messagemode4);replace_command("clear",cmd_console_clear);
  replace_command("condump",cmd_condump);
+ replace_command("bind",cmd_bind);replace_command("unbind",cmd_unbind);replace_command("unbindall",cmd_unbindall);replace_command("bindlist",cmd_bindlist);
  {const char*inputs[]={"centerview","+moveup","-moveup","+movedown","-movedown","+left","-left","+right","-right","+forward","-forward","+back","-back","+lookup","-lookup","+lookdown","-lookdown","+strafe","-strafe","+moveleft","-moveleft","+moveright","-moveright","+speed","-speed","+attack","-attack","+button0","-button0","+button1","-button1","+button2","-button2","+button3","-button3","+button4","-button4","+button5","-button5","+button6","-button6","+button7","-button7","+button8","-button8","+button9","-button9","+button10","-button10","+button11","-button11","+button12","-button12","+button13","-button13","+button14","-button14","+mlook","-mlook","+voiprecord","-voiprecord",NULL};int i;for(i=0;inputs[i];i++)replace_command(inputs[i],cmd_input);}
- idt3_rs_client_init(ENGINE,&ans);rust_client_started=qtrue;settle(&ans);
+ idt3_rs_client_init(ENGINE,&ans);rust_client_started=qtrue;settle(&ans);seed_key_bindings();
  browser_seed_from_cache();
 }
 void CL_Frame(int msec){

@@ -1070,18 +1070,11 @@ Key_WriteBindings
 Writes lines containing "bind key value"
 ============
 */
+void idt3_key_write_bindings( fileHandle_t f );
 void Key_WriteBindings( fileHandle_t f ) {
-	int		i;
-
-	FS_Printf (f, "unbindall\n" );
-
-	for (i=0 ; i<MAX_KEYS ; i++) {
-		if (keys[i].binding && keys[i].binding[0] ) {
-			FS_Printf (f, "bind %s \"%s\"\n", Key_KeynumToString(i), keys[i].binding);
-
-		}
-
-	}
+	/* E4.4: Rust client input owns bindings; retained keys[]
+	 * mirrors until the combined deletion verdict. */
+	idt3_key_write_bindings( f );
 }
 
 

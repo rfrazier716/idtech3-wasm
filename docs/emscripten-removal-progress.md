@@ -2600,3 +2600,86 @@ feature-gated, 109 retired, target host imports 80 with 56 gl;
 sanity quick clean. Six binder warnings for now-unused C JPEG
 extern declarations remain until the deletion slice removes the
 declarations with the bodies.
+
+## E4.4 SDL exit wiring beside SDL bodies
+
+Ryan held sound deletions with the SDL verdict, so this
+slice wires beside the bodies and deletes nothing from the
+build. SDL and sound codec C stay reachable until the
+combined verdict below.
+
+Browser host legs (`web/host.js` `attachBrowserHost`):
+keyboard by physical code to engine key numbers with layout
+text separate, mouse relative motion, buttons in K_MOUSE
+order, wheel whole steps with remainder, pointer lock and
+fullscreen outcomes as values, resize and device pixel
+ratio with the host owning the backing store, focus and
+visibility with hidden time reported once, standard-layout
+gamepad snapshots with non-standard counts and rumble,
+drag-drop whole-file acceptance at 64 MiB with rejection
+reasons, clipboard read and write by request id, cursor,
+title, and IME composition through a hidden text surface,
+and WebGL2 context creation, capabilities, loss, and
+restore. Arrivals queue bounded with dropped counting and
+synthesized key and button releases, mirroring the Rust
+EventQueue; drain returns the FrameInput shape. One
+contract gap is named: there is no GL creation-failure
+variant, so refused creation queues GlContextLost and the
+executor resolves false until the flip decides the variant.
+
+Key state single owner: Rust client input owns bindings,
+down state, and catcher. Config bindings seed into Rust at
+CL_Init, bind, unbind, unbindall, bindlist, and
+Key_WriteBindings route through command kind 55 to the Rust
+owner, and retained keys[] plus keyCatchers mirror for trap
+readers. The duplicate retained copy is named for deletion
+in the combined verdict; trap readers that run under a Rust
+frame still read the mirror, which is the blocker for
+deleting it before the shim internalizes at E4.6.
+
+Gamma is render postprocess values
+(`gamma_postprocess`: exponent, intensity, enabled) for the
+final shader pass, since WebGL has no gamma ramp. The ramp
+table remains for screenshot correction and native hosts.
+Brightness evidence at flip still needs a left and right
+screenshot pair at a non-neutral r_gamma; this slice does
+not claim it.
+
+Deletion readiness per SDL file:
+- sdl_input.c (1364 lines): browser legs cover keyboard,
+  text, mouse, wheel, gamepad, drop, focus, and visibility.
+  Blockers: product entry still Emscripten main loop, key
+  delivery still enters through retained routing, protocol
+  URI drop handling and vid-restart-on-resize legs need
+  host settlement.
+- sdl_glimp.c (1225 lines): context creation, capabilities,
+  loss, resize, fullscreen, and pointer lock legs exist in
+  the shell. Blockers: GL import module wiring, mode list
+  and r_mode settlement, swap as Present at the host entry.
+- sdl_snd.c (440 lines): AudioWorklet output and capture
+  legs landed at E4.5 beside it. Blocker: product entry
+  and DMA position shape settlement in the sound host.
+- sdl_gamma.c (85 lines): postprocess values exist.
+  Blocker: final-pass shader wiring and brightness
+  screenshot evidence at non-neutral gamma.
+
+Combined verdict package, held for Ryan: delete
+sdl_input.c, sdl_glimp.c, sdl_snd.c, and sdl_gamma.c from
+the build with the E4.5 sound deletions (snd_codec_ogg.c,
+snd_codec_opus.c with libvorbis, libogg, libopus, and
+opusfile, tr_image_jpg.c with the JPEG encoder subset, and
+the duplicate libmumblelink cmake entry). cl_avi.c stays
+until the AVI writer session handle lands. Deletion diff
+method: same build shape before and after, wasm and JS
+sizes reported, menu and seeded evidence rerun, SDL and
+codec strings absent from the artifact.
+
+Evidence: product build green, wasm 2,968,804 bytes and JS
+228,166 bytes report-only; menu smoke pass, non-black
+fraction 0.087, screenshot docs/images/e4-sdl-menu.jpg;
+node host tests 24 pass including 18 input and window
+fake-target tests; client, runtime, and render tests pass;
+seeded playback pass, two runs, 10 samples, 2943 sound
+events each, ledger diff 0, screenshots identical;
+guardrails source ok at 326 seams, 109 retired; sanity
+quick clean after formatting.

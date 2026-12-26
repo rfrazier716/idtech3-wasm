@@ -384,6 +384,21 @@ impl ClientCore {
             b.clear();
         }
     }
+    /// Single-owner key state (E4.4): retained C `keys[]` is a
+    /// mirror named for deletion; these accessors are the truth
+    /// bind commands, UI traps, and gameplay all read.
+    pub fn key_is_down(&self, key: i32) -> bool {
+        (0..MAX_KEYS as i32).contains(&key) && self.input.keys_down[key as usize]
+    }
+    pub fn binding_entries(&self) -> Vec<(i32, Vec<u8>)> {
+        self.input
+            .bindings
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.is_empty())
+            .map(|(k, b)| (k as i32, b.clone()))
+            .collect()
+    }
 
     /// CL_ParseBinding (cl_keys.c:1192): `+` commands drive input
     /// actions with key/time discrimination; other commands return as
