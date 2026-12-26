@@ -299,10 +299,33 @@ pub struct Renderer<G: Gpu> {
 impl<G: Gpu> Renderer<G> {
     /// Initialize GPU defaults, built-in textures, shader scripts, and catalog.
     pub fn open(gpu: G, config: RenderConfig, host: &mut impl Host) -> Result<Self, RenderFault> {
+        Self::open_with_noise(gpu, config, host, None)
+    }
+
+    /// Open with a noise field carried over from a previous
+    /// renderer in the same engine run. The product redraws
+    /// the table at every renderer open, and CL_FlushMemory
+    /// shuts the renderer down on each map load, so the
+    /// table in force is the 512 rand() draws at the latest
+    /// map-load reopen. A host reopening only to pick up
+    /// late-arriving shader scripts passes the old table
+    /// here instead of drawing a new one from a stream
+    /// position the product never had.
+    pub fn open_with_noise(
+        gpu: G,
+        config: RenderConfig,
+        host: &mut impl Host,
+        carried_noise: Option<Noise>,
+    ) -> Result<Self, RenderFault> {
         let mut device = Device::open(gpu, config.offset_factor, config.offset_units);
         let waves = WaveTables::build(host);
-        let draws: [i32; 512] = core::array::from_fn(|_| host.rand_next());
-        let noise = Noise::new(&draws, host.rand_max());
+        let noise = match carried_noise {
+            Some(noise) => noise,
+            None => {
+                let draws: [i32; 512] = core::array::from_fn(|_| host.rand_next());
+                Noise::new(&draws, host.rand_max())
+            }
+        };
         let fog_table = build_fog_table(host);
 
         let overbright_bits = compute_overbright_bits(&config);

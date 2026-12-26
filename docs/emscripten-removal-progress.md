@@ -3814,3 +3814,64 @@ Flip state: not flipped, no deletions. Flip gate now
 is the 18 remaining raw scene mismatches, then seeded
 frame-locked screenshots, server datagram exchange,
 and the C botlib decision.
+
+## Raw scenes remainder (2026-12-26)
+
+The 18 remaining mismatches were two classes, not pack
+precedence. Pack order was checked and ruled out: the
+generated scenes pack searches before the harness pack
+in both builds, and the deform cloud texture exists
+only in the generated pack.
+
+Class one, shader-time phase, 14 scenes. `Cmd_Wait_f`
+counts command-buffer executions and `Com_Frame`
+executes the buffer twice per frame, so the scenes
+script `wait 6` captures scene frame 3 in the product.
+The raw composition settled commands once per step and
+captured frame 4, one 50 ms phase step late. That is
+the whole time, sky, material, portal, explosion, beam,
+item, health, view-weapon, and aggressor cluster.
+`settle_commands` now runs both Cbuf passes with the
+loop-top decrement, and a negative test pins wait 1, 2,
+and 6 release steps. Count went 38 to 52 of 56.
+
+Class two, noise stream position, deform x3 and
+menu-model. The raw host rand was a fixed-seed LCG with
+`RAND_MAX` 0x7fff and `harness_seed` never seeded it.
+It now carries the product stream exactly: musl rand,
+`RAND_MAX` 0x7fffffff, seeded by `harness_seed`, with
+the Com_Init consumers modeled in order (qport 4 draws,
+qkey 2048 draws on a fresh home) before the first
+renderer open draws its 512-value noise table. The
+remaining offset was renderer lifetime: CL_FlushMemory
+shuts the renderer down on every map load and
+CL_StartHunkUsers reopens it, so the noise table
+redraws at each map, after SV_SpawnServer draws the two
+checksum-feed values, and CL_FirstSnapshot reseeds the
+harness seed at first active play on each map. The raw
+map leg now mirrors those three legs in that order; the
+pack-arrival reopen carries the table instead, since it
+is not a product restart. Evidence for the shape:
+product deform filtered to one map also misses golden,
+because the golden table is the fifth open in the full
+corpus, and a stream-offset sweep found exactly one
+matching offset, the two checksum draws. A negative
+test pins the musl sequence against emcc-compiled
+`srand(1337)` output. No golden refreshed, no tolerance
+loosened.
+
+Evidence: `harness/raw-scenes.py` matches 56 of 56
+golden pictures, 56 drawn. Product renderer scenes
+56 of 56 single run on a rebuilt product. Host-web
+51 tests, render tests, Node host tests 39, clippy and
+fmt clean, guardrails source ok 327 seams 113 retired,
+sanity quick clean. Side by side product over raw for
+deform, deform-aside, menu-model, and sky-clouds:
+`docs/images/raw-scenes-fixed-sbs.jpg`. Raw module
+3,135,015 bytes, product wasm 3,280,779, JS 228,166,
+all report-only.
+
+Flip state: not flipped, no deletions. The raw scene
+gate is closed. Flip gate now is seeded frame-locked
+screenshots, server datagram exchange for loopback
+connect, and the C botlib decision.

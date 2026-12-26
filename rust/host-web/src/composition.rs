@@ -106,7 +106,7 @@ pub struct CompositionHost {
     pub clock_ms: i32,
     pub swaps: u32,
     pub gamma_ramps: u32,
-    rng: i32,
+    rng: u64,
     pub avi: AviSession,
     pub avi_handle: Option<AviHandle>,
     pub mounts: Mounts,
@@ -125,7 +125,7 @@ impl Default for CompositionHost {
             clock_ms: 0,
             swaps: 0,
             gamma_ramps: 0,
-            rng: 0x1234_5678,
+            rng: 0,
             avi: AviSession::new(),
             avi_handle: None,
             mounts: Mounts::default(),
@@ -139,6 +139,13 @@ impl Default for CompositionHost {
 }
 
 impl CompositionHost {
+    /// srand(seed) in the musl stream above: state is
+    /// seed - 1. Com_Init seeds from harness_seed before
+    /// the renderer opens; the raw set leg mirrors it.
+    pub fn seed_rng(&mut self, seed: u32) {
+        self.rng = u64::from(seed.wrapping_sub(1));
+    }
+
     /// Loose cache first, then mounted packs in search
     /// order. Pack reads settle through `PackedFile`
     /// supply requests against the cache-resident pack
@@ -484,11 +491,19 @@ impl RenderHost for CompositionHost {
         false
     }
     fn rand_next(&mut self) -> i32 {
-        self.rng = self.rng.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-        (self.rng >> 16) & 0x7fff
+        // The product answers rand() from the Emscripten
+        // libc (musl): seed = 6364136223846793005*seed + 1,
+        // return seed >> 33, RAND_MAX 0x7fffffff. The raw
+        // host carries the same stream so renderer noise
+        // (512 draws at open) matches under harness_seed.
+        self.rng = self
+            .rng
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (self.rng >> 33) as i32
     }
     fn rand_max(&self) -> i32 {
-        0x7fff
+        0x7fff_ffff
     }
     fn sin(&self, x: f64) -> f64 {
         runtime::render::host::sin_f64(x)
@@ -562,7 +577,8 @@ pub struct EngineComposition<G: Gpu> {
     pub demo_frames: u64,
     pub fixedtime_ms: i32,
     pub harness_scene: Option<(String, i32)>,
-    pub wait_steps: i32,
+    pub harness_seed: u32,
+    pub cmd_wait: i32,
     pub loopback_connected: bool,
     pub view_origin: [f32; 3],
     pub view_angles: [f32; 3],
@@ -644,7 +660,8 @@ impl<G: Gpu> EngineComposition<G> {
             demo_frames: 0,
             fixedtime_ms: 0,
             harness_scene: None,
-            wait_steps: 0,
+            harness_seed: 0,
+            cmd_wait: 0,
             loopback_connected: false,
             view_origin: [0.0; 3],
             view_angles: [0.0; 3],
@@ -862,10 +879,14 @@ impl<G: Gpu> EngineComposition<G> {
             let arg = it.next().unwrap_or("").trim().trim_matches('"');
             match cmd.as_str() {
                 "wait" => {
-                    // Engine runs commands twice a frame in
-                    // C, so wait 2 is one frame; raw steps
-                    // settle commands once per step.
-                    self.wait_steps = (arg.parse::<i32>().unwrap_or(0) + 1) / 2;
+                    // Cmd_Wait_f (cmd.c): the count is in
+                    // command-buffer executions, and Com_Frame
+                    // executes the buffer twice. settle_commands
+                    // runs both passes, so wait 6 holds a scene
+                    // for three drawn frames before a screenshot
+                    // command lands, as in the product.
+                    let n = arg.parse::<i32>().unwrap_or(1);
+                    self.cmd_wait = if n < 0 { 1 } else { n };
                 }
                 "screenshotjpeg" | "screenshot" => {
                     self.client_host.services.queue_screenshot(arg);
@@ -881,6 +902,25 @@ impl<G: Gpu> EngineComposition<G> {
                     let value = kv.next().unwrap_or("").trim().trim_matches('"');
                     if name == "timedemo" {
                         self.client_host.core.settings.timedemo = value != "0";
+                    }
+                    if name == "harness_seed"
+                        && let Ok(seed) = value.parse::<u32>()
+                        && seed != 0
+                    {
+                        // Com_Init order: srand(seed),
+                        // then qport Com_RandomBytes
+                        // (4 draws under the virtual
+                        // clock) and CL_GenerateQKey
+                        // (2048 draws on a fresh home)
+                        // run before CL_StartHunkUsers
+                        // opens the renderer and draws
+                        // its 512-value noise table.
+                        self.harness_seed = seed;
+                        let host = &mut self.client_host.services.host;
+                        host.seed_rng(seed);
+                        for _ in 0..(4 + 2048) {
+                            let _ = host.rand_next();
+                        }
                     }
                     if name == "fixedtime" {
                         self.fixedtime_ms = value.parse().unwrap_or(0);
@@ -1077,9 +1117,19 @@ impl<G: Gpu> EngineComposition<G> {
                         .read_named(&alloc::format!("maps/{arg}.bsp"));
                     match (bsp, self.load_game()) {
                         (Some(bytes), Ok(())) => {
-                            if self.renderer_stale {
-                                self.reopen_renderer(requests);
+                            // SV_SpawnServer draws the two
+                            // checksum-feed rand() values, then
+                            // CL_FlushMemory shuts the renderer
+                            // down and CL_StartHunkUsers reopens
+                            // it, so the noise table redraws
+                            // from the stream at every map.
+                            // Mirror both legs in that order.
+                            {
+                                let host = &mut self.client_host.services.host;
+                                let _ = host.rand_next();
+                                let _ = host.rand_next();
                             }
+                            self.reopen_renderer(requests, false);
                             let _ = self.client_host.services.load_collision(&bytes);
                             let world = self
                                 .client_host
@@ -1103,6 +1153,15 @@ impl<G: Gpu> EngineComposition<G> {
                                     bytes.len()
                                 ),
                             );
+                            // CL_FirstSnapshot pins the harness
+                            // seed at first active play on each
+                            // map. The raw loopback snapshot leg
+                            // is pending, so the map leg carries
+                            // the reseed until it lands.
+                            if self.harness_seed != 0 {
+                                let host = &mut self.client_host.services.host;
+                                host.seed_rng(self.harness_seed);
+                            }
                         }
                         (None, _) => Self::log_req(
                             requests,
@@ -1125,24 +1184,48 @@ impl<G: Gpu> EngineComposition<G> {
     }
 
     fn settle_commands(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) {
-        if self.wait_steps > 0 {
-            self.wait_steps -= 1;
-            return;
-        }
-        let pending = core::mem::take(&mut self.pending_commands);
-        let mut deferred = false;
-        for line in pending {
-            if deferred || self.wait_steps > 0 {
-                // Command order is behavior: a waiting leg
-                // (map before packs, wait) defers the rest
-                // of the script behind it.
-                deferred = true;
-                self.pending_commands.push(line);
+        // Com_Frame executes the command buffer twice: once
+        // before the server frame and once before the client
+        // frame (common.c). Each Cbuf_Execute pass that sees
+        // cmd_wait above zero decrements it and stops, and
+        // the pass that executes a wait command decrements
+        // once more at the loop top before stopping (cmd.c).
+        // Mirroring both passes is what makes wait counts
+        // land on the same drawn frame as the product: the
+        // scenes script waits 6, so the screenshot command
+        // executes on the fourth frame and captures scene
+        // frame 3, not frame 4.
+        for _pass in 0..2 {
+            if self.cmd_wait > 0 {
+                self.cmd_wait -= 1;
                 continue;
             }
-            if !self.exec_command(&line, now_ms, requests) {
-                deferred = true;
-                self.pending_commands.push(line);
+            let pending = core::mem::take(&mut self.pending_commands);
+            let mut deferred = false;
+            let mut pack_deferred = false;
+            for line in pending {
+                if deferred {
+                    // Command order is behavior: a waiting leg
+                    // (map before packs, wait) defers the rest
+                    // of the script behind it.
+                    self.pending_commands.push(line);
+                    continue;
+                }
+                if !self.exec_command(&line, now_ms, requests) {
+                    deferred = true;
+                    pack_deferred = true;
+                    self.pending_commands.push(line);
+                    continue;
+                }
+                if self.cmd_wait > 0 {
+                    self.cmd_wait -= 1;
+                    deferred = true;
+                }
+            }
+            if pack_deferred {
+                // A leg waiting on packs retries next step,
+                // not in the second pass of this one.
+                break;
             }
         }
     }
@@ -1285,18 +1368,28 @@ impl<G: Gpu> EngineComposition<G> {
     /// UI guest load and main menu activation. Split from
     /// step so the debug frame stays small; the opus
     /// encode leg below is stack-hungry unoptimized.
-    fn reopen_renderer(&mut self, requests: &mut Vec<HostRequest>) {
+    fn reopen_renderer(&mut self, requests: &mut Vec<HostRequest>, carry_noise: bool) {
         if self.client_host.services.renderer.is_none() {
             return;
         }
         self.renderer_stale = false;
+        // A pack-arrival reopen exists only to load shader
+        // scripts from a late pack; it is not a product
+        // renderer restart, so it carries the noise table.
+        // A map-load reopen mirrors CL_FlushMemory plus
+        // CL_StartHunkUsers and redraws the table.
+        let mut carried_noise = None;
         if let Some(mut renderer) = self.client_host.services.renderer.take() {
+            if carry_noise {
+                carried_noise = Some(renderer.noise.clone());
+            }
             renderer.shutdown();
         }
-        match Renderer::open(
+        match Renderer::open_with_noise(
             (self.make_gpu)(),
             self.render_config.clone(),
             &mut self.client_host.services.host,
+            carried_noise,
         ) {
             Ok(renderer) => self.client_host.services.renderer = Some(Box::new(renderer)),
             Err(fault) => requests.push(HostRequest::Log {
@@ -1347,7 +1440,7 @@ impl<G: Gpu> EngineComposition<G> {
             }
         }
         if self.renderer_stale && !self.ui_menu_active {
-            self.reopen_renderer(requests);
+            self.reopen_renderer(requests, true);
         }
         // Menu leg: once vm/ui.qvm is readable from cache
         // or a mounted pack and a renderer exists, load
@@ -2617,6 +2710,48 @@ mod tests {
             }
         }
         panic!("wait never released the queued command");
+    }
+
+    #[test]
+    fn wait_counts_command_buffer_passes_like_the_product() {
+        // Cmd_Wait_f counts Cbuf_Execute passes and Com_Frame
+        // runs two passes per frame. wait 6 therefore holds
+        // the next command for three frames and releases it
+        // on the fourth; the scenes script screenshot lands
+        // on scene frame 3. wait 1 releases in the second
+        // pass of the same frame. The old raw shape settled
+        // commands once per step and captured one frame late.
+        let echo_step = |wait: &str| {
+            let mut engine = EngineComposition::new(StubGpu::default);
+            engine.ui_menu_active = true;
+            engine.queue_command(wait);
+            engine.queue_command("echo after-wait");
+            for step in 1..=6 {
+                let (_l, requests) = engine.step(&FrameInput::default());
+                if requests
+                    .iter()
+                    .any(|r| matches!(r, HostRequest::Log { text } if text.contains("after-wait")))
+                {
+                    return step;
+                }
+            }
+            panic!("wait never released");
+        };
+        assert_eq!(echo_step("wait 1"), 1);
+        assert_eq!(echo_step("wait 2"), 2);
+        assert_eq!(echo_step("wait 6"), 4);
+    }
+
+    #[test]
+    fn host_rand_is_the_musl_stream() {
+        // Product rand() is Emscripten musl rand. Values
+        // verified against emcc-compiled srand(1337)/rand().
+        let mut host = CompositionHost::default();
+        host.seed_rng(1337);
+        assert_eq!(host.rand_max(), 0x7fff_ffff);
+        assert_eq!(host.rand_next(), 1_977_165_363);
+        assert_eq!(host.rand_next(), 94_060_754);
+        assert_eq!(host.rand_next(), 534_509_767);
     }
 
     #[test]
