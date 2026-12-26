@@ -8,6 +8,10 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
@@ -113,6 +117,7 @@ static cvar_t *r_baseGloss;
 static cvar_t *r_pbr;
 static cvar_t *r_parallaxMapping;
 static cvar_t *r_marksOnTriangleMeshes;
+static cvar_t *r_perfCounters;
 static cvar_t *r_displayRefresh;
 
 typedef struct idt3_renderer_s idt3_renderer_t;
@@ -192,11 +197,12 @@ typedef struct {
 	int pbr;
 	int parallax_mapping;
 	int marks_on_triangle_meshes;
+	int perf_counters;
 	char texture_mode[64];
 } idt3_ref_cfg_t;
 
-_Static_assert( sizeof( idt3_ref_cfg_t ) == 324, "idt3_ref_cfg_t size mismatch" );
-_Static_assert( offsetof( idt3_ref_cfg_t, texture_mode ) == 260, "idt3_ref_cfg_t offset mismatch" );
+_Static_assert( sizeof( idt3_ref_cfg_t ) == 328, "idt3_ref_cfg_t size mismatch" );
+_Static_assert( offsetof( idt3_ref_cfg_t, texture_mode ) == 264, "idt3_ref_cfg_t offset mismatch" );
 _Static_assert( sizeof( glyphInfo_t ) == 80, "glyphInfo_t size mismatch" );
 _Static_assert( sizeof( fontInfo_t ) == 20548, "fontInfo_t size mismatch" );
 _Static_assert( offsetof( fontInfo_t, glyphScale ) == 20480, "fontInfo_t offset mismatch" );
@@ -309,6 +315,26 @@ size_t idt3_c_ref_encode_jpeg( byte *out_buf, size_t out_cap, int quality, int w
 
 void idt3_c_ref_write_avi( const byte *data, int size ) {
 	ri.CL_WriteAVIVideoFrame( data, size );
+}
+
+void idt3_c_ref_perf_mark( const char *name ) {
+#ifdef __EMSCRIPTEN__
+	EM_ASM({ if (typeof performance !== 'undefined' && performance.mark) performance.mark(UTF8ToString($0)); }, name);
+#else
+	(void)name;
+#endif
+}
+
+double idt3_c_ref_now_ms( void ) {
+	/* clock_gettime, not EM_ASM_DOUBLE/performance.now: the
+	   double-returning asm-const would add an
+	   _emscripten_asm_const_double host import (artifact
+	   guardrails keep rust/wasm-imports.txt exact), while
+	   _clock_time_get is already imported. Same pattern as
+	   rewrite_now_ms in qcommon/common.c. */
+	struct timespec ts;
+	clock_gettime( CLOCK_MONOTONIC, &ts );
+	return ts.tv_sec * 1000.0 + ts.tv_nsec / 1000000.0;
 }
 
 void idt3_c_ref_swap( void ) {
@@ -445,6 +471,7 @@ static void SnapshotConfig( idt3_ref_cfg_t *cfg ) {
 	cfg->pbr = r_pbr->integer;
 	cfg->parallax_mapping = r_parallaxMapping->integer;
 	cfg->marks_on_triangle_meshes = r_marksOnTriangleMeshes->integer;
+	cfg->perf_counters = r_perfCounters->integer;
 	Q_strncpyz( cfg->texture_mode, r_textureMode->string, sizeof( cfg->texture_mode ) );
 }
 
@@ -538,6 +565,9 @@ static void RegisterCvarsAndCommands( void ) {
 	r_deluxeMapping = ri.Cvar_Get( "r_deluxeMapping", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_parallaxMapping = ri.Cvar_Get( "r_parallaxMapping", "0", CVAR_ARCHIVE | CVAR_LATCH );
 	r_marksOnTriangleMeshes = ri.Cvar_Get( "r_marksOnTriangleMeshes", "0", CVAR_ARCHIVE );
+	/* idtech3-wasm: GPU counters + phase marks gate, off in the
+	   product; measurement runs set r_perfCounters 1 (docs/perf.md) */
+	r_perfCounters = ri.Cvar_Get( "r_perfCounters", "0", 0 );
 	r_pbr = ri.Cvar_Get( "r_pbr", "0", CVAR_ARCHIVE | CVAR_LATCH );
 	r_baseNormalX = ri.Cvar_Get( "r_baseNormalX", "1.0", CVAR_ARCHIVE | CVAR_LATCH );
 	r_baseNormalY = ri.Cvar_Get( "r_baseNormalY", "1.0", CVAR_ARCHIVE | CVAR_LATCH );

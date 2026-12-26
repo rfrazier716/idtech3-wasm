@@ -57,6 +57,8 @@ pub trait Host {
     fn write_avi_frame(&mut self, bytes: &[u8]);
 
     fn swap_buffers(&mut self);
+    /// Profiling phase mark (performance.mark in browser); noop default.
+    fn mark(&mut self, _name: &str) {}
     fn set_gamma_ramp(&mut self, ramp: &[u8; 256]);
     fn low_physical_memory(&mut self) -> bool;
     fn rand_next(&mut self) -> i32;

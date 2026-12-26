@@ -268,6 +268,443 @@ pub trait Gpu {
     fn read_pixels_rgba(&mut self, x: i32, y: i32, width: i32, height: i32) -> alloc::vec::Vec<u8>;
 }
 
+/// Per-frame GPU call counters for renderer profiling.
+///
+/// Counting is gated by [`CountingGpu::enabled`], which the binder
+/// drives from the `r_perfCounters` cvar (default off in the product
+/// build; measurement runs opt in explicitly, docs/perf.md). When
+/// disabled every call forwards without touching the counters, so
+/// the only cost is one predictable branch per call.
+/// `state_changes` counts every state-setting call (depth, cull,
+/// blend, viewport, scissor, masks, polygon offset, attrib enables,
+/// tex params, pixel store); the named fields break out the ones
+/// that usually dominate. See docs/perf.md.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpuCounters {
+    pub draw_calls: u64,
+    pub draw_indices: u64,
+    pub state_changes: u64,
+    pub program_switches: u64,
+    pub uniform_sets: u64,
+    pub texture_binds: u64,
+    pub active_texture_changes: u64,
+    pub buffer_binds: u64,
+    pub buffer_uploads: u64,
+    pub buffer_upload_bytes: u64,
+    pub tex_uploads: u64,
+    pub tex_upload_bytes: u64,
+    pub vao_binds: u64,
+    pub clears: u64,
+}
+
+impl GpuCounters {
+    pub fn summary(&self, frames: u64) -> alloc::string::String {
+        let f = frames.max(1) as f64;
+        alloc::format!(
+            "gpu-counters frames={} draws/frame={:.1} indices/frame={:.0} state/frame={:.1} program/frame={:.1} uniforms/frame={:.1} texbind/frame={:.1} bufbind/frame={:.1} bufup/frame={:.1} bufbytes/frame={:.0} texup/frame={:.2} texbytes/frame={:.0} vao/frame={:.1} clears/frame={:.1}",
+            frames,
+            self.draw_calls as f64 / f,
+            self.draw_indices as f64 / f,
+            self.state_changes as f64 / f,
+            self.program_switches as f64 / f,
+            self.uniform_sets as f64 / f,
+            self.texture_binds as f64 / f,
+            self.buffer_binds as f64 / f,
+            self.buffer_uploads as f64 / f,
+            self.buffer_upload_bytes as f64 / f,
+            self.tex_uploads as f64 / f,
+            self.tex_upload_bytes as f64 / f,
+            self.vao_binds as f64 / f,
+            self.clears as f64 / f,
+        )
+    }
+}
+
+/// [`Gpu`] wrapper that counts calls and forwards everything.
+pub struct CountingGpu<G: Gpu> {
+    pub inner: G,
+    pub counters: GpuCounters,
+    pub enabled: bool,
+    last_program: ProgramHandle,
+    last_active_unit: u32,
+}
+
+impl<G: Gpu> CountingGpu<G> {
+    pub fn new(inner: G) -> Self {
+        Self {
+            inner,
+            counters: GpuCounters::default(),
+            enabled: false,
+            last_program: ProgramHandle(0),
+            last_active_unit: u32::MAX,
+        }
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+}
+
+impl<G: Gpu> Gpu for CountingGpu<G> {
+    fn limits(&mut self) -> GpuLimits {
+        self.inner.limits()
+    }
+    fn get_error(&mut self) -> u32 {
+        self.inner.get_error()
+    }
+    fn finish(&mut self) {
+        self.inner.finish()
+    }
+    fn viewport(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.viewport(x, y, w, h)
+    }
+    fn scissor(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.scissor(x, y, w, h)
+    }
+    fn set_scissor_test(&mut self, e: bool) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.set_scissor_test(e)
+    }
+    fn clear_color(&mut self, r: f32, g: f32, b: f32, a: f32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.clear_color(r, g, b, a)
+    }
+    fn clear_depth(&mut self, d: f32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.clear_depth(d)
+    }
+    fn clear(&mut self, m: ClearMask) {
+        if self.enabled {
+            self.counters.clears += 1;
+        }
+        self.inner.clear(m)
+    }
+    fn set_depth_test(&mut self, e: bool) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.set_depth_test(e)
+    }
+    fn set_depth_mask(&mut self, w: bool) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.set_depth_mask(w)
+    }
+    fn set_depth_func(&mut self, f: DepthFunc) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.set_depth_func(f)
+    }
+    fn set_depth_range(&mut self, n: f32, f: f32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.set_depth_range(n, f)
+    }
+    fn set_cull_face(&mut self, e: bool) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.set_cull_face(e)
+    }
+    fn cull_side(&mut self, s: CullSide) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.cull_side(s)
+    }
+    fn set_blend(&mut self, e: bool) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.set_blend(e)
+    }
+    fn blend_func(&mut self, s: BlendFactor, d: BlendFactor) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.blend_func(s, d)
+    }
+    fn set_polygon_offset_fill(&mut self, e: bool) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.set_polygon_offset_fill(e)
+    }
+    fn polygon_offset(&mut self, f: f32, u: f32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.polygon_offset(f, u)
+    }
+    fn color_mask(&mut self, r: bool, g: bool, b: bool, a: bool) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.color_mask(r, g, b, a)
+    }
+    fn create_shader(&mut self, s: ShaderStage, src: &str) -> Option<ShaderHandle> {
+        self.inner.create_shader(s, src)
+    }
+    fn delete_shader(&mut self, s: ShaderHandle) {
+        self.inner.delete_shader(s)
+    }
+    fn create_program(&mut self) -> ProgramHandle {
+        self.inner.create_program()
+    }
+    fn attach_shader(&mut self, p: ProgramHandle, s: ShaderHandle) {
+        self.inner.attach_shader(p, s)
+    }
+    fn detach_shader(&mut self, p: ProgramHandle, s: ShaderHandle) {
+        self.inner.detach_shader(p, s)
+    }
+    fn bind_attrib_location(&mut self, p: ProgramHandle, i: u32, n: &str) {
+        self.inner.bind_attrib_location(p, i, n)
+    }
+    fn link_program(&mut self, p: ProgramHandle) -> bool {
+        self.inner.link_program(p)
+    }
+    fn delete_program(&mut self, p: ProgramHandle) {
+        self.inner.delete_program(p)
+    }
+    fn use_program(&mut self, p: ProgramHandle) {
+        if p != self.last_program {
+            if self.enabled {
+                self.counters.program_switches += 1;
+            }
+            self.last_program = p;
+        }
+        self.inner.use_program(p)
+    }
+    fn uniform_location(&mut self, p: ProgramHandle, n: &str) -> UniformLoc {
+        self.inner.uniform_location(p, n)
+    }
+    fn uniform_1i(&mut self, l: UniformLoc, v: i32) {
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
+        self.inner.uniform_1i(l, v)
+    }
+    fn uniform_1f(&mut self, l: UniformLoc, v: f32) {
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
+        self.inner.uniform_1f(l, v)
+    }
+    fn uniform_2f(&mut self, l: UniformLoc, v: [f32; 2]) {
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
+        self.inner.uniform_2f(l, v)
+    }
+    fn uniform_3f(&mut self, l: UniformLoc, v: [f32; 3]) {
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
+        self.inner.uniform_3f(l, v)
+    }
+    fn uniform_4f(&mut self, l: UniformLoc, v: [f32; 4]) {
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
+        self.inner.uniform_4f(l, v)
+    }
+    fn uniform_1fv(&mut self, l: UniformLoc, v: &[f32]) {
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
+        self.inner.uniform_1fv(l, v)
+    }
+    fn uniform_mat4(&mut self, l: UniformLoc, m: &[f32; 16]) {
+        if self.enabled {
+            self.counters.uniform_sets += 1;
+        }
+        self.inner.uniform_mat4(l, m)
+    }
+    fn create_buffer(&mut self) -> BufferHandle {
+        self.inner.create_buffer()
+    }
+    fn delete_buffer(&mut self, b: BufferHandle) {
+        self.inner.delete_buffer(b)
+    }
+    fn bind_buffer(&mut self, k: BufferKind, b: BufferHandle) {
+        if self.enabled {
+            self.counters.buffer_binds += 1;
+        }
+        self.inner.bind_buffer(k, b)
+    }
+    fn buffer_data(&mut self, k: BufferKind, bytes: &[u8], u: BufferUsage) {
+        if self.enabled {
+            self.counters.buffer_uploads += 1;
+        }
+        if self.enabled {
+            self.counters.buffer_upload_bytes += bytes.len() as u64;
+        }
+        self.inner.buffer_data(k, bytes, u)
+    }
+    fn buffer_sub_data(&mut self, k: BufferKind, o: usize, bytes: &[u8]) {
+        if self.enabled {
+            self.counters.buffer_uploads += 1;
+        }
+        if self.enabled {
+            self.counters.buffer_upload_bytes += bytes.len() as u64;
+        }
+        self.inner.buffer_sub_data(k, o, bytes)
+    }
+    fn buffer_alloc(&mut self, k: BufferKind, size: usize, u: BufferUsage) {
+        if self.enabled {
+            self.counters.buffer_uploads += 1;
+        }
+        if self.enabled {
+            self.counters.buffer_upload_bytes += size as u64;
+        }
+        self.inner.buffer_alloc(k, size, u)
+    }
+    fn create_vao(&mut self) -> VaoHandle {
+        self.inner.create_vao()
+    }
+    fn delete_vao(&mut self, v: VaoHandle) {
+        self.inner.delete_vao(v)
+    }
+    fn bind_vao(&mut self, v: VaoHandle) {
+        if self.enabled {
+            self.counters.vao_binds += 1;
+        }
+        self.inner.bind_vao(v)
+    }
+    fn enable_vertex_attrib(&mut self, i: u32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.enable_vertex_attrib(i)
+    }
+    fn disable_vertex_attrib(&mut self, i: u32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.disable_vertex_attrib(i)
+    }
+    fn vertex_attrib_pointer(&mut self, i: u32, c: i32, k: AttribType, n: bool, s: i32, o: usize) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.vertex_attrib_pointer(i, c, k, n, s, o)
+    }
+    fn create_texture(&mut self) -> TextureHandle {
+        self.inner.create_texture()
+    }
+    fn delete_texture(&mut self, t: TextureHandle) {
+        self.inner.delete_texture(t)
+    }
+    fn active_texture(&mut self, unit: u32) {
+        if unit != self.last_active_unit {
+            if self.enabled {
+                self.counters.active_texture_changes += 1;
+            }
+            self.last_active_unit = unit;
+        }
+        self.inner.active_texture(unit)
+    }
+    fn bind_texture(&mut self, t: TexTarget, tex: TextureHandle) {
+        if self.enabled {
+            self.counters.texture_binds += 1;
+        }
+        self.inner.bind_texture(t, tex)
+    }
+    fn tex_image_2d(
+        &mut self,
+        t: TexTarget,
+        l: i32,
+        f: PixelFormat,
+        w: i32,
+        h: i32,
+        px: Option<&[u8]>,
+    ) {
+        if self.enabled {
+            self.counters.tex_uploads += 1;
+        }
+        if self.enabled {
+            self.counters.tex_upload_bytes += px.map_or(0, |b| b.len()) as u64;
+        }
+        self.inner.tex_image_2d(t, l, f, w, h, px)
+    }
+    fn tex_sub_image_2d(
+        &mut self,
+        t: TexTarget,
+        l: i32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        f: PixelFormat,
+        px: &[u8],
+    ) {
+        if self.enabled {
+            self.counters.tex_uploads += 1;
+        }
+        if self.enabled {
+            self.counters.tex_upload_bytes += px.len() as u64;
+        }
+        self.inner.tex_sub_image_2d(t, l, x, y, w, h, f, px)
+    }
+    fn tex_filters(&mut self, t: TexTarget, min: TexFilter, mag: TexFilter) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.tex_filters(t, min, mag)
+    }
+    fn tex_wrap(&mut self, t: TexTarget, s: TexWrap, t2: TexWrap) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.tex_wrap(t, s, t2)
+    }
+    fn tex_anisotropy(&mut self, t: TexTarget, l: f32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.tex_anisotropy(t, l)
+    }
+    fn pixel_pack_alignment(&mut self, a: i32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.pixel_pack_alignment(a)
+    }
+    fn pixel_unpack_alignment(&mut self, a: i32) {
+        if self.enabled {
+            self.counters.state_changes += 1;
+        }
+        self.inner.pixel_unpack_alignment(a)
+    }
+    fn draw_elements(&mut self, m: DrawMode, count: i32, k: IndexKind, o: usize) {
+        if self.enabled {
+            self.counters.draw_calls += 1;
+        }
+        if self.enabled {
+            self.counters.draw_indices += count.max(0) as u64;
+        }
+        self.inner.draw_elements(m, count, k, o)
+    }
+    fn read_pixels_rgba(&mut self, x: i32, y: i32, w: i32, h: i32) -> alloc::vec::Vec<u8> {
+        self.inner.read_pixels_rgba(x, y, w, h)
+    }
+}
+
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawCall {
@@ -533,5 +970,72 @@ impl Gpu for MockGpu {
             *dst = self.fill_rgba;
         }
         pixels
+    }
+}
+
+#[cfg(test)]
+mod counting_tests {
+    use super::*;
+
+    fn exercise(g: &mut CountingGpu<MockGpu>) {
+        g.viewport(0, 0, 800, 600);
+        g.clear(ClearMask {
+            color: true,
+            depth: true,
+            stencil: false,
+        });
+        g.use_program(ProgramHandle(7));
+        g.use_program(ProgramHandle(7));
+        g.uniform_1f(UniformLoc(0), 1.0);
+        g.bind_buffer(BufferKind::Array, BufferHandle(3));
+        g.buffer_data(BufferKind::Array, &[0u8; 64], BufferUsage::DynamicDraw);
+        g.bind_vao(VaoHandle(2));
+        g.active_texture(1);
+        g.bind_texture(TexTarget::Texture2D, TextureHandle(9));
+        g.draw_elements(DrawMode::Triangles, 36, IndexKind::U16, 0);
+    }
+
+    #[test]
+    fn disabled_counters_stay_zero_but_calls_forward() {
+        let mut g = CountingGpu::new(MockGpu::default());
+        assert!(!g.enabled, "counters default off");
+        exercise(&mut g);
+        assert_eq!(g.counters, GpuCounters::default());
+        // Forwarding still happened: the mock saw the draw and clear.
+        assert_eq!(g.inner.draws.len(), 1);
+        assert_eq!(g.inner.clear_count, 1);
+        assert_eq!(g.inner.bound_program, ProgramHandle(7));
+    }
+
+    #[test]
+    fn enabled_counters_count_each_category() {
+        let mut g = CountingGpu::new(MockGpu::default());
+        g.set_enabled(true);
+        exercise(&mut g);
+        let c = g.counters;
+        assert_eq!(c.state_changes, 1);
+        assert_eq!(c.clears, 1);
+        assert_eq!(c.program_switches, 1, "same program twice is one switch");
+        assert_eq!(c.uniform_sets, 1);
+        assert_eq!(c.buffer_binds, 1);
+        assert_eq!(c.buffer_uploads, 1);
+        assert_eq!(c.buffer_upload_bytes, 64);
+        assert_eq!(c.vao_binds, 1);
+        assert_eq!(c.active_texture_changes, 1);
+        assert_eq!(c.texture_binds, 1);
+        assert_eq!(c.draw_calls, 1);
+        assert_eq!(c.draw_indices, 36);
+    }
+
+    #[test]
+    fn toggling_off_freezes_counters() {
+        let mut g = CountingGpu::new(MockGpu::default());
+        g.set_enabled(true);
+        exercise(&mut g);
+        let frozen = g.counters;
+        g.set_enabled(false);
+        exercise(&mut g);
+        assert_eq!(g.counters, frozen);
+        assert_eq!(g.inner.draws.len(), 2, "calls still forward while off");
     }
 }

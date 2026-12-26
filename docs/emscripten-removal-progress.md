@@ -2262,3 +2262,16 @@ the fallback scrollback copy and `Con_Init` registration
 remain. Retained key state: not ready; bindings and
 `keys[]` move with the deletion slice or E4.4, stated
 plainly rather than half-moved here.
+
+## Main merged bringing botlib M3/M4
+
+Main merged 2026-12-25 bringing botlib M3 decision layer
+and M4 evaluation (PRs #26 and #27), perf campaign marks,
+and tutorials. Sole conflict was binder/seams.toml: main
+added four crossings (botlib file read/free, renderer perf
+mark and clock), deleted none; campaign retags kept on all
+surviving crossings, new botlib crossings tagged botlib
+campaign, perf crossings tagged E4.6 with sibling renderer
+shim entries. Rewrite stats regenerated. E2 wiring
+evidence is in and awaiting Ryan deletion verdict before
+cl_ui.c, cl_cin.c, and cl_console.c leave the build.

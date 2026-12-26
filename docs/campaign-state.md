@@ -16,7 +16,9 @@ Pointer for slice briefs: read this, then plan §2 and your slice in
   verdict, default-on then Ryan deletion verdict, deletion, M8
   closeout. Keep slices moving; escalate only plan changes,
   flip/default/deletion verdicts, and scope-changing defects.
-- Current slice: M8 done, PR #23 open to main, merge is Ryan's.
+- Current slice: campaign complete. Ryan merged PR #23 on
+  2026-12-25 (merge 7aa2199); M8.3 hand-off record is in
+  docs/client-campaign-progress.md.
   M8.3 hand-off merged main 4b10191 (botlib M2, PC parser,
   record v2) into the branch; seams 311 (2 cbot + 11 rust-pc
   feature-gated), retired 106. M7.3 deletion accepted after

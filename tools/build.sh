@@ -44,6 +44,16 @@ case "${IDT3_RUST_PC:-}" in
         ;;
     *) echo "IDT3_RUST_PC must be unset, 0, or 1 (got '${IDT3_RUST_PC}')" >&2; exit 1 ;;
 esac
+botlib_cmake=OFF
+case "${IDT3_RUST_BOTLIB:-}" in
+    ""|0) ;;
+    1)
+        botlib_cmake=ON
+        binder_features="${binder_features:+$binder_features,}rust-botlib"
+        echo "IDT3_RUST_BOTLIB=1: botlib dispatch with Rust instance (all-C assignment)" >&2
+        ;;
+    *) echo "IDT3_RUST_BOTLIB must be unset, 0, or 1 (got '${IDT3_RUST_BOTLIB}')" >&2; exit 1 ;;
+esac
 IDT3_PRODUCT_BUILD=1 IDT3_BINDER_FEATURES="$binder_features" binder/build.sh build/rust
 # The linker map names every linked function and the object it came from;
 # the product itself has no names. tools/check-rust-guardrails.py reads it.
@@ -55,6 +65,7 @@ emcmake cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
     -DIDT3_RUST_LIB="$PWD/build/rust/libidt3_binder.a" \
     -DIDT3_CBOT="$cbot_cmake" \
     -DIDT3_RUST_PC="$pc_cmake" \
+    -DIDT3_RUST_BOTLIB="$botlib_cmake" \
     -DCMAKE_EXE_LINKER_FLAGS="-Wl,-Map=$PWD/build/ioquake3.map"
 cmake --build build -j"$(nproc)"
 

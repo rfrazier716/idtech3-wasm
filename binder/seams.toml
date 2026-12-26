@@ -1576,6 +1576,22 @@ pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "
 removed_by = "E4.4 SDL exit and E2 wiring"
 
 [[seam]]
+symbol = "idt3_c_ref_perf_mark"
+kind = "contract"
+direction = "rust-to-c"
+callers = ["binder/src/renderer.rs (mark)"]
+pointers = []
+removed_by = "E4.6 renderer and shim internalization"
+
+[[seam]]
+symbol = "idt3_c_ref_now_ms"
+kind = "contract"
+direction = "rust-to-c"
+callers = ["binder/src/renderer.rs (end_frame frame-times capture)"]
+pointers = []
+removed_by = "E4.6 renderer and shim internalization"
+
+[[seam]]
 symbol = "idt3_c_ref_swap"
 kind = "contract"
 direction = "rust-to-c"
@@ -3342,3 +3358,30 @@ pointers = [
 ]
 removed_by = "E6 release and harness split"
 
+# botlib campaign M3: file bytes for the Rust botlib instance,
+# served through mixed-lib dispatch in server_host. Only in
+# IDT3_RUST_BOTLIB=1 builds (feature = "rust-botlib"); flag-off
+# builds carry neither crossing. Deleted with the C botlib when
+# the flip lands and the instance reads the VFS directly.
+[[seam]]
+symbol = "idt3_c_botlib_read_file"
+kind = "seam"
+feature = "rust-botlib"
+direction = "rust-to-c"
+callers = ["engine/code/server/sv_bot_rust.c"]
+pointers = [
+    { name = "path", owner = "Rust caller frame", lifetime = "call" },
+    { name = "out_buf", owner = "C FS_ReadFile buffer, freed by idt3_c_botlib_free_file", lifetime = "call" },
+]
+removed_by = "botlib campaign (final flip gate)"
+
+[[seam]]
+symbol = "idt3_c_botlib_free_file"
+kind = "seam"
+feature = "rust-botlib"
+direction = "rust-to-c"
+callers = ["engine/code/server/sv_bot_rust.c"]
+pointers = [
+    { name = "buf", owner = "C FS_ReadFile buffer", lifetime = "call" },
+]
+removed_by = "botlib campaign (final flip gate)"
