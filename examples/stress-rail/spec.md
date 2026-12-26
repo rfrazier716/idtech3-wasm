@@ -286,6 +286,24 @@ half up, fraction in [0, 1]. Movers think unlinked under
 `stress_all_zones_think` with the same equations and no snapshot
 presence; hashed velocity stays zero.)
 
+S1b pins (ambiguities the paragraph above left open, pinned by
+the Rust implementation; the C implementation must match or the
+pin changes, not either code silently): per-tick order is advance
+phase, compute new origin, trace previous-to-new, then commit
+origin/phase/trace state/yaw and relink (or sync state unlinked
+under `stress_all_zones_think`). Trace fraction quantization to
+1/256 is round half away from zero, the same rule as checksum
+quantization: `floor(fraction * 256.0f + 0.5f)` for fraction in
+[0, 1], so the stored value is in [0, 256]; implementations get
+the exact integer first (floor trap in C, truncating cast in
+Rust), never a bare QVM float-to-int cast of the sum. Yaw uses
+the initial-state boundary: 90 while phase < 0.5f, else 270, so
+phase exactly 0.5f faces 270. Movers think on every tick zone 0
+is active including tick 0, and under `stress_all_zones_think`
+on every tick regardless of active zone, staying unlinked.
+Maintained velocity stays zero (initial-state pin); only origin,
+phase, trace state, and yaw change.
+
 ### Grenades (zone 1)
 
 Pool of live projectiles, respawned on zone entry and on expiry.

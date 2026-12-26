@@ -1,12 +1,11 @@
-//! Stress-rail game module in Rust (S1a scaffold).
+//! Stress-rail game module in Rust (S1b: movers implemented).
 //!
-//! The Rust twin of `examples/stress-rail/code/game/stress_game.c`,
-//! written against the same contract (`examples/stress-rail/spec.md`)
-//! and the same generated spec constants. S1a scope: full dispatch,
-//! cvar registration, entity allocation in spec order, initial pool
-//! state, rail rider, zone gating, xorshift32 RNG, checkpoint
-//! checksums. Zone think logic is stubbed at `think_zone` (movers
-//! S1b, grenades/rockets S2, turrets/stress room S3).
+//! Written against `examples/stress-rail/spec.md` and the generated
+//! spec constants. Scope so far: full dispatch, cvar registration,
+//! entity allocation in spec order, initial pool state, rail rider,
+//! zone gating, xorshift32 RNG, checkpoint checksums, and zone 0
+//! mover think logic. Zones 1-4 think logic is stubbed at
+//! `think_zone` (grenades/rockets S2, turrets/stress room S3).
 //!
 //! State shape: entity/client arrays are heap allocations at stable
 //! addresses for `trap_LocateGameData`, as in pushcube-game.
@@ -706,8 +705,60 @@ impl Game {
         print(&line);
     }
 
-    /// STUB (S1b/S2/S3): zone think logic. See C scaffold boundary.
-    fn think_zone(&mut self, _zone: i32) {}
+    /// Zone think logic. Zone 0 (movers) is implemented per spec;
+    /// zones 1-4 stay stubbed (S2/S3).
+    fn think_zone(&mut self, zone: i32) {
+        if zone == 0 {
+            self.think_movers();
+        }
+    }
+
+    fn think_movers(&mut self) {
+        for i in 0..self.counts[0] {
+            let idx = self.pool_start[0] + i as usize;
+            let period = 4.0 + (i % 4) as f32;
+            let prev_origin = self.entities[idx].origin;
+            let mut phase = self.entities[idx].phase + 0.05 / period;
+            if phase >= 1.0 {
+                phase -= 1.0;
+            }
+            let new_origin = [prev_origin[0], 320.0 * tri(phase), prev_origin[2]];
+            // Trace before moving: load and checksum input only, the
+            // position comes from the equation regardless of result.
+            let mins = self.entities[idx].r.mins;
+            let maxs = self.entities[idx].r.maxs;
+            let mut trace = Trace::default();
+            unsafe {
+                traps::trap_Trace(
+                    &mut trace as *mut Trace as *mut traps::Trace,
+                    prev_origin.as_ptr(),
+                    mins.as_ptr(),
+                    maxs.as_ptr(),
+                    new_origin.as_ptr(),
+                    idx as i32,
+                    MASK_SOLID,
+                );
+            }
+            let ent = &mut self.entities[idx];
+            ent.phase = phase;
+            ent.origin = new_origin;
+            // S1b pin: trace fraction quantized to 1/256 by round
+            // half away from zero, as checksum quantization. The
+            // Rust cast truncates, so this is exact; fraction is in
+            // [0, 1], giving trace_q in [0, 256].
+            ent.trace_q = (trace.fraction * 256.0 + 0.5) as i32;
+            ent.s.angles[1] = if phase < 0.5 { 90.0 } else { 270.0 };
+            // Movers keep maintained velocity zero (initial-state
+            // pin); only origin, phase, trace state, and yaw move.
+            if ent.linked != 0 {
+                self.link_ent(idx);
+            } else {
+                // stress_all_zones_think: think unlinked, stay out
+                // of snapshots.
+                self.sync_entity_state(idx);
+            }
+        }
+    }
 
     fn run_frame(&mut self, new_level_time: i32) {
         self.level_time = new_level_time;

@@ -34,6 +34,8 @@ pub const STAT_MAX_HEALTH: usize = 7;
 pub const STAT_TICK: usize = 8;
 // g_public.h
 pub const SVF_NOCLIENT: i32 = 0x00000001;
+// surfaceflags.h / bg_public.h: MASK_SOLID is CONTENTS_SOLID alone
+pub const MASK_SOLID: i32 = 1;
 // q_shared.h
 pub const TR_STATIONARY: i32 = 0;
 pub const TR_INTERPOLATE: i32 = 1;
