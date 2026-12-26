@@ -29,6 +29,17 @@ pub mod vm_lifecycle;
 /// on `runtime`.
 pub use netcode::transport;
 
+/// Subsystem crates re-exported for the composition root in the
+/// host crate: host-web composes render, audio, client, server,
+/// vfs, and bots through runtime, keeping the dependency
+/// direction host -> runtime -> every system.
+pub use audio;
+pub use bots;
+pub use client;
+pub use render;
+pub use server;
+pub use vfs;
+
 pub use buffer::Reading;
 #[cfg(feature = "cbot")]
 pub use cbot_host::CbotHost;

@@ -66,9 +66,29 @@ export async function loadHost(source, imports = {}) {
     },
   };
 
+  // GL imports forward to a late-bound table: the module
+  // imports gl.* at instantiation, but the real table
+  // (createGlImportModule) needs the instance memory.
+  // Embedders call api.setGlImports(browserHost.glImports(api.memory))
+  // after load; until then calls are counted no-ops
+  // returning 0, which the renderer reads as no context.
+  let glTable = imports.gl ?? null;
+  let glStubCalls = 0;
+  const glForward = {};
+  for (const name of GL_IMPORT_NAMES) {
+    glForward[name] = (...args) => {
+      if (glTable?.[name]) return glTable[name](...args);
+      glStubCalls++;
+      return 0;
+    };
+  }
+  defaults.gl = glForward;
+
   const importObject = {};
   for (const group of Object.keys(defaults)) {
-    importObject[group] = { ...defaults[group], ...imports[group] };
+    importObject[group] = group === "gl"
+      ? glForward
+      : { ...defaults[group], ...imports[group] };
   }
   // Groups the shell does not know yet pass through untouched,
   // so a newer module against an older shell fails at
@@ -144,6 +164,41 @@ export async function loadHost(source, imports = {}) {
     },
     engineRest() {
       return exports.idt3_engine_rest(handle);
+    },
+
+    /// Bind the real GL import table (see glForward above).
+    setGlImports(table) { glTable = table; },
+    glStubCalls() { return glStubCalls; },
+
+    /// Queue one whole FrameInput (drainFrame shape) and
+    /// settle one composed step. Throws on wire refusal.
+    queueFrame(frame) {
+      const bytes = encodeFrameInput(frame);
+      const ptr = this.alloc(bytes.length, 8);
+      try {
+        new Uint8Array(exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const settled = exports.idt3_queue_frame(handle, ptr, bytes.length);
+        if (settled === 0xffffffff) {
+          throw new Error("queueFrame: wire decode refused");
+        }
+        return settled;
+      } finally {
+        this.free(ptr, bytes.length, 8);
+      }
+    },
+
+    /// Take pending host requests as execute-shaped values.
+    takeRequests() {
+      const len = exports.idt3_take_requests(handle);
+      const ptr = exports.idt3_requests_ptr(handle);
+      if (!len || !ptr) return [];
+      const bytes = new Uint8Array(exports.memory.buffer, ptr, len).slice();
+      return decodeHostRequests(bytes);
+    },
+
+    /// Report DMA position in samples (dmaPosition shape).
+    noteDma(dmaPosSamples) {
+      exports.idt3_note_dma(handle, dmaPosSamples | 0);
     },
 
     /// Events dropped to queue overflow since create.
@@ -1290,6 +1345,7 @@ export function attachBrowserHost(canvas, options = {}) {
   const storageHost = options.storage ?? createOpfsStorageHost({ navigator: nav });
   const mumbleOffer = options.mumble ?? createMumbleOffer();
   let presentCount = 0;
+  let gammaValues = null;
   const storageCompletions = [];
   const storageProgress = new Map();
   if (options.storage || typeof nav?.storage?.getDirectory === "function") {
@@ -1975,6 +2031,18 @@ export function attachBrowserHost(canvas, options = {}) {
       case "MumbleValues":
         mumbleOffer.offer(request.values);
         return true;
+      case "Gamma":
+        // Gamma final pass values from the composed
+        // renderer; the pass itself draws over the scene
+        // texture at Present in the flip page. Recorded
+        // here so embedders and tests see settlement.
+        gammaValues = {
+          exponent: request.exponent,
+          intensity: request.intensity,
+          enabled: request.enabled,
+        };
+        options.onGamma?.(gammaValues);
+        return true;
       case "Fatal":
         options.onFatal?.(request.fault);
         return true;
@@ -2249,7 +2317,352 @@ export function attachBrowserHost(canvas, options = {}) {
     gl: () => gl,
     glImports: (memory) => createGlImportModule({ getGl: () => gl, memory }),
     presentCount: () => presentCount,
+    gammaValues: () => gammaValues,
     mumble: mumbleOffer,
     detach,
   };
+}
+
+// Wire codec for FrameInput and HostRequest across the JS
+// boundary (composition slice). Mirrors
+// rust/host-web/src/wire.rs exactly: little-endian,
+// tag-prefixed, length-prefixed strings and bytes, magic
+// IDT3 plus version. Tags are append-only. Unknown tags
+// throw, because silently dropping a host event is how
+// input sticks.
+const WIRE_VERSION = 1;
+
+class WireWriter {
+  constructor() { this.chunks = []; this.len = 0; }
+  raw(bytes) { this.chunks.push(bytes); this.len += bytes.length; }
+  u8(v) { this.raw(Uint8Array.of(v & 0xff)); }
+  bool(v) { this.u8(v ? 1 : 0); }
+  num(v, bytes, view) {
+    const buf = new ArrayBuffer(bytes);
+    view(new DataView(buf), v);
+    this.raw(new Uint8Array(buf));
+  }
+  u16(v) { this.num(v, 2, (d, x) => d.setUint16(0, x, true)); }
+  i16(v) { this.num(v, 2, (d, x) => d.setInt16(0, x, true)); }
+  u32(v) { this.num(v >>> 0, 4, (d, x) => d.setUint32(0, x, true)); }
+  i32(v) { this.num(v | 0, 4, (d, x) => d.setInt32(0, x, true)); }
+  u64(v) {
+    const buf = new ArrayBuffer(8);
+    new DataView(buf).setBigUint64(0, BigInt(v), true);
+    this.raw(new Uint8Array(buf));
+  }
+  f32(v) { this.num(v, 4, (d, x) => d.setFloat32(0, x, true)); }
+  bytes(v) {
+    const b = v instanceof Uint8Array ? v : Uint8Array.from(v ?? []);
+    this.u32(b.length); this.raw(b);
+  }
+  text(v) { this.bytes(new TextEncoder().encode(v ?? "")); }
+  count(n) { this.u32(n); }
+  finish() {
+    const out = new Uint8Array(5 + this.len);
+    out.set([0x49, 0x44, 0x54, 0x33, WIRE_VERSION], 0);
+    let at = 5;
+    for (const chunk of this.chunks) { out.set(chunk, at); at += chunk.length; }
+    return out;
+  }
+}
+
+class WireReader {
+  constructor(bytes) {
+    if (bytes.length < 5 || bytes[0] !== 0x49 || bytes[1] !== 0x44 ||
+        bytes[2] !== 0x54 || bytes[3] !== 0x33) {
+      throw new Error("wire: bad magic");
+    }
+    if (bytes[4] !== WIRE_VERSION) throw new Error(`wire: bad version ${bytes[4]}`);
+    this.data = bytes;
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    this.at = 5;
+  }
+  need(n) {
+    if (this.at + n > this.data.length) throw new Error("wire: truncated");
+  }
+  u8() { this.need(1); return this.data[this.at++]; }
+  bool() { return this.u8() !== 0; }
+  u16() { this.need(2); const v = this.view.getUint16(this.at, true); this.at += 2; return v; }
+  i16() { this.need(2); const v = this.view.getInt16(this.at, true); this.at += 2; return v; }
+  u32() { this.need(4); const v = this.view.getUint32(this.at, true); this.at += 4; return v; }
+  i32() { this.need(4); const v = this.view.getInt32(this.at, true); this.at += 4; return v; }
+  u64() {
+    this.need(8);
+    const v = this.view.getBigUint64(this.at, true);
+    this.at += 8;
+    return Number(v);
+  }
+  f32() { this.need(4); const v = this.view.getFloat32(this.at, true); this.at += 4; return v; }
+  bytes() {
+    const len = this.u32();
+    this.need(len);
+    const out = this.data.slice(this.at, this.at + len);
+    this.at += len;
+    return out;
+  }
+  text() { return new TextDecoder().decode(this.bytes()); }
+  count() { return this.u32(); }
+  finish() {
+    if (this.at !== this.data.length) throw new Error("wire: trailing bytes");
+  }
+}
+
+const OUTCOME_TAGS = { Granted: 0, Denied: 1, RevokedByUser: 2, Unsupported: 3 };
+
+function writeCanvas(w, c) {
+  w.u32(c?.width ?? 0); w.u32(c?.height ?? 0); w.u32(c?.scaleMilli ?? 1000);
+}
+
+function writeEvent(w, event) {
+  switch (event.type) {
+    case "Resize": w.u8(0); writeCanvas(w, event.size ?? event.canvas); break;
+    case "Focus": w.u8(1); w.bool(event.focused); break;
+    case "Visibility": w.u8(2); w.bool(event.visible); break;
+    case "Key":
+      w.u8(3); w.u16(event.key); w.bool(event.down); w.bool(event.repeat);
+      w.u32(event.timeMs ?? 0); break;
+    case "Text": w.u8(4); w.text(event.text); w.u32(event.timeMs ?? 0); break;
+    case "MouseMotion":
+      w.u8(5); w.i32(event.dx); w.i32(event.dy); w.u32(event.timeMs ?? 0); break;
+    case "MouseButton":
+      w.u8(6); w.u8(event.button); w.bool(event.down); w.u32(event.timeMs ?? 0); break;
+    case "Wheel":
+      w.u8(7); w.i32(event.dx ?? 0); w.i32(event.dy ?? 0); w.u32(event.timeMs ?? 0); break;
+    case "ControllerConnected": w.u8(8); w.u32(event.id); break;
+    case "ControllerDisconnected": w.u8(9); w.u32(event.id); break;
+    case "DropFile": w.u8(10); w.text(event.name); w.bytes(event.bytes); break;
+    case "Paste": w.u8(11); w.text(event.text); break;
+    case "ClipboardRead": {
+      w.u8(12); w.u64(event.id);
+      if (event.result?.ok) { w.u8(0); w.text(event.result.text); }
+      else w.u8(1 + { Denied: 0, Unsupported: 1, Empty: 2 }[event.result?.error ?? "Denied"]);
+      break;
+    }
+    case "DropRejected":
+      w.u8(13); w.text(event.name); w.u64(event.sizeBytes ?? 0);
+      w.u8({ TooLarge: 0, Directory: 1, Unreadable: 2 }[event.reason ?? "TooLarge"]);
+      break;
+    case "TextComposition": w.u8(14); w.text(event.text); w.u32(event.cursor ?? 0); break;
+    case "PointerLockChanged":
+      w.u8(15); w.bool(event.locked); w.u8(OUTCOME_TAGS[event.outcome ?? "Granted"]); break;
+    case "FullscreenChanged":
+      w.u8(16); w.bool(event.fullscreen); w.u8(OUTCOME_TAGS[event.outcome ?? "Granted"]); break;
+    case "GlContextCreated": {
+      const c = event.capabilities ?? {};
+      w.u8(17);
+      w.u8(c.versionMajor ?? 3); w.u8(c.versionMinor ?? 0);
+      w.u32(c.maxTextureSize ?? 0); w.u32(c.maxTextureUnits ?? 0);
+      w.bool(c.anisotropicFiltering); w.bool(c.floatColorBuffer); w.bool(c.depthTexture);
+      const ext = c.extensions ?? [];
+      w.count(ext.length);
+      for (const name of ext) w.text(name);
+      writeCanvas(w, event.canvas);
+      break;
+    }
+    case "GlContextLost": w.u8(18); break;
+    case "AudioOutputOpened":
+      w.u8(19); w.u32(event.config?.sampleRate ?? 48000);
+      w.u8(event.config?.channels ?? 2); w.u32(event.latencyMs ?? 0); break;
+    case "AudioOutputUnderrun": w.u8(20); w.u32(event.framesMissing ?? 0); break;
+    case "AudioOutputClosed":
+      w.u8(21); w.u8(OUTCOME_TAGS[event.outcome ?? "Granted"]); break;
+    case "AudioCaptureStarted":
+      w.u8(22); w.u32(event.sampleRate ?? 48000); w.u8(event.channels ?? 1); break;
+    case "AudioCaptureFrames": {
+      const samples = event.samples ?? [];
+      w.u8(23); w.count(samples.length);
+      for (const s of samples) w.i16(s);
+      w.u32(event.sampleRate ?? 48000); w.u8(event.channels ?? 1);
+      w.u32(event.timeMs ?? 0); break;
+    }
+    case "AudioCaptureEnded":
+      w.u8(24); w.u8(OUTCOME_TAGS[event.outcome ?? "Granted"]); break;
+    case "StoragePersistence":
+      w.u8(25); w.bool(event.persistent); w.u64(event.usageBytes ?? 0);
+      if (event.quotaBytes != null) { w.bool(true); w.u64(event.quotaBytes); }
+      else w.bool(false);
+      break;
+    case "EndpointStateChanged":
+      w.u8(26); w.u64(event.endpoint); w.text(event.display ?? "");
+      w.u8({ Connecting: 0, Open: 1, Closed: 2, Failed: 3 }[event.state ?? "Open"]);
+      break;
+    default:
+      throw new TypeError(`encodeFrameInput: unknown event type ${event.type}`);
+  }
+}
+
+function writeStorageValue(w, value) {
+  if (value?.bytes !== undefined || value instanceof Uint8Array) {
+    w.u8(0); w.bytes(value.bytes ?? value);
+  } else if (Array.isArray(value?.names)) {
+    w.u8(1); w.count(value.names.length);
+    for (const name of value.names) w.text(name);
+  } else if (value && "persisted" in value && value.usageBytes === undefined) {
+    w.u8(2); w.bool(value.persisted);
+  } else if (value && value.usageBytes !== undefined) {
+    w.u8(3); w.u64(value.usageBytes);
+    if (value.quotaBytes != null) { w.bool(true); w.u64(value.quotaBytes); }
+    else w.bool(false);
+    w.bool(value.persistent);
+  } else {
+    w.u8(4);
+  }
+}
+
+function writeStorageError(w, error) {
+  const name = typeof error === "string" ? error : error?.error ?? error?.kind ?? "Failed";
+  switch (name) {
+    case "NotFound": w.u8(0); break;
+    case "Denied": w.u8(1); break;
+    case "Unavailable": w.u8(2); break;
+    case "QuotaExceeded":
+      w.u8(3); w.u64(error.neededBytes ?? 0);
+      if (error.availableBytes != null) { w.bool(true); w.u64(error.availableBytes); }
+      else w.bool(false);
+      break;
+    case "Network": w.u8(4); break;
+    case "HttpStatus": w.u8(5); w.u16(error.status ?? error.httpStatus ?? 0); break;
+    case "Cancelled": w.u8(6); break;
+    case "TooLarge": w.u8(7); break;
+    default: w.u8(8); w.text(error?.message ?? String(name)); break;
+  }
+}
+
+/// Encode one FrameInput-shaped value (attachBrowserHost
+/// drainFrame shape) for idt3_queue_frame.
+export function encodeFrameInput(frame) {
+  const w = new WireWriter();
+  w.u32(frame.nowMs ?? 0);
+  w.u32(frame.hiddenMs ?? 0);
+  w.bool(frame.gamepadsRevealed);
+  const events = frame.events ?? [];
+  w.count(events.length);
+  for (const event of events) writeEvent(w, event);
+  const controllers = frame.controllers ?? [];
+  w.count(controllers.length);
+  for (const c of controllers) {
+    w.u32(c.id ?? 0); w.bool(c.connected);
+    w.u8(c.mapping === "NonStandard" || c.mapping === 1 ? 1 : 0);
+    w.u8(c.buttonCount ?? 17); w.u8(c.axisCount ?? 4); w.u32(c.buttons ?? 0);
+    for (let i = 0; i < 4; i++) w.i16(c.axes?.[i] ?? 0);
+    for (let i = 0; i < 2; i++) w.u16(c.triggers?.[i] ?? 0);
+  }
+  const storage = frame.storage ?? [];
+  w.count(storage.length);
+  for (const completion of storage) {
+    w.u64(completion.id);
+    if (completion.result?.ok) {
+      w.bool(true); writeStorageValue(w, completion.result.value);
+    } else {
+      w.bool(false); writeStorageError(w, completion.result);
+    }
+  }
+  const progress = frame.storageProgress ?? [];
+  w.count(progress.length);
+  for (const p of progress) {
+    w.u64(p.id); w.u64(p.receivedBytes ?? 0);
+    if (p.totalBytes != null) { w.bool(true); w.u64(p.totalBytes); }
+    else w.bool(false);
+  }
+  const random = frame.random ?? [];
+  w.count(random.length);
+  for (const r of random) { w.u64(r.id); w.bytes(r.bytes); }
+  return w.finish();
+}
+
+function readStorageRequest(r) {
+  const id = r.u64();
+  const kind = ["Fetch", "Read", "Write", "Append", "Flush", "Delete", "List", "Quota"][r.u8()];
+  const cls = ["PackCache", "UserState"][r.u8()];
+  const durability = ["BestEffort", "Flush"][r.u8()];
+  const path = r.text();
+  const bytes = r.bytes();
+  return { id, kind, class: cls, durability, path, bytes };
+}
+
+/// Decode host requests encoded by idt3_take_requests into
+/// the attachBrowserHost execute shape.
+export function decodeHostRequests(bytes) {
+  const r = new WireReader(bytes);
+  const n = r.count();
+  const requests = [];
+  for (let i = 0; i < n; i++) {
+    const tag = r.u8();
+    switch (tag) {
+      case 0: requests.push({ type: "Log", text: r.text() }); break;
+      case 1: requests.push({ type: "Storage", request: readStorageRequest(r) }); break;
+      case 2: requests.push({ type: "SetPointerLock", locked: r.bool() }); break;
+      case 3: requests.push({ type: "SetFullscreen", fullscreen: r.bool() }); break;
+      case 4:
+        requests.push({
+          type: "Rumble", controller: r.u32(), strong: r.u16(),
+          weak: r.u16(), durationMs: r.u32(),
+        }); break;
+      case 5: requests.push({ type: "WriteClipboard", text: r.text() }); break;
+      case 6: requests.push({ type: "ReadClipboard", id: r.u64() }); break;
+      case 7: requests.push({ type: "CancelStorage", id: r.u64() }); break;
+      case 8: requests.push({ type: "Random", id: r.u64(), len: r.u32() }); break;
+      case 9: {
+        const alpha = r.bool(); const depthBits = r.u8(); const stencilBits = r.u8();
+        const antialias = r.bool(); const preserveDrawingBuffer = r.bool();
+        const powerPreference = ["Default", "LowPower", "HighPerformance"][r.u8()];
+        requests.push({
+          type: "CreateGlContext",
+          attributes: { alpha, depthBits, stencilBits, antialias, preserveDrawingBuffer, powerPreference },
+        }); break;
+      }
+      case 10:
+        requests.push({
+          type: "OpenAudioOutput",
+          config: { sampleRate: r.u32(), channels: r.u8() },
+        }); break;
+      case 11: {
+        const count = r.count();
+        const samples = new Int16Array(count);
+        for (let j = 0; j < count; j++) samples[j] = r.i16();
+        requests.push({ type: "SubmitAudio", samples }); break;
+      }
+      case 12: requests.push({ type: "CloseAudioOutput" }); break;
+      case 13: requests.push({ type: "SetAudioCapture", enabled: r.bool() }); break;
+      case 14: requests.push({ type: "SetWindowTitle", title: r.text() }); break;
+      case 15:
+        requests.push({
+          type: "SetCursor",
+          cursor: ["Default", "Pointer", "Text", "Crosshair", "None"][r.u8()],
+        }); break;
+      case 16: {
+        const enabled = r.bool();
+        const rect = r.bool()
+          ? { x: r.i32(), y: r.i32(), width: r.u32(), height: r.u32() }
+          : null;
+        requests.push({ type: "SetTextInput", enabled, rect }); break;
+      }
+      case 17: requests.push({ type: "CloseEndpoint", endpoint: r.u64() }); break;
+      case 18: {
+        const version = r.u32();
+        const vec = () => [r.f32(), r.f32(), r.f32()];
+        const values = {
+          version,
+          avatarPosition: vec(), avatarFront: vec(), avatarTop: vec(),
+          cameraPosition: vec(), cameraFront: vec(), cameraTop: vec(),
+          suppressVoipCapture: r.bool(),
+        };
+        requests.push({ type: "MumbleValues", values }); break;
+      }
+      case 19:
+        requests.push({
+          type: "Gamma", exponent: r.f32(), intensity: r.f32(), enabled: r.bool(),
+        }); break;
+      case 20: requests.push({ type: "Present" }); break;
+      case 21: {
+        const code = ["EngineError", "OutOfMemory", "HostUnavailable", "BadContent"][r.u8()];
+        requests.push({ type: "Fatal", fault: { code, message: r.text() } }); break;
+      }
+      case 22: requests.push({ type: "Exit" }); break;
+      default: throw new Error(`decodeHostRequests: unknown tag ${tag}`);
+    }
+  }
+  r.finish();
+  return requests;
 }

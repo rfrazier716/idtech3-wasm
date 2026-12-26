@@ -747,6 +747,27 @@ pub enum HostRequest {
     CloseEndpoint {
         endpoint: u64,
     },
+    /// Mumble positional values for the embedder offer, off
+    /// unless a listener registered. Suppression of VoIP
+    /// capture while active rides the same fact.
+    MumbleValues {
+        version: u32,
+        avatar_position: [f32; 3],
+        avatar_front: [f32; 3],
+        avatar_top: [f32; 3],
+        camera_position: [f32; 3],
+        camera_front: [f32; 3],
+        camera_top: [f32; 3],
+        suppress_voip_capture: bool,
+    },
+    /// Gamma final-pass values from the renderer brightness
+    /// state. The host applies pow(color, exponent) times
+    /// intensity over the scene texture and skips at neutral.
+    Gamma {
+        exponent: f32,
+        intensity: f32,
+        enabled: bool,
+    },
     /// The step drew; present it. Ends the frame boundary the
     /// module doc states. A step that did not draw omits it
     /// and the host keeps the previous frame up.

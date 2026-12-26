@@ -1450,3 +1450,71 @@ test("gamma values mirror Rust and final pass skips neutral", () => {
   assert.ok(calls.some((c) => c[0] === "drawArrays"));
   assert.ok(calls.some((c) => c[0] === "uniform1f" && Math.abs(c[2] - 1 / 1.6) < 1e-9));
 });
+
+// Composition slice: whole FrameInput crosses the wire,
+// subsystems settle live, host requests cross back.
+import { decodeHostRequests, encodeFrameInput } from "./host.js";
+
+test("queueFrame settles composition and takeRequests decodes", async () => {
+  const host = await load();
+  const settled = host.queueFrame({
+    nowMs: 16,
+    hiddenMs: 0,
+    gamepadsRevealed: false,
+    events: [
+      {
+        type: "GlContextCreated",
+        capabilities: {
+          versionMajor: 3, versionMinor: 0, maxTextureSize: 8192,
+          maxTextureUnits: 16, anisotropicFiltering: true,
+          floatColorBuffer: true, depthTexture: true, extensions: [],
+        },
+        canvas: { width: 640, height: 480, scaleMilli: 1000 },
+      },
+      {
+        type: "AudioOutputOpened",
+        config: { sampleRate: 48000, channels: 2 },
+        latencyMs: 10,
+      },
+      { type: "Key", key: 97, down: true, repeat: false, timeMs: 16 },
+      { type: "MouseMotion", dx: 5, dy: -2, timeMs: 16 },
+    ],
+    controllers: [{
+      id: 0, connected: true, mapping: "Standard",
+      buttonCount: 17, axisCount: 4, buttons: 0,
+      axes: [0, 0, 0, 0], triggers: [0, 0],
+    }],
+    storage: [{
+      id: 7,
+      result: { ok: true, value: { bytes: Uint8Array.of(1, 2, 3) } },
+    }],
+    storageProgress: [],
+    random: [{ id: 3, bytes: Uint8Array.of(9, 9) }],
+  });
+  assert.ok(settled > 0);
+  host.noteDma(2048);
+  const requests = host.takeRequests();
+  const types = requests.map((r) => r.type);
+  assert.ok(types.includes("Present"), types.join(","));
+  assert.ok(types.includes("Gamma"), types.join(","));
+  assert.ok(types.includes("SubmitAudio"), types.join(","));
+  const gamma = requests.find((r) => r.type === "Gamma");
+  assert.equal(typeof gamma.exponent, "number");
+  const audio = requests.find((r) => r.type === "SubmitAudio");
+  assert.equal(audio.samples.length, 2048);
+  // Second take is empty: requests drain once.
+  assert.deepEqual(host.takeRequests(), []);
+  host.destroy();
+});
+
+test("wire codec refuses unknown shapes loudly", () => {
+  assert.throws(
+    () => encodeFrameInput({ events: [{ type: "Nope" }] }),
+    /unknown event type/,
+  );
+  assert.throws(
+    () => decodeHostRequests(Uint8Array.of(0x49, 0x44, 0x54, 0x33, 1, 1, 0, 0, 0, 99)),
+    /unknown tag 99/,
+  );
+  assert.throws(() => decodeHostRequests(Uint8Array.of(1, 2, 3)), /bad magic/);
+});

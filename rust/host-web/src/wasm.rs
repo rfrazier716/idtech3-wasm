@@ -32,11 +32,11 @@ use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::contract::{EventQueue, HostEvent, KeyEvent};
-use crate::engine_adapter::settle_frame;
+use crate::composition::EngineComposition;
+use crate::contract::{EventQueue, HostEvent, HostRequest, KeyEvent};
+use crate::gl_imports::GlImports;
 use crate::heap::{Grow, Heap};
-use runtime::EngineWiring;
-use runtime::engine_step::StepFacts;
+use crate::wire::{decode_frame_input, encode_host_requests};
 
 const PAGE_SIZE: usize = 65536;
 
@@ -152,11 +152,12 @@ fn with_heap<R>(f: impl FnOnce(&mut Heap<WasmMemory>) -> R) -> R {
 /// holds only the pointer; layout is not part of the ABI.
 pub struct HostState {
     events: EventQueue,
-    wiring: EngineWiring,
-    initialized: bool,
+    composition: EngineComposition<GlImports>,
     last_settled: u32,
     last_requests: u32,
     last_rest: u32,
+    pending_requests: alloc::vec::Vec<HostRequest>,
+    request_bytes: alloc::vec::Vec<u8>,
 }
 
 /// Borrow the state behind a handle, if any.
@@ -251,11 +252,12 @@ pub extern "C" fn idt3_free(ptr: *mut u8, size: u32, align: u32) {
 pub extern "C" fn idt3_create() -> *mut HostState {
     Box::into_raw(Box::new(HostState {
         events: EventQueue::new(EVENT_QUEUE_CAPACITY),
-        wiring: EngineWiring::new(48, 128, false),
-        initialized: false,
+        composition: EngineComposition::new(|| GlImports),
         last_settled: 0,
         last_requests: 0,
         last_rest: 0,
+        pending_requests: alloc::vec::Vec::new(),
+        request_bytes: alloc::vec::Vec::new(),
     }))
 }
 
@@ -328,35 +330,88 @@ pub extern "C" fn idt3_dropped(handle: *mut HostState) -> u32 {
     }
 }
 
-/// Raw product entry step beside the Emscripten entry. The
-/// first call settles init legs, later calls drain queued
-/// host events as one FrameInput and settle one engine step
-/// through EngineWiring. Subsystem settlement is still the
-/// unit settlement: live client, server, renderer, sound,
-/// and storage hosts compose here at the flip, and until
-/// they do this export proves entry, input delivery, and
-/// step ordering without claiming the shipped product has
-/// flipped. Returns settled leg count; null returns 0.
+/// Raw product entry step beside the Emscripten entry.
+/// Drains queued host events as one FrameInput and settles
+/// one composed step: engine legs, renderer, audio DMA,
+/// client input, server clocks, storage, AVI, and Mumble
+/// settle live in `EngineComposition`. Host requests from
+/// the step queue for `idt3_take_requests`. Returns
+/// settled leg count; null returns 0.
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_engine_step(handle: *mut HostState, now_ms: u32) -> u32 {
     let Some(state) = (unsafe { state_mut(handle) }) else {
         return 0;
     };
-    if !state.initialized {
-        state.initialized = true;
-        let outcome = state.wiring.init(now_ms as i32, &mut ());
-        state.last_settled = outcome.settled.len() as u32;
-        state.last_requests = crate::engine_adapter::wiring_requests(&outcome).len() as u32;
-        state.last_rest = 0;
-        return state.last_settled;
-    }
     let frame = state.events.drain_frame(now_ms);
-    let (outcome, rest, requests) =
-        settle_frame(&mut state.wiring, &frame, StepFacts::default(), &mut ());
-    state.last_settled = outcome.settled.len() as u32;
+    state.last_rest = 0; // composition settles every event leg
+    let (settled, requests) = state.composition.step(&frame);
+    state.last_settled = settled as u32;
     state.last_requests = requests.len() as u32;
-    state.last_rest = rest.len() as u32;
+    state.pending_requests.extend(requests);
     state.last_settled
+}
+
+/// Queue one whole FrameInput encoded by the shell wire
+/// codec (`web/host.js` `encodeFrameInput`) and settle it
+/// as one composed step. Returns settled leg count, or
+/// u32::MAX on a decode refusal (bad magic, version, tag,
+/// truncation, trailing bytes): the shell bug is loud,
+/// never a silently dropped frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_queue_frame(handle: *mut HostState, ptr: *const u8, len: u32) -> u32 {
+    let Some(state) = (unsafe { state_mut(handle) }) else {
+        return 0;
+    };
+    if ptr.is_null() {
+        return u32::MAX;
+    }
+    // SAFETY: shell contract: ptr/len name a live buffer
+    // the shell allocated with idt3_alloc and has not freed.
+    let bytes = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    let Ok(frame) = decode_frame_input(bytes) else {
+        return u32::MAX;
+    };
+    state.last_rest = 0; // composition settles every event leg
+    let (settled, requests) = state.composition.step(&frame);
+    state.last_settled = settled as u32;
+    state.last_requests = requests.len() as u32;
+    state.pending_requests.extend(requests);
+    state.last_settled
+}
+
+/// Encode pending host requests into the handle buffer
+/// and return its length. The shell reads
+/// `idt3_requests_ptr` bytes and decodes with
+/// `decodeHostRequests`; the buffer lives until the next
+/// take or step on this handle.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_take_requests(handle: *mut HostState) -> u32 {
+    let Some(state) = (unsafe { state_mut(handle) }) else {
+        return 0;
+    };
+    let requests = core::mem::take(&mut state.pending_requests);
+    state.request_bytes = encode_host_requests(&requests);
+    state.request_bytes.len() as u32
+}
+
+/// Pointer to the encoded request buffer from the last
+/// `idt3_take_requests`. Null handle returns null.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_requests_ptr(handle: *mut HostState) -> *const u8 {
+    match unsafe { state_mut(handle) } {
+        Some(state) => state.request_bytes.as_ptr(),
+        None => core::ptr::null(),
+    }
+}
+
+/// Report the host DMA position in samples (played frames
+/// folded into the ring by the shell, times channels):
+/// the mixer clock shape `SNDDMA_GetDMAPos` settled.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_note_dma(handle: *mut HostState, dma_pos_samples: i32) {
+    if let Some(state) = unsafe { state_mut(handle) } {
+        state.composition.note_dma_position(dma_pos_samples);
+    }
 }
 
 /// Host requests produced by the last engine step.

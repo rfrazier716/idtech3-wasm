@@ -6,10 +6,14 @@
 
 extern crate alloc;
 
+pub mod composition;
 pub mod contract;
 pub mod engine_adapter;
 pub mod heap;
+pub mod wire;
 
+#[cfg(target_arch = "wasm32")]
+pub mod gl_imports;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 

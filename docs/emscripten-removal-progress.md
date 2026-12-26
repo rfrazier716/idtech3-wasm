@@ -3164,3 +3164,126 @@ diff 0, screenshot pairs identical. Renderer scenes
 180 lines, 0 differences. Guardrails source ok, 325
 seams, 113 retired, target imports 80 with 56 gl.
 Sanity quick clean.
+
+### Composition into the raw module
+
+The raw host-web module now composes every subsystem, not
+runtime alone. Runtime depends on audio, render, and bots
+beside client, server, vfs, collision, qvm, script,
+formats, netcode, and abi, and re-exports the subsystem
+crates so host-web keeps depending only on runtime:
+host to runtime to every subsystem. EngineComposition in
+rust/host-web/src/composition.rs owns EngineWiring, the
+renderer over a Gpu, the audio mixer and DMA ring,
+ClientCore input, the server domain and clocks, VFS
+mounts, the Rust BotLibInstance, the Mumble link, the
+storage pending table, and the AVI session host.
+
+Settlement is live, not unit settlement. Host events
+settle before engine legs: resize syncs canvas and
+renderer config, GL context created opens the real
+Renderer over imported gl functions, context lost shuts
+it down, audio opened enables the mixer session, audio
+closed suspends it, key, mouse, wheel, and controller
+legs settle into ClientCore input, dropped files enter
+the storage cache. Engine init and step legs settle
+through EngineWiring and advance server and client msec
+totals and server clocks. The mixer paints the DMA ring
+from the host DMA position (idt3_note_dma, samples, the
+SNDDMA_GetDMAPos shape) and painted frames submit as
+SubmitAudio, one 1024-frame chunk per step, with AVI PCM
+riding the same painted bytes while recording. The
+renderer begins and ends the frame; end-frame swap is
+Present, and gamma values cross as a Gamma host request
+for the final pass. Mumble values cross as a
+MumbleValues request when the link is enabled. Storage
+completions settle by request id: fetched bytes enter
+the file cache, pack-cache completions record an
+unpacked VFS mount by name, write and append completions
+update the cache only after completion so a quota
+refusal cannot fake a config. AVI create, append,
+header rewrite, close, and print legs settle to storage
+write, append, spliced whole-blob write, flush, and log
+requests.
+
+FrameInput and HostRequest cross the JS boundary whole.
+rust/host-web/src/wire.rs and the web/host.js mirror
+encode little-endian, tag-prefixed, length-prefixed
+values under magic IDT3 version 1; tags are append-only
+and unknown tags, bad magic, truncation, and trailing
+bytes refuse loudly. idt3_queue_frame settles one
+encoded frame, idt3_take_requests and idt3_requests_ptr
+return encoded requests, loadHost exposes queueFrame,
+takeRequests, noteDma, and setGlImports. The GL leg is
+rust/host-web/src/gl_imports.rs: Gpu over imported gl
+functions, adapted from the binder GL leg. Four Gpu
+methods have no import because the renderer body never
+calls them today (color_mask, uniform_2f, uniform_1fv,
+disable_vertex_attrib); they are recorded no-ops and
+adding their imports is an allowlist decision if a
+renderer leg starts calling them. The shell GL table
+binds late through setGlImports because it needs the
+instance memory; until bound, calls are counted no-ops.
+
+C botlib shape, named: the escape hatch kept by Ryan
+cannot join the raw wasm32-unknown-unknown module as C.
+Composition carries BotlibSelection; Rust is the raw
+module selection, and selecting C faults at server init
+with that message rather than silently substituting
+Rust. The shipped Emscripten product keeps the C escape
+hatch until the entry flip decision: drop the hatch in
+the raw product, keep a second Emscripten build for it,
+or delete C botlib by verdict. That decision is Ryan's
+at flip, not made here.
+
+Evidence: host-web wasm builds at 687,899 bytes
+report-only, up from 60,339 with runtime alone, and
+imports 53 gl functions, every one inside the 80-name
+target allowlist (56 gl plus 24 host), none outside it;
+three allowlisted gl names and all host-group names are
+not imported yet because those legs cross as requests,
+not imports. Rust host-web and runtime tests pass,
+including composition live settlement, storage
+completion cache and pack mount, C botlib fault, and
+wire round-trip of every leg. Clippy clean with warnings
+denied. Node host tests 38 pass, including queueFrame
+settling GL, audio, key, mouse, controller, storage,
+and random legs and takeRequests decoding Present,
+Gamma, and a 2048-sample SubmitAudio chunk. Product
+build green, wasm 3,280,630 bytes and JS 228,166
+unchanged, report-only. Menu smoke pass, non-black
+fraction 0.096. Seeded playback pass, 20 samples,
+screenshot pairs identical. Renderer scenes pass with
+negative tests. Sound check pass, 180 lines, 0
+differences, negative tests caught. Guardrails source
+ok, 327 seams (fmod and fmodf declared as contract math
+crossings now that runtime composes audio and bots into
+the binder), 113 retired, target imports 80 with 56 gl.
+Guardrails artifact still reports two pre-existing
+gaps in this worktree: idt3_c_client_capture declared
+but not imported in this configuration, and
+build/reference.map missing. Sanity quick clean.
+
+Exact remainder to entry flip: guest-host composition
+(cgame, UI, and game trap dispatch and scene submission
+through cgame traps, server game host and bot dispatch,
+transcript re-rooting); retained shim internalization
+(cl_rust.c, cl_retained.c, snd_rust.c, tr_rust.c,
+sv_rust.c, net_retained.c, sys and q_shared and q_math
+survivors); pack central-directory parsing into a real
+vfs Pack (today the mount records by name with bytes
+cache-resident); JPEG encode host leg through formats
+(today RGB bytes cross); cinematic host legs; client
+effects beyond console and file legs, transport and
+fault legs; audio capture into VoIP encode; JS request
+settlement for OpenAudioOutput, SubmitAudio,
+CloseAudioOutput, SetAudioCapture, Random, and
+CloseEndpoint in the flip page; files.c, common.c,
+vm.c, and vm_rust.c deletion when storage and guest
+lifecycle are the product path; sdl_input.c,
+sdl_glimp.c, sdl_snd.c, and cl_avi.c deletion in the
+same diff that makes input, GL context, audio device,
+and AVI storage host legs in the shipped page; harness
+C split out of release; C botlib flip decision above.
+The shipped product still enters through Emscripten and
+SDL; this slice does not claim the flip.

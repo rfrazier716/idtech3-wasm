@@ -28,3 +28,6 @@ server = { package = "idt3-server", path = "../server" }
 vfs = { package = "idt3-vfs", path = "../vfs" }
 
 client = { package = "idt3-client", path = "../client" }
+audio = { package = "idt3-audio", path = "../audio" }
+render = { package = "idt3-render", path = "../render" }
+bots = { package = "idt3-bots", path = "../bots" }

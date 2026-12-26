@@ -1066,6 +1066,22 @@ callers = ["binder/src/renderer.rs (Host for rust/render)"]
 pointers = []
 removed_by = "E4.6 renderer and shim internalization"
 
+[[seam]]
+symbol = "fmod"
+kind = "contract"
+direction = "rust-to-c"
+callers = ["rust/runtime subsystems composed through binder (float remainder in audio/bots legs)"]
+pointers = []
+removed_by = "E4 composition host math (raw module settles series math in host-web)"
+
+[[seam]]
+symbol = "fmodf"
+kind = "contract"
+direction = "rust-to-c"
+callers = ["rust/runtime subsystems composed through binder (float remainder in audio/bots legs)"]
+pointers = []
+removed_by = "E4 composition host math (raw module settles series math in host-web)"
+
 # Rewrite-share instrumentation (issue #5): the binder guard calls
 # back into C, which owns the counters (no globals in Rust). Removed with
 # the binder at phase 9, or earlier if the overlay is dropped.

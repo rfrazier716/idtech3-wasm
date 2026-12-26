@@ -13,6 +13,14 @@ name = "idt3-abi"
 version = "0.0.0"
 
 [[package]]
+name = "idt3-audio"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-formats",
+]
+
+[[package]]
 name = "idt3-bots"
 version = "0.0.0"
 dependencies = [
@@ -58,15 +66,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "idt3-render"
+version = "0.0.0"
+dependencies = [
+ "idt3-formats",
+]
+
+[[package]]
 name = "idt3-runtime"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
+ "idt3-audio",
+ "idt3-bots",
  "idt3-client",
  "idt3-collision",
  "idt3-formats",
  "idt3-netcode",
  "idt3-qvm",
+ "idt3-render",
  "idt3-script",
  "idt3-server",
  "idt3-vfs",
