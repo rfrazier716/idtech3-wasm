@@ -615,6 +615,9 @@ pub struct EngineComposition<G: Gpu> {
     pub demo_feed: Option<(Vec<u8>, usize)>,
     pub demo_frames: u64,
     pub fixedtime_ms: i32,
+    pub harness_scene: Option<(String, i32)>,
+    pub wait_steps: i32,
+    pub loopback_connected: bool,
     pub view_origin: [f32; 3],
     pub view_angles: [f32; 3],
     make_gpu: fn() -> G,
@@ -647,7 +650,14 @@ impl<G: Gpu> EngineComposition<G> {
         );
         Self {
             wiring: EngineWiring::new(48, 128, false),
-            render_config: RenderConfig::default(),
+            render_config: RenderConfig {
+                // Screenshot readback bypasses the JS gamma
+                // final pass, so capture applies the
+                // brightness correction table, as the
+                // product does with a display ramp.
+                device_supports_gamma: true,
+                ..RenderConfig::default()
+            },
             dma_ring: alloc::vec![0u8; output.ring_bytes()],
             dma_pos_samples: 0,
             audio_open: None,
@@ -687,6 +697,9 @@ impl<G: Gpu> EngineComposition<G> {
             demo_feed: None,
             demo_frames: 0,
             fixedtime_ms: 0,
+            harness_scene: None,
+            wait_steps: 0,
+            loopback_connected: false,
             view_origin: [0.0; 3],
             view_angles: [0.0; 3],
             make_gpu,
@@ -902,6 +915,19 @@ impl<G: Gpu> EngineComposition<G> {
             let cmd = it.next().unwrap_or("").to_ascii_lowercase();
             let arg = it.next().unwrap_or("").trim().trim_matches('"');
             match cmd.as_str() {
+                "wait" => {
+                    // Engine runs commands twice a frame in
+                    // C, so wait 2 is one frame; raw steps
+                    // settle commands once per step.
+                    self.wait_steps = (arg.parse::<i32>().unwrap_or(0) + 1) / 2;
+                }
+                "screenshotjpeg" | "screenshot" => {
+                    self.client_host.services.queue_screenshot(arg);
+                    Self::log_req(
+                        requests,
+                        alloc::format!("raw exec: screenshot {arg} queued"),
+                    );
+                }
                 "echo" => Self::log_req(requests, alloc::format!("raw exec: {arg}")),
                 "set" | "seta" | "sets" => {
                     let mut kv = arg.splitn(2, char::is_whitespace);
@@ -912,6 +938,50 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                     if name == "fixedtime" {
                         self.fixedtime_ms = value.parse().unwrap_or(0);
+                    }
+                    if name == "harness_scene" {
+                        self.harness_scene = if value.is_empty() {
+                            None
+                        } else {
+                            Some((String::from(value), 0))
+                        };
+                    }
+                    if name == "r_customwidth" {
+                        self.render_config.vid_width = value.parse().unwrap_or(640);
+                    }
+                    if name == "r_customheight" {
+                        self.render_config.vid_height = value.parse().unwrap_or(480);
+                    }
+                    // Renderer cvars settle into the config
+                    // the composed renderer syncs from, the
+                    // binder to_config leg in raw form.
+                    let flag = value != "0";
+                    match name {
+                        "r_normalMapping" => self.render_config.normal_mapping = flag,
+                        "r_specularMapping" => self.render_config.specular_mapping = flag,
+                        "r_deluxeMapping" => self.render_config.deluxe_mapping = flag,
+                        "r_picmip" => self.render_config.picmip = value.parse().unwrap_or(1),
+                        "r_shadows" => self.render_config.shadows = value.parse().unwrap_or(0),
+                        "r_gamma" => self.render_config.gamma = value.parse().unwrap_or(1.0),
+                        "r_intensity" => {
+                            self.render_config.intensity = value.parse().unwrap_or(1.0)
+                        }
+                        "r_overBrightBits" => {
+                            self.render_config.overbright_bits = value.parse().unwrap_or(1)
+                        }
+                        "r_mapOverBrightBits" => {
+                            self.render_config.map_overbright_bits = value.parse().unwrap_or(2)
+                        }
+                        "r_vertexLight" => self.render_config.vertex_light = flag,
+                        "r_fastsky" => self.render_config.fastsky = flag,
+                        _ => {}
+                    }
+                    {
+                        let config = self.render_config.clone();
+                        let services = &mut self.client_host.services;
+                        if let Some(renderer) = services.renderer.as_mut() {
+                            renderer.sync_runtime_config(config, &mut services.host);
+                        }
                     }
                     let services = &mut self.client_host.services;
                     let _ = services.cvars.set_safe(
@@ -937,6 +1007,7 @@ impl<G: Gpu> EngineComposition<G> {
                             }
                             Self::log_req(requests, alloc::format!("raw exec: exec {arg} queued"));
                         }
+                        None if !self.ui_menu_active => return false,
                         None => Self::log_req(
                             requests,
                             alloc::format!("raw exec: exec {arg} not found"),
@@ -1016,17 +1087,37 @@ impl<G: Gpu> EngineComposition<G> {
                     if !self.ui_menu_active {
                         return false;
                     }
-                    let step = self.client_host.connect_failed();
-                    self.settle_effects(step.effects, requests);
-                    Self::log_req(
-                        requests,
-                        alloc::format!(
-                            "raw exec: connect {arg} unresolved in raw page (transport endpoint leg pending)"
-                        ),
-                    );
+                    if arg == "localhost" || arg == "127.0.0.1" || arg.is_empty() {
+                        // Loopback endpoint leg: local server
+                        // endpoint facts through the transport
+                        // contract; datagram exchange with the
+                        // composed server host is the remainder.
+                        let facts = runtime::transport::EndpointFacts {
+                            id: runtime::transport::EndpointId(1),
+                            display: b"localhost".to_vec(),
+                            locality: runtime::transport::Locality::Local,
+                            ip: None,
+                        };
+                        let step = self.client_host.connect_to(facts, now_ms);
+                        self.settle_effects(step.effects, requests);
+                        self.loopback_connected = true;
+                        Self::log_req(
+                            requests,
+                            String::from("raw exec: connect localhost loopback endpoint settled"),
+                        );
+                    } else {
+                        let step = self.client_host.connect_failed();
+                        self.settle_effects(step.effects, requests);
+                        Self::log_req(
+                            requests,
+                            alloc::format!(
+                                "raw exec: connect {arg} unresolved in raw page (transport endpoint leg pending)"
+                            ),
+                        );
+                    }
                 }
                 "map" => {
-                    if !self.ui_menu_active {
+                    if !self.ui_menu_active || !self.pending_storage.is_empty() {
                         return false;
                     }
                     // Local map leg: load game guest and BSP into
@@ -1040,11 +1131,29 @@ impl<G: Gpu> EngineComposition<G> {
                         .read_named(&alloc::format!("maps/{arg}.bsp"));
                     match (bsp, self.load_game()) {
                         (Some(bytes), Ok(())) => {
+                            if self.renderer_stale {
+                                self.reopen_renderer(requests);
+                            }
                             let _ = self.client_host.services.load_collision(&bytes);
+                            let world = self
+                                .client_host
+                                .services
+                                .load_world(&alloc::format!("maps/{arg}.bsp"));
                             Self::log_req(
                                 requests,
                                 alloc::format!(
-                                    "raw exec: map {arg} loaded ({} bsp bytes, game guest up; loopback connect pending)",
+                                    "raw exec: map {arg} world {}",
+                                    if world.is_ok() {
+                                        "loaded"
+                                    } else {
+                                        "load failed"
+                                    }
+                                ),
+                            );
+                            Self::log_req(
+                                requests,
+                                alloc::format!(
+                                    "raw exec: map {arg} loaded ({} bsp bytes, game guest up)",
                                     bytes.len()
                                 ),
                             );
@@ -1070,9 +1179,23 @@ impl<G: Gpu> EngineComposition<G> {
     }
 
     fn settle_commands(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) {
+        if self.wait_steps > 0 {
+            self.wait_steps -= 1;
+            return;
+        }
         let pending = core::mem::take(&mut self.pending_commands);
+        let mut deferred = false;
         for line in pending {
+            if deferred || self.wait_steps > 0 {
+                // Command order is behavior: a waiting leg
+                // (map before packs, wait) defers the rest
+                // of the script behind it.
+                deferred = true;
+                self.pending_commands.push(line);
+                continue;
+            }
             if !self.exec_command(&line, now_ms, requests) {
+                deferred = true;
                 self.pending_commands.push(line);
             }
         }
@@ -1216,6 +1339,26 @@ impl<G: Gpu> EngineComposition<G> {
     /// UI guest load and main menu activation. Split from
     /// step so the debug frame stays small; the opus
     /// encode leg below is stack-hungry unoptimized.
+    fn reopen_renderer(&mut self, requests: &mut Vec<HostRequest>) {
+        if self.client_host.services.renderer.is_none() {
+            return;
+        }
+        self.renderer_stale = false;
+        if let Some(mut renderer) = self.client_host.services.renderer.take() {
+            renderer.shutdown();
+        }
+        match Renderer::open(
+            (self.make_gpu)(),
+            self.render_config.clone(),
+            &mut self.client_host.services.host,
+        ) {
+            Ok(renderer) => self.client_host.services.renderer = Some(Box::new(renderer)),
+            Err(fault) => requests.push(HostRequest::Log {
+                text: alloc::format!("renderer reopen failed: {}", fault.message),
+            }),
+        }
+    }
+
     fn settle_flip_page(&mut self, requests: &mut Vec<HostRequest>) {
         // Flip-page pack leg: first step requests the
         // baseoa pack set through storage fetch (OPFS
@@ -1257,24 +1400,8 @@ impl<G: Gpu> EngineComposition<G> {
                 requests.push(request);
             }
         }
-        if self.renderer_stale
-            && !self.ui_menu_active
-            && self.client_host.services.renderer.is_some()
-        {
-            self.renderer_stale = false;
-            if let Some(mut renderer) = self.client_host.services.renderer.take() {
-                renderer.shutdown();
-            }
-            match Renderer::open(
-                (self.make_gpu)(),
-                self.render_config.clone(),
-                &mut self.client_host.services.host,
-            ) {
-                Ok(renderer) => self.client_host.services.renderer = Some(Box::new(renderer)),
-                Err(fault) => requests.push(HostRequest::Log {
-                    text: alloc::format!("renderer reopen failed: {}", fault.message),
-                }),
-            }
+        if self.renderer_stale && !self.ui_menu_active {
+            self.reopen_renderer(requests);
         }
         // Menu leg: once vm/ui.qvm is readable from cache
         // or a mounted pack and a renderer exists, load
@@ -1613,7 +1740,39 @@ impl<G: Gpu> EngineComposition<G> {
             // end frame, where CL_DrawScreen settles it in
             // the product. Trap settlement draws through
             // the composed renderer.
-            if self.ui_menu_active && self.demo_feed.is_none() {
+            if let Some((name, scene_frame)) = self.harness_scene.clone() {
+                // Harness scene drawn instead of cgame/UI,
+                // the cl_harness.c contract. Frame-locked:
+                // scene time advances 50ms per step.
+                match self.client_host.services.host.read_named(&name) {
+                    Some(bytes) => {
+                        match self
+                            .client_host
+                            .services
+                            .draw_harness_scene(&bytes, scene_frame)
+                        {
+                            Ok(pieces) => {
+                                if scene_frame == 0 {
+                                    requests.push(HostRequest::Log {
+                                        text: alloc::format!("HARNESS_SCENE {name} marks={pieces}"),
+                                    });
+                                }
+                                self.harness_scene = Some((name, scene_frame + 1));
+                            }
+                            Err(e) => {
+                                requests.push(HostRequest::Log { text: e });
+                                self.harness_scene = None;
+                            }
+                        }
+                    }
+                    None => {
+                        requests.push(HostRequest::Log {
+                            text: alloc::format!("harness_scene: no file '{name}'"),
+                        });
+                        self.harness_scene = None;
+                    }
+                }
+            } else if self.ui_menu_active && self.demo_feed.is_none() {
                 let _ = self.call_ui(UiCall::Refresh {
                     time_ms: frame.now_ms as i32,
                 });
@@ -2454,6 +2613,7 @@ mod tests {
         // demo/map/connect wait for menu/packs, still pending.
         assert_eq!(engine.pending_commands.len(), 5);
         engine.ui_menu_active = true;
+        engine.pending_storage.clear();
         let (_l, requests) = engine.step(&FrameInput::default());
         let logs: Vec<String> = requests
             .iter()
@@ -2469,7 +2629,7 @@ mod tests {
         );
         assert!(
             logs.iter()
-                .any(|l| l.contains("connect 127.0.0.1 unresolved")),
+                .any(|l| l.contains("connect localhost loopback endpoint settled")),
             "{logs:?}"
         );
         assert!(
@@ -2477,5 +2637,39 @@ mod tests {
             "{logs:?}"
         );
         assert_eq!(engine.fixedtime_ms, 50);
+        assert!(engine.loopback_connected);
+    }
+
+    #[test]
+    fn raw_wait_defers_commands_and_scene_bad_record_is_loud() {
+        let mut engine = EngineComposition::new(StubGpu::default);
+        engine.ui_menu_active = true;
+        engine.queue_command("wait 4");
+        engine.queue_command("echo after-wait");
+        let (_l, requests) = engine.step(&FrameInput::default());
+        assert!(!requests.iter().any(|r| matches!(r,
+            HostRequest::Log { text } if text.contains("after-wait"))));
+        for _ in 0..3 {
+            let (_l, requests) = engine.step(&FrameInput::default());
+            if requests.iter().any(|r| {
+                matches!(r,
+                HostRequest::Log { text } if text.contains("after-wait"))
+            }) {
+                // Scene leg without renderer errors loudly.
+                engine.client_host.services.host.files.insert(
+                    String::from("scenes/bad.bin"),
+                    alloc::vec![99, 0, 0, 0, 0, 0, 0, 0],
+                );
+                engine.queue_command("set harness_scene scenes/bad.bin");
+                let (_l, requests) = engine.step(&FrameInput::default());
+                assert!(
+                    requests.iter().any(|r| matches!(r,
+                    HostRequest::Log { text } if text.contains("harness_scene"))),
+                    "{requests:?}"
+                );
+                return;
+            }
+        }
+        panic!("wait never released the queued command");
     }
 }

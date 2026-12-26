@@ -1081,6 +1081,187 @@ impl<G: Gpu> GuestServices<G> {
     }
 }
 
+/// Slice-backed GuestAccess so harness scene records
+/// reuse the guest layout parsers verbatim.
+struct SliceGuest<'a>(&'a [u8]);
+impl GuestAccess for SliceGuest<'_> {
+    fn size(&self) -> u32 {
+        self.0.len() as u32
+    }
+    fn byte(&self, a: u32) -> u8 {
+        self.0.get(a as usize).copied().unwrap_or(0)
+    }
+    fn set_byte(&mut self, _a: u32, _v: u8) {}
+    fn data_mut(&mut self) -> &mut [u8] {
+        &mut []
+    }
+    fn data(&self) -> &[u8] {
+        self.0
+    }
+}
+
+impl<G: Gpu> GuestServices<G> {
+    /// Harness scene leg (cl_harness.c Harness_DrawScene
+    /// port): records of op, size, data in 32-bit words;
+    /// media numbered from 1; drawn instead of cgame while
+    /// harness_scene names the file. Returns mark pieces.
+    /// Bad records error loudly, never silently skip.
+    pub fn draw_harness_scene(&mut self, bytes: &[u8], frame: i32) -> Result<i32, String> {
+        let Some(mut renderer) = self.renderer.take() else {
+            return Err(String::from("harness_scene: no renderer"));
+        };
+        let result = self.draw_harness_scene_live(&mut renderer, bytes, frame);
+        self.renderer = Some(renderer);
+        result
+    }
+
+    fn draw_harness_scene_live(
+        &mut self,
+        renderer: &mut Renderer<G>,
+        bytes: &[u8],
+        frame: i32,
+    ) -> Result<i32, String> {
+        let word = |at: usize| -> i32 {
+            bytes
+                .get(at..at + 4)
+                .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+                .unwrap_or(0)
+        };
+        let float = |at: usize| f32::from_bits(word(at) as u32);
+        let vec3 = |at: usize| [float(at), float(at + 4), float(at + 8)];
+        let mut media = [0i32; 128];
+        let mut num_media = 1usize;
+        let mut pieces = 0i32;
+        renderer.clear_scene();
+        let mut at = 0usize;
+        while at + 8 <= bytes.len() {
+            let op = word(at);
+            let size = word(at + 4);
+            if size < 0 || at + 8 + size as usize > bytes.len() {
+                return Err(alloc::format!("harness_scene: bad record {op} size {size}"));
+            }
+            let data = at + 8;
+            let guest = SliceGuest(bytes);
+            match op {
+                1..=3 if num_media < 128 => {
+                    let name: String = bytes[data..data + size as usize]
+                        .iter()
+                        .take_while(|b| **b != 0)
+                        .map(|b| *b as char)
+                        .collect();
+                    media[num_media] = match op {
+                        1 => renderer.register_model(&name, &mut self.host),
+                        2 => renderer.register_skin(&name, &mut self.host),
+                        _ => renderer
+                            .register_shader(&name, true, &mut self.host)
+                            .map_err(|f| f.message)?,
+                    };
+                    num_media += 1;
+                }
+                4 if size == 140 => {
+                    let mut ent = parse_ref_entity(&guest, data as u32);
+                    let map = |h: i32| media.get(h.max(0) as usize).copied().unwrap_or(0);
+                    ent.h_model = map(ent.h_model);
+                    ent.custom_skin = map(ent.custom_skin);
+                    ent.custom_shader = map(ent.custom_shader);
+                    renderer.add_ref_entity(ent, &mut self.host);
+                }
+                5 => {
+                    let shader = media.get(word(data).max(0) as usize).copied().unwrap_or(0);
+                    let count = ((size - 4) / 24).max(0) as usize;
+                    let verts: Vec<ScenePolyVert> = (0..count)
+                        .map(|v| {
+                            let va = data + 4 + v * 24;
+                            let mut modulate = [0u8; 4];
+                            modulate.copy_from_slice(&bytes[va + 20..va + 24]);
+                            ScenePolyVert {
+                                xyz: vec3(va),
+                                st: [float(va + 12), float(va + 16)],
+                                modulate,
+                            }
+                        })
+                        .collect();
+                    renderer.add_poly(shader, &verts, &mut self.host);
+                }
+                6 if size == 28 => {
+                    renderer.add_light(
+                        vec3(data),
+                        float(data + 24),
+                        [float(data + 12), float(data + 16), float(data + 20)],
+                        false,
+                    );
+                }
+                7 if size == 108 => {
+                    let shader = media.get(word(data).max(0) as usize).copied().unwrap_or(0);
+                    let corners: Vec<[f32; 3]> = (0..4).map(|i| vec3(data + 4 + i * 12)).collect();
+                    if let Some(out) = renderer.mark_fragments(&corners, vec3(data + 52), 384, 128)
+                    {
+                        pieces += out.fragments.len() as i32;
+                        for (first, count) in &out.fragments {
+                            let count = (*count).min(10);
+                            let verts: Vec<ScenePolyVert> = (0..count)
+                                .map(|j| {
+                                    let xyz = out.points[(*first + j) as usize];
+                                    let delta = [
+                                        xyz[0] - float(data + 64),
+                                        xyz[1] - float(data + 68),
+                                        xyz[2] - float(data + 72),
+                                    ];
+                                    let dot = |axis: usize| {
+                                        delta[0] * float(axis)
+                                            + delta[1] * float(axis + 4)
+                                            + delta[2] * float(axis + 8)
+                                    };
+                                    let mut modulate = [0u8; 4];
+                                    modulate.copy_from_slice(&bytes[data + 104..data + 108]);
+                                    ScenePolyVert {
+                                        xyz,
+                                        modulate,
+                                        st: [
+                                            0.5 + dot(data + 76) * float(data + 100),
+                                            0.5 + dot(data + 88) * float(data + 100),
+                                        ],
+                                    }
+                                })
+                                .collect();
+                            renderer.add_poly(shader, &verts, &mut self.host);
+                        }
+                    }
+                }
+                8 if size == 368 => {
+                    let mut scene = parse_ref_def(&guest, data as u32);
+                    scene.time += frame * 50;
+                    renderer
+                        .render_scene(&scene, &mut self.host)
+                        .map_err(|f| f.message)?;
+                }
+                _ => return Err(alloc::format!("harness_scene: bad record {op}")),
+            }
+            at += 8 + size as usize;
+        }
+        Ok(pieces)
+    }
+
+    /// Renderer load_world leg for the map command, so
+    /// harness scenes and cgame draw the world geometry.
+    pub fn load_world(&mut self, name: &str) -> Result<(), String> {
+        let Some(mut renderer) = self.renderer.take() else {
+            return Err(String::from("load_world: no renderer"));
+        };
+        let result = renderer
+            .load_world(name, &mut self.host)
+            .map_err(|f| f.message);
+        self.renderer = Some(renderer);
+        result
+    }
+
+    pub fn queue_screenshot(&mut self, name: &str) {
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.queue_screenshot(Some(name), true, &mut self.host);
+        }
+    }
+}
+
 /// Writes `trace_t` (56 bytes: allsolid 0, startsolid
 /// 4, fraction 8, endpos 12, plane normal 24, dist 36,
 /// type 40, signbits 41, surfaceFlags 44, contents 48,

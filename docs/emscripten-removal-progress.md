@@ -3719,3 +3719,38 @@ deletions: SDL, cl_avi, files, common, and vm delete
 only at default flip. Harness C split shape: raw-page
 smoke beside Emscripten smoke is the split seam;
 release carries raw page, harness carries both.
+
+## Raw scenes, loopback connect (2026-12-26)
+
+Harness scene leg ported to the raw composition:
+`draw_harness_scene` in guests.rs settles the
+cl_harness.c record format (media, entity, poly, light,
+mark, render) against the composed renderer, reusing
+the guest layout parsers. Composition gained `wait`
+(command order preserved: a waiting leg defers the rest
+of the script), `screenshotJPEG` (frame-locked capture
+through the renderer pending-screenshot leg, bytes
+collected by raw.html from storage writes), renderer
+cvar sync into RenderConfig, map `load_world` with
+renderer reopen after pack mount, and loopback connect:
+`connect localhost` settles endpoint facts through the
+transport contract; remote connect still settles
+unresolved, datagram exchange with the composed server
+host is the remainder.
+
+Evidence: `harness/raw-scenes.py` draws all 56 scenes
+in the raw page (598 frames, 56 screenshots, marks
+reported), but only 1 of 56 matches golden.json. The
+pictures are geometrically correct and systematically
+darker than golden (aggressor-hall mean 20.5/12.6/11.2
+against golden 59.3/39.8/31.9); gamma, intensity,
+overbright, and vertex-light variants do not close it,
+so the lighting delta is a named remainder, not a
+golden refresh. Host-web tests 48 passed, Node host
+39, clippy clean, raw module 3,130,591 bytes
+report-only.
+
+Flip state: not flipped, no deletions. Flip gate now
+is the raw-page lighting delta against goldens, then
+seeded frame-locked screenshots, server datagram
+exchange, and the C botlib decision.

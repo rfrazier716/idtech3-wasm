@@ -33,7 +33,8 @@ canvas.focus();
 let frames = 0;
 let lastLog = "";
 const logs = [];
-window.__rawHost = { host, browserHost, logs, frames: () => frames,
+const shots = {};
+window.__rawHost = { host, browserHost, logs, shots, frames: () => frames,
   exec: (line) => host.queueCommand(line) };
 // Config/command at raw entry: ?exec=set+timedemo+1;demo+demo088-test1
 const exec = new URLSearchParams(location.search).get("exec");
@@ -45,6 +46,13 @@ async function frame(now) {
   host.queueFrame(input);
   const requests = host.takeRequests();
   for (const request of requests) {
+    if (request.type === "Storage" && request.request?.path?.startsWith("screenshots/")) {
+      // Frame-locked screenshot leg: bytes as written by
+      // the composition, for harness golden comparison.
+      let bin = "";
+      for (const b of request.request.bytes) bin += String.fromCharCode(b);
+      shots[request.request.path.split("/").pop()] = btoa(bin);
+    }
     if (request.type === "Log") {
       lastLog = request.text;
       logs.push(request.text);
