@@ -55,9 +55,11 @@ def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
-def build_guest(crate, out_qvm, extra=None, features=None):
+def build_guest(crate, out_qvm, extra=None, features=None, syscalls=None):
     cmd = [sys.executable, str(ROOT / "tools/wasm2qvm/build_guest.py"),
            str(ROOT / crate), "--out", str(out_qvm)]
+    if syscalls:
+        cmd += ["--syscalls", str(ROOT / syscalls)]
     if extra:
         cmd += ["--extra-asm", str(ROOT / extra)]
     if features:
@@ -108,16 +110,16 @@ def main():
     sequence = list(PROBE_SEQUENCE)
     if args.negative_test:
         sequence[2] = (101, 0, 0, 424242)
-    try:
-        first = check_sequence(runner, probe_qvm, sequence, "probe")
-    except AssertionError:
-        if args.negative_test:
-            print("negative test: corrupted expectation caught")
-            return 0
-        raise
     if args.negative_test:
-        print("negative test FAILED: corrupted expectation not caught")
-        return 1
+        try:
+            check_sequence(runner, probe_qvm, sequence, "probe")
+        except AssertionError:
+            print("negative test: corrupted expectation caught")
+        else:
+            print("negative test FAILED: corrupted expectation not caught")
+            return 1
+        sequence = list(PROBE_SEQUENCE)
+    first = check_sequence(runner, probe_qvm, sequence, "probe")
     second = check_sequence(runner, probe_qvm, sequence, "probe rerun")
     assert first == second, "probe transcripts differ between fresh runs"
     assert 'trap_Print "probe: frame 1 entities 32 score 129 pi 3.142\\n"' in first
@@ -159,6 +161,69 @@ def main():
         print(result.stdout.strip())
         checksums.append(result.stdout.split("checksum=Some(")[1].split(")")[0])
     assert checksums[0] == checksums[1], f"bench checksums differ: {checksums}"
+
+    # Push-cube game module (M3): Rust guest built with the generated
+    # game syscall table, driven natively through the push-cube sink
+    # (200 forward usercmds), twice for transcript determinism, and
+    # against the C module driven identically. Final origins are the
+    # behavior contract: cube against the east wall, player stopped
+    # behind it. Cube z is the C module's own gravity resting point
+    # against the east wall; both modules must agree exactly.
+    push_qvm = out / "pushcube-qagame.qvm"
+    result = build_guest(
+        "guest/pushcube-game", push_qvm,
+        syscalls="harness/checks/qvm-traps/generated/game_syscalls.asm")
+    assert result.returncode == 0, result.stdout + result.stderr
+    print(result.stdout.strip().splitlines()[-2])  # census line
+    expected_player = "player_origin 176.500 0.000 24.000"
+    expected_cube = "cube_origin 224.500 0.000 0.000"
+    if args.negative_test:
+        expected_cube = "cube_origin 999.000 0.000 0.000"
+    transcripts = []
+    try:
+        for _ in range(2):
+            result = run([str(runner), "--pushcube", str(push_qvm), "200"],
+                         cwd=ROOT)
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert "trap_unknown" not in result.stdout, result.stdout
+            assert "fault" not in result.stdout, result.stdout
+            assert 'trap_Print "pushcube: game initialized\\n"' in result.stdout
+            assert expected_player in result.stdout, result.stdout
+            assert expected_cube in result.stdout, result.stdout
+            transcripts.append(result.stdout)
+        assert transcripts[0] == transcripts[1], \
+            "pushcube transcripts differ between fresh runs"
+    except AssertionError:
+        if args.negative_test:
+            print("negative test: corrupted pushcube expectation caught")
+            return 0
+        raise
+    if args.negative_test:
+        print("negative test FAILED: corrupted pushcube expectation "
+              "not caught")
+        return 1
+
+    # C baseline: same drive, same final origins.
+    c_asm = []
+    for src in ("examples/push-cube/code/game/pushcube_game.c",
+                "engine/code/game/bg_lib.c",
+                "engine/code/qcommon/q_shared.c",
+                "engine/code/qcommon/q_math.c"):
+        asm = out / (pathlib.Path(src).stem + "-pushcube.asm")
+        result = run([str(q3tools / "q3lcc"), "-DQAGAME", "-o", str(asm),
+                      str(ROOT / src)], cwd=ROOT)
+        assert result.returncode == 0, result.stdout + result.stderr
+        c_asm.append(str(asm))
+    c_qvm = out / "pushcube-qagame-c.qvm"
+    result = run([str(q3tools / "q3asm"), "-o", str(c_qvm), *c_asm,
+                  str(ROOT / "engine/code/game/g_syscalls.asm")], cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    result = run([str(runner), "--pushcube", str(c_qvm), "200"], cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert expected_player in result.stdout, result.stdout
+    assert expected_cube in result.stdout, result.stdout
+    print(f"pushcube: rust qvm {push_qvm.stat().st_size} bytes, "
+          f"c qvm {c_qvm.stat().st_size} bytes, origins match")
 
     print("rust-guest check: ok")
     return 0

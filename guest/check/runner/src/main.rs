@@ -3,6 +3,7 @@
 //! Usage:
 //!   runner <file.qvm> [command arg0 arg1]...   drive and print transcript
 //!   runner --bench <file.qvm> <frames> <reps>  time command 106
+//!   runner --pushcube <file.qvm> <thinks>      push-cube sink drive
 //!
 //! Trap sink: trap_Print (0), trap_Error (1, drops activation),
 //! trap_GetUsercmd (36), shared sqrt/floor/ceil (106/110/111), and the
@@ -11,6 +12,8 @@
 //! outer trap. That is the reentrancy test: guest state taken by the
 //! outer handler must survive, and the nested handler must not see it.
 #![forbid(unsafe_code)]
+
+mod pushcube;
 
 use abi::{Word, VMMAIN_ARGS};
 use qvm::{Activation, Exit, GuestMemory, Module};
@@ -178,6 +181,13 @@ fn main() {
             "bench frames={frames} reps={reps} best_s={best:.6} checksum={checksum:?} entity_frames_per_s={:.0}",
             (frames as f64 * 1024.0) / best
         );
+        return;
+    }
+    if argv.len() > 1 && argv[1] == "--pushcube" {
+        let image = std::fs::read(&argv[2]).expect("read qvm");
+        let thinks: i32 = argv[3].parse().unwrap();
+        let mut module = Module::load(&image).expect("Module::load");
+        pushcube::run(&mut module, thinks);
         return;
     }
     let image = std::fs::read(&argv[1]).expect("read qvm");
