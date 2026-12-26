@@ -2875,6 +2875,16 @@ pointers = [
 ]
 removed_by = "9 Emscripten removal"
 
+# cannot-raise: harness observer; goal fields by value, fault gate verdict returned.
+[[seam]]
+symbol = "idt3_c_sv_harness_goal_line"
+kind = "seam"
+feature = "rust-botlib"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine)"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
 # cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
 symbol = "idt3_c_sv_harness_usercmd"

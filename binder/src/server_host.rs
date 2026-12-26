@@ -486,6 +486,19 @@ unsafe extern "C" {
     #[cfg(feature = "rust-botlib")]
     fn idt3_c_botlib_free_file(buf: *mut c_void);
     fn idt3_c_sv_harness_game_trap(args: *const i32, ret: i32, guest: *const u8, mask: u32) -> i32;
+    #[cfg(feature = "rust-botlib")]
+    fn idt3_c_sv_harness_goal_line(
+        kind: i32,
+        handle: i32,
+        areanum: i32,
+        entitynum: i32,
+        number: i32,
+        flags: i32,
+        x: f32,
+        y: f32,
+        z: f32,
+        spoil_candidate: i32,
+    ) -> i32;
     fn idt3_c_sv_harness_usercmd(seat: i32, loopback: i32, cmd: *mut CUserCmd);
     fn idt3_c_sv_harness_entity_fault(bots: *const i32, count: i32) -> i32;
     fn idt3_c_sv_harness_tick(tick: *const CHarnessTick, fault_value: *mut i32) -> i32;
@@ -1211,6 +1224,37 @@ impl Engine for CEngine {
         let mask = data.len().saturating_sub(1) as u32;
         let handle =
             unsafe { idt3_c_sv_harness_game_trap(args.as_ptr(), ret, data.as_ptr(), mask) };
+        // Choose-goal observation for Rust-owned handles: the
+        // C harness cannot read dispatch ids, so the goal comes
+        // through dispatch and the ledger line + fault gate go
+        // through the goal_line entry. Spoil tracking mirrors
+        // sv_harness.c SpoilGoal cadence (LTG only).
+        #[cfg(feature = "rust-botlib")]
+        if ret != 0 && (trap.number == 535 || trap.number == 536) {
+            let guest_handle = args[1];
+            if let Some(goal) = self.bot_dispatch().top_goal(guest_handle) {
+                let candidate =
+                    trap.number == 535 && self.bot_dispatch().spoil_candidate(guest_handle);
+                let taken = unsafe {
+                    idt3_c_sv_harness_goal_line(
+                        i32::from(trap.number == 536),
+                        guest_handle,
+                        goal.areanum,
+                        goal.entitynum,
+                        goal.number,
+                        goal.flags,
+                        goal.origin[0],
+                        goal.origin[1],
+                        goal.origin[2],
+                        i32::from(candidate),
+                    )
+                };
+                if trap.number == 535 {
+                    self.bot_dispatch()
+                        .spoil_goal_gated(guest_handle, taken != 0);
+                }
+            }
+        }
         (handle >= 0).then_some(handle)
     }
     fn bot_spoil_goal(&mut self, handle: i32) {

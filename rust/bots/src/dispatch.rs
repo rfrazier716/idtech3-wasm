@@ -519,6 +519,48 @@ impl BotDispatch {
         c_answer
     }
 
+    /// Top goal for a Rust-owned guest handle, for harness
+    /// observation. C-owned handles answer None: the C harness
+    /// reads those itself, never through dispatch ids.
+    pub fn top_goal(&self, guest_handle: i32) -> Option<Goal> {
+        let entry = self.goals.get(guest_handle)?;
+        (entry.owner == Owner::Rust)
+            .then(|| self.rust.get_top_goal(entry.handle))
+            .flatten()
+    }
+
+    /// Whether spoiling this handle would change its goal:
+    /// a previous chosen goal in a different area exists.
+    pub fn spoil_candidate(&self, guest_handle: i32) -> bool {
+        match (self.spoil_last, self.top_goal(guest_handle)) {
+            (Some(last), Some(goal)) => last.areanum != 0 && last.areanum != goal.areanum,
+            _ => false,
+        }
+    }
+
+    /// Track the chosen goal; pop/push only when the harness
+    /// fault gate fired (`taken`).
+    pub fn spoil_goal_gated(&mut self, guest_handle: i32, taken: bool) {
+        let Some(entry) = self.goals.get(guest_handle) else {
+            return;
+        };
+        if entry.owner != Owner::Rust {
+            return;
+        }
+        let Some(goal) = self.rust.get_top_goal(entry.handle) else {
+            return;
+        };
+        if taken
+            && let Some(last) = self.spoil_last
+            && last.areanum != 0
+            && last.areanum != goal.areanum
+        {
+            self.rust.pop_goal(entry.handle);
+            self.rust.push_goal(entry.handle, last);
+        }
+        self.spoil_last = Some(goal);
+    }
+
     /// Harness goal fault: route by goal handle owner.
     pub fn spoil_goal(&mut self, guest_handle: i32, c: &mut dyn CBackend) {
         let Some(entry) = self.goals.get(guest_handle) else {
