@@ -369,22 +369,52 @@ impl MixScratch {
 
         match doppler {
             None => {
-                let mut idx = sample_offset * ch;
-                if ch == 2 {
-                    idx &= !1;
+                if count == 0 || (left_vol == 0 && right_vol == 0) {
+                    return;
                 }
-                for frame in &mut self.frames[buffer_offset..buffer_offset + count] {
-                    if ch == 2 {
-                        let l = i32::from(clip.samples[idx % total_samples]);
-                        let r = i32::from(clip.samples[(idx + 1) % total_samples]);
-                        frame.left = frame.left.wrapping_add(l.wrapping_mul(left_vol) >> 8);
-                        frame.right = frame.right.wrapping_add(r.wrapping_mul(right_vol) >> 8);
-                        idx += 2;
+                let dst = &mut self.frames[buffer_offset..buffer_offset + count];
+                if ch == 2 {
+                    if let Some(src) = sample_offset.checked_mul(2).and_then(|start| {
+                        count
+                            .checked_mul(2)
+                            .and_then(|len| start.checked_add(len))
+                            .and_then(|end| clip.samples.get(start..end))
+                    }) {
+                        for (frame, pair) in dst.iter_mut().zip(src.as_chunks::<2>().0) {
+                            let l = i32::from(pair[0]);
+                            let r = i32::from(pair[1]);
+                            frame.left = frame.left.wrapping_add(l.wrapping_mul(left_vol) >> 8);
+                            frame.right = frame.right.wrapping_add(r.wrapping_mul(right_vol) >> 8);
+                        }
                     } else {
-                        let s = i32::from(clip.samples[idx % total_samples]);
+                        let mut idx = sample_offset.wrapping_mul(2) & !1;
+                        for frame in dst {
+                            let l = i32::from(clip.samples[idx % total_samples]);
+                            let r = i32::from(clip.samples[(idx + 1) % total_samples]);
+                            frame.left = frame.left.wrapping_add(l.wrapping_mul(left_vol) >> 8);
+                            frame.right = frame.right.wrapping_add(r.wrapping_mul(right_vol) >> 8);
+                            idx += 2;
+                        }
+                    }
+                } else if let Some(src) = sample_offset
+                    .checked_add(count)
+                    .and_then(|end| clip.samples.get(sample_offset..end))
+                {
+                    for (frame, &sample) in dst.iter_mut().zip(src) {
+                        let s = i32::from(sample);
+                        frame.left = frame.left.wrapping_add(s.wrapping_mul(left_vol) >> 8);
+                        frame.right = frame.right.wrapping_add(s.wrapping_mul(right_vol) >> 8);
+                    }
+                } else {
+                    let mut idx = sample_offset % total_samples;
+                    for frame in dst {
+                        let s = i32::from(clip.samples[idx]);
                         frame.left = frame.left.wrapping_add(s.wrapping_mul(left_vol) >> 8);
                         frame.right = frame.right.wrapping_add(s.wrapping_mul(right_vol) >> 8);
                         idx += 1;
+                        if idx == total_samples {
+                            idx = 0;
+                        }
                     }
                 }
             }
@@ -465,20 +495,50 @@ impl MixScratch {
                         let lpos = (painted as usize) % spec.ring_frames;
                         let linear_frames = (spec.ring_frames - lpos).min((end - painted) as usize);
                         let byte_start = lpos * 4;
-                        for k in 0..linear_frames {
-                            let f = self.frames[src_idx + k];
+                        let dst_chunks = buffer[byte_start..byte_start + linear_frames * 4]
+                            .as_chunks_mut::<4>()
+                            .0;
+                        for (out, f) in dst_chunks
+                            .iter_mut()
+                            .zip(&self.frames[src_idx..src_idx + linear_frames])
+                        {
                             let l = ((f.left >> 8).clamp(-32768, 32767) as i16).to_le_bytes();
                             let r = ((f.right >> 8).clamp(-32768, 32767) as i16).to_le_bytes();
-                            let off = byte_start + k * 4;
-                            buffer[off] = l[0];
-                            buffer[off + 1] = l[1];
-                            buffer[off + 2] = r[0];
-                            buffer[off + 3] = r[1];
+                            out[0] = l[0];
+                            out[1] = l[1];
+                            out[2] = r[0];
+                            out[3] = r[1];
                         }
                         if let Some(avi) = avi_stereo16.as_deref_mut() {
                             avi.extend_from_slice(
                                 &buffer[byte_start..byte_start + linear_frames * 4],
                             );
+                        }
+                        src_idx += linear_frames;
+                        painted += linear_frames as i32;
+                    }
+                } else if spec.format == SampleFormat::Float32 && channels == 2 && start_frame >= 0
+                {
+                    let mut painted = start_frame;
+                    let end = start_frame + chunk_len as i32;
+                    let mut src_idx = 0usize;
+                    while painted < end {
+                        let lpos = (painted as usize) % spec.ring_frames;
+                        let linear_frames = (spec.ring_frames - lpos).min((end - painted) as usize);
+                        let byte_start = lpos * 8;
+                        let dst_chunks = buffer[byte_start..byte_start + linear_frames * 8]
+                            .as_chunks_mut::<8>()
+                            .0;
+                        for (out, f) in dst_chunks
+                            .iter_mut()
+                            .zip(&self.frames[src_idx..src_idx + linear_frames])
+                        {
+                            let l = (((f.left >> 8).clamp(-32767, 32767) as f32) / 32767.0_f32)
+                                .to_le_bytes();
+                            let r = (((f.right >> 8).clamp(-32767, 32767) as f32) / 32767.0_f32)
+                                .to_le_bytes();
+                            out[..4].copy_from_slice(&l);
+                            out[4..].copy_from_slice(&r);
                         }
                         src_idx += linear_frames;
                         painted += linear_frames as i32;

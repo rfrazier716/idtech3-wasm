@@ -332,3 +332,113 @@ fn doppler_loop_plays_the_padding_of_its_last_block() {
     assert!(left(580) > 0);
     assert!((590..795).all(|frame| left(frame) == 0));
 }
+
+#[test]
+fn float32_stereo_ring_wrap_matches_encode_sample_bit_exact() {
+    let spec = OutputSpec {
+        sample_rate: 44100,
+        channels: 2,
+        format: SampleFormat::Float32,
+        ring_frames: 512,
+        submission_chunk: 1,
+    };
+    let mut m = Mixer::new(spec, MixerConfig::default());
+    assert!(m.enable_session());
+
+    // Stereo clip with varying signed values, including extreme clamping cases.
+    let mut stereo_pcm = Vec::with_capacity(300 * 4);
+    for i in 0..300i32 {
+        let l = ((i * 521) % 65535 - 32767) as i16;
+        let r = (((i * 997) % 65535) - 32767) as i16;
+        stereo_pcm.extend_from_slice(&l.to_le_bytes());
+        stereo_pcm.extend_from_slice(&r.to_le_bytes());
+    }
+    let wav_stereo = make_wav(2, 44100, 16, &stereo_pcm);
+    let Reservation::NeedsLoad(s0) = m.reserve_sound(DEFAULT_SOUND_PATH).unwrap() else {
+        panic!();
+    };
+    m.install_wav_bytes(s0, &wav_stereo, 0).unwrap();
+
+    // Mono clip stacked on top so accumulation exercises both mono and stereo paths.
+    let mut mono_pcm = Vec::with_capacity(300 * 2);
+    for i in 0..300i32 {
+        let s = (((i * 733) % 65535) - 32767) as i16;
+        mono_pcm.extend_from_slice(&s.to_le_bytes());
+    }
+    let wav_mono = make_wav(1, 44100, 16, &mono_pcm);
+    let Reservation::NeedsLoad(s1) = m.reserve_sound("sound/mono.wav").unwrap() else {
+        panic!();
+    };
+    m.install_wav_bytes(s1, &wav_mono, 0).unwrap();
+
+    m.update_listener(0, SpatialVec::ZERO, identity_axes(), 10);
+    m.play_local(s0.0 as i32, 0, 100).unwrap();
+    m.play_local(s1.0 as i32, 1, 100).unwrap();
+    m.update_listener(0, SpatialVec::ZERO, identity_axes(), 100);
+
+    let settings = MixSettings {
+        master_volume: 1.0,
+        mix_ahead: 0.02,
+        mix_pre_step: 0.001,
+        ..MixSettings::default()
+    };
+
+    // Position DMA near ring wraparound (400 of 512 frames -> 800 samples).
+    let mut ring = vec![0xAAu8; spec.ring_bytes()];
+    let rep = m.step_dma(200, 400 * 2, None, &settings, &mut ring, None, true);
+    assert!(rep.frames_mixed > 200);
+    assert_eq!(m.tap_entries().len(), 2);
+
+    // Compare ring output bit-for-bit against linear Float32 encoding of the same frames.
+    let mut m_lin = Mixer::new(spec, MixerConfig::default());
+    assert!(m_lin.enable_session());
+    let Reservation::NeedsLoad(ls0) = m_lin.reserve_sound(DEFAULT_SOUND_PATH).unwrap() else {
+        panic!();
+    };
+    m_lin.install_wav_bytes(ls0, &wav_stereo, 0).unwrap();
+    let Reservation::NeedsLoad(ls1) = m_lin.reserve_sound("sound/mono.wav").unwrap() else {
+        panic!();
+    };
+    m_lin.install_wav_bytes(ls1, &wav_mono, 0).unwrap();
+    m_lin.update_listener(0, SpatialVec::ZERO, identity_axes(), 10);
+    m_lin.play_local(ls0.0 as i32, 0, 100).unwrap();
+    m_lin.play_local(ls1.0 as i32, 1, 100).unwrap();
+    m_lin.update_listener(0, SpatialVec::ZERO, identity_axes(), 100);
+
+    let mut linear = vec![0u8; rep.frames_mixed * 8];
+    let rep_lin = m_lin.mix_linear(rep.frames_mixed, &settings, &mut linear, false);
+    assert_eq!(rep_lin.frames_mixed, rep.frames_mixed);
+
+    for k in 0..rep.frames_mixed {
+        let ring_frame = ((rep.painted_from as usize) + k) % spec.ring_frames;
+        let ring_bytes = &ring[ring_frame * 8..(ring_frame + 1) * 8];
+        let lin_bytes = &linear[k * 8..(k + 1) * 8];
+        assert_eq!(ring_bytes, lin_bytes, "mismatch at mixed frame {k}");
+    }
+}
+
+#[test]
+fn muted_mix_preserves_tap_and_writes_silence() {
+    let mut m = make_mixer(44100, 2, SampleFormat::Float32);
+    m.update_listener(0, SpatialVec::ZERO, identity_axes(), 10);
+    m.play_local(0, 0, 100).unwrap();
+    m.update_listener(0, SpatialVec::ZERO, identity_axes(), 100);
+
+    let settings = MixSettings {
+        muted: true,
+        ..MixSettings::default()
+    };
+    let mut ring = vec![0x55u8; m.output_spec().ring_bytes()];
+    let rep = m.step_dma(200, 512 * 2, None, &settings, &mut ring, None, true);
+    assert!(rep.frames_mixed > 0);
+    assert_eq!(m.tap_entries().len(), 1);
+    assert_eq!(m.tap_entries()[0].left_gain, 0);
+    assert_eq!(m.tap_entries()[0].right_gain, 0);
+
+    let zero_f32 = 0.0_f32.to_le_bytes();
+    for k in 0..rep.frames_mixed {
+        let ring_frame = ((rep.painted_from as usize) + k) % m.output_spec().ring_frames;
+        assert_eq!(&ring[ring_frame * 8..ring_frame * 8 + 4], &zero_f32);
+        assert_eq!(&ring[ring_frame * 8 + 4..ring_frame * 8 + 8], &zero_f32);
+    }
+}
