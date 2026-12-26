@@ -24,10 +24,10 @@
 //! `__qvm_sin` back to the equ symbol `sin`.
 //!
 //! State shape note: two snapshots plus the gameState and glconfig
-//! make the state about 138 KiB. The runtime dispatch moves the state
-//! value out of its cell per activation, so the cell holds a
-//! `Box<Cgame>` allocated zeroed in place; constructing the value on
-//! the 64 KiB shadow stack first would overflow it.
+//! make the state about 138 KiB, larger than the 64 KiB shadow
+//! stack, so the cell holds a `Box<Cgame>` allocated zeroed in
+//! place; constructing the value on the stack first would overflow
+//! it. Dispatch itself is in place and never moves the state.
 
 #![no_std]
 

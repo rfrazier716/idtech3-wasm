@@ -259,29 +259,51 @@ class Translator:
 
     def emit_memmove_helper(self):
         # __qvm_memmove(dst, src, len): wasm memory.copy semantics.
-        # Non-overlapping ranges (and dst <= src) delegate to the
-        # memcpy trap, which the host runs natively; the trap copy
-        # is forward byte-wise, so the one case it would corrupt,
-        # src < dst < src + len, copies backward here. Locals:
+        # Only strictly disjoint ranges delegate to the memcpy trap:
+        # the C engine's trap is Com_Memcpy, which is plain memcpy,
+        # so any overlap (including dst == src) is undefined there
+        # even though the Rust host copy is forward byte-wise.
+        # Overlapping ranges copy here, forward when dst < src and
+        # backward when src < dst. Disjointness uses unsigned
+        # differences, (dst - src) >= len and (src - dst) >= len,
+        # which cannot wrap the way src + len can. Locals:
         # 0=dst 1=src 2=len 3=i (byte offsets 0,4,8,12).
         out = ['proc __qvm_memmove 16 12']
         for i in range(3):
             out += [f'ADDRL {4 * i}', f'ADDRF {4 * i}', 'INDIRI4', 'ASGNI4']
         def load(i):
             out.extend([f'ADDRL {4 * i}', 'INDIRI4'])
-        # dst <= src -> trap
-        load(0); load(1); out.append('LEU4 $qvm_mm_trap')
-        # dst >= src + len -> trap
-        load(0); load(1); load(2); out += ['ADDI4', 'GEU4 $qvm_mm_trap']
+        # len == 0 or dst == src: nothing to do, and no trap call
+        # (memcpy on equal ranges is UB in the C engine too).
+        load(2); out += ['CNSTI4 0', 'EQI4 $qvm_mm_done']
+        load(0); load(1); out.append('EQI4 $qvm_mm_done')
+        # disjoint -> trap; either difference below len is overlap
+        load(0); load(1); out.append('SUBI4')
+        load(2); out.append('LTU4 $qvm_mm_overlap')
+        load(1); load(0); out.append('SUBI4')
+        load(2); out.append('LTU4 $qvm_mm_overlap')
+        out += ['CNSTI4 $qvm_mm_trap', 'JUMPV']
+        out.append('LABEL $qvm_mm_overlap')
+        load(0); load(1); out.append('LTU4 $qvm_mm_forward')
         # backward byte loop: i = len; while i { i -= 1; dst[i] = src[i] }
         out += ['ADDRL 12', 'ADDRL 8', 'INDIRI4', 'ASGNI4']
-        out.append('LABEL $qvm_mm_loop')
+        out.append('LABEL $qvm_mm_bloop')
         load(3); out += ['CNSTI4 0', 'EQI4 $qvm_mm_done']
         out += ['ADDRL 12', 'ADDRL 12', 'INDIRI4', 'CNSTI4 1',
                 'SUBI4', 'ASGNI4']
         load(0); load(3); out.append('ADDI4')
         load(1); load(3); out += ['ADDI4', 'INDIRU1', 'ASGNI1']
-        out += ['CNSTI4 $qvm_mm_loop', 'JUMPV']
+        out += ['CNSTI4 $qvm_mm_bloop', 'JUMPV']
+        # forward byte loop: i = 0; while i != len { dst[i] = src[i]; i += 1 }
+        out.append('LABEL $qvm_mm_forward')
+        out += ['ADDRL 12', 'CNSTI4 0', 'ASGNI4']
+        out.append('LABEL $qvm_mm_floop')
+        load(3); load(2); out.append('EQI4 $qvm_mm_done')
+        load(0); load(3); out.append('ADDI4')
+        load(1); load(3); out += ['ADDI4', 'INDIRU1', 'ASGNI1']
+        out += ['ADDRL 12', 'ADDRL 12', 'INDIRI4', 'CNSTI4 1',
+                'ADDI4', 'ASGNI4']
+        out += ['CNSTI4 $qvm_mm_floop', 'JUMPV']
         out.append('LABEL $qvm_mm_done')
         out += ['CNSTI4 0', 'RET']
         out.append('LABEL $qvm_mm_trap')
@@ -1554,6 +1576,20 @@ class Translator:
         Division by zero fails through trap_Error (wasm traps)."""
         signed = name.endswith('_s')
         want_rem = name.startswith('i64.rem')
+        if name == 'i64.div_s':
+            # i64::MIN / -1 overflows; wasm traps (rem_s is 0 there).
+            ok_ovf = self.new_label()
+            self.load_slot(self.temp(1))
+            self.const(-0x80000000)
+            self.emit(f'NEI4 {ok_ovf}')
+            self.load_slot(self.temp(0)); self.const(0)
+            self.emit(f'NEI4 {ok_ovf}')
+            self.load_slot(self.temp(2)); self.const(-1)
+            self.emit(f'NEI4 {ok_ovf}')
+            self.load_slot(self.temp(3)); self.const(-1)
+            self.emit(f'NEI4 {ok_ovf}')
+            self.fail_seq()
+            self.emit(f'LABEL {ok_ovf}')
         # temp4 = sign flags (bit0 dividend neg, bit1 divisor neg)
         self.store_slot_from(self.temp(4), lambda: self.const(0))
         if signed:
@@ -1688,7 +1724,6 @@ class Translator:
             al, bl = (self.temp(2), self.temp(0)) if swap else (self.temp(0), self.temp(2))
             hi_cmp = 'LTI4' if signed else 'LTU4'
             hi_gt = 'GTI4' if signed else 'GTU4'
-            lo_lt = self.new_label()
             self.load_slot(ah); self.load_slot(bh)
             self.emit(f'{hi_cmp} {true_l if not negate else false_l}')
             self.load_slot(ah); self.load_slot(bh)

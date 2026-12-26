@@ -888,9 +888,8 @@ fn trig_divergence_polynomial_vs_bg_table() {
     // quantization, not polynomial error.
     assert!(max_sin < 0.002 && max_cos < 0.002);
     // Measured polynomial error is about 1.6e-4 (7th-degree Taylor
-    // remainder at pi/2), not the 2e-6 the runtime docs claim.
-    // That discrepancy is flagged in the crate ledger; changing
-    // the polynomial is the open trig decision, not this test.
+    // remainder at pi/2). Changing the polynomial is the open trig
+    // decision, not this test.
     assert!(poly_true_err < 2e-4);
 
     // End to end: same commands, same world, only the trig source

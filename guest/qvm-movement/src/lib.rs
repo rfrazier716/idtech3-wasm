@@ -108,8 +108,8 @@ pub mod math {
     /// quadrant folding. Identical coefficients to
     /// `qvm_runtime::math::sinf`; see the crate docs for why the
     /// copy exists. Measured max error against true sine is about
-    /// 1.6e-4 (the 7th-degree Taylor remainder at pi/2), not the
-    /// 2e-6 the runtime docs claim; divergence from the bg_lib
+    /// 1.6e-4 (the 7th-degree Taylor remainder at pi/2);
+    /// divergence from the (dead, `#if 0`) bg_lib
     /// table is a separate, larger number (table quantization
     /// about 1.5e-3). Both are measured in tests/parity.rs and
     /// ledgered in README.md.

@@ -169,9 +169,9 @@ simulation state; the probe guest uses `BTreeMap` for that reason.
 
 Honesty about costs is part of the author experience, so here they
 are, measured on the push-cube modules in this tree. The Rust
-qagame is 190,840 bytes against the C module's 67,864, about 2.8
-times the size. The Rust cgame is 102,444 bytes against 62,908,
-about 1.6 times. The template module is 32,804 bytes, most of it
+qagame is 188,288 bytes against the C module's 67,864, about 2.8
+times the size. The Rust cgame is 100,184 bytes against 62,908,
+about 1.6 times. The template module is 33,060 bytes, most of it
 runtime and `core`. On the bench workload in the guest check, the
 Rust guest runs roughly three to four times slower per entity frame
 than the C twin compiled by q3lcc, with identical checksums. The

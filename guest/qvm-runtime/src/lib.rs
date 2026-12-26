@@ -370,7 +370,7 @@ pub mod math {
     const HALF_PI: f32 = core::f32::consts::FRAC_PI_2;
 
     /// Reduce to [-pi, pi]. Exact enough for game angles; large inputs
-    /// lose precision the same way bg_lib's table lookup does.
+    /// lose precision; angles in games stay near this range.
     fn reduce(x: f32) -> f32 {
         let mut r = x % TWO_PI;
         if r > PI {

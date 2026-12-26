@@ -364,10 +364,9 @@ def main():
     print(result.stdout.strip().splitlines()[-2])  # census line
     expected_player = "player_origin 176.500 0.000 24.000"
     expected_cube = "cube_origin 224.500 0.000 0.000"
-    if args.negative_test:
-        expected_cube = "cube_origin 999.000 0.000 0.000"
-    transcripts = []
-    try:
+
+    def check_pushcube(cube_expectation):
+        transcripts = []
         for _ in range(2):
             result = run([str(runner), "--pushcube", str(push_qvm), "200"],
                          cwd=ROOT)
@@ -376,19 +375,28 @@ def main():
             assert "fault" not in result.stdout, result.stdout
             assert 'trap_Print "pushcube: game initialized\\n"' in result.stdout
             assert expected_player in result.stdout, result.stdout
-            assert expected_cube in result.stdout, result.stdout
+            assert cube_expectation in result.stdout, result.stdout
             transcripts.append(result.stdout)
         assert transcripts[0] == transcripts[1], \
             "pushcube transcripts differ between fresh runs"
-    except AssertionError:
-        if args.negative_test:
-            print("negative test: corrupted pushcube expectation caught")
-            return 0
-        raise
+
     if args.negative_test:
-        print("negative test FAILED: corrupted pushcube expectation "
-              "not caught")
-        return 1
+        # Corrupt the expectation, prove the check catches it, then
+        # restore it and run the valid leg and everything after it.
+        # Returning early here once made CI green while skipping the
+        # valid pushcube, C baseline, and movement fixture legs
+        # (Helium review, Dec 2026).
+        corrupted_cube = "cube_origin 999.000 0.000 0.000"
+        try:
+            check_pushcube(corrupted_cube)
+        except AssertionError:
+            print("negative test: corrupted pushcube expectation caught")
+        else:
+            print("negative test FAILED: corrupted pushcube expectation "
+                  "not caught")
+            return 1
+    check_pushcube(expected_cube)
+    print("pushcube: rust qagame origins and determinism ok")
 
     # C baseline: same drive, same final origins.
     c_asm = []

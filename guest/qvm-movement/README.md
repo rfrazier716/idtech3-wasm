@@ -103,8 +103,7 @@ AABB world: push-cube room, cube entity, platform):
   only 35 of 65536 sin values. Against true sine the polynomial
   max error is 1.569e-4 and the table max error is 1.534e-3, so
   most of the divergence is table quantization, but the
-  polynomial is also not the 2e-6 / about-1-ulp the runtime docs
-  claim; it is a 7th-degree Taylor polynomial and 1.6e-4 is its
+  polynomial is a 7th-degree Taylor polynomial and 1.6e-4 is its
   remainder at pi/2. End to end, swapping only the trig source
   over a 221-command mixed sequence diverges origin by at most
   0.451 units and reconverges at walls. A C guest predicting a
@@ -120,11 +119,9 @@ AABB world: push-cube room, cube entity, platform):
   trap symbols (sqrt is declared directly and stubbed in tests).
   The copy will drift if the runtime math changes; a math-only
   split of the runtime would remove it.
-- The runtime documentation claim for polynomial accuracy
-  (about 2e-6, about 1 ulp) is wrong by two orders of magnitude;
-  measured 1.569e-4. Not fixed here because changing the
-  polynomial changes guest behavior and probe checksums, and it
-  is part of the open trig decision.
+- Polynomial accuracy is measured 1.569e-4 against true sine.
+  Changing the polynomial changes guest behavior and probe
+  checksums, and it is part of the open trig decision.
 - Adapter trap function pointers use this crate's `Trace` where
   the generated bindings carry opaque aliases; guests cast once
   per trap at the wiring site. Generated shared types would

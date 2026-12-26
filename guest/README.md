@@ -158,9 +158,7 @@ C values are the host libm's. Measured (qvm-movement parity test,
 all 65536 usercmd yaws): polynomial sin max error against true
 sine is 1.569e-4, divergence from the (dead) bg_lib table is max
 0.001534, and swapping only the trig source over a 221-command
-movement sequence diverges origin by at most 0.451 units. An
-earlier revision of this paragraph claimed 2e-6 polynomial
-error; that was wrong by two orders of magnitude. Whether guests
+movement sequence diverges origin by at most 0.451 units. Whether guests
 should call the host traps like C does, improve the polynomial, or
 keep it is an open campaign decision; the probe math sweep pins
 current values either way.

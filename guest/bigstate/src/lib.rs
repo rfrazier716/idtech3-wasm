@@ -45,7 +45,7 @@ fn init(slot: &mut core::mem::MaybeUninit<Big>, _args: &[i32; 13]) {
     // stack, so no Big value may ever exist outside the cell slot.
     let ptr = slot.as_mut_ptr();
     unsafe {
-        core::ptr::addr_of_mut!((*ptr).buf).write([0; STATE_BYTES]);
+        core::ptr::write_bytes(core::ptr::addr_of_mut!((*ptr).buf), 0, 1);
         core::ptr::addr_of_mut!((*ptr).frame).write(0);
     }
 }
