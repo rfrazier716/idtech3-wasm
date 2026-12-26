@@ -19,6 +19,10 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 mkdir -p dist-host
 cp rust/target/wasm32-unknown-unknown/release/host_web.wasm dist-host/host_web.wasm
+# Flip page beside the Emscripten page: raw.html plus the
+# hand-written shell, served from dist-host beside a
+# baseoa/ pack directory (symlink or copy from dist/).
+cp web/host.js web/raw.html dist-host/
 bytes=$(wc -c < dist-host/host_web.wasm)
 echo "host_web.wasm: $bytes bytes (report-only)"
 

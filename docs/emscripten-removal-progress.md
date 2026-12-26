@@ -3583,3 +3583,88 @@ host legs in the shipped page; harness C split out of
 release; and the C botlib flip decision. Then E5 binder
 deletion outside botlib and check re-rooting, E6 release
 and harness split with size options, and E7 final flip.
+
+## Flip page slice (2026-12-26, this slice)
+
+The raw page exists beside the Emscripten page and draws
+the OpenArena main menu. `web/raw.html` loads
+`host_web.wasm` through `web/host.js`, attaches the
+browser host (input, GL context, audio device, OPFS
+storage), and steps the composition per animation frame:
+drain FrameInput, queue it, take host requests, settle
+them. `tools/build-host-web.sh` copies the page and shell
+into `dist-host/` beside the module; `web/index.html`
+links it as the flip page, not the default entry.
+
+Composition legs that make the page live: first step
+requests the GL context, audio output, and the baseoa
+pack set through storage fetch (OPFS cache-first,
+same-origin URL on miss, paths mirroring
+`web/ioquake3-config.json`). Pack completions mount real
+packs and log mount or failure. A pack landing after
+renderer open marks the renderer stale; the menu leg
+reopens it so shader scripts load from the pack, which
+needed pack-aware `list_named` through the VFS listing
+collector (shader scripts live inside packs, not the
+loose cache). Once `vm/ui.qvm` is readable and a renderer
+exists, the UI guest loads, inits, and sets the main
+menu; UI_REFRESH settles between begin and end frame,
+and key and mouse events route to the guest while the
+menu is active. Guest glconfig bytes settle from canvas
+and capability facts, without which the menu drew at
+0x0. The UI loader snapshot is cached and rebuilt only
+when the file cache shape changes, because refresh
+settles every frame.
+
+Guest service traps completed for the menu path: UI
+milliseconds, the cvar table 3-9 (set, variable value,
+string buffer, set value, reset, create, info string)
+against the runtime cvar table, clipboard and
+configstring empty until their legs settle, real time
+zeroed, LAN cache load/save no-op until the server cache
+storage leg. Server pack-only reads settle: the server
+engine carries mounted packs and `fs_open_read` and bot
+file loads fall back to pack reads. Large composition
+fields are boxed (client host, server host, VoIP
+capture, UI snapshot, server packs) after the debug
+test stack overflowed.
+
+Evidence: `harness/raw-page-smoke.py` serves `dist-host`
+with the minimal harness pack as pak0, boots raw.html
+in Firefox, and passes on the main-menu log at frame
+120 with the menu screenshot in
+`docs/images/raw-page-menu.jpg`. Host-web tests 46
+passed including pack listing of shader scripts, runtime
+tests 111 passed, Node host tests 39 passed, clippy and
+fmt clean. Raw module 2,737,985 bytes report-only.
+Product build unchanged at wasm 3,280,630 and JS
+228,166 bytes report-only, menu smoke pass non-black
+0.096, guardrails source ok at 327 seams and 113
+retired, sanity quick clean. Seeded playback pass with zero screenshot differences,
+renderer scenes pass with negative tests, sound check
+pass with negative tests.
+
+Flip state: not flipped. The shipped default still
+enters through Emscripten and SDL; the raw page is
+beside it and proves menu entry, pack fetch and mount,
+storage, GL, audio request, and UI guest settlement in
+the shipped-page shape. No deletions this slice:
+`sdl_input.c`, `sdl_glimp.c`, `sdl_snd.c`, `cl_avi.c`,
+`files.c`, `common.c`, `vm.c`, and `vm_rust.c` delete
+only when the raw page is the default entry with
+seeded and scenes evidence in that page, which is not
+yet true: demo playback, map load, and connect legs in
+the raw page are unproven, and the full 366MB pack set
+fetch plus OPFS write path is unmeasured end to end
+(the smoke uses the minimal harness pack).
+
+Exact remainder: raw-page demo/map/connect legs and
+seeded plus scenes evidence in the raw page; client
+effects beyond console and file legs, transport and
+fault legs; config and command execution at raw entry;
+harness C split out of release; retained shim deletion
+as product path at the flip; the C botlib flip decision
+(drop the hatch in the raw product, keep a second
+Emscripten build, or delete C botlib by verdict, Ryan
+at flip). Then E5 binder deletion outside botlib, E6
+release/harness split with size options, E7 final flip.

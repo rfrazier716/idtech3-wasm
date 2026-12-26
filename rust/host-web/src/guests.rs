@@ -1349,6 +1349,90 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
                 self.start_background(&intro, &loop_name);
                 Ok(0)
             }
+            2 => Ok(self.host.clock_ms),
+            // UI cvar table 3-9 (cl_ui.c shapes): set,
+            // variable value as float bits, string buffer,
+            // set value, reset to default, create, info
+            // string buffer. Same runtime cvar table the
+            // register/update legs settle.
+            3 => {
+                let name = guest.string(trap.arg(1) as u32);
+                let value = guest.string(trap.arg(2) as u32);
+                self.cvars.set_safe(&name, Some(&value), &mut self.out)?;
+                Ok(0)
+            }
+            4 => {
+                let name = guest.string(trap.arg(1) as u32);
+                Ok(self.cvars.value(&name).to_bits() as i32)
+            }
+            5 => {
+                let name = guest.string(trap.arg(1) as u32);
+                let value = self.cvars.string(&name).to_vec();
+                guest.write_buffer(
+                    trap.arg(2) as u32,
+                    trap.arg(3),
+                    &value,
+                    runtime::server_host::BufferFill::Strncpyz,
+                );
+                Ok(0)
+            }
+            6 => {
+                let name = guest.string(trap.arg(1) as u32);
+                let value = f32::from_bits(trap.arg(2) as u32);
+                let text = alloc::format!("{value}");
+                self.cvars
+                    .set_safe(&name, Some(text.as_bytes()), &mut self.out)?;
+                Ok(0)
+            }
+            7 => {
+                let name = guest.string(trap.arg(1) as u32);
+                if let Some(cvar) = self.cvars.by_name(&name) {
+                    let reset = cvar.reset.clone();
+                    self.cvars.set(&name, Some(&reset), true, &mut self.out);
+                }
+                Ok(0)
+            }
+            8 => {
+                let name = guest.string(trap.arg(1) as u32);
+                let value = guest.string(trap.arg(2) as u32);
+                self.cvars
+                    .register(&name, &value, trap.arg(3) as u32, &mut self.out)?;
+                Ok(0)
+            }
+            9 => {
+                let info = self
+                    .cvars
+                    .info_string(trap.arg(1) as u32, false, &mut self.out);
+                guest.write_buffer(
+                    trap.arg(2) as u32,
+                    trap.arg(3),
+                    &info,
+                    runtime::server_host::BufferFill::Strncpyz,
+                );
+                Ok(0)
+            }
+            // Clipboard data: empty until the read leg
+            // settles through the host request queue.
+            42 => {
+                if trap.arg(2) > 0 {
+                    guest.set_byte(trap.arg(1) as u32, 0);
+                }
+                Ok(0)
+            }
+            // Configstring: empty until client state
+            // composition feeds the table.
+            44 => {
+                if trap.arg(3) > 0 {
+                    guest.set_byte(trap.arg(2) as u32, 0);
+                }
+                Ok(0)
+            }
+            // Real time: zeroed qtime until the host clock
+            // leg carries wall time.
+            64 => Ok(0),
+            // LAN cache load/save: no-op until the server
+            // cache storage leg settles in composition.
+            71 | 72 => Ok(0),
             50 | 51 => self.cvar_trap(trap, guest),
             52 => Ok(64 * 1024 * 1024),
             // Cinematics 75-79 normalize to 74-78.
@@ -1538,18 +1622,23 @@ impl CBackend for NoCBackend {
 struct WorldBotHost<'a> {
     world: &'a mut dyn BotWorld,
     files: &'a BTreeMap<String, Vec<u8>>,
+    packs: &'a CompositionHost,
     commands: Vec<(i32, String)>,
 }
 
 impl runtime::script::FileLoader for WorldBotHost<'_> {
     fn load(&mut self, filename: &str) -> Option<Vec<u8>> {
-        self.files.get(filename).cloned().or_else(|| {
-            let lower = filename.to_ascii_lowercase();
-            self.files
-                .iter()
-                .find(|(k, _)| k.to_ascii_lowercase() == lower)
-                .map(|(_, v)| v.clone())
-        })
+        self.files
+            .get(filename)
+            .cloned()
+            .or_else(|| {
+                let lower = filename.to_ascii_lowercase();
+                self.files
+                    .iter()
+                    .find(|(k, _)| k.to_ascii_lowercase() == lower)
+                    .map(|(_, v)| v.clone())
+            })
+            .or_else(|| self.packs.read_named(filename))
     }
 }
 
@@ -1631,6 +1720,10 @@ impl BotHost for WorldBotHost<'_> {
 pub struct CompositionEngine {
     pub clock_ms: i32,
     pub files: BTreeMap<String, Vec<u8>>,
+    /// Mounted packs for pack-only server reads: game
+    /// files that exist only inside a pk3 resolve here,
+    /// the same read_named shape the client host uses.
+    pub packs: alloc::boxed::Box<CompositionHost>,
     pub sent: Vec<(Address, Vec<u8>)>,
     pub transmitted: Vec<(usize, Vec<u8>)>,
     open: BTreeMap<u32, OpenFile>,
@@ -1645,6 +1738,7 @@ impl Default for CompositionEngine {
         Self {
             clock_ms: 0,
             files: BTreeMap::new(),
+            packs: alloc::boxed::Box::default(),
             sent: Vec::new(),
             transmitted: Vec::new(),
             open: BTreeMap::new(),
@@ -1712,13 +1806,18 @@ impl Engine for CompositionEngine {
     }
     fn fs_open_read(&mut self, name: &[u8]) -> Option<(FileHandle, usize)> {
         let name = String::from_utf8_lossy(name).into_owned();
-        let bytes = self.files.get(&name).cloned().or_else(|| {
-            let lower = name.to_ascii_lowercase();
-            self.files
-                .iter()
-                .find(|(k, _)| k.to_ascii_lowercase() == lower)
-                .map(|(_, v)| v.clone())
-        })?;
+        let bytes = self
+            .files
+            .get(&name)
+            .cloned()
+            .or_else(|| {
+                let lower = name.to_ascii_lowercase();
+                self.files
+                    .iter()
+                    .find(|(k, _)| k.to_ascii_lowercase() == lower)
+                    .map(|(_, v)| v.clone())
+            })
+            .or_else(|| self.packs.read_named(&name))?;
         let len = bytes.len();
         let handle = self.next_handle;
         self.next_handle += 1;
@@ -1830,6 +1929,7 @@ impl Engine for CompositionEngine {
         let mut host = WorldBotHost {
             world,
             files: &files,
+            packs: &self.packs,
             commands: Vec::new(),
         };
         // Guest bytes ride the world view; dispatch reads
@@ -1857,6 +1957,7 @@ impl Engine for CompositionEngine {
         let mut host = WorldBotHost {
             world,
             files: &files,
+            packs: &self.packs,
             commands: Vec::new(),
         };
         let answer = self.bots.setup(&mut host, &mut self.c_backend);
@@ -1873,6 +1974,7 @@ impl Engine for CompositionEngine {
         let mut host = WorldBotHost {
             world,
             files: &files,
+            packs: &self.packs,
             commands: Vec::new(),
         };
         let name = String::from_utf8_lossy(name).into_owned();

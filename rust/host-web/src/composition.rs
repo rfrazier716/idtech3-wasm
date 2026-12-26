@@ -52,16 +52,18 @@ use runtime::render::host::{Host as RenderHost, LogLevel};
 use runtime::render::renderer::{RenderConfig, Renderer};
 use runtime::server_host::{GameAnswer, GameCall, QvmGame};
 use runtime::shim::{AviHandle, AviLeg, AviSession};
-use runtime::vfs::{Candidate, Directory, MountId, Mounts, Pack, PackedFile, Progress, Query};
+use runtime::vfs::{
+    Candidate, Directory, Listing, MountId, Mounts, Pack, PackedFile, Progress, Query,
+};
 use runtime::{ClientHost, EngineWiring, Fault, ServerHost};
 
 use crate::CallbackTransport;
 use crate::guests::{CompositionEngine, GuestServices, NoInput};
 
 use crate::contract::{
-    AudioOutputConfig, CanvasSize, FrameInput, GlCapabilities, HostEvent, HostRequest,
-    StorageClass, StorageCompletion, StorageDurability, StorageKind, StorageRequest, StorageValue,
-    controller_key_events,
+    AudioOutputConfig, CanvasSize, FrameInput, GlCapabilities, GlContextAttributes,
+    GlPowerPreference, HostEvent, HostRequest, StorageClass, StorageCompletion, StorageDurability,
+    StorageKind, StorageRequest, StorageValue, controller_key_events,
 };
 use crate::engine_adapter::{settle_frame, wiring_requests};
 
@@ -79,6 +81,19 @@ pub enum BotlibSelection {
 /// the SDL device shape the product used.
 pub const DMA_RING_FRAMES: usize = 16384;
 pub const DMA_CHANNELS: u16 = 2;
+
+/// Baseoa pack set the flip page fetches through storage,
+/// mirroring web/ioquake3-config.json.
+pub const BASEOA_PAKS: [&str; 8] = [
+    "baseoa/pak0.pk3",
+    "baseoa/pak1-maps.pk3",
+    "baseoa/pak2-players.pk3",
+    "baseoa/pak4-textures.pk3",
+    "baseoa/pak5-TA.pk3",
+    "baseoa/pak6-misc.pk3",
+    "baseoa/pak6-patch085.pk3",
+    "baseoa/pak6-patch088.pk3",
+];
 
 /// Render host services settled against composition state:
 /// files from the storage cache, logs and writes as host
@@ -218,6 +233,22 @@ impl CompositionHost {
             })
             .map(String::from)
             .collect();
+        // Pack entries through the VFS listing collector:
+        // shader scripts and menu files live inside packs,
+        // not the loose cache.
+        let mut listing = Listing::of_directory(
+            directory.trim_end_matches('/').as_bytes(),
+            extension.as_bytes(),
+            true,
+            true,
+        );
+        while self.mounts.collect(&mut listing).is_some() {}
+        for name in listing.names() {
+            let name = String::from_utf8_lossy(name).into_owned();
+            if !name.contains('/') {
+                out.push(name);
+            }
+        }
         out.sort();
         out.dedup();
         out
@@ -404,21 +435,7 @@ impl RenderHost for CompositionHost {
         self.read_file(path).is_some()
     }
     fn list_files(&mut self, directory: &str, extension: &str) -> Vec<String> {
-        let prefix = if directory.ends_with('/') {
-            String::from(directory)
-        } else {
-            alloc::format!("{directory}/")
-        };
-        let ext = extension.to_ascii_lowercase();
-        let mut out: Vec<String> = self
-            .files
-            .keys()
-            .filter_map(|k| k.strip_prefix(&prefix))
-            .filter(|rest| !rest.contains('/') && rest.to_ascii_lowercase().ends_with(&ext))
-            .map(String::from)
-            .collect();
-        out.sort();
-        out
+        self.list_named(directory, extension)
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) {
         self.files.insert(String::from(path), bytes.to_vec());
@@ -566,11 +583,11 @@ pub struct EngineComposition<G: Gpu> {
     /// dispatch, console, cinematics, script set, and
     /// the retained services that own renderer, host
     /// files and packs, and mixer.
-    pub client_host: ClientHost<CallbackTransport, QvmCgame, GuestServices<G>, NoInput>,
+    pub client_host: Box<ClientHost<CallbackTransport, QvmCgame, GuestServices<G>, NoInput>>,
     /// Server guest host: game QVM trap dispatch and bot
     /// dispatch over the composition engine services.
-    pub server_host: ServerHost<CompositionEngine, QvmGame>,
-    pub voip_capture: Option<VoipCapture>,
+    pub server_host: Box<ServerHost<CompositionEngine, QvmGame>>,
+    pub voip_capture: Option<Box<VoipCapture>>,
     pub voip_settings: VoipSettings,
     pub voip_packets: Vec<VoipPacket>,
     pub capture_enabled: bool,
@@ -585,6 +602,15 @@ pub struct EngineComposition<G: Gpu> {
     pub storage_next_id: u64,
     pub pending_storage: BTreeMap<u64, StorageRequest>,
     pub last_storage: Vec<StorageCompletion>,
+    /// Flip-page menu leg state: packs requested through
+    /// storage fetch, UI guest loaded and main menu active,
+    /// or load failed loudly once.
+    pub packs_requested: bool,
+    pub ui_menu_active: bool,
+    pub ui_menu_failed: bool,
+    renderer_stale: bool,
+    ui_snapshot: Option<Box<CompositionHost>>,
+    ui_snapshot_stamp: (usize, usize, usize),
     pub view_origin: [f32; 3],
     pub view_angles: [f32; 3],
     make_gpu: fn() -> G,
@@ -621,15 +647,18 @@ impl<G: Gpu> EngineComposition<G> {
             dma_ring: alloc::vec![0u8; output.ring_bytes()],
             dma_pos_samples: 0,
             audio_open: None,
-            client_host: ClientHost::new(
+            client_host: Box::new(ClientHost::new(
                 runtime::ClientCore::new(ClientSettings::default()),
                 transport,
                 QvmCgame::empty(),
                 services,
                 NoInput,
-            ),
-            server_host: ServerHost::new(CompositionEngine::default(), QvmGame::empty()),
-            voip_capture: VoipCapture::new().ok(),
+            )),
+            server_host: Box::new(ServerHost::new(
+                CompositionEngine::default(),
+                QvmGame::empty(),
+            )),
+            voip_capture: VoipCapture::new().ok().map(Box::new),
             voip_settings: VoipSettings::default(),
             voip_packets: Vec::new(),
             capture_enabled: false,
@@ -644,10 +673,62 @@ impl<G: Gpu> EngineComposition<G> {
             storage_next_id: 0,
             pending_storage: BTreeMap::new(),
             last_storage: Vec::new(),
+            packs_requested: false,
+            ui_menu_active: false,
+            ui_menu_failed: false,
+            renderer_stale: false,
+            ui_snapshot: None,
+            ui_snapshot_stamp: (0, 0, 0),
             view_origin: [0.0; 3],
             view_angles: [0.0; 3],
             make_gpu,
         }
+    }
+
+    /// Guest glconfig_t bytes from canvas and capability
+    /// facts. Layout mirrors tr_types.h: three 1024-byte
+    /// strings, an 8192-byte extensions string, then the
+    /// int block with vidWidth/vidHeight at 11304/11308
+    /// and windowAspect at 11312. Without this the UI
+    /// guest draws its menu at 0x0.
+    fn sync_glconfig(&mut self) {
+        let (w, h) = self
+            .canvas
+            .map(|c| (c.width as i32, c.height as i32))
+            .unwrap_or((640, 480));
+        let mut buf = alloc::vec![0u8; 11332];
+        let put = |buf: &mut [u8], at: usize, v: i32| {
+            buf[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        };
+        let caps = self.gl_capabilities.clone();
+        put(
+            &mut buf,
+            11264,
+            caps.as_ref()
+                .map(|c| c.max_texture_size as i32)
+                .unwrap_or(8192),
+        );
+        put(
+            &mut buf,
+            11268,
+            caps.as_ref()
+                .map(|c| c.max_texture_units as i32)
+                .unwrap_or(8),
+        );
+        put(&mut buf, 11272, 32);
+        put(&mut buf, 11276, 24);
+        put(&mut buf, 11280, 8);
+        put(&mut buf, 11304, w);
+        put(&mut buf, 11308, h);
+        let aspect = if h > 0 {
+            w as f32 / h as f32
+        } else {
+            4.0 / 3.0
+        };
+        buf[11312..11316].copy_from_slice(&aspect.to_le_bytes());
+        self.client_host.core.glconfig = buf;
+        self.client_host.screen_facts.vid_width = w;
+        self.client_host.screen_facts.vid_height = h;
     }
 
     fn storage_request(&mut self, mut request: StorageRequest) -> HostRequest {
@@ -683,10 +764,35 @@ impl<G: Gpu> EngineComposition<G> {
                             // parsed, mounted in search
                             // order, bytes cache-resident
                             // for PackedFile supply.
-                            self.client_host
+                            let mounted = self
+                                .client_host
                                 .services
                                 .host
                                 .mount_pack_bytes(&request.path, bytes);
+                            if mounted.is_some() {
+                                // Shader scripts load at
+                                // renderer open; a pack
+                                // landing after open makes
+                                // the renderer stale until
+                                // the menu leg reopens it.
+                                self.renderer_stale = true;
+                            }
+                            self.client_host
+                                .services
+                                .host
+                                .requests
+                                .push(HostRequest::Log {
+                                    text: alloc::format!(
+                                        "raw page: pack {} {} ({} bytes)",
+                                        request.path,
+                                        if mounted.is_some() {
+                                            "mounted"
+                                        } else {
+                                            "not a pack"
+                                        },
+                                        bytes.len()
+                                    ),
+                                });
                         }
                     }
                     StorageValue::Written { .. } => {
@@ -707,6 +813,17 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                     StorageValue::Names(_) | StorageValue::Quota { .. } | StorageValue::Done => {}
                 }
+            } else if let Err(error) = &completion.result {
+                self.client_host
+                    .services
+                    .host
+                    .requests
+                    .push(HostRequest::Log {
+                        text: alloc::format!(
+                            "raw page: storage {} failed: {error:?}",
+                            request.path
+                        ),
+                    });
             }
         }
     }
@@ -747,13 +864,117 @@ impl<G: Gpu> EngineComposition<G> {
         }
     }
 
+    /// Flip-page legs before host events settle: pack
+    /// fetch requests, renderer reopen after pack mount,
+    /// UI guest load and main menu activation. Split from
+    /// step so the debug frame stays small; the opus
+    /// encode leg below is stack-hungry unoptimized.
+    fn settle_flip_page(&mut self, requests: &mut Vec<HostRequest>) {
+        // Flip-page pack leg: first step requests the
+        // baseoa pack set through storage fetch (OPFS
+        // cache-first, same-origin URL on miss). Paths
+        // mirror web/ioquake3-config.json; the raw page is
+        // served beside the packs, so fetch resolves.
+        if !self.packs_requested {
+            self.packs_requested = true;
+            // Device legs: GL context and audio output are
+            // requests; grants land as host events and
+            // settle into renderer and mixer above. Audio
+            // may stay suspended until a user gesture; the
+            // grant still reports its shape.
+            requests.push(HostRequest::CreateGlContext {
+                attributes: GlContextAttributes {
+                    alpha: false,
+                    depth_bits: 24,
+                    stencil_bits: 8,
+                    antialias: false,
+                    preserve_drawing_buffer: false,
+                    power_preference: GlPowerPreference::Default,
+                },
+            });
+            requests.push(HostRequest::OpenAudioOutput {
+                config: AudioOutputConfig {
+                    sample_rate: 48_000,
+                    channels: DMA_CHANNELS as u8,
+                },
+            });
+            for pak in BASEOA_PAKS {
+                let request = self.storage_request(StorageRequest {
+                    id: 0,
+                    kind: StorageKind::Fetch,
+                    class: StorageClass::PackCache,
+                    durability: StorageDurability::BestEffort,
+                    path: String::from(pak),
+                    bytes: Vec::new(),
+                });
+                requests.push(request);
+            }
+        }
+        if self.renderer_stale
+            && !self.ui_menu_active
+            && self.client_host.services.renderer.is_some()
+        {
+            self.renderer_stale = false;
+            if let Some(mut renderer) = self.client_host.services.renderer.take() {
+                renderer.shutdown();
+            }
+            match Renderer::open(
+                (self.make_gpu)(),
+                self.render_config.clone(),
+                &mut self.client_host.services.host,
+            ) {
+                Ok(renderer) => self.client_host.services.renderer = Some(Box::new(renderer)),
+                Err(fault) => requests.push(HostRequest::Log {
+                    text: alloc::format!("renderer reopen failed: {}", fault.message),
+                }),
+            }
+        }
+        // Menu leg: once vm/ui.qvm is readable from cache
+        // or a mounted pack and a renderer exists, load
+        // the UI guest, init it, and set the main menu,
+        // the CL_InitUI sequence. Failure logs once and
+        // does not retry every frame.
+        if !self.ui_menu_active
+            && !self.ui_menu_failed
+            && self.client_host.services.renderer.is_some()
+            && self
+                .client_host
+                .services
+                .host
+                .read_named("vm/ui.qvm")
+                .is_some()
+        {
+            let loaded = self.load_ui().and_then(|()| {
+                self.call_ui(UiCall::Init {
+                    in_game_load: false,
+                })?;
+                // UIMENU_MAIN is 1 in ui_public.h.
+                self.call_ui(UiCall::SetActiveMenu { menu: 1 })
+            });
+            match loaded {
+                Ok(_) => {
+                    self.ui_menu_active = true;
+                    requests.push(HostRequest::Log {
+                        text: String::from("raw page: UI guest loaded, main menu active"),
+                    });
+                }
+                Err(fault) => {
+                    self.ui_menu_failed = true;
+                    requests.push(HostRequest::Log {
+                        text: alloc::format!("raw page: UI load failed: {fault:?}"),
+                    });
+                }
+            }
+        }
+    }
+
     /// One composed step. Returns host requests in settle
     /// order and the settled leg count.
     pub fn step(&mut self, frame: &FrameInput) -> (usize, Vec<HostRequest>) {
         let mut requests = Vec::new();
         self.client_host.services.host.clock_ms = frame.now_ms as i32;
         self.settle_storage(frame);
-
+        self.settle_flip_page(&mut requests);
         // Host events settle against owning subsystems
         // before the engine step legs run, mirroring the
         // drain order: context, canvas, audio device,
@@ -771,6 +992,7 @@ impl<G: Gpu> EngineComposition<G> {
                     if let Some(renderer) = services.renderer.as_mut() {
                         renderer.sync_runtime_config(config, &mut services.host);
                     }
+                    self.sync_glconfig();
                 }
                 HostEvent::GlContextCreated {
                     capabilities,
@@ -781,6 +1003,7 @@ impl<G: Gpu> EngineComposition<G> {
                     self.gl_lost = false;
                     self.render_config.vid_width = canvas.width as i32;
                     self.render_config.vid_height = canvas.height as i32;
+                    self.sync_glconfig();
                     if self.client_host.services.renderer.is_none() {
                         match Renderer::open(
                             (self.make_gpu)(),
@@ -856,6 +1079,12 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 HostEvent::Key(key) => {
+                    if self.ui_menu_active {
+                        let _ = self.call_ui(UiCall::KeyEvent {
+                            key: i32::from(key.key),
+                            down: key.down,
+                        });
+                    }
                     let effects =
                         self.client_host
                             .core
@@ -863,6 +1092,9 @@ impl<G: Gpu> EngineComposition<G> {
                     self.settle_effects(effects, &mut requests);
                 }
                 HostEvent::MouseMotion { dx, dy, .. } => {
+                    if self.ui_menu_active {
+                        let _ = self.call_ui(UiCall::MouseEvent { dx: *dx, dy: *dy });
+                    }
                     self.client_host.core.mouse_event(*dx, *dy);
                 }
                 HostEvent::MouseButton {
@@ -1023,9 +1255,20 @@ impl<G: Gpu> EngineComposition<G> {
         // present. Scene submission (cgame traps) is the
         // guest-host remainder named in the module doc.
         if !self.gl_lost && self.client_host.services.renderer.is_some() {
-            let services = &mut self.client_host.services;
-            let renderer = services.renderer.as_mut().expect("checked");
-            renderer.begin_frame(&mut services.host);
+            {
+                let services = &mut self.client_host.services;
+                let renderer = services.renderer.as_mut().expect("checked");
+                renderer.begin_frame(&mut services.host);
+            }
+            // Menu draw leg: UI_REFRESH between begin and
+            // end frame, where CL_DrawScreen settles it in
+            // the product. Trap settlement draws through
+            // the composed renderer.
+            if self.ui_menu_active {
+                let _ = self.call_ui(UiCall::Refresh {
+                    time_ms: frame.now_ms as i32,
+                });
+            }
             let gamma = runtime::render::gamma_postprocess(
                 self.render_config.gamma,
                 self.render_config.intensity,
@@ -1035,7 +1278,10 @@ impl<G: Gpu> EngineComposition<G> {
                 intensity: gamma.intensity,
                 enabled: gamma.enabled,
             });
-            renderer.end_frame(&mut services.host);
+            let services = &mut self.client_host.services;
+            if let Some(renderer) = services.renderer.as_mut() {
+                renderer.end_frame(&mut services.host);
+            }
         }
 
         // Mumble offer settlement.
@@ -1081,12 +1327,19 @@ impl<G: Gpu> EngineComposition<G> {
     /// host cache and packs, so game and bot file legs
     /// read the same bytes cgame and UI traps read.
     pub fn sync_server_files(&mut self) {
-        let mut files = self.client_host.services.host.files.clone();
-        // Pack contents by game path for the game host.
-        let names: Vec<String> = files.keys().cloned().collect();
-        let _ = names;
-        self.server_host.engine_mut().files = core::mem::take(&mut files);
-        self.server_host.engine_mut().clock_ms = self.client_host.services.host.clock_ms;
+        let files = self.client_host.services.host.files.clone();
+        // Pack-only server reads: rebuild the server pack
+        // mounts from the pk3 cache entries, the UI
+        // snapshot shape, so game reads of files that
+        // exist only inside a pack resolve.
+        let mut packs = CompositionHost::default();
+        for (name, bytes) in files.iter().filter(|(n, _)| n.ends_with(".pk3")) {
+            packs.mount_pack_bytes(name, bytes);
+        }
+        let engine = self.server_host.engine_mut();
+        engine.files = files;
+        *engine.packs = packs;
+        engine.clock_ms = self.client_host.services.host.clock_ms;
     }
 
     fn frame_args(&self) -> FrameArgs {
@@ -1133,31 +1386,42 @@ impl<G: Gpu> EngineComposition<G> {
             }
         }
         // Loader borrows host files; call_ui needs the
-        // client host mutably, so snapshot the cache.
-        let snapshot = CompositionHost {
-            files: self.client_host.services.host.files.clone(),
-            mounts: Mounts::default(),
-            pack_bytes: self.client_host.services.host.pack_bytes.clone(),
-            ..CompositionHost::default()
-        };
-        // Re-mount packs into the snapshot by bytes.
-        let mut snapshot = snapshot;
-        let packs: Vec<(String, Vec<u8>)> = self
-            .client_host
-            .services
-            .host
-            .files
-            .iter()
-            .filter(|(name, _)| name.ends_with(".pk3"))
-            .map(|(name, bytes)| (name.clone(), bytes.clone()))
-            .collect();
-        for (name, bytes) in &packs {
-            snapshot.mount_pack_bytes(name, bytes);
+        // client host mutably, so the loader reads a
+        // snapshot. The snapshot is cached and rebuilt
+        // only when the file cache shape changes, because
+        // UI_REFRESH settles every frame and cloning pack
+        // bytes per frame would dwarf the frame.
+        let host = &self.client_host.services.host;
+        let stamp = (
+            host.files.len(),
+            host.pack_bytes.len(),
+            host.files.values().map(Vec::len).sum::<usize>(),
+        );
+        if self.ui_snapshot.is_none() || self.ui_snapshot_stamp != stamp {
+            let mut snapshot = CompositionHost {
+                files: host.files.clone(),
+                mounts: Mounts::default(),
+                pack_bytes: host.pack_bytes.clone(),
+                ..CompositionHost::default()
+            };
+            let packs: Vec<(String, Vec<u8>)> = host
+                .files
+                .iter()
+                .filter(|(name, _)| name.ends_with(".pk3"))
+                .map(|(name, bytes)| (name.clone(), bytes.clone()))
+                .collect();
+            for (name, bytes) in &packs {
+                snapshot.mount_pack_bytes(name, bytes);
+            }
+            self.ui_snapshot = Some(Box::new(snapshot));
+            self.ui_snapshot_stamp = stamp;
         }
+        let snapshot = self.ui_snapshot.take().expect("snapshot built");
         let frame = self.frame_args();
         let mut loader = Loader(&snapshot);
-        let (value, _effects, _requests, cin_requests, _draws) =
-            self.client_host.call_ui(call, &mut loader, frame)?;
+        let outcome = self.client_host.call_ui(call, &mut loader, frame);
+        self.ui_snapshot = Some(snapshot);
+        let (value, _effects, _requests, cin_requests, _draws) = outcome?;
         self.client_host
             .services
             .host
@@ -1373,7 +1637,7 @@ mod tests {
 
     #[test]
     fn composition_settles_subsystems_live() {
-        let mut engine = EngineComposition::new(StubGpu::default);
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
         let frame = FrameInput {
             now_ms: 0,
             events: alloc::vec![
@@ -1481,7 +1745,7 @@ mod tests {
 
     #[test]
     fn storage_completion_lands_in_cache_and_mounts_pack() {
-        let mut engine = EngineComposition::new(StubGpu::default);
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
         let request = engine.storage_request(StorageRequest {
             id: 0,
             kind: StorageKind::Fetch,
@@ -1522,12 +1786,27 @@ mod tests {
                 .as_deref(),
             Some(&b"guest-bytes"[..])
         );
-        assert!(engine.pending_storage.is_empty());
+        // The completed fetch settled; the flip-page pack
+        // leg's own fetches are the pending remainder.
+        assert_eq!(engine.pending_storage.len(), BASEOA_PAKS.len());
+        assert!(engine.packs_requested);
+        assert!(!engine.ui_menu_active);
+    }
+
+    #[test]
+    fn pack_listing_finds_shader_scripts() {
+        let mut host = CompositionHost::default();
+        let pack = stored_pack("scripts/test.shader", b"white { }");
+        assert!(host.mount_pack_bytes("baseoa/pak0.pk3", &pack).is_some());
+        assert_eq!(
+            host.list_named("scripts", ".shader"),
+            alloc::vec![String::from("test.shader")]
+        );
     }
 
     #[test]
     fn jpeg_encode_and_voip_capture_settle() {
-        let mut engine = EngineComposition::new(StubGpu::default);
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
         let rgb = alloc::vec![128u8; 8 * 8 * 3];
         let encoded = {
             use runtime::render::host::Host as _;
@@ -1583,7 +1862,7 @@ mod tests {
                 &self.0
             }
         }
-        let mut engine = EngineComposition::new(StubGpu::default);
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
         // Open the renderer through a GL grant.
         let frame = FrameInput {
             now_ms: 0,
@@ -1707,7 +1986,7 @@ mod tests {
                 &self.0
             }
         }
-        let mut engine = EngineComposition::new(StubGpu::default);
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
         let services = &mut engine.client_host.services;
         services
             .host
@@ -1792,7 +2071,7 @@ mod tests {
 
     #[test]
     fn c_botlib_selection_faults_instead_of_substituting() {
-        let mut engine = EngineComposition::new(StubGpu::default);
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
         engine.botlib = BotlibSelection::C;
         let (_legs, requests) = engine.step(&FrameInput::default());
         assert!(
