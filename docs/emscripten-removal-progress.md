@@ -3754,3 +3754,63 @@ Flip state: not flipped, no deletions. Flip gate now
 is the raw-page lighting delta against goldens, then
 seeded frame-locked screenshots, server datagram
 exchange, and the C botlib decision.
+
+## Raw lighting root cause (2026-12-26)
+
+The systematic darkness was host math, not lightmaps,
+blend, framebuffer, or config sync. The composition
+host approximated `pow` by treating a fractional
+exponent as a square root, so `powf(c, 2.2)` computed
+`c^2.5` and `powf(c, 1.0 / 2.2)` computed `sqrt(c)`.
+Texture mip generation (`shrink::Halver`) raises pixels
+through the 2.2 curve and back at every level, so each
+mip level darkened again; detail stages sampled deep
+mips and multiplied the error in. Generated scenes with
+bright textures stayed near golden, real maps with mid
+tones went dark by up to about 3x, which is the shape
+the scene ratios showed. Gamma, intensity, overbright,
+and vertex-light variants could not close it because
+the error was in uploaded texture bytes.
+
+Fix: accurate series math (`sin_f64`, `cos_f64`,
+`tan_f64`, `acos_f64`, `sqrt_f64`, `pow_f64`,
+`powf_f32`, `log2_f64`) lives once in
+`rust/render/src/host.rs` beside the `Host` contract,
+with accuracy named as part of that contract. The
+composition host and the test host both delegate to it;
+the product host still answers with C libm through the
+binder. `Device::open` also resets the active texture
+unit to the shadow default, closing a reopen hole in
+the same GL context. Negative tests pin the faithful
+values: `pow_f64(0.5, 2.2)` and `pow_f64(0.25, 1.0 /
+2.2)` against libm, the halver roundtrip as identity
+within a byte over all 256 bytes in both the render
+crate and at the composition seat, and device open
+driving a preset nonzero active unit back to zero. No
+golden refreshed, no tolerance loosened.
+
+Evidence: `harness/raw-scenes.py` now matches 38 of 56
+golden pictures, up from 1 of 56, with all 56 drawn.
+Per-scene mean brightness ratio product/raw is 0.994 to
+1.010 across all 56 scenes (median 1.000), so the
+systematic lighting delta is closed; aggressor-hall
+raw mean is 59.4/40.0/32.0 against golden
+59.3/39.8/31.9 and matches. The 18 remaining
+mismatches are small (mean delta 0.18 to 5.91, against
+38.90 for hall before) and cluster in time, noise, and
+sky scenes plus two aggressor views; they are the next
+named remainder, not lighting. Side by side:
+`docs/images/raw-lighting-delta-sbs.jpg` (before),
+`docs/images/raw-lighting-fixed-sbs.jpg` (after), and
+`docs/images/raw-scenes-contact.jpg` (all 56, product
+over raw). Product renderer scenes still 56 of 56
+single run. Render, host-web (49 tests), and runtime
+tests pass, clippy clean, guardrails source ok 327
+seams 113 retired, sanity quick clean. Raw module
+3,129,087 bytes, product wasm 3,280,732, JS 228,166,
+all report-only.
+
+Flip state: not flipped, no deletions. Flip gate now
+is the 18 remaining raw scene mismatches, then seeded
+frame-locked screenshots, server datagram exchange,
+and the C botlib decision.

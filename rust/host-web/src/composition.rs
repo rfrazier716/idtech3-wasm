@@ -406,19 +406,6 @@ impl CompositionHost {
     }
 }
 
-fn sin_cos(x: f64) -> (f64, f64) {
-    let mut r = x % (2.0 * core::f64::consts::PI);
-    if r > core::f64::consts::PI {
-        r -= 2.0 * core::f64::consts::PI;
-    } else if r < -core::f64::consts::PI {
-        r += 2.0 * core::f64::consts::PI;
-    }
-    let r2 = r * r;
-    let sin = r * (1.0 - r2 / 6.0 * (1.0 - r2 / 20.0 * (1.0 - r2 / 42.0 * (1.0 - r2 / 72.0))));
-    let cos = 1.0 - r2 / 2.0 * (1.0 - r2 / 12.0 * (1.0 - r2 / 30.0 * (1.0 - r2 / 56.0)));
-    (sin, cos)
-}
-
 impl RenderHost for CompositionHost {
     fn log(&mut self, _level: LogLevel, message: &str) {
         self.requests.push(HostRequest::Log {
@@ -504,69 +491,28 @@ impl RenderHost for CompositionHost {
         0x7fff
     }
     fn sin(&self, x: f64) -> f64 {
-        sin_cos(x).0
+        runtime::render::host::sin_f64(x)
     }
     fn cos(&self, x: f64) -> f64 {
-        sin_cos(x).1
+        runtime::render::host::cos_f64(x)
     }
     fn tan(&self, x: f64) -> f64 {
-        let (s, c) = sin_cos(x);
-        s / c
+        runtime::render::host::tan_f64(x)
     }
     fn acos(&self, x: f64) -> f64 {
-        // atan2 identity over the series above.
-        let y = (1.0 - x * x).max(0.0);
-        let mut g = y;
-        for _ in 0..8 {
-            g = 0.5 * (g + y / g.max(1e-12));
-        }
-        let t = g / x.max(1e-12);
-        let mut a = t / (1.0 + 0.28125 * t * t);
-        if x < 0.0 {
-            a = core::f64::consts::PI - a;
-        }
-        a
+        runtime::render::host::acos_f64(x)
     }
     fn sqrt(&self, x: f64) -> f64 {
-        let mut g = x.max(1e-12);
-        for _ in 0..12 {
-            g = 0.5 * (g + x / g);
-        }
-        g
+        runtime::render::host::sqrt_f64(x)
     }
     fn pow(&self, base: f64, exp: f64) -> f64 {
-        // Integer and half exponents cover gamma tables;
-        // general pow is a host import candidate at flip.
-        let mut result = 1.0;
-        let mut n = exp as i32;
-        let mut b = base;
-        while n > 0 {
-            if n & 1 == 1 {
-                result *= b;
-            }
-            b *= b;
-            n >>= 1;
-        }
-        if (exp - exp as i32 as f64).abs() > f64::EPSILON {
-            result *= self.sqrt(base);
-        }
-        result
+        runtime::render::host::pow_f64(base, exp)
     }
     fn powf(&self, base: f32, exp: f32) -> f32 {
-        self.pow(base as f64, exp as f64) as f32
+        runtime::render::host::powf_f32(base, exp)
     }
     fn log2(&self, x: f64) -> f64 {
-        let mut n = 0.0;
-        let mut v = x;
-        while v >= 2.0 {
-            v /= 2.0;
-            n += 1.0;
-        }
-        while v < 1.0 && v > 0.0 {
-            v *= 2.0;
-            n -= 1.0;
-        }
-        n + (v - 1.0) / (v + 1.0) * 2.885_390_081_777_927
+        runtime::render::host::log2_f64(x)
     }
 }
 
@@ -2671,5 +2617,24 @@ mod tests {
             }
         }
         panic!("wait never released the queued command");
+    }
+
+    #[test]
+    fn host_powf_roundtrips_the_mip_halver_curve() {
+        // Regression: the composition host approximated pow by
+        // treating a fractional exponent as a square root, so
+        // powf(c, 2.2) then powf(.., 1.0 / 2.2) darkened c at
+        // every mip level and raw scenes rendered systematically
+        // darker than the product. The host math contract is
+        // libm accuracy; this pins it at the composition seat.
+        let host = CompositionHost::default();
+        for byte in 0..=255u32 {
+            let c = byte as f32 / 255.0;
+            let back = host.powf(host.powf(c, 2.2), 1.0 / 2.2) * 255.0;
+            assert!(
+                (back - byte as f32).abs() < 1.0,
+                "byte {byte} roundtrips to {back}"
+            );
+        }
     }
 }

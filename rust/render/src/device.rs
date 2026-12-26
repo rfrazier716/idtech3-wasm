@@ -513,6 +513,7 @@ impl<G: Gpu> Device<G> {
         gpu.set_polygon_offset_fill(false);
         gpu.polygon_offset(offset_factor, offset_units);
         gpu.use_program(ProgramHandle(0));
+        gpu.active_texture(0);
 
         let id = identity_mat4();
         Self {
@@ -1097,5 +1098,19 @@ mod bind_shadow_tests {
         // stream and must not inherit stale binding state.
         assert_eq!(d.gpu.counters.vao_binds, 2);
         assert_eq!(d.bind_shadow, BindShadow::default());
+    }
+
+    #[test]
+    fn open_resets_active_texture_unit_to_shadow_default() {
+        // Renderer reopen in a live GL context: the previous
+        // renderer may leave a nonzero unit active while the new
+        // shadow starts at unit 0. Open must drive the real
+        // state to the shadow default, or the first unit-0 bind
+        // lands on the wrong unit.
+        let mut gpu = MockGpu::default();
+        gpu.active_unit = 1;
+        let d = Device::open(gpu, 0.0, 0.0);
+        assert_eq!(d.gpu.active_unit, 0);
+        assert_eq!(d.active_unit, 0);
     }
 }
