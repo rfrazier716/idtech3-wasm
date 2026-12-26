@@ -11,45 +11,81 @@ q3lcc. Both run in the engine over OpenArena assets via
 cost, module size, and state parity compare guest code quality and
 nothing else.
 
-Status: S0. Spec, map skeleton, and ceiling spikes are done
-(`spec.md`, `S0-REPORT.md`). No guest logic exists yet. S1 adds
-both guest scaffolds, the rail rider, the movers zone, and the
-parity harness; S2 grenades and rockets; S3 the stress room and
-effects flood; S4 measurement and report.
+Status: S1a scaffold. Both guest scaffolds exist with the full
+dispatch surface, spec-order entity allocation, cvar registration,
+the rail rider, zone gating, xorshift32 RNG, and checkpoint
+checksums; the four-variant pk3 matrix builds; the parity harness
+runs in-engine against the full OpenArena assets. Zone think
+logic is stubbed (movers S1b, grenades/rockets S2, turrets and the
+stress room S3, measurement S4). S4 evidence includes a
+side-by-side wall-clock recording of the C and Rust rail runs,
+start-synced and labeled with an elapsed-time overlay, running
+until both finish so playtime divergence is visible; it is perf
+evidence attached to the campaign PR, not a parity gate and not
+committed. Evidence: `S1-REPORT.md`;
+ceilings and map spikes: `S0-REPORT.md`. The contract is
+`spec.md`; if the implementations disagree, the spec is fixed
+first.
 
 ## Layout
 
 - `spec.md` — the mechanical contract both implementations are
-  written against. If the implementations disagree, the spec is
-  fixed first.
+  written against.
 - `spec.json` — shared constants, single source.
 - `tools/gen_spec.py` — emits `generated/spec_constants.h` and
   `generated/spec_constants.rs` from `spec.json`; `--check` fails
   on drift, `--self-test` is the negative test.
 - `generated/` — committed generated constants. Do not edit.
-- `map/make-map.py` — authors the map by driving caulk
-  (`~/workspace/caulk`, `CAULK_MCP` env override) over MCP; writes
-  `map/stressrail.map` and `map/stressrail.caulk.json`, both
-  committed. Re-run to regenerate.
-- `entities.json` — entity manifest for `info_stress_zone`,
-  following the `guest/template/entities.json` schema.
-- `S0-REPORT.md` — ceiling spike evidence: caulk and map2bsp at
-  scale, snapshot-cap behavior, asset verification, guest memory
-  and q3asm ceilings.
+- `map/make-map.py` — authors the map by driving caulk over MCP;
+  writes `map/stressrail.map` and `map/stressrail.caulk.json`,
+  both committed. Map changes go through this script.
+- `entities.json` — entity manifest for `info_stress_zone`.
+- `code/game/stress_game.c`, `code/cgame/stress_cgame.c` — C
+  guests against the generated trap headers plus
+  `generated/spec_constants.h`, compiled by q3lcc/q3asm.
+- `code/build-qvms.sh` — builds the C QVMs (host tools cached
+  under `build/tools/`).
+- `../../guest/stress-game`, `../../guest/stress-cgame` — Rust
+  guests on `qvm-runtime`, including the generated spec constants
+  by path.
+- `build.sh` — map + C guests to `build/stressrail/pak0.pk3`;
+  stages into `dist/stressrail/` when `dist/baseoa` exists.
+- `build-rust.py` — all four variant pk3s (`c-c`, `c-rust`,
+  `rust-c`, `rust-rust`) under `build-rust/<variant>/pak0.pk3`;
+  `--stage-dist` stages rust-rust into `dist/stressrail/`.
+- `verify.py` — parity harness: headless engine, `fixedtime 50`,
+  `harness_seed 1337`, full OpenArena assets, checkpoint checksum
+  and screenshot comparison across variants plus a repeat run.
+  `--self-test` is the negative test (corrupted checksum must be
+  rejected) and needs no engine.
 
-## Build the map (S0)
+## Build and verify
 
-From this directory:
+From the repository root, the commands actually run for S1a:
 
 ```sh
-python3 tools/gen_spec.py --check
-python3 tools/gen_spec.py --self-test
-python3 map/make-map.py
-mkdir -p build
-python3 ../push-cube/tools/map2bsp.py map/stressrail.map build/stressrail.bsp
-python3 ../push-cube/tools/map2bsp.py --check build/stressrail.bsp
+python3 examples/stress-rail/tools/gen_spec.py --check
+python3 examples/stress-rail/tools/gen_spec.py --self-test
+cd examples/stress-rail && ./build.sh
+cd examples/stress-rail && python3 build-rust.py
+python3 examples/stress-rail/verify.py --self-test
 ```
 
-The BSP lands in `build/` (gitignored) and is never committed.
-There is no pk3 or runnable game yet; that arrives with the S1
-guest scaffolds.
+In-engine parity needs an engine dist with the full fetched
+OpenArena assets (never the minimal harness pack; spec asset
+names are mostly absent there) whose `ioquake3-config.json` lists
+`stressrail/pak0.pk3`, plus the harness venv python:
+
+```sh
+.venv/bin/python examples/stress-rail/verify.py \
+  --dist dist --variants c-c,c-rust,rust-c,rust-rust
+```
+
+The game is single-client by design: run it with
+`sv_maxclients 1` and `sv_fps 20`, `fs_game=stressrail`, then
+`map stressrail`. The rail ride takes 380 ticks (19 seconds at
+20 fps); checkpoint lines print to the console at ticks 70, 150,
+230, 310, and 380.
+
+Build outputs land in `build/` and `build-rust/` (gitignored).
+No pk3, BSP, or asset is ever committed.

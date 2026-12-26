@@ -1,0 +1,29 @@
+[package]
+name = "stress-cgame"
+version = "0.0.0"
+edition = "2021"
+description = "Stress-rail cgame module in Rust, compiled to QVM (S1a scaffold)"
+license = "GPL-2.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+qvm-runtime = { path = "../qvm-runtime" }
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+debug-assertions = false
+overflow-checks = false
+lto = true
+codegen-units = 1
+strip = true
+
+# Guest crates import trap symbols the engine provides at load time;
+# the link must leave them undefined (same note as pushcube-cgame).
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--allow-undefined"]

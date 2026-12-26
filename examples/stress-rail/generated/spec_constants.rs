@@ -37,6 +37,7 @@ pub const STRESS_EV_EXPLOSION: i32 = 1; // event number offset from ET_EVENTS in
 pub const STRESS_EV_BOUNCE: i32 = 2;
 pub const STRESS_EV_TRACER: i32 = 3;
 pub const STRESS_EV_LAUNCH: i32 = 4;
+pub const STRESS_ALL_ZONES_THINK_DEFAULT: i32 = 0; // cvar stress_all_zones_think; 1 = inactive zones think unlinked
 
 pub const STRESS_CHECKPOINT_TICKS: [i32; 5] = [70, 150, 230, 310, 380];
 pub const STRESS_ZONE_CENTERS_X: [i32; 5] = [0, 1024, 2048, 3072, 4096];

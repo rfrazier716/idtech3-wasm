@@ -177,6 +177,16 @@ path = "guest/pushcube-ui"
 deps = ["guest-runtime"]
 unsafe = true
 
+[crate.guest-stress-game]
+path = "guest/stress-game"
+deps = ["guest-runtime"]
+unsafe = true
+
+[crate.guest-stress-cgame]
+path = "guest/stress-cgame"
+deps = ["guest-runtime"]
+unsafe = true
+
 [crate.guest-template]
 path = "guest/template"
 deps = ["guest-runtime"]

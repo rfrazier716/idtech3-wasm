@@ -1,0 +1,593 @@
+//! Stress-rail cgame module in Rust (S1a scaffold).
+//!
+//! The Rust twin of `examples/stress-rail/code/cgame/stress_cgame.c`
+//! against the same spec. S1a: media registration in spec order,
+//! snapshot interpolation, known-class rendering, rail camera,
+//! one-line HUD, event sounds, cgame checkpoint checksum +
+//! screenshot command. Stubbed: trails/lights (S2), explosion
+//! particles/tracer beams (S2/S3), particle flood (S3, count 0).
+//!
+//! State is boxed zeroed in place (two snapshots + gameState +
+//! glconfig exceed the shadow stack), as in pushcube-cgame.
+
+#![no_std]
+
+extern crate alloc;
+
+mod types;
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ffi::c_char;
+use types::spec::*;
+use types::*;
+
+#[path = "../../../harness/checks/qvm-traps/generated/cgame_traps.rs"]
+mod traps;
+
+extern "C" {
+    #[link_name = "__qvm_sin"]
+    fn trap_sin(x: f32) -> f32;
+    #[link_name = "__qvm_cos"]
+    fn trap_cos(x: f32) -> f32;
+    #[link_name = "__qvm_atan2"]
+    fn trap_atan2(y: f32, x: f32) -> f32;
+}
+
+qvm_runtime::arena_allocator!(384 * 1024);
+qvm_runtime::panic_handler!();
+qvm_runtime::guest_state!(Box<Cgame>);
+
+struct Cgame {
+    client_num: i32,
+    glconfig: Glconfig,
+    game_state: GameState,
+    level_start_time: i32,
+    have_level_start: bool,
+    mover_model: i32,
+    grenade_model: i32,
+    rocket_model: i32,
+    bounce_sound: i32,
+    launch_sound: i32,
+    explosion_sound: i32,
+    tracer_sound: i32,
+    charset_shader: i32,
+    cur_snapshot: Snapshot,
+    prev_snapshot: Snapshot,
+    have_cur_snapshot: bool,
+    have_prev_snapshot: bool,
+    last_snapshot_num: i32,
+    last_server_command_seq: i32,
+    checkpoints_printed: i32,
+    last_checkpoint_hash: u32,
+    have_checkpoint_hash: bool,
+    particle_budget: i32,
+}
+
+impl Cgame {
+    fn new() -> Box<Cgame> {
+        let layout = alloc::alloc::Layout::new::<Cgame>();
+        let ptr = unsafe { alloc::alloc::alloc_zeroed(layout) } as *mut Cgame;
+        if ptr.is_null() {
+            qvm_runtime::fatal(b"stressrail cgame: out of memory\0");
+        }
+        unsafe { Box::from_raw(ptr) }
+    }
+
+    fn config_string(&self, index: usize) -> &[u8] {
+        if index >= MAX_CONFIGSTRINGS {
+            return b"";
+        }
+        let offset = self.game_state.string_offsets[index];
+        if offset < 0 || offset as usize >= MAX_GAMESTATE_CHARS {
+            return b"";
+        }
+        let pool: &[u8] = unsafe {
+            core::slice::from_raw_parts(
+                self.game_state.string_data.as_ptr().add(offset as usize) as *const u8,
+                MAX_GAMESTATE_CHARS - offset as usize,
+            )
+        };
+        let end = pool.iter().position(|&b| b == 0).unwrap_or(pool.len());
+        &pool[..end]
+    }
+
+    fn init(&mut self, server_message_num: i32, server_command_sequence: i32, client_num: i32) {
+        self.client_num = client_num;
+        self.have_cur_snapshot = false;
+        self.have_prev_snapshot = false;
+        self.last_snapshot_num = server_message_num;
+        self.last_server_command_seq = server_command_sequence;
+        self.checkpoints_printed = 0;
+        self.have_checkpoint_hash = false;
+
+        let mut cv_particles = VmCvar::default();
+        let name = nul("stress_particles");
+        let default = nul("2048");
+        unsafe {
+            traps::trap_Cvar_Register(
+                &mut cv_particles as *mut VmCvar as *mut traps::VmCvar,
+                name.as_ptr() as *const c_char,
+                default.as_ptr() as *const c_char,
+                0,
+            );
+        }
+        self.particle_budget = cv_particles.integer;
+
+        unsafe {
+            traps::trap_GetGlconfig(&mut self.glconfig as *mut Glconfig as *mut traps::Glconfig);
+            traps::trap_GetGameState(
+                &mut self.game_state as *mut GameState as *mut traps::GameState,
+            );
+        }
+        let serverinfo = self.config_string(CS_SERVERINFO).to_vec();
+        let mapname = info_value_for_key(&serverinfo, b"mapname");
+        let mut map_path = String::from("maps/");
+        map_path.push_str(&String::from_utf8_lossy(&mapname));
+        map_path.push_str(".bsp");
+        let map_path_z = nul(&map_path);
+        unsafe {
+            traps::trap_CM_LoadMap(map_path_z.as_ptr() as *const c_char);
+            traps::trap_R_LoadWorldMap(map_path_z.as_ptr() as *const c_char);
+        }
+
+        let level_start = self.config_string(CS_LEVEL_START_TIME).to_vec();
+        self.have_level_start = !level_start.is_empty();
+        self.level_start_time = parse_int(&String::from_utf8_lossy(&level_start));
+
+        // Spec order: models, then sounds, then HUD charset.
+        self.mover_model = register_model("models/players/sarge/lower.md3");
+        self.grenade_model = register_model("models/ammo/grenade1.md3");
+        self.rocket_model = register_model("models/ammo/rocket/rocket.md3");
+        self.bounce_sound = register_sound("sound/weapons/grenade/hgrenb1a.wav");
+        self.launch_sound = register_sound("sound/weapons/grenade/grenlf1a.wav");
+        self.explosion_sound = register_sound("sound/weapons/rocket/rocklx1a.wav");
+        self.tracer_sound = register_sound("sound/weapons/machinegun/machgf1b.wav");
+        self.charset_shader = register_shader("gfx/2d/bigchars");
+
+        let mut line = String::from("stressrail cgame: initialized for ");
+        line.push_str(&map_path);
+        line.push_str(", client ");
+        push_i32(&mut line, self.client_num);
+        line.push('\n');
+        print(&line);
+        let _ = self.particle_budget;
+    }
+
+    fn snapshot_tick(&self) -> i32 {
+        if !self.have_cur_snapshot {
+            return -1;
+        }
+        self.cur_snapshot.ps.stats[STAT_TICK]
+    }
+
+    /// STUB (S3): particle flood alive count.
+    fn particles_alive(&self) -> i32 {
+        0
+    }
+
+    fn maybe_print_checkpoint(&mut self) {
+        let tick = self.snapshot_tick();
+        for (i, &checkpoint) in STRESS_CHECKPOINT_TICKS.iter().enumerate() {
+            if tick != checkpoint {
+                continue;
+            }
+            if self.checkpoints_printed & (1 << i) != 0 {
+                return;
+            }
+            self.checkpoints_printed |= 1 << i;
+            let count = self
+                .cur_snapshot
+                .num_entities
+                .clamp(0, MAX_ENTITIES_IN_SNAPSHOT as i32);
+            let mut hash = 2166136261u32;
+            hash = hash_i32(hash, count);
+            for e in 0..count as usize {
+                let state = &self.cur_snapshot.entities[e];
+                hash = hash_i32(hash, state.number);
+                hash = hash_i32(hash, state.generic1);
+                for axis in 0..3 {
+                    hash = hash_i32(hash, quantize(state.origin[axis]));
+                }
+            }
+            self.last_checkpoint_hash = hash;
+            self.have_checkpoint_hash = true;
+
+            let mut line = String::from("STRESS_CG_CHECKPOINT tick=");
+            push_i32(&mut line, tick);
+            line.push_str(" entities=");
+            push_i32(&mut line, count);
+            line.push_str(" particles=");
+            push_i32(&mut line, self.particles_alive());
+            line.push_str(" hash=");
+            push_hex8(&mut line, hash);
+            line.push('\n');
+            print(&line);
+
+            let mut cmd = String::from("screenshotJPEG stress-checkpoint-");
+            push_i32(&mut cmd, tick);
+            cmd.push('\n');
+            let cmd_z = nul(&cmd);
+            unsafe { traps::trap_SendConsoleCommand(cmd_z.as_ptr() as *const c_char) };
+            return;
+        }
+    }
+
+    fn update_snapshots(&mut self) {
+        let mut snapshot_num = 0;
+        let mut snapshot_time = 0;
+        unsafe {
+            traps::trap_GetCurrentSnapshotNumber(&mut snapshot_num, &mut snapshot_time);
+        }
+        if snapshot_num == self.last_snapshot_num && self.have_cur_snapshot {
+            return;
+        }
+        if self.have_cur_snapshot {
+            self.prev_snapshot = self.cur_snapshot;
+            self.have_prev_snapshot = true;
+        }
+        let ok = unsafe {
+            traps::trap_GetSnapshot(
+                snapshot_num,
+                &mut self.cur_snapshot as *mut Snapshot as *mut traps::Snapshot,
+            )
+        };
+        if ok == 0 {
+            self.have_cur_snapshot = false;
+            self.have_prev_snapshot = false;
+            return;
+        }
+        self.last_snapshot_num = snapshot_num;
+        self.have_cur_snapshot = true;
+        while self.last_server_command_seq < self.cur_snapshot.server_command_sequence {
+            self.last_server_command_seq += 1;
+            unsafe {
+                traps::trap_GetServerCommand(self.last_server_command_seq);
+            }
+        }
+        self.maybe_print_checkpoint();
+    }
+
+    fn prev_entity(&self, number: i32) -> Option<EntityState> {
+        if !self.have_prev_snapshot {
+            return None;
+        }
+        let count = self
+            .prev_snapshot
+            .num_entities
+            .clamp(0, MAX_ENTITIES_IN_SNAPSHOT as i32) as usize;
+        self.prev_snapshot.entities[..count]
+            .iter()
+            .find(|e| e.number == number)
+            .copied()
+    }
+
+    fn model_for_class(&self, class_tag: i32) -> i32 {
+        match class_tag {
+            STRESS_CLASS_MOVER => self.mover_model,
+            STRESS_CLASS_GRENADE => self.grenade_model,
+            STRESS_CLASS_ROCKET | STRESS_CLASS_TURRET | STRESS_CLASS_VISIBLE => self.rocket_model,
+            _ => 0,
+        }
+    }
+
+    fn handle_event(&self, state: &EntityState) {
+        let sound = match state.e_type - ET_EVENTS {
+            STRESS_EV_EXPLOSION => self.explosion_sound,
+            STRESS_EV_BOUNCE => self.bounce_sound,
+            STRESS_EV_TRACER => self.tracer_sound,
+            STRESS_EV_LAUNCH => self.launch_sound,
+            _ => 0,
+        };
+        if sound != 0 {
+            let mut origin = state.origin;
+            unsafe { traps::trap_S_StartSound(origin.as_mut_ptr(), state.number, 0, sound) };
+        }
+        // STUB (S2/S3): explosion particles, tracer beam.
+    }
+
+    fn add_entities_to_scene(&mut self, lerp_frac: f32) {
+        let count = self
+            .cur_snapshot
+            .num_entities
+            .clamp(0, MAX_ENTITIES_IN_SNAPSHOT as i32) as usize;
+        for i in 0..count {
+            let state = self.cur_snapshot.entities[i];
+            if state.e_type >= ET_EVENTS {
+                self.handle_event(&state);
+                continue;
+            }
+            if state.e_type != ET_GENERAL {
+                continue;
+            }
+            let model = self.model_for_class(state.generic1);
+            if model == 0 {
+                continue;
+            }
+            let mut origin = state.origin;
+            if lerp_frac < 1.0 {
+                if let Some(prev) = self.prev_entity(state.number) {
+                    for axis in 0..3 {
+                        origin[axis] = prev.origin[axis]
+                            + (state.origin[axis] - prev.origin[axis]) * lerp_frac;
+                    }
+                }
+            }
+            let mut re = RefEntity::default();
+            re.re_type = RT_MODEL;
+            re.h_model = model;
+            re.origin = origin;
+            re.oldorigin = origin;
+            re.lighting_origin = origin;
+            re.axis = angles_to_axis(state.angles);
+            re.shader_rgba = [255; 4];
+            unsafe {
+                traps::trap_R_AddRefEntityToScene(
+                    &re as *const RefEntity as *const traps::RefEntity,
+                )
+            };
+            // STUB (S2): rocket trail + dynamic light.
+        }
+    }
+
+    fn draw_string_640(&self, x: f32, y: f32, text: &str) {
+        if self.charset_shader == 0 {
+            return;
+        }
+        let scale_x = self.glconfig.vid_width as f32 / 640.0;
+        let scale_y = self.glconfig.vid_height as f32 / 480.0;
+        for (i, &byte) in text.as_bytes().iter().enumerate() {
+            let ch = byte as i32;
+            if ch == ' ' as i32 {
+                continue;
+            }
+            let row = ch >> 4;
+            let col = ch & 15;
+            unsafe {
+                traps::trap_R_DrawStretchPic(
+                    (x + i as f32 * 16.0) * scale_x,
+                    y * scale_y,
+                    16.0 * scale_x,
+                    16.0 * scale_y,
+                    col as f32 * 0.0625,
+                    row as f32 * 0.0625,
+                    (col + 1) as f32 * 0.0625,
+                    (row + 1) as f32 * 0.0625,
+                    self.charset_shader,
+                );
+            }
+        }
+    }
+
+    fn draw_hud(&self) {
+        let zone_names = ["MOVERS", "GRENADES", "ROCKETS", "TURRETS", "STRESS"];
+        let tick = self.snapshot_tick();
+        let zone = (((self.cur_snapshot.ps.origin[0] + 512.0) / 1024.0) as i32).clamp(0, 4);
+        let white = [1.0f32; 4];
+        unsafe { traps::trap_R_SetColor(white.as_ptr()) };
+        let mut line = String::from(zone_names[zone as usize]);
+        line.push_str(" TICK ");
+        push_i32(&mut line, tick.clamp(0, STRESS_RUN_TICKS));
+        if self.have_checkpoint_hash {
+            line.push(' ');
+            push_hex8(&mut line, self.last_checkpoint_hash);
+        }
+        self.draw_string_640(16.0, 16.0, &line);
+        unsafe { traps::trap_R_SetColor(core::ptr::null()) };
+    }
+
+    fn draw_active_frame(&mut self, server_time: i32) {
+        self.update_snapshots();
+        if !self.have_cur_snapshot {
+            return;
+        }
+        let lerp_frac = if self.have_prev_snapshot
+            && self.cur_snapshot.server_time > self.prev_snapshot.server_time
+        {
+            ((server_time - self.prev_snapshot.server_time) as f32
+                / (self.cur_snapshot.server_time - self.prev_snapshot.server_time) as f32)
+                .clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        unsafe { traps::trap_R_ClearScene() };
+        self.add_entities_to_scene(lerp_frac);
+
+        let mut refdef = Refdef::default();
+        refdef.width = self.glconfig.vid_width;
+        refdef.height = self.glconfig.vid_height;
+        refdef.fov_x = 90.0;
+        refdef.fov_y =
+            (2.0 * unsafe {
+                trap_atan2(
+                    self.glconfig.vid_height as f32,
+                    self.glconfig.vid_width as f32,
+                )
+            } * 180.0)
+                / core::f32::consts::PI;
+        refdef.vieworg = self.cur_snapshot.ps.origin;
+        refdef.vieworg[2] += if self.cur_snapshot.ps.viewheight != 0 {
+            self.cur_snapshot.ps.viewheight
+        } else {
+            DEFAULT_VIEWHEIGHT
+        } as f32;
+        refdef.viewaxis = angles_to_axis([0.0; 3]);
+        // Spec pin: shader time from tick, not server_time,
+        // whose loading offset varies between variants.
+        refdef.time = self.snapshot_tick() * STRESS_TICK_MS;
+        refdef.areamask = self.cur_snapshot.areamask;
+        unsafe { traps::trap_R_RenderScene(&refdef as *const Refdef as *const traps::Refdef) };
+        self.draw_hud();
+    }
+
+    fn handle(&mut self, args: &[i32; 13]) -> i32 {
+        match args[0] {
+            CG_INIT => {
+                self.init(args[1], args[2], args[3]);
+                0
+            }
+            CG_SHUTDOWN | CG_CONSOLE_COMMAND => 0,
+            CG_DRAW_ACTIVE_FRAME => {
+                self.draw_active_frame(args[1]);
+                0
+            }
+            CG_CROSSHAIR_PLAYER | CG_LAST_ATTACKER => -1,
+            CG_KEY_EVENT | CG_MOUSE_EVENT | CG_EVENT_HANDLING => 0,
+            _ => {
+                print("stressrail cgame: unknown vmMain command\n");
+                -1
+            }
+        }
+    }
+}
+
+qvm_runtime::vm_main!(|args: &[i32; 13]| {
+    qvm_runtime::dispatch(
+        args,
+        &STATE,
+        |slot, _| {
+            slot.write(Cgame::new());
+        },
+        |cgame: &mut Box<Cgame>, args| cgame.handle(args),
+        |_| -1,
+    )
+});
+
+fn angles_to_axis(angles: Vec3) -> [Vec3; 3] {
+    const DEG2RAD: f32 = core::f32::consts::TAU / 360.0;
+    let angle = angles[1] * DEG2RAD;
+    let sy = unsafe { trap_sin(angle) };
+    let cy = unsafe { trap_cos(angle) };
+    let angle = angles[0] * DEG2RAD;
+    let sp = unsafe { trap_sin(angle) };
+    let cp = unsafe { trap_cos(angle) };
+    let angle = angles[2] * DEG2RAD;
+    let sr = unsafe { trap_sin(angle) };
+    let cr = unsafe { trap_cos(angle) };
+    let forward = [cp * cy, cp * sy, -sp];
+    let right = [
+        -sr * sp * cy + -cr * -sy,
+        -sr * sp * sy + -cr * cy,
+        -sr * cp,
+    ];
+    let up = [cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp];
+    [
+        forward,
+        [0.0 - right[0], 0.0 - right[1], 0.0 - right[2]],
+        up,
+    ]
+}
+
+fn hash_i32(mut hash: u32, value: i32) -> u32 {
+    let mut u = value as u32;
+    for _ in 0..4 {
+        hash ^= u & 255;
+        hash = hash.wrapping_mul(16777619);
+        u >>= 8;
+    }
+    hash
+}
+
+fn quantize(coord: f32) -> i32 {
+    let v = coord * STRESS_CHECKSUM_QUANTUM;
+    if v >= 0.0 {
+        (v + 0.5) as i32
+    } else {
+        (v - 0.5) as i32
+    }
+}
+
+fn parse_int(s: &str) -> i32 {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    let mut sign = 1i32;
+    let mut value = 0i32;
+    if i < bytes.len() && bytes[i] == b'-' {
+        sign = -1;
+        i += 1;
+    }
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        value = value * 10 + (bytes[i] - b'0') as i32;
+        i += 1;
+    }
+    sign * value
+}
+
+fn info_value_for_key(info: &[u8], key: &[u8]) -> Vec<u8> {
+    let mut rest = if info.first() == Some(&b'\\') {
+        &info[1..]
+    } else {
+        info
+    };
+    loop {
+        let Some(sep) = rest.iter().position(|&b| b == b'\\') else {
+            return Vec::new();
+        };
+        let (found_key, after_key) = rest.split_at(sep);
+        let after_key = &after_key[1..];
+        let end = after_key
+            .iter()
+            .position(|&b| b == b'\\')
+            .unwrap_or(after_key.len());
+        let (value, after_value) = after_key.split_at(end);
+        if found_key.eq_ignore_ascii_case(key) {
+            return value.to_vec();
+        }
+        if end == after_key.len() {
+            return Vec::new();
+        }
+        rest = &after_value[1..];
+    }
+}
+
+fn nul(text: &str) -> Vec<u8> {
+    let mut buf = Vec::from(text.as_bytes());
+    buf.push(0);
+    buf
+}
+
+fn print(text: &str) {
+    let buf = nul(text);
+    unsafe { traps::trap_Print(buf.as_ptr() as *const c_char) };
+}
+
+fn register_model(name: &str) -> i32 {
+    let buf = nul(name);
+    unsafe { traps::trap_R_RegisterModel(buf.as_ptr() as *const c_char) }
+}
+
+fn register_shader(name: &str) -> i32 {
+    let buf = nul(name);
+    unsafe { traps::trap_R_RegisterShader(buf.as_ptr() as *const c_char) }
+}
+
+fn register_sound(name: &str) -> i32 {
+    let buf = nul(name);
+    unsafe { traps::trap_S_RegisterSound(buf.as_ptr() as *const c_char, 0) }
+}
+
+fn push_i32(out: &mut String, value: i32) {
+    let mut buf = [0u8; 12];
+    let mut n = (value as i64).unsigned_abs();
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        out.push('-');
+    }
+    out.push_str(core::str::from_utf8(&buf[i..]).unwrap_or("0"));
+}
+
+fn push_hex8(out: &mut String, value: u32) {
+    let digits = b"0123456789abcdef";
+    for shift in (0..8).rev() {
+        out.push(digits[((value >> (shift * 4)) & 15) as usize] as char);
+    }
+}

@@ -39,6 +39,7 @@
 #define STRESS_EV_BOUNCE 2
 #define STRESS_EV_TRACER 3
 #define STRESS_EV_LAUNCH 4
+#define STRESS_ALL_ZONES_THINK_DEFAULT 0 /* cvar stress_all_zones_think; 1 = inactive zones think unlinked */
 
 static const int STRESS_CHECKPOINT_TICKS[] = {70, 150, 230, 310, 380};
 static const int STRESS_ZONE_CENTERS_X[] = {0, 1024, 2048, 3072, 4096};

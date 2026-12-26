@@ -9,9 +9,12 @@ the reference. Shared numbers live in `spec.json` and reach code only
 through `generated/spec_constants.h` / `generated/spec_constants.rs`
 (regenerate with `tools/gen_spec.py`, verify with `--check`).
 
-Status: S0. Spec, map skeleton, and ceiling spikes only. No guest
-logic exists yet; S1 adds scaffolds, the rail, movers, and the parity
-harness.
+Status: S1a scaffold. Both guest scaffolds, the rail rider, zone
+gating, checkpoint checksums, the four-variant build, and the parity
+harness exist; zone think logic beyond rail/gating is stubbed at the
+boundary marked in the code (movers S1b, grenades/rockets S2, stress
+room/effects S3). S1a pinned several ambiguities S0 left open; they
+are marked "S1a pin" below and recorded in S1-REPORT.md.
 
 ## Shape
 
@@ -89,9 +92,18 @@ and the teleport flag on tick 0 only. cgame view origin is the
 snapshot player origin plus view height 26 on z; view angles are
 yaw 0, pitch 0. No bob, no roll, no FOV kick.
 
-Active zone is the zone whose x-range contains the rail x, clamped
-to 0..4. Only the active zone's entities think, move, and are
-linked. On zone exit an entity is unlinked and frozen; on entry it
+Active zone is the zone whose half-open x-range
+`[i*1024-512, i*1024+512)` contains the rail x, clamped to 0..4
+(S1a pin: at a divider crossing the checkpoint belongs to the zone
+being entered, so tick 70 is zone 1, 150 zone 2, 230 zone 3,
+310 zone 4, and 380 zone 4 at the clamped rail end). Only the active zone's entities think, move, and are
+linked. Cvar `stress_all_zones_think` (default 0) is the deliberate
+exception for load stacking: when 1, inactive zones also think but
+stay unlinked with `SVF_NOCLIENT`, so qagame load stacks without
+snapshot cost. It changes checkpoint hashes (RNG consumption and
+state advance in inactive zones) and is therefore a perf-ramp knob,
+never a parity configuration. S1a declares and reads the cvar;
+thinking behavior lands with each zone's implementation. On zone exit an entity is unlinked and frozen; on entry it
 resumes from its frozen state, except projectile pools, which
 respawn fresh on zone entry (below). This gating is load-bearing,
 not cosmetic: the S0 snapshot spike (S0-REPORT.md) showed snapshot
@@ -104,21 +116,46 @@ with the temp-entity budget below.
 
 Checkpoint ticks (default speed): 70, 150, 230, 310, 380, the
 divider crossings and run end. At each, qagame prints its checksum
-line (below) and cgame prints its own. Checkpoint ticks are spec
+line (below) and cgame prints its own when it sees the snapshot for
+that tick, and issues `screenshotJPEG stress-checkpoint-<tick>` so
+the parity harness can compare checkpoint screenshots across
+variants (S1a pin). The parity script must not `wait` in its cfg: a cfg wait
+blocks the command buffer and queues the screenshot commands
+until after the run, so every shot captures the same final frame
+(observed in-engine, S1a). Capture executes a frame after issue
+and that frame's tick varies by one between variants while the
+rail moves (HUD tick 70 vs 71 in the tick-70 shot), so the
+harness byte-compares the final checkpoint screenshot, where the
+rail is clamped and the scene static, and requires the earlier
+shots present as artifacts. The HUD tick display caps at
+`STRESS_RUN_TICKS` so the final shot is stable after the run
+ends. Cgame sets `refdef.time` from the tick
+(`tick * STRESS_TICK_MS`), not server time, whose loading offset
+varies between variants and would shift time-dependent shader
+effects in screenshots. Checkpoint ticks are spec
 constants, not recomputed from speed; a non-default rail speed is
 a perf-ramp knob, not a parity configuration.
 
 ## Entities, allocation, counts
 
 Entity numbers are allocated in this exact order at `GAME_INIT`:
-player (client 0), then zone 0..4 entity pools in zone order
-(movers, grenades, rockets, turrets, visible, thinkers), then the
-temp/event pool. Allocation order is observable through snapshot
+player (client 0, entity 0), then zone 0..4 entity pools in zone
+order (movers, grenades, rockets, turrets, visible, thinkers)
+starting at entity 1, then the temp/event pool. This requires
+`sv_maxclients 1` (S1a pin): the usual reservation of
+`MAX_CLIENTS` player slots would push the default allocation
+(961 entities) past `ENTITYNUM_MAX_NORMAL`. The game is
+single-client by design; connects from client numbers other than 0
+are denied. The parity harness sets `sv_maxclients 1` before the
+map loads. Allocation order is observable through snapshot
 truncation, so it is part of the contract. Pool sizes come from
 cvars read at init, clamped: counts at least 0, `stress_visible`
 at most `STRESS_VISIBLE_MAX` (248; 248 + player + 7 temp = 256,
 the snapshot cap), total allocated at most `ENTITYNUM_MAX_NORMAL`.
-Clamping is silent and identical in both implementations.
+Clamping is silent and identical in both implementations. When
+the total still exceeds the cap, pools shrink from the last pool
+backward (thinkers first, movers last), preserving allocation
+order and earlier pools (S1a pin).
 
 | Pool | Default | Cvar | Linked when active | Model |
 |---|---|---|---|---|
@@ -132,16 +169,21 @@ Clamping is silent and identical in both implementations.
 
 Asset existence was verified in the fetched OpenArena pk3s, not in
 the minimal harness pack, which lacks most of these names
-(S0-REPORT.md). S1 must decide: run with full fetched assets, or
-extend the harness pack. Until then these names are verified
-against full OpenArena only.
+(S0-REPORT.md). Arbiter decision (S1a): parity and verify runs use
+the full fetched OpenArena assets, never the minimal harness pack;
+fallback textures would make checkpoint screenshots meaningless.
+The harness pack and corpus/goldens are not modified for this
+example.
 
 Every stress entity is `ET_GENERAL` with `entityState.generic1`
-set to its class tag (`STRESS_CLASS_*`), `modelindex` registered
+set to its class tag (`STRESS_CLASS_*`; thinkers and the player
+carry tag 0, since thinkers never reach a snapshot and the player
+is `ET_PLAYER`), `modelindex` registered
 via configstring in pool order (mover, grenade, rocket; turrets and
-visible share the rocket model index), `solid` non-solid for
-projectiles and visible entities, `SOLID_BMODEL`-free everywhere:
-nothing in this game blocks the rail. Mins/maxs are (-16,-16,-16)
+visible share the rocket model index), `solid` is 0 and `r.contents` is 0 for every stress entity
+(S1a pin, extending the non-solid rule to movers and turrets),
+`SOLID_BMODEL`-free everywhere: nothing in this game blocks the
+rail, and `MASK_SOLID` traces hit world brushes only. Mins/maxs are (-16,-16,-16)
 to (16,16,16) for movers, (-8,-8,-8) to (8,8,8) for projectiles,
 (-16,-16,0) to (16,16,32) for turrets and visible entities.
 `trajectory` type is `TR_INTERPOLATE` with base origin updated
@@ -159,6 +201,25 @@ numbers are this game's own (`STRESS_EV_*`): explosion, bounce,
 tracer, launch. `eventParm` for explosion is the pool index of
 the projectile; for tracer, the turret index; bounce and launch
 carry 0.
+
+## Initial state (S1a pin)
+
+Pools are fully initialized at `GAME_INIT`, before any tick, so a
+checkpoint over a zone that has not thought yet is still defined.
+Movers take their lane/row origin with y from the triangle wave at
+their drawn phase, velocity zero, trace-fraction state 0, yaw 90
+while the wave is increasing (phase < 0.5) else 270. Grenades and
+rockets take spawn origin and velocity from their spawn equations
+and staggered initial life. Turrets take their fixed origin,
+velocity zero, angles zero until their zone implementation aims
+them. Visible entities take grid origin with bob at tick 0,
+velocity zero, yaw `(i * 15) % 360`. Thinkers take origin and
+velocity zero, accumulator 0, state from their RNG draw. The
+player's class tag is 0 and life/phase state is 0. The velocity
+hashed at a checkpoint is the entity's maintained velocity field:
+rail velocity for the player, projectile velocity for grenades and
+rockets, zero for every other class unless a zone section above
+says otherwise.
 
 ## RNG
 
@@ -272,7 +333,9 @@ implement the angles.)
 Visible entity `i`: grid position zone center +
 (-440 + (i % 12) * 80, -330 + (i / 12 % 5) * 165,
 48 + (i / 60) * 80), for i < 240 at default count; counts above
-240 wrap the grid with a +16 z offset per wrap. Bob: phase
+240 wrap the grid: grid position uses `g = i % 240` in place of
+`i`, with z raised by `16.0f * (i / 240)` (S1a pin). Bob and yaw
+keep using the unwrapped `i`. Bob: phase
 `p = ((tick + i * 7) % 80) as f32 / 80.0f`, origin z = base z +
 `24.0f * tri(p)`. Yaw = `(tick * 2 + i * 15) % 360` degrees,
 integer arithmetic. No traces for visible entities: their load is
@@ -334,7 +397,21 @@ particles=<n> hash=<hex>\n` where hash is FNV-1a over snapshot
 entity count (i32 LE) then each snapshot entity in snapshot order:
 number, class tag, quantized origin as above. This catches
 snapshot truncation and ordering differences that qagame cannot
-see. cgame tick is the snapshot server time / 50.
+see. cgame tick is carried by qagame in `playerState.stats[8]`
+(S1a pin, replacing a server-time formula): engine level time can
+jump by more than one tick during loading under `fixedtime`
+(observed in-engine: tick 70 at level time 3750 with init at 0 in
+the Rust variant, while the C variant stayed aligned), so
+`snapshot.serverTime` does not identify the simulation tick.
+`stats[8]` is written by qagame every tick and read by cgame from
+the snapshot playerState; snapshots before tick 0 produce no
+checkpoint. `CS_LEVEL_START_TIME` is still published for
+diagnostics but is not the tick source. Quantization note (S1a,
+observed in-engine): the QVM float-to-int cast rounds to nearest
+in this engine, so implementations must not implement
+round-half-away quantization as a truncating cast of `v + 0.5`;
+the C guests use the `floor`/`ceil` traps to get the exact
+integer first.
 
 ## Parity criteria and divergence ledger
 
@@ -364,13 +441,47 @@ engine change. Reported numbers come from the designated
 measurement host, never the authoring VM. Size is reported, never
 gated.
 
+Campaign evidence also includes a side-by-side recording of the C
+and Rust implementations running the rail (Ryan, 2026-12-26; S4
+deliverable, attached to the campaign PR, not committed, following
+the cbot video precedent). Shape: wall-clock runs with no
+`fixedtime`, start-synced, composited into one video with the C and
+Rust sides labeled and an elapsed-time overlay. The video continues
+until both sides finish, so a slower implementation visibly lags
+and its longer playtime is itself evidence; the two sides are never
+time-normalized or speed-matched. The recording is perf evidence,
+not a parity gate: parity stays `fixedtime` plus checkpoint
+checksums. Nothing in the scaffold blocks it: the rail is
+input-free and deterministic in path, checkpoint screenshots mark
+progress, and the HUD shows zone and tick.
+
+Under each side of that recording, a "thinking" sparkline shows
+where CPU frame time went (Ryan approved 2026-12-26), composited
+from a per-frame series log that the S4 report also charts. The
+split is three bands: guest instructions (qagame and cgame
+stacked, so the two stay distinguishable; "cgame" in Ryan's
+shorthand for this means VM guest code generally), trap servicing
+(engine code run on the guest's behalf, its own band), and engine
+remainder. A second trace shows trap calls per second. GPU
+execution is excluded: the scene is identical across variants, so
+it cancels; software-GL rasterization sits in engine remainder,
+and captures must be labeled with the host they ran on. The ui
+module is not replaced by this example and runs OpenArena's, so
+VM total here means qagame + cgame. The instrumentation is gated
+engine work (default-off cvar in the `r_perfCounters` pattern,
+with gate on/off overhead pairs reported), approved as an S4
+slice sequenced after S3 with a careful rebase; S1a records the
+requirement only and builds nothing for it. This supersedes the
+"no engine timing hooks" line above for that one gated slice.
+
 ## Open items pinned by spikes or deferred
 
 - Snapshot budget numbers (240 default, 248 max, 7 temp in zone 4)
   are pinned by the S0 snapshot spike: 256 cap, number-order
   traversal, silent drop. See S0-REPORT.md.
 - Asset names verified against full fetched OpenArena; harness
-  pack coverage is insufficient. S1 decision required.
+  pack coverage is insufficient. Decided S1a: full assets for
+  verify/parity runs.
 - Guest memory 2 MiB and q3asm 4 MiB ceilings: entity arena at
   spec counts fits with headroom (S0-REPORT.md estimate); cvar
   ramps exist to find the walls deliberately in S3/S4.
