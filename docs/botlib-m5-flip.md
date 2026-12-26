@@ -38,9 +38,21 @@ kept C is how we watch them.
 
 Corpus S2-S6 are bot-dependent and break by design when the
 product bots become Rust. Under Ryan's exception the corpus
-re-records at the flip with a version bump; deterministic
-sessions are expected unchanged. Details in
-`harness/corpus/README.md`.
+re-records at the flip with a version bump. Recording was
+attempted (v4, whole corpus, twice-recorded): demo, ffa, and
+ffa-shouse recorded; ctf recording failed its coverage
+assertions, so no lock was written and corpus.toml stays at
+v3 in this PR. The failure is behavioral, not golden drift:
+in the product CTF match (oa_ctf2, seed 1337, 3000 ticks)
+Rust bots carried the red flag once and the blue flag never,
+with no capture, where the C golden has six red carries and
+captures. Mixed-lib runner CTF showed balanced flag pickups
+and zero captures in 20 matches, so capture is rare for both
+implementations; the product roster/seed configuration is
+where Rust falls short of the check's coverage bar. This is
+the named blocker for the goldens re-record: either the CTF
+behavior gap closes, or the check's coverage assertions are
+revisited as an operator decision. Nothing was loosened.
 
 ## What remains
 
