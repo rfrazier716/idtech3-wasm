@@ -15,8 +15,8 @@
  * equations, the rail rider, zone gating (link/unlink), xorshift32
  * RNG with spec consumption order at init, and checkpoint checksum
  * emission. Movers (zone 0) think per spec since S1b, grenades
- * and rockets (zones 1-2) since S2; remaining zone think logic
- * is stubbed at ThinkZone() below: turrets/stress room in S3.
+ * and rockets (zones 1-2) since S2, turrets and the stress
+ * room (zones 3-4) since S3: every zone thinks per spec.
  * Allocation counts, order, initial state, and checksum
  * format are real now because S1b parity depends on them.
  *
@@ -911,14 +911,8 @@ static void PrintCheckpoint(void) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Zone think: S1a stub boundary.                                      */
-/*                                                                     */
-/* STUB (S2/S3): grenade bounce, rocket         */
-/* flight, turret traces, visible bob, thinker update, projectile      */
-/* respawn on zone entry/expiry, and stress_all_zones_think stacking   */
-/* all land with their zone implementations. The scaffold keeps         */
-/* initial state frozen so allocation, gating, rail, and checksum      */
-/* plumbing are proven before behavior fills in.                       */
+/* Zone think: per-zone spec equations (S1b movers, S2 grenades/      */
+/* rockets, S3 turrets/stress room).                                   */
 /* ------------------------------------------------------------------ */
 
 /* Zone 0 movers (S1b): spec update equations exactly. Phase
@@ -1114,11 +1108,110 @@ static void RespawnExpired(int zone) {
 	}
 }
 
+/* Zone 3 turrets (S3): fixed origin, one point trace per tick
+ * toward the rail origin plus the spec y/z offset, tracer event
+ * every 4th tick staggered by index. S3 pins in spec.md: point
+ * trace (zero mins/maxs), target x is the rail x, yaw/pitch from
+ * atan2 presentation formulas, no stored trace state (hashed
+ * life/phase field stays 0), resume-from-frozen on zone entry. */
+static void ThinkTurrets(void) {
+	static const vec3_t zeroMins = { 0.0f, 0.0f, 0.0f };
+	int i;
+	for (i = 0; i < counts[3]; i++) {
+		gentity_t *ent = &g_entities[poolStart[3] + i];
+		vec3_t target;
+		trace_t trace;
+		float dx, dy, dz;
+		target[0] = g_entities[0].origin[0];
+		target[1] = g_entities[0].origin[1]
+			+ (float)((i % 5) - 2) * 32.0f;
+		target[2] = g_entities[0].origin[2]
+			+ (float)((i % 3) - 1) * 32.0f;
+		trap_Trace(&trace, ent->origin, zeroMins, zeroMins, target,
+				   ent->s.number, MASK_SOLID);
+		dx = target[0] - ent->origin[0];
+		dy = target[1] - ent->origin[1];
+		dz = target[2] - ent->origin[2];
+		ent->s.angles[1] = atan2(dy, dx) * 180.0f
+			/ 3.14159265358979323846f;
+		ent->s.angles[0] = -atan2(dz, sqrt(dx * dx + dy * dy))
+			* 180.0f / 3.14159265358979323846f;
+		ent->s.angles[2] = 0.0f;
+		if ((tick + i) % 4 == 0) {
+			SpawnTempEvent(STRESS_EV_TRACER, trace.endpos, i);
+		}
+		if (ent->linked) LinkEnt(ent); else SyncEntityState(ent);
+	}
+}
+
+/* Zone 4 visible entities (S3): grid origin recomputed from the
+ * spec formula each tick (absolute tick, so zone entry jumps to
+ * the current bob/yaw rather than catching up; S3 pin), bob on z,
+ * integer yaw, no traces, velocity zero. */
+static void ThinkVisible(void) {
+	int i;
+	float cx = zoneCenterX[4];
+	for (i = 0; i < counts[4]; i++) {
+		gentity_t *ent = &g_entities[poolStart[4] + i];
+		int g = i % 240;
+		float p = (float)((tick + i * 7) % 80) / 80.0f;
+		ent->origin[0] = cx + (-440.0f + (float)(g % 12) * 80.0f);
+		ent->origin[1] = -330.0f + (float)((g / 12) % 5) * 165.0f;
+		ent->origin[2] = 48.0f + (float)(g / 60) * 80.0f
+			+ 16.0f * (float)(i / 240) + 24.0f * Tri(p);
+		ent->s.angles[0] = 0.0f;
+		ent->s.angles[1] = (float)((tick * 2 + i * 15) % 360);
+		ent->s.angles[2] = 0.0f;
+		if (ent->linked) LinkEnt(ent); else SyncEntityState(ent);
+	}
+}
+
+/* Zone 4 thinkers (S3): unlinked, invisible. Per tick the u32
+ * state steps xorshift once and the accumulator gains the
+ * rng_f32-shaped fraction; every 16th tick staggered by index a
+ * point trace adds its fraction (S3 pin: state/accumulator first,
+ * then trace; zero mins/maxs; pass ENTITYNUM_NONE). State and
+ * accumulator are checksum input. */
+static void ThinkThinkers(void) {
+	static const vec3_t zeroMins = { 0.0f, 0.0f, 0.0f };
+	int i;
+	for (i = 0; i < counts[5]; i++) {
+		gentity_t *ent = &g_entities[poolStart[5] + i];
+		unsigned int x = ent->thinkerState;
+		x ^= x << 13;
+		x ^= x >> 17;
+		x ^= x << 5;
+		ent->thinkerState = x;
+		ent->accumulator += (float)(x >> 8)
+			* (1.0f / 16777216.0f);
+		if ((tick + i) % 16 == 0) {
+			vec3_t start, end;
+			trace_t trace;
+			start[0] = zoneCenterX[4];
+			start[1] = -320.0f + (float)(i % 16) * 40.0f;
+			start[2] = 64.0f;
+			end[0] = start[0] + 512.0f;
+			end[1] = start[1];
+			end[2] = start[2];
+			trap_Trace(&trace, start, zeroMins, zeroMins, end,
+					   ENTITYNUM_NONE, MASK_SOLID);
+			ent->accumulator += trace.fraction;
+		}
+		SyncEntityState(ent);
+	}
+}
+
 static void ThinkZone(int zone) {
 	if (zone == 0) ThinkMovers();
 	else if (zone == 1) ThinkGrenades();
 	else if (zone == 2) ThinkRockets();
-	/* STUB: zones 3-4 (S3). */
+	else if (zone == 3) ThinkTurrets();
+	else if (zone == 4) {
+		/* S3 pin: visible pool before thinker pool, allocation
+		 * order within the zone. */
+		ThinkVisible();
+		ThinkThinkers();
+	}
 }
 
 static void RunFrame(int newLevelTime) {
