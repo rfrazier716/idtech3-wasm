@@ -3957,3 +3957,59 @@ raw module about 4.05 MB (server lifecycle and
 netchan now link into the composition), product
 wasm 3,280,853, JS 228,166. No new third-party
 library, so no new dependency audit row.
+
+## Scenes offset, pure report, C botlib deletion (2026-12-26)
+
+Merged origin/main (through PR #41). Raw scenes are back
+to 56 of 56 golden matches, no golden refreshed, no
+tolerance loosened. Two faithful fixes: the map leg
+settles connect in place as CL_MapLoading does inside
+SV_SpawnServer instead of queueing it behind the scenes
+script, and on a map change the loopback seat stays
+connected for the new gamestate instead of reconnecting
+(rejected as too soon, seat never re-activated, the
+first-snapshot harness reseed missed every later map,
+and its noise table drew at a shifted stream position:
+deform, sky, and terrain scenes). Side-by-side pictures
+for every divergent scene (deform x3, sky-box,
+sky-box-up, sky-clouds, terrain, oa_shouse-overview):
+`docs/images/raw-divergencies-sbs-1.jpg` and
+`docs/images/raw-divergencies-sbs-2.jpg`, left golden,
+middle raw before, right raw after.
+
+Referenced-pack pure checksum report joins the mount
+table: pack reads mark references, FS_Restart remounts
+under the checksum feed, pak facts carry cgame/ui/general
+pure checksums and the proof, and the cp judge compares
+against loaded pure checksums. The raw local server runs
+sv_pure at its product default (the scenes harness sets
+sv_pure 0, as it does for the product); the loopback seat
+reaches Active under pure with no unpure drop. Negative
+test: pure report names referenced packs under the feed
+and changes across server generations.
+
+C botlib deleted from the product build (Ryan verdict
+2026-12-26): BOTLIB_SOURCES empty, source retained in
+engine/code/botlib as reference, C-only golden buildable
+from history. Dispatch all-Rust assignment never calls
+the C backend for lifecycle, world, or character traps
+(negative test); PC parser traps settle on rust/script.
+The sv_bot_rust.c adapter is stripped to debug polygon
+storage and botlib file bytes. IDT3_RUST_BOTLIB=0 escape
+hatch removed. Seams 327 to 316, retired 113 to 141.
+Forced AAS reachability derivation remains the named
+unported remainder.
+
+Evidence: raw scenes 56 of 56, raw seeded pairs
+identical, raw loopback seat Active under sv_pure,
+product build green, product menu smoke pass, product
+seeded playback pass, product renderer scenes 56 of 56,
+sound check pass. Host-web 52 tests, bots 139, runtime
+111. Guardrails source ok, 316 seams, 141 retired.
+Sizes report-only. No new third-party library, so no
+new dependency audit row.
+
+Flip state: not flipped. Remainder: full pack fetch and
+OPFS proof, harness split out of release, retained shim
+and SDL/cl_avi/files/common/vm deletion in the diff that
+makes the raw page the default entry.

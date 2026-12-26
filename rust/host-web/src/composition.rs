@@ -58,9 +58,7 @@ use runtime::server_host::{
     PacketExternal, QvmGame, ResumeResult, SpawnKind, Step as ServerStep,
 };
 use runtime::shim::{AviHandle, AviLeg, AviSession};
-use runtime::vfs::{
-    Candidate, Directory, Listing, MountId, Mounts, Pack, PackedFile, Progress, Query,
-};
+use runtime::vfs::{Candidate, Directory, Listing, MountId, Mounts, Pack, Progress, Query};
 use runtime::{ClientHost, EngineWiring, Fault, ServerHost};
 
 use crate::CallbackTransport;
@@ -156,7 +154,7 @@ impl CompositionHost {
     /// order. Pack reads settle through `PackedFile`
     /// supply requests against the cache-resident pack
     /// bytes, so stored and deflated entries both read.
-    pub fn read_named(&self, path: &str) -> Option<Vec<u8>> {
+    pub fn read_named(&mut self, path: &str) -> Option<Vec<u8>> {
         if let Some(bytes) = self.files.get(path) {
             return Some(bytes.clone());
         }
@@ -180,14 +178,22 @@ impl CompositionHost {
                 directories: false,
                 demo: false,
             };
-            for (_, candidate) in self.mounts.candidates(query) {
-                let Candidate::Packed(id, extent) = candidate else {
+            let candidates: Vec<(runtime::vfs::MountId, runtime::vfs::Extent)> = self
+                .mounts
+                .candidates(query)
+                .filter_map(|(_, candidate)| match candidate {
+                    Candidate::Packed(id, extent) => Some((id, extent)),
+                    Candidate::Directory(_) => None,
+                })
+                .collect();
+            for (id, extent) in candidates {
+                let Some(pack) = self.pack_bytes.get(&id.0).cloned() else {
                     continue;
                 };
-                let Some(pack) = self.pack_bytes.get(&id.0) else {
-                    continue;
-                };
-                let mut file = PackedFile::new(extent);
+                // Mounts::open marks the pack referenced
+                // (general, cgame, ui), the FS_ReferencedPak
+                // bookkeeping the pure report reads.
+                let mut file = self.mounts.open(id, extent, name.as_bytes());
                 let mut out = alloc::vec![0u8; extent.size as usize];
                 let mut written_total = 0usize;
                 #[allow(clippy::while_let_loop)]
@@ -289,6 +295,36 @@ impl CompositionHost {
             .mount_pack(id, game.as_bytes(), file.as_bytes(), pack);
         self.pack_bytes.insert(id.0, bytes.to_vec());
         Some(id)
+    }
+
+    /// FS_Restart(feed): remount every cached pack under
+    /// the new checksum feed, so pure checksums are the
+    /// ones this server generation expects. References
+    /// clear with the mounts, as FS_ClearPakReferences.
+    pub fn restart_packs(&mut self, feed: i32) {
+        let packs: Vec<(String, Vec<u8>)> = self
+            .files
+            .iter()
+            .filter(|(name, _)| name.ends_with(".pk3"))
+            .map(|(name, bytes)| (name.clone(), bytes.clone()))
+            .collect();
+        self.mounts.clear(feed as u32);
+        self.pack_bytes.clear();
+        for (name, bytes) in &packs {
+            self.mount_pack_bytes(name, bytes);
+        }
+    }
+
+    /// PakChecksums from the mount table: loaded and
+    /// referenced lists publish_info and the cp judge read.
+    pub fn pak_checksums(&self) -> runtime::server_host::PakChecksums {
+        runtime::server_host::PakChecksums {
+            loaded: self.mounts.loaded_checksums(),
+            referenced: self.mounts.needed_checksums(b"baseoa"),
+            loaded_names: self.mounts.loaded_names(),
+            referenced_names: self.mounts.needed_names(b"baseoa"),
+            loaded_pure: self.mounts.loaded_pure_checksums(),
+        }
     }
 
     pub fn settle_cin_requests_pub(&mut self, requests: Vec<CinRequest>) {
@@ -949,11 +985,11 @@ impl<G: Gpu> EngineComposition<G> {
                     });
                 }
                 Effect::RestartFilesystem { checksum_feed, .. } => {
-                    // Packs are cache-resident and mounted by
-                    // name; a restart re-syncs the server file
-                    // view and records the feed. No pack is
-                    // dropped: OPFS cache eviction is the
-                    // storage leg, not a restart side effect.
+                    // FS_ConditionalRestart(feed) at
+                    // gamestate: remount under the feed (the
+                    // spawn restart already did, so this is
+                    // the same generation), re-sync server.
+                    self.client_host.services.host.restart_packs(checksum_feed);
                     self.sync_server_files();
                     requests.push(HostRequest::Log {
                         text: alloc::format!("raw: filesystem restart feed {checksum_feed}"),
@@ -1335,7 +1371,40 @@ impl<G: Gpu> EngineComposition<G> {
                                         bytes.len()
                                     ),
                                 );
-                                self.queue_command("connect localhost");
+                                // CL_MapLoading connects the
+                                // client inside SV_SpawnServer,
+                                // not through the command
+                                // buffer: queueing connect here
+                                // appended it behind the whole
+                                // scenes script, so the seat
+                                // activated maps late, the
+                                // first-snapshot reseed missed
+                                // its map, and the next map
+                                // noise table drew at a shifted
+                                // stream position (deform, sky,
+                                // and terrain scenes). Settle
+                                // the connect leg in place.
+                                if self.loopback_connected {
+                                    // CL_MapLoading on a map
+                                    // change: the seat stays
+                                    // connected and the server
+                                    // sends the new gamestate
+                                    // to it. Reconnecting here
+                                    // rejects as too soon, the
+                                    // seat never re-activates,
+                                    // and the first-snapshot
+                                    // reseed misses every later
+                                    // map, shifting its noise
+                                    // table (deform scenes).
+                                    self.snapshot_reseeded = false;
+                                    Self::log_req(
+                                        requests,
+                                        alloc::format!("raw exec: map {arg} seat stays connected"),
+                                    );
+                                } else {
+                                    let _ =
+                                        self.exec_command("connect localhost", now_ms, requests);
+                                }
                             }
                             Err(reason) => Self::log_req(
                                 requests,
@@ -1575,7 +1644,15 @@ impl<G: Gpu> EngineComposition<G> {
             frame_time: now_ms,
             milliseconds: now_ms,
             checksum_rand,
-            pure: false,
+            // sv_pure cvar, product default 1: the scenes
+            // harness sets 0, as it does for the product.
+            pure: self
+                .client_host
+                .services
+                .cvars
+                .string(b"sv_pure")
+                .is_empty()
+                || self.client_host.services.cvars.integer(b"sv_pure") != 0,
             bot_enable: false,
             killserver: 0,
             error_entered: false,
@@ -1629,6 +1706,15 @@ impl<G: Gpu> EngineComposition<G> {
                         checksum,
                         entity_string,
                     });
+                }
+                ServerStep::Request(EngineRequest::FsRestart { checksum_feed }) => {
+                    // FS_Restart(feed) in SV_SpawnServer:
+                    // remount packs under the feed so pure
+                    // checksums name this generation, then
+                    // re-sync the server view and checksums.
+                    self.client_host.services.host.restart_packs(checksum_feed);
+                    self.sync_server_files();
+                    outcome = self.server_host.resume(ResumeResult::Completed);
                 }
                 ServerStep::Request(EngineRequest::RunCommand { command, .. }) => {
                     // Operator commands settle on the server
@@ -1717,16 +1803,9 @@ impl<G: Gpu> EngineComposition<G> {
             let _ = console
                 .cvars
                 .set_safe(b"com_gamename", Some(b"baseoa"), &mut console.out);
-            // Pure validation needs the referenced-pack
-            // checksum report from the mount table, which
-            // the composition does not carry yet; until it
-            // does, the raw local server runs unpure rather
-            // than dropping its own loopback seat at the
-            // moves gate. Named remainder, not a default
-            // change for the product server.
-            let _ = console
-                .cvars
-                .set_safe(b"sv_pure", Some(b"0"), &mut console.out);
+            // sv_pure stays at its product default: the
+            // referenced-pack report joins from the mount
+            // table (pak_facts, pak_checksums).
         }
         let facts = self.lifecycle_facts(now_ms, true);
         let order = runtime::server::MapOrder {
@@ -1773,14 +1852,42 @@ impl<G: Gpu> EngineComposition<G> {
     /// settle between rounds, bounded per step. The seat
     /// snapshot arriving here is what activates play.
     fn pak_facts(&self) -> runtime::client::PakFacts {
-        // Pure report inputs the composition owns today:
-        // the gamestate server id and checksum feed, so the
-        // cp command names the current generation. Referenced
-        // pack checksums join when the mount table carries
-        // them; sv_pure is off in the raw local server.
+        // Referenced-pack pure report from the mount table:
+        // cgame and ui pure checksums, general referenced
+        // pure checksums, and the proof text, all under the
+        // gamestate checksum feed the packs remounted with
+        // at FS_Restart. The raw local server runs sv_pure
+        // and judges this report at the moves gate.
+        let host = &self.client_host.services.host;
+        let checksums = host.pak_checksums();
         runtime::client::PakFacts {
             server_id: self.client_host.core.server_id,
             checksum_feed: self.client_host.core.checksum_feed,
+            cgame_pure_checksum: host
+                .mounts
+                .pure_checksum_of(b"vm/cgame.qvm")
+                .map(|sum| sum as i32),
+            ui_pure_checksum: host
+                .mounts
+                .pure_checksum_of(b"vm/ui.qvm")
+                .map(|sum| sum as i32),
+            general_pure_checksums: host
+                .mounts
+                .referenced_pure_checksums()
+                .into_iter()
+                .map(|sum| sum as i32)
+                .collect(),
+            referenced_names: checksums
+                .referenced_names
+                .split(|b| *b == b' ')
+                .filter(|name| !name.is_empty())
+                .map(|name| name.to_vec())
+                .collect(),
+            referenced_checksums: checksums.referenced,
+            referenced_pure_report: host.mounts.proof(),
+            base_dir: b"baseoa".to_vec(),
+            base_paks: 1,
+            current_game_dir: b"baseoa".to_vec(),
             ..runtime::client::PakFacts::default()
         }
     }
@@ -1810,7 +1917,16 @@ impl<G: Gpu> EngineComposition<G> {
                 from_local: true,
                 dedicated: 0,
                 authorize: None,
-                purity_game: None,
+                purity_game: {
+                    let packs = &self.server_host.engine_mut().packs;
+                    match (
+                        packs.mounts.pure_checksum_of(b"vm/cgame.qvm"),
+                        packs.mounts.pure_checksum_of(b"vm/ui.qvm"),
+                    ) {
+                        (Some(cgame), Some(ui)) => Some((cgame as i32, ui as i32)),
+                        _ => None,
+                    }
+                },
                 game_dir: b"baseq3",
                 game_paks: 0,
                 mission_paks: None,
@@ -2553,12 +2669,20 @@ impl<G: Gpu> EngineComposition<G> {
         // snapshot shape, so game reads of files that
         // exist only inside a pack resolve.
         let mut packs = CompositionHost::default();
+        // Server packs mount under the same checksum feed
+        // as the client mounts, or pure checksums differ
+        // across the loopback seat.
+        packs
+            .mounts
+            .clear(self.client_host.services.host.mounts.feed());
         for (name, bytes) in files.iter().filter(|(n, _)| n.ends_with(".pk3")) {
             packs.mount_pack_bytes(name, bytes);
         }
+        let checksums = packs.pak_checksums();
         let engine = self.server_host.engine_mut();
         engine.files = files;
         *engine.packs = packs;
+        engine.checksums = checksums;
         engine.clock_ms = self.client_host.services.host.clock_ms;
     }
 
@@ -2599,7 +2723,7 @@ impl<G: Gpu> EngineComposition<G> {
     }
 
     pub fn call_ui(&mut self, call: UiCall) -> Result<i32, Fault> {
-        struct Loader<'a>(&'a CompositionHost);
+        struct Loader<'a>(&'a mut CompositionHost);
         impl UiFileLoader for Loader<'_> {
             fn load(&mut self, name: &str) -> Option<Vec<u8>> {
                 self.0.read_named(name)
@@ -2636,9 +2760,9 @@ impl<G: Gpu> EngineComposition<G> {
             self.ui_snapshot = Some(Box::new(snapshot));
             self.ui_snapshot_stamp = stamp;
         }
-        let snapshot = self.ui_snapshot.take().expect("snapshot built");
+        let mut snapshot = self.ui_snapshot.take().expect("snapshot built");
         let frame = self.frame_args();
-        let mut loader = Loader(&snapshot);
+        let mut loader = Loader(&mut snapshot);
         let outcome = self.client_host.call_ui(call, &mut loader, frame);
         self.ui_snapshot = Some(snapshot);
         let (value, _effects, _requests, cin_requests, _draws) = outcome?;
@@ -3022,6 +3146,37 @@ mod tests {
             host.list_named("scripts", ".shader"),
             alloc::vec![String::from("test.shader")]
         );
+    }
+
+    #[test]
+    fn pure_report_names_referenced_packs_under_feed() {
+        // FS_Restart(feed) remounts, reads mark references,
+        // and the proof folds feed with the general list.
+        // A different feed must change every pure checksum:
+        // that is what keeps reports from being reused
+        // across server generations.
+        let mut host = CompositionHost::default();
+        let pack = stored_pack("vm/cgame.qvm", b"guest-bytes");
+        host.files
+            .insert(String::from("baseoa/pak0.pk3"), pack.clone());
+        host.restart_packs(111);
+        assert!(host.read_named("vm/cgame.qvm").is_some());
+        let first = host.mounts.proof();
+        let general = host.mounts.referenced_pure_checksums();
+        assert_eq!(general.len(), 1);
+        let cgame = host.mounts.pure_checksum_of(b"vm/cgame.qvm").unwrap();
+        assert_eq!(general[0], cgame);
+        let checksums = host.pak_checksums();
+        assert_eq!(
+            checksums.loaded_pure,
+            alloc::format!("{} ", cgame as i32).into_bytes()
+        );
+        host.restart_packs(222);
+        assert!(host.read_named("vm/cgame.qvm").is_some());
+        assert_ne!(host.mounts.proof(), first);
+        // Unreferenced after restart until read again.
+        host.restart_packs(222);
+        assert!(host.mounts.referenced_pure_checksums().is_empty());
     }
 
     #[test]

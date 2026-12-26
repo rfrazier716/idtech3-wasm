@@ -68,6 +68,10 @@ pub struct PakChecksums {
     /// wider answer; no new crossing.)
     pub loaded_names: Vec<u8>,
     pub referenced_names: Vec<u8>,
+    /// `FS_LoadedPakPureChecksums`: the cp judge compares
+    /// the report against pure checksums, not the loaded
+    /// list publish writes to sv_paks.
+    pub loaded_pure: Vec<u8>,
 }
 
 /// Services that cannot raise, under each method's precondition.

@@ -213,6 +213,8 @@ const char *idt3_c_sv_fs_checksums( int which ) {
 		return FS_ReferencedPakChecksums();
 	case 2:
 		return FS_LoadedPakNames();
+	case 4: /* idtech3-wasm: cp judge loaded pure list */
+		return FS_LoadedPakPureChecksums();
 	default:
 		return FS_ReferencedPakNames();
 	}

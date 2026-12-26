@@ -2776,56 +2776,9 @@ pointers = [
 removed_by = "E4.6 renderer and shim internalization"
 
 # cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
-[[seam]]
-symbol = "idt3_c_bot_trap"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/server_host.rs (CEngine)"]
-pointers = [
-    { name = "world", owner = "Rust, boxed view for the adapter call", lifetime = "call" },
-    { name = "returned answer", owner = "C, adapter-static storage", lifetime = "the next adapter call" },
-    { name = "args", owner = "Rust caller's frame", lifetime = "call" },
-    { name = "guest", owner = "Rust, the game allocation", lifetime = "call" },
-]
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
-[[seam]]
-symbol = "idt3_c_bot_setup"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/server_host.rs (CEngine)"]
-pointers = [
-    { name = "world", owner = "Rust, boxed view for the adapter call", lifetime = "call" },
-    { name = "returned answer", owner = "C, adapter-static storage", lifetime = "the next adapter call" },
-]
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
-[[seam]]
-symbol = "idt3_c_bot_shutdown"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/server_host.rs (CEngine)"]
-pointers = [
-    { name = "world", owner = "Rust, boxed view for the adapter call", lifetime = "call" },
-    { name = "returned answer", owner = "C, adapter-static storage", lifetime = "the next adapter call" },
-]
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
-[[seam]]
-symbol = "idt3_c_bot_load_map"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/server_host.rs (CEngine)"]
-pointers = [
-    { name = "world", owner = "Rust, boxed view for the adapter call", lifetime = "call" },
-    { name = "returned answer", owner = "C, adapter-static storage", lifetime = "the next adapter call" },
-    { name = "name", owner = "Rust", lifetime = "call" },
-]
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
 [[seam]]
 symbol = "idt3_c_bot_debug_polygon_create"
@@ -2847,76 +2800,11 @@ pointers = []
 removed_by = "botlib campaign (final flip gate)"
 
 # cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
-[[seam]]
-symbol = "idt3_rs_sv_bot_trace"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
-pointers = [
-    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
-    { name = "start/mins/maxs/end", owner = "C, botlib frames", lifetime = "call" },
-    { name = "out", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
-[[seam]]
-symbol = "idt3_rs_sv_bot_entity_trace"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
-pointers = [
-    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
-    { name = "start/mins/maxs/end", owner = "C, botlib frames", lifetime = "call" },
-    { name = "out", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
-[[seam]]
-symbol = "idt3_rs_sv_bot_point_contents"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
-pointers = [
-    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
-]
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
-[[seam]]
-symbol = "idt3_rs_sv_bot_in_pvs"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
-pointers = [
-    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
-]
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
-[[seam]]
-symbol = "idt3_rs_sv_bot_bsp_entity_data"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
-pointers = [
-    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
-    { name = "buffer", owner = "C, adapter-static storage", lifetime = "call" },
-]
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: read-only world callback over the boxed view valid for one adapter call; answers values only.
-[[seam]]
-symbol = "idt3_rs_sv_bot_model_bounds"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/server/sv_bot_rust.c (botlib adapter)"]
-pointers = [
-    { name = "world", owner = "Rust, boxed view the adapter was handed", lifetime = "the adapter call" },
-]
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
 symbol = "idt3_c_sv_harness_tick"
@@ -2963,14 +2851,6 @@ pointers = [
 removed_by = "E6 release and harness split"
 
 # cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
-[[seam]]
-symbol = "idt3_c_bot_spoil_goal"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/server_host.rs (CEngine)"]
-pointers = []
-removed_by = "botlib campaign (final flip gate)"
-
 # cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
 symbol = "idt3_c_sv_harness_entity_fault"

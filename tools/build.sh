@@ -55,7 +55,7 @@ case "${IDT3_RUST_BOTLIB:-}" in
         ;;
     0)
         botlib_cmake=OFF
-        echo "IDT3_RUST_BOTLIB=0: botlib served by C (escape hatch)" >&2
+        echo "IDT3_RUST_BOTLIB=0: C botlib deleted 2026-12-26, no escape hatch" >&2; exit 1
         ;;
     *) echo "IDT3_RUST_BOTLIB must be unset, 0, or 1 (got '${IDT3_RUST_BOTLIB}')" >&2; exit 1 ;;
 esac

@@ -136,7 +136,7 @@ fn decode_track(bytes: &[u8]) -> Option<(Vec<u8>, u32, u8, u16)> {
 
 /// Script file loader over the composition cache and
 /// mounted packs, the cgame PC trap feed.
-struct HostLoader<'a>(&'a CompositionHost);
+struct HostLoader<'a>(&'a mut CompositionHost);
 
 impl FileLoader for HostLoader<'_> {
     fn load(&mut self, filename: &str) -> Option<Vec<u8>> {
@@ -1637,7 +1637,7 @@ impl<G: Gpu> GuestServices<G> {
         // Take the set out so the loader can borrow the
         // host files while the set mutates.
         let mut script = core::mem::replace(&mut self.script, SourceSet::new());
-        let result = pc_trap_on(&mut script, &mut HostLoader(&self.host), trap, guest);
+        let result = pc_trap_on(&mut script, &mut HostLoader(&mut self.host), trap, guest);
         self.script = script;
         match result {
             Some(value) => Ok(value),
@@ -1807,7 +1807,7 @@ impl CBackend for NoCBackend {
 struct WorldBotHost<'a> {
     world: &'a mut dyn BotWorld,
     files: &'a BTreeMap<String, Vec<u8>>,
-    packs: &'a CompositionHost,
+    packs: &'a mut CompositionHost,
     commands: Vec<(i32, String)>,
 }
 
@@ -2210,7 +2210,7 @@ impl Engine for CompositionEngine {
         let mut host = WorldBotHost {
             world,
             files: &files,
-            packs: &self.packs,
+            packs: &mut self.packs,
             commands: Vec::new(),
         };
         // Guest bytes ride the world view; dispatch reads
@@ -2238,7 +2238,7 @@ impl Engine for CompositionEngine {
         let mut host = WorldBotHost {
             world,
             files: &files,
-            packs: &self.packs,
+            packs: &mut self.packs,
             commands: Vec::new(),
         };
         let answer = self.bots.setup(&mut host, &mut self.c_backend);
@@ -2255,7 +2255,7 @@ impl Engine for CompositionEngine {
         let mut host = WorldBotHost {
             world,
             files: &files,
-            packs: &self.packs,
+            packs: &mut self.packs,
             commands: Vec::new(),
         };
         let name = String::from_utf8_lossy(name).into_owned();

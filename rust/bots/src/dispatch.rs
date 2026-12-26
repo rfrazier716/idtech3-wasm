@@ -477,6 +477,18 @@ impl BotDispatch {
     }
 
     pub fn setup(&mut self, host: &mut dyn BotHost, c: &mut dyn CBackend) -> DispatchAnswer {
+        if self.all_rust() {
+            let mut capture = CommandCapture {
+                inner: host,
+                commands: Vec::new(),
+            };
+            let value = self.rust.setup(&mut capture);
+            self.stats.world_fanout += 1;
+            return DispatchAnswer {
+                value,
+                client_commands: capture.commands,
+            };
+        }
         let c_answer = c.setup();
         let rust_value = self.rust.setup(host);
         self.stats.world_fanout += 1;
@@ -495,7 +507,11 @@ impl BotDispatch {
     }
 
     pub fn shutdown(&mut self, c: &mut dyn CBackend) -> DispatchAnswer {
-        let answer = c.shutdown();
+        let answer = if self.all_rust() {
+            DispatchAnswer::default()
+        } else {
+            c.shutdown()
+        };
         self.rust.shutdown();
         self.characters.clear();
         self.chats.clear();
@@ -514,6 +530,18 @@ impl BotDispatch {
         c: &mut dyn CBackend,
         name: &str,
     ) -> DispatchAnswer {
+        if self.all_rust() {
+            let mut capture = CommandCapture {
+                inner: host,
+                commands: Vec::new(),
+            };
+            let value = self.rust.load_map(&mut capture, Some(name));
+            self.stats.world_fanout += 1;
+            return DispatchAnswer {
+                value,
+                client_commands: capture.commands,
+            };
+        }
         let c_answer = c.load_map(name);
         let rust_value = self.rust.load_map(host, Some(name));
         self.stats.world_fanout += 1;
@@ -653,6 +681,16 @@ impl BotDispatch {
         self.assignment.iter().any(|&rust| rust)
     }
 
+    /// Product assignment after C botlib deletion (Ryan,
+    /// 2026-12-26): every seat Rust, so lifecycle and
+    /// world fan-out answer from Rust alone and the C
+    /// backend is never called except PC parser traps,
+    /// which settle on rust/script. Mixed assignment
+    /// remains a harness instrument with fan-out intact.
+    fn all_rust(&self) -> bool {
+        self.assignment.len() >= 64 && self.assignment.iter().all(|&rust| rust)
+    }
+
     /// Serve one botlib trap. `args[0]` is the trap number.
     pub fn trap(
         &mut self,
@@ -709,10 +747,15 @@ impl BotDispatch {
             (guest.string(args[1]).unwrap_or_default(), f32_word(args[2]))
         };
         // Fan out: owner is not known until goal allocation.
-        let c_answer = c.trap(args, guest_data);
+        // All-Rust product assignment has no C copy.
+        let c_answer = if self.all_rust() {
+            DispatchAnswer::default()
+        } else {
+            c.trap(args, guest_data)
+        };
         let rust_handle = self.rust.load_character(host, &filename, skill);
         self.stats.character_loads += 1;
-        if c_answer.value == 0 && rust_handle == 0 {
+        if !self.all_rust() && c_answer.value == 0 && rust_handle == 0 {
             return Ok(DispatchAnswer {
                 value: 0,
                 client_commands: c_answer.client_commands,
@@ -758,7 +801,11 @@ impl BotDispatch {
                     Some(name) => self.load_map(host, c, &name),
                     None => {
                         // Null map name: C no-op; Rust likewise.
-                        let answer = c.trap(args, guest_data);
+                        let answer = if self.all_rust() {
+                            DispatchAnswer::default()
+                        } else {
+                            c.trap(args, guest_data)
+                        };
                         self.rust.load_map(host, None);
                         answer
                     }
@@ -766,7 +813,11 @@ impl BotDispatch {
             }
             _ => {}
         }
-        let c_answer = c.trap(args, guest_data);
+        let c_answer = if self.all_rust() {
+            DispatchAnswer::default()
+        } else {
+            c.trap(args, guest_data)
+        };
         let mut capture = CommandCapture {
             inner: host,
             commands: Vec::new(),
@@ -1526,7 +1577,11 @@ impl BotDispatch {
         if trap == 501 {
             // Free both copies; caches stay in sync.
             self.rust.free_character(entry.handle);
-            let answer = self.c_with_handles(c, args, guest_data, &[(1, entry.c_handle)]);
+            let answer = if self.all_rust() {
+                DispatchAnswer::default()
+            } else {
+                self.c_with_handles(c, args, guest_data, &[(1, entry.c_handle)])
+            };
             self.characters.free(guest_handle);
             return Ok(answer);
         }
@@ -2077,6 +2132,7 @@ mod tests {
     struct FakeC {
         traps: Vec<i32>,
         next_handle: i32,
+        lifecycle: usize,
     }
 
     impl CBackend for FakeC {
@@ -2095,12 +2151,15 @@ mod tests {
             }
         }
         fn setup(&mut self) -> DispatchAnswer {
+            self.lifecycle += 1;
             DispatchAnswer::default()
         }
         fn shutdown(&mut self) -> DispatchAnswer {
+            self.lifecycle += 1;
             DispatchAnswer::default()
         }
         fn load_map(&mut self, _name: &str) -> DispatchAnswer {
+            self.lifecycle += 1;
             DispatchAnswer::default()
         }
         fn spoil_goal(&mut self, _handle: i32) {}
@@ -2135,6 +2194,37 @@ mod tests {
         assert_eq!(counts[4], 3);
         assert_eq!(counts.iter().sum::<i32>(), 137);
         assert_eq!(counts[3], 5, "PC parser family");
+    }
+
+    #[test]
+    fn all_rust_assignment_never_calls_c_backend() {
+        // C botlib deletion negative test: product
+        // assignment answers lifecycle, world, and
+        // character traps from Rust alone. Only PC
+        // parser traps may reach the backend, where
+        // rust/script settles them.
+        let mut dispatch = BotDispatch::new(BotLibInstance::default(), vec![true; 64]);
+        let mut host = FakeHost::default();
+        let mut c = FakeC::default();
+        let mut guest = vec![0u8; 65536];
+        dispatch.setup(&mut host, &mut c);
+        dispatch.load_map(&mut host, &mut c, "maps/x.bsp");
+        guest[1024..1024 + 12].copy_from_slice(b"bots/x_c.c\0\0");
+        let character = dispatch
+            .trap(
+                &mut host,
+                &mut c,
+                &args(500, &[1024, word_f32(4.0)]),
+                &mut guest,
+            )
+            .unwrap()
+            .value;
+        dispatch
+            .trap(&mut host, &mut c, &args(501, &[character]), &mut guest)
+            .unwrap();
+        dispatch.shutdown(&mut c);
+        assert_eq!(c.lifecycle, 0);
+        assert!(c.traps.is_empty(), "C traps called: {:?}", c.traps);
     }
 
     #[test]

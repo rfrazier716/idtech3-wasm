@@ -2429,7 +2429,11 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 let checksums = self.engine.fs_checksums();
                 let expected = server::Expectation {
                     game: facts.purity_game,
-                    loaded: &checksums.loaded,
+                    loaded: if checksums.loaded_pure.is_empty() {
+                        &checksums.loaded
+                    } else {
+                        &checksums.loaded_pure
+                    },
                     feed: facts.checksum_feed,
                     feed_server_id: facts.feed_server_id,
                 };

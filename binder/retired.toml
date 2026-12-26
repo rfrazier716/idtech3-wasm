@@ -622,3 +622,149 @@ check = "image-jpeg"
 source = "engine/code/sdl/sdl_gamma.c"
 slice = "E4.4 SDL exit, host-entry flip deletions"
 check = "picture-brightness"
+
+# C botlib deletion (Ryan verdict 2026-12-26): every botlib
+# source leaves the product build; source stays as
+# reference, C-only golden buildable from history. Rust
+# botlib serves every seat; forced AAS reachability
+# derivation remains the named unported remainder.
+
+[[retired]]
+source = "engine/code/botlib/be_aas_bspq3.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_cluster.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_debug.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_entity.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_file.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_main.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_move.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_optimize.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_reach.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_route.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_routealt.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_aas_sample.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_ai_char.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_ai_chat.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_ai_gen.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_ai_goal.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_ai_move.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_ai_weap.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_ai_weight.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_ea.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/be_interface.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/l_crc.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/l_libvar.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/l_log.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/l_memory.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/l_precomp.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/l_script.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
+
+[[retired]]
+source = "engine/code/botlib/l_struct.c"
+slice = "Botlib campaign, C botlib deletion"
+check = "bot-match"
