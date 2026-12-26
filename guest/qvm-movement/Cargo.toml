@@ -1,0 +1,18 @@
+[package]
+name = "qvm-movement"
+version = "0.0.0"
+edition = "2021"
+description = "Shared bg-shaped player movement for Rust QVM game and cgame guests"
+license = "GPL-2.0-or-later"
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+debug-assertions = false
+overflow-checks = false
+lto = true
+codegen-units = 1
+strip = true
