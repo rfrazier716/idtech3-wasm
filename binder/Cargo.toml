@@ -18,18 +18,16 @@ legacy-renderer = []
 # enables it only for IDT3_CBOT=1 profiling/harness builds, together
 # with the CMake IDT3_CBOT option that compiles cl_cbot.c.
 cbot = ["runtime/cbot"]
-# The PC parser crossings (src/pc.rs) and rust/script. Off by default:
-# tools/build.sh enables it only for IDT3_RUST_PC=1, together with the
-# CMake IDT3_RUST_PC option that repoints the botlib export table.
-# Flag-off builds carry neither the seams nor the parser.
+# The PC parser crossings (src/pc.rs) and rust/script. Product
+# default since the M5 flip: tools/build.sh enables it unless
+# IDT3_RUST_PC=0, together with the CMake IDT3_RUST_PC option that
+# repoints the botlib export table.
 rust-pc = ["dep:script"]
 # The Rust botlib instance and mixed-lib dispatch (rust/bots), served
-# through server_host under this feature. Off by default: tools/build.sh
-# enables it only for IDT3_RUST_BOTLIB=1, together with the CMake
-# IDT3_RUST_BOTLIB option. Flag-off builds carry neither the instance
-# nor the dispatch; flag-on product builds run an empty (all-C)
-# assignment until a config source exists, so behavior stays C while
-# the Rust instance tracks world state through the lifecycle fan-out.
+# through server_host under this feature. Product default since the
+# M5 flip: tools/build.sh enables it unless IDT3_RUST_BOTLIB=0,
+# together with the CMake IDT3_RUST_BOTLIB option. The product
+# assignment is all-rust.
 rust-botlib = ["dep:bots"]
 
 [dependencies]

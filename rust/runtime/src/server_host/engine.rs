@@ -239,6 +239,10 @@ pub trait Engine {
     /// [`Engine::bot_trap`]. The answer's value is C's return.
     fn bot_setup(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer;
 
+    /// Seed the bot RNG stream from `harness_seed` before
+    /// setup (M5 product wiring). Default: no stream to seed.
+    fn set_bot_seed(&mut self, _seed: i32) {}
+
     /// `SV_BotLibShutdown` (sv_bot.c:467) through
     /// `idt3_c_bot_shutdown`.
     fn bot_shutdown(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer;

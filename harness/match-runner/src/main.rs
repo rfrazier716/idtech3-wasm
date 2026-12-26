@@ -1506,6 +1506,7 @@ fn run_match(cfg: &Config) -> Result<String, String> {
         atan2: f64::atan2,
         real_time: 0,
         real_time_fields: [0; 9],
+        harness_seed: cfg.seed,
     };
     let outcome = host.init(&facts);
     run_lifecycle(&mut host, outcome, &fs_root, cfg.verbose)?;

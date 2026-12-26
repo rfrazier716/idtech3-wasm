@@ -294,6 +294,8 @@ pub struct TrapFacts {
     /// `Cvar_InfoString(CVAR_SERVERINFO)` for `G_GET_SERVERINFO`
     /// (M3.8) — carried now so the facts shape is stable.
     pub serverinfo: Vec<u8>,
+    /// `harness_seed` cvar, for bot RNG seeding at setup.
+    pub harness_seed: i32,
 }
 
 impl Default for TrapFacts {
@@ -310,6 +312,7 @@ impl Default for TrapFacts {
             real_time: 0,
             real_time_fields: [0; 9],
             serverinfo: Vec::new(),
+            harness_seed: 0,
         }
     }
 }
@@ -670,7 +673,10 @@ impl<E: Engine> Dispatch<'_, E> {
                 console_lines: self.console_lines,
             };
             match trap.number {
-                200 => self.engine.bot_setup(&mut world),
+                200 => {
+                    self.engine.set_bot_seed(self.facts.harness_seed);
+                    self.engine.bot_setup(&mut world)
+                }
                 201 => self.engine.bot_shutdown(&mut world),
                 206 => {
                     let name = world.guest_string(trap.arg(1) as u32);

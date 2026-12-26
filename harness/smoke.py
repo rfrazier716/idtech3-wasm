@@ -399,7 +399,13 @@ def main() -> int:
     if args.timedemo:
         cmds += ["+set timedemo 1", "+demo demo088-test1"]
     elif args.map:
-        cmds += [f"+map {args.map}"]
+        # Pin time and seed so map screenshots are deterministic and
+        # comparable left/right between builds (animation phase, item
+        # bob, and particles otherwise drift with wall time).
+        cmds += ["+set fixedtime 50", f"+set harness_seed {args.seed}",
+                 f"+map {args.map}"]
+    else:
+        cmds += ["+set fixedtime 50", f"+set harness_seed {args.seed}"]
     cmds += [f"+wait {args.wait_frames}", "+screenshotJPEG harness-smoke"]
     console, shots = run_engine(args, cmds, dist)
     text = "\n".join(console)

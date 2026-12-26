@@ -286,6 +286,7 @@ pub struct CLifecycleFacts {
     pub error_entered: i32,
     pub real_time: i32,
     pub real_time_fields: [i32; 9],
+    pub harness_seed: i32,
 }
 
 /// The authorize state for one packet or ban command: resolution
@@ -423,14 +424,16 @@ impl Host {
 pub struct CEngine {
     channels: Vec<Option<SeatChannel>>,
     /// Mixed-lib botlib dispatch (campaign M3), created on the
-    /// first bot call so throwaway engines stay free. The
-    /// assignment is empty (all-C) until a config source
-    /// exists: traps pass through to C and the Rust instance
-    /// only tracks world state through the lifecycle fan-out,
-    /// so flag-on behavior is flag-off behavior. Per-slot rust
-    /// assignment is proven in harness/match-runner.
+    /// first bot call so throwaway engines stay free. M5 flip:
+    /// the product assignment is all-rust, every seat served by
+    /// the Rust instance. Per-slot mixed assignment remains a
+    /// harness/match-runner instrument.
     #[cfg(feature = "rust-botlib")]
     dispatch: Option<Box<bots::dispatch::BotDispatch>>,
+    /// `harness_seed` for the Rust botlib stream, set at bot
+    /// setup before dispatch creation.
+    #[cfg(feature = "rust-botlib")]
+    bot_seed: i32,
 }
 
 impl CEngine {
@@ -438,8 +441,19 @@ impl CEngine {
     fn bot_dispatch(&mut self) -> &mut bots::dispatch::BotDispatch {
         self.dispatch.get_or_insert_with(|| {
             Box::new(bots::dispatch::BotDispatch::new(
-                bots::instance::BotLibInstance::default(),
-                Vec::new(),
+                // Own stream off harness_seed, distinct from the
+                // game and C botlib streams (match-runner shape).
+                // Zero (outside harness) keeps the default seed.
+                if self.bot_seed != 0 {
+                    bots::instance::BotLibInstance::new(bots::rng::BotRng::new(
+                        u64::from(self.bot_seed as u32) ^ 0x7275_7374,
+                    ))
+                } else {
+                    bots::instance::BotLibInstance::default()
+                },
+                // All seats rust (MAX_CLIENTS 64 in the guest
+                // contract; assignment lookup is bounds-checked).
+                alloc::vec![true; 64],
             ))
         })
     }
@@ -486,6 +500,19 @@ unsafe extern "C" {
     #[cfg(feature = "rust-botlib")]
     fn idt3_c_botlib_free_file(buf: *mut c_void);
     fn idt3_c_sv_harness_game_trap(args: *const i32, ret: i32, guest: *const u8, mask: u32) -> i32;
+    #[cfg(feature = "rust-botlib")]
+    fn idt3_c_sv_harness_goal_line(
+        kind: i32,
+        handle: i32,
+        areanum: i32,
+        entitynum: i32,
+        number: i32,
+        flags: i32,
+        x: f32,
+        y: f32,
+        z: f32,
+        spoil_candidate: i32,
+    ) -> i32;
     fn idt3_c_sv_harness_usercmd(seat: i32, loopback: i32, cmd: *mut CUserCmd);
     fn idt3_c_sv_harness_entity_fault(bots: *const i32, count: i32) -> i32;
     fn idt3_c_sv_harness_tick(tick: *const CHarnessTick, fault_value: *mut i32) -> i32;
@@ -621,7 +648,7 @@ pub struct CHarnessEntity {
 const _: () = assert!(core::mem::size_of::<CHarnessPlayer>() == 340);
 const _: () = assert!(core::mem::size_of::<CHarnessEntity>() == 88);
 const _: () = assert!(core::mem::size_of::<CAnswer>() == 68);
-const _: () = assert!(core::mem::size_of::<CLifecycleFacts>() == 92);
+const _: () = assert!(core::mem::size_of::<CLifecycleFacts>() == 96);
 const _: () = assert!(core::mem::size_of::<CResume>() == 28);
 
 fn terminated(text: &[u8]) -> Vec<u8> {
@@ -1163,6 +1190,18 @@ impl Engine for CEngine {
             })
         }
     }
+    fn set_bot_seed(&mut self, seed: i32) {
+        #[cfg(feature = "rust-botlib")]
+        {
+            self.bot_seed = seed;
+            if seed != 0 {
+                self.bot_dispatch()
+                    .reseed(u64::from(seed as u32) ^ 0x7275_7374);
+            }
+        }
+        #[cfg(not(feature = "rust-botlib"))]
+        let _ = seed;
+    }
     fn bot_setup(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer {
         #[cfg(feature = "rust-botlib")]
         {
@@ -1211,6 +1250,37 @@ impl Engine for CEngine {
         let mask = data.len().saturating_sub(1) as u32;
         let handle =
             unsafe { idt3_c_sv_harness_game_trap(args.as_ptr(), ret, data.as_ptr(), mask) };
+        // Choose-goal observation for Rust-owned handles: the
+        // C harness cannot read dispatch ids, so the goal comes
+        // through dispatch and the ledger line + fault gate go
+        // through the goal_line entry. Spoil tracking mirrors
+        // sv_harness.c SpoilGoal cadence (LTG only).
+        #[cfg(feature = "rust-botlib")]
+        if ret != 0 && (trap.number == 535 || trap.number == 536) {
+            let guest_handle = args[1];
+            if let Some(goal) = self.bot_dispatch().top_goal(guest_handle) {
+                let candidate =
+                    trap.number == 535 && self.bot_dispatch().spoil_candidate(guest_handle);
+                let taken = unsafe {
+                    idt3_c_sv_harness_goal_line(
+                        i32::from(trap.number == 536),
+                        guest_handle,
+                        goal.areanum,
+                        goal.entitynum,
+                        goal.number,
+                        goal.flags,
+                        goal.origin[0],
+                        goal.origin[1],
+                        goal.origin[2],
+                        i32::from(candidate),
+                    )
+                };
+                if trap.number == 535 {
+                    self.bot_dispatch()
+                        .spoil_goal_gated(guest_handle, taken != 0);
+                }
+            }
+        }
         (handle >= 0).then_some(handle)
     }
     fn bot_spoil_goal(&mut self, handle: i32) {
@@ -1638,6 +1708,7 @@ fn lifecycle_facts(c: &CLifecycleFacts) -> LifecycleFacts {
         atan2: platform_atan2,
         real_time: c.real_time,
         real_time_fields: c.real_time_fields,
+        harness_seed: c.harness_seed,
     }
 }
 

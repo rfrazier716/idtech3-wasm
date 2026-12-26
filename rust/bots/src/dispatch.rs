@@ -469,6 +469,13 @@ impl BotDispatch {
     }
 
     /// World-global setup: both implementations.
+    /// Reseed the Rust stream. Dispatch may be created by a
+    /// libvar trap before bot setup names the seed, so setup
+    /// reseeds rather than relying on construction order.
+    pub fn reseed(&mut self, seed: u64) {
+        *self.rust.rng_mut() = crate::rng::BotRng::new(seed);
+    }
+
     pub fn setup(&mut self, host: &mut dyn BotHost, c: &mut dyn CBackend) -> DispatchAnswer {
         let c_answer = c.setup();
         let rust_value = self.rust.setup(host);
@@ -517,6 +524,48 @@ impl BotDispatch {
             };
         }
         c_answer
+    }
+
+    /// Top goal for a Rust-owned guest handle, for harness
+    /// observation. C-owned handles answer None: the C harness
+    /// reads those itself, never through dispatch ids.
+    pub fn top_goal(&self, guest_handle: i32) -> Option<Goal> {
+        let entry = self.goals.get(guest_handle)?;
+        (entry.owner == Owner::Rust)
+            .then(|| self.rust.get_top_goal(entry.handle))
+            .flatten()
+    }
+
+    /// Whether spoiling this handle would change its goal:
+    /// a previous chosen goal in a different area exists.
+    pub fn spoil_candidate(&self, guest_handle: i32) -> bool {
+        match (self.spoil_last, self.top_goal(guest_handle)) {
+            (Some(last), Some(goal)) => last.areanum != 0 && last.areanum != goal.areanum,
+            _ => false,
+        }
+    }
+
+    /// Track the chosen goal; pop/push only when the harness
+    /// fault gate fired (`taken`).
+    pub fn spoil_goal_gated(&mut self, guest_handle: i32, taken: bool) {
+        let Some(entry) = self.goals.get(guest_handle) else {
+            return;
+        };
+        if entry.owner != Owner::Rust {
+            return;
+        }
+        let Some(goal) = self.rust.get_top_goal(entry.handle) else {
+            return;
+        };
+        if taken
+            && let Some(last) = self.spoil_last
+            && last.areanum != 0
+            && last.areanum != goal.areanum
+        {
+            self.rust.pop_goal(entry.handle);
+            self.rust.push_goal(entry.handle, last);
+        }
+        self.spoil_last = Some(goal);
     }
 
     /// Harness goal fault: route by goal handle owner.

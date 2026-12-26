@@ -2,14 +2,20 @@
 """Guardrails for the Rust engine (docs/fix-plan.md 3.4, 3.6). Stdlib only.
 
   check-rust-guardrails.py source            needs cargo, no engine build
-  check-rust-guardrails.py artifact          needs tools/build.sh output, emsdk
+  check-rust-guardrails.py artifact          needs tools/build.sh output, emsdk;
+                                             judges the product default
+                                             (rust-pc + rust-botlib on,
+                                             cbot off)
   check-rust-guardrails.py artifact --feature cbot
-                                             the build had that binder
+                                             the build also had that binder
                                              feature on (IDT3_CBOT=1
-                                             profiling build); without
-                                             it, feature seams in
-                                             seams.toml must be absent
-                                             from the library and
+                                             profiling build)
+  check-rust-guardrails.py artifact --without-feature rust-pc
+                                             escape-hatch build
+                                             (IDT3_RUST_PC=0, likewise
+                                             rust-botlib); feature seams
+                                             not in the judged set must be
+                                             absent from the library and
                                              unlinked in the product
   check-rust-guardrails.py artifact --write-imports
                                              accept the current host imports
@@ -39,6 +45,13 @@ from datetime import date
 from pathlib import Path
 
 WASM_TARGET = "wasm32-unknown-unknown"
+# Binder features tools/build.sh enables in the product default
+# (M5 flip, 2026-12-25): Rust PC parser and Rust botlib, C kept
+# behind IDT3_RUST_PC=0 / IDT3_RUST_BOTLIB=0 escape hatches.
+# `artifact` judges this configuration unless --feature /
+# --without-feature say otherwise, so the default build must link
+# these seams and must not link cbot's.
+PRODUCT_FEATURES = ("rust-pc", "rust-botlib")
 TEST_DIRS = {"tests", "benches", "examples"}
 TEST_KINDS = {"test", "bench", "example"}
 
@@ -942,9 +955,12 @@ def main(argv=None) -> int:
     ap.add_argument("--nm", default="emnm")
     ap.add_argument("--write-imports", action="store_true")
     ap.add_argument("--feature", action="append", default=[],
-                    help="artifact: binder feature the build had on "
-                         "(repeatable); feature seams without it must "
-                         "be absent from the artifact")
+                    help="artifact: extra binder feature the build had "
+                         "on beyond the product default (repeatable)")
+    ap.add_argument("--without-feature", action="append", default=[],
+                    help="artifact: product-default binder feature the "
+                         "build had off, e.g. an IDT3_RUST_PC=0 escape "
+                         "hatch (repeatable); its seams must be absent")
     args = ap.parse_args(argv)
     repo = Repo(args.root)
     root = repo.root
@@ -968,14 +984,24 @@ def main(argv=None) -> int:
     if args.write_imports:
         (root / "rust/wasm-imports.txt").write_text(
             IMPORTS_HEADER + "".join(s + "\n" for s in sorted(host_imports(wasm))))
+    # A typo here would silently judge the wrong configuration.
+    bad = sorted(set(args.without_feature) - set(PRODUCT_FEATURES))
+    if bad:
+        ap.error(f"--without-feature {bad[0]}: not a product-default "
+                 f"feature {PRODUCT_FEATURES}")
+    both = sorted(set(args.feature) & set(args.without_feature))
+    if both:
+        ap.error(f"--feature and --without-feature both name {both[0]}")
+    features = tuple(f for f in PRODUCT_FEATURES
+                     if f not in args.without_feature) + tuple(args.feature)
     return run([
         ("seams declared", check_seams_declared, repo,
          args.binder_lib or root / "build/rust/libidt3_binder.a", args.nm,
-         tuple(args.feature)),
+         features),
         ("retired C is gone", check_retired, repo,
          args.map or root / "build/ioquake3.map",
          args.reference_map or root / "build/reference.map",
-         tuple(args.feature)),
+         features),
         ("size report", check_size, repo, wasm),
         ("host imports", check_imports, repo, wasm),
     ])

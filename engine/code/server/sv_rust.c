@@ -33,7 +33,7 @@
 
 _Static_assert( sizeof( idt3_sv_answer_t ) == 68,
 	"answer layout is shared with binder/src/server_host.rs" );
-_Static_assert( sizeof( idt3_sv_lifecycle_facts_t ) == 92,
+_Static_assert( sizeof( idt3_sv_lifecycle_facts_t ) == 96,
 	"lifecycle facts layout is shared with binder/src/server_host.rs" );
 _Static_assert( sizeof( idt3_sv_resume_t ) == 28,
 	"resume layout is shared with binder/src/server_host.rs" );
@@ -451,6 +451,10 @@ static void LifecycleFacts( idt3_sv_lifecycle_facts_t *facts ) {
 	facts->pure = Cvar_VariableIntegerValue( "sv_pure" ) != 0;
 	facts->bot_enable =
 		Cvar_VariableIntegerValue( "bot_enable" ) != 0;
+	/* idtech3-wasm: seeds the Rust botlib RNG stream the way
+	 * harness_seed seeds C BotLib_Rand (sv_harness.c). Zero
+	 * outside the harness: the instance default stream. */
+	facts->harness_seed = Cvar_VariableIntegerValue( "harness_seed" );
 	facts->killserver = Cvar_VariableIntegerValue( "sv_killserver" );
 	facts->error_entered = com_errorEntered;
 	facts->real_time = Com_RealTime( &qtime );

@@ -89,6 +89,7 @@ typedef struct {
 	int error_entered;
 	int real_time;
 	int real_time_fields[9];
+	int harness_seed;
 } idt3_sv_lifecycle_facts_t;
 
 /*

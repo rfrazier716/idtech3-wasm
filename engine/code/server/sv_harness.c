@@ -215,10 +215,17 @@ static void ObserveBot( intptr_t *args, intptr_t ret,
 		break;
 	case BOTLIB_AI_CHOOSE_LTG_ITEM:
 	case BOTLIB_AI_CHOOSE_NBG_ITEM:
-		// botlib has put its choice on the goal stack
+		// botlib has put its choice on the goal stack.
+		// idtech3-wasm: under IDT3_RUST_BOTLIB the handle is a
+		// dispatch id and the goal may live in Rust; the binder
+		// reads it through dispatch and calls
+		// idt3_c_sv_harness_goal_line instead. Reading it here
+		// would hand a dispatch id to C goal state.
+#ifndef IDT3_RUST_BOTLIB
 		if ( ret && botlib_export->ai.BotGetTopGoal( args[1], &goal ) ) {
 			GoalLine( args[0] == BOTLIB_AI_CHOOSE_LTG_ITEM ? "long" : "nearby", args[1], &goal );
 		}
+#endif
 		break;
 	case BOTLIB_AI_PUSH_GOAL:
 		GoalLine( "push", args[1], GuestPtr( guest, mask, args[2] ) );
@@ -354,12 +361,40 @@ int idt3_c_sv_harness_game_trap( const int *args, int ret,
 	 * verdict shape disarmed at the first choose after the
 	 * fault tick and the adapter last goal never tracked,
 	 * so the fault was missed. */
+#ifndef IDT3_RUST_BOTLIB
 	if ( args[0] == BOTLIB_AI_CHOOSE_LTG_ITEM && ret ) {
 		SpoilGoal( args[1] );
 	}
+#endif
 	TrapAdd( &hm.gameTraps, wide, ret );
 	ObserveBot( wide, ret, guest, mask );
 	return -1;
+}
+
+/* idtech3-wasm: binder-supplied goal observation for Rust-owned
+ * goal handles (dispatch ids C cannot read). Writes the same
+ * ledger line ObserveBot writes for C handles, and answers the
+ * goal-fault gate: spoil_candidate says the chosen goal differs
+ * from the previous one; the fault disarms only then, exactly
+ * as SpoilGoal's TakeFault cadence. */
+int idt3_c_sv_harness_goal_line( int kind, int handle, int areanum,
+	int entitynum, int number, int flags, float x, float y, float z,
+	int spoil_candidate ) {
+	bot_goal_t goal;
+
+	if ( !On() ) {
+		return 0;
+	}
+	memset( &goal, 0, sizeof( goal ) );
+	goal.areanum = areanum;
+	goal.entitynum = entitynum;
+	goal.number = number;
+	goal.flags = flags;
+	goal.origin[0] = x;
+	goal.origin[1] = y;
+	goal.origin[2] = z;
+	GoalLine( kind ? "nearby" : "long", handle, &goal );
+	return spoil_candidate && TakeFault( FAULT_GOAL );
 }
 
 void idt3_c_sv_harness_usercmd( int seat, int loopback, idt3_sv_usercmd_t *cmd ) {
