@@ -852,14 +852,16 @@ class RealArtifacts(Fixture):
     def test_retired_but_still_linked(self):
         for entry in (self.INIT, self.INIT.replace('symbol = "Com_Init"\n', "")):
             self.append("binder/retired.toml", entry)
-            self.rejected("still linked", g.check_retired, BUILD["map"], REFERENCE)
+            self.rejected("still linked", g.check_retired, BUILD["map"],
+                          REFERENCE, features=g.PRODUCT_FEATURES)
             self.copy("binder/retired.toml")
 
     @unittest.skipUnless(REFERENCE.exists(), "needs tools/build-reference-map.sh")
     def test_retired_but_never_there(self):
         self.append("binder/retired.toml", self.INIT.replace("Com_Init", "Com_Nope"))
         self.rejected("^Com_Nope .* is not in the reference build$",
-                      g.check_retired, BUILD["map"], REFERENCE)
+                      g.check_retired, BUILD["map"], REFERENCE,
+                      features=g.PRODUCT_FEATURES)
 
 
 if __name__ == "__main__":
