@@ -1,0 +1,1475 @@
+{
+  "format_version": 1,
+  "revision": 4,
+  "name": "pushcube",
+  "pack_target": {
+    "pack_id": "openarena",
+    "gametype": "tourney"
+  },
+  "worldspawn_props": {
+    "classname": "worldspawn"
+  },
+  "brushes": {
+    "cube_brush": {
+      "id": "cube_brush",
+      "name": "pushcube volume",
+      "faces": {
+        "nx": {
+          "id": "nx",
+          "plane": {
+            "normal": {
+              "x": -1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 32.0
+          },
+          "material": "base_trim/xred1_2",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "ny": {
+          "id": "ny",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "dist": 32.0
+          },
+          "material": "base_trim/xred1_2",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "nz": {
+          "id": "nz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "dist": -0.0
+          },
+          "material": "base_trim/xred1_2",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "px": {
+          "id": "px",
+          "plane": {
+            "normal": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 32.0
+          },
+          "material": "base_trim/xred1_2",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "py": {
+          "id": "py",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "dist": 32.0
+          },
+          "material": "base_trim/xred1_2",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "pz": {
+          "id": "pz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 1.0
+            },
+            "dist": 64.0
+          },
+          "material": "base_trim/xred1_2",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "detail": false,
+      "contents": "solid",
+      "owner": {
+        "kind": "built_by",
+        "builder": "place_entity",
+        "builder_id": "pushcube",
+        "provenance_hash": "fd47e877f9f9a835"
+      },
+      "entity_id": "pushcube"
+    },
+    "room_ceiling": {
+      "id": "room_ceiling",
+      "name": "Push Cube Room Ceiling",
+      "faces": {
+        "nx": {
+          "id": "nx",
+          "plane": {
+            "normal": {
+              "x": -1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_wall/concrete_dark",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "ny": {
+          "id": "ny",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_wall/concrete_dark",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "nz": {
+          "id": "nz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "dist": -256.0
+          },
+          "material": "base_wall/concrete_dark",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "px": {
+          "id": "px",
+          "plane": {
+            "normal": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_wall/concrete_dark",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "py": {
+          "id": "py",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_wall/concrete_dark",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "pz": {
+          "id": "pz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 1.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete_dark",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "detail": false,
+      "contents": "solid",
+      "owner": {
+        "kind": "built_by",
+        "builder": "add_room_shell",
+        "builder_id": "room",
+        "provenance_hash": "190a49a073cc9b44"
+      }
+    },
+    "room_floor": {
+      "id": "room_floor",
+      "name": "Push Cube Room Floor",
+      "faces": {
+        "nx": {
+          "id": "nx",
+          "plane": {
+            "normal": {
+              "x": -1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_floor/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "ny": {
+          "id": "ny",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_floor/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "nz": {
+          "id": "nz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "dist": 16.0
+          },
+          "material": "base_floor/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "px": {
+          "id": "px",
+          "plane": {
+            "normal": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_floor/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "py": {
+          "id": "py",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_floor/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "pz": {
+          "id": "pz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 1.0
+            },
+            "dist": 0.0
+          },
+          "material": "base_floor/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "detail": false,
+      "contents": "solid",
+      "owner": {
+        "kind": "built_by",
+        "builder": "add_room_shell",
+        "builder_id": "room",
+        "provenance_hash": "190a49a073cc9b44"
+      }
+    },
+    "room_wall_east": {
+      "id": "room_wall_east",
+      "name": "Push Cube Room East Wall",
+      "faces": {
+        "nx": {
+          "id": "nx",
+          "plane": {
+            "normal": {
+              "x": -1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": -256.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "ny": {
+          "id": "ny",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "nz": {
+          "id": "nz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "dist": 16.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "px": {
+          "id": "px",
+          "plane": {
+            "normal": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "py": {
+          "id": "py",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "pz": {
+          "id": "pz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 1.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "detail": false,
+      "contents": "solid",
+      "owner": {
+        "kind": "built_by",
+        "builder": "add_room_shell",
+        "builder_id": "room",
+        "provenance_hash": "190a49a073cc9b44"
+      }
+    },
+    "room_wall_north": {
+      "id": "room_wall_north",
+      "name": "Push Cube Room North Wall",
+      "faces": {
+        "nx": {
+          "id": "nx",
+          "plane": {
+            "normal": {
+              "x": -1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "ny": {
+          "id": "ny",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "dist": -256.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "nz": {
+          "id": "nz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "dist": 16.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "px": {
+          "id": "px",
+          "plane": {
+            "normal": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "py": {
+          "id": "py",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "pz": {
+          "id": "pz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 1.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "detail": false,
+      "contents": "solid",
+      "owner": {
+        "kind": "built_by",
+        "builder": "add_room_shell",
+        "builder_id": "room",
+        "provenance_hash": "190a49a073cc9b44"
+      }
+    },
+    "room_wall_south": {
+      "id": "room_wall_south",
+      "name": "Push Cube Room South Wall",
+      "faces": {
+        "nx": {
+          "id": "nx",
+          "plane": {
+            "normal": {
+              "x": -1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "ny": {
+          "id": "ny",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "nz": {
+          "id": "nz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "dist": 16.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "px": {
+          "id": "px",
+          "plane": {
+            "normal": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "py": {
+          "id": "py",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "dist": -256.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "pz": {
+          "id": "pz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 1.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "detail": false,
+      "contents": "solid",
+      "owner": {
+        "kind": "built_by",
+        "builder": "add_room_shell",
+        "builder_id": "room",
+        "provenance_hash": "190a49a073cc9b44"
+      }
+    },
+    "room_wall_west": {
+      "id": "room_wall_west",
+      "name": "Push Cube Room West Wall",
+      "faces": {
+        "nx": {
+          "id": "nx",
+          "plane": {
+            "normal": {
+              "x": -1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "ny": {
+          "id": "ny",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "nz": {
+          "id": "nz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "dist": 16.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "px": {
+          "id": "px",
+          "plane": {
+            "normal": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "dist": -256.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "py": {
+          "id": "py",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "dist": 256.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": -1.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "pz": {
+          "id": "pz",
+          "plane": {
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 1.0
+            },
+            "dist": 272.0
+          },
+          "material": "base_wall/concrete",
+          "uv": {
+            "u_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "u_offset": 0.0,
+            "v_axis": {
+              "x": 0.0,
+              "y": -1.0,
+              "z": 0.0
+            },
+            "v_offset": 0.0,
+            "rotation": 0.0,
+            "scale": [
+              1.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "detail": false,
+      "contents": "solid",
+      "owner": {
+        "kind": "built_by",
+        "builder": "add_room_shell",
+        "builder_id": "room",
+        "provenance_hash": "190a49a073cc9b44"
+      }
+    }
+  },
+  "entities": {
+    "light_main": {
+      "id": "light_main",
+      "classname": "light",
+      "origin": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 200.0
+      },
+      "properties": {
+        "light": "300"
+      },
+      "owner": {
+        "kind": "built_by",
+        "builder": "place_entity",
+        "builder_id": "light_main",
+        "provenance_hash": "6cb45b30b19bd2e0"
+      }
+    },
+    "pushcube": {
+      "id": "pushcube",
+      "classname": "func_pushcube",
+      "origin": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 32.0
+      },
+      "properties": {
+        "targetname": "pushcube"
+      },
+      "owner": {
+        "kind": "built_by",
+        "builder": "place_entity",
+        "builder_id": "pushcube",
+        "provenance_hash": "fd47e877f9f9a835"
+      }
+    },
+    "spawn": {
+      "id": "spawn",
+      "classname": "info_player_deathmatch",
+      "origin": {
+        "x": -160.0,
+        "y": 0.0,
+        "z": 24.0
+      },
+      "properties": {
+        "angle": "0"
+      },
+      "owner": {
+        "kind": "built_by",
+        "builder": "place_entity",
+        "builder_id": "spawn",
+        "provenance_hash": "ff76787cd660ac05"
+      }
+    }
+  },
+  "parametric_nodes": {},
+  "intents": {},
+  "script_blocks": {},
+  "groups": {}
+}

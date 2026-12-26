@@ -1,0 +1,87 @@
+// caulk .map export (one-way; idtech3 format)
+// caulk:document pushcube
+// caulk:pack openarena tourney
+{
+"classname" "worldspawn"
+// caulk:brush room_ceiling solid Push Cube Room Ceiling
+{
+( -256 0 0 ) ( -256 0 64 ) ( -256 -64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nx
+( 0 -256 0 ) ( 0 -256 64 ) ( 64 -256 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 256 ) ( 64 0 256 ) ( 0 64 256 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nz
+( 256 0 0 ) ( 256 0 64 ) ( 256 64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:px
+( 0 256 0 ) ( 0 256 64 ) ( -64 256 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:py
+( 0 0 272 ) ( 64 0 272 ) ( 0 -64 272 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_floor solid Push Cube Room Floor
+{
+( -256 0 0 ) ( -256 0 64 ) ( -256 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -256 0 ) ( 0 -256 64 ) ( 64 -256 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 256 0 0 ) ( 256 0 64 ) ( 256 64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 256 0 ) ( 0 256 64 ) ( -64 256 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_east solid Push Cube Room East Wall
+{
+( 256 0 0 ) ( 256 0 64 ) ( 256 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -256 0 ) ( 0 -256 64 ) ( 64 -256 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 272 0 0 ) ( 272 0 64 ) ( 272 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 256 0 ) ( 0 256 64 ) ( -64 256 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 272 ) ( 64 0 272 ) ( 0 -64 272 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_north solid Push Cube Room North Wall
+{
+( -272 0 0 ) ( -272 0 64 ) ( -272 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 256 0 ) ( 0 256 64 ) ( 64 256 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 272 0 0 ) ( 272 0 64 ) ( 272 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 272 0 ) ( 0 272 64 ) ( -64 272 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 272 ) ( 64 0 272 ) ( 0 -64 272 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_south solid Push Cube Room South Wall
+{
+( -272 0 0 ) ( -272 0 64 ) ( -272 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -272 0 ) ( 0 -272 64 ) ( 64 -272 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 272 0 0 ) ( 272 0 64 ) ( 272 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -256 0 ) ( 0 -256 64 ) ( -64 -256 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 272 ) ( 64 0 272 ) ( 0 -64 272 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_west solid Push Cube Room West Wall
+{
+( -272 0 0 ) ( -272 0 64 ) ( -272 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -256 0 ) ( 0 -256 64 ) ( 64 -256 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( -256 0 0 ) ( -256 0 64 ) ( -256 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 256 0 ) ( 0 256 64 ) ( -64 256 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 272 ) ( 64 0 272 ) ( 0 -64 272 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+}
+// caulk:entity light_main
+{
+"classname" "light"
+"origin" "0 0 200"
+"light" "300"
+}
+// caulk:entity pushcube
+{
+"classname" "func_pushcube"
+"origin" "0 0 32"
+"targetname" "pushcube"
+// caulk:brush cube_brush solid pushcube volume
+{
+( -32 0 0 ) ( -32 0 64 ) ( -32 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -32 0 ) ( 0 -32 64 ) ( 64 -32 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 32 0 0 ) ( 32 0 64 ) ( 32 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 32 0 ) ( 0 32 64 ) ( -64 32 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+}
+// caulk:entity spawn
+{
+"classname" "info_player_deathmatch"
+"origin" "-160 0 24"
+"angle" "0"
+}
