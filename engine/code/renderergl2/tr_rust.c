@@ -332,7 +332,12 @@ void idt3_c_ref_swap( void ) {
 }
 
 void idt3_c_ref_set_gamma( const byte *ramp ) {
-	GLimp_SetGamma( (byte *)ramp, (byte *)ramp, (byte *)ramp );
+	/* idtech3-wasm host-entry flip: sdl_gamma.c left the
+	   product build. WebGL has no hardware gamma ramp, so
+	   there is nothing to settle here; gamma is software in
+	   render::Brightness and the gamma final pass at entry.
+	   The ramp argument stays for the binder shape. */
+	(void)ramp;
 }
 
 int idt3_c_ref_low_mem( void ) {

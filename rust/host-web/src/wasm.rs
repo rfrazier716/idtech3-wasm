@@ -33,7 +33,10 @@ use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::contract::{EventQueue, HostEvent, KeyEvent};
+use crate::engine_adapter::settle_frame;
 use crate::heap::{Grow, Heap};
+use runtime::EngineWiring;
+use runtime::engine_step::StepFacts;
 
 const PAGE_SIZE: usize = 65536;
 
@@ -149,6 +152,11 @@ fn with_heap<R>(f: impl FnOnce(&mut Heap<WasmMemory>) -> R) -> R {
 /// holds only the pointer; layout is not part of the ABI.
 pub struct HostState {
     events: EventQueue,
+    wiring: EngineWiring,
+    initialized: bool,
+    last_settled: u32,
+    last_requests: u32,
+    last_rest: u32,
 }
 
 /// Borrow the state behind a handle, if any.
@@ -243,6 +251,11 @@ pub extern "C" fn idt3_free(ptr: *mut u8, size: u32, align: u32) {
 pub extern "C" fn idt3_create() -> *mut HostState {
     Box::into_raw(Box::new(HostState {
         events: EventQueue::new(EVENT_QUEUE_CAPACITY),
+        wiring: EngineWiring::new(48, 128, false),
+        initialized: false,
+        last_settled: 0,
+        last_requests: 0,
+        last_rest: 0,
     }))
 }
 
@@ -311,6 +324,56 @@ pub extern "C" fn idt3_dropped(handle: *mut HostState) -> u32 {
     // handled inside state_mut.
     match unsafe { state_mut(handle) } {
         Some(state) => state.events.dropped().min(u32::MAX as u64) as u32,
+        None => 0,
+    }
+}
+
+/// Raw product entry step beside the Emscripten entry. The
+/// first call settles init legs, later calls drain queued
+/// host events as one FrameInput and settle one engine step
+/// through EngineWiring. Subsystem settlement is still the
+/// unit settlement: live client, server, renderer, sound,
+/// and storage hosts compose here at the flip, and until
+/// they do this export proves entry, input delivery, and
+/// step ordering without claiming the shipped product has
+/// flipped. Returns settled leg count; null returns 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_engine_step(handle: *mut HostState, now_ms: u32) -> u32 {
+    let Some(state) = (unsafe { state_mut(handle) }) else {
+        return 0;
+    };
+    if !state.initialized {
+        state.initialized = true;
+        let outcome = state.wiring.init(now_ms as i32, &mut ());
+        state.last_settled = outcome.settled.len() as u32;
+        state.last_requests = crate::engine_adapter::wiring_requests(&outcome).len() as u32;
+        state.last_rest = 0;
+        return state.last_settled;
+    }
+    let frame = state.events.drain_frame(now_ms);
+    let (outcome, rest, requests) =
+        settle_frame(&mut state.wiring, &frame, StepFacts::default(), &mut ());
+    state.last_settled = outcome.settled.len() as u32;
+    state.last_requests = requests.len() as u32;
+    state.last_rest = rest.len() as u32;
+    state.last_settled
+}
+
+/// Host requests produced by the last engine step.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_engine_requests(handle: *mut HostState) -> u32 {
+    match unsafe { state_mut(handle) } {
+        Some(state) => state.last_requests,
+        None => 0,
+    }
+}
+
+/// Non-system host events left for owning subsystems by the
+/// last engine step (GL context, audio, storage, clipboard).
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_engine_rest(handle: *mut HostState) -> u32 {
+    match unsafe { state_mut(handle) } {
+        Some(state) => state.last_rest,
         None => 0,
     }
 }

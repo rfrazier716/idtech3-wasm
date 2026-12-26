@@ -50,6 +50,16 @@ test("queued keys drain as one frame, then the queue is empty", async () => {
   host.destroy();
 });
 
+test("raw entry step settles init then queued input", async () => {
+  const host = await load();
+  assert.ok(host.stepEngine(0) > 0);
+  host.queueKey(97, true, false, 16);
+  assert.ok(host.stepEngine(50) > 0);
+  assert.equal(host.engineRest(), 0);
+  host.destroy();
+  assert.equal(host.stepEngine(66), 0);
+});
+
 test("two instances are independent, destroy releases the handle", async () => {
   const first = await load();
   const second = await load();

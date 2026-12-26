@@ -133,6 +133,19 @@ export async function loadHost(source, imports = {}) {
       return exports.idt3_drain_frame(handle, nowMs >>> 0);
     },
 
+    /// Raw entry step: first call settles init legs, later
+    /// calls drain queued input and settle one engine step.
+    /// Returns settled leg count.
+    stepEngine(nowMs) {
+      return exports.idt3_engine_step(handle, nowMs >>> 0);
+    },
+    engineRequests() {
+      return exports.idt3_engine_requests(handle);
+    },
+    engineRest() {
+      return exports.idt3_engine_rest(handle);
+    },
+
     /// Events dropped to queue overflow since create.
     dropped() {
       return exports.idt3_dropped(handle);

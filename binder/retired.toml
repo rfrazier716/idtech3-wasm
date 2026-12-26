@@ -612,3 +612,13 @@ check = "sound"
 source = "engine/code/renderercommon/tr_image_jpg.c"
 slice = "E4.5 sound and codec wiring, host-entry flip deletions"
 check = "image-jpeg"
+
+# Host-entry flip (Ryan verdict 2026-12-26): sdl_gamma.c
+# leaves the product build; source stays as reference and
+# the C-renderer baseline still builds it. WebGL has no
+# hardware gamma ramp; gamma is software today and the
+# gamma final pass at entry.
+[[retired]]
+source = "engine/code/sdl/sdl_gamma.c"
+slice = "E4.4 SDL exit, host-entry flip deletions"
+check = "picture-brightness"

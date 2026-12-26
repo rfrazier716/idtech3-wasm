@@ -3103,3 +3103,64 @@ including allowlist-exact GL imports, DMA folding, gamma
 neutral skip. Runtime AVI tests pass including seeded
 comparison. Guardrails source ok, target imports 80 with
 56 gl. Sanity quick clean.
+
+### Host entry beside, sdl_gamma.c deleted
+
+Full entry flip is not coherent in one diff today, and this
+slice does not claim it. The shipped product still enters
+through the Emscripten main loop in sys_main.c, SDL still
+provides input, GL context, and audio device, and retained
+C shims still compose client, server, renderer, and sound
+hosts through the binder. Deleting sdl_input.c,
+sdl_glimp.c, sdl_snd.c, cl_avi.c, files.c, common.c, vm.c,
+or vm_rust.c now would stub live behavior or break the
+link. Exact remaining blockers: compose render, audio,
+client, server, vfs, and bots into the raw module (today
+host-web depends only on runtime; binder composes the
+rest); encode FrameInput and HostRequest across the JS
+boundary beyond key queue and step counts; settle storage
+completions, GL imports, DMA position, AVI session legs,
+and Mumble offer live in that composition; internalize
+retained shims (cl_rust.c, cl_retained.c, snd_rust.c,
+tr_rust.c, sv_rust.c, net_retained.c, sys and q_shared
+and q_math survivors); split harness C out of release;
+resolve C botlib, kept per Ryan with escape hatch, which
+cannot join a raw wasm32-unknown-unknown module as C.
+Binder remainder is therefore not only botlib plus
+harness yet: 325 seams stand, named by deleting slice in
+binder/seams.toml.
+
+What landed: raw entry beside the product.
+idt3_engine_step in host-web settles init legs on first
+call, then drains queued host events as FrameInput and
+settles one engine step through EngineWiring, with
+idt3_engine_requests and idt3_engine_rest reporting host
+requests and non-system events for owning subsystems.
+web/host.js loadHost exposes stepEngine, engineRequests,
+and engineRest. Subsystem settlement is still unit
+settlement, named in the export docs; this proves entry,
+input delivery, and step ordering, not a flipped product.
+host_web.wasm is 60,339 bytes report-only, imports
+nothing, Node host tests 36 pass including raw entry step.
+
+Deletion landed: sdl_gamma.c left the product build,
+source retained, C-renderer baseline still builds it.
+WebGL has no hardware gamma ramp; the binder gamma leg
+settles as no-op in tr_rust.c, gamma stays software in
+render::Brightness with the gamma final pass at entry.
+Retired entries 112 to 113, seams unchanged 325.
+Artifact strings sdl_gamma, GLimp_SetGamma, and
+SDL_SetWindowGammaRamp absent; SDL and Emscripten strings
+remain, as expected until entry flips.
+
+Evidence: product build green, wasm 3,281,264 to
+3,280,630 bytes (-634), JS 228,166 unchanged,
+report-only. Menu smoke pass, non-black fraction 0.096,
+side by side in docs/images/entry-flip-menu-sbs.jpg
+(left E4.4 menu, right after gamma deletion). Seeded
+playback pass, 10 samples, 2943 sound events, ledger
+diff 0, screenshot pairs identical. Renderer scenes
+56 of 56 identical, goldens 56 of 56. Sound check pass,
+180 lines, 0 differences. Guardrails source ok, 325
+seams, 113 retired, target imports 80 with 56 gl.
+Sanity quick clean.
