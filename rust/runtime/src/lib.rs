@@ -36,6 +36,7 @@ pub use netcode::transport;
 pub use audio;
 pub use bots;
 pub use client;
+pub use collision;
 pub use formats;
 pub use render;
 pub use script;

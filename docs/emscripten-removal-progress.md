@@ -3510,3 +3510,76 @@ flip decision. Then E5 binder deletion outside botlib and check
 re-rooting, E6 release and harness split with size options for a
 budget decision, and E7 final flip after the botlib disposition is
 clear.
+
+## Shim internalization slice (2026-12-26, this slice)
+
+The raw composition now settles the named guest remainders
+live instead of dropping them. Collision traps 18-20,
+22-27, 82-84, and in-PVS 88 settle on a composed
+`collision::Space`: load map reads BSP bytes from cache or
+packs, inline model handles, temp box and capsule, point
+contents plain and transformed (pose basis from the
+`q_math` AngleVectors values in `runtime::shim::shared`),
+box and capsule traces plain and transformed writing the
+56-byte guest `trace_t`, mark fragments on the renderer
+world, and in-PVS from the map visibility clusters. No
+map loaded answers empty contents, zero inline models,
+visible, and a clear trace, the no-map shape. Load model
+(21) has no C case in the retained dispatch and drops
+loudly here too.
+
+Cgame PC parser traps 64-68 settle on a shared script
+`SourceSet` fed by the composition cache and packs, the
+same contract the UI dispatch settles. Bot PC traps 204
+and 578-581 settle through the same set over the synced
+composition files in the dispatch C backend slot, so the
+bot dispatch PC route is off the C stub; lifecycle fan-out
+still answers success-shaped zero and any other trap
+routed there answers 0 and counts.
+
+The background track streams: start decodes intro (WAV
+directly, Ogg Vorbis and Opus through the formats
+decoders; empty intro stops, empty loop loops the intro),
+the composition step feeds mixer raw stream 0 at music
+volume before the DMA paint, rolling intro into loop and
+loop into itself, and stop closes and resets the stream.
+Whole-file decode beside the product, the background
+install shape; streaming packet windows remain a later
+optimization.
+
+Evidence: host-web tests 45 passed including collision
+settlement (contents, inline models, in-PVS, temp box
+handle, clear trace fraction, load-model loud drop), PC
+load, read token, and free from cache files, background
+WAV feed into raw stream 0 and stop, and bot PC load and
+read token from the script set. Runtime tests passed.
+Clippy clean for host-web and runtime with warnings
+denied, fmt clean. Raw module 1,692,550 bytes report-only,
+up from 1,489,188 with the collision world and script set
+linking in; its 53 imports are all `gl.*` inside the
+80-name target allowlist. Node host tests 39 passed.
+Product build passed, wasm 3,280,630 bytes and JS 228,166
+bytes report-only, unchanged. Menu smoke passed non-black
+0.096, seeded playback passed with zero differences,
+renderer scenes passed with negative tests, sound check
+passed with negative tests (60 of 60 real wavs, C against
+Rust zero differences), guardrails source ok at 327 seams
+and 113 retired, sanity quick clean. No new third-party
+library entered; no dependency audit row needed.
+
+Exact remainder after this slice: retained shim
+internalization proper (`cl_rust.c`, `cl_retained.c`,
+`snd_rust.c`, `tr_rust.c`, `sv_rust.c`, `net_retained.c`,
+sys and `q_shared`/`q_math` survivors) as product-path
+deletion at the entry flip; client effects beyond console
+and file legs, transport and fault legs; server file sync
+pack-only reads and the two cinematic players soft spots
+from the guest-host slice; `files.c`, `common.c`, `vm.c`,
+and `vm_rust.c` deletion when storage and guest lifecycle
+are the product path; `sdl_input.c`, `sdl_glimp.c`,
+`sdl_snd.c`, and `cl_avi.c` deletion in the same diff that
+makes input, GL context, audio device, and AVI storage
+host legs in the shipped page; harness C split out of
+release; and the C botlib flip decision. Then E5 binder
+deletion outside botlib and check re-rooting, E6 release
+and harness split with size options, and E7 final flip.

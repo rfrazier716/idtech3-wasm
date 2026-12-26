@@ -16,26 +16,31 @@
 //! mounted packs. Cvar traps settle on the runtime cvar
 //! store with the guest copy layout `vmCvar_t` carries.
 //! Cinematic traps settle on the composition cinematic
-//! player. Collision traps have no composed world yet
-//! and drop loudly with the bad-trap wording; they are
-//! the named remainder, not silent zeros.
+//! player. Collision traps settle on a composed
+//! `collision::Space` loaded from cache or packs, PC
+//! parser traps on a shared script `SourceSet` fed by
+//! the same files, and the background track streams
+//! decoded PCM into mixer raw stream 0, intro then loop.
 //!
 //! `CompositionEngine` is the server host's `Engine`:
 //! filesystem over the same cache shape, packets queued
 //! as values for the transport leg, and bot traps served
 //! by the Rust `BotDispatch` with an all-Rust assignment.
-//! The C backend dispatch still names is a stub that
-//! answers success-shaped zeros for lifecycle fan-out
-//! and refuses nothing silently: PC parser traps routed
-//! to it answer 0 and are counted, named in the progress
-//! doc as the bot dispatch remainder. Selecting C
-//! botlib still faults at server init in composition.
+//! The C backend dispatch still names serves the PC
+//! parser traps (204, 578-581) from the shared script
+//! `SourceSet` over the composition files, so bot PC
+//! traps no longer route to a C stub; lifecycle fan-out
+//! answers success-shaped zero and any other trap
+//! routed there answers 0 and is counted, never a
+//! silent success claim. Selecting C botlib still
+//! faults at server init in composition.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use runtime::audio::MixSettings;
 use runtime::audio::Mixer;
 use runtime::audio::bank::Reservation;
 use runtime::audio::spatial::SpatialVec;
@@ -43,9 +48,11 @@ use runtime::bots::dispatch::{BotDispatch, CBackend, DispatchAnswer};
 use runtime::bots::instance::{BotHost, HostTrace};
 use runtime::client::Step;
 use runtime::client_host::{FrameArgs, InputService, RetainedServices};
+use runtime::collision::{Bounds, Pose, Rules, Scratch, Space, Sweep, Trace, Vec3};
 use runtime::render::gpu::Gpu;
 use runtime::render::renderer::Renderer;
 use runtime::render::scene3d::{SceneDef, SceneEntity, ScenePolyVert};
+use runtime::script::{FileLoader, SourceSet};
 use runtime::server_host::{
     Address, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode, GuestAccess,
     HarnessTick, PakChecksums, Trap,
@@ -70,6 +77,89 @@ struct OpenFile {
     write_path: Option<String>,
 }
 
+/// Decoded background track streaming into mixer raw
+/// stream 0. Whole-file decode beside the product, the
+/// same shape background sound install uses; the feed
+/// leg tops the ring up per step and rolls intro into
+/// loop, then loop into itself, as `S_UpdateBackgroundTrack`
+/// does over codec streams.
+pub struct BackgroundTrack {
+    pcm: Vec<u8>,
+    rate: u32,
+    width: u8,
+    channels: u16,
+    pos_frames: usize,
+    loop_name: String,
+}
+
+impl BackgroundTrack {
+    fn frames(&self) -> usize {
+        let frame_bytes = usize::from(self.width) * usize::from(self.channels);
+        self.pcm.len().checked_div(frame_bytes).unwrap_or(0)
+    }
+}
+
+/// Decode a background track file: WAV directly, Ogg
+/// Vorbis and Ogg Opus through the formats decoders.
+/// Returns interleaved PCM, rate, sample width, channels.
+fn decode_track(bytes: &[u8]) -> Option<(Vec<u8>, u32, u8, u16)> {
+    if let Ok(wav) = runtime::formats::wav::parse_wav(bytes) {
+        return Some((
+            wav.pcm.to_vec(),
+            wav.meta.sample_rate,
+            wav.meta.sample_width,
+            wav.meta.channels,
+        ));
+    }
+    if let Ok(mut decoder) = runtime::formats::vorbis::VorbisDecoder::new(bytes) {
+        let info = decoder.info();
+        let mut pcm: Vec<i16> = Vec::new();
+        loop {
+            match decoder.read(16384) {
+                Ok(chunk) if !chunk.is_empty() => pcm.extend_from_slice(&chunk),
+                _ => break,
+            }
+        }
+        if !pcm.is_empty() {
+            let raw: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+            return Some((raw, info.sample_rate, 2, info.channels as u16));
+        }
+    }
+    if let Ok((info, pcm)) = runtime::formats::opus::decode_opus_file(bytes)
+        && !pcm.is_empty()
+    {
+        let raw: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+        return Some((raw, info.sample_rate, 2, info.channels as u16));
+    }
+    None
+}
+
+/// Script file loader over the composition cache and
+/// mounted packs, the cgame PC trap feed.
+struct HostLoader<'a>(&'a CompositionHost);
+
+impl FileLoader for HostLoader<'_> {
+    fn load(&mut self, filename: &str) -> Option<Vec<u8>> {
+        self.0.read_named(filename)
+    }
+}
+
+/// Script file loader over a synced file snapshot, the
+/// bot PC trap feed.
+struct SnapshotLoader<'a>(&'a BTreeMap<String, Vec<u8>>);
+
+impl FileLoader for SnapshotLoader<'_> {
+    fn load(&mut self, filename: &str) -> Option<Vec<u8>> {
+        self.0.get(filename).cloned().or_else(|| {
+            let lower = filename.to_ascii_lowercase();
+            self.0
+                .iter()
+                .find(|(k, _)| k.to_ascii_lowercase() == lower)
+                .map(|(_, v)| v.clone())
+        })
+    }
+}
+
 /// The retained services of the composed client host.
 pub struct GuestServices<G: Gpu> {
     pub renderer: Option<Box<Renderer<G>>>,
@@ -81,7 +171,12 @@ pub struct GuestServices<G: Gpu> {
     next_file: i32,
     pub scene_traps: u64,
     pub sound_traps: u64,
+    pub collision_traps: u64,
     pub background_track: Option<(String, String)>,
+    pub background: Option<BackgroundTrack>,
+    pub space: Space,
+    scratch: Scratch,
+    pub script: SourceSet,
 }
 
 impl<G: Gpu> GuestServices<G> {
@@ -96,7 +191,12 @@ impl<G: Gpu> GuestServices<G> {
             next_file: 1,
             scene_traps: 0,
             sound_traps: 0,
+            collision_traps: 0,
             background_track: None,
+            background: None,
+            space: Space::new(),
+            scratch: Scratch::default(),
+            script: SourceSet::new(),
         }
     }
 
@@ -653,6 +753,294 @@ impl<G: Gpu> GuestServices<G> {
         })
     }
 
+    /// `S_StartBackgroundTrack(intro, loop)`: empty intro
+    /// stops, empty loop loops the intro. Decode failure
+    /// leaves no stream, as a codec open failure does.
+    pub fn start_background(&mut self, intro: &str, loop_name: &str) {
+        self.sound_traps += 1;
+        if intro.is_empty() {
+            self.stop_background();
+            return;
+        }
+        let loop_name = if loop_name.is_empty() {
+            intro
+        } else {
+            loop_name
+        };
+        self.background_track = Some((String::from(intro), String::from(loop_name)));
+        self.background = self
+            .host
+            .read_named(intro)
+            .and_then(|bytes| decode_track(&bytes))
+            .map(|(pcm, rate, width, channels)| BackgroundTrack {
+                pcm,
+                rate,
+                width,
+                channels,
+                pos_frames: 0,
+                loop_name: String::from(loop_name),
+            });
+    }
+
+    /// `S_StopBackgroundTrack`: close the stream and
+    /// reset raw stream 0.
+    pub fn stop_background(&mut self) {
+        self.background_track = None;
+        self.background = None;
+        self.mixer.reset_raw_stream(0);
+    }
+
+    /// `S_UpdateBackgroundTrack`: top mixer raw stream 0
+    /// up from the decoded track at music volume, rolling
+    /// intro into loop and loop into itself at the end.
+    pub fn feed_background(&mut self, settings: &MixSettings) {
+        loop {
+            let Some(track) = self.background.as_ref() else {
+                return;
+            };
+            let want =
+                self.mixer
+                    .music_pull_frames(track.rate, track.width, track.channels, 64 * 1024);
+            if want == 0 {
+                return;
+            }
+            let track = self.background.as_mut().expect("checked");
+            let remaining = track.frames().saturating_sub(track.pos_frames);
+            if remaining == 0 {
+                // Roll into the loop track; a loop that
+                // will not decode ends the stream.
+                let loop_name = track.loop_name.clone();
+                match self
+                    .host
+                    .read_named(&loop_name)
+                    .and_then(|bytes| decode_track(&bytes))
+                {
+                    Some((pcm, rate, width, channels)) => {
+                        self.background = Some(BackgroundTrack {
+                            pcm,
+                            rate,
+                            width,
+                            channels,
+                            pos_frames: 0,
+                            loop_name,
+                        });
+                        continue;
+                    }
+                    None => {
+                        self.background = None;
+                        return;
+                    }
+                }
+            }
+            let take = want.min(remaining);
+            let frame_bytes = usize::from(track.width) * usize::from(track.channels);
+            let start = track.pos_frames * frame_bytes;
+            let chunk: Vec<u8> = track.pcm[start..start + take * frame_bytes].to_vec();
+            let (rate, width, channels) = (track.rate, track.width, track.channels);
+            track.pos_frames += take;
+            self.mixer.push_raw_samples(
+                0,
+                take,
+                rate,
+                width,
+                channels,
+                &chunk,
+                settings.music_volume,
+                -1,
+                settings,
+            );
+            if take < want {
+                continue;
+            }
+            return;
+        }
+    }
+
+    fn pose(guest: &dyn GuestAccess, origin_addr: i32, angles_addr: i32) -> Pose {
+        let origin = Vec3(Self::vec3(guest, origin_addr));
+        let axes = if angles_addr == 0 {
+            None
+        } else {
+            // AngleVectors forward, right, up; the pose
+            // basis is [forward, -right, up].
+            let (forward, right, up) =
+                runtime::shim::shared::angle_vectors(Self::vec3(guest, angles_addr));
+            Some([
+                Vec3(forward),
+                Vec3([-right[0], -right[1], -right[2]]),
+                Vec3(up),
+            ])
+        };
+        Pose { origin, axes }
+    }
+
+    fn bounds(guest: &dyn GuestAccess, mins_addr: i32, maxs_addr: i32) -> Bounds {
+        Bounds {
+            mins: Vec3(Self::vec3(guest, mins_addr)),
+            maxs: Vec3(Self::vec3(guest, maxs_addr)),
+        }
+    }
+
+    /// Collision traps 18-27, 82-84, and in-PVS 88,
+    /// settled on the composed collision world. Load
+    /// model (21) has no C case in the retained dispatch
+    /// and drops loudly here too.
+    fn collision_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+        self.collision_traps += 1;
+        match trap.number {
+            18 => {
+                // CM_LoadMap(name): BSP bytes from cache
+                // or packs into the collision world.
+                let name = Self::guest_string(guest, trap, 1);
+                let bytes = self
+                    .host
+                    .read_named(&name)
+                    .ok_or_else(|| Fault::Drop(alloc::format!("CM_LoadMap: {name} not found")))?;
+                self.space
+                    .load(&bytes, &mut self.scratch)
+                    .map_err(|_| Fault::Drop(alloc::format!("CM_LoadMap: {name} is not a BSP")))?;
+                Ok(0)
+            }
+            19 => Ok(self.space.submodel_count() as i32),
+            20 => self.space.submodel_handle(trap.arg(1)).map_err(|_| {
+                Fault::Drop(alloc::format!("CM_InlineModel: bad index {}", trap.arg(1)))
+            }),
+            22 | 82 => {
+                let bounds = Self::bounds(guest, trap.arg(1), trap.arg(2));
+                Ok(self.space.set_temp_box(bounds, trap.number == 82).handle())
+            }
+            23 => {
+                let point = Vec3(Self::vec3(guest, trap.arg(1)));
+                match self.space.contents_at(point, trap.arg(2)) {
+                    Ok((contents, _)) => Ok(contents),
+                    Err(_) => Err(Fault::Drop(alloc::format!(
+                        "CM_PointContents: bad handle {}",
+                        trap.arg(2)
+                    ))),
+                }
+            }
+            24 => {
+                let point = Vec3(Self::vec3(guest, trap.arg(1)));
+                let pose = Self::pose(guest, trap.arg(3), trap.arg(4));
+                match self.space.contents_at_pose(point, trap.arg(2), pose) {
+                    Ok((contents, _)) => Ok(contents),
+                    Err(_) => Err(Fault::Drop(alloc::format!(
+                        "CM_TransformedPointContents: bad handle {}",
+                        trap.arg(2)
+                    ))),
+                }
+            }
+            25 | 83 => {
+                let sweep = Sweep {
+                    start: Vec3(Self::vec3(guest, trap.arg(2))),
+                    end: Vec3(Self::vec3(guest, trap.arg(3))),
+                    bounds: Self::bounds(guest, trap.arg(4), trap.arg(5)),
+                    mask: trap.arg(7),
+                    capsule: trap.number == 83,
+                };
+                if !self.space.is_loaded() {
+                    // No map: clear miss, the contents
+                    // and in-PVS no-map shape.
+                    let trace = Trace {
+                        fraction: 1.0,
+                        end_pos: sweep.end,
+                        ..Trace::default()
+                    };
+                    write_trace(guest, trap.arg(1) as u32, &trace);
+                    return Ok(0);
+                }
+                let outcome = self
+                    .space
+                    .sweep(trap.arg(6), sweep, Rules::default(), &mut self.scratch)
+                    .map_err(|_| {
+                        Fault::Drop(alloc::format!("CM_BoxTrace: bad handle {}", trap.arg(6)))
+                    })?;
+                self.space.record_outcome(&outcome);
+                write_trace(guest, trap.arg(1) as u32, &outcome.trace);
+                Ok(0)
+            }
+            26 | 84 => {
+                let sweep = Sweep {
+                    start: Vec3(Self::vec3(guest, trap.arg(2))),
+                    end: Vec3(Self::vec3(guest, trap.arg(3))),
+                    bounds: Self::bounds(guest, trap.arg(4), trap.arg(5)),
+                    mask: trap.arg(7),
+                    capsule: trap.number == 84,
+                };
+                let pose = Self::pose(guest, trap.arg(8), trap.arg(9));
+                if !self.space.is_loaded() {
+                    let trace = Trace {
+                        fraction: 1.0,
+                        end_pos: sweep.end,
+                        ..Trace::default()
+                    };
+                    write_trace(guest, trap.arg(1) as u32, &trace);
+                    return Ok(0);
+                }
+                let outcome = self
+                    .space
+                    .sweep_transformed(
+                        trap.arg(6),
+                        sweep,
+                        pose,
+                        Rules::default(),
+                        &mut self.scratch,
+                    )
+                    .map_err(|_| {
+                        Fault::Drop(alloc::format!(
+                            "CM_TransformedBoxTrace: bad handle {}",
+                            trap.arg(6)
+                        ))
+                    })?;
+                self.space.record_outcome(&outcome);
+                write_trace(guest, trap.arg(1) as u32, &outcome.trace);
+                Ok(0)
+            }
+            27 => {
+                // MarkFragments(numPoints, points,
+                // projection, maxPoints, pointBuffer,
+                // maxFragments, fragmentBuffer) on the
+                // renderer world, as re.MarkFragments.
+                let num_points = trap.arg(1).max(0) as usize;
+                let base = trap.arg(2) as u32;
+                let points: Vec<[f32; 3]> = (0..num_points)
+                    .map(|i| guest.vec3(base + (i * 12) as u32))
+                    .collect();
+                let proj = Self::vec3(guest, trap.arg(3));
+                let Some(mut renderer) = self.renderer.take() else {
+                    return Ok(0);
+                };
+                let output = renderer.mark_fragments(
+                    &points,
+                    proj,
+                    trap.arg(4).max(0) as usize,
+                    trap.arg(6).max(0) as usize,
+                );
+                self.renderer = Some(renderer);
+                let Some(output) = output else {
+                    return Ok(0);
+                };
+                for (i, point) in output.points.iter().enumerate() {
+                    guest.write_bytes(trap.arg(5) as u32 + (i * 12) as u32, &vec3_bytes(*point));
+                }
+                for (i, (first, count)) in output.fragments.iter().enumerate() {
+                    let at = trap.arg(7) as u32 + (i * 8) as u32;
+                    guest.set_word(at, *first);
+                    guest.set_word(at + 4, *count);
+                }
+                Ok(output.fragments.len() as i32)
+            }
+            88 => {
+                // R_inPVS(p1, p2): no map or no visibility
+                // data answers visible, as CM_InViewPVS.
+                let eye = Vec3(Self::vec3(guest, trap.arg(1)));
+                let target = Vec3(Self::vec3(guest, trap.arg(2)));
+                Ok(i32::from(self.space.sees(eye, target).unwrap_or(true)))
+            }
+            _ => Err(self.bad("cgame", trap.number)),
+        }
+    }
+
     fn math_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         use runtime::render::host::Host as _;
         let x = f64::from(trap.float_arg(1));
@@ -687,6 +1075,26 @@ impl<G: Gpu> GuestServices<G> {
         let _ = guest;
         Ok((value as f32).to_bits() as i32)
     }
+}
+
+/// Writes `trace_t` (56 bytes: allsolid 0, startsolid
+/// 4, fraction 8, endpos 12, plane normal 24, dist 36,
+/// type 40, signbits 41, surfaceFlags 44, contents 48,
+/// entityNum 52), the server host layout.
+fn write_trace(guest: &mut dyn GuestAccess, at: u32, trace: &Trace) {
+    guest.set_word(at, i32::from(trace.all_solid));
+    guest.set_word(at + 4, i32::from(trace.start_solid));
+    guest.set_float(at + 8, trace.fraction);
+    guest.write_bytes(at + 12, &vec3_bytes(trace.end_pos.0));
+    guest.write_bytes(at + 24, &vec3_bytes(trace.plane.normal.0));
+    guest.set_float(at + 36, trace.plane.dist);
+    guest.set_byte(at + 40, trace.plane.plane_type);
+    guest.set_byte(at + 41, trace.plane.sign_mask);
+    guest.set_byte(at + 42, 0);
+    guest.set_byte(at + 43, 0);
+    guest.set_word(at + 44, trace.surface_flags);
+    guest.set_word(at + 48, trace.contents);
+    guest.set_word(at + 52, trace.entity_num);
 }
 
 fn vec3_bytes(v: [f32; 3]) -> [u8; 12] {
@@ -833,7 +1241,7 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             10..=13 | 89 => self.fs_trap(trap.number, trap, guest),
             28..=33 | 69 | 80 | 81 => {
                 if trap.number == 69 {
-                    self.background_track = None;
+                    self.stop_background();
                     self.sound_traps += 1;
                     return Ok(0);
                 }
@@ -848,13 +1256,12 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             }
             34 => self.register_sound(trap, guest),
             35 => {
-                self.sound_traps += 1;
-                self.background_track = Some((
-                    Self::guest_string(guest, trap, 1),
-                    Self::guest_string(guest, trap, 2),
-                ));
+                let intro = Self::guest_string(guest, trap, 1);
+                let loop_name = Self::guest_string(guest, trap, 2);
+                self.start_background(&intro, &loop_name);
                 Ok(0)
             }
+            18..=20 | 22..=27 | 82..=84 | 88 => self.collision_trap(trap, guest),
             36..=48 | 57 | 59 | 73 | 79 | 85 | 87 => self.scene_trap(trap.number, trap, guest),
             58 => Ok(64 * 1024 * 1024),
             64..=68 => self.pc_trap(trap, guest),
@@ -882,8 +1289,6 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
                 }
             }
             103..=108 | 111 => self.math_trap(trap, guest),
-            // Collision traps (18-27, 82-84, 88) have no
-            // composed world yet; drop loudly.
             _ => Err(self.bad("cgame", trap.number)),
         }
     }
@@ -935,14 +1340,13 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             31 => self.register_sound(trap, guest),
             32 => self.sound_trap(trap, guest),
             62 => {
-                self.background_track = None;
+                self.stop_background();
                 Ok(0)
             }
             63 => {
-                self.background_track = Some((
-                    Self::guest_string(guest, trap, 1),
-                    Self::guest_string(guest, trap, 2),
-                ));
+                let intro = Self::guest_string(guest, trap, 1);
+                let loop_name = Self::guest_string(guest, trap, 2);
+                self.start_background(&intro, &loop_name);
                 Ok(0)
             }
             50 | 51 => self.cvar_trap(trap, guest),
@@ -956,33 +1360,154 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
 }
 
 impl<G: Gpu> GuestServices<G> {
+    /// Cgame PC parser traps 64-68 on the shared script
+    /// set, fed by the composition cache and packs. The
+    /// UI dispatch owns its set on ClientHost; both are
+    /// the same `SourceSet` contract over the same files.
     fn pc_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
-        // PC parser traps settle on the client host script
-        // set in the UI dispatch; cgame PC traps share the
-        // same SourceSet shape through the host loader.
-        // The composition owns that set on ClientHost, so
-        // service-side PC traps answer through a local set
-        // fed by the file cache.
-        let _ = (trap, guest);
-        Err(self.bad("cgame", trap.number))
+        // Take the set out so the loader can borrow the
+        // host files while the set mutates.
+        let mut script = core::mem::replace(&mut self.script, SourceSet::new());
+        let result = pc_trap_on(&mut script, &mut HostLoader(&self.host), trap, guest);
+        self.script = script;
+        match result {
+            Some(value) => Ok(value),
+            None => Err(self.bad("cgame", trap.number)),
+        }
     }
 }
 
-/// The C backend raw dispatch still names. Lifecycle
-/// fan-out answers success-shaped zero; trap answers 0
-/// and counts, so a PC parser trap routed here is a
-/// named remainder, never a silent success claim in
-/// evidence.
+/// One PC parser trap against a script set. Trap
+/// numbers arrive normalized: 64 add global define,
+/// 65 load source, 66 free source, 67 read token,
+/// 68 source file and line. `None` is a bad trap.
+fn pc_trap_on(
+    script: &mut SourceSet,
+    loader: &mut dyn FileLoader,
+    trap: &Trap,
+    guest: &mut dyn GuestAccess,
+) -> Option<i32> {
+    Some(match trap.number {
+        64 => {
+            let define = String::from_utf8_lossy(&guest.string(trap.arg(1) as u32)).into_owned();
+            i32::from(script.add_global_define(&define).is_ok())
+        }
+        65 => {
+            let name = String::from_utf8_lossy(&guest.string(trap.arg(1) as u32)).into_owned();
+            script.load(loader, &name).unwrap_or(0)
+        }
+        66 => i32::from(script.free(trap.arg(1)).is_ok()),
+        67 => match script.read_token(loader, trap.arg(1)) {
+            Ok(Some(token)) => {
+                // pc_token_t: type, subtype, intvalue,
+                // floatvalue, string[1024] at offset 16.
+                let at = trap.arg(2) as u32;
+                guest.set_word(at, token.ty as i32);
+                guest.set_word(at + 4, token.subtype);
+                guest.set_word(at + 8, token.int_value);
+                guest.set_float(at + 12, token.float_value);
+                let bytes: Vec<u8> = token.text.chars().map(|c| c as u32 as u8).collect();
+                guest.write_buffer(
+                    at + 16,
+                    1024,
+                    &bytes,
+                    runtime::server_host::BufferFill::Strncpyz,
+                );
+                1
+            }
+            _ => 0,
+        },
+        68 => match script.file_and_line(trap.arg(1)) {
+            Ok((filename, line)) => {
+                guest.write_buffer(
+                    trap.arg(2) as u32,
+                    1024,
+                    filename.as_bytes(),
+                    runtime::server_host::BufferFill::Strncpyz,
+                );
+                guest.set_word(trap.arg(3) as u32, line);
+                1
+            }
+            Err(_) => 0,
+        },
+        _ => return None,
+    })
+}
+
+/// The C backend raw dispatch still names. PC parser
+/// traps (204 add global define, 578 load, 579 free,
+/// 580 read token, 581 file and line) settle on the
+/// shared script set over the synced composition
+/// files, so the bot dispatch PC route is off the C
+/// stub. Lifecycle fan-out answers success-shaped
+/// zero; any other trap routed here answers 0 and
+/// counts, never a silent success claim in evidence.
 #[derive(Default)]
 pub struct NoCBackend {
     pub traps: u64,
+    pub pc_traps: u64,
+    pub script: SourceSet,
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+impl NoCBackend {
+    fn pc_trap(&mut self, args: &[i32; 16], guest: &mut [u8]) -> i32 {
+        self.pc_traps += 1;
+        // Normalize bot PC numbers onto the shared
+        // 64-68 shape and settle through a guest view
+        // over the raw slice.
+        let number = match args[0] {
+            204 => 64,
+            578 => 65,
+            579 => 66,
+            580 => 67,
+            581 => 68,
+            _ => return 0,
+        };
+        struct SliceGuest<'a>(&'a mut [u8]);
+        impl GuestAccess for SliceGuest<'_> {
+            fn size(&self) -> u32 {
+                self.0.len() as u32
+            }
+            fn byte(&self, address: u32) -> u8 {
+                self.0.get(address as usize).copied().unwrap_or(0)
+            }
+            fn set_byte(&mut self, address: u32, value: u8) {
+                if let Some(slot) = self.0.get_mut(address as usize) {
+                    *slot = value;
+                }
+            }
+            fn data_mut(&mut self) -> &mut [u8] {
+                self.0
+            }
+            fn data(&self) -> &[u8] {
+                self.0
+            }
+        }
+        let trap = Trap::new(number, &args[1..4]);
+        let mut script = core::mem::replace(&mut self.script, SourceSet::new());
+        let files = self.files.clone();
+        let value = pc_trap_on(
+            &mut script,
+            &mut SnapshotLoader(&files),
+            &trap,
+            &mut SliceGuest(guest),
+        )
+        .unwrap_or(0);
+        self.script = script;
+        value
+    }
 }
 
 impl CBackend for NoCBackend {
-    fn trap(&mut self, _args: &[i32; 16], _guest: &mut [u8]) -> DispatchAnswer {
+    fn trap(&mut self, args: &[i32; 16], guest: &mut [u8]) -> DispatchAnswer {
         self.traps += 1;
+        let value = match args[0] {
+            204 | 578..=581 => self.pc_trap(args, guest),
+            _ => 0,
+        };
         DispatchAnswer {
-            value: 0,
+            value,
             client_commands: Vec::new(),
         }
     }
@@ -1301,6 +1826,7 @@ impl Engine for CompositionEngine {
         args[0] = trap.number;
         args[1..].copy_from_slice(&trap.args[..15]);
         let files = self.files.clone();
+        self.c_backend.files = files.clone();
         let mut host = WorldBotHost {
             world,
             files: &files,
@@ -1327,6 +1853,7 @@ impl Engine for CompositionEngine {
     }
     fn bot_setup(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer {
         let files = self.files.clone();
+        self.c_backend.files = files.clone();
         let mut host = WorldBotHost {
             world,
             files: &files,
@@ -1342,6 +1869,7 @@ impl Engine for CompositionEngine {
     }
     fn bot_load_map(&mut self, world: &mut dyn BotWorld, name: &[u8]) -> BotTrapAnswer {
         let files = self.files.clone();
+        self.c_backend.files = files.clone();
         let mut host = WorldBotHost {
             world,
             files: &files,

@@ -963,6 +963,11 @@ impl<G: Gpu> EngineComposition<G> {
         // interleaved i16. AVI audio legs ride the same
         // painted bytes when recording.
         if self.audio_open.is_some() {
+            // Background track streams into raw stream 0
+            // before the DMA paint, intro then loop.
+            self.client_host
+                .services
+                .feed_background(&MixSettings::default());
             let mut avi_pcm: Vec<u8> = Vec::new();
             let report = self.client_host.services.mixer.step_dma(
                 frame.now_ms as i32,
@@ -1626,14 +1631,163 @@ mod tests {
                 .expect("scene trap");
         }
         assert_eq!(engine.client_host.services.scene_traps, 3);
-        // Collision trap drops loudly, never silent zero.
-        assert!(
-            engine
-                .client_host
-                .services
+        // Collision traps settle on the composed world:
+        // no map loaded answers empty contents, zero
+        // inline models, visible in PVS, and a clear
+        // box trace written into the guest trace_t.
+        let services = &mut engine.client_host.services;
+        assert_eq!(
+            services
                 .cgame_trap(&Trap::new(23, &[8192, 0]), &mut guest)
+                .expect("point contents"),
+            0
+        );
+        assert_eq!(
+            services
+                .cgame_trap(&Trap::new(19, &[]), &mut guest)
+                .expect("inline models"),
+            0
+        );
+        assert_eq!(
+            services
+                .cgame_trap(&Trap::new(88, &[8192, 8204]), &mut guest)
+                .expect("in pvs"),
+            1
+        );
+        // Temp box handle, then box trace into 16384.
+        guest.set_float(8192, -16.0);
+        guest.set_float(8196, -16.0);
+        guest.set_float(8200, -16.0);
+        guest.set_float(8204, 16.0);
+        guest.set_float(8208, 16.0);
+        guest.set_float(8212, 16.0);
+        assert_eq!(
+            services
+                .cgame_trap(&Trap::new(22, &[8192, 8204]), &mut guest)
+                .expect("temp box"),
+            255
+        );
+        services
+            .cgame_trap(
+                &Trap::new(25, &[16384, 8192, 8204, 8192, 8204, 0, -1]),
+                &mut guest,
+            )
+            .expect("box trace");
+        assert_eq!(guest.float(16384 + 8), 1.0, "clear trace fraction");
+        assert!(services.collision_traps >= 5);
+        // Load model has no C case and drops loudly.
+        assert!(
+            services
+                .cgame_trap(&Trap::new(21, &[8192]), &mut guest)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn pc_traps_and_background_stream_settle() {
+        use runtime::client_host::RetainedServices as _;
+        use runtime::server_host::{GuestAccess, Trap};
+        #[derive(Default)]
+        struct Guest(Vec<u8>);
+        impl GuestAccess for Guest {
+            fn size(&self) -> u32 {
+                self.0.len() as u32
+            }
+            fn byte(&self, address: u32) -> u8 {
+                self.0[(address as usize) & (self.0.len() - 1)]
+            }
+            fn set_byte(&mut self, address: u32, value: u8) {
+                let at = (address as usize) & (self.0.len() - 1);
+                self.0[at] = value;
+            }
+            fn data_mut(&mut self) -> &mut [u8] {
+                &mut self.0
+            }
+            fn data(&self) -> &[u8] {
+                &self.0
+            }
+        }
+        let mut engine = EngineComposition::new(StubGpu::default);
+        let services = &mut engine.client_host.services;
+        services
+            .host
+            .files
+            .insert(String::from("scripts/test.txt"), b"hello 42".to_vec());
+        let mut guest = Guest(alloc::vec![0u8; 65536]);
+        guest.0[2048..2064].copy_from_slice(b"scripts/test.txt");
+        let handle = services
+            .cgame_trap(&Trap::new(65, &[2048]), &mut guest)
+            .expect("pc load");
+        assert!(handle > 0, "pc handle {handle}");
+        assert_eq!(
+            services
+                .cgame_trap(&Trap::new(67, &[handle, 4096]), &mut guest)
+                .expect("pc read"),
+            1
+        );
+        assert_eq!(&guest.0[4096 + 16..4096 + 21], b"hello");
+        assert_eq!(
+            services
+                .cgame_trap(&Trap::new(66, &[handle]), &mut guest)
+                .expect("pc free"),
+            1
+        );
+
+        // Background track: a small WAV intro streams
+        // into raw stream 0 on feed, then rolls to loop.
+        let mut wav = Vec::new();
+        let pcm: Vec<u8> = (0..4800i16).flat_map(|i| (i * 4).to_le_bytes()).collect();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&48000u32.to_le_bytes());
+        wav.extend_from_slice(&96000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&pcm);
+        services
+            .host
+            .files
+            .insert(String::from("music/intro.wav"), wav);
+        services.start_background("music/intro.wav", "");
+        assert!(services.background.is_some());
+        services.mixer.enable_session();
+        services.feed_background(&runtime::audio::MixSettings::default());
+        assert!(
+            services.mixer.raw_stream_end(0) > 0,
+            "background fed raw stream 0"
+        );
+        services.stop_background();
+        assert!(services.background.is_none());
+    }
+
+    #[test]
+    fn bot_pc_traps_serve_from_script_set() {
+        use runtime::bots::dispatch::CBackend as _;
+        let mut backend = crate::guests::NoCBackend::default();
+        backend
+            .files
+            .insert(String::from("botfiles/test.txt"), b"botword".to_vec());
+        let mut guest = alloc::vec![0u8; 65536];
+        guest[2048..2065].copy_from_slice(b"botfiles/test.txt");
+        let mut args = [0i32; 16];
+        args[0] = 578;
+        args[1] = 2048;
+        let answer = backend.trap(&args, &mut guest);
+        assert!(answer.value > 0, "bot pc handle {}", answer.value);
+        let handle = answer.value;
+        args[0] = 580;
+        args[1] = handle;
+        args[2] = 4096;
+        let answer = backend.trap(&args, &mut guest);
+        assert_eq!(answer.value, 1);
+        assert_eq!(&guest[4096 + 16..4096 + 23], b"botword");
+        assert_eq!(backend.pc_traps, 2);
     }
 
     #[test]
