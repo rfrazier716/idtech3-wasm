@@ -46,7 +46,7 @@ endif()
 # botlib export table; ON repoints it at rust/script (pc_rust.c). Build
 # flag only, no runtime switch (binder rule 7). Default on after the
 # differential evidence verdict, then the flag and C guest path delete.
-option(IDT3_RUST_PC "Serve PC_* traps from the Rust script parser" OFF)
+option(IDT3_RUST_PC "Serve PC_* traps from the Rust script parser" ON)
 if(IDT3_RUST_PC)
     add_compile_definitions(IDT3_RUST_PC)
 endif()
@@ -58,7 +58,7 @@ endif()
 # harness/match-runner. Build flag only, no runtime switch (binder
 # rule 7). Default on after the statistical evidence verdict, then the
 # flag and the C guest path delete.
-option(IDT3_RUST_BOTLIB "Serve botlib traps through Rust dispatch" OFF)
+option(IDT3_RUST_BOTLIB "Serve botlib traps through Rust dispatch" ON)
 if(IDT3_RUST_BOTLIB)
     add_compile_definitions(IDT3_RUST_BOTLIB)
 endif()

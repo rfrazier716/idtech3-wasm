@@ -85,12 +85,15 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   with it.
 - **PC parser** (`src/pc.rs`, feature `rust-pc`). The script parser
   crossings behind `engine/code/qcommon/pc_rust.c`, declared
-  `feature = "rust-pc"` in `seams.toml`. Off by default:
-  `tools/build.sh` enables the feature only for `IDT3_RUST_PC=1`,
-  together with the CMake `IDT3_RUST_PC` option that repoints the
-  botlib export table and compiles the shim. Artifact guardrails
-  require these seams absent without `--feature rust-pc` and present
-  with it, so a flag-off build cannot silently carry the parser.
+  `feature = "rust-pc"` in `seams.toml`. Product default since the
+  M5 flip: `tools/build.sh` enables the feature unless
+  `IDT3_RUST_PC=0` (the C escape hatch), together with the CMake
+  `IDT3_RUST_PC` option that repoints the botlib export table and
+  compiles the shim. The Rust botlib crossings (`feature =
+  "rust-botlib"`, `IDT3_RUST_BOTLIB=0` escape hatch) flipped with
+  it. Artifact guardrails judge that default, so these seams must
+  be present and linked, cbot's absent; `--without-feature` judges
+  an escape-hatch build, where they must be absent instead.
 - **Heap** (`src/heap.rs`). Rust allocates with C's `malloc` and `free`, the
   only calls from Rust to C. Decoded guest code lives there, owned by Rust,
   and is freed through `vm_t.destroy`. The codec allocates only for the
@@ -103,8 +106,8 @@ CI compares `seams.toml` with the library's symbols. After
 python3 tools/check-rust-guardrails.py artifact
 # after an IDT3_CBOT=1 profiling build instead:
 python3 tools/check-rust-guardrails.py artifact --feature cbot
-# after an IDT3_RUST_PC=1 build instead:
-python3 tools/check-rust-guardrails.py artifact --feature rust-pc
+# after an IDT3_RUST_PC=0 / IDT3_RUST_BOTLIB=0 escape-hatch build:
+python3 tools/check-rust-guardrails.py artifact --without-feature rust-pc --without-feature rust-botlib
 ```
 
 ## Retiring C

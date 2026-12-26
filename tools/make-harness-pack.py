@@ -49,7 +49,7 @@ def read(idx, name: str) -> bytes | None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--map", action="append", dest="maps",
-                    help="map to include (repeatable); default aggressor + oa_shouse (demo088-test1 map) + oa_ctf2 (CTF check)")
+                    help="map to include (repeatable); default aggressor + oa_shouse (demo088-test1 map) + ps37ctf2 (CTF check)")
     ap.add_argument("--baseoa", default=str(ROOT / "dist" / "baseoa"))
     ap.add_argument("--out", default=str(ROOT / "dist" / "baseoa" / "harness.pk3"))
     args = ap.parse_args()
@@ -86,7 +86,7 @@ def main() -> int:
             keep.add(name)
         if "/" not in name and name.endswith(".cfg"):
             keep.add(name)
-    maps = args.maps or ["aggressor", "oa_shouse", "oa_ctf2"]
+    maps = args.maps or ["aggressor", "oa_shouse", "ps37ctf2"]
     add("demos/demo088-test1.dm_71")
     for m in maps:
         add(f"maps/{m}.bsp")

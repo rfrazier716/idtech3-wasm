@@ -28,7 +28,7 @@ taps onto the reference commit, or move the reference pin.
 | S1 `demo` | menu boot, seeded demo088-test1 | ledger + screenshots (state tolerance, sound exact, pictures perceptual) |
 | S2 `ffa` | bot-match (aggressor) + qvm-traps `game` | `golden.json` milestones; trap/export count summary (counts exact, transcript bytes not compared) + report |
 | S3 `ffa-shouse` | bot-match-maps `shouse` only | `golden-shouse.json` milestones |
-| S4 `ctf` | ctf-match (oa_ctf2) | `golden-ctf.json` milestones |
+| S4 `ctf` | ctf-match (ps37ctf2) | `golden-ctf.json` milestones |
 | S5 `lifecycle` | server-lifecycle, both scenarios | `golden-lifecycle.json`, `golden-tick30.json` |
 | S6 `netsched` | network-schedule | summary of validate() stats + counts (counts exact, floats within 1e-3 abs+rel) |
 | S7 `scenes` | renderer-scenes | `golden.json` reduced pictures, perceptual |

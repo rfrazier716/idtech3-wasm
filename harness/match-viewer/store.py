@@ -47,7 +47,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DEFAULT_DB = Path("match-viewer.db")
 SCHEMA_VERSION = 2        # event/record schema contract version
-AGGREGATION_VERSION = 2   # derived-event + summary computation version
+AGGREGATION_VERSION = 3   # derived-event + summary computation version (3: PERS_CAPTURES index fix)
 # Fixed namespace for bot_id UUIDv5; changing it re-identifies every bot.
 BOT_NS = uuid.UUID("8f2c6a4e-3b1d-4e7a-9c5f-2d6a1b8e4f70")
 
@@ -108,6 +108,8 @@ ITEMS = [None,
  ("weapon_prox_launcher","IT_WEAPON"),("weapon_chaingun","IT_WEAPON")]
 FLAG_MODELS = {34: "red", 35: "blue", 46: "neutral"}
 TEAMS = {0: "free", 1: "red", 2: "blue", 3: "spectator"}
+# persistant[] index (bg_public.h persEnum_t); 15 is past the enum.
+PERS_CAPTURES = 14
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs(
@@ -267,14 +269,15 @@ def derive_v2(meta, full_by_seat, bot_ids, ev_rows, item_rows):
                                 reason, flag_clears)
                     del active[idx]
             # capture: PERS_CAPTURES increments while carrying
-            if prev is not None and row["pers"][15] > prev["pers"][15]:
+            if prev is not None and \
+                    row["pers"][PERS_CAPTURES] > prev["pers"][PERS_CAPTURES]:
                 carried = [FLAG_PW[i] for i in active if i in FLAG_PW]
                 flag_team = carried[0] if carried else None
                 captures.append((tick, seat, flag_team))
                 ev(tick, seat, "flag_capture",
                    {**pos(row), "flag_team": flag_team,
                     "team": team_of(seat, tick),
-                    "captures_after": row["pers"][15]})
+                    "captures_after": row["pers"][PERS_CAPTURES]})
                 ev(tick, seat, "objective_complete",
                    {**pos(row), "objective": "flag_capture",
                     "flag_team": flag_team,

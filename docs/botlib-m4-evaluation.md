@@ -76,10 +76,17 @@ asymmetry worth naming, inside the approved band.
 flag pickup share 0.494 [0.437, 0.557] over 180 pickups,
 flag drop share 0.500 over 176, median carry 137 ticks both
 sides (mean 134.9 rust, 131.6 C), pickup share 0.471.
-Captures: zero in 20 matches even at 4 bots, confirming
-capture rate is not a usable endpoint on this map; pickups,
-carry, and drops are. Flag return has no actor in host
-observation, so no return share is claimed.
+Captures: the earlier zero-in-20-matches reading was a
+viewer bug, not a result: the match viewer read pers[15]
+for PERS_CAPTURES, which is pers[14] (bg_public.h
+persEnum_t; 15 is past the enum). Re-analysis of the M4
+records finds captures do occur (1 in the first 4 mixed
+oa_ctf2 matches). The capture endpoint is still sparse and
+hazard-dominated on oa_ctf2 (trigger-hurt accounts for
+54-71 of ~70 deaths per 4-bot match), so pickups, carry,
+and drops remain the primary endpoints on this map. Flag
+return has no actor in host observation, so no return
+share is claimed.
 
 ## Secondary distributions
 
@@ -111,7 +118,12 @@ Resumable; records, plan, report, and SQLite cache land in
 `harness/out/m4/mixed-aggressor` and
 `harness/out/m4/ctf-oa_ctf2` directories in the match viewer.
 
-## Verdict requested
+## Verdict (2026-12-25)
+
+Ryan: flip default-on, re-record goldens, keep the C for
+comparison. See docs/botlib-m5-flip.md.
+
+## Verdict requested (superseded)
 
 Evidence supports equivalence within the approved band on
 both FFA maps and CTF objective play, with two named

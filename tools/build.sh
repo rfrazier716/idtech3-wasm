@@ -34,23 +34,28 @@ case "${IDT3_CBOT:-}" in
         exit 1
         ;;
 esac
-pc_cmake=OFF
+# M5 flip verdict (Ryan, 2026-12-25): Rust PC parser and Rust
+# botlib are the product default. IDT3_RUST_PC=0 / IDT3_RUST_BOTLIB=0
+# remain as explicit C escape hatches until the deletion commit.
+pc_cmake=ON
 case "${IDT3_RUST_PC:-}" in
-    ""|0) ;;
-    1)
-        pc_cmake=ON
+    ""|1)
         binder_features="${binder_features:+$binder_features,}rust-pc"
-        echo "IDT3_RUST_PC=1: PC parser served by Rust" >&2
+        ;;
+    0)
+        pc_cmake=OFF
+        echo "IDT3_RUST_PC=0: PC parser served by C (escape hatch)" >&2
         ;;
     *) echo "IDT3_RUST_PC must be unset, 0, or 1 (got '${IDT3_RUST_PC}')" >&2; exit 1 ;;
 esac
-botlib_cmake=OFF
+botlib_cmake=ON
 case "${IDT3_RUST_BOTLIB:-}" in
-    ""|0) ;;
-    1)
-        botlib_cmake=ON
+    ""|1)
         binder_features="${binder_features:+$binder_features,}rust-botlib"
-        echo "IDT3_RUST_BOTLIB=1: botlib dispatch with Rust instance (all-C assignment)" >&2
+        ;;
+    0)
+        botlib_cmake=OFF
+        echo "IDT3_RUST_BOTLIB=0: botlib served by C (escape hatch)" >&2
         ;;
     *) echo "IDT3_RUST_BOTLIB must be unset, 0, or 1 (got '${IDT3_RUST_BOTLIB}')" >&2; exit 1 ;;
 esac

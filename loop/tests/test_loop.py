@@ -2016,7 +2016,7 @@ class CorpusSessionsTest(TempRepo):
         import tomllib
         corpus = tomllib.loads(
             (REAL_LOOP.parent / "harness/corpus/corpus.toml").read_text())
-        self.assertEqual(corpus["corpus_version"], 3)
+        self.assertEqual(corpus["corpus_version"], 4)
         sessions = corpus["sessions"]
         self.assertEqual(
             {name: s["id"] for name, s in sessions.items()},

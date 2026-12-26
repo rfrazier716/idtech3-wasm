@@ -3,7 +3,7 @@
 Every earlier live-match check (`bot-match`, `bot-match-maps`,
 `server-lifecycle`, `network-schedule`) runs free-for-all (`g_gametype 0`).
 This check exercises team play and Capture the Flag (`g_gametype 4`) on
-`oa_ctf2` before Phase 7.1 (server host), reusing the deterministic ledger and
+`ps37ctf2` before Phase 7.1 (server host), reusing the deterministic ledger and
 fault machinery of `../bot-match/check.py` and `engine/code/server/sv_harness.c`
 with no engine changes.
 
@@ -11,24 +11,27 @@ with no engine changes.
 .venv/bin/python harness/checks/ctf-match/check.py --negative-test
 ```
 
-Measured runtime on Firefox/llvmpipe: **~4 minutes 3 seconds** (242.8 s)
-including `--negative-test` (`ctf-run1` 80.5 s, `ctf-run2` 84.4 s,
-`fault-entity` 51.3 s, `fault-ffa` 20.0 s, plus 14 in-process fault checks).
+Map changed 2026-12-25 (corpus v4): `oa_ctf2` is hazard-dominated
+(trigger-hurt most deaths, captures seed-luck); `ps37ctf2` captured in
+16/16 scout matches across libs/bot counts with zero hazard deaths.
+Duration 4,800 ticks and 3v3 bots: at 3,000 ticks / 2v3 bots red never
+carried the blue flag in the product roster (scripted local player does
+not play objectives).
 
-`tools/make-harness-pack.py` includes `oa_ctf2` (`maps/oa_ctf2.bsp`,
-`maps/oa_ctf2.aas`, and its shader/texture closure) in the default minimal
+`tools/make-harness-pack.py` includes `ps37ctf2` (`maps/ps37ctf2.bsp`,
+`maps/ps37ctf2.aas`, and its shader/texture closure) in the default minimal
 harness pack alongside `aggressor` and `oa_shouse`.
 
 ## Scenario
 
 | Field | Value |
 |---|---|
-| Map | `oa_ctf2` |
+| Map | `ps37ctf2` |
 | Gametype | `g_gametype 4` (CTF), `sv_fps 20`, `fixedtime 50`, `sv_pure 0` |
 | Seed | `1337` |
-| Duration | `3,000` ticks (150 s of game time) |
-| Red team (`PERS_TEAM == 1`) | Local scripted player (`c=0`, `team red`), Sarge (skill 4, `c=1`), Angelyss (skill 3, `c=3`) |
-| Blue team (`PERS_TEAM == 2`) | Beret (skill 4, `c=2`), Penguin (skill 3, `c=4`), Major (skill 2, `c=5`) |
+| Duration | `4,800` ticks (240 s of game time) |
+| Red team (`PERS_TEAM == 1`) | Local scripted player (`c=0`, `team red`), Angelyss (skill 4, `c=1`), Sarge (skill 3, `c=3`), Kyonshi (skill 2, `c=5`) |
+| Blue team (`PERS_TEAM == 2`) | Beret (skill 4, `c=2`), Penguin (skill 3, `c=4`), Ayumi (skill 2, `c=6`) |
 
 The match:
 
@@ -36,10 +39,10 @@ The match:
    byte**, and parsed console events and configstring dumps up to
    `HARNESS_MATCH_DONE` must match between runs (console parsing stops at
    `HARNESS_MATCH_DONE` so frames executed during browser teardown cannot leak
-   extra dumps or announcements past tick `3,000`).
+   extra dumps or announcements past tick `4,800`).
 2. Asserts team assignment, flag entity state, flag carrying powerups,
    captures, returns, `CS_SCORES1`/`CS_SCORES2`/`CS_FLAGSTATUS` client
-   configstring dumps (15 dumps, taken every ~200 ticks via `configstrings`),
+   configstring dumps (25 dumps, taken every ~200 ticks via `configstrings`),
    combat, local player usercmds, and clean console health (no `ERR_DROP`,
    `ERR_FATAL`, disconnect, timeout, or reliable overflow).
 3. Compares semantic milestones (10 snapshots across base, carried, dropped,
@@ -53,21 +56,22 @@ the analysis without comparing to the golden.
 
 ## What the match actually observes
 
-Recorded from the current engine (C server host, game host, and botlib):
+Recorded from the current engine (Rust botlib product default, seed 1337
+explore run 2026-12-25; golden re-recorded with corpus v4):
 
 | Behavior | Observed in ledger / console |
 |---|---|
-| Team assignment (`PERS_TEAM`) | All 6 clients remain `CS_ACTIVE` on their assigned teams (`0:1, 1:1, 2:2, 3:1, 4:2, 5:2`) across all `146` settled snapshots (`tick >= 100`) |
-| Flag bases at start | Both `team_CTF_redflag` (model 34, `(3576, 671, 943)`) and `team_CTF_blueflag` (model 35, `(520, 1377, 943)`) are present at their bases with `EF_NODRAW` / `SVF_NOCLIENT` clear and nonzero contents; initial `CS_FLAGSTATUS` is `"00"` |
-| Flag pickup & carrying (`PW_REDFLAG`, `PW_BLUEFLAG`) | Both flags are picked up (`7` pickup announcements) and carried by opposing players only, at most one carrier per flag, and the base flag entity is hidden while away: RED flag carried across 6 spans by `c=4` (Penguin) and `c=5` (Major); BLUE flag carried by `c=3` (Angelyss, ticks `2360..2480`) |
-| Dropped flags & returns | Dropped flag item entities appear when carriers are fragged (RED dropped at `(3101, 1459, 688)` at tick `900`, `CS_FLAGSTATUS` `"20"`; BLUE dropped at `(933, 709, 688)` at tick `2500`). Both return paths occur: player touch return (`Beret returned the BLUE flag!`, 1) and 30-second timeout return (`The RED flag has returned!`, 4), plus 3 carrier frags across both teams |
-| Flag capture & team score | At tick `1660`, `c=5` (Major, blue) delivers the RED flag: `PERS_CAPTURES` increments `0 -> 1` as `PW_REDFLAG` clears and the RED base flag returns; console announces `Major captured the RED flag!`; client `CS_SCORES1`/`CS_SCORES2` transitions from `0/0` to `0/1` and matches per-team `PERS_CAPTURES` totals through the end of the match (15 dumps `0..14`); observed `CS_FLAGSTATUS` values cover `["00", "01", "10", "20"]` |
-| Combat & scripted player | `73` total deaths across both teams with scripted local player (`c=0`, Red) emitting usercmds through tick `3000` |
+| Team assignment (`PERS_TEAM`) | All 7 clients remain `CS_ACTIVE` on their assigned teams (`0:1, 1:1, 2:2, 3:1, 4:2, 5:1, 6:2`) across all `236` settled snapshots (`tick >= 100`) |
+| Flag bases at start | Both `team_CTF_redflag` (model 34, `(1536, -1088, 24)`) and `team_CTF_blueflag` (model 35, `(-992, 864, 24)`) are present at their bases with `EF_NODRAW` / `SVF_NOCLIENT` clear and nonzero contents; initial `CS_FLAGSTATUS` is `"00"` |
+| Flag pickup & carrying (`PW_REDFLAG`, `PW_BLUEFLAG`) | Both flags picked up (5 pickup announcements), carried by opposing players only, one carrier per flag, base hidden while away: RED carried in 4 spans (`c=2, c=4, c=2, c=6`); BLUE carried by `c=5` (Kyonshi, ticks `1160..1460`) |
+| Dropped flags & returns | 4 carrier frags and 4 returns announced across both teams |
+| Flag capture & team score | At tick `1480`, `c=5` (Kyonshi, red) delivers the BLUE flag: `PERS_CAPTURES` increments as `PW_BLUEFLAG` clears and the BLUE base returns; `CS_SCORES1`/`CS_SCORES2` ends `1/0`; observed `CS_FLAGSTATUS` values `["00", "01", "10", "21"]` |
+| Combat & scripted player | `55` total deaths; scripted local player (`c=0`, Red) emitting usercmds through tick `4800` |
 
 ## Not exercised (remains `UNKNOWN` in `docs/coverage.md`)
 
-- **Red-team capture (`CS_SCORES1 > 0`)**: in this seed only Blue scores a
-  capture (Red carries the BLUE flag, loses its carrier, and Blue returns it).
+- **Blue-team capture (`CS_SCORES2 > 0`)**: in this seed only Red scores a
+  capture (Blue carries the RED flag four times without delivering).
 - **Capture-limit match end (`capturelimit > 0`)** and **flag-assist /
   flag-defense scoring edge cases** beyond carrier frags.
 - **Other team gametypes**: Team Deathmatch (`g_gametype 3`), Tournament 1v1
@@ -83,7 +87,7 @@ fails for its specific reason:
 
 | # | Fault | How | Must be caught by |
 |---|---|---|---|
-| 1 | Engine fault `entity` before the capture | `sv_harness.c` hook at tick `1460` (`first_cap_tick - 200`, while RED flag is carried), 1,620 ticks | Matches good run before tick `1460`, differs at/after `1460`, `tick.players` differs later |
+| 1 | Engine fault `entity` before the capture | `sv_harness.c` hook at `first_cap_tick - 200` (while BLUE flag is carried) | Matches good run before the fault tick, differs at/after it, `tick.players` differs later |
 | 2 | Real run without CTF rules (`g_gametype 0`) | Same cfg with `g_gametype 0`, 400 ticks | `teams`, `flags_at_base` |
 | 3 | Client on the wrong team | Rewrite `c=2` (Beret, blue) `PERS_TEAM` to red for `tick >= 100` | `teams` |
 | 4 | Carried flag powerups dropped | Zero `PW_REDFLAG` and `PW_BLUEFLAG` on all snapshots | `carry`, `flag_state` |

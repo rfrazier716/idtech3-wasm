@@ -3552,6 +3552,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             atan2: |_, _| 0.0,
             real_time: 0,
             real_time_fields: [0; 9],
+            harness_seed: 0,
         })
     }
 
@@ -4552,6 +4553,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         self.trap_facts.real_time = facts.real_time;
         self.trap_facts.real_time_fields = facts.real_time_fields;
         self.trap_facts.serverinfo = serverinfo;
+        self.trap_facts.harness_seed = facts.harness_seed;
     }
 }
 

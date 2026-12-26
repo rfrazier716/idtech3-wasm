@@ -171,18 +171,21 @@ ledger, host imports, size accounting). Policy lives in
 python3 tools/check-rust-guardrails.py source          # needs cargo, no build
 python3 tools/check-rust-guardrails.py artifact        # needs build.sh output + emsdk
 python3 tools/check-rust-guardrails.py artifact --feature cbot  # IDT3_CBOT=1 build
-python3 tools/check-rust-guardrails.py artifact --feature rust-pc  # IDT3_RUST_PC=1 build
+python3 tools/check-rust-guardrails.py artifact --without-feature rust-pc  # IDT3_RUST_PC=0 escape hatch (likewise rust-botlib)
 python3 tools/check-rust-guardrails.py artifact --write-imports  # accept new host imports
 python3 tools/check-rust-guardrails.py needs-reference # exit 0 if artifact needs the reference map
 ```
 
 Seams declared with a `feature` in `binder/seams.toml` (`cbot` for
-profiling builds, `rust-pc` for the PC parser flip) exist only in
-builds with that feature on. Without the matching `--feature`,
-artifact mode requires them absent from the binder library and
-unlinked in the product, which is what proves a distribution build
-carries no cbot and a flag-off build carries no Rust PC parser;
-with it, they must be present and linked like any other seam.
+profiling builds; `rust-pc` and `rust-botlib`, product defaults
+since the M5 flip) exist only in builds with that feature on.
+Artifact mode judges the product default unless `--feature` /
+`--without-feature` say otherwise: seams in the judged set must be
+present and linked like any other seam, seams outside it absent
+from the binder library and unlinked in the product, which is what
+proves a distribution build carries no cbot, the default build
+really links the Rust PC parser and botlib, and an escape-hatch
+build carries neither.
 
 `--wasm/--map/--reference-map/--binder-lib` override artifact paths.
 Source checks read tokens, not text, and do not expand macros.

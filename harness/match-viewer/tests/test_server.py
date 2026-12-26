@@ -114,7 +114,7 @@ class StoreTest(unittest.TestCase):
                 pers = [0] * 16
                 pers[3] = [1, 2, 1][seat]  # teams red/blue/red
                 if seat == 0 and tick >= 30:
-                    pers[15] = 1           # capture
+                    pers[14] = 1           # capture (PERS_CAPTURES)
                 lines.append(json.dumps({
                     "t": "bot", "tick": tick, "c": seat,
                     "o": [tick * 10.0, seat * 50.0, 0.0],
@@ -171,6 +171,55 @@ class StoreTest(unittest.TestCase):
                              for r in summary["rows"]), 1)
         self.assertEqual(sum(r[cols.index("powerups")]
                              for r in summary["rows"]), 1)
+
+    def test_flag_capture_pers_index(self):
+        # Regression: PERS_CAPTURES is pers[14] (bg_public.h
+        # persEnum_t), not pers[15] past the enum. The viewer
+        # read 15 and reported zero captures in M4. Literal
+        # indices here, not store.PERS_CAPTURES, so the fixture
+        # pins the wire layout independently of the constant.
+        self.assertEqual(store.PERS_CAPTURES, 14)
+
+        def capture_record(index):
+            meta = {"t": "meta", "schema": 2, "map": "oa_ctf2",
+                    "seed": 5, "ticks": 10, "gametype": 4,
+                    "roster": [{"name": "skelebot", "lib": "c",
+                                "skill": 5}]}
+            lines = [json.dumps(meta)]
+            for tick in range(1, 11):
+                pw = [0] * 16
+                if 2 <= tick <= 6:
+                    pw[8] = 99999      # blue flag carry
+                pers = [0] * 16
+                pers[3] = 1            # red team
+                if tick >= 5:          # increments while carrying
+                    pers[index] = 1
+                lines.append(json.dumps({
+                    "t": "bot", "tick": tick, "c": 0,
+                    "o": [tick * 10.0, 0.0, 0.0],
+                    "v": [0.0, 0.0, 0.0], "a": [0.0, 90.0, 0.0],
+                    "hp": 100, "armor": 0, "weap": 5, "score": 0,
+                    "ammo": [0] * 16, "pw": pw, "stats": [0] * 16,
+                    "pers": pers, "ws": 0, "ef": 0, "pm": 0,
+                    "pmf": 0, "ge": 1023}))
+            return "\n".join(lines) + "\n"
+
+        def captures(index):
+            db = str(Path(self.td.name) / f"cap{index}.db")
+            store.load_text(capture_record(index), "cap", db)
+            _, rows = store.query(
+                "SELECT tick, payload FROM events "
+                "WHERE type='flag_capture' ORDER BY tick",
+                db_path=db)
+            return [(tick, json.loads(payload))
+                    for tick, payload in rows]
+
+        fired = captures(14)
+        self.assertEqual(len(fired), 1)
+        self.assertEqual(fired[0][0], 5)
+        self.assertEqual(fired[0][1]["flag_team"], "blue")
+        self.assertEqual(fired[0][1]["captures_after"], 1)
+        self.assertEqual(captures(15), [])
 
     def test_query_readonly_and_bot_id_aggregate(self):
         store.load_text(record(seed=1), "a", self.db)
