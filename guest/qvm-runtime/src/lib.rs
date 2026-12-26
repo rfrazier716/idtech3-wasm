@@ -20,13 +20,16 @@
 //! can call back into `vmMain` before the outer activation returns).
 //! The sanctioned exception here is exactly one state cell per guest,
 //! created by [`guest_state!`], holding the author's state struct in an
-//! `UnsafeCell`. Dispatch takes the state out of the cell for the
-//! duration of a handler call. A nested `vmMain` activation therefore
-//! observes an empty cell and is answered by the author's nested
-//! handler, which does not receive `&mut State`; it can only touch
-//! state the author explicitly keeps elsewhere (for example atomics or
-//! a second cell). That makes the re-entrancy boundary explicit in the
-//! type signatures instead of a comment.
+//! `UnsafeCell`. Dispatch borrows the state in place for the duration
+//! of a handler call and marks the cell borrowed; the state value
+//! never moves, so a state larger than the shadow stack lives in the
+//! cell directly, with no `Box`, and its address is stable across
+//! activations. A nested `vmMain` activation therefore observes a
+//! borrowed cell and is answered by the author's nested handler, which
+//! does not receive `&mut State`; it can only touch state the author
+//! explicitly keeps elsewhere (for example atomics or a second cell).
+//! That makes the re-entrancy boundary explicit in the type signatures
+//! instead of a comment.
 
 #![no_std]
 
@@ -456,26 +459,93 @@ impl Rng {
 // ------------------------------------------------------- state and entry
 
 /// One guest state cell. See the crate docs for the re-entrancy rule:
-/// dispatch takes the state out, so a nested activation sees `None`.
-pub struct StateCell<T>(UnsafeCell<Option<T>>);
+/// dispatch borrows the state in place, so a nested activation sees a
+/// borrowed cell and is answered without `&mut State`.
+///
+/// The slot is a `MaybeUninit<T>` plus a phase byte, not an
+/// `Option<T>` that dispatch takes out. Taking the state out moves
+/// the whole value onto the shadow stack and back on every
+/// activation: a state holding entity arrays needs a `Box` to survive
+/// that, and a state larger than the 64 KiB shadow stack corrupts
+/// memory below the stack (the guest/bigstate fixture demonstrates
+/// both the copies and the corruption against the old shape).
+/// Borrowing in place costs a phase byte and keeps the state at a
+/// stable address, which trap-published arrays rely on.
+pub struct StateCell<T> {
+    slot: UnsafeCell<core::mem::MaybeUninit<T>>,
+    phase: UnsafeCell<u8>,
+}
 
-// SAFETY: single-threaded guest; access is through take/put pairs.
+// Cell phases. Borrowed means a handler (or construction) is running
+// with the state; the slot contents must not be touched through the
+// cell until dispatch restores the present phase.
+const PHASE_EMPTY: u8 = 0;
+const PHASE_PRESENT: u8 = 1;
+const PHASE_BORROWED: u8 = 2;
+
+// SAFETY: single-threaded guest; access is serialized by the phase
+// byte, and dispatch is the only path that forms `&mut T`.
 unsafe impl<T> Sync for StateCell<T> {}
 
 impl<T> StateCell<T> {
     pub const fn new() -> Self {
-        StateCell(UnsafeCell::new(None))
-    }
-    pub fn take(&self) -> Option<T> {
-        unsafe { (*self.0.get()).take() }
-    }
-    pub fn put(&self, value: T) {
-        unsafe {
-            *self.0.get() = Some(value);
+        StateCell {
+            slot: UnsafeCell::new(core::mem::MaybeUninit::uninit()),
+            phase: UnsafeCell::new(PHASE_EMPTY),
         }
     }
+
+    fn phase(&self) -> u8 {
+        unsafe { *self.phase.get() }
+    }
+
+    fn set_phase(&self, phase: u8) {
+        unsafe {
+            *self.phase.get() = phase;
+        }
+    }
+
+    fn slot_ptr(&self) -> *mut T {
+        unsafe { (*self.slot.get()).as_mut_ptr() }
+    }
+
+    /// Move the state out of the cell, if present and not borrowed.
+    /// Returns `None` before construction and while a handler is
+    /// running, matching what a nested activation may observe.
+    pub fn take(&self) -> Option<T> {
+        if self.phase() != PHASE_PRESENT {
+            return None;
+        }
+        self.set_phase(PHASE_EMPTY);
+        // SAFETY: present phase means the slot holds a live T, and
+        // the phase change above stops any second take.
+        Some(unsafe { core::ptr::read(self.slot_ptr()) })
+    }
+
+    /// Move a state into the cell, dropping any state already there.
+    /// Panics while borrowed: overwriting the slot under a live
+    /// `&mut T` would corrupt the running handler's state.
+    pub fn put(&self, value: T) {
+        assert!(
+            self.phase() != PHASE_BORROWED,
+            "StateCell::put while borrowed"
+        );
+        if self.phase() == PHASE_PRESENT {
+            // Borrowed during the drop, so a Drop impl that traps
+            // and re-enters vmMain cannot observe the dying state.
+            self.set_phase(PHASE_BORROWED);
+            // SAFETY: present phase means a live T to drop.
+            unsafe { core::ptr::drop_in_place(self.slot_ptr()) };
+        }
+        // SAFETY: the slot is empty or just dropped, and not borrowed.
+        unsafe { core::ptr::write(self.slot_ptr(), value) };
+        self.set_phase(PHASE_PRESENT);
+    }
+
+    /// Whether a state is present and available. False before
+    /// construction and while a handler is running.
     pub fn is_present(&self) -> bool {
-        unsafe { (*self.0.get()).is_some() }
+        self.phase() == PHASE_PRESENT
     }
 }
 
@@ -505,9 +575,17 @@ macro_rules! guest_state {
 /// where the seed arrives; it receives the full argument list so it can
 /// read the seed from whichever slot the module family uses).
 /// `handle` receives `&mut State` for a top-level activation.
-/// `nested` is called when the cell is empty because an outer handler
-/// is already running (re-entrant trap callback); it deliberately does
-/// not receive the state.
+/// `nested` is called when the cell is borrowed because an outer
+/// handler is already running (re-entrant trap callback), or when a
+/// nested activation arrives before construction; it deliberately
+/// does not receive the state.
+///
+/// The state is borrowed in place, never moved: construction writes
+/// directly into the cell slot, and each handler receives a pointer
+/// into the slot. A panic in `make` or `handle` leaves the cell
+/// borrowed, which is terminal in the same way the old take-based
+/// dispatch left the cell empty: `trap_Error` drops the activation,
+/// and later activations are answered by `nested`.
 pub fn dispatch<T, Make, Handle, Nested>(
     args: &[i32; 13],
     cell: &StateCell<T>,
@@ -520,25 +598,43 @@ where
     Handle: FnOnce(&mut T, &[i32; 13]) -> i32,
     Nested: FnOnce(&[i32; 13]) -> i32,
 {
-    match cell.take() {
-        Some(mut state) => {
-            let result = handle(&mut state, args);
-            cell.put(state);
+    match cell.phase() {
+        PHASE_BORROWED => nested(args),
+        PHASE_PRESENT => {
+            cell.set_phase(PHASE_BORROWED);
+            // SAFETY: present phase means the slot holds a live T.
+            // The borrowed phase stops nested activations, take, and
+            // put from touching the slot while this reference lives;
+            // nested code receives no reference to it. Single-threaded
+            // guest execution means no other activation runs except
+            // through a trap the handler itself makes, and that path
+            // observes the borrowed phase above.
+            let result = handle(unsafe { &mut *cell.slot_ptr() }, args);
+            cell.set_phase(PHASE_PRESENT);
             result
         }
-        None => {
-            // Either first activation ever, or a nested one. The cell
-            // cannot distinguish them after the first put, so track
-            // depth separately: the scaffold has already counted this
-            // activation, so depth 1 means top-level and make() may run.
-            if DEPTH.depth() <= 1 {
-                let mut state = make(args);
-                let result = handle(&mut state, args);
-                cell.put(state);
-                result
-            } else {
-                nested(args)
+        _ => {
+            // Empty: either first activation ever, or a nested one
+            // before construction. Depth distinguishes them: the
+            // scaffold has already counted this activation, so depth
+            // 1 means top-level and make() may run.
+            if DEPTH.depth() > 1 {
+                return nested(args);
             }
+            // Borrow before construction so a trap inside make that
+            // re-enters vmMain observes a borrowed cell, not an
+            // empty one it could construct a second state into.
+            cell.set_phase(PHASE_BORROWED);
+            // SAFETY: empty phase means the slot is uninitialized;
+            // writing the constructed value into it is the
+            // construction. The return slot of make is this slot, so
+            // a large state is built in place, not copied in.
+            unsafe { core::ptr::write(cell.slot_ptr(), make(args)) };
+            // SAFETY: the slot now holds a live T; same borrowed
+            // phase argument as the present arm.
+            let result = handle(unsafe { &mut *cell.slot_ptr() }, args);
+            cell.set_phase(PHASE_PRESENT);
+            result
         }
     }
 }

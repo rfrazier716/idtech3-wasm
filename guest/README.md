@@ -24,6 +24,9 @@ one and loads in any engine that implements the trap table.
 - `neg/` -- negative-test guest: shapes that must translate correctly
   (truncating casts, i64 basics) and shapes that must fail loudly
   (f64, memory.grow), one cargo feature each.
+- `bigstate/` -- large-state fixture: a 64 KiB state array held by
+  value in the state cell, no `Box`, proving in-place dispatch and
+  nested-activation isolation at a size the shadow stack cannot hold.
 - `bench/bench.c` -- C twin of the probe bench command, compiled with
   q3lcc, for checksum equality and throughput comparison.
 - `check/` -- the check driver and its trap-sink runner. It lives
@@ -81,16 +84,19 @@ owns. A guest has no caller inside the module, and `vmMain` is
 re-entrant: a trap such as `BOTLIB_USER_COMMAND` or a synchronous
 console command can call back into `vmMain` before the outer
 activation returns. The sanctioned exception is exactly one state
-cell per guest (`qvm_runtime::guest_state!`). Dispatch takes the
-state out of the cell for the duration of a handler call, so a
-nested activation observes an empty cell and is answered by the
-author's nested handler, which does not receive `&mut State`. The
-re-entrancy boundary is therefore visible in the type signatures:
-nested code can only touch state the author explicitly keeps
-elsewhere. The allocator and RNG follow the same rule: allocation
-never calls a trap, so no nested activation can observe the free
-list mid-update, and randomness comes only from the `GAME_INIT`
-seed.
+cell per guest (`qvm_runtime::guest_state!`). Dispatch borrows the
+state in place for the duration of a handler call and marks the cell
+borrowed, so a nested activation observes a borrowed cell and is
+answered by the author's nested handler, which does not receive
+`&mut State`. The state value never moves: construction writes
+directly into the cell slot, so a state larger than the 64 KiB
+shadow stack lives in the cell by value with no `Box`, at a stable
+address across activations. The re-entrancy boundary is therefore
+visible in the type signatures: nested code can only touch state the
+author explicitly keeps elsewhere. The allocator and RNG follow the
+same rule: allocation never calls a trap, so no nested activation
+can observe the free list mid-update, and randomness comes only from
+the `GAME_INIT` seed.
 
 ## Determinism
 
@@ -100,9 +106,9 @@ entropy, no hash-map iteration in simulation paths (the probe uses
 `BTreeMap`), f32 end to end. Panics report through `trap_Error` with
 a fixed string; the payload is never formatted, so transcripts do
 not depend on panic message text. A panic is terminal for the module
-instance: `trap_Error` drops the activation, dispatch has taken the
-state out of its cell and does not put it back, and later `vmMain`
-calls observe the empty cell. That matches the engine contract,
+instance: `trap_Error` drops the activation, the cell stays marked
+borrowed, and later `vmMain` calls are answered by the nested
+handler. That matches the engine contract,
 where `trap_Error` abandons the module; a guest that must survive
 errors returns error codes instead of panicking. Float-to-int casts truncate with
 saturation via a bit-level sequence, never bare `OP_CVFI`, whose
