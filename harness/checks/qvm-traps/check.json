@@ -9,6 +9,11 @@
   "commands": [
     [
       "{python}",
+      "gen_trap_table.py",
+      "--check"
+    ],
+    [
+      "{python}",
       "test_table.py"
     ],
     [
@@ -35,6 +40,11 @@
     ]
   ],
   "sweep_commands": [
+    [
+      "{python}",
+      "gen_trap_table.py",
+      "--check"
+    ],
     [
       "{python}",
       "test_table.py"

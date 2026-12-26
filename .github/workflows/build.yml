@@ -17,6 +17,16 @@ jobs:
       - name: Install pinned Rust (binder/rust-toolchain.toml)
         working-directory: binder
         run: rustup toolchain install
+      # Guardrails build every no_std crate for wasm32-unknown-unknown,
+      # including the guest crates under guest/ (which resolve the same
+      # pin through the guest/rust-toolchain.toml symlink). The target
+      # is listed in the pin, but install it explicitly so this job
+      # does not depend on how `rustup toolchain install` treats the
+      # targets list. working-directory binder keeps it on the pinned
+      # toolchain, not the runner default.
+      - name: Install wasm32-unknown-unknown target (pinned toolchain)
+        working-directory: binder
+        run: rustup target add wasm32-unknown-unknown
       - name: Rust crate tests
         working-directory: rust
         run: cargo test --locked
