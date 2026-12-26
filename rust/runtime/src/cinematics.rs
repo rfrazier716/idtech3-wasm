@@ -221,12 +221,16 @@ impl Cinematics {
     /// here where C raises `ERR_DROP`. Empty or non-RoQ
     /// bytes are -1 and consume no slot, where C checks file
     /// size and the RoQ id only.
-    pub fn play(&mut self, name: &str, bits: i32, bytes: Vec<u8>) -> i32 {
-        let name = if name.contains('/') || name.contains('\\') {
+    pub fn normalized_name(name: &str) -> String {
+        if name.contains('/') || name.contains('\\') {
             name.to_string()
         } else {
             alloc::format!("video/{name}")
-        };
+        }
+    }
+
+    pub fn play(&mut self, name: &str, bits: i32, bytes: Vec<u8>) -> i32 {
+        let name = Self::normalized_name(name);
         if bits & CIN_SYSTEM == 0 {
             for (index, slot) in self.slots.iter().enumerate() {
                 if let Some(slot) = slot
@@ -445,6 +449,45 @@ impl Cinematics {
         let (width, height) = slot.frame_size?;
         let (x, y, w, h) = slot.extents;
         Some((x, y, w, h, width, height))
+    }
+
+    pub fn status(&self, handle: i32) -> CinStatus {
+        let Ok(index) = usize::try_from(handle) else {
+            return CinStatus::Eof;
+        };
+        self.slots
+            .get(index)
+            .and_then(|s| s.as_ref())
+            .map_or(CinStatus::Eof, |s| s.status)
+    }
+    pub fn is_system(&self, handle: i32) -> bool {
+        let Ok(index) = usize::try_from(handle) else {
+            return false;
+        };
+        self.slots
+            .get(index)
+            .and_then(|s| s.as_ref())
+            .is_some_and(|s| s.system())
+    }
+    pub fn is_shader(&self, handle: i32) -> bool {
+        let Ok(index) = usize::try_from(handle) else {
+            return false;
+        };
+        self.slots
+            .get(index)
+            .and_then(|s| s.as_ref())
+            .is_some_and(|s| s.shader())
+    }
+    /// CIN_CloseAllVideos: stop every live handle in order.
+    pub fn close_all(&mut self) -> Vec<CinRequest> {
+        let mut requests = Vec::new();
+        for handle in 0..MAX_VIDEO_HANDLES as i32 {
+            if self.status(handle) != CinStatus::Eof || self.name(handle).is_some() {
+                let (_, mut req) = self.stop(handle);
+                requests.append(&mut req);
+            }
+        }
+        requests
     }
 
     /// Name of a live handle, for diagnostics and the

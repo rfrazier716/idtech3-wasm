@@ -134,7 +134,26 @@ enum {
 	IDT3_CMD_NEXT_DOWNLOAD = 25,
 	IDT3_CMD_FILE_CREATE_FAILED = 26,
 	IDT3_CMD_RECONNECT_ARGS = 27,
-	IDT3_CMD_CBOT_INJECT = 28 /* profiling only; see CL_Frame */
+	IDT3_CMD_CBOT_INJECT = 28, /* profiling only; see CL_Frame */
+	IDT3_CMD_CONSOLE_PRINT = 29,
+	IDT3_CMD_CONSOLE_KEY = 30,
+	IDT3_CMD_CONSOLE_CHAR = 31,
+	IDT3_CMD_TOGGLE_CONSOLE = 32,
+	IDT3_CMD_MESSAGE_MODE = 33,
+	IDT3_CMD_CONSOLE_CLEAR = 34,
+	IDT3_CMD_CONSOLE_DUMP = 35,
+	IDT3_CMD_CONSOLE_DRAW = 36,
+	IDT3_CMD_CIN_PLAY = 37,
+	IDT3_CMD_CIN_RUN = 38,
+	IDT3_CMD_CIN_STOP = 39,
+	IDT3_CMD_CIN_DRAW = 40,
+	IDT3_CMD_CIN_UPLOAD = 41,
+	IDT3_CMD_CIN_CLOSE_ALL = 42,
+	IDT3_CMD_CIN_STATUS = 43,
+	IDT3_CMD_CONSOLE_CLOSE = 44,
+	IDT3_CMD_CONSOLE_RESIZE = 45,
+	IDT3_CMD_CONSOLE_SET_FIELD = 46,
+	IDT3_CMD_CONSOLE_CLEAR_NOTIFY = 47
 };
 
 void idt3_rs_client_init(idt3_console_t *e, idt3_cl_answer_t *out);
@@ -148,5 +167,6 @@ void idt3_rs_client_input_event(idt3_console_t *e, int kind, int a, int b, int t
 void idt3_rs_client_request_resume(idt3_console_t *e, int kind, int value,
 	const unsigned char *text, int len, idt3_cl_answer_t *out);
 int idt3_rs_client_cgame_trap(idt3_console_t *e, const int *args, int count, idt3_cl_answer_t *out);
+int idt3_rs_client_ui_trap(idt3_console_t *e, const int *args, int count, idt3_cl_answer_t *out);
 
 #endif

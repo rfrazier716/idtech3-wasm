@@ -15,22 +15,11 @@
 //! `q_shared.h`: console 0x0001, UI 0x0002, message 0x0004,
 //! cgame 0x0008.
 //!
-//! Scaffold gaps the wiring slice must close, flagged rather
-//! than improvised around: there is no input for modifier
-//! state, so ctrl-L clear, ctrl-P/N history, shift-wheel
-//! history, and shift-insert paste cannot be distinguished
-//! from the plain keys here (ctrl arrives only as control
-//! characters through `ch`, which covers ctrl-A/C/E/H);
-//! no input for `con_autoclear`, `con_autochat`,
-//! `con_notifytime`, or `con_notifylines`, so the C defaults
-//! (1, 1, 3 seconds, 3 lines; cl_console.c:368-372,
-//! common.c:2948) are baked in; no way to open chat or set
-//! the team or tell-target, so chat opens only when wiring
-//! sets KEYCATCH_MESSAGE and always sends as `say`; no
-//! clipboard source for ctrl-V paste; and `key` carries no
-//! clock, so the `]line` echo Console_Key prints on enter
-//! (cl_retained.c:804) is wiring work. Tab completion is
-//! E4 by arbiter decision and does nothing here.
+//! Wiring facts arrive through `ConsoleFacts`: modifier
+//! state, clipboard text, cvar values, connection state,
+//! and clock. Tab completion is E4 by arbiter decision and
+//! does nothing here; the retained completion body remains
+//! the named remainder until common.c moves.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -93,8 +82,14 @@ pub enum ConsoleEffect {
     None,
     /// A command line to execute through the console engine.
     Execute(String),
-    /// A chat line to send, with team flag.
-    Chat { team: bool, text: String },
+    /// A chat line to send, with team flag and tell target.
+    Chat {
+        team: bool,
+        target: Option<i32>,
+        text: String,
+    },
+    /// The `]line` echo printed before execution.
+    Echo(String),
     /// Catcher bits changed; host mirrors for guests.
     CatcherChanged(i32),
 }
@@ -105,6 +100,54 @@ pub struct ConsoleLine {
     pub text: String,
     /// Milliseconds when printed, for notify expiry.
     pub time_ms: i32,
+}
+
+/// Cvar and connection facts the product supplies per key
+/// or draw. Defaults are the C defaults.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsoleConfig {
+    pub autoclear: bool,
+    pub autochat: bool,
+    pub notify_ms: i32,
+    pub notify_lines: usize,
+}
+impl Default for ConsoleConfig {
+    fn default() -> Self {
+        Self {
+            autoclear: true,
+            autochat: true,
+            notify_ms: NOTIFY_MS,
+            notify_lines: NOTIFY_LINES,
+        }
+    }
+}
+
+/// One key delivery with the facts retained C reads from
+/// globals: modifiers, clipboard, connection state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConsoleFacts {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub clipboard: Option<String>,
+    pub disconnected: bool,
+    pub active: bool,
+    pub now_ms: i32,
+}
+
+/// Drawing values settled by the host renderer leg.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsoleDraw {
+    pub lines: Vec<ConsoleLine>,
+    pub notify: Vec<ConsoleLine>,
+    pub field: String,
+    pub field_cursor: usize,
+    pub field_scroll: usize,
+    pub chat: String,
+    pub chat_cursor: usize,
+    pub chat_scroll: usize,
+    pub chat_team: bool,
+    pub backscrolled: bool,
+    pub width: usize,
 }
 
 /// One scrollback line as colored cells, the shape
@@ -309,6 +352,9 @@ pub struct ConsoleUi {
     history_pos: usize,
     catcher: i32,
     overstrike: bool,
+    config: ConsoleConfig,
+    chat_team: bool,
+    chat_target: Option<i32>,
 }
 
 impl Default for ConsoleUi {
@@ -331,6 +377,9 @@ impl ConsoleUi {
             history_pos: 0,
             catcher: 0,
             overstrike: false,
+            config: ConsoleConfig::default(),
+            chat_team: false,
+            chat_target: None,
         }
     }
 
@@ -341,7 +390,7 @@ impl ConsoleUi {
     /// Con_CheckResize (cl_console.c:279-347): a width
     /// change keeps the newest lines, each truncated to the
     /// narrower width, and clears notify.
-    fn resize(&mut self, width: usize) {
+    pub fn resize(&mut self, width: usize) {
         if width == 0 || width == self.width {
             return;
         }
@@ -477,12 +526,15 @@ impl ConsoleUi {
     /// and intermission suppression in the draw leg is
     /// wiring work; this returns the candidates.
     pub fn notify_lines(&self, now_ms: i32) -> Vec<ConsoleLine> {
-        let start = self.lines.len().saturating_sub(NOTIFY_LINES + 1);
+        let start = self
+            .lines
+            .len()
+            .saturating_sub(self.config.notify_lines + 1);
         self.lines[start..]
             .iter()
             .filter(|line| !line.is_blank())
             .filter(|line| match line.notify_ms {
-                Some(stamp) => now_ms - stamp <= NOTIFY_MS,
+                Some(stamp) => now_ms - stamp <= self.config.notify_ms,
                 None => false,
             })
             .map(|line| ConsoleLine {
@@ -503,7 +555,9 @@ impl ConsoleUi {
         if disconnected && self.catcher == KEYCATCH_CONSOLE {
             return ConsoleEffect::None;
         }
-        self.field.clear();
+        if self.config.autoclear {
+            self.field.clear();
+        }
         self.field.width = DEFAULT_WIDTH;
         for line in &mut self.lines {
             line.notify_ms = None;
@@ -512,61 +566,211 @@ impl ConsoleUi {
         ConsoleEffect::CatcherChanged(self.catcher)
     }
 
-    /// Deliver a key to console or chat field per catcher.
-    /// `key` is the engine key number, `ch` the typed
-    /// character when printable.
-    ///
-    /// Routing follows CL_KeyDownEvent and CL_CharEvent
-    /// (cl_retained.c:1483-1500, 1564-1582): console first,
-    /// then message, then console again when nothing catches
-    /// (the disconnected fallback; this scaffold has no
-    /// connection state, so catcher 0 means console). UI
-    /// and cgame catchers take the key away entirely. Key
-    /// releases never reach the fields.
-    pub fn key(&mut self, key: i32, ch: Option<char>, down: bool) -> ConsoleEffect {
-        if !down {
-            return ConsoleEffect::None;
+    pub fn set_config(&mut self, config: ConsoleConfig) {
+        self.config = config;
+    }
+    pub fn config(&self) -> &ConsoleConfig {
+        &self.config
+    }
+
+    /// Con_MessageMode*_f: clear chat, set team/target and
+    /// width, toggle the message catcher bit.
+    pub fn toggle_chat(&mut self, team: bool, target: Option<i32>) -> ConsoleEffect {
+        self.chat_team = team;
+        self.chat_target = target;
+        self.chat.clear();
+        self.chat.width = if team { 25 } else { CHAT_WIDTH };
+        self.catcher ^= KEYCATCH_MESSAGE;
+        ConsoleEffect::CatcherChanged(self.catcher)
+    }
+    pub fn chat_team(&self) -> bool {
+        self.chat_team
+    }
+    /// Completion sync: retained Field_AutoComplete edits a
+    /// copy until common.c moves at E4.
+    pub fn set_field_text(&mut self, text: &str) {
+        self.field.buffer = text.chars().take(MAX_FIELD_CHARS).collect();
+        self.field.cursor = self.field.buffer.len();
+        self.field.scroll = 0;
+    }
+
+    /// Con_Clear_f plus Con_Bottom.
+    pub fn clear(&mut self) {
+        self.lines = alloc::vec![Line::blank(0)];
+        self.x = 0;
+        self.back = 0;
+    }
+    pub fn clear_notify(&mut self) {
+        for line in &mut self.lines {
+            line.notify_ms = None;
         }
-        if self.catcher & KEYCATCH_CONSOLE != 0 || self.catcher == 0 {
-            self.console_key(key, ch)
-        } else if self.catcher & KEYCATCH_MESSAGE != 0 {
-            self.message_key(key, ch)
-        } else {
-            ConsoleEffect::None
+    }
+    pub fn close(&mut self) -> ConsoleEffect {
+        self.field.clear();
+        for line in &mut self.lines {
+            line.notify_ms = None;
+        }
+        self.catcher &= !KEYCATCH_CONSOLE;
+        ConsoleEffect::CatcherChanged(self.catcher)
+    }
+
+    pub fn draw(&self, rows: usize, now_ms: i32) -> ConsoleDraw {
+        ConsoleDraw {
+            lines: self.lines(rows),
+            notify: self.notify_lines(now_ms),
+            field: self.field.text(),
+            field_cursor: self.field.cursor,
+            field_scroll: self.field.scroll,
+            chat: self.chat.text(),
+            chat_cursor: self.chat.cursor,
+            chat_scroll: self.chat.scroll,
+            chat_team: self.chat_team,
+            backscrolled: self.back > 0,
+            width: self.width,
         }
     }
 
-    /// Console_Key (cl_retained.c:783-916) minus the legs
-    /// this scaffold cannot see: ctrl-L, shift-wheel,
-    /// ctrl-P/N, tab completion, and the enter echo.
-    fn console_key(&mut self, key: i32, ch: Option<char>) -> ConsoleEffect {
+    /// Deliver a key to console or chat field per catcher.
+    pub fn key(&mut self, key: i32, ch: Option<char>, down: bool) -> ConsoleEffect {
+        let effects = self.key_facts(
+            key,
+            ch,
+            down,
+            &ConsoleFacts {
+                active: true,
+                ..ConsoleFacts::default()
+            },
+        );
+        effects
+            .into_iter()
+            .find(|e| !matches!(e, ConsoleEffect::Echo(_)))
+            .unwrap_or(ConsoleEffect::None)
+    }
+
+    pub fn key_facts(
+        &mut self,
+        key: i32,
+        ch: Option<char>,
+        down: bool,
+        facts: &ConsoleFacts,
+    ) -> Vec<ConsoleEffect> {
+        if !down {
+            return alloc::vec![ConsoleEffect::None];
+        }
+        if self.catcher & KEYCATCH_CONSOLE != 0 || self.catcher == 0 {
+            self.console_key(key, ch, facts)
+        } else if self.catcher & KEYCATCH_MESSAGE != 0 {
+            alloc::vec![self.message_key(key, ch, facts)]
+        } else {
+            alloc::vec![ConsoleEffect::None]
+        }
+    }
+
+    /// Char-event leg: printable/control chars only, routed
+    /// like CL_CharEvent_Retained.
+    pub fn char_event(&mut self, ch: char, facts: &ConsoleFacts) -> Vec<ConsoleEffect> {
+        if ch == '\u{7f}' {
+            return alloc::vec![ConsoleEffect::None];
+        }
+        if self.catcher & KEYCATCH_CONSOLE != 0 || self.catcher == 0 {
+            self.console_key(ch as i32, Some(ch), facts)
+        } else if self.catcher & KEYCATCH_MESSAGE != 0 {
+            alloc::vec![self.message_key(ch as i32, Some(ch), facts)]
+        } else {
+            alloc::vec![ConsoleEffect::None]
+        }
+    }
+
+    fn paste(&mut self, chat: bool, facts: &ConsoleFacts) {
+        let Some(text) = &facts.clipboard else { return };
+        for ch in text.chars() {
+            if ch == '\n' || ch == '\r' {
+                break;
+            }
+            if chat {
+                self.chat.char_event(ch, self.overstrike);
+            } else {
+                self.field.char_event(ch, self.overstrike);
+            }
+        }
+    }
+
+    fn console_key(
+        &mut self,
+        key: i32,
+        ch: Option<char>,
+        facts: &ConsoleFacts,
+    ) -> Vec<ConsoleEffect> {
+        let one = |e| alloc::vec![e];
+        if facts.ctrl && (key == b'l' as i32 || key == b'L' as i32) {
+            return one(ConsoleEffect::Execute(String::from("clear")));
+        }
         match key {
-            K_ENTER | K_KP_ENTER => return self.console_enter(),
-            K_TAB => return ConsoleEffect::None,
+            K_ENTER | K_KP_ENTER => return self.console_enter(facts),
+            K_TAB => return one(ConsoleEffect::None),
             K_UPARROW | K_KP_UPARROW => {
                 self.history_up();
-                return ConsoleEffect::None;
+                return one(ConsoleEffect::None);
             }
             K_DOWNARROW | K_KP_DOWNARROW => {
                 self.history_down();
-                return ConsoleEffect::None;
+                return one(ConsoleEffect::None);
             }
-            // Con_PageUp/Down move two lines
-            // (cl_console.c:832-843); the wheel does the
-            // same (cl_console.c:887-903).
-            K_PGUP | K_MWHEELUP => {
+            K_PGUP => {
                 self.back = (self.back + 2).min(self.max_back());
-                return ConsoleEffect::None;
+                return one(ConsoleEffect::None);
             }
-            K_PGDN | K_MWHEELDOWN => {
+            K_PGDN => {
                 self.back = self.back.saturating_sub(2);
-                return ConsoleEffect::None;
+                return one(ConsoleEffect::None);
+            }
+            K_MWHEELUP => {
+                if facts.shift {
+                    self.history_up();
+                } else {
+                    let step = if facts.ctrl { 6 } else { 2 };
+                    self.back = (self.back + step).min(self.max_back());
+                }
+                return one(ConsoleEffect::None);
+            }
+            K_MWHEELDOWN => {
+                if facts.shift {
+                    self.history_down();
+                } else {
+                    let step = if facts.ctrl { 6 } else { 2 };
+                    self.back = self.back.saturating_sub(step);
+                }
+                return one(ConsoleEffect::None);
+            }
+            K_HOME if facts.ctrl => {
+                self.back = self.max_back();
+                return one(ConsoleEffect::None);
+            }
+            K_END if facts.ctrl => {
+                self.back = 0;
+                return one(ConsoleEffect::None);
+            }
+            K_INS if facts.shift => {
+                self.paste(false, facts);
+                return one(ConsoleEffect::None);
             }
             K_BACKSPACE => {
                 self.field.char_event('\u{8}', self.overstrike);
-                return ConsoleEffect::None;
+                return one(ConsoleEffect::None);
             }
             _ => {}
+        }
+        if facts.ctrl && (key == b'p' as i32 || key == b'P' as i32) {
+            self.history_up();
+            return one(ConsoleEffect::None);
+        }
+        if facts.ctrl && (key == b'n' as i32 || key == b'N' as i32) {
+            self.history_down();
+            return one(ConsoleEffect::None);
+        }
+        if ch == Some('\u{16}') {
+            self.paste(false, facts);
+            return one(ConsoleEffect::None);
         }
         if let Some(ch) = ch {
             self.field.char_event(ch, self.overstrike);
@@ -575,36 +779,38 @@ impl ConsoleUi {
             self.field.key_down(key, &mut overstrike);
             self.overstrike = overstrike;
         }
-        ConsoleEffect::None
+        one(ConsoleEffect::None)
     }
 
     fn max_back(&self) -> usize {
-        // Con_PageUp clamps display at current-totallines+1
-        // (cl_console.c:833-836); here the buffer itself is
-        // the cap, minus the current line.
         self.lines.len().saturating_sub(1)
     }
 
-    /// The enter leg of Console_Key (cl_retained.c:791-842).
-    /// A leading slash or backslash is an explicit command
-    /// and strips; plain text is chat through `cmd say`
-    /// under con_autochat (default 1). The disconnected
-    /// slash-prepend leg needs connection state and is
-    /// wiring work. Empty lines execute nothing and skip
-    /// history. Non-empty lines enter history exactly as
-    /// typed, duplicates included.
-    fn console_enter(&mut self) -> ConsoleEffect {
-        let text = self.field.text();
+    fn console_enter(&mut self, facts: &ConsoleFacts) -> Vec<ConsoleEffect> {
+        let mut text = self.field.text();
+        // Not in game: prepend slash under autochat so plain
+        // text executes instead of chatting.
+        if !facts.active
+            && self.config.autochat
+            && !text.is_empty()
+            && !text.starts_with('\\')
+            && !text.starts_with('/')
+        {
+            text.insert(0, '\\');
+            self.field.buffer.insert(0, '\\');
+            self.field.cursor += 1;
+        }
+        let echo = ConsoleEffect::Echo(alloc::format!("]{text}\n"));
         if text.is_empty() {
-            return ConsoleEffect::None;
+            return alloc::vec![echo];
         }
         let effect =
             if let Some(command) = text.strip_prefix('\\').or_else(|| text.strip_prefix('/')) {
                 ConsoleEffect::Execute(String::from(command))
+            } else if self.config.autochat {
+                ConsoleEffect::Execute(alloc::format!("cmd say {text}"))
             } else {
-                let mut line = String::from("cmd say ");
-                line.push_str(&text);
-                ConsoleEffect::Execute(line)
+                ConsoleEffect::Execute(text.clone())
             };
         if self.history.len() == COMMAND_HISTORY {
             self.history.remove(0);
@@ -614,13 +820,9 @@ impl ConsoleUi {
         self.history_pos = self.next_history;
         self.field.clear();
         self.field.width = DEFAULT_WIDTH;
-        effect
+        alloc::vec![echo, effect]
     }
 
-    /// History up (cl_retained.c:849-859): step back while
-    /// fewer than COMMAND_HISTORY steps from the newest and
-    /// not already at the oldest, then show that line. The
-    /// in-progress line is not preserved; C overwrites it.
     fn history_up(&mut self) {
         if self.history.is_empty() {
             return;
@@ -631,9 +833,6 @@ impl ConsoleUi {
         self.field = self.history[self.history_pos].clone();
     }
 
-    /// History down (cl_retained.c:861-872): step forward;
-    /// reaching the newest clears the field rather than
-    /// restoring what was being typed.
     fn history_down(&mut self) {
         self.history_pos += 1;
         if self.history_pos >= self.next_history {
@@ -645,12 +844,7 @@ impl ConsoleUi {
         self.field = self.history[self.history_pos].clone();
     }
 
-    /// Message_Key (cl_retained.c:928-962): escape cancels,
-    /// enter sends and closes, everything else edits. The
-    /// CA_ACTIVE and tell-target legs need state this
-    /// scaffold does not carry; an empty line still closes
-    /// without sending, as in C.
-    fn message_key(&mut self, key: i32, ch: Option<char>) -> ConsoleEffect {
+    fn message_key(&mut self, key: i32, ch: Option<char>, facts: &ConsoleFacts) -> ConsoleEffect {
         match key {
             K_ESCAPE => {
                 self.catcher &= !KEYCATCH_MESSAGE;
@@ -661,18 +855,28 @@ impl ConsoleUi {
                 let text = self.chat.text();
                 self.catcher &= !KEYCATCH_MESSAGE;
                 self.chat.clear();
-                if text.is_empty() {
+                if text.is_empty() || !facts.active {
                     ConsoleEffect::CatcherChanged(self.catcher)
                 } else {
-                    ConsoleEffect::Chat { team: false, text }
+                    ConsoleEffect::Chat {
+                        team: self.chat_team,
+                        target: self.chat_target,
+                        text,
+                    }
                 }
+            }
+            K_INS if facts.shift => {
+                self.paste(true, facts);
+                ConsoleEffect::None
             }
             K_BACKSPACE => {
                 self.chat.char_event('\u{8}', self.overstrike);
                 ConsoleEffect::None
             }
             _ => {
-                if let Some(ch) = ch {
+                if ch == Some('\u{16}') {
+                    self.paste(true, facts);
+                } else if let Some(ch) = ch {
                     self.chat.char_event(ch, self.overstrike);
                 } else {
                     let mut overstrike = self.overstrike;
@@ -745,6 +949,71 @@ impl ConsoleUi {
             .collect();
         self.next_history = self.history.len();
         self.history_pos = self.next_history;
+    }
+
+    /// q3history file shape: newest first inside a 1024
+    /// byte budget, `cursor scroll length text ` per line.
+    pub fn history_file(&self) -> String {
+        let mut out = String::new();
+        for field in self.history.iter().rev() {
+            let text = field.text();
+            if text.is_empty() {
+                continue;
+            }
+            let entry =
+                alloc::format!("{} {} {} {} ", field.cursor, field.scroll, text.len(), text);
+            if out.len() + entry.len() + 12 >= 1024 {
+                break;
+            }
+            out.push_str(&entry);
+        }
+        out
+    }
+
+    /// Parse q3history bytes. Corrupt or oversize input
+    /// keeps whatever parsed cleanly before the fault,
+    /// matching the C warning-and-break shape.
+    pub fn load_history_file(&mut self, bytes: &[u8]) -> bool {
+        if bytes.len() >= 1024 {
+            return false;
+        }
+        let text = String::from_utf8_lossy(bytes).into_owned();
+        let mut rest = text.as_str();
+        let mut newest_first: Vec<Field> = Vec::new();
+        let parse_int = |rest: &mut &str| -> Option<usize> {
+            let trimmed = rest.trim_start();
+            let end = trimmed.find(|c: char| c.is_whitespace())?;
+            let value = trimmed[..end].parse().ok()?;
+            *rest = &trimmed[end + 1..];
+            Some(value)
+        };
+        while newest_first.len() < COMMAND_HISTORY {
+            let Some(cursor) = parse_int(&mut rest) else {
+                break;
+            };
+            let Some(scroll) = parse_int(&mut rest) else {
+                break;
+            };
+            let Some(len) = parse_int(&mut rest) else {
+                break;
+            };
+            // C skips one separator byte after the length.
+            if rest.len() < len {
+                break;
+            }
+            let line = &rest[..len];
+            rest = &rest[len..];
+            let mut field = Field::new(DEFAULT_WIDTH);
+            field.buffer = line.chars().take(MAX_FIELD_CHARS).collect();
+            field.cursor = cursor.min(field.buffer.len());
+            field.scroll = scroll;
+            newest_first.push(field);
+        }
+        newest_first.reverse();
+        self.history = newest_first;
+        self.next_history = self.history.len();
+        self.history_pos = self.next_history;
+        true
     }
 
     /// Scrollback dump for condump.
@@ -989,6 +1258,7 @@ mod tests {
             ui.key(K_ENTER, None, true),
             ConsoleEffect::Chat {
                 team: false,
+                target: None,
                 text: String::from("gg"),
             }
         );
@@ -1056,5 +1326,101 @@ mod tests {
         // Con_CheckResize keeps lines truncated to the new
         // width (cl_console.c:324-340).
         assert_eq!(texts(&ui.lines(10)), ["abcde", "secon", "x"]);
+    }
+
+    #[test]
+    fn wiring_facts_chat_modes_and_history_file() {
+        let mut ui = ConsoleUi::new();
+        ui.set_config(ConsoleConfig {
+            autoclear: false,
+            autochat: true,
+            notify_ms: 1000,
+            notify_lines: 1,
+        });
+        // Disconnected enter prepends slash and echoes.
+        ui.set_catcher(KEYCATCH_CONSOLE);
+        type_text(&mut ui, "map q3dm1");
+        let facts = ConsoleFacts {
+            active: false,
+            disconnected: true,
+            ..ConsoleFacts::default()
+        };
+        let effects = ui.key_facts(K_ENTER, None, true, &facts);
+        assert_eq!(
+            effects[0],
+            ConsoleEffect::Echo(String::from("]\\map q3dm1\n"))
+        );
+        assert_eq!(
+            effects[1],
+            ConsoleEffect::Execute(String::from("map q3dm1"))
+        );
+        // History file roundtrip in C format.
+        let file = ui.history_file();
+        assert!(file.contains("\\map q3dm1"));
+        let mut loaded = ConsoleUi::new();
+        assert!(loaded.load_history_file(file.as_bytes()));
+        assert_eq!(loaded.history(), ["\\map q3dm1"]);
+        assert!(!loaded.load_history_file(&alloc::vec![b'x'; 1024]));
+        // Ctrl-L, clipboard paste, shift-wheel history.
+        let ctrl = ConsoleFacts {
+            ctrl: true,
+            active: true,
+            ..ConsoleFacts::default()
+        };
+        assert_eq!(
+            ui.key_facts(b'l' as i32, None, true, &ctrl)[0],
+            ConsoleEffect::Execute(String::from("clear"))
+        );
+        let paste = ConsoleFacts {
+            clipboard: Some(String::from("vid_restart\nignored")),
+            active: true,
+            ..ConsoleFacts::default()
+        };
+        ui.char_event('\u{16}', &paste);
+        assert_eq!(ui.field().0, "vid_restart");
+        ui.key_facts(
+            K_MWHEELUP,
+            None,
+            true,
+            &ConsoleFacts {
+                shift: true,
+                active: true,
+                ..ConsoleFacts::default()
+            },
+        );
+        assert_eq!(ui.field().0, "\\map q3dm1");
+        // Messagemode team and tell targets.
+        ui.set_catcher(0);
+        ui.toggle_chat(true, None);
+        type_text(&mut ui, "push");
+        let active = ConsoleFacts {
+            active: true,
+            ..ConsoleFacts::default()
+        };
+        assert_eq!(
+            ui.key_facts(K_ENTER, None, true, &active)[0],
+            ConsoleEffect::Chat {
+                team: true,
+                target: None,
+                text: String::from("push")
+            }
+        );
+        ui.toggle_chat(false, Some(3));
+        type_text(&mut ui, "hi");
+        assert_eq!(
+            ui.key_facts(K_ENTER, None, true, &active)[0],
+            ConsoleEffect::Chat {
+                team: false,
+                target: Some(3),
+                text: String::from("hi")
+            }
+        );
+        // Inactive chat closes without sending.
+        ui.toggle_chat(false, None);
+        type_text(&mut ui, "lost");
+        assert!(matches!(
+            ui.key_facts(K_ENTER, None, true, &facts)[0],
+            ConsoleEffect::CatcherChanged(_)
+        ));
     }
 }

@@ -634,6 +634,7 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                     redirect: client::RedirectTarget::None,
                     capture: false,
                     execute_now: false,
+                    insert: false,
                 });
                 self.answer(trap, 0)
             }
@@ -712,6 +713,7 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
                                 redirect: client::RedirectTarget::None,
                                 capture: false,
                                 execute_now: false,
+                                insert: false,
                             });
                         }
                         self.core.set_command_argv(tokenize(&cmd));

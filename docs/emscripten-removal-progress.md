@@ -2139,3 +2139,126 @@ the merge commit. `rust/guardrails.toml` unions both
 sides, collision shim deps gain `vfs` beside campaign
 codec and host-web rules. Collision shim lockfile
 regenerated rather than hand-merged.
+
+## E2 wiring beside C bodies, deletions pending verdict
+
+Ryan verdict 2026-12-25: wire E2 beside the build first,
+deletions after evidence. `cl_ui.c`, `cl_cin.c`, and
+`cl_console.c` stay in the build as fallback and reference.
+Their public entry points rename to `*_C` in
+`engine/cmake/client.cmake`; the shim in `cl_rust.c` defines
+the product entry points over the Rust subsystems. Seam
+count 311 to 316 with five new crossings, each naming its
+deleting slice in `binder/seams.toml`.
+
+UI host. The guest stays C-loaded (`uivm` from `VM_Create`)
+in this slice; trap dispatch is Rust. `CL_UISystemCalls`
+keeps the LAN adapter and cache seed and save legs in the
+shim, then routes every other trap to
+`idt3_rs_client_ui_trap`. Domain, PC parser, cinematic, and
+CD-key traps answer from `UiDispatch` over host-owned
+`ConsoleUi`, `Cinematics`, and `script::SourceSet` state.
+Cvar, filesystem, renderer, sound, and misc service traps
+settle through `idt3_c_client_ui_service_trap` into the
+retained `CL_UISystemCalls_C` handler under error capture.
+Argv and key binding and key down and clear-states traps
+service to retained state, because key state has one owner
+only at the deletion slice; overstrike and catcher answer
+from `ConsoleUi`, synced from retained facts on entry and
+settled back through service 103 on change. `EXEC_INSERT`
+is a real leg on `Request::RunCommand` and settles through
+`Cbuf_InsertText`; the `EXEC_NOW` rewrite rule lands as
+insert. Key and mouse delivery stay in retained routing
+under the existing catcher rules, which now read the
+settled catcher. Remainder: `QvmUi` guest lifecycle
+replacing `VM_Create` and `VM_Call`, argv and binding
+single-owner move, LAN adapter deletion with `cl_ui.c`.
+
+Cinematics. UI traps 75 to 79 and cgame traps 74 to 78
+answer over the Rust player, loading RoQ bytes through
+`idt3_c_client_read_file`. Upload, draw, audio, and
+alter-game-state requests settle synchronously through
+`idt3_c_client_cin_settle`; alter start closes the console
+in Rust and queues the menu close as an answer action, so
+no guest call re-enters a live host borrow. The
+`cinematic` command, `SCR_RunCinematic`,
+`SCR_DrawCinematic`, `SCR_StopCinematic`, close-all
+service 14, run service 41, and draw service 53 route to
+the player. Renderer shader callbacks keep the
+`ri.CIN_*` shape; the shim `CIN_PlayCinematic` returns a
+provisional handle and queues the play when it arrives
+under a Rust frame, flushing to a player handle at settle,
+so shader registration inside a service trap cannot
+re-enter the host. Upload settlement carries the
+play-on-walls countdown and `cl_inGameVideo` leg. System
+run and stop refuse outside `CA_CINEMATIC`, as C does.
+Remainder: `cl_cin.c` deletion, the three
+`idt3_c_ref_cin_*` crossings, provisional-handle queue.
+
+Console. `ConsoleUi` is authoritative for scrollback,
+notify, edit field, chat field, history, and catcher.
+Print queues in the shim when it arrives under a Rust
+frame and flushes at settle; the C scrollback body still
+receives every line as fallback. Key and char routing in
+retained C calls the shim with modifier, clipboard,
+connection, cvar, and clock facts; ctrl-L, ctrl-P and
+ctrl-N, shift-wheel history, ctrl-wheel scroll, ctrl-home
+and ctrl-end, shift-insert and ctrl-V paste, disconnected
+slash prepend, the `]line` echo, and autochat all run in
+Rust. `toggleconsole`, `messagemode` through
+`messagemode4` with team and tell targets, `clear`, and
+`condump` are shim commands over Rust state. Drawing
+settles Rust lines, field, notify, and chat values through
+the C renderer helpers, with background shader, red rule,
+version string, backscroll arrows, and display fraction
+animation in the shim. History loads and saves the C
+1024-byte `q3history` format. Tab completion syncs the
+Rust field through retained `Field_AutoComplete` until
+`common.c` moves at E4. Key state single owner is named:
+retained `keys[]`, bindings, and catcher storage stay the
+owner until the deletion slice, with `ConsoleUi` catcher
+and overstrike synced both ways; the duplicate retained
+field bodies (`Console_Key`, `Message_Key`, field char
+legs) are deleted from `cl_retained.c` in this slice
+because routing no longer reaches them. Remainder:
+`cl_console.c` deletion, retained key and binding move,
+completion engine at E4.
+
+Evidence, all 2026-12-25 in this worktree. Product build
+`./tools/build.sh` green; wasm 3,000,357 bytes and JS
+228,064 bytes, report-only. Menu smoke pass, non-black
+fraction 0.086, menu screenshot at
+`docs/images/e2-wiring-menu.jpg`. Console evidence from
+bot-status smoke pass with status screenshot at
+`docs/images/e2-wiring-console.jpg`, showing Rust
+scrollback, prompt, red rule, and version string over a
+live bot match. Seeded playback pass: two runs, 10 state
+samples, 2943 sound events each, ledger diff 0, screenshot
+pairs identical. `qvm-traps` UI scenario with debug hashing
+and repeat 2 pass: 6,777 traps, 28 unique, 0 unpredicted
+guest writes, transcripts identical across runs; this
+exercises menu navigation key delivery and UI trap
+dispatch end to end. Cinematics differential check pass,
+12 frames compared exactly. Console-chat check pass,
+13,761 lines and 0 differences; that check covers server
+console and chat, not console presentation, which the
+status screenshot and runtime tests cover. Runtime tests
+82 plus 10 plus 26 pass, 1 ignored. Guardrails source ok,
+316 seams. Sanity quick clean. One defect found and fixed
+by the UI scenario: catcher settlement compared console
+against core catcher, both already updated by dispatch, so
+the retained catcher never moved and the menu never took
+keys; settlement now tracks the last settled catcher.
+
+Deletion readiness. `cl_ui.c`: ready pending guest
+lifecycle move and LAN adapter deletion in the same diff;
+service traps still land in its handler by design until
+E4.6 internalizes cvar, filesystem, renderer, and sound
+groups. `cl_cin.c`: ready; no product path reaches its
+bodies except the renamed fallback symbols. `cl_console.c`:
+ready; print, draw, close, run, and clear-notify shim legs
+cover its entry points, commands are replaced, and only
+the fallback scrollback copy and `Con_Init` registration
+remain. Retained key state: not ready; bindings and
+`keys[]` move with the deletion slice or E4.4, stated
+plainly rather than half-moved here.

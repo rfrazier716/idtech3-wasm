@@ -413,6 +413,7 @@ pub struct UiDispatch<'a, S: RetainedServices> {
     /// Frame/audio/alter-state requests the player settled,
     /// in order, for the wiring slice to perform.
     pub cin_requests: &'a mut Vec<CinRequest>,
+    pub cin_draws: &'a mut Vec<i32>,
     pub script: &'a mut SourceSet,
     pub loader: &'a mut dyn UiFileLoader,
 }
@@ -507,14 +508,12 @@ impl<S: RetainedServices> UiTrapSink for UiDispatch<'_, S> {
                         self.print(line);
                         execute_now = false;
                     }
-                    // EXEC_INSERT versus EXEC_APPEND collapses
-                    // into the queued request; the insert leg
-                    // is a wiring need on Request.
                     self.requests.push(Request::RunCommand {
                         command,
                         redirect: client::RedirectTarget::None,
                         capture: false,
                         execute_now,
+                        insert: arg(1) == 1 || (arg(1) == EXEC_NOW && !execute_now),
                     });
                     self.answer(trap, 0)
                 }
@@ -693,7 +692,12 @@ impl<S: RetainedServices> UiDispatch<'_, S> {
             75 => {
                 // CIN_PlayCinematic(name, x, y, w, h, bits).
                 let name = String::from_utf8_lossy(&guest.string(arg(1) as u32)).into_owned();
-                let handle = match self.loader.load(&name) {
+                let load_name = Cinematics::normalized_name(&name);
+                let handle = match self
+                    .loader
+                    .load(&load_name)
+                    .or_else(|| self.loader.load(&name))
+                {
                     Some(bytes) => self.cinematics.play(&name, arg(6), bytes),
                     None => -1,
                 };
@@ -714,8 +718,7 @@ impl<S: RetainedServices> UiDispatch<'_, S> {
                 self.answer(trap, status as i32)
             }
             78 => {
-                // Draw settles in wiring from draw_info; the
-                // trap records and answers 0 as C does.
+                self.cin_draws.push(arg(1));
                 self.answer(trap, 0)
             }
             79 => {
@@ -1073,6 +1076,7 @@ mod tests {
         console: ConsoleUi,
         cinematics: Cinematics,
         cin_requests: Vec<CinRequest>,
+        cin_draws: Vec<i32>,
         script: SourceSet,
         loader: Loader,
         guest: GuestBytes,
@@ -1088,6 +1092,7 @@ mod tests {
                 console: ConsoleUi::new(),
                 cinematics: Cinematics::new(),
                 cin_requests: Vec::new(),
+                cin_draws: Vec::new(),
                 script: SourceSet::new(),
                 loader: Loader(Vec::new()),
                 guest: GuestBytes::new(1 << 16),
@@ -1107,6 +1112,7 @@ mod tests {
                 console: &mut self.console,
                 cinematics: &mut self.cinematics,
                 cin_requests: &mut self.cin_requests,
+                cin_draws: &mut self.cin_draws,
                 script: &mut self.script,
                 loader: &mut self.loader,
             };

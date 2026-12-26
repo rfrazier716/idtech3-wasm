@@ -3126,6 +3126,52 @@ direction = "rust-to-c"
 callers = ["binder/src/client_host.rs (entries)"]
 pointers = []
 removed_by = "E4.6 renderer and shim internalization"
+[[seam]]
+symbol = "idt3_rs_client_ui_trap"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_UISystemCalls default leg; LAN traps stay in shim adapter)"]
+pointers = [{ name = "args", owner = "guest VM frame", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call; shim settles actions before returning trap value" }]
+removed_by = "E4.6 renderer and shim internalization"
+
+# cannot-raise-through-Rust: retained UI handler runs under
+# Com_CaptureError in C and returns err_code/err_msg.
+[[seam]]
+symbol = "idt3_c_client_ui_service_trap"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (ShimServices::ui_trap, retained-state UI traps)"]
+pointers = [{ name = "args", owner = "binder frame", lifetime = "call" }, { name = "err_msg", owner = "binder frame", lifetime = "call" }]
+removed_by = "E4.6 renderer and shim internalization"
+
+[[seam]]
+symbol = "idt3_c_client_ui_data"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (idt3_rs_client_ui_trap)"]
+pointers = [{ name = "base", owner = "uivm guest memory", lifetime = "until UI shutdown; masked access only during trap call" }, { name = "mask", owner = "binder frame", lifetime = "call" }]
+removed_by = "E4.4 SDL exit and E2 wiring"
+
+# cannot-raise-through-Rust: FS read runs under Com_CaptureError.
+[[seam]]
+symbol = "idt3_c_client_read_file"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (FileLoader, console history)"]
+pointers = [{ name = "name", owner = "binder frame", lifetime = "call" }, { name = "buf", owner = "binder frame", lifetime = "call" }]
+removed_by = "E4.2 files and storage internalization"
+
+# cannot-raise-through-Rust: draw/upload/audio/alter settlement
+# runs under Com_CaptureError; alter menu close rides answer
+# actions so no guest call re-enters a live host borrow.
+[[seam]]
+symbol = "idt3_c_client_cin_settle"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (settle_cin, cin_draw, cin_upload)"]
+pointers = [{ name = "bytes", owner = "binder frame", lifetime = "call" }]
+removed_by = "E4.4 SDL exit and E2 wiring"
+
 # PC parser campaign: guest PC_* traps served by rust/script under
 # IDT3_RUST_PC (export table repointed in be_interface.c). One shared
 # SourceSet, as C shares one handle table. Deleted when the client/UI
@@ -3295,3 +3341,4 @@ pointers = [
     { name = "answer", owner = "C caller", lifetime = "call" },
 ]
 removed_by = "E6 release and harness split"
+

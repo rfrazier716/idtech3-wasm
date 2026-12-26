@@ -37,7 +37,11 @@ set(CLIENT_SOURCES
 set_source_files_properties(${SOURCE_DIR}/client/cl_ui.c PROPERTIES
     COMPILE_DEFINITIONS "CL_UISystemCalls=CL_UISystemCalls_C;CL_InitUI=CL_InitUI_C")
 set_source_files_properties(${SOURCE_DIR}/client/cl_cin.c PROPERTIES
-    COMPILE_DEFINITIONS "CL_PlayCinematic_f=CL_PlayCinematic_f_C;SCR_DrawCinematic=SCR_DrawCinematic_C")
+    COMPILE_DEFINITIONS "CL_PlayCinematic_f=CL_PlayCinematic_f_C;SCR_DrawCinematic=SCR_DrawCinematic_C;CIN_PlayCinematic=CIN_PlayCinematic_C;CIN_RunCinematic=CIN_RunCinematic_C;CIN_StopCinematic=CIN_StopCinematic_C;CIN_DrawCinematic=CIN_DrawCinematic_C;CIN_UploadCinematic=CIN_UploadCinematic_C;CIN_SetExtents=CIN_SetExtents_C;CIN_CloseAllVideos=CIN_CloseAllVideos_C;SCR_RunCinematic=SCR_RunCinematic_C;SCR_StopCinematic=SCR_StopCinematic_C")
+# E2 wiring: cl_console.c stays in the build as fallback/reference;
+# shim defines print/draw/close/run over Rust ConsoleUi.
+set_source_files_properties(${SOURCE_DIR}/client/cl_console.c PROPERTIES
+    COMPILE_DEFINITIONS "CL_ConsolePrint=CL_ConsolePrint_C;Con_DrawConsole=Con_DrawConsole_C;Con_Close=Con_Close_C;Con_RunConsole=Con_RunConsole_C;Con_ClearNotify=Con_ClearNotify_C")
 
 # idtech3-wasm: cbot test instrument shim, only in IDT3_CBOT=ON
 # profiling/harness builds. Distribution builds (the default) do not

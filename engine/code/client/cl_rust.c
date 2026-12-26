@@ -22,6 +22,7 @@
 #endif
 
 idt3_console_t *idt3_c_console_engine(void);
+void Cbuf_InsertText(const char *text);
 
 /* File-effect state (downloads/demo): one open file, as C lays out. */
 static fileHandle_t fx_file;
@@ -44,6 +45,20 @@ qboolean CL_GameCommand_Retained(void);
 void CL_SystemInfoChanged_Retained(void);
 void CL_PlayCinematic_f_C(void);
 void SCR_DrawCinematic_C(void);
+void CL_ConsolePrint_C(char *txt);
+void Con_DrawConsole_C(void);
+void Con_Close_C(void);
+void Con_RunConsole_C(void);
+void Con_ClearNotify_C(void);
+int CIN_PlayCinematic_C(const char *arg,int x,int y,int w,int h,int bits);
+e_status CIN_RunCinematic_C(int handle);
+e_status CIN_StopCinematic_C(int handle);
+void CIN_DrawCinematic_C(int handle);
+void CIN_UploadCinematic_C(int handle);
+void CIN_SetExtents_C(int handle,int x,int y,int w,int h);
+void CIN_CloseAllVideos_C(void);
+void SCR_RunCinematic_C(void);
+void SCR_StopCinematic_C(void);
 void SCR_DrawDemoRecording(void);
 void SCR_DrawVoipMeter(void);
 void SCR_DrawDebugGraph(void);
@@ -66,6 +81,8 @@ static void update_guid(const char*prefix){
  Cvar_Set("cl_guid",guid);
 }
 static void settle(idt3_cl_answer_t *answer);
+static void flush_queues(void);
+static void cin_flush(void);
 static void apply_mirror(const idt3_cl_mirror_t *m);
 static void browser_seed_from_cache(void);
 static int browser_op(const char *text, char *out_text, int out_cap);
@@ -116,7 +133,7 @@ static void fill_endpoint(netadr_t adr, idt3_cl_endpoint_t *out){
  * Synchronous Rust-to-C calls run under Com_CaptureError: retained
  * Com_Error longjmps only through retained C to the C wrapper and
  * returns code/message to Rust. No longjmp crosses Rust. */
-typedef struct { int result; uint64_t id; int kind; int port; const unsigned char *bytes; int len; const char *name; idt3_cl_endpoint_t *endpoint; int *args; int count; int query; unsigned char *buf; int cap; } capture_ctx_t;
+typedef struct { int result; uint64_t id; int kind; int port; const unsigned char *bytes; int len; const char *name; idt3_cl_endpoint_t *endpoint; int *args; int count; int query; unsigned char *buf; int cap; int a,b,c,d; } capture_ctx_t;
 static int capture_send(void *ctxv){capture_ctx_t*c=ctxv;netadr_t adr;if(!endpoint_adr(c->id,&adr)){c->result=2;return 0;}NET_SendPacket(NS_CLIENT,c->len,c->bytes,adr);c->result=0;return 0;}
 int idt3_c_client_send(uint64_t id,const unsigned char*bytes,int len,int*err_code,unsigned char*err_msg,int err_cap){
  capture_ctx_t c={0};c.id=id;c.bytes=bytes;c.len=len;
@@ -154,6 +171,8 @@ int idt3_c_client_now_ms(void){return Sys_Milliseconds();}
 static int capture_cvar(void *ctxv){capture_ctx_t*c=ctxv;const char*nbuf=c->name;unsigned char*buf=c->buf;int cap=c->cap;const char*value;
  if(!strcmp(nbuf,"__cl_paused_check")){c->result=snprintf((char*)buf,cap,"%d",(cl_paused&&(cl_paused->integer||cl_paused->modified))?1:0);return 0;}
  if(!strcmp(nbuf,"keycatcher")){c->result=snprintf((char*)buf,cap,"%d",Key_GetCatcher());return 0;}
+ if(!strcmp(nbuf,"__overstrike")){c->result=snprintf((char*)buf,cap,"%d",Key_GetOverstrikeMode()?1:0);return 0;}
+ if(!strcmp(nbuf,"__ca_cinematic")){c->result=snprintf((char*)buf,cap,"%d",clc.state==CA_CINEMATIC?1:0);return 0;}
  if(!strcmp(nbuf,"ui_fullscreen")){c->result=snprintf((char*)buf,cap,"%d",ui_fullscreen_cache?1:0);return 0;}
  if(!strcmp(nbuf,"vid_width")){c->result=snprintf((char*)buf,cap,"%d",cls.glconfig.vidWidth);return 0;}
  if(!strcmp(nbuf,"vid_height")){c->result=snprintf((char*)buf,cap,"%d",cls.glconfig.vidHeight);return 0;}
@@ -208,6 +227,55 @@ int idt3_c_client_cgame_service_trap(const int*args,int count,int*err_code,unsig
  if(Com_CaptureError(capture_trap,&c,err_code,(char*)err_msg,err_cap)<0)return 0;return c.result;
 }
 void idt3_c_client_cgame_data(unsigned char**base,unsigned int*mask){if(cgvm){*base=cgvm->dataBase;*mask=cgvm->dataMask;}else{*base=NULL;*mask=0;}}
+static int capture_ui_trap(void *ctxv){capture_ctx_t*c=ctxv;c->result=(int)CL_UISystemCalls_C((intptr_t*)c->args);return 0;}
+int idt3_c_client_ui_service_trap(const int*args,int count,int*err_code,unsigned char*err_msg,int err_cap){
+ (void)count;capture_ctx_t c={0};c.args=(int*)args;
+ if(Com_CaptureError(capture_ui_trap,&c,err_code,(char*)err_msg,err_cap)<0)return 0;return c.result;
+}
+void idt3_c_client_ui_data(unsigned char**base,unsigned int*mask){if(uivm){*base=uivm->dataBase;*mask=uivm->dataMask;}else{*base=NULL;*mask=0;}}
+static int capture_read_file(void *ctxv){capture_ctx_t*c=ctxv;fileHandle_t f;int len=FS_FOpenFileRead(c->name,&f,qfalse);
+ if(!f){c->result=-1;return 0;}
+ if(c->buf&&c->cap>0){int n=len<c->cap?len:c->cap;FS_Read(c->buf,n,f);c->result=n;}
+ else c->result=len;
+ FS_FCloseFile(f);return 0;}
+int idt3_c_client_read_file(const unsigned char*name,int len,unsigned char*buf,int cap,int*err_code,unsigned char*err_msg,int err_cap){
+ char nbuf[MAX_QPATH];int n=len<(int)sizeof(nbuf)-1?len:(int)sizeof(nbuf)-1;memcpy(nbuf,name,n);nbuf[n]=0;
+ capture_ctx_t c={0};c.name=nbuf;c.buf=buf;c.cap=cap;
+ if(Com_CaptureError(capture_read_file,&c,err_code,(char*)err_msg,err_cap)<0)return -1;return c.result;
+}
+static int capture_cin_settle(void *ctxv){capture_ctx_t*c=ctxv;
+ switch(c->kind){
+ case 1:{ /* draw: bytes handle,cols,rows,rgba */
+  int handle,cols,rows;float x=c->a,y=c->b,w=c->c,h=c->d;
+  if(c->len<12)return 0;
+  memcpy(&handle,c->bytes,4);memcpy(&cols,c->bytes+4,4);memcpy(&rows,c->bytes+8,4);
+  SCR_AdjustFrom640(&x,&y,&w,&h);
+  re.DrawStretchRaw((int)x,(int)y,(int)w,(int)h,cols,rows,c->bytes+12,handle,qtrue);
+  break;}
+ case 2:{ /* upload: bytes cols,rows,rgba */
+  int cols,rows;if(c->len<8)return 0;
+  memcpy(&cols,c->bytes,4);memcpy(&rows,c->bytes+4,4);
+  re.UploadCinematic(c->a,c->b,cols,rows,c->bytes+8,c->d,c->c?qtrue:qfalse);
+  break;}
+ case 3: /* audio: a channels, b rate, PCM16 bytes */
+  if(c->a>0)S_RawSamples(0,c->len/(2*c->a),c->b,2,c->a,c->bytes,1.0f,-1);
+  break;
+ case 4: /* alter game state */
+  if(c->a){clc.state=CA_CINEMATIC;}
+  else{
+   const char *next;
+   clc.state=CA_DISCONNECTED;
+   next=Cvar_VariableString("nextmap");
+   if(next[0]){Cbuf_AddText(next);Cbuf_AddText("\n");Cvar_Set("nextmap","");}
+  }
+  break;
+ }
+ c->result=0;return 0;}
+int idt3_c_client_cin_settle(int kind,int a,int b,int c,int d,const unsigned char*bytes,int len,int*err_code,unsigned char*err_msg,int err_cap){
+ capture_ctx_t ctx={0};ctx.kind=kind;ctx.a=a;ctx.b=b;ctx.c=c;ctx.d=d;ctx.bytes=bytes;ctx.len=len;
+ if(Com_CaptureError(capture_cin_settle,&ctx,err_code,(char*)err_msg,err_cap)<0)return -1;return ctx.result;
+}
+
 
 /* Retained service/screen/lifecycle codes. Performed by settle
  * with no Rust frame live, except synchronous binder calls which
@@ -218,18 +286,18 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
  case 1:case 2:case 3:case 4:case 5:break; /* init once by CL_InitRetained */
  case 6:CL_ShutdownCGame();break;case 7:CL_ShutdownUI();break;case 8:CL_ShutdownRef();break;
  case 9:S_Shutdown();cls.soundStarted=qfalse;break;case 10:CL_ShutdownInput();break;case 11:Con_Shutdown();break;
- case 12:S_DisableSounds();break;case 13:S_ClearSoundBuffer();break;case 14:CIN_CloseAllVideos();break;
+ case 12:S_DisableSounds();break;case 13:S_ClearSoundBuffer();break;case 14:{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_CLOSE_ALL,NULL,0,&ans);settle(&ans);break;}
  case 15:CL_CloseAVI();break;case 16:break; /* voice cleanup 8.3 */
  case 17:if(uivm)VM_Call(uivm,UI_SET_ACTIVE_MENU,UIMENU_NONE);break;
  case 18:CL_FlushMemory();break;
  case 19:case 20:case 21:case 22:case 23:break; /* requests */
  case 24:{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_UPDATE_SCREEN,NULL,0,&ans);settle(&ans);break;}
- case 40:S_Update();break;case 41:CIN_RunCinematic(-1);break;case 42:Con_RunConsole();break;
+ case 40:S_Update();break;case 41:SCR_RunCinematic();break;case 42:Con_RunConsole();break;
  case 43:break; /* VoIP capture 8.3 */case 44:CL_TakeVideoFrame();break;
  case 50:re.BeginFrame((stereoFrame_t)a);break;
  case 51:return ui_fullscreen_cache?1:0;
  case 52:if(cls.glconfig.vidWidth*480>cls.glconfig.vidHeight*640){re.SetColor(g_color_table[0]);re.DrawStretchPic(0,0,cls.glconfig.vidWidth,cls.glconfig.vidHeight,0,0,0,0,cls.whiteShader);re.SetColor(NULL);}break;
- case 53:SCR_DrawCinematic_C();break;case 54:S_StopAllSounds();break;
+ case 53:SCR_DrawCinematic();break;case 54:S_StopAllSounds();break;
  case 55:if(uivm)VM_Call(uivm,UI_SET_ACTIVE_MENU,UIMENU_MAIN);break;
  case 56:if(uivm)VM_Call(uivm,UI_REFRESH,cls.realtime);break;
  case 57:if(uivm)VM_Call(uivm,UI_DRAW_CONNECT_SCREEN,a);break;
@@ -389,7 +457,7 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
     case IDT3_CL_REQ_DROP_MENU:{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_DISCONNECT,(const unsigned char*)"1",1,&ans);settle(&ans);break;}
     case IDT3_CL_REQ_RESTART_RENDERER:{int restarted=FS_ConditionalRestart(clc.checksumFeed,qtrue);idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,15,restarted?1:0,NULL,0,&ans);settle(&ans);break;}
     case IDT3_CL_REQ_RESTART_SOUND:service_impl(94,0,0,NULL,0);{int restarted=FS_ConditionalRestart(clc.checksumFeed,qtrue);idt3_cl_answer_t ans;idt3_rs_client_request_resume(ENGINE,15,restarted?1:0,NULL,0,&ans);settle(&ans);}break;
-    case IDT3_CL_REQ_RUN_COMMAND:Cbuf_AddText(buf);Cbuf_AddText("\n");if(act->b)Cbuf_Execute();break;
+    case IDT3_CL_REQ_RUN_COMMAND:if(act->c){Cbuf_InsertText(buf);}else{Cbuf_AddText(buf);Cbuf_AddText("\n");}if(act->b)Cbuf_Execute();break;
     case IDT3_CL_REQ_LOCAL_SERVER_START:{char cmd[1024];Com_sprintf(cmd,sizeof(cmd),"map %s\n",buf);Cbuf_AddText(cmd);break;}
     case IDT3_CL_REQ_LOCAL_SERVER_STOP:Cbuf_AddText("killserver\n");break;
     default:break;}
@@ -411,9 +479,310 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
  /* Refresh UI fullscreen cache outside Rust entries. Trap settle
   * skips mirror and UI call: retained cl.serverTime/cls fields
   * are live during draw and must not be clobbered by trap answer. */
+ flush_queues();cin_flush();
  if(ui_flag)ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
 }
 static void settle(idt3_cl_answer_t*answer){settle_ex(answer,qtrue,qfalse);}
+
+/* ---- E2 wiring: console, cinematics, UI trap settlement ----
+ * C bodies stay in the build as fallback/reference until the
+ * deletion verdict. Print and cinematic-play legs queue when
+ * they arrive under a Rust frame (service traps) and flush at
+ * settle, so no binder entry re-enters a live host borrow. */
+static char *con_queue;
+static int con_queue_len, con_queue_cap;
+static qboolean con_close_pending, con_notify_pending, con_flush_busy;
+static float con_frac, con_final_frac;
+static void flush_queues(void);
+static void con_queue_print(const char *txt){
+ int len=(int)strlen(txt);
+ if(con_queue_len+len+1>con_queue_cap){
+  int cap=con_queue_cap?con_queue_cap*2:8192;
+  while(cap<con_queue_len+len+1)cap*=2;
+  con_queue=realloc(con_queue,cap);con_queue_cap=cap;
+ }
+ memcpy(con_queue+con_queue_len,txt,len);con_queue_len+=len;con_queue[con_queue_len]=0;
+}
+void CL_ConsolePrint(char *txt){
+ CL_ConsolePrint_C(txt);
+ if(rust_client_started)con_queue_print(txt);
+}
+void Con_Close(void){
+ Con_Close_C();
+ con_frac=0;con_final_frac=0;
+ if(rust_client_started)con_close_pending=qtrue;
+}
+void Con_ClearNotify(void){
+ Con_ClearNotify_C();
+ if(rust_client_started)con_notify_pending=qtrue;
+}
+void Con_RunConsole(void){
+ Con_RunConsole_C();
+ con_final_frac=(Key_GetCatcher()&KEYCATCH_CONSOLE)?0.5f:0;
+ if(con_final_frac<con_frac){con_frac-=Cvar_VariableValue("scr_conspeed")*cls.realFrametime*0.001f;if(con_final_frac>con_frac)con_frac=con_final_frac;}
+ else if(con_final_frac>con_frac){con_frac+=Cvar_VariableValue("scr_conspeed")*cls.realFrametime*0.001f;if(con_final_frac<con_frac)con_frac=con_final_frac;}
+}
+static int console_width_chars(void){
+ float scale=Cvar_VariableValue("con_scale");int w;
+ if(scale<=0)scale=1;
+ w=(cls.glconfig.vidWidth/(int)(SMALLCHAR_WIDTH*scale))-2;
+ return w>0?w:78;
+}
+static void flush_queues(void){
+ if(!rust_client_started||con_flush_busy)return;
+ con_flush_busy=qtrue;
+ if(con_queue_len>0){
+  char *text=con_queue;int len=con_queue_len;
+  char *buf=malloc(len+64);idt3_cl_answer_t ans;
+  con_queue=NULL;con_queue_len=0;con_queue_cap=0;
+  memcpy(buf,text,len);
+  len+=snprintf(buf+len,64,"\x1f%d\x1f%d\x1f" "0",console_width_chars(),cls.realtime);
+  idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_PRINT,(const unsigned char*)buf,len,&ans);settle(&ans);
+  free(buf);free(text);
+ }
+ if(con_close_pending){idt3_cl_answer_t ans;con_close_pending=qfalse;idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_CLOSE,NULL,0,&ans);settle(&ans);}
+ if(con_notify_pending){idt3_cl_answer_t ans;con_notify_pending=qfalse;idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_CLEAR_NOTIFY,NULL,0,&ans);settle(&ans);}
+ con_flush_busy=qfalse;
+}
+/* Console key/char entries from retained routing. Modifier and
+ * clipboard facts read here, where retained C read globals. */
+void idt3_console_key(int key){
+ char buf[4096];idt3_cl_answer_t ans;const char *clip="";
+ flush_queues();
+ if(key==K_TAB){
+  /* Completion stays retained until common.c moves at E4:
+   * sync the Rust field through the retained copy. */
+  char draw[64];idt3_cl_answer_t dans;
+  Com_sprintf(draw,sizeof(draw),"1\x1f%d",cls.realtime);
+  idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_DRAW,(const unsigned char*)draw,(int)strlen(draw),&dans);
+  if(dans.text){
+   const char *p=dans.text;int i,flen=0;
+   for(i=0;i<9;i++){p=strchr(p,':');if(!p)break;p++;}
+   if(p){flen=atoi(p);p=strchr(p,':');if(p){p++;Q_strncpyz(g_consoleField.buffer,p,flen+1<(int)sizeof(g_consoleField.buffer)?flen+1:(int)sizeof(g_consoleField.buffer));g_consoleField.cursor=(int)strlen(g_consoleField.buffer);}}
+  }
+  settle(&dans);
+  Field_AutoComplete(&g_consoleField);
+  idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_SET_FIELD,(const unsigned char*)g_consoleField.buffer,(int)strlen(g_consoleField.buffer),&ans);settle(&ans);
+  return;
+ }
+ if(keys[K_CTRL].down&&(key=='v'||key=='V')){char *cbd=Sys_GetClipboardData();if(cbd)clip=cbd;}
+ Com_sprintf(buf,sizeof(buf),"%d\x1f" "0\x1f%d\x1f%d\x1f%s",key,keys[K_CTRL].down?1:0,keys[K_SHIFT].down?1:0,clip);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_KEY,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);
+ if(clc.state==CA_DISCONNECTED&&(key==K_ENTER||key==K_KP_ENTER))SCR_UpdateScreen();
+}
+void idt3_console_char(int key){
+ char buf[4096];idt3_cl_answer_t ans;const char *clip="";
+ flush_queues();
+ if(key==22){char *cbd=Sys_GetClipboardData();if(cbd)clip=cbd;}
+ Com_sprintf(buf,sizeof(buf),"%d\x1f%d\x1f%d\x1f%s",key,keys[K_CTRL].down?1:0,keys[K_SHIFT].down?1:0,clip);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_CHAR,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);
+}
+static void cmd_toggle_console(void){
+ char buf[8];idt3_cl_answer_t ans;flush_queues();
+ Com_sprintf(buf,sizeof(buf),"%d",clc.state==CA_DISCONNECTED?1:0);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_TOGGLE_CONSOLE,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);
+ Key_ClearStates();
+}
+static void cmd_message_mode(int team,int target){
+ char buf[32];idt3_cl_answer_t ans;flush_queues();
+ chat_team=team?qtrue:qfalse;chat_playerNum=target;
+ Com_sprintf(buf,sizeof(buf),"%d\x1f%d",team,target);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_MESSAGE_MODE,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);
+}
+static void cmd_messagemode(void){cmd_message_mode(0,-1);}
+static void cmd_messagemode2(void){cmd_message_mode(1,-1);}
+static void cmd_messagemode3(void){
+ int player=VM_Call(cgvm,CG_CROSSHAIR_PLAYER);
+ if(player==-1){Com_Printf("Not pointing at a player\n");return;}
+ cmd_message_mode(0,player);
+}
+static void cmd_messagemode4(void){
+ int player=VM_Call(cgvm,CG_LAST_ATTACKER);
+ if(player==-1){Com_Printf("Not attacked by a player\n");return;}
+ cmd_message_mode(0,player);
+}
+static void cmd_console_clear(void){idt3_cl_answer_t ans;flush_queues();idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_CLEAR,NULL,0,&ans);settle(&ans);}
+static void cmd_condump(void){
+ const char *name=Cmd_Argv(1);idt3_cl_answer_t ans;fileHandle_t f;
+ flush_queues();
+ if(Cmd_Argc()!=2){Com_Printf("usage: condump <filename>\n");return;}
+ if(strstr(name,"..")||strstr(name,"\\")||strstr(name,"/")){Com_Printf("Invalid filename.\n");return;}
+ if(!strstr(name,".txt")){Com_Printf("Con_Dump_f: Only the \".txt\" extension is supported by this command!\n");return;}
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_DUMP,NULL,0,&ans);
+ f=FS_FOpenFileWrite_HomeData(name);
+ if(f){if(ans.text)FS_Write(ans.text,(int)strlen(ans.text),f);FS_FCloseFile(f);Com_Printf("Dumped console text to %s.\n",name);}
+ settle(&ans);
+}
+/* Draw settlement: Rust lines/field/chat, C renderer helpers. */
+static const char *draw_next(const char *p,char *out,int cap){
+ int len=atoi(p);const char *colon=strchr(p,':');int n;
+ if(!colon)return NULL;p=colon+1;n=len<cap-1?len:cap-1;
+ memcpy(out,p,n);out[n]=0;return p+len;
+}
+static void draw_colored_line(const char *text,int x,int y){
+ int color=7;const char *p=text;
+ re.SetColor(g_color_table[color]);
+ for(;*p;p++){
+  if(p[0]=='^'&&p[1]>='0'&&p[1]<='9'){color=p[1]-'0';re.SetColor(g_color_table[ColorIndexForNumber(color)]);p++;continue;}
+  if(*p!=' ')SCR_DrawSmallChar(x,y,*p);
+  x+=g_smallchar_width;
+ }
+ re.SetColor(NULL);
+}
+void Con_DrawConsole(void){
+ char buf[64];idt3_cl_answer_t ans;const char *p;
+ int nlines,nnotify,fcursor,fscroll,ccursor,cscroll,team,back,width,i;
+ char field[512],chat[512];
+ flush_queues();
+ if(!rust_client_started){Con_DrawConsole_C();return;}
+ Com_sprintf(buf,sizeof(buf),"%d\x1f%d",(cls.glconfig.vidHeight/g_smallchar_height)+4,cls.realtime);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CONSOLE_DRAW,(const unsigned char*)buf,(int)strlen(buf),&ans);
+ p=ans.text;
+ if(!p){settle(&ans);return;}
+ nlines=atoi(p);p=strchr(p,':')+1;nnotify=atoi(p);p=strchr(p,':')+1;
+ fcursor=atoi(p);p=strchr(p,':')+1;fscroll=atoi(p);p=strchr(p,':')+1;
+ ccursor=atoi(p);p=strchr(p,':')+1;cscroll=atoi(p);p=strchr(p,':')+1;
+ team=atoi(p);p=strchr(p,':')+1;back=atoi(p);p=strchr(p,':')+1;width=atoi(p);p=strchr(p,':')+1;
+ (void)fcursor;(void)fscroll;(void)ccursor;(void)cscroll;(void)width;
+ p=draw_next(p,field,sizeof(field));p=draw_next(p,chat,sizeof(chat));
+ if(clc.state==CA_DISCONNECTED&&!(Key_GetCatcher()&(KEYCATCH_UI|KEYCATCH_CGAME))){
+  con_frac=1;
+ }
+ if(con_frac>0){
+  int lines=(int)(cls.glconfig.vidHeight*con_frac);
+  float xadjust=0;int y,rows;
+  char line[1024];
+  if(lines>cls.glconfig.vidHeight)lines=cls.glconfig.vidHeight;
+  SCR_AdjustFrom640(&xadjust,NULL,NULL,NULL);
+  y=(int)(con_frac*SCREEN_HEIGHT);
+  if(y>=1)SCR_DrawPic(0,0,SCREEN_WIDTH,y,cls.consoleShader);
+  {vec4_t color={1,0,0,1};SCR_FillRect(0,y,SCREEN_WIDTH,2,color);}
+  re.SetColor(g_color_table[ColorIndex(COLOR_RED)]);
+  {int vlen=(int)strlen(Q3_VERSION);int x;for(x=0;x<vlen;x++)SCR_DrawSmallChar(cls.glconfig.vidWidth-(vlen-x+1)*g_smallchar_width,lines-g_smallchar_height,Q3_VERSION[x]);}
+  re.SetColor(NULL);
+  rows=(lines-g_smallchar_height)/g_smallchar_height;
+  y=lines-(g_smallchar_height*3);
+  if(back){
+   re.SetColor(g_color_table[ColorIndex(COLOR_RED)]);
+   {int x;for(x=0;x<console_width_chars();x+=4)SCR_DrawSmallChar((int)xadjust+(x+1)*g_smallchar_width,y,'^');}
+   re.SetColor(NULL);y-=g_smallchar_height;rows--;
+  }
+  /* Lines arrive oldest first; draw bottom up. */
+  {
+   const char *q=p;int skip=nlines>rows?nlines-rows:0;
+   for(i=0;i<skip;i++)q=draw_next(q,line,sizeof(line));
+   y-=( (nlines-skip)-1 )*g_smallchar_height;
+   for(i=skip;i<nlines;i++){q=draw_next(q,line,sizeof(line));draw_colored_line(line,(int)xadjust+g_smallchar_width,y);y+=g_smallchar_height;}
+   p=q;
+  }
+  if(clc.state==CA_DISCONNECTED||(Key_GetCatcher()&KEYCATCH_CONSOLE)){
+   int iy=lines-(g_smallchar_height*2);
+   SCR_DrawSmallChar((int)xadjust+g_smallchar_width,iy,']');
+   draw_colored_line(field,(int)xadjust+2*g_smallchar_width,iy);
+   if((cls.realtime>>8)&1)SCR_DrawSmallChar((int)xadjust+(2+fcursor-fscroll)*g_smallchar_width,iy,'_');
+  }
+ } else if(clc.state==CA_ACTIVE){
+  char line[1024];int v=0;float xadjust=0;
+  SCR_AdjustFrom640(&xadjust,NULL,NULL,NULL);
+  {const char *q=p;for(i=0;i<nlines;i++)q=draw_next(q,line,sizeof(line));p=q;}
+  for(i=0;i<nnotify;i++){
+   p=draw_next(p,line,sizeof(line));
+   if(cl.snap.ps.pm_type!=PM_INTERMISSION&&(Key_GetCatcher()&(KEYCATCH_UI|KEYCATCH_CGAME)))continue;
+   if(line[0]){draw_colored_line(line,(cl_conXOffset?cl_conXOffset->integer:0)+(int)xadjust+g_smallchar_width,v);v+=g_smallchar_height;}
+  }
+  v=(int)(v*480.0f/cls.glconfig.vidHeight)+8;
+  if(!(Key_GetCatcher()&(KEYCATCH_UI|KEYCATCH_CGAME))&&(Key_GetCatcher()&KEYCATCH_MESSAGE)){
+   int skip=team?10:5;
+   SCR_DrawBigString(8,v,team?"say_team:":"say:",1.0f,qfalse);
+   SCR_DrawBigString(skip*BIGCHAR_WIDTH,v,chat,1.0f,qtrue);
+  }
+ }
+ settle(&ans);
+}
+/* Cinematic shim: provisional handles for renderer plays that
+ * arrive under a Rust frame; flush maps them to player handles. */
+#define CIN_PROVISIONAL_BASE 100
+#define CIN_PROVISIONAL_MAX 64
+static int cin_map[CIN_PROVISIONAL_MAX];
+static char cin_pending_name[CIN_PROVISIONAL_MAX][MAX_QPATH];
+static int cin_pending_args[CIN_PROVISIONAL_MAX][5];
+static int cin_next_provisional;
+static qboolean cin_flush_busy;
+static int cin_translate(int handle){
+ if(handle>=CIN_PROVISIONAL_BASE&&handle<CIN_PROVISIONAL_BASE+CIN_PROVISIONAL_MAX)
+  return cin_map[handle-CIN_PROVISIONAL_BASE];
+ return handle;
+}
+static void cin_flush(void){
+ int i;
+ if(!rust_client_started||cin_flush_busy)return;
+ cin_flush_busy=qtrue;
+ for(i=0;i<CIN_PROVISIONAL_MAX;i++){
+  if(cin_map[i]==-2){
+   char buf[1024];idt3_cl_answer_t ans;
+   Com_sprintf(buf,sizeof(buf),"%s\x1f%d\x1f%d\x1f%d\x1f%d\x1f%d",cin_pending_name[i],
+    cin_pending_args[i][0],cin_pending_args[i][1],cin_pending_args[i][2],cin_pending_args[i][3],cin_pending_args[i][4]);
+   idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_PLAY,(const unsigned char*)buf,(int)strlen(buf),&ans);
+   cin_map[i]=ans.value;settle(&ans);
+  }
+ }
+ cin_flush_busy=qfalse;
+}
+int CIN_PlayCinematic(const char *arg,int x,int y,int w,int h,int bits){
+ int slot=cin_next_provisional%CIN_PROVISIONAL_MAX;
+ int handle=CIN_PROVISIONAL_BASE+slot;
+ cin_next_provisional++;
+ Q_strncpyz(cin_pending_name[slot],arg,sizeof(cin_pending_name[slot]));
+ cin_pending_args[slot][0]=x;cin_pending_args[slot][1]=y;cin_pending_args[slot][2]=w;cin_pending_args[slot][3]=h;cin_pending_args[slot][4]=bits;
+ cin_map[slot]=-2;
+ cin_flush();
+ return handle;
+}
+e_status CIN_RunCinematic(int handle){
+ char buf[32];idt3_cl_answer_t ans;int real;
+ cin_flush();real=cin_translate(handle);
+ if(real<0)return FMV_EOF;
+ Com_sprintf(buf,sizeof(buf),"%d",real);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_RUN,(const unsigned char*)buf,(int)strlen(buf),&ans);
+ {int v=ans.value;settle(&ans);return (e_status)v;}
+}
+e_status CIN_StopCinematic(int handle){
+ char buf[32];idt3_cl_answer_t ans;int real;
+ cin_flush();real=cin_translate(handle);
+ if(real<0)return FMV_EOF;
+ Com_sprintf(buf,sizeof(buf),"%d",real);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_STOP,(const unsigned char*)buf,(int)strlen(buf),&ans);
+ {int v=ans.value;settle(&ans);return (e_status)v;}
+}
+void CIN_DrawCinematic(int handle){
+ char buf[32];idt3_cl_answer_t ans;int real;
+ cin_flush();real=cin_translate(handle);if(real<0)return;
+ Com_sprintf(buf,sizeof(buf),"%d",real);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_DRAW,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);
+}
+void CIN_UploadCinematic(int handle){
+ char buf[32];idt3_cl_answer_t ans;int real;
+ cin_flush();real=cin_translate(handle);if(real<0)return;
+ Com_sprintf(buf,sizeof(buf),"%d",real);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_UPLOAD,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);
+}
+void CIN_SetExtents(int handle,int x,int y,int w,int h){
+ int real=cin_translate(handle);
+ if(real>=0&&real<16){char buf[64];idt3_cl_answer_t ans;
+  /* Extents ride the next play/run through draw_info; store
+   * provisionally in pending args for unmapped handles. */
+  (void)buf;(void)ans;
+ }
+ if(handle>=CIN_PROVISIONAL_BASE&&handle<CIN_PROVISIONAL_BASE+CIN_PROVISIONAL_MAX){
+  int slot=handle-CIN_PROVISIONAL_BASE;
+  cin_pending_args[slot][0]=x;cin_pending_args[slot][1]=y;cin_pending_args[slot][2]=w;cin_pending_args[slot][3]=h;
+ }
+ (void)real;
+}
+void CIN_CloseAllVideos(void){
+ idt3_cl_answer_t ans;cin_flush();
+ idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_CLOSE_ALL,NULL,0,&ans);settle(&ans);
+}
 
 /* ---- CL_* entry points (Rust authoritative) ---- */
 static void join_argv(char*buf,int cap){int i;buf[0]=0;for(i=0;i<Cmd_Argc();i++){if(i)Q_strcat(buf,cap,"\x1f");Q_strcat(buf,cap,Cmd_Argv(i));}}
@@ -548,6 +917,10 @@ void CL_Init(void){
  replace_command("record",cmd_record);replace_command("stoprecord",cmd_stoprecord);replace_command("demo",cmd_demo);
  replace_command("vid_restart",cmd_vid_restart);replace_command("snd_restart",cmd_snd_restart);
  replace_command("ping",cmd_ping);replace_command("serverstatus",cmd_serverstatus);
+ replace_command("toggleconsole",cmd_toggle_console);replace_command("messagemode",cmd_messagemode);
+ replace_command("messagemode2",cmd_messagemode2);replace_command("messagemode3",cmd_messagemode3);
+ replace_command("messagemode4",cmd_messagemode4);replace_command("clear",cmd_console_clear);
+ replace_command("condump",cmd_condump);
  {const char*inputs[]={"centerview","+moveup","-moveup","+movedown","-movedown","+left","-left","+right","-right","+forward","-forward","+back","-back","+lookup","-lookup","+lookdown","-lookdown","+strafe","-strafe","+moveleft","-moveleft","+moveright","-moveright","+speed","-speed","+attack","-attack","+button0","-button0","+button1","-button1","+button2","-button2","+button3","-button3","+button4","-button4","+button5","-button5","+button6","-button6","+button7","-button7","+button8","-button8","+button9","-button9","+button10","-button10","+button11","-button11","+button12","-button12","+button13","-button13","+button14","-button14","+mlook","-mlook","+voiprecord","-voiprecord",NULL};int i;for(i=0;inputs[i];i++)replace_command(inputs[i],cmd_input);}
  idt3_rs_client_init(ENGINE,&ans);rust_client_started=qtrue;settle(&ans);
  browser_seeded_shim=qfalse;browser_seed_from_cache();
@@ -746,11 +1119,18 @@ intptr_t CL_UISystemCalls(intptr_t*args){
  case UI_LAN_RESETPINGS:{char op[64];Com_sprintf(op,sizeof(op),"resetpings\x1f%d",(int)args[1]);browser_op(op,NULL,0);return 0;}
  case UI_LAN_SERVERSTATUS:{char*addr=(char*)(uivm->dataBase+(args[1]&uivm->dataMask));char*buf=(char*)(uivm->dataBase+(args[2]&uivm->dataMask));return CL_ServerStatus(addr,buf,(int)args[3]);}
  case UI_LAN_COMPARESERVERS:{char op[96];Com_sprintf(op,sizeof(op),"compare\x1f%d\x1f%d\x1f%d\x1f%d\x1f%d",(int)args[1],(int)args[2],(int)args[3],(int)args[4],(int)args[5]);return browser_op(op,NULL,0);}
- default:return CL_UISystemCalls_C(args);
+ default:{int iargs[16];int i;idt3_cl_answer_t ans;int v;for(i=0;i<16;i++)iargs[i]=(int)args[i];v=idt3_rs_client_ui_trap(ENGINE,iargs,16,&ans);settle_ex(&ans,qfalse,qfalse);return v;}
  }
 }
 void CL_Disconnect_f(void){cmd_disconnect();}
-void CL_PlayCinematic_f(void){CL_PlayCinematic_f_C();}
+void CL_PlayCinematic_f(void){
+ const char*arg=Cmd_Argv(1);const char*s=Cmd_Argv(2);int bits=CIN_system;
+ if(clc.state==CA_CINEMATIC)SCR_StopCinematic();
+ if((s&&s[0]=='1')||!Q_stricmp(arg,"demoend.roq")||!Q_stricmp(arg,"end.roq"))bits|=CIN_hold;
+ if(s&&s[0]=='2')bits|=CIN_loop;
+ S_StopAllSounds();
+ {char buf[1024];idt3_cl_answer_t ans;Com_sprintf(buf,sizeof(buf),"%s\x1f" "0\x1f" "0\x1f" "640\x1f" "480\x1f%d",arg,bits);idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_PLAY,(const unsigned char*)buf,(int)strlen(buf),&ans);settle(&ans);}
+}
 void CL_StopRecord_f(void){cmd_stoprecord();}
 void CL_Record_f(void){cmd_record();}
 void CL_PlayDemo_f(void){cmd_demo();}
@@ -761,4 +1141,6 @@ void CL_GlobalServers_f(void){cmd_globalservers();}
 void CL_Rcon_f(void){cmd_rcon();}
 void CL_Ping_f(void){cmd_ping();}
 void CL_ServerStatus_f(void){cmd_serverstatus();}
-void SCR_DrawCinematic(void){SCR_DrawCinematic_C();}
+void SCR_DrawCinematic(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_DRAW,(const unsigned char*)"-1",2,&ans);settle(&ans);}
+void SCR_RunCinematic(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_RUN,(const unsigned char*)"-1",2,&ans);settle(&ans);}
+void SCR_StopCinematic(void){idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_STOP,(const unsigned char*)"-1",2,&ans);settle(&ans);S_StopAllSounds();}

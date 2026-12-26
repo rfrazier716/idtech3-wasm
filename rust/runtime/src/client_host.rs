@@ -54,6 +54,7 @@ pub enum Request {
         redirect: RedirectTarget,
         capture: bool,
         execute_now: bool,
+        insert: bool,
     },
     /// Start/stop a local server. Frame order: M6.5.
     LocalServer { start: bool, mapname: Vec<u8> },
@@ -210,6 +211,16 @@ pub const EXPECTED_FLIP_CROSSINGS: &[(&str, &str)] = &[
     ("idt3_c_client_now_ms", "Phase 9 binder deletion"),
 ];
 
+/// One external UI trap outcome: value, effects, requests,
+/// cinematic requests, cinematic draw handles.
+pub type UiTrapOutcome = (
+    i32,
+    Vec<Effect>,
+    Vec<Request>,
+    Vec<crate::cinematics::CinRequest>,
+    Vec<i32>,
+);
+
 /// Client host beside the product. No product wiring in M5.4.
 pub struct ClientHost<T, G, S, I> {
     pub core: ClientCore,
@@ -233,6 +244,15 @@ pub struct ClientHost<T, G, S, I> {
     pub last_paks: Option<PakFacts>,
     pub defer_host_actions: bool,
     pub pending_actions: Vec<HostAction>,
+    /// E2 subsystems owned by the host. Product guest
+    /// lifecycle for UI remains C-loaded until deletion
+    /// verdict; trap dispatch, console, and cinematics run
+    /// from these values now.
+    pub ui_guest: QvmUi,
+    pub ui_transcript: Vec<UiEvent>,
+    pub console: crate::console_ui::ConsoleUi,
+    pub cinematics: crate::cinematics::Cinematics,
+    pub script: script::SourceSet,
 }
 
 impl<T, G, S, I> ClientHost<T, G, S, I>
@@ -258,7 +278,46 @@ where
             last_paks: None,
             defer_host_actions: false,
             pending_actions: Vec::new(),
+            ui_guest: QvmUi::empty(),
+            ui_transcript: Vec::new(),
+            console: crate::console_ui::ConsoleUi::new(),
+            cinematics: crate::cinematics::Cinematics::new(),
+            script: script::SourceSet::new(),
         }
+    }
+
+    /// External UI trap dispatch: C-loaded guest calls in,
+    /// domain/PC/cinematic/CD-key traps answer here, service
+    /// traps settle through RetainedServices::ui_trap.
+    pub fn dispatch_ui_trap(
+        &mut self,
+        trap: &Trap,
+        guest: &mut dyn GuestAccess,
+        loader: &mut dyn UiFileLoader,
+        frame: FrameArgs,
+    ) -> Result<UiTrapOutcome, Fault> {
+        let mut effects = Vec::new();
+        let mut requests = Vec::new();
+        let mut cin_requests = Vec::new();
+        let mut cin_draws = Vec::new();
+        let result = {
+            let mut dispatch = UiDispatch {
+                core: &mut self.core,
+                services: &mut self.services,
+                effects: &mut effects,
+                requests: &mut requests,
+                transcript: &mut self.ui_transcript,
+                frame,
+                console: &mut self.console,
+                cinematics: &mut self.cinematics,
+                cin_requests: &mut cin_requests,
+                cin_draws: &mut cin_draws,
+                script: &mut self.script,
+                loader,
+            };
+            dispatch.dispatch(trap, guest)
+        };
+        result.map(|value| (value, effects, requests, cin_requests, cin_draws))
     }
 
     fn perform(&mut self, effects: Effects) -> HostStep {
@@ -308,6 +367,7 @@ where
                             redirect: RedirectTarget::None,
                             capture: false,
                             execute_now: *execute_now,
+                            insert: false,
                         })),
                         _ => actions.push(HostAction::Effect(effect.clone())),
                     }
@@ -361,6 +421,7 @@ where
                         redirect: RedirectTarget::None,
                         capture: false,
                         execute_now: *execute_now,
+                        insert: false,
                     }),
                     _ => {}
                 }
