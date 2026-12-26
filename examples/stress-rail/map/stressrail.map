@@ -1,0 +1,1043 @@
+// caulk .map export (idtech3 format)
+// caulk:document stressrail
+// caulk:pack openarena tourney
+{
+"classname" "worldspawn"
+// caulk:brush divider_0_lintel solid divider_0_lintel
+{
+( 504 0 0 ) ( 504 0 64 ) ( 504 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -96 0 ) ( 0 -96 64 ) ( 64 -96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 192 ) ( 64 0 192 ) ( 0 64 192 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 520 0 0 ) ( 520 0 64 ) ( 520 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 96 0 ) ( 0 96 64 ) ( -64 96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_0_north solid divider_0_north
+{
+( 504 0 0 ) ( 504 0 64 ) ( 504 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 96 0 ) ( 0 96 64 ) ( 64 96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 520 0 0 ) ( 520 0 64 ) ( 520 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_0_south solid divider_0_south
+{
+( 504 0 0 ) ( 504 0 64 ) ( 504 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 520 0 0 ) ( 520 0 64 ) ( 520 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -96 0 ) ( 0 -96 64 ) ( -64 -96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_1_lintel solid divider_1_lintel
+{
+( 1528 0 0 ) ( 1528 0 64 ) ( 1528 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -96 0 ) ( 0 -96 64 ) ( 64 -96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 192 ) ( 64 0 192 ) ( 0 64 192 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1544 0 0 ) ( 1544 0 64 ) ( 1544 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 96 0 ) ( 0 96 64 ) ( -64 96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_1_north solid divider_1_north
+{
+( 1528 0 0 ) ( 1528 0 64 ) ( 1528 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 96 0 ) ( 0 96 64 ) ( 64 96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1544 0 0 ) ( 1544 0 64 ) ( 1544 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_1_south solid divider_1_south
+{
+( 1528 0 0 ) ( 1528 0 64 ) ( 1528 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1544 0 0 ) ( 1544 0 64 ) ( 1544 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -96 0 ) ( 0 -96 64 ) ( -64 -96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_2_lintel solid divider_2_lintel
+{
+( 2552 0 0 ) ( 2552 0 64 ) ( 2552 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -96 0 ) ( 0 -96 64 ) ( 64 -96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 192 ) ( 64 0 192 ) ( 0 64 192 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2568 0 0 ) ( 2568 0 64 ) ( 2568 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 96 0 ) ( 0 96 64 ) ( -64 96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_2_north solid divider_2_north
+{
+( 2552 0 0 ) ( 2552 0 64 ) ( 2552 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 96 0 ) ( 0 96 64 ) ( 64 96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2568 0 0 ) ( 2568 0 64 ) ( 2568 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_2_south solid divider_2_south
+{
+( 2552 0 0 ) ( 2552 0 64 ) ( 2552 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2568 0 0 ) ( 2568 0 64 ) ( 2568 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -96 0 ) ( 0 -96 64 ) ( -64 -96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_3_lintel solid divider_3_lintel
+{
+( 3576 0 0 ) ( 3576 0 64 ) ( 3576 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -96 0 ) ( 0 -96 64 ) ( 64 -96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 192 ) ( 64 0 192 ) ( 0 64 192 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3592 0 0 ) ( 3592 0 64 ) ( 3592 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 96 0 ) ( 0 96 64 ) ( -64 96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_3_north solid divider_3_north
+{
+( 3576 0 0 ) ( 3576 0 64 ) ( 3576 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 96 0 ) ( 0 96 64 ) ( 64 96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3592 0 0 ) ( 3592 0 64 ) ( 3592 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush divider_3_south solid divider_3_south
+{
+( 3576 0 0 ) ( 3576 0 64 ) ( 3576 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3592 0 0 ) ( 3592 0 64 ) ( 3592 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -96 0 ) ( 0 -96 64 ) ( -64 -96 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush end_wall_east solid end_wall_east
+{
+( 4608 0 0 ) ( 4608 0 64 ) ( 4608 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 4624 0 0 ) ( 4624 0 64 ) ( 4624 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush end_wall_west solid end_wall_west
+{
+( -528 0 0 ) ( -528 0 64 ) ( -528 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( -512 0 0 ) ( -512 0 64 ) ( -512 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_ceiling solid grenades_ceiling
+{
+( 512 0 0 ) ( 512 0 64 ) ( 512 -64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 384 ) ( 64 0 384 ) ( 0 64 384 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nz
+( 1536 0 0 ) ( 1536 0 64 ) ( 1536 64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:py
+( 0 0 400 ) ( 64 0 400 ) ( 0 -64 400 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_cover_-256_-160 solid grenades_cover_-256_-160
+{
+( 704 0 0 ) ( 704 0 64 ) ( 704 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 832 0 0 ) ( 832 0 64 ) ( 832 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_cover_-256_160 solid grenades_cover_-256_160
+{
+( 704 0 0 ) ( 704 0 64 ) ( 704 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 832 0 0 ) ( 832 0 64 ) ( 832 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_cover_0_-160 solid grenades_cover_0_-160
+{
+( 960 0 0 ) ( 960 0 64 ) ( 960 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1088 0 0 ) ( 1088 0 64 ) ( 1088 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_cover_0_160 solid grenades_cover_0_160
+{
+( 960 0 0 ) ( 960 0 64 ) ( 960 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1088 0 0 ) ( 1088 0 64 ) ( 1088 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_cover_256_-160 solid grenades_cover_256_-160
+{
+( 1216 0 0 ) ( 1216 0 64 ) ( 1216 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1344 0 0 ) ( 1344 0 64 ) ( 1344 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_cover_256_160 solid grenades_cover_256_160
+{
+( 1216 0 0 ) ( 1216 0 64 ) ( 1216 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1344 0 0 ) ( 1344 0 64 ) ( 1344 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_floor solid grenades_floor
+{
+( 512 0 0 ) ( 512 0 64 ) ( 512 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1536 0 0 ) ( 1536 0 64 ) ( 1536 64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_pillar_-128_-256 solid grenades_pillar_-128_-256
+{
+( 864 0 0 ) ( 864 0 64 ) ( 864 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 928 0 0 ) ( 928 0 64 ) ( 928 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_pillar_-128_256 solid grenades_pillar_-128_256
+{
+( 864 0 0 ) ( 864 0 64 ) ( 864 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 928 0 0 ) ( 928 0 64 ) ( 928 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_pillar_-384_-256 solid grenades_pillar_-384_-256
+{
+( 608 0 0 ) ( 608 0 64 ) ( 608 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 672 0 0 ) ( 672 0 64 ) ( 672 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_pillar_-384_256 solid grenades_pillar_-384_256
+{
+( 608 0 0 ) ( 608 0 64 ) ( 608 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 672 0 0 ) ( 672 0 64 ) ( 672 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_pillar_128_-256 solid grenades_pillar_128_-256
+{
+( 1120 0 0 ) ( 1120 0 64 ) ( 1120 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 1184 0 0 ) ( 1184 0 64 ) ( 1184 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_pillar_128_256 solid grenades_pillar_128_256
+{
+( 1120 0 0 ) ( 1120 0 64 ) ( 1120 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 1184 0 0 ) ( 1184 0 64 ) ( 1184 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_pillar_384_-256 solid grenades_pillar_384_-256
+{
+( 1376 0 0 ) ( 1376 0 64 ) ( 1376 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 1440 0 0 ) ( 1440 0 64 ) ( 1440 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_pillar_384_256 solid grenades_pillar_384_256
+{
+( 1376 0 0 ) ( 1376 0 64 ) ( 1376 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 1440 0 0 ) ( 1440 0 64 ) ( 1440 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_wall_north solid grenades_wall_north
+{
+( 512 0 0 ) ( 512 0 64 ) ( 512 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 384 0 ) ( 0 384 64 ) ( 64 384 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1536 0 0 ) ( 1536 0 64 ) ( 1536 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush grenades_wall_south solid grenades_wall_south
+{
+( 512 0 0 ) ( 512 0 64 ) ( 512 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1536 0 0 ) ( 1536 0 64 ) ( 1536 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -384 0 ) ( 0 -384 64 ) ( -64 -384 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_ceiling solid movers_ceiling
+{
+( -512 0 0 ) ( -512 0 64 ) ( -512 -64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 384 ) ( 64 0 384 ) ( 0 64 384 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nz
+( 512 0 0 ) ( 512 0 64 ) ( 512 64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:py
+( 0 0 400 ) ( 64 0 400 ) ( 0 -64 400 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_cover_-256_-160 solid movers_cover_-256_-160
+{
+( -320 0 0 ) ( -320 0 64 ) ( -320 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( -192 0 0 ) ( -192 0 64 ) ( -192 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_cover_-256_160 solid movers_cover_-256_160
+{
+( -320 0 0 ) ( -320 0 64 ) ( -320 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( -192 0 0 ) ( -192 0 64 ) ( -192 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_cover_0_-160 solid movers_cover_0_-160
+{
+( -64 0 0 ) ( -64 0 64 ) ( -64 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 64 0 0 ) ( 64 0 64 ) ( 64 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_cover_0_160 solid movers_cover_0_160
+{
+( -64 0 0 ) ( -64 0 64 ) ( -64 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 64 0 0 ) ( 64 0 64 ) ( 64 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_cover_256_-160 solid movers_cover_256_-160
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 320 0 0 ) ( 320 0 64 ) ( 320 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_cover_256_160 solid movers_cover_256_160
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 320 0 0 ) ( 320 0 64 ) ( 320 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_floor solid movers_floor
+{
+( -512 0 0 ) ( -512 0 64 ) ( -512 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 512 0 0 ) ( 512 0 64 ) ( 512 64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_pillar_-128_-256 solid movers_pillar_-128_-256
+{
+( -160 0 0 ) ( -160 0 64 ) ( -160 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( -96 0 0 ) ( -96 0 64 ) ( -96 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_pillar_-128_256 solid movers_pillar_-128_256
+{
+( -160 0 0 ) ( -160 0 64 ) ( -160 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( -96 0 0 ) ( -96 0 64 ) ( -96 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_pillar_-384_-256 solid movers_pillar_-384_-256
+{
+( -416 0 0 ) ( -416 0 64 ) ( -416 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( -352 0 0 ) ( -352 0 64 ) ( -352 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_pillar_-384_256 solid movers_pillar_-384_256
+{
+( -416 0 0 ) ( -416 0 64 ) ( -416 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( -352 0 0 ) ( -352 0 64 ) ( -352 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_pillar_128_-256 solid movers_pillar_128_-256
+{
+( 96 0 0 ) ( 96 0 64 ) ( 96 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 160 0 0 ) ( 160 0 64 ) ( 160 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_pillar_128_256 solid movers_pillar_128_256
+{
+( 96 0 0 ) ( 96 0 64 ) ( 96 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 160 0 0 ) ( 160 0 64 ) ( 160 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_pillar_384_-256 solid movers_pillar_384_-256
+{
+( 352 0 0 ) ( 352 0 64 ) ( 352 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 416 0 0 ) ( 416 0 64 ) ( 416 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_pillar_384_256 solid movers_pillar_384_256
+{
+( 352 0 0 ) ( 352 0 64 ) ( 352 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 416 0 0 ) ( 416 0 64 ) ( 416 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_wall_north solid movers_wall_north
+{
+( -512 0 0 ) ( -512 0 64 ) ( -512 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 384 0 ) ( 0 384 64 ) ( 64 384 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 512 0 0 ) ( 512 0 64 ) ( 512 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush movers_wall_south solid movers_wall_south
+{
+( -512 0 0 ) ( -512 0 64 ) ( -512 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 512 0 0 ) ( 512 0 64 ) ( 512 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -384 0 ) ( 0 -384 64 ) ( -64 -384 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_ceiling solid rockets_ceiling
+{
+( 1536 0 0 ) ( 1536 0 64 ) ( 1536 -64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 384 ) ( 64 0 384 ) ( 0 64 384 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nz
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:py
+( 0 0 400 ) ( 64 0 400 ) ( 0 -64 400 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_cover_-256_-160 solid rockets_cover_-256_-160
+{
+( 1728 0 0 ) ( 1728 0 64 ) ( 1728 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1856 0 0 ) ( 1856 0 64 ) ( 1856 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_cover_-256_160 solid rockets_cover_-256_160
+{
+( 1728 0 0 ) ( 1728 0 64 ) ( 1728 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 1856 0 0 ) ( 1856 0 64 ) ( 1856 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_cover_0_-160 solid rockets_cover_0_-160
+{
+( 1984 0 0 ) ( 1984 0 64 ) ( 1984 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2112 0 0 ) ( 2112 0 64 ) ( 2112 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_cover_0_160 solid rockets_cover_0_160
+{
+( 1984 0 0 ) ( 1984 0 64 ) ( 1984 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2112 0 0 ) ( 2112 0 64 ) ( 2112 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_cover_256_-160 solid rockets_cover_256_-160
+{
+( 2240 0 0 ) ( 2240 0 64 ) ( 2240 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2368 0 0 ) ( 2368 0 64 ) ( 2368 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_cover_256_160 solid rockets_cover_256_160
+{
+( 2240 0 0 ) ( 2240 0 64 ) ( 2240 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2368 0 0 ) ( 2368 0 64 ) ( 2368 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_floor solid rockets_floor
+{
+( 1536 0 0 ) ( 1536 0 64 ) ( 1536 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_pillar_-128_-256 solid rockets_pillar_-128_-256
+{
+( 1888 0 0 ) ( 1888 0 64 ) ( 1888 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 1952 0 0 ) ( 1952 0 64 ) ( 1952 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_pillar_-128_256 solid rockets_pillar_-128_256
+{
+( 1888 0 0 ) ( 1888 0 64 ) ( 1888 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 1952 0 0 ) ( 1952 0 64 ) ( 1952 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_pillar_-384_-256 solid rockets_pillar_-384_-256
+{
+( 1632 0 0 ) ( 1632 0 64 ) ( 1632 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 1696 0 0 ) ( 1696 0 64 ) ( 1696 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_pillar_-384_256 solid rockets_pillar_-384_256
+{
+( 1632 0 0 ) ( 1632 0 64 ) ( 1632 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 1696 0 0 ) ( 1696 0 64 ) ( 1696 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_pillar_128_-256 solid rockets_pillar_128_-256
+{
+( 2144 0 0 ) ( 2144 0 64 ) ( 2144 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 2208 0 0 ) ( 2208 0 64 ) ( 2208 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_pillar_128_256 solid rockets_pillar_128_256
+{
+( 2144 0 0 ) ( 2144 0 64 ) ( 2144 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 2208 0 0 ) ( 2208 0 64 ) ( 2208 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_pillar_384_-256 solid rockets_pillar_384_-256
+{
+( 2400 0 0 ) ( 2400 0 64 ) ( 2400 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 2464 0 0 ) ( 2464 0 64 ) ( 2464 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_pillar_384_256 solid rockets_pillar_384_256
+{
+( 2400 0 0 ) ( 2400 0 64 ) ( 2400 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 2464 0 0 ) ( 2464 0 64 ) ( 2464 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_wall_north solid rockets_wall_north
+{
+( 1536 0 0 ) ( 1536 0 64 ) ( 1536 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 384 0 ) ( 0 384 64 ) ( 64 384 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush rockets_wall_south solid rockets_wall_south
+{
+( 1536 0 0 ) ( 1536 0 64 ) ( 1536 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -384 0 ) ( 0 -384 64 ) ( -64 -384 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_ceiling solid stress_ceiling
+{
+( 3584 0 0 ) ( 3584 0 64 ) ( 3584 -64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 384 ) ( 64 0 384 ) ( 0 64 384 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nz
+( 4608 0 0 ) ( 4608 0 64 ) ( 4608 64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:py
+( 0 0 400 ) ( 64 0 400 ) ( 0 -64 400 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_cover_-256_-160 solid stress_cover_-256_-160
+{
+( 3776 0 0 ) ( 3776 0 64 ) ( 3776 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3904 0 0 ) ( 3904 0 64 ) ( 3904 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_cover_-256_160 solid stress_cover_-256_160
+{
+( 3776 0 0 ) ( 3776 0 64 ) ( 3776 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3904 0 0 ) ( 3904 0 64 ) ( 3904 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_cover_0_-160 solid stress_cover_0_-160
+{
+( 4032 0 0 ) ( 4032 0 64 ) ( 4032 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 4160 0 0 ) ( 4160 0 64 ) ( 4160 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_cover_0_160 solid stress_cover_0_160
+{
+( 4032 0 0 ) ( 4032 0 64 ) ( 4032 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 4160 0 0 ) ( 4160 0 64 ) ( 4160 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_cover_256_-160 solid stress_cover_256_-160
+{
+( 4288 0 0 ) ( 4288 0 64 ) ( 4288 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 4416 0 0 ) ( 4416 0 64 ) ( 4416 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_cover_256_160 solid stress_cover_256_160
+{
+( 4288 0 0 ) ( 4288 0 64 ) ( 4288 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 4416 0 0 ) ( 4416 0 64 ) ( 4416 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_floor solid stress_floor
+{
+( 3584 0 0 ) ( 3584 0 64 ) ( 3584 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 4608 0 0 ) ( 4608 0 64 ) ( 4608 64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_pillar_-128_-256 solid stress_pillar_-128_-256
+{
+( 3936 0 0 ) ( 3936 0 64 ) ( 3936 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 4000 0 0 ) ( 4000 0 64 ) ( 4000 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_pillar_-128_256 solid stress_pillar_-128_256
+{
+( 3936 0 0 ) ( 3936 0 64 ) ( 3936 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 4000 0 0 ) ( 4000 0 64 ) ( 4000 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_pillar_-384_-256 solid stress_pillar_-384_-256
+{
+( 3680 0 0 ) ( 3680 0 64 ) ( 3680 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 3744 0 0 ) ( 3744 0 64 ) ( 3744 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_pillar_-384_256 solid stress_pillar_-384_256
+{
+( 3680 0 0 ) ( 3680 0 64 ) ( 3680 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 3744 0 0 ) ( 3744 0 64 ) ( 3744 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_pillar_128_-256 solid stress_pillar_128_-256
+{
+( 4192 0 0 ) ( 4192 0 64 ) ( 4192 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 4256 0 0 ) ( 4256 0 64 ) ( 4256 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_pillar_128_256 solid stress_pillar_128_256
+{
+( 4192 0 0 ) ( 4192 0 64 ) ( 4192 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 4256 0 0 ) ( 4256 0 64 ) ( 4256 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_pillar_384_-256 solid stress_pillar_384_-256
+{
+( 4448 0 0 ) ( 4448 0 64 ) ( 4448 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 4512 0 0 ) ( 4512 0 64 ) ( 4512 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_pillar_384_256 solid stress_pillar_384_256
+{
+( 4448 0 0 ) ( 4448 0 64 ) ( 4448 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 4512 0 0 ) ( 4512 0 64 ) ( 4512 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_wall_north solid stress_wall_north
+{
+( 3584 0 0 ) ( 3584 0 64 ) ( 3584 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 384 0 ) ( 0 384 64 ) ( 64 384 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 4608 0 0 ) ( 4608 0 64 ) ( 4608 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush stress_wall_south solid stress_wall_south
+{
+( 3584 0 0 ) ( 3584 0 64 ) ( 3584 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 4608 0 0 ) ( 4608 0 64 ) ( 4608 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -384 0 ) ( 0 -384 64 ) ( -64 -384 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_ceiling solid turrets_ceiling
+{
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 -64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 384 ) ( 64 0 384 ) ( 0 64 384 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:nz
+( 3584 0 0 ) ( 3584 0 64 ) ( 3584 64 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:py
+( 0 0 400 ) ( 64 0 400 ) ( 0 -64 400 ) base_wall/concrete_dark 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_cover_-256_-160 solid turrets_cover_-256_-160
+{
+( 2752 0 0 ) ( 2752 0 64 ) ( 2752 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2880 0 0 ) ( 2880 0 64 ) ( 2880 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_cover_-256_160 solid turrets_cover_-256_160
+{
+( 2752 0 0 ) ( 2752 0 64 ) ( 2752 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 2880 0 0 ) ( 2880 0 64 ) ( 2880 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_cover_0_-160 solid turrets_cover_0_-160
+{
+( 3008 0 0 ) ( 3008 0 64 ) ( 3008 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3136 0 0 ) ( 3136 0 64 ) ( 3136 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_cover_0_160 solid turrets_cover_0_160
+{
+( 3008 0 0 ) ( 3008 0 64 ) ( 3008 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3136 0 0 ) ( 3136 0 64 ) ( 3136 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_cover_256_-160 solid turrets_cover_256_-160
+{
+( 3264 0 0 ) ( 3264 0 64 ) ( 3264 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -176 0 ) ( 0 -176 64 ) ( 64 -176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3392 0 0 ) ( 3392 0 64 ) ( 3392 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -144 0 ) ( 0 -144 64 ) ( -64 -144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_cover_256_160 solid turrets_cover_256_160
+{
+( 3264 0 0 ) ( 3264 0 64 ) ( 3264 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 144 0 ) ( 0 144 64 ) ( 64 144 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3392 0 0 ) ( 3392 0 64 ) ( 3392 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 176 0 ) ( 0 176 64 ) ( -64 176 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 64 ) ( 64 0 64 ) ( 0 -64 64 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_floor solid turrets_floor
+{
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3584 0 0 ) ( 3584 0 64 ) ( 3584 64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) base_floor/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_pillar_-128_-256 solid turrets_pillar_-128_-256
+{
+( 2912 0 0 ) ( 2912 0 64 ) ( 2912 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 2976 0 0 ) ( 2976 0 64 ) ( 2976 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_pillar_-128_256 solid turrets_pillar_-128_256
+{
+( 2912 0 0 ) ( 2912 0 64 ) ( 2912 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 2976 0 0 ) ( 2976 0 64 ) ( 2976 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_pillar_-384_-256 solid turrets_pillar_-384_-256
+{
+( 2656 0 0 ) ( 2656 0 64 ) ( 2656 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 2720 0 0 ) ( 2720 0 64 ) ( 2720 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_pillar_-384_256 solid turrets_pillar_-384_256
+{
+( 2656 0 0 ) ( 2656 0 64 ) ( 2656 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 2720 0 0 ) ( 2720 0 64 ) ( 2720 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_pillar_128_-256 solid turrets_pillar_128_-256
+{
+( 3168 0 0 ) ( 3168 0 64 ) ( 3168 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 3232 0 0 ) ( 3232 0 64 ) ( 3232 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_pillar_128_256 solid turrets_pillar_128_256
+{
+( 3168 0 0 ) ( 3168 0 64 ) ( 3168 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 3232 0 0 ) ( 3232 0 64 ) ( 3232 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_pillar_384_-256 solid turrets_pillar_384_-256
+{
+( 3424 0 0 ) ( 3424 0 64 ) ( 3424 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 -288 0 ) ( 0 -288 64 ) ( 64 -288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 3488 0 0 ) ( 3488 0 64 ) ( 3488 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 -224 0 ) ( 0 -224 64 ) ( -64 -224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_pillar_384_256 solid turrets_pillar_384_256
+{
+( 3424 0 0 ) ( 3424 0 64 ) ( 3424 -64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nx
+( 0 224 0 ) ( 0 224 64 ) ( 64 224 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:nz
+( 3488 0 0 ) ( 3488 0 64 ) ( 3488 64 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:px
+( 0 288 0 ) ( 0 288 64 ) ( -64 288 0 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) base_trim/xred1_2 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_wall_north solid turrets_wall_north
+{
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 384 0 ) ( 0 384 64 ) ( 64 384 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3584 0 0 ) ( 3584 0 64 ) ( 3584 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush turrets_wall_south solid turrets_wall_south
+{
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 -64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:nz
+( 3584 0 0 ) ( 3584 0 64 ) ( 3584 64 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:px
+( 0 -384 0 ) ( 0 -384 64 ) ( -64 -384 0 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:py
+( 0 0 384 ) ( 64 0 384 ) ( 0 -64 384 ) base_wall/concrete 0 0 0 1 1 0 0 0 // face:pz
+}
+}
+// caulk:entity light_grenades_-256
+{
+"classname" "light"
+"origin" "768 0 320"
+"light" "400"
+}
+// caulk:entity light_grenades_256
+{
+"classname" "light"
+"origin" "1280 0 320"
+"light" "400"
+}
+// caulk:entity light_movers_-256
+{
+"classname" "light"
+"origin" "-256 0 320"
+"light" "400"
+}
+// caulk:entity light_movers_256
+{
+"classname" "light"
+"origin" "256 0 320"
+"light" "400"
+}
+// caulk:entity light_rockets_-256
+{
+"classname" "light"
+"origin" "1792 0 320"
+"light" "400"
+}
+// caulk:entity light_rockets_256
+{
+"classname" "light"
+"origin" "2304 0 320"
+"light" "400"
+}
+// caulk:entity light_stress_-256
+{
+"classname" "light"
+"origin" "3840 0 320"
+"light" "400"
+}
+// caulk:entity light_stress_256
+{
+"classname" "light"
+"origin" "4352 0 320"
+"light" "400"
+}
+// caulk:entity light_turrets_-256
+{
+"classname" "light"
+"origin" "2816 0 320"
+"light" "400"
+}
+// caulk:entity light_turrets_256
+{
+"classname" "light"
+"origin" "3328 0 320"
+"light" "400"
+}
+// caulk:entity spawn
+{
+"classname" "info_player_deathmatch"
+"origin" "-384 0 24"
+"angle" "0"
+}
+// caulk:entity zone_0
+{
+"classname" "info_stress_zone"
+"origin" "0 0 64"
+"zone" "0"
+"zone_name" "movers"
+}
+// caulk:entity zone_1
+{
+"classname" "info_stress_zone"
+"origin" "1024 0 64"
+"zone" "1"
+"zone_name" "grenades"
+}
+// caulk:entity zone_2
+{
+"classname" "info_stress_zone"
+"origin" "2048 0 64"
+"zone" "2"
+"zone_name" "rockets"
+}
+// caulk:entity zone_3
+{
+"classname" "info_stress_zone"
+"origin" "3072 0 64"
+"zone" "3"
+"zone_name" "turrets"
+}
+// caulk:entity zone_4
+{
+"classname" "info_stress_zone"
+"origin" "4096 0 64"
+"zone" "4"
+"zone_name" "stress"
+}
