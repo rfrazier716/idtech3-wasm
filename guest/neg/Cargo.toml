@@ -1,0 +1,23 @@
+[package]
+name = "qvm-neg"
+version = "0.0.0"
+description = "Negative-test guest: unsupported shapes must fail loudly"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+debug-assertions = false
+overflow-checks = false
+lto = true
+codegen-units = 1
+strip = true
+
+[features]
+f64case = []
+grow = []
+[workspace]

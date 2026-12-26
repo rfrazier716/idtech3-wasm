@@ -2,8 +2,13 @@
 # the profile build feeds this compiler's LLVM IR to emsdk's clang. The
 # LLVM of rustc must not be newer than that of emsdk. Change both
 # pins together and re-run the checks in docs/fix-plan.md 2.2.
-# rust/rust-toolchain.toml is a symlink to this file; the tests there use
-# wasm32-unknown-unknown, the eventual product target.
+# rust/rust-toolchain.toml and guest/rust-toolchain.toml are symlinks to
+# this file; the tests there use wasm32-unknown-unknown, the eventual
+# product target, and guest crates compile to it as an intermediate.
+# Without the guest symlink, cargo in guest/ resolves the runner's
+# default toolchain in CI, which has no wasm32-unknown-unknown target,
+# and the guardrails no_std build of guest crates fails there while
+# passing on a machine whose default is the pin.
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"

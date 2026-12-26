@@ -127,6 +127,71 @@ deps = ["runtime", "server", "collision", "vfs", "bots"]
 std = true
 unsafe = true
 
+# Generated Rust guest trap bindings (M1, Rust QVM game libraries):
+# not a Cargo package yet, the M2 guest crate consumes these files.
+# unsafe because the extern declarations are the QVM trap boundary
+# itself, the guest-side mirror of the binder crossings.
+[crate.qvm-guest-bindings]
+path = "harness/checks/qvm-traps/generated"
+deps = []
+unsafe = true
+
+# Rust QVM guests (guest/README.md): game modules, not engine crates.
+# They compile for wasm32-unknown-unknown as an invisible intermediate,
+# need unsafe and exactly one interior-mutable state cell because
+# vmMain is re-entrant and has no caller to own state, and the engine
+# must never depend on them (no engine crate lists them). The runner
+# is a host check tool over rust/qvm, never shipped.
+[crate.guest-runtime]
+path = "guest/qvm-runtime"
+deps = []
+unsafe = true
+
+[crate.guest-probe]
+path = "guest/probe"
+deps = ["guest-runtime"]
+unsafe = true
+
+[crate.guest-movement]
+path = "guest/qvm-movement"
+deps = []
+unsafe = true
+
+[crate.guest-pushcube-game]
+path = "guest/pushcube-game"
+deps = ["guest-runtime", "guest-movement"]
+unsafe = true
+
+[crate.guest-movement-cgame-fixture]
+path = "guest/movement-cgame-fixture"
+deps = ["guest-runtime", "guest-movement"]
+unsafe = true
+
+[crate.guest-pushcube-cgame]
+path = "guest/pushcube-cgame"
+deps = ["guest-runtime"]
+unsafe = true
+
+[crate.guest-pushcube-ui]
+path = "guest/pushcube-ui"
+deps = ["guest-runtime"]
+unsafe = true
+
+[crate.guest-neg]
+path = "guest/neg"
+deps = []
+unsafe = true
+
+[crate.guest-bigstate]
+path = "guest/bigstate"
+deps = ["guest-runtime"]
+unsafe = true
+
+[crate.guest-runner]
+path = "guest/check/runner"
+deps = ["abi", "qvm"]
+std = true
+
 # Crates that must not appear in any Cargo.lock, not even through another
 # crate or with a row in DEPENDENCIES.md, which has the reasons. `*` matches
 # anything; `_` and `-` are the same.
