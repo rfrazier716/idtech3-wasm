@@ -34,7 +34,7 @@ pointers = [
     { name = "error", owner = "C caller's frame", lifetime = "call" },
     { name = "returned program", owner = "Rust; C keeps it opaque in vm_t.program", lifetime = "idt3_rs_vm_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "idt3_rs_vm_free"
@@ -42,7 +42,7 @@ kind = "contract"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/vm_rust.c (VM_FreeProgram, from VM_Free)"]
 pointers = [{ name = "program", owner = "Rust", lifetime = "ends with this call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "idt3_rs_vm_enter"
@@ -54,7 +54,7 @@ pointers = [
     { name = "data", owner = "C, guest memory on the hunk (vm_t.dataBase)", lifetime = "call" },
     { name = "args", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "idt3_rs_vm_run"
@@ -68,232 +68,10 @@ pointers = [
     { name = "answer", owner = "C caller's frame, may be null", lifetime = "call" },
     { name = "exit", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 # The message codec. C owns every msg_t until the hosts are Rust; the server
 # host (7.1) goes first, the client host and channel last.
-
-[[seam]]
-symbol = "idt3_rs_msg_write_bits"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteBits, WriteByte, WriteShort, WriteLong)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_read_bits"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadBits, ReadByte, ReadShort, ReadLong)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_write_data"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteData)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-    { name = "data", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_read_data"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadData)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-    { name = "data", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_write_text"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteString, WriteBigString)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-    { name = "text", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_read_text"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadString, ReadBigString, ReadStringLine)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-    { name = "text", owner = "C, the function's static buffer", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_text_key"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_HashKey)"]
-pointers = [
-    { name = "text", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_write_command"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteDeltaUsercmdKey)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-    { name = "from", owner = "C caller", lifetime = "call" },
-    { name = "to", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_read_command"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadDeltaUsercmdKey)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-    { name = "from", owner = "C caller", lifetime = "call" },
-    { name = "to", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-unlinked_until = "2027-06-30"  # MSG_ReadDeltaUsercmdKey lost its last product caller when the C server retired (M3.13); the Rust host reads usercmds itself. Retire or re-link by then.
-
-[[seam]]
-symbol = "idt3_rs_msg_write_entity"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteDeltaEntity)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-    { name = "from", owner = "C caller", lifetime = "call" },
-    { name = "to", owner = "C caller, may be null", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_read_entity"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadDeltaEntity)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-    { name = "from", owner = "C caller", lifetime = "call" },
-    { name = "to", owner = "C caller", lifetime = "call" },
-    { name = "update", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_write_player"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_WriteDeltaPlayerstate)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-    { name = "from", owner = "C caller, may be null", lifetime = "call" },
-    { name = "to", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-unlinked_until = "2027-06-30"  # MSG_WriteDeltaPlayerstate lost its last product caller when the snapshot message (SV_WriteSnapshotToClient) moved to rust/server (server::write_snapshot); linker GCs it. Retire or re-link by then.
-
-[[seam]]
-symbol = "idt3_rs_msg_read_player"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (MSG_ReadDeltaPlayerstate)"]
-pointers = [
-    { name = "msg", owner = "C caller; msg_t and its buffer", lifetime = "call" },
-    { name = "from", owner = "C caller, may be null", lifetime = "call" },
-    { name = "to", owner = "C caller", lifetime = "call" },
-    { name = "update", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_msg_field"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (PrintFields, for cl_shownet)"]
-pointers = [
-    { name = "info", owner = "C caller's frame", lifetime = "call" },
-    { name = "info.name", owner = "Rust, constant text", lifetime = "the program" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_packet_recode"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/msg_rust.c (Huff_Compress, Huff_Decompress)"]
-pointers = [
-    { name = "data", owner = "C caller, the packet buffer", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-# The packet channel. C keeps netchan_t, the sockets and the log; Rust
-# decides what each packet holds and what an arriving one means. The callers
-# are in engine/code/qcommon/net_chan.c.
-
-[[seam]]
-symbol = "idt3_rs_chan_send"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/net_chan.c (Netchan_Transmit)"]
-pointers = [
-    { name = "link", owner = "C caller's frame", lifetime = "call" },
-    { name = "sending", owner = "C caller's frame, copied from the channel", lifetime = "call" },
-    { name = "message", owner = "C caller", lifetime = "call" },
-    { name = "held", owner = "C, the channel's unsent buffer", lifetime = "call" },
-    { name = "out", owner = "C caller's frame, the packet buffer", lifetime = "call" },
-    { name = "sent", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_chan_next_fragment"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/net_chan.c (Netchan_TransmitNextFragment)"]
-pointers = [
-    { name = "link", owner = "C caller's frame", lifetime = "call" },
-    { name = "sending", owner = "C caller's frame, copied from the channel", lifetime = "call" },
-    { name = "held", owner = "C, the channel's unsent buffer", lifetime = "call" },
-    { name = "out", owner = "C caller's frame, the packet buffer", lifetime = "call" },
-    { name = "sent", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_chan_arrive"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/net_chan.c (Netchan_Process)"]
-pointers = [
-    { name = "link", owner = "C caller's frame", lifetime = "call" },
-    { name = "receiving", owner = "C caller's frame, copied from the channel", lifetime = "call" },
-    { name = "packet", owner = "C caller, the msg_t buffer", lifetime = "call" },
-    { name = "pieces", owner = "C, the channel's fragment buffer", lifetime = "call" },
-    { name = "arrival", owner = "C caller's frame", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-# Game files. C opens files and keeps the handle table until the hosts are
-# Rust. The callers are in engine/code/qcommon/files_rust.c, which files.c
-# includes.
 
 [[seam]]
 symbol = "idt3_rs_fs_new"
@@ -303,7 +81,7 @@ callers = ["engine/code/qcommon/files.c (FS_Rust)"]
 pointers = [
     { name = "returned fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_clear"
@@ -313,7 +91,7 @@ callers = ["engine/code/qcommon/files.c (FS_AddGameDirectory, FS_Unmount)"]
 pointers = [
     { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_pack_locate"
@@ -324,7 +102,7 @@ pointers = [
     { name = "tail", owner = "C caller", lifetime = "call" },
     { name = "directory", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_pack_load"
@@ -337,7 +115,7 @@ pointers = [
     { name = "records", owner = "C caller", lifetime = "call" },
     { name = "returned pack", owner = "Rust; C passes it on", lifetime = "idt3_rs_fs_mount_pack or idt3_rs_fs_expects_pack" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_expects_pack"
@@ -348,7 +126,7 @@ pointers = [
     { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
     { name = "pack", owner = "Rust", lifetime = "ends with this call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_mount_pack"
@@ -361,7 +139,7 @@ pointers = [
     { name = "file", owner = "C caller", lifetime = "call" },
     { name = "pack", owner = "Rust", lifetime = "ends with this call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_mount_directory"
@@ -372,7 +150,7 @@ pointers = [
     { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
     { name = "name", owner = "C caller, may be null", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_mount_at"
@@ -383,7 +161,7 @@ pointers = [
     { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
     { name = "info", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_find"
@@ -395,7 +173,7 @@ pointers = [
     { name = "name", owner = "C caller", lifetime = "call" },
     { name = "found", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_find_in"
@@ -407,7 +185,7 @@ pointers = [
     { name = "name", owner = "C caller", lifetime = "call" },
     { name = "found", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_next_module"
@@ -420,7 +198,7 @@ pointers = [
     { name = "failed", owner = "C caller, may be null", lifetime = "call" },
     { name = "found", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_pure_checksum_of"
@@ -432,7 +210,7 @@ pointers = [
     { name = "name", owner = "C caller", lifetime = "call" },
     { name = "checksum", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_open"
@@ -445,7 +223,7 @@ pointers = [
     { name = "found", owner = "C caller", lifetime = "call" },
     { name = "returned file", owner = "Rust; C keeps it opaque in its handle table", lifetime = "idt3_rs_file_close" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_file_read"
@@ -457,7 +235,7 @@ pointers = [
     { name = "out", owner = "C caller", lifetime = "call" },
     { name = "needs", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_file_supply"
@@ -468,7 +246,7 @@ pointers = [
     { name = "file", owner = "Rust; C keeps it opaque in its handle table", lifetime = "idt3_rs_file_close" },
     { name = "data", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_file_seek"
@@ -478,7 +256,7 @@ callers = ["engine/code/qcommon/files.c (FS_SeekPacked)"]
 pointers = [
     { name = "file", owner = "Rust; C keeps it opaque in its handle table", lifetime = "idt3_rs_file_close" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_file_position"
@@ -488,7 +266,7 @@ callers = ["engine/code/qcommon/files.c (FS_SeekPacked, FS_FTell)"]
 pointers = [
     { name = "file", owner = "Rust; C keeps it opaque in its handle table", lifetime = "idt3_rs_file_close" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_file_close"
@@ -498,7 +276,7 @@ callers = ["engine/code/qcommon/files.c (FS_FCloseFile)"]
 pointers = [
     { name = "file", owner = "Rust", lifetime = "ends with this call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_list_new"
@@ -510,7 +288,7 @@ pointers = [
     { name = "text", owner = "C caller", lifetime = "call" },
     { name = "returned list", owner = "Rust; C keeps it opaque", lifetime = "idt3_rs_list_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_list"
@@ -522,7 +300,7 @@ pointers = [
     { name = "list", owner = "Rust; C keeps it opaque", lifetime = "idt3_rs_list_free" },
     { name = "mount", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_list_add"
@@ -533,7 +311,7 @@ pointers = [
     { name = "list", owner = "Rust; C keeps it opaque", lifetime = "idt3_rs_list_free" },
     { name = "name", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_list_count"
@@ -543,7 +321,7 @@ callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
 pointers = [
     { name = "list", owner = "Rust; C keeps it opaque", lifetime = "idt3_rs_list_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_list_name"
@@ -554,7 +332,7 @@ pointers = [
     { name = "list", owner = "Rust; C keeps it opaque", lifetime = "idt3_rs_list_free" },
     { name = "out", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_list_free"
@@ -564,7 +342,7 @@ callers = ["engine/code/qcommon/files.c (FS_ListFilteredFiles)"]
 pointers = [
     { name = "list", owner = "Rust", lifetime = "ends with this call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_describe"
@@ -576,7 +354,7 @@ pointers = [
     { name = "baseGame", owner = "C caller", lifetime = "call" },
     { name = "out", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_forget_references"
@@ -586,7 +364,7 @@ callers = ["engine/code/qcommon/files.c (FS_ClearPakReferences)"]
 pointers = [
     { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_set_allowed"
@@ -597,7 +375,7 @@ pointers = [
     { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
     { name = "checksums", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_follow_server_order"
@@ -607,7 +385,7 @@ callers = ["engine/code/qcommon/files.c (FS_ReorderPurePaks)"]
 pointers = [
     { name = "fs", owner = "Rust; C keeps it opaque in files_rust.c", lifetime = "the program, created once" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_set_server_packs"
@@ -619,7 +397,7 @@ pointers = [
     { name = "checksums", owner = "C caller", lifetime = "call" },
     { name = "names", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_fs_server_pack"
@@ -631,7 +409,7 @@ pointers = [
     { name = "name", owner = "C caller", lifetime = "call" },
     { name = "checksum", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # BSP collision and visibility. C owns the opaque World pointer until server,
 # client, and renderer callers move to Rust.
@@ -644,7 +422,7 @@ callers = ["engine/code/qcommon/cm_rust.c (EnsureWorld)"]
 pointers = [
     { name = "returned world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_load"
@@ -657,7 +435,7 @@ pointers = [
     { name = "error", owner = "C caller", lifetime = "call" },
     { name = "oddities", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_clear"
@@ -667,7 +445,7 @@ callers = ["engine/code/qcommon/cm_rust.c (CM_LoadMap, CM_ClearMap)"]
 pointers = [
     { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_counts"
@@ -680,7 +458,7 @@ pointers = [
     { name = "submodels", owner = "C caller, may be null", lifetime = "call" },
     { name = "areas", owner = "C caller, may be null", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_inline_model"
@@ -691,7 +469,7 @@ pointers = [
     { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
     { name = "error", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_temp_box"
@@ -703,21 +481,7 @@ pointers = [
     { name = "mins", owner = "C caller", lifetime = "call" },
     { name = "maxs", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_cm_model_bounds"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/cm_rust.c (CM_ModelBounds)"]
-pointers = [
-    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
-    { name = "mins", owner = "C caller", lifetime = "call" },
-    { name = "maxs", owner = "C caller", lifetime = "call" },
-    { name = "error", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-unlinked_until = "2027-06-30"  # CM_ModelBounds lost its last product caller when the C server retired (M3.13). Retire or re-link by then.
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_entity_string"
@@ -728,7 +492,7 @@ pointers = [
     { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
     { name = "returned text", owner = "Rust, owned by World", lifetime = "until next idt3_rs_cm_load or idt3_rs_cm_clear" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_cluster_pvs"
@@ -739,7 +503,7 @@ pointers = [
     { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
     { name = "returned row", owner = "Rust, owned by World", lifetime = "until next idt3_rs_cm_load or idt3_rs_cm_clear" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_sees"
@@ -751,47 +515,7 @@ pointers = [
     { name = "eye", owner = "C caller", lifetime = "call" },
     { name = "target", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_cm_leaf_info"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/cm_rust.c (CM_LeafCluster, CM_LeafArea)"]
-pointers = [
-    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
-    { name = "error", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-unlinked_until = "2027-06-30"  # CM_LeafCluster/CM_LeafArea lost its last product caller when the game's line of sight (SV_inPVS) moved to rust/server (server::glance); linker GCs it. Retire or re-link by then.
-
-[[seam]]
-symbol = "idt3_rs_cm_point_leaf"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/cm_rust.c (CM_PointLeafnum)"]
-pointers = [
-    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
-    { name = "point", owner = "C caller", lifetime = "call" },
-    { name = "effort", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-unlinked_until = "2027-06-30"  # CM_PointLeafnum lost its last product caller when the game's line of sight (SV_inPVS) moved to rust/server (server::glance); linker GCs it. Retire or re-link by then.
-
-[[seam]]
-symbol = "idt3_rs_cm_box_leafnums"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/cm_rust.c (CM_BoxLeafnums)"]
-pointers = [
-    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
-    { name = "mins", owner = "C caller", lifetime = "call" },
-    { name = "maxs", owner = "C caller", lifetime = "call" },
-    { name = "list", owner = "C caller", lifetime = "call" },
-    { name = "last_leaf", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-unlinked_until = "2027-06-30"  # C caller dead after entity linking moved to rust/server (server::home); linker GCs it. Retire or re-link by then.
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_point_contents"
@@ -806,7 +530,7 @@ pointers = [
     { name = "effort", owner = "C caller", lifetime = "call" },
     { name = "error", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_trace"
@@ -826,44 +550,7 @@ pointers = [
     { name = "effort", owner = "C caller", lifetime = "call" },
     { name = "error", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
-
-[[seam]]
-symbol = "idt3_rs_cm_adjust_area_portal"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/cm_rust.c (CM_AdjustAreaPortalState)"]
-pointers = [
-    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
-    { name = "error", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-unlinked_until = "2027-06-30"  # CM_AdjustAreaPortalState lost its last product caller when the C server retired (M3.13). Retire or re-link by then.
-
-[[seam]]
-symbol = "idt3_rs_cm_areas_connected"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/cm_rust.c (CM_AreasConnected)"]
-pointers = [
-    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
-    { name = "error", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-unlinked_until = "2027-06-30"  # CM_AreasConnected lost its last product caller when the C server retired (M3.13). Retire or re-link by then.
-
-[[seam]]
-symbol = "idt3_rs_cm_write_area_bits"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/cm_rust.c (CM_WriteAreaBits)"]
-pointers = [
-    { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
-    { name = "buffer", owner = "C caller", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-# CM_WriteAreaBits lost its only product caller to rust/server (snapshot selection); the linker drops it.
-unlinked_until = "2027-03-01"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_debug_surface_build"
@@ -874,7 +561,7 @@ pointers = [
     { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
     { name = "chopped_warnings", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_cm_debug_surface_poly"
@@ -885,7 +572,7 @@ pointers = [
     { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "the program, created once" },
     { name = "poly", owner = "C caller; poly.points borrows World::debug_surface", lifetime = "until next idt3_rs_cm_debug_surface_build, idt3_rs_cm_load, or idt3_rs_cm_clear" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # Sound mixer and WAV decoder. C owns the opaque AudioEngine handle in
 # snd_rust.c until the client host and cvars move to Rust (7.2, 8.1).
@@ -899,7 +586,7 @@ pointers = [
     { name = "spec", owner = "C caller", lifetime = "call" },
     { name = "returned engine", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_free"
@@ -909,7 +596,7 @@ callers = ["engine/code/client/snd_rust.c (S_Init, S_Shutdown)"]
 pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "ends with this call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_enable_session"
@@ -919,7 +606,7 @@ callers = ["engine/code/client/snd_rust.c (S_BeginRegistration)"]
 pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_suspend"
@@ -929,7 +616,7 @@ callers = ["engine/code/client/snd_rust.c (S_DisableSounds)"]
 pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_flush"
@@ -939,7 +626,7 @@ callers = ["engine/code/client/snd_rust.c (S_ClearSoundBuffer)"]
 pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_reserve"
@@ -952,7 +639,7 @@ pointers = [
     { name = "out_handle", owner = "C caller", lifetime = "call" },
     { name = "needs_load", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_probe_count"
@@ -962,7 +649,7 @@ callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot, OpenBackgroundStre
 pointers = [
     { name = "name", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_probe_entry"
@@ -975,7 +662,7 @@ pointers = [
     { name = "fallback_out", owner = "C caller", lifetime = "call" },
     { name = "path_buf", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_parse_wav_header"
@@ -986,7 +673,7 @@ pointers = [
     { name = "data", owner = "C caller", lifetime = "call" },
     { name = "info_out", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_install_wav"
@@ -998,7 +685,7 @@ pointers = [
     { name = "data", owner = "C caller (FS_ReadFile buffer)", lifetime = "call" },
     { name = "info_out", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_install_pcm"
@@ -1009,7 +696,7 @@ pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
     { name = "data", owner = "C caller (Ogg/Opus decode buffer)", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_mark_missing"
@@ -1019,7 +706,7 @@ callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot)"]
 pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_play_spatial"
@@ -1031,7 +718,7 @@ pointers = [
     { name = "origin_opt", owner = "C caller, may be null", lifetime = "call" },
     { name = "out_slot", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_attach_loop"
@@ -1043,7 +730,7 @@ pointers = [
     { name = "origin", owner = "C caller", lifetime = "call" },
     { name = "velocity", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_halt_loop"
@@ -1053,7 +740,7 @@ callers = ["engine/code/client/snd_rust.c (S_StopLoopingSound)"]
 pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_prune_loops"
@@ -1063,7 +750,7 @@ callers = ["engine/code/client/snd_rust.c (S_ClearLoopingSounds)"]
 pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_move_entity"
@@ -1074,7 +761,7 @@ pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
     { name = "origin", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_update_listener"
@@ -1086,7 +773,7 @@ pointers = [
     { name = "origin", owner = "C caller", lifetime = "call" },
     { name = "axes9", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_push_raw"
@@ -1098,7 +785,7 @@ pointers = [
     { name = "data", owner = "C caller", lifetime = "call" },
     { name = "settings", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.3 VoIP and Mumble"
 
 [[seam]]
 symbol = "idt3_rs_snd_reset_raw"
@@ -1108,7 +795,7 @@ callers = ["engine/code/client/snd_rust.c (S_StopBackgroundTrack)"]
 pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.3 VoIP and Mumble"
 
 [[seam]]
 symbol = "idt3_rs_snd_raw_end"
@@ -1118,7 +805,7 @@ callers = ["engine/code/client/snd_rust.c (S_UpdateBackgroundTrack)"]
 pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.3 VoIP and Mumble"
 
 [[seam]]
 symbol = "idt3_rs_snd_music_pull_frames"
@@ -1128,7 +815,7 @@ callers = ["engine/code/client/snd_rust.c (S_UpdateBackgroundTrack)"]
 pointers = [
     { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_step_dma"
@@ -1141,7 +828,7 @@ pointers = [
     { name = "ring_buf", owner = "C (dma.buffer, locked via SNDDMA_BeginPainting)", lifetime = "call" },
     { name = "report_out", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_avi_pcm"
@@ -1165,7 +852,7 @@ pointers = [
     { name = "count_out", owner = "C caller", lifetime = "call" },
     { name = "returned array", owner = "Rust (AudioEngine::tap_buf)", lifetime = "until next idt3_rs_snd_step_dma or idt3_rs_snd_free" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_snd_info"
@@ -1263,7 +950,7 @@ pointers = [
     { name = "lines", owner = "C (com_lines)", lifetime = "call" },
     { name = "token_line", owner = "C (com_tokenline)", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # The platform's math (musl in the product), which rust/render asks for through
 # Host so the Rust renderer rounds as the C renderer did.
@@ -1348,19 +1035,21 @@ kind = "seam"
 direction = "c-to-rust"
 callers = ["engine/code/qcommon/cm_rust.c (CM_LoadMap)"]
 pointers = [{ name = "data", owner = "C, FS_ReadFile buffer", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
+# GUID leg: qkey read through retained base-dir file semantics and
+# cl_guid set by retained callers; owner 8.1 (cvar surface), not 7.2.
 [[seam]]
 symbol = "idt3_rs_md5_hex"
 kind = "contract"
 direction = "c-to-rust"
-callers = ["engine/code/client/cl_main.c (CL_UpdateGUID)"]
+callers = ["engine/code/client/cl_retained.c (CL_UpdateGUID)", "engine/code/client/cl_rust.c (update_guid)"]
 pointers = [
   { name = "prefix", owner = "C, caller text", lifetime = "call" },
   { name = "data", owner = "C, stack buffer", lifetime = "call" },
   { name = "out", owner = "C, stack buffer", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 # Cannot raise: Sys_StringToSockaddr only prints on failure (plan S3), so no longjmp crosses Rust.
 [[seam]]
@@ -1372,7 +1061,7 @@ pointers = [
   { name = "text", owner = "Rust, NUL-terminated copy of one address argument", lifetime = "call" },
   { name = "out", owner = "Rust, stack CSpelled", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_info_line"
@@ -1413,7 +1102,7 @@ pointers = [
     { name = "fault", owner = "C caller's frame", lifetime = "call" },
     { name = "returned renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_shutdown"
@@ -1423,7 +1112,7 @@ callers = ["engine/code/renderergl2/tr_rust.c (RS_Shutdown)"]
 pointers = [
     { name = "renderer", owner = "Rust", lifetime = "ends with this call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_sync_config"
@@ -1434,7 +1123,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "cfg", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_overbright_bits"
@@ -1444,7 +1133,7 @@ callers = ["engine/code/renderergl2/tr_rust.c (Cmd_GfxInfo_f)"]
 pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_register_shader"
@@ -1456,7 +1145,7 @@ pointers = [
     { name = "name", owner = "C caller", lifetime = "call" },
     { name = "fault", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_remap_shader"
@@ -1468,7 +1157,7 @@ pointers = [
     { name = "names and time offset", owner = "C caller", lifetime = "call" },
     { name = "fault", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_register_font"
@@ -1480,7 +1169,7 @@ pointers = [
     { name = "font name", owner = "C caller", lifetime = "call" },
     { name = "font", owner = "C caller (cgame or UI memory)", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_begin_frame"
@@ -1490,7 +1179,7 @@ callers = ["engine/code/renderergl2/tr_rust.c (RS_BeginFrame)"]
 pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_end_frame"
@@ -1500,7 +1189,7 @@ callers = ["engine/code/renderergl2/tr_rust.c (RS_EndFrame)"]
 pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_set_color"
@@ -1511,7 +1200,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "rgba", owner = "C caller, may be null", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_stretch_pic"
@@ -1521,7 +1210,7 @@ callers = ["engine/code/renderergl2/tr_rust.c (RS_DrawStretchPic)"]
 pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_stretch_raw"
@@ -1533,7 +1222,7 @@ pointers = [
     { name = "data", owner = "C, the cinematic frame", lifetime = "call" },
     { name = "fault", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_upload_cinematic"
@@ -1544,7 +1233,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "data", owner = "C, the cinematic frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_queue_screenshot"
@@ -1555,7 +1244,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "arg", owner = "C, the command argument", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_take_video_frame"
@@ -1565,7 +1254,7 @@ callers = ["engine/code/renderergl2/tr_rust.c (RS_TakeVideoFrame)"]
 pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.4 AVI capture"
 
 [[seam]]
 symbol = "idt3_rs_ref_list_images"
@@ -1575,7 +1264,7 @@ callers = ["engine/code/renderergl2/tr_rust.c (Cmd_ImageList_f)"]
 pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_list_shaders"
@@ -1585,7 +1274,7 @@ callers = ["engine/code/renderergl2/tr_rust.c (Cmd_ShaderList_f)"]
 pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_load_world"
@@ -1597,7 +1286,7 @@ pointers = [
     { name = "name", owner = "C caller", lifetime = "call" },
     { name = "fault", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_set_vis_data"
@@ -1608,7 +1297,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "vis", owner = "C, the collision model's cluster bits", lifetime = "call; Rust copies them" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_end_registration"
@@ -1618,7 +1307,7 @@ callers = ["engine/code/renderergl2/tr_rust.c (RS_EndRegistration)"]
 pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_clear_scene"
@@ -1628,7 +1317,7 @@ callers = ["engine/code/renderergl2/tr_rust.c (RS_ClearScene)"]
 pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_add_entity"
@@ -1639,7 +1328,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "ent", owner = "C caller (cgame memory)", lifetime = "call; Rust copies it" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_add_poly"
@@ -1650,7 +1339,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "verts", owner = "C caller (cgame memory)", lifetime = "call; Rust copies them" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_add_light"
@@ -1661,7 +1350,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "org", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_light_for_point"
@@ -1672,7 +1361,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "point and the three answers", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_render_scene"
@@ -1684,7 +1373,7 @@ pointers = [
     { name = "fd", owner = "C caller (cgame memory)", lifetime = "call; Rust copies it" },
     { name = "fault", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_mark_fragments"
@@ -1696,7 +1385,7 @@ pointers = [
     { name = "points and projection", owner = "C caller", lifetime = "call" },
     { name = "point and fragment buffers", owner = "C caller (cgame memory)", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_entity_token"
@@ -1707,7 +1396,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "buf", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_register_model"
@@ -1718,7 +1407,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "name", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_register_skin"
@@ -1729,7 +1418,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "name", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_lerp_tag"
@@ -1740,7 +1429,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "tag and tag name", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_rs_ref_model_bounds"
@@ -1751,7 +1440,7 @@ pointers = [
     { name = "renderer", owner = "Rust; C keeps it opaque in tr_rust.c", lifetime = "idt3_rs_ref_shutdown" },
     { name = "mins and maxs", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # What the renderer asks of the engine: files, the clock, the console,
 # cinematics, JPEG and AVI output, the swap. Each is a thin function in
@@ -1763,7 +1452,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (play_cinematic)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "idt3_c_ref_cin_run"
@@ -1771,7 +1460,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (run_cinematic)"]
 pointers = []
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "idt3_c_ref_cin_upload"
@@ -1779,7 +1468,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (upload_cinematic)"]
 pointers = []
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 [[seam]]
 symbol = "idt3_c_ref_encode_jpeg"
@@ -1787,7 +1476,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (encode_jpeg)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_file_exists"
@@ -1795,7 +1484,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (file_exists)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_free_file"
@@ -1803,7 +1492,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (read_file)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_free_file_list"
@@ -1811,7 +1500,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (list_files)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_list_files"
@@ -1819,7 +1508,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (list_files)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_log"
@@ -1827,7 +1516,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (log)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_ms"
@@ -1835,7 +1524,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (milliseconds)"]
 pointers = []
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_rand"
@@ -1843,7 +1532,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (rand_next)"]
 pointers = []
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_rand_max"
@@ -1851,7 +1540,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (rand_max)"]
 pointers = []
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_read_file"
@@ -1859,7 +1548,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (read_file)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_save_jpeg"
@@ -1867,7 +1556,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (save_jpeg)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_set_gamma"
@@ -1875,6 +1564,22 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (swap_buffers)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_ref_perf_mark"
+kind = "contract"
+direction = "rust-to-c"
+callers = ["binder/src/renderer.rs (mark)"]
+pointers = []
+removed_by = "7.2 Client host and network channel"
+
+[[seam]]
+symbol = "idt3_c_ref_now_ms"
+kind = "contract"
+direction = "rust-to-c"
+callers = ["binder/src/renderer.rs (end_frame frame-times capture)"]
+pointers = []
 removed_by = "7.2 Client host and network channel"
 
 [[seam]]
@@ -1883,7 +1588,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (swap_buffers)"]
 pointers = []
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 [[seam]]
 symbol = "idt3_c_ref_write_avi"
@@ -1891,7 +1596,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (write_avi_frame)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.4 AVI capture"
 
 [[seam]]
 symbol = "idt3_c_ref_write_file"
@@ -1899,7 +1604,7 @@ kind = "contract"
 direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (write_file)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # WebGL2 through Emscripten's GLES3 entry points (binder/src/gl.rs). The
 # host/platform seam of the renderer; replaced by direct WebGL calls when
@@ -2691,15 +2396,6 @@ pointers = [
 removed_by = "9 Emscripten removal"
 
 [[seam]]
-symbol = "idt3_rs_cmd_sanitize"
-kind = "contract"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/console_rust.c"]
-pointers = []
-removed_by = "9 Emscripten removal"
-unlinked_until = "2027-06-30"  # the console sanitize call lost its last product caller when the C server retired (M3.13). Retire or re-link by then.
-
-[[seam]]
 symbol = "idt3_rs_cmd_execute"
 kind = "contract"
 direction = "c-to-rust"
@@ -2781,7 +2477,7 @@ pointers = [
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
     { name = "facts", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
@@ -2795,7 +2491,7 @@ pointers = [
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
     { name = "facts", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
@@ -2809,7 +2505,7 @@ pointers = [
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
     { name = "external", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
@@ -2822,7 +2518,7 @@ pointers = [
     { name = "out", owner = "C caller's frame", lifetime = "call" },
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
@@ -2838,7 +2534,7 @@ pointers = [
     { name = "packet", owner = "C, the datagram buffer", lifetime = "call" },
     { name = "external", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
@@ -2851,7 +2547,7 @@ pointers = [
     { name = "out", owner = "C caller's frame", lifetime = "call" },
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
@@ -2864,7 +2560,7 @@ pointers = [
     { name = "out", owner = "C caller's frame", lifetime = "call" },
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.1 Cvars, commands, console, UI host, cinematics"
 
 # cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
@@ -2877,7 +2573,7 @@ pointers = [
     { name = "out", owner = "C caller's frame", lifetime = "call" },
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: host entry returns a Step/answer value; the shim raises only after return, no longjmp crosses Rust (architecture.md Server host).
 [[seam]]
@@ -2891,7 +2587,7 @@ pointers = [
     { name = "answer text/arena/lines", owner = "Rust host storage", lifetime = "the next host entry call" },
     { name = "result", owner = "C caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
@@ -2912,52 +2608,7 @@ pointers = [
     { name = "peer", owner = "Rust caller's frame", lifetime = "call" },
     { name = "packet", owner = "Rust", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
-
-# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
-[[seam]]
-symbol = "idt3_c_sv_netchan_setup"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/server_host.rs (CEngine)"]
-pointers = [
-    { name = "peer", owner = "Rust caller's frame", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
-[[seam]]
-symbol = "idt3_c_sv_netchan_transmit"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/server_host.rs (CEngine)"]
-pointers = [
-    { name = "message", owner = "Rust", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
-[[seam]]
-symbol = "idt3_c_sv_netchan_transmit_next_fragment"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/server_host.rs (CEngine)"]
-pointers = [
-    { name = "size", owner = "Rust caller's frame", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
-
-# cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
-[[seam]]
-symbol = "idt3_c_sv_netchan_process"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/server_host.rs (CEngine)"]
-pointers = [
-    { name = "packet", owner = "Rust", lifetime = "call" },
-    { name = "message", owner = "Rust buffer the shim copies into", lifetime = "call" },
-]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
@@ -2969,7 +2620,7 @@ pointers = [
     { name = "name", owner = "Rust", lifetime = "call" },
     { name = "length", owner = "Rust caller's frame", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
@@ -2980,7 +2631,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = [
     { name = "buffer", owner = "Rust", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
@@ -2991,7 +2642,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = [
     { name = "bytes", owner = "Rust", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
@@ -3002,7 +2653,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = [
     { name = "name", owner = "Rust", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
@@ -3011,7 +2662,7 @@ kind = "seam"
 direction = "rust-to-c"
 callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = []
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
@@ -3024,7 +2675,7 @@ pointers = [
     { name = "extension", owner = "Rust", lifetime = "call" },
     { name = "arena", owner = "Rust buffer the shim copies into", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
@@ -3033,7 +2684,7 @@ kind = "seam"
 direction = "rust-to-c"
 callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = []
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
@@ -3044,7 +2695,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = [
     { name = "returned text", owner = "C, FS static storage", lifetime = "the next FS call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: engine service under its stated precondition in architecture.md (Server host); failures return values, never Com_Error across Rust.
 [[seam]]
@@ -3056,7 +2707,7 @@ pointers = [
     { name = "peer", owner = "Rust caller's frame", lifetime = "call" },
     { name = "text", owner = "Rust buffer the shim copies into", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: botlib adapter captures PRT_EXIT/errors as values; host converts after unwind; no-marks precondition from spawn (architecture.md Server host).
 [[seam]]
@@ -3210,7 +2861,7 @@ pointers = [
     { name = "tick", owner = "Rust caller's frame", lifetime = "call" },
     { name = "players/entities", owner = "Rust", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
@@ -3222,7 +2873,7 @@ pointers = [
     { name = "args", owner = "Rust caller's frame", lifetime = "call" },
     { name = "guest", owner = "Rust, the game allocation", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
@@ -3233,7 +2884,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = [
     { name = "cmd", owner = "Rust caller's frame, mutated in place", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
@@ -3242,7 +2893,7 @@ kind = "seam"
 direction = "rust-to-c"
 callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = []
-removed_by = "7.2 Client host and network channel"
+removed_by = "8.2 Bots"
 
 # cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
@@ -3253,7 +2904,7 @@ callers = ["binder/src/server_host.rs (CEngine)"]
 pointers = [
     { name = "bots", owner = "Rust", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: harness observer; setup C-side in spawn sequence, per-tick calls return fault-injection values applied at C mutation points.
 [[seam]]
@@ -3265,7 +2916,7 @@ pointers = [
     { name = "args", owner = "Rust caller's frame", lifetime = "call" },
     { name = "guest", owner = "Rust, the game allocation", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cannot-raise: platform math (musl), pure function of its arguments.
 [[seam]]
@@ -3276,6 +2927,212 @@ callers = ["binder/src/server_host.rs (trap facts)"]
 pointers = []
 removed_by = "9 Emscripten removal"
 
+# M7.1 flip crossings, M7.1b owner table. Multiplexed symbols are
+# unambiguous per code/trap below; removed_by names the last owner
+# to leave, earlier owners delete their codes/traps first.
+#
+# idt3_c_client_service codes by owner:
+#   8.1: 1-5 init (no-op, CL_Init_C), 7 UI shutdown, 11 console
+#     shutdown, 14 cinematic stop, 17/55 UI menu, 24 update screen,
+#     41 cinematic run, 53 cinematic draw, 56/57 UI refresh/connect,
+#     61 console draw, 81/82 configstring mirror, 85 CG_INIT args,
+#     86 browser mirror, 87 console print, 95 set cvar, 98 nextdemo,
+#     102 systeminfo cvar leg, 103 key catcher, 104 download cvars,
+#     105 clear cl_paused modified.
+#   8.3: 16 voice cleanup (no-op), 43 voice frame (no-op),
+#     60 VoIP meter.
+#   8.4: 15 AVI close, 44 AVI frame, 59 demo-recording draw.
+#   Phase 9: 6 cgame shutdown, 8 renderer shutdown, 9/12/13/40/54
+#     sound, 10 input shutdown, 18 flush memory, 50-52/58/62/63
+#     screen/renderer, 70-76 file effects/FS restart, 77 load level,
+#     78/79 auto-record, 83 cgame draw, 84 snapshot mirror,
+#     88 first snapshot, 90/91 disconnect head/tail, 92 shutdown
+#     tail, 93 vid primitive, 94 snd shutdown, 96 install pure paks,
+#     97 init-downloads resume marker, 99 set pending error,
+#     100 next-download resume marker, 101 connect GUID leg.
+#   Codes 19-23 are request markers, never performed as services.
+#
+# idt3_c_client_cgame_service_trap traps by owner:
+#   8.1: 3-6 cvars, 60-63 key state/catcher, 74-78 cinematics.
+#   8.2: 64-68 botlib PC.
+#   Phase 9: 2 milliseconds, 10-13/89 filesystem, 18-20/22-27/
+#     82-84/88 collision, 28-48/57/59/69/73/79-81/85-87 sound and
+#     renderer, 58 memory remaining, 70 real time, 103-108/111 math.
+#
+# Command kinds 26 (file-create-failed) and 27 (reconnect
+# args query) and resume kind 19
+# (vid-restart cp) ride idt3_rs_client_command/request_resume;
+# owners Phase 9 filesystem / 7.2 pure-report domain.
+#
+# Error contract (M7.1b): no raising C call unwinds through Rust.
+# Synchronous Rust-to-C calls run under Com_CaptureError in
+# cl_rust.c; a retained Com_Error longjmps only through retained C
+# to the C wrapper and returns code/message in err_code/err_msg.
+# Ordered actions settle in C after the Rust entry returns. Trap
+# faults set a pending error raised by vm_rust.c after the trap
+# handler returns and before the guest resumes.
+[[seam]]
+symbol = "idt3_rs_client_init"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_Init)"]
+pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }, { name = "answer arena/lines/text/actions", owner = "Rust host storage", lifetime = "the next host entry call; settle copies before resume" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_client_frame"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_Frame)"]
+pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }, { name = "answer arena/lines/text/actions", owner = "Rust host storage", lifetime = "the next host entry call; settle copies before resume" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_client_packet"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_PacketEvent)"]
+pointers = [{ name = "from", owner = "C caller's frame", lifetime = "call" }, { name = "packet", owner = "C msg_t buffer", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_client_command"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (console commands, UI LAN adapter, ping/status)"]
+pointers = [{ name = "text", owner = "C caller's frame", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call" }]
+removed_by = "8.1 cvars/commands/console/UI/cinematics"
+
+[[seam]]
+symbol = "idt3_rs_client_input_event"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_KeyEvent/CL_MouseEvent/CL_JoystickEvent)"]
+pointers = [{ name = "out", owner = "C caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_client_request_resume"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (settle/CL_Shutdown/CL_ReadDemoMessage)"]
+pointers = [{ name = "text", owner = "C caller's frame", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_rs_client_cgame_trap"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (CL_CgameSystemCalls)"]
+pointers = [{ name = "args", owner = "guest VM frame", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call; shim settles actions before returning trap value" }]
+removed_by = "9 Emscripten removal"
+
+# cannot-raise-through-Rust: synchronous calls capture Com_Error in
+# C and return err_code/err_msg; ordered service actions settle in
+# C with no Rust frame live. Owners per code in table above.
+[[seam]]
+symbol = "idt3_c_client_service"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (synchronous fallback only; product actions settle in shim)"]
+pointers = [{ name = "text", owner = "Rust host storage", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+# cannot-raise-through-Rust: Com_CaptureError wrapper in cl_rust.c.
+[[seam]]
+symbol = "idt3_c_client_send"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (ShimTransport)"]
+pointers = [{ name = "bytes", owner = "Rust host storage", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+# cannot-raise-through-Rust: Com_CaptureError wrapper in cl_rust.c.
+[[seam]]
+symbol = "idt3_c_client_send_dest"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (ShimTransport, settle send-dest actions)"]
+pointers = [{ name = "bytes", owner = "Rust host storage or settle arena copy", lifetime = "call" }, { name = "err_code/err_msg", owner = "caller frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+# cannot-raise-through-Rust: Com_CaptureError wrapper in cl_rust.c.
+[[seam]]
+symbol = "idt3_c_client_resolve"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (ShimTransport)"]
+pointers = [{ name = "name", owner = "Rust host storage", lifetime = "call" }, { name = "out", owner = "Rust caller's frame", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+# cannot-raise-through-Rust: Com_CaptureError wrapper in cl_rust.c;
+# captured code/message become pending Com_Error before guest resume.
+# Owners per trap in table above.
+[[seam]]
+symbol = "idt3_c_client_cgame_service_trap"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (RetainedServices::cgame_trap)"]
+pointers = [{ name = "args", owner = "Rust caller's frame", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+# cannot-raise: cgvm dataBase/dataMask read only.
+[[seam]]
+symbol = "idt3_c_client_cgame_data"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (trap guest memory)"]
+pointers = [{ name = "base", owner = "Rust caller's frame", lifetime = "call" }, { name = "mask", owner = "Rust caller's frame", lifetime = "call" }, { name = "guest memory", owner = "C hunk (cgvm.dataBase)", lifetime = "guest loaded" }]
+removed_by = "9 Emscripten removal"
+
+# cannot-raise-through-Rust: Com_CaptureError wrapper; UI fullscreen
+# is a shim cache refreshed outside Rust entries, never a VM call.
+[[seam]]
+symbol = "idt3_c_client_cvar"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (settings refresh)"]
+pointers = [{ name = "name", owner = "Rust host storage", lifetime = "call" }, { name = "buf", owner = "Rust caller's frame", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "8.1 cvars/commands/console/UI/cinematics"
+
+# cannot-raise-through-Rust: Com_CaptureError wrapper in cl_rust.c.
+[[seam]]
+symbol = "idt3_c_client_pak_text"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (pak facts/userinfo/glconfig)"]
+pointers = [{ name = "buf", owner = "Rust caller's frame", lifetime = "call" }, { name = "err_code/err_msg", owner = "Rust caller's frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+# cannot-raise: Sys_Milliseconds read only.
+# Harness observer mirror for the binder-owned seat channels
+# (sv_net_harness.c network-schedule ledger). Became crossings at
+# M7.3 when seat channel state internalized into the binder;
+# Phase 9 harness shape owns them. Cannot raise: cache writes and
+# a pending-flag read in sv_rust.c.
+[[seam]]
+symbol = "idt3_c_sv_netchan_observe"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine::observe)"]
+pointers = []
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_sv_netchan_rewind_pending"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (CEngine::netchan_process)"]
+pointers = [{ name = "sequence", owner = "binder caller frame", lifetime = "call" }]
+removed_by = "9 Emscripten removal"
+
+[[seam]]
+symbol = "idt3_c_client_now_ms"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (entries)"]
+pointers = []
+removed_by = "9 Emscripten removal"
 # PC parser campaign: guest PC_* traps served by rust/script under
 # IDT3_RUST_PC (export table repointed in be_interface.c). One shared
 # SourceSet, as C shares one handle table. Deleted when the client/UI
@@ -3410,39 +3267,41 @@ removed_by = "8.2 Bots"
 # crossing. Profiling builds only (feature = "cbot", IDT3_CBOT=1);
 # distribution builds exclude it entirely. Copied snapshot facts
 # in, one usercmd intent out;
-# the host instance lives in the console Engine. Deleted when
-# 7.2 moves the client frame order into Rust.
+# the host instance lives in the console Engine. M7.3
+# interlace: intent queues through the Rust client host
+# (ClientCore::queue_injected_usercmd); the crossing remains
+# profiling-only until the instrument is removed (Phase 9).
 [[seam]]
 symbol = "idt3_rs_cbot_decide"
 kind = "seam"
 feature = "cbot"
 direction = "c-to-rust"
-callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent)"]
+callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent, called from cl_rust.c CL_Frame)"]
 pointers = [
     { name = "console", owner = "Rust; C keeps it opaque in console_rust.c", lifetime = "call" },
     { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "call" },
     { name = "facts", owner = "C caller", lifetime = "call" },
     { name = "answer", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # cbot campaign slice 3: AAS bytes for navigation, offered on map
 # change. The entity lump comes from the collision world inside
 # Rust; only the .aas file bytes cross. Deleted with the decide
-# crossing when 7.2 moves the client frame order into Rust.
+# crossing when the instrument is removed (Phase 9).
 [[seam]]
 symbol = "idt3_rs_cbot_load_map"
 kind = "seam"
 feature = "cbot"
 direction = "c-to-rust"
-callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent)"]
+callers = ["engine/code/client/cl_cbot.c (CL_CbotIntent, called from cl_rust.c CL_Frame)"]
 pointers = [
     { name = "console", owner = "Rust; C keeps it opaque in console_rust.c", lifetime = "call" },
     { name = "world", owner = "Rust; C keeps it opaque in cm_rust.c", lifetime = "call" },
     { name = "aas", owner = "C caller (FS_ReadFile buffer)", lifetime = "call" },
     { name = "answer", owner = "C caller", lifetime = "call" },
 ]
-removed_by = "7.2 Client host and network channel"
+removed_by = "9 Emscripten removal"
 
 # botlib campaign M3: file bytes for the Rust botlib instance,
 # served through mixed-lib dispatch in server_host. Only in

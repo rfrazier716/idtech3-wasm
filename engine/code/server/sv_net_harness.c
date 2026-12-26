@@ -216,7 +216,7 @@ qboolean Harness_NetReceive( netsrc_t reader, netadr_t *from, msg_t *msg ) {
 		Com_Memcpy( &raw, h->data, 4 );
 		if ( raw != -1 ) {
 			int seq = (int)( (uint32_t)LittleLong( raw ) & ~( 1u << 31 ) );
-			idt3_c_sv_netchan_rewind_loopback( seq - 1 );
+			idt3_rs_sv_netchan_rewind_loopback( seq - 1 );
 		}
 	}
 	return qtrue;
@@ -346,7 +346,7 @@ int Harness_NetTick( FILE *out, int tick,
 				cn.numEntities, (unsigned long long)cn.entitiesHash,
 				(unsigned long long)server->net.strings_hash,
 				(unsigned long long)cn.stringsHash,
-				idt3_c_sv_netchan_incoming( server->net.seat ), cn.incomingSeq,
+				idt3_rs_sv_netchan_incoming( server->net.seat ), cn.incomingSeq,
 				server->net.reliable_sequence, cn.serverCmdSeq,
 				server->net.reliable_acknowledge,
 				cn.reliableSeq, server->net.last_client_command, cn.reliableAck );
@@ -365,7 +365,7 @@ int Harness_NetTick( FILE *out, int tick,
 		if ( hn.fault == FAULT_DELTA ) {
 			if ( faultValue ) {
 				*faultValue =
-					idt3_c_sv_netchan_outgoing( server->net.seat ) - 1;
+					idt3_rs_sv_netchan_outgoing( server->net.seat ) - 1;
 			}
 			return 1;
 		}

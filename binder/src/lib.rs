@@ -9,7 +9,7 @@ extern crate alloc;
 mod audio;
 #[cfg(feature = "cbot")]
 mod cbot;
-mod channel;
+mod client_host;
 mod collision;
 mod console;
 mod gl;
@@ -18,7 +18,6 @@ mod heap;
 mod info;
 #[cfg(feature = "legacy-renderer")]
 mod legacy;
-mod message;
 mod pattern;
 #[cfg(feature = "rust-pc")]
 mod pc;

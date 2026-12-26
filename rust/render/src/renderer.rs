@@ -515,7 +515,9 @@ impl<G: Gpu> Renderer<G> {
         if self.level.is_none() && (scene.rdflags & crate::scene3d::RDF_NOWORLDMODEL) == 0 {
             return Err(RenderFault::drop_error("R_RenderScene: NULL worldmodel"));
         }
+        host.mark("idt3:scene-submit");
         render_scene(self, scene, host);
+        host.mark("idt3:scene-done");
         self.scene.clear();
         Ok(())
     }
@@ -779,6 +781,7 @@ impl<G: Gpu> Renderer<G> {
     }
 
     pub fn begin_frame(&mut self, host: &mut impl Host) {
+        host.mark("idt3:begin-frame");
         self.frame_count = self.frame_count.wrapping_add(1);
         self.in_2d = false;
         self.color_2d = [1.0, 1.0, 1.0, 1.0];
@@ -803,6 +806,7 @@ impl<G: Gpu> Renderer<G> {
     }
 
     pub fn end_frame(&mut self, host: &mut impl Host) {
+        host.mark("idt3:end-frame");
         self.flush_2d_batch(host);
         self.scene.clear();
 

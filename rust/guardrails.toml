@@ -102,6 +102,20 @@ deps = ["runtime", "server", "collision", "vfs"]
 std = true
 unsafe = true
 
+# Check-only domain shims (M7.3 gate re-roots): snapshot-codec and
+# collision coverage calls the domain crates through these instead of
+# the retired binder crossings. Never shipped; nothing may depend on
+# them (no other crate lists them).
+[crate.snapshot-codec-shim]
+path = "harness/checks/snapshot-codec/shim"
+deps = ["abi", "netcode"]
+unsafe = true
+
+[crate.collision-shim]
+path = "harness/checks/collision/shim"
+deps = ["collision", "formats", "vfs"]
+unsafe = true
+
 # Botlib campaign M1 headless match runner, never shipped:
 # same host-link shape as bot-dry-run, driving the product
 # frame path; nothing may depend on it. The bots edge is the

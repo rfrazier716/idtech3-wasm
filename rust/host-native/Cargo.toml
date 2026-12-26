@@ -1,0 +1,13 @@
+[package]
+name = "idt3-host-native"
+version = "0.0.0"
+description = "Native host adapters: standalone UDP transport and headless running"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "host_native"
+
+[dependencies]
+runtime = { package = "idt3-runtime", path = "../runtime" }

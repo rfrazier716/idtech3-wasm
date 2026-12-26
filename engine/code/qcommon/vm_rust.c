@@ -84,6 +84,11 @@ int idt3_shim_vm_call( vm_t *vm, const int *args ) {
 		} else {
 			result = vm->systemCall( trap );
 		}
+		/* M7.1b: trap handler set a pending Com_Error (CG_ERROR,
+		 * bad trap, captured service trap). Raise before guest
+		 * resumes; binder Rust frame has returned, so longjmp
+		 * crosses only C VM shim frames. */
+		Com_RaisePendingError();
 		answer = &result;
 		kind = idt3_rs_vm_run( vm->program, &activation, vm->dataBase, vm->dataAlloc, answer, &exit );
 	}

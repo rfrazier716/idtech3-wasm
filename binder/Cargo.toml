@@ -34,6 +34,7 @@ rust-botlib = ["dep:bots"]
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../rust/abi" }
+client = { package = "idt3-client", path = "../rust/client" }
 audio = { package = "idt3-audio", path = "../rust/audio" }
 bots = { package = "idt3-bots", path = "../rust/bots", optional = true }
 collision = { package = "idt3-collision", path = "../rust/collision" }

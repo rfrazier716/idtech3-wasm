@@ -1,0 +1,13 @@
+[package]
+name = "idt3-host-web"
+version = "0.0.0"
+description = "Browser host adapters: datagram callback transport and embedding surface"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "host_web"
+
+[dependencies]
+runtime = { package = "idt3-runtime", path = "../runtime" }

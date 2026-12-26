@@ -138,6 +138,9 @@ pub struct Engine {
     /// `console` above is a placeholder. Flag off, the C
     /// server never calls init and this stays `None`.
     host: Option<alloc::boxed::Box<crate::server_host::Host>>,
+    /// The client host, once `idt3_rs_client_init` ran (M7.1 flip).
+    /// Flag off, the C client never calls it and this stays `None`.
+    client: Option<alloc::boxed::Box<crate::client_host::BinderClient>>,
     /// The cbot host (cbot campaign, slice 1a): the client-side
     /// bot instrument's instance and lifecycle, held here so no
     /// Rust global exists. Only in `cbot`-feature profiling builds;
@@ -180,6 +183,12 @@ impl Engine {
         }
     }
 
+    pub(crate) fn client_mut(
+        &mut self,
+    ) -> &mut Option<alloc::boxed::Box<crate::client_host::BinderClient>> {
+        &mut self.client
+    }
+
     pub(crate) fn console_mut(&mut self) -> &mut Console {
         match &mut self.host {
             Some(host) => host.console_mut(),
@@ -216,6 +225,7 @@ impl Engine {
         Self {
             console: Console::new(),
             host: None,
+            client: None,
             #[cfg(feature = "cbot")]
             cbot: runtime::CbotHost::new(),
             pending_operator: None,
@@ -873,16 +883,6 @@ pub unsafe extern "C" fn idt3_rs_cmd_line(e: *mut Engine) -> *mut c_char {
     let e = unsafe { &mut *e };
     let line = e.console_mut().tokens.line().to_vec();
     e.command_line.put(&line)
-}
-
-/// `Cmd_Args_Sanitize`.
-///
-/// # Safety
-/// `e` came from `idt3_rs_console_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_cmd_sanitize(e: *mut Engine) {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CMD_SANITIZE);
-    unsafe { &mut *e }.console_mut().tokens.sanitize();
 }
 
 /// `Cmd_ExecuteString`. Returns 0 when done, 1 with `function` set when an

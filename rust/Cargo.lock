@@ -32,6 +32,14 @@ name = "idt3-cbot"
 version = "0.0.0"
 
 [[package]]
+name = "idt3-client"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-netcode",
+]
+
+[[package]]
 name = "idt3-collision"
 version = "0.0.0"
 dependencies = [
@@ -43,6 +51,20 @@ name = "idt3-formats"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide",
+]
+
+[[package]]
+name = "idt3-host-native"
+version = "0.0.0"
+dependencies = [
+ "idt3-runtime",
+]
+
+[[package]]
+name = "idt3-host-web"
+version = "0.0.0"
+dependencies = [
+ "idt3-runtime",
 ]
 
 [[package]]
@@ -72,6 +94,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-abi",
  "idt3-cbot",
+ "idt3-client",
  "idt3-collision",
  "idt3-formats",
  "idt3-netcode",
