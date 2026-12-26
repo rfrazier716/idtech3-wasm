@@ -1,7 +1,8 @@
 //! WebGL2 state tracker, matrix math, and dynamic geometry streaming.
 //!
-//! Keeps a shadow copy of GL blend, depth, cull, polygon offset, program, and
-//! texture-unit state so redundant state changes never reach the GPU.
+//! Keeps a shadow copy of GL blend, depth, cull, polygon offset, program,
+//! texture-unit, and per-program uniform state so redundant state changes
+//! and uniform uploads never reach the GPU.
 
 use alloc::vec::Vec;
 
@@ -19,6 +20,35 @@ use crate::programs::{
 
 /// Number of texture image units tracked in the state shadow.
 const TRACKED_UNITS: usize = 8;
+
+/// Uniform locations tracked per program in the uniform shadow. Locations
+/// at or past this bound bypass the shadow and always upload; compiled
+/// programs here expose well under this many active uniforms.
+const TRACKED_UNIFORM_LOCS: usize = 64;
+
+/// Last value uploaded to one uniform location, compared by bit pattern so
+/// NaN payloads and signed zero behave exactly as re-uploading would.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UniformValue {
+    Int(i32),
+    Float(u32),
+    Vec3([u32; 3]),
+    Vec4([u32; 4]),
+    Mat4([u32; 16]),
+}
+
+fn float_bits<const N: usize>(v: [f32; N]) -> [u32; N] {
+    v.map(f32::to_bits)
+}
+
+/// Uniform shadow for one program. GL retains uniform values per program
+/// across program switches, so the shadow does too; it is dropped only
+/// when the programs themselves are released (shutdown), after which a
+/// reused handle names a fresh program with default uniform values.
+struct ProgramUniforms {
+    program: ProgramHandle,
+    values: [Option<UniformValue>; TRACKED_UNIFORM_LOCS],
+}
 
 /// Initial capacity of the dynamic vertex and index stream buffers.
 const STREAM_VERT_CAP: usize = 4096;
@@ -370,6 +400,8 @@ pub struct Device<G: Gpu> {
     active_unit: u32,
     bound_2d: [TextureHandle; TRACKED_UNITS],
     bound_program: ProgramHandle,
+    uniform_cache: Vec<ProgramUniforms>,
+    uniform_cache_last: usize,
     depth_range: (f32, f32),
     projection: [f32; 16],
     modelview: [f32; 16],
@@ -412,6 +444,8 @@ impl<G: Gpu> Device<G> {
             active_unit: 0,
             bound_2d: [TextureHandle(0); TRACKED_UNITS],
             bound_program: ProgramHandle(0),
+            uniform_cache: Vec::new(),
+            uniform_cache_last: 0,
             depth_range: (0.0, 1.0),
             projection: id,
             modelview: id,
@@ -424,6 +458,10 @@ impl<G: Gpu> Device<G> {
         self.programs.release(&mut self.gpu);
         self.bound_program = ProgramHandle(0);
         self.bound_2d = [TextureHandle(0); TRACKED_UNITS];
+        // Released program handles may be reused by a later compile, whose
+        // uniforms start at GL defaults; the shadow must not survive.
+        self.uniform_cache.clear();
+        self.uniform_cache_last = 0;
     }
 
     pub fn set_viewport_and_scissor(&mut self, x: i32, y: i32, width: i32, height: i32) {
@@ -652,32 +690,80 @@ impl<G: Gpu> Device<G> {
         rgb
     }
 
+    /// Shadow slot for `loc` on the bound program, or `None` when the set
+    /// must always upload: no program bound (the shadow cannot name the
+    /// target) or a location past the tracked range. Sampler uniforms set
+    /// once at program compile in `programs.rs` bypass this shadow and
+    /// are never re-set through `Device`, so they cannot go stale here.
+    fn uniform_slot(&mut self, loc: UniformLoc) -> Option<&mut Option<UniformValue>> {
+        if self.bound_program == ProgramHandle(0)
+            || !(0..TRACKED_UNIFORM_LOCS as i32).contains(&loc.0)
+        {
+            return None;
+        }
+        let program = self.bound_program;
+        if self
+            .uniform_cache
+            .get(self.uniform_cache_last)
+            .is_none_or(|entry| entry.program != program)
+        {
+            self.uniform_cache_last = match self
+                .uniform_cache
+                .iter()
+                .position(|entry| entry.program == program)
+            {
+                Some(idx) => idx,
+                None => {
+                    self.uniform_cache.push(ProgramUniforms {
+                        program,
+                        values: [None; TRACKED_UNIFORM_LOCS],
+                    });
+                    self.uniform_cache.len() - 1
+                }
+            };
+        }
+        Some(&mut self.uniform_cache[self.uniform_cache_last].values[loc.0 as usize])
+    }
+
+    /// True when `value` is already the bound program's value at `loc`;
+    /// records it otherwise. A bypassed slot always reports false.
+    fn uniform_unchanged(&mut self, loc: UniformLoc, value: UniformValue) -> bool {
+        match self.uniform_slot(loc) {
+            Some(slot) if *slot == Some(value) => true,
+            Some(slot) => {
+                *slot = Some(value);
+                false
+            }
+            None => false,
+        }
+    }
+
     pub fn set_uniform_i(&mut self, loc: UniformLoc, v: i32) {
-        if loc.is_valid() {
+        if loc.is_valid() && !self.uniform_unchanged(loc, UniformValue::Int(v)) {
             self.gpu.uniform_1i(loc, v);
         }
     }
 
     pub fn set_uniform_f(&mut self, loc: UniformLoc, v: f32) {
-        if loc.is_valid() {
+        if loc.is_valid() && !self.uniform_unchanged(loc, UniformValue::Float(v.to_bits())) {
             self.gpu.uniform_1f(loc, v);
         }
     }
 
     pub fn set_uniform_v3(&mut self, loc: UniformLoc, v: [f32; 3]) {
-        if loc.is_valid() {
+        if loc.is_valid() && !self.uniform_unchanged(loc, UniformValue::Vec3(float_bits(v))) {
             self.gpu.uniform_3f(loc, v);
         }
     }
 
     pub fn set_uniform_v4(&mut self, loc: UniformLoc, v: [f32; 4]) {
-        if loc.is_valid() {
+        if loc.is_valid() && !self.uniform_unchanged(loc, UniformValue::Vec4(float_bits(v))) {
             self.gpu.uniform_4f(loc, v);
         }
     }
 
     pub fn set_uniform_mat4(&mut self, loc: UniformLoc, m: &[f32; 16]) {
-        if loc.is_valid() {
+        if loc.is_valid() && !self.uniform_unchanged(loc, UniformValue::Mat4(float_bits(*m))) {
             self.gpu.uniform_mat4(loc, m);
         }
     }
@@ -724,4 +810,87 @@ pub fn mul_mat4(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod uniform_cache_tests {
+    use super::*;
+    use crate::gpu::{CountingGpu, MockGpu};
+
+    fn device() -> Device<CountingGpu<MockGpu>> {
+        let mut device = Device::open(CountingGpu::new(MockGpu::default()), 0.0, 0.0);
+        device.gpu.set_enabled(true);
+        device
+    }
+
+    fn sets(device: &Device<CountingGpu<MockGpu>>) -> u64 {
+        device.gpu.counters.uniform_sets
+    }
+
+    #[test]
+    fn repeated_value_uploads_once_per_program() {
+        let mut d = device();
+        d.use_program(ProgramHandle(7));
+        d.set_uniform_v4(UniformLoc(3), [1.0, 0.5, 0.25, 1.0]);
+        d.set_uniform_v4(UniformLoc(3), [1.0, 0.5, 0.25, 1.0]);
+        assert_eq!(sets(&d), 1, "same value twice is one upload");
+        d.set_uniform_v4(UniformLoc(3), [0.0, 0.5, 0.25, 1.0]);
+        assert_eq!(sets(&d), 2, "changed value uploads");
+        // A different program has its own uniform state at the same loc.
+        d.use_program(ProgramHandle(8));
+        d.set_uniform_v4(UniformLoc(3), [0.0, 0.5, 0.25, 1.0]);
+        assert_eq!(sets(&d), 3, "same loc on another program uploads");
+        // GL retains per-program values across switches; so does the shadow.
+        d.use_program(ProgramHandle(7));
+        d.set_uniform_v4(UniformLoc(3), [0.0, 0.5, 0.25, 1.0]);
+        assert_eq!(sets(&d), 3, "switching back keeps the shadow");
+    }
+
+    #[test]
+    fn every_value_kind_dedups_by_bits() {
+        let mut d = device();
+        d.use_program(ProgramHandle(7));
+        d.set_uniform_i(UniformLoc(0), 2);
+        d.set_uniform_i(UniformLoc(0), 2);
+        d.set_uniform_f(UniformLoc(1), -0.0);
+        d.set_uniform_f(UniformLoc(1), 0.0);
+        d.set_uniform_v3(UniformLoc(2), [1.0, 2.0, 3.0]);
+        d.set_uniform_v3(UniformLoc(2), [1.0, 2.0, 3.0]);
+        let m = identity_mat4();
+        d.set_uniform_mat4(UniformLoc(4), &m);
+        d.set_uniform_mat4(UniformLoc(4), &m);
+        // int 1 + float 2 (signed zero differs by bits) + vec3 1 + mat4 1.
+        assert_eq!(sets(&d), 5);
+    }
+
+    #[test]
+    fn shutdown_invalidates_the_shadow() {
+        let mut d = device();
+        d.use_program(ProgramHandle(7));
+        d.set_uniform_i(UniformLoc(0), 2);
+        assert_eq!(sets(&d), 1);
+        d.shutdown();
+        // A reused handle after release is a fresh program at GL defaults.
+        d.use_program(ProgramHandle(7));
+        d.set_uniform_i(UniformLoc(0), 2);
+        assert_eq!(sets(&d), 2, "shadow must not survive shutdown");
+    }
+
+    #[test]
+    fn untracked_sets_always_upload() {
+        let mut d = device();
+        // No program bound: the shadow cannot name the target.
+        d.set_uniform_i(UniformLoc(0), 2);
+        d.set_uniform_i(UniformLoc(0), 2);
+        assert_eq!(sets(&d), 2);
+        // Location past the tracked range bypasses the shadow.
+        d.use_program(ProgramHandle(7));
+        let far = UniformLoc(TRACKED_UNIFORM_LOCS as i32);
+        d.set_uniform_i(far, 2);
+        d.set_uniform_i(far, 2);
+        assert_eq!(sets(&d), 4);
+        // Invalid locations never upload, as before.
+        d.set_uniform_i(UniformLoc::NONE, 2);
+        assert_eq!(sets(&d), 4);
+    }
 }
