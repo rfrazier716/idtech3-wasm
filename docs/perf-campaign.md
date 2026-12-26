@@ -290,7 +290,7 @@ magnitude does not. No optimization code in this attempt.
 | Load / startup | wall | match-runner startup (pack, botlib init, map) about 0.24s (wall minus sim at 8 bots); smoke aggressor 1200 frames 21.1s median wall including browser start, load, and frames, not isolated time-to-first-frame | 3 reps each |
 | Build (iteration tax) | wall | product incremental build 16.5s; profile build 99.3s; match-runner release build 25.1s | timed on remote host, load under 1 |
 | Corpus (iteration tax) | wall | 4m50s for 8 sessions, 2 at a time; 7 pass, S8 synthvm fails the known virtual-clock check (carried, not census-caused) | tools/corpus.py run --all |
-| Sanity (iteration tax) | wall | SANITY_TIME_PLACEHOLDER | tools/sanity.py full |
+| Sanity (iteration tax) | wall | 39.4s full, clean (cargo-test 12.4s of it) | tools/sanity.py --baseline origin/main |
 
 Census verdict: the backlog re-ranks with the client-host
 per-trap answer rebuild first, ahead of uniform-set
