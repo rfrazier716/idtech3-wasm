@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 use runtime::engine_step::{
     EngineEvent, FaultAction, RecoveryStep, StepFacts, StepInput, StepLeg, StepOutcome,
 };
+use runtime::engine_wiring::{Subsystems, WiringOutcome};
 
 use crate::contract::{Fault, FaultCode, FrameInput, HostEvent, HostRequest, KeyEvent};
 
@@ -136,6 +137,33 @@ pub fn outcome_requests(outcome: &StepOutcome) -> Vec<HostRequest> {
         }
     }
     requests
+}
+
+/// Host requests from a settled wiring outcome (E4.3 live legs).
+pub fn wiring_requests(outcome: &WiringOutcome) -> Vec<HostRequest> {
+    let mut requests = Vec::new();
+    for leg in &outcome.settled {
+        if matches!(leg, StepLeg::ExitHost) {
+            requests.push(HostRequest::Exit);
+        }
+    }
+    if let Some(action) = &outcome.fault
+        && let Some(r) = fault_request(action)
+    {
+        requests.push(r);
+    }
+    requests
+}
+pub fn settle_frame<S: Subsystems>(
+    wiring: &mut runtime::EngineWiring,
+    frame: &FrameInput,
+    facts: StepFacts,
+    subs: &mut S,
+) -> (WiringOutcome, Vec<HostEvent>, Vec<HostRequest>) {
+    let (input, rest) = step_input(frame, facts);
+    let outcome = wiring.step(input, subs);
+    let requests = wiring_requests(&outcome);
+    (outcome, rest, requests)
 }
 
 #[cfg(test)]

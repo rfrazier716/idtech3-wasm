@@ -16,6 +16,7 @@ pub mod console;
 pub mod console_ui;
 pub mod cvars;
 pub mod engine_step;
+pub mod engine_wiring;
 pub mod mumble;
 pub mod number;
 pub mod output;
@@ -43,6 +44,7 @@ pub use cvars::{Cvars, GuestCopy, Range, flag};
 pub use engine_step::{
     EngineEvent, EngineFault, EnginePhase, EngineStep, FaultKind, StepInput, StepLeg, StepOutcome,
 };
+pub use engine_wiring::{ArenaTokens, EngineWiring, Subsystems, WiringOutcome, listing_candidates};
 pub use output::{Fault, Output};
 pub use server_host::ServerHost;
 pub use shim::{AviHandle, AviLeg, AviSession, CinPlayRequest, CinQueue, ServiceOwner};

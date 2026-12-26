@@ -3012,3 +3012,36 @@ Seeded playback pass, samples identical. Renderer scenes
 pass with negative tests. Sound check pass with negative
 tests. Guardrails source ok, 325 seams, 112 retired,
 target imports 80 with 56 gl. Sanity quick clean.
+
+### E4.3 wiring beside C bodies
+
+Legs settle live in `rust/runtime/src/engine_wiring.rs`:
+`EngineWiring` owns EngineStep, VmRegistry, completion
+registry, and arena token table. Init, step, and shutdown
+legs settle in order against a `Subsystems` settlement; a
+leg fault becomes a fault value with recovery legs settled
+(forced VM unload through the registry), no longjmp crosses
+a Rust frame, pacing stays a wait value. Guest load, call,
+trap, free, and transcript drain route through VmRegistry.
+Console tab completion takes file candidates from the E4.2
+storage listing (bytewise exact case, directory and
+extension filtered). Zone and hunk tokens own their bytes
+in the token table with double-free refusal and free-by-tag.
+Host-web `settle_frame` composes FrameInput translation,
+wiring settlement, and host requests.
+
+`common.c`, `vm.c`, and `vm_rust.c` are not deleted: product
+entry is still the Emscripten main loop, C callers still take
+synchronous pointers and handles, and transcript re-rooting
+waits on the E6 harness split. They delete with the host
+entry flip. No seam added or deleted (325 seams, 112
+retired).
+
+Evidence: runtime tests 110 plus 10 plus 26 pass, host-web
+36 pass, clippy clean with warnings denied, console-chat
+check pass (13,761 lines, 0 differences, negative tests
+caught), guardrails source ok, sanity quick clean. Product
+build, menu, seeded, scenes, and sound evidence could not
+rerun in this environment: emsdk is not installed here
+(`emcmake not found`), so those legs rest on the E4.2 tree
+evidence until the entry flip reruns them.
