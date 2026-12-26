@@ -14,7 +14,7 @@
     "scenes": "main-v4",
     "synthvm": "main-v4"
   },
-  "pack_sha256": "02964773c7ac151f5ad269b8107a1829b592519e9c60293d7cddb4190de03888",
+  "pack_sha256": "a9ce7ec22f16a097d2d277e400662585fc0d6d93c7d59bbeaa7b75c4759c41a4",
   "sessions": {
     "demo": {
       "ledger.jsonl": "f573b0cd30c6d18d650fb1bcd6b547d12245df9ef81967dffc529d549b9fec59",

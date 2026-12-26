@@ -46,6 +46,26 @@ def read(idx, name: str) -> bytes | None:
         return z.read(info.filename)
 
 
+def write_pack(out: Path, entries) -> int:
+    """Write (name, data) entries as a deterministic pk3.
+
+    Fixed timestamp: writestr(name, ...) stamps entries with the
+    current time, so the pack hash could never match goldens.lock
+    pack_sha256 on rebuild and the corpus gate refused every
+    locally built pack. Callers pass entries sorted by name;
+    content comes from pinned, checksum-verified assets.
+    """
+    total = 0
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries:
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o600 << 16
+            z.writestr(info, data)
+            total += len(data)
+    return total
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--map", action="append", dest="maps",
@@ -180,14 +200,9 @@ def main() -> int:
                if t not in shader_blocks and not add(t)]
 
     out = Path(args.out)
-    total = 0
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for name in sorted(keep):
-            data = read(idx, name)
-            if data is None:
-                continue
-            z.writestr(name, data)
-            total += len(data)
+    entries = [(name, data) for name in sorted(keep)
+               if (data := read(idx, name)) is not None]
+    total = write_pack(out, entries)
     print(f"harness pack: {out} {out.stat().st_size/1048576:.1f}MB "
           f"({len(keep)} files, {total/1048576:.1f}MB uncompressed)")
     if missing:
