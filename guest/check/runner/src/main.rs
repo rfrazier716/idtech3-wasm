@@ -4,6 +4,7 @@
 //!   runner <file.qvm> [command arg0 arg1]...   drive and print transcript
 //!   runner --bench <file.qvm> <frames> <reps>  time command 106
 //!   runner --pushcube <file.qvm> <thinks>      push-cube sink drive
+//!   runner --cgame-move <file.qvm>             cgame movement fixture drive
 //!
 //! Trap sink: trap_Print (0), trap_Error (1, drops activation),
 //! trap_GetUsercmd (36), shared sqrt/floor/ceil (106/110/111), and the
@@ -13,6 +14,7 @@
 //! outer handler must survive, and the nested handler must not see it.
 #![forbid(unsafe_code)]
 
+mod cgame_move;
 mod pushcube;
 
 use abi::{Word, VMMAIN_ARGS};
@@ -189,6 +191,12 @@ fn main() {
             "bench frames={frames} reps={reps} best_s={best:.6} checksum={checksum:?} entity_frames_per_s={:.0}",
             (frames as f64 * 1024.0) / best
         );
+        return;
+    }
+    if argv.len() > 1 && argv[1] == "--cgame-move" {
+        let image = std::fs::read(&argv[2]).expect("read qvm");
+        let mut module = Module::load(&image).expect("Module::load");
+        cgame_move::run(&mut module);
         return;
     }
     if argv.len() > 1 && argv[1] == "--pushcube" {

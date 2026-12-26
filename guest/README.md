@@ -24,6 +24,14 @@ one and loads in any engine that implements the trap table.
   beside the C cgame by
   `examples/push-cube/build-rust.py` and verified in-engine by
   `examples/push-cube/verify-rust.py`.
+- `qvm-movement/` -- shared bg-shaped player movement: one core
+  compiled into game and cgame guests, world queries injected
+  through a trait with a game-trap adapter and a cgame CM-trap
+  adapter. Scope ledger and parity/trig numbers in its README.
+- `movement-cgame-fixture/` -- smallest guest wiring qvm-movement
+  to the generated cgame bindings; the guest check drives it
+  through a CM trap sink and asserts its prediction checksum
+  matches the host parity test.
 - `neg/` -- negative-test guest: shapes that must translate correctly
   (truncating casts, i64 basics) and shapes that must fail loudly
   (f64, memory.grow), one cargo feature each.
@@ -126,11 +134,17 @@ name at build time: QVM has no 64-bit float to hold the result.
 
 Math: `sqrt`/`floor`/`ceil` go through the shared trap symbols, so
 they match the C guest library exactly. `sin`/`cos`/`atan2` are
-deterministic polynomials in the runtime (max error about 2e-6 and
-1e-5 rad respectively), not the `bg_lib` table values and not
-libm-exact. Whether guests should match the C tables bit for bit is
-an open campaign decision; the probe math sweep pins current values
-either way.
+deterministic polynomials in the runtime, not the `bg_lib` table
+values and not libm-exact. Measured (qvm-movement parity test,
+all 65536 usercmd yaws): polynomial sin max error against true
+sine is 1.569e-4, divergence from the bg_lib table is max
+0.001534, and swapping only the trig source over a 221-command
+movement sequence diverges origin by at most 0.451 units. An
+earlier revision of this paragraph claimed 2e-6 polynomial
+error; that was wrong by two orders of magnitude. Whether guests
+should match the C tables bit for bit, improve the polynomial, or
+keep it is an open campaign decision; the probe math sweep pins
+current values either way.
 
 ## Dependencies
 

@@ -251,6 +251,28 @@ def main():
     print(f"pushcube: rust qvm {push_qvm.stat().st_size} bytes, "
           f"c qvm {c_qvm.stat().st_size} bytes, origins match")
 
+    # Cgame movement fixture (M4 lane C): qvm-movement wired to the
+    # generated cgame trap family, driven through the CM trap sink
+    # over the same AABB world as the host parity test. The return
+    # value is the final playerState checksum; -234765 is
+    # 0xfffc6af3, the checksum the host parity test prints for the
+    # same script through both adapters (spawn fall, 200 forward
+    # usercmds, clip at the cube face, origin -47 0 24).
+    fixture_qvm = out / "movement-cgame-fixture.qvm"
+    result = build_guest(
+        "guest/movement-cgame-fixture", fixture_qvm,
+        syscalls="harness/checks/qvm-traps/generated/cgame_syscalls.asm")
+    assert result.returncode == 0, result.stdout + result.stderr
+    print(result.stdout.strip().splitlines()[-2])  # census line
+    result = run([str(runner), "--cgame-move", str(fixture_qvm)], cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "trap_unknown" not in result.stdout, result.stdout
+    assert "fault" not in result.stdout, result.stdout
+    assert 'trap_Print "movement-cgame-fixture: prediction done\\n"' in result.stdout
+    assert "vmMain(0,0,0) -> Some(-234765)" in result.stdout, result.stdout
+    print(f"movement-cgame-fixture: qvm {fixture_qvm.stat().st_size} bytes, "
+          "checksum matches host parity")
+
     print("rust-guest check: ok")
     return 0
 

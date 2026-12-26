@@ -6,8 +6,13 @@ version = 4
 name = "pushcube-game"
 version = "0.0.0"
 dependencies = [
+ "qvm-movement",
  "qvm-runtime",
 ]
+
+[[package]]
+name = "qvm-movement"
+version = "0.0.0"
 
 [[package]]
 name = "qvm-runtime"

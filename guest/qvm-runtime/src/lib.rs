@@ -306,8 +306,9 @@ macro_rules! panic_handler {
 // polynomials: deterministic across hosts, no trap round trip, and the
 // accuracy is documented rather than implied. Whether trig should
 // match bg_lib's table values instead is an open arbiter decision;
-// these implementations are correctly rounded to about 1 ulp over the
-// reduced range, which is the libm-shaped choice.
+// these implementations are measured in the qvm-movement parity
+// test: sin max error against true sine is 1.569e-4, not the
+// about-1-ulp an earlier revision of this comment claimed.
 
 pub mod math {
     use super::{ceil, floor, sqrt};
@@ -355,7 +356,8 @@ pub mod math {
     }
 
     /// Sine via a 7th-degree polynomial on [-pi/2, pi/2] with quadrant
-    /// folding. Max error about 2e-6 over the reduced range.
+    /// folding. Max error about 1.6e-4 over the reduced range (the
+    /// Taylor remainder at pi/2), measured in qvm-movement tests.
     pub fn sinf(x: f32) -> f32 {
         let mut r = reduce(x);
         if r > HALF_PI {

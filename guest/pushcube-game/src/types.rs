@@ -32,10 +32,16 @@
 #[path = "../../../harness/checks/qvm-traps/generated/shared_types.rs"]
 mod generated;
 
-pub use generated::*;
+pub use generated::{
+    Cplane, EntityShared, EntityState, GameState, Glconfig, PcToken, RefEntity, Refdef,
+    SharedEntity, Snapshot, Trajectory, VmCvar,
+};
 
-/// This crate's spelling of the generated `usercmd_t` type.
-pub type UserCmd = Usercmd;
+/// Movement types come from `qvm-movement` so the game guest and the
+/// movement crate share one Rust type identity; qvm-movement itself
+/// includes the same generated shared types, so layouts are the
+/// generated ones, not hand-mirrored copies.
+pub use qvm_movement::{PlayerState, Trace, UserCmd, Vec3};
 
 pub const MAX_CLIENTS: usize = 64;
 pub const MAX_GENTITIES: usize = 1024;
