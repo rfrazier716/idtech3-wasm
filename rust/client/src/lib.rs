@@ -614,6 +614,10 @@ pub struct ClientCore {
     /// `cls.numglobalservers`: -1 means a global request is awaiting
     /// its first response (cl_main.c:4302, 2528).
     pub num_global_servers: i32,
+    /// Bumped on every product mutation of the browser server lists
+    /// so host mirror checks are O(1) instead of scanning all three
+    /// lists on every trap answer.
+    pub browser_generation: u64,
     pub ping_update_source: Option<BrowserList>,
     pub input: InputState,
     pub snapshots: Vec<SnapshotSummary>,
@@ -652,6 +656,10 @@ pub struct ClientCore {
     pub entity_baselines: Vec<EntityState>,
     pub snapshot_ring: Vec<Snapshot>,
     pub snap: Snapshot,
+    /// Bumped on every product mutation of `snap` so host mirror
+    /// checks are O(1) instead of serializing the snapshot payload
+    /// on every trap answer.
+    pub snap_generation: u64,
     pub new_snapshots: bool,
     pub parse_entities_num: i32,
     pub last_executed_server_command: i32,
@@ -1583,6 +1591,7 @@ impl ClientCore {
     }
 
     fn set_server_info_by_address(&mut self, from: &EndpointFacts, info: Option<&[u8]>, ping: i32) {
+        let mut changed = false;
         for list in [
             BrowserList::Local,
             BrowserList::Global,
@@ -1591,8 +1600,12 @@ impl ClientCore {
             for entry in self.browser_list_mut(list).iter_mut() {
                 if same_endpoint(&entry.endpoint, from) {
                     Self::set_server_info(entry, info, ping);
+                    changed = true;
                 }
             }
+        }
+        if changed {
+            self.browser_generation = self.browser_generation.wrapping_add(1);
         }
     }
 
@@ -1616,6 +1629,7 @@ impl ClientCore {
             entry.endpoint.ip = None;
             entry.endpoint.display.clear();
         }
+        self.browser_generation = self.browser_generation.wrapping_add(1);
         // Slots stay, addresses cleared, visible flags kept; the
         // local count is the nonempty prefix infoResponse fills.
         let message = Self::oob(b"getinfo xxx");
@@ -1712,6 +1726,7 @@ impl ClientCore {
         line.extend_from_slice(b")...\n");
         Self::console(&mut effects, line, false);
         self.num_global_servers = -1;
+        self.browser_generation = self.browser_generation.wrapping_add(1);
         self.ping_update_source = Some(BrowserList::Global);
         let mut command = if matches!(master.ip, Some(IpFacts::V6 { .. })) {
             if self.settings.net_enabled_v4 {
@@ -1755,11 +1770,14 @@ impl ClientCore {
     /// Favorites refresh: mark favorites visible and queue visible
     /// pings, the AS_FAVORITES path UI drives (cl_ui.c LAN_*).
     pub fn refresh_favorites(&mut self, now_ms: i32) -> (bool, Effects) {
-        for entry in &mut self.favorite_servers {
-            entry.visible = true;
-            if entry.ping_ms == 0 {
-                entry.ping_ms = -1;
+        if !self.favorite_servers.is_empty() {
+            for entry in &mut self.favorite_servers {
+                entry.visible = true;
+                if entry.ping_ms == 0 {
+                    entry.ping_ms = -1;
+                }
             }
+            self.browser_generation = self.browser_generation.wrapping_add(1);
         }
         self.update_visible_pings(BrowserList::Favorites, now_ms)
     }
@@ -1773,12 +1791,14 @@ impl ClientCore {
         } else if let Some(entry) = entries.get_mut(index as usize) {
             entry.visible = visible;
         }
+        self.browser_generation = self.browser_generation.wrapping_add(1);
     }
 
     pub fn reset_pings(&mut self, list: BrowserList) {
         for entry in self.browser_list_mut(list).iter_mut() {
             entry.ping_ms = -1;
         }
+        self.browser_generation = self.browser_generation.wrapping_add(1);
     }
 
     /// CL_UpdateVisiblePings_f (cl_main.c:4547): queue getinfo for
@@ -1843,6 +1863,7 @@ impl ClientCore {
                     let visible = self.global_servers[i].visible;
                     self.global_servers[i] = BrowserEntry::new(overflow);
                     self.global_servers[i].visible = visible;
+                    self.browser_generation = self.browser_generation.wrapping_add(1);
                 }
             }
         }
@@ -2173,6 +2194,7 @@ impl ClientCore {
             }
         }
         self.num_global_servers = count as i32;
+        self.browser_generation = self.browser_generation.wrapping_add(1);
         let total = count + self.global_overflow.len();
         Self::console(
             effects,
@@ -2254,6 +2276,7 @@ impl ClientCore {
                     }
                 }
             }
+            self.browser_generation = self.browser_generation.wrapping_add(1);
             return;
         }
         if self.ping_update_source != Some(BrowserList::Local) {
@@ -2299,6 +2322,7 @@ impl ClientCore {
         } else {
             self.local_servers.push(entry);
         }
+        self.browser_generation = self.browser_generation.wrapping_add(1);
         let second = if info_end < rest.len() && rest[info_end] == b'\n' {
             &rest[info_end + 1..]
         } else {
@@ -2448,6 +2472,7 @@ impl ClientCore {
             }
             BrowserList::Favorites => self.favorite_servers.push(entry),
         }
+        self.browser_generation = self.browser_generation.wrapping_add(1);
         1
     }
 
@@ -2456,6 +2481,7 @@ impl ClientCore {
     }
 
     pub fn remove_server(&mut self, list: BrowserList, facts: &EndpointFacts) {
+        let mut removed = false;
         match list {
             BrowserList::Local => {
                 if let Some(i) = self
@@ -2464,6 +2490,7 @@ impl ClientCore {
                     .position(|e| same_endpoint(&e.endpoint, facts))
                 {
                     self.local_servers.remove(i);
+                    removed = true;
                 }
             }
             BrowserList::Global => {
@@ -2474,6 +2501,7 @@ impl ClientCore {
                 {
                     self.global_servers.remove(i);
                     self.num_global_servers = self.global_servers.len() as i32;
+                    removed = true;
                 }
             }
             BrowserList::Favorites => {
@@ -2483,8 +2511,12 @@ impl ClientCore {
                     .position(|e| same_endpoint(&e.endpoint, facts))
                 {
                     self.favorite_servers.remove(i);
+                    removed = true;
                 }
             }
+        }
+        if removed {
+            self.browser_generation = self.browser_generation.wrapping_add(1);
         }
     }
 
@@ -2544,6 +2576,7 @@ impl ClientCore {
         self.global_servers = global;
         self.num_global_servers = self.global_servers.len() as i32;
         self.favorite_servers = favorites;
+        self.browser_generation = self.browser_generation.wrapping_add(1);
     }
     pub fn browser_count(&self, list: BrowserList) -> i32 {
         match list {
@@ -3217,5 +3250,28 @@ mod tests {
         assert!(e.effects.iter().any(|x| matches!(x,
             Effect::Lifecycle { call: LifecycleCall::RunCommand {
                 command, execute_now: true } } if command == b"demo next")));
+    }
+    #[test]
+    fn browser_generation_bumps_on_mutations() {
+        let mut core = ClientCore::default();
+        let g0 = core.browser_generation;
+        let ep = facts(31, Locality::Lan);
+        core.seed_browser_cache(Vec::new(), alloc::vec![BrowserEntry::new(ep.clone())]);
+        let g1 = core.browser_generation;
+        assert!(g1 > g0);
+        core.mark_server_visible(BrowserList::Favorites, 0, false);
+        let g2 = core.browser_generation;
+        assert!(g2 > g1);
+        core.reset_pings(BrowserList::Favorites);
+        let g3 = core.browser_generation;
+        assert!(g3 > g2);
+        core.remove_server(BrowserList::Favorites, &ep);
+        let g4 = core.browser_generation;
+        assert!(g4 > g3);
+        // Removing an absent entry leaves the generation unchanged.
+        core.remove_server(BrowserList::Favorites, &ep);
+        assert_eq!(core.browser_generation, g4);
+        assert_eq!(core.add_server(BrowserList::Favorites, b"srv", ep), 1);
+        assert!(core.browser_generation > g4);
     }
 }
