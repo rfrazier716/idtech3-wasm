@@ -1379,3 +1379,64 @@ test("browser host drains storage completions and persistence fact", async () =>
   assert.ok(frame.events.some((event) => event.type === "StoragePersistence"));
   host.detach();
 });
+
+// Host-entry flip legs: GL imports, DMA position, gamma
+// final pass, Mumble product path, Present as swap.
+import {
+  GL_IMPORT_NAMES,
+  createGammaFinalPass,
+  createGlImportModule,
+  dmaPosition,
+  gammaPostprocessValues,
+} from "./host.js";
+import { readFileSync } from "node:fs";
+
+test("gl import module covers exactly the target allowlist gl group", () => {
+  const allow = readFileSync(new URL("../rust/host-imports-target.txt", import.meta.url), "utf8")
+    .split("\n").filter((l) => l.startsWith("gl.")).map((l) => l.slice(3));
+  assert.deepEqual([...GL_IMPORT_NAMES].sort(), allow.sort());
+  const calls = [];
+  const fake = new Proxy({}, { get: (_t, name) => (...args) => { calls.push([name, ...args]); return { name }; } });
+  const memory = { buffer: new ArrayBuffer(4096) };
+  const mod = createGlImportModule({ gl: fake, memory });
+  assert.deepEqual(Object.keys(mod).sort(), [...GL_IMPORT_NAMES].sort());
+  const prog = mod.glCreateProgram();
+  const shader = mod.glCreateShader(0x8b31);
+  assert.ok(prog > 0 && shader > 0); // per-kind tables, as C name spaces
+  mod.glAttachShader(prog, shader);
+  mod.glUseProgram(0);
+  mod.glViewport(0, 0, 800, 600);
+  assert.ok(calls.some((c) => c[0] === "viewport" && c[3] === 800));
+  // String and gen legs read and write module memory.
+  const mem = new Uint8Array(memory.buffer);
+  mem.set(new TextEncoder().encode("uTex\0"), 64);
+  const loc = mod.glGetUniformLocation(prog, 64);
+  assert.ok(loc > 0);
+  mod.glGenBuffers(2, 128);
+  const ids = new Uint32Array(memory.buffer, 128, 2);
+  assert.ok(ids[0] > 0 && ids[1] > ids[0]);
+  mod.glDeleteBuffers(2, 128);
+  mod.glBindBuffer(0x8892, ids[0]);
+  assert.ok(calls.some((c) => c[0] === "bindBuffer" && c[2] === null));
+});
+
+test("dma position folds played frames into the ring in samples", () => {
+  assert.deepEqual(dmaPosition({ playedFrames: 0, ringFrames: 4096 }), { frame: 0, dmaPos: 0, wraps: 0 });
+  assert.deepEqual(dmaPosition({ playedFrames: 4097, ringFrames: 4096 }), { frame: 1, dmaPos: 2, wraps: 1 });
+  assert.deepEqual(dmaPosition({ playedFrames: 100, ringFrames: 0 }), { frame: 0, dmaPos: 0, wraps: 0 });
+});
+
+test("gamma values mirror Rust and final pass skips neutral", () => {
+  assert.equal(gammaPostprocessValues(1, 1).enabled, false);
+  assert.equal(gammaPostprocessValues(2, 1).exponent, 0.5);
+  assert.equal(gammaPostprocessValues(99, 1).exponent, 1 / 3);
+  const calls = [];
+  const fake = new Proxy({ VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, TEXTURE0: 3, TEXTURE_2D: 4, FRAMEBUFFER: 5, TRIANGLES: 4 },
+    { get: (t, name) => name in t ? t[name] : (...args) => { calls.push([name, ...args]); return {}; } });
+  const pass = createGammaFinalPass(fake);
+  assert.equal(pass.apply({}, 800, 600, 1, 1).applied, false);
+  assert.equal(calls.length, 0);
+  assert.equal(pass.apply({}, 800, 600, 1.6, 1).applied, true);
+  assert.ok(calls.some((c) => c[0] === "drawArrays"));
+  assert.ok(calls.some((c) => c[0] === "uniform1f" && Math.abs(c[2] - 1 / 1.6) < 1e-9));
+});

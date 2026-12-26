@@ -3045,3 +3045,61 @@ build, menu, seeded, scenes, and sound evidence could not
 rerun in this environment: emsdk is not installed here
 (`emcmake not found`), so those legs rest on the E4.2 tree
 evidence until the entry flip reruns them.
+
+### Host-entry flip legs beside SDL
+
+Environment correction: emsdk 6.0.12 is installed at
+`~/workspace/emsdk`; sourcing `emsdk_env.sh` puts emcc and
+emcmake on PATH. The E4.3 note that emsdk was missing was
+wrong, and this slice reran product evidence on this tree.
+
+Legs landed beside the product in `web/host.js`. The GL
+import module (`createGlImportModule`) provides exactly
+the 56 `gl.*` names in the target allowlist, C-shaped with
+integer handle tables per kind and pointers into module
+memory, over the WebGL2 context the browser host created.
+Swap is Present: the executor counts presents and the
+browser composites, with no SDL_GL_SwapWindow and no
+glFinish. DMA position shape: the AudioWorklet reports
+played frames, and `dmaPosition` folds them into the ring
+as dma_pos in samples (frames times channels), the exact
+`SNDDMA_GetDMAPos` shape the mixer clock takes. Gamma
+final pass (`createGammaFinalPass`) applies
+pow(color, exponent) times intensity in shader over the
+scene texture, values mirroring `render::gamma_postprocess`,
+skipping the draw at neutral; this replaces `sdl_gamma.c`
+at flip. Mumble host offer is the product path shape:
+`MumbleValues` requests settle through the browser host
+offer, off until an embedder listener registers, with the
+VoIP suppression fact on the offer. AVI session wiring:
+seeded session legs assembled as a file equal direct
+`AviWriter` bytes over 30 deterministic frames, and the
+audio residue decision is per-session buffering: leftover
+PCM below one frame at close is dropped, not carried into
+the next session as the C static buffer did.
+
+Brightness evidence: menu pair at r_gamma 1.0 and 1.6 in
+`docs/images/flip-gamma-pair.jpg`, mean luminance 12.01 to
+33.54. The shipped product still applies gamma through
+pictures; the pair pins direction and magnitude the final
+pass must reproduce at flip.
+
+Deletion readiness: sdl_gamma.c ready once the final pass
+settles live at entry; cl_avi.c ready once session legs
+settle through storage at entry, residue decided above.
+sdl_input.c, sdl_glimp.c, and sdl_snd.c still delete only
+with product entry itself: input delivery, GL context
+creation, and audio device open must become the host legs
+above instead of SDL, in the same diff that flips entry.
+No seam added or deleted (325 seams, 112 retired).
+
+Evidence on this tree: product build green, wasm
+3,281,264 bytes and JS 228,166 report-only. Menu smoke
+pass, non-black fraction 0.096. Seeded playback pass,
+10 samples, screenshot pairs identical. Renderer scenes
+56 of 56 identical, goldens 56 of 56. Sound check pass,
+180 lines, 0 differences. Node host tests 35 pass,
+including allowlist-exact GL imports, DMA folding, gamma
+neutral skip. Runtime AVI tests pass including seeded
+comparison. Guardrails source ok, target imports 80 with
+56 gl. Sanity quick clean.

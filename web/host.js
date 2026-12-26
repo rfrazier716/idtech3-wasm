@@ -169,7 +169,7 @@ export async function openAudioOutput({ sampleRate = 48000, channels = 2, contex
   const ctx = context ?? new AudioContext({ sampleRate, latencyHint: "interactive" });
   const workletSource = `
     class Idt3Output extends AudioWorkletProcessor {
-      constructor() { super(); this.queue = []; this.queued = 0; this.underruns = 0;
+      constructor() { super(); this.queue = []; this.queued = 0; this.underruns = 0; this.played = 0;
         this.port.onmessage = (e) => { this.queue.push(e.data); this.queued += e.data.length; }; }
       process(inputs, outputs) {
         const out = outputs[0]; const frames = out[0].length; const ch = out.length;
@@ -181,10 +181,10 @@ export async function openAudioOutput({ sampleRate = 48000, channels = 2, contex
             for (let i = 0; i < take; i++) out[c][done + i] = buf[i * ch + c];
           if (take === avail) this.queue.shift();
           else this.queue[0] = buf.subarray(take * ch);
-          this.queued -= take * ch; done += take;
+          this.queued -= take * ch; done += take; this.played += take;
         }
         if (done < frames) { this.underruns++; for (let c = 0; c < ch; c++) out[c].fill(0, done); }
-        this.port.postMessage({ queuedFrames: this.queued / ch, underruns: this.underruns });
+        this.port.postMessage({ queuedFrames: this.queued / ch, underruns: this.underruns, playedFrames: this.played });
         return true;
       }
     }
@@ -193,7 +193,7 @@ export async function openAudioOutput({ sampleRate = 48000, channels = 2, contex
   await ctx.audioWorklet.addModule(url);
   const node = new AudioWorkletNode(ctx, "idt3-output", { outputChannelCount: [channels] });
   node.connect(ctx.destination);
-  let stats = { queuedFrames: 0, underruns: 0 };
+  let stats = { queuedFrames: 0, underruns: 0, playedFrames: 0 };
   node.port.onmessage = (e) => { stats = e.data; };
   return {
     sampleRate: ctx.sampleRate,
@@ -208,6 +208,8 @@ export async function openAudioOutput({ sampleRate = 48000, channels = 2, contex
       });
     },
     underruns() { return stats.underruns; },
+    playedFrames() { return stats.playedFrames ?? 0; },
+    dmaPosition(ringFrames) { return dmaPosition({ playedFrames: stats.playedFrames ?? 0, ringFrames, channels }); },
     async close() { node.disconnect(); await ctx.close(); },
   };
 }
@@ -259,6 +261,210 @@ export function createMumbleOffer() {
     latest() { return latest; },
     suppressesVoipCapture() { return listener !== null; },
   };
+}
+
+// Host-entry flip legs beside the SDL bodies. The shipped
+// product still enters through Emscripten and SDL; these are
+// the shapes the flip settles live, tested against fakes so
+// the deletion diff only changes entry, not behavior.
+
+// DMA position shape: the mixer clock takes dma_pos in
+// samples (frames times channels) inside the ring, exactly
+// SNDDMA_GetDMAPos. The worklet reports played frames; the
+// host folds them into the ring the engine painted.
+export function dmaPosition({ playedFrames = 0, ringFrames, channels = 2 } = {}) {
+  if (!ringFrames || ringFrames <= 0) return { frame: 0, dmaPos: 0, wraps: 0 };
+  const played = Math.max(0, Math.floor(playedFrames));
+  const frame = played % ringFrames;
+  return { frame, dmaPos: frame * channels, wraps: Math.floor(played / ringFrames) };
+}
+
+// Gamma postprocess values, mirroring render::gamma_postprocess:
+// exponent 1/gamma with gamma clamped 0.5..3, disabled at
+// neutral gamma and intensity.
+export function gammaPostprocessValues(gamma, intensity = 1) {
+  const clamped = Math.min(3, Math.max(0.5, gamma));
+  return {
+    exponent: 1 / clamped,
+    intensity,
+    enabled: Math.abs(clamped - 1) > Number.EPSILON || Math.abs(intensity - 1) > Number.EPSILON,
+  };
+}
+
+// Gamma final pass: WebGL has no gamma ramp, so the flip
+// renders the scene to a texture and this pass applies
+// pow(color, exponent) * intensity to the default
+// framebuffer, replacing sdl_gamma.c. Neutral values skip
+// the draw entirely; the caller presents the scene as-is.
+export function createGammaFinalPass(gl) {
+  let program = null;
+  let vao = null;
+  function ensure() {
+    if (program) return true;
+    if (!gl?.createShader) return false;
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(vs, "#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}");
+    gl.compileShader(vs);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(fs, "#version 300 es\nprecision highp float;uniform sampler2D uTex;uniform float uExponent;uniform float uIntensity;uniform vec2 uSize;out vec4 o;void main(){vec4 c=texelFetch(uTex,ivec2(gl_FragCoord.xy),0);o=vec4(pow(c.rgb,vec3(uExponent))*uIntensity,c.a);}");
+    gl.compileShader(fs);
+    program = gl.createProgram();
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    vao = gl.createVertexArray ? gl.createVertexArray() : null;
+    return true;
+  }
+  return {
+    apply(texture, width, height, gamma, intensity = 1) {
+      const values = gammaPostprocessValues(gamma, intensity);
+      if (!values.enabled) return { applied: false, values };
+      if (!ensure()) return { applied: false, values };
+      gl.bindFramebuffer?.(gl.FRAMEBUFFER ?? 0x8d40, null);
+      gl.viewport(0, 0, width, height);
+      gl.useProgram(program);
+      if (vao && gl.bindVertexArray) gl.bindVertexArray(vao);
+      gl.activeTexture(gl.TEXTURE0 ?? 0x84c0);
+      gl.bindTexture(gl.TEXTURE_2D ?? 0x0de1, texture);
+      const loc = (name) => gl.getUniformLocation(program, name);
+      gl.uniform1i(loc("uTex"), 0);
+      gl.uniform1f(loc("uExponent"), values.exponent);
+      gl.uniform1f(loc("uIntensity"), values.intensity);
+      if (gl.uniform2f) gl.uniform2f(loc("uSize"), width, height);
+      gl.drawArrays(gl.TRIANGLES ?? 4, 0, 3);
+      return { applied: true, values };
+    },
+  };
+}
+
+// GL import module: the 56 gl.* names in
+// rust/host-imports-target.txt, C-shaped (integer handles,
+// pointers into module memory) over a WebGL2 context.
+// Handles are table indices; 0 is null, as C. Memory views
+// are taken fresh per call because growth detaches buffers.
+// Swap is not a GL import: Present ends the step and the
+// browser composites, which is the flip replacement for
+// SDL_GL_SwapWindow.
+export const GL_IMPORT_NAMES = [
+  "glActiveTexture","glAttachShader","glBindAttribLocation","glBindBuffer",
+  "glBindTexture","glBindVertexArray","glBlendFunc","glBufferData",
+  "glBufferSubData","glClear","glClearColor","glClearDepthf","glCompileShader",
+  "glCreateProgram","glCreateShader","glCullFace","glDeleteBuffers",
+  "glDeleteProgram","glDeleteShader","glDeleteTextures","glDeleteVertexArrays",
+  "glDepthFunc","glDepthMask","glDepthRangef","glDetachShader","glDisable",
+  "glDrawElements","glEnable","glEnableVertexAttribArray","glFinish",
+  "glGenBuffers","glGenTextures","glGenVertexArrays","glGetError",
+  "glGetIntegerv","glGetProgramiv","glGetShaderiv","glGetUniformLocation",
+  "glLinkProgram","glPixelStorei","glPolygonOffset","glReadPixels","glScissor",
+  "glShaderSource","glTexImage2D","glTexParameterf","glTexParameteri",
+  "glTexSubImage2D","glUniform1f","glUniform1i","glUniform3f","glUniform4f",
+  "glUniformMatrix4fv","glUseProgram","glVertexAttribPointer","glViewport",
+];
+
+export function createGlImportModule({ gl, getGl, memory } = {}) {
+  const ctx = () => (getGl ? getGl() : gl);
+  const tables = { program: [null], shader: [null], buffer: [null], texture: [null], vao: [null], uniform: [null] };
+  const intern = (table, obj) => {
+    if (obj == null) return 0;
+    const existing = tables[table].indexOf(obj);
+    if (existing > 0) return existing;
+    tables[table].push(obj);
+    return tables[table].length - 1;
+  };
+  const lookup = (table, id) => (id > 0 ? tables[table][id] ?? null : null);
+  const drop = (table, id) => { if (id > 0) tables[table][id] = null; };
+  const bytes = (ptr, len) => new Uint8Array(memory.buffer, ptr, len);
+  const i32s = (ptr, n) => new Int32Array(memory.buffer, ptr, n);
+  const u32s = (ptr, n) => new Uint32Array(memory.buffer, ptr, n);
+  const f32s = (ptr, n) => new Float32Array(memory.buffer, ptr, n);
+  const cstring = (ptr) => {
+    const view = new Uint8Array(memory.buffer);
+    let end = ptr;
+    while (view[end] !== 0) end++;
+    return new TextDecoder().decode(view.subarray(ptr, end));
+  };
+  const gen = (table, make) => (n, ptr) => {
+    const out = u32s(ptr, n);
+    for (let i = 0; i < n; i++) out[i] = intern(table, make());
+  };
+  const del = (table, remove) => (n, ptr) => {
+    const ids = [...u32s(ptr, n)];
+    for (const id of ids) { const obj = lookup(table, id); if (obj) remove(obj); drop(table, id); }
+  };
+  const mod = {
+    glActiveTexture: (t) => ctx().activeTexture(t),
+    glAttachShader: (p, s) => ctx().attachShader(lookup("program", p), lookup("shader", s)),
+    glBindAttribLocation: (p, i, name) => ctx().bindAttribLocation(lookup("program", p), i, cstring(name)),
+    glBindBuffer: (t, b) => ctx().bindBuffer(t, lookup("buffer", b)),
+    glBindTexture: (t, tex) => ctx().bindTexture(t, lookup("texture", tex)),
+    glBindVertexArray: (a) => ctx().bindVertexArray(lookup("vao", a)),
+    glBlendFunc: (a, b) => ctx().blendFunc(a, b),
+    glBufferData: (t, size, ptr, usage) => ctx().bufferData(t, ptr ? bytes(ptr, size).slice() : size, usage),
+    glBufferSubData: (t, off, size, ptr) => ctx().bufferSubData(t, off, bytes(ptr, size).slice()),
+    glClear: (m) => ctx().clear(m),
+    glClearColor: (r, g, b, a) => ctx().clearColor(r, g, b, a),
+    glClearDepthf: (d) => ctx().clearDepth(d),
+    glCompileShader: (s) => ctx().compileShader(lookup("shader", s)),
+    glCreateProgram: () => intern("program", ctx().createProgram()),
+    glCreateShader: (kind) => intern("shader", ctx().createShader(kind)),
+    glCullFace: (m) => ctx().cullFace(m),
+    glDeleteBuffers: del("buffer", (o) => ctx().deleteBuffer(o)),
+    glDeleteProgram: (p) => { const o = lookup("program", p); if (o) ctx().deleteProgram(o); drop("program", p); },
+    glDeleteShader: (s) => { const o = lookup("shader", s); if (o) ctx().deleteShader(o); drop("shader", s); },
+    glDeleteTextures: del("texture", (o) => ctx().deleteTexture(o)),
+    glDeleteVertexArrays: del("vao", (o) => ctx().deleteVertexArray(o)),
+    glDepthFunc: (f) => ctx().depthFunc(f),
+    glDepthMask: (f) => ctx().depthMask(Boolean(f)),
+    glDepthRangef: (n, f) => ctx().depthRange(n, f),
+    glDetachShader: (p, s) => ctx().detachShader(lookup("program", p), lookup("shader", s)),
+    glDisable: (c) => ctx().disable(c),
+    glDrawElements: (mode, count, kind, ptr) => ctx().drawElements(mode, count, kind, ptr),
+    glEnable: (c) => ctx().enable(c),
+    glEnableVertexAttribArray: (i) => ctx().enableVertexAttribArray(i),
+    glFinish: () => ctx().finish(),
+    glGenBuffers: gen("buffer", () => ctx().createBuffer()),
+    glGenTextures: gen("texture", () => ctx().createTexture()),
+    glGenVertexArrays: gen("vao", () => ctx().createVertexArray()),
+    glGetError: () => ctx().getError(),
+    glGetIntegerv: (pname, ptr) => { i32s(ptr, 1)[0] = ctx().getParameter(pname) ?? 0; },
+    glGetProgramiv: (p, pname, ptr) => { i32s(ptr, 1)[0] = ctx().getProgramParameter(lookup("program", p), pname) ? 1 : 0; },
+    glGetShaderiv: (s, pname, ptr) => { i32s(ptr, 1)[0] = ctx().getShaderParameter(lookup("shader", s), pname) ? 1 : 0; },
+    glGetUniformLocation: (p, name) => {
+      const loc = ctx().getUniformLocation(lookup("program", p), cstring(name));
+      return loc == null ? -1 : intern("uniform", loc);
+    },
+    glLinkProgram: (p) => ctx().linkProgram(lookup("program", p)),
+    glPixelStorei: (p, v) => ctx().pixelStorei(p, v),
+    glPolygonOffset: (f, u) => ctx().polygonOffset(f, u),
+    glReadPixels: (x, y, w, h, format, kind, ptr) => ctx().readPixels(x, y, w, h, format, kind, bytes(ptr, w * h * 4)),
+    glScissor: (x, y, w, h) => ctx().scissor(x, y, w, h),
+    glShaderSource: (s, count, ptrs, lens) => {
+      let source = "";
+      const ptrArr = u32s(ptrs, count);
+      for (let i = 0; i < count; i++) {
+        if (lens) source += new TextDecoder().decode(bytes(ptrArr[i], i32s(lens, count)[i]));
+        else source += cstring(ptrArr[i]);
+      }
+      ctx().shaderSource(lookup("shader", s), source);
+    },
+    glTexImage2D: (t, level, internal, w, h, border, format, kind, ptr) =>
+      ctx().texImage2D(t, level, internal, w, h, border, format, kind, ptr ? bytes(ptr, w * h * 4).slice() : null),
+    glTexParameterf: (t, p, v) => ctx().texParameterf(t, p, v),
+    glTexParameteri: (t, p, v) => ctx().texParameteri(t, p, v),
+    glTexSubImage2D: (t, level, x, y, w, h, format, kind, ptr) =>
+      ctx().texSubImage2D(t, level, x, y, w, h, format, kind, bytes(ptr, w * h * 4).slice()),
+    glUniform1f: (loc, v) => ctx().uniform1f(lookup("uniform", loc), v),
+    glUniform1i: (loc, v) => ctx().uniform1i(lookup("uniform", loc), v),
+    glUniform3f: (loc, a, b, c) => ctx().uniform3f(lookup("uniform", loc), a, b, c),
+    glUniform4f: (loc, a, b, c, d) => ctx().uniform4f(lookup("uniform", loc), a, b, c, d),
+    glUniformMatrix4fv: (loc, count, transpose, ptr) =>
+      ctx().uniformMatrix4fv(lookup("uniform", loc), Boolean(transpose), f32s(ptr, count * 16).slice()),
+    glUseProgram: (p) => ctx().useProgram(lookup("program", p)),
+    glVertexAttribPointer: (i, size, kind, norm, stride, ptr) =>
+      ctx().vertexAttribPointer(i, size, kind, Boolean(norm), stride, ptr),
+    glViewport: (x, y, w, h) => ctx().viewport(x, y, w, h),
+  };
+  return mod;
 }
 
 
@@ -1069,6 +1275,8 @@ export function attachBrowserHost(canvas, options = {}) {
   // OPFS executor unless the embedder injects one (harness
   // seeding uses the memory host through the same requests).
   const storageHost = options.storage ?? createOpfsStorageHost({ navigator: nav });
+  const mumbleOffer = options.mumble ?? createMumbleOffer();
+  let presentCount = 0;
   const storageCompletions = [];
   const storageProgress = new Map();
   if (options.storage || typeof nav?.storage?.getDirectory === "function") {
@@ -1746,7 +1954,13 @@ export function attachBrowserHost(canvas, options = {}) {
         (options.onLog ?? ((text) => console.log(text)))(request.text);
         return true;
       case "Present":
+        // Swap as Present: the step drew, the browser
+        // composites. No SDL_GL_SwapWindow, no glFinish.
+        presentCount++;
         options.onPresent?.();
+        return true;
+      case "MumbleValues":
+        mumbleOffer.offer(request.values);
         return true;
       case "Fatal":
         options.onFatal?.(request.fault);
@@ -2020,6 +2234,9 @@ export function attachBrowserHost(canvas, options = {}) {
     pending: () => queue.length,
     size: () => lastSize,
     gl: () => gl,
+    glImports: (memory) => createGlImportModule({ getGl: () => gl, memory }),
+    presentCount: () => presentCount,
+    mumble: mumbleOffer,
     detach,
   };
 }

@@ -1075,6 +1075,64 @@ mod tests {
     }
 
     #[test]
+    fn avi_seeded_session_matches_writer_and_drops_audio_residue() {
+        // Seeded comparison for the flip residue decision:
+        // session legs assembled as a file equal the direct
+        // AviWriter bytes for the same deterministic input,
+        // and leftover PCM below one frame at close is
+        // dropped, not carried into the next session (the
+        // C static buffer carried it; per-session buffering
+        // is the decided shape).
+        let assemble = |legs: Vec<AviLeg>, file: &mut Vec<u8>| {
+            for leg in legs {
+                match leg {
+                    AviLeg::Create { header, .. } => *file = header,
+                    AviLeg::Append { bytes, .. } => file.extend_from_slice(&bytes),
+                    AviLeg::RewriteHeader { header, .. } => {
+                        file[..header.len()].copy_from_slice(&header)
+                    }
+                    AviLeg::Close { .. } | AviLeg::Print { .. } => {}
+                }
+            }
+        };
+        let mut seed = 1337u32;
+        let mut byte = move || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        };
+        let mut session = AviSession::new();
+        let (handle, legs) = session.open("videos/seeded.avi", avi_config()).unwrap();
+        let mut file = Vec::new();
+        assemble(legs, &mut file);
+        let (mut writer, header) = formats::avi::AviWriter::open(avi_config()).unwrap();
+        let mut direct = header;
+        for _ in 0..30 {
+            let frame: Vec<u8> = (0..500).map(|_| byte()).collect();
+            assemble(session.write_video(handle, &frame), &mut file);
+            direct.extend_from_slice(&writer.write_video_frame(&frame));
+            let pcm: Vec<u8> = (0..2940).map(|_| byte()).collect();
+            assemble(session.write_audio(handle, &pcm), &mut file);
+            if let Some(bytes) = writer.write_audio_frame(&pcm) {
+                direct.extend_from_slice(&bytes);
+            }
+        }
+        // Residue below one audio frame, then close.
+        let residue = [7u8; 100];
+        assert!(session.write_audio(handle, &residue).is_empty());
+        let _ = writer.write_audio_frame(&residue);
+        assemble(session.close(handle), &mut file);
+        let finish = writer.finish();
+        direct.extend_from_slice(&finish.index);
+        direct[..finish.header.len()].copy_from_slice(&finish.header);
+        assert_eq!(file, direct);
+        // Next session starts clean: residue does not
+        // complete its first audio frame early.
+        let (next, _) = session.open("videos/next.avi", avi_config()).unwrap();
+        assert!(session.write_audio(next, &[0u8; 100]).is_empty());
+        let _ = session.close(next);
+    }
+
+    #[test]
     fn shared_survivors_name_deleting_slices() {
         assert_eq!(SHARED_SURVIVORS.len(), 34);
         let names = shared::survivor_names();
