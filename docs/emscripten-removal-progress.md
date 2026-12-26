@@ -3668,3 +3668,54 @@ as product path at the flip; the C botlib flip decision
 Emscripten build, or delete C botlib by verdict, Ryan
 at flip). Then E5 binder deletion outside botlib, E6
 release/harness split with size options, E7 final flip.
+
+## Raw-page legs slice (2026-12-26, this slice)
+
+Config and command execution at raw entry: the page
+passes `?exec=` lines and embedders call
+`queueCommand`; `idt3_queue_command` queues into the
+composition, which executes `set` (cvar table plus
+timedemo/fixedtime settings), `exec` config files
+through cache/packs, `echo`, `demo`, `disconnect`,
+`connect`, and `map`. Demo/map/connect queued before
+packs land wait while pack fetches are pending instead
+of failing not-found.
+
+Demo leg live in the raw page: `demo demo088-test1`
+reads `demos/demo088-test1.dm_71` from the mounted
+pack, starts domain playback, feeds one demo record
+per step (feeding faster parses the file in a few
+frames and eof ends it), settles LoadLevel by loading
+the BSP into collision and initializing the cgame
+guest, and runs the client frame so cgame draws the
+scene through the composed renderer. Map leg loads
+the BSP and game guest; loopback client connect is
+the named remainder. Connect leg settles honestly as
+unresolved until a transport endpoint leg exists in
+the page; it does not fake a connection.
+
+Evidence: `harness/raw-page-smoke.py --exec "set
+fixedtime 50; set timedemo 1; demo demo088-test1"
+--wait-log "raw demo: frame 120"` passes twice;
+server_time at demo frame 60/120 is 140250/143250 in
+both runs (seeded determinism in domain time;
+screenshot capture is rAF-timed, not frame-locked, so
+pixel identity across runs is not claimed). In-game
+screenshot `docs/images/raw-page-demo.jpg`. Host-web
+tests 47 passed including raw commands, Node host 39,
+clippy clean, raw module 3,108,654 bytes report-only.
+Product build unchanged wasm 3,280,630 JS 228,166
+report-only, menu smoke pass non-black 0.096,
+guardrails source ok 327 seams 113 retired, sanity
+quick clean.
+
+Flip state: not flipped. Seeded demo playback now
+runs in the raw page, but renderer-scenes goldens
+have not run in the raw page, seeded screenshots are
+not frame-locked, connect has no transport endpoint,
+map has no loopback connect, and the full pack set
+fetch plus OPFS path is still unmeasured. No
+deletions: SDL, cl_avi, files, common, and vm delete
+only at default flip. Harness C split shape: raw-page
+smoke beside Emscripten smoke is the split seam;
+release carries raw page, harness carries both.

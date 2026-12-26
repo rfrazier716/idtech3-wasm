@@ -196,6 +196,16 @@ export async function loadHost(source, imports = {}) {
       return decodeHostRequests(bytes);
     },
 
+    /// Queue one console command line for the next step.
+    queueCommand(text) {
+      const bytes = new TextEncoder().encode(text);
+      const ptr = this.alloc(bytes.length || 1, 8);
+      try {
+        new Uint8Array(exports.memory.buffer, ptr, bytes.length).set(bytes);
+        exports.idt3_queue_command(handle, ptr, bytes.length);
+      } finally { this.free(ptr, bytes.length || 1, 8); }
+    },
+
     /// Report DMA position in samples (dmaPosition shape).
     noteDma(dmaPosSamples) {
       exports.idt3_note_dma(handle, dmaPosSamples | 0);

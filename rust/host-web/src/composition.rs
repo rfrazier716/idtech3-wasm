@@ -43,7 +43,7 @@ use runtime::audio::{MixSettings, Mixer, MixerConfig, OutputSpec, SampleFormat};
 use runtime::cinematics::{CinRequest, CinStatus, Cinematics};
 use runtime::client::{ClientSettings, Effect, Effects};
 use runtime::client_host::ui::UiFileLoader;
-use runtime::client_host::{FrameArgs, QvmCgame, UiCall};
+use runtime::client_host::{FrameArgs, QvmCgame, Request as ClientRequest, UiCall};
 use runtime::engine_step::{EngineFault, StepFacts, StepLeg};
 use runtime::engine_wiring::Subsystems;
 use runtime::mumble::MumbleLink;
@@ -611,6 +611,10 @@ pub struct EngineComposition<G: Gpu> {
     renderer_stale: bool,
     ui_snapshot: Option<Box<CompositionHost>>,
     ui_snapshot_stamp: (usize, usize, usize),
+    pub pending_commands: Vec<String>,
+    pub demo_feed: Option<(Vec<u8>, usize)>,
+    pub demo_frames: u64,
+    pub fixedtime_ms: i32,
     pub view_origin: [f32; 3],
     pub view_angles: [f32; 3],
     make_gpu: fn() -> G,
@@ -679,6 +683,10 @@ impl<G: Gpu> EngineComposition<G> {
             renderer_stale: false,
             ui_snapshot: None,
             ui_snapshot_stamp: (0, 0, 0),
+            pending_commands: Vec::new(),
+            demo_feed: None,
+            demo_frames: 0,
+            fixedtime_ms: 0,
             view_origin: [0.0; 3],
             view_angles: [0.0; 3],
             make_gpu,
@@ -864,6 +872,345 @@ impl<G: Gpu> EngineComposition<G> {
         }
     }
 
+    /// Queue a console command line for the next step.
+    /// Raw entry config/command leg: the page passes
+    /// ?exec= lines and embedders call queueCommand;
+    /// execution settles here, never in JS.
+    pub fn queue_command(&mut self, text: &str) {
+        for part in text.split(';') {
+            let part = part.trim();
+            if !part.is_empty() {
+                self.pending_commands.push(String::from(part));
+            }
+        }
+    }
+
+    fn log_req(requests: &mut Vec<HostRequest>, text: String) {
+        requests.push(HostRequest::Log { text });
+    }
+
+    /// Execute one command line. Returns false when the
+    /// leg must wait for packs/menu (demo/map/connect
+    /// queued from the URL before packs land).
+    fn exec_command(&mut self, line: &str, now_ms: i32, requests: &mut Vec<HostRequest>) -> bool {
+        for part in line.split(';') {
+            let part = part.trim().trim_start_matches('+').trim();
+            if part.is_empty() {
+                continue;
+            }
+            let mut it = part.splitn(2, char::is_whitespace);
+            let cmd = it.next().unwrap_or("").to_ascii_lowercase();
+            let arg = it.next().unwrap_or("").trim().trim_matches('"');
+            match cmd.as_str() {
+                "echo" => Self::log_req(requests, alloc::format!("raw exec: {arg}")),
+                "set" | "seta" | "sets" => {
+                    let mut kv = arg.splitn(2, char::is_whitespace);
+                    let name = kv.next().unwrap_or("");
+                    let value = kv.next().unwrap_or("").trim().trim_matches('"');
+                    if name == "timedemo" {
+                        self.client_host.core.settings.timedemo = value != "0";
+                    }
+                    if name == "fixedtime" {
+                        self.fixedtime_ms = value.parse().unwrap_or(0);
+                    }
+                    let services = &mut self.client_host.services;
+                    let _ = services.cvars.set_safe(
+                        name.as_bytes(),
+                        Some(value.as_bytes()),
+                        &mut services.out,
+                    );
+                    Self::log_req(requests, alloc::format!("raw exec: set {name} {value}"));
+                }
+                "exec" => {
+                    // Config execution: read through cache/packs,
+                    // run each line. Missing config logs, never traps.
+                    match self.client_host.services.host.read_named(arg).or_else(|| {
+                        self.client_host
+                            .services
+                            .host
+                            .read_named(&alloc::format!("{arg}.cfg"))
+                    }) {
+                        Some(bytes) => {
+                            let text = String::from_utf8_lossy(&bytes).into_owned();
+                            for l in text.lines() {
+                                self.queue_command(l);
+                            }
+                            Self::log_req(requests, alloc::format!("raw exec: exec {arg} queued"));
+                        }
+                        None => Self::log_req(
+                            requests,
+                            alloc::format!("raw exec: exec {arg} not found"),
+                        ),
+                    }
+                }
+                "demo" => {
+                    if !self.ui_menu_active
+                        && self
+                            .client_host
+                            .services
+                            .host
+                            .read_named(&alloc::format!("demos/{arg}.dm_68"))
+                            .is_none()
+                        && self
+                            .client_host
+                            .services
+                            .host
+                            .read_named(&alloc::format!("demos/{arg}"))
+                            .is_none()
+                    {
+                        return false;
+                    }
+                    let bytes = ["dm_71", "dm_68", "dm_67", "dm_66"]
+                        .iter()
+                        .find_map(|ext| {
+                            self.client_host
+                                .services
+                                .host
+                                .read_named(&alloc::format!("demos/{arg}.{ext}"))
+                        })
+                        .or_else(|| {
+                            self.client_host
+                                .services
+                                .host
+                                .read_named(&alloc::format!("demos/{arg}"))
+                        });
+                    match bytes {
+                        Some(bytes) => {
+                            if !self.client_host.core.lifecycle.running {
+                                let e = self.client_host.core.client_init();
+                                self.settle_effects(e, requests);
+                            }
+                            let proto = 71;
+                            let e = self.client_host.core.start_demo_playback(
+                                arg.as_bytes(),
+                                true,
+                                proto,
+                            );
+                            self.settle_effects(e, requests);
+                            Self::log_req(
+                                requests,
+                                alloc::format!(
+                                    "raw exec: demo {arg} playing {} bytes",
+                                    bytes.len()
+                                ),
+                            );
+                            self.demo_feed = Some((bytes, 0));
+                            self.demo_frames = 0;
+                        }
+                        None => Self::log_req(
+                            requests,
+                            alloc::format!("raw exec: demo {arg} not found"),
+                        ),
+                    }
+                }
+                "disconnect" => {
+                    self.demo_feed = None;
+                    let step = self.client_host.disconnect(b"");
+                    self.settle_effects(step.effects, requests);
+                    Self::log_req(requests, String::from("raw exec: disconnected"));
+                }
+                "connect" => {
+                    // Transport leg: browser datagrams arrive as
+                    // host events; without a resolved endpoint the
+                    // honest settlement is connect_failed, named.
+                    if !self.ui_menu_active {
+                        return false;
+                    }
+                    let step = self.client_host.connect_failed();
+                    self.settle_effects(step.effects, requests);
+                    Self::log_req(
+                        requests,
+                        alloc::format!(
+                            "raw exec: connect {arg} unresolved in raw page (transport endpoint leg pending)"
+                        ),
+                    );
+                }
+                "map" => {
+                    if !self.ui_menu_active {
+                        return false;
+                    }
+                    // Local map leg: load game guest and BSP into
+                    // collision space; listen-server frame and
+                    // client connect over loopback are the named
+                    // remainder, not faked here.
+                    let bsp = self
+                        .client_host
+                        .services
+                        .host
+                        .read_named(&alloc::format!("maps/{arg}.bsp"));
+                    match (bsp, self.load_game()) {
+                        (Some(bytes), Ok(())) => {
+                            let _ = self.client_host.services.load_collision(&bytes);
+                            Self::log_req(
+                                requests,
+                                alloc::format!(
+                                    "raw exec: map {arg} loaded ({} bsp bytes, game guest up; loopback connect pending)",
+                                    bytes.len()
+                                ),
+                            );
+                        }
+                        (None, _) => Self::log_req(
+                            requests,
+                            alloc::format!("raw exec: map {arg} bsp not found"),
+                        ),
+                        (_, Err(f)) => Self::log_req(
+                            requests,
+                            alloc::format!("raw exec: map {arg} game load failed {f:?}"),
+                        ),
+                    }
+                }
+                other => Self::log_req(
+                    requests,
+                    alloc::format!("raw exec: unknown command {other}"),
+                ),
+            }
+            let _ = now_ms;
+        }
+        true
+    }
+
+    fn settle_commands(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) {
+        let pending = core::mem::take(&mut self.pending_commands);
+        for line in pending {
+            if !self.exec_command(&line, now_ms, requests) {
+                self.pending_commands.push(line);
+            }
+        }
+    }
+
+    /// Settle client-host raising requests: LoadMap loads
+    /// BSP into collision and inits the cgame guest (the
+    /// CL_InitCGame leg), RunCommand queues, local server
+    /// and restarts log as named remainders.
+    fn settle_host_step(
+        &mut self,
+        step: runtime::client_host::HostStep,
+        requests: &mut Vec<HostRequest>,
+    ) {
+        let load_maps: Vec<Vec<u8>> = step
+            .effects
+            .effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::LoadLevel { mapname, .. } => Some(mapname.clone()),
+                _ => None,
+            })
+            .collect();
+        self.settle_effects(step.effects, requests);
+        for mapname in load_maps {
+            let map = String::from_utf8_lossy(&mapname).into_owned();
+            if let Some(bytes) = self
+                .client_host
+                .services
+                .host
+                .read_named(&alloc::format!("maps/{map}.bsp"))
+            {
+                let _ = self.client_host.services.load_collision(&bytes);
+            }
+            match self.init_cgame() {
+                Ok(_) => Self::log_req(
+                    requests,
+                    alloc::format!("raw: map {map} loaded, cgame guest initialized"),
+                ),
+                Err(f) => Self::log_req(requests, alloc::format!("raw: cgame init failed {f:?}")),
+            }
+        }
+        for request in step.requests {
+            match request {
+                ClientRequest::LoadMap { mapname } => {
+                    let map = String::from_utf8_lossy(&mapname).into_owned();
+                    if let Some(bytes) = self
+                        .client_host
+                        .services
+                        .host
+                        .read_named(&alloc::format!("maps/{map}.bsp"))
+                    {
+                        let _ = self.client_host.services.load_collision(&bytes);
+                    }
+                    match self.init_cgame() {
+                        Ok(_) => Self::log_req(
+                            requests,
+                            alloc::format!("raw: map {map} loaded, cgame guest initialized"),
+                        ),
+                        Err(f) => {
+                            Self::log_req(requests, alloc::format!("raw: cgame init failed {f:?}"))
+                        }
+                    }
+                }
+                ClientRequest::RunCommand { command, .. } => {
+                    self.queue_command(&String::from_utf8_lossy(&command));
+                }
+                ClientRequest::DropToMenu { reason } => {
+                    Self::log_req(
+                        requests,
+                        alloc::format!("raw: drop to menu {}", String::from_utf8_lossy(&reason)),
+                    );
+                    self.demo_feed = None;
+                }
+                other => Self::log_req(
+                    requests,
+                    alloc::format!("raw: client request pending {other:?}"),
+                ),
+            }
+        }
+    }
+
+    /// Demo feed + client frame leg. Feeds one chunk per
+    /// step (whole records parse in the domain), runs the
+    /// client frame so cgame time/screen settle, counts
+    /// frames for seeded evidence.
+    fn settle_demo(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) {
+        if self.demo_feed.is_none() {
+            return;
+        }
+        let paks = runtime::client::PakFacts::default();
+        if let Some((bytes, at)) = self.demo_feed.as_mut() {
+            // One demo record per step: feeding faster
+            // parses the whole file in a few frames and
+            // eof ends playback before cgame draws it.
+            let record = if bytes.len() - *at >= 8 {
+                let len = i32::from_le_bytes(bytes[*at + 4..*at + 8].try_into().unwrap());
+                if len < 0 { 8 } else { 8 + len as usize }
+            } else {
+                bytes.len() - *at
+            };
+            let end = (*at + record).min(bytes.len());
+            let chunk = bytes[*at..end].to_vec();
+            let eof = end >= bytes.len();
+            *at = end;
+            let step = self.client_host.feed_demo(&chunk, eof, now_ms, &paks);
+            self.settle_host_step(step, requests);
+            if eof { /* keep feeding empty until domain ends */ }
+        }
+        let msec = if self.fixedtime_ms > 0 {
+            self.fixedtime_ms
+        } else {
+            50
+        };
+        match self.client_host.frame(msec, now_ms, &paks) {
+            Ok(step) => self.settle_host_step(step, requests),
+            Err(f) => Self::log_req(requests, alloc::format!("raw demo frame fault: {f:?}")),
+        }
+        self.demo_frames += 1;
+        if self.demo_frames.is_multiple_of(60) {
+            Self::log_req(
+                requests,
+                alloc::format!(
+                    "raw demo: frame {} server_time {}",
+                    self.demo_frames,
+                    self.client_host.core.server_time_ms
+                ),
+            );
+        }
+        if !self.client_host.core.demo_playing {
+            Self::log_req(
+                requests,
+                alloc::format!("raw demo: playback ended after {} frames", self.demo_frames),
+            );
+            self.demo_feed = None;
+        }
+    }
+
     /// Flip-page legs before host events settle: pack
     /// fetch requests, renderer reopen after pack mount,
     /// UI guest load and main menu activation. Split from
@@ -975,6 +1322,7 @@ impl<G: Gpu> EngineComposition<G> {
         self.client_host.services.host.clock_ms = frame.now_ms as i32;
         self.settle_storage(frame);
         self.settle_flip_page(&mut requests);
+        self.settle_commands(frame.now_ms as i32, &mut requests);
         // Host events settle against owning subsystems
         // before the engine step legs run, mirroring the
         // drain order: context, canvas, audio device,
@@ -1251,6 +1599,7 @@ impl<G: Gpu> EngineComposition<G> {
             }
         }
 
+        self.settle_demo(frame.now_ms as i32, &mut requests);
         // Renderer frame settlement: begin, gamma values,
         // present. Scene submission (cgame traps) is the
         // guest-host remainder named in the module doc.
@@ -1264,7 +1613,7 @@ impl<G: Gpu> EngineComposition<G> {
             // end frame, where CL_DrawScreen settles it in
             // the product. Trap settlement draws through
             // the composed renderer.
-            if self.ui_menu_active {
+            if self.ui_menu_active && self.demo_feed.is_none() {
                 let _ = self.call_ui(UiCall::Refresh {
                     time_ms: frame.now_ms as i32,
                 });
@@ -2078,5 +2427,55 @@ mod tests {
             requests.iter().any(|r| matches!(r, HostRequest::Fatal(_))),
             "C escape hatch faults in raw module: {requests:?}"
         );
+    }
+
+    #[test]
+    fn raw_commands_set_exec_and_demo_missing() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        engine.client_host.services.host.files.insert(
+            String::from("autoexec.cfg"),
+            b"echo from-config\nset fixedtime 50\n".to_vec(),
+        );
+        engine
+            .queue_command("set timedemo 1; exec autoexec; demo nope; connect 127.0.0.1; map nope");
+        let (_l, requests) = engine.step(&FrameInput::default());
+        let logs: Vec<String> = requests
+            .iter()
+            .filter_map(|r| match r {
+                HostRequest::Log { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(engine.client_host.core.settings.timedemo);
+        assert!(
+            logs.iter().any(|l| l.contains("set timedemo 1")),
+            "{logs:?}"
+        );
+        // demo/map/connect wait for menu/packs, still pending.
+        assert_eq!(engine.pending_commands.len(), 5);
+        engine.ui_menu_active = true;
+        let (_l, requests) = engine.step(&FrameInput::default());
+        let logs: Vec<String> = requests
+            .iter()
+            .filter_map(|r| match r {
+                HostRequest::Log { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(logs.iter().any(|l| l.contains("from-config")), "{logs:?}");
+        assert!(
+            logs.iter().any(|l| l.contains("demo nope not found")),
+            "{logs:?}"
+        );
+        assert!(
+            logs.iter()
+                .any(|l| l.contains("connect 127.0.0.1 unresolved")),
+            "{logs:?}"
+        );
+        assert!(
+            logs.iter().any(|l| l.contains("map nope bsp not found")),
+            "{logs:?}"
+        );
+        assert_eq!(engine.fixedtime_ms, 50);
     }
 }

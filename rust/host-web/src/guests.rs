@@ -200,6 +200,10 @@ impl<G: Gpu> GuestServices<G> {
         }
     }
 
+    pub fn load_collision(&mut self, bytes: &[u8]) -> bool {
+        self.space.load(bytes, &mut self.scratch).is_ok()
+    }
+
     fn bad(&self, kind: &str, number: i32) -> Fault {
         Fault::Drop(alloc::format!("Bad {kind} system trap: {number}"))
     }

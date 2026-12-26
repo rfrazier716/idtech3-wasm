@@ -33,7 +33,11 @@ canvas.focus();
 let frames = 0;
 let lastLog = "";
 const logs = [];
-window.__rawHost = { host, browserHost, logs, frames: () => frames };
+window.__rawHost = { host, browserHost, logs, frames: () => frames,
+  exec: (line) => host.queueCommand(line) };
+// Config/command at raw entry: ?exec=set+timedemo+1;demo+demo088-test1
+const exec = new URLSearchParams(location.search).get("exec");
+if (exec) host.queueCommand(exec);
 status.textContent = "raw host running, fetching packs";
 
 async function frame(now) {

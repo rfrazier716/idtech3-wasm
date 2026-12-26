@@ -432,3 +432,20 @@ pub extern "C" fn idt3_engine_rest(handle: *mut HostState) -> u32 {
         None => 0,
     }
 }
+
+/// Queue one console command line (UTF-8) for the next
+/// composed step: config/command execution at raw entry.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_queue_command(handle: *mut HostState, ptr: *const u8, len: u32) {
+    let Some(state) = (unsafe { state_mut(handle) }) else {
+        return;
+    };
+    if ptr.is_null() {
+        return;
+    }
+    // SAFETY: shell contract as idt3_queue_frame.
+    let bytes = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    state
+        .composition
+        .queue_command(&alloc::string::String::from_utf8_lossy(bytes));
+}
