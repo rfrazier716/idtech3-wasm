@@ -10,10 +10,10 @@
  * fetch/interpolation, rendering known-class entities with their
  * models, rail-rider camera (snapshot player origin + view height,
  * yaw/pitch 0, no prediction), one-line HUD, event sounds, and the
- * cgame checkpoint checksum + screenshot command. Stubbed at the
- * marked boundary: rocket trails/dynamic lights (S2), explosion
- * particles and tracer beams (S2/S3), stress-room particle flood
- * (S3, alive count prints 0 until then).
+ * cgame checkpoint checksum + screenshot command. Rocket trails,
+ * dynamic lights, and explosion particles land in S2 (particle
+ * scheme pinned in spec.md). Stubbed: tracer beams and the
+ * stress-room particle flood (S3).
  *
  * Contract: ../../spec.md.
  */
@@ -67,6 +67,7 @@ typedef struct orientation_s {
 #define ET_PLAYER 1
 #define ET_EVENTS 13
 #define RT_MODEL 0
+#define RT_SPRITE 2
 #define CS_SERVERINFO 0
 #define CS_LEVEL_START_TIME 21
 #define MAX_CONFIGSTRINGS 1024
@@ -120,6 +121,7 @@ static int haveLevelStart;
 static int moverModel, grenadeModel, rocketModel;
 static int bounceSound, launchSound, explosionSound, tracerSound;
 static int charsetShader;
+static int smokeShader;
 
 static snapshot_t curSnapshot;
 static snapshot_t prevSnapshot;
@@ -130,6 +132,24 @@ static int lastServerCommandSeq;
 static int checkpointsPrinted;	/* bitmask over checkpoint index */
 static unsigned int lastCheckpointHash;
 static int haveCheckpointHash;
+
+/* Local particles (S2 pin): fixed ring pool, round-robin
+ * overwrite. Birth/life in snapshot ticks (20 ticks = 1.0 s);
+ * alive at tick t iff 0 <= t - birthTick < lifeTicks. The
+ * checkpoint count is taken before the current frame's trail
+ * spawns and after the current snapshot's explosion spawns. */
+#define MAX_PARTICLES 1024
+typedef struct {
+	vec3_t origin;
+	vec3_t velocity;
+	int birthTick;
+	int lifeTicks;
+	float radius;
+} particle_t;
+static particle_t particles[MAX_PARTICLES];
+static int particleCursor;
+static int frameCount;
+static int soundsThisSnapshot;	/* rendered frames with a snapshot, from 0 */
 
 /* cvars read once at CG_INIT (spec) */
 static vmCvar_t cv_particles;
@@ -266,6 +286,9 @@ static void CGInit(int serverMessageNum, int serverCommandSequence,
 	lastServerCommandSeq = serverCommandSequence;
 	checkpointsPrinted = 0;
 	haveCheckpointHash = 0;
+	particleCursor = 0;
+	frameCount = 0;
+	memset(particles, 0, sizeof(particles));
 
 	trap_Cvar_Register(&cv_particles, "stress_particles", "2048", 0);
 	particleBudget = cv_particles.integer;
@@ -298,6 +321,7 @@ static void CGInit(int serverMessageNum, int serverCommandSequence,
 		"sound/weapons/rocket/rocklx1a.wav", 0);
 	tracerSound = trap_S_RegisterSound(
 		"sound/weapons/machinegun/machgf1b.wav", 0);
+	smokeShader = trap_R_RegisterShader("smokePuff");
 	charsetShader = trap_R_RegisterShader("gfx/2d/bigchars");
 
 	{
@@ -347,11 +371,82 @@ static int Quantize(float coord) {
 	return (int)(v >= 0.0f ? floor(v + 0.5f) : ceil(v - 0.5f));
 }
 
-/* STUB (S3): particle flood alive count. The ring pool lands with
- * the stress room; until then the count is honestly 0 in both
- * implementations. */
 static int ParticlesAlive(void) {
-	return 0;
+	int tick = SnapshotTick();
+	int i, alive = 0;
+	if (tick < 0) return 0;
+	for (i = 0; i < MAX_PARTICLES; i++) {
+		int age = tick - particles[i].birthTick;
+		if (particles[i].lifeTicks > 0 && age >= 0
+			&& age < particles[i].lifeTicks) {
+			alive++;
+		}
+	}
+	return alive;
+}
+
+static void SpawnParticle(const vec3_t origin, const vec3_t velocity,
+						  int birthTick, int lifeTicks, float radius) {
+	particle_t *part = &particles[particleCursor];
+	int axis;
+	particleCursor = (particleCursor + 1) % MAX_PARTICLES;
+	for (axis = 0; axis < 3; axis++) {
+		part->origin[axis] = origin[axis];
+		part->velocity[axis] = velocity[axis];
+	}
+	part->birthTick = birthTick;
+	part->lifeTicks = lifeTicks;
+	part->radius = radius;
+}
+
+/* Explosion burst (S2 pin): 24 smoke particles, life 20 ticks,
+ * radius 16, velocity from one xorshift32 step over a hash of
+ * (entity number, frame count, particle index), components from
+ * hash bytes: v = ((byte / 255.0f) - 0.5f) * 128.0f for x/y,
+ * vz = (byte / 255.0f) * 128.0f. */
+static void SpawnExplosionParticles(entityState_t *state) {
+	int tick = SnapshotTick();
+	int i;
+	for (i = 0; i < 24; i++) {
+		unsigned int h = (unsigned int)state->number * 1000003u
+			^ (unsigned int)frameCount * 9176u ^ (unsigned int)i;
+		vec3_t velocity;
+		h ^= h << 13; h ^= h >> 17; h ^= h << 5;
+		velocity[0] = ((float)(h & 255u) / 255.0f - 0.5f) * 128.0f;
+		velocity[1] = ((float)((h >> 8) & 255u) / 255.0f - 0.5f)
+			* 128.0f;
+		velocity[2] = (float)((h >> 16) & 255u) / 255.0f * 128.0f;
+		SpawnParticle(state->origin, velocity, tick, 20, 16.0f);
+	}
+}
+
+static void AddParticlesToScene(void) {
+	int tick = SnapshotTick();
+	int i, axis;
+	if (tick < 0 || !smokeShader) return;
+	for (i = 0; i < MAX_PARTICLES; i++) {
+		particle_t *part = &particles[i];
+		int age = tick - part->birthTick;
+		refEntity_t re;
+		if (part->lifeTicks <= 0 || age < 0
+			|| age >= part->lifeTicks) {
+			continue;
+		}
+		memset(&re, 0, sizeof(re));
+		re.reType = RT_SPRITE;
+		re.customShader = smokeShader;
+		for (axis = 0; axis < 3; axis++) {
+			re.origin[axis] = part->origin[axis]
+				+ part->velocity[axis] * ((float)age * 0.05f);
+			re.oldorigin[axis] = re.origin[axis];
+		}
+		re.radius = part->radius;
+		re.shaderRGBA[0] = 255;
+		re.shaderRGBA[1] = 255;
+		re.shaderRGBA[2] = 255;
+		re.shaderRGBA[3] = 128;
+		trap_R_AddRefEntityToScene(&re);
+	}
 }
 
 static void MaybePrintCheckpoint(void) {
@@ -361,11 +456,19 @@ static void MaybePrintCheckpoint(void) {
 	char buf[160];
 	int pos = 0;
 
+	/* S2 pin: emit at the first snapshot at or after the
+	 * checkpoint tick, labeled with the checkpoint tick; hash,
+	 * entities, and particles are from that snapshot. Snapshot
+	 * cadence is ~10 Hz and its phase can skip the exact tick
+	 * (tick 150 never reached cgame in-engine), so exact-tick
+	 * emission loses checkpoints nondeterministically. */
 	for (i = 0; i < 5; i++) {
-		if (tick != STRESS_CHECKPOINT_TICKS[i]) continue;
-		if (checkpointsPrinted & (1 << i)) return;
+		int checkpointTick = STRESS_CHECKPOINT_TICKS[i];
+		if (tick < checkpointTick) continue;
+		if (checkpointsPrinted & (1 << i)) continue;
 		checkpointsPrinted |= 1 << i;
 
+		soundsThisSnapshot = 0;
 		count = curSnapshot.numEntities;
 		if (count < 0) count = 0;
 		if (count > 256) count = 256;
@@ -387,7 +490,7 @@ static void MaybePrintCheckpoint(void) {
 
 		buf[0] = 0;
 		BufCat(buf, sizeof(buf), &pos, "STRESS_CG_CHECKPOINT tick=");
-		BufInt(buf, sizeof(buf), &pos, tick);
+		BufInt(buf, sizeof(buf), &pos, checkpointTick);
 		BufCat(buf, sizeof(buf), &pos, " entities=");
 		BufInt(buf, sizeof(buf), &pos, count);
 		BufCat(buf, sizeof(buf), &pos, " particles=");
@@ -401,33 +504,55 @@ static void MaybePrintCheckpoint(void) {
 		pos = 0; buf[0] = 0;
 		BufCat(buf, sizeof(buf), &pos,
 			   "screenshotJPEG stress-checkpoint-");
-		BufInt(buf, sizeof(buf), &pos, tick);
+		BufInt(buf, sizeof(buf), &pos, checkpointTick);
 		BufCat(buf, sizeof(buf), &pos, "\n");
 		trap_SendConsoleCommand(buf);
-		return;
 	}
 }
 
+static void HandleEvent(entityState_t *state);
+
 static void UpdateSnapshots(void) {
-	int snapshotNum, snapshotTime;
+	int snapshotNum, snapshotTime, n;
 	trap_GetCurrentSnapshotNumber(&snapshotNum, &snapshotTime);
 	if (snapshotNum == lastSnapshotNum && haveCurSnapshot) return;
-	if (haveCurSnapshot) {
-		prevSnapshot = curSnapshot;
-		havePrevSnapshot = 1;
+	/* S2 pin: walk every snapshot since the last draw, not just
+	 * the latest. Under rocket-zone load the client can fall
+	 * behind and several snapshots arrive between draws; fetching
+	 * only the latest silently skipped the tick-150 checkpoint
+	 * snapshot in-engine. Events are handled once per snapshot,
+	 * before that snapshot's checkpoint print, so explosion
+	 * particles count in its particle total. */
+	for (n = lastSnapshotNum + 1; n <= snapshotNum; n++) {
+		int e, count;
+		if (haveCurSnapshot) {
+			prevSnapshot = curSnapshot;
+			havePrevSnapshot = 1;
+		}
+		if (!trap_GetSnapshot(n, &curSnapshot)) {
+			continue;
+		}
+		lastSnapshotNum = n;
+		haveCurSnapshot = 1;
+		soundsThisSnapshot = 0;
+		count = curSnapshot.numEntities;
+		if (count > 256) count = 256;
+		if (count < 0) count = 0;
+		for (e = 0; e < count; e++) {
+			if (curSnapshot.entities[e].eType >= ET_EVENTS) {
+				HandleEvent(&curSnapshot.entities[e]);
+			}
+		}
+		while (lastServerCommandSeq
+			   < curSnapshot.serverCommandSequence) {
+			lastServerCommandSeq++;
+			trap_GetServerCommand(lastServerCommandSeq);
+		}
+		MaybePrintCheckpoint();
 	}
-	if (!trap_GetSnapshot(snapshotNum, &curSnapshot)) {
-		haveCurSnapshot = 0;
+	if (!haveCurSnapshot) {
 		havePrevSnapshot = 0;
-		return;
 	}
-	lastSnapshotNum = snapshotNum;
-	haveCurSnapshot = 1;
-	while (lastServerCommandSeq < curSnapshot.serverCommandSequence) {
-		lastServerCommandSeq++;
-		trap_GetServerCommand(lastServerCommandSeq);
-	}
-	MaybePrintCheckpoint();
 }
 
 static const entityState_t *PrevEntity(int number) {
@@ -495,10 +620,16 @@ static void HandleEvent(entityState_t *state) {
 	case STRESS_EV_LAUNCH: sound = launchSound; break;
 	default: break;
 	}
-	if (sound) {
+	/* S2 pin: at most 8 event sounds per snapshot, entity order;
+	 * explosion particles are not capped. */
+	if (sound && soundsThisSnapshot < 8) {
+		soundsThisSnapshot++;
 		trap_S_StartSound(origin, state->number, 0, sound);
 	}
-	/* STUB (S2/S3): explosion smoke particles, tracer beam. */
+	if (event == STRESS_EV_EXPLOSION) {
+		SpawnExplosionParticles(state);
+	}
+	/* STUB (S3): tracer beam. */
 }
 
 static void AddEntitiesToScene(float lerpFrac) {
@@ -511,10 +642,7 @@ static void AddEntitiesToScene(float lerpFrac) {
 		int axis, model;
 		refEntity_t re;
 
-		if (state->eType >= ET_EVENTS) {
-			HandleEvent(state);
-			continue;
-		}
+		if (state->eType >= ET_EVENTS) continue; /* handled per snapshot */
 		if (state->eType != ET_GENERAL) continue;	/* own player etc. */
 		model = ModelForClass(state->generic1);
 		if (!model) continue;
@@ -546,7 +674,17 @@ static void AddEntitiesToScene(float lerpFrac) {
 		re.shaderRGBA[3] = 255;
 		trap_R_AddRefEntityToScene(&re);
 
-		/* STUB (S2): rocket trail particle + dynamic light. */
+		if (state->generic1 == STRESS_CLASS_ROCKET) {
+			/* S2: one smoke trail particle per rocket per
+			 * rendered frame at the interpolated origin, life
+			 * 20 ticks (1.0 s), radius 8, zero velocity; plus a
+			 * dynamic light, radius/intensity 128, color
+			 * 1.0/0.6/0.3 (spec). Presentation only. */
+			vec3_t zero;
+			zero[0] = zero[1] = zero[2] = 0.0f;
+			SpawnParticle(origin, zero, SnapshotTick(), 20, 8.0f);
+			trap_R_AddLightToScene(origin, 128.0f, 1.0f, 0.6f, 0.3f);
+		}
 	}
 }
 
@@ -622,6 +760,8 @@ static void CGDrawActiveFrame(int serverTime) {
 
 	trap_R_ClearScene();
 	AddEntitiesToScene(lerpFrac);
+	AddParticlesToScene();
+	frameCount++;
 
 	memset(&refdef, 0, sizeof(refdef));
 	refdef.x = 0;

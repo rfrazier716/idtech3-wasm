@@ -14,9 +14,10 @@
  * allocation in spec order, initial pool state from the spec spawn
  * equations, the rail rider, zone gating (link/unlink), xorshift32
  * RNG with spec consumption order at init, and checkpoint checksum
- * emission. Movers (zone 0) think per spec since S1b; remaining
- * zone think logic is stubbed at ThinkZone() below:
- * grenades/rockets in S2, turrets/stress room in S3. Allocation counts, order, initial state, and checksum
+ * emission. Movers (zone 0) think per spec since S1b, grenades
+ * and rockets (zones 1-2) since S2; remaining zone think logic
+ * is stubbed at ThinkZone() below: turrets/stress room in S3.
+ * Allocation counts, order, initial state, and checksum
  * format are real now because S1b parity depends on them.
  *
  * The contract is ../../spec.md. If this file and the Rust guest
@@ -55,7 +56,8 @@ typedef struct gentity_s {
 	vec3_t origin;		/* authoritative origin */
 	vec3_t velocity;	/* maintained velocity (spec checksum) */
 	float phase;		/* movers */
-	int life;		/* grenades/rockets */
+	int life;		/* grenades/rockets; 0 = dead, awaiting respawn */
+	int respawnTick;	/* tick expiry marked respawn; -1 = none */
 	int traceQ;		/* movers: trace fraction * 256 */
 	unsigned int thinkerState;
 	float accumulator;	/* thinkers */
@@ -336,6 +338,7 @@ static gentity_t *AllocEntity(int classTag, int zone, int poolIndex) {
 	ent->s.generic1 = classTag;
 	ent->s.groundEntityNum = ENTITYNUM_NONE;
 	ent->r.ownerNum = ENTITYNUM_NONE;
+	ent->respawnTick = -1;
 	numEntities++;
 	LocateGameData();
 	return ent;
@@ -447,6 +450,42 @@ static int ParseEntity(void) {
 /* movers phase, grenades spawn, rockets spawn, thinkers state.        */
 /* ------------------------------------------------------------------ */
 
+/* Projectile spawn equations (spec zones 1-2). Shared by init
+ * (staggered life, no launch event), zone-entry respawn, and
+ * expiry respawn (full life; rockets emit launch). RNG draws in
+ * spec order: grenades x,y,z; rockets y,z. */
+static void SpawnTempEventFwd(int event, const vec3_t origin, int parm);
+static void SpawnGrenade(gentity_t *ent, int i, int life) {
+	float cx = zoneCenterX[1];
+	float rx, ry, rz;
+	ent->origin[0] = cx + (-384.0f + (float)(i % 8) * 96.0f);
+	ent->origin[1] = -256.0f + (float)((i / 8) % 4) * 128.0f;
+	ent->origin[2] = 320.0f;
+	rx = RngF32(); ry = RngF32(); rz = RngF32();
+	ent->velocity[0] = (rx - 0.5f) * 240.0f;
+	ent->velocity[1] = (ry - 0.5f) * 240.0f;
+	ent->velocity[2] = 100.0f + rz * 200.0f;
+	ent->life = life;
+	ent->respawnTick = -1;
+	SyncEntityState(ent);
+}
+
+static void SpawnRocket(gentity_t *ent, int i, int life, int launch) {
+	float cx = zoneCenterX[2];
+	ent->origin[0] = cx + -448.0f;
+	ent->origin[1] = -320.0f + (float)(i % 16) * 40.0f;
+	ent->origin[2] = 64.0f + (float)(i / 16) * 96.0f;
+	ent->velocity[0] = STRESS_ROCKET_SPEED;
+	ent->velocity[1] = (RngF32() - 0.5f) * 60.0f;
+	ent->velocity[2] = (RngF32() - 0.5f) * 60.0f;
+	ent->life = life;
+	ent->respawnTick = -1;
+	SyncEntityState(ent);
+	if (launch) {
+		SpawnTempEventFwd(STRESS_EV_LAUNCH, ent->origin, 0);
+	}
+}
+
 static void InitPools(void) {
 	int i;
 	float cx;
@@ -471,18 +510,10 @@ static void InitPools(void) {
 	cx = zoneCenterX[1];
 	for (i = 0; i < counts[1]; i++) {
 		gentity_t *ent = AllocEntity(STRESS_CLASS_GRENADE, 1, i);
-		float rx, ry, rz;
 		ent->s.modelindex = 2;
 		SetMinsMaxs(ent, 8.0f, 8.0f, -8.0f, 8.0f);
-		ent->origin[0] = cx + (-384.0f + (float)(i % 8) * 96.0f);
-		ent->origin[1] = -256.0f + (float)((i / 8) % 4) * 128.0f;
-		ent->origin[2] = 320.0f;
-		rx = RngF32(); ry = RngF32(); rz = RngF32();
-		ent->velocity[0] = (rx - 0.5f) * 240.0f;
-		ent->velocity[1] = (ry - 0.5f) * 240.0f;
-		ent->velocity[2] = 100.0f + rz * 200.0f;
-		ent->life = STRESS_GRENADE_LIFE_TICKS - (i % STRESS_GRENADE_LIFE_TICKS);
-		SyncEntityState(ent);
+		SpawnGrenade(ent, i,
+			STRESS_GRENADE_LIFE_TICKS - (i % STRESS_GRENADE_LIFE_TICKS));
 	}
 
 	/* Zone 2: rockets */
@@ -492,14 +523,8 @@ static void InitPools(void) {
 		gentity_t *ent = AllocEntity(STRESS_CLASS_ROCKET, 2, i);
 		ent->s.modelindex = 3;
 		SetMinsMaxs(ent, 8.0f, 8.0f, -8.0f, 8.0f);
-		ent->origin[0] = cx + -448.0f;
-		ent->origin[1] = -320.0f + (float)(i % 16) * 40.0f;
-		ent->origin[2] = 64.0f + (float)(i / 16) * 96.0f;
-		ent->velocity[0] = STRESS_ROCKET_SPEED;
-		ent->velocity[1] = (RngF32() - 0.5f) * 60.0f;
-		ent->velocity[2] = (RngF32() - 0.5f) * 60.0f;
-		ent->life = STRESS_ROCKET_LIFE_TICKS - (i % STRESS_ROCKET_LIFE_TICKS);
-		SyncEntityState(ent);
+		SpawnRocket(ent, i,
+			STRESS_ROCKET_LIFE_TICKS - (i % STRESS_ROCKET_LIFE_TICKS), 0);
 	}
 
 	/* Zone 3: turrets (no RNG draws) */
@@ -794,6 +819,10 @@ static int SpawnTempEvent(int event, const vec3_t origin, int eventParm) {
 	return 1;
 }
 
+static void SpawnTempEventFwd(int event, const vec3_t origin, int parm) {
+	(void)SpawnTempEvent(event, origin, parm);
+}
+
 /* ------------------------------------------------------------------ */
 /* Checkpoint checksum: FNV-1a over spec input, in spec order          */
 /* ------------------------------------------------------------------ */
@@ -931,12 +960,161 @@ static void ThinkMovers(void) {
 	}
 }
 
-static void ThinkZone(int zone) {
-	if (zone == 0) {
-		ThinkMovers();
-		return;
+
+/* Zone 1 grenades (S2): spec equations exactly. Gravity first,
+ * trace origin -> candidate, reflect + tangential friction on
+ * impact, bounce event when |d| > 150, then life decrement;
+ * expiry emits explosion and marks respawn for step 4 of the
+ * following tick (S2 pins in spec.md). Dead grenades (life 0)
+ * stay linked/frozen at final origin/velocity until respawn. */
+static void ThinkGrenades(void) {
+	int i, axis;
+	for (i = 0; i < counts[1]; i++) {
+		gentity_t *ent = &g_entities[poolStart[1] + i];
+		vec3_t candidate;
+		trace_t trace;
+		if (ent->life <= 0) continue;
+		ent->velocity[2] -= STRESS_GRAVITY * 0.05f;
+		for (axis = 0; axis < 3; axis++) {
+			candidate[axis] = ent->origin[axis]
+				+ ent->velocity[axis] * 0.05f;
+		}
+		trap_Trace(&trace, ent->origin, ent->r.mins, ent->r.maxs,
+				   candidate, ent->s.number, MASK_SOLID);
+		if (trace.fraction < 1.0f) {
+			float nx = trace.plane.normal[0];
+			float ny = trace.plane.normal[1];
+			float nz = trace.plane.normal[2];
+			float d = ent->velocity[0] * nx + ent->velocity[1] * ny
+				+ ent->velocity[2] * nz;
+			float impact = d < 0.0f ? -d : d;
+			float d2;
+			for (axis = 0; axis < 3; axis++) {
+				ent->origin[axis] = trace.endpos[axis];
+			}
+			ent->velocity[0] -= (1.0f + STRESS_BOUNCE_RESTITUTION)
+				* d * nx;
+			ent->velocity[1] -= (1.0f + STRESS_BOUNCE_RESTITUTION)
+				* d * ny;
+			ent->velocity[2] -= (1.0f + STRESS_BOUNCE_RESTITUTION)
+				* d * nz;
+			d2 = ent->velocity[0] * nx + ent->velocity[1] * ny
+				+ ent->velocity[2] * nz;
+			ent->velocity[0] = ent->velocity[0]
+				* STRESS_BOUNCE_FRICTION
+				+ d2 * (1.0f - STRESS_BOUNCE_FRICTION) * nx;
+			ent->velocity[1] = ent->velocity[1]
+				* STRESS_BOUNCE_FRICTION
+				+ d2 * (1.0f - STRESS_BOUNCE_FRICTION) * ny;
+			ent->velocity[2] = ent->velocity[2]
+				* STRESS_BOUNCE_FRICTION
+				+ d2 * (1.0f - STRESS_BOUNCE_FRICTION) * nz;
+			if (impact > 150.0f) {
+				SpawnTempEvent(STRESS_EV_BOUNCE, ent->origin, 0);
+			}
+		} else {
+			for (axis = 0; axis < 3; axis++) {
+				ent->origin[axis] = candidate[axis];
+			}
+		}
+		ent->life--;
+		if (ent->life == 0) {
+			SpawnTempEvent(STRESS_EV_EXPLOSION, ent->origin, i);
+			ent->respawnTick = tick;
+		}
+		if (ent->linked) LinkEnt(ent); else SyncEntityState(ent);
 	}
-	/* STUB: zones 1-4, see boundary note above. */
+}
+
+/* Zone 2 rockets (S2): no gravity. Impact or life expiry emits
+ * explosion (eventParm = pool index), life 0, respawn marked for
+ * step 4 of the following tick (S2 pins). */
+static void ThinkRockets(void) {
+	int i, axis;
+	for (i = 0; i < counts[2]; i++) {
+		gentity_t *ent = &g_entities[poolStart[2] + i];
+		vec3_t candidate;
+		trace_t trace;
+		if (ent->life <= 0) continue;
+		for (axis = 0; axis < 3; axis++) {
+			candidate[axis] = ent->origin[axis]
+				+ ent->velocity[axis] * 0.05f;
+		}
+		trap_Trace(&trace, ent->origin, ent->r.mins, ent->r.maxs,
+				   candidate, ent->s.number, MASK_SOLID);
+		if (trace.fraction < 1.0f) {
+			for (axis = 0; axis < 3; axis++) {
+				ent->origin[axis] = trace.endpos[axis];
+			}
+			ent->life = 0;
+			SpawnTempEvent(STRESS_EV_EXPLOSION, ent->origin, i);
+			ent->respawnTick = tick;
+		} else {
+			for (axis = 0; axis < 3; axis++) {
+				ent->origin[axis] = candidate[axis];
+			}
+			ent->life--;
+			if (ent->life == 0) {
+				SpawnTempEvent(STRESS_EV_EXPLOSION, ent->origin, i);
+				ent->respawnTick = tick;
+			}
+		}
+		if (ent->linked) LinkEnt(ent); else SyncEntityState(ent);
+	}
+}
+
+/* Zone-entry respawn (S2 pin): whole projectile pool respawns
+ * fresh in index order at the transition, before that tick's
+ * think, full life; rockets emit launch per spawn (temp budget
+ * applies, drops counted). Clears pending expiry respawns. */
+static void RespawnPoolOnEntry(int zone) {
+	int i;
+	if (zone == 1) {
+		for (i = 0; i < counts[1]; i++) {
+			gentity_t *ent = &g_entities[poolStart[1] + i];
+			SpawnGrenade(ent, i, STRESS_GRENADE_LIFE_TICKS);
+			LinkEnt(ent);
+		}
+	} else if (zone == 2) {
+		for (i = 0; i < counts[2]; i++) {
+			gentity_t *ent = &g_entities[poolStart[2] + i];
+			SpawnRocket(ent, i, STRESS_ROCKET_LIFE_TICKS, 1);
+			LinkEnt(ent);
+		}
+	}
+}
+
+/* Step 4 expiry respawns (S2 pin): only marks from earlier ticks,
+ * pool index order, full life; respawned projectiles do not think
+ * until the following tick. Rocket launch events emit here. */
+static void RespawnExpired(int zone) {
+	int i;
+	if (zone == 1) {
+		for (i = 0; i < counts[1]; i++) {
+			gentity_t *ent = &g_entities[poolStart[1] + i];
+			if (ent->respawnTick >= 0 && ent->respawnTick < tick) {
+				SpawnGrenade(ent, i, STRESS_GRENADE_LIFE_TICKS);
+				if (ent->linked) LinkEnt(ent);
+				else SyncEntityState(ent);
+			}
+		}
+	} else if (zone == 2) {
+		for (i = 0; i < counts[2]; i++) {
+			gentity_t *ent = &g_entities[poolStart[2] + i];
+			if (ent->respawnTick >= 0 && ent->respawnTick < tick) {
+				SpawnRocket(ent, i, STRESS_ROCKET_LIFE_TICKS, 1);
+				if (ent->linked) LinkEnt(ent);
+				else SyncEntityState(ent);
+			}
+		}
+	}
+}
+
+static void ThinkZone(int zone) {
+	if (zone == 0) ThinkMovers();
+	else if (zone == 1) ThinkGrenades();
+	else if (zone == 2) ThinkRockets();
+	/* STUB: zones 3-4 (S3). */
 }
 
 static void RunFrame(int newLevelTime) {
@@ -955,17 +1133,24 @@ static void RunFrame(int newLevelTime) {
 		SetZoneLinked(activeZone, 0);
 		activeZone = zone;
 		SetZoneLinked(activeZone, 1);
-		/* STUB: projectile pools respawn fresh on zone entry (S2). */
+		RespawnPoolOnEntry(activeZone);
 	}
 	SyncPlayer(railX, tick == 0);
 
-	/* (3) active zone update; (4) respawns (S2). */
+	/* (3) active zone update, then inactive zones unlinked under
+	 * stress_all_zones_think (ascending; S2 pin: events and RNG
+	 * consumption follow this order). (4) expiry respawns in the
+	 * same zone order. */
 	ThinkZone(activeZone);
 	if (allZonesThink) {
-		/* Inactive zones think unlinked when the cvar is on;
-		 * behavior lands with each zone (movers S1b, rest S2/S3). */
 		for (i = 0; i < STRESS_ZONE_COUNT; i++) {
 			if (i != activeZone) ThinkZone(i);
+		}
+	}
+	RespawnExpired(activeZone);
+	if (allZonesThink) {
+		for (i = 0; i < STRESS_ZONE_COUNT; i++) {
+			if (i != activeZone) RespawnExpired(i);
 		}
 	}
 
@@ -976,5 +1161,4 @@ static void RunFrame(int newLevelTime) {
 		}
 	}
 	tick++;
-	(void)SpawnTempEvent;
 }

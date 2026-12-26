@@ -9,12 +9,13 @@ the reference. Shared numbers live in `spec.json` and reach code only
 through `generated/spec_constants.h` / `generated/spec_constants.rs`
 (regenerate with `tools/gen_spec.py`, verify with `--check`).
 
-Status: S1b in progress. Both guest scaffolds, the rail rider, zone
+Status: S2 in progress. Both guest scaffolds, the rail rider, zone
 gating, checkpoint checksums, the four-variant build, and the parity
-harness exist (S1a); movers think logic is implemented per zone
-below, remaining zone think logic is stubbed at the boundary marked
-in the code (grenades/rockets S2, stress room/effects S3). Pins are
-marked "S1a pin" / "S1b pin" below and recorded in S1-REPORT.md.
+harness exist (S1a); movers (S1b) and grenades/rockets (S2) think
+logic is implemented per zone below, remaining zone think logic is
+stubbed at the boundary marked in the code (turrets/stress room
+S3). Pins are marked "S1a pin" / "S1b pin" / "S2 pin" below and
+recorded in S1-REPORT.md / S2-REPORT.md.
 
 ## Shape
 
@@ -121,8 +122,13 @@ with the temp-entity budget below.
 
 Checkpoint ticks (default speed): 70, 150, 230, 310, 380, the
 divider crossings and run end. At each, qagame prints its checksum
-line (below) and cgame prints its own when it sees the snapshot for
-that tick, and issues `screenshotJPEG stress-checkpoint-<tick>` so
+line (below) on the exact tick and cgame prints its own at the
+first snapshot at or after that tick, labeled with the checkpoint
+tick, with hash/entities/particles from that snapshot (S2 pin:
+snapshot cadence is about 10 Hz and its phase skipped tick 150
+entirely in-engine, snapshot ticks 149 then 151, so exact-tick
+cgame emission loses checkpoints; qagame emission stays exact),
+and issues `screenshotJPEG stress-checkpoint-<tick>` so
 the parity harness can compare checkpoint screenshots across
 variants (S1a pin). The parity script must not `wait` in its cfg: a cfg wait
 blocks the command buffer and queues the screenshot commands
@@ -327,6 +333,27 @@ explosion event at origin and mark for respawn next tick (step 4
 of the following tick, drawing fresh spawn parameters). Stagger:
 initial life is `80 - (i % 80)` so expiries spread across ticks.
 
+S2 pins (ambiguities the paragraph above left open): zone-entry
+respawn happens at the transition (tick step 2, after linking,
+before that tick's think): the whole pool respawns fresh in index
+order with full life 80 (stagger is initial state only), drawing
+fresh spawn parameters, and the pool then thinks that same tick.
+Expiry respawn is step 4 of the following tick, pool index order,
+full life; a dead grenade (life 0) stays linked and frozen at its
+final origin and velocity, hashed as such, and does not think;
+a respawned grenade does not think until the following tick.
+Bounce event precedes a same-tick expiry explosion event.
+`eventParm` is 0 for bounce, pool index for explosion; grenades
+emit no launch event. Trace results are used as returned even at
+fraction 0 (origin = endpos, reflect about the returned normal).
+Under `stress_all_zones_think` grenades think unlinked with the
+same equations and emit events (temp entities link normally, the
+budget is keyed to the active zone); zone-entry respawn still
+resets the pool on transition. Zone update order per tick is
+active zone first, then inactive zones ascending; step-4 respawns
+follow the same zone order, so RNG consumption and event order
+are defined when zones stack.
+
 ### Rockets (zone 2)
 
 Spawn on zone entry and expiry: origin at zone center +
@@ -341,6 +368,56 @@ cgame owns the trail: one smoke particle per rocket per rendered
 frame at the interpolated origin, life 1.0 s, plus a dynamic light
 (radius 128, color 1.0/0.6/0.3) at each rocket origin each frame.
 Dynamic lights are presentation only and excluded from checksums.
+
+S2 pins: zone-entry respawn mirrors grenades (transition step 2,
+index order, full life 60, think same tick) and every rocket
+spawn except initial state emits a launch event (`eventParm` 0),
+including entry respawn, so at default count 48 launches compete
+for the 32 temp budget on the entry tick and the 16 drops are
+counted in the checksum. Per tick: trace first; on impact the
+explosion is at the trace endpos, life is set to 0, and there is
+no additional life decrement or second explosion; otherwise the
+rocket moves to the candidate, life decrements, and reaching 0
+explodes at the new origin. Expiry/impact respawn is step 4 of
+the following tick with a launch event; dead rockets stay
+linked/frozen and hashed at final origin/velocity with life 0;
+respawned rockets think starting the following tick.
+`stress_all_zones_think` behavior and zone/respawn ordering match
+the grenade pins. Rocket and grenade angles stay zero.
+
+Cgame particle scheme (S2 pin; the trail/explosion duties above
+left the pool undefined): a fixed 1024-entry ring pool,
+round-robin overwrite, in both cgams. Particles carry origin,
+velocity, birth tick (snapshot tick at spawn), life in ticks, and
+radius; alive at tick t iff `0 <= t - birth < life`. Trail
+particles: one per rocket per rendered frame at the interpolated
+origin, zero velocity, life 20 ticks (1.0 s), radius 8, plus the
+dynamic light above with intensity 128. Explosion particles: 24
+per explosion event, life 20 ticks, radius 16, velocity from one
+xorshift32 step over `entityNumber * 1000003 ^ frameCount * 9176
+^ particleIndex` (wrapping u32), components from hash bytes
+low to high: `vx = ((byte / 255.0f) - 0.5f) * 128.0f`, same for
+vy from the second byte, `vz = (third byte / 255.0f) * 128.0f`.
+Cgame walks every snapshot since the last draw, not just the
+latest. The parity cfg also sets `snaps 40`, `cl_maxpackets 125`,
+`rate 90000`, and `sv_lanForceRate 1` (snapshot rate choke at
+the default rate also halves cadence with 128+ entity snapshots): the default snapshot cadence is about 10 Hz and
+its phase skipped tick 150 entirely, so no tick-150 snapshot ever
+reached cgame (S2 defect, found by execution; snapshot ticks
+142, 145, 147, 149, 151 around the checkpoint). One snapshot per
+server tick is part of the parity configuration. Frame count is rendered frames with a
+snapshot, counting from 0,
+incremented after scene assembly. Events are handled once per
+new snapshot, not per rendered frame, before the checkpoint
+print, so explosion particles from the checkpoint snapshot count
+in its `particles=` total while that frame's trail spawns (which
+happen during scene assembly, after the print) do not. Rendered
+position is `origin + velocity * (ageTicks * 0.05f)`; sprite
+shader `smokePuff` registered after the four sounds, before the
+HUD charset; alpha 128. Event sounds are capped at 8 per
+snapshot in entity order (presentation only; explosion particles
+are not capped). The S3 particle flood shares this pool
+and count when it lands.
 
 ### Turrets (zone 3)
 
