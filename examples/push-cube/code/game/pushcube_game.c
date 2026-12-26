@@ -906,7 +906,6 @@ static void ClientThink( int clientNum ) {
 		MoveStep( clientNum, ps, &cmd, dt );
 	}
 
-		 ps->velocity[0], ps->velocity[1], ps->velocity[2], ps->groundEntityNum) ); }
 	SyncPlayerEntity( clientNum );
 }
 

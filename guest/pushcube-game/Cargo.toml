@@ -1,0 +1,25 @@
+[package]
+name = "pushcube-game"
+version = "0.0.0"
+edition = "2021"
+description = "Push-cube game module in Rust, compiled to QVM (M3 proof)"
+license = "GPL-2.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+qvm-runtime = { path = "../qvm-runtime" }
+qvm-movement = { path = "../qvm-movement" }
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+debug-assertions = false
+overflow-checks = false
+lto = true
+codegen-units = 1
+strip = true
