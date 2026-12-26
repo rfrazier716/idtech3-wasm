@@ -10,8 +10,8 @@
  * fetch/interpolation, rendering known-class entities with their
  * models, rail-rider camera (snapshot player origin + view height,
  * yaw/pitch 0, no prediction), one-line HUD, event sounds, and the
- * cgame checkpoint checksum + screenshot command. Rocket trails,
- * dynamic lights, and explosion particles land in S2 (particle
+ * cgame checkpoint checksum + screenshot command. S2 adds rocket
+ * trails, dynamic lights, and explosion particles (particle
  * scheme pinned in spec.md). Stubbed: tracer beams and the
  * stress-room particle flood (S3).
  *
@@ -42,7 +42,12 @@ typedef int e_status;
 typedef struct pc_token_s pc_token_t;
 typedef struct qtime_s qtime_t;
 typedef struct markFragment_s markFragment_t;
-typedef struct polyVert_s polyVert_t;
+/* polyVert_t (renderercommon/tr_types.h): xyz, st, modulate. */
+typedef struct polyVert_s {
+	vec3_t xyz;
+	float st[2];
+	unsigned char modulate[4];
+} polyVert_t;
 typedef struct fontInfo_s fontInfo_t;
 typedef struct orientation_s {
 	vec3_t origin;
@@ -133,23 +138,24 @@ static int checkpointsPrinted;	/* bitmask over checkpoint index */
 static unsigned int lastCheckpointHash;
 static int haveCheckpointHash;
 
-/* Local particles (S2 pin): fixed ring pool, round-robin
- * overwrite. Birth/life in snapshot ticks (20 ticks = 1.0 s);
- * alive at tick t iff 0 <= t - birthTick < lifeTicks. The
- * checkpoint count is taken before the current frame's trail
- * spawns and after the current snapshot's explosion spawns. */
-#define MAX_PARTICLES 1024
+/* Local particles (S2 pin, reconciled to one scheme): ring
+ * pool, capacity clamp(stress_particles, 0, 2048), oldest
+ * overwritten. Times are tick milliseconds (snapshot tick *
+ * 50); alive on [birthMs, birthMs + lifeMs). The checkpoint
+ * count is taken before the current frame's trail spawns and
+ * after the current snapshot's explosion spawns. */
+#define MAX_PARTICLES 2048
 typedef struct {
 	vec3_t origin;
 	vec3_t velocity;
-	int birthTick;
-	int lifeTicks;
-	float radius;
+	int birthMs;
+	int lifeMs;
+	float size;
+	int active;
 } particle_t;
 static particle_t particles[MAX_PARTICLES];
 static int particleCursor;
-static int frameCount;
-static int soundsThisSnapshot;	/* rendered frames with a snapshot, from 0 */
+static int frameCount;	/* drawn frames completed, from 0 */
 
 /* cvars read once at CG_INIT (spec) */
 static vmCvar_t cv_particles;
@@ -292,6 +298,9 @@ static void CGInit(int serverMessageNum, int serverCommandSequence,
 
 	trap_Cvar_Register(&cv_particles, "stress_particles", "2048", 0);
 	particleBudget = cv_particles.integer;
+	if (particleBudget < 0) particleBudget = 0;
+	if (particleBudget > STRESS_PARTICLES_DEFAULT)
+		particleBudget = STRESS_PARTICLES_DEFAULT;
 
 	trap_GetGlconfig(&glconfig);
 	trap_GetGameState(&gameState);
@@ -334,7 +343,6 @@ static void CGInit(int serverMessageNum, int serverCommandSequence,
 		BufCat(buf, sizeof(buf), &pos, "\n");
 		trap_Print(buf);
 	}
-	(void)particleBudget;
 }
 
 /* ------------------------------------------------------------------ */
@@ -371,14 +379,17 @@ static int Quantize(float coord) {
 	return (int)(v >= 0.0f ? floor(v + 0.5f) : ceil(v - 0.5f));
 }
 
-static int ParticlesAlive(void) {
+static int ParticleNowMs(void) {
 	int tick = SnapshotTick();
+	return (tick < 0 ? 0 : tick) * STRESS_TICK_MS;
+}
+
+static int ParticlesAlive(void) {
+	int now = ParticleNowMs();
 	int i, alive = 0;
-	if (tick < 0) return 0;
-	for (i = 0; i < MAX_PARTICLES; i++) {
-		int age = tick - particles[i].birthTick;
-		if (particles[i].lifeTicks > 0 && age >= 0
-			&& age < particles[i].lifeTicks) {
+	for (i = 0; i < particleBudget; i++) {
+		if (particles[i].active && now >= particles[i].birthMs
+			&& now < particles[i].birthMs + particles[i].lifeMs) {
 			alive++;
 		}
 	}
@@ -386,66 +397,93 @@ static int ParticlesAlive(void) {
 }
 
 static void SpawnParticle(const vec3_t origin, const vec3_t velocity,
-						  int birthTick, int lifeTicks, float radius) {
-	particle_t *part = &particles[particleCursor];
+						  int lifeMs, float size) {
+	particle_t *part;
 	int axis;
-	particleCursor = (particleCursor + 1) % MAX_PARTICLES;
+	if (particleBudget <= 0) return;
+	part = &particles[particleCursor];
+	particleCursor = (particleCursor + 1) % particleBudget;
 	for (axis = 0; axis < 3; axis++) {
 		part->origin[axis] = origin[axis];
 		part->velocity[axis] = velocity[axis];
 	}
-	part->birthTick = birthTick;
-	part->lifeTicks = lifeTicks;
-	part->radius = radius;
+	part->birthMs = ParticleNowMs();
+	part->lifeMs = lifeMs;
+	part->size = size;
+	part->active = 1;
 }
 
-/* Explosion burst (S2 pin): 24 smoke particles, life 20 ticks,
- * radius 16, velocity from one xorshift32 step over a hash of
- * (entity number, frame count, particle index), components from
- * hash bytes: v = ((byte / 255.0f) - 0.5f) * 128.0f for x/y,
- * vz = (byte / 255.0f) * 128.0f. */
+/* Explosion burst (S2 pin): 24 smoke particles, life 500 ms,
+ * size 16, velocity from one xorshift step over
+ * number*374761393 + frameCount*668265263 + index*2246822519
+ * (wrapping u32), components ((byte/255) - 0.5) * 160 x/y and
+ * (byte/255) * 120 z, bytes low to high. */
 static void SpawnExplosionParticles(entityState_t *state) {
-	int tick = SnapshotTick();
 	int i;
 	for (i = 0; i < 24; i++) {
-		unsigned int h = (unsigned int)state->number * 1000003u
-			^ (unsigned int)frameCount * 9176u ^ (unsigned int)i;
+		unsigned int h = (unsigned int)state->number * 374761393u
+			+ (unsigned int)frameCount * 668265263u
+			+ (unsigned int)i * 2246822519u;
 		vec3_t velocity;
 		h ^= h << 13; h ^= h >> 17; h ^= h << 5;
-		velocity[0] = ((float)(h & 255u) / 255.0f - 0.5f) * 128.0f;
+		velocity[0] = ((float)(h & 255u) / 255.0f - 0.5f) * 160.0f;
 		velocity[1] = ((float)((h >> 8) & 255u) / 255.0f - 0.5f)
-			* 128.0f;
-		velocity[2] = (float)((h >> 16) & 255u) / 255.0f * 128.0f;
-		SpawnParticle(state->origin, velocity, tick, 20, 16.0f);
+			* 160.0f;
+		velocity[2] = (float)((h >> 16) & 255u) / 255.0f * 120.0f;
+		SpawnParticle(state->origin, velocity, 500, 16.0f);
 	}
 }
 
+static void AnglesToAxis(const vec3_t angles, vec3_t axis[3]);
+
+/* Billboard smoke quads (S2 pin): corners origin +/-
+ * viewaxis[1]*size +/- viewaxis[2]*size, position advanced by
+ * velocity * age, alpha fading linearly to 0 over life. View
+ * angles are yaw/pitch 0 by spec, so the axis is constant. */
 static void AddParticlesToScene(void) {
-	int tick = SnapshotTick();
-	int i, axis;
-	if (tick < 0 || !smokeShader) return;
-	for (i = 0; i < MAX_PARTICLES; i++) {
+	static const float corners[4][2] = {
+		{ -1.0f, -1.0f }, { 1.0f, -1.0f },
+		{ 1.0f, 1.0f }, { -1.0f, 1.0f }
+	};
+	vec3_t zeroAngles, axis[3];
+	int now = ParticleNowMs();
+	int i, v, axisI;
+	if (!smokeShader) return;
+	zeroAngles[0] = zeroAngles[1] = zeroAngles[2] = 0.0f;
+	AnglesToAxis(zeroAngles, axis);
+	for (i = 0; i < particleBudget; i++) {
 		particle_t *part = &particles[i];
-		int age = tick - part->birthTick;
-		refEntity_t re;
-		if (part->lifeTicks <= 0 || age < 0
-			|| age >= part->lifeTicks) {
+		polyVert_t verts[4];
+		vec3_t center;
+		float ageS;
+		unsigned char alpha;
+		if (!part->active || now < part->birthMs
+			|| now >= part->birthMs + part->lifeMs) {
 			continue;
 		}
-		memset(&re, 0, sizeof(re));
-		re.reType = RT_SPRITE;
-		re.customShader = smokeShader;
-		for (axis = 0; axis < 3; axis++) {
-			re.origin[axis] = part->origin[axis]
-				+ part->velocity[axis] * ((float)age * 0.05f);
-			re.oldorigin[axis] = re.origin[axis];
+		ageS = (float)(now - part->birthMs) / 1000.0f;
+		for (axisI = 0; axisI < 3; axisI++) {
+			center[axisI] = part->origin[axisI]
+				+ part->velocity[axisI] * ageS;
 		}
-		re.radius = part->radius;
-		re.shaderRGBA[0] = 255;
-		re.shaderRGBA[1] = 255;
-		re.shaderRGBA[2] = 255;
-		re.shaderRGBA[3] = 128;
-		trap_R_AddRefEntityToScene(&re);
+		/* floor trap: QVM float->int rounds to nearest, the
+		 * Rust side truncates with `as u8` (S1a defect). */
+		alpha = (unsigned char)(int)floor(
+			(1.0f - ageS * 1000.0f / (float)part->lifeMs) * 255.0f);
+		for (v = 0; v < 4; v++) {
+			for (axisI = 0; axisI < 3; axisI++) {
+				verts[v].xyz[axisI] = center[axisI]
+					+ axis[1][axisI] * corners[v][0] * part->size
+					+ axis[2][axisI] * corners[v][1] * part->size;
+			}
+			verts[v].st[0] = (corners[v][0] + 1.0f) * 0.5f;
+			verts[v].st[1] = (1.0f - corners[v][1]) * 0.5f;
+			verts[v].modulate[0] = 255;
+			verts[v].modulate[1] = 255;
+			verts[v].modulate[2] = 255;
+			verts[v].modulate[3] = alpha;
+		}
+		trap_R_AddPolyToScene(smokeShader, 4, verts);
 	}
 }
 
@@ -468,7 +506,6 @@ static void MaybePrintCheckpoint(void) {
 		if (checkpointsPrinted & (1 << i)) continue;
 		checkpointsPrinted |= 1 << i;
 
-		soundsThisSnapshot = 0;
 		count = curSnapshot.numEntities;
 		if (count < 0) count = 0;
 		if (count > 256) count = 256;
@@ -534,7 +571,6 @@ static void UpdateSnapshots(void) {
 		}
 		lastSnapshotNum = n;
 		haveCurSnapshot = 1;
-		soundsThisSnapshot = 0;
 		count = curSnapshot.numEntities;
 		if (count > 256) count = 256;
 		if (count < 0) count = 0;
@@ -620,10 +656,9 @@ static void HandleEvent(entityState_t *state) {
 	case STRESS_EV_LAUNCH: sound = launchSound; break;
 	default: break;
 	}
-	/* S2 pin: at most 8 event sounds per snapshot, entity order;
-	 * explosion particles are not capped. */
-	if (sound && soundsThisSnapshot < 8) {
-		soundsThisSnapshot++;
+	/* S2 pin (reconciled): event sounds are uncapped, played
+	 * in snapshot entity order. */
+	if (sound) {
 		trap_S_StartSound(origin, state->number, 0, sound);
 	}
 	if (event == STRESS_EV_EXPLOSION) {
@@ -675,14 +710,14 @@ static void AddEntitiesToScene(float lerpFrac) {
 		trap_R_AddRefEntityToScene(&re);
 
 		if (state->generic1 == STRESS_CLASS_ROCKET) {
-			/* S2: one smoke trail particle per rocket per
+			/* S2 pin: one smoke trail particle per rocket per
 			 * rendered frame at the interpolated origin, life
-			 * 20 ticks (1.0 s), radius 8, zero velocity; plus a
-			 * dynamic light, radius/intensity 128, color
-			 * 1.0/0.6/0.3 (spec). Presentation only. */
+			 * 1000 ms, size 12, zero velocity; plus a dynamic
+			 * light, radius/intensity 128, color 1.0/0.6/0.3
+			 * (spec). Presentation only. */
 			vec3_t zero;
 			zero[0] = zero[1] = zero[2] = 0.0f;
-			SpawnParticle(origin, zero, SnapshotTick(), 20, 8.0f);
+			SpawnParticle(origin, zero, 1000, 12.0f);
 			trap_R_AddLightToScene(origin, 128.0f, 1.0f, 0.6f, 0.3f);
 		}
 	}

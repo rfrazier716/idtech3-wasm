@@ -264,13 +264,19 @@ impl Cgame {
     }
 
     fn maybe_print_checkpoint(&mut self) {
+        // S2 pin (reconciled): emit at the first snapshot at or
+        // after the checkpoint tick, labeled with the checkpoint
+        // tick; hash/entities/particles are from that snapshot.
+        // Snapshot cadence is ~10 Hz at defaults and its phase
+        // skipped tick 150 entirely in-engine, so exact-tick
+        // emission loses checkpoints; qagame stays exact-tick.
         let tick = self.snapshot_tick();
         for (i, &checkpoint) in STRESS_CHECKPOINT_TICKS.iter().enumerate() {
-            if tick != checkpoint {
+            if tick < checkpoint {
                 continue;
             }
             if self.checkpoints_printed & (1 << i) != 0 {
-                return;
+                continue;
             }
             self.checkpoints_printed |= 1 << i;
             let count = self
@@ -291,7 +297,7 @@ impl Cgame {
             self.have_checkpoint_hash = true;
 
             let mut line = String::from("STRESS_CG_CHECKPOINT tick=");
-            push_i32(&mut line, tick);
+            push_i32(&mut line, checkpoint);
             line.push_str(" entities=");
             push_i32(&mut line, count);
             line.push_str(" particles=");
@@ -302,11 +308,10 @@ impl Cgame {
             print(&line);
 
             let mut cmd = String::from("screenshotJPEG stress-checkpoint-");
-            push_i32(&mut cmd, tick);
+            push_i32(&mut cmd, checkpoint);
             cmd.push('\n');
             let cmd_z = nul(&cmd);
             unsafe { traps::trap_SendConsoleCommand(cmd_z.as_ptr() as *const c_char) };
-            return;
         }
     }
 
@@ -319,44 +324,50 @@ impl Cgame {
         if snapshot_num == self.last_snapshot_num && self.have_cur_snapshot {
             return;
         }
-        if self.have_cur_snapshot {
-            self.prev_snapshot = self.cur_snapshot;
-            self.have_prev_snapshot = true;
+        // S2 pin (reconciled): walk every snapshot since the
+        // last draw, not just the latest; under load several
+        // snapshots can arrive between draws and fetching only
+        // the latest skips checkpoint snapshots and their
+        // events. Events are processed once per snapshot, in
+        // snapshot order, before that snapshot's checkpoint
+        // print, so explosion particles count in its total.
+        for n in (self.last_snapshot_num + 1)..=snapshot_num {
+            if self.have_cur_snapshot {
+                self.prev_snapshot = self.cur_snapshot;
+                self.have_prev_snapshot = true;
+            }
+            let ok = unsafe {
+                traps::trap_GetSnapshot(
+                    n,
+                    &mut self.cur_snapshot as *mut Snapshot as *mut traps::Snapshot,
+                )
+            };
+            if ok == 0 {
+                continue;
+            }
+            self.last_snapshot_num = n;
+            self.have_cur_snapshot = true;
+            while self.last_server_command_seq < self.cur_snapshot.server_command_sequence {
+                self.last_server_command_seq += 1;
+                unsafe {
+                    traps::trap_GetServerCommand(self.last_server_command_seq);
+                }
+            }
+            let count = self
+                .cur_snapshot
+                .num_entities
+                .clamp(0, MAX_ENTITIES_IN_SNAPSHOT as i32) as usize;
+            for i in 0..count {
+                let state = self.cur_snapshot.entities[i];
+                if state.e_type >= ET_EVENTS {
+                    self.handle_event(&state);
+                }
+            }
+            self.maybe_print_checkpoint();
         }
-        let ok = unsafe {
-            traps::trap_GetSnapshot(
-                snapshot_num,
-                &mut self.cur_snapshot as *mut Snapshot as *mut traps::Snapshot,
-            )
-        };
-        if ok == 0 {
-            self.have_cur_snapshot = false;
+        if !self.have_cur_snapshot {
             self.have_prev_snapshot = false;
-            return;
         }
-        self.last_snapshot_num = snapshot_num;
-        self.have_cur_snapshot = true;
-        while self.last_server_command_seq < self.cur_snapshot.server_command_sequence {
-            self.last_server_command_seq += 1;
-            unsafe {
-                traps::trap_GetServerCommand(self.last_server_command_seq);
-            }
-        }
-        // S2 pin: events are processed once, when their snapshot
-        // first becomes current, in snapshot order, before any
-        // checkpoint print for that tick; rendering a snapshot
-        // again does not re-fire sounds or particles.
-        let count = self
-            .cur_snapshot
-            .num_entities
-            .clamp(0, MAX_ENTITIES_IN_SNAPSHOT as i32) as usize;
-        for i in 0..count {
-            let state = self.cur_snapshot.entities[i];
-            if state.e_type >= ET_EVENTS {
-                self.handle_event(&state);
-            }
-        }
-        self.maybe_print_checkpoint();
     }
 
     fn prev_entity(&self, number: i32) -> Option<EntityState> {

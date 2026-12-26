@@ -451,8 +451,9 @@ static int ParseEntity(void) {
 /* ------------------------------------------------------------------ */
 
 /* Projectile spawn equations (spec zones 1-2). Shared by init
- * (staggered life, no launch event), zone-entry respawn, and
- * expiry respawn (full life; rockets emit launch). RNG draws in
+ * (staggered life, no launch event), zone-entry respawn
+ * (staggered life; rockets emit launch), and expiry respawn
+ * (full life; rockets emit launch). RNG draws in
  * spec order: grenades x,y,z; rockets y,z. */
 static void SpawnTempEventFwd(int event, const vec3_t origin, int parm);
 static void SpawnGrenade(gentity_t *ent, int i, int life) {
@@ -1063,22 +1064,25 @@ static void ThinkRockets(void) {
 	}
 }
 
-/* Zone-entry respawn (S2 pin): whole projectile pool respawns
- * fresh in index order at the transition, before that tick's
- * think, full life; rockets emit launch per spawn (temp budget
- * applies, drops counted). Clears pending expiry respawns. */
+/* Zone-entry respawn (S2 pin, reconciled): whole projectile
+ * pool respawns fresh in index order at the transition, before
+ * that tick's think, staggered life as at init; rockets emit
+ * launch per spawn (temp budget applies, drops counted).
+ * Clears pending expiry respawns. */
 static void RespawnPoolOnEntry(int zone) {
 	int i;
 	if (zone == 1) {
 		for (i = 0; i < counts[1]; i++) {
 			gentity_t *ent = &g_entities[poolStart[1] + i];
-			SpawnGrenade(ent, i, STRESS_GRENADE_LIFE_TICKS);
+			SpawnGrenade(ent, i, STRESS_GRENADE_LIFE_TICKS
+				- (i % STRESS_GRENADE_LIFE_TICKS));
 			LinkEnt(ent);
 		}
 	} else if (zone == 2) {
 		for (i = 0; i < counts[2]; i++) {
 			gentity_t *ent = &g_entities[poolStart[2] + i];
-			SpawnRocket(ent, i, STRESS_ROCKET_LIFE_TICKS, 1);
+			SpawnRocket(ent, i, STRESS_ROCKET_LIFE_TICKS
+				- (i % STRESS_ROCKET_LIFE_TICKS), 1);
 			LinkEnt(ent);
 		}
 	}
@@ -1137,21 +1141,16 @@ static void RunFrame(int newLevelTime) {
 	}
 	SyncPlayer(railX, tick == 0);
 
-	/* (3) active zone update, then inactive zones unlinked under
-	 * stress_all_zones_think (ascending; S2 pin: events and RNG
-	 * consumption follow this order). (4) expiry respawns in the
-	 * same zone order. */
-	ThinkZone(activeZone);
-	if (allZonesThink) {
-		for (i = 0; i < STRESS_ZONE_COUNT; i++) {
-			if (i != activeZone) ThinkZone(i);
-		}
+	/* (3) zone updates in ascending zone order (S2 pin,
+	 * reconciled): only the active zone normally, every zone
+	 * (inactive unlinked) under stress_all_zones_think; events
+	 * and RNG consumption follow this order. (4) expiry
+	 * respawns, pools in zone order. */
+	for (i = 0; i < STRESS_ZONE_COUNT; i++) {
+		if (i == activeZone || allZonesThink) ThinkZone(i);
 	}
-	RespawnExpired(activeZone);
-	if (allZonesThink) {
-		for (i = 0; i < STRESS_ZONE_COUNT; i++) {
-			if (i != activeZone) RespawnExpired(i);
-		}
+	for (i = 1; i <= 2; i++) {
+		if (i == activeZone || allZonesThink) RespawnExpired(i);
 	}
 
 	/* (5) checkpoint print if due */

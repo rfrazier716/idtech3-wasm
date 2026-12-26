@@ -9,13 +9,14 @@ the reference. Shared numbers live in `spec.json` and reach code only
 through `generated/spec_constants.h` / `generated/spec_constants.rs`
 (regenerate with `tools/gen_spec.py`, verify with `--check`).
 
-Status: S2 in progress. Both guest scaffolds, the rail rider, zone
-gating, checkpoint checksums, the four-variant build, and the parity
+Status: S2 landed in both guests, pins reconciled to the single
+set below. Both guest scaffolds, the rail rider, zone gating,
+checkpoint checksums, the four-variant build, and the parity
 harness exist (S1a); movers (S1b) and grenades/rockets (S2) think
 logic is implemented per zone below, remaining zone think logic is
-stubbed at the boundary marked in the code (stress room/effects
+stubbed at the boundary marked in the code (turrets/stress room
 S3). Pins are marked "S1a pin" / "S1b pin" / "S2 pin" below and
-recorded in S1-REPORT.md.
+recorded in S1-REPORT.md / S2-REPORT.md.
 
 ## Shape
 
@@ -122,8 +123,13 @@ with the temp-entity budget below.
 
 Checkpoint ticks (default speed): 70, 150, 230, 310, 380, the
 divider crossings and run end. At each, qagame prints its checksum
-line (below) and cgame prints its own when it sees the snapshot for
-that tick, and issues `screenshotJPEG stress-checkpoint-<tick>` so
+line (below) on the exact tick and cgame prints its own at the
+first snapshot at or after that tick, labeled with the checkpoint
+tick, with hash/entities/particles from that snapshot (S2 pin:
+snapshot cadence is about 10 Hz at defaults and its phase skipped
+tick 150 entirely in-engine, snapshot ticks 149 then 151, so
+exact-tick cgame emission loses checkpoints; qagame emission stays
+exact), and issues `screenshotJPEG stress-checkpoint-<tick>` so
 the parity harness can compare checkpoint screenshots across
 variants (S1a pin). The parity script must not `wait` in its cfg: a cfg wait
 blocks the command buffer and queues the screenshot commands
@@ -140,7 +146,13 @@ ends. Cgame sets `refdef.time` from the tick
 varies between variants and would shift time-dependent shader
 effects in screenshots. Checkpoint ticks are spec
 constants, not recomputed from speed; a non-default rail speed is
-a perf-ramp knob, not a parity configuration.
+a perf-ramp knob, not a parity configuration. The parity cfg
+(`stress-verify.cfg`) sets `snaps 40`, `cl_maxpackets 125`,
+`rate 90000`, and `sv_lanForceRate 1` so snapshots arrive one per
+server tick (S2 pin: the default rate choke also halves cadence
+with 128+ entity snapshots); cgame additionally walks every
+snapshot since the last draw, not just the latest, processing
+each snapshot's events once before its checkpoint print.
 
 ## Entities, allocation, counts
 
@@ -200,7 +212,8 @@ live exactly one snapshot (spawned during a tick, freed at the
 start of the next), `eType = ET_EVENTS + event`, origin at the
 event position, `eventParm` as specified per event. Budget: at
 most 7 temp entities live in any tick in zone 4, at most 32 in
-other zones. If the budget or pool is exhausted, the event is
+other zones, keyed to the active zone even when inactive zones
+think and emit under `stress_all_zones_think` (S2 pin). If the budget or pool is exhausted, the event is
 dropped and a dropped-event counter increments; the counter is in
 the checksum, so dropping behavior is parity-visible. Event
 numbers are this game's own (`STRESS_EV_*`): explosion, bounce,
@@ -388,17 +401,21 @@ per explosion event, life 500 ms, size 16, velocity from one
 xorshift step over
 `number*374761393 + frame_count*668265263 + index*2246822519`
 (wrapping u32), components `((byte/255) - 0.5) * 160` x/y and
-`(byte/255) * 120` z, bytes low to high; frame_count counts
-rendered frames from 0, incremented after each drawn frame.
-Events are processed once, when their snapshot first becomes
-current, in snapshot order, before any checkpoint print for that
-tick (sounds and explosion particles there; re-rendering a
-snapshot does not re-fire them), so the checkpoint particle
-count includes that tick's explosion particles but not that
-frame's trail spawns. Smoke shader `smokePuff` registers after
-the sounds, before the HUD charset; quads are billboards
-`origin +/- viewaxis[1]*size +/- viewaxis[2]*size` advanced by
-`velocity * age`, alpha fading linearly over life.
+`(byte/255) * 120` z, bytes low to high; frame_count is drawn
+frames completed, from 0, incremented once per drawn frame, so
+its value during event processing counts frames already drawn.
+Events are processed once per snapshot (walking every snapshot
+since the last draw), in snapshot order, before any checkpoint
+print for that snapshot (sounds and explosion particles there;
+re-rendering a snapshot does not re-fire them), so the checkpoint
+particle count includes that snapshot's explosion particles but
+not that frame's trail spawns. Event sounds are uncapped, played
+in snapshot entity order (S2 pin). Smoke shader `smokePuff`
+registers after the sounds, before the HUD charset; quads are
+billboards `origin +/- viewaxis[1]*size +/- viewaxis[2]*size`
+advanced by `velocity * age`, alpha fading linearly over life
+(truncating conversion; in C the floor trap, since the QVM
+float-to-int cast rounds to nearest).
 
 ### Turrets (zone 3)
 
