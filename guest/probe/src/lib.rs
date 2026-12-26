@@ -8,6 +8,7 @@
 //!   100 panic, 101 formatting+hashing+map, 102 big structs,
 //!   103 math sweep, 104 recursion, 105 reentrancy outer,
 //!   106 bench (arg0 = frames), 107 allocator stress,
+//!   109 i64/u64 to f32 conversion table + float formatting,
 //!   200 nested-only counter (answered by the nested handler)
 //! Unknown commands return -1.
 #![no_std]
@@ -396,6 +397,69 @@ fn bench(frames: i32) -> i32 {
     checksum
 }
 
+fn convert_i64_f32(args: &[i32; 13]) -> i32 {
+    // f32.convert_i64_s/u table: exact values, ties to even at the
+    // 24-bit mantissa boundary, sticky-bit cases, mantissa overflow
+    // rounding up to a power of two, and the i64/u64 extremes.
+    // Expected bits are the correctly rounded f32 for each input.
+    // Inputs are xored with args[1] (zero in the check) so the
+    // compiler cannot constant-fold the conversions away; the
+    // census must show both opcodes.
+    let mask = args[1] as u64;
+    const UNSIGNED: &[(u64, u32)] = &[
+        (0, 0x0000_0000),
+        (1, 0x3f80_0000),
+        (0x00ff_ffff, 0x4b7f_ffff), // 2^24 - 1, exact
+        (0x0100_0000, 0x4b80_0000), // 2^24, exact
+        (0x0100_0001, 0x4b80_0000), // tie, rounds to even (down)
+        (0x0100_0002, 0x4b80_0001),
+        (0x0100_0003, 0x4b80_0002), // tie, rounds to even (up)
+        (0x0100_0005, 0x4b80_0002), // tie, rounds to even (down)
+        (123_456_789, 0x4ceb_79a3),
+        (0xffff_ffff, 0x4f80_0000), // rounds up to 2^32
+        (0x1_0000_0000, 0x4f80_0000),
+        (0x0100_0001_0001, 0x5380_0001), // sticky bits below round bit
+        (0x7fff_ffff_ffff_ffff, 0x5f00_0000), // i64::MAX as u64 -> 2^63
+        (0x8000_0000_0000_0000, 0x5f00_0000),
+        (0xffff_ffff_ffff_ffff, 0x5f80_0000), // u64::MAX -> 2^64
+        (0xdead_beef_cafe_babe, 0x5f5e_adbf),
+        (0xffff_ff80_0000_0000, 0x5f80_0000), // mantissa overflow carry
+        (0xffff_ff00_0000_0000, 0x5f7f_ffff), // just below the carry
+        (0xc000_0040_0000_3039, 0x5f40_0000),
+    ];
+    const SIGNED: &[(i64, u32)] = &[
+        (-1, 0xbf80_0000),
+        (-0x0100_0001, 0xcb80_0000), // tie to even, negative
+        (-0x0100_0003, 0xcb80_0002),
+        (-123_456_789, 0xcceb_79a3),
+        (i64::MIN, 0xdf00_0000), // magnitude 2^63
+        (i64::MAX, 0x5f00_0000),
+        (-6_148_914_691_236_517_205, 0xdeaa_aaab),
+    ];
+    let mut ok = 0i32;
+    for (value, bits) in UNSIGNED {
+        if ((*value ^ mask) as f32).to_bits() == *bits {
+            ok += 1;
+        }
+    }
+    for (value, bits) in SIGNED {
+        if ((*value ^ mask as i64) as f32).to_bits() == *bits {
+            ok += 1;
+        }
+    }
+    // Float formatting end to end, including a converted u64.
+    let text = format!(
+        "fmt {:.2} {:.1} {:.2} conv {}/{}\n",
+        1.5f32,
+        -2.25f32,
+        (123_456_789u64 ^ mask) as f32,
+        ok,
+        UNSIGNED.len() + SIGNED.len()
+    );
+    print(&text);
+    ok
+}
+
 fn handle(game: &mut Game, args: &[i32; 13]) -> i32 {
     match args[0] {
         0 => {
@@ -439,6 +503,7 @@ fn handle(game: &mut Game, args: &[i32; 13]) -> i32 {
         }
         106 => bench(args[1]),
         107 => allocator_stress(),
+        109 => convert_i64_f32(args),
         _ => -1,
     }
 }

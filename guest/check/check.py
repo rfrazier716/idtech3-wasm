@@ -28,6 +28,7 @@ PROBE_SEQUENCE = [
     (105, 0, 0, 1291001),        # reentrancy: nested vmMain(200) -> 1000
     (107, 0, 0, 189894836),      # allocator stress
     (108, 0, 0, 20002003),       # i64-load hi-word regression
+    (109, 0, 0, 26),             # i64/u64 -> f32 table, all 26 exact
     (999, 0, 0, -1),             # unknown command
 ]
 
@@ -123,6 +124,7 @@ def main():
     second = check_sequence(runner, probe_qvm, sequence, "probe rerun")
     assert first == second, "probe transcripts differ between fresh runs"
     assert 'trap_Print "probe: frame 1 entities 32 score 129 pi 3.142\\n"' in first
+    assert 'trap_Print "fmt 1.50 -2.2 123456792.00 conv 26/26\\n"' in first
     assert "trap_ProbeReenter nested vmMain(200) -> 1000" in first
 
     # Panic maps to trap_Error with the fixed string, fresh module.

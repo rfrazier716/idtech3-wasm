@@ -107,6 +107,13 @@ where `trap_Error` abandons the module; a guest that must survive
 errors returns error codes instead of panicking. Float-to-int casts truncate with
 saturation via a bit-level sequence, never bare `OP_CVFI`, whose
 round-to-nearest contract would miscompile Rust `as` casts.
+i64/u64-to-f32 casts (`f32.convert_i64_s`/`_u`) are likewise a
+bit-level sequence in the translator, correctly rounded (nearest,
+ties to even) for every input; a hi/lo float sum would round twice
+and land one ulp off for some values. Float formatting through
+`core::fmt` therefore works end to end, including formatting a
+converted i64/u64 value. True f64 arithmetic remains rejected by
+name at build time: QVM has no 64-bit float to hold the result.
 
 Math: `sqrt`/`floor`/`ceil` go through the shared trap symbols, so
 they match the C guest library exactly. `sin`/`cos`/`atan2` are
