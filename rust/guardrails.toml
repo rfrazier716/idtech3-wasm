@@ -127,6 +127,32 @@ deps = ["runtime", "server", "collision", "vfs", "bots"]
 std = true
 unsafe = true
 
+# Rust QVM guests (guest/README.md): game modules, not engine crates.
+# They compile for wasm32-unknown-unknown as an invisible intermediate,
+# need unsafe and exactly one interior-mutable state cell because
+# vmMain is re-entrant and has no caller to own state, and the engine
+# must never depend on them (no engine crate lists them). The runner
+# is a host check tool over rust/qvm, never shipped.
+[crate.guest-runtime]
+path = "guest/qvm-runtime"
+deps = []
+unsafe = true
+
+[crate.guest-probe]
+path = "guest/probe"
+deps = ["guest-runtime"]
+unsafe = true
+
+[crate.guest-neg]
+path = "guest/neg"
+deps = []
+unsafe = true
+
+[crate.guest-runner]
+path = "guest/check/runner"
+deps = ["abi", "qvm"]
+std = true
+
 # Crates that must not appear in any Cargo.lock, not even through another
 # crate or with a row in DEPENDENCIES.md, which has the reasons. `*` matches
 # anything; `_` and `-` are the same.
