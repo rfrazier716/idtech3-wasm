@@ -18,6 +18,7 @@
 #include "../qcommon/vm_transcript.h"
 #include "../qcommon/console_rust.h"
 #include "../ui/ui_public.h"
+#include "libmumblelink.h" /* idtech3-wasm E4.5 values publish leg */
 #ifdef IDT3_CBOT /* profiling instrument only; distribution excludes it */
 #include "cl_cbot.h"
 #endif
@@ -51,6 +52,13 @@ void CL_SystemInfoChanged_Retained(void);
 void SCR_DrawDemoRecording(void);
 void SCR_DrawVoipMeter(void);
 void SCR_DrawDebugGraph(void);
+int idt3_rs_mumble_values(const float *origin,const float *angles,float scale,int enabled,float *out);
+/* idtech3-wasm E4.5: microphone samples for Rust VoIP encode.
+ * SDL capture device stays C beside the leg. */
+int idt3_c_client_capture(short *buf,int cap){
+ int avail=S_AvailableCaptureSamples();int n=avail<cap?avail:cap;
+ if(n<=0)return 0;S_Capture(n,(byte*)buf);return n;
+}
 
 static qboolean rust_client_started;
 /* Depth of synchronous retained calls under a Rust frame.
@@ -424,6 +432,20 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
   break;}
  case 105:if(cl_paused)cl_paused->modified=qfalse;break;
  case 99:Com_SetPendingError(a,buf);break;
+ case 106:{ /* E4.5 voice playback leg: packed stream,rate,entity,gain,pcm16 */
+  int stream,rate,entity;float gain;
+  if(len<16)break;memcpy(&stream,text,4);memcpy(&rate,text+4,4);memcpy(&entity,text+8,4);memcpy(&gain,text+12,4);
+  S_RawSamples(stream,a,rate,2,1,text+16,gain,entity);break;}
+ case 108:{ /* E4.5 Mumble host values offer: Rust transform,
+   * shared-memory publish stays libmumblelink.c beside it */
+  float out[9];
+  if(cl_useMumble&&cl_useMumble->integer&&
+     idt3_rs_mumble_values(cl.snap.ps.origin,cl.snap.ps.viewangles,
+       cl_mumbleScale?cl_mumbleScale->value:0.0254f,1,out)){
+   mumble_update_coordinates(out,out+3,out+6);
+  }
+  break;}
+ case 109:if(a)S_StartCapture();else S_StopCapture();break;
  default:break;
  }
  return 0;

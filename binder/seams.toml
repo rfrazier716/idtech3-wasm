@@ -708,6 +708,49 @@ pointers = [
 removed_by = "E4.5 sound and codec wiring"
 
 [[seam]]
+symbol = "idt3_rs_snd_install_encoded"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "data", owner = "C caller (FS_ReadFile buffer)", lifetime = "call" },
+]
+removed_by = "E4.6 renderer and shim internalization"
+
+[[seam]]
+symbol = "idt3_rs_snd_bg_open_encoded"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (OpenBackgroundStream)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "data", owner = "C caller (FS_ReadFile buffer)", lifetime = "call" },
+]
+removed_by = "E4.6 renderer and shim internalization"
+
+[[seam]]
+symbol = "idt3_rs_snd_bg_read"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (S_UpdateBackgroundTrack)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+    { name = "out", owner = "C caller raw buffer", lifetime = "call" },
+]
+removed_by = "E4.6 renderer and shim internalization"
+
+[[seam]]
+symbol = "idt3_rs_snd_bg_close"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/snd_rust.c (CloseBackgroundStream)"]
+pointers = [
+    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
+]
+removed_by = "E4.6 renderer and shim internalization"
+
+[[seam]]
 symbol = "idt3_rs_snd_mark_missing"
 kind = "seam"
 direction = "c-to-rust"
@@ -3193,6 +3236,28 @@ removed_by = "E4.6 renderer and shim internalization"
 # host is Rust and calls script directly.
 
 [[seam]]
+symbol = "idt3_c_client_capture"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (voice_frame)"]
+pointers = [
+    { name = "buf", owner = "Rust caller sample buffer", lifetime = "call" },
+]
+removed_by = "E4.6 renderer and shim internalization"
+
+[[seam]]
+symbol = "idt3_rs_mumble_values"
+kind = "seam"
+direction = "c-to-rust"
+callers = ["engine/code/client/cl_rust.c (service 108)"]
+pointers = [
+    { name = "origin", owner = "C snapshot", lifetime = "call" },
+    { name = "angles", owner = "C snapshot", lifetime = "call" },
+    { name = "out", owner = "C caller 9-float buffer", lifetime = "call" },
+]
+removed_by = "E4.6 renderer and shim internalization"
+
+[[seam]]
 symbol = "idt3_rs_pc_new"
 kind = "seam"
 feature = "rust-pc"
@@ -3402,3 +3467,4 @@ direction = "rust-to-c"
 callers = ["binder/src/client_host.rs (UI load/unload, ShimServices transcript hooks)"]
 pointers = [{ name = "args", owner = "binder frame", lifetime = "call" }, { name = "base", owner = "Rust UI guest memory", lifetime = "call; recorder reads during hook" }]
 removed_by = "E6 release and harness split"
+

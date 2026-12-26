@@ -148,3 +148,115 @@ export async function loadHost(source, imports = {}) {
     },
   };
 }
+
+// E4.5 audio host values beside the SDL device legs.
+// Output is an AudioWorklet ring the engine submits
+// interleaved float frames into; capture is a
+// permission-gated getUserMedia stream whose arrivals
+// queue as step inputs. Latency measurement method:
+// granted shape reports baseLatency plus outputLatency
+// from the AudioContext, and the worklet reports queued
+// frames each submit, so total output latency is
+// (queuedFrames / sampleRate) + base + output. Underruns
+// count worklet quanta that ran dry. No budget is set
+// here; Ryan sets it at flip with measured numbers.
+export function audioLatencySeconds({ queuedFrames, sampleRate, baseLatency = 0, outputLatency = 0 }) {
+  if (!sampleRate) return null;
+  return queuedFrames / sampleRate + baseLatency + outputLatency;
+}
+
+export async function openAudioOutput({ sampleRate = 48000, channels = 2, context } = {}) {
+  const ctx = context ?? new AudioContext({ sampleRate, latencyHint: "interactive" });
+  const workletSource = `
+    class Idt3Output extends AudioWorkletProcessor {
+      constructor() { super(); this.queue = []; this.queued = 0; this.underruns = 0;
+        this.port.onmessage = (e) => { this.queue.push(e.data); this.queued += e.data.length; }; }
+      process(inputs, outputs) {
+        const out = outputs[0]; const frames = out[0].length; const ch = out.length;
+        let done = 0;
+        while (done < frames && this.queue.length) {
+          const buf = this.queue[0]; const avail = buf.length / ch;
+          const take = Math.min(avail, frames - done);
+          for (let c = 0; c < ch; c++)
+            for (let i = 0; i < take; i++) out[c][done + i] = buf[i * ch + c];
+          if (take === avail) this.queue.shift();
+          else this.queue[0] = buf.subarray(take * ch);
+          this.queued -= take * ch; done += take;
+        }
+        if (done < frames) { this.underruns++; for (let c = 0; c < ch; c++) out[c].fill(0, done); }
+        this.port.postMessage({ queuedFrames: this.queued / ch, underruns: this.underruns });
+        return true;
+      }
+    }
+    registerProcessor("idt3-output", Idt3Output);`;
+  const url = URL.createObjectURL(new Blob([workletSource], { type: "text/javascript" }));
+  await ctx.audioWorklet.addModule(url);
+  const node = new AudioWorkletNode(ctx, "idt3-output", { outputChannelCount: [channels] });
+  node.connect(ctx.destination);
+  let stats = { queuedFrames: 0, underruns: 0 };
+  node.port.onmessage = (e) => { stats = e.data; };
+  return {
+    sampleRate: ctx.sampleRate,
+    channels,
+    submit(interleavedFloat32) { node.port.postMessage(interleavedFloat32); },
+    latencySeconds() {
+      return audioLatencySeconds({
+        queuedFrames: stats.queuedFrames,
+        sampleRate: ctx.sampleRate,
+        baseLatency: ctx.baseLatency ?? 0,
+        outputLatency: ctx.outputLatency ?? 0,
+      });
+    },
+    underruns() { return stats.underruns; },
+    async close() { node.disconnect(); await ctx.close(); },
+  };
+}
+
+// Capture arrivals queue as values; the engine drains
+// them as step inputs, never through a callback into a
+// live engine frame.
+export async function openAudioCapture({ onArrival } = {}) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+  });
+  const ctx = new AudioContext({ sampleRate: 48000 });
+  const source = ctx.createMediaStreamSource(stream);
+  const arrivals = [];
+  const workletSource = `
+    class Idt3Capture extends AudioWorkletProcessor {
+      process(inputs) { const ch = inputs[0][0];
+        if (ch) this.port.postMessage(ch.slice());
+        return true; }
+    }
+    registerProcessor("idt3-capture", Idt3Capture);`;
+  const url = URL.createObjectURL(new Blob([workletSource], { type: "text/javascript" }));
+  await ctx.audioWorklet.addModule(url);
+  const node = new AudioWorkletNode(ctx, "idt3-capture");
+  node.port.onmessage = (e) => {
+    const arrival = { samples: e.data, sampleRate: ctx.sampleRate };
+    arrivals.push(arrival);
+    onArrival?.(arrival);
+  };
+  source.connect(node);
+  return {
+    drain() { return arrivals.splice(0); },
+    async close() {
+      source.disconnect(); node.disconnect();
+      for (const track of stream.getTracks()) track.stop();
+      await ctx.close();
+    },
+  };
+}
+
+// Mumble host values offer: embedder receives position,
+// front, top values; off unless a listener registers.
+export function createMumbleOffer() {
+  let listener = null;
+  let latest = null;
+  return {
+    onValues(fn) { listener = fn; },
+    offer(values) { latest = values; listener?.(values); },
+    latest() { return latest; },
+    suppressesVoipCapture() { return listener !== null; },
+  };
+}

@@ -66,3 +66,25 @@ test("two instances are independent, destroy releases the handle", async () => {
   assert.equal(first.dropped(), 0);
   first.destroy();
 });
+
+import { audioLatencySeconds, createMumbleOffer } from "./host.js";
+
+test("audio latency method sums queue and context latencies", () => {
+  assert.equal(
+    audioLatencySeconds({ queuedFrames: 4800, sampleRate: 48000, baseLatency: 0.005, outputLatency: 0.01 }),
+    0.115,
+  );
+  assert.equal(audioLatencySeconds({ queuedFrames: 0, sampleRate: 0 }), null);
+});
+
+test("mumble offer is off until a listener registers", () => {
+  const offer = createMumbleOffer();
+  assert.equal(offer.suppressesVoipCapture(), false);
+  offer.offer({ position: [1, 2, 3] });
+  assert.deepEqual(offer.latest(), { position: [1, 2, 3] });
+  let seen = null;
+  offer.onValues((v) => { seen = v; });
+  assert.equal(offer.suppressesVoipCapture(), true);
+  offer.offer({ position: [4, 5, 6] });
+  assert.deepEqual(seen, { position: [4, 5, 6] });
+});

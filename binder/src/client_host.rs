@@ -205,6 +205,9 @@ unsafe extern "C" {
     fn idt3_c_client_read_file(name: *const u8, len: i32, buf: *mut u8, cap: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
     /// Cinematic settlement: 1 draw 2 upload 3 audio 4 alter.
     fn idt3_c_client_cin_settle(kind: i32, a: i32, b: i32, c: i32, d: i32, bytes: *const u8, len: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
+    /// E4.5 microphone capture read: fills i16 mono samples,
+    /// returns count. SDL capture stays C beside the leg.
+    fn idt3_c_client_capture(buf: *mut i16, cap: i32) -> i32;
 }
 
 fn read_file(name: &str) -> Option<Vec<u8>> {
@@ -364,7 +367,13 @@ impl RetainedServices for ShimServices {
         Step::Done
     }
     fn voice_frame(&mut self, _args: FrameArgs) -> Step {
-        service(43, 0, 0, b"");
+        // E4.5: capture encode and Mumble values in Rust;
+        // service 43 settles capture device and mumble
+        // publish legs in the shim.
+        if !self.client.is_null() {
+            let c = unsafe { &mut *self.client };
+            c.voice_frame();
+        }
         Step::Done
     }
     fn avi_frame(&mut self, _args: FrameArgs) -> Step {
@@ -599,6 +608,9 @@ pub struct BinderClient {
     history_loaded: bool,
     pending_menu_close: bool,
     settled_catcher: i32,
+    voip_receive: audio::voip::VoipReceive,
+    voip_capture: Option<Box<audio::voip::VoipCapture>>,
+    voip_capturing: bool,
 }
 
 fn client(e: *mut crate::console::Engine) -> Option<&'static mut BinderClient> {
@@ -892,6 +904,21 @@ impl BinderClient {
                 self.push_action(3,*checksum_feed,*client_num,mapname);
             }
             E::Lifecycle{call}=>self.lifecycle_action(call),
+            E::Voice{sender,generation,sequence,frames,flags,data}=>{
+                // E4.5 decode in audio, raw legs settle via
+                // service 106 in the shim (S_RawSamples).
+                self.voip_receive.set_demo_playing(self.host.core.demo_playing);
+                let legs = self.voip_receive.receive(*sender,*generation,*sequence,*frames,*flags,data);
+                for leg in legs {
+                    let mut packed = Vec::with_capacity(16 + leg.samples.len()*2);
+                    packed.extend_from_slice(&(leg.stream as i32).to_le_bytes());
+                    packed.extend_from_slice(&(leg.sample_rate as i32).to_le_bytes());
+                    packed.extend_from_slice(&leg.entity.to_le_bytes());
+                    packed.extend_from_slice(&leg.gain.to_le_bytes());
+                    for sample in &leg.samples { packed.extend_from_slice(&sample.to_le_bytes()); }
+                    self.push_action(2,106,leg.samples.len() as i32,&packed);
+                }
+            }
         }
     }
     fn lifecycle_action(&mut self, call:&client::LifecycleCall){
@@ -934,6 +961,67 @@ impl BinderClient {
             S::BeginFrame(stereo)=>(50,stereo.as_i32()),S::UiIsFullscreen=>(51,0),S::WideAspectClear=>(52,0),S::DrawCinematic=>(53,0),S::StopAllSounds=>(54,0),S::UiSetActiveMenuMain=>(55,0),S::UiRefresh=>(56,args.now_ms),S::UiDrawConnectScreen{loading}=>(57,loading as i32),S::CgameDrawActiveFrame(_)=>(58,0),S::DrawDemoRecording=>(59,0),S::DrawVoipMeter=>(60,0),S::ConsoleDraw=>(61,0),S::DrawDebugGraph=>(62,0),S::EndFrame=>(63,0),
         };
         self.push_action_c(2,code,a,args.server_time_ms,b"");
+    }
+
+    fn voice_frame(&mut self) {
+        // Mumble values offer leg settles in shim service
+        // 108 over runtime::mumble values; capture below is
+        // suppressed while Mumble is enabled.
+        service(108, 0, 0, b"");
+        let mumble_active = cvar_i(b"cl_useMumble", 0) != 0;
+        let settings = audio::voip::VoipSettings {
+            enabled: cvar_i(b"cl_voip", 1) != 0,
+            send: cvar_i(b"cl_voipSend", 0) != 0,
+            use_vad: cvar_i(b"cl_voipUseVAD", 0) != 0,
+            vad_threshold: cvar_f(b"cl_voipVADThreshold", 0.25),
+            capture_mult: cvar_f(b"cl_voipCaptureMult", 2.0),
+            gain_during_capture: cvar_f(b"cl_voipGainDuringCapture", 0.2),
+            show_meter: cvar_i(b"cl_voipShowMeter", 1) != 0,
+            send_target: alloc::string::String::from_utf8_lossy(&cvar(b"cl_voipSendTarget")).into_owned(),
+            mumble_active,
+        };
+        let want = settings.enabled && (settings.send || settings.use_vad) && !mumble_active;
+        if want && !self.voip_capturing {
+            service(109, 1, 0, b""); // S_StartCapture leg
+            if self.voip_capture.is_none() {
+                self.voip_capture = audio::voip::VoipCapture::new().ok().map(Box::new);
+            }
+            if let Some(capture) = self.voip_capture.as_mut() {
+                capture.begin(&settings, -1, -1);
+            }
+            self.voip_capturing = true;
+        }
+        if !want && self.voip_capturing {
+            service(109, 0, 0, b""); // S_StopCapture leg
+            if let Some(capture) = self.voip_capture.as_mut() {
+                capture.end();
+            }
+            self.voip_capturing = false;
+            return;
+        }
+        if !self.voip_capturing {
+            return;
+        }
+        let mut samples = alloc::vec![0i16; 2880];
+        let got = unsafe { idt3_c_client_capture(samples.as_mut_ptr(), samples.len() as i32) };
+        if got <= 0 {
+            return;
+        }
+        samples.truncate(got as usize);
+        if let Some(capture) = self.voip_capture.as_mut() {
+            if let Ok(audio::voip::CaptureOutcome::Packet { packet, .. }) =
+                capture.capture(&settings, &samples, false)
+            {
+                self.host.core.queue_voice(client::OutgoingVoice {
+                    generation: packet.generation,
+                    sequence: packet.sequence,
+                    frames: packet.frames,
+                    targets: packet.targets,
+                    flags: packet.flags,
+                    data: packet.data,
+                });
+            }
+        }
     }
 
     fn settle_cin(&mut self, requests: Vec<CinRequest>) {
@@ -1184,7 +1272,7 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
         mirrored_browser: Vec::new(),
         answer_depth: 0,
         prev_state: client::SessionState::Disconnected,
-        actions: Vec::new(), answer_value: 0, answer_text: Vec::new(), browser_seeded: false, cin_frames: alloc::vec![None; 16], cin_dirty: alloc::vec![false; 16], playonwalls: alloc::vec![1; 16], system_cin: -1, console_width: 78, history_loaded: false, pending_menu_close: false, settled_catcher: -1,
+        actions: Vec::new(), answer_value: 0, answer_text: Vec::new(), browser_seeded: false, cin_frames: alloc::vec![None; 16], cin_dirty: alloc::vec![false; 16], playonwalls: alloc::vec![1; 16], system_cin: -1, console_width: 78, history_loaded: false, pending_menu_close: false, settled_catcher: -1, voip_receive: audio::voip::VoipReceive::new(-1), voip_capture: None, voip_capturing: false,
     });
     boxed.host.defer_host_actions = true;
     boxed.host.core.defer_download_init = true;
@@ -2012,3 +2100,42 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
 }
 
 pub fn _unused(_: *mut c_void) {}
+
+
+/// E4.5 Mumble host values: runtime transform over
+/// snapshot origin and view angles. Returns 1 and fills
+/// out[9] position, front, top when enabled.
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_rs_mumble_values(
+    origin: *const f32,
+    angles: *const f32,
+    scale: f32,
+    enabled: i32,
+    out: *mut f32,
+) -> i32 {
+    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_MUMBLE_VALUES);
+    if origin.is_null() || angles.is_null() || out.is_null() || enabled == 0 {
+        return 0;
+    }
+    // SAFETY: Caller provides 3-float origin/angles and 9-float out.
+    let origin = unsafe { core::slice::from_raw_parts(origin, 3) };
+    let angles = unsafe { core::slice::from_raw_parts(angles, 3) };
+    let link = runtime::mumble::MumbleLink { enabled: true, scale };
+    let Some(values) = link.values(
+        [origin[0], origin[1], origin[2]],
+        [angles[0], angles[1], angles[2]],
+    ) else {
+        return 0;
+    };
+    let flat = [
+        values.avatar_position,
+        values.avatar_front,
+        values.avatar_top,
+    ];
+    for (i, part) in flat.iter().enumerate() {
+        for (j, v) in part.iter().enumerate() {
+            unsafe { *out.add(i * 3 + j) = *v };
+        }
+    }
+    1
+}

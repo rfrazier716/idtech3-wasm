@@ -2526,3 +2526,77 @@ clippy clean for both crates with warnings denied;
 host-web checks for wasm32-unknown-unknown; guardrails
 source ok at 320 seams, 109 retired; sanity quick clean.
 No product build change, so no screenshots.
+
+## E4.5 sound and codec wiring beside C bodies
+
+The E3 codec legs now settle the product paths beside the C
+bodies, which stay in the build until Ryan's deletion verdict.
+
+Sound bank and background track: Ogg Vorbis and Ogg Opus files
+decode in Rust. The sound-bank leg reads the file and installs
+decoded PCM through idt3_rs_snd_install_encoded; the background
+track opens through idt3_rs_snd_bg_open_encoded and serves PCM
+through idt3_rs_snd_bg_read. The background decode is whole-file
+into owned PCM for now; a streaming packet window is a later
+optimization, named here so the memory shape is not a surprise.
+snd_codec_ogg.c and snd_codec_opus.c are unreachable from these
+paths and deletion-ready pending the verdict, with libvorbis,
+libogg, libopus, and opusfile leaving with them.
+
+JPEG: screenshot save and the AVI frame encode leg now encode in
+Rust through the formats crate and settle bytes through the
+existing write leg. tr_image_jpg.c is unreachable from these
+paths and deletion-ready pending the verdict. The AVI container
+writer session is the named remainder: the Rust AviWriter exists
+from E3, but open, close, audio, and header file legs are still
+owned by retained commands and sound, and no shared session
+handle crosses the renderer, sound, and command hosts yet.
+cl_avi.c therefore stays reachable and is not deletion-ready.
+
+VoIP: the Rust client parses svc_voipOpus into a voice effect
+replacing the skip, and writes clc_voipOpus from a queued voice
+packet with the C target and spatial rules. The binder settles
+receive through the audio VoipReceive leg into raw-sample
+playback, and capture through the VoipCapture leg fed by the
+retained capture device. The demo fake-message voice leg is a
+named remainder; it is host settlement of the same packet value.
+Capture settings facts (attacker, crosshair) are approximated
+from cvars until the client host owns them.
+
+Mumble: values compute in Rust and publish through the retained
+shared-memory writer beside the host values offer in the JS
+shell, off until a listener registers, with the suppression flag
+when a listener is present. libmumblelink deletion waits for the
+host offer to become the product path.
+
+Audio host values: the JS shell gains AudioWorklet output with a
+ring and underrun counting, capture arrivals queued as values
+with drain, and a latency measurement method: queued frames over
+sample rate plus baseLatency plus outputLatency. No latency
+budget is set; Ryan sets it at the flip with measured numbers.
+The shell is beside the product entry, not yet the product
+entry.
+
+Size, report-only: product wasm 3,021,547 to 2,962,906 bytes,
+net minus 58,641 with the C codec libraries still in the build
+and the Rust Vorbis, Opus, and JPEG legs now linked; the C codec
+bodies became unreachable and linker garbage collection already
+reclaims part of their weight. JS unchanged at 228,166 bytes.
+Deletion diff method, recorded for the verdict: same build
+shape before and after a deletion diff removing snd_codec_ogg,
+snd_codec_opus, libvorbis, libogg, libopus, opusfile,
+tr_image_jpg and its JPEG encoder subset, and the duplicate
+libmumblelink cmake entry, reporting wasm and JS sizes. No size
+budget is set, so these numbers gate nothing.
+
+Evidence: product build green; sound check pass with negative
+tests (180 lines, 10 sections, 60 of 60 real wavs mixed, 0
+differences, silent-mixer stub caught 10 of 10, faults 20 of
+20); seeded playback pass (10 samples, 2943 sound events, ledger
+diff 0, 10 screenshot pairs identical); client, audio, and
+formats tests pass including the new VoIP packet test; node host
+tests 6 pass; guardrails source ok at 326 seams, 15
+feature-gated, 109 retired, target host imports 80 with 56 gl;
+sanity quick clean. Six binder warnings for now-unused C JPEG
+extern declarations remain until the deletion slice removes the
+declarations with the bodies.

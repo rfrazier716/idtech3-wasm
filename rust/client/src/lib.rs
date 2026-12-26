@@ -472,6 +472,30 @@ pub enum Effect {
     Lifecycle {
         call: LifecycleCall,
     },
+    /// E4.5 received VoIP packet value (svc_voipOpus):
+    /// host decodes through audio VoipReceive and settles
+    /// raw-stream playback legs. Client stays codec-free.
+    Voice {
+        sender: i32,
+        generation: i32,
+        sequence: i32,
+        frames: i32,
+        flags: i32,
+        data: Vec<u8>,
+    },
+}
+
+/// E4.5 outgoing VoIP packet value, wire fields as in
+/// clc_voipOpus writing (cl_input.c). Capture and encode
+/// live in audio; the client owns packet writing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutgoingVoice {
+    pub generation: i32,
+    pub sequence: i32,
+    pub frames: i32,
+    pub targets: [u8; 8],
+    pub flags: i32,
+    pub data: Vec<u8>,
 }
 
 /// Where captured command output belongs. There is no client-seat
@@ -690,6 +714,8 @@ pub struct ClientCore {
     // M6.5 frame/lifecycle state.
     pub lifecycle: Lifecycle,
     pub defer_download_init: bool,
+    /// E4.5 queued voice packet for next write_packet.
+    pub outgoing_voice: Option<OutgoingVoice>,
 }
 
 impl ClientCore {
@@ -1016,6 +1042,13 @@ impl ClientCore {
         Self::done(Vec::new())
     }
 
+    /// Queue one encoded voice packet for the next
+    /// write_packet, replacing any unsent packet as C
+    /// outgoing data size gating did.
+    pub fn queue_voice(&mut self, packet: OutgoingVoice) {
+        self.outgoing_voice = Some(packet);
+    }
+
     /// CL_WritePacket (cl_input.c:743): header longs, unacknowledged
     /// reliable commands piggybacked, then clc_move/clc_moveNoDelta
     /// with packetdup usercmds delta-encoded under the checksum-feed
@@ -1079,6 +1112,27 @@ impl ClientCore {
                     writer.put(4, 8); // clc_clientCommand
                     writer.put(sequence as u32, 32);
                     writer.text(text);
+                }
+            }
+            // E4.5 clc_voipOpus leg (cl_input.c USE_VOIP):
+            // spatial flag or any target sends; no targets
+            // silently discards. Demo fake-message leg is
+            // host settlement of the same packet value.
+            if let Some(voice) = self.outgoing_voice.take() {
+                let has_target = voice.flags & 0x01 != 0 || voice.targets.iter().any(|b| *b != 0);
+                if has_target && !voice.data.is_empty() {
+                    writer.put(7, 8); // clc_voipOpus
+                    writer.put(voice.generation as u32, 8);
+                    writer.put(voice.sequence as u32, 32);
+                    writer.put(voice.frames as u32, 8);
+                    for byte in voice.targets {
+                        writer.put(u32::from(byte), 8);
+                    }
+                    writer.put(voice.flags as u32, 8);
+                    writer.put(voice.data.len() as u32, 16);
+                    for byte in &voice.data {
+                        writer.put(u32::from(*byte), 8);
+                    }
                 }
             }
             if count >= 1 {
