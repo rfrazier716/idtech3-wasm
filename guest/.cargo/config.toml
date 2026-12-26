@@ -1,0 +1,6 @@
+# Guest crates import trap symbols the engine provides at load time;
+# the link must leave them undefined. The build driver passes the
+# full layout flags; this keeps a plain `cargo build --target
+# wasm32-unknown-unknown` (the guardrails no_std proof) working too.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--allow-undefined"]

@@ -1,0 +1,24 @@
+[package]
+name = "qvm-probe"
+version = "0.0.0"
+edition = "2021"
+description = "Push-cube-shaped probe guest for census and translator breadth"
+license = "GPL-2.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+qvm-runtime = { path = "../qvm-runtime" }
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+debug-assertions = false
+overflow-checks = false
+lto = true
+codegen-units = 1
+strip = true

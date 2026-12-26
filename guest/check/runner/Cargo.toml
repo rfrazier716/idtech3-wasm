@@ -1,0 +1,15 @@
+[package]
+name = "qvm-guest-runner"
+version = "0.0.0"
+edition = "2021"
+description = "Drives Rust guest QVMs through rust/qvm with a stub trap sink"
+license = "GPL-2.0-or-later"
+
+[dependencies]
+qvm = { package = "idt3-qvm", path = "../../../rust/qvm" }
+abi = { package = "idt3-abi", path = "../../../rust/abi" }
+
+[workspace]
+
+[profile.release]
+opt-level = 2

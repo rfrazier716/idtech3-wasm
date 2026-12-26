@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Rust guest check: build probe/neg/bench guests, drive them through
+rust/qvm, assert transcripts.
+
+The probe sequence expected values were cross-checked against the same
+wasm module running under Node with stub trap imports (the wasm oracle),
+so they pin translator semantics, not just self-consistency.
+
+Usage: check.py --out DIR [--negative-test]
+--negative-test corrupts one expected value and passes only if the
+assertion machinery catches it.
+"""
+import argparse
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+PROBE_SEQUENCE = [
+    # command, arg0, arg1, expected return
+    (0, 1000, 42, 111),          # GAME_INIT, seed 42
+    (8, 5000, 0, 6129),          # GAME_RUN_FRAME + trap_GetUsercmd
+    (101, 0, 0, 1168381),        # formatting, FNV hash, BTreeMap
+    (102, 0, 0, 371667),         # 208/468-byte structs by value, sort
+    (103, 0, 0, 239114972),      # f32 math sweep + i64 hash loop
+    (104, 0, 0, 2352),           # recursion depth 48, big locals
+    (105, 0, 0, 1291001),        # reentrancy: nested vmMain(200) -> 1000
+    (107, 0, 0, 189894836),      # allocator stress
+    (108, 0, 0, 20002003),       # i64-load hi-word regression
+    (999, 0, 0, -1),             # unknown command
+]
+
+NEG_SEQUENCE = [
+    (4, 12345, 0, 188370),       # i64 mul
+    (5, 12345, 0, -1590894037),  # u64 wrapping mul, high word
+    (6, 5, 0, 1428571429),       # i64 div
+    (7, 5, 0, 2),                # i64 rem
+    (8, 5, 0, -8),               # u64 div, same bits as 4294967288
+    (9, 305419896, 0, 1183502080),  # u64 rotate
+    (20, 305419896, 0, 35),      # u64 leading_zeros
+    (21, 305419896, 0, 13),      # u64 count_ones
+    (22, 305419896, 0, 3),       # u32 leading_zeros
+    (23, 305419896, 0, 3),       # u32 trailing_zeros
+    (24, 305419896, 0, 13),      # u32 count_ones
+    (25, 305419896, 0, -1064197453),  # u32 rotate_right
+    (26, 5, 0, -15),             # negative i64 div
+    (27, 6, 0, -1),              # negative i64 rem
+    (28, 0, 0, 2000),            # 20-byte copy_from_slice
+    (29, 0, 0, 1122),            # unaligned u64 read/write copy
+]
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+def build_guest(crate, out_qvm, extra=None, features=None):
+    cmd = [sys.executable, str(ROOT / "tools/wasm2qvm/build_guest.py"),
+           str(ROOT / crate), "--out", str(out_qvm)]
+    if extra:
+        cmd += ["--extra-asm", str(ROOT / extra)]
+    if features:
+        cmd += ["--features", features]
+    return run(cmd, cwd=ROOT)
+
+
+def drive(runner, qvm, sequence):
+    args = [str(runner), str(qvm)]
+    for cmd, a0, a1, _ in sequence:
+        args += [str(cmd), str(a0), str(a1)]
+    result = run(args, cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def check_sequence(runner, qvm, sequence, label):
+    transcript = drive(runner, qvm, sequence)
+    assert "trap_unknown" not in transcript, transcript
+    assert "fault" not in transcript, transcript
+    for cmd, a0, a1, expected in sequence:
+        needle = f"vmMain({cmd},{a0},{a1}) -> Some({expected})"
+        assert needle in transcript, f"{label}: missing {needle}\n{transcript}"
+    return transcript
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--negative-test", action="store_true")
+    args = parser.parse_args()
+    out = pathlib.Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    # Runner (host binary over rust/qvm).
+    cargo = pathlib.Path.home() / ".cargo/bin/cargo"
+    result = run([str(cargo), "build", "--release", "-q",
+                  "--manifest-path", str(ROOT / "guest/check/runner/Cargo.toml")],
+                 cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    runner = ROOT / "guest/check/runner/target/release/qvm-guest-runner"
+
+    # Probe guest, driven twice on fresh modules: byte-identical.
+    probe_qvm = out / "probe.qvm"
+    result = build_guest("guest/probe", probe_qvm,
+                         extra="guest/probe/probe_syscalls.asm")
+    assert result.returncode == 0, result.stdout + result.stderr
+    sequence = list(PROBE_SEQUENCE)
+    if args.negative_test:
+        sequence[2] = (101, 0, 0, 424242)
+    try:
+        first = check_sequence(runner, probe_qvm, sequence, "probe")
+    except AssertionError:
+        if args.negative_test:
+            print("negative test: corrupted expectation caught")
+            return 0
+        raise
+    if args.negative_test:
+        print("negative test FAILED: corrupted expectation not caught")
+        return 1
+    second = check_sequence(runner, probe_qvm, sequence, "probe rerun")
+    assert first == second, "probe transcripts differ between fresh runs"
+    assert 'trap_Print "probe: frame 1 entities 32 score 129 pi 3.142\\n"' in first
+    assert "trap_ProbeReenter nested vmMain(200) -> 1000" in first
+
+    # Panic maps to trap_Error with the fixed string, fresh module.
+    panic = drive(runner, probe_qvm, [(0, 1000, 42, 111), (100, 0, 0, 0)])
+    assert 'trap_Error "rust guest panic"' in panic, panic
+    assert "vmMain(100,0,0) -> None" in panic, panic
+
+    # Negative guest correctness cases.
+    neg_qvm = out / "neg.qvm"
+    result = build_guest("guest/neg", neg_qvm)
+    assert result.returncode == 0, result.stdout + result.stderr
+    check_sequence(runner, neg_qvm, NEG_SEQUENCE, "neg")
+
+    # Unsupported shapes fail loudly, naming the opcode/feature.
+    for feature, needle in (("f64case", "f64."), ("grow", "memory.grow")):
+        result = build_guest("guest/neg", out / f"neg-{feature}.qvm",
+                             features=feature)
+        assert result.returncode != 0, f"{feature} unexpectedly built"
+        assert needle in result.stdout + result.stderr, \
+            f"{feature} rejection does not name {needle}: {result.stdout}"
+
+    # C bench twin: same checksum as the Rust bench command.
+    q3tools = out / "q3tools"
+    bench_asm = out / "bench.asm"
+    bench_c = out / "bench-c.qvm"
+    result = run([str(q3tools / "q3lcc"), "-DQAGAME", "-o", str(bench_asm),
+                  str(ROOT / "guest/bench/bench.c")], cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    result = run([str(q3tools / "q3asm"), "-o", str(bench_c), str(bench_asm),
+                  str(ROOT / "engine/code/game/g_syscalls.asm")], cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    checksums = []
+    for qvm in (probe_qvm, bench_c):
+        result = run([str(runner), "--bench", str(qvm), "50", "1"], cwd=ROOT)
+        assert result.returncode == 0, result.stdout + result.stderr
+        print(result.stdout.strip())
+        checksums.append(result.stdout.split("checksum=Some(")[1].split(")")[0])
+    assert checksums[0] == checksums[1], f"bench checksums differ: {checksums}"
+
+    print("rust-guest check: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
