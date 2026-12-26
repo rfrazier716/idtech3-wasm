@@ -150,7 +150,7 @@ emcc/em++ scoped to the engine configure.
 | Cbot instrument match (profiling build only: `IDT3_CBOT=1 ./tools/build.sh` first; default distribution build excludes cbot and the check fails up front on it) | `.venv/bin/python harness/checks/cbot-match/check.py --negative-test` |
 | More bot matches: `oa_shouse` and seed 4242, skills 1 and 5, goldens, eight faults | `.venv/bin/python harness/checks/bot-match-maps/check.py --negative-test` |
 | Server lifecycle: mid-match restart, intermission, map change, kick, vote, spectator follow, `sv_fps 30` multi-tick, goldens, 16 faults | `.venv/bin/python harness/checks/server-lifecycle/check.py --negative-test` |
-| CTF team match: `g_gametype 4` on `oa_ctf2`, teams, flag carry/drop/return/capture, `CS_SCORES1/2`, golden, 16 faults | `.venv/bin/python harness/checks/ctf-match/check.py --negative-test` |
+| CTF team match: `g_gametype 4` on `ps37ctf2`, teams, flag carry/drop/return/capture, `CS_SCORES1/2`, golden, 16 faults | `.venv/bin/python harness/checks/ctf-match/check.py --negative-test` |
 | Network schedule: loss, delay, reorder, duplicates, prediction misses, six faults | `.venv/bin/python harness/checks/network-schedule/check.py --negative-test` |
 | Connectionless lobby: routing, challenges, rcon, bans judgment vs C reference arms | `.venv/bin/python harness/checks/connectionless/check.py --negative-test` |
 | Operator commands: status, seat lookup, chat, kicks, ban-by-number, map orders/restart vs C bodies (crates-native, expires 2027-01-22) | `.venv/bin/python harness/checks/status-table/check.py --negative-test` (likewise seat-lookup, console-chat, kicks, kicknum, bannum, map-orders, map-restart) |

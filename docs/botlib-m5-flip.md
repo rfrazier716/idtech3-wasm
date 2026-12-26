@@ -46,13 +46,18 @@ v3 in this PR. The failure is behavioral, not golden drift:
 in the product CTF match (oa_ctf2, seed 1337, 3000 ticks)
 Rust bots carried the red flag once and the blue flag never,
 with no capture, where the C golden has six red carries and
-captures. Mixed-lib runner CTF showed balanced flag pickups
-and zero captures in 20 matches, so capture is rare for both
-implementations; the product roster/seed configuration is
-where Rust falls short of the check's coverage bar. This is
-the named blocker for the goldens re-record: either the CTF
-behavior gap closes, or the check's coverage assertions are
-revisited as an operator decision. Nothing was loosened.
+captures. Mixed-lib runner CTF showed balanced flag pickups;
+its earlier zero-captures-in-20-matches reading was a viewer
+bug (pers[15] read for PERS_CAPTURES, which is pers[14]),
+and re-analysis of the M4 records finds captures do occur
+(1 in the first 4 mixed oa_ctf2 matches), though the capture
+endpoint stays sparse and hazard-dominated on oa_ctf2. The
+product roster/seed configuration is where Rust falls short
+of the check's coverage bar. This is the named blocker for
+the goldens re-record: either the CTF behavior gap closes,
+or the check's coverage assertions are revisited as an
+operator decision. Nothing was loosened. The corpus CTF map
+is switching to ps37ctf2.
 
 ## What remains
 

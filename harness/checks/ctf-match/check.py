@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CTF team-match check: g_gametype 4 on oa_ctf2, bots on both teams plus a
+"""CTF team-match check: g_gametype 4 on ps37ctf2, bots on both teams plus a
 scripted local player. See README.md.
 
   check.py                      play the match twice, verify byte-identical
@@ -33,14 +33,17 @@ bm = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bm)
 
 SEED = 1337
-MAP = "oa_ctf2"
-TICKS = 3000
+MAP = "ps37ctf2"
+TICKS = 4800  # scout: ps37ctf2 captures every seed at 4800; 3000 too short
 DUMP_EVERY = 200          # ticks between client configstring dumps
 TOLERANCE = bm.TOLERANCE
 
 # (name, skill, team). Client 0 is the scripted local player on red.
-BOTS = [("Sarge", 4, "red"), ("Beret", 4, "blue"), ("Angelyss", 3, "red"),
-        ("Penguin", 3, "blue"), ("Major", 2, "blue")]
+# 3v3 bots; the scripted local player (red) does not play objectives, so
+# red needs a third bot or blue captures unopposed and red never carries
+# (ps37ctf2 explore, 2026-12-25).
+BOTS = [("Angelyss", 4, "red"), ("Beret", 4, "blue"), ("Sarge", 3, "red"),
+        ("Penguin", 3, "blue"), ("Kyonshi", 2, "red"), ("Ayumi", 2, "blue")]
 
 # Constants from bg_public.h / q_shared.h
 TEAM_FREE, TEAM_RED, TEAM_BLUE, TEAM_SPECTATOR = 0, 1, 2, 3
@@ -230,9 +233,10 @@ def base_present(e: dict) -> bool:
 
 
 # Item indices of team_CTF_redflag / team_CTF_blueflag in the OpenArena 0.8.8
-# qagame bg_itemlist, and the oa_ctf2 flag bases, as recorded from the C game.
+# qagame bg_itemlist, and the ps37ctf2 flag bases (team_CTF_*flag origins
+# in the BSP entity lump; oa_ctf2 retired 2026-12-25, hazard-dominated).
 FLAG_MODEL = {TEAM_RED: 34, TEAM_BLUE: 35}
-FLAG_BASE = {TEAM_RED: (3576.0, 671.0, 943.0), TEAM_BLUE: (520.0, 1377.0, 943.0)}
+FLAG_BASE = {TEAM_RED: (1536.0, -1088.0, 24.0), TEAM_BLUE: (-992.0, 864.0, 24.0)}
 CARRIED = {PW_REDFLAG: TEAM_RED, PW_BLUEFLAG: TEAM_BLUE}   # powerup -> flag team
 NAME = {TEAM_RED: "RED", TEAM_BLUE: "BLUE"}
 OTHER = {TEAM_RED: TEAM_BLUE, TEAM_BLUE: TEAM_RED}

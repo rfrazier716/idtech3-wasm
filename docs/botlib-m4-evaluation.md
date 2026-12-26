@@ -76,10 +76,17 @@ asymmetry worth naming, inside the approved band.
 flag pickup share 0.494 [0.437, 0.557] over 180 pickups,
 flag drop share 0.500 over 176, median carry 137 ticks both
 sides (mean 134.9 rust, 131.6 C), pickup share 0.471.
-Captures: zero in 20 matches even at 4 bots, confirming
-capture rate is not a usable endpoint on this map; pickups,
-carry, and drops are. Flag return has no actor in host
-observation, so no return share is claimed.
+Captures: the earlier zero-in-20-matches reading was a
+viewer bug, not a result: the match viewer read pers[15]
+for PERS_CAPTURES, which is pers[14] (bg_public.h
+persEnum_t; 15 is past the enum). Re-analysis of the M4
+records finds captures do occur (1 in the first 4 mixed
+oa_ctf2 matches). The capture endpoint is still sparse and
+hazard-dominated on oa_ctf2 (trigger-hurt accounts for
+54-71 of ~70 deaths per 4-bot match), so pickups, carry,
+and drops remain the primary endpoints on this map. Flag
+return has no actor in host observation, so no return
+share is claimed.
 
 ## Secondary distributions
 

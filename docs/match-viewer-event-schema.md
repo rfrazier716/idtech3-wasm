@@ -1,6 +1,6 @@
 # Match viewer event schema (versioned contract)
 
-Status: schema_version 2, aggregation_version 2. This is the
+Status: schema_version 2, aggregation_version 3. This is the
 contract between record producers, the store loader
 (`harness/match-viewer/store.py`), SQL consumers (UI panels,
 CLI, REST, agents), and record v2. Changes follow the versioning

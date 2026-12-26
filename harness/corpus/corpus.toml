@@ -21,11 +21,17 @@
 # commit, or move the reference pin. Until then golden_source says
 # which is which, per session.
 #
+# corpus_version 4 (2026-12-25, Ryan approved): botlib+PC parser flipped
+# default-on (Rust bots), S4 CTF map oa_ctf2 -> ps37ctf2 (hazard-dominated,
+# captures seed-luck), pack rebuilt with ps37ctf2. Whole-corpus re-record
+# from the M5 flip tree, twice-recorded identical.
+#
 # Changing anything here is an operator decision: bump corpus_version,
 # run `python3 -m loop corpus record`, and commit goldens.lock with it.
-# Nothing ever re-records goldens from a Rust build.
+# v4 is the first corpus recorded from the Rust-botlib product default
+# (Ryan flip verdict 2026-12-25, C kept for comparison).
 
-corpus_version = 3
+corpus_version = 4
 
 [budgets]
 # Seconds of wall time. Watched (recorded per step), not yet enforced;
@@ -47,7 +53,7 @@ samples = 10              # state + screenshot sample every 30 frames
 channels = ["state", "sound", "screenshots"]
 
 [sessions.ffa]
-golden_source = "main-v3"
+golden_source = "main-v4"
 # S2: bot match on aggressor plus the qvm-traps game transcript.
 # Golden: bot-match golden.json (semantic milestones) and the
 # qvm-traps game report + trap/export count summary (counts exact,
@@ -58,7 +64,7 @@ channels = ["entities", "usercmds", "bot-goals", "game-trap-trace",
             "packets"]
 
 [sessions.ffa-shouse]
-golden_source = "main-v3"
+golden_source = "main-v4"
 # S3: bot-match-maps shouse match only (oa_shouse, skills 1/2/4/5);
 # aggressor-4242 and the negative tests stay in the sweep.
 id = "S3"
@@ -67,14 +73,14 @@ channels = ["entities", "usercmds", "bot-goals", "game-trap-trace",
             "packets"]
 
 [sessions.ctf]
-golden_source = "main-v3"
-# S4: CTF match on oa_ctf2.
+golden_source = "main-v4"
+# S4: CTF match on ps37ctf2 (oa_ctf2 retired v4: hazard-dominated).
 id = "S4"
 replaces = ["ctf-match"]
 channels = ["flag-events", "scores", "entities"]
 
 [sessions.lifecycle]
-golden_source = "main-v3"
+golden_source = "main-v4"
 # S5: server lifecycle (restart, intermission, map change, kick, vote,
 # follow) and the sv_fps 30 phase; both goldens.
 id = "S5"
@@ -82,7 +88,7 @@ replaces = ["server-lifecycle"]
 channels = ["server-events", "configstrings"]
 
 [sessions.netsched]
-golden_source = "main-v3"
+golden_source = "main-v4"
 # S6: loss/delay/reorder/dup schedule. Golden is a summary of the
 # validate() stats and event counts (counts exact, floats within a
 # small tolerance), on top of the check's own assertions.
@@ -91,14 +97,14 @@ replaces = ["network-schedule"]
 channels = ["decoded-snapshots", "prediction-misses"]
 
 [sessions.scenes]
-golden_source = "main-v3"
+golden_source = "main-v4"
 # S7: fixed-camera renderer scenes, perceptual picture diff.
 id = "S7"
 replaces = ["renderer-scenes"]
 channels = ["pictures"]
 
 [sessions.synthvm]
-golden_source = "main-v3"
+golden_source = "main-v4"
 # S8: synthetic QVMs. Golden summaries hold result counts and hashes
 # of the deterministic outputs of both checks.
 id = "S8"
