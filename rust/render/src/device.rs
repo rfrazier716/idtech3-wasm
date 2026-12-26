@@ -276,23 +276,55 @@ impl StreamFormat {
     }
 }
 
-/// Dynamic vertex/index buffer pair with reusable serialization scratch space.
+/// Dynamic vertex stream with reusable serialization scratch space.
+/// Indices live in the device index cache (see `CachedIndexBuffer`);
+/// this stream only remembers which cached buffer its VAO last named.
 struct DynamicStream {
     format: StreamFormat,
     vao: VaoHandle,
     vbo: BufferHandle,
-    ibo: BufferHandle,
+    bound_element: BufferHandle,
     vert_cap: usize,
-    index_cap: usize,
     vertex_bytes: Vec<u8>,
     index_bytes: Vec<u8>,
+}
+
+/// One cached index buffer, keyed by exact index content.
+///
+/// Batch index lists repeat frame to frame (the same surfaces in the
+/// same order), so caching the uploaded buffer by content replaces
+/// the per-batch index `buffer_sub_data` with a bind on a hit. The
+/// hash only picks candidates; equality is verified exactly, so a
+/// collision costs a miss, never wrong geometry. Entries evict
+/// round-robin past the cap. Like the other Device shadows, this
+/// assumes no context-loss restore path reuses handles underneath
+/// it; shutdown deletes every cached buffer.
+struct CachedIndexBuffer {
+    hash: u64,
+    indices: Vec<u16>,
+    buffer: BufferHandle,
+}
+
+/// Index-cache capacity. A frame uploads ~171 batches; two frames of
+/// distinct batches fit, so steady-state batches stay resident while
+/// camera movement churns a bounded set.
+const INDEX_CACHE_CAP: usize = 384;
+
+fn hash_indices(indices: &[u16]) -> u64 {
+    // FNV-1a over the index words, length folded in first so prefix
+    // lists do not share a bucket walk.
+    let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ indices.len() as u64;
+    for &idx in indices {
+        hash ^= u64::from(idx);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 impl DynamicStream {
     fn open(gpu: &mut impl Gpu, format: StreamFormat) -> Self {
         let vao = gpu.create_vao();
         let vbo = gpu.create_buffer();
-        let ibo = gpu.create_buffer();
 
         gpu.bind_vao(vao);
         gpu.bind_buffer(BufferKind::Array, vbo);
@@ -369,23 +401,17 @@ impl DynamicStream {
             format.color_offset(),
         );
 
-        // The element association lives inside this VAO from here on;
-        // nothing rebinds it while the VAO lives.
-        gpu.bind_buffer(BufferKind::ElementArray, ibo);
-        gpu.buffer_alloc(
-            BufferKind::ElementArray,
-            STREAM_INDEX_CAP * 2,
-            BufferUsage::StreamDraw,
-        );
+        // No element association yet: the first upload binds a cached
+        // index buffer into this VAO, and later uploads rebind only
+        // when the batch's cached buffer changes.
         gpu.bind_vao(VaoHandle(0));
 
         Self {
             format,
             vao,
             vbo,
-            ibo,
+            bound_element: BufferHandle(0),
             vert_cap: STREAM_VERT_CAP,
-            index_cap: STREAM_INDEX_CAP,
             vertex_bytes: Vec::with_capacity(STREAM_VERT_CAP * format.stride()),
             index_bytes: Vec::with_capacity(STREAM_INDEX_CAP * 2),
         }
@@ -395,6 +421,8 @@ impl DynamicStream {
         &mut self,
         gpu: &mut impl Gpu,
         shadow: &mut BindShadow,
+        index_cache: &mut Vec<CachedIndexBuffer>,
+        index_cache_next: &mut usize,
         verts: &[StreamVertex],
         indices: &[u16],
     ) {
@@ -427,12 +455,6 @@ impl DynamicStream {
             }
         }
 
-        self.index_bytes.clear();
-        self.index_bytes.reserve(indices.len() * 2);
-        for &idx in indices {
-            self.index_bytes.extend_from_slice(&idx.to_le_bytes());
-        }
-
         shadow.bind_vao(gpu, self.vao);
         shadow.bind_array_buffer(gpu, self.vbo);
         if verts.len() > self.vert_cap {
@@ -445,24 +467,56 @@ impl DynamicStream {
         }
         gpu.buffer_sub_data(BufferKind::Array, 0, &self.vertex_bytes);
 
-        if indices.len() > self.index_cap {
-            self.index_cap = indices.len().next_power_of_two();
-            gpu.buffer_alloc(
-                BufferKind::ElementArray,
-                self.index_cap * 2,
-                BufferUsage::StreamDraw,
-            );
+        // Index buffer by content: hit binds, miss creates and fills.
+        let hash = hash_indices(indices);
+        let hit = index_cache
+            .iter()
+            .find(|entry| entry.hash == hash && entry.indices == indices)
+            .map(|entry| entry.buffer);
+        let buffer = match hit {
+            Some(buffer) => buffer,
+            None => {
+                self.index_bytes.clear();
+                self.index_bytes.reserve(indices.len() * 2);
+                for &idx in indices {
+                    self.index_bytes.extend_from_slice(&idx.to_le_bytes());
+                }
+                let buffer = gpu.create_buffer();
+                gpu.bind_buffer(BufferKind::ElementArray, buffer);
+                gpu.buffer_data(
+                    BufferKind::ElementArray,
+                    &self.index_bytes,
+                    BufferUsage::StaticDraw,
+                );
+                self.bound_element = buffer;
+                let entry = CachedIndexBuffer {
+                    hash,
+                    indices: indices.to_vec(),
+                    buffer,
+                };
+                if index_cache.len() < INDEX_CACHE_CAP {
+                    index_cache.push(entry);
+                } else {
+                    let slot = *index_cache_next % INDEX_CACHE_CAP;
+                    *index_cache_next = slot + 1;
+                    let evicted = core::mem::replace(&mut index_cache[slot], entry);
+                    gpu.delete_buffer(evicted.buffer);
+                }
+                buffer
+            }
+        };
+        if self.bound_element != buffer {
+            gpu.bind_buffer(BufferKind::ElementArray, buffer);
+            self.bound_element = buffer;
         }
-        gpu.buffer_sub_data(BufferKind::ElementArray, 0, &self.index_bytes);
     }
 
     fn release(&mut self, gpu: &mut impl Gpu) {
         gpu.delete_vao(self.vao);
         gpu.delete_buffer(self.vbo);
-        gpu.delete_buffer(self.ibo);
         self.vao = VaoHandle(0);
         self.vbo = BufferHandle(0);
-        self.ibo = BufferHandle(0);
+        self.bound_element = BufferHandle(0);
     }
 }
 
@@ -476,6 +530,8 @@ pub struct Device<G: Gpu> {
     /// Which stream the last upload wrote; `draw_stream` draws it.
     active_reduced: bool,
     bind_shadow: BindShadow,
+    index_cache: Vec<CachedIndexBuffer>,
+    index_cache_next: usize,
     state: PipelineState,
     cull: CullState,
     active_unit: u32,
@@ -523,6 +579,8 @@ impl<G: Gpu> Device<G> {
             reduced_stream,
             active_reduced: false,
             bind_shadow,
+            index_cache: Vec::new(),
+            index_cache_next: 0,
             state: PipelineState {
                 blend: None,
                 depth_test: false,
@@ -549,6 +607,10 @@ impl<G: Gpu> Device<G> {
         self.bind_shadow.clear();
         self.stream.release(&mut self.gpu);
         self.reduced_stream.release(&mut self.gpu);
+        for entry in self.index_cache.drain(..) {
+            self.gpu.delete_buffer(entry.buffer);
+        }
+        self.index_cache_next = 0;
         self.programs.release(&mut self.gpu);
         self.bound_program = ProgramHandle(0);
         self.bound_2d = [TextureHandle(0); TRACKED_UNITS];
@@ -733,12 +795,31 @@ impl<G: Gpu> Device<G> {
     /// programs are all served by the reduced layout.
     pub fn upload_stream(&mut self, verts: &[StreamVertex], indices: &[u16], reduced: bool) {
         self.active_reduced = reduced;
-        if reduced {
-            self.reduced_stream
-                .upload(&mut self.gpu, &mut self.bind_shadow, verts, indices);
+        // Eviction can delete the buffer the other stream's VAO last
+        // named; that stream rebinds on its next upload because its
+        // marker no longer matches a live cached buffer only if we
+        // clear it here. The uploading stream sets its own marker.
+        let (stream, other) = if reduced {
+            (&mut self.reduced_stream, &mut self.stream)
         } else {
-            self.stream
-                .upload(&mut self.gpu, &mut self.bind_shadow, verts, indices);
+            (&mut self.stream, &mut self.reduced_stream)
+        };
+        let evictions_before = self.index_cache.len();
+        stream.upload(
+            &mut self.gpu,
+            &mut self.bind_shadow,
+            &mut self.index_cache,
+            &mut self.index_cache_next,
+            verts,
+            indices,
+        );
+        if evictions_before >= INDEX_CACHE_CAP
+            && !self
+                .index_cache
+                .iter()
+                .any(|entry| entry.buffer == other.bound_element)
+        {
+            other.bound_element = BufferHandle(0);
         }
     }
 
@@ -1029,10 +1110,12 @@ mod bind_shadow_tests {
         d.draw_stream(3);
         // Setup left VAO 0 bound with the reduced VBO array-bound
         // (opened last), so the first full upload binds the full VAO
-        // and VBO once; the repeat binds nothing.
+        // and VBO once, plus the new index buffer into the VAO; the
+        // repeat binds nothing and re-uploads only vertices, the
+        // index list hitting the content cache.
         assert_eq!(d.gpu.counters.vao_binds, 1);
-        assert_eq!(d.gpu.counters.buffer_binds, 1);
-        assert_eq!(d.gpu.counters.buffer_uploads, 4);
+        assert_eq!(d.gpu.counters.buffer_binds, 2);
+        assert_eq!(d.gpu.counters.buffer_uploads, 3);
         assert_eq!(d.gpu.counters.draw_calls, 2);
     }
 
@@ -1068,9 +1151,10 @@ mod bind_shadow_tests {
         assert_eq!(reduced_bytes, (3 * 56 + 3 * 2) as u64);
         d.upload_stream(&verts, &indices, false);
         d.draw_stream(3);
+        // Same index list: cached, so only vertex bytes move.
         assert_eq!(
             d.gpu.counters.buffer_upload_bytes - reduced_bytes,
-            (3 * StreamVertex::STRIDE + 3 * 2) as u64
+            (3 * StreamVertex::STRIDE) as u64
         );
         // Switching streams rebinds VAO and array buffer each time;
         // repeating the same stream binds nothing.
@@ -1080,8 +1164,32 @@ mod bind_shadow_tests {
         assert_eq!(d.gpu.counters.vao_binds, vao_binds);
         assert_eq!(d.gpu.counters.buffer_binds, buffer_binds);
         d.upload_stream(&verts, &indices, true);
+        // Stream switch rebinds VAO and array buffer; the index
+        // buffer is already named by the reduced VAO, so no third
+        // bind.
         assert_eq!(d.gpu.counters.vao_binds, vao_binds + 1);
         assert_eq!(d.gpu.counters.buffer_binds, buffer_binds + 1);
+    }
+
+    #[test]
+    fn index_cache_misses_on_different_indices_and_hits_on_repeat() {
+        let mut d = device();
+        let verts = [StreamVertex::default(); 4];
+        d.upload_stream(&verts, &[0u16, 1, 2], false);
+        let after_first = d.gpu.counters.buffer_uploads;
+        // A different index list is a miss: vertex upload plus a new
+        // cached index buffer, and the VAO rebinds to it.
+        d.upload_stream(&verts, &[0u16, 2, 3], false);
+        assert_eq!(d.gpu.counters.buffer_uploads, after_first + 2);
+        let binds = d.gpu.counters.buffer_binds;
+        // The first list again: hit, only vertices upload, and the
+        // VAO rebinds back to the first cached buffer.
+        d.upload_stream(&verts, &[0u16, 1, 2], false);
+        assert_eq!(d.gpu.counters.buffer_uploads, after_first + 3);
+        assert_eq!(d.gpu.counters.buffer_binds, binds + 1);
+        // Same list consecutively: no bind at all.
+        d.upload_stream(&verts, &[0u16, 1, 2], false);
+        assert_eq!(d.gpu.counters.buffer_binds, binds + 1);
     }
 
     #[test]
