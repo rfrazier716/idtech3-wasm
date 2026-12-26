@@ -121,6 +121,11 @@ pub struct QvmUi {
     module: Module,
     image: Vec<u8>,
     loaded: bool,
+    /// Program stack top of the suspended outer activation,
+    /// set while a trap dispatch runs so a reentrant guest
+    /// call (UI_UPDATESCREEN refresh) enters below it, as
+    /// VM_Call nesting does through vm->programStack.
+    stack_top: Option<u32>,
 }
 
 impl QvmUi {
@@ -129,6 +134,7 @@ impl QvmUi {
             module: Module::empty(),
             image: Vec::new(),
             loaded: false,
+            stack_top: None,
         }
     }
     pub fn load_image(image: &[u8]) -> Result<Self, ModuleError> {
@@ -136,6 +142,7 @@ impl QvmUi {
             module: Module::load(image)?,
             image: image.to_vec(),
             loaded: true,
+            stack_top: None,
         })
     }
 }
@@ -145,18 +152,22 @@ impl UiGuest for QvmUi {
         if !self.loaded {
             return Err(Fault::Drop(String::from("VM_Create on UI failed")));
         }
-        let stack_top = self.module.memory_size();
+        let outer_top = self.stack_top;
+        let stack_top = outer_top.unwrap_or_else(|| self.module.memory_size());
+        // Enter hook before Activation writes the frame
+        // header, so the transcript recorder snapshots guest
+        // memory before host stack writes (VM_Call order).
+        {
+            let memory = GuestMemory::new(self.module.data_mut())
+                .expect("module allocation is a power of two plus guard");
+            sink.enter(call, &memory);
+        }
         let mut activation = {
             let mut memory = GuestMemory::new(self.module.data_mut())
                 .expect("module allocation is a power of two plus guard");
             Activation::enter(&mut memory, stack_top, &call.words())
                 .map_err(|_| Fault::Drop(String::from("VM program stack out of range")))?
         };
-        {
-            let memory = GuestMemory::new(self.module.data_mut())
-                .expect("module allocation is a power of two plus guard");
-            sink.enter(call, &memory);
-        }
         loop {
             let exit = {
                 let (program, data) = self.module.program_and_data_mut();
@@ -168,12 +179,14 @@ impl UiGuest for QvmUi {
             };
             match exit {
                 Exit::Return(value) => {
+                    self.stack_top = outer_top;
                     let memory = GuestMemory::new(self.module.data_mut())
                         .expect("module allocation is a power of two plus guard");
                     sink.exit(call, value.as_i32(), &memory);
                     return Ok(value.as_i32());
                 }
-                Exit::Trap { args, .. } => {
+                Exit::Trap { args, stack_top } => {
+                    self.stack_top = Some(stack_top);
                     let trap = {
                         let memory = GuestMemory::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
@@ -257,11 +270,16 @@ pub fn classify(number: i32) -> Option<(UiTrapGroup, UiTrapRoute)> {
         0 | 1 => (G::Misc, R::Domain),
         2 => (G::Misc, R::Service),
         3..=9 | 50 | 51 => (G::Cvar, R::Service),
-        10..=12 => (G::Command, R::Domain),
+        // Argv and key state stay retained-owned until the
+        // key-state single-owner move (E4.4); dispatch routes
+        // them as service traps with explicit guest base.
+        10 | 11 => (G::Command, R::Service),
+        12 => (G::Command, R::Domain),
         13..=17 | 86 => (G::Filesystem, R::Service),
         18..=29 | 55 | 56 | 80 => (G::Renderer, R::Service),
         31 | 32 | 62 | 63 => (G::Sound, R::Service),
-        33..=41 => (G::KeyInput, R::Domain),
+        33 | 37 | 38 | 40 | 41 => (G::KeyInput, R::Domain),
+        34 | 35 | 36 | 39 => (G::KeyInput, R::Service),
         42 => (G::Misc, R::Service),
         43 | 45 => (G::Misc, R::Domain),
         44 => (G::Misc, R::Service),
@@ -454,13 +472,26 @@ impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T>
 }
 
 impl<S: RetainedServices, T: netcode::transport::Transport> UiTrapSink for UiDispatch<'_, S, T> {
-    fn enter(&mut self, call: UiCall, _guest: &dyn GuestAccess) {
+    fn enter(&mut self, call: UiCall, guest: &dyn GuestAccess) {
         self.transcript.push(UiEvent::Enter(call));
+        self.services.ui_call_hook(false, call, guest, 0);
     }
-    fn exit(&mut self, call: UiCall, value: i32, _guest: &dyn GuestAccess) {
+    fn exit(&mut self, call: UiCall, value: i32, guest: &dyn GuestAccess) {
         self.transcript.push(UiEvent::Ret { call, value });
+        self.services.ui_call_hook(true, call, guest, value);
     }
     fn dispatch(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+        self.services.ui_trap_hook(false, trap, guest, 0);
+        let result = self.dispatch_inner(trap, guest);
+        if let Ok(value) = result {
+            self.services.ui_trap_hook(true, trap, guest, value);
+        }
+        result
+    }
+}
+
+impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T> {
+    fn dispatch_inner(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         let arg = |n: usize| trap.arg(n);
         let text = |guest: &dyn GuestAccess, n: usize| guest.string(arg(n) as u32);
         let Some((_, route)) = classify(trap.number) else {
@@ -1330,10 +1361,9 @@ mod tests {
     #[test]
     fn domain_answers_and_cdkey_empty() {
         let mut h = Harness::new();
-        h.core.command_argv = alloc::vec![b"menu".to_vec(), b"main".to_vec()];
-        assert_eq!(h.trap(10, &[]), Ok(2));
-        assert_eq!(h.trap(11, &[1, 100, 16]), Ok(0));
-        assert_eq!(h.guest.string(100), b"main");
+        // Argv traps route to retained state (E4.4 owner).
+        assert_eq!(h.trap(10, &[]), Ok(1010));
+        assert_eq!(h.trap(11, &[1, 100, 16]), Ok(1011));
         h.put_str(200, "hello\n");
         assert_eq!(h.trap(1, &[200]), Ok(0));
         assert!(matches!(&h.effects[0], Effect::Console { line, .. } if line == b"hello\n"));
@@ -1399,14 +1429,12 @@ mod tests {
     #[test]
     fn key_traps_read_rust_state() {
         let mut h = Harness::new();
-        h.put_str(100, "+attack");
-        assert_eq!(h.trap(35, &[340, 100]), Ok(0));
-        assert_eq!(h.trap(34, &[340, 200, 16]), Ok(0));
-        assert_eq!(h.guest.string(200), b"+attack");
-        h.core.input.keys_down[363] = true;
-        assert_eq!(h.trap(36, &[363]), Ok(1));
-        assert_eq!(h.trap(36, &[364]), Ok(0));
-        assert_eq!(h.trap(36, &[372]), Ok(0));
+        // Binding and key-down traps route to retained key
+        // state until the single-owner move (E4.4).
+        assert_eq!(h.trap(35, &[340, 100]), Ok(1035));
+        assert_eq!(h.trap(34, &[340, 200, 16]), Ok(1034));
+        assert_eq!(h.trap(36, &[363]), Ok(1036));
+        assert_eq!(h.trap(39, &[]), Ok(1039));
         assert_eq!(h.trap(37, &[]), Ok(0));
         assert_eq!(h.trap(38, &[1]), Ok(0));
         assert_eq!(h.trap(37, &[]), Ok(1));

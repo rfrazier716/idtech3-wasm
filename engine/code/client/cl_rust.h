@@ -155,7 +155,12 @@ enum {
 	IDT3_CMD_CONSOLE_SET_FIELD = 46,
 	IDT3_CMD_CONSOLE_CLEAR_NOTIFY = 47,
 	IDT3_CMD_CIN_SET_EXTENTS = 48,
-	IDT3_CMD_CIN_SET_LOOPING = 49
+	IDT3_CMD_CIN_SET_LOOPING = 49,
+	IDT3_CMD_UI_LOAD = 50,
+	IDT3_CMD_UI_CALL = 51,
+	IDT3_CMD_UI_UNLOAD = 52,
+	IDT3_CMD_UI_LOADED = 53,
+	IDT3_CMD_UI_CACHE_SEED = 54
 };
 
 void idt3_rs_client_init(idt3_console_t *e, idt3_cl_answer_t *out);
@@ -169,6 +174,5 @@ void idt3_rs_client_input_event(idt3_console_t *e, int kind, int a, int b, int t
 void idt3_rs_client_request_resume(idt3_console_t *e, int kind, int value,
 	const unsigned char *text, int len, idt3_cl_answer_t *out);
 int idt3_rs_client_cgame_trap(idt3_console_t *e, const int *args, int count, idt3_cl_answer_t *out);
-int idt3_rs_client_ui_trap(idt3_console_t *e, const int *args, int count, idt3_cl_answer_t *out);
 
 #endif

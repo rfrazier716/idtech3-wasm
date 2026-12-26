@@ -15,7 +15,7 @@
 #else
 #define IDT3_CBOT_SEAMS 0
 #endif
-#define REWRITE_SEAM_COUNT (171 + IDT3_RUST_PC_SEAMS + IDT3_CBOT_SEAMS)
+#define REWRITE_SEAM_COUNT (170 + IDT3_RUST_PC_SEAMS + IDT3_CBOT_SEAMS)
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -188,7 +188,6 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_client_input_event",
 	"idt3_rs_client_request_resume",
 	"idt3_rs_client_cgame_trap",
-	"idt3_rs_client_ui_trap",
 #ifdef IDT3_RUST_PC
 	"idt3_rs_pc_new",
 	"idt3_rs_pc_add_global_define",

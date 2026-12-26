@@ -154,6 +154,19 @@ pub trait RetainedServices {
             trap.number
         )))
     }
+    /// Transcript recorder hooks (qvm-traps): before/after
+    /// each UI guest entry and trap, with guest memory, so
+    /// the product recorder re-roots onto the Rust guest
+    /// path. Default inactive.
+    fn ui_call_hook(
+        &mut self,
+        _after: bool,
+        _call: ui::UiCall,
+        _guest: &dyn GuestAccess,
+        _value: i32,
+    ) {
+    }
+    fn ui_trap_hook(&mut self, _after: bool, _trap: &Trap, _guest: &dyn GuestAccess, _value: i32) {}
     /// One ordered screen call (cl_scrn.c order decided in client
     /// domain). CgameDrawActiveFrame is performed by the host guest
     /// call, never through here.
@@ -332,6 +345,11 @@ where
 
     pub fn ui_loaded(&self) -> bool {
         self.ui_guest.loaded()
+    }
+
+    /// Guest memory bytes for the transcript recorder leg.
+    pub fn ui_guest_data(&self) -> &[u8] {
+        self.ui_guest.guest_data()
     }
 
     /// Unload the UI guest after its `UI_SHUTDOWN` call;

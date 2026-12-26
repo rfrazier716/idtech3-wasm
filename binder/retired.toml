@@ -573,8 +573,7 @@ check = "network-schedule"
 # E2 deletion (Ryan verdict 2026-12-25): cl_cin.c and cl_console.c
 # leave the build; source stays as reference. The Rust cinematic
 # player and ConsoleUi answer through the cl_rust.c shim entry
-# points. cl_ui.c is not listed: it stays in the build until the
-# UI guest lifecycle lands.
+# points.
 [[retired]]
 source = "engine/code/client/cl_cin.c"
 slice = "E2 UI, cinematics, console"
@@ -584,3 +583,12 @@ check = "cinematics"
 source = "engine/code/client/cl_console.c"
 slice = "E2 UI, cinematics, console"
 check = "console-chat"
+
+# E2 deletion (Ryan verdict 2026-12-25): cl_ui.c leaves the
+# build with the Rust-owned UI guest lifecycle; source stays
+# as reference. Retained service handler in cl_retained.c
+# takes explicit guest base/mask.
+[[retired]]
+source = "engine/code/client/cl_ui.c"
+slice = "E2 UI, cinematics, console"
+check = "qvm-traps"

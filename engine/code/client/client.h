@@ -358,7 +358,7 @@ extern	qboolean	cl_oldGameSet;
 //=============================================================================
 
 extern	vm_t			*cgvm;	// interface to cgame dll or vm
-extern	vm_t			*uivm;	// interface to ui dll or vm
+/* idtech3-wasm: UI guest is Rust-owned (QvmUi); no C uivm. */
 extern	refexport_t		re;		// interface to refresh .dll
 
 
@@ -616,8 +616,8 @@ void CL_InitUI( void );
 void CL_ShutdownUI( void );
 int Key_GetCatcher( void );
 void Key_SetCatcher( int catcher );
-void LAN_LoadCachedServers( void );
-void LAN_SaveServersToCache( void );
+/* idtech3-wasm: LAN cache seed/save are Rust values through
+ * the storage leg; no retained LAN cache entry points. */
 
 
 //

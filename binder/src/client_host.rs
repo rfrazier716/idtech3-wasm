@@ -34,7 +34,7 @@ use core::ffi::{c_char, c_void};
 
 use runtime::client_host::{
     CgameCall, CgameGuest, CgameTrapSink, CgameTrapStep, FrameArgs, HostAction, InputService,
-    Request, RetainedServices, Resume, UiFileLoader,
+    Request, RetainedServices, Resume, UiCall, UiFileLoader,
 };
 use runtime::cinematics::{CinRequest, CinStatus};
 use runtime::console_ui::{ConsoleConfig, ConsoleEffect, ConsoleFacts};
@@ -192,9 +192,15 @@ unsafe extern "C" {
     /// Pak facts text by query (referenced names/checksums/report).
     fn idt3_c_client_pak_text(query: i32, buf: *mut u8, cap: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
     fn idt3_c_client_now_ms() -> i32;
-    /// Retained UI service trap handler (LAN adapter + cl_ui.c).
-    fn idt3_c_client_ui_service_trap(args: *const i32, count: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
-    fn idt3_c_client_ui_data(base: *mut *mut u8, mask: *mut u32);
+    /// Retained UI service trap handler with explicit guest
+    /// base/mask (Rust-owned guest; no C uivm dereference).
+    fn idt3_c_client_ui_service_trap(args: *const i32, count: i32, base: *mut u8, mask: u32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
+    /// servercache.dat bytes through the storage leg: kind 0
+    /// read (size query when buf null), 1 write home state.
+    fn idt3_c_client_cache_file(kind: i32, buf: *mut u8, cap: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
+    /// Transcript recorder hook: kind 0 load, 1 before call,
+    /// 2 after call, 3 before trap, 4 after trap, 5 free.
+    fn idt3_c_client_ui_transcript(kind: i32, call: i32, args: *const i32, count: i32, value: i32, base: *mut u8, mask: u32);
     /// VFS file bytes: size query when buf null, else read.
     fn idt3_c_client_read_file(name: *const u8, len: i32, buf: *mut u8, cap: i32, err_code: *mut i32, err_msg: *mut u8, err_cap: i32) -> i32;
     /// Cinematic settlement: 1 draw 2 upload 3 audio 4 alter.
@@ -324,7 +330,12 @@ impl Transport for ShimTransport {
     }
 }
 
-pub struct ShimServices;
+pub struct ShimServices {
+    /// Owning BinderClient, for cache seed/save legs that
+    /// need host browser state during a UI trap. Set at
+    /// client init; null before.
+    client: *mut BinderClient,
+}
 
 fn service(code: i32, a: i32, b: i32, text: &[u8]) -> i32 {
     let mut err=ErrBuf::new();
@@ -371,18 +382,66 @@ impl RetainedServices for ShimServices {
         if err.code!=0 { let end=err.msg.iter().position(|b|*b==0).unwrap_or(512); set_pending(err.code,&err.msg[..end]); return Err(Fault::Drop(alloc::string::String::from_utf8_lossy(&err.msg[..end]).into_owned())); }
         Ok(v)
     }
-    fn ui_trap(&mut self, trap: &Trap, _guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+    fn ui_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+        if trap.number == 71 || trap.number == 72 {
+            // LAN cache seed/save internalized: Rust parses
+            // and serializes servercache.dat values; the shim
+            // only moves bytes through the storage leg.
+            if !self.client.is_null() {
+                let c = unsafe { &mut *self.client };
+                if trap.number == 71 {
+                    seed_browser_cache(c);
+                } else {
+                    save_browser_cache(c);
+                }
+            }
+            return Ok(0);
+        }
         let mut args = [0i32; 16];
         args[0] = trap.number;
         for (i, a) in trap.args.iter().take(15).enumerate() { args[i + 1] = *a; }
+        let data = guest.data_mut();
+        let (base, mask) = (data.as_mut_ptr(), (data.len() as u32).wrapping_sub(1));
         let mut err = ErrBuf::new();
-        let v = unsafe { idt3_c_client_ui_service_trap(args.as_ptr(), 16, &mut err.code, err.msg.as_mut_ptr(), 512) };
+        let v = unsafe { idt3_c_client_ui_service_trap(args.as_ptr(), 16, base, mask, &mut err.code, err.msg.as_mut_ptr(), 512) };
         if err.code != 0 {
             let end = err.msg.iter().position(|b| *b == 0).unwrap_or(512);
             set_pending(err.code, &err.msg[..end]);
             return Err(Fault::Drop(alloc::string::String::from_utf8_lossy(&err.msg[..end]).into_owned()));
         }
         Ok(v)
+    }
+    fn ui_call_hook(&mut self, after: bool, call: UiCall, guest: &dyn GuestAccess, value: i32) {
+        let (export, args, count) = call.export();
+        let data = guest.data();
+        unsafe {
+            idt3_c_client_ui_transcript(
+                if after { 2 } else { 1 },
+                export,
+                args.as_ptr(),
+                count as i32,
+                value,
+                data.as_ptr() as *mut u8,
+                (data.len() as u32).wrapping_sub(1),
+            )
+        };
+    }
+    fn ui_trap_hook(&mut self, after: bool, trap: &Trap, guest: &dyn GuestAccess, value: i32) {
+        let mut args = [0i32; 16];
+        args[0] = trap.number;
+        args[1..].copy_from_slice(&trap.args);
+        let data = guest.data();
+        unsafe {
+            idt3_c_client_ui_transcript(
+                if after { 4 } else { 3 },
+                trap.number,
+                args.as_ptr(),
+                16,
+                value,
+                data.as_ptr() as *mut u8,
+                (data.len() as u32).wrapping_sub(1),
+            )
+        };
     }
     fn screen_call(&mut self, call: client::ScreenCall, args: FrameArgs) -> Step {
         use client::ScreenCall as S;
@@ -1109,7 +1168,7 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
         core,
         ShimTransport { inbox: VecDeque::new(), known: Vec::new(), resolve_overrides: Vec::new(), deferred_sends: Vec::new(), defer_sends: true },
         ShimGuest { sink_slot: core::ptr::null_mut() },
-        ShimServices,
+        ShimServices { client: core::ptr::null_mut() },
         ShimInput,
     );
     let mut boxed = Box::new(BinderClient {
@@ -1130,6 +1189,7 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
     boxed.host.defer_host_actions = true;
     boxed.host.core.defer_download_init = true;
     boxed.host.cgame.sink_slot = &mut boxed.sink;
+    boxed.host.services.client = &mut *boxed;
     let engine = unsafe { &mut *e };
     *engine.client_mut() = Some(boxed);
     let c = client(e).unwrap();
@@ -1199,6 +1259,180 @@ pub unsafe extern "C" fn idt3_rs_client_packet(e: *mut crate::console::Engine,
     };
     let step = c.host.packet(inbound, now, &paks);
     c.answer(step, out);
+}
+
+/// servercache.dat values (cl_ui.c LAN_Load/SaveCachedServers
+/// format preserved): three i32 counts/size, then
+/// MAX_GLOBAL_SERVERS global and MAX_OTHER_SERVERS favorite
+/// serverInfo_t records (220 bytes wasm32 layout). Rust
+/// parses and serializes; the shim moves bytes only.
+const CACHE_RECORD: usize = 220;
+const CACHE_GLOBAL: usize = 4096;
+const CACHE_FAVORITE: usize = 128;
+
+fn cache_file(kind: i32, buf: &mut [u8]) -> i32 {
+    let mut err = ErrBuf::new();
+    let v = unsafe {
+        idt3_c_client_cache_file(kind, buf.as_mut_ptr(), buf.len() as i32, &mut err.code, err.msg.as_mut_ptr(), 512)
+    };
+    err.check();
+    v
+}
+
+fn seed_browser_cache(c: &mut BinderClient) {
+    if c.browser_seeded {
+        return;
+    }
+    c.browser_seeded = true;
+    c.mirrored_browser.clear();
+    let size = cache_file(0, &mut []);
+    if size <= 12 {
+        return;
+    }
+    let mut bytes = alloc::vec![0u8; size as usize];
+    if cache_file(0, &mut bytes) != size {
+        return;
+    }
+    let i32_at = |b: &[u8], at: usize| i32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let num_global = i32_at(&bytes, 0);
+    let num_favorite = i32_at(&bytes, 4);
+    let declared = i32_at(&bytes, 8) as usize;
+    let expect = (CACHE_GLOBAL + CACHE_FAVORITE) * CACHE_RECORD;
+    if declared != expect || bytes.len() < 12 + expect {
+        return;
+    }
+    let parse = |rec: &[u8], favorite: bool| -> client::BrowserEntry {
+        let text = |at: usize, cap: usize| {
+            let end = rec[at..at + cap].iter().position(|b| *b == 0).unwrap_or(cap);
+            rec[at..at + end].to_vec()
+        };
+        let num = |at: usize| i32_at(rec, at);
+        // netadr_t: type, ip, ip6, port (network order), scope.
+        let adr_type = num(0);
+        let port = u16::from_be_bytes([rec[24], rec[25]]);
+        let display = match adr_type {
+            4 => format!("{}.{}.{}.{}:{}", rec[4], rec[5], rec[6], rec[7], port).into_bytes(),
+            2 => format!("localhost:{port}").into_bytes(),
+            _ => {
+                let mut parts = Vec::new();
+                for i in 0..8 {
+                    parts.push(format!("{:x}", u16::from_be_bytes([rec[8 + 2 * i], rec[9 + 2 * i]])));
+                }
+                format!("[{}]:{}", parts.join(":"), port).into_bytes()
+            }
+        };
+        let facts = EndpointFacts {
+            id: EndpointId(0),
+            display,
+            locality: Locality::Unknown,
+            ip: if adr_type == 4 {
+                Some(IpFacts::V4 { address: [rec[4], rec[5], rec[6], rec[7]], port })
+            } else {
+                None
+            },
+        };
+        let mut e = client::BrowserEntry::new(facts);
+        e.hostname = text(32, 80);
+        e.mapname = text(112, 32);
+        e.game = text(144, 32);
+        e.net_type = num(176);
+        e.game_type = num(180);
+        e.clients = num(184);
+        e.max_clients = num(188);
+        e.min_ping = num(192);
+        e.max_ping = num(196);
+        e.ping_ms = num(200);
+        e.visible = num(204) != 0;
+        e.punkbuster = num(208);
+        e.human_players = num(212);
+        e.need_pass = num(216);
+        e.favorite = favorite;
+        // Raw netadr hex in the seed shape the mirror uses.
+        let mut raw = Vec::new();
+        raw.push(adr_type as u8);
+        raw.extend_from_slice(&rec[24..26]);
+        raw.extend_from_slice(&rec[4..8]);
+        raw.extend_from_slice(&rec[8..24]);
+        raw.extend_from_slice(&rec[28..32]);
+        e.raw_adr = raw.iter().map(|b| format!("{b:02x}")).collect::<alloc::string::String>().into_bytes();
+        e
+    };
+    let mut global = Vec::new();
+    let mut favorites = Vec::new();
+    for i in 0..(num_global.max(0) as usize).min(CACHE_GLOBAL) {
+        let at = 12 + i * CACHE_RECORD;
+        global.push(parse(&bytes[at..at + CACHE_RECORD], false));
+    }
+    for i in 0..(num_favorite.max(0) as usize).min(CACHE_FAVORITE) {
+        let at = 12 + (CACHE_GLOBAL + i) * CACHE_RECORD;
+        favorites.push(parse(&bytes[at..at + CACHE_RECORD], true));
+    }
+    c.host.seed_browser_cache(global, favorites);
+}
+
+fn save_browser_cache(c: &mut BinderClient) {
+    let global: Vec<client::BrowserEntry> =
+        c.host.browser_entries(client::BrowserList::Global).into_iter().cloned().collect();
+    let favorites: Vec<client::BrowserEntry> =
+        c.host.browser_entries(client::BrowserList::Favorites).into_iter().cloned().collect();
+    let mut bytes = alloc::vec![0u8; 12 + (CACHE_GLOBAL + CACHE_FAVORITE) * CACHE_RECORD];
+    let put_i32 = |b: &mut [u8], at: usize, v: i32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    put_i32(&mut bytes, 0, global.len().min(CACHE_GLOBAL) as i32);
+    put_i32(&mut bytes, 4, favorites.len().min(CACHE_FAVORITE) as i32);
+    put_i32(&mut bytes, 8, ((CACHE_GLOBAL + CACHE_FAVORITE) * CACHE_RECORD) as i32);
+    let write = |bytes: &mut [u8], slot: usize, e: &client::BrowserEntry| {
+        let at = 12 + slot * CACHE_RECORD;
+        let rec = &mut bytes[at..at + CACHE_RECORD];
+        // Raw netadr hex roundtrip when present; else resolve
+        // display spelling into an IPv4 record when it parses.
+        let raw: Vec<u8> = (0..e.raw_adr.len() / 2)
+            .filter_map(|i| {
+                core::str::from_utf8(&e.raw_adr[2 * i..2 * i + 2])
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+            })
+            .collect();
+        if raw.len() >= 27 {
+            rec[0] = raw[0];
+            rec[24..26].copy_from_slice(&raw[1..3]);
+            rec[4..8].copy_from_slice(&raw[3..7]);
+            rec[8..24].copy_from_slice(&raw[7..23]);
+            rec[28..32].copy_from_slice(&raw[23..27]);
+        } else if let Some(IpFacts::V4 { address, port }) = e.endpoint.ip {
+            rec[0] = 4;
+            rec[4..8].copy_from_slice(&address);
+            rec[24..26].copy_from_slice(&port.to_be_bytes());
+        }
+        let put_text = |rec: &mut [u8], at: usize, cap: usize, value: &[u8]| {
+            let n = value.len().min(cap - 1);
+            rec[at..at + n].copy_from_slice(&value[..n]);
+        };
+        put_text(rec, 32, 80, &e.hostname);
+        put_text(rec, 112, 32, &e.mapname);
+        put_text(rec, 144, 32, &e.game);
+        for (at, v) in [
+            (176, e.net_type),
+            (180, e.game_type),
+            (184, e.clients),
+            (188, e.max_clients),
+            (192, e.min_ping),
+            (196, e.max_ping),
+            (200, e.ping_ms),
+            (204, e.visible as i32),
+            (208, e.punkbuster),
+            (212, e.human_players),
+            (216, e.need_pass),
+        ] {
+            rec[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+    };
+    for (i, e) in global.iter().take(CACHE_GLOBAL).enumerate() {
+        write(&mut bytes, i, e);
+    }
+    for (i, e) in favorites.iter().take(CACHE_FAVORITE).enumerate() {
+        write(&mut bytes, CACHE_GLOBAL + i, e);
+    }
+    cache_file(1, &mut bytes);
 }
 
 fn fields(text:&[u8])->Vec<Vec<u8>>{ if text.is_empty(){Vec::new()}else{text.split(|b|*b==0x1f).map(|v|v.to_vec()).collect()} }
@@ -1562,6 +1796,77 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
             c.host.cinematics.set_looping(arg(0),arg(1)!=0);
             runtime::client_host::HostStep::default()
         }
+        50=>{ // UI load: text in_game_load; reads vm/ui.qvm,
+            // API version check and UI_INIT in CL_InitUI order.
+            let in_game=text==b"1";
+            match read_file("vm/ui.qvm") {
+                Some(image)=>{
+                    match c.host.load_ui(&image) {
+                        Ok(())=>{
+                            { let data=c.host.ui_guest_data(); unsafe { idt3_c_client_ui_transcript(0,0,core::ptr::null(),0,image.len() as i32,data.as_ptr() as *mut u8,(data.len() as u32).wrapping_sub(1)); } }
+                            let mut loader=FileLoader;
+                            let frame=FrameArgs{now_ms:now,..FrameArgs::default()};
+                            match c.host.call_ui(UiCall::GetApiVersion,&mut loader,frame) {
+                                Ok((v,_,_,_,_)) if v==4||v==6=>{
+                                    value=1;
+                                    match c.host.call_ui(UiCall::Init{in_game_load:in_game},&mut loader,frame) {
+                                        Ok((_,effects,requests,cin_requests,cin_draws))=>{
+                                            c.settle_cin(cin_requests);
+                                            for h in cin_draws{c.cin_draw(h);}
+                                            let actions:Vec<HostAction>=effects.into_iter().map(HostAction::Effect).collect();
+                                            runtime::client_host::HostStep{effects:client::Effects::default(),requests,actions}
+                                        }
+                                        Err(f)=>{ set_pending(1,match &f{Fault::Drop(m)|Fault::Fatal(m)=>m.as_bytes()}); c.host.unload_ui(); value=0; runtime::client_host::HostStep::default() }
+                                    }
+                                }
+                                Ok((v,_,_,_,_))=>{ c.host.unload_ui(); answer_text=format!("{v}").into_bytes(); value=-1; runtime::client_host::HostStep::default() }
+                                Err(f)=>{ set_pending(1,match &f{Fault::Drop(m)|Fault::Fatal(m)=>m.as_bytes()}); c.host.unload_ui(); runtime::client_host::HostStep::default() }
+                            }
+                        }
+                        Err(f)=>{ set_pending(2,match &f{Fault::Drop(m)|Fault::Fatal(m)=>m.as_bytes()}); runtime::client_host::HostStep::default() }
+                    }
+                }
+                None=>{ set_pending(2,b"VM_Create on UI failed"); runtime::client_host::HostStep::default() }
+            }
+        }
+        51=>{ // UI call: export, a, b fields
+            let arg=|i:usize|argv.get(i).and_then(|v|core::str::from_utf8(v).ok()).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0);
+            if !c.host.ui_loaded() { runtime::client_host::HostStep::default() }
+            else {
+                let call=match arg(0){
+                    0=>UiCall::GetApiVersion,
+                    1=>UiCall::Init{in_game_load:arg(1)!=0},
+                    2=>UiCall::Shutdown,
+                    3=>UiCall::KeyEvent{key:arg(1),down:arg(2)!=0},
+                    4=>UiCall::MouseEvent{dx:arg(1),dy:arg(2)},
+                    5=>UiCall::Refresh{time_ms:arg(1)},
+                    6=>UiCall::IsFullscreen,
+                    7=>UiCall::SetActiveMenu{menu:arg(1)},
+                    8=>UiCall::ConsoleCommand{real_time_ms:arg(1)},
+                    9=>UiCall::DrawConnectScreen{overlay:arg(1)!=0},
+                    _=>UiCall::HasUniqueCdKey,
+                };
+                let mut loader=FileLoader;
+                let frame=FrameArgs{now_ms:now,..FrameArgs::default()};
+                match c.host.call_ui(call,&mut loader,frame){
+                    Ok((v,effects,requests,cin_requests,cin_draws))=>{
+                        value=v;
+                        c.settle_cin(cin_requests);
+                        for h in cin_draws{c.cin_draw(h);}
+                        if c.host.cinematics.is_system(v) && arg(0)==3 { }
+                        let actions:Vec<HostAction>=effects.into_iter().map(HostAction::Effect).collect();
+                        runtime::client_host::HostStep{effects:client::Effects::default(),requests,actions}
+                    }
+                    Err(f)=>{ set_pending(1,match &f{Fault::Drop(m)|Fault::Fatal(m)=>m.as_bytes()}); runtime::client_host::HostStep::default() }
+                }
+            }
+        }
+        52=>{ // UI unload after shutdown call in shim order
+            { let data=c.host.ui_guest_data(); unsafe { idt3_c_client_ui_transcript(5,0,core::ptr::null(),0,0,data.as_ptr() as *mut u8,(data.len() as u32).wrapping_sub(1)); } }
+            c.host.unload_ui(); runtime::client_host::HostStep::default()
+        }
+        53=>{ value=c.host.ui_loaded() as i32; runtime::client_host::HostStep::default() }
+        54=>{ seed_browser_cache(c); runtime::client_host::HostStep::default() }
         _=>runtime::client_host::HostStep::default(),
     };
     c.answer_value=value; c.answer_text=answer_text; c.answer(step,out);
@@ -1703,60 +2008,6 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
             }
         }
         Err(f)=>{ set_pending(1,match &f{Fault::Drop(m)|Fault::Fatal(m)=>m.as_bytes()}); no_client(out); 0 }
-    }
-}
-
-/// UI trap entry. Domain, PC, cinematic, and CD-key traps answer
-/// from Rust; service traps settle through the retained handler
-/// preserving the LAN adapter. Argv and key-binding traps service
-/// to retained state until key state has one owner at deletion.
-/// # Safety
-/// Shim-only entry; args readable for count.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_client_ui_trap(e: *mut crate::console::Engine, args: *const i32, count: i32, out: *mut CAnswer) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_UI_TRAP);
-    if args.is_null() || count <= 0 { set_pending(1, b"Bad UI system trap: 0"); no_client(out); return 0; }
-    let argv: Vec<i32> = unsafe { core::slice::from_raw_parts(args, count as usize) }.to_vec();
-    let mut base: *mut u8 = core::ptr::null_mut();
-    let mut mask: u32 = 0;
-    unsafe { idt3_c_client_ui_data(&mut base, &mut mask) };
-    if base.is_null() { set_pending(1, format!("Bad UI system trap: {}", argv[0]).as_bytes()); no_client(out); return 0; }
-    let mut guest = GuestMem { base, mask };
-    let Some(c) = client(e) else { set_pending(1, format!("Bad UI system trap: {}", argv[0]).as_bytes()); no_client(out); return 0; };
-    refresh_settings(&mut c.host);
-    // Retained-state traps: argv (10, 11), bindings and key
-    // down/clear (34, 35, 36, 39). Overstrike and catcher
-    // (37, 38, 40, 41) answer from ConsoleUi, synced in
-    // refresh_settings and settled back below.
-    if matches!(argv[0], 10 | 11 | 34 | 35 | 36 | 39) {
-        let mut service_args = [0i32; 16];
-        for (i, a) in argv.iter().take(16).enumerate() { service_args[i] = *a; }
-        let mut err = ErrBuf::new();
-        let value = unsafe { idt3_c_client_ui_service_trap(service_args.as_ptr(), 16, &mut err.code, err.msg.as_mut_ptr(), 512) };
-        if err.code != 0 {
-            let end = err.msg.iter().position(|b| *b == 0).unwrap_or(512);
-            set_pending(err.code, &err.msg[..end]);
-        }
-        c.answer(runtime::client_host::HostStep::default(), out);
-        return value;
-    }
-    let trap = Trap::new(argv[0], &argv[1..]);
-    let frame = FrameArgs { now_ms: c.host.core.realtime_ms, ..FrameArgs::default() };
-    let mut loader = FileLoader;
-    match c.host.dispatch_ui_trap(&trap, &mut guest, &mut loader, frame) {
-        Ok((value, effects, requests, cin_requests, cin_draws)) => {
-            c.settle_cin(cin_requests);
-            for handle in cin_draws { c.cin_draw(handle); }
-            if c.host.cinematics.is_system(value) && argv[0] == 75 { c.system_cin = value; }
-            let actions: Vec<HostAction> = effects.into_iter().map(HostAction::Effect).collect();
-            c.answer(runtime::client_host::HostStep { effects: client::Effects::default(), requests, actions }, out);
-            value
-        }
-        Err(f) => {
-            set_pending(1, match &f { Fault::Drop(m) | Fault::Fatal(m) => m.as_bytes() });
-            no_client(out);
-            0
-        }
     }
 }
 

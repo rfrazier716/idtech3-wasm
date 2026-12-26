@@ -18,7 +18,6 @@ set(CLIENT_SOURCES
     ${SOURCE_DIR}/client/cl_rust.c
     ${SOURCE_DIR}/client/cl_retained.c
     ${SOURCE_DIR}/client/cl_harness.c # idtech3-wasm: fixed scenes for harness/checks/renderer-scenes
-    ${SOURCE_DIR}/client/cl_ui.c
     ${SOURCE_DIR}/client/cl_avi.c
     ${SOURCE_DIR}/client/libmumblelink.c
     ${SOURCE_DIR}/client/snd_rust.c # idtech3-wasm: replaces snd_main, snd_dma, snd_mix, snd_mem, snd_adpcm, snd_wavelet, snd_altivec, snd_codec, snd_codec_wav, snd_openal, qal
@@ -29,14 +28,12 @@ set(CLIENT_SOURCES
     ${CLIENT_PLATFORM_SOURCES}
 )
 
-# idtech3-wasm E2 deletion (Ryan verdict 2026-12-25): cl_cin.c
-# and cl_console.c left the build; source stays as reference.
-# cl_rust.c defines their entry points over the Rust cinematic
-# player and ConsoleUi. cl_ui.c stays until the UI guest
-# lifecycle lands; its trap handler renames *_C and the shim
-# defines CL_UISystemCalls/CL_InitUI.
-set_source_files_properties(${SOURCE_DIR}/client/cl_ui.c PROPERTIES
-    COMPILE_DEFINITIONS "CL_UISystemCalls=CL_UISystemCalls_C;CL_InitUI=CL_InitUI_C")
+# idtech3-wasm E2 deletion (Ryan verdict 2026-12-25): cl_cin.c,
+# cl_console.c, and cl_ui.c left the build; source stays as
+# reference. cl_rust.c defines their entry points over the
+# Rust cinematic player, ConsoleUi, and Rust-owned UI guest;
+# the retained UI service trap handler lives in cl_retained.c
+# with explicit guest base/mask.
 
 # idtech3-wasm: cbot test instrument shim, only in IDT3_CBOT=ON
 # profiling/harness builds. Distribution builds (the default) do not

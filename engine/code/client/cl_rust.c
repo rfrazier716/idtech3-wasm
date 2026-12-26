@@ -15,6 +15,7 @@
 #include "client.h"
 #include "cl_rust.h"
 #include "../qcommon/vm_local.h"
+#include "../qcommon/vm_transcript.h"
 #include "../qcommon/console_rust.h"
 #include "../ui/ui_public.h"
 #ifdef IDT3_CBOT /* profiling instrument only; distribution excludes it */
@@ -41,8 +42,9 @@ void CL_KeyEvent_Retained(int key, qboolean down, unsigned time);
 void CL_CharEvent_Retained(int key);
 void CL_MouseEvent_Retained(int dx, int dy, int time);
 void CL_JoystickEvent_Retained(int axis, int value, int time);
-intptr_t CL_UISystemCalls_C(intptr_t *args);
-intptr_t CL_UISystemCalls(intptr_t *args);
+intptr_t CL_UISystemCalls_Retained(intptr_t *args, unsigned char *guestBase, unsigned int guestMask);
+int CL_UiCall(int export, int a, int b);
+qboolean CL_UiLoaded(void);
 intptr_t CL_CgameSystemCalls_Retained(intptr_t *args);
 qboolean CL_GameCommand_Retained(void);
 void CL_SystemInfoChanged_Retained(void);
@@ -58,7 +60,7 @@ static qboolean rust_client_started;
 static int rust_frame_depth;
 static qboolean ui_fullscreen_cache;
 static qboolean no_game_restart_shim;
-static qboolean browser_seeded_shim;
+static qboolean ui_loaded_shim;
 static char download_temp_path[MAX_OSPATH];
 void idt3_rs_md5_hex(const byte*prefix,int prefix_length,const byte*data,int data_length,byte*out);
 /* CL_UpdateGUID (cl_main.c:1347-1370): retained leg for connect
@@ -124,7 +126,7 @@ static void fill_endpoint(netadr_t adr, idt3_cl_endpoint_t *out){
  * Synchronous Rust-to-C calls run under Com_CaptureError: retained
  * Com_Error longjmps only through retained C to the C wrapper and
  * returns code/message to Rust. No longjmp crosses Rust. */
-typedef struct { int result; uint64_t id; int kind; int port; const unsigned char *bytes; int len; const char *name; idt3_cl_endpoint_t *endpoint; int *args; int count; int query; unsigned char *buf; int cap; int a,b,c,d; } capture_ctx_t;
+typedef struct { int result; uint64_t id; int kind; int port; const unsigned char *bytes; int len; const char *name; idt3_cl_endpoint_t *endpoint; int *args; int count; int query; unsigned char *buf; int cap; int a,b,c,d; unsigned char *guest_base; unsigned int guest_mask; } capture_ctx_t;
 static int capture_send(void *ctxv){capture_ctx_t*c=ctxv;netadr_t adr;if(!endpoint_adr(c->id,&adr)){c->result=2;return 0;}NET_SendPacket(NS_CLIENT,c->len,c->bytes,adr);c->result=0;return 0;}
 int idt3_c_client_send(uint64_t id,const unsigned char*bytes,int len,int*err_code,unsigned char*err_msg,int err_cap){
  capture_ctx_t c={0};c.id=id;c.bytes=bytes;c.len=len;
@@ -220,14 +222,47 @@ int idt3_c_client_cgame_service_trap(const int*args,int count,int*err_code,unsig
  rust_frame_depth--;return c.result;
 }
 void idt3_c_client_cgame_data(unsigned char**base,unsigned int*mask){if(cgvm){*base=cgvm->dataBase;*mask=cgvm->dataMask;}else{*base=NULL;*mask=0;}}
-static int capture_ui_trap(void *ctxv){capture_ctx_t*c=ctxv;c->result=(int)CL_UISystemCalls_C((intptr_t*)c->args);return 0;}
-int idt3_c_client_ui_service_trap(const int*args,int count,int*err_code,unsigned char*err_msg,int err_cap){
- (void)count;capture_ctx_t c={0};c.args=(int*)args;
+static int capture_ui_trap(void *ctxv){capture_ctx_t*c=ctxv;c->result=(int)CL_UISystemCalls_Retained((intptr_t*)c->args,c->guest_base,c->guest_mask);return 0;}
+int idt3_c_client_ui_service_trap(const int*args,int count,unsigned char*guest_base,unsigned int guest_mask,int*err_code,unsigned char*err_msg,int err_cap){
+ (void)count;capture_ctx_t c={0};c.args=(int*)args;c.guest_base=guest_base;c.guest_mask=guest_mask;
  rust_frame_depth++;
  if(Com_CaptureError(capture_ui_trap,&c,err_code,(char*)err_msg,err_cap)<0){rust_frame_depth--;return 0;}
  rust_frame_depth--;return c.result;
 }
-void idt3_c_client_ui_data(unsigned char**base,unsigned int*mask){if(uivm){*base=uivm->dataBase;*mask=uivm->dataMask;}else{*base=NULL;*mask=0;}}
+/* servercache.dat storage leg: Rust parses/serializes the
+ * values, format preserved; this moves bytes only. */
+static int capture_cache_file(void *ctxv){capture_ctx_t*c=ctxv;
+ if(c->kind==0){fileHandle_t f;int len=FS_BaseDir_FOpenFileRead("servercache.dat",&f);
+  if(!f){c->result=-1;return 0;}
+  if(c->buf&&c->cap>0){int n=len<c->cap?len:c->cap;FS_Read(c->buf,n,f);c->result=n;}
+  else c->result=len;
+  FS_FCloseFile(f);return 0;}
+ {fileHandle_t f=FS_BaseDir_FOpenFileWrite_HomeState("servercache.dat");
+  if(!f){c->result=-1;return 0;}
+  FS_Write(c->buf,c->cap,f);FS_FCloseFile(f);c->result=c->cap;return 0;}}
+int idt3_c_client_cache_file(int kind,unsigned char*buf,int cap,int*err_code,unsigned char*err_msg,int err_cap){
+ capture_ctx_t c={0};c.kind=kind;c.buf=buf;c.cap=cap;
+ if(Com_CaptureError(capture_cache_file,&c,err_code,(char*)err_msg,err_cap)<0)return -1;return c.result;
+}
+/* Transcript recorder re-rooted onto the Rust guest path:
+ * a vm_t shell carrying name, guest base/mask, code length,
+ * and call level for vm_transcript.c. Inactive unless
+ * harness_transcript is set, exactly as the C VM hooks. */
+static vm_t ui_transcript_vm;
+void idt3_c_client_ui_transcript(int kind,int call,const int*args,int count,int value,unsigned char*base,unsigned int mask){
+ if(!vmTranscriptActive)return;
+ Q_strncpyz(ui_transcript_vm.name,"ui",sizeof(ui_transcript_vm.name));
+ ui_transcript_vm.dataBase=base;ui_transcript_vm.dataMask=mask;
+ ui_transcript_vm.dataAlloc=(int)(mask+1);
+ switch(kind){
+  case 0:ui_transcript_vm.codeLength=value;ui_transcript_vm.programStack=(int)(mask+1);ui_transcript_vm.callLevel=0;VM_Transcript_OnLoad(&ui_transcript_vm,qfalse);break;
+  case 1:{int arity=VM_Transcript_ExportArity(&ui_transcript_vm,call);int a[3]={0,0,0};int i;for(i=0;i<count&&i<3;i++)a[i]=args[i];ui_transcript_vm.callLevel++;VM_Transcript_BeforeCall(&ui_transcript_vm,call,a,arity);break;}
+  case 2:VM_Transcript_AfterCall(&ui_transcript_vm,call,value);if(ui_transcript_vm.callLevel>0)ui_transcript_vm.callLevel--;break;
+  case 3:{intptr_t t[16];int i;for(i=0;i<16;i++)t[i]=i<count?args[i]:0;VM_Transcript_BeforeTrap(&ui_transcript_vm,t);break;}
+  case 4:{intptr_t t[16];int i;for(i=0;i<16;i++)t[i]=i<count?args[i]:0;VM_Transcript_AfterTrap(&ui_transcript_vm,t,value);break;}
+  case 5:VM_Transcript_OnFree(&ui_transcript_vm);break;
+ }
+}
 static int capture_read_file(void *ctxv){capture_ctx_t*c=ctxv;fileHandle_t f;int len=FS_FOpenFileRead(c->name,&f,qfalse);
  if(!f){c->result=-1;return 0;}
  if(c->buf&&c->cap>0){int n=len<c->cap?len:c->cap;FS_Read(c->buf,n,f);c->result=n;}
@@ -285,7 +320,7 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
  case 9:S_Shutdown();cls.soundStarted=qfalse;break;case 10:CL_ShutdownInput();break;case 11:Con_Shutdown();break;
  case 12:S_DisableSounds();break;case 13:S_ClearSoundBuffer();break;case 14:{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_CIN_CLOSE_ALL,NULL,0,&ans);settle(&ans);break;}
  case 15:CL_CloseAVI();break;case 16:break; /* voice cleanup 8.3 */
- case 17:if(uivm)VM_Call(uivm,UI_SET_ACTIVE_MENU,UIMENU_NONE);break;
+ case 17:CL_UiCall(UI_SET_ACTIVE_MENU,UIMENU_NONE,0);break;
  case 18:CL_FlushMemory();break;
  case 19:case 20:case 21:case 22:case 23:break; /* requests */
  case 24:{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_UPDATE_SCREEN,NULL,0,&ans);settle(&ans);break;}
@@ -295,9 +330,9 @@ static int service_impl(int code,int a,int b,const unsigned char*text,int len){
  case 51:return ui_fullscreen_cache?1:0;
  case 52:if(cls.glconfig.vidWidth*480>cls.glconfig.vidHeight*640){re.SetColor(g_color_table[0]);re.DrawStretchPic(0,0,cls.glconfig.vidWidth,cls.glconfig.vidHeight,0,0,0,0,cls.whiteShader);re.SetColor(NULL);}break;
  case 53:SCR_DrawCinematic();break;case 54:S_StopAllSounds();break;
- case 55:if(uivm)VM_Call(uivm,UI_SET_ACTIVE_MENU,UIMENU_MAIN);break;
- case 56:if(uivm)VM_Call(uivm,UI_REFRESH,cls.realtime);break;
- case 57:if(uivm)VM_Call(uivm,UI_DRAW_CONNECT_SCREEN,a);break;
+ case 55:CL_UiCall(UI_SET_ACTIVE_MENU,UIMENU_MAIN,0);break;
+ case 56:CL_UiCall(UI_REFRESH,cls.realtime,0);break;
+ case 57:CL_UiCall(UI_DRAW_CONNECT_SCREEN,a,0);break;
  case 58:break;case 59:SCR_DrawDemoRecording();break;case 60:SCR_DrawVoipMeter();break;
  case 61:Con_DrawConsole();break;case 62:SCR_DrawDebugGraph();break;case 63:re.EndFrame(NULL,NULL);break;
  case 70:if(fx_file)FS_FCloseFile(fx_file);Q_strncpyz(fx_path,buf,sizeof(fx_path));fx_file=FS_FOpenFileWrite_HomeData(fx_path);return fx_file?0:-1;
@@ -479,7 +514,7 @@ static void settle_ex(idt3_cl_answer_t*answer,qboolean mirror_flag,qboolean ui_f
   * skips mirror and UI call: retained cl.serverTime/cls fields
   * are live during draw and must not be clobbered by trap answer. */
  flush_queues();cin_flush();
- if(ui_flag)ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
+ if(ui_flag)ui_fullscreen_cache=CL_UiCall(UI_IS_FULLSCREEN,0,0)?qtrue:qfalse;
 }
 static void settle(idt3_cl_answer_t*answer){settle_ex(answer,qtrue,qfalse);}
 
@@ -993,11 +1028,11 @@ void CL_Init(void){
  replace_command("condump",cmd_condump);
  {const char*inputs[]={"centerview","+moveup","-moveup","+movedown","-movedown","+left","-left","+right","-right","+forward","-forward","+back","-back","+lookup","-lookup","+lookdown","-lookdown","+strafe","-strafe","+moveleft","-moveleft","+moveright","-moveright","+speed","-speed","+attack","-attack","+button0","-button0","+button1","-button1","+button2","-button2","+button3","-button3","+button4","-button4","+button5","-button5","+button6","-button6","+button7","-button7","+button8","-button8","+button9","-button9","+button10","-button10","+button11","-button11","+button12","-button12","+button13","-button13","+button14","-button14","+mlook","-mlook","+voiprecord","-voiprecord",NULL};int i;for(i=0;inputs[i];i++)replace_command(inputs[i],cmd_input);}
  idt3_rs_client_init(ENGINE,&ans);rust_client_started=qtrue;settle(&ans);
- browser_seeded_shim=qfalse;browser_seed_from_cache();
+ browser_seed_from_cache();
 }
 void CL_Frame(int msec){
  idt3_cl_answer_t ans;
- ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
+ ui_fullscreen_cache=CL_UiCall(UI_IS_FULLSCREEN,0,0)?qtrue:qfalse;
  if(clc.demoplaying&&clc.demofile){
   if(clc.state==CA_PRIMED&&!clc.firstDemoFrameSkipped)clc.firstDemoFrameSkipped=qtrue;
   else if(clc.state==CA_PRIMED)CL_ReadDemoMessage();
@@ -1040,7 +1075,7 @@ void CL_Shutdown(char*finalmsg,qboolean disconnect,qboolean quit){
 }
 void SCR_UpdateScreen(void){
  if(!rust_client_started)return;
- ui_fullscreen_cache=(uivm&&VM_Call(uivm,UI_IS_FULLSCREEN))?qtrue:qfalse;
+ ui_fullscreen_cache=CL_UiCall(UI_IS_FULLSCREEN,0,0)?qtrue:qfalse;
  {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_UPDATE_SCREEN,NULL,0,&ans);settle(&ans);}
 }
 int CL_CgameSystemCalls(int*args){idt3_cl_answer_t ans;int value=idt3_rs_client_cgame_trap(ENGINE,args,16,&ans);settle_ex(&ans,qfalse,qfalse);return value;}
@@ -1088,50 +1123,10 @@ static int browser_op(const char*text,char*out_text,int out_cap){
  {int v=ans.value;settle(&ans);return v;}
 }
 static void browser_seed_from_cache(void){
- /* Seed Rust from retained cache before any mirror. Length-
-  * prefixed fields (hostname/map/game may contain any byte but
-  * NUL); buffer grows, never truncates an entry mid-field. */
- int cap=65536,len=0,i;char*buf;
- /* Seed once per client init: LAN_LoadCachedServers overwrites
-  * retained arrays, so a UI reload after Rust is authoritative
-  * would lose discovered globals/unsaved favorites in the
-  * saved cache. CL_Init resets the flag for the fresh host. */
- if(browser_seeded_shim)return;browser_seeded_shim=qtrue;
- buf=malloc(cap);if(!buf)return;
- LAN_LoadCachedServers();
- for(i=0;i<cls.numglobalservers+cls.numfavoriteservers;i++){
-  serverInfo_t*sv=i<cls.numglobalservers?&cls.globalServers[i]:&cls.favoriteServers[i-cls.numglobalservers];
-  const char*fields[17];char nums[9][32];char rawhex[64];int f;
-  if(i>=cls.numglobalservers&&i-cls.numglobalservers>=MAX_OTHER_SERVERS)break;
-  if(i<cls.numglobalservers&&i>=MAX_GLOBAL_SERVERS)continue;
-  Com_sprintf(nums[0],sizeof(nums[0]),"%d",i<cls.numglobalservers?2:3);
-  Com_sprintf(nums[1],sizeof(nums[1]),"%d",sv->clients);
-  Com_sprintf(nums[2],sizeof(nums[2]),"%d",sv->maxClients);
-  Com_sprintf(nums[3],sizeof(nums[3]),"%d",sv->ping);
-  Com_sprintf(nums[4],sizeof(nums[4]),"%d",sv->gameType);
-  Com_sprintf(nums[5],sizeof(nums[5]),"%d",sv->netType);
-  Com_sprintf(nums[6],sizeof(nums[6]),"%d",sv->minPing);
-  Com_sprintf(nums[7],sizeof(nums[7]),"%d",sv->maxPing);
-  Com_sprintf(nums[8],sizeof(nums[8]),"%d",sv->visible?1:0);
-  fields[0]=nums[0];fields[1]=sv->hostName;fields[2]=sv->mapName;fields[3]=sv->game;
-  fields[4]=nums[1];fields[5]=nums[2];fields[6]=nums[3];fields[7]=nums[4];fields[8]=nums[5];
-  fields[9]=nums[6];fields[10]=nums[7];fields[11]=NET_AdrToStringwPort(sv->adr);
-  {static char pb[32],np[32],hp[32];
-   Com_sprintf(pb,sizeof(pb),"%d",sv->punkbuster);Com_sprintf(np,sizeof(np),"%d",sv->g_needpass);
-   Com_sprintf(hp,sizeof(hp),"%d",sv->g_humanplayers);
-   fields[12]=pb;fields[13]=np;fields[14]=hp;fields[15]=nums[8];}
-  {unsigned char raw[27];int k;memset(raw,0,sizeof(raw));raw[0]=(unsigned char)sv->adr.type;
-   memcpy(raw+1,&sv->adr.port,2);memcpy(raw+3,sv->adr.ip,4);memcpy(raw+7,sv->adr.ip6,16);
-   memcpy(raw+23,&sv->adr.scope_id,4);
-   for(k=0;k<27;k++)Com_sprintf(rawhex+2*k,3,"%02x",raw[k]);rawhex[54]=0;fields[16]=rawhex;}
-  for(f=0;f<17;f++){
-   int fl=(int)strlen(fields[f]);int need=len+fl+16;
-   if(need>cap){while(cap<need)cap*=2;buf=realloc(buf,cap);if(!buf)return;}
-   len+=snprintf(buf+len,cap-len,"%d:",fl);memcpy(buf+len,fields[f],fl);len+=fl;
-  }
- }
- {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_BROWSER_SEED,(const unsigned char*)buf,len,&ans);settle(&ans);}
- free(buf);
+ /* Rust parses servercache.dat values (format preserved);
+  * seed once per client init inside the binder leg. */
+ if(!rust_client_started)return;
+ {idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_UI_CACHE_SEED,NULL,0,&ans);settle(&ans);}
 }
 int CL_ServerStatus(char*serverAddress,char*serverStatusString,int maxLen){
  if(!rust_client_started)return 0;
@@ -1155,42 +1150,43 @@ qboolean CL_UpdateVisiblePings_f(int source){
 void CL_InitDownloads(void){if(!rust_client_started)return;{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_INIT_DOWNLOADS,NULL,0,&ans);settle(&ans);}}
 void CL_NextDownload(void){if(!rust_client_started)return;{idt3_cl_answer_t ans;idt3_rs_client_command(ENGINE,IDT3_CMD_NEXT_DOWNLOAD,NULL,0,&ans);settle(&ans);}}
 void CL_SystemInfoChanged(void){CL_SystemInfoChanged_Retained();}
-/* CL_InitUI (cl_ui.c:1106) with wrapper handler: renaming the
- * definition alone would pass CL_UISystemCalls_C to VM_Create and
- * bypass the LAN adapter, so shim installs CL_UISystemCalls. */
-void CL_InitUI(void){
- int v;vmInterpret_t interpret=(vmInterpret_t)Cvar_VariableValue("vm_ui");
- if(cl_connectedToPureServer&&interpret!=VMI_COMPILED&&interpret!=VMI_BYTECODE)interpret=VMI_COMPILED;
- uivm=VM_Create("ui",CL_UISystemCalls,interpret);
- if(!uivm)Com_Error(ERR_FATAL,"VM_Create on UI failed");
- v=VM_Call(uivm,UI_GETAPIVERSION);
- if(v==4)VM_Call(uivm,UI_INIT,(clc.state>=CA_AUTHORIZING&&clc.state<CA_ACTIVE));
- else if(v!=UI_API_VERSION){VM_Free(uivm);uivm=NULL;Com_Error(ERR_DROP,"User Interface is version %d, expected %d",v,UI_API_VERSION);cls.uiStarted=qfalse;}
- else VM_Call(uivm,UI_INIT,(clc.state>=CA_AUTHORIZING&&clc.state<CA_ACTIVE));
+/* UI guest lifecycle (E2 deletion): the guest is Rust-owned
+ * (QvmUi in the client host); this shim sequences load,
+ * API version, init, calls, shutdown, and unload exactly
+ * as cl_ui.c CL_InitUI/CL_ShutdownUI did. */
+qboolean CL_UiLoaded(void){return ui_loaded_shim;}
+int CL_UiCall(int export,int a,int b){
+ char buf[64];idt3_cl_answer_t ans;int v;
+ if(!rust_client_started||!ui_loaded_shim)return 0;
+ Com_sprintf(buf,sizeof(buf),"%d\x1f%d\x1f%d",export,a,b);
+ idt3_rs_client_command(ENGINE,IDT3_CMD_UI_CALL,(const unsigned char*)buf,(int)strlen(buf),&ans);
+ v=ans.value;settle(&ans);return v;
 }
-/* UI LAN traps route to Rust browser domain (8.1 UI host adapter). */
-intptr_t CL_UISystemCalls(intptr_t*args){
- switch(args[0]){
- case UI_LAN_LOADCACHEDSERVERS:browser_seed_from_cache();return 0;
- case UI_LAN_SAVECACHEDSERVERS:LAN_SaveServersToCache();return 0;
- case UI_LAN_ADDSERVER:{char op[1024];void*name=(void*)(uivm->dataBase+(args[2]&uivm->dataMask));void*addr=(void*)(uivm->dataBase+(args[3]&uivm->dataMask));Com_sprintf(op,sizeof(op),"add\x1f%d\x1f%s\x1f%s",(int)args[1],(char*)name,(char*)addr);return browser_op(op,NULL,0);}
- case UI_LAN_REMOVESERVER:{char op[1024];void*addr=(void*)(uivm->dataBase+(args[2]&uivm->dataMask));Com_sprintf(op,sizeof(op),"remove\x1f%d\x1f%s",(int)args[1],(char*)addr);browser_op(op,NULL,0);return 0;}
- case UI_LAN_GETPINGQUEUECOUNT:return browser_op("pingqueue",NULL,0);
- case UI_LAN_CLEARPING:{char op[64];Com_sprintf(op,sizeof(op),"clearping\x1f%d",(int)args[1]);browser_op(op,NULL,0);return 0;}
- case UI_LAN_GETPING:{char op[64];char*buf=(char*)(uivm->dataBase+(args[2]&uivm->dataMask));int*ping=(int*)(uivm->dataBase+(args[4]&uivm->dataMask));Com_sprintf(op,sizeof(op),"getping\x1f%d",(int)args[1]);*ping=browser_op(op,buf,(int)args[3]);return 0;}
- case UI_LAN_GETPINGINFO:{char op[64];char*buf=(char*)(uivm->dataBase+(args[2]&uivm->dataMask));Com_sprintf(op,sizeof(op),"getpinginfo\x1f%d",(int)args[1]);browser_op(op,buf,(int)args[3]);return 0;}
- case UI_LAN_GETSERVERCOUNT:{char op[64];Com_sprintf(op,sizeof(op),"count\x1f%d",(int)args[1]);return browser_op(op,NULL,0);}
- case UI_LAN_GETSERVERADDRESSSTRING:{char op[64];char*buf=(char*)(uivm->dataBase+(args[3]&uivm->dataMask));Com_sprintf(op,sizeof(op),"address\x1f%d\x1f%d",(int)args[1],(int)args[2]);browser_op(op,buf,(int)args[4]);return 0;}
- case UI_LAN_GETSERVERINFO:{char op[64];char*buf=(char*)(uivm->dataBase+(args[3]&uivm->dataMask));Com_sprintf(op,sizeof(op),"info\x1f%d\x1f%d",(int)args[1],(int)args[2]);browser_op(op,buf,(int)args[4]);return 0;}
- case UI_LAN_GETSERVERPING:{char op[64];Com_sprintf(op,sizeof(op),"serverping\x1f%d\x1f%d",(int)args[1],(int)args[2]);return browser_op(op,NULL,0);}
- case UI_LAN_MARKSERVERVISIBLE:{char op[64];Com_sprintf(op,sizeof(op),"mark\x1f%d\x1f%d\x1f%d",(int)args[1],(int)args[2],(int)args[3]);browser_op(op,NULL,0);return 0;}
- case UI_LAN_SERVERISVISIBLE:{char op[64];Com_sprintf(op,sizeof(op),"visible\x1f%d\x1f%d",(int)args[1],(int)args[2]);return browser_op(op,NULL,0);}
- case UI_LAN_UPDATEVISIBLEPINGS:{char op[64];Com_sprintf(op,sizeof(op),"updatevisible\x1f%d",(int)args[1]);return browser_op(op,NULL,0);}
- case UI_LAN_RESETPINGS:{char op[64];Com_sprintf(op,sizeof(op),"resetpings\x1f%d",(int)args[1]);browser_op(op,NULL,0);return 0;}
- case UI_LAN_SERVERSTATUS:{char*addr=(char*)(uivm->dataBase+(args[1]&uivm->dataMask));char*buf=(char*)(uivm->dataBase+(args[2]&uivm->dataMask));return CL_ServerStatus(addr,buf,(int)args[3]);}
- case UI_LAN_COMPARESERVERS:{char op[96];Com_sprintf(op,sizeof(op),"compare\x1f%d\x1f%d\x1f%d\x1f%d\x1f%d",(int)args[1],(int)args[2],(int)args[3],(int)args[4],(int)args[5]);return browser_op(op,NULL,0);}
- default:{int iargs[16];int i;idt3_cl_answer_t ans;int v;for(i=0;i<16;i++)iargs[i]=(int)args[i];v=idt3_rs_client_ui_trap(ENGINE,iargs,16,&ans);settle_ex(&ans,qfalse,qfalse);return v;}
- }
+void CL_InitUI(void){
+ idt3_cl_answer_t ans;const char*in_game=(clc.state>=CA_AUTHORIZING&&clc.state<CA_ACTIVE)?"1":"0";
+ idt3_rs_client_command(ENGINE,IDT3_CMD_UI_LOAD,(const unsigned char*)in_game,1,&ans);
+ if(ans.value==1){ui_loaded_shim=qtrue;settle(&ans);return;}
+ if(ans.value==-1){int v=ans.text?atoi(ans.text):0;settle(&ans);cls.uiStarted=qfalse;Com_Error(ERR_DROP,"User Interface is version %d, expected %d",v,UI_API_VERSION);return;}
+ settle(&ans);
+}
+void CL_ShutdownUI(void){
+ idt3_cl_answer_t ans;
+ Key_SetCatcher(Key_GetCatcher()&~KEYCATCH_UI);
+ cls.uiStarted=qfalse;
+ if(!ui_loaded_shim)return;
+ CL_UiCall(UI_SHUTDOWN,0,0);
+ ui_loaded_shim=qfalse;
+ idt3_rs_client_command(ENGINE,IDT3_CMD_UI_UNLOAD,NULL,0,&ans);settle(&ans);
+}
+#ifndef STANDALONE
+qboolean UI_usesUniqueCDKey(void){
+ if(ui_loaded_shim)return CL_UiCall(UI_HASUNIQUECDKEY,0,0)==qtrue;
+ return qfalse;
+}
+#endif
+qboolean UI_GameCommand(void){
+ if(!ui_loaded_shim)return qfalse;
+ return CL_UiCall(UI_CONSOLE_COMMAND,cls.realtime,0);
 }
 void CL_Disconnect_f(void){cmd_disconnect();}
 void CL_PlayCinematic_f(void){

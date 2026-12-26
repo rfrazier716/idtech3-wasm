@@ -3155,13 +3155,6 @@ direction = "rust-to-c"
 callers = ["binder/src/client_host.rs (entries)"]
 pointers = []
 removed_by = "E4.6 renderer and shim internalization"
-[[seam]]
-symbol = "idt3_rs_client_ui_trap"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/client/cl_rust.c (CL_UISystemCalls default leg; LAN traps stay in shim adapter)"]
-pointers = [{ name = "args", owner = "guest VM frame", lifetime = "call" }, { name = "out", owner = "C caller's frame", lifetime = "call; shim settles actions before returning trap value" }]
-removed_by = "E4.6 renderer and shim internalization"
 
 # cannot-raise-through-Rust: retained UI handler runs under
 # Com_CaptureError in C and returns err_code/err_msg.
@@ -3169,17 +3162,10 @@ removed_by = "E4.6 renderer and shim internalization"
 symbol = "idt3_c_client_ui_service_trap"
 kind = "seam"
 direction = "rust-to-c"
-callers = ["binder/src/client_host.rs (ShimServices::ui_trap, retained-state UI traps)"]
+callers = ["binder/src/client_host.rs (ShimServices::ui_trap with explicit guest base/mask)"]
 pointers = [{ name = "args", owner = "binder frame", lifetime = "call" }, { name = "err_msg", owner = "binder frame", lifetime = "call" }]
 removed_by = "E4.6 renderer and shim internalization"
 
-[[seam]]
-symbol = "idt3_c_client_ui_data"
-kind = "seam"
-direction = "rust-to-c"
-callers = ["binder/src/client_host.rs (idt3_rs_client_ui_trap)"]
-pointers = [{ name = "base", owner = "uivm guest memory", lifetime = "until UI shutdown; masked access only during trap call" }, { name = "mask", owner = "binder frame", lifetime = "call" }]
-removed_by = "E4.4 SDL exit and E2 wiring"
 
 # cannot-raise-through-Rust: FS read runs under Com_CaptureError.
 [[seam]]
@@ -3398,3 +3384,21 @@ pointers = [
     { name = "buf", owner = "C FS_ReadFile buffer", lifetime = "call" },
 ]
 removed_by = "botlib campaign (final flip gate)"
+
+# cannot-raise-through-Rust: cache file leg runs under
+# Com_CaptureError in C and returns err_code/err_msg.
+[[seam]]
+symbol = "idt3_c_client_cache_file"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (seed_browser_cache, save_browser_cache)"]
+pointers = [{ name = "buf", owner = "binder frame", lifetime = "call" }, { name = "err_msg", owner = "binder frame", lifetime = "call" }]
+removed_by = "E4.2 files and storage internalization"
+
+[[seam]]
+symbol = "idt3_c_client_ui_transcript"
+kind = "seam"
+direction = "rust-to-c"
+callers = ["binder/src/client_host.rs (UI load/unload, ShimServices transcript hooks)"]
+pointers = [{ name = "args", owner = "binder frame", lifetime = "call" }, { name = "base", owner = "Rust UI guest memory", lifetime = "call; recorder reads during hook" }]
+removed_by = "E6 release and harness split"

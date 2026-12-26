@@ -2358,3 +2358,53 @@ lines and 0 differences. Runtime tests 82 plus 10 plus 26
 pass, 1 ignored. Guardrails source ok, 320 seams, 108
 retired. Sanity quick clean. No visual change, so no new
 screenshots.
+
+## E2 deletion: UI guest lifecycle, cl_ui.c out
+
+Ryan verdict 2026-12-25 executed. `cl_ui.c` left the build
+(source stays reference, retired 108 to 109); the UI guest
+is Rust-owned (`QvmUi`) end to end. The three pieces moved
+together. The retained service handler extracted to
+`cl_retained.c` as `CL_UISystemCalls_Retained` taking
+explicit guest base and mask from the binder, which reads
+them from the Rust guest memory; no C `uivm` remains in
+built files. LAN cache seed/save internalized as Rust
+values: the binder parses and serializes `servercache.dat`
+in the preserved format (counts, size, 4096 global and 128
+favorite 220-byte serverInfo records) and the shim moves
+bytes through the new `idt3_c_client_cache_file` storage
+leg, off the retained cls arrays. The qvm-traps transcript
+recorder re-rooted onto the Rust guest path through
+`idt3_c_client_ui_transcript` hooks at load, call enter and
+exit, trap before and after, and unload, with a vm_t shell
+carrying name, base, mask, code length, and call level;
+the enter hook fires before Activation writes the frame
+header, matching VM_Call snapshot order.
+
+Product wiring: command kinds 50 to 54 (load with API
+version check and UI_INIT in CL_InitUI order, call, unload,
+loaded, cache seed) over `load_ui`/`call_ui`/`unload_ui`;
+key, mouse, menu, refresh, connect screen, fullscreen, and
+console command entries call `CL_UiCall` in the shim and
+retained routing. Nested guest entry (UI_UPDATESCREEN
+refresh) enters below the suspended activation stack top,
+as VM_Call nesting did. Argv and key-state traps route as
+service traps to retained state until the key-state
+single-owner move at E4.4, named remainder. The LAN shim
+adapter and `idt3_rs_client_ui_trap` entry deleted; seams
+320 before and after (ui_data and ui_trap out, cache_file
+and ui_transcript in, stats regenerated).
+
+Evidence, 2026-12-25 in this worktree. Product build green;
+wasm 3,021,547 bytes (net +9,650 against 3,011,897, size
+report-only), JS 228,166 bytes. Menu smoke pass, non-black
+fraction 0.085, screenshot
+`docs/images/e2-ui-lifecycle-menu.jpg`. Seeded playback
+pass, screenshot pairs identical. qvm-traps UI scenario
+debug repeat 2 pass: 6,777 traps, 28 unique, 0 unpredicted
+guest writes, transcripts identical across runs. Runtime
+tests 82 plus 10 plus 26 pass, 1 ignored. Guardrails
+source ok, 320 seams, 109 retired. Sanity quick clean.
+Remainder: retained service handler bodies internalize at
+E4.6, key state single owner at E4.4, cache storage backend
+policy at E4.2.

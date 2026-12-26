@@ -200,34 +200,33 @@ pub(crate) mod seam {
     pub(crate) const IDT3_RS_CLIENT_INPUT_EVENT: usize = 167;
     pub(crate) const IDT3_RS_CLIENT_REQUEST_RESUME: usize = 168;
     pub(crate) const IDT3_RS_CLIENT_CGAME_TRAP: usize = 169;
-    pub(crate) const IDT3_RS_CLIENT_UI_TRAP: usize = 170;
     #[cfg(feature = "rust-pc")]
-    pub(crate) const IDT3_RS_PC_NEW: usize = 171 + 0;
+    pub(crate) const IDT3_RS_PC_NEW: usize = 170 + 0;
     #[cfg(feature = "rust-pc")]
-    pub(crate) const IDT3_RS_PC_ADD_GLOBAL_DEFINE: usize = 171 + 1;
+    pub(crate) const IDT3_RS_PC_ADD_GLOBAL_DEFINE: usize = 170 + 1;
     #[cfg(feature = "rust-pc")]
-    pub(crate) const IDT3_RS_PC_LOAD_SOURCE: usize = 171 + 2;
+    pub(crate) const IDT3_RS_PC_LOAD_SOURCE: usize = 170 + 2;
     #[cfg(feature = "rust-pc")]
-    pub(crate) const IDT3_RS_PC_FREE_SOURCE: usize = 171 + 3;
+    pub(crate) const IDT3_RS_PC_FREE_SOURCE: usize = 170 + 3;
     #[cfg(feature = "rust-pc")]
-    pub(crate) const IDT3_RS_PC_READ_TOKEN: usize = 171 + 4;
+    pub(crate) const IDT3_RS_PC_READ_TOKEN: usize = 170 + 4;
     #[cfg(feature = "rust-pc")]
-    pub(crate) const IDT3_RS_PC_SOURCE_FILE_AND_LINE: usize = 171 + 5;
+    pub(crate) const IDT3_RS_PC_SOURCE_FILE_AND_LINE: usize = 170 + 5;
     #[cfg(feature = "rust-pc")]
-    pub(crate) const IDT3_RS_PC_REMOVE_ALL_GLOBAL_DEFINES: usize = 171 + 6;
+    pub(crate) const IDT3_RS_PC_REMOVE_ALL_GLOBAL_DEFINES: usize = 170 + 6;
     #[cfg(feature = "rust-pc")]
-    pub(crate) const IDT3_RS_PC_CHECK_OPEN_HANDLES: usize = 171 + 7;
+    pub(crate) const IDT3_RS_PC_CHECK_OPEN_HANDLES: usize = 170 + 7;
     #[cfg(feature = "rust-pc")]
-    pub(crate) const IDT3_RS_PC_OUTPUT: usize = 171 + 8;
+    pub(crate) const IDT3_RS_PC_OUTPUT: usize = 170 + 8;
     #[cfg(feature = "cbot")]
     pub(crate) const IDT3_RS_CBOT_DECIDE: usize =
-        171 + if cfg!(feature = "rust-pc") { 9 } else { 0 } + 0;
+        170 + if cfg!(feature = "rust-pc") { 9 } else { 0 } + 0;
     #[cfg(feature = "cbot")]
     pub(crate) const IDT3_RS_CBOT_LOAD_MAP: usize =
-        171 + if cfg!(feature = "rust-pc") { 9 } else { 0 } + 1;
+        170 + if cfg!(feature = "rust-pc") { 9 } else { 0 } + 1;
 }
 
-pub(crate) const SEAM_COUNT: usize = 171
+pub(crate) const SEAM_COUNT: usize = 170
     + if cfg!(feature = "rust-pc") { 9 } else { 0 }
     + if cfg!(feature = "cbot") { 2 } else { 0 };
 // END GENERATED SEAM TABLE
