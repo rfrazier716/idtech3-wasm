@@ -3,7 +3,7 @@
 demo runs under harness_seed and fixedtime, wait counts
 command-buffer executions, and screenshotJPEG captures at
 named demo frames. Two runs must produce byte-identical
-pairs. Serves dist-host with the harness pack as pak0.
+pairs. Serves dist with the harness pack as pak0.
 Usage: .venv/bin/python harness/raw-seeded.py
 """
 import base64, functools, http.server, io, os, socket, sys, threading, time, urllib.parse
@@ -63,7 +63,7 @@ def main():
     for name in ("raw.html", "host.js", "host_web.wasm"):
         link = serve / name
         link.unlink(missing_ok=True)
-        link.symlink_to(ROOT / "dist-host" / name)
+        link.symlink_to(ROOT / "dist" / name)
     link = serve / "baseoa/pak0.pk3"
     link.unlink(missing_ok=True)
     link.symlink_to(ROOT / "dist/baseoa/harness.pk3")

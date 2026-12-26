@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flip-page smoke: serve dist-host, boot raw.html in
+"""Flip-page smoke: serve dist, boot raw.html in
 Firefox, wait for the UI guest main-menu log, screenshot.
 Beside harness/smoke.py, which smokes the Emscripten page.
 Usage: .venv/bin/python harness/raw-page-smoke.py
@@ -30,7 +30,7 @@ def main():
     # Minimal harness pack as pak0 when present: the full
     # OpenArena set is 366MB of fetch plus OPFS writes,
     # which is the product path but not a smoke.
-    serve = ROOT / "dist-host"
+    serve = ROOT / "dist"
     harness_pack = ROOT / "dist" / "baseoa" / "harness.pk3"
     if harness_pack.exists():
         serve = OUT / "raw-serve"
@@ -38,7 +38,7 @@ def main():
         for name in ("raw.html", "host.js", "host_web.wasm"):
             link = serve / name
             link.unlink(missing_ok=True)
-            link.symlink_to(ROOT / "dist-host" / name)
+            link.symlink_to(ROOT / "dist" / name)
         link = serve / "baseoa" / "pak0.pk3"
         link.unlink(missing_ok=True)
         link.symlink_to(harness_pack)

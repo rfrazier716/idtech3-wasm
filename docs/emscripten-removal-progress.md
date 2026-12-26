@@ -4060,3 +4060,61 @@ Flip state: flipped. Remainder: E5 binder/check
 re-rooting, E6 size options for a budget decision,
 forced AAS reachability, quota/persist behavior on real
 origins. Merge readiness: Ryan verdict on PR #33.
+
+## E5 binder/check re-rooting, first slice (2026-12-26)
+
+PR #33 merged at 1764ba1. Binder is not deleted whole in
+this slice, and claiming otherwise would be false: it still
+links the harness/reference build (316 seams) and 45
+differential checks still link libidt3_binder.a for their
+Rust arm. What re-rooted here, with no case, fault, or
+negative test removed and no tolerance loosened:
+
+- Raw harness evidence serves the product dist, not the
+  beside-product dist-host build: raw-page-smoke.py,
+  raw-seeded.py, raw-scenes.py. CI now runs all three
+  after the harness smoke, so menu, seeded pairs, and
+  56-scene goldens judge the shipped artifact.
+- texture-size check re-rooted to the native drive.rs
+  pattern (cinematics/vorbis shape): C arm unchanged
+  (driver.c against tr_extramath.c), Rust arm calls
+  render::next_power_of_two natively, case generation
+  mirrors driver.c exactly, faults 1-6 keep faults.c
+  semantics, fault 7 keeps the stub.c does-nothing
+  negative. Evidence: 100000 cases, 0 differences,
+  negative caught, faults 6 of 6 caught. This is the
+  template for the remaining binder-linked checks.
+
+Exact binder remainder: harness/reference build linking
+retained C to Rust subsystems (tools/build-harness.sh,
+build-profile.sh, build-c-renderer.sh), corpus sessions
+driving that dist (harness/corpus/session.py via
+smoke.py/playback.py), guardrails seam/retired manifests,
+gen-rewrite-stats, and 45 checks: box-side, box-view,
+client-guid, cube-face, door-lights, door-visibility,
+entity-culling, entity-placement, far-clip, flare-sight,
+fog-coords, fog-fade, fog-holding, fog-vectors, half-float,
+image-files, image-jpeg, image-pvr, impact-marks,
+info-listing, light-grid, light-probe, map-checksum,
+material-scripts, model-culling, model-detail, model-tags,
+overbright, patch-grid, pattern-match, picture-brightness,
+picture-shrink, pk3-files, portal-carry, qvm-runtime,
+skeletal-culling, snapshot-codec, sound, sphere-tests,
+tangent-frame, view-frustum, view-matrix, view-projection,
+view-pvs, world-visibility. Each re-roots by the
+texture-size template or a raw-artifact arm; binder/
+deletes whole only when that list and the corpus reach
+zero. Forced AAS reachability and real-origin quota
+behavior remain named remainders.
+
+## E6 size, measured options (2026-12-26, report-only)
+
+No budget is set and none is proposed as a gate. Measured
+product dist: host_web.wasm 4,221,622 bytes (gzip
+1,204,700), host.js 101,926 (gzip 28,924), raw.html 2,992,
+index.html 1,094. Total shipped code 4,327,634 bytes,
+gzip about 1,235,774. Options for a later budget call,
+each measured before adoption: strip name section and
+custom sections, wasm-opt -Oz pass, split rarely used
+subsystems (codecs, AVI) into lazy modules, compress
+host.js. Size stays report-only until Ryan sets a budget.
