@@ -1,11 +1,12 @@
-//! Stress-rail cgame module in Rust (S1a scaffold).
+//! Stress-rail cgame module in Rust (S2: trails/lights/particles).
 //!
-//! The Rust twin of `examples/stress-rail/code/cgame/stress_cgame.c`
-//! against the same spec. S1a: media registration in spec order,
-//! snapshot interpolation, known-class rendering, rail camera,
-//! one-line HUD, event sounds, cgame checkpoint checksum +
-//! screenshot command. Stubbed: trails/lights (S2), explosion
-//! particles/tracer beams (S2/S3), particle flood (S3, count 0).
+//! Written against `examples/stress-rail/spec.md`. Media
+//! registration in spec order, snapshot interpolation,
+//! known-class rendering, rail camera, one-line HUD, event
+//! sounds, rocket trails + dynamic lights, explosion smoke
+//! particles with honest alive count, cgame checkpoint checksum
+//! + screenshot command. Stubbed: tracer beams and particle
+//! flood (S3).
 //!
 //! State is boxed zeroed in place (two snapshots + gameState +
 //! glconfig exceed the shadow stack), as in pushcube-cgame.
@@ -39,6 +40,40 @@ qvm_runtime::arena_allocator!(384 * 1024);
 qvm_runtime::panic_handler!();
 qvm_runtime::guest_state!(Box<Cgame>);
 
+/// polyVert_t (renderercommon/tr_types.h): xyz, st, modulate.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PolyVert {
+    xyz: Vec3,
+    st: [f32; 2],
+    modulate: [u8; 4],
+}
+
+/// One local smoke particle (S2 pin): ring pool capped at
+/// clamp(stress_particles, 0, 2048), oldest overwritten. Times
+/// are tick milliseconds (snapshot tick * 50), so alive counts
+/// are deterministic under fixedtime.
+#[derive(Clone, Copy)]
+struct Particle {
+    origin: Vec3,
+    velocity: Vec3,
+    birth_ms: i32,
+    life_ms: i32,
+    size: f32,
+    active: bool,
+}
+
+impl Particle {
+    const EMPTY: Particle = Particle {
+        origin: [0.0; 3],
+        velocity: [0.0; 3],
+        birth_ms: 0,
+        life_ms: 0,
+        size: 0.0,
+        active: false,
+    };
+}
+
 struct Cgame {
     client_num: i32,
     glconfig: Glconfig,
@@ -53,6 +88,10 @@ struct Cgame {
     explosion_sound: i32,
     tracer_sound: i32,
     charset_shader: i32,
+    smoke_shader: i32,
+    particles: Vec<Particle>,
+    particle_cursor: usize,
+    frame_count: i32,
     cur_snapshot: Snapshot,
     prev_snapshot: Snapshot,
     have_cur_snapshot: bool,
@@ -101,6 +140,9 @@ impl Cgame {
         self.last_server_command_seq = server_command_sequence;
         self.checkpoints_printed = 0;
         self.have_checkpoint_hash = false;
+        self.particles.clear();
+        self.particle_cursor = 0;
+        self.frame_count = 0;
 
         let mut cv_particles = VmCvar::default();
         let name = nul("stress_particles");
@@ -113,7 +155,8 @@ impl Cgame {
                 0,
             );
         }
-        self.particle_budget = cv_particles.integer;
+        self.particle_budget = cv_particles.integer.clamp(0, STRESS_PARTICLES_DEFAULT);
+        self.particles = alloc::vec![Particle::EMPTY; self.particle_budget as usize];
 
         unsafe {
             traps::trap_GetGlconfig(&mut self.glconfig as *mut Glconfig as *mut traps::Glconfig);
@@ -144,6 +187,9 @@ impl Cgame {
         self.launch_sound = register_sound("sound/weapons/grenade/grenlf1a.wav");
         self.explosion_sound = register_sound("sound/weapons/rocket/rocklx1a.wav");
         self.tracer_sound = register_sound("sound/weapons/machinegun/machgf1b.wav");
+        // S2 pin: smoke shader registered after the sounds,
+        // before the HUD charset.
+        self.smoke_shader = register_shader("smokePuff");
         self.charset_shader = register_shader("gfx/2d/bigchars");
 
         let mut line = String::from("stressrail cgame: initialized for ");
@@ -152,7 +198,6 @@ impl Cgame {
         push_i32(&mut line, self.client_num);
         line.push('\n');
         print(&line);
-        let _ = self.particle_budget;
     }
 
     fn snapshot_tick(&self) -> i32 {
@@ -162,9 +207,60 @@ impl Cgame {
         self.cur_snapshot.ps.stats[STAT_TICK]
     }
 
-    /// STUB (S3): particle flood alive count.
+    fn particle_now_ms(&self) -> i32 {
+        self.snapshot_tick().max(0) * STRESS_TICK_MS
+    }
+
+    /// Honest alive count: particles whose [birth, birth+life)
+    /// window contains the current tick time (S2 pin).
     fn particles_alive(&self) -> i32 {
-        0
+        let now = self.particle_now_ms();
+        self.particles
+            .iter()
+            .filter(|p| p.active && now >= p.birth_ms && now < p.birth_ms + p.life_ms)
+            .count() as i32
+    }
+
+    fn spawn_particle(&mut self, origin: Vec3, velocity: Vec3, life_ms: i32, size: f32) {
+        if self.particles.is_empty() {
+            return;
+        }
+        let idx = self.particle_cursor;
+        self.particle_cursor = (self.particle_cursor + 1) % self.particles.len();
+        self.particles[idx] = Particle {
+            origin,
+            velocity,
+            birth_ms: self.particle_now_ms(),
+            life_ms,
+            size,
+            active: true,
+        };
+    }
+
+    /// 24 smoke particles on explosion (S2 pin): life 500 ms,
+    /// size 16, velocity from one xorshift step over a hash of
+    /// (entity number, frame count, particle index), components
+    /// ((byte / 255) - 0.5) * 160 in x/y and (byte / 255) * 120
+    /// in z, bytes taken low to high.
+    fn spawn_explosion_particles(&mut self, state: &EntityState) {
+        for index in 0..24i32 {
+            let mut h = (state.number as u32)
+                .wrapping_mul(374761393)
+                .wrapping_add((self.frame_count as u32).wrapping_mul(668265263))
+                .wrapping_add((index as u32).wrapping_mul(2246822519));
+            h ^= h << 13;
+            h ^= h >> 17;
+            h ^= h << 5;
+            let bx = (h & 255) as f32;
+            let by = ((h >> 8) & 255) as f32;
+            let bz = ((h >> 16) & 255) as f32;
+            let velocity = [
+                (bx / 255.0 - 0.5) * 160.0,
+                (by / 255.0 - 0.5) * 160.0,
+                (bz / 255.0) * 120.0,
+            ];
+            self.spawn_particle(state.origin, velocity, 500, 16.0);
+        }
     }
 
     fn maybe_print_checkpoint(&mut self) {
@@ -246,6 +342,20 @@ impl Cgame {
                 traps::trap_GetServerCommand(self.last_server_command_seq);
             }
         }
+        // S2 pin: events are processed once, when their snapshot
+        // first becomes current, in snapshot order, before any
+        // checkpoint print for that tick; rendering a snapshot
+        // again does not re-fire sounds or particles.
+        let count = self
+            .cur_snapshot
+            .num_entities
+            .clamp(0, MAX_ENTITIES_IN_SNAPSHOT as i32) as usize;
+        for i in 0..count {
+            let state = self.cur_snapshot.entities[i];
+            if state.e_type >= ET_EVENTS {
+                self.handle_event(&state);
+            }
+        }
         self.maybe_print_checkpoint();
     }
 
@@ -272,7 +382,7 @@ impl Cgame {
         }
     }
 
-    fn handle_event(&self, state: &EntityState) {
+    fn handle_event(&mut self, state: &EntityState) {
         let sound = match state.e_type - ET_EVENTS {
             STRESS_EV_EXPLOSION => self.explosion_sound,
             STRESS_EV_BOUNCE => self.bounce_sound,
@@ -284,7 +394,10 @@ impl Cgame {
             let mut origin = state.origin;
             unsafe { traps::trap_S_StartSound(origin.as_mut_ptr(), state.number, 0, sound) };
         }
-        // STUB (S2/S3): explosion particles, tracer beam.
+        if state.e_type - ET_EVENTS == STRESS_EV_EXPLOSION {
+            self.spawn_explosion_particles(state);
+        }
+        // STUB (S3): tracer beam.
     }
 
     fn add_entities_to_scene(&mut self, lerp_frac: f32) {
@@ -295,7 +408,6 @@ impl Cgame {
         for i in 0..count {
             let state = self.cur_snapshot.entities[i];
             if state.e_type >= ET_EVENTS {
-                self.handle_event(&state);
                 continue;
             }
             if state.e_type != ET_GENERAL {
@@ -327,7 +439,59 @@ impl Cgame {
                     &re as *const RefEntity as *const traps::RefEntity,
                 )
             };
-            // STUB (S2): rocket trail + dynamic light.
+            if state.generic1 == STRESS_CLASS_ROCKET {
+                // Spec: one smoke particle per rocket per
+                // rendered frame at the interpolated origin,
+                // life 1.0 s (S2 pin: size 12, zero velocity),
+                // plus a dynamic light radius 128, 1.0/0.6/0.3.
+                self.spawn_particle(origin, [0.0; 3], 1000, 12.0);
+                unsafe {
+                    traps::trap_R_AddLightToScene(origin.as_ptr(), 128.0, 1.0, 0.6, 0.3)
+                };
+            }
+        }
+    }
+
+    /// Billboard smoke quads (S2 pin): corners origin +/-
+    /// viewaxis[1]*size +/- viewaxis[2]*size, position advanced
+    /// by velocity * age, alpha fading linearly to 0 over life.
+    fn add_particles_to_scene(&self) {
+        if self.smoke_shader == 0 {
+            return;
+        }
+        let now = self.particle_now_ms();
+        let axis = angles_to_axis([0.0; 3]);
+        for p in self.particles.iter() {
+            if !p.active || now < p.birth_ms || now >= p.birth_ms + p.life_ms {
+                continue;
+            }
+            let age_s = (now - p.birth_ms) as f32 / 1000.0;
+            let center = [
+                p.origin[0] + p.velocity[0] * age_s,
+                p.origin[1] + p.velocity[1] * age_s,
+                p.origin[2] + p.velocity[2] * age_s,
+            ];
+            let alpha = ((1.0 - age_s * 1000.0 / p.life_ms as f32) * 255.0) as u8;
+            let mut verts = [PolyVert {
+                xyz: [0.0; 3],
+                st: [0.0; 2],
+                modulate: [255, 255, 255, alpha],
+            }; 4];
+            let corners = [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+            for (v, &(sx, sy)) in verts.iter_mut().zip(corners.iter()) {
+                for axis_i in 0..3 {
+                    v.xyz[axis_i] =
+                        center[axis_i] + axis[1][axis_i] * sx * p.size + axis[2][axis_i] * sy * p.size;
+                }
+                v.st = [(sx + 1.0) * 0.5, (1.0 - sy) * 0.5];
+            }
+            unsafe {
+                traps::trap_R_AddPolyToScene(
+                    self.smoke_shader,
+                    4,
+                    verts.as_ptr() as *const traps::PolyVert,
+                )
+            };
         }
     }
 
@@ -393,6 +557,7 @@ impl Cgame {
         };
         unsafe { traps::trap_R_ClearScene() };
         self.add_entities_to_scene(lerp_frac);
+        self.add_particles_to_scene();
 
         let mut refdef = Refdef::default();
         refdef.width = self.glconfig.vid_width;
@@ -419,6 +584,7 @@ impl Cgame {
         refdef.areamask = self.cur_snapshot.areamask;
         unsafe { traps::trap_R_RenderScene(&refdef as *const Refdef as *const traps::Refdef) };
         self.draw_hud();
+        self.frame_count += 1;
     }
 
     fn handle(&mut self, args: &[i32; 13]) -> i32 {

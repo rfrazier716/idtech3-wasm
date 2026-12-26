@@ -1,11 +1,11 @@
-//! Stress-rail game module in Rust (S1b: movers implemented).
+//! Stress-rail game module in Rust (S2: grenades/rockets).
 //!
 //! Written against `examples/stress-rail/spec.md` and the generated
 //! spec constants. Scope so far: full dispatch, cvar registration,
 //! entity allocation in spec order, initial pool state, rail rider,
-//! zone gating, xorshift32 RNG, checkpoint checksums, and zone 0
-//! mover think logic. Zones 1-4 think logic is stubbed at
-//! `think_zone` (grenades/rockets S2, turrets/stress room S3).
+//! zone gating, xorshift32 RNG, checkpoint checksums, and zone
+//! 0-2 think logic. Zones 3-4 think logic is stubbed at
+//! `think_zone` (turrets/stress room S3).
 //!
 //! State shape: entity/client arrays are heap allocations at stable
 //! addresses for `trap_LocateGameData`, as in pushcube-game.
@@ -47,6 +47,7 @@ struct Gentity {
     thinker_state: u32,
     accumulator: f32,
     linked: i32,
+    respawn_pending: i32,
 }
 
 impl Default for Gentity {
@@ -66,6 +67,7 @@ impl Default for Gentity {
             thinker_state: 0,
             accumulator: 0.0,
             linked: 0,
+            respawn_pending: 0,
         }
     }
 }
@@ -336,41 +338,22 @@ impl Game {
         }
         // Zone 1: grenades
         self.pool_start[1] = self.num_entities;
-        let cx = self.zone_center_x[1];
         for i in 0..self.counts[1] {
             let idx = self.alloc_entity(STRESS_CLASS_GRENADE, 1, i);
             self.entities[idx].s.modelindex = 2;
             self.set_mins_maxs(idx, 8.0, 8.0, -8.0, 8.0);
-            let rx = self.rng_f32();
-            let ry = self.rng_f32();
-            let rz = self.rng_f32();
-            let ent = &mut self.entities[idx];
-            ent.origin = [
-                cx + (-384.0 + (i % 8) as f32 * 96.0),
-                -256.0 + ((i / 8) % 4) as f32 * 128.0,
-                320.0,
-            ];
-            ent.velocity = [(rx - 0.5) * 240.0, (ry - 0.5) * 240.0, 100.0 + rz * 200.0];
-            ent.life = STRESS_GRENADE_LIFE_TICKS - (i % STRESS_GRENADE_LIFE_TICKS);
+            let life = STRESS_GRENADE_LIFE_TICKS - (i % STRESS_GRENADE_LIFE_TICKS);
+            self.spawn_grenade(i, life);
             self.sync_entity_state(idx);
         }
         // Zone 2: rockets
         self.pool_start[2] = self.num_entities;
-        let cx = self.zone_center_x[2];
         for i in 0..self.counts[2] {
             let idx = self.alloc_entity(STRESS_CLASS_ROCKET, 2, i);
             self.entities[idx].s.modelindex = 3;
             self.set_mins_maxs(idx, 8.0, 8.0, -8.0, 8.0);
-            let vy = (self.rng_f32() - 0.5) * 60.0;
-            let vz = (self.rng_f32() - 0.5) * 60.0;
-            let ent = &mut self.entities[idx];
-            ent.origin = [
-                cx + -448.0,
-                -320.0 + (i % 16) as f32 * 40.0,
-                64.0 + (i / 16) as f32 * 96.0,
-            ];
-            ent.velocity = [STRESS_ROCKET_SPEED, vy, vz];
-            ent.life = STRESS_ROCKET_LIFE_TICKS - (i % STRESS_ROCKET_LIFE_TICKS);
+            let life = STRESS_ROCKET_LIFE_TICKS - (i % STRESS_ROCKET_LIFE_TICKS);
+            self.spawn_rocket(i, life);
             self.sync_entity_state(idx);
         }
         // Zone 3: turrets
@@ -631,8 +614,8 @@ impl Game {
         }
     }
 
-    /// Temp/event spawn path (S1a plumbing; emitters land S2/S3).
-    #[allow(dead_code)]
+    /// Temp/event spawn path: round-robin pool, per-tick budget
+    /// by active zone, dropped counter on exhaustion.
     fn spawn_temp_event(&mut self, event: i32, origin: Vec3, event_parm: i32) -> bool {
         let budget = if self.active_zone == 4 { 7 } else { 32 };
         if self.temp_live.len() >= budget || self.temp_live.len() >= STRESS_TEMP_POOL as usize {
@@ -702,11 +685,224 @@ impl Game {
         print(&line);
     }
 
-    /// Zone think logic. Zone 0 (movers) is implemented per spec;
-    /// zones 1-4 stay stubbed (S2/S3).
+    /// Zone think logic. Zones 0-2 are implemented per spec;
+    /// zones 3-4 stay stubbed (S3).
     fn think_zone(&mut self, zone: i32) {
-        if zone == 0 {
-            self.think_movers();
+        match zone {
+            0 => self.think_movers(),
+            1 => self.think_grenades(),
+            2 => self.think_rockets(),
+            _ => {}
+        }
+    }
+
+    /// Grenade spawn equations (spec zone 1). `life` is the
+    /// staggered initial life at init/zone entry, full life on
+    /// expiry respawn (S2 pin). Draws x, y, z in that order.
+    fn spawn_grenade(&mut self, i: i32, life: i32) {
+        let idx = self.pool_start[1] + i as usize;
+        let cx = self.zone_center_x[1];
+        let rx = self.rng_f32();
+        let ry = self.rng_f32();
+        let rz = self.rng_f32();
+        let ent = &mut self.entities[idx];
+        ent.origin = [
+            cx + (-384.0 + (i % 8) as f32 * 96.0),
+            -256.0 + ((i / 8) % 4) as f32 * 128.0,
+            320.0,
+        ];
+        ent.velocity = [(rx - 0.5) * 240.0, (ry - 0.5) * 240.0, 100.0 + rz * 200.0];
+        ent.life = life;
+        ent.respawn_pending = 0;
+        ent.s.angles = [0.0; 3];
+    }
+
+    /// Rocket spawn equations (spec zone 2). Draws y then z.
+    fn spawn_rocket(&mut self, i: i32, life: i32) {
+        let idx = self.pool_start[2] + i as usize;
+        let cx = self.zone_center_x[2];
+        let vy = (self.rng_f32() - 0.5) * 60.0;
+        let vz = (self.rng_f32() - 0.5) * 60.0;
+        let ent = &mut self.entities[idx];
+        ent.origin = [
+            cx + -448.0,
+            -320.0 + (i % 16) as f32 * 40.0,
+            64.0 + (i / 16) as f32 * 96.0,
+        ];
+        ent.velocity = [STRESS_ROCKET_SPEED, vy, vz];
+        ent.life = life;
+        ent.respawn_pending = 0;
+        ent.s.angles = [0.0; 3];
+    }
+
+    /// Zone-entry fresh respawn for projectile pools (S2 pin):
+    /// staggered life as at init, RNG draws in pool index order,
+    /// before the entry tick's think, so the pool also moves on
+    /// the entry tick. Rockets emit launch events (budget
+    /// applies, excess drops count); grenades emit none.
+    fn respawn_pool_on_entry(&mut self, zone: i32) {
+        if zone == 1 {
+            for i in 0..self.counts[1] {
+                let life = STRESS_GRENADE_LIFE_TICKS - (i % STRESS_GRENADE_LIFE_TICKS);
+                self.spawn_grenade(i, life);
+                let idx = self.pool_start[1] + i as usize;
+                self.link_ent(idx);
+            }
+        } else if zone == 2 {
+            for i in 0..self.counts[2] {
+                let life = STRESS_ROCKET_LIFE_TICKS - (i % STRESS_ROCKET_LIFE_TICKS);
+                self.spawn_rocket(i, life);
+                let idx = self.pool_start[2] + i as usize;
+                self.link_ent(idx);
+                let origin = self.entities[idx].origin;
+                self.spawn_temp_event(STRESS_EV_LAUNCH, origin, 0);
+            }
+        }
+    }
+
+    fn trace_segment(&self, idx: usize, start: Vec3, end: Vec3) -> Trace {
+        let mins = self.entities[idx].r.mins;
+        let maxs = self.entities[idx].r.maxs;
+        let mut trace = Trace::default();
+        unsafe {
+            traps::trap_Trace(
+                &mut trace as *mut Trace as *mut traps::Trace,
+                start.as_ptr(),
+                mins.as_ptr(),
+                maxs.as_ptr(),
+                end.as_ptr(),
+                idx as i32,
+                MASK_SOLID,
+            );
+        }
+        trace
+    }
+
+    fn relink_or_sync(&mut self, idx: usize) {
+        if self.entities[idx].linked != 0 {
+            self.link_ent(idx);
+        } else {
+            self.sync_entity_state(idx);
+        }
+    }
+
+    fn think_grenades(&mut self) {
+        for i in 0..self.counts[1] {
+            let idx = self.pool_start[1] + i as usize;
+            if self.entities[idx].respawn_pending != 0 {
+                continue;
+            }
+            let origin = self.entities[idx].origin;
+            let mut velocity = self.entities[idx].velocity;
+            velocity[2] -= STRESS_GRAVITY * 0.05;
+            let candidate = [
+                origin[0] + velocity[0] * 0.05,
+                origin[1] + velocity[1] * 0.05,
+                origin[2] + velocity[2] * 0.05,
+            ];
+            let trace = self.trace_segment(idx, origin, candidate);
+            let mut new_origin = candidate;
+            let mut bounce_event = false;
+            if trace.fraction < 1.0 {
+                new_origin = trace.endpos;
+                let n = trace.plane.normal;
+                // S2 pin: equations apply as written even for a
+                // zero normal (startsolid); no special case.
+                let d = velocity[0] * n[0] + velocity[1] * n[1] + velocity[2] * n[2];
+                for axis in 0..3 {
+                    velocity[axis] -= (1.0 + STRESS_BOUNCE_RESTITUTION) * d * n[axis];
+                }
+                let d2 = velocity[0] * n[0] + velocity[1] * n[1] + velocity[2] * n[2];
+                for axis in 0..3 {
+                    velocity[axis] = velocity[axis] * STRESS_BOUNCE_FRICTION
+                        + d2 * (1.0 - STRESS_BOUNCE_FRICTION) * n[axis];
+                }
+                bounce_event = d.abs() > 150.0;
+            }
+            let ent = &mut self.entities[idx];
+            ent.origin = new_origin;
+            ent.velocity = velocity;
+            ent.life -= 1;
+            let expired = ent.life == 0;
+            if expired {
+                ent.respawn_pending = 1;
+            }
+            self.relink_or_sync(idx);
+            // S2 pin: bounce event before explosion event when
+            // both fire on the expiry tick; bounce origin is the
+            // trace endpos, explosion origin the final origin,
+            // explosion eventParm the pool index.
+            if bounce_event {
+                self.spawn_temp_event(STRESS_EV_BOUNCE, trace.endpos, 0);
+            }
+            if expired {
+                self.spawn_temp_event(STRESS_EV_EXPLOSION, new_origin, i);
+            }
+        }
+    }
+
+    fn think_rockets(&mut self) {
+        for i in 0..self.counts[2] {
+            let idx = self.pool_start[2] + i as usize;
+            if self.entities[idx].respawn_pending != 0 {
+                continue;
+            }
+            let origin = self.entities[idx].origin;
+            let velocity = self.entities[idx].velocity;
+            let candidate = [
+                origin[0] + velocity[0] * 0.05,
+                origin[1] + velocity[1] * 0.05,
+                origin[2] + velocity[2] * 0.05,
+            ];
+            let trace = self.trace_segment(idx, origin, candidate);
+            // S2 pin: move/trace first, then decrement life;
+            // impact origin is trace endpos, expiry origin the
+            // candidate; one explosion either way, life set to
+            // 0 when marked for respawn.
+            let hit = trace.fraction < 1.0;
+            let new_origin = if hit { trace.endpos } else { candidate };
+            let ent = &mut self.entities[idx];
+            ent.origin = new_origin;
+            ent.life -= 1;
+            let dead = hit || ent.life == 0;
+            if dead {
+                ent.life = 0;
+                ent.respawn_pending = 1;
+            }
+            self.relink_or_sync(idx);
+            if dead {
+                self.spawn_temp_event(STRESS_EV_EXPLOSION, new_origin, i);
+            }
+        }
+    }
+
+    /// Step 4 respawns (S2 pin): pools in zone order, index
+    /// order within a pool, full life, after movement; a
+    /// respawned projectile does not move on its respawn tick.
+    /// Rockets emit launch events here. Only the active zone
+    /// respawns, plus every zone under stress_all_zones_think;
+    /// a pending projectile in a frozen zone waits.
+    fn respawn_pending(&mut self, active: i32) {
+        for zone in 1..=2 {
+            if zone != active && self.all_zones_think == 0 {
+                continue;
+            }
+            let pool = zone as usize;
+            for i in 0..self.counts[pool] {
+                let idx = self.pool_start[pool] + i as usize;
+                if self.entities[idx].respawn_pending == 0 {
+                    continue;
+                }
+                if zone == 1 {
+                    self.spawn_grenade(i, STRESS_GRENADE_LIFE_TICKS);
+                    self.relink_or_sync(idx);
+                } else {
+                    self.spawn_rocket(i, STRESS_ROCKET_LIFE_TICKS);
+                    self.relink_or_sync(idx);
+                    let origin = self.entities[idx].origin;
+                    self.spawn_temp_event(STRESS_EV_LAUNCH, origin, 0);
+                }
+            }
         }
     }
 
@@ -767,19 +963,21 @@ impl Game {
             self.set_zone_linked(old, false);
             self.active_zone = zone;
             self.set_zone_linked(zone, true);
-            // STUB: projectile respawn on zone entry (S2).
+            // S2 pin: projectile pools respawn fresh on zone
+            // entry, in step 2 before think, including under
+            // stress_all_zones_think.
+            self.respawn_pool_on_entry(zone);
         }
         self.sync_player(rail_x, self.tick == 0);
         let active = self.active_zone;
-        self.think_zone(active);
-        if self.all_zones_think != 0 {
-            // STUB: inactive-zone thinking lands with each zone.
-            for zone in 0..STRESS_ZONE_COUNT {
-                if zone != active {
-                    self.think_zone(zone);
-                }
+        // S2 pin: under stress_all_zones_think zones think in
+        // ascending zone order; otherwise only the active zone.
+        for zone in 0..STRESS_ZONE_COUNT {
+            if zone == active || self.all_zones_think != 0 {
+                self.think_zone(zone);
             }
         }
+        self.respawn_pending(active);
         if STRESS_CHECKPOINT_TICKS.contains(&self.tick) {
             self.print_checkpoint();
         }
