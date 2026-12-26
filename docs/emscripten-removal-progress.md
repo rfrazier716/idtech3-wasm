@@ -2791,3 +2791,82 @@ retired. Guardrails artifact reports the two known
 items: unused C JPEG and capture seam declarations from
 E4.5 and a missing reference map; host imports 444, size
 report matches the build. Sanity quick clean.
+
+## Renderer goldens side by side (2026-12-26)
+
+Stored golden left, current render right. The golden is the 64x48 picture in `harness/checks/renderer-scenes/golden.json`, upscaled with nearest neighbor. The current render is the 640x480 product screenshot at this branch tip, downscaled for the representative sheet and reduced to 64x48 for the contact sheets. Goldens were not refreshed; that remains a separate decision.
+
+Classification: localized structural difference, not a uniform shift and not scene geometry. Current screenshots carry console notify text in the top band (screenshot and harness scene lines) that the stored goldens do not. Excluding the top 6 of 48 reduced rows, every scene has 0.00 percent of cells off by more than 8. The scene content below the notify band matches the goldens within tolerance.
+
+![Representative scenes, golden left and current right](images/renderer-goldens-sbs-representative.jpg)
+
+All 56 scenes, golden left and current right, in four contact sheets:
+
+![Scenes 1 to 14](images/renderer-goldens-sbs-1.jpg)
+
+![Scenes 15 to 28](images/renderer-goldens-sbs-2.jpg)
+
+![Scenes 29 to 42](images/renderer-goldens-sbs-3.jpg)
+
+![Scenes 43 to 56](images/renderer-goldens-sbs-4.jpg)
+
+Diff statistics at 64x48. Mean is mean absolute channel delta, max is the largest channel delta in any cell, and the percent column is cells whose worst channel differs by more than 8, the check tolerance threshold. Signed means are current minus golden per channel and are positive throughout because the added notify text is light on darker scenes.
+
+| Scene | Mean | Max | Cells > 8 | Signed R/G/B |
+|---|---:|---:|---:|---|
+| aggressor-bridge | 1.76 | 97 | 5.14% | +1.64/+1.73/+1.91 |
+| aggressor-corner | 1.69 | 88 | 5.05% | +1.58/+1.66/+1.83 |
+| aggressor-fight | 1.69 | 97 | 4.75% | +1.61/+1.69/+1.76 |
+| aggressor-gallery | 1.88 | 99 | 5.14% | +1.81/+1.85/+1.98 |
+| aggressor-hall | 1.79 | 98 | 4.69% | +1.70/+1.83/+1.83 |
+| aggressor-ledge | 1.83 | 96 | 5.05% | +1.72/+1.80/+1.97 |
+| aggressor-lower | 1.97 | 99 | 5.14% | +1.91/+1.96/+2.03 |
+| aggressor-passage | 1.87 | 99 | 5.11% | +1.76/+1.89/+1.96 |
+| aggressor-pit | 1.76 | 97 | 4.92% | +1.69/+1.73/+1.86 |
+| aggressor-roof | 1.41 | 88 | 4.85% | +1.21/+1.39/+1.63 |
+| aggressor-teleporter | 2.00 | 95 | 5.57% | +1.85/+2.04/+2.11 |
+| beam | 0.72 | 65 | 3.68% | +0.42/+0.69/+1.01 |
+| beams | 1.59 | 95 | 4.04% | +1.58/+1.62/+1.57 |
+| curve | 0.48 | 61 | 3.55% | +0.13/+0.38/+0.82 |
+| deform | 0.50 | 39 | 2.96% | +0.43/+0.50/+0.57 |
+| deform-aside | 0.90 | 90 | 4.33% | +0.85/+0.85/+0.96 |
+| deform-later | 0.53 | 39 | 3.22% | +0.45/+0.52/+0.60 |
+| detail-levels | 0.60 | 52 | 4.33% | +0.22/+0.61/+0.86 |
+| explosions | 1.61 | 95 | 4.20% | +1.59/+1.63/+1.60 |
+| flares | 0.48 | 46 | 2.96% | +0.40/+0.46/+0.58 |
+| fog-above | 0.67 | 55 | 3.94% | +0.47/+0.69/+0.85 |
+| fog-inside | 0.81 | 62 | 4.17% | +1.04/+0.82/+0.58 |
+| health-bubbles | 0.73 | 46 | 3.84% | +0.67/+0.73/+0.77 |
+| items | 0.63 | 46 | 3.32% | +0.58/+0.63/+0.68 |
+| lightmap | 1.00 | 69 | 4.13% | +0.75/+0.98/+1.25 |
+| lights | 1.07 | 82 | 3.84% | +0.89/+1.05/+1.25 |
+| marks | 1.21 | 87 | 4.07% | +1.01/+1.22/+1.39 |
+| material | 0.53 | 42 | 3.39% | +0.46/+0.53/+0.60 |
+| material-later | 0.56 | 42 | 3.52% | +0.48/+0.56/+0.63 |
+| menu-model | 0.59 | 41 | 3.45% | +0.51/+0.58/+0.67 |
+| mirror | 0.56 | 40 | 3.19% | +0.50/+0.56/+0.61 |
+| no-material | 0.56 | 41 | 3.26% | +0.48/+0.55/+0.63 |
+| oa_shouse-armor | 1.74 | 84 | 5.01% | +1.70/+1.73/+1.79 |
+| oa_shouse-east | 1.94 | 102 | 5.08% | +1.89/+1.93/+2.00 |
+| oa_shouse-inside | 1.98 | 99 | 5.11% | +1.94/+1.98/+2.00 |
+| oa_shouse-lava | 1.88 | 100 | 5.14% | +1.81/+1.87/+1.95 |
+| oa_shouse-overview | 1.92 | 99 | 5.01% | +1.83/+1.90/+2.02 |
+| oa_shouse-rocket | 1.94 | 99 | 5.08% | +1.88/+1.93/+2.02 |
+| oa_shouse-stairs | 1.94 | 100 | 5.14% | +1.84/+1.94/+2.05 |
+| oa_shouse-top | 1.91 | 100 | 4.95% | +1.86/+1.91/+1.97 |
+| oa_shouse-wall | 1.94 | 101 | 5.08% | +1.88/+1.92/+2.01 |
+| oa_shouse-yard | 1.93 | 101 | 5.31% | +1.85/+1.91/+2.04 |
+| players | 0.56 | 53 | 3.35% | +0.31/+0.57/+0.75 |
+| polys | 0.38 | 38 | 2.54% | +0.28/+0.35/+0.46 |
+| portal-far | 0.43 | 44 | 2.96% | +0.30/+0.40/+0.56 |
+| portal-near | 0.67 | 59 | 3.39% | +0.64/+0.68/+0.68 |
+| portal-spinning | 0.77 | 59 | 4.07% | +0.73/+0.78/+0.78 |
+| portal-turned | 0.73 | 59 | 3.81% | +0.69/+0.74/+0.74 |
+| powerup-shells | 0.64 | 53 | 4.00% | +0.35/+0.65/+0.86 |
+| rail-rings | 1.58 | 95 | 4.23% | +1.57/+1.61/+1.56 |
+| sky-box | 0.23 | 45 | 0.94% | +0.20/+0.19/+0.07 |
+| sky-box-up | 0.73 | 45 | 3.97% | +0.79/+0.81/+0.56 |
+| sky-clouds | 1.17 | 74 | 4.43% | +1.30/+1.25/+0.97 |
+| terrain | 1.22 | 83 | 4.10% | +1.31/+1.28/+1.07 |
+| vertex-light | 0.79 | 81 | 4.17% | +0.28/+0.81/+1.18 |
+| view-weapon | 0.70 | 47 | 3.81% | +0.61/+0.71/+0.76 |
