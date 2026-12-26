@@ -802,18 +802,38 @@ class RealArtifacts(Fixture):
             self.copy(file)
 
     def test_real_build(self):
-        self.ok(g.check_seams_declared, BUILD["lib"], "emnm")
-        self.ok(g.check_retired, BUILD["map"], REFERENCE)
+        # Product default since the M5 flip: rust-pc + rust-botlib
+        # seams present and linked, cbot seams absent.
+        self.ok(g.check_seams_declared, BUILD["lib"], "emnm",
+                features=g.PRODUCT_FEATURES)
+        self.ok(g.check_retired, BUILD["map"], REFERENCE,
+                features=g.PRODUCT_FEATURES)
         self.ok(g.check_size, BUILD["wasm"])
         self.ok(g.check_imports, BUILD["wasm"])
+
+    def test_product_features_required(self):
+        # Negative: judging the default build as an escape-hatch
+        # build (features off) must fail on the linked rust-pc and
+        # rust-botlib seams, not excuse them.
+        self.rejected("feature 'rust-pc' seam but is exported",
+                      g.check_seams_declared, BUILD["lib"], "emnm",
+                      features=())
+        self.rejected("feature 'rust-botlib' seam but is imported",
+                      g.check_seams_declared, BUILD["lib"], "emnm",
+                      features=("rust-pc",))
+        self.rejected("feature 'rust-pc' seam but is linked",
+                      g.check_retired, BUILD["map"], REFERENCE,
+                      features=("rust-botlib",))
 
     def test_undeclared_and_missing_seam(self):
         exported, _ = g.library_symbols(BUILD["lib"], "emnm")
         symbol = min(exported)
         self.replace("binder/seams.toml", f'"{symbol}"', '"something_else"')
         self.rejected(f"^{symbol} is exported but not(.|\n)*something_else is a c-to-rust",
-                      g.check_seams_declared, BUILD["lib"], "emnm")
-        self.rejected("something_else is not linked", g.check_retired, BUILD["map"], REFERENCE)
+                      g.check_seams_declared, BUILD["lib"], "emnm",
+                      features=g.PRODUCT_FEATURES)
+        self.rejected("something_else is not linked", g.check_retired,
+                      BUILD["map"], REFERENCE, features=g.PRODUCT_FEATURES)
 
     def test_size_report_never_gates_real_build(self):
         errors, note = g.check_size(g.Repo(self.root), BUILD["wasm"])

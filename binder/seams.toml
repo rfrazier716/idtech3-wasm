@@ -15,12 +15,16 @@
 #               no=seam.
 #   feature     optional; a binder Cargo feature. The seam exists only
 #               in builds with that feature on ("cbot", the
-#               profiling-only test instrument, IDT3_CBOT=1; "rust-pc",
-#               the PC parser flip, IDT3_RUST_PC=1). Artifact
-#               guardrails take --feature NAME for such a build and
-#               otherwise require the symbol to be absent from the
-#               binder library and unlinked in the product, so a
-#               distribution build cannot silently carry it. Feature
+#               profiling-only test instrument, IDT3_CBOT=1; "rust-pc"
+#               and "rust-botlib", product defaults since the M5 flip,
+#               C behind IDT3_RUST_PC=0 / IDT3_RUST_BOTLIB=0). Artifact
+#               guardrails judge the product default, take
+#               --feature NAME for an extra feature and
+#               --without-feature NAME for an escape hatch, and
+#               require seams outside the judged set to be absent
+#               from the binder library and unlinked in the product,
+#               so a build cannot silently carry the wrong side of a
+#               flip. Feature
 #               seams stay last in this file: rewrite-stats indices of
 #               the always-present seams must not shift between builds.
 
