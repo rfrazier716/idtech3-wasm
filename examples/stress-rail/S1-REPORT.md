@@ -213,3 +213,43 @@ screenshot. Mover parity between the C and Rust sides is therefore
 not evidenced by the default parity run; the slow-rail
 configuration above (or a zone-0 checkpoint) would evidence it.
 Other variants mismatch until the Rust movers land; expected.
+
+## S1b fix: checkpoint hash covers all pools
+
+The coverage gap flagged at the end of the C-side notes above was
+found independently by both S1b executors: the qagame checkpoint
+checksum covered only the player and the active zone pool, and
+every checkpoint tick (70/150/230/310/380) belongs to zones 1-4,
+so zone 0 mover state was never hashed and mover parity was
+unevidenced by the default parity run. Arbiter decision, pinned
+in `spec.md` as an S1b pin: hash all pools at every checkpoint,
+in allocation order (pools 0-5; zone 4 splits into visible and
+thinker pools), same per-entity field order and quantization as
+before. Frozen zones cannot drift silently, and S2/S3 zones get
+the same protection as their think logic lands. The cgame
+checksum is unchanged, snapshot-bound by design.
+
+Implemented identically in both qagames
+(`code/game/stress_game.c`, `guest/stress-game/src/lib.rs`).
+Verified by execution: `gen_spec.py --check` and `--self-test`,
+`verify.py --self-test`, `build.sh`, `build-rust.py`, then the
+full in-engine four-variant verify plus rust-rust repeat against
+`build/dist-full` (full OpenArena assets, harness venv python).
+All four variants and the repeat emit identical new game hashes:
+70 `274298b2`, 150 `1a0940c5`, 230 `602c4910`, 310 `efa85d24`,
+380 `b57c706e`. Cgame hashes are unchanged from S1a:
+`06f63015 fa015415 29d52e22 db376c74 db376c74`. Checkpoint
+screenshots byte-compare as before. Module sizes after the fix
+(reported, never gated): game 16240 bytes C versus 181260 Rust;
+cgame 10232 versus 99352.
+
+Negative evidence that the new hash actually covers movers: a
+c-c run with `stress_all_zones_think 1`, which keeps movers
+thinking unlinked after the rail leaves zone 0, so mover state
+at every checkpoint differs from the frozen default while the
+snapshot (and therefore the cgame hash) does not. Game hashes
+moved at every tick: 70 `ebba4f25`, 150 `3a2ff62a`,
+230 `4f261078`, 310 `9daaa398`, 380 `9c335eec`; cgame hashes
+identical to the default run. Under the old active-pool-only
+hash this run's game hashes would have matched the default,
+since movers belong to no checkpoint's active pool.

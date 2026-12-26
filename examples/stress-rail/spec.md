@@ -414,12 +414,22 @@ playerState without prediction.
 FNV-1a 32-bit: hash starts 2166136261, for each byte: hash ^=
 byte; hash *= 16777619 (wrapping). Input, in order: tick (i32 LE),
 active zone (i32 LE), RNG state (u32 LE), dropped-event counter
-(i32 LE), then for each allocated entity in number order that
-belongs to the active zone pool or is the player: class tag (i32
+(i32 LE), then the player, then every entity of every pool in
+allocation order (pools 0-5; zone 4 splits into the visible pool
+and the thinker pool), each as: class tag (i32
 LE), origin quantized `round(coord * 8.0f)` per component (i32 LE,
 round half away from zero), velocity quantized the same way, life
 or phase-state (i32 LE; movers: trace fraction quantized to 1/256;
 thinkers: state u32 LE then accumulator quantized to 1/8).
+(S1b pin: the checksum originally covered only the player and the
+active zone pool. Every checkpoint tick belongs to zones 1-4, so
+zone 0 mover state was in no checkpoint hash and mover parity was
+unevidenced by the default parity run, a defect both S1b executors
+found independently. Hashing all pools at every checkpoint means
+frozen zones cannot drift silently after the rail leaves them, and
+the same protection covers the S2/S3 zones as their think logic
+lands. The cgame checksum stays snapshot-bound by design: it
+evidences what the client was told, not total simulation state.)
 Printed via `trap_Print` exactly:
 `STRESS_CHECKPOINT tick=<t> zone=<z> hash=<8 lowercase hex>\n`.
 

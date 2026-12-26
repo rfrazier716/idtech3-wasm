@@ -11,13 +11,16 @@ q3lcc. Both run in the engine over OpenArena assets via
 cost, module size, and state parity compare guest code quality and
 nothing else.
 
-Status: S1b movers (C side landed on its branch; Rust side in
-parallel). Both guest scaffolds exist with the full dispatch
+Status: S1b movers landed in both guests. Both guest scaffolds
+exist with the full dispatch
 surface, spec-order entity allocation, cvar registration, the rail
 rider, zone gating, xorshift32 RNG, and checkpoint checksums; the
 four-variant pk3 matrix builds; the parity harness runs in-engine
 against the full OpenArena assets. Movers (zone 0) think per spec
-in the C guest; remaining zone think logic is stubbed
+in both guests, and the qagame checkpoint checksum hashes every
+pool at every checkpoint (S1b pin in `spec.md`), so frozen-zone
+state, movers included, is parity-evidenced at the default
+checkpoint ticks. Remaining zone think logic is stubbed
 (grenades/rockets S2, turrets and the stress room S3, measurement
 S4). S4 evidence includes a
 side-by-side wall-clock recording of the C and Rust rail runs,

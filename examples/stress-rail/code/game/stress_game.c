@@ -858,17 +858,14 @@ static void PrintCheckpoint(void) {
 	hash = HashU32(hash, rngState);
 	hash = HashI32(hash, droppedEvents);
 	hash = HashEntity(hash, &g_entities[0]);	/* player, number order */
-	if (activeZone < 4) {
-		pool = activeZone;
+	/* S1b pin: hash every pool in allocation order (pools 0-5;
+	 * zone 4 splits into visible pool 4 and thinker pool 5), not
+	 * just the active zone. Every checkpoint tick belongs to
+	 * zones 1-4, so active-only hashing never covered zone 0
+	 * mover state; frozen zones must not drift silently. */
+	for (pool = 0; pool < 6; pool++) {
 		for (i = 0; i < counts[pool]; i++) {
 			hash = HashEntity(hash, &g_entities[poolStart[pool] + i]);
-		}
-	} else {
-		for (i = 0; i < counts[4]; i++) {
-			hash = HashEntity(hash, &g_entities[poolStart[4] + i]);
-		}
-		for (i = 0; i < counts[5]; i++) {
-			hash = HashEntity(hash, &g_entities[poolStart[5] + i]);
 		}
 	}
 

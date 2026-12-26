@@ -682,17 +682,14 @@ impl Game {
         hash = hash_i32(hash, self.rng_state as i32);
         hash = hash_i32(hash, self.dropped_events);
         hash = self.hash_entity(hash, 0);
-        if self.active_zone < 4 {
-            let pool = self.active_zone as usize;
+        // S1b pin: hash every pool in allocation order (pools 0-5;
+        // zone 4 splits into visible pool 4 and thinker pool 5), not
+        // just the active zone. Every checkpoint tick belongs to
+        // zones 1-4, so active-only hashing never covered zone 0
+        // mover state; frozen zones must not drift silently.
+        for pool in 0..6 {
             for i in 0..self.counts[pool] {
                 hash = self.hash_entity(hash, self.pool_start[pool] + i as usize);
-            }
-        } else {
-            for i in 0..self.counts[4] {
-                hash = self.hash_entity(hash, self.pool_start[4] + i as usize);
-            }
-            for i in 0..self.counts[5] {
-                hash = self.hash_entity(hash, self.pool_start[5] + i as usize);
             }
         }
         let mut line = String::from("STRESS_CHECKPOINT tick=");
