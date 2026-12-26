@@ -117,7 +117,14 @@ impl Cgame {
         if offset < 0 || offset as usize >= MAX_GAMESTATE_CHARS {
             return b"";
         }
-        let pool = &self.game_state.string_data[offset as usize..];
+        // Generated shared types spell C char as c_char (i8 on this
+        // target); the pool is bytes.
+        let pool: &[u8] = unsafe {
+            core::slice::from_raw_parts(
+                self.game_state.string_data.as_ptr().add(offset as usize) as *const u8,
+                MAX_GAMESTATE_CHARS - offset as usize,
+            )
+        };
         let end = pool.iter().position(|&b| b == 0).unwrap_or(pool.len());
         &pool[..end]
     }
