@@ -144,7 +144,7 @@ workspace 816, all passing. Clippy clean for bots and script.
 `tools/sanity.py --quick` clean, including guardrails and
 rewrite-stats. Binder builds verified flag-off and flag-on
 (wasm32-unknown-emscripten release; the flag-on library is
-2.69 MB against 2.11 MB flag-off), and the full product build
+3.08 MB against 2.51 MB flag-off, after merging current main), and the full product build
 with `IDT3_RUST_BOTLIB=1` links.
 
 The first mixed match exposed three defects, each fixed with a
