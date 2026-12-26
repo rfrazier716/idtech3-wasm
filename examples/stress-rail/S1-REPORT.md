@@ -179,3 +179,37 @@ format are real, since S1b parity depends on them.
 - Nothing in S1a depends on the second hardening commit
   `6e4cefe`; the slice was finished on base `73b4319` as
   briefed, for the arbiter to rebase after audit.
+
+## S1b notes (C side)
+
+Zone 0 movers implemented in the C qagame per spec: phase advance,
+triangle-wave origin, one `MASK_SOLID` trace per mover per tick
+(previous origin to new origin, pass self), trace fraction
+quantized to 1/256 in checksum state, yaw from advanced phase,
+relink while linked, unlinked think under
+`stress_all_zones_think`. Zones 1-4 remain stubbed. C module sizes
+after S1b: game 16448 bytes, cgame 10232 bytes (reported, never
+gated).
+
+Defect found by execution: the C guests computed the active zone
+with a float-to-int cast, which rounds to nearest in this engine,
+so zones switched at zone midpoints (x >= 0 for zone 1) instead
+of dividers. A slow-rail run (`stress_rail_speed 128`, checkpoint
+tick 70 still in zone 0) exposed it; both C guests now use the
+`floor` trap, pinned in spec.md as an S1b pin. The same run is
+the in-engine mover evidence: tick 70 zone 0, 64 movers in the
+snapshot, game hash `db6db29e`, cgame hash `870e1058`, movers
+visible in the checkpoint screenshot. It is a perf-ramp knob
+configuration, not a parity configuration.
+
+Default-speed c-c verify passes with checkpoint hashes unchanged
+from S1a (game `2443d028 9cce749c 5e319263 ef4f4420 0142fcde`,
+cgame `06f63015 fa015415 29d52e22 db376c74 db376c74`). That is
+expected under the spec as written, and it is a coverage gap
+worth arbiter attention: the first checkpoint (tick 70) belongs
+to zone 1, and the checksum covers only the active zone pool, so
+mover state is in no default checkpoint hash and no byte-compared
+screenshot. Mover parity between the C and Rust sides is therefore
+not evidenced by the default parity run; the slow-rail
+configuration above (or a zone-0 checkpoint) would evidence it.
+Other variants mismatch until the Rust movers land; expected.

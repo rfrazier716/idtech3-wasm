@@ -14,9 +14,9 @@
  * allocation in spec order, initial pool state from the spec spawn
  * equations, the rail rider, zone gating (link/unlink), xorshift32
  * RNG with spec consumption order at init, and checkpoint checksum
- * emission. Zone think logic is stubbed at ThinkZone() below:
- * movers land in S1b, grenades/rockets in S2, turrets/stress room
- * in S3. Allocation counts, order, initial state, and checksum
+ * emission. Movers (zone 0) think per spec since S1b; remaining
+ * zone think logic is stubbed at ThinkZone() below:
+ * grenades/rockets in S2, turrets/stress room in S3. Allocation counts, order, initial state, and checksum
  * format are real now because S1b parity depends on them.
  *
  * The contract is ../../spec.md. If this file and the Rust guest
@@ -678,7 +678,11 @@ static float RailX(int t) {
 }
 
 static int ZoneForX(float x) {
-	int zone = (int)((x + 512.0f) / 1024.0f);
+	/* floor trap, not a cast: the QVM float->int cast rounds to
+	 * nearest in this engine, which switched zones at the zone
+	 * midpoint instead of the divider (S1b defect, found by a
+	 * slow-rail run). Spec ranges are half-open [i*1024-512, ...). */
+	int zone = (int)floor((x + 512.0f) / 1024.0f);
 	if (x < -512.0f) zone = 0;
 	return ClampI(zone, 0, STRESS_ZONE_COUNT - 1);
 }
@@ -882,7 +886,7 @@ static void PrintCheckpoint(void) {
 /* ------------------------------------------------------------------ */
 /* Zone think: S1a stub boundary.                                      */
 /*                                                                     */
-/* STUB (S1b/S2/S3): movers trace+move, grenade bounce, rocket         */
+/* STUB (S2/S3): grenade bounce, rocket         */
 /* flight, turret traces, visible bob, thinker update, projectile      */
 /* respawn on zone entry/expiry, and stress_all_zones_think stacking   */
 /* all land with their zone implementations. The scaffold keeps         */
@@ -890,9 +894,52 @@ static void PrintCheckpoint(void) {
 /* plumbing are proven before behavior fills in.                       */
 /* ------------------------------------------------------------------ */
 
+/* Zone 0 movers (S1b): spec update equations exactly. Phase
+ * advances first, the new origin is computed, the trace runs from
+ * the previous origin to the new origin before the move commits,
+ * and yaw comes from the advanced phase (S1b pins in spec.md).
+ * Position comes from the equation regardless of trace result;
+ * the trace is load and checksum input. Velocity stays zero (spec
+ * initial-state pin: hashed velocity is zero for movers). */
+static void ThinkMovers(void) {
+	int i;
+	for (i = 0; i < counts[0]; i++) {
+		gentity_t *ent = &g_entities[poolStart[0] + i];
+		float period = 4.0f + (float)(i % 4);
+		vec3_t prev, next;
+		trace_t trace;
+		int axis;
+
+		ent->phase += 0.05f / period;
+		if (ent->phase >= 1.0f) ent->phase -= 1.0f;
+		for (axis = 0; axis < 3; axis++) {
+			prev[axis] = ent->origin[axis];
+			next[axis] = ent->origin[axis];
+		}
+		next[1] = 320.0f * Tri(ent->phase);
+		trap_Trace(&trace, prev, ent->r.mins, ent->r.maxs, next,
+				   ent->s.number, MASK_SOLID);
+		/* Quantized to 1/256, round half up (fraction in [0,1];
+		 * S1b pin). floor trap, not a cast: QVM float->int rounds
+		 * to nearest in this engine (S1a defect). */
+		ent->traceQ = (int)floor(trace.fraction * 256.0f + 0.5f);
+		ent->origin[1] = next[1];
+		ent->s.angles[1] = ent->phase < 0.5f ? 90.0f : 270.0f;
+		if (ent->linked) {
+			LinkEnt(ent);
+		} else {
+			/* stress_all_zones_think: think unlinked, no snapshot */
+			SyncEntityState(ent);
+		}
+	}
+}
+
 static void ThinkZone(int zone) {
-	(void)zone;
-	/* STUB: see boundary note above. */
+	if (zone == 0) {
+		ThinkMovers();
+		return;
+	}
+	/* STUB: zones 1-4, see boundary note above. */
 }
 
 static void RunFrame(int newLevelTime) {
@@ -915,11 +962,11 @@ static void RunFrame(int newLevelTime) {
 	}
 	SyncPlayer(railX, tick == 0);
 
-	/* (3) active zone update; (4) respawns. Both stubbed in S1a. */
+	/* (3) active zone update; (4) respawns (S2). */
 	ThinkZone(activeZone);
 	if (allZonesThink) {
-		/* STUB: inactive zones think unlinked when the cvar is on;
-		 * behavior lands with each zone (S1b/S2/S3). */
+		/* Inactive zones think unlinked when the cvar is on;
+		 * behavior lands with each zone (movers S1b, rest S2/S3). */
 		for (i = 0; i < STRESS_ZONE_COUNT; i++) {
 			if (i != activeZone) ThinkZone(i);
 		}

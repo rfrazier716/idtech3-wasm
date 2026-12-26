@@ -9,12 +9,12 @@ the reference. Shared numbers live in `spec.json` and reach code only
 through `generated/spec_constants.h` / `generated/spec_constants.rs`
 (regenerate with `tools/gen_spec.py`, verify with `--check`).
 
-Status: S1a scaffold. Both guest scaffolds, the rail rider, zone
+Status: S1b in progress. Both guest scaffolds, the rail rider, zone
 gating, checkpoint checksums, the four-variant build, and the parity
-harness exist; zone think logic beyond rail/gating is stubbed at the
-boundary marked in the code (movers S1b, grenades/rockets S2, stress
-room/effects S3). S1a pinned several ambiguities S0 left open; they
-are marked "S1a pin" below and recorded in S1-REPORT.md.
+harness exist (S1a); movers think logic is implemented per zone
+below, remaining zone think logic is stubbed at the boundary marked
+in the code (grenades/rockets S2, stress room/effects S3). Pins are
+marked "S1a pin" / "S1b pin" below and recorded in S1-REPORT.md.
 
 ## Shape
 
@@ -96,7 +96,12 @@ Active zone is the zone whose half-open x-range
 `[i*1024-512, i*1024+512)` contains the rail x, clamped to 0..4
 (S1a pin: at a divider crossing the checkpoint belongs to the zone
 being entered, so tick 70 is zone 1, 150 zone 2, 230 zone 3,
-310 zone 4, and 380 zone 4 at the clamped rail end). Only the active zone's entities think, move, and are
+310 zone 4, and 380 zone 4 at the clamped rail end; S1b pin: the
+zone index is `floor((x + 512.0f) / 1024.0f)` clamped to 0..4,
+computed with a floor operation, never a float-to-int cast, which
+rounds to nearest in this engine and switched zones at zone
+midpoints in the C scaffold until S1b caught it with a slow-rail
+run). Only the active zone's entities think, move, and are
 linked. Cvar `stress_all_zones_think` (default 0) is the deliberate
 exception for load stacking: when 1, inactive zones also think but
 stay unlinked with `SVF_NOCLIENT`, so qagame load stacks without
@@ -271,7 +276,15 @@ origin to new origin with mover mins/maxs against world only
 to 1/256 is stored in the entity's checksum state. Position comes
 from the equation regardless of trace result: the trace is load
 and checksum input, not collision response. Yaw faces direction of
-travel: 90 when tri is increasing, 270 when decreasing.
+travel: 90 when tri is increasing, 270 when decreasing. (S1b pin:
+per tick, phase advances first, the new origin is computed from
+the advanced phase, the trace runs previous origin to new origin,
+then origin and yaw commit; yaw is 90 when the advanced phase is
+< 0.5, else 270, the same rule as initial state. The stored trace
+fraction is quantized as `floor(fraction * 256.0f + 0.5f)`, round
+half up, fraction in [0, 1]. Movers think unlinked under
+`stress_all_zones_think` with the same equations and no snapshot
+presence; hashed velocity stays zero.)
 
 ### Grenades (zone 1)
 

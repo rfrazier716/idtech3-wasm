@@ -11,13 +11,15 @@ q3lcc. Both run in the engine over OpenArena assets via
 cost, module size, and state parity compare guest code quality and
 nothing else.
 
-Status: S1a scaffold. Both guest scaffolds exist with the full
-dispatch surface, spec-order entity allocation, cvar registration,
-the rail rider, zone gating, xorshift32 RNG, and checkpoint
-checksums; the four-variant pk3 matrix builds; the parity harness
-runs in-engine against the full OpenArena assets. Zone think
-logic is stubbed (movers S1b, grenades/rockets S2, turrets and the
-stress room S3, measurement S4). S4 evidence includes a
+Status: S1b movers (C side landed on its branch; Rust side in
+parallel). Both guest scaffolds exist with the full dispatch
+surface, spec-order entity allocation, cvar registration, the rail
+rider, zone gating, xorshift32 RNG, and checkpoint checksums; the
+four-variant pk3 matrix builds; the parity harness runs in-engine
+against the full OpenArena assets. Movers (zone 0) think per spec
+in the C guest; remaining zone think logic is stubbed
+(grenades/rockets S2, turrets and the stress room S3, measurement
+S4). S4 evidence includes a
 side-by-side wall-clock recording of the C and Rust rail runs,
 start-synced and labeled with an elapsed-time overlay, running
 until both finish so playtime divergence is visible; it is perf

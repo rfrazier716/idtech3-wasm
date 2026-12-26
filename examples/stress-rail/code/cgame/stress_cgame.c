@@ -580,7 +580,8 @@ static void DrawHUD(void) {
 	float white[4];
 	char buf[128];
 	int pos = 0, tick = SnapshotTick();
-	int zone = (int)((curSnapshot.ps.origin[0] + 512.0f) / 1024.0f);
+	/* floor trap, not a cast (QVM cast rounds to nearest; S1b) */
+	int zone = (int)floor((curSnapshot.ps.origin[0] + 512.0f) / 1024.0f);
 	if (zone < 0) zone = 0;
 	if (zone > 4) zone = 4;
 	white[0] = white[1] = white[2] = white[3] = 1.0f;
