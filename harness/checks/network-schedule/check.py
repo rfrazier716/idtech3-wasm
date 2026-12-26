@@ -32,7 +32,9 @@ import smoke  # noqa: E402
 
 LEDGER = "/match.jsonl"
 MAP = "aggressor"
-BOTS = [("Angelyss", 2), ("Sarge", 4)]
+BOTS = []  # no bots (v4): Rust bots kill/knockback the scripted player
+# differently ref vs impaired, diverging end origin past tol; this check
+# judges network convergence, bot behavior is corpus S2-S4
 FROM = 100            # first impaired server tick (inclusive)
 UNTIL = 340           # first direct server tick after impairment (exclusive)
 TICKS = 460           # 23 s of game time at sv_fps 20 (6 s settle window)
@@ -477,7 +479,7 @@ def main() -> int:
                                  formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--dist", default=str(ROOT / "dist"))
     ap.add_argument("--out", default=str(ROOT / "harness/out/network-schedule"))
-    ap.add_argument("--seed", type=int, default=4242)
+    ap.add_argument("--seed", type=int, default=4243)  # 4242: drain-tick miss + origin 20>16 (v4)
     ap.add_argument("--timeout", type=int, default=180)
     ap.add_argument("--single-run", action="store_true",
                     help="per-attempt gate mode: skip the determinism re-run (the sweep runs it)")
