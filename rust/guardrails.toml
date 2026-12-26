@@ -152,9 +152,19 @@ path = "guest/probe"
 deps = ["guest-runtime"]
 unsafe = true
 
+[crate.guest-movement]
+path = "guest/qvm-movement"
+deps = []
+unsafe = true
+
 [crate.guest-pushcube-game]
 path = "guest/pushcube-game"
-deps = ["guest-runtime"]
+deps = ["guest-runtime", "guest-movement"]
+unsafe = true
+
+[crate.guest-movement-cgame-fixture]
+path = "guest/movement-cgame-fixture"
+deps = ["guest-runtime", "guest-movement"]
 unsafe = true
 
 [crate.guest-neg]
