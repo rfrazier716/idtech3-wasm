@@ -28,3 +28,4 @@ build-profile/
 dist-profile/
 build-profile-hook.o
 loop/.gate-cache/
+dist-harness/

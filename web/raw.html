@@ -13,18 +13,21 @@
 <canvas id="game" tabindex="0"></canvas>
 <div id="status">loading raw host module</div>
 <script type="module">
-// Flip page beside the Emscripten page: raw
+// Default entry since the flip (2026-12-26): raw
 // wasm32-unknown-unknown module plus the hand-written
 // shell in host.js. Input, GL context, audio device,
 // and OPFS storage settle through attachBrowserHost;
 // the composition requests the baseoa packs through
 // storage fetch on its first step and loads the UI
-// guest when they land. This page is not the default
-// entry yet; index.html still links ioquake3.html.
+// guest when they land.
 import { loadHost, attachBrowserHost } from "./host.js";
 
 const status = document.getElementById("status");
 const canvas = document.getElementById("game");
+// Ask for persistent storage so the OPFS pack cache is
+// not evicted under quota pressure; denial is a capability
+// fact the composition surfaces, not a boot failure.
+navigator.storage?.persist?.().catch(() => {});
 const browserHost = attachBrowserHost(canvas, {});
 const host = await loadHost("./host_web.wasm");
 host.setGlImports(browserHost.glImports(host.memory));

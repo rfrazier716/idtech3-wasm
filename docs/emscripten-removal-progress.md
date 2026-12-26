@@ -4013,3 +4013,50 @@ Flip state: not flipped. Remainder: full pack fetch and
 OPFS proof, harness split out of release, retained shim
 and SDL/cl_avi/files/common/vm deletion in the diff that
 makes the raw page the default entry.
+
+## Entry flip (2026-12-26)
+
+The raw page is the default entry. `tools/build.sh` builds
+the product: raw wasm32-unknown-unknown host-web module
+plus hand-written shell into `dist/` (index, raw.html,
+host.js, host_web.wasm, packs preserved, old Emscripten
+entry removed from dist). `web/index.html` links raw.html
+as OpenArena. The Emscripten/CMake build is the harness
+and reference build now (`tools/build-harness.sh` into
+`dist-harness/`); CI builds both, smokes the harness
+build, and uploads the raw dist. Harness C is out of the
+release artifact by construction.
+
+Deleted from the product build, source retained, listed
+in binder/retired.toml (155 retired): sdl_input.c,
+sdl_glimp.c, sdl_snd.c, cl_avi.c, files.c, common.c,
+vm.c, vm_rust.c, and retained shims cl_rust.c,
+cl_retained.c, snd_rust.c, tr_rust.c, sv_rust.c,
+net_retained.c. They still compile in the harness build
+so corpus and differential checks keep their reference;
+binder remainder is harness-only (316 seams), deleted
+when checks re-root (E5). Product artifact strings for
+emscripten/sdl_ are absent; imports are 53 gl.* inside
+the 80-name allowlist.
+
+Full pack fetch and OPFS proof
+(`harness/raw-opfs-proof.py`): dist served with the real
+baseoa set, two boots in one persistent profile both
+reach main menu (18.0s first, 16.4s second), OPFS usage
+141MB against a 214MB test-profile quota. Two fixes
+landed for it: pack cache write is best effort (quota
+refusal does not fail the fetch, eviction-acceptable per
+the storage verdict) and a cache read failure is a miss.
+Remaining named limit: browser quota below the 366MB
+pack set means part of the cache refetches per boot
+until persist grants more; menu still boots.
+
+Side-by-side: `docs/images/flip-menu-sbs.jpg`,
+`docs/images/flip-demo-sbs.jpg`, plus every divergent
+scene in `raw-divergencies-sbs-1/2.jpg` (recompressed
+under the 256KB screenshot limit).
+
+Flip state: flipped. Remainder: E5 binder/check
+re-rooting, E6 size options for a budget decision,
+forced AAS reachability, quota/persist behavior on real
+origins. Merge readiness: Ryan verdict on PR #33.

@@ -668,9 +668,12 @@ function createStorageExecutor(backend, options = {}) {
           break;
         }
         case "Fetch": {
-          const cached = request.class === "PackCache"
-            ? await backend.read(key)
-            : null;
+          let cached = null;
+          if (request.class === "PackCache") {
+            // A cache read failure (quota, OPFS actor) is a
+            // miss, not a fetch failure.
+            try { cached = await backend.read(key); } catch { cached = null; }
+          }
           if (cached) {
             onProgress?.({ id: request.id, receivedBytes: cached.length, totalBytes: cached.length });
             value = { type: "Bytes", bytes: cached };
@@ -722,7 +725,12 @@ function createStorageExecutor(backend, options = {}) {
           let at = 0;
           for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length; }
           if (request.class === "PackCache") {
-            await backend.writeAtomic(key, bytes);
+            // Cache is eviction-acceptable (Ryan storage
+            // verdict): a quota refusal on the cache write
+            // must not fail the fetch itself. The bytes
+            // still settle; the next boot refetches.
+            try { await backend.writeAtomic(key, bytes); }
+            catch { /* cache write is best effort */ }
           }
           value = { type: "Bytes", bytes };
           break;
