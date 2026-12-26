@@ -325,6 +325,7 @@ impl ClientCore {
             self.state = SessionState::Connected;
             self.server_message.clear();
             self.configstrings.clear();
+            self.configstrings_generation = self.configstrings_generation.wrapping_add(1);
             self.last_packet_sent_ms = -9999;
             effects.push(Effect::Lifecycle {
                 call: LifecycleCall::UpdateScreen,

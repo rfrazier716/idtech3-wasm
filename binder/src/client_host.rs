@@ -471,6 +471,26 @@ impl GuestAccess for GuestMem {
 
 type Host = ClientHost<ShimTransport, ShimGuest, ShimServices, ShimInput>;
 
+/// Append `value` in decimal, as `format!("{value}")` would.
+fn push_i32_decimal(out: &mut Vec<u8>, value: i32) {
+    let mut buf = [0u8; 11];
+    let mut n = value.unsigned_abs();
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    out.extend_from_slice(&buf[i..]);
+}
+
 pub struct BinderClient {
     sink: Option<*mut (dyn CgameTrapSink + 'static)>,
     frame_count: u32,
@@ -480,7 +500,7 @@ pub struct BinderClient {
     lines: Vec<CLine>,
     text: Vec<u8>,
     pending_requests: VecDeque<Request>,
-    mirrored_cs: Vec<Vec<u8>>,
+    mirrored_cs_generation: u64,
     mirrored_browser: Vec<u8>,
     answer_depth: u32,
     prev_state: client::SessionState,
@@ -767,9 +787,12 @@ impl BinderClient {
                 // Mirror configstrings + CG_INIT args before retained
                 // CL_InitCGame in settle, in C order.
                 self.push_action(2,82,0,b"");
-                for (i,value) in self.host.core.configstrings.clone().iter().enumerate(){ if !value.is_empty(){ self.push_action_c(2,81,i as i32,0,value); } }
+                let changed:Vec<(i32,Vec<u8>)>=self.host.core.configstrings.iter().enumerate()
+                    .filter(|(_,value)| !value.is_empty())
+                    .map(|(i,value)| (i as i32,value.clone())).collect();
+                for (i,value) in &changed { self.push_action_c(2,81,*i,0,value); }
                 self.push_action_c(2,85,self.host.core.server_message_sequence,self.host.core.last_executed_server_command,b"");
-                self.mirrored_cs=self.host.core.configstrings.clone();
+                self.mirrored_cs_generation=self.host.core.configstrings_generation;
                 self.push_action(3,*checksum_feed,*client_num,mapname);
             }
             E::Lifecycle{call}=>self.lifecycle_action(call),
@@ -816,37 +839,44 @@ impl BinderClient {
         };
         self.push_action_c(2,code,a,args.server_time_ms,b"");
     }
+    fn host_action(&mut self, action:&HostAction){
+        match action{
+            HostAction::Effect(e)=>self.effect_action(e),
+            HostAction::Request(r)=>self.request_action(r),
+            HostAction::Screen(call,args)=>self.screen_action(*call,*args),
+            HostAction::DrawCgame{stereo,server_time_ms}=>self.push_action(8,stereo.as_i32(),*server_time_ms,b""),
+        }
+    }
     fn answer(&mut self, step: runtime::client_host::HostStep, out: *mut CAnswer) {
         self.arena.clear(); self.lines.clear(); self.actions.clear();
         self.host.cgame_transcript.clear(); self.host.lifecycle_transcript.clear();
         // Deferred sends queued by synchronous domain legs ride first
         // only when they were queued during this entry before step
         // actions were built; trap/loadlevel resume drains its own.
+        // The step is owned: move its actions/effects/requests
+        // through instead of cloning them per trap.
         let deferred=core::mem::take(&mut self.host.transport.deferred_sends);
-        let mut all_actions=deferred;
+        for action in &deferred { self.host_action(action); }
         if step.actions.is_empty() && !step.effects.effects.is_empty() {
             // HostStep::from(effects) paths (input/reliable/browser).
-            for effect in &step.effects.effects { all_actions.push(HostAction::Effect(effect.clone())); }
-        } else { all_actions.extend(step.actions.clone()); }
-        for req in &step.requests { all_actions.push(HostAction::Request(req.clone())); }
-        for action in &all_actions {
-            match action{
-                HostAction::Effect(e)=>self.effect_action(e),
-                HostAction::Request(r)=>self.request_action(r),
-                HostAction::Screen(call,args)=>self.screen_action(*call,*args),
-                HostAction::DrawCgame{stereo,server_time_ms}=>self.push_action(8,stereo.as_i32(),*server_time_ms,b""),
-            }
+            for effect in &step.effects.effects { self.effect_action(effect); }
+        } else {
+            for action in &step.actions { self.host_action(action); }
         }
+        for req in &step.requests { self.request_action(req); }
         // Mirror actions ride before step actions: configstrings,
         // browser entries, snapshot payload and the first-snapshot
         // leg must be current before draw/load actions run, and
         // must not execute stale after nested settles.
         let step_action_count=self.actions.len();
         // Configstring mirror if changed and not already in LoadLevel.
-        if self.host.core.configstrings != self.mirrored_cs {
+        if self.host.core.configstrings_generation != self.mirrored_cs_generation {
             self.push_action(2,82,0,b"");
-            for (i,value) in self.host.core.configstrings.clone().iter().enumerate(){ if !value.is_empty(){ self.push_action_c(2,81,i as i32,0,value); } }
-            self.mirrored_cs=self.host.core.configstrings.clone();
+            let changed:Vec<(i32,Vec<u8>)>=self.host.core.configstrings.iter().enumerate()
+                .filter(|(_,value)| !value.is_empty())
+                .map(|(i,value)| (i as i32,value.clone())).collect();
+            for (i,value) in &changed { self.push_action_c(2,81,*i,0,value); }
+            self.mirrored_cs_generation=self.host.core.configstrings_generation;
         }
         // Browser mirror only after seed; never erase favorites.
         if self.browser_seeded {
@@ -869,30 +899,41 @@ impl BinderClient {
             }
         }
         if self.host.core.snap.summary.valid{
-            let snap=&self.host.core.snap; let mut payload=Vec::new();
-            for w in snap.player.iter(){payload.extend_from_slice(&w.as_u32().to_le_bytes());}
-            for e in snap.entities.iter(){for w in e.iter(){payload.extend_from_slice(&w.as_u32().to_le_bytes());}}
-            self.push_action_c(2,84,snap.parse_entities_num,snap.entities.len() as i32,&payload);
+            // Write the payload straight into the arena; building a
+            // fresh Vec per trap and copying it in was pure overhead.
+            let start=self.arena.len() as i32;
+            let words=self.host.core.snap.player.len()
+                +self.host.core.snap.entities.iter().map(|e| e.len()).sum::<usize>();
+            self.arena.reserve(words*4);
+            for w in self.host.core.snap.player.iter(){self.arena.extend_from_slice(&w.as_u32().to_le_bytes());}
+            for e in self.host.core.snap.entities.iter(){for w in e.iter(){self.arena.extend_from_slice(&w.as_u32().to_le_bytes());}}
+            let (parse_num,entity_count)=(self.host.core.snap.parse_entities_num,self.host.core.snap.entities.len() as i32);
+            self.actions.push(CAction{kind:2,a:84,b:parse_num,c:entity_count,start,end:self.arena.len() as i32});
         }
         let state=self.host.core.state;
         if self.prev_state==client::SessionState::Primed && state==client::SessionState::Active{
             self.push_action_c(2,88,self.host.core.snap.snap_flags,0,b"");
         }
         self.prev_state=state;
-        // Download cvars for UI (cl_main.c:2178-2181,2260).
+        // Download cvars for UI (cl_main.c:2178-2181,2260), written
+        // straight into the arena instead of clone+format+copy.
         {
-            let core=&self.host.core;
-            let mut text=core.download_name.clone(); text.push(0x1f);
-            text.extend_from_slice(format!("{}\x1f{}",core.download_size,core.download_count).as_bytes());
-            self.push_action_c(2,104,0,0,&text);
+            let start=self.arena.len() as i32;
+            self.arena.extend_from_slice(&self.host.core.download_name);
+            self.arena.push(0x1f);
+            push_i32_decimal(&mut self.arena,self.host.core.download_size);
+            self.arena.push(0x1f);
+            push_i32_decimal(&mut self.arena,self.host.core.download_count);
+            self.actions.push(CAction{kind:2,a:104,b:0,c:0,start,end:self.arena.len() as i32});
         }
-        let mut ordered:Vec<CAction>=self.actions.drain(step_action_count..).collect();
-        ordered.extend(self.actions.drain(..));
-        self.actions=ordered;
+        // Mirror actions first, then step actions: rotate in place
+        // instead of draining into a fresh Vec per trap.
+        self.actions.rotate_left(step_action_count);
         self.fill(out);
     }
     fn fill(&mut self, out: *mut CAnswer) {
-        self.text=self.answer_text.clone(); self.text.push(0);
+        core::mem::swap(&mut self.text,&mut self.answer_text);
+        self.text.push(0);
         unsafe{ *out=CAnswer{step:0,request:0,value:self.answer_value,text:self.text.as_ptr() as *const c_char,arena:self.arena.as_ptr(),lines:self.lines.as_ptr(),line_count:self.lines.len() as i32,actions:self.actions.as_ptr(),action_count:self.actions.len() as i32,mirror:self.mirror()}; }
         self.answer_value=0; self.answer_text.clear();
     }
@@ -945,7 +986,7 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
         lines: Vec::new(),
         text: Vec::new(),
         pending_requests: VecDeque::new(),
-        mirrored_cs: Vec::new(),
+        mirrored_cs_generation: u64::MAX,
         mirrored_browser: Vec::new(),
         answer_depth: 0,
         prev_state: client::SessionState::Disconnected,

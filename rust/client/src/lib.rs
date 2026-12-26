@@ -598,6 +598,11 @@ pub struct ClientCore {
     pub challenge: i32,
     pub qport: i32,
     pub configstrings: Vec<Vec<u8>>,
+    /// Bumped on every product mutation of `configstrings` so the
+    /// host mirror check is O(1) instead of a full table compare
+    /// per trap answer. Direct assignment in tests bypasses it;
+    /// product code must bump when it writes the table.
+    pub configstrings_generation: u64,
     pub reliable_out: Vec<(i32, Vec<u8>)>,
     pub reliable_in_sequence: i32,
     pub download: DownloadState,

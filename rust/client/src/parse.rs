@@ -102,6 +102,7 @@ impl ClientCore {
         self.input.cgame_weapon = 0;
         self.input.cgame_sensitivity = 0.0;
         self.configstrings = alloc::vec![Vec::new(); MAX_CONFIGSTRINGS];
+        self.configstrings_generation = self.configstrings_generation.wrapping_add(1);
         self.entity_baselines = alloc::vec![[Word::default(); 52]; 1024];
         self.snapshot_ring = alloc::vec![Snapshot::default(); PACKET_BACKUP as usize];
         self.snap = Snapshot::default();
@@ -346,6 +347,7 @@ impl ClientCore {
             return;
         }
         self.configstrings[index as usize] = value;
+        self.configstrings_generation = self.configstrings_generation.wrapping_add(1);
         if index == 1 {
             self.system_info_changed(effects, false);
         }
@@ -448,6 +450,7 @@ impl ClientCore {
                     }
                     data_count += s.len() + 1;
                     self.configstrings[i as usize] = s;
+                    self.configstrings_generation = self.configstrings_generation.wrapping_add(1);
                 }
                 4 => {
                     let newnum = r.take(10);
@@ -1497,6 +1500,9 @@ mod tests {
         assert_eq!(core.server_id, 77);
         assert_eq!(core.mapname, b"aggressor");
         assert_eq!(core.configstrings[2], b"hello");
+        // Host mirror invalidation rides this counter; a gamestate
+        // that writes configstrings must bump it.
+        assert!(core.configstrings_generation > 0);
         assert_eq!(core.entity_baselines[3][1].as_i32(), 7);
         assert!(
             e.effects
