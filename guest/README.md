@@ -136,3 +136,10 @@ The driver pins only stable target-feature names (`-simd128`,
 reference types, and `memory.grow` fail the build naming the
 feature, so a future rustc enabling one by default breaks here
 rather than silently changing the guest.
+
+`guest/rust-toolchain.toml` is a symlink to the binder pin, so cargo
+in any guest crate resolves the pinned toolchain and its
+`wasm32-unknown-unknown` target instead of the machine default. CI
+installs that target explicitly in the rust-guardrails job, whose
+source checks build every guest crate for the target as the no_std
+proof.
