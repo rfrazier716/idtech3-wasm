@@ -59,14 +59,49 @@ fn world_boxes() -> Vec<Box3> {
     let w = ENTITYNUM_WORLD;
     let s = CONTENTS_SOLID;
     vec![
-        Box3 { entity: w, contents: s, mins: [-272.0, -272.0, -16.0], maxs: [272.0, 272.0, 0.0] },
-        Box3 { entity: w, contents: s, mins: [-272.0, -272.0, 256.0], maxs: [272.0, 272.0, 272.0] },
-        Box3 { entity: w, contents: s, mins: [256.0, -272.0, -16.0], maxs: [272.0, 272.0, 272.0] },
-        Box3 { entity: w, contents: s, mins: [-272.0, -272.0, -16.0], maxs: [-256.0, 272.0, 272.0] },
-        Box3 { entity: w, contents: s, mins: [-272.0, 256.0, -16.0], maxs: [272.0, 272.0, 272.0] },
-        Box3 { entity: w, contents: s, mins: [-272.0, -272.0, -16.0], maxs: [272.0, -256.0, 272.0] },
+        Box3 {
+            entity: w,
+            contents: s,
+            mins: [-272.0, -272.0, -16.0],
+            maxs: [272.0, 272.0, 0.0],
+        },
+        Box3 {
+            entity: w,
+            contents: s,
+            mins: [-272.0, -272.0, 256.0],
+            maxs: [272.0, 272.0, 272.0],
+        },
+        Box3 {
+            entity: w,
+            contents: s,
+            mins: [256.0, -272.0, -16.0],
+            maxs: [272.0, 272.0, 272.0],
+        },
+        Box3 {
+            entity: w,
+            contents: s,
+            mins: [-272.0, -272.0, -16.0],
+            maxs: [-256.0, 272.0, 272.0],
+        },
+        Box3 {
+            entity: w,
+            contents: s,
+            mins: [-272.0, 256.0, -16.0],
+            maxs: [272.0, 272.0, 272.0],
+        },
+        Box3 {
+            entity: w,
+            contents: s,
+            mins: [-272.0, -272.0, -16.0],
+            maxs: [272.0, -256.0, 272.0],
+        },
         // Platform, top at z=24.
-        Box3 { entity: w, contents: s, mins: [80.0, -64.0, 0.0], maxs: [160.0, 64.0, 24.0] },
+        Box3 {
+            entity: w,
+            contents: s,
+            mins: [80.0, -64.0, 0.0],
+            maxs: [160.0, 64.0, 24.0],
+        },
     ]
 }
 
@@ -80,7 +115,15 @@ fn cube_box() -> Box3 {
     }
 }
 
-fn sweep(boxes: &[Box3], start: Vec3, mins: Vec3, maxs: Vec3, end: Vec3, pass: i32, mask: i32) -> Trace {
+fn sweep(
+    boxes: &[Box3],
+    start: Vec3,
+    mins: Vec3,
+    maxs: Vec3,
+    end: Vec3,
+    pass: i32,
+    mask: i32,
+) -> Trace {
     let mut best = Trace {
         fraction: 1.0,
         endpos: end,
@@ -91,8 +134,16 @@ fn sweep(boxes: &[Box3], start: Vec3, mins: Vec3, maxs: Vec3, end: Vec3, pass: i
         if b.entity == pass || b.contents & mask == 0 {
             continue;
         }
-        let lo = [b.mins[0] - maxs[0], b.mins[1] - maxs[1], b.mins[2] - maxs[2]];
-        let hi = [b.maxs[0] - mins[0], b.maxs[1] - mins[1], b.maxs[2] - mins[2]];
+        let lo = [
+            b.mins[0] - maxs[0],
+            b.mins[1] - maxs[1],
+            b.mins[2] - maxs[2],
+        ];
+        let hi = [
+            b.maxs[0] - mins[0],
+            b.maxs[1] - mins[1],
+            b.maxs[2] - mins[2],
+        ];
         if (0..3).all(|i| start[i] > lo[i] && start[i] < hi[i]) {
             if best.startsolid == 0 {
                 best.startsolid = 1;
@@ -185,7 +236,15 @@ unsafe extern "C" fn stub_game_trace(
 ) {
     let mut boxes = world_boxes();
     boxes.push(cube_box());
-    *results = sweep(&boxes, read3(start), read3(mins), read3(maxs), read3(end), pass, mask);
+    *results = sweep(
+        &boxes,
+        read3(start),
+        read3(mins),
+        read3(maxs),
+        read3(end),
+        pass,
+        mask,
+    );
 }
 
 unsafe extern "C" fn stub_game_point_contents(point: *const f32, pass: i32) -> i32 {
@@ -224,7 +283,15 @@ unsafe extern "C" fn stub_cgame_box_trace(
     } else {
         Vec::new()
     };
-    *results = sweep(&boxes, read3(start), read3(mins), read3(maxs), read3(end), -1, mask);
+    *results = sweep(
+        &boxes,
+        read3(start),
+        read3(mins),
+        read3(maxs),
+        read3(end),
+        -1,
+        mask,
+    );
 }
 
 unsafe extern "C" fn stub_cgame_transformed_box_trace(
@@ -240,7 +307,11 @@ unsafe extern "C" fn stub_cgame_transformed_box_trace(
 ) {
     assert_eq!(read3(angles), [0.0; 3]);
     if model != CUBE_MODEL {
-        *results = Trace { fraction: 1.0, endpos: read3(end), ..Trace::default() };
+        *results = Trace {
+            fraction: 1.0,
+            endpos: read3(end),
+            ..Trace::default()
+        };
         return;
     }
     let o = read3(origin);
@@ -250,7 +321,15 @@ unsafe extern "C" fn stub_cgame_transformed_box_trace(
         mins: [o[0] - CUBE_HALF, o[1] - CUBE_HALF, o[2] - CUBE_HALF],
         maxs: [o[0] + CUBE_HALF, o[1] + CUBE_HALF, o[2] + CUBE_HALF],
     }];
-    *results = sweep(&boxes, read3(start), read3(mins), read3(maxs), read3(end), -1, mask);
+    *results = sweep(
+        &boxes,
+        read3(start),
+        read3(mins),
+        read3(maxs),
+        read3(end),
+        -1,
+        mask,
+    );
 }
 
 unsafe extern "C" fn stub_cgame_point_contents(point: *const f32, model: i32) -> i32 {
@@ -355,7 +434,13 @@ fn build_cmds(specs: &[CmdSpec]) -> Vec<UserCmd> {
 
 fn repeat(n: usize, dt_ms: i32, forward: i8, right: i8, up: i8, yaw_deg: f32) -> Vec<CmdSpec> {
     (0..n)
-        .map(|_| CmdSpec { dt_ms, forward, right, up, yaw_deg })
+        .map(|_| CmdSpec {
+            dt_ms,
+            forward,
+            right,
+            up,
+            yaw_deg,
+        })
         .collect()
 }
 
@@ -416,30 +501,46 @@ fn assert_ps_bit_equal(a: &PlayerState, b: &PlayerState, label: &str, cmd_index:
             "{label} cmd {cmd_index} viewangles[{i}]"
         );
     }
-    assert_eq!(a.ground_entity_num, b.ground_entity_num, "{label} cmd {cmd_index} ground");
-    assert_eq!(a.command_time, b.command_time, "{label} cmd {cmd_index} command_time");
+    assert_eq!(
+        a.ground_entity_num, b.ground_entity_num,
+        "{label} cmd {cmd_index} ground"
+    );
+    assert_eq!(
+        a.command_time, b.command_time,
+        "{label} cmd {cmd_index} command_time"
+    );
 }
 
 fn parity_run(label: &str, start: PlayerState, cmds: &[UserCmd]) -> PlayerState {
     reset_stub();
     let mut ps_game = start;
     let mut game_states = Vec::new();
-    run(&mut game_world(), qvm_movement::PolynomialTrig, &mut ps_game, cmds, |ps| {
-        game_states.push(*ps)
-    });
+    run(
+        &mut game_world(),
+        qvm_movement::PolynomialTrig,
+        &mut ps_game,
+        cmds,
+        |ps| game_states.push(*ps),
+    );
 
     reset_stub();
     let mut ps_cgame = start;
     let mut index = 0;
     let mut max_ulp = 0i64;
-    run(&mut cgame_world(), qvm_movement::PolynomialTrig, &mut ps_cgame, cmds, |ps| {
-        assert_ps_bit_equal(&game_states[index], ps, label, index);
-        for i in 0..3 {
-            max_ulp = max_ulp.max(ulp_diff(game_states[index].origin[i], ps.origin[i]));
-            max_ulp = max_ulp.max(ulp_diff(game_states[index].velocity[i], ps.velocity[i]));
-        }
-        index += 1;
-    });
+    run(
+        &mut cgame_world(),
+        qvm_movement::PolynomialTrig,
+        &mut ps_cgame,
+        cmds,
+        |ps| {
+            assert_ps_bit_equal(&game_states[index], ps, label, index);
+            for i in 0..3 {
+                max_ulp = max_ulp.max(ulp_diff(game_states[index].origin[i], ps.origin[i]));
+                max_ulp = max_ulp.max(ulp_diff(game_states[index].velocity[i], ps.velocity[i]));
+            }
+            index += 1;
+        },
+    );
 
     println!(
         "parity {label}: {} cmds bit-exact, max ulp diff {max_ulp}, final origin {:?} velocity {:?} ground {}",
@@ -460,7 +561,11 @@ fn prediction_parity_game_vs_cgame_adapters() {
     // on either side; pushing is ledgered separately below).
     let cmds = build_cmds(&repeat(200, 50, 127, 0, 0, 0.0));
     total += cmds.len();
-    let end = parity_run("forward-into-cube", initial_ps([-160.0, 0.0, 33.0], ENTITYNUM_NONE), &cmds);
+    let end = parity_run(
+        "forward-into-cube",
+        initial_ps([-160.0, 0.0, 33.0], ENTITYNUM_NONE),
+        &cmds,
+    );
     assert_eq!(end.origin, [-47.0, 0.0, 24.0]);
     assert_eq!(end.ground_entity_num, ENTITYNUM_WORLD);
     println!("fixture checksum {:#010x}", ps_checksum(&end));
@@ -475,7 +580,11 @@ fn prediction_parity_game_vs_cgame_adapters() {
     specs.extend(repeat(40, 20, 0, -127, 0, 180.0));
     let cmds = build_cmds(&specs);
     total += cmds.len();
-    parity_run("strafe-turn-mixed-rates", initial_ps([-160.0, 0.0, 24.0], ENTITYNUM_WORLD), &cmds);
+    parity_run(
+        "strafe-turn-mixed-rates",
+        initial_ps([-160.0, 0.0, 24.0], ENTITYNUM_WORLD),
+        &cmds,
+    );
 
     // C: jumps and air control.
     let mut specs = Vec::new();
@@ -487,7 +596,11 @@ fn prediction_parity_game_vs_cgame_adapters() {
     specs.extend(repeat(30, 50, -64, -64, 0, 135.0));
     let cmds = build_cmds(&specs);
     total += cmds.len();
-    parity_run("jump-air-control", initial_ps([-200.0, -100.0, 24.0], ENTITYNUM_WORLD), &cmds);
+    parity_run(
+        "jump-air-control",
+        initial_ps([-200.0, -100.0, 24.0], ENTITYNUM_WORLD),
+        &cmds,
+    );
 
     // D: diagonal into the corner, wall slide, back out.
     let mut specs = Vec::new();
@@ -496,7 +609,11 @@ fn prediction_parity_game_vs_cgame_adapters() {
     specs.extend(repeat(50, 33, -127, 0, 0, 45.0));
     let cmds = build_cmds(&specs);
     total += cmds.len();
-    parity_run("corner-slide", initial_ps([180.0, 180.0, 24.0], ENTITYNUM_WORLD), &cmds);
+    parity_run(
+        "corner-slide",
+        initial_ps([180.0, 180.0, 24.0], ENTITYNUM_WORLD),
+        &cmds,
+    );
 
     // E: fall onto the platform, walk off its edge, fall to floor.
     let mut specs = Vec::new();
@@ -504,7 +621,11 @@ fn prediction_parity_game_vs_cgame_adapters() {
     specs.extend(repeat(80, 20, 127, 0, 0, 180.0));
     let cmds = build_cmds(&specs);
     total += cmds.len();
-    let end = parity_run("platform-fall", initial_ps([120.0, 0.0, 200.0], ENTITYNUM_NONE), &cmds);
+    let end = parity_run(
+        "platform-fall",
+        initial_ps([120.0, 0.0, 200.0], ENTITYNUM_NONE),
+        &cmds,
+    );
     assert_eq!(end.origin[2], 24.0);
 
     // F: fall onto the cube top (ground entity is the cube on both
@@ -514,18 +635,50 @@ fn prediction_parity_game_vs_cgame_adapters() {
     specs.extend(repeat(80, 20, 127, 0, 0, 0.0));
     let cmds = build_cmds(&specs);
     total += cmds.len();
-    parity_run("cube-top", initial_ps([0.0, 0.0, 160.0], ENTITYNUM_NONE), &cmds);
+    parity_run(
+        "cube-top",
+        initial_ps([0.0, 0.0, 160.0], ENTITYNUM_NONE),
+        &cmds,
+    );
 
     // G: msec edges: 1 ms, 0 ms (no move), 250 ms (capped at 100).
     let specs = vec![
-        CmdSpec { dt_ms: 1, forward: 127, right: 0, up: 0, yaw_deg: 0.0 },
-        CmdSpec { dt_ms: 0, forward: 127, right: 0, up: 0, yaw_deg: 0.0 },
-        CmdSpec { dt_ms: 250, forward: 127, right: 0, up: 0, yaw_deg: 0.0 },
-        CmdSpec { dt_ms: 2, forward: 127, right: 0, up: 127, yaw_deg: 0.0 },
+        CmdSpec {
+            dt_ms: 1,
+            forward: 127,
+            right: 0,
+            up: 0,
+            yaw_deg: 0.0,
+        },
+        CmdSpec {
+            dt_ms: 0,
+            forward: 127,
+            right: 0,
+            up: 0,
+            yaw_deg: 0.0,
+        },
+        CmdSpec {
+            dt_ms: 250,
+            forward: 127,
+            right: 0,
+            up: 0,
+            yaw_deg: 0.0,
+        },
+        CmdSpec {
+            dt_ms: 2,
+            forward: 127,
+            right: 0,
+            up: 127,
+            yaw_deg: 0.0,
+        },
     ];
     let cmds = build_cmds(&specs);
     total += cmds.len();
-    parity_run("msec-edges", initial_ps([-160.0, 0.0, 24.0], ENTITYNUM_WORLD), &cmds);
+    parity_run(
+        "msec-edges",
+        initial_ps([-160.0, 0.0, 24.0], ENTITYNUM_WORLD),
+        &cmds,
+    );
 
     println!("parity total: {total} cmds across 7 sequences, all bit-exact");
 }
@@ -602,12 +755,26 @@ fn slide_hit_hook_diverges_from_prediction_by_design() {
 
     reset_stub();
     let mut ps_pred = initial_ps([-160.0, 0.0, 33.0], ENTITYNUM_NONE);
-    run(&mut cgame_world(), qvm_movement::PolynomialTrig, &mut ps_pred, &cmds, |_| {});
+    run(
+        &mut cgame_world(),
+        qvm_movement::PolynomialTrig,
+        &mut ps_pred,
+        &cmds,
+        |_| {},
+    );
 
     reset_stub();
     let mut ps_game = initial_ps([-160.0, 0.0, 33.0], ENTITYNUM_NONE);
-    let mut world = PushWorld { inner: game_world() };
-    run(&mut world, qvm_movement::PolynomialTrig, &mut ps_game, &cmds, |_| {});
+    let mut world = PushWorld {
+        inner: game_world(),
+    };
+    run(
+        &mut world,
+        qvm_movement::PolynomialTrig,
+        &mut ps_game,
+        &cmds,
+        |_| {},
+    );
     let cube_x = STUB.lock().unwrap().cube_center[0];
 
     println!(
@@ -621,9 +788,13 @@ fn slide_hit_hook_diverges_from_prediction_by_design() {
 // ------------------------------------------------------------- trig
 
 fn load_sintable() -> [f32; 1024] {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/code/game/bg_lib.c");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../engine/code/game/bg_lib.c"
+    );
     let text = std::fs::read_to_string(path).expect("read bg_lib.c");
-    let start = text.find("float sintable[1024] = {").expect("sintable") + "float sintable[1024] = {".len();
+    let start =
+        text.find("float sintable[1024] = {").expect("sintable") + "float sintable[1024] = {".len();
     let end = text[start..].find("};").expect("sintable end") + start;
     let values: Vec<f32> = text[start..end]
         .split(',')
@@ -738,20 +909,31 @@ fn trig_divergence_polynomial_vs_bg_table() {
     reset_stub();
     let mut ps_poly = start;
     let mut poly_states = Vec::new();
-    run(&mut game_world(), qvm_movement::PolynomialTrig, &mut ps_poly, &cmds, |ps| {
-        poly_states.push(*ps)
-    });
+    run(
+        &mut game_world(),
+        qvm_movement::PolynomialTrig,
+        &mut ps_poly,
+        &cmds,
+        |ps| poly_states.push(*ps),
+    );
 
     reset_stub();
     let mut ps_bg = start;
     let mut max_origin_div = 0.0f32;
     let mut index = 0;
-    run(&mut game_world(), BgTableTrig { table }, &mut ps_bg, &cmds, |ps| {
-        for i in 0..3 {
-            max_origin_div = max_origin_div.max((poly_states[index].origin[i] - ps.origin[i]).abs());
-        }
-        index += 1;
-    });
+    run(
+        &mut game_world(),
+        BgTableTrig { table },
+        &mut ps_bg,
+        &cmds,
+        |ps| {
+            for i in 0..3 {
+                max_origin_div =
+                    max_origin_div.max((poly_states[index].origin[i] - ps.origin[i]).abs());
+            }
+            index += 1;
+        },
+    );
     println!(
         "trig end-to-end {} cmds: max origin divergence {max_origin_div:.6} units, final poly {:?} bg {:?}",
         cmds.len(),

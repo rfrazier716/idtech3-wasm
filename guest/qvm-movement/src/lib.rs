@@ -480,7 +480,11 @@ fn move_step<W: World, T: Trig>(pm: &mut Pmove<W, T>, dt: f32) {
     // PM_Accelerate, toy subset: no duck scale, no knockback
     // air-accelerate cap, wish speed already capped above instead
     // of PM_CmdScale scaling the axes.
-    let accel = if on_ground { config.accel } else { config.air_accel };
+    let accel = if on_ground {
+        config.accel
+    } else {
+        config.air_accel
+    };
     {
         let ps = &mut *pm.ps;
         let current_speed = vec::dot(ps.velocity, wish_dir);
@@ -630,15 +634,8 @@ pub mod game_adapter {
 
     use super::{Trace, Vec3, World};
 
-    pub type TraceFn = unsafe extern "C" fn(
-        *mut Trace,
-        *const f32,
-        *const f32,
-        *const f32,
-        *const f32,
-        i32,
-        i32,
-    );
+    pub type TraceFn =
+        unsafe extern "C" fn(*mut Trace, *const f32, *const f32, *const f32, *const f32, i32, i32);
     pub type PointContentsFn = unsafe extern "C" fn(*const f32, i32) -> i32;
     pub type SnapVectorFn = unsafe extern "C" fn(*mut f32);
 
@@ -713,15 +710,8 @@ pub mod cgame_adapter {
 
     use super::{Trace, Vec3, World, ENTITYNUM_NONE, ENTITYNUM_WORLD};
 
-    pub type BoxTraceFn = unsafe extern "C" fn(
-        *mut Trace,
-        *const f32,
-        *const f32,
-        *const f32,
-        *const f32,
-        i32,
-        i32,
-    );
+    pub type BoxTraceFn =
+        unsafe extern "C" fn(*mut Trace, *const f32, *const f32, *const f32, *const f32, i32, i32);
     pub type TransformedBoxTraceFn = unsafe extern "C" fn(
         *mut Trace,
         *const f32,
@@ -840,8 +830,7 @@ pub mod cgame_adapter {
             // solid entity's transformed contents. Upstream skips
             // non-bmodel entities here; the caller's list is the
             // filter, same as trace.
-            let mut contents =
-                unsafe { (self.traps.point_contents)(point.as_ptr(), 0) };
+            let mut contents = unsafe { (self.traps.point_contents)(point.as_ptr(), 0) };
             for ent in self.entities {
                 if ent.entity_num == pass_entity_num || ent.model == 0 {
                     continue;
