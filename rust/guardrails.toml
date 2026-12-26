@@ -152,6 +152,11 @@ path = "guest/probe"
 deps = ["guest-runtime"]
 unsafe = true
 
+[crate.guest-pushcube-game]
+path = "guest/pushcube-game"
+deps = ["guest-runtime"]
+unsafe = true
+
 [crate.guest-neg]
 path = "guest/neg"
 deps = []

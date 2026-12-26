@@ -16,6 +16,11 @@ one and loads in any engine that implements the trap table.
   handler, f32 math, seeded RNG, state cell, `vmMain` scaffold.
 - `probe/` -- a push-cube-shaped guest exercising the core/alloc
   surface a game module needs; the census and breadth fixture.
+- `pushcube-game/` -- the push-cube game module in Rust (M3 proof):
+  a behavior port of the C example using the generated game trap
+  bindings, packaged beside the C cgame by
+  `examples/push-cube/build-rust.py` and verified in-engine by
+  `examples/push-cube/verify-rust.py`.
 - `neg/` -- negative-test guest: shapes that must translate correctly
   (truncating casts, i64 basics) and shapes that must fail loudly
   (f64, memory.grow), one cargo feature each.
