@@ -7,6 +7,14 @@ Generated outputs:
   generated/{game,cgame,ui}_syscalls.asm        guest equ tables
   generated/{game,cgame,ui}_trap_prototypes.h   C guest prototypes
   generated/{game,cgame,ui}_traps.rs            Rust guest bindings
+  generated/shared_types.rs                     Rust shared struct types
+  generated/shared_types.h                      C shared struct types
+  generated/shared_types_assert.c               layout proof vs C headers
+
+The shared types are registered in the JSON shared_types section and
+harvested mechanically from the C header named per type, which stays
+the one definition; the registry pins the size and key offsets the
+harvest must reproduce.
 
 Also verifies that every trap matches the C enum values in
 g_public.h / cg_public.h / ui_public.h / qcommon.h, the active switch
@@ -20,6 +28,7 @@ Usage:
   python3 harness/checks/qvm-traps/gen_trap_table.py --check  # verify only
 """
 import argparse
+import ast
 import json
 import re
 import sys
@@ -661,7 +670,7 @@ def validate_rust_dispatch(table: dict) -> list[str]:
 def validate_all(table: dict) -> list[str]:
     return (validate_against_engine(table) + validate_schema2(table)
             + validate_asm_parity(table) + validate_c_prototype_parity(table)
-            + validate_rust_dispatch(table))
+            + validate_rust_dispatch(table) + validate_shared_types(table))
 
 
 def _banner(kind: str) -> list[str]:
@@ -752,6 +761,467 @@ def generate_rust_bindings(table: dict, mod_name: str) -> str:
     return "\n".join(lines)
 
 
+# --- Shared types: harvest, layout, generation (M4 lane A) ---
+#
+# The registry in trap_signatures.json (shared_types) names each type,
+# the C header that defines it, its pinned size, and key field offsets.
+# The field list itself is harvested from that header, so the header
+# stays the one definition and there is no second field list to drift.
+# Layout is computed under the 32-bit QVM ABI. Every type in the set
+# is pointer-free with int/float/enum/handle fields, so the layout is
+# also the host layout, which shared_types_assert.c proves against the
+# real headers. A field type outside the leaf table below (a pointer,
+# long, double, a bitfield, an unregistered struct) fails validation
+# loudly instead of generating a layout that might diverge.
+
+# Headers scanned for array-dimension constants, in include order:
+# q_shared.h is included first by every module, so its definition of a
+# name wins over a later header redefining it.
+SHARED_DEFINE_HEADERS = (
+    "engine/code/qcommon/q_shared.h",
+    "engine/code/game/g_public.h",
+    "engine/code/cgame/cg_public.h",
+    "engine/code/renderercommon/tr_types.h",
+)
+
+# Leaf field type -> (Rust type, generated C type, size, alignment).
+# Enum, handle, and qboolean fields are int in the generated C header
+# and i32 in Rust; the original C type name is kept as a field comment.
+SHARED_LEAF_TYPES = {
+    "int": ("i32", "int", 4, 4),
+    "float": ("f32", "float", 4, 4),
+    "char": ("core::ffi::c_char", "char", 1, 1),
+    "byte": ("u8", "unsigned char", 1, 1),
+    "signed char": ("i8", "signed char", 1, 1),
+    "unsigned char": ("u8", "unsigned char", 1, 1),
+    "short": ("i16", "short", 2, 2),
+    "unsigned short": ("u16", "unsigned short", 2, 2),
+    "vec3_t": ("Vec3", "qvm_vec3_t", 12, 4),
+    "qboolean": ("i32", "int", 4, 4),
+    "qhandle_t": ("i32", "int", 4, 4),
+    "cvarHandle_t": ("i32", "int", 4, 4),
+    "trType_t": ("i32", "int", 4, 4),
+    "refEntityType_t": ("i32", "int", 4, 4),
+    "glDriverType_t": ("i32", "int", 4, 4),
+    "glHardwareType_t": ("i32", "int", 4, 4),
+    "textureCompression_t": ("i32", "int", 4, 4),
+}
+
+
+def _strip_c_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//.*", "", text)
+
+
+def _harvest_defines() -> dict[str, str]:
+    defines: dict[str, str] = {}
+    for rel in SHARED_DEFINE_HEADERS:
+        text = (ROOT / rel).read_text()
+        for m in re.finditer(r"(?m)^#define[ \t]+([A-Za-z_]\w*)(\()?([^\n]*)",
+                             text):
+            name, paren, value = m.group(1), m.group(2), m.group(3)
+            if paren:  # function-like macro, not a constant
+                continue
+            value = _strip_c_comments(value).strip()
+            if value and name not in defines:
+                defines[name] = value
+    return defines
+
+
+def _eval_const_expr(expr: str, defines: dict[str, str],
+                     seen: tuple[str, ...] = ()) -> int:
+    """Evaluate an integer constant expression over harvested defines."""
+    def ev(node) -> int:
+        if isinstance(node, ast.Expression):
+            return ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+            return node.value
+        if isinstance(node, ast.Name):
+            if node.id in seen:
+                raise ValueError(f"constant {node.id} is defined circularly")
+            if node.id not in defines:
+                raise ValueError(f"unknown constant {node.id} in {expr!r}")
+            return _eval_const_expr(defines[node.id], defines,
+                                    seen + (node.id,))
+        if isinstance(node, ast.UnaryOp):
+            val = ev(node.operand)
+            if isinstance(node.op, ast.USub):
+                return -val
+            if isinstance(node.op, ast.UAdd):
+                return val
+            if isinstance(node.op, ast.Invert):
+                return ~val
+        if isinstance(node, ast.BinOp):
+            left, right = ev(node.left), ev(node.right)
+            ops = {ast.Add: left + right, ast.Sub: left - right,
+                   ast.Mult: left * right, ast.LShift: left << right,
+                   ast.RShift: left >> right, ast.BitOr: left | right,
+                   ast.BitAnd: left & right, ast.BitXor: left ^ right,
+                   ast.Mod: left % right}
+            if type(node.op) in ops:
+                return ops[type(node.op)]
+            if isinstance(node.op, ast.Div):
+                # C integer division truncates toward zero.
+                return abs(left) // abs(right) * (1 if (left < 0) == (right < 0) else -1)
+        raise ValueError(f"unsupported constant expression {expr!r}")
+    return ev(ast.parse(expr, mode="eval"))
+
+
+def parse_c_struct_fields(text: str, c_name: str,
+                          known_types: set[str]) -> list[tuple[str, str, list[str]]]:
+    """Harvest (field type, field name, array dimension exprs) in order."""
+    end_marker = f"}} {c_name};"
+    if end_marker not in text:
+        raise ValueError(f"{c_name} definition not found")
+    end = text.index(end_marker)
+    start = text.rindex("typedef struct", 0, end)
+    brace = text.index("{", start, end)
+    body = _strip_c_comments(text[brace + 1:end])
+    if "#" in body:
+        raise ValueError(f"{c_name}: preprocessor line inside struct body")
+    fields = []
+    # Longest type name first so "signed char" wins over "char".
+    type_names = sorted(known_types, key=len, reverse=True)
+    for decl in body.split(";"):
+        decl = " ".join(decl.split())
+        if not decl:
+            continue
+        for c_type in type_names:
+            if decl.startswith(c_type + " "):
+                declarators = decl[len(c_type) + 1:]
+                break
+        else:
+            raise ValueError(
+                f"{c_name}: unsupported field declaration {decl!r}; "
+                "pointer, long, double, and unregistered struct fields "
+                "have no word-size-independent layout here")
+        for declarator in declarators.split(","):
+            m = re.fullmatch(r"\s*([A-Za-z_]\w*)((?:\[[^\]]+\])*)\s*",
+                             declarator)
+            if not m:
+                raise ValueError(
+                    f"{c_name}: unsupported declarator {declarator!r} "
+                    "(bitfields and pointer declarators are not generated)")
+            dims = re.findall(r"\[([^\]]+)\]", m.group(2))
+            fields.append((c_type, m.group(1), dims))
+    if not fields:
+        raise ValueError(f"{c_name}: no fields harvested")
+    return fields
+
+
+def rust_field_name(c_name: str) -> str:
+    """C field name to Rust snake_case: ownerNum -> owner_num,
+    eType -> e_type, shaderRGBA -> shader_rgba, type -> type_."""
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", c_name)
+    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name).lower()
+    if name in RUST_KEYWORDS:
+        name += "_"
+    return name
+
+
+def _align_up(value: int, alignment: int) -> int:
+    return (value + alignment - 1) // alignment * alignment
+
+
+def shared_type_layouts(table: dict) -> tuple[dict[str, dict], list[str]]:
+    """Harvest and lay out every registered shared type, in registry
+    order. A nested registered type must appear before its users."""
+    errors: list[str] = []
+    layouts: dict[str, dict] = {}
+    section = table.get("shared_types")
+    if not section or not section.get("types"):
+        return {}, ["missing shared_types section in trap_signatures.json"]
+    registry = section["types"]
+    known_types = set(SHARED_LEAF_TYPES) | {t["c_name"] for t in registry}
+    defines = _harvest_defines()
+    header_cache: dict[str, str] = {}
+    for entry in registry:
+        c_name = entry["c_name"]
+        if c_name in layouts:
+            errors.append(f"shared type {c_name}: duplicate registry entry")
+            continue
+        header = entry["header"]
+        if header not in header_cache:
+            header_cache[header] = (ROOT / header).read_text()
+        try:
+            raw_fields = parse_c_struct_fields(
+                header_cache[header], c_name, known_types)
+        except ValueError as e:
+            errors.append(f"shared type {c_name} ({header}): {e}")
+            continue
+        fields = []
+        offset = 0
+        alignment = 1
+        ok = True
+        for c_type, field_name, dim_exprs in raw_fields:
+            try:
+                dims = [_eval_const_expr(d, defines) for d in dim_exprs]
+            except ValueError as e:
+                errors.append(f"shared type {c_name}.{field_name}: {e}")
+                ok = False
+                break
+            if c_type in SHARED_LEAF_TYPES:
+                rust_base, c_base, base_size, base_align = \
+                    SHARED_LEAF_TYPES[c_type]
+            elif c_type in layouts:
+                nested = layouts[c_type]
+                rust_base = nested["rust_name"]
+                c_base = f"qvm_{c_type}"
+                base_size, base_align = nested["size"], nested["align"]
+            else:
+                errors.append(
+                    f"shared type {c_name}.{field_name}: nested type "
+                    f"{c_type} is registered after its user; "
+                    "registry order is dependency order")
+                ok = False
+                break
+            count = 1
+            for dim in dims:
+                count *= dim
+            offset = _align_up(offset, base_align)
+            rust_type = rust_base
+            for dim in reversed(dims):
+                rust_type = f"[{rust_type}; {dim}]"
+            fields.append({
+                "c_name": field_name,
+                "rust_name": rust_field_name(field_name),
+                "c_type": c_type,
+                "c_base": c_base,
+                "rust_type": rust_type,
+                "dims": dims,
+                "offset": offset,
+                "size": base_size * count,
+            })
+            offset += base_size * count
+            alignment = max(alignment, base_align)
+        if not ok:
+            continue
+        layouts[c_name] = {
+            "c_name": c_name,
+            "rust_name": rust_alias(c_name),
+            "header": header,
+            "size": _align_up(offset, alignment),
+            "align": alignment,
+            "fields": fields,
+            "entry": entry,
+        }
+    return layouts, errors
+
+
+def validate_shared_types(table: dict) -> list[str]:
+    layouts, errors = shared_type_layouts(table)
+    for entry in table.get("shared_types", {}).get("types", []):
+        c_name = entry["c_name"]
+        if entry.get("coverage") != "full":
+            errors.append(
+                f"shared type {c_name}: coverage {entry.get('coverage')!r} "
+                "is not generated; only full field coverage is supported, "
+                "an opaque region needs an explicit ledger design first")
+        layout = layouts.get(c_name)
+        if layout is None:
+            continue
+        if layout["size"] != entry["size"]:
+            errors.append(
+                f"shared type {c_name}: harvested size {layout['size']} "
+                f"!= registry size {entry['size']} ({entry['header']})")
+        by_c_name = {f["c_name"]: f for f in layout["fields"]}
+        if len(by_c_name) != len(layout["fields"]):
+            errors.append(f"shared type {c_name}: duplicate field name")
+        rust_names = [f["rust_name"] for f in layout["fields"]]
+        if len(set(rust_names)) != len(rust_names):
+            errors.append(
+                f"shared type {c_name}: Rust field name collision in "
+                f"{sorted(rust_names)}")
+        for field_name, pinned in entry.get("key_offsets", {}).items():
+            field = by_c_name.get(field_name)
+            if field is None:
+                errors.append(
+                    f"shared type {c_name}: key offset field "
+                    f"{field_name} not in harvested fields")
+            elif field["offset"] != pinned:
+                errors.append(
+                    f"shared type {c_name}.{field_name}: harvested "
+                    f"offset {field['offset']} != registry key offset "
+                    f"{pinned}")
+    return errors
+
+
+def _shared_layouts_or_raise(table: dict) -> dict[str, dict]:
+    errors = validate_shared_types(table)
+    if errors:
+        raise ValueError("; ".join(errors))
+    layouts, _ = shared_type_layouts(table)
+    return layouts
+
+
+def _shared_banner(kind: str) -> list[str]:
+    return [
+        f"Generated {kind}. Do not edit by hand.",
+        "Field definitions: the C header named on each type, harvested",
+        "by harness/checks/qvm-traps/gen_trap_table.py. Registry and",
+        "pinned sizes: trap_signatures.json (shared_types section).",
+        "Regenerate: python3 harness/checks/qvm-traps/gen_trap_table.py",
+    ]
+
+
+def generate_shared_types_rs(table: dict) -> str:
+    layouts = _shared_layouts_or_raise(table)
+    lines = [f"//! {line}" for line in _shared_banner("shared struct types")]
+    lines += [
+        "//!",
+        "//! Field lists are harvested from the C header named on each",
+        "//! type; that header is the one definition and the registry in",
+        "//! trap_signatures.json pins the size and key offsets. Field",
+        "//! names are the snake_case of the C names (the C field `type`",
+        "//! is `type_` here). Enum, handle, and qboolean fields are i32",
+        "//! with the C type kept as a comment; char buffers are c_char.",
+        "//! Every field is plain numeric data, so Default is all zero",
+        "//! bytes. Sizes and every field offset are asserted below and",
+        "//! proven against the real C headers by shared_types_assert.c.",
+        "",
+        "#![allow(dead_code)]",
+        "",
+        "pub type Vec3 = [f32; 3];",
+        "",
+    ]
+    for layout in layouts.values():
+        rust_name = layout["rust_name"]
+        lines.append(
+            f"/// {layout['c_name']} ({layout['header']}), "
+            f"{layout['size']} bytes, full field coverage.")
+        lines.append("#[repr(C)]")
+        lines.append("#[derive(Clone, Copy)]")
+        lines.append(f"pub struct {rust_name} {{")
+        for field in layout["fields"]:
+            comment = ""
+            if field["c_type"] not in ("int", "float", "char", "byte",
+                                       "signed char", "unsigned char",
+                                       "short", "unsigned short"):
+                comment = f" // {field['c_type']}"
+            lines.append(
+                f"    pub {field['rust_name']}: {field['rust_type']},"
+                f"{comment}")
+        lines.append("}")
+        lines.append("")
+        lines.append(f"impl Default for {rust_name} {{")
+        lines.append("    fn default() -> Self {")
+        lines.append("        // SAFETY: every field is plain numeric data")
+        lines.append("        // (integers, floats, arrays, nested shared")
+        lines.append("        // types), so all zero bytes is a valid value.")
+        lines.append("        unsafe { core::mem::zeroed() }")
+        lines.append("    }")
+        lines.append("}")
+        lines.append("")
+        lines.append("const _: () = {")
+        lines.append(
+            f"    assert!(core::mem::size_of::<{rust_name}>() "
+            f"== {layout['size']});")
+        lines.append(
+            f"    assert!(core::mem::align_of::<{rust_name}>() "
+            f"== {layout['align']});")
+        for field in layout["fields"]:
+            lines.append(
+                f"    assert!(core::mem::offset_of!({rust_name}, "
+                f"{field['rust_name']}) == {field['offset']});")
+        lines.append("};")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def generate_shared_types_h(table: dict) -> str:
+    layouts = _shared_layouts_or_raise(table)
+    lines = ["/*"] + [f" * {line}" for line in _shared_banner(
+        "shared struct types (C)")] + [" */"]
+    lines += [
+        "/*",
+        " * Field lists are harvested from the C header named on each",
+        " * type. Names carry a qvm_ prefix so this header can be",
+        " * included beside the real headers, which is how",
+        " * shared_types_assert.c proves the layouts match. Enum,",
+        " * handle, and qboolean fields are int here with the original",
+        " * C type kept as a comment.",
+        " */",
+        "#ifndef VM_SHARED_TYPES_H",
+        "#define VM_SHARED_TYPES_H",
+        "",
+        "#include <stddef.h>",
+        "",
+        "typedef float qvm_vec3_t[3];",
+        "",
+    ]
+    for layout in layouts.values():
+        c_name = layout["c_name"]
+        qvm_name = f"qvm_{c_name}"
+        lines.append(
+            f"/* {c_name} ({layout['header']}), {layout['size']} bytes, "
+            "full field coverage. */")
+        lines.append("typedef struct {")
+        for field in layout["fields"]:
+            dims = "".join(f"[{dim}]" for dim in field["dims"])
+            comment = ""
+            if field["c_base"] != field["c_type"]:
+                comment = f" /* {field['c_type']} */"
+            lines.append(
+                f"\t{field['c_base']} {field['c_name']}{dims};{comment}")
+        lines.append(f"}} {qvm_name};")
+        lines.append(
+            f'_Static_assert(sizeof({qvm_name}) == {layout["size"]}, '
+            f'"{qvm_name} size");')
+        lines.append(
+            f'_Static_assert(_Alignof({qvm_name}) == {layout["align"]}, '
+            f'"{qvm_name} alignment");')
+        for field in layout["fields"]:
+            lines.append(
+                f"_Static_assert(offsetof({qvm_name}, {field['c_name']}) "
+                f'== {field["offset"]}, '
+                f'"{qvm_name}.{field["c_name"]} offset");')
+        lines.append("")
+    lines += ["#endif /* VM_SHARED_TYPES_H */", ""]
+    return "\n".join(lines)
+
+
+def generate_shared_types_assert_c(table: dict) -> str:
+    layouts = _shared_layouts_or_raise(table)
+    lines = ["/*"] + [f" * {line}" for line in _shared_banner(
+        "shared type layout assertions")] + [" */"]
+    lines += [
+        "/*",
+        " * Proves the generated shared types match the real C headers:",
+        " * size, alignment, and every field offset. Compile from the",
+        " * repository root with:",
+        " *   cc -std=c11 -Iengine/code",
+        " *      -Iharness/checks/qvm-traps/generated",
+        " *      harness/checks/qvm-traps/generated/shared_types_assert.c",
+        " *      -o /tmp/shared_types_assert",
+        " */",
+        "#include <stddef.h>",
+        "",
+        '#include "qcommon/q_shared.h"',
+        '#include "game/g_public.h"',
+        '#include "cgame/cg_public.h"',
+        '#include "renderercommon/tr_types.h"',
+        '#include "shared_types.h"',
+        "",
+    ]
+    for layout in layouts.values():
+        c_name = layout["c_name"]
+        qvm_name = f"qvm_{c_name}"
+        lines.append(
+            f"_Static_assert(sizeof({qvm_name}) == sizeof({c_name}), "
+            f'"{c_name} size");')
+        lines.append(
+            f"_Static_assert(_Alignof({qvm_name}) == _Alignof({c_name}), "
+            f'"{c_name} alignment");')
+        for field in layout["fields"]:
+            lines.append(
+                f"_Static_assert(offsetof({qvm_name}, {field['c_name']}) "
+                f"== offsetof({c_name}, {field['c_name']}), "
+                f'"{c_name}.{field["c_name"]} offset");')
+        lines.append("")
+    lines += ["int main(void) { return 0; }", ""]
+    return "\n".join(lines)
+
+
 def generated_outputs(table: dict) -> dict[Path, str]:
     outputs = {OUT_HEADER: generate_header(table)}
     for mod_name in ("game", "cgame", "ui"):
@@ -761,6 +1231,12 @@ def generated_outputs(table: dict) -> dict[Path, str]:
             generate_c_prototypes(table, mod_name)
         outputs[GENERATED_DIR / f"{mod_name}_traps.rs"] = \
             generate_rust_bindings(table, mod_name)
+    outputs[GENERATED_DIR / "shared_types.rs"] = \
+        generate_shared_types_rs(table)
+    outputs[GENERATED_DIR / "shared_types.h"] = \
+        generate_shared_types_h(table)
+    outputs[GENERATED_DIR / "shared_types_assert.c"] = \
+        generate_shared_types_assert_c(table)
     return outputs
 
 

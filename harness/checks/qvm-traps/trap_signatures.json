@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "description": "Canonical QVM trap signature table for game, cgame, and ui. Single source of truth for trap numbers, guest symbols, C prototype types, argument kinds (i32, f32, string, in_buf, out_buf), guest memory write prediction, and explicit exceptions. Schema 2 adds symbol/c_ret/c_params per trap plus known_divergences; gen_trap_table.py generates the host trap table header, guest asm equ tables, C trap prototypes, and Rust guest bindings from it.",
+  "description": "Canonical QVM trap signature table for game, cgame, and ui. Single source of truth for trap numbers, guest symbols, C prototype types, argument kinds (i32, f32, string, in_buf, out_buf), guest memory write prediction, and explicit exceptions. Schema 2 adds symbol/c_ret/c_params per trap plus known_divergences; the shared_types section registers the shared struct types harvested from the C headers. gen_trap_table.py generates the host trap table header, guest asm equ tables, C trap prototypes, Rust guest bindings, and the generated shared types (Rust, C header, C layout assertions) from it.",
   "arg_kinds": [
     "i32",
     "f32",
@@ -9795,6 +9795,180 @@
         }
       ]
     }
+  },
+  "shared_types": {
+    "description": "Shared struct types crossing the trap boundary (M4 lane A). The C header named per type is the one definition: gen_trap_table.py harvests the field list mechanically from that header, computes the layout under the 32-bit QVM ABI (int/float/enum/handle 4 bytes, no pointer, long, or double fields), and generates generated/shared_types.rs, generated/shared_types.h, and generated/shared_types_assert.c. size and key_offsets here are the pinned contract the harvest must reproduce; a header edit that changes layout fails validation until this registry is updated deliberately. coverage full means every field is generated; there are no opaque or reserved regions in this set. trajectory_t and cplane_t are nested dependencies of the core set, generated first.",
+    "types": [
+      {
+        "c_name": "trajectory_t",
+        "header": "engine/code/qcommon/q_shared.h",
+        "size": 36,
+        "coverage": "full",
+        "key_offsets": {
+          "trBase": 12,
+          "trDelta": 24
+        },
+        "dependency": true
+      },
+      {
+        "c_name": "cplane_t",
+        "header": "engine/code/qcommon/q_shared.h",
+        "size": 20,
+        "coverage": "full",
+        "key_offsets": {
+          "dist": 12,
+          "type": 16,
+          "pad": 18
+        },
+        "dependency": true
+      },
+      {
+        "c_name": "entityState_t",
+        "header": "engine/code/qcommon/q_shared.h",
+        "size": 208,
+        "coverage": "full",
+        "key_offsets": {
+          "pos": 12,
+          "origin": 92,
+          "solid": 176,
+          "generic1": 204
+        }
+      },
+      {
+        "c_name": "playerState_t",
+        "header": "engine/code/qcommon/q_shared.h",
+        "size": 468,
+        "coverage": "full",
+        "key_offsets": {
+          "origin": 20,
+          "viewangles": 152,
+          "stats": 184,
+          "entityEventSequence": 464
+        }
+      },
+      {
+        "c_name": "usercmd_t",
+        "header": "engine/code/qcommon/q_shared.h",
+        "size": 24,
+        "coverage": "full",
+        "key_offsets": {
+          "angles": 4,
+          "buttons": 16,
+          "weapon": 20,
+          "upmove": 23
+        }
+      },
+      {
+        "c_name": "trace_t",
+        "header": "engine/code/qcommon/q_shared.h",
+        "size": 56,
+        "coverage": "full",
+        "key_offsets": {
+          "fraction": 8,
+          "plane": 24,
+          "entityNum": 52
+        }
+      },
+      {
+        "c_name": "vmCvar_t",
+        "header": "engine/code/qcommon/q_shared.h",
+        "size": 272,
+        "coverage": "full",
+        "key_offsets": {
+          "value": 8,
+          "string": 16
+        }
+      },
+      {
+        "c_name": "gameState_t",
+        "header": "engine/code/qcommon/q_shared.h",
+        "size": 20100,
+        "coverage": "full",
+        "key_offsets": {
+          "stringData": 4096,
+          "dataCount": 20096
+        }
+      },
+      {
+        "c_name": "pc_token_t",
+        "header": "engine/code/qcommon/q_shared.h",
+        "size": 1040,
+        "coverage": "full",
+        "key_offsets": {
+          "floatvalue": 12,
+          "string": 16
+        }
+      },
+      {
+        "c_name": "entityShared_t",
+        "header": "engine/code/game/g_public.h",
+        "size": 308,
+        "coverage": "full",
+        "key_offsets": {
+          "linked": 208,
+          "mins": 228,
+          "currentOrigin": 280,
+          "ownerNum": 304
+        }
+      },
+      {
+        "c_name": "sharedEntity_t",
+        "header": "engine/code/game/g_public.h",
+        "size": 516,
+        "coverage": "full",
+        "key_offsets": {
+          "s": 0,
+          "r": 208
+        }
+      },
+      {
+        "c_name": "snapshot_t",
+        "header": "engine/code/cgame/cg_public.h",
+        "size": 53772,
+        "coverage": "full",
+        "key_offsets": {
+          "areamask": 12,
+          "ps": 44,
+          "entities": 516,
+          "serverCommandSequence": 53768
+        }
+      },
+      {
+        "c_name": "glconfig_t",
+        "header": "engine/code/renderercommon/tr_types.h",
+        "size": 11332,
+        "coverage": "full",
+        "key_offsets": {
+          "extensions_string": 3072,
+          "maxTextureSize": 11264,
+          "smpActive": 11328
+        }
+      },
+      {
+        "c_name": "refEntity_t",
+        "header": "engine/code/renderercommon/tr_types.h",
+        "size": 140,
+        "coverage": "full",
+        "key_offsets": {
+          "axis": 28,
+          "origin": 68,
+          "shaderRGBA": 116,
+          "rotation": 136
+        }
+      },
+      {
+        "c_name": "refdef_t",
+        "header": "engine/code/renderercommon/tr_types.h",
+        "size": 368,
+        "coverage": "full",
+        "key_offsets": {
+          "vieworg": 24,
+          "viewaxis": 36,
+          "areamask": 80,
+          "text": 112
+        }
+      }
+    ]
   },
   "known_divergences": [
     {
