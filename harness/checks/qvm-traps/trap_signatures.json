@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "description": "Canonical QVM trap signature table for game, cgame, and ui. Single source of truth for trap numbers, argument kinds (i32, f32, string, in_buf, out_buf), guest memory write prediction, and explicit exceptions.",
+  "schema_version": 2,
+  "description": "Canonical QVM trap signature table for game, cgame, and ui. Single source of truth for trap numbers, guest symbols, C prototype types, argument kinds (i32, f32, string, in_buf, out_buf), guest memory write prediction, and explicit exceptions. Schema 2 adds symbol/c_ret/c_params per trap plus known_divergences; gen_trap_table.py generates the host trap table header, guest asm equ tables, C trap prototypes, and Rust guest bindings from it.",
   "arg_kinds": [
     "i32",
     "f32",
@@ -102,6 +102,11 @@
               "name": "string",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_Print",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -117,13 +122,21 @@
           "exception": {
             "kind": "non_returning_longjmp",
             "detail": "Raises Com_Error(ERR_DROP) via longjmp; does not return normally."
-          }
+          },
+          "symbol": "trap_Error",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
+          ]
         },
         {
           "id": 2,
           "name": "G_MILLISECONDS",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_Milliseconds",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 3,
@@ -151,6 +164,14 @@
               "name": "flags",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Cvar_Register",
+          "c_ret": "void",
+          "c_params": [
+            "vmCvar_t *",
+            "const char *",
+            "const char *",
+            "int"
           ]
         },
         {
@@ -166,6 +187,11 @@
               },
               "inout": true
             }
+          ],
+          "symbol": "trap_Cvar_Update",
+          "c_ret": "void",
+          "c_params": [
+            "vmCvar_t *"
           ]
         },
         {
@@ -182,6 +208,12 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_Cvar_Set",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "const char *"
           ]
         },
         {
@@ -193,6 +225,11 @@
               "name": "var_name",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_Cvar_VariableIntegerValue",
+          "c_ret": "int",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -215,13 +252,23 @@
               "name": "bufsize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Cvar_VariableStringBuffer",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "char *",
+            "int"
           ]
         },
         {
           "id": 8,
           "name": "G_ARGC",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_Argc",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 9,
@@ -243,6 +290,13 @@
               "name": "bufferLength",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Argv",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -266,6 +320,13 @@
               "name": "mode",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_FOpenFile",
+          "c_ret": "int",
+          "c_params": [
+            "const char *",
+            "fileHandle_t *",
+            "fsMode_t"
           ]
         },
         {
@@ -288,6 +349,13 @@
               "name": "f",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_Read",
+          "c_ret": "void",
+          "c_params": [
+            "void *",
+            "int",
+            "fileHandle_t"
           ]
         },
         {
@@ -310,6 +378,13 @@
               "name": "f",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_Write",
+          "c_ret": "void",
+          "c_params": [
+            "const void *",
+            "int",
+            "fileHandle_t"
           ]
         },
         {
@@ -321,6 +396,11 @@
               "name": "f",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_FCloseFile",
+          "c_ret": "void",
+          "c_params": [
+            "fileHandle_t"
           ]
         },
         {
@@ -340,7 +420,13 @@
           "exception": {
             "kind": "reentrant_console",
             "detail": "EXEC_NOW executes commands synchronously and can re-enter VM_Call (e.g. GAME_CONSOLE_COMMAND)."
-          }
+          },
+          "symbol": "trap_SendConsoleCommand",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const char *"
+          ]
         },
         {
           "id": 15,
@@ -371,7 +457,16 @@
           "exception": {
             "kind": "shared_memory_registration",
             "detail": "Registers persistent guest-memory arrays (gentities and gameClients) that the C server reads and writes directly between VM_Call invocations. Writes nothing during the trap itself."
-          }
+          },
+          "symbol": "trap_LocateGameData",
+          "c_ret": "void",
+          "c_params": [
+            "gentity_t *",
+            "int",
+            "int",
+            "playerState_t *",
+            "int"
+          ]
         },
         {
           "id": 16,
@@ -387,6 +482,12 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_DropClient",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const char *"
           ]
         },
         {
@@ -402,6 +503,12 @@
               "name": "text",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_SendServerCommand",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const char *"
           ]
         },
         {
@@ -418,6 +525,12 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_SetConfigstring",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const char *"
           ]
         },
         {
@@ -440,6 +553,13 @@
               "name": "bufferSize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_GetConfigstring",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -462,6 +582,13 @@
               "name": "bufferSize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_GetUserinfo",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -478,6 +605,12 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_SetUserinfo",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const char *"
           ]
         },
         {
@@ -496,6 +629,12 @@
               "name": "bufferSize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_GetServerinfo",
+          "c_ret": "void",
+          "c_params": [
+            "char *",
+            "int"
           ]
         },
         {
@@ -519,7 +658,13 @@
           "exception": {
             "kind": "entity_linking",
             "detail": "Mutates sharedEntity_t (s.modelindex, r.mins, r.maxs, r.bmodel, r.contents) and internally calls SV_LinkEntity, mutating s.solid, r.absmin, r.absmax, r.linked, r.linkcount."
-          }
+          },
+          "symbol": "trap_SetBrushModel",
+          "c_ret": "void",
+          "c_params": [
+            "gentity_t *",
+            "const char *"
+          ]
         },
         {
           "id": 24,
@@ -571,6 +716,17 @@
               "name": "contentmask",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Trace",
+          "c_ret": "void",
+          "c_params": [
+            "trace_t *",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "int",
+            "int"
           ]
         },
         {
@@ -589,6 +745,12 @@
               "name": "passEntityNum",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_PointContents",
+          "c_ret": "int",
+          "c_params": [
+            "const vec3_t",
+            "int"
           ]
         },
         {
@@ -610,6 +772,12 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_InPVS",
+          "c_ret": "qboolean",
+          "c_params": [
+            "const vec3_t",
+            "const vec3_t"
           ]
         },
         {
@@ -631,6 +799,12 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_InPVSIgnorePortals",
+          "c_ret": "qboolean",
+          "c_params": [
+            "const vec3_t",
+            "const vec3_t"
           ]
         },
         {
@@ -653,7 +827,13 @@
           "exception": {
             "kind": "entity_portal",
             "detail": "Reads sharedEntity_t.s.number to locate server svEntity_t and toggles BSP area portal connectivity."
-          }
+          },
+          "symbol": "trap_AdjustAreaPortalState",
+          "c_ret": "void",
+          "c_params": [
+            "gentity_t *",
+            "qboolean"
+          ]
         },
         {
           "id": 29,
@@ -668,6 +848,12 @@
               "name": "area2",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AreasConnected",
+          "c_ret": "qboolean",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -687,7 +873,12 @@
           "exception": {
             "kind": "entity_linking",
             "detail": "Mutates server-managed sharedEntity_t fields (s.solid, r.absmin, r.absmax, r.linked, r.linkcount) in guest memory and links into server world sectors."
-          }
+          },
+          "symbol": "trap_LinkEntity",
+          "c_ret": "void",
+          "c_params": [
+            "gentity_t *"
+          ]
         },
         {
           "id": 31,
@@ -706,7 +897,12 @@
           "exception": {
             "kind": "entity_linking",
             "detail": "Clears sharedEntity_t.r.linked in guest memory and removes from server world sectors."
-          }
+          },
+          "symbol": "trap_UnlinkEntity",
+          "c_ret": "void",
+          "c_params": [
+            "gentity_t *"
+          ]
         },
         {
           "id": 32,
@@ -741,6 +937,14 @@
               "name": "maxcount",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EntitiesInBox",
+          "c_ret": "int",
+          "c_params": [
+            "const vec3_t",
+            "const vec3_t",
+            "int *",
+            "int"
           ]
         },
         {
@@ -769,6 +973,13 @@
                 "const": "sizeof(sharedEntity_t)"
               }
             }
+          ],
+          "symbol": "trap_EntityContact",
+          "c_ret": "qboolean",
+          "c_params": [
+            "const vec3_t",
+            "const vec3_t",
+            "const gentity_t *"
           ]
         },
         {
@@ -779,7 +990,10 @@
           "exception": {
             "kind": "bot_client_alloc_entity_write",
             "detail": "Writes gentities[ret].s.number = ret directly into guest memory via the G_LOCATE_GAME_DATA base pointer despite taking no pointer arguments."
-          }
+          },
+          "symbol": "trap_BotAllocateClient",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 35,
@@ -794,7 +1008,12 @@
           "exception": {
             "kind": "bot_client_free_entity_write",
             "detail": "Clears SVF_BOT in gentities[clientNum].r.svFlags directly in guest memory via the G_LOCATE_GAME_DATA base pointer despite taking no pointer arguments."
-          }
+          },
+          "symbol": "trap_BotFreeClient",
+          "c_ret": "void",
+          "c_params": [
+            "int"
+          ]
         },
         {
           "id": 36,
@@ -812,6 +1031,12 @@
                 "const": "sizeof(usercmd_t)"
               }
             }
+          ],
+          "symbol": "trap_GetUsercmd",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "usercmd_t *"
           ]
         },
         {
@@ -830,6 +1055,12 @@
               "name": "bufferSize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_GetEntityToken",
+          "c_ret": "qboolean",
+          "c_params": [
+            "char *",
+            "int"
           ]
         },
         {
@@ -856,6 +1087,14 @@
               "name": "bufsize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_GetFileList",
+          "c_ret": "int",
+          "c_params": [
+            "const char *",
+            "const char *",
+            "char *",
+            "int"
           ]
         },
         {
@@ -881,6 +1120,13 @@
                 ]
               }
             }
+          ],
+          "symbol": "trap_DebugPolygonCreate",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "int",
+            "vec3_t *"
           ]
         },
         {
@@ -892,6 +1138,11 @@
               "name": "id",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_DebugPolygonDelete",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -907,6 +1158,11 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "trap_RealTime",
+          "c_ret": "int",
+          "c_params": [
+            "qtime_t *"
           ]
         },
         {
@@ -922,6 +1178,11 @@
               },
               "inout": true
             }
+          ],
+          "symbol": "trap_SnapVector",
+          "c_ret": "void",
+          "c_params": [
+            "float *"
           ]
         },
         {
@@ -974,6 +1235,17 @@
               "name": "contentmask",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_TraceCapsule",
+          "c_ret": "void",
+          "c_params": [
+            "trace_t *",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "int",
+            "int"
           ]
         },
         {
@@ -1002,6 +1274,13 @@
                 "const": "sizeof(sharedEntity_t)"
               }
             }
+          ],
+          "symbol": "trap_EntityContactCapsule",
+          "c_ret": "qboolean",
+          "c_params": [
+            "const vec3_t",
+            "const vec3_t",
+            "const gentity_t *"
           ]
         },
         {
@@ -1021,6 +1300,13 @@
               "name": "origin",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_Seek",
+          "c_ret": "int",
+          "c_params": [
+            "fileHandle_t",
+            "long",
+            "int"
           ]
         },
         {
@@ -1043,6 +1329,13 @@
               "name": "count",
               "kind": "i32"
             }
+          ],
+          "symbol": "memset",
+          "c_ret": "void *",
+          "c_params": [
+            "void *",
+            "int",
+            "int"
           ]
         },
         {
@@ -1068,6 +1361,13 @@
               "name": "count",
               "kind": "i32"
             }
+          ],
+          "symbol": "memcpy",
+          "c_ret": "void *",
+          "c_params": [
+            "void *",
+            "const void *",
+            "int"
           ]
         },
         {
@@ -1090,6 +1390,13 @@
               "name": "count",
               "kind": "i32"
             }
+          ],
+          "symbol": "strncpy",
+          "c_ret": "char *",
+          "c_params": [
+            "char *",
+            "const char *",
+            "int"
           ]
         },
         {
@@ -1101,6 +1408,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "sin",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -1112,6 +1424,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "cos",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -1127,6 +1444,12 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "atan2",
+          "c_ret": "float",
+          "c_params": [
+            "float",
+            "float"
           ]
         },
         {
@@ -1138,6 +1461,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "sqrt",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -1166,6 +1494,13 @@
                 "const": "9 * sizeof(float)"
               }
             }
+          ],
+          "symbol": "MatrixMultiply",
+          "c_ret": "void",
+          "c_params": [
+            "float [3][3]",
+            "float [3][3]",
+            "float [3][3]"
           ]
         },
         {
@@ -1204,6 +1539,14 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "AngleVectors",
+          "c_ret": "void",
+          "c_params": [
+            "const vec3_t",
+            "vec3_t",
+            "vec3_t",
+            "vec3_t"
           ]
         },
         {
@@ -1225,6 +1568,12 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "PerpendicularVector",
+          "c_ret": "void",
+          "c_params": [
+            "vec3_t",
+            "const vec3_t"
           ]
         },
         {
@@ -1236,6 +1585,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "floor",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -1247,19 +1601,30 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "ceil",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
           "id": 200,
           "name": "BOTLIB_SETUP",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_BotLibSetup",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 201,
           "name": "BOTLIB_SHUTDOWN",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_BotLibShutdown",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 202,
@@ -1274,6 +1639,12 @@
               "name": "value",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_BotLibVarSet",
+          "c_ret": "int",
+          "c_params": [
+            "char *",
+            "char *"
           ]
         },
         {
@@ -1296,6 +1667,13 @@
               "name": "size",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotLibVarGet",
+          "c_ret": "int",
+          "c_params": [
+            "char *",
+            "char *",
+            "int"
           ]
         },
         {
@@ -1307,6 +1685,11 @@
               "name": "string",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_BotLibDefine",
+          "c_ret": "int",
+          "c_params": [
+            "char *"
           ]
         },
         {
@@ -1318,6 +1701,11 @@
               "name": "time",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_BotLibStartFrame",
+          "c_ret": "int",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -1329,6 +1717,11 @@
               "name": "mapname",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_BotLibLoadMap",
+          "c_ret": "int",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -1348,6 +1741,12 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "trap_BotLibUpdateEntity",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "void *"
           ]
         },
         {
@@ -1380,6 +1779,14 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "trap_BotLibTest",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "vec3_t",
+            "vec3_t"
           ]
         },
         {
@@ -1395,6 +1802,12 @@
               "name": "sequence",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotGetSnapshotEntity",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -1417,6 +1830,13 @@
               "name": "size",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotGetServerCommand",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -1439,7 +1859,13 @@
           "exception": {
             "kind": "reentrant_vm_call",
             "detail": "Calls SV_ClientThink which synchronously re-enters VM_Call(gvm, GAME_CLIENT_THINK, clientNum) on the same VM."
-          }
+          },
+          "symbol": "trap_BotUserCommand",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "usercmd_t *"
+          ]
         },
         {
           "id": 300,
@@ -1454,6 +1880,12 @@
               "name": "enable",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AAS_EnableRoutingArea",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -1489,6 +1921,14 @@
               "name": "maxareas",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AAS_BBoxAreas",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t",
+            "vec3_t",
+            "int *",
+            "int"
           ]
         },
         {
@@ -1507,6 +1947,12 @@
                 "const": "sizeof(aas_areainfo_t)"
               }
             }
+          ],
+          "symbol": "trap_AAS_AreaInfo",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "void *"
           ]
         },
         {
@@ -1525,13 +1971,22 @@
                 "const": "sizeof(aas_entityinfo_t)"
               }
             }
+          ],
+          "symbol": "trap_AAS_EntityInfo",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "void *"
           ]
         },
         {
           "id": 304,
           "name": "BOTLIB_AAS_INITIALIZED",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_AAS_Initialized",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 305,
@@ -1558,13 +2013,23 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "trap_AAS_PresenceTypeBoundingBox",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "vec3_t",
+            "vec3_t"
           ]
         },
         {
           "id": 306,
           "name": "BOTLIB_AAS_TIME",
           "ret": "f32",
-          "args": []
+          "args": [],
+          "symbol": "trap_AAS_Time",
+          "c_ret": "float",
+          "c_params": []
         },
         {
           "id": 307,
@@ -1578,6 +2043,11 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_AAS_PointAreaNum",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t"
           ]
         },
         {
@@ -1625,6 +2095,15 @@
               "name": "maxareas",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AAS_TraceAreas",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t",
+            "vec3_t",
+            "int *",
+            "vec3_t *",
+            "int"
           ]
         },
         {
@@ -1639,6 +2118,11 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_AAS_PointContents",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t"
           ]
         },
         {
@@ -1650,6 +2134,11 @@
               "name": "ent",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AAS_NextBSPEntity",
+          "c_ret": "int",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -1676,6 +2165,14 @@
               "name": "size",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AAS_ValueForBSPEpairKey",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "char *",
+            "int"
           ]
         },
         {
@@ -1698,6 +2195,13 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_AAS_VectorForBSPEpairKey",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "vec3_t"
           ]
         },
         {
@@ -1720,6 +2224,13 @@
                 "const": "sizeof(float)"
               }
             }
+          ],
+          "symbol": "trap_AAS_FloatForBSPEpairKey",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "float *"
           ]
         },
         {
@@ -1742,6 +2253,13 @@
                 "const": "sizeof(int)"
               }
             }
+          ],
+          "symbol": "trap_AAS_IntForBSPEpairKey",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "int *"
           ]
         },
         {
@@ -1753,6 +2271,11 @@
               "name": "areanum",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AAS_AreaReachability",
+          "c_ret": "int",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -1779,6 +2302,14 @@
               "name": "travelflags",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AAS_AreaTravelTimeToGoalArea",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "vec3_t",
+            "int",
+            "int"
           ]
         },
         {
@@ -1793,6 +2324,11 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_AAS_Swimming",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t"
           ]
         },
         {
@@ -1864,6 +2400,23 @@
               "name": "visualize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AAS_PredictClientMovement",
+          "c_ret": "int",
+          "c_params": [
+            "void *",
+            "int",
+            "vec3_t",
+            "int",
+            "int",
+            "vec3_t",
+            "vec3_t",
+            "int",
+            "int",
+            "float",
+            "int",
+            "int",
+            "int"
           ]
         },
         {
@@ -1879,6 +2432,12 @@
               "name": "str",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_EA_Say",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *"
           ]
         },
         {
@@ -1894,6 +2453,12 @@
               "name": "str",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_EA_SayTeam",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *"
           ]
         },
         {
@@ -1909,6 +2474,12 @@
               "name": "command",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_EA_Command",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *"
           ]
         },
         {
@@ -1924,6 +2495,12 @@
               "name": "action",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_Action",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -1935,6 +2512,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_Gesture",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -1946,6 +2528,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_Talk",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -1957,6 +2544,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_Attack",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -1968,6 +2560,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_Use",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -1979,6 +2576,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_Respawn",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -1990,6 +2592,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_Crouch",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2001,6 +2608,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_MoveUp",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2012,6 +2624,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_MoveDown",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2023,6 +2640,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_MoveForward",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2034,6 +2656,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_MoveBack",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2045,6 +2672,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_MoveLeft",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2056,6 +2688,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_MoveRight",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2071,6 +2708,12 @@
               "name": "weapon",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_SelectWeapon",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -2082,6 +2725,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_Jump",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2093,6 +2741,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_DelayedJump",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2115,6 +2768,13 @@
               "name": "speed",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_EA_Move",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "vec3_t",
+            "float"
           ]
         },
         {
@@ -2133,6 +2793,12 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_EA_View",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "vec3_t"
           ]
         },
         {
@@ -2148,6 +2814,12 @@
               "name": "thinktime",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_EA_EndRegular",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "float"
           ]
         },
         {
@@ -2170,6 +2842,13 @@
                 "const": "sizeof(bot_input_t)"
               }
             }
+          ],
+          "symbol": "trap_EA_GetInput",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "float",
+            "void *"
           ]
         },
         {
@@ -2181,6 +2860,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_EA_ResetInput",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2196,6 +2880,12 @@
               "name": "skill",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_BotLoadCharacter",
+          "c_ret": "int",
+          "c_params": [
+            "char *",
+            "float"
           ]
         },
         {
@@ -2207,6 +2897,11 @@
               "name": "character",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotFreeCharacter",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2222,6 +2917,12 @@
               "name": "index",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Characteristic_Float",
+          "c_ret": "float",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -2245,6 +2946,14 @@
               "name": "max",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_Characteristic_BFloat",
+          "c_ret": "float",
+          "c_params": [
+            "int",
+            "int",
+            "float",
+            "float"
           ]
         },
         {
@@ -2260,6 +2969,12 @@
               "name": "index",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Characteristic_Integer",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -2283,6 +2998,14 @@
               "name": "max",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Characteristic_BInteger",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "int",
+            "int",
+            "int"
           ]
         },
         {
@@ -2309,13 +3032,24 @@
               "name": "size",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Characteristic_String",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
           "id": 507,
           "name": "BOTLIB_AI_ALLOC_CHAT_STATE",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_BotAllocChatState",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 508,
@@ -2326,6 +3060,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotFreeChatState",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2345,6 +3084,13 @@
               "name": "message",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_BotQueueConsoleMessage",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "char *"
           ]
         },
         {
@@ -2360,6 +3106,12 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotRemoveConsoleMessage",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -2378,6 +3130,12 @@
                 "const": "sizeof(bot_consolemessage_t)"
               }
             }
+          ],
+          "symbol": "trap_BotNextConsoleMessage",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "void *"
           ]
         },
         {
@@ -2389,6 +3147,11 @@
               "name": "chatstate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotNumConsoleMessages",
+          "c_ret": "int",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2448,6 +3211,21 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_BotInitialChat",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int",
+            "char *",
+            "char *",
+            "char *",
+            "char *",
+            "char *",
+            "char *",
+            "char *",
+            "char *"
           ]
         },
         {
@@ -2511,6 +3289,22 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_BotReplyChat",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "int",
+            "int",
+            "char *",
+            "char *",
+            "char *",
+            "char *",
+            "char *",
+            "char *",
+            "char *",
+            "char *"
           ]
         },
         {
@@ -2522,6 +3316,11 @@
               "name": "chatstate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotChatLength",
+          "c_ret": "int",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2541,6 +3340,13 @@
               "name": "sendto",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotEnterChat",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "int"
           ]
         },
         {
@@ -2560,6 +3366,13 @@
               "name": "casesensitive",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_StringContains",
+          "c_ret": "int",
+          "c_params": [
+            "char *",
+            "char *",
+            "int"
           ]
         },
         {
@@ -2582,6 +3395,13 @@
               "name": "context",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotFindMatch",
+          "c_ret": "int",
+          "c_params": [
+            "char *",
+            "void *",
+            "unsigned long int"
           ]
         },
         {
@@ -2611,6 +3431,14 @@
               "name": "size",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotMatchVariable",
+          "c_ret": "void",
+          "c_params": [
+            "void *",
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -2630,7 +3458,12 @@
           "exception": {
             "kind": "inplace_cstr_mutation",
             "detail": "Mutates NUL-terminated string in place without a length parameter (shrinks/compacts whitespace)."
-          }
+          },
+          "symbol": "trap_UnifyWhiteSpaces",
+          "c_ret": "void",
+          "c_params": [
+            "char *"
+          ]
         },
         {
           "id": 521,
@@ -2653,7 +3486,13 @@
           "exception": {
             "kind": "inplace_cstr_mutation",
             "detail": "Mutates NUL-terminated string in place without a length parameter (bounded by MAX_MESSAGE_SIZE)."
-          }
+          },
+          "symbol": "trap_BotReplaceSynonyms",
+          "c_ret": "void",
+          "c_params": [
+            "char *",
+            "unsigned long int"
+          ]
         },
         {
           "id": 522,
@@ -2672,6 +3511,13 @@
               "name": "chatname",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_BotLoadChatFile",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "char *"
           ]
         },
         {
@@ -2687,6 +3533,12 @@
               "name": "gender",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotSetChatGender",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -2706,6 +3558,13 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotSetChatName",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -2717,6 +3576,11 @@
               "name": "goalstate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotResetGoalState",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2728,6 +3592,11 @@
               "name": "goalstate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotResetAvoidGoals",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2746,6 +3615,12 @@
                 "const": "sizeof(bot_goal_t)"
               }
             }
+          ],
+          "symbol": "trap_BotPushGoal",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "void *"
           ]
         },
         {
@@ -2757,6 +3632,11 @@
               "name": "goalstate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotPopGoal",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2768,6 +3648,11 @@
               "name": "goalstate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotEmptyGoalStack",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2779,6 +3664,11 @@
               "name": "goalstate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotDumpAvoidGoals",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2790,6 +3680,11 @@
               "name": "goalstate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotDumpGoalStack",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -2812,6 +3707,13 @@
               "name": "size",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotGoalName",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -2830,6 +3732,12 @@
                 "const": "sizeof(bot_goal_t)"
               }
             }
+          ],
+          "symbol": "trap_BotGetTopGoal",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "void *"
           ]
         },
         {
@@ -2848,6 +3756,12 @@
                 "const": "sizeof(bot_goal_t)"
               }
             }
+          ],
+          "symbol": "trap_BotGetSecondGoal",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "void *"
           ]
         },
         {
@@ -2877,6 +3791,14 @@
               "name": "travelflags",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotChooseLTGItem",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "vec3_t",
+            "int *",
+            "int"
           ]
         },
         {
@@ -2918,6 +3840,16 @@
               "name": "maxtime",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_BotChooseNBGItem",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "vec3_t",
+            "int *",
+            "int",
+            "void *",
+            "float"
           ]
         },
         {
@@ -2939,6 +3871,12 @@
                 "const": "sizeof(bot_goal_t)"
               }
             }
+          ],
+          "symbol": "trap_BotTouchingGoal",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t",
+            "void *"
           ]
         },
         {
@@ -2971,6 +3909,14 @@
                 "const": "sizeof(bot_goal_t)"
               }
             }
+          ],
+          "symbol": "trap_BotItemGoalInVisButNotVisible",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "vec3_t",
+            "vec3_t",
+            "void *"
           ]
         },
         {
@@ -2993,6 +3939,13 @@
                 "const": "sizeof(bot_goal_t)"
               }
             }
+          ],
+          "symbol": "trap_BotGetLevelItemGoal",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "void *"
           ]
         },
         {
@@ -3008,19 +3961,31 @@
               "name": "number",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotAvoidGoalTime",
+          "c_ret": "float",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
           "id": 541,
           "name": "BOTLIB_AI_INIT_LEVEL_ITEMS",
           "ret": "void",
-          "args": []
+          "args": [],
+          "symbol": "trap_BotInitLevelItems",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 542,
           "name": "BOTLIB_AI_UPDATE_ENTITY_ITEMS",
           "ret": "void",
-          "args": []
+          "args": [],
+          "symbol": "trap_BotUpdateEntityItems",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 543,
@@ -3035,6 +4000,12 @@
               "name": "filename",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_BotLoadItemWeights",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *"
           ]
         },
         {
@@ -3046,6 +4017,11 @@
               "name": "goalstate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotFreeItemWeights",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -3061,6 +4037,12 @@
               "name": "filename",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_BotSaveGoalFuzzyLogic",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *"
           ]
         },
         {
@@ -3072,6 +4054,11 @@
               "name": "client",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotAllocGoalState",
+          "c_ret": "int",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -3083,6 +4070,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotFreeGoalState",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -3094,6 +4086,11 @@
               "name": "movestate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotResetMoveState",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -3123,6 +4120,14 @@
               "name": "travelflags",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotMoveToGoal",
+          "c_ret": "void",
+          "c_params": [
+            "void *",
+            "int",
+            "void *",
+            "int"
           ]
         },
         {
@@ -3149,6 +4154,14 @@
               "name": "type",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotMoveInDirection",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "vec3_t",
+            "float",
+            "int"
           ]
         },
         {
@@ -3160,6 +4173,11 @@
               "name": "movestate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotResetAvoidReach",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -3171,6 +4189,11 @@
               "name": "movestate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotResetLastAvoidReach",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -3189,6 +4212,12 @@
               "name": "testground",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotReachabilityArea",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t",
+            "int"
           ]
         },
         {
@@ -3222,13 +4251,25 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_BotMovementViewTarget",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "void *",
+            "int",
+            "float",
+            "vec3_t"
           ]
         },
         {
           "id": 555,
           "name": "BOTLIB_AI_ALLOC_MOVE_STATE",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_BotAllocMoveState",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 556,
@@ -3239,6 +4280,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotFreeMoveState",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -3257,6 +4303,12 @@
                 "const": "sizeof(bot_initmove_t)"
               }
             }
+          ],
+          "symbol": "trap_BotInitMoveState",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "void *"
           ]
         },
         {
@@ -3275,6 +4327,12 @@
                 "const": "MAX_ITEMS * sizeof(int)"
               }
             }
+          ],
+          "symbol": "trap_BotChooseBestFightWeapon",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "int *"
           ]
         },
         {
@@ -3297,6 +4355,13 @@
                 "const": "sizeof(weaponinfo_t)"
               }
             }
+          ],
+          "symbol": "trap_BotGetWeaponInfo",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "void *"
           ]
         },
         {
@@ -3312,13 +4377,22 @@
               "name": "filename",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_BotLoadWeaponWeights",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *"
           ]
         },
         {
           "id": 561,
           "name": "BOTLIB_AI_ALLOC_WEAPON_STATE",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_BotAllocWeaponState",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 562,
@@ -3329,6 +4403,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotFreeWeaponState",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -3340,6 +4419,11 @@
               "name": "weaponstate",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotResetWeaponState",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -3382,6 +4466,15 @@
                 "const": "sizeof(int)"
               }
             }
+          ],
+          "symbol": "trap_GeneticParentsAndChildSelection",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "float *",
+            "int *",
+            "int *",
+            "int *"
           ]
         },
         {
@@ -3401,6 +4494,13 @@
               "name": "child",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotInterbreedGoalFuzzyLogic",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "int"
           ]
         },
         {
@@ -3416,6 +4516,12 @@
               "name": "range",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_BotMutateGoalFuzzyLogic",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "float"
           ]
         },
         {
@@ -3434,6 +4540,12 @@
                 "const": "sizeof(bot_goal_t)"
               }
             }
+          ],
+          "symbol": "trap_BotGetNextCampSpotGoal",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "void *"
           ]
         },
         {
@@ -3452,6 +4564,12 @@
                 "const": "sizeof(bot_goal_t)"
               }
             }
+          ],
+          "symbol": "trap_BotGetMapLocationGoal",
+          "c_ret": "int",
+          "c_params": [
+            "char *",
+            "void *"
           ]
         },
         {
@@ -3467,6 +4585,12 @@
               "name": "type",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_BotNumInitialChats",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *"
           ]
         },
         {
@@ -3489,6 +4613,13 @@
               "name": "size",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotGetChatMessage",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -3504,6 +4635,12 @@
               "name": "number",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotRemoveFromAvoidGoals",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -3540,6 +4677,15 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_BotPredictVisiblePosition",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t",
+            "int",
+            "void *",
+            "int",
+            "vec3_t"
           ]
         },
         {
@@ -3559,6 +4705,13 @@
               "name": "avoidtime",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_BotSetAvoidGoalTime",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "float"
           ]
         },
         {
@@ -3585,6 +4738,14 @@
               "name": "type",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotAddAvoidSpot",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "vec3_t",
+            "float",
+            "int"
           ]
         },
         {
@@ -3636,6 +4797,18 @@
               "name": "type",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AAS_AlternativeRouteGoals",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t",
+            "int",
+            "vec3_t",
+            "int",
+            "int",
+            "void *",
+            "int",
+            "int"
           ]
         },
         {
@@ -3693,6 +4866,21 @@
               "name": "stopareanum",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_AAS_PredictRoute",
+          "c_ret": "int",
+          "c_params": [
+            "void *",
+            "int",
+            "vec3_t",
+            "int",
+            "int",
+            "int",
+            "int",
+            "int",
+            "int",
+            "int",
+            "int"
           ]
         },
         {
@@ -3707,6 +4895,11 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_AAS_PointReachabilityAreaIndex",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t"
           ]
         },
         {
@@ -3718,6 +4911,11 @@
               "name": "filename",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_BotLibLoadSource",
+          "c_ret": "int",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -3729,6 +4927,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_BotLibFreeSource",
+          "c_ret": "int",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -3747,6 +4950,12 @@
                 "const": "sizeof(pc_token_t)"
               }
             }
+          ],
+          "symbol": "trap_BotLibReadToken",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "pc_token_t *"
           ]
         },
         {
@@ -3776,7 +4985,24 @@
           "exception": {
             "kind": "unbounded_cstr_output",
             "detail": "Uses strcpy(filename, ...) without an explicit buffer-length argument (bounded by strlen+1, up to MAX_QPATH)."
-          }
+          },
+          "symbol": "trap_BotLibSourceFileAndLine",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "int *"
+          ]
+        }
+      ],
+      "extra_asm_symbols": [
+        {
+          "symbol": "testPrintInt",
+          "value": -113
+        },
+        {
+          "symbol": "testPrintFloat",
+          "value": -114
         }
       ]
     },
@@ -3855,6 +5081,11 @@
               "name": "string",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_Print",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -3870,13 +5101,21 @@
           "exception": {
             "kind": "non_returning_longjmp",
             "detail": "Raises Com_Error(ERR_DROP) via longjmp; does not return normally."
-          }
+          },
+          "symbol": "trap_Error",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
+          ]
         },
         {
           "id": 2,
           "name": "CG_MILLISECONDS",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_Milliseconds",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 3,
@@ -3904,6 +5143,14 @@
               "name": "flags",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Cvar_Register",
+          "c_ret": "void",
+          "c_params": [
+            "vmCvar_t *",
+            "const char *",
+            "const char *",
+            "int"
           ]
         },
         {
@@ -3919,6 +5166,11 @@
               },
               "inout": true
             }
+          ],
+          "symbol": "trap_Cvar_Update",
+          "c_ret": "void",
+          "c_params": [
+            "vmCvar_t *"
           ]
         },
         {
@@ -3935,6 +5187,12 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_Cvar_Set",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "const char *"
           ]
         },
         {
@@ -3957,13 +5215,23 @@
               "name": "bufsize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Cvar_VariableStringBuffer",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "char *",
+            "int"
           ]
         },
         {
           "id": 7,
           "name": "CG_ARGC",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_Argc",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 8,
@@ -3985,6 +5253,13 @@
               "name": "bufferLength",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Argv",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -4003,6 +5278,12 @@
               "name": "bufferLength",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Args",
+          "c_ret": "void",
+          "c_params": [
+            "char *",
+            "int"
           ]
         },
         {
@@ -4026,6 +5307,13 @@
               "name": "mode",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_FOpenFile",
+          "c_ret": "int",
+          "c_params": [
+            "const char *",
+            "fileHandle_t *",
+            "fsMode_t"
           ]
         },
         {
@@ -4048,6 +5336,13 @@
               "name": "f",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_Read",
+          "c_ret": "void",
+          "c_params": [
+            "void *",
+            "int",
+            "fileHandle_t"
           ]
         },
         {
@@ -4070,6 +5365,13 @@
               "name": "f",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_Write",
+          "c_ret": "void",
+          "c_params": [
+            "const void *",
+            "int",
+            "fileHandle_t"
           ]
         },
         {
@@ -4081,6 +5383,11 @@
               "name": "f",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_FCloseFile",
+          "c_ret": "void",
+          "c_params": [
+            "fileHandle_t"
           ]
         },
         {
@@ -4092,6 +5399,11 @@
               "name": "text",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_SendConsoleCommand",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -4103,6 +5415,11 @@
               "name": "cmdName",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_AddCommand",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -4114,6 +5431,11 @@
               "name": "s",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_SendClientCommand",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -4124,7 +5446,10 @@
           "exception": {
             "kind": "reentrant_vm_call",
             "detail": "Calls SCR_UpdateScreen which re-enters CG_DRAW_ACTIVE_FRAME during CA_LOADING/CA_PRIMED and may also call uivm."
-          }
+          },
+          "symbol": "trap_UpdateScreen",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 18,
@@ -4135,13 +5460,21 @@
               "name": "mapname",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_CM_LoadMap",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
           ]
         },
         {
           "id": 19,
           "name": "CG_CM_NUMINLINEMODELS",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_CM_NumInlineModels",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 20,
@@ -4152,6 +5485,11 @@
               "name": "index",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CM_InlineModel",
+          "c_ret": "clipHandle_t",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -4173,6 +5511,12 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_CM_TempBoxModel",
+          "c_ret": "clipHandle_t",
+          "c_params": [
+            "const vec3_t",
+            "const vec3_t"
           ]
         },
         {
@@ -4191,6 +5535,12 @@
               "name": "model",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CM_PointContents",
+          "c_ret": "int",
+          "c_params": [
+            "const vec3_t",
+            "clipHandle_t"
           ]
         },
         {
@@ -4223,6 +5573,14 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_CM_TransformedPointContents",
+          "c_ret": "int",
+          "c_params": [
+            "const vec3_t",
+            "clipHandle_t",
+            "const vec3_t",
+            "const vec3_t"
           ]
         },
         {
@@ -4275,6 +5633,17 @@
               "name": "brushmask",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CM_BoxTrace",
+          "c_ret": "void",
+          "c_params": [
+            "trace_t *",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "clipHandle_t",
+            "int"
           ]
         },
         {
@@ -4343,6 +5712,19 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "trap_CM_TransformedBoxTrace",
+          "c_ret": "void",
+          "c_params": [
+            "trace_t *",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "clipHandle_t",
+            "int",
+            "const vec3_t",
+            "const vec3_t"
           ]
         },
         {
@@ -4399,6 +5781,17 @@
                 ]
               }
             }
+          ],
+          "symbol": "trap_CM_MarkFragments",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "const vec3_t *",
+            "const vec3_t",
+            "int",
+            "vec3_t",
+            "int",
+            "markFragment_t *"
           ]
         },
         {
@@ -4426,6 +5819,14 @@
               "name": "sfx",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_S_StartSound",
+          "c_ret": "void",
+          "c_params": [
+            "vec3_t",
+            "int",
+            "int",
+            "sfxHandle_t"
           ]
         },
         {
@@ -4441,6 +5842,12 @@
               "name": "channelNum",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_S_StartLocalSound",
+          "c_ret": "void",
+          "c_params": [
+            "sfxHandle_t",
+            "int"
           ]
         },
         {
@@ -4452,6 +5859,11 @@
               "name": "killall",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_S_ClearLoopingSounds",
+          "c_ret": "void",
+          "c_params": [
+            "qboolean"
           ]
         },
         {
@@ -4481,6 +5893,14 @@
               "name": "sfx",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_S_AddLoopingSound",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const vec3_t",
+            "const vec3_t",
+            "sfxHandle_t"
           ]
         },
         {
@@ -4499,6 +5919,12 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_S_UpdateEntityPosition",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const vec3_t"
           ]
         },
         {
@@ -4528,6 +5954,14 @@
               "name": "inwater",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_S_Respatialize",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const vec3_t",
+            "vec3_t [3]",
+            "int"
           ]
         },
         {
@@ -4543,6 +5977,12 @@
               "name": "compressed",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_S_RegisterSound",
+          "c_ret": "sfxHandle_t",
+          "c_params": [
+            "const char *",
+            "qboolean"
           ]
         },
         {
@@ -4559,6 +5999,12 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_S_StartBackgroundTrack",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "const char *"
           ]
         },
         {
@@ -4570,6 +6016,11 @@
               "name": "mapname",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_LoadWorldMap",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -4581,6 +6032,11 @@
               "name": "name",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_RegisterModel",
+          "c_ret": "qhandle_t",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -4592,6 +6048,11 @@
               "name": "name",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_RegisterSkin",
+          "c_ret": "qhandle_t",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -4603,13 +6064,21 @@
               "name": "name",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_RegisterShader",
+          "c_ret": "qhandle_t",
+          "c_params": [
+            "const char *"
           ]
         },
         {
           "id": 40,
           "name": "CG_R_CLEARSCENE",
           "ret": "void",
-          "args": []
+          "args": [],
+          "symbol": "trap_R_ClearScene",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 41,
@@ -4623,6 +6092,11 @@
                 "const": "sizeof(refEntity_t)"
               }
             }
+          ],
+          "symbol": "trap_R_AddRefEntityToScene",
+          "c_ret": "void",
+          "c_params": [
+            "const refEntity_t *"
           ]
         },
         {
@@ -4648,6 +6122,13 @@
                 ]
               }
             }
+          ],
+          "symbol": "trap_R_AddPolyToScene",
+          "c_ret": "void",
+          "c_params": [
+            "qhandle_t",
+            "int",
+            "const polyVert_t *"
           ]
         },
         {
@@ -4678,6 +6159,15 @@
               "name": "b",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_R_AddLightToScene",
+          "c_ret": "void",
+          "c_params": [
+            "const vec3_t",
+            "float",
+            "float",
+            "float",
+            "float"
           ]
         },
         {
@@ -4692,6 +6182,11 @@
                 "const": "sizeof(refdef_t)"
               }
             }
+          ],
+          "symbol": "trap_R_RenderScene",
+          "c_ret": "void",
+          "c_params": [
+            "const refdef_t *"
           ]
         },
         {
@@ -4707,6 +6202,11 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "trap_R_SetColor",
+          "c_ret": "void",
+          "c_params": [
+            "const float *"
           ]
         },
         {
@@ -4750,6 +6250,19 @@
               "name": "hShader",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_R_DrawStretchPic",
+          "c_ret": "void",
+          "c_params": [
+            "float",
+            "float",
+            "float",
+            "float",
+            "float",
+            "float",
+            "float",
+            "float",
+            "qhandle_t"
           ]
         },
         {
@@ -4775,6 +6288,13 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_R_ModelBounds",
+          "c_ret": "void",
+          "c_params": [
+            "clipHandle_t",
+            "vec3_t",
+            "vec3_t"
           ]
         },
         {
@@ -4809,6 +6329,16 @@
               "name": "tagName",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_LerpTag",
+          "c_ret": "int",
+          "c_params": [
+            "orientation_t *",
+            "clipHandle_t",
+            "int",
+            "int",
+            "float",
+            "const char *"
           ]
         },
         {
@@ -4823,6 +6353,11 @@
                 "const": "sizeof(glconfig_t)"
               }
             }
+          ],
+          "symbol": "trap_GetGlconfig",
+          "c_ret": "void",
+          "c_params": [
+            "glconfig_t *"
           ]
         },
         {
@@ -4837,6 +6372,11 @@
                 "const": "sizeof(gameState_t)"
               }
             }
+          ],
+          "symbol": "trap_GetGameState",
+          "c_ret": "void",
+          "c_params": [
+            "gameState_t *"
           ]
         },
         {
@@ -4858,6 +6398,12 @@
                 "const": "sizeof(int)"
               }
             }
+          ],
+          "symbol": "trap_GetCurrentSnapshotNumber",
+          "c_ret": "void",
+          "c_params": [
+            "int *",
+            "int *"
           ]
         },
         {
@@ -4876,6 +6422,12 @@
                 "const": "sizeof(snapshot_t)"
               }
             }
+          ],
+          "symbol": "trap_GetSnapshot",
+          "c_ret": "qboolean",
+          "c_params": [
+            "int",
+            "snapshot_t *"
           ]
         },
         {
@@ -4887,13 +6439,21 @@
               "name": "serverCommandNumber",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_GetServerCommand",
+          "c_ret": "qboolean",
+          "c_params": [
+            "int"
           ]
         },
         {
           "id": 54,
           "name": "CG_GETCURRENTCMDNUMBER",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_GetCurrentCmdNumber",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 55,
@@ -4911,6 +6471,12 @@
                 "const": "sizeof(usercmd_t)"
               }
             }
+          ],
+          "symbol": "trap_GetUserCmd",
+          "c_ret": "qboolean",
+          "c_params": [
+            "int",
+            "usercmd_t *"
           ]
         },
         {
@@ -4926,6 +6492,12 @@
               "name": "sensitivityScale",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_SetUserCmdValue",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "float"
           ]
         },
         {
@@ -4937,13 +6509,21 @@
               "name": "name",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_RegisterShaderNoMip",
+          "c_ret": "qhandle_t",
+          "c_params": [
+            "const char *"
           ]
         },
         {
           "id": 58,
           "name": "CG_MEMORY_REMAINING",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_MemoryRemaining",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 59,
@@ -4965,6 +6545,13 @@
                 "const": "sizeof(fontInfo_t)"
               }
             }
+          ],
+          "symbol": "trap_R_RegisterFont",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "int",
+            "fontInfo_t *"
           ]
         },
         {
@@ -4976,13 +6563,21 @@
               "name": "keynum",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Key_IsDown",
+          "c_ret": "qboolean",
+          "c_params": [
+            "int"
           ]
         },
         {
           "id": 61,
           "name": "CG_KEY_GETCATCHER",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_Key_GetCatcher",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 62,
@@ -4993,6 +6588,11 @@
               "name": "catcher",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Key_SetCatcher",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -5004,6 +6604,11 @@
               "name": "binding",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_Key_GetKey",
+          "c_ret": "int",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -5015,6 +6620,11 @@
               "name": "define",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_PC_AddGlobalDefine",
+          "c_ret": "int",
+          "c_params": [
+            "char *"
           ]
         },
         {
@@ -5026,6 +6636,11 @@
               "name": "filename",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_PC_LoadSource",
+          "c_ret": "int",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -5037,6 +6652,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_PC_FreeSource",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -5055,6 +6675,12 @@
                 "const": "sizeof(pc_token_t)"
               }
             }
+          ],
+          "symbol": "trap_PC_ReadToken",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "pc_token_t *"
           ]
         },
         {
@@ -5084,13 +6710,23 @@
           "exception": {
             "kind": "unbounded_cstr_output",
             "detail": "Uses strcpy(filename, ...) without an explicit buffer-length argument (bounded by strlen+1, up to MAX_QPATH)."
-          }
+          },
+          "symbol": "trap_PC_SourceFileAndLine",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "int *"
+          ]
         },
         {
           "id": 69,
           "name": "CG_S_STOPBACKGROUNDTRACK",
           "ret": "void",
-          "args": []
+          "args": [],
+          "symbol": "trap_S_StopBackgroundTrack",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 70,
@@ -5105,6 +6741,11 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "trap_RealTime",
+          "c_ret": "int",
+          "c_params": [
+            "qtime_t *"
           ]
         },
         {
@@ -5120,6 +6761,11 @@
               },
               "inout": true
             }
+          ],
+          "symbol": "trap_SnapVector",
+          "c_ret": "void",
+          "c_params": [
+            "float *"
           ]
         },
         {
@@ -5131,6 +6777,11 @@
               "name": "cmdName",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_RemoveCommand",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -5166,6 +6817,14 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_R_LightForPoint",
+          "c_ret": "int",
+          "c_params": [
+            "vec3_t",
+            "vec3_t",
+            "vec3_t",
+            "vec3_t"
           ]
         },
         {
@@ -5197,6 +6856,16 @@
               "name": "bits",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CIN_PlayCinematic",
+          "c_ret": "int",
+          "c_params": [
+            "const char *",
+            "int",
+            "int",
+            "int",
+            "int",
+            "int"
           ]
         },
         {
@@ -5208,6 +6877,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CIN_StopCinematic",
+          "c_ret": "e_status",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -5219,6 +6893,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CIN_RunCinematic",
+          "c_ret": "e_status",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -5230,6 +6909,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CIN_DrawCinematic",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -5257,6 +6941,15 @@
               "name": "h",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CIN_SetExtents",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "int",
+            "int",
+            "int"
           ]
         },
         {
@@ -5276,6 +6969,13 @@
               "name": "timeOffset",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_RemapShader",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "const char *",
+            "const char *"
           ]
         },
         {
@@ -5305,6 +7005,14 @@
               "name": "sfx",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_S_AddRealLoopingSound",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const vec3_t",
+            "const vec3_t",
+            "sfxHandle_t"
           ]
         },
         {
@@ -5316,6 +7024,11 @@
               "name": "entityNum",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_S_StopLoopingSound",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -5337,6 +7050,12 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_CM_TempCapsuleModel",
+          "c_ret": "clipHandle_t",
+          "c_params": [
+            "const vec3_t",
+            "const vec3_t"
           ]
         },
         {
@@ -5389,6 +7108,17 @@
               "name": "brushmask",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CM_CapsuleTrace",
+          "c_ret": "void",
+          "c_params": [
+            "trace_t *",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "clipHandle_t",
+            "int"
           ]
         },
         {
@@ -5457,6 +7187,19 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "trap_CM_TransformedCapsuleTrace",
+          "c_ret": "void",
+          "c_params": [
+            "trace_t *",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "const vec3_t",
+            "clipHandle_t",
+            "int",
+            "const vec3_t",
+            "const vec3_t"
           ]
         },
         {
@@ -5487,6 +7230,15 @@
               "name": "b",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_R_AddAdditiveLightToScene",
+          "c_ret": "void",
+          "c_params": [
+            "const vec3_t",
+            "float",
+            "float",
+            "float",
+            "float"
           ]
         },
         {
@@ -5505,6 +7257,12 @@
               "name": "bufferSize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_GetEntityToken",
+          "c_ret": "qboolean",
+          "c_params": [
+            "char *",
+            "int"
           ]
         },
         {
@@ -5535,6 +7293,14 @@
               "name": "numPolys",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_R_AddPolysToScene",
+          "c_ret": "void",
+          "c_params": [
+            "qhandle_t",
+            "int",
+            "const polyVert_t *",
+            "int"
           ]
         },
         {
@@ -5556,6 +7322,12 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_R_inPVS",
+          "c_ret": "qboolean",
+          "c_params": [
+            "const vec3_t",
+            "const vec3_t"
           ]
         },
         {
@@ -5575,6 +7347,13 @@
               "name": "origin",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_Seek",
+          "c_ret": "int",
+          "c_params": [
+            "fileHandle_t",
+            "long",
+            "int"
           ]
         },
         {
@@ -5597,6 +7376,13 @@
               "name": "count",
               "kind": "i32"
             }
+          ],
+          "symbol": "memset",
+          "c_ret": "void *",
+          "c_params": [
+            "void *",
+            "int",
+            "int"
           ]
         },
         {
@@ -5622,6 +7408,13 @@
               "name": "count",
               "kind": "i32"
             }
+          ],
+          "symbol": "memcpy",
+          "c_ret": "void *",
+          "c_params": [
+            "void *",
+            "const void *",
+            "int"
           ]
         },
         {
@@ -5644,6 +7437,13 @@
               "name": "count",
               "kind": "i32"
             }
+          ],
+          "symbol": "strncpy",
+          "c_ret": "char *",
+          "c_params": [
+            "char *",
+            "const char *",
+            "int"
           ]
         },
         {
@@ -5655,6 +7455,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "sin",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -5666,6 +7471,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "cos",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -5681,6 +7491,12 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "atan2",
+          "c_ret": "float",
+          "c_params": [
+            "float",
+            "float"
           ]
         },
         {
@@ -5692,6 +7508,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "sqrt",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -5703,6 +7524,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "floor",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -5714,6 +7540,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "ceil",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -5725,7 +7556,26 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "acos",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
+        }
+      ],
+      "extra_asm_symbols": [
+        {
+          "symbol": "trap_CM_LoadModel",
+          "value": -22
+        },
+        {
+          "symbol": "testPrintInt",
+          "value": -110
+        },
+        {
+          "symbol": "testPrintFloat",
+          "value": -111
         }
       ]
     },
@@ -5818,7 +7668,12 @@
           "exception": {
             "kind": "non_returning_longjmp",
             "detail": "Raises Com_Error(ERR_DROP) via longjmp; does not return normally."
-          }
+          },
+          "symbol": "trap_Error",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
+          ]
         },
         {
           "id": 1,
@@ -5829,13 +7684,21 @@
               "name": "string",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_Print",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
           ]
         },
         {
           "id": 2,
           "name": "UI_MILLISECONDS",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_Milliseconds",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 3,
@@ -5851,6 +7714,12 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_Cvar_Set",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "const char *"
           ]
         },
         {
@@ -5862,6 +7731,11 @@
               "name": "var_name",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_Cvar_VariableValue",
+          "c_ret": "float",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -5884,6 +7758,13 @@
               "name": "bufsize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Cvar_VariableStringBuffer",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "char *",
+            "int"
           ]
         },
         {
@@ -5899,6 +7780,12 @@
               "name": "value",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_Cvar_SetValue",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "float"
           ]
         },
         {
@@ -5910,6 +7797,11 @@
               "name": "name",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_Cvar_Reset",
+          "c_ret": "void",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -5929,6 +7821,13 @@
               "name": "flags",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Cvar_Create",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "const char *",
+            "int"
           ]
         },
         {
@@ -5951,13 +7850,23 @@
               "name": "bufsize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Cvar_InfoStringBuffer",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
           "id": 10,
           "name": "UI_ARGC",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_Argc",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 11,
@@ -5979,6 +7888,13 @@
               "name": "bufferLength",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Argv",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -5998,7 +7914,13 @@
           "exception": {
             "kind": "reentrant_console_and_arg_rewrite",
             "detail": "EXEC_NOW can synchronously execute commands (re-entering VMs), and in 32-bit Wasm cl_ui.c rewrites args[1]=EXEC_INSERT in-place on guest stack for snd_restart/vid_restart/quit."
-          }
+          },
+          "symbol": "trap_Cmd_ExecuteText",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const char *"
+          ]
         },
         {
           "id": 13,
@@ -6021,6 +7943,13 @@
               "name": "mode",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_FOpenFile",
+          "c_ret": "int",
+          "c_params": [
+            "const char *",
+            "fileHandle_t *",
+            "fsMode_t"
           ]
         },
         {
@@ -6043,6 +7972,13 @@
               "name": "f",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_Read",
+          "c_ret": "void",
+          "c_params": [
+            "void *",
+            "int",
+            "fileHandle_t"
           ]
         },
         {
@@ -6065,6 +8001,13 @@
               "name": "f",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_Write",
+          "c_ret": "void",
+          "c_params": [
+            "const void *",
+            "int",
+            "fileHandle_t"
           ]
         },
         {
@@ -6076,6 +8019,11 @@
               "name": "f",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_FCloseFile",
+          "c_ret": "void",
+          "c_params": [
+            "fileHandle_t"
           ]
         },
         {
@@ -6102,6 +8050,14 @@
               "name": "bufsize",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_GetFileList",
+          "c_ret": "int",
+          "c_params": [
+            "const char *",
+            "const char *",
+            "char *",
+            "int"
           ]
         },
         {
@@ -6113,6 +8069,11 @@
               "name": "name",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_RegisterModel",
+          "c_ret": "qhandle_t",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -6124,6 +8085,11 @@
               "name": "name",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_RegisterSkin",
+          "c_ret": "qhandle_t",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -6135,13 +8101,21 @@
               "name": "name",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_RegisterShaderNoMip",
+          "c_ret": "qhandle_t",
+          "c_params": [
+            "const char *"
           ]
         },
         {
           "id": 21,
           "name": "UI_R_CLEARSCENE",
           "ret": "void",
-          "args": []
+          "args": [],
+          "symbol": "trap_R_ClearScene",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 22,
@@ -6155,6 +8129,11 @@
                 "const": "sizeof(refEntity_t)"
               }
             }
+          ],
+          "symbol": "trap_R_AddRefEntityToScene",
+          "c_ret": "void",
+          "c_params": [
+            "const refEntity_t *"
           ]
         },
         {
@@ -6180,6 +8159,13 @@
                 ]
               }
             }
+          ],
+          "symbol": "trap_R_AddPolyToScene",
+          "c_ret": "void",
+          "c_params": [
+            "qhandle_t",
+            "int",
+            "const polyVert_t *"
           ]
         },
         {
@@ -6210,6 +8196,15 @@
               "name": "b",
               "kind": "f32"
             }
+          ],
+          "symbol": "trap_R_AddLightToScene",
+          "c_ret": "void",
+          "c_params": [
+            "const vec3_t",
+            "float",
+            "float",
+            "float",
+            "float"
           ]
         },
         {
@@ -6224,6 +8219,11 @@
                 "const": "sizeof(refdef_t)"
               }
             }
+          ],
+          "symbol": "trap_R_RenderScene",
+          "c_ret": "void",
+          "c_params": [
+            "const refdef_t *"
           ]
         },
         {
@@ -6239,6 +8239,11 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "trap_R_SetColor",
+          "c_ret": "void",
+          "c_params": [
+            "const float *"
           ]
         },
         {
@@ -6282,6 +8287,19 @@
               "name": "hShader",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_R_DrawStretchPic",
+          "c_ret": "void",
+          "c_params": [
+            "float",
+            "float",
+            "float",
+            "float",
+            "float",
+            "float",
+            "float",
+            "float",
+            "qhandle_t"
           ]
         },
         {
@@ -6292,7 +8310,10 @@
           "exception": {
             "kind": "reentrant_vm_call",
             "detail": "Calls SCR_UpdateScreen which can re-enter UI_REFRESH / UI_IS_FULLSCREEN on uivm."
-          }
+          },
+          "symbol": "trap_UpdateScreen",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 29,
@@ -6326,6 +8347,16 @@
               "name": "tagName",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_CM_LerpTag",
+          "c_ret": "int",
+          "c_params": [
+            "orientation_t *",
+            "clipHandle_t",
+            "int",
+            "int",
+            "float",
+            "const char *"
           ]
         },
         {
@@ -6341,6 +8372,12 @@
               "name": "compressed",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_S_RegisterSound",
+          "c_ret": "sfxHandle_t",
+          "c_params": [
+            "const char *",
+            "qboolean"
           ]
         },
         {
@@ -6356,6 +8393,12 @@
               "name": "channelNum",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_S_StartLocalSound",
+          "c_ret": "void",
+          "c_params": [
+            "sfxHandle_t",
+            "int"
           ]
         },
         {
@@ -6378,6 +8421,13 @@
               "name": "buflen",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Key_KeynumToStringBuf",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -6400,6 +8450,13 @@
               "name": "buflen",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Key_GetBindingBuf",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -6416,6 +8473,12 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_Key_SetBinding",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const char *"
           ]
         },
         {
@@ -6427,13 +8490,21 @@
               "name": "keynum",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Key_IsDown",
+          "c_ret": "qboolean",
+          "c_params": [
+            "int"
           ]
         },
         {
           "id": 37,
           "name": "UI_KEY_GETOVERSTRIKEMODE",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_Key_GetOverstrikeMode",
+          "c_ret": "qboolean",
+          "c_params": []
         },
         {
           "id": 38,
@@ -6444,19 +8515,30 @@
               "name": "state",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Key_SetOverstrikeMode",
+          "c_ret": "void",
+          "c_params": [
+            "qboolean"
           ]
         },
         {
           "id": 39,
           "name": "UI_KEY_CLEARSTATES",
           "ret": "void",
-          "args": []
+          "args": [],
+          "symbol": "trap_Key_ClearStates",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 40,
           "name": "UI_KEY_GETCATCHER",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_Key_GetCatcher",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 41,
@@ -6467,6 +8549,11 @@
               "name": "catcher",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Key_SetCatcher",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -6485,6 +8572,12 @@
               "name": "buflen",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_GetClipboardData",
+          "c_ret": "void",
+          "c_params": [
+            "char *",
+            "int"
           ]
         },
         {
@@ -6499,6 +8592,11 @@
                 "const": "sizeof(glconfig_t)"
               }
             }
+          ],
+          "symbol": "trap_GetGlconfig",
+          "c_ret": "void",
+          "c_params": [
+            "glconfig_t *"
           ]
         },
         {
@@ -6513,6 +8611,11 @@
                 "const": "sizeof(uiClientState_t)"
               }
             }
+          ],
+          "symbol": "trap_GetClientState",
+          "c_ret": "void",
+          "c_params": [
+            "uiClientState_t *"
           ]
         },
         {
@@ -6535,13 +8638,23 @@
               "name": "size",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_GetConfigString",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
           "id": 46,
           "name": "UI_LAN_GETPINGQUEUECOUNT",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_LAN_GetPingQueueCount",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 47,
@@ -6552,6 +8665,11 @@
               "name": "n",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_ClearPing",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -6581,6 +8699,14 @@
                 "const": "sizeof(int)"
               }
             }
+          ],
+          "symbol": "trap_LAN_GetPing",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int",
+            "int *"
           ]
         },
         {
@@ -6603,6 +8729,13 @@
               "name": "buflen",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_GetPingInfo",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -6631,6 +8764,14 @@
               "name": "flags",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_Cvar_Register",
+          "c_ret": "void",
+          "c_params": [
+            "vmCvar_t *",
+            "const char *",
+            "const char *",
+            "int"
           ]
         },
         {
@@ -6646,13 +8787,21 @@
               },
               "inout": true
             }
+          ],
+          "symbol": "trap_Cvar_Update",
+          "c_ret": "void",
+          "c_params": [
+            "vmCvar_t *"
           ]
         },
         {
           "id": 52,
           "name": "UI_MEMORY_REMAINING",
           "ret": "i32",
-          "args": []
+          "args": [],
+          "symbol": "trap_MemoryRemaining",
+          "c_ret": "int",
+          "c_params": []
         },
         {
           "id": 53,
@@ -6674,7 +8823,13 @@
           "exception": {
             "kind": "fixed_17_byte_write",
             "detail": "CLUI_GetCDKey writes 17 bytes when !STANDALONE ignoring buflen, or 1 byte (*buf = 0) when STANDALONE."
-          }
+          },
+          "symbol": "trap_GetCDKey",
+          "c_ret": "void",
+          "c_params": [
+            "char *",
+            "int"
+          ]
         },
         {
           "id": 54,
@@ -6685,6 +8840,11 @@
               "name": "buf",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_SetCDKey",
+          "c_ret": "void",
+          "c_params": [
+            "char *"
           ]
         },
         {
@@ -6707,6 +8867,13 @@
                 "const": "sizeof(fontInfo_t)"
               }
             }
+          ],
+          "symbol": "trap_R_RegisterFont",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "int",
+            "fontInfo_t *"
           ]
         },
         {
@@ -6732,6 +8899,13 @@
                 "const": "sizeof(vec3_t)"
               }
             }
+          ],
+          "symbol": "trap_R_ModelBounds",
+          "c_ret": "void",
+          "c_params": [
+            "clipHandle_t",
+            "vec3_t",
+            "vec3_t"
           ]
         },
         {
@@ -6743,6 +8917,11 @@
               "name": "define",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_PC_AddGlobalDefine",
+          "c_ret": "int",
+          "c_params": [
+            "char *"
           ]
         },
         {
@@ -6754,6 +8933,11 @@
               "name": "filename",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_PC_LoadSource",
+          "c_ret": "int",
+          "c_params": [
+            "const char *"
           ]
         },
         {
@@ -6765,6 +8949,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_PC_FreeSource",
+          "c_ret": "int",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -6783,6 +8972,12 @@
                 "const": "sizeof(pc_token_t)"
               }
             }
+          ],
+          "symbol": "trap_PC_ReadToken",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "pc_token_t *"
           ]
         },
         {
@@ -6812,13 +9007,23 @@
           "exception": {
             "kind": "unbounded_cstr_output",
             "detail": "Uses strcpy(filename, ...) without an explicit buffer-length argument (bounded by strlen+1, up to MAX_QPATH)."
-          }
+          },
+          "symbol": "trap_PC_SourceFileAndLine",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "char *",
+            "int *"
+          ]
         },
         {
           "id": 62,
           "name": "UI_S_STOPBACKGROUNDTRACK",
           "ret": "void",
-          "args": []
+          "args": [],
+          "symbol": "trap_S_StopBackgroundTrack",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 63,
@@ -6834,6 +9039,12 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_S_StartBackgroundTrack",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "const char *"
           ]
         },
         {
@@ -6849,6 +9060,11 @@
               },
               "nullable": true
             }
+          ],
+          "symbol": "trap_RealTime",
+          "c_ret": "int",
+          "c_params": [
+            "qtime_t *"
           ]
         },
         {
@@ -6860,6 +9076,11 @@
               "name": "source",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_GetServerCount",
+          "c_ret": "int",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -6886,6 +9107,14 @@
               "name": "buflen",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_GetServerAddressString",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -6912,6 +9141,14 @@
               "name": "buflen",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_GetServerInfo",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "char *",
+            "int"
           ]
         },
         {
@@ -6931,6 +9168,13 @@
               "name": "visible",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_MarkServerVisible",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "qboolean"
           ]
         },
         {
@@ -6942,6 +9186,11 @@
               "name": "source",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_UpdateVisiblePings",
+          "c_ret": "qboolean",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -6953,19 +9202,30 @@
               "name": "source",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_ResetPings",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
           "id": 71,
           "name": "UI_LAN_LOADCACHEDSERVERS",
           "ret": "void",
-          "args": []
+          "args": [],
+          "symbol": "trap_LAN_LoadCachedServers",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 72,
           "name": "UI_LAN_SAVECACHEDSERVERS",
           "ret": "void",
-          "args": []
+          "args": [],
+          "symbol": "trap_LAN_SaveCachedServers",
+          "c_ret": "void",
+          "c_params": []
         },
         {
           "id": 73,
@@ -6984,6 +9244,13 @@
               "name": "addr",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_LAN_AddServer",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "const char *",
+            "const char *"
           ]
         },
         {
@@ -6999,6 +9266,12 @@
               "name": "addr",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_LAN_RemoveServer",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "const char *"
           ]
         },
         {
@@ -7030,6 +9303,16 @@
               "name": "bits",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CIN_PlayCinematic",
+          "c_ret": "int",
+          "c_params": [
+            "const char *",
+            "int",
+            "int",
+            "int",
+            "int",
+            "int"
           ]
         },
         {
@@ -7041,6 +9324,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CIN_StopCinematic",
+          "c_ret": "e_status",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -7052,6 +9340,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CIN_RunCinematic",
+          "c_ret": "e_status",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -7063,6 +9356,11 @@
               "name": "handle",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CIN_DrawCinematic",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -7090,6 +9388,15 @@
               "name": "h",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_CIN_SetExtents",
+          "c_ret": "void",
+          "c_params": [
+            "int",
+            "int",
+            "int",
+            "int",
+            "int"
           ]
         },
         {
@@ -7109,6 +9416,13 @@
               "name": "timeOffset",
               "kind": "string"
             }
+          ],
+          "symbol": "trap_R_RemapShader",
+          "c_ret": "void",
+          "c_params": [
+            "const char *",
+            "const char *",
+            "const char *"
           ]
         },
         {
@@ -7125,6 +9439,12 @@
               "kind": "string",
               "nullable": true
             }
+          ],
+          "symbol": "trap_VerifyCDKey",
+          "c_ret": "qboolean",
+          "c_params": [
+            "const char *",
+            "const char *"
           ]
         },
         {
@@ -7147,6 +9467,13 @@
               "name": "maxLen",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_ServerStatus",
+          "c_ret": "int",
+          "c_params": [
+            "const char *",
+            "char *",
+            "int"
           ]
         },
         {
@@ -7162,6 +9489,12 @@
               "name": "n",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_GetServerPing",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -7177,6 +9510,12 @@
               "name": "n",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_ServerIsVisible",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "int"
           ]
         },
         {
@@ -7204,6 +9543,15 @@
               "name": "s2",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_LAN_CompareServers",
+          "c_ret": "int",
+          "c_params": [
+            "int",
+            "int",
+            "int",
+            "int",
+            "int"
           ]
         },
         {
@@ -7223,6 +9571,13 @@
               "name": "origin",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_FS_Seek",
+          "c_ret": "int",
+          "c_params": [
+            "fileHandle_t",
+            "long",
+            "int"
           ]
         },
         {
@@ -7234,6 +9589,11 @@
               "name": "status",
               "kind": "i32"
             }
+          ],
+          "symbol": "trap_SetPbClStatus",
+          "c_ret": "void",
+          "c_params": [
+            "int"
           ]
         },
         {
@@ -7256,6 +9616,13 @@
               "name": "count",
               "kind": "i32"
             }
+          ],
+          "symbol": "memset",
+          "c_ret": "void *",
+          "c_params": [
+            "void *",
+            "int",
+            "int"
           ]
         },
         {
@@ -7281,6 +9648,13 @@
               "name": "count",
               "kind": "i32"
             }
+          ],
+          "symbol": "memcpy",
+          "c_ret": "void *",
+          "c_params": [
+            "void *",
+            "const void *",
+            "int"
           ]
         },
         {
@@ -7303,6 +9677,13 @@
               "name": "count",
               "kind": "i32"
             }
+          ],
+          "symbol": "strncpy",
+          "c_ret": "char *",
+          "c_params": [
+            "char *",
+            "const char *",
+            "int"
           ]
         },
         {
@@ -7314,6 +9695,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "sin",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -7325,6 +9711,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "cos",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -7340,6 +9731,12 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "atan2",
+          "c_ret": "float",
+          "c_params": [
+            "float",
+            "float"
           ]
         },
         {
@@ -7351,6 +9748,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "sqrt",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -7362,6 +9764,11 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "floor",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
         },
         {
@@ -7373,9 +9780,58 @@
               "name": "x",
               "kind": "f32"
             }
+          ],
+          "symbol": "ceil",
+          "c_ret": "float",
+          "c_params": [
+            "float"
           ]
+        }
+      ],
+      "extra_asm_symbols": [
+        {
+          "symbol": "trap_CM_LoadModel",
+          "value": -31
         }
       ]
     }
-  }
+  },
+  "known_divergences": [
+    {
+      "id": "cgame-testprint",
+      "detail": "CG_TESTPRINTINT (109) and CG_TESTPRINTFLOAT (110) are in cg_public.h and cg_syscalls.asm and are answered by the Rust cgame dispatch, but the C cgame switch does not handle them, so they are not traps in this table. Generated cgame asm preserves testPrintInt/testPrintFloat as extra symbols."
+    },
+    {
+      "id": "game-testprint",
+      "detail": "TRAP_TESTPRINTINT (112) and TRAP_TESTPRINTFLOAT (113) are in qcommon.h sharedTraps_t and g_syscalls.asm (testPrintInt/testPrintFloat) but no host switch handles them, so they are not traps in this table. Generated game asm preserves them as extra symbols."
+    },
+    {
+      "id": "game-matrix-angle-asm",
+      "detail": "TRAP_MATRIXMULTIPLY (107), TRAP_ANGLEVECTORS (108), and TRAP_PERPENDICULARVECTOR (109) are handled traps with C prototypes in q_shared.h (MatrixMultiply/AngleVectors/PerpendicularVector) but g_syscalls.asm has no equ symbols for them. Generated game asm adds the three symbols; the hand table is missing them."
+    },
+    {
+      "id": "cm-loadmodel-unhandled",
+      "detail": "CG_CM_LOADMODEL (21) and UI_CM_LOADMODEL (30) are enum values with asm symbols (trap_CM_LoadModel) but no host switch case, so they are not traps in this table. Generated cgame/ui asm preserves the symbols as extra symbols."
+    },
+    {
+      "id": "memset-memcpy-ret",
+      "detail": "memset/memcpy C prototypes return void * but the table ret kind is void in all three modules; guests ignore the returned pointer. strncpy returns char * and the table ret kind is i32."
+    },
+    {
+      "id": "pc-free-source-ret",
+      "detail": "trap_PC_FreeSource is declared void in cg_syscalls.c while the table ret kind is i32 (the host returns a value). BOTLIB_PC_FREE_SOURCE has no C wrapper at all; its c_ret is int to match the table."
+    },
+    {
+      "id": "ui-lerptag-ret",
+      "detail": "trap_CM_LerpTag is declared int in ui_local.h while the table ret kind for UI_CM_LERPTAG is void; guests ignore the return."
+    },
+    {
+      "id": "extra-header-prototypes",
+      "detail": "trap_Args and trap_Cvar_VariableValue (g_local.h) and trap_loadCamera/trap_startCamera/trap_getCameraInfo (cg_local.h) are declared prototypes with no trap number and no asm symbol; they are not generated."
+    },
+    {
+      "id": "missing-header-prototypes",
+      "detail": "Shared math/memory symbols (memset, memcpy, strncpy, sin, cos, atan2, sqrt, floor, ceil, acos), capsule traps, and PC traps have no prototype in the module local headers; their c_ret/c_params come from the C wrappers in *_syscalls.c or the shared trap convention and are validated by argc/kind parity instead of header parity."
+    }
+  ]
 }

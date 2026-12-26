@@ -1,0 +1,18 @@
+[package]
+name = "qvm-runtime"
+version = "0.0.0"
+edition = "2021"
+description = "no_std guest runtime for Rust QVM game modules"
+license = "GPL-2.0-or-later"
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+debug-assertions = false
+overflow-checks = false
+lto = true
+codegen-units = 1
+strip = true
