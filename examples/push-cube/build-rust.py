@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Build push-cube pk3s with the Rust game and cgame modules.
 
-One command builds each module once (Rust guests through
-tools/wasm2qvm with the generated syscall tables, C modules through
-code/build-qvms.sh) and packages the four combinations as pk3
-overlays in the layout build.sh produces:
+One command builds each module once (Rust guests and packaging
+through tools/build-guest.py, C modules through code/build-qvms.sh)
+and packages the four combinations as pk3 overlays in the layout
+build.sh produces:
 
   <out>/rust-rust/pak0.pk3   Rust qagame + Rust cgame
   <out>/c-rust/pak0.pk3      C qagame + Rust cgame (cross-check)
@@ -29,7 +29,6 @@ import json
 import pathlib
 import subprocess
 import sys
-import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -47,23 +46,8 @@ def run(cmd, cwd=ROOT):
     subprocess.run([str(c) for c in cmd], cwd=cwd, check=True)
 
 
-def package(game_dir: pathlib.Path, pk3: pathlib.Path):
-    with zipfile.ZipFile(pk3, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(game_dir / "maps/pushcube.bsp", "maps/pushcube.bsp")
-        z.write(game_dir / "vm/qagame.qvm", "vm/qagame.qvm")
-        z.write(game_dir / "vm/cgame.qvm", "vm/cgame.qvm")
-    print(f"   {pk3} ({pk3.stat().st_size} bytes)")
-
-
-def build_rust_guest(crate: str, family: str, out_qvm: pathlib.Path,
-                     keep_dir: pathlib.Path, stem: str):
-    run([sys.executable, ROOT / "tools/wasm2qvm/build_guest.py",
-         ROOT / crate,
-         "--out", out_qvm,
-         "--syscalls",
-         ROOT / f"harness/checks/qvm-traps/generated/{family}_syscalls.asm",
-         "--keep-wasm", keep_dir / f"{stem}.wasm",
-         "--keep-asm", keep_dir / f"{stem}.asm"])
+def build_guest(*args):
+    run([sys.executable, ROOT / "tools/build-guest.py", *args])
 
 
 def main():
@@ -82,7 +66,6 @@ def main():
     out = args.out.resolve()
     modules = out / "modules"
     (modules / "maps").mkdir(parents=True, exist_ok=True)
-    (modules / "vm").mkdir(parents=True, exist_ok=True)
 
     print("== map: map/pushcube.map -> maps/pushcube.bsp")
     run([sys.executable, HERE / "tools/map2bsp.py",
@@ -92,36 +75,33 @@ def main():
     c_dir = out / "c-baseline"
     run([HERE / "code/build-qvms.sh", c_dir])
 
-    print("== Rust game module: guest/pushcube-game -> vm/qagame.qvm")
-    build_rust_guest("guest/pushcube-game", "game",
-                     modules / "vm/qagame-rust.qvm", out, "qagame")
-    print("== Rust cgame module: guest/pushcube-cgame -> vm/cgame.qvm")
-    build_rust_guest("guest/pushcube-cgame", "cgame",
-                     modules / "vm/cgame-rust.qvm", out, "cgame")
+    # Rust modules built once through the general tool; the pk3 it
+    # writes here is a by-product, the module copies are the point.
+    print("== Rust modules: guest/pushcube-game + guest/pushcube-cgame")
+    build_guest("--module", "game=guest/pushcube-game",
+                "--module", "cgame=guest/pushcube-cgame",
+                "--module-out", modules / "vm",
+                "--out", out / "rust-modules/pak0.pk3")
     if not args.skip_ui:
         print("== Rust UI scaffold: guest/pushcube-ui -> ui.qvm "
               "(not packaged)")
-        build_rust_guest("guest/pushcube-ui", "ui",
-                         out / "ui.qvm", out, "ui")
+        build_guest("--kind", "ui", "--crate", "guest/pushcube-ui",
+                    "--module-out", out,
+                    "--out", out / "ui-pak/pak0.pk3")
 
-    qagame = {"rust": modules / "vm/qagame-rust.qvm",
+    qagame = {"rust": modules / "vm/game.qvm",
               "c": c_dir / "vm/qagame.qvm"}
-    cgame = {"rust": modules / "vm/cgame-rust.qvm",
+    cgame = {"rust": modules / "vm/cgame.qvm",
              "c": c_dir / "vm/cgame.qvm"}
     for variant in variants:
         game_kind, cgame_kind = VARIANTS[variant]
         print(f"== package pk3 ({variant}: {game_kind} qagame + "
               f"{cgame_kind} cgame)")
-        game = out / variant
-        (game / "maps").mkdir(parents=True, exist_ok=True)
-        (game / "vm").mkdir(parents=True, exist_ok=True)
-        (game / "maps/pushcube.bsp").write_bytes(
-            (modules / "maps/pushcube.bsp").read_bytes())
-        (game / "vm/qagame.qvm").write_bytes(
-            qagame[game_kind].read_bytes())
-        (game / "vm/cgame.qvm").write_bytes(
-            cgame[cgame_kind].read_bytes())
-        package(game, game / "pak0.pk3")
+        build_guest("--module-qvm", f"game={qagame[game_kind]}",
+                    "--module-qvm", f"cgame={cgame[cgame_kind]}",
+                    "--include",
+                    f"{modules / 'maps/pushcube.bsp'}=maps/pushcube.bsp",
+                    "--out", out / variant / "pak0.pk3")
 
     if args.stage_dist:
         dist = ROOT / "dist"
