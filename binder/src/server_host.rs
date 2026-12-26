@@ -423,12 +423,10 @@ impl Host {
 pub struct CEngine {
     channels: Vec<Option<SeatChannel>>,
     /// Mixed-lib botlib dispatch (campaign M3), created on the
-    /// first bot call so throwaway engines stay free. The
-    /// assignment is empty (all-C) until a config source
-    /// exists: traps pass through to C and the Rust instance
-    /// only tracks world state through the lifecycle fan-out,
-    /// so flag-on behavior is flag-off behavior. Per-slot rust
-    /// assignment is proven in harness/match-runner.
+    /// first bot call so throwaway engines stay free. M5 flip:
+    /// the product assignment is all-rust, every seat served by
+    /// the Rust instance. Per-slot mixed assignment remains a
+    /// harness/match-runner instrument.
     #[cfg(feature = "rust-botlib")]
     dispatch: Option<Box<bots::dispatch::BotDispatch>>,
 }
@@ -439,7 +437,9 @@ impl CEngine {
         self.dispatch.get_or_insert_with(|| {
             Box::new(bots::dispatch::BotDispatch::new(
                 bots::instance::BotLibInstance::default(),
-                Vec::new(),
+                // All seats rust (MAX_CLIENTS 64 in the guest
+                // contract; assignment lookup is bounds-checked).
+                alloc::vec![true; 64],
             ))
         })
     }
