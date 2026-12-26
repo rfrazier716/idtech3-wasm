@@ -89,39 +89,67 @@ branch preserved, no PR.
 
 ## Ranked backlog
 
-Renderer items rank first only because they are the area already
-quantified (PR #9 host counters, software GL, 800x600,
-demo088-test1: draws/indices identical to C, state changes 4x
-lower, uniform sets 1369.4/frame vs C 321.4, VAO+buffer binds
-439/frame vs 40, texture binds 71.2 vs 59.4). A hot-path census
-after Attempt 0 measures the rest on native metrics and re-ranks
-by measured share.
+Ranked by measured share from the Attempt 1 census (evidence
+below; remote GCP host, main db5d235, software GL where a
+browser is involved). The census overturned the renderer-first
+ranking: the largest measured cost in the client frame is not
+GL submission, it is the per-trap client-host answer path.
 
-1. **Uniform-set deduplication.** Cache last-set values per
-   program, upload only what changed (10.8 sets/draw vs C 2.5).
-   Measured by uniform sets/frame (target toward ~350) plus
-   interleaved frame time. UBO redesign only if dedup leaves a
-   measured remainder.
-2. **VAO/buffer bind churn.** Persistent VAOs for static
-   geometry, ring-buffer path for streaming vertices. Measured
-   by VAO+buffer binds/frame (439 toward C's 40) plus frame time.
-3. **Buffer-upload bytes.** Instrument and publish bytes/frame
-   first, then orphaning/double-buffering if bytes justify it.
-4. **Texture-bind caching.** Last-bound texture per unit
-   (71.2 vs 59.4). Standalone only if still visible after 1-3.
-5. **Per-frame allocations in rust/render.** Scratch-buffer reuse
-   in scene/batch building. Measured by an allocation counter
-   behind the same gate, plus profile stacks.
-6. **Per-frame lookup cost** (material catalog, program
-   selection). Profile-guided only: enters the queue when a stack
-   sample names it, not on suspicion.
-7. **Hot-path census areas**, each measured on its native metric
-   before candidates rank: server tick (ms/tick, ticks/sec on
-   aggressor and bot matches), snapshot/delta encode (us and
-   bytes per snapshot), prediction/client frame cost, QVM
-   execution and trap-crossing share, filesystem/pak/map load
-   and time-to-first-frame, sound mixing, harness/corpus wall
-   time.
+1. **Client-host per-trap answer rebuild**
+   (`BinderClient::answer`, binder/src/client_host.rs). 45.2%
+   self-time and 52.8% inclusive of content-process main-thread
+   CPU in the named-stack profile, called on every cgame trap.
+   Each call clones step actions/effects/requests, compares the
+   full configstring table, rebuilds the snapshot payload Vec
+   (player plus every entity word), formats download-cvar text,
+   and reorders the action list, whether or not anything
+   changed. Mechanism: rebuild mirrors only on change or once
+   per frame, move instead of clone. Measured by interleaved
+   frame time plus profile share. Collision: Emscripten removal
+   deletes the binder, so the fix belongs in runtime/client
+   where possible; a binder-only fix is justified only if cheap,
+   because the payoff is immediate and large.
+2. **Uniform-set deduplication.** 2292.5 sets/frame gate-on
+   (210.3 draws, about 10.9 sets/draw vs C 2.5). Cache last-set
+   values per program, upload only what changed. Measured by
+   uniform sets/frame (target toward ~350) plus interleaved
+   frame time. UBO redesign only if dedup leaves a measured
+   remainder. Collision: Emscripten removal moves the
+   wasm-to-JS crossing cost; optimize above the `Gpu` trait.
+3. **QVM execution.** `idt3_rs_vm_run` 8.5% self-time in the
+   client profile; server `call_game` 46.6% exclusive sampled
+   CPU in the native bot match (interpreter inlined). Guest
+   bytecode interpretation is the second engine cost on both
+   sides. Mechanism candidates need their own hypothesis card
+   (dispatch, guest-memory access checks: `set_byte` alone was
+   4.4% sampled server CPU). Collision: botlib guest brain runs
+   through the same interpreter; sequence with the botlib
+   campaign so statistical evaluation is not contaminated.
+4. **VAO/buffer bind churn and dynamic upload.** VAO binds
+   381.4/frame, buffer binds 342.1/frame, upload bytes
+   932,139/frame; `DynamicStream::upload` 7.1% inclusive and
+   `glBufferSubData` 5.2% inclusive in the client profile.
+   Persistent VAOs for static geometry, ring-buffer path for
+   streaming vertices. Measured by binds/frame and
+   bytes/frame plus frame time. Collision: Emscripten removal,
+   as above.
+5. **Allocation churn.** malloc 2.2% + free 1.2% self-time,
+   RawVec reserve 4.7% inclusive as a child of `answer`, about
+   5.5% self-time in alloc paths overall. Mostly downstream of
+   candidate 1; re-measure after it before a standalone attempt.
+6. **Server snapshot composition.** `compose_snapshot` 4.7%
+   inclusive sampled CPU in the 8-bot native match. Below the
+   client-side costs; a candidate only after 1-4 or if a
+   dedicated-server profile shows it larger.
+7. **Sound mixing.** `MixScratch::mix_range` 1.1% self-time.
+   Real but small at demo scale; revisit with more voices.
+8. **Texture-bind caching.** 118.4 binds/frame. Standalone only
+   if still visible after 1-4.
+9. **Harness observer tax.** `observer_tick` 30.7% exclusive
+   sampled CPU in the native match runner, even with recording
+   off. That is harness, not product, but it taxes every botlib
+   evaluation run. Collision: botlib campaign owns the runner;
+   sequence there, do not fork it here.
 
 ## Collision notes
 
@@ -131,9 +159,9 @@ campaign, never handled by excluding territory:
 - **Botlib campaign:** fixes inside botlib or the shared script
   crate sequence so they cannot contaminate the mixed-lib
   statistical evaluation.
-- **7.2 client/network:** client/snapshot/prediction candidates
-  rebase over that campaign's churn; its merge triggers a
-  re-baseline note here, not a redo of merged fixes.
+- **7.2 client/network:** merged and closed (PR #23). The
+  client-host answer path it landed is census candidate 1; the
+  re-baseline after its merge is the census itself.
 - **Emscripten removal:** uniform sets and binds cross the
   wasm-to-JS boundary, so the hand-written host will move
   absolute numbers; parent-relative baselines survive by
@@ -147,7 +175,8 @@ campaign, never handled by excluding territory:
 
 | # | Date | Hypothesis | Verdict | Numbers |
 |---|------|-----------|---------|---------|
-| 0 | 2026-12-25 | Measurement foundation: rebase PR #9 onto main, gate counters/marks behind `r_perfCounters` (default off), in-engine per-frame capture with p50/p95/p99/jitter/hitch reporting, A/A noise floor | foundation landed in PR #9, awaiting merge | A/A median ratio 0.997 (pairs 1-6: 0.995-0.999, pair 7 contended); gate overhead undetectable, paired ratio 0.983 +/- 0.036 contended; evidence below |
+| 0 | 2026-12-25 | Measurement foundation: rebase PR #9 onto main, gate counters/marks behind `r_perfCounters` (default off), in-engine per-frame capture with p50/p95/p99/jitter/hitch reporting, A/A noise floor | foundation landed in PR #9, merged db5d235 | A/A median ratio 0.997 (pairs 1-6: 0.995-0.999, pair 7 contended); gate overhead undetectable, paired ratio 0.983 +/- 0.036 contended; evidence below |
+| 1 | 2026-12-25 | Hot-path census: measure share-of-cost across client frame, server tick, snapshot, QVM, load, sound, harness/build, and re-rank the backlog by measured share | census complete, backlog re-ranked; no optimization code | Client answer path 45.2% self CPU; uniforms 2292.5/frame; server 3.07 ms/tick at 8 bots native; evidence below |
 
 ### Attempt 0 evidence
 
@@ -233,3 +262,40 @@ worktree, so its trusted sanity judged the branch by an old
 rewrite-stats generation. Direct sanity against origin/main
 is the evidence instead. CI green on be406a9 (loop-tests,
 rust-guardrails, wasm, each x2).
+
+### Attempt 1 evidence (hot-path census)
+
+All measurements on the remote GCP host (8 vCPU), main
+db5d235, 2026-12-25 23:40-24:00 UTC. Host load was 0.02-0.98
+for the server and renderer-counter runs (quiet), rising to
+about 4.6 during the corpus run from its own parallel sessions
+plus co-tenants; contended numbers are marked. Browser numbers
+are software GL (llvmpipe): direction transfers to a real GPU,
+magnitude does not. No optimization code in this attempt.
+
+| Area | Metric | Measured cost | Method |
+|------|--------|---------------|--------|
+| Client frame, trap answer path | share of content main-thread CPU | `BinderClient::answer` 45.2% self, 52.8% inclusive; RawVec reserve child 4.7% incl | Firefox profile, profile build (`--profiling-funcs` names), timedemo demo088-test1 800x600, 1200 frames, CPU-delta weighted |
+| Renderer submission | counters/frame, gate on | draws 210.3, indices 56,550, state 183.2, program 64.2, uniforms 2292.5, texbind 118.4, bufbind 342.1, bufup 342.1, bufbytes 932,139, vao 381.4, clears 4.1 | perf.py 3 runs, counters refreshed on db5d235, identical to Attempt 0 |
+| Renderer CPU | share of client CPU | render_view 12.7% incl, draw_generic_batch 9.4% incl, DynamicStream::upload 7.1% incl, glBufferSubData 5.2% incl | same Firefox profile |
+| QVM execution (client) | share of client CPU | `idt3_rs_vm_run` 8.5% self, 9.2% incl; VM_Call 93.2% incl (all guest entry) | same Firefox profile |
+| Prediction / client frame outside renderer | share | not separable from cgame QVM plus answer path without new instrumentation; CL_CGameRendering 87.0% incl contains both | named as unmeasured separately, not guessed |
+| Snapshot parse (client) | share | CL_ReadDemoMessage 6.9% incl | same Firefox profile |
+| Allocation | share of client CPU | malloc 2.2% + free 1.2% self, alloc paths about 5.5% self overall | same Firefox profile |
+| Sound mixing | share of client CPU | MixScratch::mix_range 1.1% self | same Firefox profile |
+| Filesystem / inflate | share of client CPU | miniz inflate 0.6% self, load included in run | same Firefox profile |
+| Server tick, native bot match | ms/tick, ticks/sec | 1 bot: 1.29 ms/tick sim (775 tps); 4 bots: 2.00 ms/tick (500 tps); 8 bots: 3.07 ms/tick (327 tps); marginal about 0.25 ms/bot | match-runner aggressor seed 1337, 2400 ticks, 3 reps each, medians; bot_traps/tick 533 / 623 / 746 |
+| Server tick attribution | sampled CPU share, 8 bots | call_game 46.6% excl (QVM interpreter inlined), observer_tick 30.7% excl (harness), trap dispatch 15.5% incl, compose_snapshot 4.7% incl, GuestMemory set_byte 4.4% excl | gprofng sampling, 9600 ticks; coarse 0.01s quanta, shares indicative not exact |
+| Snapshot composition (server) | share | compose_snapshot 4.7% incl sampled; bytes/snapshot not separately instrumented | gprofng, as above |
+| Load / startup | wall | match-runner startup (pack, botlib init, map) about 0.24s (wall minus sim at 8 bots); smoke aggressor 1200 frames 21.1s median wall including browser start, load, and frames, not isolated time-to-first-frame | 3 reps each |
+| Build (iteration tax) | wall | product incremental build 16.5s; profile build 99.3s; match-runner release build 25.1s | timed on remote host, load under 1 |
+| Corpus (iteration tax) | wall | 4m50s for 8 sessions, 2 at a time; 7 pass, S8 synthvm fails the known virtual-clock check (carried, not census-caused) | tools/corpus.py run --all |
+| Sanity (iteration tax) | wall | SANITY_TIME_PLACEHOLDER | tools/sanity.py full |
+
+Census verdict: the backlog re-ranks with the client-host
+per-trap answer rebuild first, ahead of uniform-set
+deduplication. The renderer counters did not move on current
+main. Server tick at 8 bots (3.07 ms native) is well inside a
+50 ms tick budget; its costs are QVM interpretation and the
+harness observer, not snapshot composition. Wasm size
+2,913,789 bytes at db5d235, reported, not gated.
