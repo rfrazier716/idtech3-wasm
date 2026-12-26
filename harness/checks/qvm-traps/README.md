@@ -13,11 +13,59 @@ scenario check.
   `game` (195 traps), `cgame` (99 traps), and `ui` (96 traps), plus all
   31 `vmMain` exports and explicit exception annotations.
 - `gen_trap_table.py` — Validates `trap_signatures.json` against
-  `engine/code/{game/g_public.h,cgame/cg_public.h,ui/ui_public.h,qcommon/qcommon.h}`
-  and the active switch cases in `sv_game.c`, `cl_cgame.c`, `cl_ui.c`,
-  and generates `engine/code/qcommon/vm_trap_table.h`.
-- `test_table.py` — Unit tests for table schema, C header/switch parity,
-  explicit exceptions, and generated header sync.
+  `engine/code/{game/g_public.h,cgame/cg_public.h,ui/ui_public.h,qcommon/qcommon.h}`,
+  the active switch cases in `sv_game.c`, `cl_cgame.c`, `cl_ui.c`, the
+  hand guest asm equ tables entry for entry, the C prototypes in the
+  module local headers, and the Rust host dispatch trap numbers.
+  Generates `engine/code/qcommon/vm_trap_table.h` plus everything in
+  `generated/`.
+- `generated/` — Generated guest artifacts: `{game,cgame,ui}_syscalls.asm`
+  equ tables, `{game,cgame,ui}_trap_prototypes.h` C prototypes, and
+  `{game,cgame,ui}_traps.rs` Rust guest bindings (trap number constants
+  plus typed `extern "C"` declarations for a `no_std` guest crate).
+- `test_table.py` — Unit tests for table schema, parity across every
+  hand layer, generated output sync, Rust binding compilation, and
+  negative tests proving a wrong trap number, C type, or guest symbol
+  is caught.
+
+## Schema 2 design note (M1, Rust QVM game libraries)
+
+Schema 1 arg kinds (`i32`, `f32`, `string`, `in_buf`, `out_buf`) say
+how the host predicts guest memory writes, but they cannot generate
+typed guest bindings: an `i32` may be an `int`, a `qboolean`, a handle,
+or an enum, and an `in_buf` may be a `vec3_t`, a `trace_t *`, or a
+string. Schema 2 therefore adds three fields per trap: `symbol` (the
+guest symbol the equ table binds to the negative trap address),
+`c_ret`, and `c_params` (C prototype types, harvested from the module
+local headers where a prototype exists and from the `*_syscalls.c`
+wrappers or shared trap convention where it does not). Rust binding
+types are derived from the C types by the mapping table in
+`gen_trap_table.py`, not stored per trap: every word crossing the trap
+boundary is 32 bits, so `long` maps to `i32`, handles and `qboolean`
+map to `i32`, `vec3_t` decays to `*mut f32`, and struct pointers map
+to opaque type aliases the guest crate replaces with `repr(C)` types
+of the same names. An unmapped C type fails validation loudly.
+
+The generated Rust bindings live beside this check rather than in a
+new crate under `rust/`: that workspace is the engine, its guardrails
+assume engine crates, and the guest crate is M2 work that will consume
+these files. The generated asm tables likewise sit beside the check
+and are validated entry for entry against the hand tables in
+`engine/code/`; replacing the hand tables is a separate flip once the
+M2 translator consumes the generated ones, so the engine subtree is
+untouched here. What remains hand-maintained, and why: the C enums and
+host switches (the host implementation), the C wrappers in
+`*_syscalls.c` for native DLL builds, and the Rust host dispatch
+bodies. All of them are now validated against the table, so drift
+fails this check instead of shipping.
+
+Known divergences between layers are ledgered in the JSON under
+`known_divergences` and enforced by the validators: cgame testprint
+traps answered by Rust but unhandled in C, game matrix/angle traps
+missing from the hand asm, unhandled `CM_LOADMODEL` enum values, and
+return-kind mismatches on `memset`/`memcpy`, `PC_FreeSource`, and
+`UI_CM_LERPTAG`. Nothing is renumbered and no extension trap number
+is allocated.
 - `record.py` — Headless Firefox/llvmpipe scenario runner that records
   transcripts into gitignored `harness/out/transcripts/`, verifies 0
   unpredicted guest memory writes in debug hash mode, checks
