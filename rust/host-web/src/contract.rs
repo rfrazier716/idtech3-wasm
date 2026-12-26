@@ -497,16 +497,21 @@ pub enum HostEvent {
 
 /// Storage is named byte blobs, not a filesystem: pk3 packs,
 /// config, saves, demos, screenshots. The host owns where bytes
-/// live (fetch cache, IndexedDB/OPFS, a native directory); the
-/// engine owns what they mean.
+/// live (OPFS on web per the 2026-12-26 verdict, a native
+/// directory later); the engine owns what they mean. The
+/// interface is permanent surface, not seam debt.
 ///
 /// Two classes with different rules, stated per request so
 /// policy is never inferred from the path. Pack bytes are
 /// large, immutable, checksum-keyed, and refetchable; eviction
 /// is acceptable. User state is small, mutable, and
 /// irreplaceable; it gets explicit flush points. Which backend
-/// serves each class is the E4.2 storage policy decision; the
-/// semantics below hold for either.
+/// serves both classes on web (Ryan, 2026-12-26, revisitable
+/// behind this interface); a native host refactors behind
+/// the same requests and the engine does not change. Demos
+/// are the exception: recording streams into a browser
+/// download on completion and is not retained in storage;
+/// playback reads a user-supplied file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StorageClass {
     PackCache,

@@ -261,6 +261,436 @@ export function createMumbleOffer() {
   };
 }
 
+
+// E4.2 storage legs. Ryan verdict 2026-12-26: OPFS serves
+// both storage classes. The contract interface is permanent
+// surface, not seam debt: pack bytes are checksum-keyed cache
+// (eviction acceptable), user state gets explicit flush and
+// write-temp-rename atomicity, and a persist denial is a
+// console capability fact. A native host later implements
+// the same contract over a directory; the engine is unchanged.
+// Demos are not retained in OPFS: recording streams into a
+// download sink and completion hands the file to the browser
+// download path. Playback reads a user-supplied file.
+//
+// Request shape mirrors contract StorageRequest:
+// { id, kind, class, durability, path, bytes?, url?, checksum? }
+// kind: Fetch Read Write Append Flush Delete List Quota
+// class: PackCache UserState; durability: BestEffort Flush
+// Completion: { id, result: { ok:true, value } |
+//   { ok:false, error, ... } } with value one of
+// { type:"Bytes", bytes } { type:"Names", names }
+// { type:"Written", persisted } { type:"Quota", ... }
+// { type:"Done" }. Progress: { id, receivedBytes, totalBytes }.
+
+export function packCacheKey(name, checksum) {
+  const base = String(name).split("/").pop();
+  return checksum ? `packs/${checksum}/${base}` : `packs/${base}`;
+}
+
+export function storagePathSegments(path) {
+  const clean = String(path ?? "").replaceAll("\\", "/").replace(/^\/+/, "");
+  if (!clean || clean.includes("::")) return null;
+  const segments = clean.split("/").filter((part) => part && part !== ".");
+  if (segments.some((part) => part === "..")) return null;
+  return segments;
+}
+
+function bytewiseCompare(a, b) {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  for (let i = 0; i < Math.min(ea.length, eb.length); i++) {
+    if (ea[i] !== eb[i]) return ea[i] - eb[i];
+  }
+  return ea.length - eb.length;
+}
+
+function storageError(error, extra = {}) {
+  return { ok: false, error, ...extra };
+}
+
+function mapStorageException(err, neededBytes = 0) {
+  if (err?.name === "NotFoundError") return storageError("NotFound");
+  if (err?.name === "NotAllowedError" || err?.name === "SecurityError") {
+    return storageError("Denied");
+  }
+  if (err?.name === "QuotaExceededError") {
+    return storageError("QuotaExceeded", {
+      neededBytes,
+      availableBytes: null,
+    });
+  }
+  if (err?.name === "AbortError") return storageError("Cancelled");
+  return storageError("Failed", { message: String(err?.message ?? err) });
+}
+
+/// Shared request execution over a blob backend. Backends
+/// provide read/writeAtomic/append/remove/list/usage; fetch,
+/// progress, cancellation, quota, and error taxonomy live
+/// here so OPFS and the in-memory fake cannot drift.
+function createStorageExecutor(backend, options = {}) {
+  const inFlight = new Map();
+  const fetchImpl = options.fetch ?? globalThis.fetch?.bind(globalThis);
+  const resolveUrl =
+    options.resolveUrl ?? ((request) => request.url ?? request.path);
+
+  async function execute(request, onProgress) {
+    const segments = storagePathSegments(request?.path);
+    if (!segments) {
+      return { id: request?.id, result: storageError("Denied") };
+    }
+    const key = `${request.class === "PackCache" ? "packs" : "user"}/${segments.join("/")}`;
+    const controller = new AbortController();
+    inFlight.set(request.id, controller);
+    try {
+      let value;
+      switch (request.kind) {
+        case "Read": {
+          const bytes = await backend.read(key);
+          if (!bytes) return { id: request.id, result: storageError("NotFound") };
+          value = { type: "Bytes", bytes };
+          break;
+        }
+        case "Write": {
+          const persisted = await backend.writeAtomic(key, request.bytes ?? new Uint8Array());
+          value = { type: "Written", persisted: Boolean(persisted) };
+          break;
+        }
+        case "Append": {
+          const persisted = await backend.append(key, request.bytes ?? new Uint8Array());
+          value = { type: "Written", persisted: Boolean(persisted) };
+          break;
+        }
+        case "Flush": {
+          const persisted = await backend.flush(key);
+          value = { type: "Written", persisted: Boolean(persisted) };
+          break;
+        }
+        case "Delete":
+          await backend.remove(key);
+          value = { type: "Done" };
+          break;
+        case "List": {
+          const prefix = key.endsWith("/") ? key : `${key}/`;
+          const names = (await backend.list(prefix))
+            .map((name) => name.slice(prefix.length))
+            .sort(bytewiseCompare);
+          value = { type: "Names", names };
+          break;
+        }
+        case "Quota": {
+          const quota = await backend.quota();
+          value = { type: "Quota", ...quota };
+          break;
+        }
+        case "Fetch": {
+          const cached = request.class === "PackCache"
+            ? await backend.read(key)
+            : null;
+          if (cached) {
+            onProgress?.({ id: request.id, receivedBytes: cached.length, totalBytes: cached.length });
+            value = { type: "Bytes", bytes: cached };
+            break;
+          }
+          if (!fetchImpl) {
+            return { id: request.id, result: storageError("Unavailable") };
+          }
+          if (controller.signal.aborted) {
+            return { id: request.id, result: storageError("Cancelled") };
+          }
+          let response;
+          try {
+            response = await fetchImpl(resolveUrl(request), {
+              signal: controller.signal,
+            });
+          } catch (err) {
+            if (err?.name === "AbortError") {
+              return { id: request.id, result: storageError("Cancelled") };
+            }
+            return { id: request.id, result: storageError("Network") };
+          }
+          if (!response.ok) {
+            return {
+              id: request.id,
+              result: storageError("HttpStatus", { status: response.status }),
+            };
+          }
+          const totalHeader = response.headers?.get?.("content-length");
+          const totalBytes = totalHeader ? Number(totalHeader) : null;
+          const chunks = [];
+          let received = 0;
+          if (response.body?.getReader) {
+            const reader = response.body.getReader();
+            for (;;) {
+              const { done, value: chunk } = await reader.read();
+              if (done) break;
+              chunks.push(chunk);
+              received += chunk.length;
+              onProgress?.({ id: request.id, receivedBytes: received, totalBytes });
+            }
+          } else {
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            chunks.push(bytes);
+            received = bytes.length;
+            onProgress?.({ id: request.id, receivedBytes: received, totalBytes });
+          }
+          const bytes = new Uint8Array(received);
+          let at = 0;
+          for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length; }
+          if (request.class === "PackCache") {
+            await backend.writeAtomic(key, bytes);
+          }
+          value = { type: "Bytes", bytes };
+          break;
+        }
+        default:
+          return { id: request.id, result: storageError("Failed", { message: `unknown storage kind ${request.kind}` }) };
+      }
+      return { id: request.id, result: { ok: true, value } };
+    } catch (err) {
+      return {
+        id: request.id,
+        result: mapStorageException(err, request.bytes?.length ?? 0),
+      };
+    } finally {
+      inFlight.delete(request.id);
+    }
+  }
+
+  return {
+    execute,
+    cancel(id) {
+      const controller = inFlight.get(id);
+      if (!controller) return false;
+      controller.abort();
+      return true;
+    },
+    persistence: () => backend.persistence(),
+  };
+}
+
+/// In-memory backend with the same contract semantics. This
+/// is the harness and test seam evidence: seeding and readback
+/// go through the same requests the product host executes.
+export function createMemoryStorageHost(options = {}) {
+  const blobs = new Map();
+  const quotaBytes = options.quotaBytes ?? null;
+  const usage = () => [...blobs.values()].reduce((sum, b) => sum + b.length, 0);
+  function checkQuota(key, nextLength) {
+    if (quotaBytes === null) return;
+    const replaced = blobs.get(key)?.length ?? 0;
+    if (usage() - replaced + nextLength > quotaBytes) {
+      const err = new Error("quota exceeded");
+      err.name = "QuotaExceededError";
+      throw err;
+    }
+  }
+  const backend = {
+    async read(key) { return blobs.get(key)?.slice() ?? null; },
+    async writeAtomic(key, bytes) {
+      checkQuota(key, bytes.length);
+      blobs.set(key, bytes.slice());
+      return options.persisted ?? false;
+    },
+    async append(key, bytes) {
+      const old = blobs.get(key) ?? new Uint8Array();
+      checkQuota(key, old.length + bytes.length);
+      const next = new Uint8Array(old.length + bytes.length);
+      next.set(old); next.set(bytes, old.length);
+      blobs.set(key, next);
+      return options.persisted ?? false;
+    },
+    async flush() { return options.persisted ?? false; },
+    async remove(key) { blobs.delete(key); },
+    async list(prefix) {
+      return [...blobs.keys()].filter((key) => key.startsWith(prefix));
+    },
+    async quota() {
+      return {
+        usageBytes: usage(),
+        quotaBytes,
+        persistent: options.persisted ?? false,
+      };
+    },
+    async persistence() {
+      return {
+        type: "StoragePersistence",
+        persistent: options.persisted ?? false,
+        usageBytes: usage(),
+        quotaBytes,
+      };
+    },
+  };
+  return { ...createStorageExecutor(backend, options), blobs };
+}
+
+/// OPFS backend. Both classes live under one origin-private
+/// root, packs/ and user/. Whole-blob writes go to a temp
+/// sibling then rename over the target, so a tab close
+/// mid-write leaves old bytes or new bytes. Append opens the
+/// existing file and seeks to its end. Flush closes the
+/// writable, which is the OPFS commit point.
+export function createOpfsStorageHost(options = {}) {
+  const nav = options.navigator ?? globalThis.navigator;
+  let rootPromise = null;
+  let persistent = false;
+
+  async function root() {
+    if (!nav?.storage?.getDirectory) {
+      const err = new Error("OPFS unavailable");
+      err.name = "SecurityError";
+      throw err;
+    }
+    rootPromise ??= nav.storage.getDirectory();
+    return rootPromise;
+  }
+  async function directory(segments, create = false) {
+    let dir = await root();
+    for (const segment of segments) {
+      dir = await dir.getDirectoryHandle(segment, { create });
+    }
+    return dir;
+  }
+  async function fileHandle(key, create = false) {
+    const segments = key.split("/");
+    const dir = await directory(segments.slice(0, -1), create);
+    return dir.getFileHandle(segments.at(-1), { create });
+  }
+  async function writeHandle(handle, bytes, append = false) {
+    const writable = await handle.createWritable({ keepExistingData: append });
+    try {
+      if (append) await writable.seek((await handle.getFile()).size);
+      await writable.write(bytes);
+      await writable.close();
+    } catch (err) {
+      await writable.abort?.().catch(() => {});
+      throw err;
+    }
+  }
+  const backend = {
+    async read(key) {
+      try {
+        const file = await (await fileHandle(key)).getFile();
+        return new Uint8Array(await file.arrayBuffer());
+      } catch (err) {
+        if (err?.name === "NotFoundError") return null;
+        throw err;
+      }
+    },
+    async writeAtomic(key, bytes) {
+      const segments = key.split("/");
+      const dir = await directory(segments.slice(0, -1), true);
+      const name = segments.at(-1);
+      const tempName = `.${name}.tmp-${Math.random().toString(36).slice(2)}`;
+      const temp = await dir.getFileHandle(tempName, { create: true });
+      try {
+        await writeHandle(temp, bytes);
+        if (typeof temp.move === "function") {
+          await temp.move(dir, name);
+        } else {
+          // No rename in this browser: copy over the target,
+          // then remove the temp. Atomicity degrades to the
+          // writable swap-file commit; named, not hidden.
+          const target = await dir.getFileHandle(name, { create: true });
+          await writeHandle(target, bytes);
+          await dir.removeEntry(tempName);
+        }
+      } catch (err) {
+        await dir.removeEntry(tempName).catch(() => {});
+        throw err;
+      }
+      return persistent;
+    },
+    async append(key, bytes) {
+      await writeHandle(await fileHandle(key, true), bytes, true);
+      return persistent;
+    },
+    async flush() { return persistent; },
+    async remove(key) {
+      const segments = key.split("/");
+      try {
+        const dir = await directory(segments.slice(0, -1));
+        await dir.removeEntry(segments.at(-1));
+      } catch (err) {
+        if (err?.name !== "NotFoundError") throw err;
+      }
+    },
+    async list(prefix) {
+      const names = [];
+      async function walk(dir, at) {
+        for await (const [name, handle] of dir.entries()) {
+          if (name.startsWith(".") && name.includes(".tmp-")) continue;
+          if (handle.kind === "directory") await walk(handle, `${at}${name}/`);
+          else names.push(`${at}${name}`);
+        }
+      }
+      try {
+        await walk(await directory(prefix.replace(/\/$/, "").split("/")), prefix);
+      } catch (err) {
+        if (err?.name !== "NotFoundError") throw err;
+      }
+      return names;
+    },
+    async quota() {
+      const estimate = await nav?.storage?.estimate?.().catch(() => null);
+      return {
+        usageBytes: estimate?.usage ?? 0,
+        quotaBytes: estimate?.quota ?? null,
+        persistent,
+      };
+    },
+    async persistence() {
+      await root();
+      // Persist denial is a capability fact for the console,
+      // reported, never discovered by losing a config.
+      persistent = Boolean(await nav?.storage?.persist?.().catch(() => false));
+      const quota = await backend.quota();
+      return { type: "StoragePersistence", persistent, ...quota };
+    },
+  };
+  return createStorageExecutor(backend, options);
+}
+
+/// Demo recording sink. Chunks stream in during recording;
+/// finish hands one Blob to the browser download path. Demo
+/// bytes are never retained in OPFS. The download leg is
+/// injectable for tests and embedders.
+export function createDemoDownloadSink(name, options = {}) {
+  const chunks = [];
+  let bytes = 0;
+  return {
+    append(chunk) {
+      chunks.push(chunk.slice());
+      bytes += chunk.length;
+    },
+    bytesWritten: () => bytes,
+    finish() {
+      const blob = new Blob(chunks, { type: "application/octet-stream" });
+      const download = options.download ?? ((blobValue, fileName) => {
+        const url = URL.createObjectURL(blobValue);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = fileName;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      });
+      download(blob, name);
+      chunks.length = 0;
+      return { name, bytes };
+    },
+  };
+}
+
+/// Demo playback input: the user supplies the file. Whether
+/// an import-into-storage step exists later is an open
+/// decision; today bytes go straight to the engine.
+export async function readSuppliedDemo(file) {
+  return {
+    name: file.name,
+    bytes: new Uint8Array(await file.arrayBuffer()),
+  };
+}
+
 // E4.4 browser host legs beside the SDL input, window, and
 // GL context bodies. Deletions are held: nothing here is
 // wired into the product build yet, and the SDL legs keep
@@ -634,6 +1064,18 @@ export function attachBrowserHost(canvas, options = {}) {
   // release fell out of a full queue.
   const evictedKeyReleases = new Set();
   const evictedButtonReleases = new Set();
+  // Storage completions and latest progress per fetch id,
+  // drained as FrameInput legs. The storage host is the
+  // OPFS executor unless the embedder injects one (harness
+  // seeding uses the memory host through the same requests).
+  const storageHost = options.storage ?? createOpfsStorageHost({ navigator: nav });
+  const storageCompletions = [];
+  const storageProgress = new Map();
+  if (options.storage || typeof nav?.storage?.getDirectory === "function") {
+    storageHost.persistence?.()
+      .then((fact) => enqueue(fact))
+      .catch(() => {});
+  }
 
   function enqueue(event) {
     if (detached) return false;
@@ -1226,7 +1668,7 @@ export function attachBrowserHost(canvas, options = {}) {
       clipboardRead: typeof nav?.clipboard?.readText === "function",
       clipboardWrite: typeof nav?.clipboard?.writeText === "function",
       dragDropFiles: true,
-      persistentStorage: typeof nav?.storage?.persist === "function",
+      persistentStorage: typeof nav?.storage?.getDirectory === "function",
       textInput: textElement !== null,
       windowTitle: Boolean(doc),
       cursorShape: Boolean(canvas.style),
@@ -1271,11 +1713,12 @@ export function attachBrowserHost(canvas, options = {}) {
       gamepadsRevealed,
       events,
       controllers,
-      storage: [],
-      storageProgress: [],
+      storage: storageCompletions.splice(0),
+      storageProgress: [...storageProgress.values()],
       random: [],
     };
     hiddenAccumMs = 0;
+    storageProgress.clear();
     return frame;
   }
 
@@ -1288,8 +1731,6 @@ export function attachBrowserHost(canvas, options = {}) {
   // Tuple variants carry their payload in a named field:
   // Fatal is { type: "Fatal", fault: { code, message } }.
   const OTHER_LEG_REQUESTS = new Set([
-    "Storage",
-    "CancelStorage",
     "Random",
     "OpenAudioOutput",
     "SubmitAudio",
@@ -1511,6 +1952,18 @@ export function attachBrowserHost(canvas, options = {}) {
         });
         return true;
       }
+      case "Storage": {
+        // Accepted up front; the completion queues for the
+        // next drain, progress keeps latest per id.
+        void storageHost
+          .execute(request.request, (progress) =>
+            storageProgress.set(progress.id, progress),
+          )
+          .then((completion) => storageCompletions.push(completion));
+        return true;
+      }
+      case "CancelStorage":
+        return storageHost.cancel(request.id);
       default:
         if (OTHER_LEG_REQUESTS.has(request?.type)) return false;
         throw new TypeError(

@@ -265,7 +265,7 @@ function makeHost(overrides = {}) {
       writeText: async () => {},
     },
     mediaDevices: { getUserMedia: async () => ({}) },
-    storage: { persist: async () => true },
+    storage: { persist: async () => true, getDirectory: async () => { throw new Error("no opfs in fake"); } },
   };
   const host = attachBrowserHost(canvas, {
     window: win,
@@ -1033,11 +1033,12 @@ test("capabilities, presentation requests, unknown types", async () => {
       { type: "Present" },
       { type: "Fatal", fault: { code: "EngineError", message: "boom" } },
       { type: "Exit" },
+      // Storage is accepted; its completion queues for drain.
       // Other legs refuse rather than pretend.
-      { type: "Storage", request: { id: 1 } },
+      { type: "Storage", request: { id: 1, kind: "Quota", class: "UserState", durability: "BestEffort", path: "baseoa" } },
       { type: "Random", id: 2, len: 16 },
     ]),
-    [true, true, true, true, false, false],
+    [true, true, true, true, true, false],
   );
   assert.deepEqual(seen, [
     ["log", "hello"],
@@ -1070,4 +1071,311 @@ test("detach removes listeners and ignores later arrivals", async () => {
   assert.equal(host.queue({ type: "Text", text: "x", timeMs: 1 }), false);
   assert.equal(await host.execute({ type: "Present" }), false);
   assert.deepEqual(host.drainFrame(1032).events, []);
+});
+
+// E4.2 storage: OPFS and memory backends share one contract
+// executor, so the same suite runs against both. The fake
+// OPFS implements directory and file handles with rename.
+import {
+  createDemoDownloadSink,
+  createMemoryStorageHost,
+  createOpfsStorageHost,
+  packCacheKey,
+  readSuppliedDemo,
+} from "./host.js";
+
+class FakeFileHandle {
+  constructor(dir, name) {
+    this.kind = "file";
+    this.dir = dir;
+    this.name = name;
+  }
+  async getFile() {
+    const bytes = this.dir.files.get(this.name);
+    if (!bytes) {
+      const err = new Error("not found");
+      err.name = "NotFoundError";
+      throw err;
+    }
+    return {
+      size: bytes.length,
+      arrayBuffer: async () => bytes.slice().buffer,
+    };
+  }
+  async createWritable({ keepExistingData = false } = {}) {
+    const dir = this.dir;
+    const name = this.name;
+    let data = keepExistingData
+      ? [...(dir.files.get(name) ?? [])]
+      : [];
+    let at = 0;
+    return {
+      async seek(position) { at = position; },
+      async write(bytes) {
+        for (const byte of bytes) data[at++] = byte;
+      },
+      async close() { dir.files.set(name, new Uint8Array(data)); },
+      async abort() {},
+    };
+  }
+  async move(dir, name) {
+    dir.files.set(name, this.dir.files.get(this.name));
+    this.dir.files.delete(this.name);
+  }
+}
+
+class FakeDirHandle {
+  constructor() {
+    this.kind = "directory";
+    this.dirs = new Map();
+    this.files = new Map();
+  }
+  async getDirectoryHandle(name, { create = false } = {}) {
+    if (!this.dirs.has(name)) {
+      if (!create) {
+        const err = new Error("not found");
+        err.name = "NotFoundError";
+        throw err;
+      }
+      this.dirs.set(name, new FakeDirHandle());
+    }
+    return this.dirs.get(name);
+  }
+  async getFileHandle(name, { create = false } = {}) {
+    if (!this.files.has(name) && !create) {
+      const err = new Error("not found");
+      err.name = "NotFoundError";
+      throw err;
+    }
+    if (!this.files.has(name)) this.files.set(name, new Uint8Array());
+    return new FakeFileHandle(this, name);
+  }
+  async removeEntry(name) {
+    if (!this.files.delete(name) && !this.dirs.delete(name)) {
+      const err = new Error("not found");
+      err.name = "NotFoundError";
+      throw err;
+    }
+  }
+  async *entries() {
+    for (const [name, dir] of this.dirs) yield [name, dir];
+    for (const name of this.files.keys()) {
+      yield [name, new FakeFileHandle(this, name)];
+    }
+  }
+}
+
+function fakeOpfsNavigator(persisted) {
+  const root = new FakeDirHandle();
+  return {
+    root,
+    navigator: {
+      storage: {
+        getDirectory: async () => root,
+        persist: async () => persisted,
+        estimate: async () => ({ usage: 12, quota: 1000000 }),
+      },
+    },
+  };
+}
+
+async function storageSuite(makeHost) {
+  const host = makeHost();
+  const write = await host.execute({
+    id: 1, kind: "Write", class: "UserState", durability: "Flush",
+    path: "baseoa/q3config.cfg", bytes: new TextEncoder().encode("seta x 1"),
+  });
+  assert.equal(write.result.ok, true);
+  assert.equal(write.result.value.type, "Written");
+  // Atomic replace roundtrip (cache roundtrip leg).
+  await host.execute({
+    id: 2, kind: "Write", class: "UserState", durability: "Flush",
+    path: "baseoa/q3config.cfg", bytes: new TextEncoder().encode("seta x 2"),
+  });
+  const read = await host.execute({
+    id: 3, kind: "Read", class: "UserState", durability: "BestEffort",
+    path: "baseoa/q3config.cfg",
+  });
+  assert.equal(new TextDecoder().decode(read.result.value.bytes), "seta x 2");
+  // Append then flush, the streamed log shape.
+  await host.execute({
+    id: 4, kind: "Append", class: "UserState", durability: "BestEffort",
+    path: "baseoa/qconsole.log", bytes: new TextEncoder().encode("a\n"),
+  });
+  await host.execute({
+    id: 5, kind: "Append", class: "UserState", durability: "BestEffort",
+    path: "baseoa/qconsole.log", bytes: new TextEncoder().encode("b\n"),
+  });
+  const flush = await host.execute({
+    id: 6, kind: "Flush", class: "UserState", durability: "Flush",
+    path: "baseoa/qconsole.log",
+  });
+  assert.equal(flush.result.value.type, "Written");
+  const log = await host.execute({
+    id: 7, kind: "Read", class: "UserState", durability: "BestEffort",
+    path: "baseoa/qconsole.log",
+  });
+  assert.equal(new TextDecoder().decode(log.result.value.bytes), "a\nb\n");
+  // Listing is bytewise, exact case.
+  for (const [id, name] of [[8, "b.pk3"], [9, "A.pk3"], [10, "a.pk3"]]) {
+    await host.execute({
+      id, kind: "Write", class: "PackCache", durability: "BestEffort",
+      path: `baseoa/${name}`, bytes: new Uint8Array([1]),
+    });
+  }
+  const list = await host.execute({
+    id: 11, kind: "List", class: "PackCache", durability: "BestEffort",
+    path: "baseoa",
+  });
+  assert.deepEqual(list.result.value.names, ["A.pk3", "a.pk3", "b.pk3"]);
+  // Missing read and path escape are values, not throws.
+  const missing = await host.execute({
+    id: 12, kind: "Read", class: "UserState", durability: "BestEffort",
+    path: "baseoa/nope.cfg",
+  });
+  assert.equal(missing.result.error, "NotFound");
+  const escape = await host.execute({
+    id: 13, kind: "Read", class: "UserState", durability: "BestEffort",
+    path: "../secret",
+  });
+  assert.equal(escape.result.error, "Denied");
+  const quota = await host.execute({
+    id: 14, kind: "Quota", class: "UserState", durability: "BestEffort",
+    path: "baseoa",
+  });
+  assert.equal(quota.result.value.type, "Quota");
+  await host.execute({
+    id: 15, kind: "Delete", class: "UserState", durability: "BestEffort",
+    path: "baseoa/qconsole.log",
+  });
+  const gone = await host.execute({
+    id: 16, kind: "Read", class: "UserState", durability: "BestEffort",
+    path: "baseoa/qconsole.log",
+  });
+  assert.equal(gone.result.error, "NotFound");
+  return host;
+}
+
+test("storage contract: memory backend", async () => {
+  await storageSuite(() => createMemoryStorageHost({ persisted: true }));
+});
+
+test("storage contract: OPFS backend over fake handles", async () => {
+  const { navigator } = fakeOpfsNavigator(true);
+  const host = await storageSuite(() => createOpfsStorageHost({ navigator }));
+  const fact = await host.persistence();
+  assert.equal(fact.type, "StoragePersistence");
+  assert.equal(fact.persistent, true);
+  assert.equal(fact.quotaBytes, 1000000);
+});
+
+test("persist denial is a capability fact", async () => {
+  const { navigator } = fakeOpfsNavigator(false);
+  const host = createOpfsStorageHost({ navigator });
+  const fact = await host.persistence();
+  assert.equal(fact.persistent, false);
+});
+
+test("pack fetch caches by checksum key, progress, then cache hit", async () => {
+  let fetches = 0;
+  const payload = new Uint8Array([9, 8, 7, 6]);
+  const host = createMemoryStorageHost({
+    fetch: async () => {
+      fetches++;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => String(payload.length) },
+        arrayBuffer: async () => payload.slice().buffer,
+      };
+    },
+  });
+  const progress = [];
+  const request = {
+    id: 1, kind: "Fetch", class: "PackCache", durability: "BestEffort",
+    path: packCacheKey("baseoa/pak9.pk3", "deadbeef").slice("packs/".length),
+    url: "https://assets.example/pak9.pk3",
+  };
+  const first = await host.execute(request, (p) => progress.push(p));
+  assert.deepEqual([...first.result.value.bytes], [9, 8, 7, 6]);
+  assert.deepEqual(progress, [{ id: 1, receivedBytes: 4, totalBytes: 4 }]);
+  const second = await host.execute({ ...request, id: 2 });
+  assert.deepEqual([...second.result.value.bytes], [9, 8, 7, 6]);
+  assert.equal(fetches, 1);
+});
+
+test("missing pak fetch reports HttpStatus; cancel reports Cancelled", async () => {
+  const missing = createMemoryStorageHost({
+    fetch: async () => ({ ok: false, status: 404, headers: { get: () => null } }),
+  });
+  const result = await missing.execute({
+    id: 1, kind: "Fetch", class: "PackCache", durability: "BestEffort",
+    path: "pak9.pk3", url: "https://assets.example/pak9.pk3",
+  });
+  assert.equal(result.result.error, "HttpStatus");
+  assert.equal(result.result.status, 404);
+
+  const slow = createMemoryStorageHost({
+    fetch: (url, { signal }) =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          const err = new Error("aborted");
+          err.name = "AbortError";
+          reject(err);
+        });
+      }),
+  });
+  const pending = slow.execute({
+    id: 7, kind: "Fetch", class: "PackCache", durability: "BestEffort",
+    path: "pak9.pk3", url: "https://assets.example/pak9.pk3",
+  });
+  assert.equal(slow.cancel(7), true);
+  assert.equal((await pending).result.error, "Cancelled");
+});
+
+test("memory quota refusal carries sizes", async () => {
+  const host = createMemoryStorageHost({ quotaBytes: 4 });
+  const result = await host.execute({
+    id: 1, kind: "Write", class: "UserState", durability: "Flush",
+    path: "baseoa/q3config.cfg", bytes: new Uint8Array(8),
+  });
+  assert.equal(result.result.error, "QuotaExceeded");
+  assert.equal(result.result.neededBytes, 8);
+});
+
+test("demo sink streams to download, supplied demo reads back", async () => {
+  let downloaded = null;
+  const sink = createDemoDownloadSink("match.dm_71", {
+    download: (blob, name) => { downloaded = { blob, name }; },
+  });
+  sink.append(new Uint8Array([1, 2]));
+  sink.append(new Uint8Array([3]));
+  assert.equal(sink.bytesWritten(), 3);
+  assert.deepEqual(sink.finish(), { name: "match.dm_71", bytes: 3 });
+  assert.equal(downloaded.name, "match.dm_71");
+  assert.equal(downloaded.blob.size, 3);
+  const supplied = await readSuppliedDemo({
+    name: "match.dm_71",
+    arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+  });
+  assert.deepEqual([...supplied.bytes], [1, 2, 3]);
+});
+
+test("browser host drains storage completions and persistence fact", async () => {
+  const storage = createMemoryStorageHost({ persisted: false });
+  const { host } = makeHost({ options: { storage } });
+  await host.execute({
+    type: "Storage",
+    request: {
+      id: 5, kind: "Write", class: "UserState", durability: "Flush",
+      path: "baseoa/q3config.cfg", bytes: new Uint8Array([1]),
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const frame = host.drainFrame(1000);
+  assert.equal(frame.storage.length, 1);
+  assert.equal(frame.storage[0].id, 5);
+  assert.equal(frame.storage[0].result.value.persisted, false);
+  assert.ok(frame.events.some((event) => event.type === "StoragePersistence"));
+  host.detach();
 });

@@ -2938,3 +2938,77 @@ Renderer scenes drawn twice 56 of 56 identical, golden
 pictures 56 of 56 match. Sound check pass with negative
 tests. Picture brightness check pass. Guardrails source ok,
 325 seams, 112 retired. Sanity quick clean.
+
+### E4.2 files and storage internalization beside files.c
+
+Ryan verdict 2026-12-26: OPFS for both classes,
+revisitable behind the contract interface, which is
+permanent surface and not seam debt. A native refactor
+later implements the same requests over a directory and
+the engine does not change. Pack bytes are checksum-keyed
+cache with eviction acceptable. User state gets explicit
+flush and write-temp-rename atomicity for config and
+saves. Persist denial is a console capability fact.
+Demos stream during recording into a browser download on
+completion and are not retained in OPFS; playback reads a
+user-supplied file. Flag: whether an import-into-storage
+step for supplied demos exists later is an open decision;
+today bytes go straight to the engine.
+
+Legs landed beside the product. `web/host.js` gains one
+storage executor over two backends: OPFS
+(`createOpfsStorageHost`, packs/ and user/ under one
+origin-private root, temp-sibling rename for whole-blob
+writes, append by seek-to-end, flush as writable close,
+quota and persist from `navigator.storage`) and an
+in-memory backend (`createMemoryStorageHost`) with the
+same semantics, which is the harness seeding and readback
+path through the same requests. Fetch checks the pack
+cache first, streams progress as latest-per-id state,
+cancels through AbortController including cancel before
+the fetch starts, and reports HttpStatus, Network, and
+Cancelled as values. Listing is bytewise exact case.
+Path escape (`..`, `::`) is Denied. `attachBrowserHost`
+executes Storage and CancelStorage requests, drains
+completions and progress as FrameInput legs, and queues
+the StoragePersistence fact. Demo legs:
+`createDemoDownloadSink` streams chunks to a download on
+finish, `readSuppliedDemo` reads the user file.
+
+Rust policy values land in `vfs::storage`: per-path class
+and write rule (packs cache, config and saves atomic
+replace with flush on completion, demos download, the
+rest append with flush point), checksum pack cache key,
+home-before-base search order, bytewise listing sort.
+Contract wording in host-web records the verdict.
+
+`files.c` is not deleted in this slice. It is not ready:
+product entry is still the Emscripten main loop, C callers
+still take synchronous FS handles, and the binder
+filesystem crossings still settle through it. Deleting it
+now would stub file access rather than flip it. It
+deletes with the host entry flip, when engine step wiring
+settles storage completions as step inputs and the search
+path and handle legs above become the product path. No
+seam was added or deleted.
+
+Evidence: Node host tests 32 pass, including the same
+storage suite against memory and fake-OPFS backends
+(atomic replace roundtrip, append and flush, bytewise
+listing, escape denial, quota, delete), pack fetch with
+progress then cache hit, missing-pak HttpStatus, cancel
+as Cancelled, quota refusal with sizes, persist denial
+fact, demo download and supplied readback, and browser
+host drain of completions. That is the cache roundtrip
+and missing-pak evidence feasible beside the product; a
+staged-server missing-pak download in the shipped page
+still needs the entry flip. VFS and host-web Rust tests
+pass, fmt clean.
+Product evidence on this tree: build green, wasm
+3,281,259 bytes and JS 228,166 report-only, unchanged
+from the flip slice because the legs are beside the
+product. Menu smoke pass, non-black fraction 0.096.
+Seeded playback pass, samples identical. Renderer scenes
+pass with negative tests. Sound check pass with negative
+tests. Guardrails source ok, 325 seams, 112 retired,
+target imports 80 with 56 gl. Sanity quick clean.
