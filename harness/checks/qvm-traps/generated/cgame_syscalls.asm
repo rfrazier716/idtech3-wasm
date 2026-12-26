@@ -1,6 +1,6 @@
-// Generated cgame guest equ table. Do not edit by hand.
-// Source of truth: harness/checks/qvm-traps/trap_signatures.json
-// Regenerate: python3 harness/checks/qvm-traps/gen_trap_table.py
+; Generated cgame guest equ table. Do not edit by hand.
+; Source of truth: harness/checks/qvm-traps/trap_signatures.json
+; Regenerate: python3 harness/checks/qvm-traps/gen_trap_table.py
 
 code
 
@@ -104,7 +104,7 @@ equ	floor	-108
 equ	ceil	-109
 equ	acos	-112
 
-// Extra symbols preserved from the hand table; see known_divergences in trap_signatures.json.
+; Extra symbols preserved from the hand table; see known_divergences in trap_signatures.json.
 equ	trap_CM_LoadModel	-22
 equ	testPrintInt	-110
 equ	testPrintFloat	-111

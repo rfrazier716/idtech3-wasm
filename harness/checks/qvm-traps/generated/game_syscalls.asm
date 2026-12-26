@@ -1,6 +1,6 @@
-// Generated game guest equ table. Do not edit by hand.
-// Source of truth: harness/checks/qvm-traps/trap_signatures.json
-// Regenerate: python3 harness/checks/qvm-traps/gen_trap_table.py
+; Generated game guest equ table. Do not edit by hand.
+; Source of truth: harness/checks/qvm-traps/trap_signatures.json
+; Regenerate: python3 harness/checks/qvm-traps/gen_trap_table.py
 
 code
 
@@ -200,6 +200,6 @@ equ	trap_BotLibFreeSource	-580
 equ	trap_BotLibReadToken	-581
 equ	trap_BotLibSourceFileAndLine	-582
 
-// Extra symbols preserved from the hand table; see known_divergences in trap_signatures.json.
+; Extra symbols preserved from the hand table; see known_divergences in trap_signatures.json.
 equ	testPrintInt	-113
 equ	testPrintFloat	-114

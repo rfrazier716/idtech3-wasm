@@ -674,13 +674,14 @@ def _banner(kind: str) -> list[str]:
 
 def generate_asm(table: dict, mod_name: str) -> str:
     mod = table["modules"][mod_name]
-    lines = [f"// {line}" for line in _banner(f"{mod_name} guest equ table")]
+    # q3asm comments start with ; (// is an unknown token there).
+    lines = [f"; {line}" for line in _banner(f"{mod_name} guest equ table")]
     lines += ["", "code", ""]
     for t in sorted(mod["traps"], key=lambda t: t["id"]):
         lines.append(f"equ\t{t['symbol']}\t{-(t['id'] + 1)}")
     extras = mod.get("extra_asm_symbols", [])
     if extras:
-        lines += ["", "// Extra symbols preserved from the hand table;"
+        lines += ["", "; Extra symbols preserved from the hand table;"
                   " see known_divergences in trap_signatures.json."]
         for extra in extras:
             lines.append(f"equ\t{extra['symbol']}\t{extra['value']}")
