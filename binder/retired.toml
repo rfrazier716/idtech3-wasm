@@ -592,3 +592,23 @@ check = "console-chat"
 source = "engine/code/client/cl_ui.c"
 slice = "E2 UI, cinematics, console"
 check = "qvm-traps"
+
+# Host-entry flip slice (Ryan verdict 2026-12-26): sound codec
+# and JPEG C left the build; source stays as reference. Rust
+# formats decodes Ogg Vorbis/Ogg Opus and encodes JPEG.
+# SDL four files and cl_avi.c remain: SDL still provides
+# product input/GL/audio under the Emscripten entry.
+[[retired]]
+source = "engine/code/client/snd_codec_ogg.c"
+slice = "E4.5 sound and codec wiring, host-entry flip deletions"
+check = "sound"
+
+[[retired]]
+source = "engine/code/client/snd_codec_opus.c"
+slice = "E4.5 sound and codec wiring, host-entry flip deletions"
+check = "sound"
+
+[[retired]]
+source = "engine/code/renderercommon/tr_image_jpg.c"
+slice = "E4.5 sound and codec wiring, host-entry flip deletions"
+check = "image-jpeg"

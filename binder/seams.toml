@@ -1537,14 +1537,6 @@ pointers = []
 removed_by = "E4.6 renderer and shim internalization"
 
 [[seam]]
-symbol = "idt3_c_ref_encode_jpeg"
-kind = "contract"
-direction = "rust-to-c"
-callers = ["binder/src/renderer.rs (encode_jpeg)"]
-pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "E4.5 sound and codec wiring"
-
-[[seam]]
 symbol = "idt3_c_ref_file_exists"
 kind = "contract"
 direction = "rust-to-c"
@@ -1615,14 +1607,6 @@ direction = "rust-to-c"
 callers = ["binder/src/renderer.rs (read_file)"]
 pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
 removed_by = "E4.2 files and storage internalization"
-
-[[seam]]
-symbol = "idt3_c_ref_save_jpeg"
-kind = "contract"
-direction = "rust-to-c"
-callers = ["binder/src/renderer.rs (save_jpeg)"]
-pointers = [{ name = "arguments and answers", owner = "the caller", lifetime = "call" }]
-removed_by = "E4.5 sound and codec wiring"
 
 [[seam]]
 symbol = "idt3_c_ref_set_gamma"

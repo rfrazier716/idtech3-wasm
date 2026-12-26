@@ -2890,3 +2890,51 @@ playback pass, samples identical. Guardrails source ok,
 326 seams, 109 retired. Sanity quick clean. Goldens were
 not refreshed; they match again because the overlay is
 gone.
+
+### Host-entry flip slice: sound and JPEG deletions, SDL held by entry
+
+Ryan verdict 2026-12-26: delete the combined SDL and sound
+package in the host entry flip. This slice merged origin/main
+(botlib M5, perf PRs 28/30/31/32; one union conflict in
+binder client_host, mirrored bindings plus configstring
+generation both kept) and landed the deletions that are ready
+without faking the flip.
+
+Deleted from the product build, source retained:
+snd_codec_ogg.c and snd_codec_opus.c with libvorbis, libogg,
+libopus, and opusfile; tr_image_jpg.c with the JPEG encoder
+subset (C-renderer baseline still builds both); the duplicate
+libmumblelink.c cmake append; the idt3_c_ref_save_jpeg and
+idt3_c_ref_encode_jpeg seams. Retained VoIP C no longer
+creates libopus codecs: Rust audio::voip owns encoder and
+decoder state, retained fields are opaque, and the dead
+retained capture encode leg is removed. Retired entries
+109 to 112, seams 327 to 325 after the merge.
+
+Not deleted, blockers named: sdl_input.c, sdl_glimp.c,
+sdl_snd.c, sdl_gamma.c, and cl_avi.c. Product entry is still
+the Emscripten main loop and SDL still provides the actual
+input, GL context, and audio device in the shipped product;
+the host-web legs are beside the product, not its entry.
+Deleting SDL now would stub input, context, and sound rather
+than flip them. The flip still needs engine step wiring
+(E4.3 legs settled live), files/storage (E4.2 backend choice
+still Ryan's), GL import module wiring with swap as Present,
+DMA position shape, gamma final-pass wiring with a brightness
+screenshot pair at non-neutral r_gamma, Mumble host offer as
+product path, and AVI session wiring with a seeded AVI
+comparison for the audio residue decision.
+
+Evidence, same build shape before and after the deletions on
+the merged tree: wasm 3,300,361 to 3,281,259 bytes
+(-19,102), JS 228,166 unchanged, report-only. Artifact
+strings: snd_codec_ogg, snd_codec_opus, tr_image_jpg,
+libvorbis, opusfile, jpeg-9f all absent; SDL strings remain,
+as expected until entry flips. Menu smoke pass, non-black
+fraction 0.096, side by side in
+docs/images/host-flip-menu-sbs.jpg (left E4.4 menu, right
+after deletions). Seeded playback pass, samples identical.
+Renderer scenes drawn twice 56 of 56 identical, golden
+pictures 56 of 56 match. Sound check pass with negative
+tests. Picture brightness check pass. Guardrails source ok,
+325 seams, 112 retired. Sanity quick clean.

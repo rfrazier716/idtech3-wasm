@@ -21,8 +21,8 @@ set(CLIENT_SOURCES
     ${SOURCE_DIR}/client/cl_avi.c
     ${SOURCE_DIR}/client/libmumblelink.c
     ${SOURCE_DIR}/client/snd_rust.c # idtech3-wasm: replaces snd_main, snd_dma, snd_mix, snd_mem, snd_adpcm, snd_wavelet, snd_altivec, snd_codec, snd_codec_wav, snd_openal, qal
-    ${SOURCE_DIR}/client/snd_codec_ogg.c
-    ${SOURCE_DIR}/client/snd_codec_opus.c
+    # SDL stays until host entry flips: sdl_input/sdl_snd still
+    # provide product input and audio under the Emscripten entry.
     ${SOURCE_DIR}/sdl/sdl_input.c
     ${SOURCE_DIR}/sdl/sdl_snd.c
     ${CLIENT_PLATFORM_SOURCES}
@@ -34,6 +34,11 @@ set(CLIENT_SOURCES
 # Rust cinematic player, ConsoleUi, and Rust-owned UI guest;
 # the retained UI service trap handler lives in cl_retained.c
 # with explicit guest base/mask.
+
+# Host-entry flip slice (Ryan verdict 2026-12-26): snd_codec_ogg.c
+# and snd_codec_opus.c left the build with libvorbis/libogg/
+# libopus/opusfile; source stays as reference. Rust formats
+# decode Ogg Vorbis and Ogg Opus (E3/E4.5 wiring).
 
 # idtech3-wasm: cbot test instrument shim, only in IDT3_CBOT=ON
 # profiling/harness builds. Distribution builds (the default) do not
@@ -67,7 +72,9 @@ endif()
 
 if(USE_MUMBLE)
     list(APPEND CLIENT_DEFINITIONS USE_MUMBLE)
-    list(APPEND CLIENT_LIBRARY_SOURCES ${SOURCE_DIR}/client/libmumblelink.c)
+    # libmumblelink.c is already in CLIENT_SOURCES above; the
+    # duplicate append here was removed in the host-entry flip
+    # slice (E4.5 held deletions).
 endif()
 
 list(APPEND CLIENT_BINARY_SOURCES

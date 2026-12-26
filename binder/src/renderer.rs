@@ -63,21 +63,6 @@ unsafe extern "C" {
     fn idt3_c_ref_cin_play(name: *const c_char) -> i32;
     fn idt3_c_ref_cin_run(handle: i32);
     fn idt3_c_ref_cin_upload(handle: i32);
-    fn idt3_c_ref_save_jpeg(
-        path: *const c_char,
-        quality: i32,
-        width: i32,
-        height: i32,
-        rgb: *const u8,
-    );
-    fn idt3_c_ref_encode_jpeg(
-        out_buf: *mut u8,
-        out_cap: usize,
-        quality: i32,
-        width: i32,
-        height: i32,
-        rgb: *const u8,
-    ) -> usize;
     fn idt3_c_ref_write_avi(data: *const u8, size: i32);
     fn idt3_c_ref_swap();
     fn idt3_c_ref_perf_mark(name: *const c_char);

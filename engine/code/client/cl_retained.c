@@ -3374,21 +3374,10 @@ void CL_FirstSnapshot( void ) {
 #ifdef USE_VOIP
 	if (!clc.voipCodecInitialized) {
 		int i;
-		int error;
-
-		clc.opusEncoder = opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, &error);
-
-		if ( error ) {
-			Com_DPrintf("VoIP: Error opus_encoder_create %d\n", error);
-			return;
-		}
-
+		/* Host-entry flip slice: libopus left the build.
+		   Rust audio::voip owns encoder/decoder state
+		   (opus-rs); retained C keeps only flags/targets. */
 		for (i = 0; i < MAX_CLIENTS; i++) {
-			clc.opusDecoder[i] = opus_decoder_create(48000, 1, &error);
-			if ( error ) {
-				Com_DPrintf("VoIP: Error opus_decoder_create(%d) %d\n", i, error);
-				return;
-			}
 			clc.voipIgnore[i] = qfalse;
 			clc.voipGain[i] = 1.0f;
 		}
@@ -3638,7 +3627,7 @@ void CL_VoipNewGeneration(void)
 	clc.voipPower = 0.0f;
 	clc.voipOutgoingSequence = 0;
 
-	opus_encoder_ctl(clc.opusEncoder, OPUS_RESET_STATE);
+	/* Rust VoipCapture resets on generation bump. */
 }
 
 /* retained from cl_main.c: CL_VoipParseTargets */
@@ -3832,10 +3821,8 @@ void CL_CaptureVoip(void)
 				sampbuffer[i] = (int16_t) ((flsamp) * audioMult);
 			}
 
-			// encode raw audio samples into Opus data...
-			bytes = opus_encode(clc.opusEncoder, sampbuffer, samples,
-									(unsigned char *) clc.voipOutgoingData,
-									sizeof (clc.voipOutgoingData));
+			/* Dead retained leg: Rust voice_frame encodes and queues clc_voipOpus. */
+			bytes = 0;
 			if ( bytes <= 0 ) {
 				Com_DPrintf("VoIP: Error encoding %d samples\n", samples);
 				bytes = 0;
