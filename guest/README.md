@@ -32,6 +32,17 @@ one and loads in any engine that implements the trap table.
   to the generated cgame bindings; the guest check drives it
   through a CM trap sink and asserts its prediction checksum
   matches the host parity test.
+- `pushcube-cgame/` -- the push-cube cgame module in Rust (M4 proof):
+  a behavior port of the C example using the generated cgame trap
+  bindings. The native check drives it and the C module through the
+  same snapshot/usercmd script and compares the full trap
+  transcripts, scene-submission bytes included; build-rust.py
+  packages it beside either game module for the in-engine proof.
+- `pushcube-ui/` -- a minimal UI guest scaffold (M4 bindings proof):
+  answers `UI_GETAPIVERSION` with 6 and every other export safely,
+  draws nothing. Built and driven natively by the check; deliberately
+  not packaged into the push-cube pk3, where it would replace the
+  engine's menu UI with a blank screen.
 - `neg/` -- negative-test guest: shapes that must translate correctly
   (truncating casts, i64 basics) and shapes that must fail loudly
   (f64, memory.grow), one cargo feature each.

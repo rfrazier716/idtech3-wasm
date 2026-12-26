@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""In-engine proof for the Rust push-cube game module (M3).
+"""In-engine proof for the Rust push-cube game and cgame modules.
 
 Runs the engine headlessly (harness/smoke.py run_engine, Firefox/
 llvmpipe) with a pushcube pk3 overlay, scripted +forward under
 fixedtime, and reads the harness ledger: final player origin and
 cube entity origin from the last state sample. Runs the C baseline
-pk3 and the Rust pk3 under the identical script, then the Rust pk3
-again for ledger determinism. Screenshots land in the output dir.
+(c-c), Rust game + Rust cgame (rust-rust), and C game + Rust cgame
+(c-rust) pk3s under the identical script, then rust-rust again for
+determinism. Origins must match the baseline and the screenshot
+JPEGs must be byte-identical across variants: the cgame scene
+submission is the same, so the rendered frame is the same.
+Screenshots land in the output dir.
 
 Prerequisites: engine built (tools/build.sh), harness pack in
 dist/baseoa/harness.pk3 (tools/fetch-assets.sh +
@@ -15,6 +19,7 @@ the harness venv python: .venv/bin/python examples/push-cube/
 verify-rust.py [--pk3-dir DIR] [--out DIR]
 """
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -81,6 +86,8 @@ def run_once(pk3: pathlib.Path, cfg: pathlib.Path, dist: pathlib.Path,
     text = "\n".join(console)
     assert "pushcube: game initialized" in text, \
         f"{label}: game module did not initialize\n{text[-3000:]}"
+    assert "pushcube cgame: initialized for maps/pushcube.bsp" in text, \
+        f"{label}: cgame module did not initialize\n{text[-3000:]}"
     demo = next((v for v in memfs.values() if v), None)
     assert demo, f"{label}: no demo recorded\n{text[-3000:]}"
     demo_path = out / f"pushcube-verify-{label}.dm_71"
@@ -111,7 +118,10 @@ def run_once(pk3: pathlib.Path, cfg: pathlib.Path, dist: pathlib.Path,
         "player_origin": last["player"]["origin"],
         "cube_origin": cube[0]["origin"],
         "states": len(states),
-        "screenshots": sorted(shots),
+        "screenshots": {
+            name: hashlib.sha256(data).hexdigest()
+            for name, data in sorted(shots.items())
+        },
     }
     print(json.dumps(result))
     return result, ledger
@@ -120,7 +130,7 @@ def run_once(pk3: pathlib.Path, cfg: pathlib.Path, dist: pathlib.Path,
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--pk3-dir", type=pathlib.Path,
-                    default=pathlib.Path("/tmp/m3/pk3"))
+                    default=ROOT / "examples/push-cube/build-rust")
     ap.add_argument("--out", type=pathlib.Path,
                     default=ROOT / "harness/out/pushcube-rust")
     ap.add_argument("--dist", type=pathlib.Path, default=ROOT / "dist")
@@ -135,27 +145,45 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     cfg = args.out / "pushcube-verify.cfg"
     cfg.write_text(CFG)
-    rust_pk3 = args.pk3_dir / "pushcube/pak0.pk3"
-    c_pk3 = args.pk3_dir / "pushcube-c/pak0.pk3"
-    for pk3 in (rust_pk3, c_pk3):
+    variants = ["c-c", "rust-rust", "c-rust"]
+    pk3s = {v: args.pk3_dir / v / "pak0.pk3" for v in variants}
+    for pk3 in pk3s.values():
         assert pk3.exists(), f"missing {pk3}; run build-rust.py first"
 
-    c_result, _ = run_once(c_pk3, cfg, args.dist, "c", args.out)
-    rust_result, rust_ledger = run_once(
-        rust_pk3, cfg, args.dist, "rust", args.out)
-    rust2_result, rust2_ledger = run_once(
-        rust_pk3, cfg, args.dist, "rust2", args.out)
+    results = {}
+    ledgers = {}
+    for variant in variants:
+        results[variant], ledgers[variant] = run_once(
+            pk3s[variant], cfg, args.dist, variant, args.out)
+    repeat_result, repeat_ledger = run_once(
+        pk3s["rust-rust"], cfg, args.dist, "rust-rust-repeat", args.out)
 
-    for key in ("player_origin", "cube_origin"):
-        for a, b in zip(c_result[key], rust_result[key]):
-            assert abs(a - b) < 0.01, \
-                f"{key} differs: C {c_result[key]} vs Rust {rust_result[key]}"
-    assert rust_result["player_origin"] == rust2_result["player_origin"]
-    assert rust_result["cube_origin"] == rust2_result["cube_origin"]
-    diffs = smoke.ledger_diff(rust_ledger, rust2_ledger, "ledger")
-    print(f"rust repeat ledger diff: {len(diffs)} differences")
+    baseline = results["c-c"]
+    for variant in variants[1:]:
+        for key in ("player_origin", "cube_origin"):
+            for a, b in zip(baseline[key], results[variant][key]):
+                assert abs(a - b) < 0.01, \
+                    f"{variant} {key} differs: C {baseline[key]} " \
+                    f"vs {results[variant][key]}"
+        assert results[variant]["screenshots"] == baseline["screenshots"], \
+            f"{variant} screenshot differs from C baseline: " \
+            f"{results[variant]['screenshots']} vs " \
+            f"{baseline['screenshots']}"
+    assert repeat_result["player_origin"] == \
+        results["rust-rust"]["player_origin"]
+    assert repeat_result["cube_origin"] == results["rust-rust"]["cube_origin"]
+    assert repeat_result["screenshots"] == \
+        results["rust-rust"]["screenshots"]
+    diffs = smoke.ledger_diff(ledgers["rust-rust"], repeat_ledger, "ledger")
+    print(f"rust-rust repeat ledger diff: {len(diffs)} differences")
     for d in diffs[:10]:
         print(" ", d)
+    for variant in variants + ["rust-rust-repeat"]:
+        r = repeat_result if variant == "rust-rust-repeat" else results[variant]
+        shots = ", ".join(f"{name} sha256:{digest[:16]}"
+                          for name, digest in r["screenshots"].items())
+        print(f"{variant}: player {r['player_origin']} "
+              f"cube {r['cube_origin']} {shots}")
     print("PUSHCUBE ENGINE PROOF: pass")
     return 0
 

@@ -1,18 +1,28 @@
 #!/usr/bin/env python3
-"""Build the push-cube pk3 with the Rust game module (M3 proof).
+"""Build push-cube pk3s with the Rust game and cgame modules.
 
-One command: Rust guest (guest/pushcube-game) -> wasm intermediate ->
-tools/wasm2qvm translation -> q3asm with the generated game syscall
-table -> vm/qagame.qvm, packaged with the C cgame (code/build-qvms.sh)
-and the map BSP in the same overlay layout build.sh produces.
+One command builds each module once (Rust guests through
+tools/wasm2qvm with the generated syscall tables, C modules through
+code/build-qvms.sh) and packages the four combinations as pk3
+overlays in the layout build.sh produces:
+
+  <out>/rust-rust/pak0.pk3   Rust qagame + Rust cgame
+  <out>/c-rust/pak0.pk3      C qagame + Rust cgame (cross-check)
+  <out>/rust-c/pak0.pk3      Rust qagame + C cgame (M3 shape)
+  <out>/c-c/pak0.pk3         C baseline
+
+The Rust UI scaffold guest is also built to <out>/ui.qvm as a
+bindings compile proof. It is deliberately not packaged into any
+pk3: it would replace the engine's menu UI with a blank screen.
 
 Usage:
   python3 examples/push-cube/build-rust.py [--out DIR] [--stage-dist]
+      [--variants rust-rust,c-rust,rust-c,c-c] [--skip-ui]
 
---out defaults to examples/push-cube/build-rust/. The C qagame built
-alongside (for baseline comparison) lands in <out>/c-baseline/vm/.
---stage-dist also copies the pk3 into dist/pushcube/ and registers
-the game directory in dist/ioquake3-config.json, like build.sh.
+--out defaults to examples/push-cube/build-rust/. --stage-dist also
+copies the rust-rust pk3 into dist/pushcube/ and registers the game
+directory in dist/ioquake3-config.json, like build.sh.
+verify-rust.py runs the variants in-engine.
 """
 import argparse
 import json
@@ -23,6 +33,13 @@ import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+
+VARIANTS = {
+    "rust-rust": ("rust", "rust"),
+    "c-rust": ("c", "rust"),
+    "rust-c": ("rust", "c"),
+    "c-c": ("c", "c"),
+}
 
 
 def run(cmd, cwd=ROOT):
@@ -38,55 +55,80 @@ def package(game_dir: pathlib.Path, pk3: pathlib.Path):
     print(f"   {pk3} ({pk3.stat().st_size} bytes)")
 
 
+def build_rust_guest(crate: str, family: str, out_qvm: pathlib.Path,
+                     keep_dir: pathlib.Path, stem: str):
+    run([sys.executable, ROOT / "tools/wasm2qvm/build_guest.py",
+         ROOT / crate,
+         "--out", out_qvm,
+         "--syscalls",
+         ROOT / f"harness/checks/qvm-traps/generated/{family}_syscalls.asm",
+         "--keep-wasm", keep_dir / f"{stem}.wasm",
+         "--keep-asm", keep_dir / f"{stem}.asm"])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=pathlib.Path, default=HERE / "build-rust")
     ap.add_argument("--stage-dist", action="store_true")
+    ap.add_argument("--variants", default=",".join(VARIANTS),
+                    help="comma-separated subset of " + ",".join(VARIANTS))
+    ap.add_argument("--skip-ui", action="store_true",
+                    help="do not build the UI scaffold guest")
     args = ap.parse_args()
+    variants = [v.strip() for v in args.variants.split(",") if v.strip()]
+    unknown = [v for v in variants if v not in VARIANTS]
+    if unknown:
+        ap.error(f"unknown variants: {unknown}")
     out = args.out.resolve()
-    game = out / "pushcube"
-    (game / "maps").mkdir(parents=True, exist_ok=True)
-    (game / "vm").mkdir(parents=True, exist_ok=True)
+    modules = out / "modules"
+    (modules / "maps").mkdir(parents=True, exist_ok=True)
+    (modules / "vm").mkdir(parents=True, exist_ok=True)
 
     print("== map: map/pushcube.map -> maps/pushcube.bsp")
     run([sys.executable, HERE / "tools/map2bsp.py",
-         HERE / "map/pushcube.map", game / "maps/pushcube.bsp"])
+         HERE / "map/pushcube.map", modules / "maps/pushcube.bsp"])
 
-    print("== C modules (cgame for the pk3, qagame as baseline)")
+    print("== C modules (baseline and cross-check halves)")
     c_dir = out / "c-baseline"
     run([HERE / "code/build-qvms.sh", c_dir])
-    (game / "vm/cgame.qvm").write_bytes(
-        (c_dir / "vm/cgame.qvm").read_bytes())
 
     print("== Rust game module: guest/pushcube-game -> vm/qagame.qvm")
-    run([sys.executable, ROOT / "tools/wasm2qvm/build_guest.py",
-         ROOT / "guest/pushcube-game",
-         "--out", game / "vm/qagame.qvm",
-         "--syscalls",
-         ROOT / "harness/checks/qvm-traps/generated/game_syscalls.asm",
-         "--keep-wasm", out / "qagame.wasm",
-         "--keep-asm", out / "qagame.asm"])
+    build_rust_guest("guest/pushcube-game", "game",
+                     modules / "vm/qagame-rust.qvm", out, "qagame")
+    print("== Rust cgame module: guest/pushcube-cgame -> vm/cgame.qvm")
+    build_rust_guest("guest/pushcube-cgame", "cgame",
+                     modules / "vm/cgame-rust.qvm", out, "cgame")
+    if not args.skip_ui:
+        print("== Rust UI scaffold: guest/pushcube-ui -> ui.qvm "
+              "(not packaged)")
+        build_rust_guest("guest/pushcube-ui", "ui",
+                         out / "ui.qvm", out, "ui")
 
-    print("== package pk3 (Rust qagame + C cgame)")
-    package(game, game / "pak0.pk3")
-    print("== package pk3 (C baseline)")
-    c_game = out / "pushcube-c"
-    (c_game / "maps").mkdir(parents=True, exist_ok=True)
-    (c_game / "vm").mkdir(parents=True, exist_ok=True)
-    (c_game / "maps/pushcube.bsp").write_bytes(
-        (game / "maps/pushcube.bsp").read_bytes())
-    (c_game / "vm/qagame.qvm").write_bytes(
-        (c_dir / "vm/qagame.qvm").read_bytes())
-    (c_game / "vm/cgame.qvm").write_bytes(
-        (c_dir / "vm/cgame.qvm").read_bytes())
-    package(c_game, c_game / "pak0.pk3")
+    qagame = {"rust": modules / "vm/qagame-rust.qvm",
+              "c": c_dir / "vm/qagame.qvm"}
+    cgame = {"rust": modules / "vm/cgame-rust.qvm",
+             "c": c_dir / "vm/cgame.qvm"}
+    for variant in variants:
+        game_kind, cgame_kind = VARIANTS[variant]
+        print(f"== package pk3 ({variant}: {game_kind} qagame + "
+              f"{cgame_kind} cgame)")
+        game = out / variant
+        (game / "maps").mkdir(parents=True, exist_ok=True)
+        (game / "vm").mkdir(parents=True, exist_ok=True)
+        (game / "maps/pushcube.bsp").write_bytes(
+            (modules / "maps/pushcube.bsp").read_bytes())
+        (game / "vm/qagame.qvm").write_bytes(
+            qagame[game_kind].read_bytes())
+        (game / "vm/cgame.qvm").write_bytes(
+            cgame[cgame_kind].read_bytes())
+        package(game, game / "pak0.pk3")
 
     if args.stage_dist:
         dist = ROOT / "dist"
-        if (dist / "baseoa").is_dir():
+        if (dist / "baseoa").is_dir() and "rust-rust" in variants:
             (dist / "pushcube").mkdir(exist_ok=True)
             (dist / "pushcube/pak0.pk3").write_bytes(
-                (game / "pak0.pk3").read_bytes())
+                (out / "rust-rust/pak0.pk3").read_bytes())
             cfg_path = dist / "ioquake3-config.json"
             cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
             cfg["pushcube"] = {"files": [
@@ -94,7 +136,8 @@ def main():
             cfg_path.write_text(json.dumps(cfg))
             print("== staged: dist/pushcube/pak0.pk3 (+ config entry)")
         else:
-            print("no dist/baseoa; skipping stage (build engine first)")
+            print("no dist/baseoa or no rust-rust variant; "
+                  "skipping stage (build engine first)")
 
     print("run: python3 -m http.server -d dist 8000, then open "
           "http://localhost:8000/ioquake3.html?com_basegame=baseoa"

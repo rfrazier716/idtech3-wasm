@@ -167,6 +167,16 @@ path = "guest/movement-cgame-fixture"
 deps = ["guest-runtime", "guest-movement"]
 unsafe = true
 
+[crate.guest-pushcube-cgame]
+path = "guest/pushcube-cgame"
+deps = ["guest-runtime"]
+unsafe = true
+
+[crate.guest-pushcube-ui]
+path = "guest/pushcube-ui"
+deps = ["guest-runtime"]
+unsafe = true
+
 [crate.guest-neg]
 path = "guest/neg"
 deps = []
