@@ -106,6 +106,7 @@ impl ClientCore {
         self.entity_baselines = alloc::vec![[Word::default(); 52]; 1024];
         self.snapshot_ring = alloc::vec![Snapshot::default(); PACKET_BACKUP as usize];
         self.snap = Snapshot::default();
+        self.snap_generation = self.snap_generation.wrapping_add(1);
         self.snapshots.clear();
         self.new_snapshots = false;
         self.parse_entities_num = 0;
@@ -632,6 +633,7 @@ impl ClientCore {
             }
         }
         self.snap = new_snap.clone();
+        self.snap_generation = self.snap_generation.wrapping_add(1);
         self.snapshot_ring[(new_snap.summary.message_num & 31) as usize] = new_snap.clone();
         self.snapshots = self.snapshot_ring.iter().map(|s| s.summary).collect();
         if self.settings.shownet == 3 {
@@ -1535,9 +1537,11 @@ mod tests {
         core.parse_server_message(&msg, &PakFacts::default());
         assert_eq!(core.server_command_sequence, 6);
         assert_eq!(core.server_commands[6], b"print \"hi\"");
+        let snap_gen_before = core.snap_generation;
         let e = core.parse_server_message(&snap, &PakFacts::default());
         assert!(errors(&e).is_empty());
         assert!(core.snap.summary.valid);
+        assert!(core.snap_generation > snap_gen_before);
         assert_eq!(core.snap.areamask[..2], [1, 2]);
         assert_eq!(core.snap.entities.len(), 2);
         assert_eq!(core.snap.entities[0][1].as_i32(), 8);
@@ -1570,6 +1574,7 @@ mod tests {
         assert_eq!(core.snap.entities.len(), 1);
         assert_eq!(core.snap.entities[0][0].as_i32(), 3);
         // Invalid delta: discarded, wording, snap unchanged.
+        let snap_gen_valid = core.snap_generation;
         core.server_message_sequence = 40;
         let bad = snapshot(5, 13000, &ps2, &ps2, &[]);
         let e = core.parse_server_message(&bad, &PakFacts::default());
@@ -1579,6 +1584,7 @@ mod tests {
                 .any(|l| l == b"Delta frame too old.\n" || l.starts_with(b"Delta from invalid"))
         );
         assert_eq!(core.snap.summary.message_num, 4);
+        assert_eq!(core.snap_generation, snap_gen_valid);
         // get_snapshot bounds.
         assert!(core.get_snapshot(4).0.is_some());
         assert!(core.get_snapshot(99).0.is_none());

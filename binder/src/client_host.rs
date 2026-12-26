@@ -501,7 +501,10 @@ pub struct BinderClient {
     text: Vec<u8>,
     pending_requests: VecDeque<Request>,
     mirrored_cs_generation: u64,
+    mirrored_snap_generation: u64,
+    mirrored_browser_generation: u64,
     mirrored_browser: Vec<u8>,
+    mirrored_download: Option<(Vec<u8>, i32, i32)>,
     answer_depth: u32,
     prev_state: client::SessionState,
     actions: Vec<CAction>,
@@ -879,7 +882,9 @@ impl BinderClient {
             self.mirrored_cs_generation=self.host.core.configstrings_generation;
         }
         // Browser mirror only after seed; never erase favorites.
-        if self.browser_seeded {
+        if self.browser_seeded
+            && self.host.core.browser_generation != self.mirrored_browser_generation
+        {
             let mut blob=Vec::new();
             for (list,which) in [(0,client::BrowserList::Local),(1,client::BrowserList::Global),(2,client::BrowserList::Favorites)]{
                 for (i,e) in self.host.browser_entries(which).iter().enumerate(){
@@ -897,10 +902,13 @@ impl BinderClient {
                 for (list,i,text) in mirrors{ self.push_action_c(2,86,list,i,text.as_bytes()); }
                 self.mirrored_browser=blob;
             }
+            self.mirrored_browser_generation = self.host.core.browser_generation;
         }
-        if self.host.core.snap.summary.valid{
-            // Write the payload straight into the arena; building a
-            // fresh Vec per trap and copying it in was pure overhead.
+        if !self.host.core.snap.summary.valid {
+            self.mirrored_snap_generation = u64::MAX;
+        } else if self.host.core.snap_generation != self.mirrored_snap_generation {
+            // Write the snapshot payload only when a new snapshot was
+            // parsed, not on every cgame trap answer.
             let start=self.arena.len() as i32;
             let words=self.host.core.snap.player.len()
                 +self.host.core.snap.entities.iter().map(|e| e.len()).sum::<usize>();
@@ -909,15 +917,24 @@ impl BinderClient {
             for e in self.host.core.snap.entities.iter(){for w in e.iter(){self.arena.extend_from_slice(&w.as_u32().to_le_bytes());}}
             let (parse_num,entity_count)=(self.host.core.snap.parse_entities_num,self.host.core.snap.entities.len() as i32);
             self.actions.push(CAction{kind:2,a:84,b:parse_num,c:entity_count,start,end:self.arena.len() as i32});
+            self.mirrored_snap_generation = self.host.core.snap_generation;
         }
         let state=self.host.core.state;
         if self.prev_state==client::SessionState::Primed && state==client::SessionState::Active{
             self.push_action_c(2,88,self.host.core.snap.snap_flags,0,b"");
         }
         self.prev_state=state;
-        // Download cvars for UI (cl_main.c:2178-2181,2260), written
-        // straight into the arena instead of clone+format+copy.
-        {
+        // Download cvars for UI (cl_main.c:2178-2181,2260); emit only
+        // when changed so unchanged traps produce zero mirror actions.
+        let dl_changed = match &self.mirrored_download {
+            Some((name, size, count)) => {
+                *size != self.host.core.download_size
+                    || *count != self.host.core.download_count
+                    || name.as_slice() != self.host.core.download_name.as_slice()
+            }
+            None => true,
+        };
+        if dl_changed {
             let start=self.arena.len() as i32;
             self.arena.extend_from_slice(&self.host.core.download_name);
             self.arena.push(0x1f);
@@ -925,10 +942,17 @@ impl BinderClient {
             self.arena.push(0x1f);
             push_i32_decimal(&mut self.arena,self.host.core.download_count);
             self.actions.push(CAction{kind:2,a:104,b:0,c:0,start,end:self.arena.len() as i32});
+            self.mirrored_download = Some((
+                self.host.core.download_name.clone(),
+                self.host.core.download_size,
+                self.host.core.download_count,
+            ));
         }
         // Mirror actions first, then step actions: rotate in place
         // instead of draining into a fresh Vec per trap.
-        self.actions.rotate_left(step_action_count);
+        if step_action_count > 0 && step_action_count < self.actions.len() {
+            self.actions.rotate_left(step_action_count);
+        }
         self.fill(out);
     }
     fn fill(&mut self, out: *mut CAnswer) {
@@ -987,7 +1011,10 @@ pub unsafe extern "C" fn idt3_rs_client_init(e: *mut crate::console::Engine, out
         text: Vec::new(),
         pending_requests: VecDeque::new(),
         mirrored_cs_generation: u64::MAX,
+        mirrored_snap_generation: u64::MAX,
+        mirrored_browser_generation: u64::MAX,
         mirrored_browser: Vec::new(),
+        mirrored_download: None,
         answer_depth: 0,
         prev_state: client::SessionState::Disconnected,
         actions: Vec::new(), answer_value: 0, answer_text: Vec::new(), browser_seeded: false,
@@ -1260,7 +1287,7 @@ pub unsafe extern "C" fn idt3_rs_client_command(e: *mut crate::console::Engine, 
                 e.clients=pi(4);e.max_clients=pi(5);e.ping_ms=pi(6);e.game_type=pi(7);e.net_type=pi(8);e.min_ping=pi(9);e.max_ping=pi(10);e.punkbuster=pi(12);e.need_pass=pi(13);e.human_players=pi(14);e.visible=pi(15)!=0;e.raw_adr=f[16].clone();
                 if f[0]==b"3"{e.favorite=true;favorites.push(e);}else{global.push(e);}
             }
-            c.host.seed_browser_cache(global,favorites); c.browser_seeded=true; c.mirrored_browser.clear();
+            c.host.seed_browser_cache(global,favorites); c.browser_seeded=true; c.mirrored_browser.clear(); c.mirrored_browser_generation=u64::MAX;
             runtime::client_host::HostStep::default()
             }
         }
@@ -1360,13 +1387,14 @@ pub unsafe extern "C" fn idt3_rs_client_request_resume(e: *mut crate::console::E
 pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engine, args: *const i32, count: i32, out: *mut CAnswer) -> i32 {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_CLIENT_CGAME_TRAP);
     if args.is_null() || count<=0 { set_pending(1,b"Bad cgame system trap: 0"); no_client(out); return 0; }
-    let argv:Vec<i32>=unsafe{core::slice::from_raw_parts(args,count as usize)}.to_vec();
-    let trap=Trap::new(argv[0],&argv[1..]);
+    let argv = unsafe { core::slice::from_raw_parts(args, count as usize) };
+    let trap_num = argv[0];
+    let trap = Trap::new(trap_num, &argv[1..]);
     let mut base:*mut u8=core::ptr::null_mut(); let mut mask:u32=0;
     unsafe{idt3_c_client_cgame_data(&mut base,&mut mask)};
-    if base.is_null(){ set_pending(1,format!("Bad cgame system trap: {}",argv[0]).as_bytes()); no_client(out); return 0; }
+    if base.is_null(){ set_pending(1,format!("Bad cgame system trap: {trap_num}").as_bytes()); no_client(out); return 0; }
     let mut guest=GuestMem{base,mask};
-    let Some(c)=client(e) else { set_pending(1,format!("Bad cgame system trap: {}",argv[0]).as_bytes()); no_client(out); return 0; };
+    let Some(c)=client(e) else { set_pending(1,format!("Bad cgame system trap: {trap_num}").as_bytes()); no_client(out); return 0; };
     // Product guest calls are settle/shim retained calls, so traps
     // are external dispatch; sink path remains for crates-native
     // QvmCgame only and is not used by product binder.
@@ -1374,8 +1402,14 @@ pub unsafe extern "C" fn idt3_rs_client_cgame_trap(e: *mut crate::console::Engin
         Ok((step,effects,requests,actions))=>{
             match step{
                 CgameTrapStep::Answer(v)=>{
-                    let mut all_actions:Vec<HostAction>=effects.into_iter().map(HostAction::Effect).collect();
-                    all_actions.extend(actions);
+                    let all_actions = if effects.is_empty() {
+                        actions
+                    } else {
+                        let mut out_actions: Vec<HostAction> =
+                            effects.into_iter().map(HostAction::Effect).collect();
+                        out_actions.extend(actions);
+                        out_actions
+                    };
                     c.answer(runtime::client_host::HostStep{effects:client::Effects::default(),requests,actions:all_actions},out);
                     v
                 }
