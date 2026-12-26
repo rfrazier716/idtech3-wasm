@@ -200,7 +200,9 @@ deletion.*
   `tools/check-review-triggers.py` flags symptoms of a 1:1 port for
   review.
 
-Next: UI/console/cinematics (8.1), botlib (8.2), VoIP/Mumble (8.3),
+Botlib (8.2) flipped to Rust default-on 2026-12-25 with the C kept
+for mixed-lib comparison (docs/botlib-m5-flip.md). Next:
+UI/console/cinematics (8.1), VoIP/Mumble (8.3),
 AVI (8.4), then binder deletion and Emscripten removal (Phase 9),
 which also takes `Com_Frame` frame order, packet routing, and the
 twenty crossings retagged there at M7.3. See

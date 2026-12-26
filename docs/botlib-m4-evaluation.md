@@ -111,7 +111,12 @@ Resumable; records, plan, report, and SQLite cache land in
 `harness/out/m4/mixed-aggressor` and
 `harness/out/m4/ctf-oa_ctf2` directories in the match viewer.
 
-## Verdict requested
+## Verdict (2026-12-25)
+
+Ryan: flip default-on, re-record goldens, keep the C for
+comparison. See docs/botlib-m5-flip.md.
+
+## Verdict requested (superseded)
 
 Evidence supports equivalence within the approved band on
 both FFA maps and CTF objective play, with two named
