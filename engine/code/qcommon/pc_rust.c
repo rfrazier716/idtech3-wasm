@@ -70,12 +70,3 @@ int PC_Rust_SourceFileAndLine( int handle, char *filename, int *line ) {
 	return ret;
 }
 
-void PC_Rust_RemoveAllGlobalDefines( void ) {
-	idt3_rs_pc_remove_all_global_defines( Pc() );
-	Settle();
-}
-
-void PC_Rust_CheckOpenSourceHandles( void ) {
-	idt3_rs_pc_check_open_handles( Pc() );
-	Settle();
-}

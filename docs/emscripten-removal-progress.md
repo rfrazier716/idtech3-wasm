@@ -4345,3 +4345,44 @@ whole-corpus from the current tree. Binder deletion
 still waits on that decision plus the harness
 retirement shape, cbot correction leg, forced AAS
 reachability, and real-origin OPFS quota behavior.
+
+## CI repair (PR #46)
+
+Two red jobs traced to the flip and E5, fixed without
+loosening any check:
+
+- rust-guardrails: the three E5 shim crates
+  (world-visibility, qvm-runtime, sound) lacked the
+  rust-toolchain.toml symlink their snapshot-codec and
+  collision siblings carry, so cargo in those directories
+  resolved the runner default toolchain, which has no
+  wasm32-unknown-unknown target. Symlinks added; source
+  guardrails build all 28 no_std crates for the target.
+- wasm guardrails: retired.toml judged the harness map
+  with pre-flip semantics. The 14 entry-flip entries are
+  now scope = "product": harness mode proves they are
+  still linked into the harness reference, product mode
+  proves absence from the shipped product through its
+  linker map (build/host_web.map, written by
+  tools/build.sh), where every linked object must be a
+  Rust codegen unit. Negative tests seed a C object into
+  the product map and a missing product-scoped file in
+  the harness map; both are caught.
+- Seam ledger drift from C botlib deletion: the five
+  PC_Rust crossings from binder dispatch to the pc_rust
+  shim are now declared (318 seams, 155 retired). Three
+  dead c-to-rust seams whose callers left
+  (snd_install_pcm, pc_remove_all_global_defines,
+  pc_check_open_handles) are deleted with their binder
+  exports and C declarations, not excused. The capture
+  seam was dead because VoiceFrame routed to the no-op
+  C service 43; it now routes to the Rust voice leg in
+  both binder paths, as E4.5 intended.
+
+Evidence: guardrails source, product (155 retired
+absent, 160 objects), and harness all ok; guardrail
+unit tests pass with the new negative tests; sanity
+quick clean; raw menu PASS, raw seeded identical pairs
+PASS, raw scenes 56/56 PASS; harness smoke PASS; sound
+check negative PASS. No new divergencies; side-by-side
+sheets for all prior divergencies are linked in the PR.

@@ -772,69 +772,83 @@ check = "bot-match"
 [[retired]]
 source = "engine/code/sdl/sdl_input.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "assembled-client"
 
 [[retired]]
 source = "engine/code/sdl/sdl_glimp.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "assembled-client"
 
 [[retired]]
 source = "engine/code/sdl/sdl_snd.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "sound"
 
 [[retired]]
 source = "engine/code/client/cl_avi.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "qvm-runtime"
 
 [[retired]]
 source = "engine/code/qcommon/files.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "assembled-client"
 
 [[retired]]
 source = "engine/code/qcommon/common.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "qvm-runtime"
 
 [[retired]]
 source = "engine/code/qcommon/vm.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "qvm-runtime"
 
 [[retired]]
 source = "engine/code/qcommon/vm_rust.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "qvm-runtime"
 
 [[retired]]
 source = "engine/code/client/cl_rust.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "assembled-client"
 
 [[retired]]
 source = "engine/code/client/cl_retained.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "assembled-client"
 
 [[retired]]
 source = "engine/code/client/snd_rust.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "sound"
 
 [[retired]]
 source = "engine/code/renderergl2/tr_rust.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "renderer-scenes"
 
 [[retired]]
 source = "engine/code/server/sv_rust.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "network-schedule"
 
 [[retired]]
 source = "engine/code/qcommon/net_retained.c"
 slice = "Emscripten removal entry flip, product build"
+scope = "product"
 check = "network-schedule"

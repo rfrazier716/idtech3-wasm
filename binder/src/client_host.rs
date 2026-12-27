@@ -478,6 +478,13 @@ impl RetainedServices for ShimServices {
     }
     fn lifecycle_call(&mut self, call: &client::LifecycleCall, _args: FrameArgs) -> Step {
         use client::LifecycleCall as L;
+        // E4.5: capture encode and Mumble values are Rust; the
+        // C service 43 leg is a no-op beside them. Route the
+        // frame to the Rust voice leg so the capture seam is
+        // live, not dead code the linker strips.
+        if matches!(call, L::VoiceFrame) {
+            return self.voice_frame(_args);
+        }
         let (code, text): (i32, &[u8]) = match call {
             L::InitConsole => (1, b""),
             L::InitInput => (2, b""),
@@ -951,6 +958,10 @@ impl BinderClient {
     }
     fn lifecycle_action(&mut self, call:&client::LifecycleCall){
         use client::LifecycleCall as L;
+        if matches!(call, L::VoiceFrame) {
+            self.voice_frame();
+            return;
+        }
         let (code,a,b,text):(i32,i32,i32,Vec<u8>)=match call{
             L::InitConsole=>(1,0,0,vec![]),L::InitInput=>(2,0,0,vec![]),L::InitRenderer=>(3,0,0,vec![]),L::InitUi=>(4,0,0,vec![]),L::InitSound=>(5,0,0,vec![]),
             L::ShutdownCgame=>(6,0,0,vec![]),L::ShutdownUi=>(7,0,0,vec![]),L::ShutdownRenderer=>(8,0,0,vec![]),L::ShutdownSound=>(9,0,0,vec![]),L::ShutdownInput=>(10,0,0,vec![]),L::ShutdownConsole=>(11,0,0,vec![]),

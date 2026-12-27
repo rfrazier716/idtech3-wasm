@@ -178,33 +178,6 @@ pub unsafe extern "C" fn idt3_rs_pc_source_file_and_line(
     }
 }
 
-/// # Safety
-/// `state` from `idt3_rs_pc_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_pc_remove_all_global_defines(state: *mut PcState) {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PC_REMOVE_ALL_GLOBAL_DEFINES);
-    let _rewrite_guard =
-        crate::stats::guard(crate::stats::seam::IDT3_RS_PC_REMOVE_ALL_GLOBAL_DEFINES);
-    let state = unsafe { &mut *state };
-    state.set.remove_all_global_defines();
-}
-
-/// # Safety
-/// `state` from `idt3_rs_pc_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn idt3_rs_pc_check_open_handles(state: *mut PcState) {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_PC_CHECK_OPEN_HANDLES);
-    let state = unsafe { &mut *state };
-    for handle in state.set.open_handles() {
-        if let Ok((name, _)) = state.set.file_and_line(handle) {
-            if let Ok(c) = CString::new(alloc::format!("file {} still open in precompiler\n", name))
-            {
-                state.output.push_back(c);
-            }
-        }
-    }
-}
-
 /// Next queued warning line, or null. Valid until the next call.
 ///
 /// # Safety

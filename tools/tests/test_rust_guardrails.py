@@ -519,6 +519,15 @@ class Manifests(Fixture):
                 self.append("binder/retired.toml", RETIRED.replace(old, new))
                 self.rejected(pattern, self.CHECK)
 
+    def test_retired_scope(self):
+        self.append("binder/retired.toml",
+                    RETIRED_FILE + 'scope = "product"\n')
+        self.ok(self.CHECK)
+        self.setUp()
+        self.append("binder/retired.toml",
+                    RETIRED_FILE + 'scope = "harness"\n')
+        self.rejected("scope 'harness'", self.CHECK)
+
     def test_feature_seam(self):
         # feature = "cbot" (profiling-only seam): accepted only when
         # the binder declares that Cargo feature. A typo would make
@@ -721,6 +730,26 @@ class Retired(Fixture):
         self.assertEqual(self.check([(self.OTHER, "x")], [entry]), "")
         self.assertIn("still linked: anything", self.check([entry], [entry]))
         self.assertIn("not in the reference", self.check([], []))
+
+    def test_product_scope_retired(self):
+        # Product-scoped: harness map must still link it (the
+        # retained reference), product map must not.
+        self.append("binder/retired.toml",
+                    RETIRED_FILE + 'scope = "product"\n')
+        entry = (self.VM, "anything")
+        self.assertEqual(self.check([entry], []), "")
+        self.assertIn("not linked into the harness reference",
+                      self.check([], []))
+        self.write("prod.map",
+                   "       -    540a7      1c4         "
+                   "libhost.rlib(host.host.abc-cgu.0.rcgu.o):(f)\n")
+        rust_map = self.root / "prod.map"
+        self.ok(g.check_product_retired, rust_map)
+        c_map = self.link_map("prod-c.map", entry)
+        self.rejected("still linked into the product",
+                      g.check_product_retired, c_map)
+        self.rejected("non-Rust object linked into the product",
+                      g.check_product_retired, c_map)
 
     def test_unlinked_seam_within_expiry_is_allowed(self):
         # Declared seam, dead C caller, linker GCs it: allowed until
@@ -953,7 +982,7 @@ class CommandLine(Fixture):
         self.assertEqual(out.count("FAIL "), 4)
         code, out = self.main("product")
         self.assertEqual(code, 1)
-        self.assertEqual(out.count("FAIL "), 3)
+        self.assertEqual(out.count("FAIL "), 4)
 
     def test_needs_reference(self):
         self.assertEqual(self.main("needs-reference")[0], 1)
@@ -986,6 +1015,20 @@ class RealProduct(Fixture):
                    if k == "func")
         self.replace("rust/host-imports-target.txt", f"\n{name}\n", "\n")
         self.rejected(f"^{name} is imported", g.check_product_imports, PRODUCT)
+
+    def test_retired_absent_real_map(self):
+        product_map = ROOT / "build/host_web.map"
+        if not product_map.exists():
+            self.skipTest("needs tools/build.sh product map")
+        self.copy("binder/retired.toml")
+        self.ok(g.check_product_retired, product_map)
+        seeded = self.root / "seeded.map"
+        seeded.write_text(product_map.read_text() +
+                          "       -    540a7      1c4         "
+                          "CMakeFiles/ioquake3.dir/code/qcommon/"
+                          "common.c.o:(Com_Init)\n")
+        self.rejected("common.c is still linked into the product",
+                      g.check_product_retired, seeded)
 
     def test_cbot_marker_injected(self):
         wasm = self.root / "host_web.wasm"
