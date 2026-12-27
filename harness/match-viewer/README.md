@@ -1,4 +1,4 @@
-# Match viewer (botlib campaign M1, issue #18)
+# Match viewer
 
 Perfetto-style consumer for headless match records: matches are
 traces, bots are tracks, every panel is a SQL slice. The runner

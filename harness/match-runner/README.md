@@ -1,8 +1,8 @@
-# Headless match runner (botlib campaign M1)
+# Headless match runner
 
 Runs a bot match with no client and no renderer: the Rust
 server host over the real game QVM, real botlib through the
-M3.7 adapter (`engine/code/server/sv_bot_rust.c`,
+adapter (`engine/code/server/sv_bot_rust.c`,
 host-linked by `build.rs`), dedicated mode. It drives the
 product frame path — `ServerHost::init` and `spawn` (the
 lifecycle state machine, with its requests performed here
@@ -52,7 +52,7 @@ asset failure, 2 bad configuration.
 | `--pack PK3\|DIR` | Harness pack (default `dist/baseoa/harness.pk3`). A pk3 is extracted (botfiles, scripts, the map's BSP/AAS, `vm/qagame.qvm`) under `<out>/pack` for botlib's C FS; an extracted directory is used as-is. |
 | `--out DIR` | Output directory (default `harness/out/match-runner`). The record lands at `<out>/record.jsonl`. |
 | `--record per-tick\|none` | Schema-2 per-tick full bot rows (ammo, powerup expiries incl. flags, stats, persistant, weapon_state) plus entity event/item change rows (default), or meta and summary only. |
-| `--lib-assignment c,rust,…` | Per-slot botlib assignment in roster order (roster order is seat order), recorded in the record meta. A `rust` slot is served by the Rust botlib instance through mixed-lib dispatch (campaign M3): per-slot traps route by owner, world-global traps fan out to both implementations, and the summary gains a `dispatch` object with served-trap counts per side. All-`c` runs keep the pure C path. |
+| `--lib-assignment c,rust,…` | Per-slot botlib assignment in roster order (roster order is seat order), recorded in the record meta. A `rust` slot is served by the Rust botlib instance through mixed-lib dispatch: per-slot traps route by owner, world-global traps fan out to both implementations, and the summary gains a `dispatch` object with served-trap counts per side. All-`c` runs keep the pure C path. |
 | `--gametype N` | Override the gametype (default 0, or 4 for `ctf` maps). |
 | `--matches N` | Sweep mode: run N matches (default 1, a single match). Match *i* uses seed `base + i` (wrapping), recorded in its record meta and in the aggregate summary. |
 | `--jobs J` | Sweep concurrency cap (default 1). `J > N` is fine; effective concurrency caps at N. `--jobs 0` and `--matches 0` are errors. |
@@ -73,7 +73,7 @@ fifty times slow while still looking superficially alive.
 This runner is a producer only: it runs matches and saves
 records to files. It has no viewer, replay, or cross-run
 aggregation logic, and it should not grow any. A separate
-viewer (campaign M1c) loads one or more runs, toggles and
+viewer loads one or more runs, toggles and
 compares run to run, and does aggregations across runs;
 statistics over runs (M1d) belong to that layer too. The
 per-match summary and the sweep index are the ceiling
@@ -127,8 +127,7 @@ runs at the same seed produce byte-identical records, and
 a different seed changes the hash. Native matches are not
 bit-identical to Wasm matches — host trig stands in for
 musl's, as in bot-dry-run — so cross-path comparison is
-statistical (scores and milestones), which is the
-campaign's evaluation shape anyway.
+statistical (scores and milestones).
 
 ## Record schema (version 2)
 
