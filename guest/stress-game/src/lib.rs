@@ -555,33 +555,52 @@ impl Game {
         print(&line);
     }
 
-    /// S5 rail: arc length s along the E/N/E/N/E staircase,
-    /// segment lengths 896, 1024, 1024, 1024, 896 (total
-    /// STRESS_RAIL_LENGTH), so checkpoint ticks and zone-entry
-    /// timing match the straight rail. At a boundary the pose
-    /// belongs to the entered segment.
+    /// S6 rail: arc length s along the E/N/E/N/E staircase
+    /// with rooms spaced 832 apart and enclosed corridors at
+    /// the turns (S5 rooms overlapped 384x384 and the open
+    /// corner let the camera see the next zone's furniture
+    /// through a full-height 384-wide opening; S6 overlap is
+    /// a sealed 64x64 corner). Segment lengths 1216, 1664,
+    /// 1664, 1664, 1216 (total STRESS_RAIL_LENGTH). The rail
+    /// is tick-parameterized: segment boundaries fall on
+    /// ticks 70/150/230/310/380 exactly as before, so segment
+    /// speeds vary (347.4 u/s first/last, 416 middle at
+    /// default rail_speed 256, now a scale reference:
+    /// effective tick te = t * rail_speed / 256). At a
+    /// boundary the pose belongs to the entered segment.
     fn rail_s(&self, t: i32) -> f32 {
-        let s = self.rail_speed * 0.05 * t as f32;
-        if s > STRESS_RAIL_LENGTH {
-            STRESS_RAIL_LENGTH
-        } else {
-            s
+        const BASE: [f32; 5] = [0.0, 1216.0, 2880.0, 4544.0, 6208.0];
+        const LEN: [f32; 5] = [1216.0, 1664.0, 1664.0, 1664.0, 1216.0];
+        const TSTART: [f32; 5] = [0.0, 70.0, 150.0, 230.0, 310.0];
+        const TEND: [f32; 5] = [70.0, 150.0, 230.0, 310.0, 380.0];
+        let te = t as f32 * self.rail_speed / 256.0;
+        if te >= 380.0 {
+            return STRESS_RAIL_LENGTH;
         }
+        let mut zone = 0usize;
+        while zone < 4 && te >= TEND[zone] {
+            zone += 1;
+        }
+        BASE[zone] + LEN[zone] * (te - TSTART[zone]) / (TEND[zone] - TSTART[zone])
     }
 
     fn zone_for_s(&self, s: f32) -> i32 {
-        // Boundaries at s = 896 + 1024k belong to the entered
-        // zone; s >= 0 so the truncating cast is floor here.
-        (((s + 128.0) / 1024.0) as i32).clamp(0, STRESS_ZONE_COUNT - 1)
+        // Boundaries at segment bases belong to the entered zone.
+        const BASE: [f32; 5] = [0.0, 1216.0, 2880.0, 4544.0, 6208.0];
+        let mut zone = 0i32;
+        while zone < 4 && s >= BASE[(zone + 1) as usize] {
+            zone += 1;
+        }
+        zone
     }
 
     fn rail_pose(&self, s: f32, zone: i32) -> (Vec3, Vec3, f32) {
         const START: [[f32; 2]; 5] = [
             [-384.0, 0.0],
-            [512.0, 0.0],
-            [512.0, 1024.0],
-            [1536.0, 1024.0],
-            [1536.0, 2048.0],
+            [832.0, 0.0],
+            [832.0, 1664.0],
+            [2496.0, 1664.0],
+            [2496.0, 3328.0],
         ];
         const DIR: [[f32; 2]; 5] = [
             [1.0, 0.0],
@@ -590,7 +609,10 @@ impl Game {
             [0.0, 1.0],
             [1.0, 0.0],
         ];
-        const BASE: [f32; 5] = [0.0, 896.0, 1920.0, 2944.0, 3968.0];
+        const BASE: [f32; 5] = [0.0, 1216.0, 2880.0, 4544.0, 6208.0];
+        const LEN: [f32; 5] = [1216.0, 1664.0, 1664.0, 1664.0, 1216.0];
+        const TSTART: [f32; 5] = [0.0, 70.0, 150.0, 230.0, 310.0];
+        const TEND: [f32; 5] = [70.0, 150.0, 230.0, 310.0, 380.0];
         let z = zone as usize;
         let d = s - BASE[z];
         let origin = [
@@ -601,21 +623,24 @@ impl Game {
         let velocity = if s >= STRESS_RAIL_LENGTH {
             [0.0, 0.0, 0.0]
         } else {
-            [DIR[z][0] * self.rail_speed, DIR[z][1] * self.rail_speed, 0.0]
+            let seg_speed =
+                LEN[z] / (TEND[z] - TSTART[z]) * 20.0 * (self.rail_speed / 256.0);
+            [DIR[z][0] * seg_speed, DIR[z][1] * seg_speed, 0.0]
         };
-        // S5 pin: view yaw rotates smoothly through each turn,
-        // smoothstep over s in [boundary - 128, boundary + 128]
-        // (256 units = 1 s at default speed, 20 ticks, max rate
-        // 6.75 degrees/tick), centered on the corner; outside
-        // the windows yaw is the segment yaw. Velocity stays
-        // the segment direction; only view/entity yaw smooths.
+        // S5/S6 pin: view yaw rotates smoothly through each
+        // turn, smoothstep over s in [boundary - 192,
+        // boundary + 192] (384 units, about 1 s at segment
+        // speeds, max rate about 7.3 degrees/tick), centered
+        // on the corner; outside the windows yaw is the
+        // segment yaw. Velocity stays the segment direction;
+        // only view/entity yaw smooths.
         let mut yaw = if zone % 2 == 0 { 0.0 } else { 90.0 };
         for k in 0..4 {
-            let b = 896.0 + 1024.0 * k as f32;
-            if s >= b - 128.0 && s <= b + 128.0 {
+            let b = BASE[k + 1];
+            if s >= b - 192.0 && s <= b + 192.0 {
                 let prev_yaw = if k % 2 == 0 { 0.0 } else { 90.0 };
                 let delta = if k % 2 == 0 { 90.0 } else { -90.0 };
-                let u = (s - (b - 128.0)) / 256.0;
+                let u = (s - (b - 192.0)) / 384.0;
                 let smooth = u * u * (3.0 - 2.0 * u);
                 yaw = prev_yaw + delta * smooth;
             }

@@ -2,8 +2,10 @@
 // constant-color surfaces so zone identity reads unmistakably
 // under software GL and in recordings; no binary assets.
 // Colors match spec.json zone_colors_rgb (HUD uses same values).
-// floor = 0.45x, wall band = 0.8x, trim/pillars = 1.0x,
-// ceiling = 0.25x of the zone color.
+// floor = 0.45x, wall band = 0.8x, upper wall = 0.6x (S6:
+// was OpenArena concrete, read as broken beige in S5),
+// trim/pillars = 1.0x, ceiling = 0.25x of the zone color.
+// Corridor surfaces are intentionally neutral gray (S6).
 
 textures/stressrail/zone0_floor
 {
@@ -143,5 +145,77 @@ textures/stressrail/zone4_ceiling
 	{
 		map $whiteimage
 		rgbGen const ( 0.25 0.2125 0.025 )
+	}
+}
+
+textures/stressrail/zone0_upper
+{
+	{
+		map $whiteimage
+		rgbGen const ( 0.12 0.27 0.6 )
+	}
+}
+
+textures/stressrail/zone1_upper
+{
+	{
+		map $whiteimage
+		rgbGen const ( 0.09 0.54 0.18 )
+	}
+}
+
+textures/stressrail/zone2_upper
+{
+	{
+		map $whiteimage
+		rgbGen const ( 0.6 0.27 0.06 )
+	}
+}
+
+textures/stressrail/zone3_upper
+{
+	{
+		map $whiteimage
+		rgbGen const ( 0.39 0.18 0.6 )
+	}
+}
+
+textures/stressrail/zone4_upper
+{
+	{
+		map $whiteimage
+		rgbGen const ( 0.6 0.51 0.06 )
+	}
+}
+
+textures/stressrail/corridor_floor
+{
+	{
+		map $whiteimage
+		rgbGen const ( 0.3 0.3 0.3 )
+	}
+}
+
+textures/stressrail/corridor_wall
+{
+	{
+		map $whiteimage
+		rgbGen const ( 0.38 0.38 0.38 )
+	}
+}
+
+textures/stressrail/corridor_upper
+{
+	{
+		map $whiteimage
+		rgbGen const ( 0.26 0.26 0.26 )
+	}
+}
+
+textures/stressrail/corridor_ceiling
+{
+	{
+		map $whiteimage
+		rgbGen const ( 0.16 0.16 0.16 )
 	}
 }

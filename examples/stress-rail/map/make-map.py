@@ -28,20 +28,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DEFAULT_MCP = Path.home() / "workspace" / "caulk" / "target" / "debug" / "caulk-mcp"
 
-# Upper walls keep an OpenArena concrete texture (verified present
-# in the fetched pk3s, S0-REPORT.md). Zone colors are shader
-# definitions shipped in the pk3 (scripts/stressrail.shader,
-# $whiteimage + rgbGen const, no binary assets).
-MAT_WALL = "base_wall/concrete"
-
-ZONE_CENTERS = [(0, 0), (512, 512), (1024, 1024), (1536, 1536),
-                (2048, 2048)]
+# Zone colors are shader definitions shipped in the pk3
+# (scripts/stressrail.shader, $whiteimage + rgbGen const, no
+# binary assets). S6: upper walls are a zone shade too; the
+# S5 OpenArena concrete upper band read as broken beige.
+ZONE_CENTERS = [(832 * i, 832 * i) for i in range(5)]
 ZONE_NAMES = ["movers", "grenades", "rockets", "turrets", "stress"]
 # Rail direction per zone: even zones east (+X), odd zones north
 # (+Y). Local frame: u along rail, v left of rail (CCW), so
 # world = center + u*U + v*V with U/V axis unit vectors.
 ZONE_DIRS = [(1, 0), (0, 1), (1, 0), (0, 1), (1, 0)]
-TURN_POINTS = [(512, 0), (512, 1024), (1536, 1024), (1536, 2048)]
+TURN_POINTS = [(832, 0), (832, 1664), (2496, 1664), (2496, 3328)]
 
 
 def zone_rect(i):
@@ -49,6 +46,28 @@ def zone_rect(i):
     if ZONE_DIRS[i] == (1, 0):
         return (cx - 512, cy - 384, cx + 512, cy + 384)
     return (cx - 384, cy - 512, cx + 384, cy + 512)
+
+
+def corridor_rects():
+    """L corridor legs per turn: (rect, turn index).
+
+    Incoming leg runs along the incoming lane from the exited
+    room's far edge (320 before the turn point) to 128 past
+    it; outgoing leg from 128 before the turn point to the
+    entered room's near edge (320 past it). Width 256 centered
+    on the lane. Legs touch rooms only at the doorway edge.
+    """
+    out = []
+    for i, (tx, ty) in enumerate(TURN_POINTS):
+        for (dx, dy), a, b in ((ZONE_DIRS[i], -320, 128),
+                               (ZONE_DIRS[i + 1], -128, 320)):
+            px, py = -dy, dx
+            xs = [tx + dx * a + px * s for s in (-128, 128)] + \
+                 [tx + dx * b + px * s for s in (-128, 128)]
+            ys = [ty + dy * a + py * s for s in (-128, 128)] + \
+                 [ty + dy * b + py * s for s in (-128, 128)]
+            out.append(((min(xs), min(ys), max(xs), max(ys)), i))
+    return out
 
 
 def local_box(i, u0, v0, u1, v1):
@@ -142,6 +161,45 @@ def box(mcp, bid, lo, hi, material):
     })
 
 
+def emit_walls(mcp, prefix, rect, bands, classify, all_rects):
+    """Perimeter walls for rect, segmented at every other
+    rect's edge lines. classify(ox, oy) on the outward point:
+    'open' omits the segment, 'doorway' emits only a header
+    (z 224..384, bands[2] material), None emits all bands.
+    Returns brush count."""
+    x0, y0, x1, y1 = rect
+    edges = [(y0, x0, x1, -1, True), (y1, x0, x1, 1, True),
+             (x0, y0, y1, -1, False), (x1, y0, y1, 1, False)]
+    count = 0
+    for ei, (fixed, lo, hi, sign, horiz) in enumerate(edges):
+        cuts = sorted({lo, hi} | {
+            c for r in all_rects for c in
+            ((r[0], r[2]) if horiz else (r[1], r[3]))
+            if lo < c < hi})
+        for a, b in zip(cuts, cuts[1:]):
+            mid = (a + b) / 2
+            ox, oy = ((mid, fixed + sign) if horiz
+                      else (fixed + sign, mid))
+            kind = classify(ox, oy)
+            if kind == "open":
+                continue
+            use = ((224, 384, bands[2]),) if kind == "doorway" else bands[:2]
+            for band, (za, zb, mat) in enumerate(use):
+                if horiz:
+                    lo3 = (a, fixed - 16 if sign < 0 else fixed, za)
+                    hi3 = (b, fixed if sign < 0 else fixed + 16, zb)
+                else:
+                    lo3 = (fixed - 16 if sign < 0 else fixed, a, za)
+                    hi3 = (fixed if sign < 0 else fixed + 16, b, zb)
+                box(mcp, f"{prefix}_wall_{ei}_{a}_{band}", lo3, hi3, mat)
+                count += 1
+    return count
+
+
+def inside(rects, x, y):
+    return any(r[0] < x < r[2] and r[1] < y < r[3] for r in rects)
+
+
 def main():
     mcp_bin = Path(os.environ.get("CAULK_MCP", DEFAULT_MCP)).expanduser()
     if not mcp_bin.exists():
@@ -170,6 +228,7 @@ def main():
                 raise RuntimeError(f"caulk-mcp lacks tool {needed!r}; has {tools}")
 
         rects = [zone_rect(i) for i in range(5)]
+        corridors = corridor_rects()
         for i in range(5):
             z = ZONE_NAMES[i]
             cx, cy = ZONE_CENTERS[i]
@@ -186,37 +245,18 @@ def main():
                 box(mcp, f"{z}_ceiling_{n}", (x0, y0, 384),
                     (x1, y1, 400), f"stressrail/zone{i}_ceiling")
                 brushes += 2
-            # Perimeter walls only: an edge sub-segment whose
-            # outward side lies inside another room is interior
-            # to the union and is omitted (open corner). Lower
-            # band zone color, upper band concrete.
-            x0, y0, x1, y1 = rects[i]
-            edges = [  # (fixed axis value, lo, hi, outward sign, horiz)
-                (y0, x0, x1, -1, True), (y1, x0, x1, 1, True),
-                (x0, y0, y1, -1, False), (x1, y0, y1, 1, False)]
-            for ei, (fixed, lo, hi, sign, horiz) in enumerate(edges):
-                cuts = sorted({lo, hi} | {
-                    c for r in rects for c in
-                    ((r[0], r[2]) if horiz else (r[1], r[3]))
-                    if lo < c < hi})
-                for a, b in zip(cuts, cuts[1:]):
-                    mid = (a + b) / 2
-                    ox, oy = ((mid, fixed + sign) if horiz
-                              else (fixed + sign, mid))
-                    if any(r[0] < ox < r[2] and r[1] < oy < r[3]
-                           for k, r in enumerate(rects) if k != i):
-                        continue
-                    for band, (za, zb, mat) in enumerate((
-                            (0, 128, f"stressrail/zone{i}_wall"),
-                            (128, 384, MAT_WALL))):
-                        if horiz:
-                            lo3 = (a, fixed - 16 if sign < 0 else fixed, za)
-                            hi3 = (b, fixed if sign < 0 else fixed + 16, zb)
-                        else:
-                            lo3 = (fixed - 16 if sign < 0 else fixed, a, za)
-                            hi3 = (fixed if sign < 0 else fixed + 16, b, zb)
-                        box(mcp, f"{z}_wall_{ei}_{a}_{band}", lo3, hi3, mat)
-                        brushes += 1
+            # Perimeter walls (S6): every edge is walled, even
+            # the sealed 64x64 corner overlap, except doorway
+            # segments facing a corridor leg, which get a trim
+            # header above z=224. Lower band 0.8x, upper 0.6x.
+            brushes += emit_walls(
+                mcp, z, rects[i],
+                ((0, 128, f"stressrail/zone{i}_wall"),
+                 (128, 384, f"stressrail/zone{i}_upper"),
+                 f"stressrail/zone{i}_trim"),
+                lambda ox, oy: "doorway" if inside(
+                    [r for r, _ in corridors], ox, oy) else None,
+                rects + [r for r, _ in corridors])
             # Pillar grid: trace targets and visual scale, local
             # frame, kept off the rail lane (|v| >= 192). Pillars
             # or cover falling inside another room (the corner
@@ -235,7 +275,8 @@ def main():
                     box(mcp, f"{z}_pillar_{pu}_{pv}",
                         (bx0, by0, 0), (bx1, by1, 256),
                         f"stressrail/zone{i}_trim"
-                        if (pu // 128) % 2 else MAT_WALL)
+                        if (pu // 128) % 2
+                        else f"stressrail/zone{i}_wall")
                     brushes += 1
             # Low cover blocks flanking the rail.
             for pu in (-256, 0, 256):
@@ -259,6 +300,32 @@ def main():
                     "id": f"light_{z}_{lu}", "classname": "light",
                     "origin": vec(lx, ly, 320),
                     "properties": {"light": "400"}})
+
+        # Corridor floors/ceilings/walls (S6): neutral gray,
+        # walls omitted where the outward side is a room or
+        # another corridor leg (doorways and the L joint).
+        for n, (rect, turn) in enumerate(corridors):
+            pieces = [rect]
+            for r in rects + [q for q, _ in corridors[:n]]:
+                pieces = [q for piece in pieces
+                          for q in rect_subtract(piece, r)]
+            for m, (x0, y0, x1, y1) in enumerate(pieces):
+                box(mcp, f"corridor_{n}_floor_{m}",
+                    (x0, y0, -16), (x1, y1, 0),
+                    "stressrail/corridor_floor")
+                box(mcp, f"corridor_{n}_ceiling_{m}",
+                    (x0, y0, 384), (x1, y1, 400),
+                    "stressrail/corridor_ceiling")
+                brushes += 2
+            brushes += emit_walls(
+                mcp, f"corridor_{n}", rect,
+                ((0, 128, "stressrail/corridor_wall"),
+                 (128, 384, "stressrail/corridor_upper"),
+                 "stressrail/corridor_upper"),
+                lambda ox, oy: "open" if inside(
+                    rects + [r for r, _ in corridors], ox, oy)
+                else None,
+                rects + [r for r, _ in corridors])
 
         # Portal trim at each turn, in the entered zone's color:
         # two posts flanking the outgoing lane plus a lintel, so
@@ -310,6 +377,12 @@ def main():
         sys.exit(f"caulk-mcp exited {proc.returncode}: {proc.stderr.read()}")
     if not doc_path.exists():
         sys.exit(f"caulk-mcp did not write {doc_path}")
+    # Compact the caulk document: pretty-printed it crosses the
+    # repo's 1 MB committed-file limit at S6 brush counts. The
+    # document is generated state; make-map.py is the source.
+    doc = json.loads(doc_path.read_text(encoding="utf-8"))
+    doc_path.write_text(json.dumps(doc, separators=(",", ":")) + "\n",
+                        encoding="utf-8")
     print(f"wrote {doc_path} ({doc_path.stat().st_size} bytes)")
     print(f"caulk: {brushes} add_box brushes, {mcp.calls} tool calls, "
           f"{time.time() - started:.2f}s wall")

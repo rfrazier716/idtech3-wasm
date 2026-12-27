@@ -14,7 +14,11 @@ set below; think logic for all five zones is implemented. S5
 (right-angle color-coded zones, Ryan 2026-12-26) re-laid the map
 as a staircase with per-zone colors; pins marked "S5 pin" below
 and recorded in S5-REPORT.md. S4 perf numbers predate the S5
-layout; S5 re-measured the primary pair. Both
+layout; S5 re-measured the primary pair. S6 (Ryan
+2026-12-26, flashing lines / broken-looking turret room in the
+v2 recording) spaced the rooms 832 apart with enclosed
+corridors, zone-colored upper walls, and wider tracer beams;
+pins marked "S6 pin", recorded in S6-REPORT.md. Both
 guest scaffolds, the rail rider, zone gating, checkpoint
 checksums, the four-variant build, and the parity harness exist
 (S1a); movers (S1b), grenades/rockets (S2), and turrets/stress
@@ -48,22 +52,33 @@ from everywhere, which is deliberate worst case and removes PVS
 variance between runs. It also means snapshot selection sees every
 linked entity in the map; see zone gating below.
 
-Five zone rooms in a right-angle staircase (S5 pin). Zone
-directions are E/N/E/N/E; centers are (0,0), (512,512),
-(1024,1024), (1536,1536), (2048,2048). Each room interior is
-1024 along its rail direction by 768 across, z in [0, 384].
-Consecutive rooms overlap in a 384x384 corner square at each
-turn; floors and ceilings give the overlap to the zone being
-left, walls exist only on the union perimeter, and a portal
-frame (two posts plus lintel, entered zone's trim color) marks
-each turn point, so the corner is open and the rail turns
-90 degrees at each zone boundary. Pillars/cover that would fall
-inside another room (the corner overlap) are omitted, so no
-zone's furniture intrudes into its neighbor. Each zone has a pillar grid
+Five zone rooms in a right-angle staircase (S5 pin, S6
+spacing). Zone directions are E/N/E/N/E; centers are (0,0),
+(832,832), (1664,1664), (2496,2496), (3328,3328). Each room
+interior is 1024 along its rail direction by 768 across,
+z in [0, 384]. Consecutive rooms overlap only in a 64x64
+corner square, sealed by both rooms' perimeter walls (S6
+pin: S5 spaced centers 512 apart, so consecutive rooms
+overlapped 384x384 with walls only on the union perimeter;
+the open corner was a full-height 384-wide opening and the
+camera in the turret room saw the stress room's yellow
+pillars and floor straight through it, which read as broken
+geometry in the v2 recording — a map layout defect, not a
+renderer bug; both guests rendered it identically). Rooms
+connect by enclosed L corridors 256 wide around each turn
+point: incoming leg from the exited room's far edge to 128
+past the turn, outgoing leg from 128 before the turn to the
+entered room's near edge. Where the rail crosses a room wall
+the wall has a portal doorway 256 wide with a trim header
+above z = 224 in the entered zone's color, plus portal posts
+and lintel at the turn point, so the next zone is visible
+only framed through the doorway ahead. Corridor surfaces are
+intentionally neutral gray. Pillars/cover that would fall
+inside another room are omitted. Each zone has a pillar grid
 and cover blocks off the rail lane (local |v| >= 144) as trace
 targets, two `light` entities, and one `info_stress_zone`
-marker at `(center, 64)` with keys `zone` and `zone_name` (see
-`entities.json`). Spawn is `info_player_deathmatch` at
+marker at `(center, 64)` with keys `zone` and `zone_name`
+(see `entities.json`). Spawn is `info_player_deathmatch` at
 `(-384, 0, 24)`, angle 0. The game spawns all zone entities
 programmatically relative to the zone markers; the map carries
 no per-entity placement beyond markers, so counts are cvars,
@@ -79,13 +94,16 @@ base yaw (0 even, 90 odd) where a formula gives a local yaw;
 movers and visible entities are in even zones, so their yaw
 formulas are unchanged in world terms.
 
-Color coding (S5 pin): each zone has one color, `spec.json`
-`zone_colors_rgb`, applied to floor (0.45x), lower wall band
-z in [0, 128] (0.8x), pillars/cover/portal trim (1.0x/0.8x),
-and ceiling (0.25x) via shader definitions in
-`scripts/stressrail.shader` shipped in every variant pk3
-($whiteimage + rgbGen const, no binary assets), and to the
-cgame HUD zone name. Upper walls stay OpenArena concrete.
+Color coding (S5 pin, S6 upper band): each zone has one
+color, `spec.json` `zone_colors_rgb`, applied to floor
+(0.45x), lower wall band z in [0, 128] (0.8x), upper wall
+band z in [128, 384] (0.6x; S6: S5 kept OpenArena concrete
+there and the beige read as uncolored/broken beside the zone
+colors), pillars/cover/portal trim (1.0x/0.8x), and ceiling
+(0.25x) via shader definitions in `scripts/stressrail.shader`
+shipped in every variant pk3 ($whiteimage + rgbGen const, no
+binary assets), and to the cgame HUD zone name. Corridor
+surfaces are neutral gray shades in the same shader file.
 
 | Zone | Name | Color | Load under test |
 |---|---|---|---|
@@ -112,44 +130,52 @@ once at `GAME_INIT` (game) / `CG_INIT` (cgame).
 
 ## Rail
 
-Rail arc length at tick `t`:
-`s = min(speed * 0.05f * t, STRESS_RAIL_LENGTH)`, z = 64,
-pitch 0. Default speed 256 u/s (cvar `stress_rail_speed`), so
-12.8 units/tick, path length 4864 units, 380 ticks (19 s).
-The path is five segments (S5 pin), lengths 896, 1024, 1024,
-1024, 896, directions E/N/E/N/E, starting at (-384, 0), turning
-at (512, 0), (512, 1024), (1536, 1024), (1536, 2048), ending
-at (2432, 2048). Segment lengths equal the straight rail's
-zone spans, so checkpoint ticks and zone-entry timing are
-unchanged. qagame sets the player entity origin and
-`playerState` origin to the path point each tick, velocity to
-segment direction * speed (zero once clamped at the end),
-view yaw to the segment yaw (0 even zones, 90 odd), and the
+Rail arc length is tick-parameterized (S6 pin). The path is
+five segments, lengths 1216, 1664, 1664, 1664, 1216 (total
+7424), directions E/N/E/N/E, starting at (-384, 0), turning
+at (832, 0), (832, 1664), (2496, 1664), (2496, 3328), ending
+at (4160, 3328), z = 64, pitch 0. Segment boundaries fall on
+ticks 70, 150, 230, 310, 380 exactly as in S5, so checkpoint
+ticks, zone-entry timing, counts, and gating are unchanged;
+segment speeds therefore vary: 347.4 u/s on the first/last
+segments and 416 u/s on the middle three at the default
+`stress_rail_speed` 256, which is now a scale reference, not
+the literal speed. Effective tick `te = t * speed / 256.0f`
+computed in that order; within segment k with tick range
+[t0, t1], base arc length b and length L,
+`s = b + L * (te - t0) / (t1 - t0)`, clamped to
+STRESS_RAIL_LENGTH at te >= 380. A non-default speed remains
+a perf-ramp knob, not a parity configuration. qagame sets
+the player entity origin and `playerState` origin to the
+path point each tick, velocity to segment direction *
+segment speed `L / (t1 - t0) * 20.0f * (speed / 256.0f)`
+computed in that order (zero once clamped at the end), view
+yaw to the segment yaw (0 even zones, 90 odd), and the
 teleport flag on tick 0 only. At a boundary tick the pose
-belongs to the entered segment: position is the turn point and
-velocity is the entered segment's. View yaw is not the segment
-yaw at the boundary: it rotates smoothly through the turn
-(S5 pin, Ryan: normal rotate, no snap). For each boundary
-b = 896 + 1024k (k = 0..3), over s in [b - 128, b + 128]
-(256 units, 1 s and 20 ticks at default speed), with
-u = (s - (b - 128)) / 256 and smoothstep
+belongs to the entered segment: position is the turn point
+and velocity is the entered segment's. View yaw is not the
+segment yaw at the boundary: it rotates smoothly through
+the turn (S5 pin, Ryan: normal rotate, no snap). For each
+boundary b in {1216, 2880, 4544, 6208}, over
+s in [b - 192, b + 192] (384 units, about 1 s at segment
+speeds; S6 widened the S5 256-unit window so the yaw rate
+stays comparable at the faster segment speeds), with
+u = (s - (b - 192)) / 384 and smoothstep
 w = u*u*(3 - 2u) computed in that order, yaw =
 prev_segment_yaw + delta * w, delta = +90 for even k (E to N)
 and -90 for odd k (N to E); outside the windows yaw is the
-segment yaw. Max yaw rate is 6.75 degrees/tick at the corner.
-qagame writes this yaw to playerState viewangles and the
-player entity angles every tick; cgame additionally
+segment yaw. Max yaw rate is about 7.3 degrees/tick at the
+corner. qagame writes this yaw to playerState viewangles
+and the player entity angles every tick; cgame additionally
 interpolates origin and yaw between prev/cur snapshot
 playerState with the entity lerp fraction (S5 pin), which
-cannot reintroduce a snap (per-tick yaw step is at most
-6.75 degrees). View height 26 on z. No bob, no roll, no FOV
-kick.
+cannot reintroduce a snap. View height 26 on z. No bob, no
+roll, no FOV kick.
 
-Active zone follows the rail segment (S5 pin): zone =
-`floor((s + 128.0f) / 1024.0f)` clamped to 0..4, computed with
-a floor operation, never a float-to-int cast, which rounds to
-nearest in this engine (S1b defect). Boundaries s = 896, 1920,
-2944, 3968 belong to the zone being entered, so tick 70 is
+Active zone follows the rail segment (S6 pin): zone is the
+count of segment boundaries {1216, 2880, 4544, 6208} with
+s >= boundary, so boundaries belong to the zone being
+entered and tick 70 is
 zone 1, 150 zone 2, 230 zone 3, 310 zone 4, and 380 zone 4 at
 the clamped rail end. qagame publishes the active zone in
 `playerState.stats[9]` (S5 pin, beside the S1a tick in
@@ -511,7 +537,10 @@ Maintained velocity stays zero. Cgame beam: source is the
 (truncation) the beam is skipped and the sound still plays.
 Beams live [birth, birth + 100 ms) in tick milliseconds, stored
 in event order, drawn as smoke-shader quads start to end with
-half-width 2 units along viewaxis[2], modulate (255, 200, 80),
+half-width 3.5 units along viewaxis[2], modulate
+(255, 220, 120) (S6 visual pin: S5's half-width 2 beams read
+as thin flashing lines in the recording; widened/brightened
+in both cgams identically, life/counts/logic unchanged),
 alpha fading linearly over life with truncating conversion.
 
 ### Stress room (zone 4)

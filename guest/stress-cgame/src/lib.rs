@@ -549,9 +549,12 @@ impl Cgame {
         }
     }
 
-    /// Tracer beams (S3 pin): smoke-shader quads from start to
-    /// end, half-width 2 units along viewaxis[2], modulate
-    /// (255, 200, 80), alpha fading linearly over the 100 ms
+    /// Tracer beams (S3 pin, S6 visual pin): smoke-shader
+    /// quads from start to end, half-width 3.5 units along
+    /// viewaxis[2], modulate (255, 220, 120); S5's half-width
+    /// 2 read as thin flashing lines in the recording, so the
+    /// beam is widened/brightened, life unchanged. Alpha
+    /// fading linearly over the 100 ms
     /// life (truncating conversion, as particle alpha).
     fn add_beams_to_scene(&self) {
         if self.smoke_shader == 0 {
@@ -567,12 +570,12 @@ impl Cgame {
             let mut verts = [PolyVert {
                 xyz: [0.0; 3],
                 st: [0.0; 2],
-                modulate: [255, 200, 80, alpha],
+                modulate: [255, 220, 120, alpha],
             }; 4];
             let points = [(b.start, -1.0f32), (b.start, 1.0), (b.end, 1.0), (b.end, -1.0)];
             for (v, &(point, sy)) in verts.iter_mut().zip(points.iter()) {
                 for axis_i in 0..3 {
-                    v.xyz[axis_i] = point[axis_i] + axis[2][axis_i] * sy * 2.0;
+                    v.xyz[axis_i] = point[axis_i] + axis[2][axis_i] * sy * 3.5;
                 }
                 v.st = [(sy + 1.0) * 0.5, 0.0];
             }

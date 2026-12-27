@@ -764,9 +764,11 @@ static void SpawnParticleFlood(void) {
 	}
 }
 
-/* Tracer beam quads (S3 pin, reconciled to the Rust scheme):
- * smoke-shader quads start to end, half-width 2 along
- * viewaxis[2] (up at pitch 0, any yaw), modulate (255, 200, 80),
+/* Tracer beam quads (S3 pin, S6 visual pin): smoke-shader
+ * quads start to end, half-width 3.5 along viewaxis[2] (up
+ * at pitch 0, any yaw), modulate (255, 220, 120); S5's
+ * half-width 2 read as thin flashing lines in the recording,
+ * so the beam is widened/brightened, life unchanged,
  * alpha fading linearly over the 100 ms life (truncating via
  * the floor trap). Vertices (start,-), (start,+), (end,+),
  * (end,-); st ((sign+1)/2, 0). Alive on
@@ -791,13 +793,13 @@ static void AddBeamsToScene(void) {
 			float sign = (v == 0 || v == 3) ? -1.0f : 1.0f;
 			for (a = 0; a < 3; a++) {
 				verts[v].xyz[a] = base[a]
-					+ axis[2][a] * sign * 2.0f;
+					+ axis[2][a] * sign * 3.5f;
 			}
 			verts[v].st[0] = (sign + 1.0f) * 0.5f;
 			verts[v].st[1] = 0.0f;
 			verts[v].modulate[0] = 255;
-			verts[v].modulate[1] = 200;
-			verts[v].modulate[2] = 80;
+			verts[v].modulate[1] = 220;
+			verts[v].modulate[2] = 120;
 			verts[v].modulate[3] = (unsigned char)alpha;
 		}
 		trap_R_AddPolyToScene(smokeShader, 4, verts);

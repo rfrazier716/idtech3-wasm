@@ -726,36 +726,55 @@ static void GameInit(int initTime, int randomSeed, int restart) {
 /* Rail and zone gating                                                */
 /* ------------------------------------------------------------------ */
 
-/* S5 rail: arc length s along the E/N/E/N/E staircase, segment
- * lengths 896, 1024, 1024, 1024, 896 (total STRESS_RAIL_LENGTH),
- * so checkpoint ticks and zone-entry timing are unchanged from
- * the straight rail. At a boundary the pose belongs to the
- * entered segment (yaw and velocity turn on the checkpoint
- * tick). */
+/* S6 rail: arc length s along the E/N/E/N/E staircase with
+ * rooms spaced 832 apart and enclosed corridors at the turns
+ * (S5 rooms overlapped 384x384 and the open corner let the
+ * camera see the next zone's furniture through a full-height
+ * 384-wide opening; S6 overlap is a sealed 64x64 corner).
+ * Segment lengths 1216, 1664, 1664, 1664, 1216 (total
+ * STRESS_RAIL_LENGTH). The rail is tick-parameterized: segment
+ * boundaries fall on ticks 70/150/230/310/380 exactly as
+ * before, so segment speeds vary (347.4 u/s first/last, 416
+ * middle at default railSpeed 256, which is now a scale
+ * reference: effective tick te = t * railSpeed / 256). At a
+ * boundary the pose belongs to the entered segment. */
 static const float railSegStart[5][2] = {
-	{ -384.0f, 0.0f }, { 512.0f, 0.0f }, { 512.0f, 1024.0f },
-	{ 1536.0f, 1024.0f }, { 1536.0f, 2048.0f }
+	{ -384.0f, 0.0f }, { 832.0f, 0.0f }, { 832.0f, 1664.0f },
+	{ 2496.0f, 1664.0f }, { 2496.0f, 3328.0f }
 };
 static const float railSegDir[5][2] = {
 	{ 1.0f, 0.0f }, { 0.0f, 1.0f }, { 1.0f, 0.0f },
 	{ 0.0f, 1.0f }, { 1.0f, 0.0f }
 };
 static const float railSegBase[5] = {
-	0.0f, 896.0f, 1920.0f, 2944.0f, 3968.0f
+	0.0f, 1216.0f, 2880.0f, 4544.0f, 6208.0f
+};
+static const float railSegLen[5] = {
+	1216.0f, 1664.0f, 1664.0f, 1664.0f, 1216.0f
+};
+static const float railSegTickStart[5] = {
+	0.0f, 70.0f, 150.0f, 230.0f, 310.0f
+};
+static const float railSegTickEnd[5] = {
+	70.0f, 150.0f, 230.0f, 310.0f, 380.0f
 };
 
 static float RailS(int t) {
-	float s = railSpeed * 0.05f * (float)t;
-	if (s > STRESS_RAIL_LENGTH) s = STRESS_RAIL_LENGTH;
-	return s;
+	float te = (float)t * railSpeed / 256.0f;
+	int zone;
+	if (te >= 380.0f) return STRESS_RAIL_LENGTH;
+	zone = 0;
+	while (zone < 4 && te >= railSegTickEnd[zone]) zone++;
+	return railSegBase[zone] + railSegLen[zone]
+		* (te - railSegTickStart[zone])
+		/ (railSegTickEnd[zone] - railSegTickStart[zone]);
 }
 
 static int ZoneForS(float s) {
-	/* floor trap, not a cast: the QVM float->int cast rounds to
-	 * nearest in this engine (S1b defect). Boundaries at
-	 * s = 896 + 1024k belong to the entered zone. */
-	int zone = (int)floor((s + 128.0f) / 1024.0f);
-	return ClampI(zone, 0, STRESS_ZONE_COUNT - 1);
+	/* Boundaries at segment bases belong to the entered zone. */
+	int zone = 0;
+	while (zone < 4 && s >= railSegBase[zone + 1]) zone++;
+	return zone;
 }
 
 static void RailPose(float s, int zone, vec3_t origin, vec3_t velocity,
@@ -768,25 +787,28 @@ static void RailPose(float s, int zone, vec3_t origin, vec3_t velocity,
 		velocity[0] = 0.0f;
 		velocity[1] = 0.0f;
 	} else {
-		velocity[0] = railSegDir[zone][0] * railSpeed;
-		velocity[1] = railSegDir[zone][1] * railSpeed;
+		float segSpeed = railSegLen[zone]
+			/ (railSegTickEnd[zone] - railSegTickStart[zone])
+			* 20.0f * (railSpeed / 256.0f);
+		velocity[0] = railSegDir[zone][0] * segSpeed;
+		velocity[1] = railSegDir[zone][1] * segSpeed;
 	}
 	velocity[2] = 0.0f;
-	/* S5 pin: view yaw rotates smoothly through each turn,
-	 * smoothstep over s in [boundary - 128, boundary + 128]
-	 * (256 units = 1 s at default speed, 20 ticks, max rate
-	 * 6.75 degrees/tick), centered on the corner; outside the
+	/* S5/S6 pin: view yaw rotates smoothly through each turn,
+	 * smoothstep over s in [boundary - 192, boundary + 192]
+	 * (384 units, about 1 s at segment speeds, max rate about
+	 * 7.3 degrees/tick), centered on the corner; outside the
 	 * windows yaw is the segment yaw. Velocity stays the
 	 * segment direction; only view/entity yaw smooths. */
 	*yaw = (zone % 2 == 0) ? 0.0f : 90.0f;
 	{
 		int k;
 		for (k = 0; k < 4; k++) {
-			float b = 896.0f + 1024.0f * (float)k;
-			if (s >= b - 128.0f && s <= b + 128.0f) {
+			float b = railSegBase[k + 1];
+			if (s >= b - 192.0f && s <= b + 192.0f) {
 				float prevYaw = (k % 2 == 0) ? 0.0f : 90.0f;
 				float delta = (k % 2 == 0) ? 90.0f : -90.0f;
-				float u = (s - (b - 128.0f)) / 256.0f;
+				float u = (s - (b - 192.0f)) / 384.0f;
 				float smooth = u * u * (3.0f - 2.0f * u);
 				*yaw = prevYaw + delta * smooth;
 			}

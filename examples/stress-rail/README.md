@@ -40,9 +40,17 @@ purple/yellow floors, wall bands, portal trim, HUD name) so
 zone transitions read in the recording; segment lengths equal
 the straight rail's spans, so checkpoint ticks are unchanged.
 S4 numbers predate S5; S5 re-measured the primary pair with
-per-zone median frame work/fps and re-recorded (v2). Evidence:
+per-zone median frame work/fps and re-recorded (v2). S6 fixed
+the S5 corner-overlap sightline defect (next-zone geometry
+visible through the open overlap corner; map layout, not a
+renderer bug) by spacing zone centers 832 apart and joining
+rooms with enclosed neutral-gray L corridors, zone-colored
+upper walls, and wider tracer beams; counts, checkpoint ticks,
+and gating are unchanged, the rail is tick-parameterized, and
+the recording was re-made (v3). Evidence:
 `S1-REPORT.md`, `S2-REPORT.md`, `S3-REPORT.md`,
-`S4A-REPORT.md`, `S4-REPORT.md`, `S5-REPORT.md`;
+`S4A-REPORT.md`, `S4-REPORT.md`, `S5-REPORT.md`,
+`S6-REPORT.md`;
 ceilings and map spikes: `S0-REPORT.md`. The contract is
 `spec.md`; if the implementations disagree, the spec is fixed
 first.
