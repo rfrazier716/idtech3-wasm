@@ -228,6 +228,26 @@ class Repo:
 # ------------------------------------------------------------- source checks
 # Each returns (errors, note).
 
+def check_policy_paths(repo: Repo):
+    """Every policy crate entry names a directory that exists.
+
+    A stale entry pre-authorizes dependencies for a crate that is
+    not there, so it fails loudly instead of passing vacuously.
+    Dependency names must likewise resolve to listed crates.
+    """
+    errors = []
+    for name, crate in sorted(repo.crates.items()):
+        if not (repo.root / crate["path"]).is_dir():
+            errors.append(f"crate.{name}: policy path {crate['path']} "
+                          "does not exist; remove the entry or land "
+                          "the crate")
+        for dep in crate.get("deps", []):
+            if dep not in repo.crates:
+                errors.append(f"crate.{name}: dependency {dep} is not "
+                              "a listed crate")
+    return errors, f"{len(repo.crates)} policy crates"
+
+
 def check_dependency_direction(repo: Repo):
     errors, edges = [], 0
     for crate_dir, pkg in repo.packages().items():
@@ -1133,6 +1153,7 @@ def main(argv=None) -> int:
         return 0 if repo.toml_list("binder/retired.toml", "retired") else 1
     if args.mode == "source":
         return run([
+            ("policy paths exist", check_policy_paths, repo),
             ("dependency direction", check_dependency_direction, repo),
             ("systems are no_std", check_no_std, repo),
             ("unsafe code forbidden", check_forbid_unsafe, repo),

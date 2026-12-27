@@ -76,6 +76,23 @@ class Fixture(unittest.TestCase):
         for file, text in FILES.items():
             self.write(file, text)
         self.copy("rust/guardrails.toml")
+        # Policy paths check: every listed crate directory exists in
+        # the fixture, as in the real tree; contents stay minimal.
+        import tomllib
+        policy = tomllib.loads((self.root / "rust/guardrails.toml").read_text())
+        for crate in policy["crate"].values():
+            (self.root / crate["path"]).mkdir(parents=True, exist_ok=True)
+        # Shim policy paths create harness/checks/<name>/ dirs; seed
+        # the teeth files so checks-have-teeth sees complete checks.
+        for check in (self.root / "harness/checks").iterdir():
+            if not (check / "check.json").exists():
+                self.write(f"harness/checks/{check.name}/check.json",
+                           '{"commands": [["{python}", "check.py",'
+                           ' "--negative-test"]]}')
+                self.write(f"harness/checks/{check.name}/check.py",
+                           '"--negative-test"')
+                self.write(f"harness/checks/{check.name}/README.md",
+                           "Negative test: a stub fails.")
         self.copy("binder/rust-toolchain.toml")
         self.copy("rust/rust-toolchain.toml")
         subprocess.run(["git", "init", "-q", self.root], check=True)
@@ -125,7 +142,7 @@ class Fixture(unittest.TestCase):
 class RealTree(unittest.TestCase):
     def test_source_checks(self):
         repo = g.Repo(ROOT)
-        for check in (g.check_dependency_direction, g.check_no_std, g.check_forbid_unsafe,
+        for check in (g.check_policy_paths, g.check_dependency_direction, g.check_no_std, g.check_forbid_unsafe,
                       g.check_no_globals, g.check_ffi_in_place, g.check_dependencies_approved,
                       g.check_no_banned_crates,
                       g.check_checks_have_teeth, g.check_manifests,
@@ -150,6 +167,26 @@ class Lexer(unittest.TestCase):
         for text in ("/* /* */", 'r#"abc"'):
             with self.assertRaises(g.CheckError):
                 g.lex(text)
+
+
+class PolicyPaths(Fixture):
+    CHECK = staticmethod(g.check_policy_paths)
+
+    def test_unmodified(self):
+        self.ok(self.CHECK)
+
+    def test_stale_entry_rejected(self):
+        self.append("rust/guardrails.toml",
+                    '\n[crate.ghost]\npath = "tools/ghost"\ndeps = []\n')
+        self.rejected("crate.ghost: policy path tools/ghost does not exist",
+                      self.CHECK)
+
+    def test_unlisted_dependency_rejected(self):
+        self.append("rust/guardrails.toml",
+                    '\n[crate.ghost]\npath = "rust/abi"\n'
+                    'deps = ["nosuch"]\n')
+        self.rejected("crate.ghost: dependency nosuch is not a listed crate",
+                      self.CHECK)
 
 
 class DependencyDirection(Fixture):
