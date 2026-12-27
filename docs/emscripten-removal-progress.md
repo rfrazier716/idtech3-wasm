@@ -4265,3 +4265,83 @@ code only in profiling builds. Size report-only, no
 budget set. Merge readiness: ready as the largest
 coherent slice with the remainder above named; not a
 binder deletion.
+
+## Equivalence investigation (2026-12-27)
+
+Ryan verdict: merge PR #45 (41c48f8), investigate
+equivalence first, no golden re-record yet. Verdict per
+session, raw product against binder baseline against
+locked corpus v4 (harness/corpus/goldens.lock):
+
+Root cause of the raw divergence was host math accuracy,
+not bot or flag logic. The raw atan2 settled through an
+Abramowitz and Stegun acos approximation (about 2e-4
+rad, 0.011 degrees) and sin truncated at t^9, where the
+binder answers with C libm. First semantic divergence:
+bot-match snapshot tick 40, bot angles off by about
+0.011 degrees, chaotically amplified into score and
+CTF carry differences. Fix in rust/render/src/host.rs:
+atan by half-angle reduction to Taylor, acos through
+atan2, sin Taylor through t^17, tests tightened to
+1e-12 against libm values. No new library.
+
+After the fix, raw equals binder baseline and, where
+the lock covers the session, equals locked corpus v4
+by hash:
+
+- bot-match (ffa): raw and baseline ledgers identical
+  on players, entities, and botRng at every tick, all
+  120 snapshots identical. Milestone file hash
+  c88b07d9... equals goldens.lock ffa. The committed
+  check golden was stale (pre-v4, never synced when
+  v4 locked); synced to the locked hash. That is a
+  restore of the locked golden, not a re-record.
+- bot-match-maps shouse: raw and baseline identical
+  diff against the stale check golden; candidate hash
+  11ee69f0... equals goldens.lock ffa-shouse; check
+  golden synced to the locked hash.
+- ctf: raw PASS against golden-ctf.json, whose hash
+  already matched goldens.lock. BLUE carry
+  [[5,1160,1460]], capture tick 1480, identical to
+  baseline. The no-BLUE-carry failure was the math
+  divergence amplified, nothing team or flag shaped.
+- lifecycle tick30: candidate hash 49e8e79c... equals
+  goldens.lock; check golden synced to locked hash.
+- lifecycle: raw and baseline identical to each other
+  (map_change_tick 606 both, was 595 raw before the
+  math fix) but both differ from the locked corpus
+  (667) and the stale check golden. Transitions all
+  shift by 60 ticks. This is a shared-subsystem
+  behavior change after the v4 record, present in
+  both arms, not a raw equivalence defect. Not
+  re-recorded here per Ryan verdict.
+- bot-match-maps aggressor-4242: raw and baseline
+  identical to each other, both differ from the
+  pre-v4 check golden at milestones[0].entities. No
+  locked hash covers this match, so syncing it would
+  be a re-record; not done.
+
+Console notify draw leg wired: console prints enter
+ConsoleUi through a cl_noprint-gated sink (client
+effects, echo, HARNESS_SCENE), config refreshes from
+con_notifytime/con_notifylines, and Con_DrawNotify
+settles in the present leg before end_frame with the
+gfx/2d/bigchars charset. Renderer scenes 56/56
+against goldens with cl_noprint 1, and the
+cl_noprint 0 negative now shows notify text in
+56/56 scenes. Side-by-side:
+docs/images/equivalence-notify-sbs.jpg, plus prior
+raw-divergencies, flip, and e5-corpus sheets.
+
+Re-record recommendation, with evidence: no corpus
+re-record is needed for ffa, ffa-shouse, ctf, or
+tick30; they match locked v4 by hash after the math
+fix, and the check goldens now carry those hashes.
+Lifecycle and aggressor-4242 need an operator
+decision: either investigate the post-v4 shared
+change that moved lifecycle transitions by 60 ticks
+in both arms, or bump corpus version and re-record
+whole-corpus from the current tree. Binder deletion
+still waits on that decision plus the harness
+retirement shape, cbot correction leg, forced AAS
+reachability, and real-origin OPFS quota behavior.
