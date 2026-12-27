@@ -9,15 +9,14 @@ the reference. Shared numbers live in `spec.json` and reach code only
 through `generated/spec_constants.h` / `generated/spec_constants.rs`
 (regenerate with `tools/gen_spec.py`, verify with `--check`).
 
-Status: S2 landed in both guests, pins reconciled to the single
-set below; S3 (turrets/stress room) is implemented in the Rust
-guest with pins marked "S3 pin" below, C side in parallel, pins
-to reconcile at merge. Both guest scaffolds, the rail rider, zone
-gating, checkpoint checksums, the four-variant build, and the
-parity harness exist (S1a); movers (S1b), grenades/rockets (S2),
-and turrets/stress room (S3) think logic is implemented per zone
-below. Pins are marked "S1a pin" / "S1b pin" / "S2 pin" / "S3
-pin" below and recorded in S1-REPORT.md / S2-REPORT.md.
+Status: S3 landed in both guests, pins reconciled to the single
+set below; think logic for all five zones is implemented. Both
+guest scaffolds, the rail rider, zone gating, checkpoint
+checksums, the four-variant build, and the parity harness exist
+(S1a); movers (S1b), grenades/rockets (S2), and turrets/stress
+room (S3) think logic is implemented per zone below. Pins are
+marked "S1a pin" / "S1b pin" / "S2 pin" / "S3 pin" below and
+recorded in S1-REPORT.md / S2-REPORT.md / S3-REPORT.md.
 
 ## Shape
 
@@ -435,8 +434,7 @@ an implementation prefers, it may leave angles zero; screenshots
 then differ and that is a divergence to ledger, so both should
 implement the angles.)
 
-S3 pins (turrets, Rust implementation; C must match or the pin
-changes): the trace uses the turret's own mins/maxs, pass self,
+S3 pins (turrets, reconciled): the trace uses the turret's own mins/maxs, pass self,
 from the fixed origin to the target point (rail x at the current
 tick, offsets as above); the trace fraction is stored quantized
 to 1/256 as `floor(fraction * 256.0f + 0.5f)` and hashed in the
@@ -489,8 +487,7 @@ checkpoint line; exact particle positions are presentation and are
 not parity-checked beyond the alive count at checkpoints under
 `fixedtime` (where frame count is deterministic).
 
-S3 pins (stress room, Rust implementation; C must match or the
-pin changes): per tick visible entities update first in pool
+S3 pins (stress room, reconciled): per tick visible entities update first in pool
 order, then thinkers in pool order, then the sound-start events
 below. Visible origin is recomputed from the grid formula each
 tick with bob phase from the current tick, so on zone entry the
@@ -500,9 +497,9 @@ unlinked under `stress_all_zones_think`; their trace is a point
 trace (zero mins/maxs), pass `ENTITYNUM_NONE`, from zone center
 + (0, -320 + (i % 16) * 40, 64) to that start + (512, 0, 0), and
 the raw trace fraction is added to the accumulator after the
-xorshift draw. Maintained velocity stays zero for both pools.
-Sound starts: this spec gives zone 4 a 7-temp budget but no
-event source, so each tick zone 4 thinks it emits 7 launch
+xorshift draw; the trace runs every 16th tick staggered
+`(tick + i) % 16 == 0` per the spec text above. Maintained velocity stays zero for both pools.
+Sound starts: each tick zone 4 thinks it emits 7 launch
 events (the launch sound in cgame) at visible entities
 `(tick * 7 + k) % visible_count` for k in 0..7, `eventParm` 0,
 subject to the budget; with no visible entities it emits none.

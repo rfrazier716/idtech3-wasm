@@ -944,7 +944,7 @@ impl Game {
             ent.life -= 1;
             let expired = ent.life == 0;
             if expired {
-                ent.respawn_pending = 1;
+                ent.respawn_pending = self.tick + 1;
             }
             self.relink_or_sync(idx);
             // S2 pin: bounce event before explosion event when
@@ -986,7 +986,7 @@ impl Game {
             let dead = hit || ent.life == 0;
             if dead {
                 ent.life = 0;
-                ent.respawn_pending = 1;
+                ent.respawn_pending = self.tick + 1;
             }
             self.relink_or_sync(idx);
             if dead {
@@ -996,7 +996,9 @@ impl Game {
     }
 
     /// Step 4 respawns (S2 pin): pools in zone order, index
-    /// order within a pool, full life, after movement; a
+    /// order within a pool, full life, after movement; expiry
+    /// marks respawn for step 4 of the following tick
+    /// (respawn_pending holds expiry tick + 1), and a
     /// respawned projectile does not move on its respawn tick.
     /// Rockets emit launch events here. Only the active zone
     /// respawns, plus every zone under stress_all_zones_think;
@@ -1009,7 +1011,8 @@ impl Game {
             let pool = zone as usize;
             for i in 0..self.counts[pool] {
                 let idx = self.pool_start[pool] + i as usize;
-                if self.entities[idx].respawn_pending == 0 {
+                let pending = self.entities[idx].respawn_pending;
+                if pending == 0 || pending > self.tick {
                     continue;
                 }
                 if zone == 1 {

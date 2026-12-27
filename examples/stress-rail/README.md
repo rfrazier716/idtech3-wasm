@@ -11,10 +11,10 @@ q3lcc. Both run in the engine over OpenArena assets via
 cost, module size, and state parity compare guest code quality and
 nothing else.
 
-Status: S1b movers and S2 grenades/rockets landed in both guests,
-with the S2 pins reconciled to one set in `spec.md` (see
-`S2-REPORT.md`); S3 turrets/stress room is implemented in the
-Rust guest (S3 pins in `spec.md`), C side in parallel. Both guest scaffolds exist with the full dispatch
+Status: S1b movers, S2 grenades/rockets, and S3 turrets/stress
+room landed in both guests, pins reconciled to one set in
+`spec.md` (see `S2-REPORT.md`, `S3-REPORT.md`); think logic for
+all five zones is implemented. Both guest scaffolds exist with the full dispatch
 surface, spec-order entity allocation, cvar registration, the rail
 rider, zone gating, xorshift32 RNG, and checkpoint checksums; the
 four-variant pk3 matrix builds; the parity harness runs in-engine
@@ -25,13 +25,12 @@ lights, and explosion smoke particles counted honestly in the
 cgame checkpoint line. The qagame checkpoint checksum hashes every
 pool at every checkpoint (S1b pin in `spec.md`), so frozen-zone
 state, movers included, is parity-evidenced at the default
-checkpoint ticks. Remaining work is
-measurement (S4) once S3 reconciles. S4 evidence includes a
+checkpoint ticks. Remaining work is measurement (S4). S4 evidence includes a
 side-by-side wall-clock recording of the C and Rust rail runs,
 start-synced and labeled with an elapsed-time overlay, running
 until both finish so playtime divergence is visible; it is perf
 evidence attached to the campaign PR, not a parity gate and not
-committed. Evidence: `S1-REPORT.md`, `S2-REPORT.md`;
+committed. Evidence: `S1-REPORT.md`, `S2-REPORT.md`, `S3-REPORT.md`;
 ceilings and map spikes: `S0-REPORT.md`. The contract is
 `spec.md`; if the implementations disagree, the spec is fixed
 first.

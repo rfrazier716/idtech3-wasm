@@ -157,20 +157,20 @@ static particle_t particles[MAX_PARTICLES];
 static int particleCursor;
 static int frameCount;	/* drawn frames completed, from 0 */
 
-/* Tracer beams (S3 pin): ring of 64, birth in tick milliseconds
- * (snapshot tick * 50), alive on [birthMs, birthMs + 100). Start
- * is the turret origin looked up in the same snapshot by class
- * order (eventParm-th turret-class entity); if absent, no beam
- * (the tracer sound still plays). */
-#define MAX_BEAMS 64
+/* Tracer beams (S3 pin, reconciled to the Rust scheme): stored
+ * in event order, expired beams pruned on insert, birth in tick
+ * milliseconds (snapshot tick * 50), alive on
+ * [birthMs, birthMs + 100). Start is the turret origin looked up
+ * in the same snapshot by class order (eventParm-th turret-class
+ * entity); if absent, no beam (the tracer sound still plays). */
+#define MAX_BEAMS 256
 typedef struct {
 	vec3_t start;
 	vec3_t end;
 	int birthMs;
-	int active;
 } beam_t;
 static beam_t beams[MAX_BEAMS];
-static int beamCursor;
+static int beamCount;
 
 /* cvars read once at CG_INIT (spec) */
 static vmCvar_t cv_particles;
@@ -308,7 +308,7 @@ static void CGInit(int serverMessageNum, int serverCommandSequence,
 	checkpointsPrinted = 0;
 	haveCheckpointHash = 0;
 	particleCursor = 0;
-	beamCursor = 0;
+	beamCount = 0;
 	frameCount = 0;
 	memset(particles, 0, sizeof(particles));
 	memset(beams, 0, sizeof(beams));
@@ -682,49 +682,59 @@ static void HandleEvent(entityState_t *state) {
 		SpawnExplosionParticles(state);
 	}
 	if (event == STRESS_EV_TRACER) {
-		/* S3 pin: start = eventParm-th turret-class entity in
-		 * this snapshot, snapshot order; absent turret, no beam. */
+		/* S3 pin (reconciled): start = eventParm-th
+		 * turret-class entity in this snapshot, snapshot
+		 * order; absent turret, no beam. Beams stored in
+		 * event order, expired pruned on insert. */
 		int e, count = curSnapshot.numEntities, seen = 0;
 		if (count > 256) count = 256;
 		if (count < 0) count = 0;
 		for (e = 0; e < count; e++) {
 			entityState_t *turret = &curSnapshot.entities[e];
 			beam_t *beam;
-			int axis;
-			if (turret->generic1 != STRESS_CLASS_TURRET) continue;
+			int axis, now, w, r;
+			if (turret->eType != ET_GENERAL
+			    || turret->generic1 != STRESS_CLASS_TURRET)
+				continue;
 			if (seen++ != state->eventParm) continue;
-			beam = &beams[beamCursor];
-			beamCursor = (beamCursor + 1) % MAX_BEAMS;
-			for (axis = 0; axis < 3; axis++) {
-				beam->start[axis] = turret->origin[axis];
-				beam->end[axis] = state->origin[axis];
+			now = ParticleNowMs();
+			for (w = 0, r = 0; r < beamCount; r++) {
+				if (now < beams[r].birthMs + 100)
+					beams[w++] = beams[r];
 			}
-			beam->birthMs = ParticleNowMs();
-			beam->active = 1;
+			beamCount = w;
+			if (beamCount < MAX_BEAMS) {
+				beam = &beams[beamCount++];
+				for (axis = 0; axis < 3; axis++) {
+					beam->start[axis] = turret->origin[axis];
+					beam->end[axis] = state->origin[axis];
+				}
+				beam->birthMs = now;
+			}
 			break;
 		}
 	}
 }
 
-/* Stress-room particle flood (S3 pin): while the snapshot
- * contains any visible-class entity, spawn 128 particles per
- * rendered frame into the same ring pool, after the entity loop
- * (so the checkpoint count excludes this frame's flood spawns,
- * as with rocket trails). Position hashed from (frameCount,
- * spawn index 0..127): seed = frameCount*668265263 +
- * index*2246822519 + 374761393 (wrapping u32), then one xorshift
- * step per axis in x, y, z order, fraction (h >> 8) *
- * (1/16777216); x = center - 440 + frac * 880, y = -330 +
- * frac * 660, z = 48 + frac * 256, center =
- * STRESS_ZONE_CENTERS_X[4]. Velocity (0, 0, -32), life 2000 ms,
- * size 16, smoke billboard as other particles. */
+/* Stress-room particle flood (S3 pin, reconciled to the Rust
+ * scheme): while the snapshot contains any visible-class
+ * entity, spawn 128 particles per rendered frame into the same
+ * ring pool, after the entity loop (checkpoint count excludes
+ * this frame's flood spawns). Position from one xorshift step
+ * over frameCount*668265263 + k*2246822519 + 2654435769
+ * (wrapping u32), bytes low to high, volume center (zone 4
+ * center x, 0, 128), extents x +/-440, y +/-330, z +/-96 as
+ * ((byte/255) - 0.5) * extent*2. Velocity (0, 0, -32), life
+ * 2000 ms, size 16, birth at snapshot tick milliseconds. */
 static void SpawnParticleFlood(void) {
 	int e, count = curSnapshot.numEntities;
 	int i, present = 0;
 	if (count > 256) count = 256;
 	if (count < 0) count = 0;
 	for (e = 0; e < count; e++) {
-		if (curSnapshot.entities[e].generic1 == STRESS_CLASS_VISIBLE) {
+		if (curSnapshot.entities[e].eType == ET_GENERAL
+		    && curSnapshot.entities[e].generic1
+			== STRESS_CLASS_VISIBLE) {
 			present = 1;
 			break;
 		}
@@ -732,17 +742,16 @@ static void SpawnParticleFlood(void) {
 	if (!present) return;
 	for (i = 0; i < 128; i++) {
 		unsigned int h = (unsigned int)frameCount * 668265263u
-			+ (unsigned int)i * 2246822519u + 374761393u;
+			+ (unsigned int)i * 2246822519u + 2654435769u;
 		vec3_t origin, velocity;
 		h ^= h << 13; h ^= h >> 17; h ^= h << 5;
-		origin[0] = (float)STRESS_ZONE_CENTERS_X[4] - 440.0f
-			+ (float)(h >> 8) * (1.0f / 16777216.0f) * 880.0f;
-		h ^= h << 13; h ^= h >> 17; h ^= h << 5;
-		origin[1] = -330.0f
-			+ (float)(h >> 8) * (1.0f / 16777216.0f) * 660.0f;
-		h ^= h << 13; h ^= h >> 17; h ^= h << 5;
-		origin[2] = 48.0f
-			+ (float)(h >> 8) * (1.0f / 16777216.0f) * 256.0f;
+		origin[0] = (float)STRESS_ZONE_CENTERS_X[4]
+			+ ((float)(h & 255u) / 255.0f - 0.5f) * 880.0f;
+		origin[1] = ((float)((h >> 8) & 255u) / 255.0f - 0.5f)
+			* 660.0f;
+		origin[2] = 128.0f
+			+ ((float)((h >> 16) & 255u) / 255.0f - 0.5f)
+			* 192.0f;
 		velocity[0] = 0.0f;
 		velocity[1] = 0.0f;
 		velocity[2] = -32.0f;
@@ -750,52 +759,41 @@ static void SpawnParticleFlood(void) {
 	}
 }
 
-/* Tracer beam quads (S3 pin): camera-facing ribbon, side =
- * normalize(cross(end - start, view forward (1,0,0))) with
- * fallback side (0,0,1) when the cross length is < 0.001,
- * half-width 2, smokePuff shader, modulate (255, 180, 80, 255),
- * st (0,0) (1,0) (1,1) (0,1) at start-side, end-side, end+side,
- * start+side. Alive on [birthMs, birthMs + 100) in tick ms. */
+/* Tracer beam quads (S3 pin, reconciled to the Rust scheme):
+ * smoke-shader quads start to end, half-width 2 along
+ * viewaxis[2] of AnglesToAxis(0,0,0), modulate (255, 200, 80),
+ * alpha fading linearly over the 100 ms life (truncating via
+ * the floor trap). Vertices (start,-), (start,+), (end,+),
+ * (end,-); st ((sign+1)/2, 0). Alive on
+ * [birthMs, birthMs + 100) in tick ms, drawn in event order. */
 static void AddBeamsToScene(void) {
+	static const vec3_t zeroAngles = { 0.0f, 0.0f, 0.0f };
+	vec3_t axis[3];
 	int now = ParticleNowMs();
-	int i, v, axis;
+	int i, v, a;
 	if (!smokeShader) return;
-	for (i = 0; i < MAX_BEAMS; i++) {
+	AnglesToAxis(zeroAngles, axis);
+	for (i = 0; i < beamCount; i++) {
 		beam_t *beam = &beams[i];
-		vec3_t dir, side;
-		float len;
 		polyVert_t verts[4];
-		if (!beam->active || now < beam->birthMs
-			|| now >= beam->birthMs + 100) {
+		int alpha;
+		if (now < beam->birthMs || now >= beam->birthMs + 100)
 			continue;
-		}
-		for (axis = 0; axis < 3; axis++) {
-			dir[axis] = beam->end[axis] - beam->start[axis];
-		}
-		/* cross(dir, (1,0,0)) = (0, dir[2], -dir[1]) */
-		side[0] = 0.0f;
-		side[1] = dir[2];
-		side[2] = -dir[1];
-		len = sqrt(side[0] * side[0] + side[1] * side[1]
-			+ side[2] * side[2]);
-		if (len < 0.001f) {
-			side[0] = 0.0f; side[1] = 0.0f; side[2] = 1.0f;
-		} else {
-			side[0] /= len; side[1] /= len; side[2] /= len;
-		}
+		alpha = (int)floor((1.0f - (float)(now - beam->birthMs)
+			/ 100.0f) * 255.0f);
 		for (v = 0; v < 4; v++) {
-			float *base = (v == 0 || v == 3) ? beam->start : beam->end;
-			float sign = (v == 0 || v == 1) ? -2.0f : 2.0f;
-			for (axis = 0; axis < 3; axis++) {
-				verts[v].xyz[axis] = base[axis]
-					+ side[axis] * sign;
+			float *base = (v < 2) ? beam->start : beam->end;
+			float sign = (v == 0 || v == 3) ? -1.0f : 1.0f;
+			for (a = 0; a < 3; a++) {
+				verts[v].xyz[a] = base[a]
+					+ axis[2][a] * sign * 2.0f;
 			}
-			verts[v].st[0] = (v == 1 || v == 2) ? 1.0f : 0.0f;
-			verts[v].st[1] = (v >= 2) ? 1.0f : 0.0f;
+			verts[v].st[0] = (sign + 1.0f) * 0.5f;
+			verts[v].st[1] = 0.0f;
 			verts[v].modulate[0] = 255;
-			verts[v].modulate[1] = 180;
+			verts[v].modulate[1] = 200;
 			verts[v].modulate[2] = 80;
-			verts[v].modulate[3] = 255;
+			verts[v].modulate[3] = (unsigned char)alpha;
 		}
 		trap_R_AddPolyToScene(smokeShader, 4, verts);
 	}

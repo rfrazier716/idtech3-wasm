@@ -1,123 +1,152 @@
-# S3 report: turrets and stress room (C guest)
+# S3 report: turrets and stress room (both guests, reconciled)
 
-Status: implemented in the C guest on branch `stress-s3-c` from
-`6649b6a` (S2 reconciled). The Rust guest is implemented in
-parallel from the same spec; cross-variant parity is the
-arbiter's merge gate and is not claimed here. This completes
-think logic for all five zones in the C guest.
+Status: implemented in both guests and reconciled to the single
+pin set in `spec.md`. Think logic for all five zones is complete.
+Four-variant parity is proven in one environment (below).
 
 ## What landed
 
-- Zone 3 turrets (`code/game/stress_game.c`): fixed origin, one
-  point trace per turret per tick toward the rail origin plus
-  the spec y/z offset, tracer event every 4th tick staggered by
+- Zone 3 turrets: fixed origin, one trace per turret per tick
+  with the turret's own mins/maxs toward the rail origin plus
+  the spec y/z offset, pass self; trace fraction stored
+  quantized `floor(fraction * 256 + 0.5)` and hashed like mover
+  trace state. Tracer event every 4th tick staggered by
   `(tick + i) % 4 == 0` at the trace endpos with
-  `eventParm = i`, presentation yaw/pitch from the trap `atan2`.
+  `eventParm = i`, presentation yaw/pitch from `atan2`.
 - Zone 4 visible entities: grid origin recomputed from the spec
-  formula each tick, bob on z from the absolute tick, integer
-  yaw, no traces.
+  formula each tick, bob on z from the absolute tick (entry
+  jumps to current bob/yaw), integer yaw, no traces.
 - Zone 4 thinkers: unlinked `SVF_NOCLIENT`, xorshift state step
   and accumulator gain per tick, staggered point trace every
-  16th tick adding its fraction to the accumulator. State and
-  accumulator are checksum input.
-- Cgame tracer beams (`code/cgame/stress_cgame.c`): 64-entry
-  ring, start looked up by turret class order in the event's
-  snapshot, 100 ms life in tick milliseconds, camera-facing
-  ribbon quads on the `smokePuff` shader.
+  16th tick (`(tick + i) % 16 == 0`, spec text) adding its raw
+  fraction to the accumulator after the xorshift draw. State
+  and accumulator are checksum input.
+- Zone 4 sound starts: 7 launch events per think tick at
+  visible entities `(tick * 7 + k) % visible_count`, k in 0..7,
+  `eventParm` 0, subject to the zone-4 temp budget of 7; none
+  with no visible entities.
+- Cgame tracer beams: stored in event order, expired pruned on
+  insert, start looked up by turret class order in the event's
+  snapshot (absent turret means no beam, sound still plays),
+  100 ms life in tick milliseconds, smoke-shader quads
+  half-width 2 along viewaxis[2] of `AnglesToAxis(0,0,0)`,
+  modulate (255, 200, 80), alpha fading linearly (truncating).
 - Cgame particle flood: 128 spawns per rendered frame while a
-  visible-class entity is in the snapshot, hashed positions in
-  the stress-room volume, downward velocity, 2 s life, same
-  ring pool and billboard rendering as trail/explosion smoke.
+  visible-class entity is in the snapshot, after the entity
+  loop, into the same ring pool. Position from one xorshift
+  step over `frame_count*668265263 + k*2246822519 + 2654435769`
+  (wrapping u32), bytes low to high, volume center
+  (zone 4 center x, 0, 128), extents x +/-440, y +/-330,
+  z +/-96 as `((byte/255) - 0.5) * extent*2`; velocity
+  (0, 0, -32), life 2000 ms, size 16.
 
-## S3 pins
+## Divergence settlements (arbiter decisions)
 
-The spec left these ambiguous where C and Rust could diverge;
-they are pinned in `spec.md` marked "S3 pin" and the Rust side
-must match or the pin changes at merge, not either code
-silently:
+The independent C and Rust implementations pinned divergent
+choices; reconciliation settled them as follows, with the C
+guest changing in each case except the last:
 
-1. Turret trace is a point trace (zero mins/maxs), target x is
-   the rail x; think order trace, angles, event; no stored
-   trace state, hashed life/phase field 0, velocity zero.
-2. Turret angle formulas and operation order
-   (`atan2(dy, dx) * 180 / pi`,
-   `-atan2(dz, sqrt(dx*dx + dy*dy)) * 180 / pi`, roll 0).
-3. Beam lookup (eventParm-th turret-class entity in snapshot
-   order, absent turret means no beam, sound still plays),
-   64-entry ring, tick-ms birth, `[birth, birth + 100)` life,
-   ribbon geometry (side from cross with view forward, fallback
-   (0,0,1) under 0.001, half-width 2, modulate
-   (255, 180, 80, 255), st assignment).
-4. Zone 4 think order visible pool then thinker pool;
-   visible bob/yaw from the absolute tick (entry jumps, no
-   catch-up); thinkers resume frozen on entry.
-5. Thinker per-tick order: xorshift step, accumulator gain,
-   then staggered point trace (pass `ENTITYNUM_NONE`) adding
-   its fraction.
-6. Zone 4 emits no temp events and starts no sounds; the temp
-   budget of 7 binds only inactive-zone emitters under
-   `stress_all_zones_think`.
-7. Particle flood spawn point (after the entity loop, so the
-   checkpoint count excludes that frame's flood), hash seed
-   and per-axis xorshift order, position ranges, velocity
-   (0, 0, -32), life 2000 ms, size 16.
+1. Turret trace: Rust pin wins (own mins/maxs, quantized
+   fraction hashed). C had a point trace and no stored state.
+2. Sound starts: Rust pin wins (7 launch events/tick). C had
+   no zone-4 events.
+3. Beam and particle-flood cgame scheme: Rust wholesale. C had
+   a 64-entry beam ring with ribbon geometry and a per-axis
+   flood hash.
+4. Thinker trace cadence/order, visible advance, angle
+   formulas: spec text governs (16th-tick staggered trace,
+   xorshift then accumulator then trace; absolute-tick bob;
+   `atan2 * 180 / pi`); both sides already agreed.
+5. Visible entry behavior (absolute-tick jump): both agreed.
+
+## Parity defect found and fixed during reconciliation
+
+The first four-variant run in one environment failed: C-game
+variants (c-c, c-rust) and Rust-game variants (rust-c,
+rust-rust, repeat) each agreed internally, including
+byte-identical screenshots within each side, but the two sides
+differed at every checkpoint from tick 70. This was the C
+executor's hash-drift flag, and it was not environment drift:
+per-pool diagnostic hashes (temporary instrumentation, removed)
+showed player and pools 0, 2, 3, 4, 5 identical at tick 70,
+with only the grenade pool and the RNG state differing. The
+Rust guest had consumed exactly 3 extra RNG draws (one grenade
+spawn): it respawned expired projectiles in step 4 of the
+expiry tick, while the S2 pin and the C guest respawn in step
+4 of the following tick. The C RNG state at tick 70 also
+matched an independent Python simulation of the spec draw
+count (1312 draws). Fix: Rust `respawn_pending` now holds
+expiry tick + 1 and step 4 respawns only marks from earlier
+ticks, for both grenades and rockets. Note this divergence
+predates S3 (both behaviors are in the S2 commits), so the S2
+report's hash table describes the Rust-side values; the
+reconciled values below are the C-side values both guests now
+emit. Why the S2 reconciliation run reported agreement is not
+established by this slice.
 
 ## Verification actually run
 
 - `tools/gen_spec.py --check`: ok. `--self-test`: ok, mutated
   copies rejected.
 - `verify.py --self-test`: pass, corrupted checksum rejected.
-- `build.sh`: clean (known empty-declaration warnings only).
-  `build-rust.py`: clean, four variant pk3s built.
-- In-engine verify, c-c plus repeat, full OpenArena assets
-  (`build/dist-full`: engine files plus `ioquake3-config.json`
-  symlinked from a sibling dist, eight full baseoa pk3s
-  symlinked, venv python): **STRESS VERIFY: pass**, repeat
-  identical checkpoint lines and screenshots.
+- `build.sh`: clean. `build-rust.py`: clean, four variant pk3s.
+- In-engine verify, all four variants plus rust-rust repeat,
+  full OpenArena assets, one environment: **STRESS VERIFY:
+  pass**, exit 0. All five runs emit identical game and cgame
+  checkpoint lines, and all five checkpoint screenshots are
+  byte-identical across every variant and the repeat.
+- `./tools/sanity.py --quick`: clean.
+  `tools/check-no-assets.sh --staged`: ok.
 
-Checkpoint lines (c-c = repeat):
+Checkpoint lines (identical all variants + repeat):
 
 | tick | game hash | cgame entities | particles | cgame hash |
 |---|---|---|---|---|
 | 70 | `e48fc7c7` | 129 | 24 | `945ae33c` |
 | 150 | `76f62142` | 80 | 48 | `da60b378` |
-| 230 | `3e2214eb` | 40 | 1752 | `83538d68` |
-| 310 | `a0572f0d` | 240 | 0 | `5cee959f` |
-| 380 | `8683b0bf` | 240 | 2048 | `2712056c` |
+| 230 | `5a375ea0` | 40 | 1752 | `09bf14de` |
+| 310 | `12298c4e` | 247 | 0 | `809787c7` |
+| 380 | `84cffb98` | 247 | 2048 | `3fdc88cb` |
 
 Tick 230's 40 entities are 32 turrets plus 8 tracer temp
-entities. Tick 310 particles are 0: the checkpoint print
-precedes that frame's flood spawns and rocket-trail particles
-have expired; by tick 380 the flood saturates the 2048 ring.
-Final screenshot sha256 prefix `cb51553196ae30d0`, identical
-between run and repeat.
+entities. Tick 310/380's 247 are 240 visible plus 7 sound-start
+temp entities, just under the 256 snapshot cap. Tick 310
+particles are 0 (checkpoint print precedes that frame's flood
+spawns, rocket trails expired); by tick 380 the flood saturates
+the 2048 ring, honest but weakly discriminating there, as at
+tick 230 (1752, discriminating). Final screenshot sha256
+`97604659ce41714cee6e4716e4cb550adb9eaf7ecae39a350d634b1e6e2e5a11`,
+identical across variants.
 
-Module sizes (reported, not gated): C game 21440 bytes (was
-19688 at S2), C cgame 15752 (was 13060). Rust modules rebuilt
-untouched at 211376 / 120684.
+Module sizes (reported, not gated): C game 21652 bytes,
+C cgame 15536; Rust game 232760, Rust cgame 139528.
 
-## Hash drift note
+## Environment provenance
 
-Game hashes at ticks 70/150/230 differ from the values in
-`S2-REPORT.md`, even though zones 3-4 have not thought yet at
-ticks 70/150 and turret hashed state is unchanged by thinking
-at tick 230. Isolation run: the S2 c-c pk3 from the campaign
-worktree, run through this same dist and harness, emits the
-identical tick 70/150/230 game hashes (`e48fc7c7 76f62142
-3e2214eb`) and cgame hashes at 230/310/380 matching
-`S2-REPORT.md`, with cgame 70/150 differing. So the S3 code
-did not move early state; something in the run environment
-(engine dist or snapshot phase under parallel load) has drifted
-since the S2 reconciliation run. Cross-variant comparison at
-merge, in one environment, is the deciding evidence.
+Verify dist: `examples/stress-rail/build/dist-full`, engine
+files symlinked from `~/workspace/idtech3-rust-qvm-m4/dist`,
+eight full baseoa pk3s symlinked from
+`~/workspace/idtech3-wasm/dist/baseoa`, harness venv python
+(`~/workspace/idtech3-wasm/.venv`). Engine file hashes at run
+time: `ioquake3.wasm` sha256
+`0a79793cec7ed64f730d94b9fae121f741ca78a0436abc812abcf8fa71713096`
+(3286807 bytes), `ioquake3.js`
+`441a3967e50f6b2c8c6f49f76de16cc230955ea8f5fa15322d063960bd89c240`,
+`index.html`
+`4307c41543dda1da5f9dfd42e02fc74a461fd72fc275069fa5d818f2993ba9ac`,
+`ioquake3-config.json`
+`0c1b139bf702c095ccaa46121024e66df33df9b6d0a84128b4ed433cc3e0f837`.
+The hash-drift flag is resolved above as a guest behavior
+difference, not dist drift: both sides ran this same dist.
 
 ## Unverified
 
-- Cross-variant parity: expected to mismatch until the Rust S3
-  side lands and pins reconcile at merge.
-- `stress_all_zones_think` zones 3-4 implemented per pins but
-  not exercised in-engine (perf-ramp knob, never a parity
-  configuration). In particular the budget-7 tracer drop under
-  all-zones think with zone 4 active is unobserved.
+- `stress_all_zones_think` zones 3-4 implemented per reconciled
+  pins but not exercised in-engine (perf-ramp knob, never a
+  parity configuration), including the budget-7 tracer drop
+  with zone 4 active.
 - Dropped-event total is inside the game hash, not printed
-  separately.
+  separately (diagnostic run: 28 by tick 150, both sides).
+- S1a's independent Python spec simulation was not re-run
+  against S3 state; the tick-70 RNG draw count was simulated
+  for the parity defect above.

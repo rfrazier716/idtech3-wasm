@@ -58,7 +58,7 @@ typedef struct gentity_s {
 	float phase;		/* movers */
 	int life;		/* grenades/rockets; 0 = dead, awaiting respawn */
 	int respawnTick;	/* tick expiry marked respawn; -1 = none */
-	int traceQ;		/* movers: trace fraction * 256 */
+	int traceQ;		/* movers/turrets: trace fraction * 256 */
 	unsigned int thinkerState;
 	float accumulator;	/* thinkers */
 	int linked;		/* our view of link state */
@@ -867,7 +867,11 @@ static unsigned int HashEntity(unsigned int hash, gentity_t *ent) {
 		/* thinker: state then accumulator quantized to 1/8 */
 		hash = HashU32(hash, ent->thinkerState);
 		hash = HashI32(hash, Quantize(ent->accumulator));
-	} else if (ent->classTag == STRESS_CLASS_MOVER) {
+	} else if (ent->classTag == STRESS_CLASS_MOVER
+		   || ent->classTag == STRESS_CLASS_TURRET) {
+		/* S3 pin (reconciled): turrets hash their quantized
+		 * trace fraction like movers, else turret trace
+		 * state is in no checkpoint hash. */
 		hash = HashI32(hash, ent->traceQ);
 	} else if (ent->classTag == STRESS_CLASS_GRENADE
 			   || ent->classTag == STRESS_CLASS_ROCKET) {
@@ -1108,14 +1112,15 @@ static void RespawnExpired(int zone) {
 	}
 }
 
-/* Zone 3 turrets (S3): fixed origin, one point trace per tick
- * toward the rail origin plus the spec y/z offset, tracer event
- * every 4th tick staggered by index. S3 pins in spec.md: point
- * trace (zero mins/maxs), target x is the rail x, yaw/pitch from
- * atan2 presentation formulas, no stored trace state (hashed
- * life/phase field stays 0), resume-from-frozen on zone entry. */
+/* Zone 3 turrets (S3, pins reconciled): fixed origin, one trace
+ * per tick with the turret's own mins/maxs toward the rail origin
+ * plus the spec y/z offset, pass self; trace fraction stored
+ * quantized floor(fraction * 256 + 0.5) and hashed like mover
+ * trace state. Angles presentation only. Tracer event every 4th
+ * tick staggered by index, pool order, budget keyed to active
+ * zone. Resume-from-frozen on entry; unlinked think under
+ * stress_all_zones_think. */
 static void ThinkTurrets(void) {
-	static const vec3_t zeroMins = { 0.0f, 0.0f, 0.0f };
 	int i;
 	for (i = 0; i < counts[3]; i++) {
 		gentity_t *ent = &g_entities[poolStart[3] + i];
@@ -1127,8 +1132,9 @@ static void ThinkTurrets(void) {
 			+ (float)((i % 5) - 2) * 32.0f;
 		target[2] = g_entities[0].origin[2]
 			+ (float)((i % 3) - 1) * 32.0f;
-		trap_Trace(&trace, ent->origin, zeroMins, zeroMins, target,
-				   ent->s.number, MASK_SOLID);
+		trap_Trace(&trace, ent->origin, ent->r.mins, ent->r.maxs,
+			   target, ent->s.number, MASK_SOLID);
+		ent->traceQ = (int)floor(trace.fraction * 256.0f + 0.5f);
 		dx = target[0] - ent->origin[0];
 		dy = target[1] - ent->origin[1];
 		dz = target[2] - ent->origin[2];
@@ -1137,10 +1143,10 @@ static void ThinkTurrets(void) {
 		ent->s.angles[0] = -atan2(dz, sqrt(dx * dx + dy * dy))
 			* 180.0f / 3.14159265358979323846f;
 		ent->s.angles[2] = 0.0f;
+		if (ent->linked) LinkEnt(ent); else SyncEntityState(ent);
 		if ((tick + i) % 4 == 0) {
 			SpawnTempEvent(STRESS_EV_TRACER, trace.endpos, i);
 		}
-		if (ent->linked) LinkEnt(ent); else SyncEntityState(ent);
 	}
 }
 
@@ -1207,10 +1213,21 @@ static void ThinkZone(int zone) {
 	else if (zone == 2) ThinkRockets();
 	else if (zone == 3) ThinkTurrets();
 	else if (zone == 4) {
-		/* S3 pin: visible pool before thinker pool, allocation
-		 * order within the zone. */
+		/* S3 pins (reconciled): visible pool, then thinker
+		 * pool, then sound starts: 7 launch events per tick
+		 * at visible entities (tick * 7 + k) % counts[4],
+		 * eventParm 0, subject to the zone-4 temp budget
+		 * of 7; none with no visible entities. */
+		int k;
 		ThinkVisible();
 		ThinkThinkers();
+		if (counts[4] > 0) {
+			for (k = 0; k < 7; k++) {
+				int i = (tick * 7 + k) % counts[4];
+				SpawnTempEvent(STRESS_EV_LAUNCH,
+					g_entities[poolStart[4] + i].origin, 0);
+			}
+		}
 	}
 }
 
