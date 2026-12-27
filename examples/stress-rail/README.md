@@ -34,8 +34,15 @@ side-by-side wall-clock recording of the C and Rust rail runs,
 start-synced and labeled with an elapsed-time overlay, running
 until both finish so playtime divergence is visible; it is perf
 evidence attached to the campaign PR, not a parity gate and not
-committed. Evidence: `S1-REPORT.md`, `S2-REPORT.md`, `S3-REPORT.md`,
-`S4A-REPORT.md`, `S4-REPORT.md`;
+committed. S5 re-laid the zones as a right-angle staircase
+(E/N/E/N/E) with per-zone color coding (blue/green/orange/
+purple/yellow floors, wall bands, portal trim, HUD name) so
+zone transitions read in the recording; segment lengths equal
+the straight rail's spans, so checkpoint ticks are unchanged.
+S4 numbers predate S5; S5 re-measured the primary pair with
+per-zone median frame work/fps and re-recorded (v2). Evidence:
+`S1-REPORT.md`, `S2-REPORT.md`, `S3-REPORT.md`,
+`S4A-REPORT.md`, `S4-REPORT.md`, `S5-REPORT.md`;
 ceilings and map spikes: `S0-REPORT.md`. The contract is
 `spec.md`; if the implementations disagree, the spec is fixed
 first.
@@ -53,6 +60,8 @@ first.
   writes `map/stressrail.map` and `map/stressrail.caulk.json`,
   both committed. Map changes go through this script.
 - `entities.json` — entity manifest for `info_stress_zone`.
+- `scripts/stressrail.shader` — zone color shader definitions,
+  shipped in every variant pk3 (no binary assets).
 - `code/game/stress_game.c`, `code/cgame/stress_cgame.c` — C
   guests against the generated trap headers plus
   `generated/spec_constants.h`, compiled by q3lcc/q3asm.

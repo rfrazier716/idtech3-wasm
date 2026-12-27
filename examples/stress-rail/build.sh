@@ -37,6 +37,8 @@ entries = [
     (build / "vm/cgame.qvm", "vm/cgame.qvm"),
     (example / "entities.json", "entities.json"),
     (example / "stress-verify.cfg", "stress-verify.cfg"),
+    (example / "scripts/stressrail.shader",
+     "scripts/stressrail.shader"),
 ]
 with zipfile.ZipFile(pak, "w", zipfile.ZIP_DEFLATED) as z:
     for src, arc in entries:

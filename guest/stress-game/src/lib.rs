@@ -97,6 +97,7 @@ struct Game {
     temp_start: usize,
     all_zones_think: i32,
     zone_center_x: [f32; 5],
+    zone_center_y: [f32; 5],
     zones_seen: i32,
 }
 
@@ -108,7 +109,37 @@ fn tri(p: f32) -> f32 {
     }
 }
 
+/// S5 local frame: zone directions E/N/E/N/E; u along the rail,
+/// v left of the rail (CCW). Even zones identity-plus-center,
+/// odd zones rotate 90 degrees: world = (cx - v, cy + u).
+fn local_to_world(cx: f32, cy: f32, zone: i32, u: f32, v: f32, z: f32) -> Vec3 {
+    if zone % 2 == 0 {
+        [cx + u, cy + v, z]
+    } else {
+        [cx - v, cy + u, z]
+    }
+}
+
+fn local_vel_to_world(zone: i32, vu: f32, vv: f32, vz: f32) -> Vec3 {
+    if zone % 2 == 0 {
+        [vu, vv, vz]
+    } else {
+        [-vv, vu, vz]
+    }
+}
+
 impl Game {
+    fn zone_local(&self, zone: i32, u: f32, v: f32, z: f32) -> Vec3 {
+        local_to_world(
+            self.zone_center_x[zone as usize],
+            self.zone_center_y[zone as usize],
+            zone,
+            u,
+            v,
+            z,
+        )
+    }
+
     fn new() -> Game {
         Game {
             entities: alloc::vec![Gentity::default(); MAX_GENTITIES],
@@ -128,6 +159,7 @@ impl Game {
             temp_start: 0,
             all_zones_think: 0,
             zone_center_x: [0.0; 5],
+            zone_center_y: [0.0; 5],
             zones_seen: 0,
         }
     }
@@ -310,6 +342,7 @@ impl Game {
             let zone = parse_int(&zone_key);
             if (0..STRESS_ZONE_COUNT).contains(&zone) {
                 self.zone_center_x[zone as usize] = origin[0];
+                self.zone_center_y[zone as usize] = origin[1];
                 self.zones_seen |= 1 << zone;
             }
         }
@@ -319,19 +352,20 @@ impl Game {
     fn init_pools(&mut self) {
         // Zone 0: movers
         self.pool_start[0] = self.num_entities;
-        let cx = self.zone_center_x[0];
         for i in 0..self.counts[0] {
             let idx = self.alloc_entity(STRESS_CLASS_MOVER, 0, i);
             self.entities[idx].s.modelindex = 1;
             self.set_mins_maxs(idx, 16.0, 16.0, -16.0, 16.0);
             let phase = self.rng_f32();
-            let ent = &mut self.entities[idx];
-            ent.phase = phase;
-            ent.origin = [
-                cx - 448.0 + (i % 16) as f32 * 64.0,
+            let origin = self.zone_local(
+                0,
+                -448.0 + (i % 16) as f32 * 64.0,
                 320.0 * tri(phase),
                 64.0 + (i / 16) as f32 * 64.0,
-            ];
+            );
+            let ent = &mut self.entities[idx];
+            ent.phase = phase;
+            ent.origin = origin;
             ent.s.angles[1] = if phase < 0.5 { 90.0 } else { 270.0 };
             self.sync_entity_state(idx);
         }
@@ -357,33 +391,34 @@ impl Game {
         }
         // Zone 3: turrets
         self.pool_start[3] = self.num_entities;
-        let cx = self.zone_center_x[3];
         for i in 0..self.counts[3] {
             let idx = self.alloc_entity(STRESS_CLASS_TURRET, 3, i);
             self.entities[idx].s.modelindex = 3;
             self.set_mins_maxs(idx, 16.0, 16.0, 0.0, 32.0);
-            self.entities[idx].origin = [
-                cx + (-448.0 + (i % 8) as f32 * 128.0),
+            self.entities[idx].origin = self.zone_local(
+                3,
+                -448.0 + (i % 8) as f32 * 128.0,
                 if (i / 8) % 2 == 0 { -320.0 } else { 320.0 },
                 32.0 + (i / 16) as f32 * 128.0,
-            ];
+            );
             self.sync_entity_state(idx);
         }
         // Zone 4: visible
         self.pool_start[4] = self.num_entities;
-        let cx = self.zone_center_x[4];
         for i in 0..self.counts[4] {
             let idx = self.alloc_entity(STRESS_CLASS_VISIBLE, 4, i);
             self.entities[idx].s.modelindex = 3;
             self.set_mins_maxs(idx, 16.0, 16.0, 0.0, 32.0);
             let g = i % 240;
             let p = ((i * 7) % 80) as f32 / 80.0;
-            let ent = &mut self.entities[idx];
-            ent.origin = [
-                cx + (-440.0 + (g % 12) as f32 * 80.0),
-                -330.0 + ((g / 12) % 5) as f32 * 165.0,
+            let origin = self.zone_local(
+                4,
+                -440.0 + (g % 12) as f32 * 80.0,
+                -330.0 + ((g / 12) % 5) as f32 * 165.0 + if (g / 12) % 5 == 2 { 96.0 } else { 0.0 },
                 48.0 + (g / 60) as f32 * 80.0 + 16.0 * (i / 240) as f32 + 24.0 * tri(p),
-            ];
+            );
+            let ent = &mut self.entities[idx];
+            ent.origin = origin;
             ent.s.angles[1] = ((i * 15) % 360) as f32;
             self.sync_entity_state(idx);
         }
@@ -438,6 +473,7 @@ impl Game {
         self.client = Gclient::default();
         for i in 0..5 {
             self.zone_center_x[i] = STRESS_ZONE_CENTERS_X[i] as f32;
+            self.zone_center_y[i] = STRESS_ZONE_CENTERS_Y[i] as f32;
         }
 
         let cv_seed = register_cvar("stress_seed", "1337");
@@ -482,7 +518,7 @@ impl Game {
         let player = self.alloc_entity(0, -1, 0);
         self.entities[player].s.e_type = ET_PLAYER;
         self.entities[player].s.client_num = 0;
-        self.entities[player].origin = [STRESS_RAIL_START_X, STRESS_RAIL_Y, STRESS_RAIL_Z];
+        self.entities[player].origin = [-384.0, 0.0, STRESS_RAIL_Z];
         self.entities[player].velocity = [self.rail_speed, 0.0, 0.0];
         self.set_mins_maxs(player, 15.0, 15.0, -24.0, 32.0);
         self.sync_entity_state(player);
@@ -519,22 +555,72 @@ impl Game {
         print(&line);
     }
 
-    fn rail_x(&self, t: i32) -> f32 {
-        let x = STRESS_RAIL_START_X + self.rail_speed * 0.05 * t as f32;
-        if x > STRESS_RAIL_END_X {
-            STRESS_RAIL_END_X
+    /// S5 rail: arc length s along the E/N/E/N/E staircase,
+    /// segment lengths 896, 1024, 1024, 1024, 896 (total
+    /// STRESS_RAIL_LENGTH), so checkpoint ticks and zone-entry
+    /// timing match the straight rail. At a boundary the pose
+    /// belongs to the entered segment.
+    fn rail_s(&self, t: i32) -> f32 {
+        let s = self.rail_speed * 0.05 * t as f32;
+        if s > STRESS_RAIL_LENGTH {
+            STRESS_RAIL_LENGTH
         } else {
-            x
+            s
         }
     }
 
-    fn zone_for_x(&self, x: f32) -> i32 {
-        let zone = if x < -512.0 {
-            0
+    fn zone_for_s(&self, s: f32) -> i32 {
+        // Boundaries at s = 896 + 1024k belong to the entered
+        // zone; s >= 0 so the truncating cast is floor here.
+        (((s + 128.0) / 1024.0) as i32).clamp(0, STRESS_ZONE_COUNT - 1)
+    }
+
+    fn rail_pose(&self, s: f32, zone: i32) -> (Vec3, Vec3, f32) {
+        const START: [[f32; 2]; 5] = [
+            [-384.0, 0.0],
+            [512.0, 0.0],
+            [512.0, 1024.0],
+            [1536.0, 1024.0],
+            [1536.0, 2048.0],
+        ];
+        const DIR: [[f32; 2]; 5] = [
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [1.0, 0.0],
+        ];
+        const BASE: [f32; 5] = [0.0, 896.0, 1920.0, 2944.0, 3968.0];
+        let z = zone as usize;
+        let d = s - BASE[z];
+        let origin = [
+            START[z][0] + DIR[z][0] * d,
+            START[z][1] + DIR[z][1] * d,
+            STRESS_RAIL_Z,
+        ];
+        let velocity = if s >= STRESS_RAIL_LENGTH {
+            [0.0, 0.0, 0.0]
         } else {
-            ((x + 512.0) / 1024.0) as i32
+            [DIR[z][0] * self.rail_speed, DIR[z][1] * self.rail_speed, 0.0]
         };
-        zone.clamp(0, STRESS_ZONE_COUNT - 1)
+        // S5 pin: view yaw rotates smoothly through each turn,
+        // smoothstep over s in [boundary - 128, boundary + 128]
+        // (256 units = 1 s at default speed, 20 ticks, max rate
+        // 6.75 degrees/tick), centered on the corner; outside
+        // the windows yaw is the segment yaw. Velocity stays
+        // the segment direction; only view/entity yaw smooths.
+        let mut yaw = if zone % 2 == 0 { 0.0 } else { 90.0 };
+        for k in 0..4 {
+            let b = 896.0 + 1024.0 * k as f32;
+            if s >= b - 128.0 && s <= b + 128.0 {
+                let prev_yaw = if k % 2 == 0 { 0.0 } else { 90.0 };
+                let delta = if k % 2 == 0 { 90.0 } else { -90.0 };
+                let u = (s - (b - 128.0)) / 256.0;
+                let smooth = u * u * (3.0 - 2.0 * u);
+                yaw = prev_yaw + delta * smooth;
+            }
+        }
+        (origin, velocity, yaw)
     }
 
     fn set_zone_linked(&mut self, zone: i32, linked: bool) {
@@ -550,23 +636,15 @@ impl Game {
         // thinkers never link
     }
 
-    fn sync_player(&mut self, rail_x: f32, teleport: bool) {
-        let velocity = [
-            if rail_x >= STRESS_RAIL_END_X {
-                0.0
-            } else {
-                self.rail_speed
-            },
-            0.0,
-            0.0,
-        ];
-        self.entities[0].origin = [rail_x, STRESS_RAIL_Y, STRESS_RAIL_Z];
+    fn sync_player(&mut self, rail_s: f32, teleport: bool) {
+        let (origin, velocity, yaw) = self.rail_pose(rail_s, self.active_zone);
+        self.entities[0].origin = origin;
         self.entities[0].velocity = velocity;
-        self.entities[0].s.angles = [0.0; 3];
+        self.entities[0].s.angles = [0.0, yaw, 0.0];
         let ps = &mut self.client.ps;
-        ps.origin = [rail_x, STRESS_RAIL_Y, STRESS_RAIL_Z];
+        ps.origin = origin;
         ps.velocity = velocity;
-        ps.viewangles = [0.0; 3];
+        ps.viewangles = [0.0, yaw, 0.0];
         ps.delta_angles = [0; 3];
         ps.command_time = self.level_time;
         ps.pm_type = PM_NORMAL;
@@ -578,6 +656,7 @@ impl Game {
         ps.stats[STAT_HEALTH] = 100;
         ps.stats[STAT_MAX_HEALTH] = 100;
         ps.stats[STAT_TICK] = self.tick;
+        ps.stats[STAT_ZONE] = self.active_zone;
         if teleport {
             ps.e_flags |= 4;
         } else {
@@ -592,8 +671,8 @@ impl Game {
         }
         self.client.connected = 1;
         self.client.spawned = 1;
-        let x = self.rail_x(self.tick);
-        self.sync_player(x, self.tick == 0);
+        let s = self.rail_s(self.tick);
+        self.sync_player(s, self.tick == 0);
         print("stressrail: client 0 began\n");
     }
 
@@ -714,13 +793,14 @@ impl Game {
     /// unlinked under stress_all_zones_think with the same
     /// equations and events. Maintained velocity stays zero.
     fn think_turrets(&mut self) {
-        let rail_x = self.rail_x(self.tick);
+        let rail_origin = self.entities[0].origin;
         for i in 0..self.counts[3] {
             let idx = self.pool_start[3] + i as usize;
             let origin = self.entities[idx].origin;
+            // S5: lateral offset along zone 3's v axis (-X).
             let target = [
-                rail_x,
-                ((i % 5) - 2) as f32 * 32.0,
+                rail_origin[0] - ((i % 5) - 2) as f32 * 32.0,
+                rail_origin[1],
                 STRESS_RAIL_Z + ((i % 3) - 1) as f32 * 32.0,
             ];
             let trace = self.trace_segment(idx, origin, target);
@@ -764,16 +844,19 @@ impl Game {
     /// stays zero for both pools.
     fn think_stress_room(&mut self) {
         let cx = self.zone_center_x[4];
+        let cy = self.zone_center_y[4];
         for i in 0..self.counts[4] {
             let idx = self.pool_start[4] + i as usize;
             let g = i % 240;
             let p = ((self.tick + i * 7) % 80) as f32 / 80.0;
-            let ent = &mut self.entities[idx];
-            ent.origin = [
-                cx + (-440.0 + (g % 12) as f32 * 80.0),
-                -330.0 + ((g / 12) % 5) as f32 * 165.0,
+            let origin = self.zone_local(
+                4,
+                -440.0 + (g % 12) as f32 * 80.0,
+                -330.0 + ((g / 12) % 5) as f32 * 165.0 + if (g / 12) % 5 == 2 { 96.0 } else { 0.0 },
                 48.0 + (g / 60) as f32 * 80.0 + 16.0 * (i / 240) as f32 + 24.0 * tri(p),
-            ];
+            );
+            let ent = &mut self.entities[idx];
+            ent.origin = origin;
             ent.s.angles = [0.0, ((self.tick * 2 + i * 15) % 360) as f32, 0.0];
             self.relink_or_sync(idx);
         }
@@ -786,7 +869,7 @@ impl Game {
             self.entities[idx].thinker_state = state;
             self.entities[idx].accumulator += (state >> 8) as f32 * (1.0 / 16777216.0);
             if (self.tick + i) % 16 == 0 {
-                let start = [cx, -320.0 + (i % 16) as f32 * 40.0, 64.0];
+                let start = [cx, cy - 320.0 + (i % 16) as f32 * 40.0, 64.0];
                 let end = [start[0] + 512.0, start[1], start[2]];
                 let zero = [0.0f32; 3];
                 let mut trace = Trace::default();
@@ -820,17 +903,23 @@ impl Game {
     /// expiry respawn (S2 pin). Draws x, y, z in that order.
     fn spawn_grenade(&mut self, i: i32, life: i32) {
         let idx = self.pool_start[1] + i as usize;
-        let cx = self.zone_center_x[1];
         let rx = self.rng_f32();
         let ry = self.rng_f32();
         let rz = self.rng_f32();
-        let ent = &mut self.entities[idx];
-        ent.origin = [
-            cx + (-384.0 + (i % 8) as f32 * 96.0),
+        let origin = self.zone_local(
+            1,
+            -384.0 + (i % 8) as f32 * 96.0,
             -256.0 + ((i / 8) % 4) as f32 * 128.0,
             320.0,
-        ];
-        ent.velocity = [(rx - 0.5) * 240.0, (ry - 0.5) * 240.0, 100.0 + rz * 200.0];
+        );
+        let ent = &mut self.entities[idx];
+        ent.origin = origin;
+        ent.velocity = local_vel_to_world(
+            1,
+            (rx - 0.5) * 240.0,
+            (ry - 0.5) * 240.0,
+            100.0 + rz * 200.0,
+        );
         ent.life = life;
         ent.respawn_pending = 0;
         ent.s.angles = [0.0; 3];
@@ -839,15 +928,19 @@ impl Game {
     /// Rocket spawn equations (spec zone 2). Draws y then z.
     fn spawn_rocket(&mut self, i: i32, life: i32) {
         let idx = self.pool_start[2] + i as usize;
-        let cx = self.zone_center_x[2];
         let vy = (self.rng_f32() - 0.5) * 60.0;
         let vz = (self.rng_f32() - 0.5) * 60.0;
+        // S5 pin: rocket lanes in two banks, |v| in [96, 320],
+        // so no lane sits on the rail (v = 0); nearest lane 96
+        // units lateral from the rail.
+        let lane_v = if i % 16 < 8 {
+            -320.0 + (i % 16) as f32 * 32.0
+        } else {
+            96.0 + ((i % 16) - 8) as f32 * 32.0
+        };
+        let origin = self.zone_local(2, -448.0, lane_v, 64.0 + (i / 16) as f32 * 96.0);
         let ent = &mut self.entities[idx];
-        ent.origin = [
-            cx + -448.0,
-            -320.0 + (i % 16) as f32 * 40.0,
-            64.0 + (i / 16) as f32 * 96.0,
-        ];
+        ent.origin = origin;
         ent.velocity = [STRESS_ROCKET_SPEED, vy, vz];
         ent.life = life;
         ent.respawn_pending = 0;
@@ -1078,8 +1171,8 @@ impl Game {
     fn run_frame(&mut self, new_level_time: i32) {
         self.level_time = new_level_time;
         self.free_temp_entities();
-        let rail_x = self.rail_x(self.tick);
-        let zone = self.zone_for_x(rail_x);
+        let rail_s = self.rail_s(self.tick);
+        let zone = self.zone_for_s(rail_s);
         if zone != self.active_zone {
             let old = self.active_zone;
             self.set_zone_linked(old, false);
@@ -1090,7 +1183,7 @@ impl Game {
             // stress_all_zones_think.
             self.respawn_pool_on_entry(zone);
         }
-        self.sync_player(rail_x, self.tick == 0);
+        self.sync_player(rail_s, self.tick == 0);
         let active = self.active_zone;
         // S2 pin: under stress_all_zones_think zones think in
         // ascending zone order; otherwise only the active zone.

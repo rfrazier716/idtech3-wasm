@@ -10,7 +10,11 @@ through `generated/spec_constants.h` / `generated/spec_constants.rs`
 (regenerate with `tools/gen_spec.py`, verify with `--check`).
 
 Status: S3 landed in both guests, pins reconciled to the single
-set below; think logic for all five zones is implemented. Both
+set below; think logic for all five zones is implemented. S5
+(right-angle color-coded zones, Ryan 2026-12-26) re-laid the map
+as a staircase with per-zone colors; pins marked "S5 pin" below
+and recorded in S5-REPORT.md. S4 perf numbers predate the S5
+layout; S5 re-measured the primary pair. Both
 guest scaffolds, the rail rider, zone gating, checkpoint
 checksums, the four-variant build, and the parity harness exist
 (S1a); movers (S1b), grenades/rockets (S2), and turrets/stress
@@ -44,26 +48,52 @@ from everywhere, which is deliberate worst case and removes PVS
 variance between runs. It also means snapshot selection sees every
 linked entity in the map; see zone gating below.
 
-Five zone rooms along +X. Zone `i` (0..4) interior:
-x in `[i*1024-512, i*1024+512]`, y in `[-384, 384]`, z in `[0, 384]`.
-Centers x = 0, 1024, 2048, 3072, 4096. Divider walls at the shared
-boundaries have a central opening y in `[-96, 96]`, z in `[0, 192]`.
-Each zone has a pillar grid and cover blocks off the rail lane
-(|y| >= 144) as trace targets, two `light` entities, and one
-`info_stress_zone` marker at `(center, 0, 64)` with keys `zone` and
-`zone_name` (see `entities.json`). Spawn is
-`info_player_deathmatch` at `(-384, 0, 24)`, angle 0. The game
-spawns all zone entities programmatically relative to the zone
-markers; the map carries no per-entity placement beyond markers, so
-counts are cvars, not map edits.
+Five zone rooms in a right-angle staircase (S5 pin). Zone
+directions are E/N/E/N/E; centers are (0,0), (512,512),
+(1024,1024), (1536,1536), (2048,2048). Each room interior is
+1024 along its rail direction by 768 across, z in [0, 384].
+Consecutive rooms overlap in a 384x384 corner square at each
+turn; floors and ceilings give the overlap to the zone being
+left, walls exist only on the union perimeter, and a portal
+frame (two posts plus lintel, entered zone's trim color) marks
+each turn point, so the corner is open and the rail turns
+90 degrees at each zone boundary. Pillars/cover that would fall
+inside another room (the corner overlap) are omitted, so no
+zone's furniture intrudes into its neighbor. Each zone has a pillar grid
+and cover blocks off the rail lane (local |v| >= 144) as trace
+targets, two `light` entities, and one `info_stress_zone`
+marker at `(center, 64)` with keys `zone` and `zone_name` (see
+`entities.json`). Spawn is `info_player_deathmatch` at
+`(-384, 0, 24)`, angle 0. The game spawns all zone entities
+programmatically relative to the zone markers; the map carries
+no per-entity placement beyond markers, so counts are cvars,
+not map edits.
 
-| Zone | Name | Load under test |
-|---|---|---|
-| 0 | movers | 64 rail entities, one trace each per tick |
-| 1 | grenades | 128 live bouncing projectiles |
-| 2 | rockets | 48 live missiles, cgame trails and lights |
-| 3 | turrets | 32 hitscan traces per tick, tracer events |
-| 4 | stress | 240 linked visible entities, 384 unlinked thinkers, particle flood |
+Local frame (S5 pin): every spawn/think equation below is in
+zone-local coordinates, u along the rail direction, v left of
+the rail (CCW). World = center + u*U + v*V, U/V the axis unit
+vectors: even zones (E) world = (cx + u, cy + v), odd zones
+(N) world = (cx - v, cy + u). Velocities transform the same
+way without the center. Yaw presentation angles add the zone
+base yaw (0 even, 90 odd) where a formula gives a local yaw;
+movers and visible entities are in even zones, so their yaw
+formulas are unchanged in world terms.
+
+Color coding (S5 pin): each zone has one color, `spec.json`
+`zone_colors_rgb`, applied to floor (0.45x), lower wall band
+z in [0, 128] (0.8x), pillars/cover/portal trim (1.0x/0.8x),
+and ceiling (0.25x) via shader definitions in
+`scripts/stressrail.shader` shipped in every variant pk3
+($whiteimage + rgbGen const, no binary assets), and to the
+cgame HUD zone name. Upper walls stay OpenArena concrete.
+
+| Zone | Name | Color | Load under test |
+|---|---|---|---|
+| 0 | movers | blue (0.2, 0.45, 1.0) | 64 rail entities, one trace each per tick |
+| 1 | grenades | green (0.15, 0.9, 0.3) | 128 live bouncing projectiles |
+| 2 | rockets | orange (1.0, 0.45, 0.1) | 48 live missiles, cgame trails and lights |
+| 3 | turrets | purple (0.65, 0.3, 1.0) | 32 hitscan traces per tick, tracer events |
+| 4 | stress | yellow (1.0, 0.85, 0.1) | 240 linked visible entities, 384 unlinked thinkers, particle flood |
 
 ## Tick model
 
@@ -82,47 +112,70 @@ once at `GAME_INIT` (game) / `CG_INIT` (cgame).
 
 ## Rail
 
-Player origin at tick `t`:
-`x = min(STRESS_RAIL_START_X + speed * 0.05f * t, STRESS_RAIL_END_X)`,
-`y = 0`, `z = 64`, yaw 0 (+X), pitch 0. Default speed 256 u/s
-(cvar `stress_rail_speed`), so 12.8 units/tick, run length
-4864 units, 380 ticks (19 s). The multiplication order above is
-normative: `speed * 0.05f` first, then `* t`, then add. qagame sets
-the player entity origin and `playerState` origin to this each
-tick, velocity to `(speed, 0, 0)` (zero once clamped at the end),
-and the teleport flag on tick 0 only. cgame view origin is the
-snapshot player origin plus view height 26 on z; view angles are
-yaw 0, pitch 0. No bob, no roll, no FOV kick.
+Rail arc length at tick `t`:
+`s = min(speed * 0.05f * t, STRESS_RAIL_LENGTH)`, z = 64,
+pitch 0. Default speed 256 u/s (cvar `stress_rail_speed`), so
+12.8 units/tick, path length 4864 units, 380 ticks (19 s).
+The path is five segments (S5 pin), lengths 896, 1024, 1024,
+1024, 896, directions E/N/E/N/E, starting at (-384, 0), turning
+at (512, 0), (512, 1024), (1536, 1024), (1536, 2048), ending
+at (2432, 2048). Segment lengths equal the straight rail's
+zone spans, so checkpoint ticks and zone-entry timing are
+unchanged. qagame sets the player entity origin and
+`playerState` origin to the path point each tick, velocity to
+segment direction * speed (zero once clamped at the end),
+view yaw to the segment yaw (0 even zones, 90 odd), and the
+teleport flag on tick 0 only. At a boundary tick the pose
+belongs to the entered segment: position is the turn point and
+velocity is the entered segment's. View yaw is not the segment
+yaw at the boundary: it rotates smoothly through the turn
+(S5 pin, Ryan: normal rotate, no snap). For each boundary
+b = 896 + 1024k (k = 0..3), over s in [b - 128, b + 128]
+(256 units, 1 s and 20 ticks at default speed), with
+u = (s - (b - 128)) / 256 and smoothstep
+w = u*u*(3 - 2u) computed in that order, yaw =
+prev_segment_yaw + delta * w, delta = +90 for even k (E to N)
+and -90 for odd k (N to E); outside the windows yaw is the
+segment yaw. Max yaw rate is 6.75 degrees/tick at the corner.
+qagame writes this yaw to playerState viewangles and the
+player entity angles every tick; cgame additionally
+interpolates origin and yaw between prev/cur snapshot
+playerState with the entity lerp fraction (S5 pin), which
+cannot reintroduce a snap (per-tick yaw step is at most
+6.75 degrees). View height 26 on z. No bob, no roll, no FOV
+kick.
 
-Active zone is the zone whose half-open x-range
-`[i*1024-512, i*1024+512)` contains the rail x, clamped to 0..4
-(S1a pin: at a divider crossing the checkpoint belongs to the zone
-being entered, so tick 70 is zone 1, 150 zone 2, 230 zone 3,
-310 zone 4, and 380 zone 4 at the clamped rail end; S1b pin: the
-zone index is `floor((x + 512.0f) / 1024.0f)` clamped to 0..4,
-computed with a floor operation, never a float-to-int cast, which
-rounds to nearest in this engine and switched zones at zone
-midpoints in the C scaffold until S1b caught it with a slow-rail
-run). Only the active zone's entities think, move, and are
-linked. Cvar `stress_all_zones_think` (default 0) is the deliberate
-exception for load stacking: when 1, inactive zones also think but
-stay unlinked with `SVF_NOCLIENT`, so qagame load stacks without
-snapshot cost. It changes checkpoint hashes (RNG consumption and
-state advance in inactive zones) and is therefore a perf-ramp knob,
-never a parity configuration. S1a declares and reads the cvar;
-thinking behavior lands with each zone's implementation. On zone exit an entity is unlinked and frozen; on entry it
-resumes from its frozen state, except projectile pools, which
-respawn fresh on zone entry (below). This gating is load-bearing,
-not cosmetic: the S0 snapshot spike (S0-REPORT.md) showed snapshot
-selection walks entities in number order and silently drops picks
-past `MAX_SNAPSHOT_ENTITIES` (256), and the one-leaf map makes
-every linked entity a candidate. All zones linked at once would be
-513 candidates and the stress room would lose to lower-numbered
-entities. Zone gating keeps each zone's linked count under the cap
-with the temp-entity budget below.
+Active zone follows the rail segment (S5 pin): zone =
+`floor((s + 128.0f) / 1024.0f)` clamped to 0..4, computed with
+a floor operation, never a float-to-int cast, which rounds to
+nearest in this engine (S1b defect). Boundaries s = 896, 1920,
+2944, 3968 belong to the zone being entered, so tick 70 is
+zone 1, 150 zone 2, 230 zone 3, 310 zone 4, and 380 zone 4 at
+the clamped rail end. qagame publishes the active zone in
+`playerState.stats[9]` (S5 pin, beside the S1a tick in
+stats[8]); cgame HUD reads it from there, not from position.
+Only the active zone's entities think, move, and are linked.
+Cvar `stress_all_zones_think` (default 0) is the deliberate
+exception for load stacking: when 1, inactive zones also think
+but stay unlinked with `SVF_NOCLIENT`, so qagame load stacks
+without snapshot cost. It changes checkpoint hashes (RNG
+consumption and state advance in inactive zones) and is
+therefore a perf-ramp knob, never a parity configuration. On
+zone exit an entity is unlinked and frozen; on entry it resumes
+from its frozen state, except projectile pools, which respawn
+fresh on zone entry (below). This gating is load-bearing, not
+cosmetic: the S0 snapshot spike (S0-REPORT.md) showed snapshot
+selection walks entities in number order and silently drops
+picks past `MAX_SNAPSHOT_ENTITIES` (256), and the one-leaf map
+makes every linked entity a candidate. All zones linked at
+once would be 513 candidates and the stress room would lose to
+lower-numbered entities. Zone gating keeps each zone's linked
+count under the cap with the temp-entity budget below. The S5
+staircase does not change this reasoning: still one leaf, still
+every linked entity a candidate, gating still normative.
 
 Checkpoint ticks (default speed): 70, 150, 230, 310, 380, the
-divider crossings and run end. At each, qagame prints its checksum
+turn crossings and run end. At each, qagame prints its checksum
 line (below) on the exact tick and cgame prints its own at the
 first snapshot at or after that tick, labeled with the checkpoint
 tick, with hash/entities/particles from that snapshot (S2 pin:
@@ -275,7 +328,9 @@ Per tick, in order: (1) free last tick's temp entities; (2) advance
 rail, determine active zone, link/unlink on transition; (3) active
 zone entities update in pool index order; (4) respawns for pools
 that need them, index order; (5) checkpoint print if due. Thinkers
-update in step 3 only while zone 4 is active.
+update in step 3 only while zone 4 is active. All zone equations
+below are zone-local (u, v) per the S5 local frame; "zone center
++ (a, b, z)" means local (a, b, z) mapped through that frame.
 
 ### Movers (zone 0)
 
@@ -365,7 +420,11 @@ Projectile angles stay zero.
 ### Rockets (zone 2)
 
 Spawn on zone entry and expiry: origin at zone center +
-(-448, -320 + (i % 16) * 40, 64 + (i / 16) * 96), velocity
+(-448, lane_v, 64 + (i / 16) * 96) local, where lane_v is two
+banks clear of the rail (S5 pin, Ryan: no clipping through
+rockets): `i % 16 < 8 ? -320 + (i % 16) * 32 : 96 + ((i % 16)
+- 8) * 32`, so |lane_v| in [96, 320] and the nearest rocket
+lane is 96 units lateral from the rail camera path. Velocity
 `(STRESS_ROCKET_SPEED, (rng_f32() - 0.5f) * 60.0f,
 (rng_f32() - 0.5f) * 60.0f)`, draws in y then z order. Life
 60 ticks, initial life `60 - (i % 60)`. Per tick: candidate =
@@ -420,9 +479,10 @@ float-to-int cast rounds to nearest).
 ### Turrets (zone 3)
 
 Turret `i` fixed at zone center + (-448 + (i % 8) * 128,
-(i / 8 % 2 == 0) ? -320 : 320, 32 + (i / 16) * 128). Each tick it
-traces from its origin toward a target point: rail origin plus
-offset `((i % 5) - 2) * 32` on y and `((i % 3) - 1) * 32` on z.
+(i / 8 % 2 == 0) ? -320 : 320, 32 + (i / 16) * 128) local.
+Each tick it traces from its origin toward a target point:
+rail origin plus offset `((i % 5) - 2) * 32` along the zone v
+axis (S5: -X for zone 3) and `((i % 3) - 1) * 32` on z.
 Trace `MASK_SOLID`, pass self. Every 4th tick, staggered by
 `(tick + i) % 4 == 0`, it emits a tracer event at the trace endpos
 with `eventParm = i`, and cgame draws a beam from turret origin
@@ -435,8 +495,8 @@ then differ and that is a divergence to ledger, so both should
 implement the angles.)
 
 S3 pins (turrets, reconciled): the trace uses the turret's own mins/maxs, pass self,
-from the fixed origin to the target point (rail x at the current
-tick, offsets as above); the trace fraction is stored quantized
+from the fixed origin to the target point (rail origin at the
+current tick, offsets as above); the trace fraction is stored quantized
 to 1/256 as `floor(fraction * 256.0f + 0.5f)` and hashed in the
 checkpoint exactly as mover trace state, otherwise turret trace
 state would be in no checkpoint hash. Angles: yaw =
@@ -457,8 +517,10 @@ alpha fading linearly over life with truncating conversion.
 ### Stress room (zone 4)
 
 Visible entity `i`: grid position zone center +
-(-440 + (i % 12) * 80, -330 + (i / 12 % 5) * 165,
-48 + (i / 60) * 80), for i < 240 at default count; counts above
+(-440 + (i % 12) * 80, -330 + (i / 12 % 5) * 165
++ ((i / 12 % 5) == 2 ? 96 : 0), 48 + (i / 60) * 80) local
+(S5 pin: center row shifted 96 off the rail lane, same
+clearance rule as rockets), for i < 240 at default count; counts above
 240 wrap the grid: grid position uses `g = i % 240` in place of
 `i`, with z raised by `16.0f * (i / 240)` (S1a pin). Bob and yaw
 keep using the unwrapped `i`. Bob: phase
@@ -472,7 +534,7 @@ seeded at init by one RNG draw. While zone 4 is active, each tick:
 state = xorshift step(state); accumulator += (state >> 8) as f32 *
 (1.0f / 16777216.0f). Every 16th tick, staggered `(tick + i) % 16
 == 0`, it also traces from zone center + (0, -320 + (i % 16) * 40,
-64) toward +X 512 units, `MASK_SOLID`, pass ENTITYNUM_NONE, and
+64) local toward +u 512 units, `MASK_SOLID`, pass ENTITYNUM_NONE, and
 adds the trace fraction to its accumulator. Accumulators and
 states are checksum input. Thinkers exist to load qagame past the
 snapshot cap; if they ever become visible, the spec is broken.
@@ -495,7 +557,8 @@ pool jumps to the current tick's bob/yaw rather than resuming a
 frozen phase. Thinkers think while zone 4 is active and also
 unlinked under `stress_all_zones_think`; their trace is a point
 trace (zero mins/maxs), pass `ENTITYNUM_NONE`, from zone center
-+ (0, -320 + (i % 16) * 40, 64) to that start + (512, 0, 0), and
++ (0, -320 + (i % 16) * 40, 64) local to that start + (512, 0, 0)
+local (zone 4 is even, so world +X), and
 the raw trace fraction is added to the accumulator after the
 xorshift draw; the trace runs every 16th tick staggered
 `(tick + i) % 16 == 0` per the spec text above. Maintained velocity stays zero for both pools.
@@ -508,7 +571,7 @@ rocket trails) in scene build, into the same ring pool; spawn
 index k in 0..128 within the frame; position from one xorshift
 step over `frame_count*668265263 + k*2246822519 + 2654435769`
 (wrapping u32), bytes low to high, mapped into the volume
-center (zone 4 center x, 0, 128) with extents x +/-440,
+center (zone 4 center, 128) with extents x +/-440,
 y +/-330, z +/-96 as `((byte/255) - 0.5) * extent*2` per axis;
 velocity (0, 0, -32), life 2000 ms, size 16; birth is the
 current tick time, so a checkpoint count (printed during
@@ -526,11 +589,15 @@ grenade model, rocket model; sounds
 the mapped sound at the event origin (channel auto), spawn 24
 smoke particles on explosion, draw tracer beams as specified.
 Render every snapshot entity of a known class with its model;
-unknown classes are skipped. HUD is one line: active zone name and
-tick, drawn top-left, plus the checkpoint hash after each
-checkpoint. No menus, no scoreboard. Interpolation is standard
-snapshot interpolation; the rail rider's own origin is taken from
-playerState without prediction.
+unknown classes are skipped. HUD is one line: active zone name
+(in the zone color, S5 pin) and tick, drawn top-left, plus the
+checkpoint hash after each checkpoint. No menus, no scoreboard.
+Interpolation is standard snapshot interpolation; the rail
+rider's own origin and yaw interpolate between snapshots (S5
+pin, Rail section) without prediction. Smoke particle
+billboards use the snapshot view yaw for their axis (S5 pin),
+else quads are edge-on in the northbound zones; beam quads keep
+the up axis, which is yaw-invariant at pitch 0.
 
 ## Checkpoint checksum
 
@@ -593,7 +660,10 @@ test.
 
 ## Measurement protocol (summary; S4 owns the details)
 
-Perf runs: full rail run, no `fixedtime`, same dist, only the pk3
+S4 numbers predate the S5 layout change; S5 re-ran the primary
+c-c vs rust-rust interleaved pairs and reports per-zone median
+frame work and fps (S5-REPORT.md), host/software-GL caveat
+labeled there. Perf runs: full rail run, no `fixedtime`, same dist, only the pk3
 variant swapped, interleaved randomized pairs in the `tools/perf.py`
 style, at least 5 pairs per comparison. Report median frame time
 primary, p95/p99 and jitter as guardrails, ratios with raw values,

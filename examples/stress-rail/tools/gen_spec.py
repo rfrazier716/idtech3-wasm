@@ -53,10 +53,17 @@ def render_h(spec):
     for c in spec["constants"]:
         doc = f" /* {c['doc']} */" if c.get("doc") else ""
         lines.append(f"#define {c['name']} {c_value(c)}{doc}")
+    centers = spec["zone_centers"]
+    colors = spec["zone_colors_rgb"]
     lines += ["", "static const int STRESS_CHECKPOINT_TICKS[] = {"
               + ", ".join(str(t) for t in spec["checkpoint_ticks"]) + "};",
               "static const int STRESS_ZONE_CENTERS_X[] = {"
-              + ", ".join(str(x) for x in spec["zone_centers_x"]) + "};",
+              + ", ".join(str(c[0]) for c in centers) + "};",
+              "static const int STRESS_ZONE_CENTERS_Y[] = {"
+              + ", ".join(str(c[1]) for c in centers) + "};",
+              "static const float STRESS_ZONE_COLORS_RGB[5][3] = {"
+              + ", ".join("{" + ", ".join(f"{v}f" for v in rgb) + "}"
+                          for rgb in colors) + "};",
               "", "#endif /* STRESS_SPEC_CONSTANTS_H */", ""]
     return "\n".join(lines)
 
@@ -67,12 +74,21 @@ def render_rs(spec):
         ty = "f32" if c["type"] == "float" else "i32"
         doc = f" // {c['doc']}" if c.get("doc") else ""
         lines.append(f"pub const {c['name']}: {ty} = {rs_value(c)};{doc}")
+    centers = spec["zone_centers"]
+    colors = spec["zone_colors_rgb"]
     lines += ["", "pub const STRESS_CHECKPOINT_TICKS: [i32; "
               f"{len(spec['checkpoint_ticks'])}] = ["
               + ", ".join(str(t) for t in spec["checkpoint_ticks"]) + "];",
               "pub const STRESS_ZONE_CENTERS_X: [i32; "
-              f"{len(spec['zone_centers_x'])}] = ["
-              + ", ".join(str(x) for x in spec["zone_centers_x"]) + "];", ""]
+              f"{len(centers)}] = ["
+              + ", ".join(str(c[0]) for c in centers) + "];",
+              "pub const STRESS_ZONE_CENTERS_Y: [i32; "
+              f"{len(centers)}] = ["
+              + ", ".join(str(c[1]) for c in centers) + "];",
+              "pub const STRESS_ZONE_COLORS_RGB: [[f32; 3]; "
+              f"{len(colors)}] = ["
+              + ", ".join("[" + ", ".join(str(v) for v in rgb) + "]"
+                          for rgb in colors) + "];", ""]
     return "\n".join(lines)
 
 

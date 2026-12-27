@@ -106,6 +106,7 @@ typedef struct {
 #define STAT_HEALTH 0
 #define STAT_MAX_HEALTH 7
 #define STAT_TICK 8 /* spec S1a pin: ps.stats[8] = game tick */
+#define STAT_ZONE 9 /* spec S5 pin: ps.stats[9] = active zone */
 
 static void GameInit(int levelTime, int randomSeed, int restart);
 static void RunFrame(int levelTime);
@@ -181,6 +182,34 @@ static int tempStart;
 static int allZonesThink;
 
 static float zoneCenterX[STRESS_ZONE_COUNT];
+static float zoneCenterY[STRESS_ZONE_COUNT];
+
+/* S5 local frame: zone directions E/N/E/N/E; u along the rail,
+ * v left of the rail (CCW). Local spawn equations from spec.md
+ * map to world through here; even zones are identity-plus-center,
+ * odd zones rotate 90 degrees: world = (cx - v, cy + u). */
+static void LocalToWorld(int zone, float u, float v, float z,
+			 vec3_t out) {
+	if (zone % 2 == 0) {
+		out[0] = zoneCenterX[zone] + u;
+		out[1] = zoneCenterY[zone] + v;
+	} else {
+		out[0] = zoneCenterX[zone] - v;
+		out[1] = zoneCenterY[zone] + u;
+	}
+	out[2] = z;
+}
+static void LocalVelToWorld(int zone, float vu, float vv, float vz,
+			    vec3_t out) {
+	if (zone % 2 == 0) {
+		out[0] = vu;
+		out[1] = vv;
+	} else {
+		out[0] = -vv;
+		out[1] = vu;
+	}
+	out[2] = vz;
+}
 static int zonesSeen;
 
 /* ------------------------------------------------------------------ */
@@ -437,6 +466,7 @@ static int ParseEntity(void) {
 		int zone = ParseInt(zoneKey);
 		if (zone >= 0 && zone < STRESS_ZONE_COUNT) {
 			zoneCenterX[zone] = origin[0];
+			zoneCenterY[zone] = origin[1];
 			zonesSeen |= 1 << zone;
 		}
 	}
@@ -457,25 +487,27 @@ static int ParseEntity(void) {
  * spec order: grenades x,y,z; rockets y,z. */
 static void SpawnTempEventFwd(int event, const vec3_t origin, int parm);
 static void SpawnGrenade(gentity_t *ent, int i, int life) {
-	float cx = zoneCenterX[1];
 	float rx, ry, rz;
-	ent->origin[0] = cx + (-384.0f + (float)(i % 8) * 96.0f);
-	ent->origin[1] = -256.0f + (float)((i / 8) % 4) * 128.0f;
-	ent->origin[2] = 320.0f;
+	LocalToWorld(1, -384.0f + (float)(i % 8) * 96.0f,
+		     -256.0f + (float)((i / 8) % 4) * 128.0f, 320.0f,
+		     ent->origin);
 	rx = RngF32(); ry = RngF32(); rz = RngF32();
-	ent->velocity[0] = (rx - 0.5f) * 240.0f;
-	ent->velocity[1] = (ry - 0.5f) * 240.0f;
-	ent->velocity[2] = 100.0f + rz * 200.0f;
+	LocalVelToWorld(1, (rx - 0.5f) * 240.0f, (ry - 0.5f) * 240.0f,
+			100.0f + rz * 200.0f, ent->velocity);
 	ent->life = life;
 	ent->respawnTick = -1;
 	SyncEntityState(ent);
 }
 
 static void SpawnRocket(gentity_t *ent, int i, int life, int launch) {
-	float cx = zoneCenterX[2];
-	ent->origin[0] = cx + -448.0f;
-	ent->origin[1] = -320.0f + (float)(i % 16) * 40.0f;
-	ent->origin[2] = 64.0f + (float)(i / 16) * 96.0f;
+	/* S5 pin: rocket lanes in two banks, |v| in [96, 320], so
+	 * no lane sits on the rail (v = 0) and the camera does not
+	 * clip through rocket models/trails; nearest lane 96 units
+	 * lateral from the rail. */
+	LocalToWorld(2, -448.0f,
+		     (i % 16) < 8 ? -320.0f + (float)(i % 16) * 32.0f
+				  : 96.0f + (float)((i % 16) - 8) * 32.0f,
+		     64.0f + (float)(i / 16) * 96.0f, ent->origin);
 	ent->velocity[0] = STRESS_ROCKET_SPEED;
 	ent->velocity[1] = (RngF32() - 0.5f) * 60.0f;
 	ent->velocity[2] = (RngF32() - 0.5f) * 60.0f;
@@ -489,26 +521,23 @@ static void SpawnRocket(gentity_t *ent, int i, int life, int launch) {
 
 static void InitPools(void) {
 	int i;
-	float cx;
 
 	/* Zone 0: movers */
 	poolStart[0] = numEntities;
-	cx = zoneCenterX[0];
 	for (i = 0; i < counts[0]; i++) {
 		gentity_t *ent = AllocEntity(STRESS_CLASS_MOVER, 0, i);
 		ent->s.modelindex = 1;
 		SetMinsMaxs(ent, 16.0f, 16.0f, -16.0f, 16.0f);
 		ent->phase = RngF32();
-		ent->origin[0] = cx - 448.0f + (float)(i % 16) * 64.0f;
-		ent->origin[1] = 320.0f * Tri(ent->phase);
-		ent->origin[2] = 64.0f + (float)(i / 16) * 64.0f;
+		LocalToWorld(0, -448.0f + (float)(i % 16) * 64.0f,
+			     320.0f * Tri(ent->phase),
+			     64.0f + (float)(i / 16) * 64.0f, ent->origin);
 		ent->s.angles[1] = ent->phase < 0.5f ? 90.0f : 270.0f;
 		SyncEntityState(ent);
 	}
 
 	/* Zone 1: grenades */
 	poolStart[1] = numEntities;
-	cx = zoneCenterX[1];
 	for (i = 0; i < counts[1]; i++) {
 		gentity_t *ent = AllocEntity(STRESS_CLASS_GRENADE, 1, i);
 		ent->s.modelindex = 2;
@@ -519,7 +548,6 @@ static void InitPools(void) {
 
 	/* Zone 2: rockets */
 	poolStart[2] = numEntities;
-	cx = zoneCenterX[2];
 	for (i = 0; i < counts[2]; i++) {
 		gentity_t *ent = AllocEntity(STRESS_CLASS_ROCKET, 2, i);
 		ent->s.modelindex = 3;
@@ -530,20 +558,18 @@ static void InitPools(void) {
 
 	/* Zone 3: turrets (no RNG draws) */
 	poolStart[3] = numEntities;
-	cx = zoneCenterX[3];
 	for (i = 0; i < counts[3]; i++) {
 		gentity_t *ent = AllocEntity(STRESS_CLASS_TURRET, 3, i);
 		ent->s.modelindex = 3;
 		SetMinsMaxs(ent, 16.0f, 16.0f, 0.0f, 32.0f);
-		ent->origin[0] = cx + (-448.0f + (float)(i % 8) * 128.0f);
-		ent->origin[1] = ((i / 8) % 2 == 0) ? -320.0f : 320.0f;
-		ent->origin[2] = 32.0f + (float)(i / 16) * 128.0f;
+		LocalToWorld(3, -448.0f + (float)(i % 8) * 128.0f,
+			     ((i / 8) % 2 == 0) ? -320.0f : 320.0f,
+			     32.0f + (float)(i / 16) * 128.0f, ent->origin);
 		SyncEntityState(ent);
 	}
 
 	/* Zone 4: visible entities (no RNG draws) */
 	poolStart[4] = numEntities;
-	cx = zoneCenterX[4];
 	for (i = 0; i < counts[4]; i++) {
 		gentity_t *ent = AllocEntity(STRESS_CLASS_VISIBLE, 4, i);
 		int g = i % 240;
@@ -551,10 +577,12 @@ static void InitPools(void) {
 		ent->s.modelindex = 3;
 		SetMinsMaxs(ent, 16.0f, 16.0f, 0.0f, 32.0f);
 		p = (float)((i * 7) % 80) / 80.0f;
-		ent->origin[0] = cx + (-440.0f + (float)(g % 12) * 80.0f);
-		ent->origin[1] = -330.0f + (float)((g / 12) % 5) * 165.0f;
-		ent->origin[2] = 48.0f + (float)(g / 60) * 80.0f
-			+ 16.0f * (float)(i / 240) + 24.0f * Tri(p);
+		LocalToWorld(4, -440.0f + (float)(g % 12) * 80.0f,
+			     -330.0f + (float)((g / 12) % 5) * 165.0f
+			     + (((g / 12) % 5) == 2 ? 96.0f : 0.0f),
+			     48.0f + (float)(g / 60) * 80.0f
+			     + 16.0f * (float)(i / 240) + 24.0f * Tri(p),
+			     ent->origin);
 		ent->s.angles[1] = (float)((i * 15) % 360);
 		SyncEntityState(ent);
 	}
@@ -618,6 +646,7 @@ static void GameInit(int initTime, int randomSeed, int restart) {
 	memset(&g_client, 0, sizeof(g_client));
 	for (i = 0; i < STRESS_ZONE_COUNT; i++) {
 		zoneCenterX[i] = (float)STRESS_ZONE_CENTERS_X[i];
+		zoneCenterY[i] = (float)STRESS_ZONE_CENTERS_Y[i];
 	}
 
 	RegisterCvars();
@@ -649,8 +678,8 @@ static void GameInit(int initTime, int randomSeed, int restart) {
 	player = AllocEntity(0, -1, 0);
 	player->s.eType = ET_PLAYER;
 	player->s.clientNum = 0;
-	player->origin[0] = STRESS_RAIL_START_X;
-	player->origin[1] = STRESS_RAIL_Y;
+	player->origin[0] = -384.0f;
+	player->origin[1] = 0.0f;
 	player->origin[2] = STRESS_RAIL_Z;
 	player->velocity[0] = railSpeed;
 	SetMinsMaxs(player, 15.0f, 15.0f, -24.0f, 32.0f);
@@ -697,20 +726,72 @@ static void GameInit(int initTime, int randomSeed, int restart) {
 /* Rail and zone gating                                                */
 /* ------------------------------------------------------------------ */
 
-static float RailX(int t) {
-	float x = STRESS_RAIL_START_X + railSpeed * 0.05f * (float)t;
-	if (x > STRESS_RAIL_END_X) x = STRESS_RAIL_END_X;
-	return x;
+/* S5 rail: arc length s along the E/N/E/N/E staircase, segment
+ * lengths 896, 1024, 1024, 1024, 896 (total STRESS_RAIL_LENGTH),
+ * so checkpoint ticks and zone-entry timing are unchanged from
+ * the straight rail. At a boundary the pose belongs to the
+ * entered segment (yaw and velocity turn on the checkpoint
+ * tick). */
+static const float railSegStart[5][2] = {
+	{ -384.0f, 0.0f }, { 512.0f, 0.0f }, { 512.0f, 1024.0f },
+	{ 1536.0f, 1024.0f }, { 1536.0f, 2048.0f }
+};
+static const float railSegDir[5][2] = {
+	{ 1.0f, 0.0f }, { 0.0f, 1.0f }, { 1.0f, 0.0f },
+	{ 0.0f, 1.0f }, { 1.0f, 0.0f }
+};
+static const float railSegBase[5] = {
+	0.0f, 896.0f, 1920.0f, 2944.0f, 3968.0f
+};
+
+static float RailS(int t) {
+	float s = railSpeed * 0.05f * (float)t;
+	if (s > STRESS_RAIL_LENGTH) s = STRESS_RAIL_LENGTH;
+	return s;
 }
 
-static int ZoneForX(float x) {
+static int ZoneForS(float s) {
 	/* floor trap, not a cast: the QVM float->int cast rounds to
-	 * nearest in this engine, which switched zones at the zone
-	 * midpoint instead of the divider (S1b defect, found by a
-	 * slow-rail run). Spec ranges are half-open [i*1024-512, ...). */
-	int zone = (int)floor((x + 512.0f) / 1024.0f);
-	if (x < -512.0f) zone = 0;
+	 * nearest in this engine (S1b defect). Boundaries at
+	 * s = 896 + 1024k belong to the entered zone. */
+	int zone = (int)floor((s + 128.0f) / 1024.0f);
 	return ClampI(zone, 0, STRESS_ZONE_COUNT - 1);
+}
+
+static void RailPose(float s, int zone, vec3_t origin, vec3_t velocity,
+		     float *yaw) {
+	float d = s - railSegBase[zone];
+	origin[0] = railSegStart[zone][0] + railSegDir[zone][0] * d;
+	origin[1] = railSegStart[zone][1] + railSegDir[zone][1] * d;
+	origin[2] = STRESS_RAIL_Z;
+	if (s >= STRESS_RAIL_LENGTH) {
+		velocity[0] = 0.0f;
+		velocity[1] = 0.0f;
+	} else {
+		velocity[0] = railSegDir[zone][0] * railSpeed;
+		velocity[1] = railSegDir[zone][1] * railSpeed;
+	}
+	velocity[2] = 0.0f;
+	/* S5 pin: view yaw rotates smoothly through each turn,
+	 * smoothstep over s in [boundary - 128, boundary + 128]
+	 * (256 units = 1 s at default speed, 20 ticks, max rate
+	 * 6.75 degrees/tick), centered on the corner; outside the
+	 * windows yaw is the segment yaw. Velocity stays the
+	 * segment direction; only view/entity yaw smooths. */
+	*yaw = (zone % 2 == 0) ? 0.0f : 90.0f;
+	{
+		int k;
+		for (k = 0; k < 4; k++) {
+			float b = 896.0f + 1024.0f * (float)k;
+			if (s >= b - 128.0f && s <= b + 128.0f) {
+				float prevYaw = (k % 2 == 0) ? 0.0f : 90.0f;
+				float delta = (k % 2 == 0) ? 90.0f : -90.0f;
+				float u = (s - (b - 128.0f)) / 256.0f;
+				float smooth = u * u * (3.0f - 2.0f * u);
+				*yaw = prevYaw + delta * smooth;
+			}
+		}
+	}
 }
 
 /* Pool index range for a zone: zone 4 owns visible + thinkers,
@@ -732,19 +813,16 @@ static void SetZoneLinked(int zone, int linked) {
 	}
 }
 
-static void SyncPlayer(float railX, int teleport) {
+static void SyncPlayer(float railS, int teleport) {
 	gentity_t *player = &g_entities[0];
 	playerState_t *ps = &g_client.ps;
+	float yaw;
 	int i;
 
-	player->origin[0] = railX;
-	player->origin[1] = STRESS_RAIL_Y;
-	player->origin[2] = STRESS_RAIL_Z;
-	player->velocity[0] = railX >= STRESS_RAIL_END_X ? 0.0f : railSpeed;
-	player->velocity[1] = 0.0f;
-	player->velocity[2] = 0.0f;
+	RailPose(railS, activeZone, player->origin, player->velocity,
+		 &yaw);
 	player->s.angles[0] = 0.0f;
-	player->s.angles[1] = 0.0f;
+	player->s.angles[1] = yaw;
 	player->s.angles[2] = 0.0f;
 
 	for (i = 0; i < 3; i++) {
@@ -753,6 +831,7 @@ static void SyncPlayer(float railX, int teleport) {
 		ps->viewangles[i] = 0.0f;
 		ps->delta_angles[i] = 0;
 	}
+	ps->viewangles[1] = yaw;
 	ps->commandTime = levelTime;
 	ps->pm_type = PM_NORMAL;
 	ps->gravity = 800;
@@ -763,6 +842,7 @@ static void SyncPlayer(float railX, int teleport) {
 	ps->stats[STAT_HEALTH] = 100;
 	ps->stats[STAT_MAX_HEALTH] = 100;
 	ps->stats[STAT_TICK] = tick;
+	ps->stats[STAT_ZONE] = activeZone;
 	if (teleport) {
 		ps->eFlags |= 4;	/* EF_TELEPORT_BIT, tick 0 only (spec) */
 	} else {
@@ -775,7 +855,7 @@ static void ClientBegin(int clientNum) {
 	if (clientNum != 0) return;
 	g_client.connected = 1;
 	g_client.spawned = 1;
-	SyncPlayer(RailX(tick), tick == 0);
+	SyncPlayer(RailS(tick), tick == 0);
 	trap_Print("stressrail: client 0 began\n");
 }
 
@@ -1127,9 +1207,10 @@ static void ThinkTurrets(void) {
 		vec3_t target;
 		trace_t trace;
 		float dx, dy, dz;
-		target[0] = g_entities[0].origin[0];
-		target[1] = g_entities[0].origin[1]
-			+ (float)((i % 5) - 2) * 32.0f;
+		/* S5: lateral offset along zone 3's v axis (-X). */
+		target[0] = g_entities[0].origin[0]
+			- (float)((i % 5) - 2) * 32.0f;
+		target[1] = g_entities[0].origin[1];
 		target[2] = g_entities[0].origin[2]
 			+ (float)((i % 3) - 1) * 32.0f;
 		trap_Trace(&trace, ent->origin, ent->r.mins, ent->r.maxs,
@@ -1156,15 +1237,16 @@ static void ThinkTurrets(void) {
  * integer yaw, no traces, velocity zero. */
 static void ThinkVisible(void) {
 	int i;
-	float cx = zoneCenterX[4];
 	for (i = 0; i < counts[4]; i++) {
 		gentity_t *ent = &g_entities[poolStart[4] + i];
 		int g = i % 240;
 		float p = (float)((tick + i * 7) % 80) / 80.0f;
-		ent->origin[0] = cx + (-440.0f + (float)(g % 12) * 80.0f);
-		ent->origin[1] = -330.0f + (float)((g / 12) % 5) * 165.0f;
-		ent->origin[2] = 48.0f + (float)(g / 60) * 80.0f
-			+ 16.0f * (float)(i / 240) + 24.0f * Tri(p);
+		LocalToWorld(4, -440.0f + (float)(g % 12) * 80.0f,
+			     -330.0f + (float)((g / 12) % 5) * 165.0f
+			     + (((g / 12) % 5) == 2 ? 96.0f : 0.0f),
+			     48.0f + (float)(g / 60) * 80.0f
+			     + 16.0f * (float)(i / 240) + 24.0f * Tri(p),
+			     ent->origin);
 		ent->s.angles[0] = 0.0f;
 		ent->s.angles[1] = (float)((tick * 2 + i * 15) % 360);
 		ent->s.angles[2] = 0.0f;
@@ -1194,7 +1276,8 @@ static void ThinkThinkers(void) {
 			vec3_t start, end;
 			trace_t trace;
 			start[0] = zoneCenterX[4];
-			start[1] = -320.0f + (float)(i % 16) * 40.0f;
+			start[1] = zoneCenterY[4] - 320.0f
+				+ (float)(i % 16) * 40.0f;
 			start[2] = 64.0f;
 			end[0] = start[0] + 512.0f;
 			end[1] = start[1];
@@ -1232,7 +1315,7 @@ static void ThinkZone(int zone) {
 }
 
 static void RunFrame(int newLevelTime) {
-	float railX;
+	float railS;
 	int zone, i;
 
 	levelTime = newLevelTime;
@@ -1241,15 +1324,15 @@ static void RunFrame(int newLevelTime) {
 	FreeTempEntities();
 
 	/* (2) advance rail, determine active zone, gate on transition */
-	railX = RailX(tick);
-	zone = ZoneForX(railX);
+	railS = RailS(tick);
+	zone = ZoneForS(railS);
 	if (zone != activeZone) {
 		SetZoneLinked(activeZone, 0);
 		activeZone = zone;
 		SetZoneLinked(activeZone, 1);
 		RespawnPoolOnEntry(activeZone);
 	}
-	SyncPlayer(railX, tick == 0);
+	SyncPlayer(railS, tick == 0);
 
 	/* (3) zone updates in ascending zone order (S2 pin,
 	 * reconciled): only the active zone normally, every zone

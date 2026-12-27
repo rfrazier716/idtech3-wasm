@@ -25,6 +25,8 @@ pub const CS_LEVEL_START_TIME: usize = 21;
 pub const DEFAULT_VIEWHEIGHT: i32 = 26;
 // spec.md S1a pin: playerState stats[8] carries the game tick
 pub const STAT_TICK: usize = 8;
+// spec.md S5 pin: playerState stats[9] carries the active zone
+pub const STAT_ZONE: usize = 9;
 // tr_types.h
 pub const RT_MODEL: i32 = 0;
 

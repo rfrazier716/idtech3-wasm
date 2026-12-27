@@ -96,6 +96,8 @@ def main():
              "--include", f"{bsp}=maps/stressrail.bsp",
              "--include", f"{HERE / 'stress-verify.cfg'}="
                           "stress-verify.cfg",
+             "--include", f"{HERE / 'scripts/stressrail.shader'}="
+                          "scripts/stressrail.shader",
              "--manifest", HERE / "entities.json",
              "--out", pak])
 

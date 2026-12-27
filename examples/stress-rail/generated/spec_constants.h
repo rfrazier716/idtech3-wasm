@@ -7,9 +7,7 @@
 #define STRESS_ZONE_LENGTH 1024 /* interior x extent per zone */
 #define STRESS_ZONE_WIDTH 768 /* interior y extent, y in [-384, 384] */
 #define STRESS_ZONE_HEIGHT 384 /* interior z extent, z in [0, 384] */
-#define STRESS_RAIL_START_X -384.0f
-#define STRESS_RAIL_END_X 4480.0f
-#define STRESS_RAIL_Y 0.0f
+#define STRESS_RAIL_LENGTH 4864.0f /* total rail path length, S5 zigzag segments 896+1024*3+896 */
 #define STRESS_RAIL_Z 64.0f
 #define STRESS_RAIL_SPEED_DEFAULT 256.0f /* units/second, cvar stress_rail_speed */
 #define STRESS_RUN_TICKS 380 /* at default speed: 4864 units / 12.8 per tick */
@@ -42,6 +40,8 @@
 #define STRESS_ALL_ZONES_THINK_DEFAULT 0 /* cvar stress_all_zones_think; 1 = inactive zones think unlinked */
 
 static const int STRESS_CHECKPOINT_TICKS[] = {70, 150, 230, 310, 380};
-static const int STRESS_ZONE_CENTERS_X[] = {0, 1024, 2048, 3072, 4096};
+static const int STRESS_ZONE_CENTERS_X[] = {0, 512, 1024, 1536, 2048};
+static const int STRESS_ZONE_CENTERS_Y[] = {0, 512, 1024, 1536, 2048};
+static const float STRESS_ZONE_COLORS_RGB[5][3] = {{0.2f, 0.45f, 1.0f}, {0.15f, 0.9f, 0.3f}, {1.0f, 0.45f, 0.1f}, {0.65f, 0.3f, 1.0f}, {1.0f, 0.85f, 0.1f}};
 
 #endif /* STRESS_SPEC_CONSTANTS_H */

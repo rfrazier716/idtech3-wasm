@@ -511,7 +511,7 @@ impl Cgame {
     /// within the frame; position hashed by one xorshift step
     /// over frame_count*668265263 + k*2246822519 + 2654435769
     /// (wrapping u32), bytes low to high, mapped into the stress
-    /// room volume center (zone 4 center x, 0, 128) with
+    /// room volume center (zone 4 center, 128) with
     /// extents x +/-440, y +/-330, z +/-96 as
     /// ((byte/255) - 0.5) * extent*2 per axis. Velocity
     /// (0, 0, -32), life 2000 ms, size 16. Birth is the current
@@ -542,7 +542,7 @@ impl Cgame {
             let bz = ((h >> 16) & 255) as f32;
             let origin = [
                 STRESS_ZONE_CENTERS_X[4] as f32 + (bx / 255.0 - 0.5) * 880.0,
-                (by / 255.0 - 0.5) * 660.0,
+                STRESS_ZONE_CENTERS_Y[4] as f32 + (by / 255.0 - 0.5) * 660.0,
                 128.0 + (bz / 255.0 - 0.5) * 192.0,
             ];
             self.spawn_particle(origin, [0.0, 0.0, -32.0], 2000, 16.0);
@@ -594,7 +594,9 @@ impl Cgame {
             return;
         }
         let now = self.particle_now_ms();
-        let axis = angles_to_axis([0.0; 3]);
+        // S5: billboard axis follows snapshot view yaw, else
+        // smoke quads are edge-on in the northbound zones.
+        let axis = angles_to_axis([0.0, self.cur_snapshot.ps.viewangles[1], 0.0]);
         for p in self.particles.iter() {
             if !p.active || now < p.birth_ms || now >= p.birth_ms + p.life_ms {
                 continue;
@@ -661,9 +663,12 @@ impl Cgame {
     fn draw_hud(&self) {
         let zone_names = ["MOVERS", "GRENADES", "ROCKETS", "TURRETS", "STRESS"];
         let tick = self.snapshot_tick();
-        let zone = (((self.cur_snapshot.ps.origin[0] + 512.0) / 1024.0) as i32).clamp(0, 4);
-        let white = [1.0f32; 4];
-        unsafe { traps::trap_R_SetColor(white.as_ptr()) };
+        // S5 pin: qagame publishes active zone in ps.stats[9];
+        // HUD text takes the zone color (spec.json).
+        let zone = self.cur_snapshot.ps.stats[STAT_ZONE].clamp(0, 4);
+        let rgb = STRESS_ZONE_COLORS_RGB[zone as usize];
+        let color = [rgb[0], rgb[1], rgb[2], 1.0f32];
+        unsafe { traps::trap_R_SetColor(color.as_ptr()) };
         let mut line = String::from(zone_names[zone as usize]);
         line.push_str(" TICK ");
         push_i32(&mut line, tick.clamp(0, STRESS_RUN_TICKS));
@@ -707,13 +712,40 @@ impl Cgame {
                 )
             } * 180.0)
                 / core::f32::consts::PI;
-        refdef.vieworg = self.cur_snapshot.ps.origin;
+        // Rail camera (S5 pin): origin and yaw interpolated
+        // between prev/cur snapshot playerState with the entity
+        // lerp fraction, so the 90-degree turn at a zone
+        // boundary sweeps over one snapshot interval instead of
+        // snapping; pitch/roll 0, no prediction. Yaw delta
+        // wraps to [-180, 180].
+        let (from_origin, from_yaw) = if self.have_prev_snapshot {
+            (
+                self.prev_snapshot.ps.origin,
+                self.prev_snapshot.ps.viewangles[1],
+            )
+        } else {
+            (
+                self.cur_snapshot.ps.origin,
+                self.cur_snapshot.ps.viewangles[1],
+            )
+        };
+        for axis in 0..3 {
+            refdef.vieworg[axis] = from_origin[axis]
+                + (self.cur_snapshot.ps.origin[axis] - from_origin[axis]) * lerp_frac;
+        }
         refdef.vieworg[2] += if self.cur_snapshot.ps.viewheight != 0 {
             self.cur_snapshot.ps.viewheight
         } else {
             DEFAULT_VIEWHEIGHT
         } as f32;
-        refdef.viewaxis = angles_to_axis([0.0; 3]);
+        let mut yaw_delta = self.cur_snapshot.ps.viewangles[1] - from_yaw;
+        if yaw_delta > 180.0 {
+            yaw_delta -= 360.0;
+        }
+        if yaw_delta < -180.0 {
+            yaw_delta += 360.0;
+        }
+        refdef.viewaxis = angles_to_axis([0.0, from_yaw + yaw_delta * lerp_frac, 0.0]);
         // Spec pin: shader time from tick, not server_time,
         // whose loading offset varies between variants.
         refdef.time = self.snapshot_tick() * STRESS_TICK_MS;

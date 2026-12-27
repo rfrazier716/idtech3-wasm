@@ -5,9 +5,7 @@ pub const STRESS_ZONE_COUNT: i32 = 5;
 pub const STRESS_ZONE_LENGTH: i32 = 1024; // interior x extent per zone
 pub const STRESS_ZONE_WIDTH: i32 = 768; // interior y extent, y in [-384, 384]
 pub const STRESS_ZONE_HEIGHT: i32 = 384; // interior z extent, z in [0, 384]
-pub const STRESS_RAIL_START_X: f32 = -384.0;
-pub const STRESS_RAIL_END_X: f32 = 4480.0;
-pub const STRESS_RAIL_Y: f32 = 0.0;
+pub const STRESS_RAIL_LENGTH: f32 = 4864.0; // total rail path length, S5 zigzag segments 896+1024*3+896
 pub const STRESS_RAIL_Z: f32 = 64.0;
 pub const STRESS_RAIL_SPEED_DEFAULT: f32 = 256.0; // units/second, cvar stress_rail_speed
 pub const STRESS_RUN_TICKS: i32 = 380; // at default speed: 4864 units / 12.8 per tick
@@ -40,4 +38,6 @@ pub const STRESS_EV_LAUNCH: i32 = 4;
 pub const STRESS_ALL_ZONES_THINK_DEFAULT: i32 = 0; // cvar stress_all_zones_think; 1 = inactive zones think unlinked
 
 pub const STRESS_CHECKPOINT_TICKS: [i32; 5] = [70, 150, 230, 310, 380];
-pub const STRESS_ZONE_CENTERS_X: [i32; 5] = [0, 1024, 2048, 3072, 4096];
+pub const STRESS_ZONE_CENTERS_X: [i32; 5] = [0, 512, 1024, 1536, 2048];
+pub const STRESS_ZONE_CENTERS_Y: [i32; 5] = [0, 512, 1024, 1536, 2048];
+pub const STRESS_ZONE_COLORS_RGB: [[f32; 3]; 5] = [[0.2, 0.45, 1.0], [0.15, 0.9, 0.3], [1.0, 0.45, 0.1], [0.65, 0.3, 1.0], [1.0, 0.85, 0.1]];

@@ -78,6 +78,7 @@ typedef struct orientation_s {
 #define MAX_CONFIGSTRINGS 1024
 #define DEFAULT_VIEWHEIGHT 26
 #define STAT_TICK 8 /* spec S1a pin: ps.stats[8] = game tick */
+#define STAT_ZONE 9 /* spec S5 pin: ps.stats[9] = active zone */
 
 static void CGInit(int serverMessageNum, int serverCommandSequence,
 				   int clientNum);
@@ -462,12 +463,16 @@ static void AddParticlesToScene(void) {
 		{ -1.0f, -1.0f }, { 1.0f, -1.0f },
 		{ 1.0f, 1.0f }, { -1.0f, 1.0f }
 	};
-	vec3_t zeroAngles, axis[3];
+	vec3_t viewAngles, axis[3];
 	int now = ParticleNowMs();
 	int i, v, axisI;
 	if (!smokeShader) return;
-	zeroAngles[0] = zeroAngles[1] = zeroAngles[2] = 0.0f;
-	AnglesToAxis(zeroAngles, axis);
+	/* S5: billboard axis follows snapshot view yaw, else smoke
+	 * quads are edge-on in the northbound zones. */
+	viewAngles[0] = 0.0f;
+	viewAngles[1] = curSnapshot.ps.viewangles[1];
+	viewAngles[2] = 0.0f;
+	AnglesToAxis(viewAngles, axis);
 	for (i = 0; i < particleBudget; i++) {
 		particle_t *part = &particles[i];
 		polyVert_t verts[4];
@@ -723,7 +728,7 @@ static void HandleEvent(entityState_t *state) {
  * this frame's flood spawns). Position from one xorshift step
  * over frameCount*668265263 + k*2246822519 + 2654435769
  * (wrapping u32), bytes low to high, volume center (zone 4
- * center x, 0, 128), extents x +/-440, y +/-330, z +/-96 as
+ * center, 128), extents x +/-440, y +/-330, z +/-96 as
  * ((byte/255) - 0.5) * extent*2. Velocity (0, 0, -32), life
  * 2000 ms, size 16, birth at snapshot tick milliseconds. */
 static void SpawnParticleFlood(void) {
@@ -747,8 +752,8 @@ static void SpawnParticleFlood(void) {
 		h ^= h << 13; h ^= h >> 17; h ^= h << 5;
 		origin[0] = (float)STRESS_ZONE_CENTERS_X[4]
 			+ ((float)(h & 255u) / 255.0f - 0.5f) * 880.0f;
-		origin[1] = ((float)((h >> 8) & 255u) / 255.0f - 0.5f)
-			* 660.0f;
+		origin[1] = (float)STRESS_ZONE_CENTERS_Y[4]
+			+ ((float)((h >> 8) & 255u) / 255.0f - 0.5f) * 660.0f;
 		origin[2] = 128.0f
 			+ ((float)((h >> 16) & 255u) / 255.0f - 0.5f)
 			* 192.0f;
@@ -761,7 +766,7 @@ static void SpawnParticleFlood(void) {
 
 /* Tracer beam quads (S3 pin, reconciled to the Rust scheme):
  * smoke-shader quads start to end, half-width 2 along
- * viewaxis[2] of AnglesToAxis(0,0,0), modulate (255, 200, 80),
+ * viewaxis[2] (up at pitch 0, any yaw), modulate (255, 200, 80),
  * alpha fading linearly over the 100 ms life (truncating via
  * the floor trap). Vertices (start,-), (start,+), (end,+),
  * (end,-); st ((sign+1)/2, 0). Alive on
@@ -882,15 +887,19 @@ static void DrawHUD(void) {
 	static const char *zoneNames[5] = {
 		"MOVERS", "GRENADES", "ROCKETS", "TURRETS", "STRESS"
 	};
-	float white[4];
+	float color[4];
 	char buf[128];
 	int pos = 0, tick = SnapshotTick();
-	/* floor trap, not a cast (QVM cast rounds to nearest; S1b) */
-	int zone = (int)floor((curSnapshot.ps.origin[0] + 512.0f) / 1024.0f);
+	/* S5 pin: qagame publishes active zone in ps.stats[9];
+	 * HUD text takes the zone color (spec.json). */
+	int zone = curSnapshot.ps.stats[STAT_ZONE];
 	if (zone < 0) zone = 0;
 	if (zone > 4) zone = 4;
-	white[0] = white[1] = white[2] = white[3] = 1.0f;
-	trap_R_SetColor(white);
+	color[0] = STRESS_ZONE_COLORS_RGB[zone][0];
+	color[1] = STRESS_ZONE_COLORS_RGB[zone][1];
+	color[2] = STRESS_ZONE_COLORS_RGB[zone][2];
+	color[3] = 1.0f;
+	trap_R_SetColor(color);
 	buf[0] = 0;
 	BufCat(buf, sizeof(buf), &pos, zoneNames[zone]);
 	BufCat(buf, sizeof(buf), &pos, " TICK ");
@@ -941,16 +950,35 @@ static void CGDrawActiveFrame(int serverTime) {
 	refdef.fov_y = (2.0f * atan2((float)glconfig.vidHeight,
 								 (float)glconfig.vidWidth) * 180.0f)
 		/ 3.14159265358979323846f;
-	/* Rail camera: snapshot origin + view height, yaw/pitch 0,
-	 * no prediction (spec). */
-	refdef.vieworg[0] = curSnapshot.ps.origin[0];
-	refdef.vieworg[1] = curSnapshot.ps.origin[1];
-	refdef.vieworg[2] = curSnapshot.ps.origin[2]
-		+ (curSnapshot.ps.viewheight ? curSnapshot.ps.viewheight
-									 : DEFAULT_VIEWHEIGHT);
-	viewAngles[0] = 0.0f;
-	viewAngles[1] = 0.0f;
-	viewAngles[2] = 0.0f;
+	/* Rail camera (S5 pin): origin and yaw interpolated between
+	 * prev/cur snapshot playerState with the entity lerp
+	 * fraction, so the 90-degree turn at a zone boundary sweeps
+	 * over one snapshot interval instead of snapping; pitch/roll
+	 * 0, no prediction. Yaw delta wraps to [-180, 180]. */
+	{
+		int axis;
+		float yawDelta;
+		for (axis = 0; axis < 3; axis++) {
+			float from = havePrevSnapshot
+				? prevSnapshot.ps.origin[axis]
+				: curSnapshot.ps.origin[axis];
+			refdef.vieworg[axis] = from
+				+ (curSnapshot.ps.origin[axis] - from) * lerpFrac;
+		}
+		refdef.vieworg[2] += curSnapshot.ps.viewheight
+			? curSnapshot.ps.viewheight : DEFAULT_VIEWHEIGHT;
+		yawDelta = curSnapshot.ps.viewangles[1]
+			- (havePrevSnapshot ? prevSnapshot.ps.viewangles[1]
+					    : curSnapshot.ps.viewangles[1]);
+		if (yawDelta > 180.0f) yawDelta -= 360.0f;
+		if (yawDelta < -180.0f) yawDelta += 360.0f;
+		viewAngles[0] = 0.0f;
+		viewAngles[1] = (havePrevSnapshot
+			? prevSnapshot.ps.viewangles[1]
+			: curSnapshot.ps.viewangles[1])
+			+ yawDelta * lerpFrac;
+		viewAngles[2] = 0.0f;
+	}
 	AnglesToAxis(viewAngles, refdef.viewaxis);
 	/* Spec pin: shader time from tick, not serverTime, whose
 	 * loading offset varies between variants. */

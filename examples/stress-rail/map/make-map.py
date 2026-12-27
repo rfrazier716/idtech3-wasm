@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """Author stressrail.map by driving caulk-mcp over stdio (MCP JSON-RPC).
 
-Layout (spec.md): five zone rooms along +X, zone i interior
-x in [i*1024-512, i*1024+512], y in [-384, 384], z in [0, 384],
-separated by divider walls with a central opening (y in [-96, 96],
-z in [0, 192]) the rail rider passes through. Axis-aligned box
+Layout (spec.md S5 pin): five zone rooms in a right-angle
+staircase, directions E/N/E/N/E, centers (0,0), (512,512),
+(1024,1024), (1536,1536), (2048,2048); each room interior is
+1024 along its rail direction by 768 across, z in [0, 384].
+Consecutive rooms overlap in a 384x384 corner square at each
+turn; floors/ceilings give the overlap to the earlier zone and
+walls are emitted only on the union perimeter, so the corner is
+open and the rail turns 90 degrees at each zone boundary.
+Each zone is color-coded (scripts/stressrail.shader): floor,
+lower wall band, pillars/portal trim, ceiling in zone shades.
+Axis-aligned box
 brushes only, so examples/push-cube/tools/map2bsp.py compiles it.
 
 Outputs (next to this script): stressrail.map, stressrail.caulk.json.
@@ -21,15 +28,62 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DEFAULT_MCP = Path.home() / "workspace" / "caulk" / "target" / "debug" / "caulk-mcp"
 
-# Materials verified present as textures/<name>.jpg in the fetched
-# OpenArena pk3s (see ../S0-REPORT.md asset spike). Same set push-cube uses.
+# Upper walls keep an OpenArena concrete texture (verified present
+# in the fetched pk3s, S0-REPORT.md). Zone colors are shader
+# definitions shipped in the pk3 (scripts/stressrail.shader,
+# $whiteimage + rgbGen const, no binary assets).
 MAT_WALL = "base_wall/concrete"
-MAT_FLOOR = "base_floor/concrete"
-MAT_CEILING = "base_wall/concrete_dark"
-MAT_ACCENT = "base_trim/xred1_2"
 
-ZONE_CENTERS = [0, 1024, 2048, 3072, 4096]
+ZONE_CENTERS = [(0, 0), (512, 512), (1024, 1024), (1536, 1536),
+                (2048, 2048)]
 ZONE_NAMES = ["movers", "grenades", "rockets", "turrets", "stress"]
+# Rail direction per zone: even zones east (+X), odd zones north
+# (+Y). Local frame: u along rail, v left of rail (CCW), so
+# world = center + u*U + v*V with U/V axis unit vectors.
+ZONE_DIRS = [(1, 0), (0, 1), (1, 0), (0, 1), (1, 0)]
+TURN_POINTS = [(512, 0), (512, 1024), (1536, 1024), (1536, 2048)]
+
+
+def zone_rect(i):
+    cx, cy = ZONE_CENTERS[i]
+    if ZONE_DIRS[i] == (1, 0):
+        return (cx - 512, cy - 384, cx + 512, cy + 384)
+    return (cx - 384, cy - 512, cx + 384, cy + 512)
+
+
+def local_box(i, u0, v0, u1, v1):
+    """Local (u, v) rectangle -> world (x0, y0, x1, y1)."""
+    cx, cy = ZONE_CENTERS[i]
+    if ZONE_DIRS[i] == (1, 0):
+        return (cx + u0, cy + v0, cx + u1, cy + v1)
+    return (cx - v1, cy + u0, cx - v0, cy + u1)
+
+
+def local_point(i, u, v):
+    cx, cy = ZONE_CENTERS[i]
+    if ZONE_DIRS[i] == (1, 0):
+        return (cx + u, cy + v)
+    return (cx - v, cy + u)
+
+
+def rect_subtract(rect, cut):
+    """rect minus cut as up to 4 rectangles (axis-aligned)."""
+    x0, y0, x1, y1 = rect
+    cx0, cy0, cx1, cy1 = cut
+    ix0, iy0 = max(x0, cx0), max(y0, cy0)
+    ix1, iy1 = min(x1, cx1), min(y1, cy1)
+    if ix0 >= ix1 or iy0 >= iy1:
+        return [rect]
+    out = []
+    if x0 < ix0:
+        out.append((x0, y0, ix0, y1))
+    if ix1 < x1:
+        out.append((ix1, y0, x1, y1))
+    if y0 < iy0:
+        out.append((ix0, y0, ix1, iy0))
+    if iy1 < y1:
+        out.append((ix0, iy1, ix1, y1))
+    return out
 
 
 class Mcp:
@@ -115,52 +169,119 @@ def main():
             if needed not in tools:
                 raise RuntimeError(f"caulk-mcp lacks tool {needed!r}; has {tools}")
 
-        for i, cx in enumerate(ZONE_CENTERS):
-            x0, x1 = cx - 512, cx + 512
+        rects = [zone_rect(i) for i in range(5)]
+        for i in range(5):
             z = ZONE_NAMES[i]
-            # Floor, ceiling, side walls (16 thick, outside the interior).
-            box(mcp, f"{z}_floor", (x0, -400, -16), (x1, 400, 0), MAT_FLOOR)
-            box(mcp, f"{z}_ceiling", (x0, -400, 384), (x1, 400, 400), MAT_CEILING)
-            box(mcp, f"{z}_wall_south", (x0, -400, 0), (x1, -384, 384), MAT_WALL)
-            box(mcp, f"{z}_wall_north", (x0, 384, 0), (x1, 400, 384), MAT_WALL)
-            brushes += 4
-            # Pillar grid: trace targets and visual scale. 4 x-positions,
-            # 2 y rows, kept off the rail lane (|y| >= 192).
-            for px in (-384, -128, 128, 384):
-                for py in (-256, 256):
-                    box(mcp, f"{z}_pillar_{px}_{py}",
-                        (cx + px - 32, py - 32, 0), (cx + px + 32, py + 32, 256),
-                        MAT_ACCENT if (px // 128) % 2 else MAT_WALL)
+            cx, cy = ZONE_CENTERS[i]
+            # Floor/ceiling: room rect minus earlier rooms (the
+            # corner overlap belongs to the zone being left, so
+            # the color change sits past the turn point).
+            pieces = [rects[i]]
+            for j in range(i):
+                pieces = [q for r in pieces
+                          for q in rect_subtract(r, rects[j])]
+            for n, (x0, y0, x1, y1) in enumerate(pieces):
+                box(mcp, f"{z}_floor_{n}", (x0, y0, -16), (x1, y1, 0),
+                    f"stressrail/zone{i}_floor")
+                box(mcp, f"{z}_ceiling_{n}", (x0, y0, 384),
+                    (x1, y1, 400), f"stressrail/zone{i}_ceiling")
+                brushes += 2
+            # Perimeter walls only: an edge sub-segment whose
+            # outward side lies inside another room is interior
+            # to the union and is omitted (open corner). Lower
+            # band zone color, upper band concrete.
+            x0, y0, x1, y1 = rects[i]
+            edges = [  # (fixed axis value, lo, hi, outward sign, horiz)
+                (y0, x0, x1, -1, True), (y1, x0, x1, 1, True),
+                (x0, y0, y1, -1, False), (x1, y0, y1, 1, False)]
+            for ei, (fixed, lo, hi, sign, horiz) in enumerate(edges):
+                cuts = sorted({lo, hi} | {
+                    c for r in rects for c in
+                    ((r[0], r[2]) if horiz else (r[1], r[3]))
+                    if lo < c < hi})
+                for a, b in zip(cuts, cuts[1:]):
+                    mid = (a + b) / 2
+                    ox, oy = ((mid, fixed + sign) if horiz
+                              else (fixed + sign, mid))
+                    if any(r[0] < ox < r[2] and r[1] < oy < r[3]
+                           for k, r in enumerate(rects) if k != i):
+                        continue
+                    for band, (za, zb, mat) in enumerate((
+                            (0, 128, f"stressrail/zone{i}_wall"),
+                            (128, 384, MAT_WALL))):
+                        if horiz:
+                            lo3 = (a, fixed - 16 if sign < 0 else fixed, za)
+                            hi3 = (b, fixed if sign < 0 else fixed + 16, zb)
+                        else:
+                            lo3 = (fixed - 16 if sign < 0 else fixed, a, za)
+                            hi3 = (fixed if sign < 0 else fixed + 16, b, zb)
+                        box(mcp, f"{z}_wall_{ei}_{a}_{band}", lo3, hi3, mat)
+                        brushes += 1
+            # Pillar grid: trace targets and visual scale, local
+            # frame, kept off the rail lane (|v| >= 192). Pillars
+            # or cover falling inside another room (the corner
+            # overlap) are omitted: they intrude visually into
+            # the neighboring zone and cross its trace paths.
+            def intrudes(bx0, by0, bx1, by1):
+                return any(k != i and bx0 < r[2] and bx1 > r[0]
+                           and by0 < r[3] and by1 > r[1]
+                           for k, r in enumerate(rects))
+            for pu in (-384, -128, 128, 384):
+                for pv in (-256, 256):
+                    bx0, by0, bx1, by1 = local_box(
+                        i, pu - 32, pv - 32, pu + 32, pv + 32)
+                    if intrudes(bx0, by0, bx1, by1):
+                        continue
+                    box(mcp, f"{z}_pillar_{pu}_{pv}",
+                        (bx0, by0, 0), (bx1, by1, 256),
+                        f"stressrail/zone{i}_trim"
+                        if (pu // 128) % 2 else MAT_WALL)
                     brushes += 1
             # Low cover blocks flanking the rail.
-            for px in (-256, 0, 256):
-                for py in (-160, 160):
-                    box(mcp, f"{z}_cover_{px}_{py}",
-                        (cx + px - 64, py - 16, 0), (cx + px + 64, py + 16, 64),
-                        MAT_WALL)
+            for pu in (-256, 0, 256):
+                for pv in (-160, 160):
+                    bx0, by0, bx1, by1 = local_box(
+                        i, pu - 64, pv - 16, pu + 64, pv + 16)
+                    if intrudes(bx0, by0, bx1, by1):
+                        continue
+                    box(mcp, f"{z}_cover_{pu}_{pv}",
+                        (bx0, by0, 0), (bx1, by1, 64),
+                        f"stressrail/zone{i}_wall")
                     brushes += 1
             # Zone marker: the game anchors this zone's spawns here.
             mcp.call_json("place_entity", {
                 "id": f"zone_{i}", "classname": "info_stress_zone",
-                "origin": vec(cx, 0, 64),
+                "origin": vec(cx, cy, 64),
                 "properties": {"zone": str(i), "zone_name": z}})
-            for lx in (-256, 256):
+            for lu in (-256, 256):
+                lx, ly = local_point(i, lu, 0)
                 mcp.call_json("place_entity", {
-                    "id": f"light_{z}_{lx}", "classname": "light",
-                    "origin": vec(cx + lx, 0, 320),
+                    "id": f"light_{z}_{lu}", "classname": "light",
+                    "origin": vec(lx, ly, 320),
                     "properties": {"light": "400"}})
 
-        # End walls.
-        box(mcp, "end_wall_west", (-528, -400, 0), (-512, 400, 384), MAT_WALL)
-        box(mcp, "end_wall_east", (4608, -400, 0), (4624, 400, 384), MAT_WALL)
-        brushes += 2
-        # Divider walls between zones, central opening for the rail.
-        for i in range(4):
-            dx = ZONE_CENTERS[i] + 512
-            box(mcp, f"divider_{i}_south", (dx - 8, -400, 0), (dx + 8, -96, 384), MAT_WALL)
-            box(mcp, f"divider_{i}_north", (dx - 8, 96, 0), (dx + 8, 400, 384), MAT_WALL)
-            box(mcp, f"divider_{i}_lintel", (dx - 8, -96, 192), (dx + 8, 96, 384), MAT_WALL)
-            brushes += 3
+        # Portal trim at each turn, in the entered zone's color:
+        # two posts flanking the outgoing lane plus a lintel, so
+        # the boundary reads before the turn completes.
+        for i, (tx, ty) in enumerate(TURN_POINTS):
+            ox, oy = ZONE_DIRS[i + 1]      # outgoing direction
+            px, py = -oy, ox               # left perpendicular
+            for side in (-128, 128):
+                ccx = tx + ox * 64 + px * side
+                ccy = ty + oy * 64 + py * side
+                box(mcp, f"portal_{i}_post_{side}",
+                    (ccx - 16, ccy - 16, 0), (ccx + 16, ccy + 16, 192),
+                    f"stressrail/zone{i + 1}_trim")
+                brushes += 1
+            lx0 = tx + ox * 48 + px * -144
+            ly0 = ty + oy * 48 + py * -144
+            lx1 = tx + ox * 80 + px * 144
+            ly1 = ty + oy * 80 + py * 144
+            box(mcp, f"portal_{i}_lintel",
+                (min(lx0, lx1), min(ly0, ly1), 192),
+                (max(lx0, lx1), max(ly0, ly1), 224),
+                f"stressrail/zone{i + 1}_trim")
+            brushes += 1
 
         mcp.call_json("place_entity", {
             "id": "spawn", "classname": "info_player_deathmatch",
