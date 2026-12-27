@@ -136,9 +136,6 @@ def render_prompt(attempt_id, branch, baseline_sha, task_hint,
                   time_budget_s=None):
     root = root or ROOT
     loop_dir = loop_dir or LOOP_DIR
-    proposals = sorted((root / "docs").glob("architecture-proposal*.md"))
-    prop = "\n".join(f"- `{p.relative_to(root)}` (architecture proposal)"
-                     for p in proposals)
     baseline_file = loop_dir / "profile-baseline.json"
     if baseline_file.exists():
         top = json.loads(baseline_file.read_text()).get("top", [])[:15]
@@ -165,8 +162,6 @@ def render_prompt(attempt_id, branch, baseline_sha, task_hint,
                 .replace("{attempt_id}", attempt_id)
                 .replace("{branch}", branch)
                 .replace("{baseline_sha}", baseline_sha[:12])
-                .replace("{architecture_proposals}",
-                         prop or "- (no architecture proposal yet)")
                 .replace("{task_hint}", hint)
                 .replace("{top_legacy_functions}", top_text)
                 .replace("{time_budget}",
@@ -174,7 +169,7 @@ def render_prompt(attempt_id, branch, baseline_sha, task_hint,
                          else "the loop's agent timeout"))
 
 
-# Questions every attempt answers, in "review" in task.json (fix-plan 3.5).
+# Questions every attempt answers, in "review" in task.json.
 REVIEW = {
     "observable": "What can a player, guest, or peer observe?",
     "c_structures": "Which C structures were not carried over, and what "

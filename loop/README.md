@@ -399,7 +399,7 @@ the loop owns that. If it cannot finish, it commits partial work
 and says so; the gate still runs.
 
 Before finishing, the agent adds `review` to task.json, with answers to
-the four questions of fix-plan 3.5: `observable`, `c_structures`,
+the four review questions: `observable`, `c_structures`,
 `quirks`, `retired_c`. The summary prints them, or `NOT ANSWERED`. The
 gate does not judge them. A slice with no real answer to `c_structures`
 (which C structures were not carried over, and what replaced them) goes
@@ -521,8 +521,7 @@ committed, so they never make a no-op attempt look substantive.
 
 The agent prompt injects the top legacy functions by
 executed-instruction cost from `loop/profile-baseline.json`.
-Cost plus complexity/validation risk (behavior-tree substitution
-order) guides the pick, under a guardrail: expensive-first does
+Cost plus complexity/validation risk guides the pick, under a guardrail: expensive-first does
 not override behavior-by-behavior, narrow-boundary-first steering.
 A hot function inside an entangled behavior is not automatically
 first; the enabling slice that makes it substitutable may be.

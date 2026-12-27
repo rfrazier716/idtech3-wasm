@@ -10,7 +10,6 @@ candidates are judged against.
 sha256 is committed in harness/corpus/goldens.lock; the gate refuses
 goldens that do not match it, and records them again from the
 reference only when the cache is empty, checking the result against the
-lock. See loop/gate-redesign-plan.md, sections 2 and 4.
 """
 import hashlib
 import json

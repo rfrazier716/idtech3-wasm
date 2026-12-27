@@ -11,11 +11,11 @@ history, so honest partial work beats a fake green.
 
 ## Read first
 
-- `AGENTS.md` (commands, rules, steering summary)
-- `docs/behavior-tree.md` (the steering contract)
+- `AGENTS.md` (commands, rules, steering)
+- `docs/architecture.md` (subsystem contracts)
 - `docs/harness.md` (what equivalence means)
-- `docs/fix-plan.md` (decisions, phases, acceptance criteria)
-{architecture_proposals}
+- `docs/coverage.md` (which behavior is checked by what; UNKNOWN
+  means unchecked, not dead code)
 - Git history for your task area (`git log --oneline -- <paths>`):
   do not redo work that already merged; if a prior attempt at your
   task failed, its branch and commits say why before you retry it.
@@ -27,8 +27,8 @@ history, so honest partial work beats a fake green.
 
 Pick the work that best moves the goal: no legacy C in the product,
 the Rust engine built the right way, `binder/` deleted. Judge for
-yourself what that is from the tree, the behavior tree, and the fix
-plan; there is no prescribed task list. Work is an ownership move:
+yourself what that is from the tree and `AGENTS.md`; there is no
+prescribed task list, and no project-state doc to consult. Work is an ownership move:
 state ownership moves to Rust, the C path unlinks, and the
 scaffolding that carried the split is deleted in the same diff.
 Size at subsystem ownership, the biggest swing you can verify in
@@ -151,7 +151,7 @@ say so in your commit message; an operator has to allow that change.
 
 - Behavior-by-behavior strangler fig, never function-by-function.
   C code is the spec, not the template; no 1:1 port.
-- Behavior tree is the observable contract, not an internal design
+- Observable behavior is the contract, not an internal design
   blueprint. Internal Rust design is yours if the ledger passes.
 - QVM ABI stays stable; extensions only via capability negotiation.
 - Zero external dependencies in the final Wasm: no Emscripten runtime
@@ -175,9 +175,9 @@ say so in your commit message; an operator has to allow that change.
   assembled Rust design and remove binder-only types and modules.
 - VoIP, Mumble, and AVI capture are ported later, not dropped. Do not
   remove them.
-- Where an architecture proposal and `docs/behavior-tree.md` or
-  `docs/fix-plan.md` differ, the latter two win.
-- Every phase ends playable.
+- Where a proposal and `AGENTS.md` or `docs/architecture.md`
+  differ, the latter two win.
+- Every slice ends playable.
 
 ## Verify yourself, then commit
 
