@@ -60,6 +60,8 @@ use runtime::server_host::{
 use runtime::{ClientCore, Cvars, Fault, GuestCopy, Output};
 
 use crate::composition::CompositionHost;
+use crate::harness::{GoalRow, SharedHarness};
+use crate::transcript::VmKind;
 
 /// Input arrives as host events settled in composition;
 /// the client host poll leg has nothing to pull.
@@ -177,10 +179,14 @@ pub struct GuestServices<G: Gpu> {
     pub space: Space,
     scratch: Scratch,
     pub script: SourceSet,
+    pub harness: SharedHarness,
 }
 
 impl<G: Gpu> GuestServices<G> {
     pub fn new(host: CompositionHost, mixer: Mixer) -> Self {
+        Self::with_harness(host, mixer, crate::harness::Harness::shared())
+    }
+    pub fn with_harness(host: CompositionHost, mixer: Mixer, harness: SharedHarness) -> Self {
         Self {
             renderer: None,
             host,
@@ -197,11 +203,37 @@ impl<G: Gpu> GuestServices<G> {
             space: Space::new(),
             scratch: Scratch::default(),
             script: SourceSet::new(),
+            harness,
         }
     }
 
     pub fn load_collision(&mut self, bytes: &[u8]) -> bool {
         self.space.load(bytes, &mut self.scratch).is_ok()
+    }
+
+    /// Cbot navigation offer over the composed collision
+    /// world. Profiling feature only; distribution builds
+    /// carry none of this.
+    #[cfg(feature = "cbot")]
+    pub fn cbot_load_map(
+        &mut self,
+        host: &mut runtime::CbotHost,
+        aas: Option<&[u8]>,
+        expected_checksum: i32,
+    ) -> runtime::cbot_host::NavLoad {
+        host.load_map(aas, &self.space, expected_checksum)
+    }
+
+    /// One cbot decision over the composed collision
+    /// world, lending the existing space and scratch.
+    #[cfg(feature = "cbot")]
+    pub fn cbot_decide(
+        &mut self,
+        host: &mut runtime::CbotHost,
+        settings: &runtime::cbot_host::CbotSettings,
+        frame: &runtime::cbot_host::CbotFrame<'_>,
+    ) -> runtime::cbot_host::CbotAnswer {
+        host.decide(settings, frame, &self.space, &mut self.scratch)
     }
 
     fn bad(&self, kind: &str, number: i32) -> Fault {
@@ -318,7 +350,12 @@ impl<G: Gpu> GuestServices<G> {
                     match self.host.read_named(&name) {
                         Some(bytes) => (bytes, None),
                         None => {
-                            guest.set_word(trap.arg(2) as u32, 0);
+                            // Nullable handle pointer: C
+                            // FS_FOpenFileByMode with a null
+                            // file only tests existence.
+                            if trap.arg(2) != 0 {
+                                guest.set_word(trap.arg(2) as u32, 0);
+                            }
                             return Ok(-1);
                         }
                     }
@@ -342,7 +379,9 @@ impl<G: Gpu> GuestServices<G> {
                         write_path,
                     },
                 );
-                guest.set_word(trap.arg(2) as u32, handle);
+                if trap.arg(2) != 0 {
+                    guest.set_word(trap.arg(2) as u32, handle);
+                }
                 Ok(len)
             }
             11 => {
@@ -1419,6 +1458,126 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         Step::Done
     }
 
+    fn ui_call_hook(
+        &mut self,
+        after: bool,
+        call: runtime::client_host::UiCall,
+        guest: &dyn GuestAccess,
+        value: i32,
+    ) {
+        let (id, args, arity) = call.export();
+        let mut h = self.harness.borrow_mut();
+        if after {
+            h.ui_depth = h.ui_depth.saturating_sub(1);
+            let depth = h.ui_depth;
+            h.transcript
+                .after_call(VmKind::Ui, value, depth, guest.data());
+        } else {
+            let depth = h.ui_depth;
+            h.transcript
+                .before_call(VmKind::Ui, id, &args[..arity], depth, guest.data());
+            h.ui_depth += 1;
+        }
+    }
+    fn ui_trap_hook(&mut self, after: bool, trap: &Trap, guest: &dyn GuestAccess, value: i32) {
+        let mut args = [0i32; 16];
+        args[0] = trap.number;
+        args[1..].copy_from_slice(&trap.args);
+        let mut h = self.harness.borrow_mut();
+        if after {
+            h.transcript.after_trap(VmKind::Ui, value, guest.data());
+        } else {
+            h.transcript
+                .before_trap(VmKind::Ui, trap.number, &args, guest.data());
+        }
+    }
+    fn cgame_call_hook(
+        &mut self,
+        after: bool,
+        call: runtime::client_host::CgameCall,
+        guest: &dyn GuestAccess,
+        value: i32,
+    ) {
+        let (id, args, arity) = call.export();
+        let mut h = self.harness.borrow_mut();
+        if after {
+            h.cgame_depth = h.cgame_depth.saturating_sub(1);
+            let depth = h.cgame_depth;
+            h.transcript
+                .after_call(VmKind::Cgame, value, depth, guest.data());
+            h.cgame_memory_hash = crate::harness::hash_guest(guest.data());
+            h.cgame_memory_valid = true;
+        } else {
+            let depth = h.cgame_depth;
+            h.transcript
+                .before_call(VmKind::Cgame, id, &args[..arity], depth, guest.data());
+            h.cgame_depth += 1;
+        }
+    }
+    fn cgame_trap_hook(&mut self, after: bool, trap: &Trap, guest: &dyn GuestAccess, value: i32) {
+        let mut args = [0i32; 16];
+        args[0] = trap.number;
+        args[1..].copy_from_slice(&trap.args);
+        let mut h = self.harness.borrow_mut();
+        if after {
+            h.transcript.after_trap(VmKind::Cgame, value, guest.data());
+            // Match ledger cgame observer. Split borrows by
+            // taking net out briefly is unnecessary: fields
+            // are disjoint through raw split below.
+            let demo_time = h.demo_server_time;
+            match trap.number {
+                34 => {
+                    let name =
+                        String::from_utf8_lossy(&guest.string(trap.arg(1) as u32)).into_owned();
+                    h.demo.register_sound(value, &name);
+                }
+                28 => {
+                    h.demo
+                        .sound_handle("start", trap.arg(2), trap.arg(3), trap.arg(4), demo_time)
+                }
+                29 => h
+                    .demo
+                    .sound_handle("local", -1, trap.arg(2), trap.arg(1), demo_time),
+                30 => h
+                    .demo
+                    .sound_handle("looping", trap.arg(1), 0, trap.arg(4), demo_time),
+                35 => {
+                    let file =
+                        String::from_utf8_lossy(&guest.string(trap.arg(2) as u32)).into_owned();
+                    h.demo.sound("background", -1, 0, &file, demo_time);
+                }
+                _ => {}
+            }
+            // cgame_trap needs &mut net; move it out and back.
+            let mut net = core::mem::take(&mut h.net);
+            h.match_ledger.cgame_trap(trap, value, guest, &mut net);
+            h.net = net;
+        } else {
+            h.transcript
+                .before_trap(VmKind::Cgame, trap.number, &args, guest.data());
+        }
+    }
+    fn guest_load_hook(
+        &mut self,
+        kind: i32,
+        guest: &[u8],
+        restart: bool,
+        code_len: i32,
+        stack: i32,
+    ) {
+        let vm = if kind == 0 { VmKind::Cgame } else { VmKind::Ui };
+        self.harness
+            .borrow_mut()
+            .transcript
+            .on_load(vm, guest, restart, code_len, stack);
+    }
+    fn guest_free_hook(&mut self, kind: i32, guest: &[u8]) {
+        let vm = if kind == 0 { VmKind::Cgame } else { VmKind::Ui };
+        let mut h = self.harness.borrow_mut();
+        h.transcript.on_free(vm);
+        let _ = guest;
+    }
+
     fn cgame_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         match trap.number {
             2 => Ok(self.host.clock_ms),
@@ -1947,6 +2106,15 @@ pub struct CompositionEngine {
     pub checksums: PakChecksums,
     pub bots: BotDispatch,
     pub c_backend: NoCBackend,
+    pub harness: SharedHarness,
+}
+
+impl CompositionEngine {
+    pub fn with_harness(harness: SharedHarness) -> Self {
+        let mut engine = Self::default();
+        engine.harness = harness;
+        engine
+    }
 }
 
 impl Default for CompositionEngine {
@@ -1969,6 +2137,7 @@ impl Default for CompositionEngine {
                 alloc::vec![true; 64],
             ),
             c_backend: NoCBackend::default(),
+            harness: crate::harness::Harness::shared(),
         }
     }
 }
@@ -2205,24 +2374,38 @@ impl Engine for CompositionEngine {
         let mut args = [0i32; 16];
         args[0] = trap.number;
         args[1..].copy_from_slice(&trap.args[..15]);
-        let files = self.files.clone();
-        self.c_backend.files = files.clone();
+        let Self {
+            files,
+            packs,
+            bots,
+            c_backend,
+            ..
+        } = self;
         let mut host = WorldBotHost {
             world,
-            files: &files,
-            packs: &mut self.packs,
+            files,
+            packs,
             commands: Vec::new(),
         };
         // Guest bytes ride the world view; dispatch reads
-        // and writes them through the masked slice.
-        let mut guest: Vec<u8> = host.world.guest_data().to_vec();
-        let result = self
-            .bots
-            .trap(&mut host, &mut self.c_backend, &args, &mut guest);
+        // and writes them through the masked slice. The
+        // slice aliases the world guest allocation, as in
+        // C: botlib writes guest structs and trace reads
+        // shared entities from the same memory. Cloning
+        // the whole guest per bot trap dominated match
+        // wall time. The allocation outlives the trap and
+        // no guest reference is held across a host call
+        // except the dispatch slice itself.
+        let (guest_ptr, guest_len) = {
+            let guest = host.world.guest_data();
+            (guest.as_mut_ptr(), guest.len())
+        };
+        // SAFETY: guest_ptr and guest_len come from the
+        // live world guest allocation above; the world
+        // is not resized or freed during bots.trap.
+        let guest = unsafe { core::slice::from_raw_parts_mut(guest_ptr, guest_len) };
+        let result = bots.trap(&mut host, c_backend, &args, guest);
         let captured = core::mem::take(&mut host.commands);
-        // Write guest mutations back through the world.
-        let guest_len = host.world.guest_data().len().min(guest.len());
-        host.world.guest_data()[..guest_len].copy_from_slice(&guest[..guest_len]);
         match result {
             Ok(answer) => self.bot_answer(world, answer, captured),
             Err(_) => BotTrapAnswer {
@@ -2233,15 +2416,20 @@ impl Engine for CompositionEngine {
         }
     }
     fn bot_setup(&mut self, world: &mut dyn BotWorld) -> BotTrapAnswer {
-        let files = self.files.clone();
-        self.c_backend.files = files.clone();
+        let Self {
+            files,
+            packs,
+            bots,
+            c_backend,
+            ..
+        } = self;
         let mut host = WorldBotHost {
             world,
-            files: &files,
-            packs: &mut self.packs,
+            files,
+            packs,
             commands: Vec::new(),
         };
-        let answer = self.bots.setup(&mut host, &mut self.c_backend);
+        let answer = bots.setup(&mut host, c_backend);
         let captured = core::mem::take(&mut host.commands);
         self.bot_answer(world, answer, captured)
     }
@@ -2250,42 +2438,143 @@ impl Engine for CompositionEngine {
         self.bot_answer(world, answer, Vec::new())
     }
     fn bot_load_map(&mut self, world: &mut dyn BotWorld, name: &[u8]) -> BotTrapAnswer {
-        let files = self.files.clone();
-        self.c_backend.files = files.clone();
+        let Self {
+            files,
+            packs,
+            bots,
+            c_backend,
+            ..
+        } = self;
         let mut host = WorldBotHost {
             world,
-            files: &files,
-            packs: &mut self.packs,
+            files,
+            packs,
             commands: Vec::new(),
         };
         let name = String::from_utf8_lossy(name).into_owned();
-        let answer = self.bots.load_map(&mut host, &mut self.c_backend, &name);
+        let answer = bots.load_map(&mut host, c_backend, &name);
         let captured = core::mem::take(&mut host.commands);
         self.bot_answer(world, answer, captured)
     }
-    fn harness_game_trap(
-        &mut self,
-        _trap: &Trap,
-        _ret: i32,
-        _guest: &dyn GuestAccess,
-    ) -> Option<i32> {
+    fn set_bot_seed(&mut self, seed: i32) {
+        if seed != 0 {
+            self.bots.reseed(u64::from(seed as u32) ^ 0x7275_7374);
+        }
+    }
+    fn harness_game_trap(&mut self, trap: &Trap, ret: i32, guest: &dyn GuestAccess) -> Option<i32> {
+        {
+            let mut h = self.harness.borrow_mut();
+            h.match_ledger.game_trap(trap, ret, guest);
+        }
+        if ret != 0 && (trap.number == 535 || trap.number == 536) {
+            let guest_handle = trap.arg(1);
+            if let Some(goal) = self.bots.top_goal(guest_handle) {
+                let candidate = trap.number == 535 && self.bots.spoil_candidate(guest_handle);
+                let row = GoalRow {
+                    origin: goal.origin,
+                    areanum: goal.areanum,
+                    entitynum: goal.entitynum,
+                    number: goal.number,
+                    flags: goal.flags,
+                };
+                let taken = {
+                    let mut h = self.harness.borrow_mut();
+                    h.match_ledger
+                        .goal_line_rust(trap.number == 536, guest_handle, &row, candidate)
+                };
+                if trap.number == 535 {
+                    self.bots.spoil_goal_gated(guest_handle, taken);
+                }
+            }
+        }
         None
     }
     fn bot_spoil_goal(&mut self, handle: i32) {
         self.bots.spoil_goal(handle, &mut self.c_backend);
     }
-    fn harness_usercmd(
+    fn harness_usercmd(&mut self, seat: usize, loopback: bool, cmd: &mut runtime::server::UserCmd) {
+        let mut h = self.harness.borrow_mut();
+        let mut net = core::mem::take(&mut h.net);
+        h.match_ledger.usercmd(seat, cmd, &mut net, loopback);
+        h.net = net;
+    }
+    fn harness_entity_fault(&mut self, bots_in_play: &[usize]) -> Option<usize> {
+        self.harness
+            .borrow_mut()
+            .match_ledger
+            .entity_fault(bots_in_play)
+    }
+    fn harness_tick(&mut self, tick: &HarnessTick) -> (i32, i32) {
+        let mut tick = tick.clone();
+        if tick.net.present {
+            if let Some(Some(chan)) = self.channels.get(tick.net.seat) {
+                tick.net.incoming_sequence = chan.receiving.sequence;
+            }
+        }
+        let mut h = self.harness.borrow_mut();
+        if h.cgame_memory_valid {
+            h.match_ledger.cgame_memory_hash = h.cgame_memory_hash;
+        }
+        let client = h.client_net.clone();
+        let mut net = core::mem::take(&mut h.net);
+        let fault = h.match_ledger.tick(&tick, &mut net, client.as_ref());
+        h.net = net;
+        fault
+    }
+    fn transcript_load(&mut self, guest: &[u8], restart: bool, code_len: i32, stack: i32) {
+        self.harness
+            .borrow_mut()
+            .transcript
+            .on_load(VmKind::Game, guest, restart, code_len, stack);
+    }
+    fn transcript_free(&mut self, _guest: &[u8]) {
+        self.harness.borrow_mut().transcript.on_free(VmKind::Game);
+    }
+    fn transcript_before_call(
         &mut self,
-        _seat: usize,
-        _loopback: bool,
-        _cmd: &mut runtime::server::UserCmd,
+        call: runtime::server_host::GameCall,
+        depth: usize,
+        guest: &[u8],
     ) {
+        let (id, args, arity) = call.export();
+        self.harness.borrow_mut().transcript.before_call(
+            VmKind::Game,
+            id,
+            &args[..arity],
+            depth.saturating_sub(1),
+            guest,
+        );
     }
-    fn harness_entity_fault(&mut self, _bots_in_play: &[usize]) -> Option<usize> {
-        None
+    fn transcript_after_call(
+        &mut self,
+        call: runtime::server_host::GameCall,
+        value: i32,
+        depth: usize,
+        guest: &[u8],
+    ) {
+        let _ = call;
+        self.harness.borrow_mut().transcript.after_call(
+            VmKind::Game,
+            value,
+            depth.saturating_sub(1),
+            guest,
+        );
     }
-    fn harness_tick(&mut self, _tick: &HarnessTick) -> (i32, i32) {
-        (0, 0)
+    fn transcript_before_trap(&mut self, trap: &Trap, guest: &[u8]) {
+        let mut args = [0i32; 16];
+        args[0] = trap.number;
+        args[1..].copy_from_slice(&trap.args);
+        self.harness
+            .borrow_mut()
+            .transcript
+            .before_trap(VmKind::Game, trap.number, &args, guest);
+    }
+    fn transcript_after_trap(&mut self, trap: &Trap, value: i32, guest: &[u8]) {
+        let _ = trap;
+        self.harness
+            .borrow_mut()
+            .transcript
+            .after_trap(VmKind::Game, value, guest);
     }
     fn bot_debug_polygon_create(&mut self, _color: i32, _points: &[[f32; 3]]) -> i32 {
         0

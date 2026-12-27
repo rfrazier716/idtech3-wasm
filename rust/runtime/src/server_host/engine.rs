@@ -323,7 +323,7 @@ pub trait Engine {
     /// fed from the Rust QVM/host boundaries flag-on;
     /// inactive unless harness_transcript names qagame.
     /// Default no-op for fakes.
-    fn transcript_load(&mut self, _guest: &[u8], _restart: bool) {}
+    fn transcript_load(&mut self, _guest: &[u8], _restart: bool, _code_len: i32, _stack: i32) {}
     fn transcript_free(&mut self, _guest: &[u8]) {}
     fn transcript_before_call(
         &mut self,
@@ -509,6 +509,8 @@ pub struct HarnessNet {
     pub frame_counts: [i32; 32],
     pub frame_hashes: [u64; 32],
     pub strings_hash: u64,
+    pub incoming_sequence: i32,
+    pub outgoing_sequence: i32,
     pub reliable_sequence: i32,
     pub reliable_acknowledge: i32,
     pub last_client_command: i32,

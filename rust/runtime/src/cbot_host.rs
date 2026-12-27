@@ -19,6 +19,8 @@ use cbot::{
 };
 use collision::{Bounds, Pose, Rules, Scratch, Space, Sweep, Vec3};
 
+pub use cbot::NavLoad;
+
 /// Entity types that never clip movement, as client prediction
 /// builds its solid list (`CG_BuildSolidList`): items and triggers
 /// are touch volumes, not solids.

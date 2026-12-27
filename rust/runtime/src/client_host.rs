@@ -167,6 +167,35 @@ pub trait RetainedServices {
     ) {
     }
     fn ui_trap_hook(&mut self, _after: bool, _trap: &Trap, _guest: &dyn GuestAccess, _value: i32) {}
+    fn cgame_call_hook(
+        &mut self,
+        _after: bool,
+        _call: cgame::CgameCall,
+        _guest: &dyn GuestAccess,
+        _value: i32,
+    ) {
+    }
+    fn cgame_trap_hook(
+        &mut self,
+        _after: bool,
+        _trap: &Trap,
+        _guest: &dyn GuestAccess,
+        _value: i32,
+    ) {
+    }
+    /// Guest load/free observer (transcript load/free
+    /// lines). `kind` is 0 cgame, 1 ui; guest is the
+    /// addressable memory after load, before free.
+    fn guest_load_hook(
+        &mut self,
+        _kind: i32,
+        _guest: &[u8],
+        _restart: bool,
+        _code_len: i32,
+        _stack: i32,
+    ) {
+    }
+    fn guest_free_hook(&mut self, _kind: i32, _guest: &[u8]) {}
     /// One ordered screen call (cl_scrn.c order decided in client
     /// domain). CgameDrawActiveFrame is performed by the host guest
     /// call, never through here.
@@ -345,7 +374,12 @@ where
     /// and `UI_INIT` are `call_ui` entries the wiring slice
     /// sequences exactly as CL_InitUI does.
     pub fn load_ui(&mut self, image: &[u8]) -> Result<(), Fault> {
-        self.ui_guest.load(image)
+        self.ui_guest.load(image)?;
+        let data = self.ui_guest.guest_data().to_vec();
+        let stack = data.len() as i32;
+        self.services
+            .guest_load_hook(1, &data, false, self.ui_guest.code_length(), stack);
+        Ok(())
     }
 
     pub fn ui_loaded(&self) -> bool {
@@ -362,6 +396,10 @@ where
     /// `cls.uiStarted` stay with the wiring slice, as
     /// CL_ShutdownUI orders them before the guest call.
     pub fn unload_ui(&mut self) {
+        if self.ui_guest.loaded() {
+            let data = self.ui_guest.guest_data().to_vec();
+            self.services.guest_free_hook(1, &data);
+        }
         self.ui_guest.unload();
     }
 
@@ -381,6 +419,45 @@ where
         loader: &mut dyn UiFileLoader,
         frame: FrameArgs,
     ) -> Result<UiTrapOutcome, Fault> {
+        let (value, effects, requests, cin_requests, cin_draws) =
+            self.call_ui_inner(call, loader, frame);
+        Ok((value?, effects, requests, cin_requests, cin_draws))
+    }
+
+    /// Same entry, but effects and requests settled before
+    /// a guest fault still ride back with the fault. A
+    /// print before a division fault is console output in
+    /// C, not output the fault erases.
+    pub fn call_ui_settled(
+        &mut self,
+        call: UiCall,
+        loader: &mut dyn UiFileLoader,
+        frame: FrameArgs,
+    ) -> (
+        Result<i32, Fault>,
+        Vec<Effect>,
+        Vec<Request>,
+        Vec<crate::cinematics::CinRequest>,
+        Vec<i32>,
+    ) {
+        // Reuse call_ui shape by catching through a second
+        // dispatch would double-run the guest, so this is
+        // implemented in call_ui_inner below.
+        self.call_ui_inner(call, loader, frame)
+    }
+
+    fn call_ui_inner(
+        &mut self,
+        call: UiCall,
+        loader: &mut dyn UiFileLoader,
+        frame: FrameArgs,
+    ) -> (
+        Result<i32, Fault>,
+        Vec<Effect>,
+        Vec<Request>,
+        Vec<crate::cinematics::CinRequest>,
+        Vec<i32>,
+    ) {
         let mut effects = Vec::new();
         let mut requests = Vec::new();
         let mut cin_requests = Vec::new();
@@ -411,8 +488,8 @@ where
             script,
             loader,
         };
-        let value = ui_guest.call(&mut dispatch, call)?;
-        Ok((value, effects, requests, cin_requests, cin_draws))
+        let value = ui_guest.call(&mut dispatch, call);
+        (value, effects, requests, cin_requests, cin_draws)
     }
 
     fn perform(&mut self, effects: Effects) -> HostStep {

@@ -4163,3 +4163,105 @@ Divergencies: none new. Side-by-side sheets for all
 prior divergencies stand: raw-divergencies-sbs-1.jpg,
 raw-divergencies-sbs-2.jpg, flip-menu-sbs.jpg,
 flip-demo-sbs.jpg.
+
+## E5 corpus re-rooting, final slice (2026-12-27)
+
+Corpus sessions now drive the raw product artifact. The
+composition carries runtime cvar-gated ledger taps
+(match, net impairment, demo, transcript) equivalent to
+the C harness taps, the shared runner serves the raw
+dist with the harness pack as pak0 plus overlay packs,
+and synthetic guests inject as overlay files. No case,
+fault, or negative test was removed and no tolerance
+was loosened. Two fault definitions changed shape with
+evidence, neither loosened: the network predict fault
+now turns and drives the loopback player (scripted
+movement is exhausted before settle in raw and baseline,
+so yaw alone rotated a stationary player), and the
+transcript table bot_goal_t size is 56, not 52
+(iteminfo is an int).
+
+Binder is not deleted whole. Deleting it now would be
+incoherent: corpus golden equivalence is not proven
+(below), so the harness/reference build stays as the
+comparison arm. What retired in this slice: artifact
+guardrails split into product mode (raw imports subset
+of the 80-name target, cbot markers absent, size pair
+report-only) and harness mode (316 seams, 155 retired,
+444 imports, unchanged strictness), cbot re-rooted to
+an off-by-default host-web feature (`IDT3_CBOT=1`
+profiling build only, guardrails prove distribution
+absence and default-off in source), and the packet
+external shim test repointed at raw composition.
+
+Evidence on dist/host_web.wasm 4,474,251 bytes
+(report-only, host.js 101,851): host-web tests 61/61
+(default and cbot feature), Node tests 39/39,
+guardrails source and product ok, sanity quick clean,
+raw menu PASS, raw seeded identical pairs PASS,
+qvm-opcodes 49/49 + 46/46 + 5/5 faults, negatives 6/6,
+virtual-clock PASS all legs including negative,
+network-schedule PASS single-run plus all six faults
+caught (predict by misses_settle and ref_match),
+playback record 10 samples, 1116 sound events, 10
+screenshots, renderer scenes 56/56 both runs against
+goldens, cbot-match PASS on the IDT3_CBOT=1 profiling
+build (4,545,033 bytes, nav loaded 894 areas, 84
+visited, combat counters firing; cbot-off clean). QVM traps PASS: UI, cgame, and game
+unpredicted 0 in debug, negative caught. Bot-match, bot-match-maps, lifecycle, and CTF
+run to completion raw with faults noticed, but golden
+milestones differ: bot-match entities at tick 200,
+shouse and aggressor-4242 entities, lifecycle
+map_change_tick 595 vs golden 667 and tick30 entities,
+CTF carry spans and BLUE flag events. The current
+binder baseline also fails the bot-match check golden
+with the identical milestone diff, and the check
+goldens do not match corpus goldens.lock hashes, so
+part of this is stale goldens; corpus locked goldens
+are not in this worktree (loop/.gate-cache absent).
+Refreshing goldens or bumping corpus version is an
+operator decision and was not done here.
+
+Defects found and fixed by the raw corpus, each with
+check evidence: loopback FIFO inversion dropping
+gamestate, duplicate client sends, virtual-clock boot
+phase, missing timescale cvar, double server clock,
+userinfo/qport shape, systeminfo configstring settle
+(map_restart serverId never reached the client),
+guest console commands dropped (ExitLevel vstr
+nextmap stranded intermission; lifecycle now runs
+restart, intermission, map change, direct and vote
+kicks), nullable FS handle pointer written at guest
+0, transcript vmMain frame counted as host writes.
+
+Exact remainder before binder deletes whole:
+1. Golden equivalence or operator corpus re-record:
+   bot-match/maps/lifecycle/CTF milestone diffs above,
+   tiny bot float divergence from tick 40, CTF BLUE
+   carry/events. Locked corpus goldens unavailable
+   locally, so S1-S8 equivalence is unproven.
+2. Renderer scenes cl_noprint negative: console notify
+   text is not drawn in the raw composition
+   (ConsoleUi draw leg unwired), so cl_noprint 0 shows
+   no notify text. Scenes themselves match goldens.
+3. Cbot correction leg: vendored cgame.qvm in dist and
+   build/Release lacks CBOT_CORRECTION; guest QVM build
+   shape for the instrumented cgame is undefined.
+4. Harness/reference retirement shape: build-harness,
+   profile, C-renderer, reference map, gen-rewrite-stats,
+   seams/retired manifests, toolchain pin move out of
+   binder/, loop gate/evaluate raw artifacts, legacy
+   smoke runner fate. Emscripten stays for differential
+   check C arms and the frozen reference regardless.
+5. Forced AAS reachability and real-origin OPFS quota
+   behavior, carried from earlier slices.
+
+Side-by-side: docs/images/e5-corpus-raw-sbs.jpg
+(demo frame 300 golden vs raw, corpse pose differs;
+scene run1 vs run2; menu prior vs raw), plus prior
+raw-divergencies and flip sheets. Dependency audit:
+no new library; cbot feature enables existing runtime
+code only in profiling builds. Size report-only, no
+budget set. Merge readiness: ready as the largest
+coherent slice with the remainder above named; not a
+binder deletion.

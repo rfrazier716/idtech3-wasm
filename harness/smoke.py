@@ -1,39 +1,61 @@
 #!/usr/bin/env python3
-"""Phase 0 smoke test: boot OpenArena headless, capture an in-engine
-screenshot, verify it is not black.
+"""Smoke test: boot OpenArena headless, capture an in-engine
+screenshot, verify it is not black. Also the shared runner
+(run_engine) every deterministic check boots through.
 
-Playwright is the browser host (WebGL canvas, FS access); the
-screenshot itself is taken by the engine (`screenshotJPEG` console
-command injected via URL args) and read out of MEMFS through the
-exported Emscripten FS. Page screenshots of a WebGL canvas without
-preserveDrawingBuffer come back black, so we never use them.
+The raw artifact (host_web.wasm + raw.html in dist) is the
+product path: the runner serves a temp tree under
+harness/out/tmp with the harness pack as baseoa/pak0.pk3
+(the full OpenArena set with --full), extra files in an
+overlay pack in the last free pak slot (later pack names
+search first, so synthetic vm/*.qvm overrides the harness
+pack under sv_pure 0), and boots raw.html?harness=1 so
+stepping holds until the pack fetches settle and the
+overlay is mounted before the UI guest loads or any
+startup command runs. Console lines come from
+window.__rawHost.logs, screenshots from __rawHost.shots
+(bytes as written by the engine, by basename), and
+memfs_out files from __rawHost.files (storage writes
+captured by path). Page screenshots of a WebGL canvas
+without preserveDrawingBuffer come back black, so we
+never use them.
+
+A dist without the raw artifact but with ioquake3.html
+still boots the legacy Emscripten page (baseline builds
+for comparison), with MEMFS injection as before.
 
 By default only the minimal harness pack is loaded
-(tools/make-harness-pack.py, ~19MB) instead of the full 366MB
-OpenArena set. Pass --full for the complete asset set, --map to load
-a map before screenshotting, --timedemo for demo playback.
+(tools/make-harness-pack.py) instead of the full 366MB
+OpenArena set. Pass --full for the complete asset set,
+--map to load a map before screenshotting, --timedemo
+for demo playback.
 
 Usage: .venv/bin/python harness/smoke.py [--full] [--map aggressor]
 Env: CHROME_HEADLESS_SHELL=/path/to/chrome-headless-shell
 
-Browser: Firefox on Mesa llvmpipe by default. Chromium's SwiftShader
-Vulkan segfaults (libvk_swiftshader, null deref) ~0.5s after menu
-init on this engine, in headless-shell and full Chrome, versions
-138-161, every ANGLE backend (all fall back to SwiftShader here);
-context is lost before any queued screenshot/map load completes.
-Firefox + llvmpipe renders correctly, including the second R_Init
-on map/demo load. Firefox needs a display for llvmpipe WebGL, so
-with no DISPLAY we re-exec under xvfb-run when available.
---browser chromium keeps the old path for comparison.
+Browser: Firefox on Mesa llvmpipe by default. Chromium's
+SwiftShader Vulkan segfaulted on the Emscripten engine;
+Firefox + llvmpipe renders correctly. Firefox needs a
+display for llvmpipe WebGL, so with no DISPLAY we re-exec
+under xvfb-run when available. --browser chromium keeps
+the old path for comparison.
 """
 import argparse
 import base64
+import functools
 import json
 import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
+import threading
 import time
+import urllib.parse
+import zipfile
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -43,12 +65,30 @@ OUT = ROOT / "harness" / "out"
 # 0: a free port per run, so deterministic checks can run side by side.
 PORT = int(os.environ.get("HARNESS_PORT", "0"))
 
+# The pack set the raw composition fetches through storage,
+# in fetch order. Search order is by name within baseoa:
+# later names are searched first, so pak6-patch088 wins
+# over pak0.
+BASEOA_PAKS = [
+    "pak0.pk3", "pak1-maps.pk3", "pak2-players.pk3",
+    "pak4-textures.pk3", "pak5-TA.pk3", "pak6-misc.pk3",
+    "pak6-patch085.pk3", "pak6-patch088.pk3",
+]
+
 
 def free_port() -> int:
     import socket
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def is_raw_dist(dist) -> bool:
+    """Raw artifact detection: host_web.wasm + raw.html."""
+    dist = Path(dist)
+    return (dist / "host_web.wasm").is_file() and \
+        (dist / "raw.html").is_file()
+
 
 FIND_SHOTS_JS = """async () => {
   const m = await window.__q3ready;
@@ -76,6 +116,33 @@ READ_FILE_JS = """async (path) => {
   return btoa(s);
 }"""
 
+RAW_STATE_JS = """() => ({
+  logs: window.__rawHost?.logs ?? [],
+  shots: Object.keys(window.__rawHost?.shots ?? {}),
+  frames: window.__rawHost?.frames() ?? 0,
+})"""
+
+RAW_FINAL_JS = """() => ({
+  logs: window.__rawHost?.logs ?? [],
+  shots: window.__rawHost?.shots ?? {},
+  files: window.__rawHost?.files ?? {},
+})"""
+
+# Legacy page has no __rawHost; count animation frames
+# under the same name so a stall script written against
+# engine frames keeps its meaning on a baseline dist.
+LEGACY_FRAME_COUNTER_JS = """
+(() => {
+  const origRAF = window.requestAnimationFrame.bind(window);
+  let frames = 0;
+  window.__rawHost = { frames: () => frames };
+  window.requestAnimationFrame = (cb) => origRAF((ts) => {
+    frames++;
+    cb(ts);
+  });
+})();
+"""
+
 
 def nonblack_fraction(path: Path) -> float:
     from PIL import Image
@@ -84,10 +151,342 @@ def nonblack_fraction(path: Path) -> float:
     return sum(1 for v in px if v > 16) / len(px)
 
 
+def _extra_entry_path(src, dst_dir) -> str:
+    """Game-relative pack entry for one extra_files triple.
+
+    Old MEMFS shape: (src, dst_dir, local_path) landed at
+    dst_dir/basename(src), e.g. ("baseoa/vm/cgame.qvm",
+    "/baseoa/vm", ...) at /baseoa/vm/cgame.qvm. The pack
+    entry drops the game directory: vm/cgame.qvm.
+    """
+    name = Path(src).name
+    dst = str(dst_dir).strip("/")
+    path = f"{dst}/{name}" if dst else name
+    if path.startswith("baseoa/"):
+        path = path[len("baseoa/"):]
+    if not path or ".." in Path(path).parts:
+        raise ValueError(f"bad extra file destination: {src!r} {dst_dir!r}")
+    return path
+
+
+def _write_overlay_pack(path: Path, entries: dict) -> None:
+    """Deterministic stored pack: fixed timestamps, entry
+    order as given (later extra files already won)."""
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+        for name, data in entries.items():
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED
+            info.external_attr = 0o644 << 16
+            z.writestr(info, data)
+
+
+def _merge_pack(base: Path, entries: dict, out: Path) -> None:
+    """Copy of pack `base` with `entries` replacing or
+    adding same-named entries. Local records of untouched
+    entries copy verbatim (compressed bytes included), so
+    a full-size pak0 merges without recompression. Only
+    used when no free pak slot remains for an overlay.
+    """
+    replaced = set(entries)
+    with zipfile.ZipFile(base) as z:
+        infos = [i for i in z.infolist()
+                 if i.filename not in replaced
+                 and not i.filename.endswith("/")]
+    raw = base.read_bytes()
+    body = bytearray()
+    central = []
+    for info in infos:
+        offset = len(body)
+        start = info.header_offset
+        if raw[start:start + 4] != b"PK\x03\x04":
+            raise ValueError(f"{base}: bad local header for {info.filename}")
+        name_len, extra_len = struct.unpack_from("<HH", raw, start + 26)
+        data_start = start + 30 + name_len + extra_len
+        record = bytearray(raw[start:data_start + info.compress_size])
+        # The local header may carry zero sizes with a data
+        # descriptor behind the data; the central directory
+        # values below are authoritative either way.
+        struct.pack_into("<III", record, 14, info.CRC,
+                         info.compress_size, info.file_size)
+        body += record
+        central.append((info, offset))
+    for name, data in entries.items():
+        info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_STORED
+        info.external_attr = 0o644 << 16
+        info.CRC = zipfile.crc32(data)
+        info.compress_size = info.file_size = len(data)
+        offset = len(body)
+        encoded = name.encode()
+        body += struct.pack(
+            "<IHHHHHIIIHH", 0x04034B50, 20, 0, zipfile.ZIP_STORED,
+            0, 0x21, info.CRC, len(data), len(data), len(encoded), 0)
+        body += encoded + data
+        central.append((info, offset))
+    cd_start = len(body)
+    for info, offset in central:
+        encoded = info.filename.encode()
+        dos_time = (info.date_time[3] << 11) | (info.date_time[4] << 5) \
+            | (info.date_time[5] // 2)
+        dos_date = ((info.date_time[0] - 1980) << 9) \
+            | (info.date_time[1] << 5) | info.date_time[2]
+        body += struct.pack(
+            "<IHHHHHHIIIHHHHHII", 0x02014B50, 20, 20, 0,
+            info.compress_type, dos_time, dos_date, info.CRC,
+            info.compress_size, info.file_size, len(encoded),
+            0, 0, 0, 0, info.external_attr, offset)
+        body += encoded
+    body += struct.pack(
+        "<IHHHHIIH", 0x06054B50, 0, 0, len(central), len(central),
+        len(body) - cd_start, cd_start, 0)
+    out.write_bytes(bytes(body))
+
+
+def _build_serve_dir(dist: Path, full: bool, extra_files,
+                     serve: Path) -> None:
+    """Temp tree the raw page boots from.
+
+    raw.html/host.js/host_web.wasm symlink from dist. The
+    harness pack serves as baseoa/pak0.pk3 unless full,
+    when the dist pack set serves under its own names.
+    Extra .pk3 files take free pak slots and loose extra
+    files one overlay pack; the loose overlay gets the
+    last free slot and extra packs the slots below it in
+    reverse order, so search order matches the old MEMFS
+    shape (loose over packs, later extra over earlier,
+    everything over pak0). With no free slot (full set
+    plus extras) the extras merge into a pak0 copy.
+    """
+    serve.mkdir(parents=True, exist_ok=True)
+    (serve / "baseoa").mkdir(exist_ok=True)
+    for name in ("raw.html", "host.js", "host_web.wasm"):
+        (serve / name).symlink_to((dist / name).resolve())
+    occupied = {}
+    if full:
+        for name in BASEOA_PAKS:
+            if (dist / "baseoa" / name).is_file():
+                occupied[name] = (dist / "baseoa" / name).resolve()
+    else:
+        harness = dist / "baseoa" / "harness.pk3"
+        if not harness.is_file():
+            raise FileNotFoundError(
+                f"no harness pack in {dist}; run "
+                "./tools/fetch-assets.sh && "
+                "./tools/make-harness-pack.py, or pass full")
+        occupied["pak0.pk3"] = harness.resolve()
+
+    loose: dict[str, bytes] = {}
+    packs: list[Path] = []
+    merged: dict[str, bytes] = {}
+    for src, dst_dir, local in (extra_files or []):
+        local = Path(local)
+        if Path(src).name.lower().endswith(".pk3") \
+                and str(dst_dir).strip("/") in ("", "baseoa"):
+            packs.append(local)
+            with zipfile.ZipFile(local) as z:
+                for name in z.namelist():
+                    if not name.endswith("/"):
+                        merged[name] = z.read(name)
+        else:
+            entry = _extra_entry_path(src, dst_dir)
+            loose[entry] = local.read_bytes()
+            merged[entry] = loose[entry]
+
+    free = [name for name in BASEOA_PAKS if name not in occupied]
+    needed = len(packs) + (1 if loose else 0)
+    if needed and needed > len(free):
+        if "pak0.pk3" not in occupied:
+            raise FileNotFoundError(
+                f"no pak0.pk3 in {dist} to merge extra files into")
+        _merge_pack(occupied["pak0.pk3"], merged,
+                    serve / "baseoa" / "pak0.pk3")
+        del occupied["pak0.pk3"]
+        packs, loose = [], {}
+    for name, target in occupied.items():
+        (serve / "baseoa" / name).symlink_to(target)
+    # Highest free slot first: loose overlay, then extra
+    # packs from last to first.
+    slots = iter(reversed(free))
+    if loose:
+        _write_overlay_pack(serve / "baseoa" / next(slots), loose)
+    for pack in reversed(packs):
+        (serve / "baseoa" / next(slots)).symlink_to(pack.resolve())
+
+
+def _viewport_for(args, cmds) -> dict:
+    """Canvas size: explicit args.viewport, else the
+    r_customwidth/r_customheight the startup commands ask
+    for (the raw canvas drives the render size), else
+    800x600 as before."""
+    viewport = getattr(args, "viewport", None)
+    if viewport:
+        return {"width": viewport[0], "height": viewport[1]}
+    width = height = None
+    for cmd in cmds:
+        m = re.search(r"r_customwidth\s+(\d+)", cmd)
+        if m:
+            width = int(m.group(1))
+        m = re.search(r"r_customheight\s+(\d+)", cmd)
+        if m:
+            height = int(m.group(1))
+    return {"width": width or 800, "height": height or 600}
+
+
+def _launch_browser(p, args):
+    if args.browser == "firefox":
+        return p.firefox.launch(
+            headless=False,
+            env={**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1"},
+            firefox_user_prefs={
+                "webgl.force-enabled": True,
+                "webgl.disabled": False,
+                "gfx.webrender.software": True,
+                "layers.acceleration.disabled": True})
+    return p.chromium.launch(
+        executable_path=os.environ.get("CHROME_HEADLESS_SHELL"),
+        args=["--use-gl=angle", "--use-angle=swiftshader",
+              "--enable-unsafe-swiftshader", "--no-sandbox",
+              "--autoplay-policy=no-user-gesture-required",
+              "--disable-gpu-watchdog",
+              "--gpu-watchdog-timeout-seconds=120"])
+
+
+def _fill_memfs_out(memfs_out, files: dict) -> None:
+    """memfs_out keys are absolute engine paths
+    (/match.jsonl); captured storage paths may spell the
+    same file without the leading slash or under baseoa/.
+    Missing files leave the caller's placeholder, as the
+    MEMFS read did."""
+    if not memfs_out:
+        return
+    by_norm = {}
+    for path, b64 in files.items():
+        norm = path.strip("/")
+        by_norm[norm] = b64
+        if norm.startswith("baseoa/"):
+            by_norm.setdefault(norm[len("baseoa/"):], b64)
+    for requested in list(memfs_out):
+        norm = str(requested).strip("/")
+        candidates = [norm, Path(norm).name]
+        if norm.startswith("baseoa/"):
+            candidates.append(norm[len("baseoa/"):])
+        for candidate in candidates:
+            if candidate in by_norm:
+                memfs_out[requested] = base64.b64decode(by_norm[candidate])
+                break
+
+
+def _run_engine_raw(args, cmds, dist, stop_when=None, extra_files=None,
+                    memfs_out=None):
+    """Boot the raw artifact. Startup commands keep their
+    exact order and spelling, joined for ?exec= and queued
+    before the first frame; ?harness=1 holds stepping
+    until the pack set settles (see web/raw.html)."""
+    tmp_root = OUT / "tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    serve = Path(tempfile.mkdtemp(prefix="raw-serve-", dir=tmp_root))
+    server = None
+    try:
+        _build_serve_dir(dist, args.full, extra_files, serve)
+
+        class QuietHandler(SimpleHTTPRequestHandler):
+            def log_message(self, _fmt, *_args):
+                pass
+
+        handler = functools.partial(QuietHandler, directory=str(serve))
+        server = ThreadingHTTPServer(("127.0.0.1", PORT), handler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        console: list[str] = []
+        shot_names: list[str] = []
+        shot_bytes: dict[str, bytes] = {}
+        fatal = getattr(args, "fatal_markers", ("ERROR:", "CONTEXT_LOST"))
+        poll_ms = getattr(args, "poll_ms", 1000)
+        exec_line = ";".join(cmds)
+        url = f"http://127.0.0.1:{port}/raw.html?harness=1"
+        if exec_line:
+            url += "&exec=" + urllib.parse.quote(exec_line, safe="")
+        with sync_playwright() as p:
+            browser = _launch_browser(p, args)
+            page = browser.new_page(viewport=_viewport_for(args, cmds))
+            stall = getattr(args, "stall_script", None)
+            if stall:
+                page.add_init_script(stall)
+            page.on("pageerror",
+                    lambda e: console.append(f"PAGEERROR: {e}"))
+            page.goto(url)
+            seen_logs = 0
+            deadline = time.time() + args.timeout
+            while time.time() < deadline:
+                page.wait_for_timeout(poll_ms)
+                try:
+                    state = page.evaluate(RAW_STATE_JS)
+                except Exception:
+                    state = None
+                if state is not None:
+                    logs = state["logs"]
+                    console.extend(logs[seen_logs:])
+                    seen_logs = len(logs)
+                    shot_names = state["shots"]
+                if stop_when is not None:
+                    if stop_when(console, shot_names):
+                        break
+                elif shot_names:
+                    break
+                if any(marker in line for line in console
+                       for marker in fatal):
+                    break
+            # One settle drain: a file write issued in the
+            # frame after its DONE marker still lands in
+            # __rawHost.files before we read it back.
+            try:
+                page.wait_for_timeout(250)
+                final = page.evaluate(RAW_FINAL_JS)
+                console.extend(final["logs"][seen_logs:])
+                shot_bytes = {
+                    Path(name).name: base64.b64decode(data)
+                    for name, data in final["shots"].items()}
+                _fill_memfs_out(memfs_out, final["files"])
+            except Exception:
+                pass
+            browser.close()
+        return console, shot_bytes
+    finally:
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        shutil.rmtree(serve, ignore_errors=True)
+
+
 def run_engine(args, cmds, dist, stop_when=None, extra_files=None,
                memfs_out=None):
-    """Boot engine in browser host, return (console_lines, {shot_name: bytes}).
-    stop_when(console, shot_names) -> bool ends polling early."""
+    """Boot engine in browser host, return (console_lines,
+    {shot_name: bytes}). stop_when(console, shot_names)
+    -> bool ends polling early. extra_files entries are
+    (src, dst_dir, local_path); memfs_out maps absolute
+    engine paths to bytes, filled in place.
+
+    Optional args attributes beyond browser/full/timeout:
+    stall_script (init script, virtual-clock), fatal_
+    markers (console substrings that end polling; default
+    ERROR:/CONTEXT_LOST), poll_ms, viewport.
+    """
+    dist = Path(dist)
+    if is_raw_dist(dist):
+        return _run_engine_raw(args, cmds, dist, stop_when,
+                               extra_files, memfs_out)
+    if (dist / "ioquake3.html").is_file():
+        return _run_engine_legacy(args, cmds, dist, stop_when,
+                                  extra_files, memfs_out)
+    raise FileNotFoundError(
+        f"no raw artifact (host_web.wasm + raw.html) or legacy "
+        f"build (ioquake3.html) in {dist}; run ./tools/build.sh first")
+
+
+def _run_engine_legacy(args, cmds, dist, stop_when=None, extra_files=None,
+               memfs_out=None):
+    """Legacy Emscripten page, for baseline dists only."""
     url_args = "%20".join(c.replace("+", "%2b").replace(" ", "%20") for c in cmds)
     files = [{"src": "baseoa/harness.pk3", "dst": "/baseoa"}]
     for src, dst, _local in (extra_files or []):
@@ -103,24 +502,12 @@ def run_engine(args, cmds, dist, stop_when=None, extra_files=None,
         shots: list = []
         shot_bytes: dict[str, bytes] = {}
         with sync_playwright() as p:
-            if args.browser == "firefox":
-                browser = p.firefox.launch(
-                    headless=False,
-                    env={**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1"},
-                    firefox_user_prefs={
-                        "webgl.force-enabled": True,
-                        "webgl.disabled": False,
-                        "gfx.webrender.software": True,
-                        "layers.acceleration.disabled": True})
-            else:
-                browser = p.chromium.launch(
-                    executable_path=os.environ.get("CHROME_HEADLESS_SHELL"),
-                    args=["--use-gl=angle", "--use-angle=swiftshader",
-                          "--enable-unsafe-swiftshader", "--no-sandbox",
-                          "--autoplay-policy=no-user-gesture-required",
-                          "--disable-gpu-watchdog",
-                          "--gpu-watchdog-timeout-seconds=120"])
-            page = browser.new_page(viewport={"width": 800, "height": 600})
+            browser = _launch_browser(p, args)
+            page = browser.new_page(viewport=_viewport_for(args, cmds))
+            stall = getattr(args, "stall_script", None)
+            if stall:
+                page.add_init_script(LEGACY_FRAME_COUNTER_JS)
+                page.add_init_script(stall)
             page.on("console", lambda m: console.append(m.text))
             page.on("pageerror", lambda e: console.append(f"PAGEERROR: {e}"))
 
@@ -147,7 +534,7 @@ def run_engine(args, cmds, dist, stop_when=None, extra_files=None,
                       f"?com_basegame=baseoa&args={url_args}")
             deadline = time.time() + args.timeout
             while time.time() < deadline:
-                page.wait_for_timeout(1000)
+                page.wait_for_timeout(getattr(args, "poll_ms", 1000))
                 try:
                     shots = page.evaluate(FIND_SHOTS_JS)
                 except Exception:
@@ -158,8 +545,10 @@ def run_engine(args, cmds, dist, stop_when=None, extra_files=None,
                         break
                 elif shots:
                     break
-                if any("ERROR:" in line or "CONTEXT_LOST" in line
-                       for line in console):
+                fatal = getattr(args, "fatal_markers",
+                                ("ERROR:", "CONTEXT_LOST"))
+                if any(marker in line for line in console
+                       for marker in fatal):
                     break
             for memfs_path in (memfs_out or {}):
                 try:
@@ -177,6 +566,7 @@ def run_engine(args, cmds, dist, stop_when=None, extra_files=None,
         return console, shot_bytes
     finally:
         server.terminate()
+
 
 
 def parse_ledger(console):
@@ -257,7 +647,7 @@ def main() -> int:
             env=env)
     dist = Path(args.dist)
     OUT.mkdir(parents=True, exist_ok=True)
-    if not (dist / "ioquake3.html").exists():
+    if not is_raw_dist(dist) and not (dist / "ioquake3.html").exists():
         print(f"no build in {dist}; run ./tools/build.sh first", file=sys.stderr)
         return 2
     if not args.full and not (dist / "baseoa" / "harness.pk3").exists():
@@ -410,10 +800,15 @@ def main() -> int:
     console, shots = run_engine(args, cmds, dist)
     text = "\n".join(console)
     (OUT / "smoke-console.log").write_text(text)
-    booted = "Common Initialization Complete" in text
+    # Legacy line, or the raw composition's menu leg: the
+    # gate loads the UI guest before startup commands run,
+    # so the menu line precedes map/demo legs too.
+    booted = "Common Initialization Complete" in text \
+        or "main menu active" in text
     print("booted:", booted)
     for line in console:
-        if "ERROR" in line or "Wrote screenshots" in line:
+        if "ERROR" in line or "Wrote screenshots" in line \
+                or "raw exec: screenshot" in line:
             print(line)
     shot_path = None
     if shots:

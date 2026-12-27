@@ -455,6 +455,9 @@ pub trait Game {
     fn guest_mut(&mut self) -> Option<&mut dyn GuestAccess> {
         None
     }
+    fn code_length(&self) -> i32 {
+        0
+    }
 
     /// Loads the game module from its image bytes
     /// (`VM_Create("qagame", ...)`, sv_game.c:951; the

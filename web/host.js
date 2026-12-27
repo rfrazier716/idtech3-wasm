@@ -341,10 +341,9 @@ export function createMumbleOffer() {
   };
 }
 
-// Host-entry flip legs beside the SDL bodies. The shipped
-// product still enters through Emscripten and SDL; these are
-// the shapes the flip settles live, tested against fakes so
-// the deletion diff only changes entry, not behavior.
+// Host-entry legs for the raw product. These shapes settle
+// live in the shipped shell and are tested against fakes so
+// entry changes do not change behavior.
 
 // DMA position shape: the mixer clock takes dma_pos in
 // samples (frames times channels) inside the ring, exactly

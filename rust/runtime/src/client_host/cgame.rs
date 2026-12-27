@@ -159,6 +159,9 @@ pub trait CgameGuest {
     fn guest_data(&self) -> &[u8] {
         &[]
     }
+    fn code_length(&self) -> i32 {
+        0
+    }
 }
 
 /// The real cgame QVM, owned by the host from init to shutdown.
@@ -321,6 +324,9 @@ impl CgameGuest for QvmCgame {
         } else {
             &[]
         }
+    }
+    fn code_length(&self) -> i32 {
+        self.module.code_length()
     }
 }
 
@@ -569,11 +575,13 @@ impl<S: RetainedServices> Dispatch<'_, S> {
 }
 
 impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
-    fn enter(&mut self, call: CgameCall, _guest: &dyn GuestAccess) {
+    fn enter(&mut self, call: CgameCall, guest: &dyn GuestAccess) {
         self.transcript.push(CgameEvent::Enter(call));
+        self.services.cgame_call_hook(false, call, guest, 0);
     }
-    fn exit(&mut self, call: CgameCall, value: i32, _guest: &dyn GuestAccess) {
+    fn exit(&mut self, call: CgameCall, value: i32, guest: &dyn GuestAccess) {
         self.transcript.push(CgameEvent::Ret { call, value });
+        self.services.cgame_call_hook(true, call, guest, value);
     }
     fn nested_done(
         &mut self,
@@ -585,9 +593,25 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
         let pending = core::mem::take(&mut self.pending_screen);
         self.perform_screen(&pending);
         let trap = self.pending_trap.take().expect("updatescreen trap pending");
+        self.services.cgame_trap_hook(true, &trap, _guest, 0);
         self.answer(&trap, 0)
     }
     fn dispatch(
+        &mut self,
+        trap: &Trap,
+        guest: &mut dyn GuestAccess,
+    ) -> Result<CgameTrapStep, Fault> {
+        self.services.cgame_trap_hook(false, trap, guest, 0);
+        let result = self.dispatch_inner(trap, guest);
+        if let Ok(CgameTrapStep::Answer(value)) = result {
+            self.services.cgame_trap_hook(true, trap, guest, value);
+        }
+        result
+    }
+}
+
+impl<S: RetainedServices> Dispatch<'_, S> {
+    fn dispatch_inner(
         &mut self,
         trap: &Trap,
         guest: &mut dyn GuestAccess,
@@ -1073,6 +1097,10 @@ where
     pub fn init_cgame(&mut self, image: Option<&[u8]>) -> Result<super::HostStep, Fault> {
         if let Some(image) = image {
             self.cgame.load(image)?;
+            let data = self.cgame.guest_data().to_vec();
+            let stack = data.len() as i32;
+            self.services
+                .guest_load_hook(0, &data, false, self.cgame.code_length(), stack);
         }
         let (message_num, last_command, client_num) = self.core.begin_cgame_init();
         let (_, mut effects) = self.call_cgame(CgameCall::Init {
@@ -1111,6 +1139,10 @@ where
         } else {
             Vec::new()
         };
+        if self.cgame.loaded() {
+            let data = self.cgame.guest_data().to_vec();
+            self.services.guest_free_hook(0, &data);
+        }
         self.cgame.unload();
         Ok(self.host_step(effects))
     }

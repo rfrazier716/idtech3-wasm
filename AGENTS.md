@@ -45,7 +45,7 @@ Emscripten goes and the harness compiles out of release. Principle and status:
   as reference; retained adapters `cl_retained.c`/`net_retained.c`
   under 8.1/8.3/8.4/Phase 9; cl_cin.c and cl_console.c out
   at E2 deletion, cl_ui.c stays until the UI guest lifecycle
-  lands; 320 seams, 108 retired).
+  lands; 316 seams, 155 retired).
   `binder/build.sh` builds it and is called by
   the engine build scripts; rustc is pinned in
   `binder/rust-toolchain.toml`. Findings: `docs/fix-plan.md` 2.2. Rules:
@@ -95,11 +95,12 @@ emcc/em++ scoped to the engine configure.
 | Task | Command |
 |---|---|
 | One-time setup (emsdk, Rust, venv, Firefox) | `./tools/setup.sh` |
-| Build engine to Wasm -> `dist/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build.sh` |
+| Build raw product to Wasm -> `dist/` | `./tools/build.sh` |
 | Sanity: cheap rules before every commit (`--quick`, `--baseline SHA`) | `./tools/sanity.py` |
 | Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
 | Rust guardrails: source checks (fix-plan 3.4) | `python3 tools/check-rust-guardrails.py source` |
-| Rust guardrails: built product (after `build.sh`, emsdk sourced) | `python3 tools/check-rust-guardrails.py artifact` (`--write-imports` accepts new host imports) |
+| Rust guardrails: built product (after `build.sh`) | `python3 tools/check-rust-guardrails.py product` |
+| Rust guardrails: harness/reference build (after `build-harness.sh`, emsdk sourced) | `python3 tools/check-rust-guardrails.py harness` (`--write-imports` accepts new harness host imports) |
 | Review triggers: symptoms of a 1:1 port (fix-plan 3.5) | `python3 tools/check-review-triggers.py --range main --c-ref engine/code/qcommon/huffman.c` (no arguments: all Rust code; exit 1 = flagged, not proof) |
 | Rust guardrails and review triggers: tests with seeded violations | `python3 -m unittest discover tools/tests -v` |
 | Linker map of the all-C reference (only once `binder/retired.toml` has entries) | `./tools/build-reference-map.sh` |

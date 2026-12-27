@@ -81,7 +81,8 @@ path = "rust/host-native"
 deps = ["runtime"]
 std = true
 
-# Transition only: hands finished slices to the C engine one by one.
+# Harness/reference only since the raw entry flip: links retained
+# C to Rust subsystems for comparison. Deleted at E5 completion.
 [crate.binder]
 path = "binder"
 deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "runtime", "script"]
@@ -227,9 +228,8 @@ banned = [
 # Shipped-file sizes are reported, never gated. Ryan decision
 # 2026-12-24: "nuke it in general and pass it to all current
 # campaigns". Nothing fails, blocks a merge, or needs a raise decision
-# because of wasm or JS size. The trend stays visible in artifact
-# guardrail output and progress docs. Real size discipline returns at
-# Phase 9, when Emscripten goes and the harness compiles out of
-# release.
+# because of wasm or JS size. The trend stays visible in product
+# and harness guardrail output and progress docs.
 [size]
-report = ["ioquake3.wasm", "ioquake3.js"]
+product = ["host_web.wasm", "host.js"]
+harness = ["ioquake3.wasm", "ioquake3.js"]

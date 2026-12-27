@@ -91,7 +91,7 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   `IDT3_RUST_PC` option that repoints the botlib export table and
   compiles the shim. The Rust botlib crossings (`feature =
   "rust-botlib"`, `IDT3_RUST_BOTLIB=0` escape hatch) flipped with
-  it. Artifact guardrails judge that default, so these seams must
+  it. Harness guardrails judge that default, so these seams must
   be present and linked, cbot's absent; `--without-feature` judges
   an escape-hatch build, where they must be absent instead.
 - **Heap** (`src/heap.rs`). Rust allocates with C's `malloc` and `free`, the
@@ -99,15 +99,16 @@ From [fix-plan 3.3](../docs/fix-plan.md).
   and is freed through `vm_t.destroy`. The codec allocates only for the
   `connect` packet.
 
-CI compares `seams.toml` with the library's symbols. After
-`tools/build.sh`, with emsdk on `PATH`:
+CI compares `seams.toml` with the library's symbols. The binder
+links only the harness/reference build since the raw entry flip.
+After `tools/build-harness.sh`, with emsdk on `PATH`:
 
 ```bash
-python3 tools/check-rust-guardrails.py artifact
+python3 tools/check-rust-guardrails.py harness
 # after an IDT3_CBOT=1 profiling build instead:
-python3 tools/check-rust-guardrails.py artifact --feature cbot
+python3 tools/check-rust-guardrails.py harness --feature cbot
 # after an IDT3_RUST_PC=0 / IDT3_RUST_BOTLIB=0 escape-hatch build:
-python3 tools/check-rust-guardrails.py artifact --without-feature rust-pc --without-feature rust-botlib
+python3 tools/check-rust-guardrails.py harness --without-feature rust-pc --without-feature rust-botlib
 ```
 
 ## Retiring C

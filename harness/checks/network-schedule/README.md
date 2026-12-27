@@ -79,7 +79,7 @@ requires each to trigger its specific failure tag(s):
 | `old` | Sets server `incomingSequence = seq - 1` before receiving client packets | `accepted_monotonic` |
 | `delta` | Forces `deltaMessage = outgoingSequence - 1` from `from` onward | `convergence` (snapshot freezes; lag grows to ~18 s) |
 | `reliable` | Sets `reliableAcknowledge = max(reliableAcknowledge, reliableSent)` after each tick from `from` onward | `reliable_ack` (`reliableAcknowledge > serverCommandSequence` and regressions) |
-| `predict` | Adds `+1820` (10°) to server-side loopback usercmd yaw from `until` onward | `misses_settle`, `ref_match` |
+| `predict` | Adds `+1820` (10°) to server-side loopback usercmd yaw and sets forwardmove 127 from `until` onward | `misses_settle`, `ref_match` |
 
 Note on `reliable`: because `Harness_NetTick` raises `reliableAcknowledge`
 after snapshot send, the next un-dropped client packet overwrites it in

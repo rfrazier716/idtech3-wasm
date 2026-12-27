@@ -1,18 +1,19 @@
 # Target host import allowlist for the pure wasm product
 # (Emscripten removal E4.1). One import per line as
 # module.name, where module is the wasm import module the
-# shell provides. This is the contract E4 slices converge to:
-# the shipped module may import exactly these names, no more.
-# It does not describe today's Emscripten build; that list is
-# rust/wasm-imports.txt (444 imports) and only shrinks.
+# shell provides. This is the product contract: the shipped
+# module may import no names outside this list. It need not
+# import every name yet; the non-gl names are declared
+# contract for JS-mediated legs. It does not describe the
+# harness build; that list is rust/wasm-imports.txt.
 #
-# Guardrails (check_target_imports, source mode) enforce the
-# shape: known groups only, no duplicates, and the gl group
-# must match the binder GL surface in binder/seams.toml and
-# the direct _gl imports in rust/wasm-imports.txt exactly, so
-# the renamed surface cannot drift from the calls the
-# renderer already makes. Adding a name here needs a reason
-# in the commit message, the way wasm-imports.txt does.
+# Guardrails enforce the shape in source mode (known groups
+# only, no duplicates, gl group matching the binder GL
+# surface, the harness direct _gl imports, and the raw
+# declarations in rust/host-web/src/gl_imports.rs exactly)
+# and the subset rule in product mode. Adding a name here
+# needs a reason in the commit message, the way
+# wasm-imports.txt does.
 #
 # Groups: log, clock, random are the shell groups E1 already
 # declares. gl is the renderer surface, field names kept as

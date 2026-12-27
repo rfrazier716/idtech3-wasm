@@ -3,8 +3,8 @@
 
 The demo is pluggable: --demo takes a demo name inside the loaded
 pack (default demo088-test1, bundled in the OpenArena harness pack)
-or a path to a .dm_68/.dm_71 file on disk, which is injected into
-the engine FS at baseoa/demos/. External demos need their map and
+or a path to a .dm_68/.dm_71 file on disk, which is injected
+through the harness overlay pack at demos/. External demos need their map and
 assets present: use --full or a pack that contains them. Demo files
 are never committed to the repo.
 
@@ -50,7 +50,7 @@ RENDER_CMDS = ["+set r_mode -1", "+set r_customwidth 800",
 
 
 def resolve_demo(demo: str):
-    """Return (demo_name, extra_files). Path -> inject into MEMFS."""
+    """Return (demo_name, extra_files). Path -> overlay pack."""
     p = Path(demo).expanduser()
     if p.suffix.startswith(".dm_") or p.exists():
         if not p.exists():

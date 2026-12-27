@@ -2,24 +2,29 @@
 """Guardrails for the Rust engine (docs/fix-plan.md 3.4, 3.6). Stdlib only.
 
   check-rust-guardrails.py source            needs cargo, no engine build
-  check-rust-guardrails.py artifact          needs tools/build.sh output, emsdk;
-                                             judges the product default
+  check-rust-guardrails.py product           needs tools/build.sh output;
+                                             judges dist/host_web.wasm
+                                             imports, cbot absence, size
+  check-rust-guardrails.py harness           needs tools/build-harness.sh
+                                             output and emsdk; judges the
+                                             harness/reference default
                                              (rust-pc + rust-botlib on,
                                              cbot off)
-  check-rust-guardrails.py artifact --feature cbot
-                                             the build also had that binder
-                                             feature on (IDT3_CBOT=1
-                                             profiling build)
-  check-rust-guardrails.py artifact --without-feature rust-pc
-                                             escape-hatch build
+  check-rust-guardrails.py harness --feature cbot
+                                             the harness build also had
+                                             that binder feature on
+                                             (IDT3_CBOT=1 profiling build)
+  check-rust-guardrails.py harness --without-feature rust-pc
+                                             escape-hatch harness build
                                              (IDT3_RUST_PC=0, likewise
                                              rust-botlib); feature seams
                                              not in the judged set must be
                                              absent from the library and
-                                             unlinked in the product
-  check-rust-guardrails.py artifact --write-imports
-                                             accept the current host imports
-  check-rust-guardrails.py needs-reference   exit 0 if `artifact` needs
+                                             unlinked in the harness build
+  check-rust-guardrails.py harness --write-imports
+                                             accept the current harness
+                                             host imports
+  check-rust-guardrails.py needs-reference   exit 0 if `harness` needs
                                              tools/build-reference-map.sh
 
 Policy: rust/guardrails.toml, rust/DEPENDENCIES.md, rust/wasm-imports.txt,
@@ -45,12 +50,14 @@ from datetime import date
 from pathlib import Path
 
 WASM_TARGET = "wasm32-unknown-unknown"
-# Binder features tools/build.sh enables in the product default
-# (M5 flip, 2026-12-25): Rust PC parser and Rust botlib, C kept
-# behind IDT3_RUST_PC=0 / IDT3_RUST_BOTLIB=0 escape hatches.
-# `artifact` judges this configuration unless --feature /
-# --without-feature say otherwise, so the default build must link
-# these seams and must not link cbot's.
+# Binder features tools/build-harness.sh enables in the
+# harness/reference default (M5 flip, 2026-12-25): Rust PC parser
+# and Rust botlib, C kept behind IDT3_RUST_PC=0 /
+# IDT3_RUST_BOTLIB=0 escape hatches. `harness` judges this
+# configuration unless --feature / --without-feature say
+# otherwise, so the default harness build must link these seams
+# and must not link cbot's. The shipped raw product has no binder
+# features; `product` judges its imports and cbot absence.
 PRODUCT_FEATURES = ("rust-pc", "rust-botlib")
 TEST_DIRS = {"tests", "benches", "examples"}
 TEST_KINDS = {"test", "bench", "example"}
@@ -538,7 +545,7 @@ def binder_features(repo: Repo) -> set[str]:
 
 
 def check_manifests(repo: Repo):
-    """Form of seams.toml and retired.toml; `artifact` checks they are true."""
+    """Form of seams.toml and retired.toml; `harness` checks they are true."""
     errors, seen = [], set()
     seams = repo.toml_list("binder/seams.toml", "seam")
     features = binder_features(repo)
@@ -553,13 +560,13 @@ def check_manifests(repo: Repo):
             # A feature seam exists only in builds with that binder
             # feature on (cbot: IDT3_CBOT=1 profiling builds). Naming
             # a feature the binder does not have would make the seam
-            # unconditionally absent and the artifact check vacuous.
+            # unconditionally absent and the harness check vacuous.
             errors.append(f"seam {name}: feature {s['feature']!r} is not "
                           "a binder Cargo feature")
         if "unlinked_until" in s:
             # Declared seam whose C caller is dead, so the linker GCs
             # it out of the product. Allowed only with an expiry: by
-            # then it must be retired or re-linked (artifact check).
+            # then it must be retired or re-linked (harness check).
             try:
                 date.fromisoformat(s["unlinked_until"])
             except (TypeError, ValueError):
@@ -610,13 +617,14 @@ TARGET_IMPORT_GROUPS = {"log", "clock", "random", "gl", "audio",
 
 
 def check_target_imports(repo: Repo):
-    """Form of rust/host-imports-target.txt, the E4.1 allowlist
-    scaffold: grouped module.name lines, known groups only, no
-    duplicates, and the gl group matching the binder GL surface
-    and today's direct _gl imports exactly. The current product
-    imports are not judged here; wasm-imports.txt does that.
-    This check keeps the target from drifting away from the
-    calls the renderer already makes while E4 converges to it.
+    """Form of rust/host-imports-target.txt, the product import
+    contract: grouped module.name lines, known groups only, no
+    duplicates, and the gl group matching the binder GL surface,
+    the harness build's direct _gl imports, and the raw product
+    declarations in rust/host-web/src/gl_imports.rs exactly.
+    Product mode judges the shipped module's imports as a subset
+    of this list; the non-gl names are declared contract the
+    module may not import yet.
     """
     path = repo.root / "rust/host-imports-target.txt"
     if not path.exists():
@@ -664,8 +672,53 @@ def check_target_imports(repo: Repo):
             errors.append(f"host-imports-target: gl.{name} is in "
                           "the target allowlist but not imported "
                           "today; the rename must not invent calls")
+    gl_declared = set()
+    gl_path = repo.root / "rust/host-web/src/gl_imports.rs"
+    if gl_path.is_file():
+        gl_declared = set(re.findall(r"\bfn\s+(gl[A-Z]\w*)\s*\(",
+                                     gl_path.read_text()))
+    elif gl_target:
+        errors.append("rust/host-web/src/gl_imports.rs is missing")
+    for name in sorted(gl_declared - gl_target):
+        errors.append(f"host-imports-target: gl.{name} is declared "
+                      "in gl_imports.rs but not in the target "
+                      "allowlist")
+    for name in sorted(gl_target - gl_declared):
+        errors.append(f"host-imports-target: gl.{name} is in the "
+                      "target allowlist but not declared in "
+                      "gl_imports.rs")
     note = f"{len(seen)} target imports, {len(gl_target)} gl"
     return errors, note
+
+
+def check_cbot_default_off(repo: Repo):
+    """Cbot is a profiling instrument, never a default feature.
+
+    Dependency direction allows runtime -> cbot regardless of
+    features, so the feature graph itself needs this leg: no
+    default feature in host-web, runtime, or binder may enable
+    cbot directly or transitively.
+    """
+    errors = []
+    for rel in ("rust/host-web/Cargo.toml", "rust/runtime/Cargo.toml",
+                "binder/Cargo.toml"):
+        path = repo.root / rel
+        if not path.is_file():
+            continue
+        with open(path, "rb") as f:
+            features = tomllib.load(f).get("features", {})
+        seen, stack = set(), list(features.get("default", []))
+        while stack:
+            entry = stack.pop()
+            if entry == "cbot" or entry == "dep:cbot" or entry.endswith("/cbot"):
+                errors.append(f"{rel}: default features enable cbot "
+                              f"through {entry!r}; cbot is profiling-only")
+                break
+            name = entry.removeprefix("dep:")
+            if name in features and name not in seen:
+                seen.add(name)
+                stack.extend(features[name])
+    return errors, "cbot off by default"
 
 
 # ----------------------------------------------------------- artifact checks
@@ -821,12 +874,14 @@ def check_retired(repo: Repo, map_path: Path, reference_path: Path,
     return errors, note
 
 
-def check_size(repo: Repo, wasm: Path):
+def check_size(repo: Repo, wasm: Path, mode: str = "harness"):
     """Report shipped-file sizes. Ryan nuked the size ceiling
     2026-12-24: size is trend signal, never a failing guardrail."""
+    policy = repo.policy["size"]
+    names = policy.get(mode) or policy.get("report") or []
     notes = []
-    for name in repo.policy["size"]["report"]:
-        size = wasm.with_suffix(Path(name).suffix).stat().st_size
+    for name in names:
+        size = (wasm.parent / name).stat().st_size
         notes.append(f"{name} {size:,} bytes")
     return [], "; ".join(notes)
 
@@ -912,10 +967,10 @@ def host_imports(wasm: Path) -> set[str]:
 
 
 IMPORTS_HEADER = """\
-# Host functions the product imports, one per line. Must match the build
+# Host functions the harness build imports, one per line. Must match it
 # exactly. The goal is to shorten this list; a new entry needs a reason in
 # the commit message.
-# Regenerate: python3 tools/check-rust-guardrails.py artifact --write-imports
+# Regenerate: python3 tools/check-rust-guardrails.py harness --write-imports
 """
 
 
@@ -928,6 +983,48 @@ def check_imports(repo: Repo, wasm: Path):
     errors += [f"{s} is in rust/wasm-imports.txt but not imported"
                for s in sorted(allowed - actual)]
     return errors, f"{len(actual)} imports"
+
+def check_product_imports(repo: Repo, wasm: Path):
+    """Shipped raw module imports: subset of the target contract.
+
+    Subset, not equality: the non-gl target names are declared
+    contract the module legitimately does not import yet. Any
+    import outside the list, and any non-function import, fails.
+    """
+    text = (repo.root / "rust/host-imports-target.txt").read_text()
+    allowed = {s for s in (line.split("#")[0].strip()
+                           for line in text.splitlines()) if s}
+    errors, actual = [], set()
+    for kind, module, field in wasm_imports(wasm):
+        name = f"{module}.{field}"
+        if kind != "func":
+            errors.append(f"{kind} {name} is imported; the product "
+                          "imports functions only")
+        elif name not in allowed:
+            errors.append(f"{name} is imported but not in "
+                          "rust/host-imports-target.txt")
+        else:
+            actual.add(name)
+    return errors, f"{len(actual)} imports, subset of {len(allowed)} target"
+
+
+CBOT_MARKERS = (b"cl_cbot", b"cl_cbot_seed", b"cl_cbot_debug",
+                b"harness_cbot_fault", b"CBOT active")
+
+
+def check_product_cbot_absent(repo: Repo, wasm: Path):
+    """Distribution product carries no cbot instrument markers.
+
+    Exact markers only: a loose cbot substring search
+    false-positives on BOTLIB_AI_* names. The IDT3_CBOT=1
+    positive control is evidence run by hand, never a
+    distribution build.
+    """
+    data = wasm.read_bytes()
+    errors = [f"cbot marker {marker.decode()!r} is in {wasm.name}; "
+              "distribution builds must not carry cbot"
+              for marker in CBOT_MARKERS if marker in data]
+    return errors, "no cbot markers"
 
 
 # ---------------------------------------------------------------------- main
@@ -950,21 +1047,26 @@ def run(checks) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=("source", "artifact", "needs-reference"))
+    ap.add_argument("mode", choices=("source", "product", "harness",
+                                     "needs-reference"))
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
-    ap.add_argument("--wasm", type=Path, help="default: dist/ioquake3.wasm; "
-                    "the .js file is expected next to it")
-    ap.add_argument("--map", type=Path, help="default: build/ioquake3.map")
-    ap.add_argument("--reference-map", type=Path, help="default: build/reference.map")
+    ap.add_argument("--wasm", type=Path,
+                    help="default: dist/host_web.wasm for product, "
+                         "dist-harness/ioquake3.wasm for harness; "
+                         "the .js file is expected next to it")
+    ap.add_argument("--map", type=Path, help="harness: default build/ioquake3.map")
+    ap.add_argument("--reference-map", type=Path,
+                    help="harness: default build/reference.map")
     ap.add_argument("--binder-lib", type=Path,
-                    help="default: build/rust/libidt3_binder.a")
+                    help="harness: default build/rust/libidt3_binder.a")
     ap.add_argument("--nm", default="emnm")
-    ap.add_argument("--write-imports", action="store_true")
+    ap.add_argument("--write-imports", action="store_true",
+                    help="harness only: accept current harness imports")
     ap.add_argument("--feature", action="append", default=[],
-                    help="artifact: extra binder feature the build had "
-                         "on beyond the product default (repeatable)")
+                    help="harness: extra binder feature the build had "
+                         "on beyond the harness default (repeatable)")
     ap.add_argument("--without-feature", action="append", default=[],
-                    help="artifact: product-default binder feature the "
+                    help="harness: harness-default binder feature the "
                          "build had off, e.g. an IDT3_RUST_PC=0 escape "
                          "hatch (repeatable); its seams must be absent")
     args = ap.parse_args(argv)
@@ -985,15 +1087,27 @@ def main(argv=None) -> int:
             ("checks have teeth", check_checks_have_teeth, repo),
             ("binder manifests", check_manifests, repo),
             ("target host imports", check_target_imports, repo),
+            ("cbot default off", check_cbot_default_off, repo),
         ])
-    wasm = args.wasm or root / "dist/ioquake3.wasm"
+    if args.mode == "product":
+        if (args.feature or args.without_feature or args.write_imports
+                or args.map or args.reference_map or args.binder_lib):
+            ap.error("product mode takes no binder feature, map, or "
+                     "--write-imports options; those judge the harness build")
+        wasm = args.wasm or root / "dist/host_web.wasm"
+        return run([
+            ("size report", check_size, repo, wasm, "product"),
+            ("product imports", check_product_imports, repo, wasm),
+            ("product cbot absent", check_product_cbot_absent, repo, wasm),
+        ])
+    wasm = args.wasm or root / "dist-harness/ioquake3.wasm"
     if args.write_imports:
         (root / "rust/wasm-imports.txt").write_text(
             IMPORTS_HEADER + "".join(s + "\n" for s in sorted(host_imports(wasm))))
     # A typo here would silently judge the wrong configuration.
     bad = sorted(set(args.without_feature) - set(PRODUCT_FEATURES))
     if bad:
-        ap.error(f"--without-feature {bad[0]}: not a product-default "
+        ap.error(f"--without-feature {bad[0]}: not a harness-default "
                  f"feature {PRODUCT_FEATURES}")
     both = sorted(set(args.feature) & set(args.without_feature))
     if both:
@@ -1008,10 +1122,9 @@ def main(argv=None) -> int:
          args.map or root / "build/ioquake3.map",
          args.reference_map or root / "build/reference.map",
          features),
-        ("size report", check_size, repo, wasm),
+        ("size report", check_size, repo, wasm, "harness"),
         ("host imports", check_imports, repo, wasm),
     ])
-
 
 if __name__ == "__main__":
     sys.exit(main())

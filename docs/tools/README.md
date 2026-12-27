@@ -31,7 +31,7 @@ python3 tools/make-harness-pack.py  # minimal pack -> dist/baseoa/harness.pk3
 | [build-profile.sh](#comparison-and-profile-builds) | PGO-counter build | `./tools/build-profile.sh` | source -> `dist-profile/` | Before `profile.py` |
 | [build-reference-map.sh](#comparison-and-profile-builds) | Linker map of frozen all-C reference | `./tools/build-reference-map.sh` | `loop/reference.json` -> `build/reference.map` | Guardrails artifact mode |
 | [sanity.py](#gates-and-guards) | Cheap deterministic rules | `./tools/sanity.py [--quick]` | working tree -> pass/fail list | Before every commit |
-| [check-rust-guardrails.py](#gates-and-guards) | Rust architecture/size/seam rules | `python3 tools/check-rust-guardrails.py source\|artifact` | source or `dist/` -> pass/fail | Rust changes, CI |
+| [check-rust-guardrails.py](#gates-and-guards) | Rust architecture/size/seam rules | `python3 tools/check-rust-guardrails.py source\|product\|harness` | source or `dist/` -> pass/fail | Rust changes, CI |
 | [check-review-triggers.py](#gates-and-guards) | 1:1-port symptom scan | `python3 tools/check-review-triggers.py [--range REV]` | `rust/`, `binder/` -> findings | Reviewing a Rust slice |
 | [check-no-assets.sh](#gates-and-guards) | No game data in repo | `./tools/check-no-assets.sh [--staged]` | git file list -> pass/fail | Pre-commit, CI |
 | [gen-rewrite-stats.py](#gates-and-guards) | Seam instrumentation tables | `python3 tools/gen-rewrite-stats.py [--check]` | `binder/seams.toml` -> generated tables | After adding a seam |
@@ -169,20 +169,21 @@ ledger, host imports, size accounting). Policy lives in
 
 ```bash
 python3 tools/check-rust-guardrails.py source          # needs cargo, no build
-python3 tools/check-rust-guardrails.py artifact        # needs build.sh output + emsdk
-python3 tools/check-rust-guardrails.py artifact --feature cbot  # IDT3_CBOT=1 build
-python3 tools/check-rust-guardrails.py artifact --without-feature rust-pc  # IDT3_RUST_PC=0 escape hatch (likewise rust-botlib)
-python3 tools/check-rust-guardrails.py artifact --write-imports  # accept new host imports
-python3 tools/check-rust-guardrails.py needs-reference # exit 0 if artifact needs the reference map
+python3 tools/check-rust-guardrails.py product         # needs build.sh output
+python3 tools/check-rust-guardrails.py harness         # needs build-harness.sh output + emsdk
+python3 tools/check-rust-guardrails.py harness --feature cbot  # IDT3_CBOT=1 harness build
+python3 tools/check-rust-guardrails.py harness --without-feature rust-pc  # IDT3_RUST_PC=0 escape hatch (likewise rust-botlib)
+python3 tools/check-rust-guardrails.py harness --write-imports  # accept new harness host imports
+python3 tools/check-rust-guardrails.py needs-reference # exit 0 if harness needs the reference map
 ```
 
 Seams declared with a `feature` in `binder/seams.toml` (`cbot` for
 profiling builds; `rust-pc` and `rust-botlib`, product defaults
 since the M5 flip) exist only in builds with that feature on.
-Artifact mode judges the product default unless `--feature` /
+Harness mode judges the harness default unless `--feature` /
 `--without-feature` say otherwise: seams in the judged set must be
 present and linked like any other seam, seams outside it absent
-from the binder library and unlinked in the product, which is what
+from the binder library and unlinked in the harness build, which is what
 proves a distribution build carries no cbot, the default build
 really links the Rust PC parser and botlib, and an escape-hatch
 build carries neither.

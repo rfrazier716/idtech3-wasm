@@ -6,8 +6,8 @@ Violations are seeded into a small repository in a temporary directory, so
 that the tests do not depend on how far the rewrite is; only the policy in
 rust/guardrails.toml is the real one. Needs cargo and the pinned toolchain.
 Artifact checks run on synthetic Wasm, linker maps and nm output. RealTree
-checks this repository. RealArtifacts seeds violations against the real build
-and is skipped without one.
+checks this repository. RealProduct and RealArtifacts seed violations against
+the real product and harness builds and are skipped without them.
 """
 import contextlib
 import importlib.util
@@ -47,6 +47,7 @@ FILES = {
     "rust/Cargo.lock": LOCK.format("idt3-qvm"),
     "rust/DEPENDENCIES.md": "| Crate | Version |\n|---|---|\n",
     "rust/host-imports-target.txt": "# target\nlog.write\nclock.now_ms\n",
+    "rust/host-web/src/gl_imports.rs": "",
     "rust/abi/Cargo.toml": PACKAGE.format("idt3-abi"),
     "rust/abi/src/lib.rs": SYSTEM,
     "rust/qvm/Cargo.toml": PACKAGE.format("idt3-qvm")
@@ -128,7 +129,7 @@ class RealTree(unittest.TestCase):
                       g.check_no_globals, g.check_ffi_in_place, g.check_dependencies_approved,
                       g.check_no_banned_crates,
                       g.check_checks_have_teeth, g.check_manifests,
-                      g.check_target_imports):
+                      g.check_target_imports, g.check_cbot_default_off):
             with self.subTest(check.__name__):
                 self.assertEqual(check(repo)[0], [])
 
@@ -553,7 +554,20 @@ class TargetImports(Fixture):
         self.append("binder/seams.toml", GL_SEAM)
         self.append("rust/host-imports-target.txt", "gl.glClear\n")
         self.write("rust/wasm-imports.txt", "# current\n_glClear\n")
+        self.write("rust/host-web/src/gl_imports.rs",
+                   "#[link(wasm_import_module = \"gl\")]\n"
+                   "unsafe extern \"C\" { fn glClear(mask: u32); }\n")
         self.ok(self.CHECK)
+
+    def test_gl_imports_drift(self):
+        self.append("binder/seams.toml", GL_SEAM)
+        self.append("rust/host-imports-target.txt", "gl.glClear\n")
+        self.write("rust/wasm-imports.txt", "# current\n_glClear\n")
+        self.write("rust/host-web/src/gl_imports.rs",
+                   "unsafe extern \"C\" { fn glFinish(); }\n")
+        self.rejected("gl.glFinish is declared in gl_imports.rs", self.CHECK)
+        self.rejected("gl.glClear is in the target allowlist but "
+                      "not declared in gl_imports.rs", self.CHECK)
 
     def test_bad_shape(self):
         for extra, pattern in (
@@ -844,6 +858,63 @@ class Imports(Artifact):
         self.assertIn("is not a Wasm module", self.check())
 
 
+class ProductImports(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.wasm = self.root / "host_web.wasm"
+        self.append("rust/host-imports-target.txt", "gl.glClear\n")
+
+    def check(self):
+        return self.errors(g.check_product_imports, self.wasm)
+
+    def test_subset_passes(self):
+        self.wasm.write_bytes(module(("gl", "glClear", FUNC)))
+        self.assertEqual(self.check(), "")
+
+    def test_outside_target_rejected(self):
+        for imports, pattern in (
+                ((("env", "__syscall_openat", FUNC),), "env.__syscall_openat is imported"),
+                ((("a", "x", FUNC),), "a.x is imported"),
+                ((("gl", "glNope", FUNC),), "gl.glNope is imported"),
+                ((("env", "m", b"\2\1\1\2"),), "memory env.m is imported")):
+            with self.subTest(pattern):
+                self.wasm.write_bytes(module(*imports))
+                self.assertIn(pattern, self.check())
+
+    def test_missing_product_fails(self):
+        with self.assertRaises(FileNotFoundError):
+            self.check()
+
+
+class ProductCbotAbsent(Fixture):
+    def test_marker_rejected(self):
+        wasm = self.root / "host_web.wasm"
+        wasm.write_bytes(module(("gl", "glClear", FUNC)) + b"cl_cbot")
+        self.rejected("cbot marker 'cl_cbot'", g.check_product_cbot_absent, wasm)
+        wasm.write_bytes(module(("gl", "glClear", FUNC)))
+        self.ok(g.check_product_cbot_absent, wasm)
+
+
+class CbotDefaultOff(Fixture):
+    CHECK = staticmethod(g.check_cbot_default_off)
+
+    def test_good(self):
+        self.ok(self.CHECK)
+
+    def test_default_cbot_rejected(self):
+        self.write("rust/host-web/Cargo.toml",
+                   PACKAGE.format("idt3-host-web")
+                   + '[features]\ndefault = ["cbot"]\ncbot = ["runtime/cbot"]\n')
+        self.rejected("default features enable cbot", self.CHECK)
+
+    def test_transitive_cbot_rejected(self):
+        self.write("rust/runtime/Cargo.toml",
+                   PACKAGE.format("idt3-runtime")
+                   + '[features]\ndefault = ["instrument"]\n'
+                   + 'instrument = ["dep:cbot"]\ncbot = ["dep:cbot"]\n')
+        self.rejected("default features enable cbot", self.CHECK)
+
+
 class Size(Artifact):
     def test_size_is_reported_never_gated(self):
         for file in (self.wasm, self.js):
@@ -852,6 +923,16 @@ class Size(Artifact):
             self.assertEqual(errors, [])
             self.assertIn(f"{file.name} 10,000,000 bytes", note)
             file.write_bytes(b"")
+
+    def test_product_size_pair(self):
+        wasm = self.root / "host_web.wasm"
+        js = self.root / "host.js"
+        wasm.write_bytes(bytes(123))
+        js.write_bytes(bytes(45))
+        errors, note = g.check_size(g.Repo(self.root), wasm, "product")
+        self.assertEqual(errors, [])
+        self.assertIn("host_web.wasm 123 bytes", note)
+        self.assertIn("host.js 45 bytes", note)
 
 
 class CommandLine(Fixture):
@@ -867,9 +948,12 @@ class CommandLine(Fixture):
         self.assertIn("FAIL no globals", out)
 
     def test_missing_build_fails_every_artifact_check(self):
-        code, out = self.main("artifact", "--nm", "false")
+        code, out = self.main("harness", "--nm", "false")
         self.assertEqual(code, 1)
         self.assertEqual(out.count("FAIL "), 4)
+        code, out = self.main("product")
+        self.assertEqual(code, 1)
+        self.assertEqual(out.count("FAIL "), 3)
 
     def test_needs_reference(self):
         self.assertEqual(self.main("needs-reference")[0], 1)
@@ -877,13 +961,46 @@ class CommandLine(Fixture):
         self.assertEqual(self.main("needs-reference")[0], 0)
 
 
-BUILD = {"wasm": ROOT / "dist/ioquake3.wasm", "map": ROOT / "build/ioquake3.map",
+PRODUCT = ROOT / "dist/host_web.wasm"
+
+
+@unittest.skipUnless(PRODUCT.exists(),
+                     "needs tools/build.sh output at dist/host_web.wasm")
+class RealProduct(Fixture):
+    """Seeded violations against the real shipped raw module."""
+
+    def setUp(self):
+        super().setUp()
+        self.copy("rust/host-imports-target.txt")
+
+    def test_real_product(self):
+        self.ok(g.check_product_imports, PRODUCT)
+        self.ok(g.check_product_cbot_absent, PRODUCT)
+        errors, note = g.check_size(g.Repo(self.root), PRODUCT, "product")
+        self.assertEqual(errors, [])
+        self.assertIn("host_web.wasm", note)
+        self.assertIn("host.js", note)
+
+    def test_unlisted_real_import(self):
+        name = min(f"{m}.{f}" for k, m, f in g.wasm_imports(PRODUCT)
+                   if k == "func")
+        self.replace("rust/host-imports-target.txt", f"\n{name}\n", "\n")
+        self.rejected(f"^{name} is imported", g.check_product_imports, PRODUCT)
+
+    def test_cbot_marker_injected(self):
+        wasm = self.root / "host_web.wasm"
+        wasm.write_bytes(PRODUCT.read_bytes() + b"CBOT active")
+        self.rejected("cbot marker 'CBOT active'",
+                      g.check_product_cbot_absent, wasm)
+
+
+BUILD = {"wasm": ROOT / "dist-harness/ioquake3.wasm", "map": ROOT / "build/ioquake3.map",
          "lib": ROOT / "build/rust/libidt3_binder.a"}
 REFERENCE = ROOT / "build/reference.map"
 
 
 @unittest.skipUnless(shutil.which("emnm") and all(p.exists() for p in BUILD.values()),
-                     "needs emsdk on PATH and the output of tools/build.sh")
+                     "needs emsdk on PATH and tools/build-harness.sh output")
 class RealArtifacts(Fixture):
     """The same violations, against the real library, map and product."""
 
@@ -899,7 +1016,7 @@ class RealArtifacts(Fixture):
                 features=g.PRODUCT_FEATURES)
         self.ok(g.check_retired, BUILD["map"], REFERENCE,
                 features=g.PRODUCT_FEATURES)
-        self.ok(g.check_size, BUILD["wasm"])
+        self.ok(g.check_size, BUILD["wasm"], "harness")
         self.ok(g.check_imports, BUILD["wasm"])
 
     def test_product_features_required(self):
@@ -927,7 +1044,7 @@ class RealArtifacts(Fixture):
                       BUILD["map"], REFERENCE, features=g.PRODUCT_FEATURES)
 
     def test_size_report_never_gates_real_build(self):
-        errors, note = g.check_size(g.Repo(self.root), BUILD["wasm"])
+        errors, note = g.check_size(g.Repo(self.root), BUILD["wasm"], "harness")
         self.assertEqual(errors, [])
         self.assertIn("ioquake3.wasm", note)
 
