@@ -103,7 +103,7 @@ impl UiHost for Host {
         ([0.0; 3], [0.0; 3])
     }
     fn clear_scene(&mut self) {}
-    fn render_scene(&mut self, _o: ui_api::Vec3, _a: [ui_api::Vec3; 3], _f: [f32; 2]) {}
+    fn render_scene(&mut self, _view: &ui_api::SceneView) {}
     fn set_color(&mut self, _c: Option<[f32; 4]>) {}
     fn draw_stretch_pic(
         &mut self,

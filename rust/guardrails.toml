@@ -161,6 +161,58 @@ deps = ["runtime", "engine"]
 tier = 2
 std = true
 
+
+# Tier 1 SDK game crates (slice 3): safe Rust, no_std,
+# forbid unsafe, zero globals. Movement and pushcube-shared
+# are shared; each module crate names only its own API plus
+# the shared crates. The template is the copy-me game shape.
+[crate.movement]
+path = "rust/movement"
+deps = ["math", "sdk-types"]
+tier = 1
+module = "shared"
+
+[crate.pushcube-shared]
+path = "rust/pushcube-shared"
+deps = []
+tier = 1
+module = "shared"
+
+[crate.pushcube-game]
+path = "rust/pushcube-game"
+deps = ["game-api", "movement", "pushcube-shared"]
+tier = 1
+module = "game"
+
+[crate.pushcube-cgame]
+path = "rust/pushcube-cgame"
+deps = ["cgame-api", "pushcube-shared"]
+tier = 1
+module = "cgame"
+
+[crate.pushcube-ui]
+path = "rust/pushcube-ui"
+deps = ["ui-api"]
+tier = 1
+module = "ui"
+
+[crate.template-game]
+path = "rust/template-game"
+deps = ["game-api"]
+tier = 1
+module = "game"
+
+# Tier 3 app crate: wiring only. It names the engine and
+# the game crates, registers a ModuleSpec, and carries the
+# recording-host parity tests, which is why the module APIs
+# and netcode appear as dev dependencies. std for the
+# headless binary; the library is the wiring.
+[crate.pushcube-app]
+path = "rust/apps/pushcube"
+deps = ["engine", "pushcube-game", "pushcube-cgame", "pushcube-ui", "template-game", "game-api", "cgame-api", "ui-api", "sdk-types", "abi", "netcode", "movement", "pushcube-shared"]
+tier = 3
+std = true
+
 # Harness/reference only since the raw entry flip: links retained
 # C to Rust subsystems for comparison. Not in the product artifact.
 [crate.binder]

@@ -52,6 +52,16 @@ engine falls back to OpenArena's.
   syscall tables). Packages all four Rust/C combinations
   (`rust-rust`, `c-rust`, `rust-c`, `c-c`) for comparison, and builds
   the `guest/pushcube-ui` scaffold to `ui.qvm` without packaging it.
+- `build-sdk-assets.py`: packages the asset-only pk3 for the
+  single-binary SDK app (`rust/apps/pushcube`), whose game, cgame,
+  and UI modules are safe Rust crates linked into the binary
+  (`rust/pushcube-game`, `rust/pushcube-cgame`, `rust/pushcube-ui`,
+  shared movement in `rust/movement`). The pack carries the map BSP
+  and no `vm/*.qvm` module code; composition fetches it through the
+  asset overlay the app names. Composition does not drive registered
+  native modules through the frame loop yet, so SDK parity is proven
+  by direct module drive against recording hosts in the app crate's
+  tests, not by an in-engine run.
 - `verify-rust.py`: headless in-engine proof: scripted `+forward`
   under fixedtime, demo recorded and played back through the
   harness ledger; C baseline vs Rust variants final player/cube

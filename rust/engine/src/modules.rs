@@ -37,6 +37,24 @@ pub fn qvm_module_spec() -> SdkModuleSpec {
     )
 }
 
+/// The legacy QVM game constructor, for mixed-slot specs:
+/// native cgame and UI beside a QVM game, or the reverse.
+/// Each constructor is a non-capturing function pointer,
+/// same registration shape as a native module.
+pub fn qvm_game_module() -> Box<dyn GameModule> {
+    runtime::sdk_adapter::qvm_game_module()
+}
+
+/// The legacy QVM cgame constructor, for mixed-slot specs.
+pub fn qvm_cgame_module() -> Box<dyn CgameModule> {
+    runtime::sdk_adapter::qvm_cgame_module()
+}
+
+/// The legacy QVM UI constructor, for mixed-slot specs.
+pub fn qvm_ui_module() -> Box<dyn UiModule> {
+    runtime::sdk_adapter::qvm_ui_module()
+}
+
 /// Construct a fresh module set from a spec. Nothing
 /// carries over between sets except engine state.
 pub fn construct_modules(spec: &SdkModuleSpec) -> ModuleSet {

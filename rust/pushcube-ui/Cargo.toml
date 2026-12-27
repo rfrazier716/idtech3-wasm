@@ -1,0 +1,13 @@
+[package]
+name = "idt3-pushcube-ui"
+version = "0.0.0"
+description = "Push-cube UI module as a safe Rust SDK crate"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pushcube_ui"
+
+[dependencies]
+ui-api = { package = "idt3-ui-api", path = "../ui-api" }

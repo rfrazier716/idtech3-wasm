@@ -1,0 +1,13 @@
+[package]
+name = "idt3-template-game"
+version = "0.0.0"
+description = "Template SDK game module: copy this crate to start a game"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "template_game"
+
+[dependencies]
+game-api = { package = "idt3-game-api", path = "../game-api" }

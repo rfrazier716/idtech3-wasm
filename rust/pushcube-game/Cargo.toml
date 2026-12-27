@@ -1,0 +1,15 @@
+[package]
+name = "idt3-pushcube-game"
+version = "0.0.0"
+description = "Push-cube game module as a safe Rust SDK crate"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pushcube_game"
+
+[dependencies]
+game-api = { package = "idt3-game-api", path = "../game-api" }
+movement = { package = "idt3-movement", path = "../movement" }
+pushcube-shared = { package = "idt3-pushcube-shared", path = "../pushcube-shared" }

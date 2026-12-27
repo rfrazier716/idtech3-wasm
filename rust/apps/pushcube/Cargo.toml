@@ -1,0 +1,36 @@
+[package]
+name = "idt3-pushcube-app"
+version = "0.0.0"
+description = "Push-cube SDK app: thin wiring registering the native modules with engine composition"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pushcube_app"
+
+[features]
+default = ["legacy-qvm"]
+# Mixed-slot QVM constructors: legacy modules beside the
+# native ones, for differential testing. Dropping the
+# feature drops the adapter constructors from this app;
+# dropping the interpreter from the engine binary waits
+# on composition driving typed modules (issue #102).
+legacy-qvm = []
+
+[dependencies]
+engine = { package = "idt3-engine", path = "../../engine" }
+pushcube-cgame = { package = "idt3-pushcube-cgame", path = "../../pushcube-cgame" }
+pushcube-game = { package = "idt3-pushcube-game", path = "../../pushcube-game" }
+pushcube-ui = { package = "idt3-pushcube-ui", path = "../../pushcube-ui" }
+template-game = { package = "idt3-template-game", path = "../../template-game" }
+
+[dev-dependencies]
+abi = { package = "idt3-abi", path = "../../abi" }
+cgame-api = { package = "idt3-cgame-api", path = "../../cgame-api" }
+game-api = { package = "idt3-game-api", path = "../../game-api" }
+movement = { package = "idt3-movement", path = "../../movement" }
+netcode = { package = "idt3-netcode", path = "../../netcode" }
+pushcube-shared = { package = "idt3-pushcube-shared", path = "../../pushcube-shared" }
+sdk-types = { package = "idt3-sdk-types", path = "../../sdk-types" }
+ui-api = { package = "idt3-ui-api", path = "../../ui-api" }

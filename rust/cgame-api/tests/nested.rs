@@ -7,8 +7,8 @@
 
 use cgame_api::{
     CgameAnswer, CgameCall, CgameHost, CgameModule, CgameStep, CvarValue, FontHandle, HostStep,
-    ModelHandle, ModuleFault, RefEntity, ShaderHandle, SkinHandle, SnapshotView, SoundHandle,
-    StereoFrame, Trace, UserCmd, Vec3, drive_cgame_step,
+    ModelHandle, ModuleFault, RefEntity, SceneView, ShaderHandle, SkinHandle, SnapshotView,
+    SoundHandle, StereoFrame, Trace, UserCmd, Vec3, drive_cgame_step,
 };
 
 /// Host fake with the two re-entries the QVM cgame already
@@ -142,7 +142,7 @@ impl CgameHost for Host {
     fn add_ref_entity(&mut self, _e: &RefEntity) {}
     fn add_poly(&mut self, _s: ShaderHandle, _v: &[(Vec3, [f32; 2], [u8; 4])]) {}
     fn add_light(&mut self, _o: Vec3, _i: f32, _c: [f32; 3]) {}
-    fn render_scene(&mut self, _o: Vec3, _a: [Vec3; 3], _fov: [f32; 2]) {}
+    fn render_scene(&mut self, _view: &SceneView) {}
     fn set_color(&mut self, _c: Option<[f32; 4]>) {}
     fn draw_stretch_pic(
         &mut self,

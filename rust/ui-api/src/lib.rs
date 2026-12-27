@@ -33,8 +33,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub use sdk_types::{
-    CvarValue, FontHandle, HostStep, ModelHandle, ModuleFault, RefEntity, ShaderHandle, SkinHandle,
-    SoundHandle, Vec3,
+    CvarValue, FontHandle, HostStep, ModelHandle, ModuleFault, RefEntity, SceneView, ShaderHandle,
+    SkinHandle, SoundHandle, Vec3,
 };
 
 /// One entry into the UI module: the `uiExport_t` calls a
@@ -153,7 +153,7 @@ pub trait UiHost: LegacyUi {
     fn register_font(&mut self, name: &str, point_size: i32) -> FontHandle;
     fn model_bounds(&mut self, model: ModelHandle) -> (Vec3, Vec3);
     fn clear_scene(&mut self);
-    fn render_scene(&mut self, view_origin: Vec3, view_axis: [Vec3; 3], fov: [f32; 2]);
+    fn render_scene(&mut self, view: &SceneView);
     fn set_color(&mut self, color: Option<[f32; 4]>);
     #[allow(clippy::too_many_arguments)]
     fn draw_stretch_pic(

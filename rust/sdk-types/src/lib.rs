@@ -356,6 +356,308 @@ pub enum Cinematic {
     },
 }
 
+/// One scene submission's view: where the camera stands,
+/// which way it faces, and the frame facts the stock
+/// `refdef_t` carried beside them. The rectangle is
+/// renderer state the host owns from the canvas; time and
+/// areamask are module state, so they travel with the call
+/// instead of being dropped at the typed boundary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneView {
+    pub origin: Vec3,
+    pub axis: [Vec3; 3],
+    pub fov: [f32; 2],
+    pub time_ms: i32,
+    pub areamask: [u8; 32],
+}
+
+impl Default for SceneView {
+    fn default() -> Self {
+        Self {
+            origin: [0.0; 3],
+            axis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            fov: [90.0, 90.0],
+            time_ms: 0,
+            areamask: [0; 32],
+        }
+    }
+}
+
+/// Typed field access over the word-array entity state.
+///
+/// The state itself stays words: that is the snapshot wire
+/// shape, and the QVM adapter writes the same words into
+/// guest memory. What a native module must not do is
+/// sprinkle word indices through game code, so the field
+/// layout lives here once, in word order as `entityState_t`
+/// lays it out. The netcode field table carries the same
+/// indices in wire order; the two are cross-checked by the
+/// tests in this crate against the stock offsets.
+pub mod entity_state {
+    use super::{EntityState, Vec3};
+    use abi::Word;
+
+    fn i32_at(state: &EntityState, word: usize) -> i32 {
+        state[word].as_i32()
+    }
+    fn set_i32(state: &mut EntityState, word: usize, value: i32) {
+        state[word] = Word::from_i32(value);
+    }
+    fn vec3_at(state: &EntityState, word: usize) -> Vec3 {
+        [
+            state[word].as_f32(),
+            state[word + 1].as_f32(),
+            state[word + 2].as_f32(),
+        ]
+    }
+    fn set_vec3(state: &mut EntityState, word: usize, value: Vec3) {
+        for (i, component) in value.iter().enumerate() {
+            state[word + i] = Word::from_f32(*component);
+        }
+    }
+
+    pub fn number(state: &EntityState) -> i32 {
+        i32_at(state, 0)
+    }
+    pub fn set_number(state: &mut EntityState, value: i32) {
+        set_i32(state, 0, value)
+    }
+    pub fn e_type(state: &EntityState) -> i32 {
+        i32_at(state, 1)
+    }
+    pub fn set_e_type(state: &mut EntityState, value: i32) {
+        set_i32(state, 1, value)
+    }
+    pub fn e_flags(state: &EntityState) -> i32 {
+        i32_at(state, 2)
+    }
+    pub fn set_e_flags(state: &mut EntityState, value: i32) {
+        set_i32(state, 2, value)
+    }
+
+    pub fn pos_tr_type(state: &EntityState) -> i32 {
+        i32_at(state, 3)
+    }
+    pub fn set_pos_tr_type(state: &mut EntityState, value: i32) {
+        set_i32(state, 3, value)
+    }
+    pub fn pos_tr_time(state: &EntityState) -> i32 {
+        i32_at(state, 4)
+    }
+    pub fn set_pos_tr_time(state: &mut EntityState, value: i32) {
+        set_i32(state, 4, value)
+    }
+    pub fn pos_tr_duration(state: &EntityState) -> i32 {
+        i32_at(state, 5)
+    }
+    pub fn set_pos_tr_duration(state: &mut EntityState, value: i32) {
+        set_i32(state, 5, value)
+    }
+    pub fn pos_tr_base(state: &EntityState) -> Vec3 {
+        vec3_at(state, 6)
+    }
+    pub fn set_pos_tr_base(state: &mut EntityState, value: Vec3) {
+        set_vec3(state, 6, value)
+    }
+    pub fn pos_tr_delta(state: &EntityState) -> Vec3 {
+        vec3_at(state, 9)
+    }
+    pub fn set_pos_tr_delta(state: &mut EntityState, value: Vec3) {
+        set_vec3(state, 9, value)
+    }
+
+    pub fn apos_tr_type(state: &EntityState) -> i32 {
+        i32_at(state, 12)
+    }
+    pub fn set_apos_tr_type(state: &mut EntityState, value: i32) {
+        set_i32(state, 12, value)
+    }
+    pub fn apos_tr_time(state: &EntityState) -> i32 {
+        i32_at(state, 13)
+    }
+    pub fn set_apos_tr_time(state: &mut EntityState, value: i32) {
+        set_i32(state, 13, value)
+    }
+    pub fn apos_tr_duration(state: &EntityState) -> i32 {
+        i32_at(state, 14)
+    }
+    pub fn set_apos_tr_duration(state: &mut EntityState, value: i32) {
+        set_i32(state, 14, value)
+    }
+    pub fn apos_tr_base(state: &EntityState) -> Vec3 {
+        vec3_at(state, 15)
+    }
+    pub fn set_apos_tr_base(state: &mut EntityState, value: Vec3) {
+        set_vec3(state, 15, value)
+    }
+    pub fn apos_tr_delta(state: &EntityState) -> Vec3 {
+        vec3_at(state, 18)
+    }
+    pub fn set_apos_tr_delta(state: &mut EntityState, value: Vec3) {
+        set_vec3(state, 18, value)
+    }
+
+    pub fn origin(state: &EntityState) -> Vec3 {
+        vec3_at(state, 23)
+    }
+    pub fn set_origin(state: &mut EntityState, value: Vec3) {
+        set_vec3(state, 23, value)
+    }
+    pub fn angles(state: &EntityState) -> Vec3 {
+        vec3_at(state, 29)
+    }
+    pub fn set_angles(state: &mut EntityState, value: Vec3) {
+        set_vec3(state, 29, value)
+    }
+    pub fn ground_entity_num(state: &EntityState) -> i32 {
+        i32_at(state, 37)
+    }
+    pub fn set_ground_entity_num(state: &mut EntityState, value: i32) {
+        set_i32(state, 37, value)
+    }
+    pub fn modelindex(state: &EntityState) -> i32 {
+        i32_at(state, 40)
+    }
+    pub fn set_modelindex(state: &mut EntityState, value: i32) {
+        set_i32(state, 40, value)
+    }
+    pub fn client_num(state: &EntityState) -> i32 {
+        i32_at(state, 42)
+    }
+    pub fn set_client_num(state: &mut EntityState, value: i32) {
+        set_i32(state, 42, value)
+    }
+    pub fn solid(state: &EntityState) -> i32 {
+        i32_at(state, 44)
+    }
+    pub fn set_solid(state: &mut EntityState, value: i32) {
+        set_i32(state, 44, value)
+    }
+    pub fn weapon(state: &EntityState) -> i32 {
+        i32_at(state, 48)
+    }
+    pub fn set_weapon(state: &mut EntityState, value: i32) {
+        set_i32(state, 48, value)
+    }
+}
+
+/// Typed field access over the word-array player state, in
+/// `playerState_t` word order. Same rule as
+/// [`entity_state`]: the layout lives here once, game code
+/// names fields.
+pub mod player_state {
+    use super::{PlayerState, Vec3};
+    use abi::Word;
+
+    fn i32_at(state: &PlayerState, word: usize) -> i32 {
+        state[word].as_i32()
+    }
+    fn set_i32(state: &mut PlayerState, word: usize, value: i32) {
+        state[word] = Word::from_i32(value);
+    }
+    fn vec3_at(state: &PlayerState, word: usize) -> Vec3 {
+        [
+            state[word].as_f32(),
+            state[word + 1].as_f32(),
+            state[word + 2].as_f32(),
+        ]
+    }
+    fn set_vec3(state: &mut PlayerState, word: usize, value: Vec3) {
+        for (i, component) in value.iter().enumerate() {
+            state[word + i] = Word::from_f32(*component);
+        }
+    }
+
+    pub fn command_time(state: &PlayerState) -> i32 {
+        i32_at(state, 0)
+    }
+    pub fn set_command_time(state: &mut PlayerState, value: i32) {
+        set_i32(state, 0, value)
+    }
+    pub fn pm_type(state: &PlayerState) -> i32 {
+        i32_at(state, 1)
+    }
+    pub fn set_pm_type(state: &mut PlayerState, value: i32) {
+        set_i32(state, 1, value)
+    }
+    pub fn origin(state: &PlayerState) -> Vec3 {
+        vec3_at(state, 5)
+    }
+    pub fn set_origin(state: &mut PlayerState, value: Vec3) {
+        set_vec3(state, 5, value)
+    }
+    pub fn velocity(state: &PlayerState) -> Vec3 {
+        vec3_at(state, 8)
+    }
+    pub fn set_velocity(state: &mut PlayerState, value: Vec3) {
+        set_vec3(state, 8, value)
+    }
+    pub fn gravity(state: &PlayerState) -> i32 {
+        i32_at(state, 12)
+    }
+    pub fn set_gravity(state: &mut PlayerState, value: i32) {
+        set_i32(state, 12, value)
+    }
+    pub fn speed(state: &PlayerState) -> i32 {
+        i32_at(state, 13)
+    }
+    pub fn set_speed(state: &mut PlayerState, value: i32) {
+        set_i32(state, 13, value)
+    }
+    pub fn delta_angles(state: &PlayerState) -> [i32; 3] {
+        [i32_at(state, 14), i32_at(state, 15), i32_at(state, 16)]
+    }
+    pub fn set_delta_angles(state: &mut PlayerState, value: [i32; 3]) {
+        for (i, component) in value.iter().enumerate() {
+            set_i32(state, 14 + i, *component);
+        }
+    }
+    pub fn ground_entity_num(state: &PlayerState) -> i32 {
+        i32_at(state, 17)
+    }
+    pub fn set_ground_entity_num(state: &mut PlayerState, value: i32) {
+        set_i32(state, 17, value)
+    }
+    pub fn client_num(state: &PlayerState) -> i32 {
+        i32_at(state, 35)
+    }
+    pub fn set_client_num(state: &mut PlayerState, value: i32) {
+        set_i32(state, 35, value)
+    }
+    pub fn weapon(state: &PlayerState) -> i32 {
+        i32_at(state, 36)
+    }
+    pub fn set_weapon(state: &mut PlayerState, value: i32) {
+        set_i32(state, 36, value)
+    }
+    pub fn viewangles(state: &PlayerState) -> Vec3 {
+        vec3_at(state, 38)
+    }
+    pub fn set_viewangles(state: &mut PlayerState, value: Vec3) {
+        set_vec3(state, 38, value)
+    }
+    pub fn viewheight(state: &PlayerState) -> i32 {
+        i32_at(state, 41)
+    }
+    pub fn set_viewheight(state: &mut PlayerState, value: i32) {
+        set_i32(state, 41, value)
+    }
+    /// Stats are game-defined slots; out-of-range reads zero
+    /// and writes drop, as at the edge of guest memory.
+    pub fn stat(state: &PlayerState, index: usize) -> i32 {
+        if index < 16 {
+            i32_at(state, 46 + index)
+        } else {
+            0
+        }
+    }
+    pub fn set_stat(state: &mut PlayerState, index: usize, value: i32) {
+        if index < 16 {
+            set_i32(state, 46 + index, value);
+        }
+    }
+}
+
 /// A legacy trap the QVM adapter could not decode into a
 /// typed host method: botlib, the script tokenizer, the
 /// retail UI protocols. Only the adapter produces these and
@@ -450,5 +752,36 @@ mod tests {
         let trace = Trace::default();
         assert_eq!(trace.fraction, 1.0);
         assert_eq!(trace.entity, 1023);
+    }
+    #[test]
+    fn state_field_accessors_hit_stock_words() {
+        let mut entity: EntityState = [Word::default(); 52];
+        entity_state::set_number(&mut entity, 64);
+        entity_state::set_e_type(&mut entity, 4);
+        entity_state::set_origin(&mut entity, [1.0, 2.0, 3.0]);
+        entity_state::set_modelindex(&mut entity, 1);
+        entity_state::set_solid(&mut entity, 0x00ff_ffff);
+        assert_eq!(entity[0].as_i32(), 64);
+        assert_eq!(entity[1].as_i32(), 4);
+        assert_eq!(entity[23].as_f32(), 1.0);
+        assert_eq!(entity[25].as_f32(), 3.0);
+        assert_eq!(entity[40].as_i32(), 1);
+        assert_eq!(entity[44].as_i32(), 0x00ff_ffff);
+        assert_eq!(entity_state::origin(&entity), [1.0, 2.0, 3.0]);
+
+        let mut player: PlayerState = [Word::default(); 117];
+        player_state::set_command_time(&mut player, 1000);
+        player_state::set_origin(&mut player, [-160.0, 0.0, 24.0]);
+        player_state::set_velocity(&mut player, [160.0, 0.0, 0.0]);
+        player_state::set_viewangles(&mut player, [0.0, 45.0, 0.0]);
+        player_state::set_viewheight(&mut player, 26);
+        player_state::set_stat(&mut player, 0, 100);
+        assert_eq!(player[0].as_i32(), 1000);
+        assert_eq!(player[5].as_f32(), -160.0);
+        assert_eq!(player[8].as_f32(), 160.0);
+        assert_eq!(player[39].as_f32(), 45.0);
+        assert_eq!(player[41].as_i32(), 26);
+        assert_eq!(player[46].as_i32(), 100);
+        assert_eq!(player_state::stat(&player, 99), 0);
     }
 }

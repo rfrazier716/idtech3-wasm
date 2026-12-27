@@ -391,6 +391,23 @@ impl GuestEntityMut<'_> {
         let next = self.read().linkcount().wrapping_add(1);
         self.set_int(self.fields.linkcount, next);
     }
+    /// `r.mins`/`r.maxs` from the brush model bounds.
+    pub fn set_bounds(&mut self, mins: [f32; 3], maxs: [f32; 3]) {
+        self.set_vec(self.fields.mins, mins);
+        self.set_vec(self.fields.maxs, maxs);
+    }
+    /// `r.contents` for the brush entity.
+    pub fn set_contents(&mut self, contents: i32) {
+        self.set_int(self.fields.contents, contents);
+    }
+    /// `r.bmodel` for the brush entity.
+    pub fn set_bmodel(&mut self, bmodel: bool) {
+        self.set_int(self.fields.bmodel, i32::from(bmodel));
+    }
+    /// `s.modelindex`, the inline model clients render.
+    pub fn set_modelindex(&mut self, modelindex: i32) {
+        self.set_int(self.fields.modelindex, modelindex);
+    }
 }
 
 /// The fields linking decides from (`link::Body`, sv_world.c:443),
@@ -1794,6 +1811,22 @@ impl WorldEntities for GuestEntities<'_> {
 
     fn set_number(&mut self, number: usize, number_value: i32) {
         self.entity_mut(number).set_number(number_value);
+    }
+
+    fn set_bounds(&mut self, number: usize, mins: [f32; 3], maxs: [f32; 3]) {
+        self.entity_mut(number).set_bounds(mins, maxs);
+    }
+
+    fn set_contents(&mut self, number: usize, contents: i32) {
+        self.entity_mut(number).set_contents(contents);
+    }
+
+    fn set_bmodel(&mut self, number: usize, bmodel: bool) {
+        self.entity_mut(number).set_bmodel(bmodel);
+    }
+
+    fn set_modelindex(&mut self, number: usize, modelindex: i32) {
+        self.entity_mut(number).set_modelindex(modelindex);
     }
 
     fn player_count(&self) -> usize {

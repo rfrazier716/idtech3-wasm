@@ -35,7 +35,7 @@ use alloc::vec::Vec;
 
 pub use sdk_types::{
     CvarValue, EntityState, FontHandle, HostStep, ModelHandle, ModuleFault, PlayerState, RefEntity,
-    ShaderHandle, SkinHandle, SoundHandle, Trace, UserCmd, Vec3,
+    SceneView, ShaderHandle, SkinHandle, SoundHandle, Trace, UserCmd, Vec3,
 };
 
 /// Which eye a draw call renders, for stereo modes.
@@ -99,8 +99,16 @@ pub type CgameStep = HostStep<(), CgameCall>;
 pub struct SnapshotView<'a> {
     pub server_time_ms: i32,
     pub snap_flags: i32,
+    /// Area portal visibility bytes, as the snapshot carried
+    /// them. The scene submission needs them beside the
+    /// view, so they are part of the borrowed snapshot and
+    /// not a second query.
+    pub areamask: [u8; 32],
     pub player_state: &'a PlayerState,
     pub entities: &'a [EntityState],
+    /// Reliable server commands up to this sequence are
+    /// waiting for `server_command` to drain them.
+    pub server_command_sequence: i32,
 }
 
 /// The legacy cgame surface the adapter cannot decode
@@ -188,7 +196,7 @@ pub trait CgameHost: LegacyCgame {
     fn add_ref_entity(&mut self, entity: &RefEntity);
     fn add_poly(&mut self, shader: ShaderHandle, verts: &[(Vec3, [f32; 2], [u8; 4])]);
     fn add_light(&mut self, origin: Vec3, intensity: f32, color: [f32; 3]);
-    fn render_scene(&mut self, view_origin: Vec3, view_axis: [Vec3; 3], fov: [f32; 2]);
+    fn render_scene(&mut self, view: &SceneView);
     fn set_color(&mut self, color: Option<[f32; 4]>);
     #[allow(clippy::too_many_arguments)]
     fn draw_stretch_pic(

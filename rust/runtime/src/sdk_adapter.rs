@@ -133,26 +133,27 @@ fn parse_ref_entity(guest: &dyn GuestAccess, at: u32) -> RefEntity {
     }
 }
 
-/// refdef_t head: x, y, width, height, fov_x, fov_y,
-/// vieworg, viewaxis. The typed scene call carries the
-/// view; the rectangle is renderer state the host already
-/// owns from the canvas.
-fn parse_ref_def(
-    guest: &dyn GuestAccess,
-    at: u32,
-) -> (sdk_types::Vec3, [sdk_types::Vec3; 3], [f32; 2]) {
-    (
-        guest.vec3(at.wrapping_add(24)),
-        [
+/// refdef_t: x, y, width, height, fov_x, fov_y, vieworg,
+/// viewaxis, time, areamask. The typed scene call carries
+/// the view, time, and areamask; the rectangle is renderer
+/// state the host already owns from the canvas.
+fn parse_ref_def(guest: &dyn GuestAccess, at: u32) -> sdk_types::SceneView {
+    let mut areamask = [0u8; 32];
+    guest.bytes(at.wrapping_add(80), &mut areamask);
+    sdk_types::SceneView {
+        origin: guest.vec3(at.wrapping_add(24)),
+        axis: [
             guest.vec3(at.wrapping_add(36)),
             guest.vec3(at.wrapping_add(48)),
             guest.vec3(at.wrapping_add(60)),
         ],
-        [
+        fov: [
             guest.float(at.wrapping_add(16)),
             guest.float(at.wrapping_add(20)),
         ],
-    )
+        time_ms: guest.word(at.wrapping_add(72)),
+        areamask,
+    }
 }
 
 /// Adapter-local math and memory traps: the guest has no
@@ -1499,8 +1500,8 @@ impl CgameTrapSink for CgameBridge<'_> {
                 answer(0)
             }
             44 => {
-                let (origin, axis, fov) = parse_ref_def(guest, arg(1) as u32);
-                self.host.render_scene(origin, axis, fov);
+                let view = parse_ref_def(guest, arg(1) as u32);
+                self.host.render_scene(&view);
                 answer(0)
             }
             45 => {
@@ -1595,6 +1596,7 @@ impl CgameTrapSink for CgameBridge<'_> {
                     let at = arg(2) as u32;
                     guest.set_word(at, view.snap_flags);
                     guest.set_word(at + 8, view.server_time_ms);
+                    guest.write_bytes(at + 12, &view.areamask);
                     for (i, word) in view.player_state.iter().enumerate() {
                         guest.set_word(at + 44 + 4 * i as u32, word.as_i32());
                     }
@@ -1608,6 +1610,7 @@ impl CgameTrapSink for CgameBridge<'_> {
                             );
                         }
                     }
+                    guest.set_word(at + 53768, view.server_command_sequence);
                     answer(1)
                 }
                 None => answer(0),
@@ -2058,8 +2061,8 @@ impl UiTrapSink for UiBridge<'_> {
                 answer(0)
             }
             25 => {
-                let (origin, axis, fov) = parse_ref_def(guest, arg(1) as u32);
-                self.host.render_scene(origin, axis, fov);
+                let view = parse_ref_def(guest, arg(1) as u32);
+                self.host.render_scene(&view);
                 answer(0)
             }
             26 => {

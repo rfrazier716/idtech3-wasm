@@ -133,6 +133,16 @@ pub trait WorldEntities {
     fn set_solid(&mut self, number: usize, solid: i32);
     fn set_abs_box(&mut self, number: usize, absmin: Vec3, absmax: Vec3);
     fn set_number(&mut self, number: usize, number_value: i32);
+    /// The brush-model writes: bounds, contents, and the
+    /// brush flag a host sets when a game names an inline
+    /// model for an entity, plus the model index clients
+    /// render it by. Without these a typed host cannot
+    /// implement `set_brush_model` over the split world;
+    /// the QVM form wrote them into guest memory directly.
+    fn set_bounds(&mut self, number: usize, mins: Vec3, maxs: Vec3);
+    fn set_contents(&mut self, number: usize, contents: i32);
+    fn set_bmodel(&mut self, number: usize, bmodel: bool);
+    fn set_modelindex(&mut self, number: usize, modelindex: i32);
     /// Seats whose player state the game located.
     fn player_count(&self) -> usize;
     fn player_state(&self, seat: usize) -> PlayerState;
@@ -196,6 +206,31 @@ impl WorldEntities for NativeWorld {
     fn set_number(&mut self, number: usize, number_value: i32) {
         if let Some(entity) = self.entities.get_mut(number) {
             entity.set_number(number_value);
+        }
+    }
+
+    fn set_bounds(&mut self, number: usize, mins: Vec3, maxs: Vec3) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            entity.mins = mins;
+            entity.maxs = maxs;
+        }
+    }
+
+    fn set_contents(&mut self, number: usize, contents: i32) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            entity.contents = contents;
+        }
+    }
+
+    fn set_bmodel(&mut self, number: usize, bmodel: bool) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            entity.bmodel = bmodel;
+        }
+    }
+
+    fn set_modelindex(&mut self, number: usize, modelindex: i32) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            sdk_types::entity_state::set_modelindex(&mut entity.state, modelindex);
         }
     }
 

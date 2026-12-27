@@ -60,6 +60,13 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `engine` | Target-neutral composition: subsystems and guest services composed behind the host contract values, asset overlay and module registration |
 | `host-web` | Browser host shim: wasm exports, GL imports, and heap over the engine composition |
 | `host-native` | Native host adapters: standalone UDP transport and headless running |
+| `movement` | Shared player movement for SDK games (Tier 1 shared): one core the game and the predicting cgame both run, over the deterministic math crate |
+| `pushcube-shared` | Push-cube constants the three modules agree on (Tier 1 shared) |
+| `pushcube-game` | Push-cube game module as a safe Rust SDK crate (Tier 1 game): `NativeWorld` split from private state, cube-push slide hook |
+| `pushcube-cgame` | Push-cube cgame module as a safe Rust SDK crate (Tier 1 cgame): snapshots only, naive prediction, scene submission and HUD |
+| `pushcube-ui` | Push-cube UI scaffold as a safe Rust SDK crate (Tier 1 UI) |
+| `template-game` | Template SDK game module (Tier 1 game): copy this crate to start a game; entity manifest beside it |
+| `apps/pushcube` | Push-cube SDK app (Tier 3, wiring only): registers the native modules in a `ModuleSpec`, names the asset-only pk3 overlay, carries the recording-host parity tests |
 
 The binder is a separate package in `binder/`, outside this workspace,
 because it has its own target and build profile. A crate is created
@@ -133,6 +140,15 @@ Tier 1  <game>-game, <game>-cgame, <game>-ui, <game>-shared
   exception (`legacy_guest = true` in `guardrails.toml`), including the
   no-globals exemption, which names those crates rather than the
   directory.
+- The first SDK game is push-cube: `movement` and `pushcube-shared`
+  are the shared crates, `pushcube-game`/`pushcube-cgame`/`pushcube-ui`
+  the module crates, and `apps/pushcube` the wiring. Its asset pack
+  is asset-only (`pushcube/pak0.pk3` through the composition overlay);
+  module code is linked in, not read from the pack. The app's
+  `legacy-qvm` feature gates the mixed-slot QVM constructors;
+  composition driving registered modules through the frame loop is
+  the remaining cutover, so parity is proven by direct module drive
+  against recording hosts in the app crate's tests.
 - Nondeterministic crates (entropy, wall clocks, randomized hashing,
   global-state helpers) are banned in `guardrails.toml`. Time and
   randomness are inputs the host passes in.

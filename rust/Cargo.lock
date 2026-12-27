@@ -108,10 +108,65 @@ name = "idt3-math"
 version = "0.0.0"
 
 [[package]]
+name = "idt3-movement"
+version = "0.0.0"
+dependencies = [
+ "idt3-math",
+ "idt3-sdk-types",
+]
+
+[[package]]
 name = "idt3-netcode"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
+]
+
+[[package]]
+name = "idt3-pushcube-app"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-cgame-api",
+ "idt3-engine",
+ "idt3-game-api",
+ "idt3-movement",
+ "idt3-netcode",
+ "idt3-pushcube-cgame",
+ "idt3-pushcube-game",
+ "idt3-pushcube-shared",
+ "idt3-pushcube-ui",
+ "idt3-sdk-types",
+ "idt3-template-game",
+ "idt3-ui-api",
+]
+
+[[package]]
+name = "idt3-pushcube-cgame"
+version = "0.0.0"
+dependencies = [
+ "idt3-cgame-api",
+ "idt3-pushcube-shared",
+]
+
+[[package]]
+name = "idt3-pushcube-game"
+version = "0.0.0"
+dependencies = [
+ "idt3-game-api",
+ "idt3-movement",
+ "idt3-pushcube-shared",
+]
+
+[[package]]
+name = "idt3-pushcube-shared"
+version = "0.0.0"
+
+[[package]]
+name = "idt3-pushcube-ui"
+version = "0.0.0"
+dependencies = [
+ "idt3-ui-api",
 ]
 
 [[package]]
@@ -173,6 +228,13 @@ dependencies = [
  "idt3-formats",
  "idt3-game-api",
  "idt3-netcode",
+]
+
+[[package]]
+name = "idt3-template-game"
+version = "0.0.0"
+dependencies = [
+ "idt3-game-api",
 ]
 
 [[package]]
