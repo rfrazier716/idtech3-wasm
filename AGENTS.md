@@ -25,6 +25,12 @@ milestone, backlog, or benchmark-ledger docs. Git history and PRs are
 the record. Repo docs state current truth only: contracts,
 architecture, and how-to.
 
+File an issue for everything: bugs, tasks, and defects are tracked as
+GitHub issues, never in repo files. Each campaign is an issue, and
+campaign slices can be sub-issues of the campaign issue. Bugs get
+their own issues; a bug issue may reference the campaign issue it
+came from, but does not need to be a sub-issue of it.
+
 ## Layout
 
 - `engine/` — ioquake3 squashed subtree. Keep our changes small and
