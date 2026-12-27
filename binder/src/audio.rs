@@ -443,45 +443,6 @@ pub extern "C" fn idt3_rs_snd_install_wav(
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn idt3_rs_snd_install_pcm(
-    eng: *mut AudioEngine,
-    handle: i32,
-    data: *const u8,
-    len: usize,
-    channels: i32,
-    width: i32,
-    rate: i32,
-    frames: i32,
-    now_ms: i32,
-) -> i32 {
-    let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_SND_INSTALL_PCM);
-    if eng.is_null() || handle < 0 || channels <= 0 || width <= 0 || rate <= 0 || frames < 0 {
-        return ERR_INVALID_PCM;
-    }
-    let bytes = if data.is_null() || len == 0 {
-        &[]
-    } else {
-        // SAFETY: Caller provides a readable buffer of `len` bytes.
-        unsafe { slice::from_raw_parts(data, len) }
-    };
-    // SAFETY: Valid engine pointer for this call.
-    let engine = unsafe { &mut *eng };
-    match engine.mixer.install_pcm_bytes(
-        SoundId(handle as usize),
-        bytes,
-        channels as u16,
-        width as u8,
-        rate as u32,
-        frames as usize,
-        now_ms,
-    ) {
-        Ok(_) => ERR_OK,
-        Err(e) => map_error(e),
-    }
-}
-
-
 /// Decode a whole encoded sound with the Rust codecs
 /// (E4.5): Vorbis ours, Opus file over opus-rs. Returns
 /// channels, rate, interleaved i16 PCM.

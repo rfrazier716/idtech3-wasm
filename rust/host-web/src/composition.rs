@@ -644,6 +644,10 @@ pub struct EngineComposition<G: Gpu> {
     pub demo_first_snapshot: bool,
     pub console_partial: String,
     pub server_console_partial: String,
+    /// Registered gfx/2d/bigchars handle for the console
+    /// notify draw leg; reset whenever the renderer is
+    /// reopened, since handles belong to one renderer.
+    console_charset: Option<i32>,
     pub view_origin: [f32; 3],
     pub view_angles: [f32; 3],
     /// Cbot test instrument, profiling feature only.
@@ -862,6 +866,7 @@ impl<G: Gpu> EngineComposition<G> {
             demo_first_snapshot: false,
             console_partial: String::new(),
             server_console_partial: String::new(),
+            console_charset: None,
             view_origin: [0.0; 3],
             view_angles: [0.0; 3],
             #[cfg(feature = "cbot")]
@@ -1039,6 +1044,7 @@ impl<G: Gpu> EngineComposition<G> {
                         .push_str(&String::from_utf8_lossy(&line));
                     while let Some(at) = self.console_partial.find('\n') {
                         let text: String = self.console_partial.drain(..=at).collect();
+                        self.console_print(&text);
                         requests.push(HostRequest::Log {
                             text: text.trim_end_matches(['\n', '\r']).to_owned(),
                         });
@@ -1626,6 +1632,126 @@ impl<G: Gpu> EngineComposition<G> {
         }
     }
 
+    /// CL_ConsolePrint sink: console text enters the
+    /// ConsoleUi scrollback for the notify draw leg,
+    /// gated by cl_noprint exactly as cl_console.c:462
+    /// gates it. The log leg stays beside this; print
+    /// here is the in-game console, not the host log.
+    fn console_print(&mut self, text: &str) {
+        let services = &self.client_host.services;
+        if services.cvars.integer(b"cl_noprint") != 0 {
+            return;
+        }
+        let now_ms = services.host.clock_ms;
+        let width = (self.render_config.vid_width / 8 - 2).max(1) as usize;
+        self.client_host.console.print(text, now_ms, width);
+    }
+
+    /// Con_DrawNotify leg (cl_console.c:577-640) in the
+    /// present settlement, after cgame/UI/harness scene
+    /// and before end_frame, where CL_DrawScreen settles
+    /// Con_DrawConsole in the product. Notify only; the
+    /// solid console and chat legs reuse ConsoleDraw
+    /// lines/field/chat when they wire.
+    fn draw_console_notify(&mut self, now_ms: i32) {
+        // Refresh config from cvars, binder refresh shape.
+        let (notify_ms, notify_lines, autoclear, autochat) = {
+            let cvars = &self.client_host.services.cvars;
+            let notify_ms = cvars.value(b"con_notifytime");
+            (
+                if notify_ms > 0.0 {
+                    (notify_ms * 1000.0) as i32
+                } else {
+                    3000
+                },
+                {
+                    let n = cvars.integer(b"con_notifylines");
+                    if n > 0 { n as usize } else { 3 }
+                },
+                cvars.integer(b"con_autoclear") != 0,
+                cvars.integer(b"con_autochat") != 0,
+            )
+        };
+        self.client_host
+            .console
+            .set_config(runtime::console_ui::ConsoleConfig {
+                autoclear,
+                autochat,
+                notify_ms,
+                notify_lines,
+            });
+        let lines = self.client_host.console.notify_lines(now_ms);
+        if lines.is_empty() || self.client_host.services.renderer.is_none() {
+            return;
+        }
+        if self.console_charset.is_none() {
+            let services = &mut self.client_host.services;
+            let renderer = services.renderer.as_mut().expect("checked");
+            self.console_charset = renderer
+                .register_shader("gfx/2d/bigchars", false, &mut services.host)
+                .ok();
+        }
+        let Some(charset) = self.console_charset else {
+            return;
+        };
+        // g_color_table (q_math.c), index by ^X digit.
+        const COLORS: [[f32; 4]; 8] = [
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [1.0, 1.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0, 1.0],
+            [1.0, 0.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+        ];
+        let services = &mut self.client_host.services;
+        let renderer = services.renderer.as_mut().expect("checked");
+        let mut v = 0.0f32;
+        for line in &lines {
+            let mut color = 7usize;
+            renderer.set_color(Some(COLORS[color]));
+            let mut x = 8.0f32;
+            let mut chars = line.text.chars().peekable();
+            let mut drew = false;
+            while let Some(c) = chars.next() {
+                if c == '^' {
+                    if let Some(&next) = chars.peek() {
+                        if next.is_ascii_alphanumeric() {
+                            chars.next();
+                            color = (next as u8).wrapping_sub(b'0') as usize & 7;
+                            renderer.set_color(Some(COLORS[color]));
+                            continue;
+                        }
+                    }
+                }
+                if c != ' ' {
+                    let ch = c as u32 & 255;
+                    let row = (ch >> 4) as f32;
+                    let col = (ch & 15) as f32;
+                    renderer.draw_stretch_pic(
+                        x,
+                        v,
+                        8.0,
+                        16.0,
+                        col * 0.0625,
+                        row * 0.0625,
+                        col * 0.0625 + 0.0625,
+                        row * 0.0625 + 0.0625,
+                        charset,
+                        &mut services.host,
+                    );
+                    drew = true;
+                }
+                x += 8.0;
+            }
+            if drew {
+                v += 16.0;
+            }
+        }
+        renderer.set_color(None);
+    }
+
     /// Execute one command line. Returns false when the
     /// leg must wait for packs/menu (demo/map/connect
     /// queued from the URL before packs land).
@@ -1704,6 +1830,7 @@ impl<G: Gpu> EngineComposition<G> {
                     } else {
                         rest.clone()
                     };
+                    self.console_print(&alloc::format!("{text}\n"));
                     Self::log_req(requests, text);
                 }
                 "set" | "seta" | "sets" | "setu" => {
@@ -3597,6 +3724,7 @@ impl<G: Gpu> EngineComposition<G> {
         // A map-load reopen mirrors CL_FlushMemory plus
         // CL_StartHunkUsers and redraws the table.
         let mut carried_noise = None;
+        self.console_charset = None;
         if let Some(mut renderer) = self.client_host.services.renderer.take() {
             if carry_noise {
                 carried_noise = Some(renderer.noise.clone());
@@ -4104,6 +4232,13 @@ impl<G: Gpu> EngineComposition<G> {
                         {
                             Ok(pieces) => {
                                 if scene_frame == 0 {
+                                    // cl_harness.c Com_Printf: the
+                                    // print refreshes notify each
+                                    // scene, which is what the
+                                    // cl_noprint negative judges.
+                                    self.console_print(&alloc::format!(
+                                        "HARNESS_SCENE {name} marks={pieces}\n"
+                                    ));
                                     requests.push(HostRequest::Log {
                                         text: alloc::format!("HARNESS_SCENE {name} marks={pieces}"),
                                     });
@@ -4126,6 +4261,7 @@ impl<G: Gpu> EngineComposition<G> {
             } else if self.ui_menu_active && self.demo_feed.is_none() && !self.loopback_connected {
                 let _ = self.call_ui(UiCall::Refresh { time_ms: now_ms });
             }
+            self.draw_console_notify(now_ms);
             let gamma = runtime::render::gamma_postprocess(
                 self.render_config.gamma,
                 self.render_config.intensity,

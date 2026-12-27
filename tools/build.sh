@@ -14,6 +14,8 @@ cd "$(dirname "$0")/.."
 
 mkdir -p dist
 cp dist-host/host_web.wasm dist/host_web.wasm
+mkdir -p build
+cp dist-host/host_web.map build/host_web.map
 cp web/host.js dist/host.js
 cp web/raw.html dist/raw.html
 cp web/index.html dist/index.html

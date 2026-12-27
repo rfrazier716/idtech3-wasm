@@ -4,7 +4,9 @@
   check-rust-guardrails.py source            needs cargo, no engine build
   check-rust-guardrails.py product           needs tools/build.sh output;
                                              judges dist/host_web.wasm
-                                             imports, cbot absence, size
+                                             imports, cbot absence, size,
+                                             and retired C absence in
+                                             build/host_web.map
   check-rust-guardrails.py harness           needs tools/build-harness.sh
                                              output and emsdk; judges the
                                              harness/reference default
@@ -592,9 +594,20 @@ def check_manifests(repo: Repo):
         if "check" not in r and "oracle" in r:  # pre-rename tree
             r = dict(r)
             r["check"] = r.pop("oracle")
-        if set(r) | {"symbol"} != {"symbol", "source", "slice", "check"}:
+        if set(r) | {"symbol", "scope"} != {"symbol", "source", "slice",
+                                              "check", "scope"}:
             errors.append(f"retired {name}: wrong set of fields")
             continue
+        # scope = "product": retired from the shipped raw product
+        # at the entry flip, retained in the harness/reference
+        # build. Product mode proves absence in the product map;
+        # harness mode proves presence in the harness map, so the
+        # reference leg cannot silently vanish either. No scope:
+        # retired everywhere, absent from the harness map and
+        # present in the all-C reference map.
+        if r.get("scope") not in (None, "product"):
+            errors.append(f"retired {name}: scope {r['scope']!r} "
+                          "must be \"product\" or absent")
         if not re.fullmatch(r"engine/.+\.c", r["source"]):
             errors.append(f"retired {name}: source must be a C file in engine/")
         if not r["slice"]:
@@ -849,6 +862,15 @@ def check_retired(repo: Repo, map_path: Path, reference_path: Path,
 
         def from_source(objects):
             return {o for o in objects if o.endswith((source, source + ")"))}
+        if r.get("scope") == "product":
+            # Retired from the product only: the harness build is
+            # the retained reference and must still link it.
+            # Absence from the shipped product is judged in
+            # product mode against the product linker map.
+            if not any(from_source(o) for o in product.values()):
+                errors.append(f"{r['source']} is product-retired but "
+                              "not linked into the harness reference")
+            continue
         symbol = r.get("symbol")
         if symbol is None:
             if not any(from_source(o) for o in reference.values()):
@@ -1027,6 +1049,35 @@ def check_product_cbot_absent(repo: Repo, wasm: Path):
     return errors, "no cbot markers"
 
 
+def check_product_retired(repo: Repo, map_path: Path):
+    """Retired C is absent from the shipped raw product.
+
+    The product linker map (tools/build.sh writes
+    build/host_web.map) names every linked object. Every object
+    must be a Rust codegen unit or the linker internal object,
+    and no retired source may appear. This is the product leg
+    for scope = "product" retired entries and a second leg for
+    the rest; harness mode judges the harness map.
+    """
+    product = read_link_map(map_path)
+    errors = []
+    objects = {o for objs in product.values() for o in objs}
+    for o in sorted(objects):
+        inner = o.rsplit("(", 1)[-1].rstrip(")")
+        if o != "<internal>" and not inner.endswith(".rcgu.o"):
+            errors.append(f"non-Rust object linked into the product: {o}")
+    for r in repo.toml_list("binder/retired.toml", "retired"):
+        source = "/" + r["source"].removeprefix("engine/") + ".o"
+        left = sorted(s for s, objs in product.items()
+                      if any(o.endswith((source, source + ")"))
+                             for o in objs))
+        if left:
+            errors.append(f"{r['source']} is still linked into the "
+                          f"product: {', '.join(left[:5])}")
+    retired = repo.toml_list("binder/retired.toml", "retired")
+    return errors, f"{len(retired)} retired absent, {len(objects)} objects"
+
+
 # ---------------------------------------------------------------------- main
 
 def run(checks) -> int:
@@ -1054,7 +1105,9 @@ def main(argv=None) -> int:
                     help="default: dist/host_web.wasm for product, "
                          "dist-harness/ioquake3.wasm for harness; "
                          "the .js file is expected next to it")
-    ap.add_argument("--map", type=Path, help="harness: default build/ioquake3.map")
+    ap.add_argument("--map", type=Path,
+                    help="product: default build/host_web.map; "
+                         "harness: default build/ioquake3.map")
     ap.add_argument("--reference-map", type=Path,
                     help="harness: default build/reference.map")
     ap.add_argument("--binder-lib", type=Path,
@@ -1091,14 +1144,16 @@ def main(argv=None) -> int:
         ])
     if args.mode == "product":
         if (args.feature or args.without_feature or args.write_imports
-                or args.map or args.reference_map or args.binder_lib):
-            ap.error("product mode takes no binder feature, map, or "
+                or args.reference_map or args.binder_lib):
+            ap.error("product mode takes no binder feature or "
                      "--write-imports options; those judge the harness build")
         wasm = args.wasm or root / "dist/host_web.wasm"
         return run([
             ("size report", check_size, repo, wasm, "product"),
             ("product imports", check_product_imports, repo, wasm),
             ("product cbot absent", check_product_cbot_absent, repo, wasm),
+            ("product retired C absent", check_product_retired, repo,
+             args.map or root / "build/host_web.map"),
         ])
     wasm = args.wasm or root / "dist-harness/ioquake3.wasm"
     if args.write_imports:

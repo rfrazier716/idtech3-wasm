@@ -6,7 +6,7 @@
 /* Feature seams (rust-pc, cbot) exist only in their feature
  * builds; other builds carry neither them nor their names. */
 #ifdef IDT3_RUST_PC
-#define IDT3_RUST_PC_SEAMS 9
+#define IDT3_RUST_PC_SEAMS 7
 #else
 #define IDT3_RUST_PC_SEAMS 0
 #endif
@@ -15,7 +15,7 @@
 #else
 #define IDT3_CBOT_SEAMS 0
 #endif
-#define REWRITE_SEAM_COUNT (169 + IDT3_RUST_PC_SEAMS + IDT3_CBOT_SEAMS)
+#define REWRITE_SEAM_COUNT (168 + IDT3_RUST_PC_SEAMS + IDT3_CBOT_SEAMS)
 
 static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_vm_load",
@@ -75,7 +75,6 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_snd_probe_entry",
 	"idt3_rs_snd_parse_wav_header",
 	"idt3_rs_snd_install_wav",
-	"idt3_rs_snd_install_pcm",
 	"idt3_rs_snd_install_encoded",
 	"idt3_rs_snd_bg_open_encoded",
 	"idt3_rs_snd_bg_read",
@@ -194,8 +193,6 @@ static const char *const rewrite_seam_names[REWRITE_SEAM_COUNT] = {
 	"idt3_rs_pc_free_source",
 	"idt3_rs_pc_read_token",
 	"idt3_rs_pc_source_file_and_line",
-	"idt3_rs_pc_remove_all_global_defines",
-	"idt3_rs_pc_check_open_handles",
 	"idt3_rs_pc_output",
 #endif
 #ifdef IDT3_CBOT

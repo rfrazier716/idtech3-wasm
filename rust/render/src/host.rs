@@ -109,23 +109,77 @@ pub fn sin_f64(x: f64) -> f64 {
         t = -core::f64::consts::PI - t;
     }
     let t2 = t * t;
-    t * (1.0 - t2 / 6.0 * (1.0 - t2 / 20.0 * (1.0 - t2 / 42.0 * (1.0 - t2 / 72.0))))
+    // Taylor through t^17: the t^9 truncation left about
+    // 2e-6 of error near pi/2, enough to move bot aim
+    // angles against the libm baseline by tick 40.
+    t * (1.0
+        - t2 / 6.0
+            * (1.0
+                - t2 / 20.0
+                    * (1.0
+                        - t2 / 42.0
+                            * (1.0
+                                - t2 / 72.0
+                                    * (1.0
+                                        - t2 / 110.0
+                                            * (1.0
+                                                - t2 / 156.0
+                                                    * (1.0 - t2 / 210.0 * (1.0 - t2 / 272.0))))))))
 }
 
 pub fn cos_f64(x: f64) -> f64 {
     sin_f64(x + core::f64::consts::FRAC_PI_2)
 }
 
-/// atan2 through acos of the normalized x, sign from y:
-/// the trap-facts atan2 the server host takes as a
-/// function pointer, accurate beside sin/cos above.
-pub fn atan2_f64(y: f64, x: f64) -> f64 {
-    if x == 0.0 && y == 0.0 {
-        return 0.0;
+/// atan by tan half-angle reduction to a Taylor series:
+/// atan(x) = 2 atan(x / (1 + sqrt(1 + x*x))), three
+/// times, then Taylor through x^11. Matches libm to
+/// about 1e-12 over the reduced range.
+fn atan_f64(mut x: f64) -> f64 {
+    let mut scale = 1.0;
+    for _ in 0..3 {
+        x = x / (1.0 + sqrt_f64(1.0 + x * x));
+        scale *= 2.0;
     }
-    let r = sqrt_f64(x * x + y * y);
-    let a = acos_f64((x / r).clamp(-1.0, 1.0));
-    if y < 0.0 { -a } else { a }
+    let x2 = x * x;
+    let mut term = x;
+    let mut sum = x;
+    for (i, coeff) in [1.0 / 3.0, 1.0 / 5.0, 1.0 / 7.0, 1.0 / 9.0, 1.0 / 11.0]
+        .iter()
+        .enumerate()
+    {
+        term *= x2;
+        if i % 2 == 0 {
+            sum -= term * coeff;
+        } else {
+            sum += term * coeff;
+        }
+    }
+    sum * scale
+}
+
+/// The trap-facts atan2 the server host takes as a
+/// function pointer. Quadrant form over atan_f64 above;
+/// the previous acos route carried the Abramowitz and
+/// Stegun acos error (about 2e-4 rad, 0.011 degrees)
+/// into bot aim, diverging raw bot angles from the
+/// libm baseline by tick 40 of a seeded match.
+pub fn atan2_f64(y: f64, x: f64) -> f64 {
+    if x > 0.0 {
+        atan_f64(y / x)
+    } else if x < 0.0 {
+        if y >= 0.0 {
+            atan_f64(y / x) + core::f64::consts::PI
+        } else {
+            atan_f64(y / x) - core::f64::consts::PI
+        }
+    } else if y > 0.0 {
+        core::f64::consts::FRAC_PI_2
+    } else if y < 0.0 {
+        -core::f64::consts::FRAC_PI_2
+    } else {
+        0.0
+    }
 }
 
 pub fn tan_f64(x: f64) -> f64 {
@@ -134,15 +188,7 @@ pub fn tan_f64(x: f64) -> f64 {
 
 pub fn acos_f64(x: f64) -> f64 {
     let clamped = x.clamp(-1.0, 1.0);
-    // Abramowitz & Stegun approximation.
-    let neg = clamped < 0.0;
-    let a = clamped.abs();
-    let mut r = -0.0187293;
-    r = r * a + 0.0742610;
-    r = r * a - 0.2121144;
-    r = r * a + core::f64::consts::FRAC_PI_2;
-    r *= sqrt_f64(1.0 - a);
-    if neg { core::f64::consts::PI - r } else { r }
+    atan2_f64(sqrt_f64(1.0 - clamped * clamped), clamped)
 }
 
 pub fn sqrt_f64(x: f64) -> f64 {
@@ -410,18 +456,20 @@ mod tests {
 
     #[test]
     fn trig_and_log_match_libm() {
-        close(sin_f64(0.7), 0.644_217_687_237_691, 1e-6);
-        close(cos_f64(0.7), 0.764_842_187_284_488_5, 1e-6);
-        close(tan_f64(0.7), 0.842_288_380_463_079_4, 1e-5);
-        close(acos_f64(0.7), 0.795_398_830_184_143_6, 1e-4);
+        close(sin_f64(0.7), 0.644_217_687_237_691, 1e-12);
+        close(sin_f64(1.5), 0.997_494_986_604_054_4, 1e-12);
+        close(cos_f64(0.7), 0.764_842_187_284_488_5, 1e-12);
+        close(tan_f64(0.7), 0.842_288_380_463_079_4, 1e-11);
+        close(acos_f64(0.7), 0.795_398_830_184_143_6, 1e-12);
         close(sqrt_f64(2.0), core::f64::consts::SQRT_2, 1e-12);
         close(log2_f64(0.3), -1.736_965_594_166_206_3, 1e-6);
         close(log2_f64(1024.0), 10.0, 1e-9);
-        close(atan2_f64(1.0, 1.0), core::f64::consts::FRAC_PI_4, 1e-4);
+        close(atan2_f64(1.0, 1.0), core::f64::consts::FRAC_PI_4, 1e-12);
+        close(atan2_f64(3.0, -7.0), 2.736_700_867_304_709_7, 1e-12);
         close(
             atan2_f64(-1.0, -1.0),
             -3.0 * core::f64::consts::FRAC_PI_4,
-            1e-4,
+            1e-12,
         );
         close(atan2_f64(0.0, 0.0), 0.0, 0.0);
     }

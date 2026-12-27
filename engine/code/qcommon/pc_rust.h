@@ -18,8 +18,6 @@ int idt3_rs_pc_load_source( idt3_pc_t *state, const char *filename );
 int idt3_rs_pc_free_source( idt3_pc_t *state, int handle );
 int idt3_rs_pc_read_token( idt3_pc_t *state, int handle, pc_token_t *token );
 int idt3_rs_pc_source_file_and_line( idt3_pc_t *state, int handle, char *filename, int *line );
-void idt3_rs_pc_remove_all_global_defines( idt3_pc_t *state );
-void idt3_rs_pc_check_open_handles( idt3_pc_t *state );
 const char *idt3_rs_pc_output( idt3_pc_t *state );
 
 /* Wrappers with the botlib_export signatures. */
@@ -28,7 +26,5 @@ int PC_Rust_LoadSourceHandle( const char *filename );
 int PC_Rust_FreeSourceHandle( int handle );
 int PC_Rust_ReadTokenHandle( int handle, pc_token_t *pc_token );
 int PC_Rust_SourceFileAndLine( int handle, char *filename, int *line );
-void PC_Rust_RemoveAllGlobalDefines( void );
-void PC_Rust_CheckOpenSourceHandles( void );
 
 #endif

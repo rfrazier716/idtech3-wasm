@@ -700,16 +700,6 @@ pointers = [
 ]
 removed_by = "E4.5 sound and codec wiring"
 
-[[seam]]
-symbol = "idt3_rs_snd_install_pcm"
-kind = "seam"
-direction = "c-to-rust"
-callers = ["engine/code/client/snd_rust.c (LoadSoundIntoSlot)"]
-pointers = [
-    { name = "eng", owner = "Rust; C keeps it opaque in snd_rust.c", lifetime = "idt3_rs_snd_free" },
-    { name = "data", owner = "C caller (Ogg/Opus decode buffer)", lifetime = "call" },
-]
-removed_by = "E4.5 sound and codec wiring"
 
 [[seam]]
 symbol = "idt3_rs_snd_install_encoded"
@@ -3226,27 +3216,7 @@ pointers = [
 ]
 removed_by = "botlib campaign (final flip gate)"
 
-[[seam]]
-symbol = "idt3_rs_pc_remove_all_global_defines"
-kind = "seam"
-feature = "rust-pc"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/pc_rust.c"]
-pointers = [
-    { name = "state", owner = "Rust; C keeps it opaque in pc_rust.c", lifetime = "program" },
-]
-removed_by = "botlib campaign (final flip gate)"
 
-[[seam]]
-symbol = "idt3_rs_pc_check_open_handles"
-kind = "seam"
-feature = "rust-pc"
-direction = "c-to-rust"
-callers = ["engine/code/qcommon/pc_rust.c"]
-pointers = [
-    { name = "state", owner = "Rust; C keeps it opaque in pc_rust.c", lifetime = "program" },
-]
-removed_by = "botlib campaign (final flip gate)"
 
 [[seam]]
 symbol = "idt3_rs_pc_output"
@@ -3368,3 +3338,51 @@ callers = ["binder/src/client_host.rs (UI load/unload, ShimServices transcript h
 pointers = [{ name = "args", owner = "binder frame", lifetime = "call" }, { name = "base", owner = "Rust UI guest memory", lifetime = "call; recorder reads during hook" }]
 removed_by = "E6 release and harness split"
 
+# C botlib deletion: bot PC traps (204, 578-581) route from the
+# binder dispatch to the pc_rust.c shim over rust/script. The
+# shim is harness reference; the raw product settles the same
+# traps on its shared SourceSet with no crossing.
+[[seam]]
+symbol = "PC_Rust_AddGlobalDefine"
+kind = "seam"
+feature = "rust-botlib"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (BinderCBackend trap 204)"]
+pointers = [{ name = "define", owner = "game guest memory", lifetime = "call" }]
+removed_by = "E5 binder deletion"
+
+[[seam]]
+symbol = "PC_Rust_LoadSourceHandle"
+kind = "seam"
+feature = "rust-botlib"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (BinderCBackend trap 578)"]
+pointers = [{ name = "filename", owner = "game guest memory", lifetime = "call" }]
+removed_by = "E5 binder deletion"
+
+[[seam]]
+symbol = "PC_Rust_FreeSourceHandle"
+kind = "seam"
+feature = "rust-botlib"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (BinderCBackend trap 579)"]
+pointers = []
+removed_by = "E5 binder deletion"
+
+[[seam]]
+symbol = "PC_Rust_ReadTokenHandle"
+kind = "seam"
+feature = "rust-botlib"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (BinderCBackend trap 580)"]
+pointers = [{ name = "token", owner = "game guest memory", lifetime = "call" }]
+removed_by = "E5 binder deletion"
+
+[[seam]]
+symbol = "PC_Rust_SourceFileAndLine"
+kind = "seam"
+feature = "rust-botlib"
+direction = "rust-to-c"
+callers = ["binder/src/server_host.rs (BinderCBackend trap 581)"]
+pointers = [{ name = "filename", owner = "game guest memory", lifetime = "call" }, { name = "line", owner = "game guest memory", lifetime = "call" }]
+removed_by = "E5 binder deletion"
