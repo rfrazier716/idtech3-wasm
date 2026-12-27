@@ -29,3 +29,11 @@ dist-profile/
 build-profile-hook.o
 loop/.gate-cache/
 dist-harness/
+
+# Perf investigation output: failed-attempt log, counters DBs, and
+# Gecko profiles are local evidence, never repo content.
+.perf-attempts.md
+/*.sqlite
+/*.sqlite3
+/perf-*.json
+/firefox-profile/
