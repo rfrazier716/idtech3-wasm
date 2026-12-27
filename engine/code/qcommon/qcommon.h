@@ -860,6 +860,8 @@ int QDECL	Com_strCompare( const void *a, const void *b );
 extern	cvar_t	*com_developer;
 extern	cvar_t	*com_dedicated;
 extern	cvar_t	*com_speeds;
+/* idtech3-wasm: gated VM perf series (stress-rail S4), default off. */
+extern	cvar_t	*vm_perfSeries;
 extern	cvar_t	*com_timescale;
 extern	cvar_t	*com_sv_running;
 extern	cvar_t	*com_cl_running;
@@ -896,6 +898,17 @@ extern  cvar_t  *con_autochat;
 
 // com_speeds times
 extern	int		time_game;
+/* idtech3-wasm: VM perf series accumulation (common.c). The
+ * cgame shim and the qagame binder callback add per-module
+ * totals; Com_Frame drains them into one series line. */
+void	VM_PerfAddCgame( uint64_t instructions, uint64_t traps,
+			double guestMs, double trapMs );
+/* Current accumulated guest+trap ms, for netting nested
+ * activations out of an outer trap segment. */
+double	VM_PerfAccumulatedMs( void );
+uint32_t idt3_c_vm_perf_now_us( void );
+void	idt3_c_vm_perf_add_qagame( int64_t instructions, int64_t traps,
+			int64_t guestUs, int64_t trapUs );
 extern	int		time_frontend;
 extern	int		time_backend;		// renderer backend time
 

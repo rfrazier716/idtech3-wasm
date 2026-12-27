@@ -66,6 +66,33 @@ impl Operands {
     }
 }
 
+/// Guest work one module did, for the gated VM perf series
+/// (stress-rail S4): instructions and trap dispatches counted by
+/// the interpreter, guest and trap-servicing milliseconds timed
+/// by the host around the run and dispatch segments. Hosts
+/// accumulate these per module and drain them per frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PerfTotals {
+    pub instructions: u64,
+    pub traps: u64,
+    pub guest_ms: f64,
+    pub trap_ms: f64,
+}
+
+impl PerfTotals {
+    pub fn add(&mut self, other: PerfTotals) {
+        self.instructions += other.instructions;
+        self.traps += other.traps;
+        self.guest_ms += other.guest_ms;
+        self.trap_ms += other.trap_ms;
+    }
+
+    /// Drains the totals, leaving zero behind.
+    pub fn take(&mut self) -> PerfTotals {
+        core::mem::take(self)
+    }
+}
+
 /// One `vmMain` call in progress. Plain data owned by whoever made the
 /// call: nested calls are separate values, and abandoning one after an error
 /// takes no cleanup.
@@ -74,6 +101,10 @@ pub struct Activation {
     position: u32,
     program_stack: u32,
     operands: Operands,
+    /// Counted-mode totals for this activation (see
+    /// [`run_counted`](Self::run_counted)); zero unless counted.
+    instructions: u64,
+    traps: u64,
 }
 
 impl Activation {
@@ -102,6 +133,8 @@ impl Activation {
             position: 0,
             program_stack,
             operands,
+            instructions: 0,
+            traps: 0,
         })
     }
 
@@ -113,9 +146,40 @@ impl Activation {
         Ok(())
     }
 
+    /// Counted-mode totals so far: instructions dispatched and
+    /// traps exited with. Zero unless [`run_counted`] ran.
+    ///
+    /// [`run_counted`]: Self::run_counted
+    pub fn counters(&self) -> (u64, u64) {
+        (self.instructions, self.traps)
+    }
+
     /// Runs until the guest traps, returns, or faults.
     #[inline(always)]
     pub fn run(&mut self, program: &Program, memory: &mut GuestMemory) -> Result<Exit, Fault> {
+        self.run_inner::<false>(program, memory)
+    }
+
+    /// [`run`](Self::run), counting dispatched instructions and
+    /// trap exits into [`counters`](Self::counters). A separate
+    /// monomorphization, so the uncounted loop carries no counter
+    /// increment or branch: the perf gate's off state costs the
+    /// host one bool check per activation, nothing per instruction.
+    #[inline(always)]
+    pub fn run_counted(
+        &mut self,
+        program: &Program,
+        memory: &mut GuestMemory,
+    ) -> Result<Exit, Fault> {
+        self.run_inner::<true>(program, memory)
+    }
+
+    #[inline(always)]
+    fn run_inner<const COUNT: bool>(
+        &mut self,
+        program: &Program,
+        memory: &mut GuestMemory,
+    ) -> Result<Exit, Fault> {
         let ops = &mut self.operands;
         let mut stack = self.program_stack;
         let mut next = self.position;
@@ -147,6 +211,9 @@ impl Activation {
         }
 
         loop {
+            if COUNT {
+                self.instructions += 1;
+            }
             let op = u8::try_from(operand!()).ok().and_then(Opcode::from_byte);
             let op = op.ok_or(Fault::NotAnInstruction)?;
             match op {
@@ -182,6 +249,9 @@ impl Activation {
                         // Negative numbers are traps: -1 is trap 0.
                         let args = stack.wrapping_add(4);
                         memory.set_stack_word(args, !callee)?;
+                        if COUNT {
+                            self.traps += 1;
+                        }
                         self.program_stack = stack;
                         return Ok(Exit::Trap {
                             args,

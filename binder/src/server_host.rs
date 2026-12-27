@@ -350,6 +350,8 @@ pub struct CFrameExternal {
     pub heartbeat_message: *const c_char,
     pub serverinfo: *const c_char,
     pub systeminfo: *const c_char,
+    /// `vm_perfSeries` gate (stress-rail S4).
+    pub perf_series: i32,
 }
 
 /// External facts for one operator command: `same_frame` is
@@ -387,6 +389,21 @@ pub struct CResume {
 
 // ---------------------------------------------------------------------
 // The host and its engine.
+
+/// Monotonic milliseconds for the gated VM perf series,
+/// through the C microsecond clock (common.c): the double
+/// host call would add an invoke_d import and clock_gettime
+/// is coarsened to whole milliseconds in the browser.
+/// Wraps at 2^32 us; segment deltas are far below that, but
+/// a segment straddling the wrap reads negative and is
+/// dropped by the accumulator's caller arithmetic only if
+/// it exceeds the frame, so gate runs stay under 71 min.
+fn perf_now_ms() -> f64 {
+    unsafe extern "C" {
+        fn idt3_c_vm_perf_now_us() -> u32;
+    }
+    unsafe { idt3_c_vm_perf_now_us() as f64 / 1000.0 }
+}
 
 /// Binder-side host state: the composition root plus the answer
 /// storage. Held by the console `Engine` from
@@ -461,6 +478,14 @@ impl CEngine {
 
 unsafe extern "C" {
     fn idt3_c_sv_milliseconds() -> i32;
+    /// VM perf series qagame totals into the C accumulator
+    /// (common.c); microseconds keep the crossing integer-only.
+    fn idt3_c_vm_perf_add_qagame(
+        instructions: i64,
+        traps: i64,
+        guest_us: i64,
+        trap_us: i64,
+    );
     fn idt3_c_sv_send_packet(peer: *const CPeer, packet: *const u8, length: i32);
     fn idt3_c_sv_netchan_observe(seat: i32, incoming: i32, outgoing: i32);
     fn idt3_c_sv_netchan_rewind_pending(sequence: *mut i32) -> i32;
@@ -1965,10 +1990,26 @@ pub unsafe extern "C" fn idt3_rs_sv_host_frame(
         systeminfo: (!ext.systeminfo.is_null())
             .then(|| unsafe { c_bytes(ext.systeminfo) }.to_vec()),
     };
+    // Gated VM perf series (stress-rail S4): the gate rides
+    // the frame externals; totals drain after the frame into
+    // the C accumulator Com_Frame emits. Qagame work between
+    // frames (packet, resume) accumulates and reports here.
+    host.host.set_game_perf(ext.perf_series != 0, perf_now_ms);
     let (step, console) = match host.host.frame_entry(msec, &frame_ext) {
         Ok(outcome) => (outcome.step, outcome.console),
         Err(fault) => (fault_step(fault), Vec::new()),
     };
+    if ext.perf_series != 0 {
+        let perf = host.host.take_game_perf();
+        unsafe {
+            idt3_c_vm_perf_add_qagame(
+                perf.instructions as i64,
+                perf.traps as i64,
+                (perf.guest_ms * 1000.0) as i64,
+                (perf.trap_ms * 1000.0) as i64,
+            )
+        };
+    }
     let step = fill_answer(host, out, step, console, None);
     e.settle();
     step

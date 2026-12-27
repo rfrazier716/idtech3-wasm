@@ -101,6 +101,7 @@ fileHandle_t	com_journalFile;			// events are written here
 fileHandle_t	com_journalDataFile;		// config files are written here
 
 cvar_t	*com_speeds;
+cvar_t	*vm_perfSeries; // idtech3-wasm: gated VM perf series (stress-rail S4)
 cvar_t	*com_developer;
 cvar_t	*com_dedicated;
 cvar_t	*com_timescale;
@@ -2906,6 +2907,7 @@ void Com_Init( char *commandLine ) {
 	com_fixedtime = Cvar_Get ("fixedtime", "0", CVAR_CHEAT);
 	com_showtrace = Cvar_Get ("com_showtrace", "0", CVAR_CHEAT);
 	com_speeds = Cvar_Get ("com_speeds", "0", 0);
+	vm_perfSeries = Cvar_Get ("vm_perfSeries", "0", 0); // idtech3-wasm: stress-rail S4
 	com_timedemo = Cvar_Get ("timedemo", "0", CVAR_CHEAT);
 	com_cameraMode = Cvar_Get ("com_cameraMode", "0", CVAR_CHEAT);
 
@@ -3337,6 +3339,92 @@ EMSCRIPTEN_KEEPALIVE int rewrite_frames( void ) {
 #endif
 
 /*
+ * idtech3-wasm: gated VM perf series (stress-rail S4). One
+ * console line per Com_Frame while vm_perfSeries is on:
+ *   vm-perf frame=N wall_ms=W instr_qagame=I instr_cgame=J
+ *     traps=T guest_ms=G trap_ms=S engine_ms=E
+ * guest_ms/trap_ms sum qagame+cgame (stacked bands are
+ * instr_qagame/instr_cgame; trap calls per second derives as
+ * traps / wall). engine_ms is the remainder, clamped at zero:
+ * wall is measured after pacing, so the bands sum to wall up
+ * to clock and bucketing slop (qagame work between frames is
+ * reported at the next SV_Frame and lands in that frame).
+ * Gate off: no line, no accumulation, one cvar check in
+ * Com_Frame and in the cgame shim per activation.
+ */
+static uint64_t vmPerfInstrQagame, vmPerfInstrCgame, vmPerfTraps;
+static double vmPerfGuestMs, vmPerfTrapMs;
+
+/* Microseconds, wrapping at 2^32 (about 71 minutes); callers
+ * take unsigned deltas. performance.now through the int
+ * asm-const import, which the product already imports:
+ * emscripten_get_now's double return would add an invoke_d
+ * host import, and clock_gettime is coarsened to whole
+ * milliseconds in the browser, which quantizes per-trap
+ * segments. The binder calls this for qagame timing. */
+__attribute__((noinline)) uint32_t idt3_c_vm_perf_now_us( void ) {
+#ifdef __EMSCRIPTEN__
+	return (uint32_t)EM_ASM_INT( {
+		return ( performance.now() * 1000 ) | 0;
+	} );
+#elif defined( __unix__ )
+	struct timespec ts;
+	clock_gettime( CLOCK_MONOTONIC, &ts );
+	return (uint32_t)( ts.tv_sec * 1000000 + ts.tv_nsec / 1000 );
+#else
+	return (uint32_t)Sys_Milliseconds() * 1000;
+#endif
+}
+
+static double VM_PerfNowMs( void ) {
+	return idt3_c_vm_perf_now_us() / 1000.0;
+}
+
+void VM_PerfAddCgame( uint64_t instructions, uint64_t traps,
+		double guestMs, double trapMs ) {
+	vmPerfInstrCgame += instructions;
+	vmPerfTraps += traps;
+	/* Segment deltas straddling the microsecond wrap read
+	 * negative; drop them rather than corrupt the frame. */
+	if ( guestMs > 0 ) {
+		vmPerfGuestMs += guestMs;
+	}
+	if ( trapMs > 0 ) {
+		vmPerfTrapMs += trapMs;
+	}
+}
+
+double VM_PerfAccumulatedMs( void ) {
+	return vmPerfGuestMs + vmPerfTrapMs;
+}
+
+/* Binder callback: qagame totals drained after SV_Frame.
+ * Microseconds keep the crossing integer-only. */
+void idt3_c_vm_perf_add_qagame( int64_t instructions, int64_t traps,
+		int64_t guestUs, int64_t trapUs ) {
+	vmPerfInstrQagame += (uint64_t)instructions;
+	vmPerfTraps += (uint64_t)traps;
+	vmPerfGuestMs += guestUs / 1000.0;
+	vmPerfTrapMs += trapUs / 1000.0;
+}
+
+static void VM_PerfEmitFrame( double wallMs ) {
+	double engineMs = wallMs - vmPerfGuestMs - vmPerfTrapMs;
+	if ( engineMs < 0 ) {
+		engineMs = 0;
+	}
+	Com_Printf( "vm-perf frame=%i wall_ms=%.3f instr_qagame=%llu "
+		"instr_cgame=%llu traps=%llu guest_ms=%.3f trap_ms=%.3f "
+		"engine_ms=%.3f\n", com_frameNumber, wallMs,
+		(unsigned long long)vmPerfInstrQagame,
+		(unsigned long long)vmPerfInstrCgame,
+		(unsigned long long)vmPerfTraps,
+		vmPerfGuestMs, vmPerfTrapMs, engineMs );
+	vmPerfInstrQagame = vmPerfInstrCgame = vmPerfTraps = 0;
+	vmPerfGuestMs = vmPerfTrapMs = 0;
+}
+
+/*
 =================
 Com_Frame
 =================
@@ -3440,6 +3528,9 @@ void Com_Frame( void ) {
 	
 	IN_Frame();
 
+	// idtech3-wasm: VM perf series wall starts after pacing.
+	double vmPerfFrameStart = ( vm_perfSeries && vm_perfSeries->integer )
+		? VM_PerfNowMs() : 0;
 #ifdef __EMSCRIPTEN__
 	// idtech3-wasm: rewrite-share frame timing starts after pacing.
 	double rewriteFrameStart = rewrite_now_ms();
@@ -3557,6 +3648,10 @@ void Com_Frame( void ) {
 
 	Com_ReadFromPipe( );
 
+	if ( vmPerfFrameStart != 0 ) {
+		VM_PerfEmitFrame( VM_PerfNowMs() - vmPerfFrameStart > 0
+			? VM_PerfNowMs() - vmPerfFrameStart : 0 );
+	}
 #ifdef __EMSCRIPTEN__
 	rewriteFrameMs += rewrite_now_ms() - rewriteFrameStart;
 	rewriteFrames++;

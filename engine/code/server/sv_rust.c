@@ -732,6 +732,7 @@ void SV_Frame( int msec ) {
 
 	Com_Memset( &external, 0, sizeof( external ) );
 	external.dedicated = com_dedicated ? com_dedicated->integer : 0;
+	external.perf_series = vm_perfSeries ? vm_perfSeries->integer : 0;
 	external.cl_paused =
 		Cvar_VariableIntegerValue( "cl_paused" ) != 0;
 	external.heartbeat_public = external.dedicated == 2;

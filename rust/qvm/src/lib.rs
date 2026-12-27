@@ -21,7 +21,7 @@ mod module;
 mod opcode;
 mod program;
 
-pub use activation::{Activation, Exit};
+pub use activation::{Activation, Exit, PerfTotals};
 pub use fault::{Fault, LoadError};
 pub use memory::GuestMemory;
 pub use module::{Module, ModuleError};

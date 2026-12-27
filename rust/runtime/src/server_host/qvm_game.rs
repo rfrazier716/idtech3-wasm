@@ -25,7 +25,7 @@
 
 use alloc::vec::Vec;
 
-use qvm::{Activation, Exit, GuestMemory, Module, ModuleError};
+use qvm::{Activation, Exit, GuestMemory, Module, ModuleError, PerfTotals};
 
 use super::game::{Game, GameAnswer, GameCall, GuestAccess, Trap, TrapSink, TrapStep};
 use crate::output::Fault;
@@ -44,6 +44,12 @@ pub struct QvmGame {
     /// nothing may call into it until the next load
     /// replaces it.
     loaded: bool,
+    /// Gated VM perf series state (stress-rail S4): gate,
+    /// monotonic-ms clock supplied by the binder, and totals
+    /// accumulated since the last drain.
+    perf_on: bool,
+    perf_clock: Option<fn() -> f64>,
+    perf: PerfTotals,
 }
 
 /// One suspended or running activation on the call stack.
@@ -64,6 +70,9 @@ impl QvmGame {
             module: Module::empty(),
             image: Vec::new(),
             loaded: false,
+            perf_on: false,
+            perf_clock: None,
+            perf: PerfTotals::default(),
         }
     }
 
@@ -74,6 +83,9 @@ impl QvmGame {
             module: Module::load(image)?,
             image: image.to_vec(),
             loaded: true,
+            perf_on: false,
+            perf_clock: None,
+            perf: PerfTotals::default(),
         })
     }
 
@@ -186,15 +198,27 @@ impl QvmGame {
         let mut stack = alloc::vec![first];
         loop {
             let frame = stack.last_mut().expect("stack never empties mid-drive");
+            let before = frame.activation.counters();
+            let guest_start = self.perf_now();
             let exit = {
                 let (program, data) = self.module.program_and_data_mut();
                 let mut memory =
                     GuestMemory::new(data).expect("module allocation is a power of two plus guard");
-                frame
-                    .activation
-                    .run(program, &mut memory)
-                    .map_err(vm_fault)?
+                if self.perf_on {
+                    frame.activation.run_counted(program, &mut memory)
+                } else {
+                    frame.activation.run(program, &mut memory)
+                }
+                .map_err(vm_fault)?
             };
+            if self.perf_on {
+                let after = frame.activation.counters();
+                self.perf.instructions += after.0 - before.0;
+                self.perf.traps += after.1 - before.1;
+                if let (Some(start), Some(end)) = (guest_start, self.perf_now()) {
+                    self.perf.guest_ms += (end - start).max(0.0);
+                }
+            }
             match exit {
                 Exit::Return(value) => {
                     let done = stack.pop().expect("the returning frame");
@@ -219,11 +243,13 @@ impl QvmGame {
                         .trap
                         .take()
                         .expect("a frame below the top is suspended on a trap");
+                    let trap_start = self.perf_now();
                     let step = {
                         let mut memory = GuestMemory::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         sink.nested_done(done.call, Ok(answer), &mut memory)?
                     };
+                    self.perf_add_trap(trap_start);
                     self.settle(sink, &mut stack, trap, stack_top, step)?;
                 }
                 Exit::Trap { args, stack_top } => {
@@ -241,11 +267,13 @@ impl QvmGame {
                         }
                         Trap::new(words[0], &words[1..])
                     };
+                    let trap_start = self.perf_now();
                     let step = {
                         let mut memory = GuestMemory::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         sink.dispatch(&trap, &mut memory)?
                     };
+                    self.perf_add_trap(trap_start);
                     self.settle(sink, &mut stack, trap, stack_top, step)?;
                 }
             }
@@ -284,6 +312,20 @@ impl QvmGame {
                 stack.push(nested);
                 Ok(())
             }
+        }
+    }
+
+    fn perf_now(&self) -> Option<f64> {
+        if self.perf_on {
+            self.perf_clock.map(|clock| clock())
+        } else {
+            None
+        }
+    }
+
+    fn perf_add_trap(&mut self, start: Option<f64>) {
+        if let (Some(start), Some(end)) = (start, self.perf_now()) {
+            self.perf.trap_ms += (end - start).max(0.0);
         }
     }
 
@@ -344,6 +386,18 @@ impl Game for QvmGame {
     fn unload(&mut self) {
         self.loaded = false;
         self.image.clear();
+    }
+
+    fn set_perf(&mut self, on: bool, clock: fn() -> f64) {
+        self.perf_on = on;
+        self.perf_clock = Some(clock);
+        if !on {
+            self.perf = PerfTotals::default();
+        }
+    }
+
+    fn take_perf(&mut self) -> PerfTotals {
+        self.perf.take()
     }
 }
 

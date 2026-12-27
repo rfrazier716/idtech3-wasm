@@ -200,7 +200,7 @@ def assemble_dist(dist, out):
     return overlay
 
 
-def run_once(pk3, dist, label, out, timeout):
+def run_once(pk3, dist, label, out, timeout, extra_cmds=()):
     sys.path.insert(0, str(ROOT / "harness"))
     import smoke  # noqa: E402  (lazy: --self-test needs no browser)
     import types
@@ -234,7 +234,7 @@ def run_once(pk3, dist, label, out, timeout):
                      "/home/web_user/.local/state/Quake3/baseoa"):
             memfs[f"{root}/screenshots/{name}"] = None
     console, shots = smoke.run_engine(
-        args, base_cmds + ["+exec stress-verify.cfg"], dist,
+        args, base_cmds + list(extra_cmds) + ["+exec stress-verify.cfg"], dist,
         extra_files=[("stressrail/pak0.pk3", "/stressrail", str(pk3))],
         stop_when=lambda con, names: any(
             "Wrote screenshots/stress-checkpoint-380.jpg" in x
@@ -280,6 +280,9 @@ def main():
                         default=ROOT / "dist")
     parser.add_argument("--variants", default="c-c,c-rust,rust-c,rust-rust")
     parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--extra-cmd", action="append", default=[],
+                        help="extra +set command, repeatable "
+                             "(e.g. '+set vm_perfSeries 1')")
     args = parser.parse_args()
 
     if args.self_test:
@@ -314,11 +317,11 @@ def main():
         for variant in variants:
             results[variant] = run_once(
                 pk3s[variant], dist, variant, args.out,
-                args.timeout)
+                args.timeout, args.extra_cmd)
         repeat_label = f"{variants[-1]}-repeat"
         results[repeat_label] = run_once(
             pk3s[variants[-1]], dist, repeat_label, args.out,
-            args.timeout)
+            args.timeout, args.extra_cmd)
         baseline = results[variants[0]]
         for variant in variants[1:] + [repeat_label]:
             compare(variant, baseline, results[variant])
@@ -335,6 +338,12 @@ def main():
         print(f"{variant}: screenshots "
               + ", ".join(f"{n} sha256:{h[:16]}"
                           for n, h in shots.items()))
+    for variant in variants + [repeat_label]:
+        log = (args.out / f"console-{variant}.log").read_text()
+        perf = [x for x in log.splitlines() if "vm-perf frame=" in x]
+        print(f"{variant}: vm-perf lines {len(perf)}")
+        for line in perf[:3] + perf[-3:]:
+            print(f"  {line.strip()}")
     print("STRESS VERIFY: pass")
     return 0
 

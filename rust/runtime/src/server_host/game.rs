@@ -483,4 +483,16 @@ pub trait Game {
     /// unloading with nothing loaded is a no-op, as
     /// `SV_ShutdownGameProgs` returns early on no `gvm`.
     fn unload(&mut self) {}
+
+    /// Gated VM perf series (stress-rail S4): when on, the
+    /// real QVM counts instructions/traps and times guest and
+    /// trap-servicing segments with `clock` (monotonic ms).
+    /// Default no-op: the fake game has no guest to measure,
+    /// and gate-off is one bool check per activation.
+    fn set_perf(&mut self, _on: bool, _clock: fn() -> f64) {}
+
+    /// Drains accumulated perf totals since the last drain.
+    fn take_perf(&mut self) -> qvm::PerfTotals {
+        qvm::PerfTotals::default()
+    }
 }

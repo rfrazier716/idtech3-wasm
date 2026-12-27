@@ -97,6 +97,33 @@ fn a_trap_suspends_and_its_result_resumes() {
 }
 
 #[test]
+fn counted_run_counts_instructions_and_traps() {
+    let mut guest = Guest::new(asks_host());
+    let mut call = guest.enter(SIZE, 3);
+    // Uncounted first: counters stay zero.
+    let mut plain = guest.enter(SIZE, 3);
+    trap(guest.run(&mut plain));
+    assert_eq!(plain.counters(), (0, 0));
+
+    let exit = call.run_counted(
+        &guest.program,
+        &mut GuestMemory::new(&mut guest.data).unwrap(),
+    );
+    trap(exit);
+    // Enter, Local, Load4, Arg, Const, Call: six dispatched.
+    assert_eq!(call.counters(), (6, 1));
+    let memory = GuestMemory::new(&mut guest.data).unwrap();
+    call.answer(&memory, Word::from_i32(5)).unwrap();
+    let exit = call.run_counted(
+        &guest.program,
+        &mut GuestMemory::new(&mut guest.data).unwrap(),
+    );
+    assert_eq!(exit, Ok(Exit::Return(Word::from_i32(53))));
+    // The remaining six instructions, no further traps.
+    assert_eq!(call.counters(), (12, 1));
+}
+
+#[test]
 fn nested_calls_do_not_disturb_the_outer_one() {
     let mut guest = Guest::new(asks_host());
     let mut outer = guest.enter(SIZE, 1);

@@ -10,16 +10,20 @@
 // One vmMain call in progress. Opaque, and owned by the C frame that makes
 // the call: when Com_Error longjmps past that frame, the call is simply gone.
 typedef struct {
-	uint32_t	opaque[259];
+	_Alignas( 8 ) uint32_t	opaque[264];
 } idt3_vm_activation_t;
 
 typedef struct {
 	uint32_t	value;
 	uint32_t	extra;
+	/* idtech3-wasm: counted-mode deltas for this run segment
+	 * (stress-rail S4 gated VM perf series); zero uncounted. */
+	uint64_t	instructions;
+	uint64_t	traps;
 } idt3_vm_exit_t;
 
-_Static_assert( sizeof( idt3_vm_activation_t ) == 1036, "Activation in binder/src/guest.rs" );
-_Static_assert( sizeof( idt3_vm_exit_t ) == 8 && offsetof( idt3_vm_exit_t, extra ) == 4,
+_Static_assert( sizeof( idt3_vm_activation_t ) == 1056, "Activation in binder/src/guest.rs" );
+_Static_assert( sizeof( idt3_vm_exit_t ) == 24 && offsetof( idt3_vm_exit_t, extra ) == 4,
 	"VmExit in binder/src/guest.rs" );
 
 enum {
@@ -39,7 +43,7 @@ void	idt3_rs_vm_free( void *program );
 int		idt3_rs_vm_enter( idt3_vm_activation_t *activation, byte *data, size_t length,
 			uint32_t stackTop, const int *args );
 int		idt3_rs_vm_run( const void *program, idt3_vm_activation_t *activation, byte *data,
-			size_t length, const int *answer, idt3_vm_exit_t *exit );
+			size_t length, const int *answer, int counted, idt3_vm_exit_t *exit );
 
 void	idt3_shim_vm_load( vm_t *vm, const vmHeader_t *header );
 int		idt3_shim_vm_call( vm_t *vm, const int *args );

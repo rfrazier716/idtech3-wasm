@@ -638,6 +638,38 @@ slice sequenced after S3 with a careful rebase; S1a records the
 requirement only and builds nothing for it. This supersedes the
 "no engine timing hooks" line above for that one gated slice.
 
+S4 pin (instrumentation, landed S4a): the gate is the cvar
+`vm_perfSeries`, default 0. While on, `Com_Frame` emits one
+console line per frame, wall measured after pacing:
+
+    vm-perf frame=N wall_ms=W instr_qagame=I instr_cgame=J traps=T guest_ms=G trap_ms=S engine_ms=E
+
+`instr_*` are interpreter instruction counts per module
+(counted interpreter loop; the gate-off loop is uncounted and
+pays no per-instruction cost), `traps` is qagame+cgame trap
+dispatches, `guest_ms`/`trap_ms` sum both modules, and
+`engine_ms` is the remainder `wall - guest - trap` clamped at
+zero. Trap calls per second derives as `traps / wall_ms`.
+Qagame accumulates in the runtime host and drains into the
+frame bucket after each `SV_Frame`, so qagame work between
+frames (packet events, resumes) reports in the next frame;
+cgame accumulates in the C VM shim per activation (the product
+cgame path), with nested activations (a trap that re-enters
+cgame, e.g. `SCR_UpdateScreen`) netted out of the outer trap
+segment so bands do not double-count. Deferred qagame trap
+effects settled by the binder after the sink returns count as
+engine remainder, as does everything after the final frame's
+drain. Toggling the gate takes effect for cgame immediately
+and for qagame at the next `SV_Frame`. Gate off emits no
+series lines and changes no behavior; gate on/off overhead
+pairs are S4b measurement, on the measurement host. Clock
+resolution is browser-dependent (observed whole-millisecond
+coarsening in headless Firefox), so per-frame guest/trap
+milliseconds are quantized and noisy on short segments;
+instruction counts are exact. S4b compositing smooths the
+millisecond bands over a window rather than trusting single
+frames.
+
 ## Open items pinned by spikes or deferred
 
 - Snapshot budget numbers (240 default, 248 max, 7 temp in zone 4)

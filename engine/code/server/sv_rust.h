@@ -133,6 +133,8 @@ typedef struct {
 	const char *heartbeat_message;
 	const char *serverinfo;
 	const char *systeminfo;
+	/* idtech3-wasm: vm_perfSeries gate for the qagame guest. */
+	int perf_series;
 } idt3_sv_frame_external_t;
 
 typedef struct {

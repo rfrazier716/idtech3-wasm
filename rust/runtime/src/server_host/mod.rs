@@ -610,6 +610,16 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         &self.traps
     }
 
+    /// Gated VM perf series for the game guest (stress-rail
+    /// S4); see `Game::set_perf`.
+    pub fn set_game_perf(&mut self, on: bool, clock: fn() -> f64) {
+        self.game.set_perf(on, clock);
+    }
+
+    pub fn take_game_perf(&mut self) -> qvm::PerfTotals {
+        self.game.take_perf()
+    }
+
     /// Turns trap recording on or off; see `record_traps`.
     pub fn set_record_traps(&mut self, record: bool) {
         self.record_traps = record;

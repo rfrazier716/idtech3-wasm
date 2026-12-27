@@ -16,11 +16,15 @@ pub struct VmExit {
     value: u32,
     /// Trap: top of the stack for nested calls. Fault: operand height.
     extra: u32,
+    /// Counted-mode deltas for this run segment (stress-rail
+    /// S4 gated VM perf series); zero when uncounted.
+    instructions: u64,
+    traps: u64,
 }
 
 // Asserted in vm_rust.h as well.
-const _: () = assert!(size_of::<Activation>() == 1036 && align_of::<Activation>() == 4);
-const _: () = assert!(size_of::<VmExit>() == 8 && offset_of!(VmExit, extra) == 4);
+const _: () = assert!(size_of::<Activation>() == 1056 && align_of::<Activation>() == 8);
+const _: () = assert!(size_of::<VmExit>() == 24 && offset_of!(VmExit, extra) == 4);
 
 // `IDT3_VM_*` in vm_rust.h
 const TRAP: i32 = 0;
@@ -43,7 +47,15 @@ fn report(result: Result<Exit, Fault>) -> (i32, VmExit) {
         Err(Fault::ProgramStack) => (PROGRAM_STACK, 0, 0),
         Err(Fault::Unbalanced { bottom, height }) => (UNBALANCED, bottom, height.into()),
     };
-    (kind, VmExit { value, extra })
+    (
+        kind,
+        VmExit {
+            value,
+            extra,
+            instructions: 0,
+            traps: 0,
+        },
+    )
 }
 
 /// Verifies and decodes a code segment. Null if it is refused; then `error`
@@ -67,7 +79,14 @@ pub unsafe extern "C" fn idt3_rs_vm_load(
         Err(LoadError::UnknownOpcode { at, .. }) => (1, at),
         Err(LoadError::BranchTarget { at, .. }) => (2, at),
     };
-    unsafe { error.write(VmExit { value, extra }) };
+    unsafe {
+            error.write(VmExit {
+                value,
+                extra,
+                instructions: 0,
+                traps: 0,
+            })
+        };
     core::ptr::null_mut()
 }
 
@@ -109,6 +128,10 @@ pub unsafe extern "C" fn idt3_rs_vm_enter(
 
 /// Runs the guest until it traps, returns, or faults. `answer` is the
 /// result of the trap it last stopped at, null on the first run.
+/// `counted` nonzero runs the counting interpreter loop and
+/// reports this segment's instruction/trap deltas in `exit`
+/// (stress-rail S4 gated VM perf series; gate off is the
+/// uncounted loop, no per-instruction cost).
 ///
 /// tools/profile.py counts dispatched instructions in this function, so the
 /// loop has to stay inlined here.
@@ -122,6 +145,7 @@ pub unsafe extern "C" fn idt3_rs_vm_run(
     data: *mut u8,
     len: usize,
     answer: *const Word,
+    counted: i32,
     exit: *mut VmExit,
 ) -> i32 {
     let _rewrite_guard = crate::stats::guard(crate::stats::seam::IDT3_RS_VM_RUN);
@@ -134,7 +158,19 @@ pub unsafe extern "C" fn idt3_rs_vm_run(
         Some(&result) => activation.answer(&memory, result),
         None => Ok(()),
     };
-    let (kind, details) = report(answered.and_then(|()| activation.run(program, &mut memory)));
+    let before = activation.counters();
+    let (kind, mut details) = report(answered.and_then(|()| {
+        if counted != 0 {
+            activation.run_counted(program, &mut memory)
+        } else {
+            activation.run(program, &mut memory)
+        }
+    }));
+    if counted != 0 {
+        let after = activation.counters();
+        details.instructions = after.0 - before.0;
+        details.traps = after.1 - before.1;
+    }
     unsafe { exit.write(details) };
     kind
 }

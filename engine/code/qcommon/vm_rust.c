@@ -8,6 +8,10 @@
 #include "vm_local.h"
 #include "vm_rust.h"
 #include "vm_transcript.h"
+#include <string.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
 
 // Trap handlers read their arguments in place, in guest memory.
 _Static_assert( sizeof( intptr_t ) == sizeof( int ), "guest words are passed as intptr_t" );
@@ -60,20 +64,39 @@ static void VM_Fault( int kind, const idt3_vm_exit_t *fault ) {
 	}
 }
 
+/* idtech3-wasm: gated VM perf series (stress-rail S4). Only
+ * the cgame module is accumulated here; qagame runs in the
+ * runtime host and reports through the binder callback, and
+ * ui is excluded by design. Gate off: one cvar check per
+ * activation, uncounted interpreter loop, no clock reads. */
+static double VM_PerfNowMs( void ) {
+	return idt3_c_vm_perf_now_us() / 1000.0;
+}
+
 int idt3_shim_vm_call( vm_t *vm, const int *args ) {
 	idt3_vm_activation_t activation;
-	idt3_vm_exit_t exit = { 0, 0 };
+	idt3_vm_exit_t exit = { 0, 0, 0, 0 };
 	const int stackOnEntry = vm->programStack;
 	const int *answer = NULL;
+	const int perf = vm_perfSeries && vm_perfSeries->integer
+		&& !strcmp( vm->name, "cgame" );
 	int kind, result;
+	double segmentStart;
 
 	kind = idt3_rs_vm_enter( &activation, vm->dataBase, vm->dataAlloc, stackOnEntry, args );
 	if ( kind == IDT3_VM_TRAP ) {
-		kind = idt3_rs_vm_run( vm->program, &activation, vm->dataBase, vm->dataAlloc, NULL, &exit );
+		segmentStart = perf ? VM_PerfNowMs() : 0;
+		kind = idt3_rs_vm_run( vm->program, &activation, vm->dataBase, vm->dataAlloc, NULL, perf, &exit );
+		if ( perf ) {
+			VM_PerfAddCgame( exit.instructions, exit.traps,
+				VM_PerfNowMs() - segmentStart, 0 );
+		}
 	}
 
 	while ( kind == IDT3_VM_TRAP ) {
 		intptr_t *trap = (intptr_t *)( vm->dataBase + exit.value );
+		double trapStart = perf ? VM_PerfNowMs() : 0;
+		double accumulatedBefore = perf ? VM_PerfAccumulatedMs() : 0;
 
 		// the trap may call into this VM again
 		vm->programStack = exit.extra;
@@ -84,13 +107,26 @@ int idt3_shim_vm_call( vm_t *vm, const int *args ) {
 		} else {
 			result = vm->systemCall( trap );
 		}
+		if ( perf ) {
+			/* A trap may re-enter cgame (SCR_UpdateScreen);
+			 * net the nested activation's already-added
+			 * guest+trap time out of this segment so bands
+			 * do not double-count. */
+			VM_PerfAddCgame( 0, 0, 0, VM_PerfNowMs() - trapStart
+				- ( VM_PerfAccumulatedMs() - accumulatedBefore ) );
+		}
 		/* M7.1b: trap handler set a pending Com_Error (CG_ERROR,
 		 * bad trap, captured service trap). Raise before guest
 		 * resumes; binder Rust frame has returned, so longjmp
 		 * crosses only C VM shim frames. */
 		Com_RaisePendingError();
 		answer = &result;
-		kind = idt3_rs_vm_run( vm->program, &activation, vm->dataBase, vm->dataAlloc, answer, &exit );
+		segmentStart = perf ? VM_PerfNowMs() : 0;
+		kind = idt3_rs_vm_run( vm->program, &activation, vm->dataBase, vm->dataAlloc, answer, perf, &exit );
+		if ( perf ) {
+			VM_PerfAddCgame( exit.instructions, exit.traps,
+				VM_PerfNowMs() - segmentStart, 0 );
+		}
 	}
 
 	vm->programStack = stackOnEntry;
