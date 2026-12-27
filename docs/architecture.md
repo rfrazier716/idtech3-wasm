@@ -43,14 +43,34 @@ what exists; the engine decides how pixels get made.
   no portal coupling)
 - Lifecycle: start/stop, resize, console command injection
 
-## Rust port note
+## Raw host
 
-The Rust reimplementation rebuilds the needed function calls
-directly (renderer, filesystem, netcode, VM) rather than relying on
-the Emscripten bindings/POSIX emulation layer long-term. Emscripten
-is Phase 0 scaffolding for the C engine; the Rust runtime targets
-Wasm natively with explicit host imports (canvas/WebGPU, fetch,
-datagram transport) behind the embedding API.
+The product is `dist/host_web.wasm`: a raw `wasm32-unknown-unknown`
+Rust module (`rust/host-web`) plus the hand-written JS shell in
+`web/host.js`, assembled by `tools/build.sh` with `web/index.html`
+as the entry and `web/raw.html` as the game page. No Emscripten,
+SDL, binder, or retained C shim is in that artifact. The
+Emscripten/CMake build (`tools/build-harness.sh`) is the harness
+and reference build only.
+
+The host contract (`rust/host-web/src/contract.rs`) is stepped:
+the shell delivers one `FrameInput` per step (clock, input events,
+received datagrams, completed fetches and storage operations) and
+receives `HostRequest` values back. Nothing re-enters the engine
+from an async callback; fetch, storage, and transport settle
+through the shell and arrive as input on a later step. Host imports
+are an explicit allowlist (`rust/host-imports-target.txt`), checked
+by the guardrails product mode.
+
+Storage is OPFS for both classes: fetched content packs and
+writable game data (config, saves) live under one origin-private
+directory, behind a clean contract seam so a native shell can
+replace the backend. Writes are write-temp-rename atomic; a persist
+denial is surfaced in the console, not a boot failure. Demos are
+not retained in OPFS: a recording downloads to the user's machine
+on completion instead of accumulating in the cache. Pack fetches
+are issued by the composition on its first step and mount when
+they land; the UI guest loads after them.
 
 ## Cbot instrument
 
@@ -62,9 +82,8 @@ usercmds through the Rust client host's injection point
 the engine stamps `serverTime`; packet encoding, server intake, and cgame prediction
 all see the same intent a human would have produced. It never reads
 cgame guest memory, server-only state, or out-of-PVS entity truth,
-and the QVM trap contract does not change for it. The full plan,
-slice acceptance, and removability contract are in
-`docs/cbot-campaign-plan.md`.
+and the QVM trap contract does not change for it. This section is
+the removability contract.
 
 The runtime additions are the complete list: `runtime::cbot_host`
 (sibling to `server_host`) owns the instance, seeded RNG, lifecycle,
@@ -110,35 +129,18 @@ global), the C shim `engine/code/client/cl_cbot.{c,h}`, and the
 `CL_Frame` hook in `cl_rust.c` that queues intent through
 `ClientCore::queue_injected_usercmd` (M7.3 interlace; the
 `CL_CreateCmd` branch in `cl_input.c` is gone).
-Cbot is removable by deleting the enumerated files and lines; the
-dry-run after slice 1b and at campaign end proves it.
+Cbot is removable by deleting the enumerated files and lines.
 
 ## Server host
 
-Current crossing disposition is the landed M7.3 ledger in
-`binder/seams.toml` (311 seams after the botlib/PC interlace:
-300 at M7.3 plus 11 rust-pc feature seams from main, 106 retired),
-recorded in
-`docs/client-campaign-progress.md`. Where the M3-era `removed_by`
-statements below say 7.2 for every server-host entry, service, or
-observer, the landed disposition supersedes them: the four server
-netchan services internalized into the binder over
-`netcode::channel`, `game_command` retagged 8.1, bot goal-spoil
-retagged 8.2, and twenty crossings retagged Phase 9 instead of
-deleting (eight `idt3_rs_sv_host_*` entries because `Com_Frame`
-frame order and packet routing stayed C composition, eleven server
-services for platform DNS/send and `files.c` search-path semantics,
-and the md5 GUID leg retagged 8.1). Deleting those twenty would
-have been renaming, not an ownership move; they are the Phase 9
-punch list, judged justified at the M7.3 audit.
-
-The server host is the M3 cutover of `engine/code/server/sv_*.c` into
-Rust, built in crate slices (M3.2–M3.9) behind one flip (M3.11–M3.13)
-following the renderer precedent; M3.13 deleted the flag, the nine
-C files from the build, and the decision-helper seams. This section
-is the current shape those slices built; `docs/server-campaign-plan.md` §2 and §3 carry
-the binding rules and per-slice acceptance. Where this section and the
-plan disagree, the plan wins and the disagreement is an escalation.
+The server host is Rust: `rust/server` owns the domain state and
+`runtime::ServerHost` owns the game VM, trap dispatch, spawn and
+shutdown sequences, and frame order. The nine C server files are
+out of the product build; their source stays as reference. In the
+harness/reference build the host crosses through the binder behind
+`sv_rust.c`; every crossing is declared in `binder/seams.toml`
+(318 seams, 155 retired sources in `binder/retired.toml`), each
+with the owner that deletes it. This section is the contract.
 
 ### Ownership
 
@@ -298,55 +300,24 @@ differently; neither is a plain `Engine` method.
 
 ### Botlib
 
-The engine/game boundary for bots — what is clean engine work, what
-is game policy, and where game concepts cross into engine space — is
-inventoried in [botlib-architecture.md](botlib-architecture.md).
+Botlib is Rust (`rust/bots`, with the shared script parser in
+`rust/script`). The engine/game boundary for bots — what is clean
+engine work, what is game policy, and where game concepts cross
+into engine space — is inventoried in
+[botlib-architecture.md](botlib-architecture.md).
 
-Botlib stays C (`removed_by = "8.2 Bots"` for everything in this
-subsection). The game trap range for bots goes through one adapter
-seam, `idt3_c_bot_trap(n, args, guest_base, mask)`, implemented in
-the new `engine/code/server/sv_bot_rust.c` (written in the M3.7
-fill; design below), which also owns botlib setup, shutdown, and
-map load behind three lifecycle services (`idt3_c_bot_setup`,
-`idt3_c_bot_shutdown`, `idt3_c_bot_load_map`) under the capture
-rule above. There is no start-frame lifecycle service:
-`BOTLIB_START_FRAME` is a game trap and rides the adapter, and
-`SV_BotFrame` is a game call (`BOTAI_START_FRAME`, sv_bot.c:434),
-not a botlib call — the M3.6 frame body's `Engine::bot_frame`
-step re-routes to `call_game` in the M3.7 fill and the service is
-deleted (it was never in the crossing count). Three `BOTLIB_*`
-traps never reach the adapter because the host answers them:
-`GET_SNAPSHOT_ENTITY`, `GET_CONSOLE_MESSAGE`, and `USER_COMMAND`
-(sv_bot.c:571, :629; sv_game.c:478). Botlib's
-read-only world queries call back into Rust over a shared view the
-host passes into the call; they mutate nothing:
-
-`idt3_rs_sv_bot_trace`, `idt3_rs_sv_bot_entity_trace`,
-`idt3_rs_sv_bot_point_contents`, `idt3_rs_sv_bot_in_pvs`,
-`idt3_rs_sv_bot_bsp_entity_data`, `idt3_rs_sv_bot_model_bounds`
-(replacing `BotImport_Trace` and its siblings, `sv_bot.c:175-258`).
-`BotImport_Print`, `GetMemory`/`FreeMemory`, `HunkAlloc`, and the
-debug-polygon imports stay in C inside the adapter file; they are not
-seams.
-
-`sv_bot_rust.c` as built (M3.7): the adapter
-holds the `botlib_export` pointer and the import table
-(`SV_BotInitBotLib`, sv_bot.c:525) with the read-only imports
-replaced by the six callbacks above, each taking the shared-view
-pointer the host passed into the current adapter call. The view is
-an opaque host pointer valid only for that call; callbacks cast it
-back in the binder and answer from the domain world and guest
-layout. `BotImport_Print` captures `PRT_EXIT` (message recorded,
-returned as a value; other types print as C does).
-`BotClientCommand` captures `(client, command)` into a queue the
-adapter returns with the call; the host runs each as a nested
-`GAME_CLIENT_COMMAND` before answering the trap. That is
-order-exact because every `EA_*` body ends with its
-`BotClientCommand` call (be_ea.c:51-137): nothing in botlib runs
-after it within the trap. `HunkAlloc` asserts no hunk marks are
-set (the M3.10 spawn sequencing precondition) instead of raising.
-Lifecycle services share the capture rule and return the same
-answer shape as the trap adapter.
+The game trap range for bots is answered by the Rust host: three
+`BOTLIB_*` traps never reach botlib because the host answers them
+(`GET_SNAPSHOT_ENTITY`, `GET_CONSOLE_MESSAGE`, and `USER_COMMAND`),
+and `BOTLIB_START_FRAME` is a game trap, not a botlib call. C
+botlib is out of the product build; its source stays as reference,
+and the harness/reference build can still link it
+(`IDT3_RUST_BOTLIB=0` is refused there: the Rust botlib is the
+default and the comparison machinery is harness-only). Named
+divergences from C are recorded where they live, in
+`rust/bots/src/instance.rs` (forced AAS reachability derivation is
+not ported; precompiled `.aas` is trusted) and
+`rust/bots/src/dispatch.rs`.
 
 ### Harness observers
 
@@ -370,83 +341,17 @@ faults off the observers only observe and the ledger stays
 byte-identical across the flip. The packet and net observers
 already live on the C side of `NET_SendPacket` and stay there.
 
-### Crossing count
-
-The flip adds 42 crossings: 9 host entries, 15 engine services,
-4 botlib adapter/lifecycle services, 2 debug-polygon services,
-6 botlib callbacks, 5 harness observers, and `atan2`. The M3.7
-scaffold amended the earlier 33: FS gained open-write, seek, and
-file-list for the game FS traps (+3), botlib start-frame turned
-out to be a game trap on the adapter rather than a lifecycle
-service (-1), and the goal-spoil fault needs its own observer
-service (+1), for 36. The M3.11 scaffold audit amended 36 to 42,
-each addition a linker symbol the earlier count had folded into
-a neighbor: `netchan_setup` (no service carried
-`Netchan_Setup`; peer/qport/challenge are host state at connect
-settle), `classify` (address spelling plus LAN/local
-classification for seats the shim cannot see), the two
-debug-polygon services (own symbols in the adapter, so own
-entries by binder rule 9), `harness_entity_fault` (inside
-`Harness_MatchTick` in C, but the host must mutate guest memory
-between the verdict and the tick hash, so it crosses separately),
-and `atan2` (platform math, beside `sin`/`cos`). That is above
-the plan's early 25-32 estimate because FS is eight services
-rather than one and botlib lifecycle is counted separately from
-the trap adapter; the count is exact and the M3.11 fill was
-audited against it. Against that, M3.13 deletes the 56
-decision-helper seams, so the server ledger falls by 14 net and
-what remains is host entries, non-raising services, the botlib
-contract, and observers — each with a later `removed_by`. The
-full table with justifications is in the M3.11 scaffold progress
-entry; the `seams.toml` entries landed with the symbols in the
-M3.11 fill (binder rule 9), each with a cannot-raise note.
-
-### Host dry run
-
-M3.2–M3.9 do not change the product, so they are validated by crate
-tests plus a native host dry run: a `runtime` integration test that
-constructs a `ServerHost` over a fake `Engine` (recorded sends, a
-scripted clock, in-memory FS) and a scripted fake game behind the
-same `call_game` interface the real QVM uses from M3.7. The fake game
-answers `GAME_INIT`, client connect/begin/disconnect, and
-`GAME_RUN_FRAME` from a script and records every trap the host
-dispatches, so trap order and arguments are assertable before the
-real VM exists. When `dist/baseoa` QVMs are present the same test
-also loads the real game module and skips that leg otherwise; assets
-are never committed.
-
-What the fake game covers: M3.2 seat lifecycle including the
-`GAME_CLIENT_CONNECT` accept/refuse path and drop-inside-a-trap
-reentrancy; M3.3 linking and sector filing over scripted entities,
-with sector counts pinned against a recorded C expectation; M3.4
-intake, moves, and gamestate against recorded byte streams; M3.6 the
-frame body over hundreds of frames, snapshot entity-set selection,
-rate, and timeouts. What it cannot cover: real trap semantics and
-the exact trap transcript (M3.7/M3.8 fixtures), botlib behavior
-(M3.7, real adapter), spawn ordering against real FS/CM/hunk
-(M3.10), and anything the corpus observes, which only the M3.11 flip
-and M3.12 corpus run can judge. An acceptance item the dry run
-cannot reach yet is recorded as an ignored test naming the slice
-that unblocks it, never silently dropped.
-
 ## Client host and transport
 
-The client host is the 7.2 cutover of `cl_main.c`, `cl_parse.c`,
-`cl_input.c`, `cl_net_chan.c`, `cl_cgame.c`, `cl_scrn.c`, and
-`cl_keys.c`, plus the product paths in `net_chan.c`, `net_ip.c`, and
-`msg_rust.c`, into Rust. Since the M7.3 deletion the Rust client is
-the only product client: those ten C files are out of the build and
-their source stays in the tree as reference, not built. There is no
-flag and no C fallback. The frame-order and packet-routing paths in
-`common.c` did not move; they are Phase 9 composition (see the
-twenty-crossing disposition above), and `NET_Event`/`NET_SendPacket`
-in `net_retained.c` remain the Phase 9 platform dispatch under them.
-`docs/client-campaign-plan.md` carries the binding rules and slice
-acceptance; `docs/client-campaign-progress.md` carries the landed
-deletion set, retained-service owners, and crossing arithmetic
-(328 seams before, 300 after, 106 retired; deletions and retags
-reported separately; 311 after merging main's 11 rust-pc feature
-seams at M8.3 hand-off).
+The client host is Rust: `rust/client` owns connection and session
+state, snapshot parse, input and usercmd generation, downloads,
+demo state, and the server browser; `runtime::ClientHost` owns
+cgame dispatch, screen orchestration, and client frame order. It
+is the only product client: the ten C client and transport files
+are out of the build, their source retained as reference, with no
+flag and no C fallback. Channel sequencing and message parsing are
+Rust (`rust/netcode`), including the server seat channels. This
+section is the contract.
 
 ### Ownership
 
@@ -519,8 +424,7 @@ the empty `MSG_ReportChangeVectors_f`). UI host, console, and
 cinematics remain 8.1 (`cl_cin.c` and `cl_console.c` left the
 build at E2 deletion, shim entry points over Rust state;
 `cl_ui.c` stays until the UI guest lifecycle lands, its trap
-handler renamed `*_C` where the shim owns the entry); botlib
-remains 8.2; VoIP and Mumble remain 8.3; AVI remains 8.4 (`cl_avi.c`
+handler renamed `*_C` where the shim owns the entry); VoIP and Mumble remain 8.3; AVI remains 8.4 (`cl_avi.c`
 stays in the build); platform, filesystem shim, collision shim,
 sound glue, renderer shim, `sv_rust.c` request/observer shim, and
 harness observers remain Phase 9. Nothing in either adapter parses

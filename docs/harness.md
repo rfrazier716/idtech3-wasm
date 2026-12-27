@@ -282,5 +282,5 @@ never committed. The closure seeds are BSP strings, names embedded in
 kept models/skins, and strings in the game modules and menu files,
 because the cgame registers item/effect shaders and sounds by name;
 seeding from the BSP alone left the health-bubble textures out, and
-both renderers drew white discs that the goldens encoded as correct. Gameplay loading direction: IDBFS cache with
-fetch-on-demand per map/pack, not whole-set preload.
+both renderers drew white discs that the goldens encoded as correct. Gameplay loading is OPFS cache with fetch-on-demand per
+map/pack, not whole-set preload.

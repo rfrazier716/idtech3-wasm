@@ -36,10 +36,11 @@ only replaces the ones it cares about.
 Build and run it:
 
 ```sh
-cd examples/push-cube && ./build.sh
+cd examples/push-cube && ./build.sh   # packages build/pushcube/pak0.pk3
 # then, from the repo root, after ./tools/build.sh and ./tools/fetch-assets.sh:
 python3 -m http.server -d dist 8000
-# open http://localhost:8000/ioquake3.html?com_basegame=baseoa&fs_game=pushcube&args=%2bmap%20pushcube
+# open http://localhost:8000/ for the engine; the pushcube pk3 is a
+# game-directory overlay (fs_game=pushcube over the OpenArena assets)
 ```
 
 ![Spawn view: one room, one cube, and the cgame HUD](../images/pushcube-spawn.jpg)

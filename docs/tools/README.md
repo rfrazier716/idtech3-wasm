@@ -41,7 +41,7 @@ python3 tools/make-harness-pack.py  # minimal pack -> dist/baseoa/harness.pk3
 | [ui_server.py](#harness-ui) | Baseline vs candidate, frame-stepped | `python3 harness/ui_server.py` | two dists -> http://localhost:8940/ | Eyeballing a divergence |
 | [corpus.py](#corpus) | Fixed corpus S1-S8 front door | `./tools/corpus.py list\|verify\|run\|record` | dist + locked goldens -> verdict | Reproduce a gate failure |
 | [harness/corpus/session.py](#corpus) | One corpus session driver | see [Corpus](#corpus) | dist + golden -> artifacts | Called by corpus tooling |
-| [Slice checks](#slice-checks-harnesschecks) | 93 provisional per-behavior checks | `.venv/bin/python harness/checks/<name>/check.py --negative-test` | crate/dist -> verdict | Behavior the corpus cannot see |
+| [Slice checks](#slice-checks-harnesschecks) | 98 provisional per-behavior checks | `.venv/bin/python harness/checks/<name>/check.py --negative-test` | crate/dist -> verdict | Behavior the corpus cannot see |
 | [cbot trace.py](#cbot-tools) | Match capture + playback scrubber | `.venv/bin/python harness/checks/cbot-match/trace.py --map aggressor` | match -> scrubber HTML + data | Debugging bot behavior |
 | [cbot eval.py](#cbot-tools) | Bot behavior eval matrix | `.venv/bin/python harness/checks/cbot-match/eval.py` | matches -> `EVAL.md` data | Before/after tuning |
 | [perf.py](#performance) | Timedemo fps, product vs baseline | `.venv/bin/python tools/perf.py` | dists -> fps/frame-time table | Renderer perf |
@@ -64,13 +64,13 @@ Idempotent; rerun after a partial failure. In each new shell:
 
 ### `tools/build.sh`
 
-Product build: builds the Rust binder, configures CMake with scoped
-emcc/em++ (never export `CC=emcc` globally; host tools need the host
-compiler), and assembles `dist/` (wasm, JS, `web/` page and overlay).
-Needs emsdk sourced. Failure mode to know: after a failed CMake
-configure, `rm -rf build` before retrying; a poisoned cache keeps
-failing. Serve the result with
-`python3 -m http.server -d dist 8000`.
+Product build: builds the raw `wasm32-unknown-unknown` host module
+and assembles `dist/` (`host_web.wasm`, `host.js`, `index.html`,
+`raw.html`). No Emscripten, SDL, or binder code is in the artifact.
+Serve the result with `python3 -m http.server -d dist 8000`. The
+Emscripten/CMake build is the harness and reference build
+(`tools/build-harness.sh`, emsdk sourced; after a failed CMake
+configure, `rm -rf build` before retrying a poisoned cache).
 
 This default build is the distribution build. In particular it
 excludes the cbot test instrument entirely: a shipped client cannot
@@ -83,16 +83,13 @@ IDT3_CBOT=1 ./tools/build.sh   # profiling build, do not distribute
 #   +set cl_cbot 1
 ```
 
-`IDT3_CBOT=1` passes the binder `cbot` Cargo feature and CMake
-`-DIDT3_CBOT=ON` together; `tools/build-profile.sh` honors the same
-opt-in. Rebuilding without it returns `dist/` to the distribution
+Rebuilding without it returns `dist/` to the distribution
 configuration. The flag controls the shipped binary; it is not
 anti-cheat against a client rebuilt from source.
 
 ![OpenArena menu in the Wasm engine](../images/compare-menu.jpg)
 
-*The product build's menu, captured in-engine by the smoke harness.
-Left/right comparison screenshots like this live in `docs/images/`.*
+*The product build's menu, captured in-engine by the smoke harness.*
 
 ### `binder/build.sh`
 
@@ -339,7 +336,7 @@ candidate artifacts under `--out/<step>/` and exits 0 when equivalent.
 
 ## Slice checks (`harness/checks/`)
 
-93 provisional checks for behavior the corpus cannot observe. Each
+98 provisional checks for behavior the corpus cannot observe. Each
 check is a directory with `check.py`, `check.json`, and `README.md`
 (scenario, thresholds with measured values, negative tests). A check
 calls Rust crates natively or drives a live match, declares its root
@@ -482,34 +479,29 @@ and prints top legacy functions by executed-instruction estimate.
 `loop/profile-baseline.json`; rebaselining is a deliberate,
 documented event. Estimate caveats are in the tool's `--help`.
 
-## Eval loop
+## Loop machinery
 
-`python3 -m loop` is the agent iteration loop: branch, agent picks
-one task, commit, independent harness gate, merge or keep branch.
-Design and operating rules: [loop/README.md](../../loop/README.md).
-The commands a human is most likely to run:
+`python3 -m loop` carries the gate, corpus, and profile machinery.
+The eval-loop agent runner in the same package is dormant:
+campaigns replaced it, and nothing should launch it. The live
+surface:
 
 ```bash
-python3 -m loop status        # attempt counts, latest, cost, blocks
-python3 -m loop history       # recent attempts
 python3 -m loop evaluate      # gate current branch vs main baseline
-python3 -m loop progress      # ours-vs-legacy trend; progress.csv/.svg
-python3 -m loop sweep         # negative tests + determinism on main
+python3 -m loop gate-regress  # replay past verdicts + mutants through the gate
 python3 -m loop corpus verify # locked corpus goldens intact?
-python3 -m loop run-once --agent dry-run   # one iteration, no model
-python3 -m loop resume [--attempt ID]      # resume interrupted attempt
 ```
 
-Operator-only surfaces (`corpus record`, `gate-regress`,
-`--override-limits`, `--allow-gate-changes`) are documented in
-`loop/README.md`; attempts cannot edit gate code (`harness/`,
-`loop/`, `tools/profile.py`, `tools/check-no-assets.sh`).
+Design and operating rules: [loop/README.md](../../loop/README.md).
+Slices do not edit gate code (`harness/`, `loop/`,
+`tools/profile.py`, `tools/check-no-assets.sh`) to make themselves
+pass.
 
 ## Tool tests
 
 ```bash
 python3 -m unittest discover tools/tests -v   # guardrails, sanity, corpus, triggers
-python3 -m unittest discover loop/tests -v    # eval loop
+python3 -m unittest discover loop/tests -v    # loop machinery
 (cd rust && cargo test)                      # Rust crates, native
 ```
 
