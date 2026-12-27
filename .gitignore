@@ -23,6 +23,7 @@ loop/.pipeline.lock
 loop/.pipeline-pause
 loop/progress.csv
 loop/progress.svg
+loop/attempts/task.json
 
 build-profile/
 dist-profile/

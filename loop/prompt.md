@@ -16,9 +16,10 @@ history, so honest partial work beats a fake green.
 - `docs/harness.md` (what equivalence means)
 - `docs/fix-plan.md` (decisions, phases, acceptance criteria)
 {architecture_proposals}
-- Recent attempt summaries in `loop/attempts/` if present: do not
-  redo a task that already merged; if a prior attempt at your task
-  failed, read why before retrying it.
+- Git history for your task area (`git log --oneline -- <paths>`):
+  do not redo work that already merged; if a prior attempt at your
+  task failed, its branch and commits say why before you retry it.
+  Attempt summaries are not kept in the tree.
 
 ## Pick the work
 
