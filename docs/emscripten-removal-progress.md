@@ -4386,3 +4386,73 @@ quick clean; raw menu PASS, raw seeded identical pairs
 PASS, raw scenes 56/56 PASS; harness smoke PASS; sound
 check negative PASS. No new divergencies; side-by-side
 sheets for all prior divergencies are linked in the PR.
+
+## Lifecycle shift investigation
+
+Ryan verdict: merge PR #46 (00a1d2c), investigate the
+lifecycle shift. Finding: there is no 60-tick shift
+against locked corpus v4. The 667 map_change_tick came
+from the committed golden-lifecycle.json, which was
+still the pre-v4 file; the equivalence slice read it as
+the locked golden. The locked payload itself
+(goldens.lock lifecycle hash 34485429...) has
+map_change_tick 606, intermission 520..600, kick last
+cmd 709, vote kick last cmd 801. Proof: the current
+binder baseline lifecycle payload hashes exactly to
+the lock, and the v4-record wasm (sha256 bb23dd31...,
+the lock's main_wasm_sha256, still in the botlib-m5
+worktree dist) run through its own tree's check
+produces the identical payload hash. No post-v4 shared
+change moved lifecycle transitions; nothing to bisect
+and no corpus re-record is needed for lifecycle.
+
+Fix: the committed golden-lifecycle.json is synced to
+the locked payload, the same restore the equivalence
+slice applied to ffa, ffa-shouse, and tick30. A new
+guard test (tools/tests/test_committed_goldens.py)
+hashes every committed copy of a locked golden against
+goldens.lock, so a future re-record that forgets to
+sync a copy fails in CI instead of masquerading as a
+behavior change. Negative shape: the pre-fix committed
+file hashes 76f24e53..., not the lock, so the test
+would have caught exactly this.
+
+Aggressor-4242, same shape: no locked hash, but raw,
+binder baseline, and the v4-record wasm all produce
+identical milestones (payload hash 197befa1...). The
+committed golden-aggressor-4242.json was stale pre-v4;
+syncing it restores v4-era behavior proven by the
+locked wasm, it does not record new behavior. Raw
+aggressor-4242 now passes against it.
+
+Raw lifecycle remainder, named honestly: raw
+transitions match locked v4 on restart (347),
+intermission (520..600), and map change (606), but
+the raw payload is not the locked payload. First
+semantic divergence from baseline is tick 352, just
+after map_restart, in the local player's movement
+(players hash; first snapshot diff tick 400, origin
+off by 0.057, velocity by 1.8), amplified through
+milestones 500 onward, with kick last cmd 710 and
+vote kick 802 against 709 and 801. Usercmd times
+jitter by 1 to 2 ms between arms around the restart.
+That is a raw composition equivalence defect to chase
+in its own slice, not a corpus problem: no re-record,
+the locked golden stays the target.
+
+Evidence: product build green (host_web.wasm
+4,484,571 bytes report-only, Node 39/39); lifecycle
+baseline PASS against the synced golden (golden match
+same); tick30 raw PASS; aggressor-4242 raw PASS
+against the synced golden; raw menu PASS, raw seeded
+identical PASS, raw scenes 56/56 PASS. Side-by-side:
+docs/images/lifecycle-transitions-sbs.jpg, plus prior
+equivalence-notify, raw-divergencies, flip, and
+e5-corpus sheets in the PR.
+
+Re-record recommendation: none. Lifecycle and
+aggressor-4242 both resolve as stale committed
+goldens; locked corpus v4 stands. Binder deletion
+still waits on the raw lifecycle movement divergence
+above, harness retirement shape, cbot correction leg,
+forced AAS reachability, and real-origin OPFS quota.
