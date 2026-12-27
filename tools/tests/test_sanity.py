@@ -82,6 +82,14 @@ class SanityTest(unittest.TestCase):
         self.assertEqual(n, 1)
         self.assertIn("stats.rs is missing", out)
 
+    def test_missing_generator_script_fails_generated_docs(self):
+        orig = sanity.SCRIPT_DIR
+        sanity.SCRIPT_DIR = self.root / "no-tools-here"
+        self.addCleanup(setattr, sanity, "SCRIPT_DIR", orig)
+        n, rows, out = self.run_sanity(only={"generated-docs"})
+        self.assertEqual(n, 2, out)  # both generators missing
+        self.assertIn("generator script missing", out)
+
     def test_quick_skips_cargo(self):
         _, rows, _ = self.run_sanity(quick=True,
                                      only={"cargo-test", "forbidden-paths"})

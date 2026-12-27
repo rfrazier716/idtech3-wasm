@@ -186,6 +186,8 @@ def c_generated_docs(ctx):
              "build-reader.py",
              "python3 docs/tutorials/build-reader.py")):
         if not script.is_file():
+            bad.append(f"{label}: generator script missing: {script}; "
+                       "a missing generator cannot prove the doc fresh")
             continue
         code, out = _run([sys.executable, str(script), "--check",
                           "--root", str(ctx.root)], ctx.root, 120)

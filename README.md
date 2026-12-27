@@ -164,7 +164,9 @@ failed CMake configure, `rm -rf build` before retrying. Never export
 `CC=emcc` globally: host tools need the host compiler.
 
 `tools/sanity.py` is the first tier: forbidden paths, asset guard,
-Rust guardrails (incl. check negative-test docs), `cargo fmt`/
+doc images referenced from a kept doc, generated docs fresh
+(check catalog, tutorial reader), Rust guardrails (incl. check
+negative-test docs), `cargo fmt`/
 `check`/`clippy`/`test` (fmt and clippy only judge files you
 changed), Python syntax, check specs. It lists every failure with a
 fix hint (`--quick` skips cargo check/clippy/test). The scenario
