@@ -30,3 +30,5 @@ dist-profile/
 build-profile-hook.o
 loop/.gate-cache/
 dist-harness/
+harness/checks/cbot-match/EVAL.md
+harness/checks/cbot-match/eval-results.json
