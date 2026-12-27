@@ -791,7 +791,7 @@ def main() -> int:
         # the fallback tour shouse with a machinegun and the
         # ratio inverted (125 vs 151); aggressor is where routing
         # still demonstrably matters (118 vs 78). The 1.5x bar is
-        # unchanged; the shouse inversion is recorded in EVAL.md.
+        # unchanged; rerun eval.py to regenerate the eval report.
         fallback_areas = (nav_stats(console)["last"] or {}).get(
             "areas_visited", 0)
         errors += coverage_errors(main_areas, fallback_areas)

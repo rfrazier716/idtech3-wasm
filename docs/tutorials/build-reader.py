@@ -11,8 +11,10 @@ them as Markdown with section anchors, ready to paste back to Muse.
 Re-run this after editing a tutorial:  python3 build-reader.py
 The Markdown files stay the source of truth; reader.html is generated.
 """
+import argparse
 import base64
 import json
+import sys
 import re
 from pathlib import Path
 
@@ -251,11 +253,11 @@ updateCount();
 """
 
 
-def inline_images(md: str) -> str:
+def inline_images(md: str, here: Path) -> str:
     # Screenshots live in docs/images/ (the asset guard's one exception);
     # embed them as data URIs so reader.html stays a single offline file.
     def repl(m: re.Match) -> str:
-        target = (HERE / m.group(2)).resolve()
+        target = (here / m.group(2)).resolve()
         if target.suffix.lower() not in (".jpg", ".jpeg", ".png") or not target.exists():
             return m.group(0)
         mime = "image/png" if target.suffix.lower() == ".png" else "image/jpeg"
@@ -264,18 +266,38 @@ def inline_images(md: str) -> str:
     return re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", repl, md)
 
 
-def main() -> None:
+def render(here: Path) -> str:
     docs = [
-        {"file": p.name, "md": inline_images(p.read_text())}
-        for p in sorted(HERE.glob("[0-9]*.md"))
+        {"file": p.name, "md": inline_images(p.read_text(), here)}
+        for p in sorted(here.glob("[0-9]*.md"))
     ]
     if not docs:
         raise SystemExit("no tutorial .md files found")
-    html = TEMPLATE.replace("__DOCS__", json.dumps(docs))
-    out = HERE / "reader.html"
+    return TEMPLATE.replace("__DOCS__", json.dumps(docs))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--check", action="store_true",
+                    help="fail if reader.html is stale, write nothing")
+    ap.add_argument("--root", type=Path, default=HERE.parent.parent,
+                    help="repo tree to judge (sanity: the candidate)")
+    args = ap.parse_args()
+    here = args.root.resolve() / "docs" / "tutorials"
+    html = render(here)
+    out = here / "reader.html"
+    if args.check:
+        if not out.exists() or out.read_text() != html:
+            print("docs/tutorials/reader.html is stale; run "
+                  "python3 docs/tutorials/build-reader.py",
+                  file=sys.stderr)
+            return 1
+        print("docs/tutorials/reader.html current")
+        return 0
     out.write_text(html)
-    print(f"wrote {out} ({len(html)} bytes, {len(docs)} tutorials)")
+    print(f"wrote {out} ({len(html)} bytes)")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

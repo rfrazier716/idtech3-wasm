@@ -1,5 +1,5 @@
 """Gate regression set: replay past candidates through a gate and diff
-the verdicts with the recorded ones (loop/gate-redesign-plan.md, M0).
+the verdicts with the recorded ones.
 
     python3 -m loop gate-regress [--only ID ...] [--gate-ref REF]
 

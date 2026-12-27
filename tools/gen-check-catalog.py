@@ -15,8 +15,7 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "docs" / "tools" / "checks.md"
+DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def first_heading(readme):
@@ -37,9 +36,9 @@ def fmt_cmd(name, cmd):
         .replace("{dist}", "dist").replace("{out}", "harness/out/check")
 
 
-def render():
+def render(root):
     rows = []
-    for spec_path in sorted(ROOT.glob("harness/checks/*/check.json")):
+    for spec_path in sorted(root.glob("harness/checks/*/check.json")):
         spec = json.loads(spec_path.read_text())
         name = spec_path.parent.name
         title = first_heading(spec_path.parent / "README.md")
@@ -90,18 +89,22 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true",
                     help="fail if the catalog is stale, write nothing")
+    ap.add_argument("--root", type=Path, default=DEFAULT_ROOT,
+                    help="tree to judge (sanity: the candidate tree)")
     args = ap.parse_args()
-    text = render()
+    root = args.root.resolve()
+    out = root / "docs" / "tools" / "checks.md"
+    text = render(root)
     if args.check:
-        if not OUT.exists() or OUT.read_text() != text:
+        if not out.exists() or out.read_text() != text:
             print("docs/tools/checks.md is stale; run "
                   "tools/gen-check-catalog.py", file=sys.stderr)
             return 1
         print("docs/tools/checks.md current")
         return 0
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(text)
-    print(f"wrote {OUT.relative_to(ROOT)}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text)
+    print(f"wrote {out.relative_to(root)}")
     return 0
 
 

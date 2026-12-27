@@ -30,8 +30,7 @@
 //! classifies every `BOTLIB_*` trap; the only uncovered family
 //! is the `PC_*` script parser, which is shared infrastructure
 //! with its own flip (`IDT3_RUST_PC`) and routes to C in both
-//! modes — named in `docs/botlib-m3-decision-layer.md` with
-//! counts. Per-trap served counts are kept in [`DispatchStats`]
+//! modes. Per-trap served counts are kept in [`DispatchStats`]
 //! so a mixed match proves Rust slots were actually served by
 //! Rust, trap by trap.
 

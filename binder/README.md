@@ -1,12 +1,10 @@
 # binder
 
 Rust static library linked into the C engine's Wasm module. It exists only
-while C and Rust coexist, and is deleted at the end (fix-plan phase 9).
+while C and Rust coexist in the harness/reference build, and is deleted when that build retires.
 `build.sh` builds it; `seams.toml` lists every symbol that crosses.
 
 ## Rules
-
-From [fix-plan 3.3](../docs/fix-plan.md).
 
 1. **All FFI is here**, and later in `rust/host-web`. No `extern "C"`,
    `no_mangle`, or raw pointer anywhere else.

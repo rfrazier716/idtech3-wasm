@@ -1,4 +1,4 @@
-# Match stats (botlib campaign M4)
+# Match stats
 
 Statistical evaluation layer over match-runner records, loaded
 through the match-viewer store (SQLite) and queried in SQL.
@@ -26,5 +26,4 @@ python3 -m unittest discover harness/match-stats/tests
 ```
 
 Runs are resumable: existing records are cached and skipped.
-This layer never flips a default; the flip verdict is Ryan's.
-Evidence: `docs/botlib-m4-evaluation.md`.
+This layer only measures; it never flips a default.

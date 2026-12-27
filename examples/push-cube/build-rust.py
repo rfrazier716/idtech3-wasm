@@ -120,8 +120,10 @@ def main():
                   "skipping stage (build engine first)")
 
     print("run: python3 -m http.server -d dist 8000, then open "
-          "http://localhost:8000/ioquake3.html?com_basegame=baseoa"
-          "&fs_game=pushcube&args=%2bmap%20pushcube")
+          "http://localhost:8000/ for the engine; the pushcube pk3 is "
+          "a game-directory overlay (fs_game=pushcube over the "
+          "OpenArena assets). The raw host takes no fs_game URL "
+          "parameter, so there is no direct link into the example.")
     return 0
 
 

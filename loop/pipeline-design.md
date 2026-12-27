@@ -1,8 +1,9 @@
 # Pipeline loop design
 
-Operator-approved 2026-12-20 as a pipelined loop; single-lane
-primary-tree layout since 2026-12-22 (see Speculation depth).
-The gate is CPU-bound and corpus-dominated; one eval lane.
+How the loop pipeline works: single-lane, primary-tree layout (see
+Speculation depth). The gate is CPU-bound and corpus-dominated; one
+eval lane. The agent runner is dormant; the live surface is the
+gate, corpus, and gate-regress machinery.
 
 ## Lanes
 
@@ -38,19 +39,10 @@ at depth 1 they never need the tree simultaneously anyway.
 
 ## Speculation depth
 
-Depth is 1 (single lane). History: depth 2 speculation with
-per-attempt agent worktrees (2026-12-20), then one golden agent
-worktree (2026-12-22 morning). Both are retired (operator
-direction, 2026-12-22): the agent works on branches in the
-primary tree, and a worktree is used only where a pinned main
-must coexist (sweep/main lane, and the operator's gate-regress
-replay tree). The golden-worktree layout stalled the merge lane
-twice in one day when crash recovery left the attempt branch
-checked out in the agent worktree and merge-worktree creation
-error-looped; with the branch in the primary tree that failure
-class does not exist, and recovery additionally detaches the
-branch from any legacy lane worktree before checkout. A config
-depth above 1 is clamped to 1 with a printed notice.
+Depth is 1 (single lane): the agent works on branches in the
+primary tree, and a worktree is used only where a pinned main must
+coexist (sweep/main lane, and the operator's gate-regress replay
+tree). A config depth above 1 is clamped to 1 with a printed notice.
 
 Strict reset is checkout -f, reset --hard, `git clean -fd`,
 verified clean at the target HEAD. Clean without -x preserves
@@ -87,8 +79,7 @@ paths main-side (`X..Y`) with attempt-side (`X..B`):
 
 - **Disjoint, and neither side touched a shared registry**
   (`binder/seams.toml`, `binder/retired.toml`, `Cargo.lock`,
-  `binder/Cargo.lock`, `rust/Cargo.toml`, `docs/fix-plan.md`,
-  `docs/coverage.md`): merge directly. The gate judged B against X;
+  `binder/Cargo.lock`, `rust/Cargo.toml`, `docs/coverage.md`): merge directly. The gate judged B against X;
   the merged tree X+A+B was not gated as a whole. This is the one
   semantic weakening vs serial, bounded to file-disjoint changes
   with registries excluded. It is also what serial merge-conflict
@@ -134,4 +125,4 @@ Single-lane on 8 vCPU: agent, gate and merge are sequential in
 the primary tree; only the sweep/main lane (nice'd, pinned main
 tree) overlaps the agent. Eval wall time is corpus-dominated;
 check selection is by crate dependency graph (see
-loop/gate-redesign-plan.md).
+`docs/harness.md`, "Slice checks").

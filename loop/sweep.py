@@ -9,9 +9,7 @@ them on main HEAD: every check's "sweep_commands" (its "commands" if it
 has none), and the corpus sessions twice against the locked goldens. A red
 sweep is recorded in the `sweeps` table and printed loudly; the
 pipeline runs one when it is idle and enough merges or hours have
-passed (config "sweep"). Not built yet: bisecting a red sweep to the
-culprit merge, and stopping the merge lane on red
-(loop/gate-redesign-plan.md, section 6).
+passed (config "sweep").
 """
 import time
 from pathlib import Path

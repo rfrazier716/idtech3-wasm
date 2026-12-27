@@ -11,17 +11,14 @@ the whole corpus twice (determinism).
 Golden source, honestly: S1 is a true t0 golden, recorded from the
 frozen all-C reference (`loop/reference.json`, 2026-12-19). The
 S2-S8 harness taps were added after that reference was frozen, so
-those sessions cannot run on it; their goldens were recorded
-once from main HEAD at `corpus_version = 2` and locked, then
-re-recorded whole-corpus at `corpus_version = 3` (2026-12-24,
-Ryan approved) because S7's v2 golden was the pre-expansion
-55-scene set against the stale pack while the current pack
-carries 1478 files and 56 scenes (`golden_source` in
-`corpus.toml` is `main-v3`, `main_recorded_commit` in the
+those sessions cannot run on it; their goldens are recorded
+whole-corpus from a main tree and locked (`golden_source` in
+`corpus.toml` is `main-v4`, `main_recorded_commit` in the
 lock; the label is load-bearing in loop/corpus.py
-record_source, which rejects unknown sources). Candidates are judged against that fixed point, not moving
-main. True t0 for S2-S8 needs an operator decision: backport the
-taps onto the reference commit, or move the reference pin.
+record_source, which rejects unknown sources). Candidates are
+judged against that fixed point, not moving main. True t0 for
+S2-S8 needs an operator decision: backport the taps onto the
+reference commit, or move the reference pin.
 
 | Session | Scenario | Golden |
 |---|---|---|
@@ -50,13 +47,10 @@ judges it) and the sweep still runs its negative tests. qvm-traps is
 partly retired: `game` is in S2, `test_table`/`ui`/`cgame` still run
 per attempt until cgame/ui fold into S1.
 
-Changing the corpus is an operator decision: bump `corpus_version`
-in `corpus.toml`, run `python3 -m loop corpus record` (records every
-session twice from the reference and refuses a lock that does not
-repeat), verify current main passes the new corpus, and commit
-`corpus.toml` + `goldens.lock` together. Record mode leaves only
-golden artifacts in the golden dir, so the lock fingerprints the
-whole tree.
+Changing the corpus is an operator decision, through
+`./tools/corpus.py record` below (it fronts the loop corpus
+machinery). Record mode leaves only golden artifacts in the
+golden dir, so the lock fingerprints the whole tree.
 
 ## Running it by hand: tools/corpus.py
 

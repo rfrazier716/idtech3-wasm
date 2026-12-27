@@ -17,10 +17,13 @@ Then serve the engine dist (after `./tools/build.sh` and
 
 ```
 python3 -m http.server -d dist 8000
-http://localhost:8000/ioquake3.html?com_basegame=baseoa&fs_game=pushcube&args=%2bmap%20pushcube
+# open http://localhost:8000/ for the engine
 ```
 
-It runs as a mod over OpenArena assets (`fs_game=pushcube`); assets are
+It runs as a mod over OpenArena assets: the pushcube pk3 is a
+game-directory overlay (`fs_game=pushcube` over the OpenArena
+assets). The raw host takes no `fs_game` URL parameter, so there is
+no direct link into the example. Assets are
 fetched separately and never bundled. There is no ui module, so the
 engine falls back to OpenArena's.
 

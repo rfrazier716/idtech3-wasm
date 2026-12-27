@@ -1,4 +1,4 @@
-# QVM runtime check (fix-plan 4.1)
+# QVM runtime check
 
 Compares the Rust QVM runtime (`rust/qvm`) with the C interpreter it
 replaced. `engine/code/qcommon/vm_interpreted.c` is no longer in the product;

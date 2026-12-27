@@ -8,11 +8,10 @@ run `IDT3_CBOT=1 ./tools/build.sh` first (then `cl_cbot` still
 defaults off; the legs set it). The default distribution build
 excludes cbot entirely so a shipped client cannot turn it on, and
 `check.py`, `trace.py`, and `eval.py` fail up front on such a
-`dist/` with that hint. Slice 1a proved the injection seam with inert intent.
-Slice 1b steers toward visible goals, fights visible enemies, and
-roams otherwise; slice 3 routes over AAS reachabilities to
-entity-lump goals, and slice 2 measures prediction correction.
-See `docs/cbot-campaign-plan.md`.
+`dist/` with that hint. It steers toward visible goals, fights
+visible enemies, roams otherwise, routes over AAS reachabilities to
+entity-lump goals, and measures prediction correction. Design:
+`docs/architecture.md`, Cbot instrument.
 
 The match is bot-match's shape: `aggressor`, free for all, four
 server bots, and the same scripted keys for the local player in every
@@ -94,7 +93,7 @@ cbot additionally treats a zero bitmask with a weapon in hand as
 owning that weapon. The shots and weapon-switch assertions are what
 caught it; the inert slice could not.
 
-The eval pass (EVAL.md) then caught the switch assertion itself
+The eval pass (`eval.py`, which regenerates its report) then caught the switch assertion itself
 counting usercmd intent: `choose_weapon` blipped intent to the
 preferred weapon for one frame every 2 s and back, cancelling
 every switch, so only spawn-weapon ammunition was ever spent.

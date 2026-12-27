@@ -1,9 +1,9 @@
 # QVM Opcode Edge-Case Semantics
 
 Specification of edge-case QVM bytecode semantics for `idtech3-wasm`
-(Phase 2.4 of [fix-plan.md](fix-plan.md)). Both the C Wasm reference
+Both the C Wasm reference
 interpreter (`engine/code/qcommon/vm_interpreted.c`, no longer in the
-product) and the Rust runtime that replaced it (`rust/qvm`, Phase 4.1)
+product) and the Rust runtime that replaced it (`rust/qvm`)
 implement this contract; `harness/checks/qvm-runtime/` compares them.
 
 Verified directly on the C Wasm build (`dist/ioquake3.wasm`) via the
@@ -98,7 +98,7 @@ candidate's `ioquake3.wasm`, plus 6 negative fault-injection checks.
 
 ## 4. Rust Runtime: Where C Had No Defined Result
 
-Phase 4.1. Everything the C interpreter defines is the same in Rust,
+Everything the C interpreter defines is the same in Rust,
 including guest memory byte for byte. The cases below ran off a table or
 corrupted memory in C, and now end in an `ERR_DROP`:
 

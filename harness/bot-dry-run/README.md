@@ -1,4 +1,4 @@
-# Bot dry run (M3.8)
+# Bot dry run
 
 Host-linked acceptance for the botlib adapter: the Rust
 server host over the real game QVM, real botlib through
@@ -35,4 +35,4 @@ CM lump checksum computed over the harness BSP
 (675546089, verified against C `Com_BlockChecksum`), yet
 the product loads this pair. The dry run presents the
 recorded value so botlib validates and loads as in the
-product; explaining the spawn checksum path is M3.10's.
+product; the spawn checksum path is not explained here.

@@ -62,7 +62,42 @@ name them in the report, and `--cmds` / `--baseline-cmds` append
 engine commands per system (for example the same dist with
 `+set r_perfCounters 1` against itself with the gate off, or an
 A/A run of one build against itself for the noise floor).
-Campaign protocol and thresholds: docs/perf-campaign.md.
+## Measurement protocol
+
+A fix claims a before-and-after against its parent commit, not
+against the C build; the C ratio is rechecked only periodically
+against the reference measurement below. Report ratios with raw
+run values and paired 95% CIs, never a single cherry-picked run.
+800x600 is the primary resolution (CPU submission cost is visible
+there); 1920x1080 is a regression guard. Median frame time is
+primary; p95/p99, jitter, and hitch rate are guardrails on every
+attempt. Headless-host numbers are software-GL (llvmpipe)
+CPU-rasterizer throughput: direction transfers to real GPUs,
+magnitude does not, and real-GPU confirmation is batched on a
+desktop machine. Establish the A/A noise floor first (same build
+both sides, interleaved) and rerun it after any transition that
+moves absolute numbers. Measurement numbers taken under contention
+are marked contended or not taken; record load and co-tenant
+processes with every floor or overhead measurement.
+
+An attempt keeps only if one of these holds, with the correctness
+gate (corpus, scenes, checks, CI) green:
+
+1. Median frame time (or the native metric of the hot path)
+   improves at least 1.5% with the paired CI excluding zero; or
+2. The targeted counter drops at least 20% with no frame-time
+   regression beyond the A/A noise floor; or
+3. p99 frame time or hitch rate improves beyond the A/A floor
+   with the median not regressing.
+
+A median win that degrades p99/jitter beyond the noise floor does
+not merge until the tail regression is explained. Anything else is
+a negative result: recorded with its numbers in the PR or attempt
+summary, not merged on hope. No optimization loosens a check or
+changes behavior disguised as perf; measurement-harness changes
+prove they tighten or faithfully restore behavior, with
+negative-test evidence. Wasm size is reported in every PR, never
+gated.
 
 ## Windows / WSL2
 
@@ -119,8 +154,8 @@ Two counter layers, same categories:
   counters (one predictable branch per call) and no summary is
   logged. Measurement runs opt in explicitly, for example
   `tools/perf.py --cmds '+set r_perfCounters 1'`. The gate also
-  covers the phase marks below. Overhead evidence (gate off vs on,
-  interleaved) is recorded in docs/perf-campaign.md.
+  covers the phase marks below. Measure gate overhead gate-off vs
+  gate-on, interleaved, before trusting small deltas.
 - In-page (both builds): `tools/perf.py --counters` wraps
   WebGL2RenderingContext methods before load and reports the same
   categories per frame for product and C baseline. Whole-run
@@ -238,14 +273,14 @@ run puts p99 at roughly the 12th-worst frame, too unstable to
 judge alone. Raw intervals land in the `frame_times` table when
 `--counters-db` is used. Because capture needs the gate, a
 gate-off comparison run uses `--no-frame-times` and judges frame
-time by the timedemo report; that is exactly the counter-overhead
-comparison in docs/perf-campaign.md.
+time by the timedemo report; that is the counter-overhead
+comparison.
 
 Limit, stated plainly: timedemo is uncapped, so these intervals
 measure work per frame, not vsync pacing. Dropped or doubled
 refresh intervals under a real display are a different quantity
-and need a vsync-on playback mode; that is census/finalist scope
-in docs/perf-campaign.md, not something this tool claims today.
+and need a vsync-on playback mode, which this tool does not claim
+today.
 Frame-time capture adds the counter gate's cost to both systems
 alike; `--no-frame-times` removes it when only the engine's own
 timedemo report is wanted.
