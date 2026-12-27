@@ -24,7 +24,7 @@ Scope, explicitly: engine-side execution during the seeded demo.
 QVM guest bytecode (game/cgame/ui) is EXCLUDED: it is content, not
 engine, and stays QVM forever by design. Harness/web/JS host code
 excluded too. Classification by origin: legacy = engine/ C,
-ours = rust/, shim = binder/glue (reported separately so shim
+ours = rust/, shim = glue (reported separately so shim
 bloat is visible). An instrumented build writes
 harness/out/coverage.json:
   {"legacy_cpu_ms": N, "ours_cpu_ms": N, "shim_cpu_ms": N,
@@ -37,7 +37,7 @@ that file, measured_pct is null. We do not fabricate it.
 
 PROXY (static, available today) -- lines of code by origin over the
 same denominator scope: legacy = engine/code/**/*.{c,h},
-ours = rust/**/*.rs, shim = binder/**/*.rs + lines in engine/
+ours = rust/**/*.rs, shim = lines in engine/
 marked `idtech3-wasm:` (our patches to legacy). LOC share is a
 weak proxy for execution share (hot loops vs cold init code), so
 it is always labeled proxy. Baseline today: ~0% ours, which is
@@ -78,11 +78,8 @@ def static_proxy(root: Path) -> dict:
     rust = root / "rust"
     if rust.exists():
         ours = sum(_loc(p) for p in rust.rglob("*.rs"))
-    binder = root / "binder"
-    if binder.exists():
-        shim += sum(_loc(p) for p in binder.rglob("*.rs"))
     total = legacy + ours + shim
-    # Headline is legacy C still linked; shim/binder is debt, never
+    # Headline is legacy C still linked; shim is debt, never
     # progress. proxy_pct counts only ours; debt_pct reports shim
     # share separately so scaffolding stays visible.
     return {"legacy_loc": legacy, "ours_loc": ours, "shim_loc": shim,

@@ -3,7 +3,7 @@
   python3 -m unittest discover tools/tests -v
 
 The stub logs every rustup argv to a file and answers `rustup run` with the
-version given in STUB_RUSTC. The pin is read from binder/rust-toolchain.toml,
+version given in STUB_RUSTC. The pin is read from rust/rust-toolchain.toml,
 so these tests fail if the script stops deriving its arguments from the pin.
 """
 import os
@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools" / "install-rust.sh"
-PIN = tomllib.loads((ROOT / "binder" / "rust-toolchain.toml").read_text())["toolchain"]
+PIN = tomllib.loads((ROOT / "rust" / "rust-toolchain.toml").read_text())["toolchain"]
 
 STUB = """#!/usr/bin/env bash
 echo "$*" >> "$STUB_LOG"

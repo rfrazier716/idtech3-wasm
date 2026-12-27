@@ -49,9 +49,10 @@ The product is `dist/host_web.wasm`: a raw `wasm32-unknown-unknown`
 Rust module (`rust/host-web`) plus the hand-written JS shell in
 `web/host.js`, assembled by `tools/build.sh` with `web/index.html`
 as the entry and `web/raw.html` as the game page. No Emscripten,
-SDL, binder, or retained C shim is in that artifact. The
-Emscripten/CMake build (`tools/build-harness.sh`) is the harness
-and reference build only.
+SDL, binder, or retained C shim is in that artifact. The binder
+and the Emscripten harness build are deleted; Emscripten remains
+only for differential-check C arms and building the frozen all-C
+reference from history.
 
 The host contract (`rust/host-web/src/contract.rs`) is stepped:
 the shell delivers one `FrameInput` per step (clock, input events,
@@ -104,43 +105,32 @@ Build flag, and who can turn it on: cbot is compiled in only with
 `IDT3_CBOT=ON`, which `tools/build.sh` sets solely from the explicit
 opt-in `IDT3_CBOT=1` for local profiling and harness runs. The
 default build is the distribution build and excludes the instrument
-entirely: no `cl_cbot.c` shim, no frame hook in `cl_rust.c`, no
-binder crossing, no `runtime::cbot_host`, no `CBOT_CORRECTION`
-print in the vendored cgame. A shipped client therefore has no
+entirely: no cbot host in the composition, no `CBOT_CORRECTION`
+print in any shipped guest. A shipped client therefore has no
 `cl_cbot` to enable, by cvar, URL, or console; setting it creates an
 inert user cvar that nothing reads. Even in a profiling build
 `cl_cbot` defaults off and must be set explicitly
-(`IDT3_CBOT=1 ./tools/build.sh`, then `+set cl_cbot 1`). The seam
-ledger records the two crossings as `feature = "cbot"` seams, and
-artifact guardrails require them absent from a default build and
-present in a `--feature cbot` build, so the exclusion is checked,
-not just intended. Trust model, stated plainly: the build flag
+(`IDT3_CBOT=1 ./tools/build.sh`, then `+set cl_cbot 1`). Product
+guardrails require cbot markers absent from the distribution
+artifact, so the exclusion is checked, not just intended. The
+correction leg's instrumented cgame is built check-locally by
+`tools/build-instrumented-cgame.py` and never enters `dist/`. Trust model, stated plainly: the build flag
 controls the shipped binary only. It is not anti-cheat against a
 modified client rebuilt from source with the flag on; nothing
 client-side can be. What it guarantees is that the client we
 distribute cannot be switched into a bot by its user.
 
-Transition machinery, deleted when the instrument is removed
-(Phase 9): the `rust/cbot` crate's binder crossings
-`idt3_rs_cbot_decide` and `idt3_rs_cbot_load_map` (AAS bytes on map
-change; `binder/seams.toml`), one
-`runtime::CbotHost` field in the binder console `Engine` (no Rust
-global), the C shim `engine/code/client/cl_cbot.{c,h}`, and the
-`CL_Frame` hook in `cl_rust.c` that queues intent through
-`ClientCore::queue_injected_usercmd` (M7.3 interlace; the
-`CL_CreateCmd` branch in `cl_input.c` is gone).
-Cbot is removable by deleting the enumerated files and lines.
+Cbot is removable by deleting the `rust/cbot` crate, its
+host-web feature wiring, and the check.
 
 ## Server host
 
 The server host is Rust: `rust/server` owns the domain state and
 `runtime::ServerHost` owns the game VM, trap dispatch, spawn and
 shutdown sequences, and frame order. The nine C server files are
-out of the product build; their source stays as reference. In the
-harness/reference build the host crosses through the binder behind
-`sv_rust.c`; every crossing is declared in `binder/seams.toml`
-(318 seams, 155 retired sources in `binder/retired.toml`), each
-with the owner that deletes it. This section is the contract.
+out of the product build; their source stays as reference. The
+binder that once crossed to them is deleted. This section is the
+contract.
 
 ### Ownership
 
@@ -159,14 +149,11 @@ with the owner that deletes it. This section is the contract.
   and operator commands registered as `runtime` console commands. It
   holds the `Engine` trait object (below) for services that cannot
   raise.
-- `binder/src/server_host.rs` is the C ABI and nothing else: pointer
-  lifetimes, `repr(C)` layouts, and span/arena marshaling. No decisions live in the binder.
 - `rust/server` stays `no_std` with `forbid(unsafe_code)` and only the
   deps `abi`, `collision`, `netcode`, `formats`. Settings are read
   through the `runtime` console API as plain values, never `cvar_t *`.
-- The collision world stays owned where it is (`cm_rust.c` holds it).
-  The host borrows it through a binder accessor; that is internal
-  Rust, not a seam.
+- The collision world is owned by the composition; subsystem
+  access is internal Rust, not a seam.
 
 ### Guest memory
 
@@ -224,10 +211,10 @@ sequences of these steps in C's order, and that order is behavior.
 
 ### Host entries (C to Rust)
 
-Nine entries, all in `binder/src/server_host.rs`, all debt with
-`removed_by = "7.2 Client host and network channel"`. Each replaced
-the named C call sites at the M3.11 flip; since M3.13 they are the
-only server.
+Nine entries, formerly C-to-Rust crossings; since the binder
+deletion they are internal runtime calls with the same shapes.
+Each replaced the named C call sites at the M3.11 flip; since
+M3.13 they are the only server.
 
 | Entry | Replaces | Call sites |
 |---|---|---|
@@ -252,9 +239,7 @@ it and never calls it), so `host_frame` covers it (M3.1b).
 The `Engine` trait is the only way the host calls C directly, and
 every method must be unable to raise under its stated precondition.
 The precondition is part of the contract: the host establishes it in
-Rust before the call, and the binder shim asserts it in debug builds.
-Each service gets a `seams.toml` entry with this justification copied
-into it at M3.11.
+Rust before the call, and debug builds assert it.
 
 | Service | C backing | Cannot raise because |
 |---|---|---|
@@ -368,9 +353,6 @@ section is the contract.
   renderer/audio/UI/console/cinematic retained-service calls. Settings
   arrive as plain values through the runtime console API, never as
   `cvar_t *`.
-- The binder is the C ABI and nothing else: pointer lifetimes,
-  `repr(C)` layouts, and span/arena marshaling. No decisions live in
-  the binder.
 - Guest memory stays guest memory. Snapshot entities and player state
   are read and written through `abi` views where the protocol or guest
   owns them; Rust does not mirror `clientActive_t`,
@@ -382,8 +364,8 @@ No longjmp crosses a Rust frame. Errors are values. A C operation that
 may raise, or that re-enters the client at the top level, is returned
 as a request and performed by the shim with no Rust frame live, then
 resumed with the result. Direct Rust-to-C services must be unable to
-raise under a stated precondition, with that justification copied into
-`binder/seams.toml` when the symbol lands.
+raise under a stated precondition, with that justification
+recorded beside the service.
 
 ### Transport
 

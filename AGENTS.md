@@ -39,29 +39,15 @@ came from, but does not need to be a sub-issue of it.
   `harness/`.
 - `rust/` — Cargo workspace of the Rust engine. Crates appear only with
   their first slice; layout, dependency and interface rules:
-  `rust/README.md`. `rust/rust-toolchain.toml` is a symlink to the
-  binder's.
-- `binder/` — Rust static library linked into the C engine
-  (transition-only FFI). The renderer is Rust since the cutover
-  (`binder/src/renderer.rs` behind `renderergl2/tr_rust.c`); the
-  pre-cutover renderer seams live in `binder/src/legacy/` for the
-  slice checks only (`binder/legacy-seams.toml`). The server host
-  crosses in `binder/src/server_host.rs` behind `sv_rust.c` /
-  `sv_bot_rust.c` (42 crossings, nine C server files retired).
-  The client host crosses in `binder/src/client_host.rs` behind
-  `cl_rust.c` (Rust client is the only product client since M7.3;
-  ten C client/transport files out of the build, source retained
-  as reference; retained adapters `cl_retained.c`/`net_retained.c`
-  under 8.1/8.3/8.4/Phase 9; cl_cin.c and cl_console.c out
-  at E2 deletion, cl_ui.c stays until the UI guest lifecycle
-  lands; 318 seams, 155 retired).
-  `binder/build.sh` builds it and is called by
-  the engine build scripts; rustc is pinned in
-  `binder/rust-toolchain.toml`. Rules:
-  `binder/README.md`; every C/Rust crossing is listed in
-  `binder/seams.toml`, replaced C in `binder/retired.toml`. After
-  changing dependencies of `rust/` crates the binder uses, update
-  `binder/Cargo.lock` too (the build is `--locked`).
+  `rust/README.md`. rustc is pinned in `rust/rust-toolchain.toml`
+  (guest and check-shim crates symlink to it). The product is the
+  raw `wasm32-unknown-unknown` host-web module plus the hand-written
+  JS shell in `web/`; `tools/build.sh` builds it into `dist/`. No
+  Emscripten, SDL, binder, or C is linked into the product; the
+  product guardrail proves every linked object is a Rust codegen
+  unit. Emscripten remains only as a local setup dependency for
+  the differential checks' C reference arms and for building the
+  frozen all-C reference from history (corpus S1 bootstrap).
 - `web/` — embedding page + JS API (the consumer contract).
 - `harness/` — event ledger, seeded playback, equivalence checks.
   `smoke.py` = smoke + seeded self-check; `playback.py` =
@@ -112,10 +98,8 @@ emcc/em++ scoped to the engine configure.
 | Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
 | Rust guardrails: source checks | `python3 tools/check-rust-guardrails.py source` |
 | Rust guardrails: built product (after `build.sh`) | `python3 tools/check-rust-guardrails.py product` |
-| Rust guardrails: harness/reference build (after `build-harness.sh`, emsdk sourced) | `python3 tools/check-rust-guardrails.py harness` (`--write-imports` accepts new harness host imports) |
 | Review triggers: symptoms of a 1:1 port (not a CI step: a finding starts a review, it is not a failure) | `python3 tools/check-review-triggers.py --range main --c-ref engine/code/qcommon/huffman.c` (no arguments: all Rust code; exit 1 = flagged, not proof) |
 | Rust guardrails and review triggers: tests with seeded violations | `python3 -m unittest discover tools/tests -v` |
-| Linker map of the all-C reference (only once `binder/retired.toml` has entries) | `./tools/build-reference-map.sh` |
 | Fetch OpenArena assets -> `dist/baseoa/` | `./tools/fetch-assets.sh` |
 | Build minimal harness pack (~28MB) | `python3 tools/make-harness-pack.py` |
 | Serve / play in browser | `python3 -m http.server -d dist 8000` |
@@ -135,9 +119,6 @@ emcc/em++ scoped to the engine configure.
 | Replay past verdicts + mutants through the gate (operator) | `python3 -m loop gate-regress [--only ID ...]` |
 | Corpus t0 goldens: record once from the reference / verify (operator) | `python3 -m loop corpus record` / `python3 -m loop corpus verify` |
 | Loop machinery tests | `python3 -m unittest discover loop/tests -v` |
-| Profile build (PGO counters) -> `dist-profile/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build-profile.sh` |
-| Measure executed-instruction progress | `.venv/bin/python tools/profile.py run --repeat 2 --samples 10` |
-| Freeze/rebaseline progress baseline (deliberate) | `.venv/bin/python tools/profile.py run --samples 10 --freeze-baseline` |
 | QVM runtime: Rust against the C interpreter | `.venv/bin/python harness/checks/qvm-runtime/check.py --negative-test` |
 | Snapshot codec: Rust against msg.c and huffman.c | `.venv/bin/python harness/checks/snapshot-codec/check.py --negative-test` |
 | Sound: Rust against the C software mixer | `.venv/bin/python harness/checks/sound/check.py --negative-test` |
@@ -164,9 +145,6 @@ emcc/em++ scoped to the engine configure.
 | Downloads and purity vs C bodies (crates-native, expires 2027-01-22) | `.venv/bin/python harness/checks/download-requests/check.py --negative-test` (likewise pure-clients) |
 | Ban list, ban file, ban listing over Lobby::bans (crates-native, expires 2027-01-22) | `.venv/bin/python harness/checks/ban-list/check.py --negative-test` (likewise ban-file, ban-listing) |
 | Renderer scenes: fixed cameras twice, golden pictures, 18 faults (`--baseline-dist DIR` compares in full size) | `.venv/bin/python harness/checks/renderer-scenes/check.py --negative-test` |
-| C-renderer baseline (comparison only, never the product) -> `harness/out/c-dist/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build-c-renderer.sh` |
-| Renderer scenes: Rust product vs C baseline, full size | `.venv/bin/python harness/checks/renderer-scenes/check.py --baseline-dist harness/out/c-dist` |
-| Renderer perf: timedemo fps/frame time, product vs C baseline (docs/perf.md) |  |
 | Upstream ioquake3 merge | `git subtree pull --prefix engine ioq3 main --squash` |
 
 `--demo` takes a demo name in the loaded pack (default
@@ -194,9 +172,9 @@ nondeterminism: `docs/harness.md`.
 
 ## Steering
 
-Goal: no legacy C in the product, the Rust engine built the right
-way, and `binder/` deleted. Progress is C leaving the product build;
-shim and binder code is debt, not progress.
+Goal: no legacy C in the product and the Rust engine built the
+right way. The binder is deleted; progress is behavior owned by
+Rust subsystems with the scaffolding gone in the same diff.
 
 - Behavior-by-behavior, never function-by-function. C is the spec,
   not the template; no 1:1 port. The behavior tree is an
@@ -215,8 +193,7 @@ shim and binder code is debt, not progress.
   Rust for pieces of its own job. Seams are debt, each names the
   cutover that deletes it, and the end state is zero. Test: if the
   engine entry point were Rust, would this crossing still exist?
-  Yes is contract, no is seam. Ledger entries in
-  `binder/seams.toml` carry `kind` accordingly.
+  Yes is contract, no is seam.
 - Equivalence is semantic, not structural: VM trap trace exact,
   simulation state with tolerance, rendering perceptual, protocol
   decoded-state. Quirks players can observe are behavior. The C
@@ -234,20 +211,19 @@ shim and binder code is debt, not progress.
 - Corpus scenarios are law and run every attempt; verification is
   corpus by default, with no new per-layer evals beside them. A
   check in `harness/checks/<slice>/` is for behavior the corpus
-  cannot observe: it calls Rust crates natively, never binder
-  symbols, declares `crates` in `check.json` for scoped selection,
+  cannot observe: it calls Rust crates natively, declares `crates` in `check.json` for scoped selection,
   and carries an `expires` date. A corpus gap is recorded in the slice summary, not worked
   around by editing gate code. See `docs/harness.md`.
 - Replaced C is done when the product no longer links it; the
   source stays as reference. Each cutover re-evaluates the
-  assembled Rust design and removes binder-only types and modules.
+  assembled Rust design and removes transition-only types and modules.
   VoIP/Mumble/AVI are ported, not dropped. Every phase ends
   playable.
 
 ## Rules
 
 - Slices do not edit the gate (`harness/`, `loop/`,
-  `tools/profile.py`, `tools/check-no-assets.sh`) to make themselves
+  `tools/check-no-assets.sh`) to make themselves
   pass. Harness and check fixes must prove they tighten or
   faithfully restore behavior, with negative-test evidence; never
   loosen a standard to get green. See `loop/README.md`,

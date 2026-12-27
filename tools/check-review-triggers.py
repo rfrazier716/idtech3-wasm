@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Review triggers for Rust slices. Stdlib only.
 
-  check-review-triggers.py                     all Rust code in rust/, binder/
+  check-review-triggers.py                     all Rust code in rust/
   check-review-triggers.py --range main...HEAD what the range adds
   check-review-triggers.py --range main        same, up to the working tree
   check-review-triggers.py FILE...             these files
@@ -21,7 +21,7 @@ Triggers:
   status   a function returns a status as an integer.
   output   a parameter exists to return something.
   max      an array is sized by a MAX_* constant.
-The last three do not apply to abi and binder. Test code is ignored.
+The last three do not apply to abi. Test code is ignored.
 
 The code is read as tokens, without types or macro expansion, so status and
 output are heuristics; see the functions below.
@@ -44,8 +44,8 @@ spec.loader.exec_module(guardrails)
 CheckError = guardrails.CheckError
 
 THRESHOLD = 0.10
-RUST_DIRS = ("rust", "binder")
-MAY_LOOK_LIKE_C = ("rust/abi/", "binder/")
+RUST_DIRS = ("rust",)
+MAY_LOOK_LIKE_C = ("rust/abi/",)
 # Not references: guest modules stay QVM, third-party code is not ported.
 C_ROOT = "engine/code"
 NOT_REPLACED = ("cgame", "game", "q3_ui", "ui", "thirdparty", "tools")

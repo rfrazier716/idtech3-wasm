@@ -2,8 +2,7 @@
 
 The Rust engine. It replaces the C engine subsystem by subsystem;
 steering rules are in [AGENTS.md](../AGENTS.md), subsystem contracts
-in [docs/architecture.md](../docs/architecture.md), and rules for
-crossing into C in [binder/README.md](../binder/README.md).
+in [docs/architecture.md](../docs/architecture.md).
 
 ```bash
 cd rust
@@ -11,8 +10,8 @@ cargo test                                             # native
 cargo build --release --target wasm32-unknown-unknown
 ```
 
-`rust-toolchain.toml` is a symlink to the binder's, so there is one compiler
-pin. The tests compare constants and tables with the C sources under
+`rust-toolchain.toml` is the one compiler pin; guest and check-shim
+crates symlink to it. The tests compare constants and tables with the C sources under
 `engine/`.
 
 `tools/check-rust-guardrails.py` checks the rules below that can be
@@ -55,8 +54,7 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `host-web` | Browser host adapters: datagram callback transport and embedding surface |
 | `host-native` | Native host adapters: standalone UDP transport and headless running |
 
-The binder is a separate package in `binder/`, outside this workspace,
-because it has its own target and build profile. A crate is created
+A crate is created
 **with its first slice, not before**.
 
 ## Dependency direction
@@ -79,10 +77,10 @@ cbot -> nothing (runtime names cbot; no cbot -> collision edge)
   and `runtime` passes the bytes to `collision`, which never learns what a
   filesystem is.
 - Every crate is `#![no_std]` plus `alloc`, except `runtime`, the hosts,
-  and `binder`. Clocks, files, and threads are then unavailable rather
+  Clocks, files, and threads are then unavailable rather
   than merely discouraged.
 - Every crate is `#![forbid(unsafe_code)]` except the exemptions
-  declared in `guardrails.toml` (`unsafe = true`: binder, host-web,
+  declared in `guardrails.toml` (`unsafe = true`: host-web,
   guest crates, and check shims).
 
 ## Interfaces

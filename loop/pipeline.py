@@ -49,8 +49,7 @@ from .state import State, TERMINAL
 # Files whose concurrent edit is a semantic conflict even when the
 # other side's paths are disjoint (registries both slices append to).
 SHARED_REGISTRIES = {
-    "binder/seams.toml", "binder/retired.toml", "Cargo.lock",
-    "binder/Cargo.lock", "rust/Cargo.toml",
+    "Cargo.lock", "rust/Cargo.toml",
     "docs/coverage.md",
 }
 

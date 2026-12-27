@@ -348,7 +348,7 @@ change must keep it green.
 
 - Harness scripts, tolerances, and the asset guard are extracted from
   the baseline commit into `loop/.gate/trusted/` and run from there.
-- A diff touching `harness/`, `loop/`, `tools/profile.py`, or
+- A diff touching `harness/`, `loop/`, or
   `tools/check-no-assets.sh` fails. Otherwise a looser gate could merge
   and judge the next candidate. Exceptions: new slice directories in
   `harness/checks/` (a merged check may not be changed or deleted),
@@ -363,8 +363,8 @@ change must keep it green.
 
 Limits: this catches mistakes and shortcuts, it is not a sandbox. The
 agent runs as the same user, so it could alter `.venv/`, `build/`, or
-the loop's database. `tools/build.sh` and `tools/build-profile.sh` are
-the candidate's own, because Rust slices have to change them.
+the loop's database. `tools/build.sh` is the candidate's own,
+because Rust slices have to change it.
 `python3 -m loop evaluate` runs the branch's loop code (with the
 baseline's config and harness) and is a pre-check, not the merge gate.
 
@@ -428,50 +428,14 @@ never conflated (full rationale in `loop/progress.py`):
   perf ratio (`total_time / baseline_total_time`, median of
   repeats, >1 = slower), alongside ours/shim share of current
   execution. Neither is ever the headline.
-  Measurement path (implemented and proven,
-  `tools/build-profile.sh` + `tools/profile.py`): profile build
-  with LLVM PGO counters (`-fprofile-instr-generate`; the first
-  attempt, `-finstrument-functions`, made the engine idle after
-  init), per-function entry counters dumped in-engine at a
-  deterministic ledger sample frame (`harness/profile_hook.c`),
-  executed instructions estimated as
-  sum(entry_count x static instruction count) with frozen
-  per-function weights from the profile wasm. Baseline frozen
-  2026-12-20: 38,594,667,505 estimated legacy executed instructions,
-  108,697,048 calls, seeded demo `demo088-test1` seed 1337,
-  10 samples, interpreter included, harness JPEG encoding excluded. Two
-  runs gave identical counts. Largest entries: `huffman.c:increment`
-  29.7%, `COM_ParseExt` 24.9%, the QVM interpreter loop 18.3%,
-  `CL_CgameSystemCalls` 7.1%. The baseline before this one
-  (39,744,828,076) charged the harness's own screenshots to the engine;
-  the difference is exactly the 1,150,160,571 now listed as harness.
-  Inlined functions have no standalone body and are excluded from
-  the sum (their instructions are inside callers' weights;
-  excluding avoids double counting), so call counts include
-  ~56M inlined-helper calls the executed sum does not itemize.
-  **The first baseline (445,505,836) was wrong.** The dump stepped
-  through LLVM's records at 48 bytes, but this compiler writes 56, so
-  it saw about one function in six. The counts were repeatable, which
-  is why the repeat check did not notice. `tools/profile.py` now
-  rejects a dump with leftover bytes, unknown function names, or no
-  `Com_Frame`. Numbers and cost rankings from before this fix are void.
-  Honest limits: this is not a basic-block counter; loop trip
-  counts inside a function are weighted by static size, so a
-  function with a hot inner loop is underweighted relative to
-  true executed instructions, and one that usually returns early is
-  overweighted (likely for `increment` and `COM_ParseExt`). Startup and
-  map loading are included. It is deterministic, repeatable,
-  and monotone in the right direction; treat the third decimal
-  as noise. Per-function call counts are recorded as diagnostics
-  and feed task prioritization (below). Scope is engine-side
-  execution only: QVM guest bytecode (game/cgame/ui) excluded, it
-  is content and stays QVM by design; harness/web host code
-  excluded too. Baseline (`loop/profile-baseline.json`, committed)
-  is frozen once from the all-legacy engine; rebaselining is a
-  deliberate documented event, never silent.
-
-  How each kind of code is charged (`account()` in
-  `tools/profile.py`):
+  Measurement path: the profile/PGO build retired with the
+  binder and harness build. Legacy linked into the product is
+  zero by construction and proven by the product guardrail over
+  the linker map (every linked object a Rust codegen unit), so
+  measured progress is that proof against the frozen baseline,
+  not an instruction count. The frozen baseline numbers below
+  are the historical record of the metric.
+  How each kind of code was charged (historical):
   - *Legacy C*: entry count x the weight frozen in the baseline, so
     unrelated codegen changes do not move progress. C functions the
     baseline does not know (new or renamed) count as legacy at their
@@ -482,7 +446,7 @@ never conflated (full rationale in `loop/progress.py`):
     Rust without counters is an error, not 0.
   - *Harness*: the JPEG encoder only runs for the harness's screenshots,
     so it is reported as `harness_jpeg` and left out of legacy and
-    progress. The list is `HARNESS` in `tools/profile.py`. Code shared
+    progress. Code shared
     with the decoder stays charged, because textures use it.
   - *Interpreter loops*: one entry runs thousands of guest
     instructions, so they are charged per dispatch: the highest region
