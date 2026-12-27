@@ -1,8 +1,8 @@
 # AGENTS.md
 
 Cheat sheet for agents working in this repo. Read this first, then
-`docs/plan.md`; `docs/behavior-tree.md` is the steering contract
-for the Rust rewrite.
+`docs/architecture.md` for the subsystem contracts. Steering rules
+are in this file; there is no separate plan or behavior-tree doc.
 
 ## What this is
 
@@ -18,9 +18,12 @@ or fetched separately, never bundled. Wasm and JS size are reported
 numbers, never a failing guardrail (Ryan, 2026-12-24: nuke the size
 budget in general, all campaigns). Nothing blocks a merge or needs a
 raise decision because of size; do not shrink code to fit a ceiling
-that no longer exists. Real size discipline returns at Phase 9, when
-Emscripten goes and the harness compiles out of release. Principle and status:
-`README.md` (keep it up to date, screenshots in `docs/images/`).
+that no longer exists. Principle and how to build and run it:
+`README.md` (keep it current truth, screenshots in `docs/images/`).
+No project state in the repo: no status, progress, campaign, attempt,
+milestone, backlog, or benchmark-ledger docs. Git history and PRs are
+the record. Repo docs state current truth only: contracts,
+architecture, and how-to.
 
 ## Layout
 
@@ -45,10 +48,10 @@ Emscripten goes and the harness compiles out of release. Principle and status:
   as reference; retained adapters `cl_retained.c`/`net_retained.c`
   under 8.1/8.3/8.4/Phase 9; cl_cin.c and cl_console.c out
   at E2 deletion, cl_ui.c stays until the UI guest lifecycle
-  lands; 316 seams, 155 retired).
+  lands; 318 seams, 155 retired).
   `binder/build.sh` builds it and is called by
   the engine build scripts; rustc is pinned in
-  `binder/rust-toolchain.toml`. Findings: `docs/fix-plan.md` 2.2. Rules:
+  `binder/rust-toolchain.toml`. Rules:
   `binder/README.md`; every C/Rust crossing is listed in
   `binder/seams.toml`, replaced C in `binder/retired.toml`. After
   changing dependencies of `rust/` crates the binder uses, update
@@ -58,13 +61,16 @@ Emscripten goes and the harness compiles out of release. Principle and status:
   `smoke.py` = smoke + seeded self-check; `playback.py` =
   record/compare CLI. Design: `docs/harness.md`, usage:
   `harness/README.md`.
-- `docs/` — plan.md, fix-plan.md, architecture.md, behavior-tree.md,
-  harness.md, coverage.md (which behavior is checked by what; UNKNOWN
-  there means unchecked, not dead code).
+- `docs/` — architecture.md, harness.md, coverage.md (which behavior
+  is checked by what; UNKNOWN there means unchecked, not dead code),
+  perf.md, botlib-architecture.md, qvm-opcodes.md, tutorials/, tools/.
 - `tools/` — setup/build/fetch/pack/guard scripts (below).
-- `loop/` — eval iteration loop: branch -> agent picks one task ->
-  commit -> independent harness gate -> merge or keep branch.
-  Design/commands: `loop/README.md`; agent prompt: `loop/prompt.md`;
+- `loop/` — gate, corpus, and profile machinery, plus the dormant
+  eval-loop agent runner. The runner is not live: campaigns replaced
+  it, and nothing should launch it or advertise it as the way work
+  happens. The live surface is `python3 -m loop evaluate`,
+  `gate-regress`, and `corpus`, which CI and `tools/corpus.py` use.
+  Design: `loop/README.md`.
 - `dist/` — build output + fetched assets (gitignored).
 - `harness/out/` — ledgers, goldens, screenshots, console logs
   (gitignored). Recorded ledger dirs live wherever `--out` points;
@@ -98,10 +104,10 @@ emcc/em++ scoped to the engine configure.
 | Build raw product to Wasm -> `dist/` | `./tools/build.sh` |
 | Sanity: cheap rules before every commit (`--quick`, `--baseline SHA`) | `./tools/sanity.py` |
 | Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
-| Rust guardrails: source checks (fix-plan 3.4) | `python3 tools/check-rust-guardrails.py source` |
+| Rust guardrails: source checks | `python3 tools/check-rust-guardrails.py source` |
 | Rust guardrails: built product (after `build.sh`) | `python3 tools/check-rust-guardrails.py product` |
 | Rust guardrails: harness/reference build (after `build-harness.sh`, emsdk sourced) | `python3 tools/check-rust-guardrails.py harness` (`--write-imports` accepts new harness host imports) |
-| Review triggers: symptoms of a 1:1 port (fix-plan 3.5) | `python3 tools/check-review-triggers.py --range main --c-ref engine/code/qcommon/huffman.c` (no arguments: all Rust code; exit 1 = flagged, not proof) |
+| Review triggers: symptoms of a 1:1 port (not a CI step: a finding starts a review, it is not a failure) | `python3 tools/check-review-triggers.py --range main --c-ref engine/code/qcommon/huffman.c` (no arguments: all Rust code; exit 1 = flagged, not proof) |
 | Rust guardrails and review triggers: tests with seeded violations | `python3 -m unittest discover tools/tests -v` |
 | Linker map of the all-C reference (only once `binder/retired.toml` has entries) | `./tools/build-reference-map.sh` |
 | Fetch OpenArena assets -> `dist/baseoa/` | `./tools/fetch-assets.sh` |
@@ -119,36 +125,28 @@ emcc/em++ scoped to the engine configure.
 | Diff two recorded ledgers | `.venv/bin/python harness/playback.py compare-ledgers harness/out/golden harness/out/compare/candidate` |
 | Asset guard (also CI + pre-commit) | `./tools/check-no-assets.sh` (`--staged` for staged files) |
 | Enable pre-commit hook (once per clone) | `git config core.hooksPath .githooks` |
-| Eval loop: one iteration, no model | `python3 -m loop run-once --agent dry-run` |
-| Eval loop: one iteration with a model (`claude-opus`, `neon-xhigh`, `neon-high`, `helium-xhigh`, `helium-high`; aliases `claude`, `agy`) | `python3 -m loop run-once --agent neon-high` |
-| Eval loop: same harness, other model | `python3 -m loop run-once --agent agy --model gemini-4-carbon-high` |
-| Eval loop: resume interrupted attempt | `python3 -m loop resume [--attempt <id>] [--no-push]` |
-| Eval loop: status / history, with imputed (not billed) cost per model, limits, active blocks | `python3 -m loop status` / `python3 -m loop history` |
-| Eval loop: run despite cost caps / failure budget (operator only, recorded) | `python3 -m loop run-once --override-limits --agent neon-high --task "..."` |
-| Eval loop: gate current branch vs main | `python3 -m loop evaluate` |
-| Eval loop: replay past verdicts + mutants through the gate (operator) | `python3 -m loop gate-regress [--only ID ...]` |
+| Gate current branch vs main (loop machinery) | `python3 -m loop evaluate` |
+| Replay past verdicts + mutants through the gate (operator) | `python3 -m loop gate-regress [--only ID ...]` |
 | Corpus t0 goldens: record once from the reference / verify (operator) | `python3 -m loop corpus record` / `python3 -m loop corpus verify` |
-| Eval loop: attempt that must edit the gate (operator only) | `python3 -m loop run-once --allow-gate-changes --task "..."` |
-| Eval loop: ours-vs-legacy progress trend/chart | `python3 -m loop progress` |
-| Eval loop tests | `python3 -m unittest discover loop/tests -v` |
+| Loop machinery tests | `python3 -m unittest discover loop/tests -v` |
 | Profile build (PGO counters) -> `dist-profile/` | `source ~/.emsdk/emsdk_env.sh && ./tools/build-profile.sh` |
 | Measure executed-instruction progress | `.venv/bin/python tools/profile.py run --repeat 2 --samples 10` |
 | Freeze/rebaseline progress baseline (deliberate) | `.venv/bin/python tools/profile.py run --samples 10 --freeze-baseline` |
-| QVM runtime: Rust against the C interpreter (fix-plan 4.1) | `.venv/bin/python harness/checks/qvm-runtime/check.py --negative-test` |
-| Snapshot codec: Rust against msg.c and huffman.c (fix-plan 4.2) | `.venv/bin/python harness/checks/snapshot-codec/check.py --negative-test` |
-| Sound: Rust against the C software mixer (fix-plan 5.3) | `.venv/bin/python harness/checks/sound/check.py --negative-test` |
-| Material scripts: Rust against tr_shader.c (fix-plan 6.1) | `.venv/bin/python harness/checks/material-scripts/check.py --negative-test` |
-| Impact marks: Rust against tr_marks.c (fix-plan 6.2) | `.venv/bin/python harness/checks/impact-marks/check.py --negative-test` |
-| Light sampling: Rust against tr_light.c (fix-plan 6.3) | `.venv/bin/python harness/checks/light-grid/check.py --negative-test` |
-| Model tags and bounds: Rust against tr_model.c (fix-plan 6.4) | `.venv/bin/python harness/checks/model-tags/check.py --negative-test` |
-| Picture files: Rust against tr_image_*.c and puff.c (fix-plan 6.5) | `.venv/bin/python harness/checks/image-files/check.py --negative-test` |
-| Material definitions: Rust (not in the product yet) against ParseShader in tr_shader.c (fix-plan 6.6) | `.venv/bin/python harness/checks/material-parse/check.py --negative-test` |
-| Material catalog & compilation: Rust (not in the product yet) against tr_shader.c (fix-plan 6.8) | `.venv/bin/python harness/checks/material-catalog/check.py --negative-test` |
-| World visibility: Rust against R_MarkLeaves/R_RecursiveWorldNode in tr_world.c (fix-plan 6.9) | `.venv/bin/python harness/checks/world-visibility/check.py --negative-test` |
-| Door and platform visibility: Rust against R_AddWorldSurface/R_AddBrushModelSurfaces in tr_world.c (fix-plan 6.9) | `.venv/bin/python harness/checks/door-visibility/check.py --negative-test` |
-| Skeletal model culling: MDR and IQM through the Rust model cull against tr_animation.c/tr_model_iqm.c (fix-plan 6.10) | `.venv/bin/python harness/checks/skeletal-culling/check.py --negative-test` |
-| Door lights: Rust against R_DlightBmodel/R_TransformDlights in tr_light.c (fix-plan 6.x) | `.venv/bin/python harness/checks/door-lights/check.py --negative-test` |
-| Model level of detail: Rust against R_ComputeLOD in tr_mesh.c (fix-plan 6.x) | `.venv/bin/python harness/checks/model-detail/check.py --negative-test` |
+| QVM runtime: Rust against the C interpreter | `.venv/bin/python harness/checks/qvm-runtime/check.py --negative-test` |
+| Snapshot codec: Rust against msg.c and huffman.c | `.venv/bin/python harness/checks/snapshot-codec/check.py --negative-test` |
+| Sound: Rust against the C software mixer | `.venv/bin/python harness/checks/sound/check.py --negative-test` |
+| Material scripts: Rust against tr_shader.c | `.venv/bin/python harness/checks/material-scripts/check.py --negative-test` |
+| Impact marks: Rust against tr_marks.c | `.venv/bin/python harness/checks/impact-marks/check.py --negative-test` |
+| Light sampling: Rust against tr_light.c | `.venv/bin/python harness/checks/light-grid/check.py --negative-test` |
+| Model tags and bounds: Rust against tr_model.c | `.venv/bin/python harness/checks/model-tags/check.py --negative-test` |
+| Picture files: Rust against tr_image_*.c and puff.c | `.venv/bin/python harness/checks/image-files/check.py --negative-test` |
+| Material definitions: Rust against ParseShader in tr_shader.c | `.venv/bin/python harness/checks/material-parse/check.py --negative-test` |
+| Material catalog & compilation: Rust against tr_shader.c | `.venv/bin/python harness/checks/material-catalog/check.py --negative-test` |
+| World visibility: Rust against R_MarkLeaves/R_RecursiveWorldNode in tr_world.c | `.venv/bin/python harness/checks/world-visibility/check.py --negative-test` |
+| Door and platform visibility: Rust against R_AddWorldSurface/R_AddBrushModelSurfaces in tr_world.c | `.venv/bin/python harness/checks/door-visibility/check.py --negative-test` |
+| Skeletal model culling: MDR and IQM through the Rust model cull against tr_animation.c/tr_model_iqm.c | `.venv/bin/python harness/checks/skeletal-culling/check.py --negative-test` |
+| Door lights: Rust against R_DlightBmodel/R_TransformDlights in tr_light.c | `.venv/bin/python harness/checks/door-lights/check.py --negative-test` |
+| Model level of detail: Rust against R_ComputeLOD in tr_mesh.c | `.venv/bin/python harness/checks/model-detail/check.py --negative-test` |
 | Live bot match: same seed twice, golden match, four faults | `.venv/bin/python harness/checks/bot-match/check.py --negative-test` |
 | Cbot instrument match (profiling build only: `IDT3_CBOT=1 ./tools/build.sh` first; default distribution build excludes cbot and the check fails up front on it) | `.venv/bin/python harness/checks/cbot-match/check.py --negative-test` |
 | More bot matches: `oa_shouse` and seed 4242, skills 1 and 5, goldens, eight faults | `.venv/bin/python harness/checks/bot-match-maps/check.py --negative-test` |
@@ -197,7 +195,7 @@ shim and binder code is debt, not progress.
 - Behavior-by-behavior, never function-by-function. C is the spec,
   not the template; no 1:1 port. The behavior tree is an
   observable-behavior contract, not an internal design blueprint:
-  Rust design is free (ECS or other) as long as equivalence passes.
+  Rust design is free as long as equivalence passes; ECS, arena, and slotmap crates are banned (`rust/README.md` Storage), and a hand-written equivalent is for review to catch.
 - Work is an ownership move: state ownership moves to Rust, the C
   path unlinks, and the scaffolding that carried the split is
   deleted in the same diff. Size work at subsystem ownership, the
@@ -220,14 +218,20 @@ shim and binder code is debt, not progress.
 - QVM ABI stays stable; extensions opt-in via capability
   negotiation. Architecture before performance, but the design must
   extend to efficient performance without bloat.
+- Every slice summary answers four questions: what can a player,
+  guest, or peer observe; which C structures were not carried over
+  and what replaced them; which quirks were kept and which test
+  covers each; which C files left the product build. No real answer
+  to the second question means the slice goes back. The gate does
+  not reject an empty answer; sending a slice back is the
+  reviewer's decision.
 - Corpus scenarios are law and run every attempt; verification is
   corpus by default, with no new per-layer evals beside them. A
   check in `harness/checks/<slice>/` is for behavior the corpus
   cannot observe: it calls Rust crates natively, never binder
   symbols, declares `crates` in `check.json` for scoped selection,
-  and carries an `expires` date. Attempts cannot edit gate code,
-  so a corpus gap is recorded in the attempt summary, not worked
-  around. See `docs/harness.md`.
+  and carries an `expires` date. A corpus gap is recorded in the slice summary, not worked
+  around by editing gate code. See `docs/harness.md`.
 - Replaced C is done when the product no longer links it; the
   source stays as reference. Each cutover re-evaluates the
   assembled Rust design and removes binder-only types and modules.
@@ -236,9 +240,12 @@ shim and binder code is debt, not progress.
 
 ## Rules
 
-- Attempts do not edit the gate (`harness/`, `loop/`,
-  `tools/profile.py`, `tools/check-no-assets.sh`); the loop rejects
-  such diffs. See `loop/README.md`, "Gate integrity".
+- Slices do not edit the gate (`harness/`, `loop/`,
+  `tools/profile.py`, `tools/check-no-assets.sh`) to make themselves
+  pass. Harness and check fixes must prove they tighten or
+  faithfully restore behavior, with negative-test evidence; never
+  loosen a standard to get green. See `loop/README.md`,
+  "Gate integrity".
 
 - No game data in the repo: no pk3s/zips/bundles/large files.
   Assets and demo files are fetched/sourced externally into
@@ -246,7 +253,9 @@ shim and binder code is debt, not progress.
   exception: documentation screenshots `docs/images/*.jpg|png`
   ≤256KB. Guard: `tools/check-no-assets.sh` (pre-commit + CI).
 - Harness uses the minimal pack (~28MB) by default, not the full
-  OpenArena set. Gameplay asset loading direction: IDBFS cache +
-  fetch-on-demand, not preload.
-- Keep `README.md` current (status, screenshots, harness design,
-  principle) when behavior/status changes.
+  OpenArena set. Gameplay asset loading: OPFS cache + fetch-on-demand,
+  not preload.
+- Keep `README.md` and guidance docs current truth (what it is, how
+  to build and run it, contracts) when behavior changes. Do not add
+  project state: no status or progress narration, decision logs,
+  task lists, or benchmark ledgers in the repo.

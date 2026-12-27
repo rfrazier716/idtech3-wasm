@@ -290,12 +290,8 @@ engine work in the sense of the earlier section — tokenizing and
 preprocessing are generic — but it is shared infrastructure that
 happens to live in the bot subsystem, and deleting botlib C stalls
 on it unless the parser is ported or split out first. The behavior
-tree already flags the split (`docs/behavior-tree.md:487`, under UI
-host services), and the fix plan carries it as an 8.1 item. Whether
-the parser rides the botlib campaign or the UI host work is an open
-sequencing decision; what is not open is that it must be decided
-explicitly, because it is the one place botlib deletion touches the
-client.
+split is the one place botlib deletion touches the client, so it
+must be decided explicitly.
 
 ## Contrast with cbot
 

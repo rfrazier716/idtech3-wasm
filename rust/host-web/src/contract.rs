@@ -4,8 +4,7 @@
 //! a browser page today, a native shell later. This is contract,
 //! not seam: it survives the binder, Emscripten, and SDL leaving.
 //!
-//! Shape rules, from the approved plan
-//! (`docs/emscripten-removal-plan.md`):
+//! Shape rules (see `docs/architecture.md`, Raw host):
 //!
 //! - The engine is stepped. The host delivers one [`FrameInput`]
 //!   per step and receives [`HostRequest`] values back. Nothing

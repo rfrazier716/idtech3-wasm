@@ -1,9 +1,9 @@
 # QVM Opcode Edge-Case Semantics
 
 Specification of edge-case QVM bytecode semantics for `idtech3-wasm`
-(Phase 2.4 of [fix-plan.md](fix-plan.md)). Both the C Wasm reference
+Both the C Wasm reference
 interpreter (`engine/code/qcommon/vm_interpreted.c`, no longer in the
-product) and the Rust runtime that replaced it (`rust/qvm`, Phase 4.1)
+product) and the Rust runtime that replaced it (`rust/qvm`)
 implement this contract; `harness/checks/qvm-runtime/` compares them.
 
 Verified directly on the C Wasm build (`dist/ioquake3.wasm`) via the

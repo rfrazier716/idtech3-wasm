@@ -117,8 +117,8 @@ def c_guardrails(ctx):
                       str(SCRIPT_DIR / "check-rust-guardrails.py"),
                       "source", "--root", str(ctx.root)], ctx.root, 300)
     return [] if code == 0 else [
-        f"rust-guardrails: {out[-1500:]}\n    fix: see rust/README.md and "
-        "docs/fix-plan.md 3.4; a check's README.md must document its "
+        f"rust-guardrails: {out[-1500:]}\n    fix: see rust/README.md; "
+        "a check's README.md must document its "
         "--negative-test"]
 
 

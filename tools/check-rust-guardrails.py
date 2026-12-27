@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guardrails for the Rust engine (docs/fix-plan.md 3.4, 3.6). Stdlib only.
+"""Guardrails for the Rust engine. Stdlib only.
 
   check-rust-guardrails.py source            needs cargo, no engine build
   check-rust-guardrails.py product           needs tools/build.sh output;
@@ -35,7 +35,10 @@ Exit 1 if any check fails.
 Tests, one seeded violation or more per rule: tools/tests/.
 
 The source checks read tokens, not text, so comments and strings do not
-count. They do not expand macros.
+count. They do not expand macros. `include!` and `#[path]` are rejected
+in product code because they would hide files from these checks. Whether
+a check's seeded fault is a good one is for review; the guardrail only
+proves a fault-injection run exists.
 """
 from __future__ import annotations
 

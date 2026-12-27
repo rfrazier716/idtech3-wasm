@@ -135,7 +135,7 @@ pub trait RetainedServices {
     fn avi_frame(&mut self, args: FrameArgs) -> Step;
     /// One retained-service cgame trap (cvar/fs/collision/sound/
     /// renderer/cinematic/botlib-PC by number; owners in
-    /// docs/client-campaign-plan.md M6.4). Domain traps never reach
+    /// docs/architecture.md, Retained services). Domain traps never reach
     /// here. Default is the C bad-trap drop, so a service that does
     /// not implement a trap fails loudly, never silently.
     fn cgame_trap(&mut self, trap: &Trap, _guest: &mut dyn GuestAccess) -> Result<i32, Fault> {

@@ -1,5 +1,5 @@
 //! Proves zero heap allocations in steady-state mixing, voice start, looping,
-//! respatialization, and raw sample streaming (docs/fix-plan.md performance rule).
+//! respatialization, and raw sample streaming.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

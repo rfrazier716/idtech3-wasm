@@ -39,7 +39,7 @@ jobs:
         run: |
           cargo test --locked -p idt3-runtime --features cbot
           cargo test --locked -p idt3-host-web --features cbot
-      - name: Guardrails, source checks (docs/fix-plan.md 3.4)
+      - name: Guardrails, source checks
         run: python3 tools/check-rust-guardrails.py source
       - name: Guardrails reject seeded violations
         run: python3 -m unittest discover tools/tests -v
@@ -90,7 +90,7 @@ jobs:
           if python3 tools/check-rust-guardrails.py needs-reference; then
             ./tools/build-reference-map.sh
           fi
-      - name: Guardrails, product and harness checks (docs/fix-plan.md 3.4)
+      - name: Guardrails, product and harness checks
         run: |
           python3 tools/check-rust-guardrails.py product
           python3 tools/check-rust-guardrails.py harness

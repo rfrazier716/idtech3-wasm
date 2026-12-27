@@ -1,9 +1,9 @@
 # rust
 
-The Rust engine. It replaces the C engine slice by slice, in the order
-given by [behavior-tree.md](../docs/behavior-tree.md). The rules below come
-from [fix-plan 3.1 and 3.2](../docs/fix-plan.md); rules for crossing into C
-are in [binder/README.md](../binder/README.md).
+The Rust engine. It replaces the C engine subsystem by subsystem;
+steering rules are in [AGENTS.md](../AGENTS.md), subsystem contracts
+in [docs/architecture.md](../docs/architecture.md), and rules for
+crossing into C in [binder/README.md](../binder/README.md).
 
 ```bash
 cd rust
@@ -15,13 +15,14 @@ cargo build --release --target wasm32-unknown-unknown
 pin. The tests compare constants and tables with the C sources under
 `engine/`.
 
-`tools/check-rust-guardrails.py source` checks the rules below that can be
-checked mechanically ([fix-plan 3.4](../docs/fix-plan.md)). Policy:
+`tools/check-rust-guardrails.py` checks the rules below that can be
+checked mechanically; its docstring is the complete mode and policy
+list. Policy files:
 
-- `guardrails.toml`: crates, allowed dependencies, banned crates, exemptions,
-  size budget.
+- `guardrails.toml`: crates, allowed dependencies, banned crates, exemptions.
 - `DEPENDENCIES.md`: approved third-party crates and how one is accepted.
-- `wasm-imports.txt`: host functions the product may import.
+- `wasm-imports.txt`: host functions the harness build may import.
+- `host-imports-target.txt`: host functions the product may import.
 
 `tools/check-review-triggers.py` flags symptoms of a 1:1 port: C function
 and file names, integer status returns, output parameters, `MAX_*` arrays.
@@ -60,7 +61,7 @@ A crate is created **with its first slice, not before**. Planned:
 | `client` | Connection state, usercmds, snapshot history, demos |
 | `bots` | AAS, routing, movement and goal services |
 | `script` | Preprocessor script tokenizer behind the `PC_*` host traps; historically in botlib, consumed by bots, client, and runtime, depends on nothing |
-| `cbot` | Client-side bot test instrument: snapshot-only decisions, usercmd intent (default off; see `docs/cbot-campaign-plan.md`) |
+| `cbot` | Client-side bot test instrument: snapshot-only decisions, usercmd intent (default off; see `docs/architecture.md`, Cbot instrument) |
 | `runtime` | Composition root: frame order, trap routing, cvars, console |
 | `host-web` | Wasm imports and exports; the only product target |
 | `host-native` | Headless runner for tests |
@@ -89,7 +90,9 @@ qvm, netcode -> abi
 - Every crate is `#![no_std]` plus `alloc`, except `runtime`, the hosts,
   `binder`, and `tools/check`. Clocks, files, and threads are then
   unavailable rather than merely discouraged.
-- Every crate is `#![forbid(unsafe_code)]`, except `binder` and `host-web`.
+- Every crate is `#![forbid(unsafe_code)]` except the exemptions
+  declared in `guardrails.toml` (`unsafe = true`: binder, host-web,
+  guest crates, and check shims).
 
 ## Interfaces
 
@@ -117,7 +120,7 @@ Checked in review of each slice.
   trap number and reports unknown names as unsupported. Its number, and
   those it returns, are outside the stock ranges. Before defining it, check
   Quake3e's `trap_GetValue` convention and share that if it fits. No
-  extension ships before Phase 3 of [plan.md](../docs/plan.md).
+  extension ships before that check is done.
 
 ## Storage
 
