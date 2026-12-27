@@ -267,6 +267,106 @@ def check_dependency_direction(repo: Repo):
     return errors, f"{len(repo.packages())} crates, {edges} edges"
 
 
+SDK_MODULES = {"game", "cgame", "ui", "shared"}
+
+
+def _tier_edge_error(name, crate, dep_name, dep):
+    """Why one allowed-dependency edge breaks the SDK tiers, or None.
+
+    The deps list in guardrails.toml is the allowlist; this is the
+    shape every entry in it must have, so a future crate cannot be
+    wired across the boundary by adding one line to the policy.
+    """
+    tier, dep_tier = crate.get("tier"), dep.get("tier")
+    module, dep_module = crate.get("module"), dep.get("module")
+    if tier == 0:
+        if dep_tier != 0:
+            return f"Tier 0 contract crate depends on Tier {dep_tier} {dep_name}"
+        if module and dep_module:
+            return (f"module API {name} depends on module API {dep_name}; "
+                    "the three APIs never name each other")
+    elif tier == 1:
+        if dep_tier == 0:
+            if dep_module and dep_module != module:
+                return (f"Tier 1 {module} crate depends on the {dep_module} "
+                        f"API {dep_name}; game, cgame, and UI cannot name "
+                        "each other")
+            if module == "shared" and dep_module:
+                return (f"Tier 1 shared crate depends on module API "
+                        f"{dep_name}; shared code sees sdk-types and math only")
+        elif dep_tier == 1:
+            if dep_module != "shared" or module == "shared":
+                return (f"Tier 1 {module} crate depends on Tier 1 "
+                        f"{dep_module} crate {dep_name}; only shared crates "
+                        "may be named across module slots")
+        else:
+            return (f"Tier 1 {module} crate depends on Tier {dep_tier} "
+                    f"{dep_name}; game crates cannot name engine crates")
+    elif tier == 2:
+        if dep_tier not in (0, 2):
+            return (f"Tier 2 engine crate depends on Tier {dep_tier} "
+                    f"{dep_name}; the engine never depends on a game or "
+                    "an app")
+    elif tier == 3:
+        if dep_tier == 3:
+            return f"Tier 3 app crate depends on Tier 3 {dep_name}"
+    return None
+
+
+def check_sdk_tiers(repo: Repo):
+    """The four-tier single-binary SDK dependency DAG.
+
+    Every policy crate carries a tier. Tier 0 and non-legacy
+    Tier 1 crates take no std or unsafe exemption: that is what
+    makes no_std, forbid(unsafe_code), and zero globals hold for
+    SDK game code by construction rather than by review. Legacy
+    QVM guest crates are the named exception, only under guest/,
+    and they retire with the transpiler.
+    """
+    errors = []
+    for name, crate in sorted(repo.crates.items()):
+        tier = crate.get("tier")
+        if tier not in (0, 1, 2, 3):
+            errors.append(f"crate.{name}: tier must be 0, 1, 2, or 3, "
+                          f"got {tier!r}")
+            continue
+        module = crate.get("module")
+        if tier in (0, 1) and module is not None and module not in SDK_MODULES:
+            errors.append(f"crate.{name}: module {module!r} is not one of "
+                          f"{sorted(SDK_MODULES)}")
+        if tier == 1 and module is None:
+            errors.append(f"crate.{name}: Tier 1 crate needs a module "
+                          "(game, cgame, ui, or shared)")
+        if tier in (2, 3) and module is not None:
+            errors.append(f"crate.{name}: Tier {tier} crate takes no "
+                          "module slot")
+        legacy = bool(crate.get("legacy_guest"))
+        if legacy and (tier != 1 or not (
+                crate["path"].startswith("guest/")
+                or crate["path"] == "harness/checks/qvm-traps/generated")):
+            errors.append(f"crate.{name}: legacy_guest is only for Tier 1 "
+                          "crates under guest/ (plus the generated QVM "
+                          "guest bindings)")
+        if tier in (0, 1) and not legacy:
+            for flag in ("std", "unsafe"):
+                if crate.get(flag):
+                    errors.append(
+                        f"crate.{name}: Tier {tier} SDK crate may not take "
+                        f"the {flag} exemption; only legacy QVM guests do")
+        for dep_name in crate.get("deps", []):
+            dep = repo.crates.get(dep_name)
+            if dep is None or dep.get("tier") not in (0, 1, 2, 3):
+                continue  # policy paths check names the missing crate
+            problem = _tier_edge_error(name, crate, dep_name, dep)
+            if problem:
+                errors.append(f"{name} -> {dep_name}: {problem}")
+    counts = {tier: sum(1 for c in repo.crates.values()
+                         if c.get("tier") == tier)
+              for tier in (0, 1, 2, 3)}
+    note = ", ".join(f"tier {tier}: {counts[tier]}" for tier in (0, 1, 2, 3))
+    return errors, note
+
+
 def check_no_std(repo: Repo, build=True):
     errors, names = [], []
     for crate_dir, pkg in repo.packages().items():
@@ -364,13 +464,18 @@ ALLOCATOR_EXEMPTION_NAME = "HEAP"
 
 
 def check_no_globals(repo: Repo):
-    # Guest crates are the sanctioned exception: a QVM guest has no
-    # caller to own state and vmMain is re-entrant, so the runtime
-    # provides exactly one interior-mutable state cell per guest
-    # (guest/README.md, "State ownership and re-entrancy"). Engine
-    # crates keep the full rule.
+    # Legacy guest crates are the sanctioned exception: a QVM guest
+    # has no caller to own state and vmMain is re-entrant, so the
+    # runtime provides exactly one interior-mutable state cell per
+    # guest (guest/README.md, "State ownership and re-entrancy").
+    # The exemption names those crates in guardrails.toml
+    # (legacy_guest = true); it is not a directory prefix, so a new
+    # SDK game crate gets the full rule wherever it lives, and so
+    # does any other crate under guest/.
+    legacy = tuple(c["path"] + "/" for c in repo.crates.values()
+                   if c.get("legacy_guest"))
     files = [f for f in repo.rust_files(product_only=True)
-             if not f.startswith("guest/")]
+             if not f.startswith(legacy)]
     defs: dict[str, set[str]] = {}
     aliases: dict[str, set[str]] = {}
     consts = set()
@@ -1155,6 +1260,7 @@ def main(argv=None) -> int:
         return run([
             ("policy paths exist", check_policy_paths, repo),
             ("dependency direction", check_dependency_direction, repo),
+            ("sdk tiers", check_sdk_tiers, repo),
             ("systems are no_std", check_no_std, repo),
             ("unsafe code forbidden", check_forbid_unsafe, repo),
             ("no globals", check_no_globals, repo),

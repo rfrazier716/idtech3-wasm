@@ -62,13 +62,5 @@ pub fn roughly_unit(a: Vec3) -> Vec3 {
     times(a, guess * (1.5 - squared * 0.5 * guess * guess))
 }
 
-/// Correctly rounded. `core` has none yet.
-#[inline(never)] // for size
-pub fn square_root(value: f32) -> f32 {
-    if value.is_nan() || value <= 0.0 || value.is_infinite() {
-        return value;
-    }
-    let value = f64::from(value);
-    let guess = f64::from_bits((value.to_bits() >> 1) + (1023 << 51));
-    (0..5).fold(guess, |root, _| 0.5 * (root + value / root)) as f32
-}
+/// Correctly rounded, from `rust/math`.
+pub use math::sqrt_f32 as square_root;

@@ -1,0 +1,10 @@
+[package]
+name = "idt3-math"
+version = "0.0.0"
+description = "Deterministic float math shared by the engine and SDK game crates"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "math"

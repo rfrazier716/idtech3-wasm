@@ -951,16 +951,11 @@ fn usercmd_bytes(cmd: &client::UserCmd) -> Vec<u8> {
     out
 }
 
-// no_std float math for the CG_SIN family. Range-reduced Taylor /
-// Newton forms; deterministic across hosts, guest-visible only as
-// float bits the cgame computes with.
+// Float math for the CG_SIN family lives in `rust/math`:
+// deterministic across hosts, guest-visible only as float bits
+// the cgame computes with.
 fn floor_f32(x: f32) -> f32 {
-    let i = x as i64;
-    if x < 0.0 && x != i as f32 {
-        (i - 1) as f32
-    } else {
-        i as f32
-    }
+    math::floor_f32(x)
 }
 /// Host-side cgame operations on ClientHost. Implemented here so
 /// client_host.rs stays the session/transport composition.

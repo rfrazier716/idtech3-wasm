@@ -11,3 +11,4 @@ name = "render"
 
 [dependencies]
 formats = { package = "idt3-formats", path = "../formats" }
+math = { package = "idt3-math", path = "../math" }

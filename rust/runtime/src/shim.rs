@@ -750,23 +750,15 @@ pub mod shared {
     }
 
     pub fn floor_f32(value: f32) -> f32 {
-        let whole = value as i64;
-        if value < 0.0 && value != whole as f32 {
-            (whole - 1) as f32
-        } else {
-            whole as f32
-        }
+        math::floor_f32(value)
     }
 
     fn sqrt_f64(value: f64) -> f64 {
         if value <= 0.0 || value.is_nan() {
-            return value;
+            value
+        } else {
+            math::sqrt_f64(value)
         }
-        let mut guess = f64::from_bits((value.to_bits() >> 1) + (1023 << 51));
-        for _ in 0..6 {
-            guess = 0.5 * (guess + value / guess);
-        }
-        guess
     }
 
     /// `VectorNormalize`: returns length, scales in place
@@ -792,43 +784,14 @@ pub mod shared {
         [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
     }
 
-    /// Sine in f64, range-reduced Taylor form. Beside
-    /// value: guest trap math still settles through
-    /// platform facts for libm bit exactness.
+    /// Sine in f64, from `rust/math`: the one deterministic
+    /// series the engine and SDK games share.
     pub fn sin_f64(x: f64) -> f64 {
-        const TWO_PI: f64 = core::f64::consts::TAU;
-        const HALF_PI: f64 = core::f64::consts::FRAC_PI_2;
-        const PI: f64 = core::f64::consts::PI;
-        let k = if x >= 0.0 {
-            ((x + PI) / TWO_PI) as i64
-        } else {
-            ((x - PI) / TWO_PI) as i64
-        };
-        let mut r = x - k as f64 * TWO_PI;
-        if r > HALF_PI {
-            r = PI - r;
-        } else if r < -HALF_PI {
-            r = -PI - r;
-        }
-        let r2 = r * r;
-        let mut term = r;
-        let mut sum = r;
-        for coeff in [
-            -1.0 / 6.0,
-            1.0 / 120.0,
-            -1.0 / 5040.0,
-            1.0 / 362_880.0,
-            -1.0 / 39_916_800.0,
-            1.0 / 6_227_020_800.0,
-        ] {
-            term *= r2;
-            sum += term * coeff;
-        }
-        sum
+        math::sin_f64(x)
     }
 
     pub fn cos_f64(x: f64) -> f64 {
-        sin_f64(x + core::f64::consts::FRAC_PI_2)
+        math::cos_f64(x)
     }
 
     /// `AngleVectors` forward, right, up for pitch, yaw,
@@ -868,46 +831,7 @@ pub mod shared {
     }
 
     pub fn atan2_f64(y: f64, x: f64) -> f64 {
-        if x > 0.0 {
-            atan_f64(y / x)
-        } else if x < 0.0 {
-            if y >= 0.0 {
-                atan_f64(y / x) + core::f64::consts::PI
-            } else {
-                atan_f64(y / x) - core::f64::consts::PI
-            }
-        } else if y > 0.0 {
-            core::f64::consts::FRAC_PI_2
-        } else if y < 0.0 {
-            -core::f64::consts::FRAC_PI_2
-        } else {
-            0.0
-        }
-    }
-
-    fn atan_f64(mut x: f64) -> f64 {
-        // Reduce by tan half-angle: atan(x) = 2 atan(x /
-        // (1 + sqrt(1 + x*x))), three times, then Taylor.
-        let mut scale = 1.0;
-        for _ in 0..3 {
-            x = x / (1.0 + sqrt_f64(1.0 + x * x));
-            scale *= 2.0;
-        }
-        let x2 = x * x;
-        let mut term = x;
-        let mut sum = x;
-        for (i, coeff) in [1.0 / 3.0, 1.0 / 5.0, 1.0 / 7.0, 1.0 / 9.0, 1.0 / 11.0]
-            .iter()
-            .enumerate()
-        {
-            term *= x2;
-            if i % 2 == 0 {
-                sum -= term * coeff;
-            } else {
-                sum += term * coeff;
-            }
-        }
-        sum * scale
+        math::atan2_f64(y, x)
     }
 
     /// `vectoangles` pitch and yaw in degrees, roll zero.

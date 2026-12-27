@@ -18,6 +18,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-abi",
  "idt3-formats",
+ "idt3-math",
 ]
 
 [[package]]
@@ -32,10 +33,20 @@ name = "idt3-cbot"
 version = "0.0.0"
 
 [[package]]
+name = "idt3-cgame-api"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-math",
+ "idt3-sdk-types",
+]
+
+[[package]]
 name = "idt3-client"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
+ "idt3-math",
  "idt3-netcode",
 ]
 
@@ -44,6 +55,7 @@ name = "idt3-collision"
 version = "0.0.0"
 dependencies = [
  "idt3-formats",
+ "idt3-math",
 ]
 
 [[package]]
@@ -53,6 +65,15 @@ dependencies = [
  "jpeg-encoder",
  "miniz_oxide",
  "opus-rs",
+]
+
+[[package]]
+name = "idt3-game-api"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-math",
+ "idt3-sdk-types",
 ]
 
 [[package]]
@@ -68,6 +89,10 @@ version = "0.0.0"
 dependencies = [
  "idt3-runtime",
 ]
+
+[[package]]
+name = "idt3-math"
+version = "0.0.0"
 
 [[package]]
 name = "idt3-netcode"
@@ -88,6 +113,7 @@ name = "idt3-render"
 version = "0.0.0"
 dependencies = [
  "idt3-formats",
+ "idt3-math",
 ]
 
 [[package]]
@@ -101,6 +127,7 @@ dependencies = [
  "idt3-client",
  "idt3-collision",
  "idt3-formats",
+ "idt3-math",
  "idt3-netcode",
  "idt3-qvm",
  "idt3-render",
@@ -114,6 +141,13 @@ name = "idt3-script"
 version = "0.0.0"
 
 [[package]]
+name = "idt3-sdk-types"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+]
+
+[[package]]
 name = "idt3-server"
 version = "0.0.0"
 dependencies = [
@@ -121,6 +155,15 @@ dependencies = [
  "idt3-collision",
  "idt3-formats",
  "idt3-netcode",
+]
+
+[[package]]
+name = "idt3-ui-api"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-math",
+ "idt3-sdk-types",
 ]
 
 [[package]]

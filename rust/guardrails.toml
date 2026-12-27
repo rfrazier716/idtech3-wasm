@@ -8,38 +8,99 @@
 #   std = true     may use std. All others are no_std and must build for
 #                  wasm32-unknown-unknown.
 #   unsafe = true  may use unsafe code and FFI.
+#   tier = 0..3    single-binary SDK dependency tier, checked by
+#                  check_sdk_tiers. Tier 0 is the SDK contract (abi,
+#                  math, sdk-types, and the three module APIs). Tier 1
+#                  is a game, cgame, UI, or shared game crate. Tier 2
+#                  is the engine and its tools. Tier 3 is a thin app
+#                  crate that wires a ModuleSpec and nothing else.
+#                  Tier 0 depends only on Tier 0, and a module API
+#                  never depends on another module API. Tier 1 depends
+#                  on its own module API, the non-API Tier 0 crates,
+#                  and Tier 1 shared crates; game, cgame, and UI
+#                  cannot name each other or any engine crate. Tier 2
+#                  never depends on Tier 1 or Tier 3. Tier 3 may name
+#                  every lower tier and no other Tier 3 crate.
+#   module = "..." which module slot a Tier 0 API or Tier 1 crate
+#                  belongs to: "game", "cgame", "ui", or "shared".
+#   legacy_guest = true
+#                  a transpiled QVM guest crate from before the SDK.
+#                  The only Tier 1 crates that may take std/unsafe
+#                  exemptions or the no-globals exemption, and only
+#                  under guest/ (plus the generated QVM guest
+#                  bindings). New SDK game crates never set it.
 
 [crate.abi]
 path = "rust/abi"
 deps = []
+tier = 0
+
+# Tier 0 SDK contract crates. No engine dependencies, no std, no
+# unsafe. The module APIs depend on sdk-types and math and never
+# on each other; sdk-types depends on abi for the shared state
+# types. A game crate sees exactly one of the three APIs.
+[crate.math]
+path = "rust/math"
+deps = []
+tier = 0
+
+[crate.sdk-types]
+path = "rust/sdk-types"
+deps = ["abi"]
+tier = 0
+
+[crate.game-api]
+path = "rust/game-api"
+deps = ["abi", "math", "sdk-types"]
+tier = 0
+module = "game"
+
+[crate.cgame-api]
+path = "rust/cgame-api"
+deps = ["abi", "math", "sdk-types"]
+tier = 0
+module = "cgame"
+
+[crate.ui-api]
+path = "rust/ui-api"
+deps = ["abi", "math", "sdk-types"]
+tier = 0
+module = "ui"
 
 [crate.formats]
 path = "rust/formats"
 deps = ["abi"]
+tier = 2
 
 [crate.qvm]
 path = "rust/qvm"
 deps = ["abi"]
+tier = 2
 
 [crate.vfs]
 path = "rust/vfs"
 deps = ["abi", "formats"]
+tier = 2
 
 [crate.collision]
 path = "rust/collision"
-deps = ["abi", "formats"]
+deps = ["abi", "formats", "math"]
+tier = 2
 
 [crate.netcode]
 path = "rust/netcode"
 deps = ["abi"]
+tier = 2
 
 [crate.audio]
 path = "rust/audio"
-deps = ["abi", "formats"]
+deps = ["abi", "formats", "math"]
+tier = 2
 
 [crate.render]
 path = "rust/render"
-deps = ["abi", "formats"]
+deps = ["abi", "formats", "math"]
+tier = 2
 
 # Preprocessor script tokenizer (the PC_* host traps). Historically in
 # botlib; not bot behavior. Bots, client, and runtime consume it; it
@@ -47,39 +108,47 @@ deps = ["abi", "formats"]
 [crate.script]
 path = "rust/script"
 deps = []
+tier = 2
 
 [crate.bots]
 path = "rust/bots"
 deps = ["abi", "formats", "script"]
+tier = 2
 
 # Client-side bot test instrument (cbot campaign): player-scoped, so it
 # senses through runtime like a client. No cbot -> collision edge.
 [crate.cbot]
 path = "rust/cbot"
 deps = ["abi", "formats"]
+tier = 2
 
 [crate.server]
 path = "rust/server"
 deps = ["abi", "formats", "collision", "netcode"]
+tier = 2
 
 [crate.client]
 path = "rust/client"
-deps = ["abi", "formats", "netcode", "script"]
+deps = ["abi", "formats", "netcode", "script", "math"]
+tier = 2
 
 [crate.runtime]
 path = "rust/runtime"
-deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script"]
+deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script", "math"]
+tier = 2
 std = true
 
 [crate.host-web]
 path = "rust/host-web"
 deps = ["runtime"]
+tier = 2
 std = true
 unsafe = true
 
 [crate.host-native]
 path = "rust/host-native"
 deps = ["runtime"]
+tier = 2
 std = true
 
 # Harness/reference only since the raw entry flip: links retained
@@ -87,6 +156,7 @@ std = true
 [crate.binder]
 path = "binder"
 deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "runtime", "script"]
+tier = 2
 std = true
 unsafe = true
 
@@ -95,6 +165,7 @@ unsafe = true
 [crate.bot-dry-run]
 path = "harness/bot-dry-run"
 deps = ["runtime", "server", "collision", "vfs"]
+tier = 2
 std = true
 unsafe = true
 
@@ -105,27 +176,32 @@ unsafe = true
 [crate.snapshot-codec-shim]
 path = "harness/checks/snapshot-codec/shim"
 deps = ["abi", "netcode"]
+tier = 2
 unsafe = true
 
 [crate.collision-shim]
 path = "harness/checks/collision/shim"
 deps = ["collision", "formats", "vfs"]
+tier = 2
 unsafe = true
 
 # E5 check re-roots: same check-only shim shape as above.
 [crate.world-visibility-shim]
 path = "harness/checks/world-visibility/shim"
 deps = ["render"]
+tier = 2
 unsafe = true
 
 [crate.qvm-runtime-shim]
 path = "harness/checks/qvm-runtime/shim"
 deps = ["abi", "qvm"]
+tier = 2
 unsafe = true
 
 [crate.sound-shim]
 path = "harness/checks/sound/shim"
 deps = ["audio", "formats"]
+tier = 2
 unsafe = true
 
 # Botlib campaign M1 headless match runner, never shipped:
@@ -136,6 +212,7 @@ unsafe = true
 [crate.match-runner]
 path = "harness/match-runner"
 deps = ["runtime", "server", "collision", "vfs", "bots"]
+tier = 2
 std = true
 unsafe = true
 
@@ -146,6 +223,9 @@ unsafe = true
 [crate.qvm-guest-bindings]
 path = "harness/checks/qvm-traps/generated"
 deps = []
+tier = 1
+module = "shared"
+legacy_guest = true
 unsafe = true
 
 # Rust QVM guests (guest/README.md): game modules, not engine crates.
@@ -157,56 +237,87 @@ unsafe = true
 [crate.guest-runtime]
 path = "guest/qvm-runtime"
 deps = []
+tier = 1
+module = "shared"
+legacy_guest = true
 unsafe = true
 
 [crate.guest-probe]
 path = "guest/probe"
 deps = ["guest-runtime"]
+tier = 1
+module = "game"
+legacy_guest = true
 unsafe = true
 
 [crate.guest-movement]
 path = "guest/qvm-movement"
 deps = []
+tier = 1
+module = "shared"
+legacy_guest = true
 unsafe = true
 
 [crate.guest-pushcube-game]
 path = "guest/pushcube-game"
 deps = ["guest-runtime", "guest-movement"]
+tier = 1
+module = "game"
+legacy_guest = true
 unsafe = true
 
 [crate.guest-movement-cgame-fixture]
 path = "guest/movement-cgame-fixture"
 deps = ["guest-runtime", "guest-movement"]
+tier = 1
+module = "cgame"
+legacy_guest = true
 unsafe = true
 
 [crate.guest-pushcube-cgame]
 path = "guest/pushcube-cgame"
 deps = ["guest-runtime"]
+tier = 1
+module = "cgame"
+legacy_guest = true
 unsafe = true
 
 [crate.guest-pushcube-ui]
 path = "guest/pushcube-ui"
 deps = ["guest-runtime"]
+tier = 1
+module = "ui"
+legacy_guest = true
 unsafe = true
 
 [crate.guest-template]
 path = "guest/template"
 deps = ["guest-runtime"]
+tier = 1
+module = "game"
+legacy_guest = true
 unsafe = true
 
 [crate.guest-neg]
 path = "guest/neg"
 deps = []
+tier = 1
+module = "game"
+legacy_guest = true
 unsafe = true
 
 [crate.guest-bigstate]
 path = "guest/bigstate"
 deps = ["guest-runtime"]
+tier = 1
+module = "game"
+legacy_guest = true
 unsafe = true
 
 [crate.guest-runner]
 path = "guest/check/runner"
 deps = ["abi", "qvm"]
+tier = 2
 std = true
 
 # Crates that must not appear in any Cargo.lock, not even through another
@@ -218,6 +329,12 @@ banned = [
     "wasm-bindgen", "wasm-bindgen-*", "web-sys", "js-sys",
     "bevy", "bevy_*", "hecs", "legion", "specs", "shipyard", "flecs_ecs", "apecs", "sparsey",
     "slotmap", "generational-arena", "thunderdome",
+    # Ambient nondeterminism: entropy, wall clocks, randomized
+    # hashing, and global-state helpers have no place in a
+    # deterministic simulation or an SDK game crate. Time and
+    # randomness are inputs, passed in by the host.
+    "getrandom", "rand", "rand-*", "ahash", "hashbrown",
+    "instant", "web-time", "once-cell", "lazy-static", "parking-lot",
 ]
 
 # Shipped-file sizes are reported, never gated. Ryan decision

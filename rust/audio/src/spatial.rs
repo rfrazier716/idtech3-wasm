@@ -175,53 +175,9 @@ pub fn compute_doppler_scale(
     }
 }
 
-/// Correctly rounded IEEE-754 `f32` square root for `#![no_std]`.
-pub fn square_root(value: f32) -> f32 {
-    if value.is_nan() || value <= 0.0 || value.is_infinite() {
-        return value;
-    }
-    let v = f64::from(value);
-    let mut guess = f64::from_bits((v.to_bits() >> 1) + (1023 << 51));
-    for _ in 0..5 {
-        guess = 0.5 * (guess + v / guess);
-    }
-    guess as f32
-}
+/// Correctly rounded f32 square root, from `rust/math`.
+pub use math::sqrt_f32 as square_root;
 
-/// High-accuracy `sin(x)` in `f64` for `#![no_std]` test-tone synthesis.
-pub fn sine_f64(x: f64) -> f64 {
-    const TWO_PI: f64 = core::f64::consts::TAU;
-    const HALF_PI: f64 = core::f64::consts::FRAC_PI_2;
-    const PI: f64 = core::f64::consts::PI;
-
-    // Range reduce to [-pi, pi].
-    let k = if x >= 0.0 {
-        ((x + PI) / TWO_PI) as i64
-    } else {
-        ((x - PI) / TWO_PI) as i64
-    };
-    let mut r = x - (k as f64) * TWO_PI;
-    if r > HALF_PI {
-        r = PI - r;
-    } else if r < -HALF_PI {
-        r = -PI - r;
-    }
-
-    // Degree-13 odd Taylor polynomial on [-pi/2, pi/2] (max error < 1e-10).
-    let r2 = r * r;
-    let mut term = r;
-    let mut sum = r;
-    let coeffs = [
-        -1.0 / 6.0,
-        1.0 / 120.0,
-        -1.0 / 5040.0,
-        1.0 / 362_880.0,
-        -1.0 / 39_916_800.0,
-        1.0 / 6_227_020_800.0,
-    ];
-    for c in coeffs {
-        term *= r2;
-        sum += term * c;
-    }
-    sum
-}
+/// Sine in f64, from `rust/math`: the same series the engine
+/// and SDK games use, for test-tone synthesis.
+pub use math::sin_f64 as sine_f64;

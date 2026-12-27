@@ -19,7 +19,7 @@ use crate::decal::{MarkedWorld, Plane, Shape};
 use crate::definition::Note;
 use crate::device::StreamVertex;
 use crate::gpu::Gpu;
-use crate::host::{Host, LogLevel, RenderFault, floor_f64};
+use crate::host::{Host, LogLevel, RenderFault, ceil_f64, floor_f64};
 use crate::library::MaterialLibrary;
 use crate::light::{LightGrid, Sample, Spacing};
 use crate::material::Sides;
@@ -1621,10 +1621,6 @@ fn unpack_i16_normal(n: [i16; 4]) -> Vec3 {
         f32::from(n[1]) / 32767.0,
         f32::from(n[2]) / 32767.0,
     ]
-}
-
-fn ceil_f64(x: f64) -> f64 {
-    -floor_f64(-x)
 }
 
 fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {

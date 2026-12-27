@@ -1,0 +1,13 @@
+[package]
+name = "idt3-sdk-types"
+version = "0.0.0"
+description = "Shared SDK contract types: module faults, nested host steps, module registration"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "sdk_types"
+
+[dependencies]
+abi = { package = "idt3-abi", path = "../abi" }

@@ -2093,35 +2093,15 @@ impl<E: Engine> Dispatch<'_, E> {
     }
 }
 
-/// `floor` for the trap path (core has none): exact for
+/// `floor` for the trap path, from `rust/math`: exact for
 /// every finite f32, identity for inf/NaN as C's floor is.
 fn floor_f32(value: f32) -> f32 {
-    if !value.is_finite() || value == 0.0 {
-        return value;
-    }
-    let truncated = (value as i64) as f32;
-    if value < 0.0 && truncated != value {
-        truncated - 1.0
-    } else if value.abs() >= 8388608.0 {
-        value
-    } else {
-        truncated
-    }
+    math::floor_f32(value)
 }
 
 /// `ceil`, as [`floor_f32`].
 fn ceil_f32(value: f32) -> f32 {
-    if !value.is_finite() || value == 0.0 {
-        return value;
-    }
-    let truncated = (value as i64) as f32;
-    if value > 0.0 && truncated != value {
-        truncated + 1.0
-    } else if value.abs() >= 8388608.0 {
-        value
-    } else {
-        truncated
-    }
+    math::ceil_f32(value)
 }
 
 #[cfg(test)]

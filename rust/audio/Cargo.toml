@@ -12,3 +12,4 @@ name = "audio"
 [dependencies]
 abi = { package = "idt3-abi", path = "../abi" }
 formats = { package = "idt3-formats", path = "../formats" }
+math = { package = "idt3-math", path = "../math" }

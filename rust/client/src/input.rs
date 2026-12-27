@@ -967,52 +967,17 @@ impl ClientCore {
     }
 }
 
-/// Pure-Rust float math for mouse accel (client is no_std; no libm
-/// dependency for two call sites). Deterministic across hosts.
+/// Mouse acceleration math, from `rust/math` (client is no_std).
+/// Deterministic across hosts.
 fn sqrt_f32(x: f32) -> f32 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    let mut y = f32::from_bits((x.to_bits() >> 1) + 0x1fc0_0000);
-    for _ in 0..5 {
-        y = 0.5 * (y + x / y);
-    }
-    y
+    if x <= 0.0 { 0.0 } else { math::sqrt_f32(x) }
 }
-fn ln_f32(x: f32) -> f32 {
-    if x <= 0.0 {
-        return f32::NEG_INFINITY;
-    }
-    let bits = x.to_bits();
-    let exp = ((bits >> 23) & 0xff) as i32 - 127;
-    let mantissa = f32::from_bits((bits & 0x7f_ffff) | 0x3f80_0000);
-    // ln(m) via atanh series, m in [1,2).
-    let t = (mantissa - 1.0) / (mantissa + 1.0);
-    let t2 = t * t;
-    let mut sum = 0.0f32;
-    let mut term = t;
-    for n in 0..12 {
-        sum += term / (2 * n + 1) as f32;
-        term *= t2;
-    }
-    exp as f32 * core::f32::consts::LN_2 + 2.0 * sum
-}
-fn exp_f32(x: f32) -> f32 {
-    let k = (x / core::f32::consts::LN_2) as i32;
-    let r = x - k as f32 * core::f32::consts::LN_2;
-    let mut sum = 1.0f32;
-    let mut term = 1.0f32;
-    for n in 1..14 {
-        term *= r / n as f32;
-        sum += term;
-    }
-    sum * f32::from_bits(((k + 127) as u32) << 23)
-}
+/// Mouse acceleration power, from `rust/math`.
 fn powf_f32(base: f32, exp: f32) -> f32 {
     if base <= 0.0 {
         return 0.0;
     }
-    exp_f32(exp * ln_f32(base))
+    math::powf_f32(base, exp)
 }
 
 fn trim(mut s: &[u8]) -> &[u8] {

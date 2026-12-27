@@ -143,7 +143,7 @@ class RealTree(unittest.TestCase):
     def test_source_checks(self):
         repo = g.Repo(ROOT)
         for check in (g.check_policy_paths, g.check_dependency_direction, g.check_no_std, g.check_forbid_unsafe,
-                      g.check_no_globals, g.check_ffi_in_place, g.check_dependencies_approved,
+                      g.check_sdk_tiers, g.check_no_globals, g.check_ffi_in_place, g.check_dependencies_approved,
                       g.check_no_banned_crates,
                       g.check_checks_have_teeth, g.check_manifests,
                       g.check_target_imports, g.check_cbot_default_off):
@@ -238,6 +238,96 @@ class DependencyDirection(Fixture):
     def test_stale_lock_file(self):
         self.add_crate("vfs")
         self.rejected("cargo metadata", self.CHECK)
+
+
+class SdkTiers(Fixture):
+    CHECK = staticmethod(g.check_sdk_tiers)
+
+    def test_unmodified(self):
+        self.ok(self.CHECK)
+
+    def seed(self, old, new):
+        self.replace("rust/guardrails.toml", old, new)
+
+    def test_tier0_cannot_depend_on_engine(self):
+        self.seed('[crate.math]\npath = "rust/math"\ndeps = []',
+                  '[crate.math]\npath = "rust/math"\ndeps = ["runtime"]')
+        self.rejected("math -> runtime: Tier 0", self.CHECK)
+
+    def test_module_apis_cannot_name_each_other(self):
+        self.seed('deps = ["abi", "math", "sdk-types"]\ntier = 0\nmodule = "game"',
+                  'deps = ["abi", "math", "sdk-types", "cgame-api"]\n'
+                  'tier = 0\nmodule = "game"')
+        self.rejected("game-api -> cgame-api: module API", self.CHECK)
+
+    def test_game_cannot_name_cgame_or_engine(self):
+        # A Tier 1 game crate wired to the cgame API, then to an
+        # engine crate: both edges reject, in separate fixtures.
+        self.append("rust/guardrails.toml",
+                    '\n[crate.pushcube-game]\npath = "rust/pushcube-game"\n'
+                    'deps = ["game-api", "cgame-api"]\ntier = 1\n'
+                    'module = "game"\n')
+        self.rejected("pushcube-game -> cgame-api: Tier 1 game crate "
+                      "depends on the cgame API", self.CHECK)
+        self.setUp()
+        self.append("rust/guardrails.toml",
+                    '\n[crate.pushcube-game]\npath = "rust/pushcube-game"\n'
+                    'deps = ["game-api", "server"]\ntier = 1\n'
+                    'module = "game"\n')
+        self.rejected("pushcube-game -> server: Tier 1 game crate "
+                      "depends on Tier 2", self.CHECK)
+
+    def test_shared_crate_sees_no_module_api(self):
+        self.append("rust/guardrails.toml",
+                    '\n[crate.pushcube-shared]\n'
+                    'path = "rust/pushcube-shared"\n'
+                    'deps = ["sdk-types", "math", "game-api"]\ntier = 1\n'
+                    'module = "shared"\n')
+        self.rejected("pushcube-shared -> game-api: Tier 1 shared crate",
+                      self.CHECK)
+
+    def test_engine_cannot_depend_on_game(self):
+        self.seed('[crate.runtime]\npath = "rust/runtime"\ndeps = [',
+                  '[crate.runtime]\npath = "rust/runtime"\n'
+                  'deps = ["guest-pushcube-game", ')
+        self.rejected("runtime -> guest-pushcube-game: Tier 2", self.CHECK)
+
+    def test_sdk_crates_take_no_exemptions(self):
+        self.seed('[crate.game-api]\npath = "rust/game-api"\n'
+                  'deps = ["abi", "math", "sdk-types"]\ntier = 0',
+                  '[crate.game-api]\npath = "rust/game-api"\n'
+                  'deps = ["abi", "math", "sdk-types"]\ntier = 0\n'
+                  'unsafe = true')
+        self.rejected("crate.game-api: Tier 0 SDK crate may not take "
+                      "the unsafe exemption", self.CHECK)
+        self.setUp()
+        self.append("rust/guardrails.toml",
+                    '\n[crate.pushcube-ui]\npath = "rust/pushcube-ui"\n'
+                    'deps = ["ui-api"]\ntier = 1\nmodule = "ui"\n'
+                    'std = true\n')
+        self.rejected("crate.pushcube-ui: Tier 1 SDK crate may not take "
+                      "the std exemption", self.CHECK)
+
+    def test_legacy_guest_only_under_guest(self):
+        self.append("rust/guardrails.toml",
+                    '\n[crate.fake-legacy]\npath = "rust/fake-legacy"\n'
+                    'deps = []\ntier = 1\nmodule = "game"\n'
+                    'legacy_guest = true\nunsafe = true\n')
+        self.rejected("crate.fake-legacy: legacy_guest is only for "
+                      "Tier 1 crates under guest/", self.CHECK)
+
+    def test_every_crate_carries_a_tier(self):
+        self.seed('[crate.qvm]\npath = "rust/qvm"\ndeps = ["abi"]\ntier = 2',
+                  '[crate.qvm]\npath = "rust/qvm"\ndeps = ["abi"]')
+        self.rejected("crate.qvm: tier must be", self.CHECK)
+
+    def test_app_crate_wires_lower_tiers_only(self):
+        self.append("rust/guardrails.toml",
+                    '\n[crate.pushcube-web]\npath = "apps/pushcube-web"\n'
+                    'deps = ["runtime", "guest-pushcube-game"]\ntier = 3\n'
+                    '\n[crate.other-web]\npath = "apps/other-web"\n'
+                    'deps = ["pushcube-web"]\ntier = 3\n')
+        self.rejected("other-web -> pushcube-web: Tier 3", self.CHECK)
 
 
 class NoStd(Fixture):
@@ -345,6 +435,18 @@ class NoGlobals(Fixture):
         self.ok(self.CHECK)
         self.append("binder/src/lib.rs", "static mut X: u8 = 0;")
         self.rejected("binder/src/lib.rs:.*static mut", self.CHECK)
+
+    def test_legacy_guest_exemption_names_crates_not_the_directory(self):
+        # A named legacy guest crate keeps its state cell. Any
+        # other file under guest/, including a future SDK game
+        # crate that happens to live there, gets the full rule.
+        self.write("guest/pushcube-game/src/lib.rs",
+                   "static mut X: u8 = 0;")
+        self.ok(self.CHECK)
+        self.write("guest/new-sdk-game/src/lib.rs",
+                   "static mut X: u8 = 0;")
+        self.rejected("guest/new-sdk-game/src/lib.rs:1: static mut",
+                      self.CHECK)
 
     def test_allocator_exemption_is_exact(self):
         # GlobalAlloc is static by language design, so exactly

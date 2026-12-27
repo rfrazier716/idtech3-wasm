@@ -39,6 +39,7 @@ pub use bots;
 pub use client;
 pub use collision;
 pub use formats;
+pub use math;
 pub use render;
 pub use script;
 pub use server;

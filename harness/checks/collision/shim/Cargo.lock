@@ -13,6 +13,7 @@ name = "idt3-collision"
 version = "0.0.0"
 dependencies = [
  "idt3-formats",
+ "idt3-math",
 ]
 
 [[package]]
@@ -32,6 +33,10 @@ dependencies = [
  "miniz_oxide",
  "opus-rs",
 ]
+
+[[package]]
+name = "idt3-math"
+version = "0.0.0"
 
 [[package]]
 name = "idt3-vfs"

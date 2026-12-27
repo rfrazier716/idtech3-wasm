@@ -1,0 +1,15 @@
+[package]
+name = "idt3-ui-api"
+version = "0.0.0"
+description = "UI module and host contract for single-binary SDK games"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "ui_api"
+
+[dependencies]
+abi = { package = "idt3-abi", path = "../abi" }
+math = { package = "idt3-math", path = "../math" }
+sdk-types = { package = "idt3-sdk-types", path = "../sdk-types" }

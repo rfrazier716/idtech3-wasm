@@ -28,6 +28,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-abi",
  "idt3-formats",
+ "idt3-math",
 ]
 
 [[package]]
@@ -42,6 +43,7 @@ name = "idt3-client"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
+ "idt3-math",
  "idt3-netcode",
 ]
 
@@ -50,6 +52,7 @@ name = "idt3-collision"
 version = "0.0.0"
 dependencies = [
  "idt3-formats",
+ "idt3-math",
 ]
 
 [[package]]
@@ -60,6 +63,10 @@ dependencies = [
  "miniz_oxide",
  "opus-rs",
 ]
+
+[[package]]
+name = "idt3-math"
+version = "0.0.0"
 
 [[package]]
 name = "idt3-netcode"
@@ -80,6 +87,7 @@ name = "idt3-render"
 version = "0.0.0"
 dependencies = [
  "idt3-formats",
+ "idt3-math",
 ]
 
 [[package]]
@@ -92,6 +100,7 @@ dependencies = [
  "idt3-client",
  "idt3-collision",
  "idt3-formats",
+ "idt3-math",
  "idt3-netcode",
  "idt3-qvm",
  "idt3-render",

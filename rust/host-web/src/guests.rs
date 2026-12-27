@@ -1090,28 +1090,15 @@ impl<G: Gpu> GuestServices<G> {
         let value = match trap.number {
             103 => self.host.sin(x),
             104 => self.host.cos(x),
-            105 => {
-                // atan2 over the host series: acos identity
-                // on the normalized pair, quadrant restored.
-                let y = x;
-                let xx = f64::from(trap.float_arg(2));
-                let r = self.host.sqrt(xx * xx + y * y);
-                if r == 0.0 {
-                    0.0
-                } else {
-                    let a = self.host.acos(xx / r);
-                    if y < 0.0 { -a } else { a }
-                }
-            }
+            // atan2, floor, and ceil answer from rust/math,
+            // the one deterministic implementation. The acos
+            // identity this replaces carried its approximation
+            // error into guest angles, and the saturating cast
+            // answered floor and ceil wrong past the i64 range.
+            105 => runtime::math::atan2_f64(x, f64::from(trap.float_arg(2))),
             106 => self.host.sqrt(x),
-            107 => {
-                let t = x as i64 as f64;
-                if x < t { t - 1.0 } else { t }
-            }
-            108 => {
-                let t = x as i64 as f64;
-                if x > t { t + 1.0 } else { t }
-            }
+            107 => runtime::math::floor_f64(x),
+            108 => runtime::math::ceil_f64(x),
             111 => self.host.acos(x),
             _ => return Err(self.bad("cgame", trap.number)),
         };

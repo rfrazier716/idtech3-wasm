@@ -39,6 +39,11 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | Crate | Contents |
 |---|---|
 | `abi` | QVM ABI types and constants shared with guest modules. No behavior, no dependencies |
+| `math` | Deterministic float math shared by the engine and SDK games: the one home for the transcendentals `core` does not provide |
+| `sdk-types` | Shared SDK contract types: `ModuleFault`, the cooperative `HostStep::Nested` protocol, `ModuleSpec` registration, typed handles |
+| `game-api` | Game module and host contract for single-binary SDK games, including the `WorldEntities` split |
+| `cgame-api` | Cgame module and host contract; the cgame sees snapshots and host queries, never server state |
+| `ui-api` | UI module and host contract; legacy CD-key, PunkBuster, and server-browser string protocols stay in the QVM adapter |
 | `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap |
 | `netcode` | The stock wire format: messages, state deltas, connect packet compression |
 | `formats` | Readers for content-pack file formats: BSP, MD3, shader script, image and sound parsing |
@@ -83,7 +88,50 @@ cbot -> nothing (runtime names cbot; no cbot -> collision edge)
   than merely discouraged.
 - Every crate is `#![forbid(unsafe_code)]` except the exemptions
   declared in `guardrails.toml` (`unsafe = true`: binder, host-web,
-  guest crates, and check shims).
+  legacy guest crates, and check shims).
+
+### SDK tiers
+
+Single-binary SDK games are safe Rust crates linked into the engine
+binary, registered by non-capturing constructor function pointers in a
+`ModuleSpec`. The boundary is a compile-time contract, not a sandbox:
+crate discipline keeps the modules apart, and untrusted code belongs in
+a QVM module behind the same module traits. Four tiers, enforced by
+`guardrails.toml` and `check_sdk_tiers` in the guardrail script:
+
+```
+Tier 3  apps/<game>-web, apps/<game>-native   (wiring only, ModuleSpec)
+          |                |
+          v                v
+Tier 2  runtime, server, client, render, audio, collision, qvm,
+        bots, host-web, host-native, and the rest of the engine
+          |
+          v
+Tier 0  game-api, cgame-api, ui-api, sdk-types, math, abi
+          (no_std, forbid unsafe, no engine dependencies)
+          ^
+          |
+Tier 1  <game>-game, <game>-cgame, <game>-ui, <game>-shared
+        (no_std, forbid unsafe, zero globals)
+```
+
+- Tier 0 depends only on Tier 0, and a module API never depends on
+  another module API.
+- Tier 1 game, cgame, and UI crates depend on their own module API,
+  the non-API Tier 0 crates, and Tier 1 shared crates. They cannot name
+  each other or any engine crate, so the cgame observes the world only
+  through snapshots and host queries. A shared crate sees `sdk-types`
+  and `math` only.
+- Tier 2 never depends on Tier 1 or Tier 3. Tier 3 may name every lower
+  tier and no other Tier 3 crate.
+- Tier 0 and Tier 1 crates take no `std` or `unsafe` exemption. The
+  transpiled QVM guest crates under `guest/` are the named legacy
+  exception (`legacy_guest = true` in `guardrails.toml`), including the
+  no-globals exemption, which names those crates rather than the
+  directory.
+- Nondeterministic crates (entropy, wall clocks, randomized hashing,
+  global-state helpers) are banned in `guardrails.toml`. Time and
+  randomness are inputs the host passes in.
 
 ## Interfaces
 
@@ -96,7 +144,24 @@ Checked in review of each slice.
   clock, events, received datagrams, and completed fetches. The harness
   and the browser call the same function.
 - **Errors are `Result`.** A system reports what went wrong. Only `runtime`
-  decides whether that drops the connection or is fatal.
+  decides whether that drops the connection or is fatal. Module calls
+  return `Result<_, ModuleFault>` where a QVM guest called `trap_Error`.
+  An accidental panic in trusted SDK game code aborts the wasm instance;
+  that trade is stated in `sdk-types` and is why module code returns
+  faults instead of unwrapping.
+- **Re-entrancy is cooperative.** A host call that must enter the module
+  again (console command executed now, screen update, client drop)
+  returns `HostStep::Nested` instead of calling back through a borrowed
+  module. The caller drives the nested call with disjoint module and
+  host borrows, then resumes the host. No interior mutability, no
+  statics, and the borrow checker rejects holding a reference into
+  module state across a re-entrant call.
+- **World entities split from private game state.** The shared entity
+  and player state the engine reads lives behind `WorldEntities` in
+  `game-api`, passed explicitly into world-touching host queries. A
+  native game owns dense vectors; the QVM adapter reads and writes the
+  same fields in guest memory. There is no `LocateGameData` in native
+  games.
 - **No trait with a single implementation.**
 - **No event bus.** Frame order is written out in `runtime::step`, where it
   can be read and tested.
