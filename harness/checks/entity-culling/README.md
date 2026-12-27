@@ -1,4 +1,4 @@
-# Entity culling check (fix-plan 6.10)
+# Entity culling check
 
 `R_CullBox`, `R_CullLocalBox`, `R_CullPointAndRadiusEx` and
 `R_CullLocalPointAndRadius` of `tr_main.c`: `render::Frustum` in

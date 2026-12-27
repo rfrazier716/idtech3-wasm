@@ -1,4 +1,4 @@
-# Snapshot codec check (fix-plan 4.2)
+# Snapshot codec check
 
 Compares the Rust message codec (`rust/netcode`) with the C it replaced.
 `engine/code/qcommon/msg.c` and `huffman.c` are no longer in the product; this

@@ -98,7 +98,7 @@ candidate's `ioquake3.wasm`, plus 6 negative fault-injection checks.
 
 ## 4. Rust Runtime: Where C Had No Defined Result
 
-Phase 4.1. Everything the C interpreter defines is the same in Rust,
+Everything the C interpreter defines is the same in Rust,
 including guest memory byte for byte. The cases below ran off a table or
 corrupted memory in C, and now end in an `ERR_DROP`:
 

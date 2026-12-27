@@ -1,4 +1,4 @@
-# World visibility check (fix-plan 6.9)
+# World visibility check
 
 Which surfaces of the map a view draws: `rust/render/src/world.rs` through
 `tr_world_rust.c` (reference) over the check-local shim in `shim/`, which

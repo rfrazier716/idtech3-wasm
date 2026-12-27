@@ -43,7 +43,7 @@ python3 tools/make-harness-pack.py  # minimal pack -> dist/baseoa/harness.pk3
 | [harness/corpus/session.py](#corpus) | One corpus session driver | see [Corpus](#corpus) | dist + golden -> artifacts | Called by corpus tooling |
 | [Slice checks](#slice-checks-harnesschecks) | 98 provisional per-behavior checks | `.venv/bin/python harness/checks/<name>/check.py --negative-test` | crate/dist -> verdict | Behavior the corpus cannot see |
 | [cbot trace.py](#cbot-tools) | Match capture + playback scrubber | `.venv/bin/python harness/checks/cbot-match/trace.py --map aggressor` | match -> scrubber HTML + data | Debugging bot behavior |
-| [cbot eval.py](#cbot-tools) | Bot behavior eval matrix | `.venv/bin/python harness/checks/cbot-match/eval.py` | matches -> `EVAL.md` data | Before/after tuning |
+| [cbot eval.py](#cbot-tools) | Bot behavior eval matrix | `.venv/bin/python harness/checks/cbot-match/eval.py` | matches -> regenerated eval report | Before/after tuning |
 | [perf.py](#performance) | Timedemo fps, product vs baseline | `.venv/bin/python tools/perf.py` | dists -> fps/frame-time table | Renderer perf |
 | [profile.py](#performance) | Executed-instruction progress metric | `.venv/bin/python tools/profile.py run` | `dist-profile/` -> coverage/profile JSON | Rewrite progress |
 | [loop CLI](#eval-loop) | Agent iteration loop + gate | `python3 -m loop status` etc. | branch -> gate verdict | Loop operation |
@@ -428,8 +428,9 @@ four bots, plus a paired no-nav leg):
     --leg aggressor:1337:none        # single leg: map:seed:fault
 ```
 
-Writes the results JSON beside the check; `EVAL.md` in the same
-directory records metric definitions and the before/after tables.
+Writes the results JSON and regenerates the eval report beside the
+check; neither is committed. The report carries the metric
+definitions and before/after tables for that run.
 Use it to judge tuning changes; use `trace.py` to see why a number
 moved.
 

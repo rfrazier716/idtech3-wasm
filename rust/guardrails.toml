@@ -1,4 +1,4 @@
-# Policy for tools/check-rust-guardrails.py (fix-plan 3.4). Loosening it is
+# Policy for tools/check-rust-guardrails.py. Loosening it is
 # an architecture decision: say why in the commit message.
 
 # Every crate that may exist, and the local crates it may depend on (build
