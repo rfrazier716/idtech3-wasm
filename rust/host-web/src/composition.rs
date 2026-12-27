@@ -665,6 +665,63 @@ pub struct EngineComposition<G: Gpu> {
     make_gpu: fn() -> G,
 }
 
+/// `qtime_t` fields for an epoch second count, in UTC
+/// (q_shared.h:1367 field order). `Com_RealTime` answers
+/// local time in C; the raw host has no timezone service,
+/// and the harness virtual clock epoch is judged in UTC,
+/// so the fields derive from the same epoch second count
+/// the trap answers. Zero fields here made the game's
+/// `g_timestamp` serverinfo cvar constant across a
+/// `map_restart`, so the serverinfo configstring never
+/// reposted and the post-restart snapshot stayed under
+/// the fragment size where the reference fragments it.
+fn qtime_fields(epoch_secs: i32) -> [i32; 9] {
+    let secs = i64::from(epoch_secs);
+    let days = secs.div_euclid(86_400);
+    let day_secs = secs.rem_euclid(86_400);
+    // Civil date from days since 1970-01-01 (Hinnant's
+    // algorithm, shifted to a March-based year).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let mday = doy - (153 * mp + 2) / 5 + 1;
+    let mon = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if mon <= 2 { y + 1 } else { y };
+    // Day of year from the civil date.
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    let yday: i64 = month_days[..(mon - 1) as usize].iter().sum::<i64>() + mday - 1;
+    [
+        (day_secs % 60) as i32,
+        ((day_secs / 60) % 60) as i32,
+        (day_secs / 3600) as i32,
+        mday as i32,
+        (mon - 1) as i32,
+        (year - 1900) as i32,
+        // 1970-01-01 was a Thursday.
+        (days + 4).rem_euclid(7) as i32,
+        yday as i32,
+        0,
+    ]
+}
+
 fn split_commands(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -2434,22 +2491,27 @@ impl<G: Gpu> EngineComposition<G> {
             return;
         }
         self.command_pack_deferred = false;
-        let pending = core::mem::take(&mut self.pending_commands);
-        let mut deferred = false;
-        for line in pending {
-            if deferred {
-                self.pending_commands.push(line);
-                continue;
-            }
+        // The pass drains the live queue, as Cbuf_Execute
+        // drains the live buffer: text an exec or vstr
+        // inserts at the front, and text a command appends
+        // at the back, runs in this same pass. Taking a
+        // snapshot of the queue first deferred inserted
+        // text to the next pass, which put ExitLevel's
+        // `vstr nextmap` spawn a frame late: the gamestate
+        // then missed the client packet that triggers it
+        // before the next server frame, and local movement
+        // after the map change ran a frame ahead of the
+        // reference.
+        while !self.pending_commands.is_empty() {
+            let line = self.pending_commands.remove(0);
             if !self.exec_command(&line, now_ms, requests) {
-                deferred = true;
                 self.command_pack_deferred = true;
-                self.pending_commands.push(line);
-                continue;
+                self.pending_commands.insert(0, line);
+                break;
             }
             if self.cmd_wait > 0 {
                 self.cmd_wait -= 1;
-                deferred = true;
+                break;
             }
         }
     }
@@ -2664,6 +2726,11 @@ impl<G: Gpu> EngineComposition<G> {
         // values (sv_init.c:589); they come from the host
         // stream in order, as the map leg drew them before.
         let host = &mut self.client_host.services.host;
+        let real_time = if self.harness.borrow().vclock_active {
+            1_700_000_000 + now_ms / 1000
+        } else {
+            0
+        };
         let checksum_rand = if spawn {
             [host.rand_next() as u32, host.rand_next() as u32]
         } else {
@@ -2715,12 +2782,8 @@ impl<G: Gpu> EngineComposition<G> {
                 )
             },
             atan2: runtime::render::host::atan2_f64,
-            real_time: if self.harness.borrow().vclock_active {
-                1_700_000_000 + now_ms / 1000
-            } else {
-                0
-            },
-            real_time_fields: [0; 9],
+            real_time,
+            real_time_fields: qtime_fields(real_time),
             harness_seed: self.harness_seed as i32,
         }
     }
@@ -5247,8 +5310,11 @@ mod tests {
             logs.iter().any(|l| l.contains("set timedemo 1")),
             "{logs:?}"
         );
+        // Exec-inserted text runs in the same pass, as
+        // Cbuf_Execute drains the live buffer.
+        assert!(logs.iter().any(|l| l.contains("from-config")), "{logs:?}");
         // demo/map/connect wait for menu/packs, still pending.
-        assert_eq!(engine.pending_commands.len(), 5);
+        assert_eq!(engine.pending_commands.len(), 3);
         engine.ui_menu_active = true;
         engine.pending_storage.clear();
         let (_l, requests) = engine.step(&FrameInput::default());
@@ -5259,7 +5325,6 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(logs.iter().any(|l| l.contains("from-config")), "{logs:?}");
         assert!(
             logs.iter().any(|l| l.contains("demo nope not found")),
             "{logs:?}"
@@ -5482,5 +5547,43 @@ mod tests {
                 "byte {byte} roundtrips to {back}"
             );
         }
+    }
+    #[test]
+    fn qtime_fields_match_the_virtual_clock_epoch() {
+        // 1700000000 is 2023-11-14 22:13:20 UTC, a Tuesday;
+        // the server trap test pins the same fields.
+        assert_eq!(
+            qtime_fields(1_700_000_000),
+            [20, 13, 22, 14, 10, 123, 2, 317, 0]
+        );
+        assert_eq!(qtime_fields(0), [0, 0, 0, 1, 0, 70, 4, 0, 0]);
+        // Leap day: 2024-02-29 12:00:00 UTC.
+        assert_eq!(
+            qtime_fields(1_709_208_000),
+            [0, 0, 12, 29, 1, 124, 4, 59, 0]
+        );
+    }
+    #[test]
+    fn vstr_inserted_text_runs_in_the_same_command_pass() {
+        // Cbuf_Execute drains the live buffer, so text a
+        // vstr inserts at the front runs in the same pass.
+        // Deferring it to the next pass put ExitLevel's
+        // `vstr nextmap` spawn a frame late.
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let mut requests = Vec::new();
+        engine.queue_command("set nextmap \"set marker 1\"");
+        engine.settle_commands_pass(0, &mut requests);
+        engine.queue_command("vstr nextmap");
+        engine.settle_commands_pass(0, &mut requests);
+        assert!(engine.pending_commands.is_empty());
+        assert_eq!(
+            engine
+                .harness
+                .borrow()
+                .cvars
+                .get("marker")
+                .map(String::as_str),
+            Some("1")
+        );
     }
 }
