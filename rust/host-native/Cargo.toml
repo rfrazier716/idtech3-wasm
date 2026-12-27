@@ -11,3 +11,4 @@ name = "host_native"
 
 [dependencies]
 runtime = { package = "idt3-runtime", path = "../runtime" }
+engine = { package = "idt3-engine", path = "../engine" }

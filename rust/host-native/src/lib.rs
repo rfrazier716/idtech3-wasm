@@ -1,7 +1,15 @@
 //! Native host adapters. The first is standalone UDP under the same
 //! datagram contract the browser callback implements; engine and game
 //! code do not know which adapter carries their bytes.
+//!
+//! Engine composition is target-neutral and lives in the
+//! `engine` crate, re-exported here so a native binary or
+//! headless test drives the same composed engine the
+//! browser shim drives, with its own GPU leg or a stub.
 #![forbid(unsafe_code)]
+
+pub use engine::composition::{AssetConfig, CompositionConfig, EngineComposition};
+pub use engine::modules::{ModuleSet, SdkModuleSpec, construct_modules, qvm_module_spec};
 
 use std::collections::HashMap;
 use std::io::ErrorKind;

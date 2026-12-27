@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["abi", "audio", "bots", "cbot", "cgame-api", "client", "collision", "formats", "game-api", "host-native", "host-web", "math", "netcode", "qvm", "render", "script", "sdk-types", "server", "runtime", "ui-api", "vfs"]
+members = ["abi", "audio", "bots", "cbot", "cgame-api", "client", "engine", "collision", "formats", "game-api", "host-native", "host-web", "math", "netcode", "qvm", "render", "script", "sdk-types", "server", "runtime", "ui-api", "vfs"]
 
 [workspace.package]
 edition = "2024"

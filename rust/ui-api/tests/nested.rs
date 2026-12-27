@@ -20,6 +20,7 @@ struct Host {
     pending: Option<&'static str>,
 }
 
+impl ui_api::LegacyUi for Host {}
 impl UiHost for Host {
     fn print(&mut self, message: &str) {
         self.log.push(format!("print:{message}"));

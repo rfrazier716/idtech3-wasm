@@ -20,6 +20,7 @@ pub mod engine_wiring;
 pub mod mumble;
 pub mod number;
 pub mod output;
+pub mod sdk_adapter;
 pub mod server_host;
 pub mod shim;
 pub mod tokens;

@@ -22,6 +22,7 @@ struct Host {
     console_depth: usize,
 }
 
+impl cgame_api::LegacyCgame for Host {}
 impl CgameHost for Host {
     fn print(&mut self, message: &str) {
         self.log.push(format!("print:{message}"));

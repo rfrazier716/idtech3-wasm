@@ -53,7 +53,7 @@ SDL, binder, or retained C shim is in that artifact. The
 Emscripten/CMake build (`tools/build-harness.sh`) is the harness
 and reference build only.
 
-The host contract (`rust/host-web/src/contract.rs`) is stepped:
+The host contract (`rust/engine/src/contract.rs`) is stepped:
 the shell delivers one `FrameInput` per step (clock, input events,
 received datagrams, completed fetches and storage operations) and
 receives `HostRequest` values back. Nothing re-enters the engine

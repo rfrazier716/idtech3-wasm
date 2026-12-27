@@ -56,8 +56,9 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `bots` | AAS, routing, movement and goal services |
 | `script` | Preprocessor script tokenizer behind the `PC_*` host traps; consumed by bots and runtime, depends on nothing |
 | `cbot` | Client-side bot test instrument: snapshot-only decisions, usercmd intent (default off; see `docs/architecture.md`, Cbot instrument) |
-| `runtime` | Composition root: frame order, trap routing, cvars, console |
-| `host-web` | Browser host adapters: datagram callback transport and embedding surface |
+| `runtime` | Frame order, trap routing, cvars, console, and the QVM adapters behind the Tier 0 module traits |
+| `engine` | Target-neutral composition: subsystems and guest services composed behind the host contract values, asset overlay and module registration |
+| `host-web` | Browser host shim: wasm exports, GL imports, and heap over the engine composition |
 | `host-native` | Native host adapters: standalone UDP transport and headless running |
 
 The binder is a separate package in `binder/`, outside this workspace,
@@ -67,7 +68,7 @@ because it has its own target and build profile. A crate is created
 ## Dependency direction
 
 ```
-host-web, host-native -> runtime -> every system, sdk-types
+host-web, host-native -> engine -> runtime -> every system, sdk-types and the module APIs
 audio -> abi, formats, math
 server -> abi, formats, math, game-api
 collision, render -> formats, math
@@ -90,7 +91,7 @@ cbot -> nothing (runtime names cbot; no cbot -> collision edge)
   and `binder`. Clocks, files, and threads are then unavailable rather
   than merely discouraged.
 - Every crate is `#![forbid(unsafe_code)]` except the exemptions
-  declared in `guardrails.toml` (`unsafe = true`: binder, host-web,
+  declared in `guardrails.toml` (`unsafe = true`: binder, host-web, engine for the one botlib guest-aliasing slice,
   legacy guest crates, and check shims).
 
 ### SDK tiers
@@ -106,7 +107,7 @@ a QVM module behind the same module traits. Four tiers, enforced by
 Tier 3  apps/<game>-web, apps/<game>-native   (wiring only, ModuleSpec)
           |                |
           v                v
-Tier 2  runtime, server, client, render, audio, collision, qvm,
+Tier 2  engine, runtime, server, client, render, audio, collision, qvm,
         bots, host-web, host-native, and the rest of the engine
           |
           v

@@ -134,20 +134,30 @@ tier = 2
 
 [crate.runtime]
 path = "rust/runtime"
-deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script", "math", "sdk-types"]
+deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script", "math", "sdk-types", "game-api", "cgame-api", "ui-api"]
 tier = 2
 std = true
 
+# Target-neutral composition extracted from host-web (slice 2):
+# composition, guest services, host contract values, harness taps.
+# unsafe for the one botlib guest-aliasing slice in guests.rs,
+# documented at the site; everything else is safe.
+[crate.engine]
+path = "rust/engine"
+deps = ["runtime", "sdk-types", "game-api", "cgame-api", "ui-api"]
+tier = 2
+unsafe = true
+
 [crate.host-web]
 path = "rust/host-web"
-deps = ["runtime"]
+deps = ["runtime", "engine"]
 tier = 2
 std = true
 unsafe = true
 
 [crate.host-native]
 path = "rust/host-native"
-deps = ["runtime"]
+deps = ["runtime", "engine"]
 tier = 2
 std = true
 

@@ -19,6 +19,7 @@ struct Host {
     pending_drop: Option<Seat>,
 }
 
+impl game_api::LegacyBotlib for Host {}
 impl GameHost for Host {
     fn print(&mut self, message: &str) {
         self.log.push(format!("print:{message}"));
@@ -169,8 +170,8 @@ impl GameModule for Game {
         }
     }
 
-    fn world_entities_mut(&mut self) -> &mut dyn WorldEntities {
-        &mut self.world
+    fn with_world_entities(&mut self, f: &mut dyn FnMut(&mut dyn WorldEntities)) {
+        f(&mut self.world);
     }
 }
 

@@ -64,13 +64,13 @@ class PacketExternalShimTest(unittest.TestCase):
         self.assertTrue(shim_facts_ok(text))
 
     def test_raw_composition_supplies_pak_identity(self):
-        for rel in ("rust/host-web/src/composition.rs",
+        for rel in ("rust/engine/src/composition.rs",
                     "rust/runtime/src/server_host/mod.rs"):
             text = (ROOT / rel).read_text()
             self.assertTrue(raw_facts_ok(text), rel)
 
     def test_raw_game_dir_mutations_are_caught(self):
-        text = (ROOT / "rust/host-web/src/composition.rs").read_text()
+        text = (ROOT / "rust/engine/src/composition.rs").read_text()
         for mutated in (
             text.replace('game_dir: b"baseq3",', 'game_dir: b"baseoa",'),
             text.replace("game_paks: 9,", "game_paks: 0,"),

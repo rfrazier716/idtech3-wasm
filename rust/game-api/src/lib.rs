@@ -255,6 +255,11 @@ pub enum GameCall {
         level_time_ms: i32,
     },
     ConsoleCommand,
+    /// Bot frame entry. Legacy games drive botlib from
+    /// here; a native game with no bots answers done.
+    BotAiStartFrame {
+        level_time_ms: i32,
+    },
 }
 
 /// What a game call answered. Most calls answer nothing;
@@ -276,11 +281,47 @@ pub enum GameAnswer {
 /// The step a re-entrant game host call returns.
 pub type GameStep = HostStep<(), GameCall>;
 
+/// The legacy botlib surface, isolated: the 137
+/// `BOTLIB_*` traps stay raw word frames behind this
+/// sub-trait, consumed only by the QVM adapter. A native
+/// game never calls it and a native host never implements
+/// it; the default faults, so a legacy game reaching a
+/// host without botlib fails loudly instead of answering
+/// silent zeroes. New games get a clean bot API later if
+/// one is designed, not 137 trait methods.
+pub trait LegacyBotlib {
+    fn botlib_trap(
+        &mut self,
+        trap: sdk_types::LegacyTrap,
+        guest: &mut [u8],
+    ) -> Result<sdk_types::LegacyStep<GameCall>, ModuleFault> {
+        let _ = guest;
+        Err(ModuleFault::drop(alloc::format!(
+            "Bad game system trap: {}",
+            trap.number
+        )))
+    }
+
+    /// Settle a suspended botlib trap after its nested
+    /// game call answered.
+    fn botlib_resume(
+        &mut self,
+        call: GameCall,
+        answer: GameAnswer,
+        guest: &mut [u8],
+    ) -> Result<sdk_types::LegacyStep<GameCall>, ModuleFault> {
+        let _ = (call, answer, guest);
+        Err(ModuleFault::drop(
+            "botlib trap resume without a suspended trap",
+        ))
+    }
+}
+
 /// What the game may call on the engine. Every method is a
 /// trap-equivalent capability with safe types; methods that
 /// can re-enter the module return [`GameStep`] and settle
 /// through [`GameHost::resume`].
-pub trait GameHost {
+pub trait GameHost: LegacyBotlib {
     fn print(&mut self, message: &str);
     fn milliseconds(&mut self) -> i32;
 
@@ -346,6 +387,95 @@ pub trait GameHost {
     /// Arguments of the command being dispatched.
     fn argv(&mut self) -> Vec<String>;
 
+    /// Wall-clock reading for logs and dates
+    /// (`G_REAL_TIME`): seconds since the epoch. Simulation
+    /// time is `milliseconds`; this is the one deliberately
+    /// nondeterministic reading, as it was in stock.
+    fn real_time(&mut self) -> i32 {
+        0
+    }
+    /// The server info string clients see.
+    fn server_info(&mut self) -> String {
+        String::new()
+    }
+    /// A cvar's current readings by name, without
+    /// registering it (the variable-value traps).
+    fn cvar_reset(&mut self, name: &str) {
+        let _ = name;
+    }
+    fn cvar_value(&mut self, name: &str) -> CvarValue {
+        let _ = name;
+        CvarValue::default()
+    }
+    fn in_pvs_ignore_portals(&mut self, eye: Vec3, target: Vec3) -> bool {
+        let _ = (eye, target);
+        false
+    }
+    fn adjust_area_portal_state(&mut self, entity: usize, open: bool) {
+        let _ = (entity, open);
+    }
+    fn areas_connected(&mut self, area1: i32, area2: i32) -> bool {
+        let _ = (area1, area2);
+        false
+    }
+    /// Capsule sweep, the player-shaped trace.
+    #[allow(clippy::too_many_arguments)]
+    fn trace_capsule(
+        &mut self,
+        world: &dyn WorldEntities,
+        start: Vec3,
+        mins: Vec3,
+        maxs: Vec3,
+        end: Vec3,
+        pass_entity: i32,
+        content_mask: i32,
+    ) -> Trace {
+        self.trace(world, start, mins, maxs, end, pass_entity, content_mask)
+    }
+    /// Whether an entity's box touches a brush model.
+    fn entity_contact(
+        &mut self,
+        world: &dyn WorldEntities,
+        mins: Vec3,
+        maxs: Vec3,
+        entity: usize,
+        capsule: bool,
+    ) -> bool {
+        let _ = (world, mins, maxs, entity, capsule);
+        false
+    }
+    /// Allocate or free a bot seat. Seat allocation is
+    /// core; bot thinking is the legacy sub-trait.
+    fn bot_allocate_client(&mut self) -> Option<Seat> {
+        None
+    }
+    fn bot_free_client(&mut self, seat: Seat) {
+        let _ = seat;
+    }
+    /// Next entity token from the map entity string.
+    fn entity_token(&mut self) -> Option<String> {
+        None
+    }
+    fn file_list(&mut self, directory: &str, extension: &str) -> Vec<String> {
+        let _ = (directory, extension);
+        Vec::new()
+    }
+    /// Write a whole file through the virtual filesystem.
+    /// Answers whether the write landed.
+    fn write_file(&mut self, name: &str, bytes: &[u8]) -> bool {
+        let _ = (name, bytes);
+        false
+    }
+    /// Debug polygon for bot navigation display; the
+    /// answer is its handle, or none where unsupported.
+    fn debug_polygon_create(&mut self, color: i32, points: &[Vec3]) -> Option<i32> {
+        let _ = (color, points);
+        None
+    }
+    fn debug_polygon_delete(&mut self, handle: i32) {
+        let _ = handle;
+    }
+
     /// Settle a suspended host call after its nested module
     /// call answered. Returns the next step: done, or another
     /// nested call the host needs first.
@@ -354,8 +484,15 @@ pub trait GameHost {
 
 /// The game module. The engine owns the value and calls
 /// [`GameModule::dispatch`]; between calls it may borrow the
-/// world through [`GameModule::world_entities_mut`] for
+/// world through [`GameModule::with_world_entities`] for
 /// snapshot building, baselines, and ping calculation.
+///
+/// The world borrow is a closure, not a returned reference:
+/// a native game lends its [`NativeWorld`], while the QVM
+/// adapter lends a view over guest memory it owns, and a
+/// view that borrows the module cannot be returned from a
+/// method on the module in safe Rust. The closure shape is
+/// what lets both implementations answer the same trait.
 pub trait GameModule {
     fn dispatch(
         &mut self,
@@ -363,7 +500,7 @@ pub trait GameModule {
         call: GameCall,
     ) -> Result<GameAnswer, ModuleFault>;
 
-    fn world_entities_mut(&mut self) -> &mut dyn WorldEntities;
+    fn with_world_entities(&mut self, f: &mut dyn FnMut(&mut dyn WorldEntities));
 }
 
 /// Drive one re-entrant host step to completion: dispatch each

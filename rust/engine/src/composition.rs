@@ -88,6 +88,71 @@ pub const BASEOA_PAKS: [&str; 8] = [
     "baseoa/pak6-patch088.pk3",
 ];
 
+/// Asset-only pack overlay configuration: which game
+/// directory and which pk3 packs composition fetches and
+/// mounts. This is the raw host's overlay contract: an
+/// SDK game ships its own asset packs beside the binary
+/// and names them here, instead of the composition
+/// hardcoding one game's pack set. Packs are asset-only;
+/// module code is linked in or, for legacy content, read
+/// from `vm/*.qvm` inside the packs as before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssetConfig {
+    /// The `fs_game` directory packs live under.
+    pub fs_game: String,
+    /// Pack paths fetched through storage in order, as
+    /// spelled relative to the page or install root.
+    pub packs: Vec<String>,
+}
+
+impl Default for AssetConfig {
+    fn default() -> Self {
+        Self {
+            fs_game: String::from("baseoa"),
+            packs: BASEOA_PAKS.iter().map(|pak| String::from(*pak)).collect(),
+        }
+    }
+}
+
+impl AssetConfig {
+    /// An overlay for one game directory and its packs,
+    /// spelled as bare pack file names under `fs_game`.
+    pub fn overlay(fs_game: &str, pack_names: &[&str]) -> Self {
+        Self {
+            fs_game: String::from(fs_game),
+            packs: pack_names
+                .iter()
+                .map(|name| alloc::format!("{fs_game}/{name}"))
+                .collect(),
+        }
+    }
+}
+
+/// How an app configures composition: asset overlay plus
+/// optional module registration. The default is the
+/// OpenArena shape: baseoa packs, QVM slots driven by the
+/// legacy hosts. A registered `ModuleSpec` is held by
+/// composition and constructed through
+/// `EngineComposition::construct_modules`; driving the
+/// composed modules through typed host execution is the
+/// adapter slice remainder named in the campaign issue,
+/// so registration alone does not change the product
+/// path yet.
+#[derive(Clone)]
+pub struct CompositionConfig {
+    pub assets: AssetConfig,
+    pub modules: Option<crate::modules::SdkModuleSpec>,
+}
+
+impl Default for CompositionConfig {
+    fn default() -> Self {
+        Self {
+            assets: AssetConfig::default(),
+            modules: None,
+        }
+    }
+}
+
 /// Render host services settled against composition state:
 /// files from the storage cache, logs and writes as host
 /// requests, AVI frames into the session, swap as Present
@@ -663,6 +728,9 @@ pub struct EngineComposition<G: Gpu> {
     #[cfg(feature = "cbot")]
     cbot_nav_offered: bool,
     make_gpu: fn() -> G,
+    /// Asset overlay and module registration this
+    /// composition was configured with.
+    pub config: CompositionConfig,
 }
 
 fn split_commands(text: &str) -> Vec<String> {
@@ -758,6 +826,10 @@ fn rest_after(line: &str, tokens: usize) -> String {
 
 impl<G: Gpu> EngineComposition<G> {
     pub fn new(make_gpu: fn() -> G) -> Self {
+        Self::with_config(make_gpu, CompositionConfig::default())
+    }
+
+    pub fn with_config(make_gpu: fn() -> G, config: CompositionConfig) -> Self {
         let output = OutputSpec {
             sample_rate: 48_000,
             channels: DMA_CHANNELS,
@@ -880,7 +952,17 @@ impl<G: Gpu> EngineComposition<G> {
             #[cfg(feature = "cbot")]
             cbot_nav_offered: false,
             make_gpu,
+            config,
         }
+    }
+
+    /// Construct a fresh type-erased module set from the
+    /// registered spec, when the app registered one.
+    pub fn construct_modules(&self) -> Option<crate::modules::ModuleSet> {
+        self.config
+            .modules
+            .as_ref()
+            .map(crate::modules::construct_modules)
     }
 
     /// Guest glconfig_t bytes from canvas and capability
@@ -3773,13 +3855,13 @@ impl<G: Gpu> EngineComposition<G> {
                     channels: DMA_CHANNELS as u8,
                 },
             });
-            for pak in BASEOA_PAKS {
+            for pak in self.config.assets.packs.clone() {
                 let request = self.storage_request(StorageRequest {
                     id: 0,
                     kind: StorageKind::Fetch,
                     class: StorageClass::PackCache,
                     durability: StorageDurability::BestEffort,
-                    path: String::from(pak),
+                    path: pak,
                     bytes: Vec::new(),
                 });
                 requests.push(request);
@@ -4596,6 +4678,7 @@ mod tests {
         AudioOutputConfig, CanvasSize, GlCapabilities, HostEvent, KeyEvent, StorageClass,
         StorageCompletion, StorageDurability, StorageKind, StorageRequest, StorageValue,
     };
+    use alloc::vec;
     use runtime::render::gpu::{
         AttribType, BlendFactor, BufferHandle, BufferKind, BufferUsage, ClearMask, CullSide,
         DepthFunc, DrawMode, GpuLimits, IndexKind, PixelFormat, ProgramHandle, ShaderHandle,
@@ -5482,5 +5565,37 @@ mod tests {
                 "byte {byte} roundtrips to {back}"
             );
         }
+    }
+
+    #[test]
+    fn asset_overlay_config_names_game_directory_and_packs() {
+        let overlay = AssetConfig::overlay("pushcube", &["pak0.pk3", "maps.pk3"]);
+        assert_eq!(overlay.fs_game, "pushcube");
+        assert_eq!(
+            overlay.packs,
+            vec!["pushcube/pak0.pk3", "pushcube/maps.pk3"]
+        );
+        let default = AssetConfig::default();
+        assert_eq!(default.fs_game, "baseoa");
+        assert_eq!(default.packs.len(), BASEOA_PAKS.len());
+        // A configured composition requests its overlay
+        // packs, not the baseoa set.
+        let config = CompositionConfig {
+            assets: overlay,
+            modules: Some(crate::modules::qvm_module_spec()),
+        };
+        let mut engine = EngineComposition::with_config(StubGpu::default, config);
+        assert!(engine.construct_modules().is_some());
+        let (_, requests) = engine.step(&FrameInput::default());
+        let fetched: Vec<String> = requests
+            .iter()
+            .filter_map(|request| match request {
+                HostRequest::Storage(storage) if storage.kind == StorageKind::Fetch => {
+                    Some(storage.path.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fetched, vec!["pushcube/pak0.pk3", "pushcube/maps.pk3"]);
     }
 }

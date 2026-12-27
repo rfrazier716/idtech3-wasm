@@ -159,6 +159,15 @@ pub struct ModuleSpec<G: ?Sized, C: ?Sized, U: ?Sized> {
     pub ui: fn() -> Box<U>,
 }
 
+// Manual impls: the constructors are function pointers,
+// cloneable whatever the module trait objects are.
+impl<G: ?Sized, C: ?Sized, U: ?Sized> Clone for ModuleSpec<G, C, U> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<G: ?Sized, C: ?Sized, U: ?Sized> Copy for ModuleSpec<G, C, U> {}
+
 impl<G: ?Sized, C: ?Sized, U: ?Sized> ModuleSpec<G, C, U> {
     pub fn new(game: fn() -> Box<G>, cgame: fn() -> Box<C>, ui: fn() -> Box<U>) -> Self {
         Self { game, cgame, ui }
@@ -269,6 +278,129 @@ pub struct CvarValue {
     pub value: f32,
     pub integer: i32,
     pub string: String,
+}
+
+/// One entity submitted to the scene for this frame. The
+/// fields are the stock `refEntity_t` ones a module sets;
+/// renderer-private state is not part of the contract.
+/// Shared by cgame and UI, so it lives here rather than in
+/// either module API (the APIs never name each other).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RefEntity {
+    pub model: ModelHandle,
+    pub origin: Vec3,
+    pub axis: [Vec3; 3],
+    pub frame: i32,
+    pub old_origin: Vec3,
+    pub old_frame: i32,
+    pub backlerp: f32,
+    pub skin: SkinHandle,
+    pub custom_shader: ShaderHandle,
+    pub shader_rgba: [u8; 4],
+    pub shader_time: f32,
+    pub radius: f32,
+    pub rotation: f32,
+    pub non_normalized_axes: bool,
+}
+
+impl Default for RefEntity {
+    fn default() -> Self {
+        Self {
+            model: ModelHandle::default(),
+            origin: [0.0; 3],
+            axis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            frame: 0,
+            old_origin: [0.0; 3],
+            old_frame: 0,
+            backlerp: 0.0,
+            skin: SkinHandle::default(),
+            custom_shader: ShaderHandle::default(),
+            shader_rgba: [255; 4],
+            shader_time: 0.0,
+            radius: 0.0,
+            rotation: 0.0,
+            non_normalized_axes: false,
+        }
+    }
+}
+
+/// The five cinematic traps as one call. Handles are the
+/// stock cinematic numbers; answers are the stock status
+/// words, so a module sees the same lifecycle the traps
+/// exposed without five near-identical methods.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cinematic {
+    Play {
+        name: String,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        flags: i32,
+    },
+    Stop {
+        handle: i32,
+    },
+    Run {
+        handle: i32,
+    },
+    Draw {
+        handle: i32,
+    },
+    SetExtents {
+        handle: i32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    },
+}
+
+/// A legacy trap the QVM adapter could not decode into a
+/// typed host method: botlib, the script tokenizer, the
+/// retail UI protocols. Only the adapter produces these and
+/// only a legacy sub-trait consumes them; native module
+/// code never sees one. Argument words are the raw trap
+/// frame past the number, pointers are guest offsets, and
+/// the guest slice is the adapter's masked memory, so the
+/// legacy execution leg reads and writes exactly where the
+/// stock dispatch did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegacyTrap {
+    pub number: i32,
+    pub args: [i32; 15],
+}
+
+impl LegacyTrap {
+    pub fn new(number: i32, args: &[i32]) -> Self {
+        let mut words = [0; 15];
+        let n = args.len().min(15);
+        words[..n].copy_from_slice(&args[..n]);
+        Self {
+            number,
+            args: words,
+        }
+    }
+
+    /// Argument `n` as the C switch names it: `arg(1)` is
+    /// the first word past the trap number.
+    pub fn arg(&self, n: usize) -> i32 {
+        if n == 0 {
+            self.number
+        } else {
+            self.args.get(n - 1).copied().unwrap_or(0)
+        }
+    }
+}
+
+/// The step a legacy trap settles with: answered with the
+/// stock return word, or suspended until a nested module
+/// call completes, as botlib user commands and client
+/// command captures require.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegacyStep<C> {
+    Answer(i32),
+    Nested(C),
 }
 
 #[cfg(test)]

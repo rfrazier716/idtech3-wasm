@@ -34,7 +34,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub use sdk_types::{
-    CvarValue, EntityState, FontHandle, HostStep, ModelHandle, ModuleFault, PlayerState,
+    CvarValue, EntityState, FontHandle, HostStep, ModelHandle, ModuleFault, PlayerState, RefEntity,
     ShaderHandle, SkinHandle, SoundHandle, Trace, UserCmd, Vec3,
 };
 
@@ -65,6 +65,17 @@ pub enum CgameCall {
     },
     CrosshairPlayer,
     LastAttacker,
+    KeyEvent {
+        key: i32,
+        down: bool,
+    },
+    MouseEvent {
+        dx: i32,
+        dy: i32,
+    },
+    EventHandling {
+        handling: i32,
+    },
 }
 
 /// What a cgame call answered.
@@ -92,50 +103,26 @@ pub struct SnapshotView<'a> {
     pub entities: &'a [EntityState],
 }
 
-/// One entity submitted to the scene for this frame. The
-/// fields are the stock `refEntity_t` ones a game sets;
-/// renderer-private state is not part of the contract.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RefEntity {
-    pub model: ModelHandle,
-    pub origin: Vec3,
-    pub axis: [Vec3; 3],
-    pub frame: i32,
-    pub old_origin: Vec3,
-    pub old_frame: i32,
-    pub backlerp: f32,
-    pub skin: SkinHandle,
-    pub custom_shader: ShaderHandle,
-    pub shader_rgba: [u8; 4],
-    pub shader_time: f32,
-    pub radius: f32,
-    pub rotation: f32,
-    pub non_normalized_axes: bool,
-}
-
-impl Default for RefEntity {
-    fn default() -> Self {
-        Self {
-            model: ModelHandle::default(),
-            origin: [0.0; 3],
-            axis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            frame: 0,
-            old_origin: [0.0; 3],
-            old_frame: 0,
-            backlerp: 0.0,
-            skin: SkinHandle::default(),
-            custom_shader: ShaderHandle::default(),
-            shader_rgba: [255; 4],
-            shader_time: 0.0,
-            radius: 0.0,
-            rotation: 0.0,
-            non_normalized_axes: false,
-        }
+/// The legacy cgame surface the adapter cannot decode
+/// into typed calls: the `PC_*` script tokenizer. Raw
+/// word frames, adapter-produced, default fault. Native
+/// cgame code parses its own data; it never sees this.
+pub trait LegacyCgame {
+    fn legacy_cgame_trap(
+        &mut self,
+        trap: sdk_types::LegacyTrap,
+        guest: &mut [u8],
+    ) -> Result<sdk_types::LegacyStep<CgameCall>, ModuleFault> {
+        let _ = guest;
+        Err(ModuleFault::drop(alloc::format!(
+            "Bad cgame system trap: {}",
+            trap.number
+        )))
     }
 }
 
 /// What the cgame may call on the engine.
-pub trait CgameHost {
+pub trait CgameHost: LegacyCgame {
     fn print(&mut self, message: &str);
     fn milliseconds(&mut self) -> i32;
 
@@ -224,6 +211,153 @@ pub trait CgameHost {
     fn stop_background_track(&mut self);
 
     fn read_file(&mut self, name: &str) -> Option<Vec<u8>>;
+
+    fn real_time(&mut self) -> i32 {
+        0
+    }
+    /// The full argument string of the command being
+    /// dispatched, unsplit.
+    fn args_string(&mut self) -> String {
+        self.argv().join(" ")
+    }
+    fn write_file(&mut self, name: &str, bytes: &[u8]) -> bool {
+        let _ = (name, bytes);
+        false
+    }
+    fn remove_command(&mut self, name: &str) {
+        let _ = name;
+    }
+    /// Load the collision map and the render world map.
+    /// One capability the stock traps split in two; both
+    /// load the same BSP.
+    fn load_map(&mut self, name: &str) {
+        let _ = name;
+    }
+    /// A temporary box or capsule collision model.
+    fn temp_model(&mut self, mins: Vec3, maxs: Vec3, capsule: bool) -> ModelHandle {
+        let _ = (mins, maxs, capsule);
+        ModelHandle::default()
+    }
+    /// Trace in a moved model's space.
+    #[allow(clippy::too_many_arguments)]
+    fn transformed_box_trace(
+        &mut self,
+        start: Vec3,
+        mins: Vec3,
+        maxs: Vec3,
+        end: Vec3,
+        model: ModelHandle,
+        content_mask: i32,
+        origin: Vec3,
+        angles: Vec3,
+        capsule: bool,
+    ) -> Trace {
+        let _ = (origin, angles, capsule);
+        self.box_trace(start, mins, maxs, end, model, content_mask)
+    }
+    fn transformed_point_contents(
+        &mut self,
+        point: Vec3,
+        model: ModelHandle,
+        origin: Vec3,
+        angles: Vec3,
+    ) -> i32 {
+        let _ = (origin, angles);
+        self.point_contents(point, model)
+    }
+    fn in_pvs(&mut self, eye: Vec3, target: Vec3) -> bool {
+        let _ = (eye, target);
+        false
+    }
+    fn entity_token(&mut self) -> Option<String> {
+        None
+    }
+    fn model_bounds(&mut self, model: ModelHandle) -> (Vec3, Vec3) {
+        let _ = model;
+        ([0.0; 3], [0.0; 3])
+    }
+    /// Tag placement on a model frame pair: origin and
+    /// axis, or none where the tag is missing.
+    fn lerp_tag(
+        &mut self,
+        model: ModelHandle,
+        start_frame: i32,
+        end_frame: i32,
+        fraction: f32,
+        tag: &str,
+    ) -> Option<(Vec3, [Vec3; 3])> {
+        let _ = (model, start_frame, end_frame, fraction, tag);
+        None
+    }
+    fn gl_config(&mut self) -> (i32, i32, f32) {
+        (0, 0, 0.0)
+    }
+    /// The gamestate configstrings as one block, index
+    /// order, for modules that read them wholesale.
+    fn game_state(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// `CG_SETUSERCMDVALUE`: sensitivity state for the
+    /// next user command build.
+    fn set_user_cmd_value(&mut self, state_value: i32, sensitivity: f32) {
+        let _ = (state_value, sensitivity);
+    }
+    fn key_is_down(&mut self, key: i32) -> bool {
+        let _ = key;
+        false
+    }
+    fn key_catcher(&mut self) -> i32 {
+        0
+    }
+    fn set_key_catcher(&mut self, catcher: i32) {
+        let _ = catcher;
+    }
+    fn key_for_binding(&mut self, binding: &str) -> i32 {
+        let _ = binding;
+        -1
+    }
+    #[allow(clippy::type_complexity)]
+    fn add_polys(&mut self, shader: ShaderHandle, polys: &[Vec<(Vec3, [f32; 2], [u8; 4])>]) {
+        for poly in polys {
+            self.add_poly(shader, poly);
+        }
+    }
+    fn add_additive_light(&mut self, origin: Vec3, intensity: f32, color: [f32; 3]) {
+        self.add_light(origin, intensity, color);
+    }
+    fn light_for_point(&mut self, point: Vec3) -> ([f32; 3], Vec3) {
+        let _ = point;
+        ([0.0; 3], [0.0; 3])
+    }
+    fn remap_shader(&mut self, old: &str, new: &str, time_offset: &str) {
+        let _ = (old, new, time_offset);
+    }
+    /// Looping sound on an entity, real or plain, with
+    /// its velocity for doppler.
+    #[allow(clippy::too_many_arguments)]
+    fn add_looping_sound(
+        &mut self,
+        entity: i32,
+        origin: Vec3,
+        velocity: Vec3,
+        sound: SoundHandle,
+        real: bool,
+    ) {
+        let _ = (entity, origin, velocity, sound, real);
+    }
+    fn stop_looping_sound(&mut self, entity: i32) {
+        let _ = entity;
+    }
+    fn update_entity_position(&mut self, entity: i32, origin: Vec3) {
+        let _ = (entity, origin);
+    }
+    fn respatialize(&mut self, entity: i32, origin: Vec3, axis: [Vec3; 3], in_water: bool) {
+        let _ = (entity, origin, axis, in_water);
+    }
+    fn cinematic(&mut self, call: sdk_types::Cinematic) -> i32 {
+        let _ = call;
+        0
+    }
 
     /// Settle a suspended host call after its nested module
     /// call answered.

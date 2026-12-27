@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate rust/host-web/src/transcript_table.rs from
+"""Generate rust/engine/src/transcript_table.rs from
 harness/checks/qvm-traps/trap_signatures.json, the same
 source gen_trap_table.py renders the C table from. The
 raw transcript recorder predicts trap writes from this
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "harness/checks/qvm-traps/trap_signatures.json"
-OUT = ROOT / "rust/host-web/src/transcript_table.rs"
+OUT = ROOT / "rust/engine/src/transcript_table.rs"
 
 CONSTANTS = {
     "MAX_TOKEN_CHARS": 1024,

@@ -33,3 +33,6 @@ render = { package = "idt3-render", path = "../render" }
 bots = { package = "idt3-bots", path = "../bots" }
 math = { package = "idt3-math", path = "../math" }
 sdk-types = { package = "idt3-sdk-types", path = "../sdk-types" }
+game-api = { package = "idt3-game-api", path = "../game-api" }
+cgame-api = { package = "idt3-cgame-api", path = "../cgame-api" }
+ui-api = { package = "idt3-ui-api", path = "../ui-api" }

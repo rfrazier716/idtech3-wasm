@@ -33,7 +33,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub use sdk_types::{
-    CvarValue, FontHandle, HostStep, ModelHandle, ModuleFault, ShaderHandle, SkinHandle,
+    CvarValue, FontHandle, HostStep, ModelHandle, ModuleFault, RefEntity, ShaderHandle, SkinHandle,
     SoundHandle, Vec3,
 };
 
@@ -99,8 +99,29 @@ pub struct ClientState {
     pub message_string: String,
 }
 
+/// The legacy UI surface the adapter cannot decode into
+/// typed calls: CD-key and PunkBuster stubs, the
+/// string-packed server-browser protocol, and the script
+/// tokenizer. Raw word frames, adapter-produced, default
+/// fault. Native UI code never sees this; the stock
+/// answers for the retail traps live in the engine host
+/// that overrides it.
+pub trait LegacyUi {
+    fn legacy_ui_trap(
+        &mut self,
+        trap: sdk_types::LegacyTrap,
+        guest: &mut [u8],
+    ) -> Result<sdk_types::LegacyStep<UiCall>, ModuleFault> {
+        let _ = guest;
+        Err(ModuleFault::drop(alloc::format!(
+            "Bad UI system trap: {}",
+            trap.number
+        )))
+    }
+}
+
 /// What the UI may call on the engine.
-pub trait UiHost {
+pub trait UiHost: LegacyUi {
     fn print(&mut self, message: &str);
     fn milliseconds(&mut self) -> i32;
 
@@ -164,6 +185,59 @@ pub trait UiHost {
 
     fn read_file(&mut self, name: &str) -> Option<Vec<u8>>;
     fn file_list(&mut self, directory: &str, extension: &str) -> Vec<String>;
+
+    fn real_time(&mut self) -> i32 {
+        0
+    }
+    fn cvar_set_value(&mut self, name: &str, value: f32) {
+        self.cvar_set(name, &alloc::format!("{value}"));
+    }
+    fn cvar_reset(&mut self, name: &str) {
+        let _ = name;
+    }
+    fn cvar_create(&mut self, name: &str, value: &str, flags: u32) {
+        let _ = flags;
+        self.cvar_set(name, value);
+    }
+    /// Cvars with the given flag bits as one info string.
+    fn cvar_info_string(&mut self, flags: u32) -> String {
+        let _ = flags;
+        String::new()
+    }
+    fn write_file(&mut self, name: &str, bytes: &[u8]) -> bool {
+        let _ = (name, bytes);
+        false
+    }
+    fn add_ref_entity(&mut self, entity: &RefEntity) {
+        let _ = entity;
+    }
+    fn add_poly(&mut self, shader: ShaderHandle, verts: &[(Vec3, [f32; 2], [u8; 4])]) {
+        let _ = (shader, verts);
+    }
+    fn add_light(&mut self, origin: Vec3, intensity: f32, color: [f32; 3]) {
+        let _ = (origin, intensity, color);
+    }
+    fn lerp_tag(
+        &mut self,
+        model: ModelHandle,
+        start_frame: i32,
+        end_frame: i32,
+        fraction: f32,
+        tag: &str,
+    ) -> Option<(Vec3, [Vec3; 3])> {
+        let _ = (model, start_frame, end_frame, fraction, tag);
+        None
+    }
+    fn key_overstrike_mode(&mut self) -> bool {
+        false
+    }
+    fn set_key_overstrike_mode(&mut self, overstrike: bool) {
+        let _ = overstrike;
+    }
+    fn cinematic(&mut self, call: sdk_types::Cinematic) -> i32 {
+        let _ = call;
+        0
+    }
 
     /// Settle a suspended host call after its nested module
     /// call answered.

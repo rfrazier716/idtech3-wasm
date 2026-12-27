@@ -1,0 +1,22 @@
+[package]
+name = "idt3-engine"
+version = "0.0.0"
+description = "Target-neutral engine composition: subsystems, guest services, and the host contract values"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "engine"
+
+[features]
+# Cbot test instrument, forwarded from the host crates.
+# Off by default: distribution builds must not carry it.
+cbot = ["runtime/cbot"]
+
+[dependencies]
+runtime = { package = "idt3-runtime", path = "../runtime" }
+sdk-types = { package = "idt3-sdk-types", path = "../sdk-types" }
+game-api = { package = "idt3-game-api", path = "../game-api" }
+cgame-api = { package = "idt3-cgame-api", path = "../cgame-api" }
+ui-api = { package = "idt3-ui-api", path = "../ui-api" }

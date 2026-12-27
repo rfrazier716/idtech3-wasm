@@ -39,6 +39,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "idt3-cgame-api"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-math",
+ "idt3-sdk-types",
+]
+
+[[package]]
 name = "idt3-client"
 version = "0.0.0"
 dependencies = [
@@ -106,9 +115,11 @@ dependencies = [
  "idt3-abi",
  "idt3-audio",
  "idt3-bots",
+ "idt3-cgame-api",
  "idt3-client",
  "idt3-collision",
  "idt3-formats",
+ "idt3-game-api",
  "idt3-math",
  "idt3-netcode",
  "idt3-qvm",
@@ -116,6 +127,7 @@ dependencies = [
  "idt3-script",
  "idt3-sdk-types",
  "idt3-server",
+ "idt3-ui-api",
  "idt3-vfs",
 ]
 
@@ -139,6 +151,15 @@ dependencies = [
  "idt3-formats",
  "idt3-game-api",
  "idt3-netcode",
+]
+
+[[package]]
+name = "idt3-ui-api"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-math",
+ "idt3-sdk-types",
 ]
 
 [[package]]
