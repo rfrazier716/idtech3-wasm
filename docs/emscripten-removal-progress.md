@@ -4060,3 +4060,208 @@ Flip state: flipped. Remainder: E5 binder/check
 re-rooting, E6 size options for a budget decision,
 forced AAS reachability, quota/persist behavior on real
 origins. Merge readiness: Ryan verdict on PR #33.
+
+## E5 binder/check re-rooting, first slice (2026-12-26)
+
+PR #33 merged at 1764ba1. Binder is not deleted whole in
+this slice, and claiming otherwise would be false: it still
+links the harness/reference build (316 seams) and 45
+differential checks still link libidt3_binder.a for their
+Rust arm. What re-rooted here, with no case, fault, or
+negative test removed and no tolerance loosened:
+
+- Raw harness evidence serves the product dist, not the
+  beside-product dist-host build: raw-page-smoke.py,
+  raw-seeded.py, raw-scenes.py. CI now runs all three
+  after the harness smoke, so menu, seeded pairs, and
+  56-scene goldens judge the shipped artifact.
+- texture-size check re-rooted to the native drive.rs
+  pattern (cinematics/vorbis shape): C arm unchanged
+  (driver.c against tr_extramath.c), Rust arm calls
+  render::next_power_of_two natively, case generation
+  mirrors driver.c exactly, faults 1-6 keep faults.c
+  semantics, fault 7 keeps the stub.c does-nothing
+  negative. Evidence: 100000 cases, 0 differences,
+  negative caught, faults 6 of 6 caught. This is the
+  template for the remaining binder-linked checks.
+
+Exact binder remainder: harness/reference build linking
+retained C to Rust subsystems (tools/build-harness.sh,
+build-profile.sh, build-c-renderer.sh), corpus sessions
+driving that dist (harness/corpus/session.py via
+smoke.py/playback.py), guardrails seam/retired manifests,
+gen-rewrite-stats, and 45 checks: box-side, box-view,
+client-guid, cube-face, door-lights, door-visibility,
+entity-culling, entity-placement, far-clip, flare-sight,
+fog-coords, fog-fade, fog-holding, fog-vectors, half-float,
+image-files, image-jpeg, image-pvr, impact-marks,
+info-listing, light-grid, light-probe, map-checksum,
+material-scripts, model-culling, model-detail, model-tags,
+overbright, patch-grid, pattern-match, picture-brightness,
+picture-shrink, pk3-files, portal-carry, qvm-runtime,
+skeletal-culling, snapshot-codec, sound, sphere-tests,
+tangent-frame, view-frustum, view-matrix, view-projection,
+view-pvs, world-visibility. Each re-roots by the
+texture-size template or a raw-artifact arm; binder/
+deletes whole only when that list and the corpus reach
+zero. Forced AAS reachability and real-origin quota
+behavior remain named remainders.
+
+## E6 size, measured options (2026-12-26, report-only)
+
+No budget is set and none is proposed as a gate. Measured
+product dist: host_web.wasm 4,221,622 bytes (gzip
+1,204,700), host.js 101,926 (gzip 28,924), raw.html 2,992,
+index.html 1,094. Total shipped code 4,327,634 bytes,
+gzip about 1,235,774. Options for a later budget call,
+each measured before adoption: strip name section and
+custom sections, wasm-opt -Oz pass, split rarely used
+subsystems (codecs, AVI) into lazy modules, compress
+host.js. Size stays report-only until Ryan sets a budget.
+
+## E5 check re-rooting, second slice (2026-12-26)
+
+All 45 binder-linked differential checks from the first
+slice list are re-rooted. No check.py builds or links
+libidt3_binder.a (grep verified). 41 checks use a native
+drive.rs calling the subsystem crate directly, C arm
+printing per-case answers bit-exact (float bits, NaN one
+token as the old comparison had it), generation mirrored
+including C evaluation-order quirks, faults.c semantics
+in drive.rs, stub.c does-nothing as the next fault,
+negative reference a fresh C run at fault-case count so
+seen counters cannot mask a missed fault. Three checks
+(world-visibility, qvm-runtime, sound) use check-local
+shim crates over the subsystem crate, snapshot-codec
+pattern, drivers and reference shims byte-unchanged,
+faults wrapping the same seam symbols; a native drive
+there would replicate BSP/draw-list, JS differential
+host, or mixer driver with loosening risk. snapshot-codec
+was already binder-free; docs only. Every check passed
+--negative-test, 0 differences, all faults and stubs
+caught, no case, fault, coverage gate, or negative
+removed, no tolerance loosened. qvm-runtime differential
+18,597 cases 0 failures, mutants 56 of 56, replay
+identical; its recording leg failed under parallel load
+and /tmp exhaustion in one run, untouched by this change.
+
+Corpus sessions do not move to the raw artifact in this
+slice, honestly: harness/smoke.py requires ioquake3.html
+and the in-engine harness_ledger taps, and bot-match,
+ctf, lifecycle, netsched, scenes, and synthvm sessions
+drive the harness dist through those taps. Raw equivalents
+exist for menu, seeded pairs, and scenes only. Corpus
+re-rooting needs ledger/tap equivalents in the raw
+composition or session rewrites against raw evidence;
+that is the named remainder with the harness/reference
+build itself (316 seams), guardrail manifests, and
+gen-rewrite-stats. Binder deletes whole only when those
+reach zero. Forced AAS reachability and real-origin
+quota behavior remain named remainders.
+
+Divergencies: none new. Side-by-side sheets for all
+prior divergencies stand: raw-divergencies-sbs-1.jpg,
+raw-divergencies-sbs-2.jpg, flip-menu-sbs.jpg,
+flip-demo-sbs.jpg.
+
+## E5 corpus re-rooting, final slice (2026-12-27)
+
+Corpus sessions now drive the raw product artifact. The
+composition carries runtime cvar-gated ledger taps
+(match, net impairment, demo, transcript) equivalent to
+the C harness taps, the shared runner serves the raw
+dist with the harness pack as pak0 plus overlay packs,
+and synthetic guests inject as overlay files. No case,
+fault, or negative test was removed and no tolerance
+was loosened. Two fault definitions changed shape with
+evidence, neither loosened: the network predict fault
+now turns and drives the loopback player (scripted
+movement is exhausted before settle in raw and baseline,
+so yaw alone rotated a stationary player), and the
+transcript table bot_goal_t size is 56, not 52
+(iteminfo is an int).
+
+Binder is not deleted whole. Deleting it now would be
+incoherent: corpus golden equivalence is not proven
+(below), so the harness/reference build stays as the
+comparison arm. What retired in this slice: artifact
+guardrails split into product mode (raw imports subset
+of the 80-name target, cbot markers absent, size pair
+report-only) and harness mode (316 seams, 155 retired,
+444 imports, unchanged strictness), cbot re-rooted to
+an off-by-default host-web feature (`IDT3_CBOT=1`
+profiling build only, guardrails prove distribution
+absence and default-off in source), and the packet
+external shim test repointed at raw composition.
+
+Evidence on dist/host_web.wasm 4,474,251 bytes
+(report-only, host.js 101,851): host-web tests 61/61
+(default and cbot feature), Node tests 39/39,
+guardrails source and product ok, sanity quick clean,
+raw menu PASS, raw seeded identical pairs PASS,
+qvm-opcodes 49/49 + 46/46 + 5/5 faults, negatives 6/6,
+virtual-clock PASS all legs including negative,
+network-schedule PASS single-run plus all six faults
+caught (predict by misses_settle and ref_match),
+playback record 10 samples, 1116 sound events, 10
+screenshots, renderer scenes 56/56 both runs against
+goldens, cbot-match PASS on the IDT3_CBOT=1 profiling
+build (4,545,033 bytes, nav loaded 894 areas, 84
+visited, combat counters firing; cbot-off clean). QVM traps PASS: UI, cgame, and game
+unpredicted 0 in debug, negative caught. Bot-match, bot-match-maps, lifecycle, and CTF
+run to completion raw with faults noticed, but golden
+milestones differ: bot-match entities at tick 200,
+shouse and aggressor-4242 entities, lifecycle
+map_change_tick 595 vs golden 667 and tick30 entities,
+CTF carry spans and BLUE flag events. The current
+binder baseline also fails the bot-match check golden
+with the identical milestone diff, and the check
+goldens do not match corpus goldens.lock hashes, so
+part of this is stale goldens; corpus locked goldens
+are not in this worktree (loop/.gate-cache absent).
+Refreshing goldens or bumping corpus version is an
+operator decision and was not done here.
+
+Defects found and fixed by the raw corpus, each with
+check evidence: loopback FIFO inversion dropping
+gamestate, duplicate client sends, virtual-clock boot
+phase, missing timescale cvar, double server clock,
+userinfo/qport shape, systeminfo configstring settle
+(map_restart serverId never reached the client),
+guest console commands dropped (ExitLevel vstr
+nextmap stranded intermission; lifecycle now runs
+restart, intermission, map change, direct and vote
+kicks), nullable FS handle pointer written at guest
+0, transcript vmMain frame counted as host writes.
+
+Exact remainder before binder deletes whole:
+1. Golden equivalence or operator corpus re-record:
+   bot-match/maps/lifecycle/CTF milestone diffs above,
+   tiny bot float divergence from tick 40, CTF BLUE
+   carry/events. Locked corpus goldens unavailable
+   locally, so S1-S8 equivalence is unproven.
+2. Renderer scenes cl_noprint negative: console notify
+   text is not drawn in the raw composition
+   (ConsoleUi draw leg unwired), so cl_noprint 0 shows
+   no notify text. Scenes themselves match goldens.
+3. Cbot correction leg: vendored cgame.qvm in dist and
+   build/Release lacks CBOT_CORRECTION; guest QVM build
+   shape for the instrumented cgame is undefined.
+4. Harness/reference retirement shape: build-harness,
+   profile, C-renderer, reference map, gen-rewrite-stats,
+   seams/retired manifests, toolchain pin move out of
+   binder/, loop gate/evaluate raw artifacts, legacy
+   smoke runner fate. Emscripten stays for differential
+   check C arms and the frozen reference regardless.
+5. Forced AAS reachability and real-origin OPFS quota
+   behavior, carried from earlier slices.
+
+Side-by-side: docs/images/e5-corpus-raw-sbs.jpg
+(demo frame 300 golden vs raw, corpse pose differs;
+scene run1 vs run2; menu prior vs raw), plus prior
+raw-divergencies and flip sheets. Dependency audit:
+no new library; cbot feature enables existing runtime
+code only in profiling builds. Size report-only, no
+budget set. Merge readiness: ready as the largest
+coherent slice with the remainder above named; not a
+binder deletion.

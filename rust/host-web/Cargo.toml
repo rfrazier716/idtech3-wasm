@@ -10,5 +10,11 @@ publish.workspace = true
 name = "host_web"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Cbot test instrument. Off by default: distribution builds
+# must not carry it. IDT3_CBOT=1 in tools/build-host-web.sh
+# opts in for profiling and harness runs only.
+cbot = ["runtime/cbot"]
+
 [dependencies]
 runtime = { package = "idt3-runtime", path = "../runtime" }

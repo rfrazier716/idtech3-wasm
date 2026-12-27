@@ -114,6 +114,9 @@ pub trait UiGuest {
     fn guest_data(&self) -> &[u8] {
         &[]
     }
+    fn code_length(&self) -> i32 {
+        0
+    }
 }
 
 /// The real UI QVM, owned by the host from init to shutdown.
@@ -230,6 +233,9 @@ impl UiGuest for QvmUi {
         } else {
             &[]
         }
+    }
+    fn code_length(&self) -> i32 {
+        self.module.code_length()
     }
 }
 

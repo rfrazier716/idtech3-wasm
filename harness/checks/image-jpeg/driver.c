@@ -1,7 +1,8 @@
 /*
  * Loads JPEG files and prints one line for each: messages, errors, size and a
- * hash of the pixels. Linked once with tr_image_jpg.c and libjpeg, and once with
- * tr_image_rust.c; the lines have to be equal.
+ * hash of the pixels. This is the C arm, linked with tr_image_jpg.c and
+ * libjpeg; the Rust arm is drive.rs, calling formats::image::jpeg natively
+ * (E5 re-root), and check.py compares the lines.
  *
  * usage: driver FAULT LIST     (LIST is a file with one path per line)
  *

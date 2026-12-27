@@ -1,12 +1,11 @@
-/*
- * R_CubemapForPoint of renderergl2/tr_light.c: which light probe stands for a
- * point. Linked once with the C code (IDT3_C_LIGHTING) and once with the
- * product's (tr_light_rust.c, asking rust/render); every line printed has to
- * be equal.
- *
- * usage: driver FAULT CASES
- * One line per case: the answer. Then what was seen and "done".
- */
+/* Light probe, C arm: the C R_CubemapForPoint of
+   renderergl2/tr_light.c (IDT3_C_LIGHTING), which light probe stands
+   for a point. The Rust arm is drive.rs, calling rust/render
+   natively with the same case generation.
+
+   argv: fault cases (fault is for the Rust arm; the C arm ignores it).
+   Prints one line per case: the answer. Then what was seen and
+   "done". */
 #include <stdio.h>
 #include <stdlib.h>
 

@@ -5,7 +5,10 @@ Links driver.c + host.c with:
   1. C reference software mixer (snd_main.c, snd_dma.c, snd_mix.c, snd_mem.c,
      snd_adpcm.c, snd_wavelet.c, snd_codec.c, snd_codec_wav.c + c_tap.c
      wrapping S_PaintChannels);
-  2. Rust product path (snd_rust.c + rust_tap.c + faults.c + libidt3_binder.a);
+  2. Rust arm (snd_rust.c reference + rust_tap.c + faults.c + the
+     check-local shim in shim/ over rust/audio and rust/formats; the E5
+     re-root keeps sections, faults, and the stub unchanged, and this
+     check never links the binder);
   3. Silent-mixer stub (stub.c, under --negative-test).
 
 Compares below-API tap entries (resolved channel slots, gains, sample positions,
@@ -73,6 +76,25 @@ def extract_real_wavs(dist: Path, out_dir: Path) -> list[str]:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(wavs[rel])
     return selected
+
+def build_shim(out: Path, env) -> Path:
+    """The check-local domain shim (shim/), wasm32 staticlib."""
+    target_dir = out / "shim-target"
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked",
+         "--target", "wasm32-unknown-emscripten",
+         "--target-dir", str(target_dir),
+         "--manifest-path", str(HERE / "shim" / "Cargo.toml")],
+        env=env, check=True)
+    lib = target_dir / "wasm32-unknown-emscripten" / "release" / "libidt3_sound_shim.a"
+    # Same compiler_builtins strip as the snapshot-codec shim: both
+    # languages use Emscripten's memcpy and friends.
+    members = subprocess.run(["emar", "t", str(lib)], env=env,
+                             capture_output=True, text=True, check=True).stdout.split()
+    builtins = [m for m in members if m.startswith("compiler_builtins-")]
+    if builtins:
+        subprocess.run(["emar", "d", str(lib), *builtins], env=env, check=True)
+    return lib
 
 
 def build(out: Path, name: str, sources, env, flags=()) -> Path:
@@ -143,7 +165,7 @@ def main() -> int:
     real_wavs = extract_real_wavs(dist, real_dir)
     env = environment()
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
+    shim = build_shim(out, env)
 
     faults_text = (HERE / "faults.c").read_text()
     header_text = (CLIENT / "snd_rust.h").read_text()
@@ -166,7 +188,7 @@ def main() -> int:
     rust_mod = build(
         out, "rust_snd",
         [CLIENT / "snd_rust.c", HERE / "rust_tap.c", HERE / "faults.c",
-         out / "rust" / "libidt3_binder.a"],
+         shim],
         env, wraps)
 
     expected_by_sec = run_all(c_mod, corpus_dir, real_dir, real_wavs)

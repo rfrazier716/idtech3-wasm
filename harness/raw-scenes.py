@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Renderer-scenes goldens in the raw page: same corpus,
 same golden.json, drawn by the raw composition instead of
-the Emscripten product. Serves dist-host with the harness
+the harness reference. Serves dist with the harness
 pack as pak0 and the generated scenes pack as pak1-maps,
 runs scenes.cfg through ?exec=, collects screenshotJPEG
 bytes from window.__rawHost.shots, compares with golden.
@@ -41,7 +41,7 @@ def main():
     for name in ("raw.html", "host.js", "host_web.wasm"):
         link = serve / name
         link.unlink(missing_ok=True)
-        link.symlink_to(ROOT / "dist-host" / name)
+        link.symlink_to(ROOT / "dist" / name)
     harness = ROOT / "dist/baseoa/harness.pk3"
     with zipfile.ZipFile(harness) as pack:
         corpus = scenes.corpus(pack, False)

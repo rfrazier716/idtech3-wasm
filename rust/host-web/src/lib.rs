@@ -10,7 +10,10 @@ pub mod composition;
 pub mod contract;
 pub mod engine_adapter;
 pub mod guests;
+pub mod harness;
 pub mod heap;
+pub mod transcript;
+pub mod transcript_table;
 pub mod wire;
 
 #[cfg(target_arch = "wasm32")]

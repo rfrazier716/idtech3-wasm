@@ -1,8 +1,8 @@
 /*
  * Loads sets of material scripts with the renderer's own code, looks names up,
  * and prints one line per case: what was found and what the engine printed.
- * Linked once with the C implementation (IDT3_C_SHADER_TEXT) and once with the
- * Rust one; the lines have to be equal.
+ * This is the C reference arm (IDT3_C_SHADER_TEXT); drive.rs mirrors its
+ * lines from rust/render natively. The lines have to be equal.
  *
  * usage: driver FAULT CORPUS [SETS]
  * CORPUS/sets names the directories; in each, `files` is the list the file

@@ -844,6 +844,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 present: true,
                 seat,
                 state: slot.state as i32,
+                outgoing_sequence: slot.netchan.outgoing_sequence,
                 reliable_sequence: slot.reliable.sequence,
                 reliable_acknowledge: slot.reliable.acknowledge,
                 last_client_command: slot.reliable.last_client_command,
@@ -1380,6 +1381,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             (b"rconPassword", b"", temp),
             (b"sv_privatePassword", b"", temp),
             (b"sv_fps", b"20", temp),
+            // common.c Com_Init: com_timescale default 1.
+            // Without it the frame pace reads 0 and floors
+            // every tick to 1 ms.
+            (b"timescale", b"1", cheat | systeminfo),
             (b"sv_timeout", b"200", temp),
             (b"sv_zombietime", b"2", temp),
             (b"nextmap", b"", temp),
@@ -1567,7 +1572,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 self.game.restart()?;
                 if let Some(guest) = self.game.guest_mut() {
                     let data = guest.data().to_vec();
-                    self.engine.transcript_load(&data, true);
+                    let stack = data.len() as i32;
+                    self.engine
+                        .transcript_load(&data, true, self.game.code_length(), stack);
                 }
                 self.located = None;
                 self.entity_parse.1 = 0;
@@ -4072,7 +4079,13 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                             self.game_loaded = true;
                             if let Some(guest) = self.game.guest_mut() {
                                 let data = guest.data().to_vec();
-                                self.engine.transcript_load(&data, false);
+                                let stack = data.len() as i32;
+                                self.engine.transcript_load(
+                                    &data,
+                                    false,
+                                    self.game.code_length(),
+                                    stack,
+                                );
                             }
                             self.located = None;
                             self.populate_trap_facts(&facts);
@@ -4413,6 +4426,31 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             .iter()
             .map(|name| name.as_slice())
             .collect();
+        // SV_Frame settles modified serverinfo/systeminfo
+        // cvars into configstrings 0/1. The binder host
+        // supplies the strings from the C cvar table; the
+        // raw host owns this console, so compute them here
+        // when the caller did not. Without this a
+        // map_restart sv_serverid change never reaches the
+        // client and its messages stay pre-restart forever.
+        let serverinfo_owned = match &ext.serverinfo {
+            Some(text) => Some(text.clone()),
+            None if self.console.cvars.modified_flags & flag::SERVERINFO != 0 => Some(
+                self.console
+                    .cvars
+                    .info_string(flag::SERVERINFO, false, &mut self.console.out),
+            ),
+            None => None,
+        };
+        let systeminfo_owned = match &ext.systeminfo {
+            Some(text) => Some(text.clone()),
+            None if self.console.cvars.modified_flags & flag::SYSTEMINFO != 0 => Some(
+                self.console
+                    .cvars
+                    .info_string(flag::SYSTEMINFO, true, &mut self.console.out),
+            ),
+            None => None,
+        };
         let facts = FrameFacts {
             snapshot: self.snapshot_facts(now_ms, &lan),
             killserver: self.cvar_int(b"sv_killserver") != 0,
@@ -4425,8 +4463,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             bot_enable: self.cvar_int(b"bot_enable") != 0,
             timeout_secs: self.cvar_int(b"sv_timeout"),
             zombie_secs: self.cvar_int(b"sv_zombietime"),
-            serverinfo: ext.serverinfo.as_deref(),
-            systeminfo: ext.systeminfo.as_deref(),
+            serverinfo: serverinfo_owned.as_deref(),
+            systeminfo: systeminfo_owned.as_deref(),
             heartbeat: server::HeartbeatFacts {
                 public: ext.heartbeat_public,
                 masters: &ext.masters,
@@ -4437,16 +4475,16 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let outcome = self.frame(msec, &facts, None)?;
         // The info strings settled into configstrings;
         // clear their modified flags as C does.
-        if ext.serverinfo.is_some() {
+        if serverinfo_owned.is_some() {
             self.console.cvars.modified_flags &= !flag::SERVERINFO;
         }
-        if ext.systeminfo.is_some() {
+        if systeminfo_owned.is_some() {
             self.console.cvars.modified_flags &= !flag::SYSTEMINFO;
         }
         Ok(outcome)
     }
 
-    /// `SV_SendQueuedPackets` as the binder entry runs it.
+    /// `SV_SendQueuedPackets` entry.
     pub fn send_queued_entry(&mut self) -> Result<QueuedOutcome, Fault> {
         let lan = self.seat_lan();
         let now_ms = self.engine.milliseconds();
@@ -4458,9 +4496,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             dedicated: self.cvar_int(b"com_dedicated"),
             authorize: None,
             purity_game: None,
-            game_dir: b"baseoa",
-            game_paks: 0,
-            mission_paks: None,
+            // Pak identity is BASEGAME/BASETA, not the
+            // content game directory (q_shared.h):
+            // baseq3/NUM_ID_PAKS and missionpack/NUM_TA_PAKS.
+            game_dir: b"baseq3",
+            game_paks: 9,
+            mission_paks: Some((b"missionpack", 4)),
         };
         let intake = self.intake_facts(&ext);
         let snapshot = self.snapshot_facts(now_ms, &lan);

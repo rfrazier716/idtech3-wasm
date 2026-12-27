@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Material script check: rust/render against the code in tr_shader.c.
+"""Material script check: rust/render (ScriptSet and MaterialLibrary,
+driven natively through drive.rs, never the binder; E5 re-root)
+against the code in tr_shader.c.
 
-Links driver.c with each of the two and compares what they print: which
-scripts are refused and with what warning, and the text found for each name.
---negative-test also shows that a library that does nothing is caught, and
-each of a list of faults (faults.c).
+Builds the C arm with emcc as before; the Rust arm is a native binary
+over the same corpus, mirroring driver.c lines and the scan of
+tr_shader_rust.c. Compares what they print: which scripts are refused
+and with what warning, and the text found for each name.
+--negative-test also shows that a library that does nothing (fault 16,
+stub.c semantics) is caught, and each fault 1-15 (faults.c semantics
+in drive.rs), against a fresh C run on the same inputs.
+No case or fault removed.
 """
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -44,8 +49,32 @@ def build(out: Path, name: str, sources, env, flags=()) -> Path:
     return module
 
 
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+render = {{ package = "idt3-render", path = "{ROOT / 'rust' / 'render'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
+
+
 def run(module: Path, out: Path, fault=0, sets=()) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(out / "corpus"), *map(str, sets)],
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    r = subprocess.run([*argv, str(fault), str(out / "corpus"), *map(str, sets)],
                        capture_output=True)
     text = r.stdout.decode("latin-1")
     if not fault and (r.returncode or not text.endswith("done\n")):
@@ -66,14 +95,9 @@ def main() -> int:
     (out / "corpus").mkdir(parents=True)
     corpus.generate(out / "corpus", args.dist.resolve(), args.seed, args.sets)
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    wraps = [f"-Wl,--wrap={name}" for name in
-             re.findall(r"WRAP\( .*?, (idt3_\w+),", (HERE / "faults.c").read_text())]
-    assert len(wraps) == 3
     with ThreadPoolExecutor(2) as pool:
         c = pool.submit(build, out, "c", [], env, ["-DIDT3_C_SHADER_TEXT"])
-        rust = pool.submit(build, out, "rust_scripts",
-                           [HERE / "faults.c", out / "rust" / "libidt3_binder.a"], env, wraps)
+        rust = pool.submit(build_rust, out, env)
         c, rust = c.result(), rust.result()
         expected, got = pool.map(lambda module: run(module, out), (c, rust))
     (out / "expected.txt").write_text("\n".join(expected))
@@ -93,15 +117,15 @@ def main() -> int:
         ok &= hits >= least and unknown >= least
 
     if args.negative_test:
-        stub = run(build(out, "stub", [HERE / "stub.c"], env), out)
-        caught = stub != expected
+        stub = run(rust, out, 16)
+        caught = stub != run(c, out)
         print("negative test, library that does nothing:", "caught" if caught else "MISSED")
         ok &= caught
-        sound = run(rust, out, 0, [FAULT_SETS])
-        ok &= sound[:-1] == expected[:len(sound) - 1]
+        reference = run(c, out, 0, [FAULT_SETS])
+        ok &= reference[:-1] == expected[:len(reference) - 1]
         with ThreadPoolExecutor(2) as pool:
             results = pool.map(lambda fault: run(rust, out, fault, [FAULT_SETS]), FAULTS)
-            missed = [f for f, result in zip(FAULTS, results) if result == sound]
+            missed = [f for f, result in zip(FAULTS, results) if result == reference]
         print(f"negative test, faults: {len(FAULTS) - len(missed)} of {len(FAULTS)} caught"
               + (f", missed {missed}" if missed else ""))
         ok &= not missed

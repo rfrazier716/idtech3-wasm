@@ -1,17 +1,22 @@
-/* Entity placement: the C R_RotateForEntity (and myGlMultMatrix) of renderergl2/tr_main.c
-   against the product's, which asks rust/render (idt3_rs_entity_seat). check.py cuts the
-   function out of tr_main.c twice into place.inc (c_RotateForEntity with IDT3_C_PLACEMENT,
-   rust_RotateForEntity without) and builds this with emcc.
+/* Entity placement, C arm: the C R_RotateForEntity (and myGlMultMatrix) of
+   renderergl2/tr_main.c. check.py cuts the functions out of tr_main.c into place.inc
+   (c_RotateForEntity with IDT3_C_PLACEMENT). The Rust arm is drive.rs, calling
+   render::Entity::seen_from natively and applying the C shim's copy and sprite case
+   (E5 re-root); check.py compares the lines bit for bit (NaN equal
+   to NaN of any payload). Case generation is unchanged.
 
-   argv: fault cases. Prints differences, counts, and "done". Results compare bit for bit
-   (NaN equal to NaN of any payload). */
+   argv: fault (unused here) cases. Prints one orientation per case, counts, "done". */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
 refimport_t	ri;
-int	hostFault;
 
 #include "place.inc"
+
+/* Answers go to the file named by argv[3] when check.py gives one: node
+   queues stdout writes while the wasm runs, and 200,000 long lines
+   would fill its heap before any of them drain. */
+static FILE *answerOut;
 
 static unsigned long long state = 0x9E3779B97F4A7C15ULL;
 static unsigned next32( void ) {
@@ -25,30 +30,47 @@ static float odd( void ) {
 	return v[ next32() % 8 ];
 }
 
-static int same( const float *a, const float *b, int n ) {
+/* One case per line: the answer as concatenated hex float bits, with any NaN
+   written as the same token, as the old in-module comparison treated NaN as
+   equal to NaN of any payload. drive.rs prints the same line. */
+static void append_word( char *buf, int *pos, unsigned word ) {
+	static const char hex[] = "0123456789abcdef";
 	int i;
-	for ( i = 0; i < n; i++ ) {
-		if ( a[i] != a[i] && b[i] != b[i] ) continue;
-		if ( memcmp( &a[i], &b[i], sizeof( float ) ) ) return 0;
-	}
-	return 1;
+	for ( i = 7; i >= 0; i-- ) buf[(*pos)++] = hex[( word >> ( i * 4 ) ) & 15];
+}
+static void append_float( char *buf, int *pos, float x ) {
+	unsigned word;
+	if ( x != x ) word = 0x7fc00000u;
+	else memcpy( &word, &x, sizeof( word ) );
+	append_word( buf, pos, word );
+}
+
+static void print_case( int c, const orientationr_t *a ) {
+	char buf[1024];
+	int pos = 0, i;
+	const float *flat = (const float *)a;
+	pos += sprintf( buf, "%d ", c );
+	for ( i = 0; i < (int)( sizeof( *a ) / sizeof( float ) ); i++ )
+		append_float( buf, &pos, flat[i] );
+	buf[pos++] = '\n';
+	buf[pos] = 0;
+	fputs( buf, answerOut );
 }
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, scaled = 0, odds = 0, notModels = 0;
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
+	answerOut = argc > 3 ? fopen( argv[3], "w" ) : stdout;
+	int c, i, scaled = 0, odds = 0, notModels = 0;
 
 	for ( c = 0; c < cases; c++ ) {
 		unsigned k = next32();
 		trRefEntity_t ent;
 		viewParms_t view;
-		orientationr_t a, b;
+		orientationr_t a;
 
 		Com_Memset( &ent, 0, sizeof( ent ) );
 		Com_Memset( &view, 0, sizeof( view ) );
 		Com_Memset( &a, 0x5a, sizeof( a ) );
-		Com_Memset( &b, 0x5a, sizeof( b ) );
 		ent.e.reType = k % 32 ? RT_MODEL : RT_SPRITE;
 		notModels += ent.e.reType != RT_MODEL;
 		for ( i = 0; i < 3; i++ ) ent.e.origin[i] = range( -4000, 4000 );
@@ -78,15 +100,10 @@ int main( int argc, char **argv ) {
 		}
 
 		c_RotateForEntity( &ent, &view, &a );
-		rust_RotateForEntity( &ent, &view, &b );
-		if ( !same( (float *)&a, (float *)&b, sizeof( a ) / sizeof( float ) ) ) {
-			if ( ++differences <= 10 )
-				printf( "case %d: %s scaled %d: matrices differ\n", c, ent.e.reType == RT_MODEL ? "model" : "sprite",
-					ent.e.nonNormalizedAxes );
-		}
+		print_case( c, &a );
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
-	printf( "scaled, odd values, not models: %d %d %d\n", scaled, odds, notModels );
-	printf( "done\n" );
+	fprintf( answerOut, "scaled, odd values, not models: %d %d %d\n", scaled, odds, notModels );
+	fprintf( answerOut, "done\n" );
+	if ( answerOut != stdout ) fclose( answerOut );
 	return 0;
 }

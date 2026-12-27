@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Texture size check: rust/render (render::next_power_of_two, through binder/src/roundup.rs)
-against the C NextPowerOfTwo in renderergl2/tr_extramath.c (kept unless IDT3_RUST_ROUNDUP).
+"""Texture size check: rust/render (render::next_power_of_two, driven
+natively through drive.rs, never the binder; E5 re-root) against the
+C NextPowerOfTwo in renderergl2/tr_extramath.c.
 
-Builds tr_extramath.c twice with emcc, as is and with IDT3_RUST_ROUNDUP and the Rust
-library, runs the same random cases through both and compares the answers.
---negative-test also shows a library that does nothing and each fault (faults.c)
-is caught.
+Builds the C arm with emcc as before; the Rust arm is a native
+binary whose case generation mirrors driver.c exactly. Same cases,
+same faults 1-6 (faults.c semantics in drive.rs), same does-nothing
+negative (fault 7, stub.c semantics). No case or fault removed.
 """
 import argparse
 import os
-import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -46,8 +47,32 @@ def build(out: Path, name: str, sources, env, flags=()) -> Path:
     return module
 
 
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+render = {{ package = "idt3-render", path = "{ROOT / 'rust' / 'render'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
+
+
 def run(module: Path, cases: int, fault=0) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(cases)], capture_output=True, text=True)
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    r = subprocess.run([*argv, str(fault), str(cases)], capture_output=True, text=True)
     if r.returncode or not r.stdout.endswith("done\n"):
         raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
     return r.stdout.splitlines()
@@ -70,16 +95,11 @@ def main() -> int:
     out, env = args.out.resolve(), environment()
     out.mkdir(parents=True, exist_ok=True)
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    wraps = [f"-Wl,--wrap={name}" for name in
-             sorted(set(re.findall(r"__wrap_(idt3_\w+)", (HERE / "faults.c").read_text())))]
-    assert len(wraps) == 1
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(2) as pool:
         c = pool.submit(build, out, "c", [], env)
-        rust = pool.submit(build, out, "rust", [HERE / "faults.c", out / "rust" / "libidt3_binder.a"], env,
-                           ["-DIDT3_RUST_ROUNDUP", *wraps])
-        stub = pool.submit(build, out, "stub", [HERE / "stub.c"], env, ["-DIDT3_RUST_ROUNDUP"])
-        c, rust, stub = c.result(), rust.result(), stub.result()
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
+        stub = rust  # fault 7: does-nothing library
 
         expected, got = pool.map(lambda module: run(module, args.cases), (c, rust))
         found = differences(expected, got)
@@ -95,7 +115,7 @@ def main() -> int:
 
         if args.negative_test:
             reference = expected[:FAULT_CASES] + expected[-2:]
-            nothing = run(stub, FAULT_CASES)
+            nothing = run(stub, FAULT_CASES, 7)
             caught = bool(differences(reference, nothing))
             ok &= caught
             print("negative test, library that does nothing:", "caught" if caught else "MISSED")

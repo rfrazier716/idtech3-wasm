@@ -1,7 +1,8 @@
 /*
  * Calls the engine's file functions and prints one line per case, with a hash
- * of what was read and of everything the engine printed. Linked once with the
- * C implementation and once with the Rust one; the lines have to be equal.
+ * of what was read and of everything the engine printed. This is the C
+ * reference arm; drive.rs mirrors its cases from rust/vfs natively. The
+ * lines have to be equal.
  *
  * usage: driver FAULT CORPUS DIST [SECTION]
  */

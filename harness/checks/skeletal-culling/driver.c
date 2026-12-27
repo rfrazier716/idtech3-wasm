@@ -1,11 +1,12 @@
 /*
- * Asks the renderer's MDR and IQM model culls (R_MDRCullModel in
- * tr_animation.c, R_CullIQM in tr_model_iqm.c) about many random views, poses,
- * and pairs of frames, and prints a line per hundred answers with the r_speeds
- * counters. Linked once with the C code (IDT3_C_CULL) and once with the Rust
- * one; the lines have to be equal.
+ * Skeletal culling, C arm: asks the renderer's MDR and IQM model culls
+ * (R_MDRCullModel in tr_animation.c, R_CullIQM in tr_model_iqm.c, the C
+ * code under IDT3_C_CULL) about many random views, poses, and pairs of
+ * frames, and prints every answer with the twelve r_speeds counters.
+ * The Rust arm is drive.rs, calling rust/render natively (E5 re-root)
+ * with the same case generation; check.py compares the lines.
  *
- * usage: driver FAULT QUERIES
+ * usage: driver FAULT QUERIES (fault is for the Rust arm; ignored here)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +20,6 @@ trGlobals_t		tr;
 glconfig_t		glConfig;
 glRefConfig_t	glRefConfig;
 refimport_t		ri;
-int				hostFault;
 int				qglesMajorVersion = 3;
 cvar_t			*r_nocull;
 
@@ -93,21 +93,22 @@ static float Radius2( float b[2][3] ) {
 }
 
 #define FRAMES 3
-static uint64_t	hash;
 static int		counts[2][3];
 
-static void Answer( int kind, int answer ) {
+static int Answer( int kind, int answer ) {
 	counts[kind][answer]++;
-	hash = ( hash ^ ( answer + 1 + 4 * kind ) ) * 1099511628211ull;
-	for ( int i = 0; i < 12; i++ ) hash = ( hash ^ ( ( (int *)&tr.pc )[i] + 7 ) ) * 1099511628211ull;
+	return answer;
+}
+
+static void PrintCounters( void ) {
+	for ( int i = 0; i < 12; i++ ) printf( " %d", ( (int *)&tr.pc )[i] );
 }
 
 int main( int argc, char **argv ) {
 	static cvar_t	noCull;
 	static byte		file[sizeof( mdrHeader_t ) + FRAMES * ( sizeof( mdrFrame_t ) + 4 * sizeof( mdrBone_t ) )];
-	int				queries = argc > 2 ? atoi( argv[2] ) : 100000;
+	int				queries = argc > 2 ? atoi( argv[2] ) : 200000;
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 	r_nocull = &noCull;
 	for ( int q = 0; q < queries; q++ ) {
 		cplane_t		planes[5];
@@ -148,7 +149,8 @@ int main( int argc, char **argv ) {
 		ent.e.nonNormalizedAxes = Next() % 5 == 0;
 
 		memset( &tr.pc, 0, sizeof( tr.pc ) );
-		Answer( 0, R_MDRCullModel( header, &ent ) );
+		printf( "%d %d", q, Answer( 0, R_MDRCullModel( header, &ent ) ) );
+		PrintCounters();
 
 		// An IQM: a box per frame, or none at all.
 		memset( &iqm, 0, sizeof( iqm ) );
@@ -156,9 +158,9 @@ int main( int argc, char **argv ) {
 		iqm.bounds = Next() % 20 ? iqmBounds : NULL;
 		if ( Next() % 2 ) ent.e.oldframe = Next() % FRAMES;
 		memset( &tr.pc, 0, sizeof( tr.pc ) );
-		Answer( 1, R_CullIQM( &iqm, &ent ) );
-
-		if ( q % 100 == 99 ) printf( "%d %016llx\n", q + 1, (unsigned long long)hash );
+		printf( " %d", Answer( 1, R_CullIQM( &iqm, &ent ) ) );
+		PrintCounters();
+		printf( "\n" );
 	}
 	printf( "mdr in %d clip %d out %d\n", counts[0][0], counts[0][1], counts[0][2] );
 	printf( "iqm in %d clip %d out %d\n", counts[1][0], counts[1][1], counts[1][2] );

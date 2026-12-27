@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Name pattern check: the product's Com_Filter and Com_FilterPath, which ask rust/vfs
-(vfs::matches_name and vfs::path_matches, through binder/src/pattern.rs), against the
-reference bodies kept under IDT3_C_PATTERN in common.c.
+"""Name pattern check: rust/vfs (vfs::matches_name and
+vfs::path_matches, driven natively through drive.rs; E5 re-root)
+against the reference bodies kept under IDT3_C_PATTERN in common.c.
 
-Extracts the region of common.c holding both, builds driver.c around it with emcc once
-as the reference and once as the product, runs fixed and generated patterns and names
-(wildcards, sets, ranges, doubled brackets, separators, high bytes, texts around the
-63-byte cut) through both and compares every answer. --negative-test also shows a library
-that does nothing and each fault (faults.c) is caught.
+Extracts the region of common.c holding both, builds the C reference
+arm with emcc as before; the Rust arm is a native binary whose case
+generation mirrors driver.c exactly. Runs fixed and generated
+patterns and names (wildcards, sets, ranges, doubled brackets,
+separators, high bytes, texts around the 63-byte cut) through both
+and compares every answer. --negative-test also shows a library that
+does nothing (fault 7, stub.c semantics) and each fault 1-6
+(faults.c semantics in drive.rs) is caught. No case or fault removed.
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -45,19 +49,42 @@ def region(out: Path) -> Path:
     return path
 
 
-def build(out: Path, name: str, body: Path, sources, env, flags=(), reference=False) -> Path:
-    module = out / f"{name}.js"
+def build(out: Path, body: Path, env) -> Path:
+    module = out / "c.js"
     subprocess.run(
-        ["emcc", "-O2", "-DNDEBUG", "-w", f'-DIMPL="{body}"', *(["-DIDT3_C_PATTERN"] if reference else []),
-         str(HERE / "driver.c"), *map(str, sources), *flags,
+        ["emcc", "-O2", "-DNDEBUG", "-w", f'-DIMPL="{body}"', "-DIDT3_C_PATTERN",
+         str(HERE / "driver.c"),
          "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
          "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
         env=env, check=True)
     return module
 
 
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+vfs = {{ package = "idt3-vfs", path = "{ROOT / 'rust' / 'vfs'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
+
 def run(module: Path, cases: int, fault=0) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(cases)],
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    r = subprocess.run([*argv, str(fault), str(cases)],
                        capture_output=True, text=True, errors="surrogateescape")
     if r.returncode or not r.stdout.endswith("done\n"):
         raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
@@ -87,15 +114,12 @@ def main() -> int:
     out, env = args.out.resolve(), environment()
     out.mkdir(parents=True, exist_ok=True)
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
     body = region(out)
-    with ThreadPoolExecutor(3) as pool:
-        c = pool.submit(build, out, "c", body, [], env, reference=True)
-        rust = pool.submit(build, out, "rust", body,
-                           [HERE / "faults.c", out / "rust" / "libidt3_binder.a"],
-                           env, ["-Wl,--wrap=idt3_rs_pattern_matches"])
-        stub = pool.submit(build, out, "stub", body, [HERE / "stub.c"], env)
-        c, rust, stub = c.result(), rust.result(), stub.result()
+    with ThreadPoolExecutor(2) as pool:
+        c = pool.submit(build, out, body, env)
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
+        stub = rust  # fault 7: does-nothing library
 
         expected, got = pool.map(lambda module: run(module, args.cases), (c, rust))
         found = differences(expected, got)
@@ -106,7 +130,7 @@ def main() -> int:
 
         if args.negative_test:
             reference_lines = run(c, FAULT_CASES)
-            nothing = run(stub, FAULT_CASES)
+            nothing = run(stub, FAULT_CASES, 7)
             caught = bool(differences(reference_lines, nothing))
             ok &= caught
             print("negative test, library that does nothing:", "caught" if caught else "MISSED")

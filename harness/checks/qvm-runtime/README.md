@@ -4,7 +4,10 @@ Compares the Rust QVM runtime (`rust/qvm`) with the C interpreter it
 replaced. `engine/code/qcommon/vm_interpreted.c` is no longer in the product;
 this check compiles it from the tree, so expected results always come from
 the C code. Both run in one Wasm test module under Node, and the Rust side
-goes through the product's own shim, `vm_rust.c`.
+goes through `vm_rust.c` (reference) over the check-local shim in
+`shim/`, which calls the rust/qvm API directly (E5 re-root; this check
+never links the binder). Differential cases, replay, mutants, and
+negatives are unchanged.
 
 1. **Differential** (`differential.mjs`): synthetic guests run on both. Each
    opcode with edge-case operands, address wrapping, block-copy limits, every

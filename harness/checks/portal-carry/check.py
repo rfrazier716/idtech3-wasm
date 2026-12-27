@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Portal carry check: rust/render (render::carried, through binder/src/portal.rs)
-against the C R_CarryView (R_MirrorPoint, R_MirrorVector) in renderergl2/tr_main.c (IDT3_C_MIRROR).
+"""Portal carry check: rust/render (render::carried, driven natively
+through drive.rs) against the C R_CarryView (R_MirrorPoint,
+R_MirrorVector) in renderergl2/tr_main.c (IDT3_C_MIRROR).
 
-Cuts the function out of tr_main.c, builds it twice (the C reference, and the
-product's text, which asks Rust) with emcc into one module with the Rust library, and
-compares matrix and planes bit for bit for 200,000 random cases (infinity, NaN).
---negative-test also shows that a library that writes zeros is
-caught, and each of a list of faults (faults.c).
+Builds the C arm with emcc as before; the Rust arm is a native binary
+whose case generation mirrors driver.c exactly. Same cases, same
+faults 1-8 (faults.c semantics in drive.rs), same writes-nothing
+negative (fault 9, stub.c semantics). No case or fault removed.
 """
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -35,43 +36,70 @@ def environment():
 
 def extract() -> str:
     src = (CODE / "renderergl2" / "tr_main.c").read_text()
-    func = re.search(r"static void R_CarryView\(.*?\n}\n", src, re.S)
-    decl = re.search(r"#if defined\( __wasm__ \) && !defined\( IDT3_C_MIRROR \)[^\n]*\nvoid idt3_rs_portal_carry.*?#endif\n", src, re.S)
-    if not (func and decl):
-        sys.exit("R_CarryView or the declaration not found in tr_main.c")
-    helpers = [re.search(r"void R_Mirror%s \(.*?\n}\n" % n, src, re.S) for n in ("Point", "Vector")]
+    func = re.search(r"static void R_CarryView\(.*?\n\}\n", src, re.S)
+    if not func:
+        sys.exit("R_CarryView not found in tr_main.c")
+    helpers = [re.search(r"void R_Mirror%s \(.*?\n\}\n" % n, src, re.S) for n in ("Point", "Vector")]
     if not all(helpers):
         sys.exit("R_MirrorPoint or R_MirrorVector not found in tr_main.c")
     body = func.group(0)
     if "IDT3_C_MIRROR" not in body:
-        sys.exit("R_CarryView does not ask Rust")
+        sys.exit("R_CarryView does not carry the C reference")
     return "\n".join([
-        *(h.group(0) for h in helpers), decl.group(0),
-        "#define IDT3_C_MIRROR", body.replace("R_CarryView", "c_R_CarryView", 1), "#undef IDT3_C_MIRROR",
-        body.replace("R_CarryView", "rust_R_CarryView", 1)])
+        *(h.group(0) for h in helpers),
+        "#define IDT3_C_MIRROR", body.replace("R_CarryView", "c_R_CarryView", 1),
+        "#undef IDT3_C_MIRROR"])
 
 
-def build(out: Path, name: str, sources, env, flags=()) -> Path:
-    module = out / f"{name}.js"
+def build(out: Path, env) -> Path:
+    module = out / "c.js"
     subprocess.run(
         ["emcc", "-O2", "-DNDEBUG", "-w", "-I", str(CODE), "-I", str(out), "-sUSE_SDL=2",
          *map(str, [HERE / "driver.c", CODE / "qcommon" / "q_math.c",
-                    CODE / "qcommon" / "q_shared.c", CODE / "renderergl2" / "tr_extramath.c", *sources]),
-         *flags, "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
+                    CODE / "qcommon" / "q_shared.c",
+                    CODE / "renderergl2" / "tr_extramath.c"]),
+         "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
          "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
         env=env, check=True)
     return module
 
 
-def run(module: Path, cases: int, fault=0) -> str:
-    r = subprocess.run(["node", str(module), str(fault), str(cases)], capture_output=True, text=True)
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+render = {{ package = "idt3-render", path = "{ROOT / 'rust' / 'render'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
+
+
+def run(module: Path, cases: int, fault=0) -> list[str]:
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    r = subprocess.run([*argv, str(fault), str(cases)], capture_output=True, text=True)
     if r.returncode or not r.stdout.endswith("done\n"):
         raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
-    return r.stdout
+    return r.stdout.splitlines()
 
 
-def differences(output: str) -> int:
-    return int(re.search(r"(\d+) differences", output).group(1))
+def differences(expected: list[str], got: list[str]) -> list[str]:
+    found = [f"{a}  !=  {b}" for a, b in zip(expected, got) if a != b]
+    if len(expected) != len(got):
+        found.append(f"{len(expected)} lines != {len(got)} lines")
+    return found
 
 
 def main() -> int:
@@ -85,27 +113,30 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     (out / "carry.inc").write_text(extract())
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
     with ThreadPoolExecutor(2) as pool:
-        rust = pool.submit(build, out, "rust", [HERE / "faults.c", out / "rust" / "libidt3_binder.a"],
-                           env, ["-Wl,--wrap=idt3_rs_portal_carry"])
-        stub = pool.submit(build, out, "stub", [HERE / "stub.c"], env)
-        rust, stub = rust.result(), stub.result()
+        c = pool.submit(build, out, env)
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
 
-        result = run(rust, args.cases)
-        print(result, end="")
-        ok = differences(result) == 0
-        if not int(result.splitlines()[-2].split(":")[1]):  # odd values have to occur
+        expected, got = pool.map(lambda module: run(module, args.cases), (c, rust))
+        found = differences(expected, got)
+        print(f"{args.cases} cases, {len(found)} differences")
+        for line in found[:10]:
+            print("  ", line)
+        print(expected[-2])
+        ok = not found
+        if not int(expected[-2].split(":")[1]):  # odd values have to occur
             print("not enough was tested")
             ok = False
 
         if args.negative_test:
-            nothing = run(stub, FAULT_CASES)
-            caught = differences(nothing) > 0
+            reference = run(c, FAULT_CASES)
+            nothing = run(rust, FAULT_CASES, 9)
+            caught = bool(differences(reference, nothing))
             ok &= caught
-            print("negative test, library that writes zeros:", "caught" if caught else "MISSED")
+            print("negative test, library that writes nothing:", "caught" if caught else "MISSED")
             results = pool.map(lambda fault: run(rust, FAULT_CASES, fault), FAULTS)
-            missed = [f for f, r in zip(FAULTS, results) if differences(r) == 0]
+            missed = [f for f, r in zip(FAULTS, results) if not differences(reference, r)]
             print(f"negative test, faults: {len(FAULTS) - len(missed)} of {len(FAULTS)} caught"
                   + (f", missed {missed}" if missed else ""))
             ok &= not missed

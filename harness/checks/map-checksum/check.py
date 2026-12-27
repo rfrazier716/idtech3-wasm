@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Map checksum check: rust/vfs (vfs::block_checksum, through idt3_rs_block_checksum in
-binder/src/vfs.rs, asked by CM_LoadMap in cm_rust.c) against Com_BlockChecksum in
+"""Map checksum check: rust/vfs (vfs::block_checksum, driven natively
+through drive.rs; E5 re-root) against Com_BlockChecksum in
 qcommon/md4.c, which has left the product.
 
-Builds driver.c twice with emcc, with md4.c and with the Rust library, runs every
-length up to 300 bytes, random lengths up to a megabyte, one 4 MB buffer and the maps
-of the pack through both, and compares the checksums. --negative-test also shows a
-library that does nothing and each fault (faults.c) is caught.
+Builds the C arm with emcc as before; the Rust arm is a native binary
+whose case generation mirrors driver.c exactly. Runs every length up
+to 300 bytes, random lengths up to a megabyte, one 4 MB buffer and the
+maps of the pack through both, and compares the checksums.
+--negative-test also shows a library that does nothing (fault 6,
+stub.c semantics) and each fault 1-5 (faults.c semantics in drive.rs)
+is caught. No case or fault removed.
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -60,8 +64,32 @@ def build(out: Path, name: str, sources, env, flags=()) -> Path:
     return module
 
 
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+vfs = {{ package = "idt3-vfs", path = "{ROOT / 'rust' / 'vfs'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
+
+
 def run(module: Path, cases: int, maps, fault=0) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(cases), *map(str, maps)],
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    r = subprocess.run([*argv, str(fault), str(cases), *map(str, maps)],
                        capture_output=True, text=True)
     if r.returncode or not r.stdout.endswith("done\n"):
         raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
@@ -86,13 +114,11 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     maps = extract_maps(args.dist.resolve(), out / "maps")
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(2) as pool:
         c = pool.submit(build, out, "c", [QCOMMON / "md4.c"], env)
-        rust = pool.submit(build, out, "rust", [HERE / "faults.c", out / "rust" / "libidt3_binder.a"],
-                           env, ["-DRUST", "-Wl,--wrap=idt3_rs_block_checksum"])
-        stub = pool.submit(build, out, "stub", [HERE / "stub.c"], env, ["-DRUST"])
-        c, rust, stub = c.result(), rust.result(), stub.result()
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
+        stub = rust  # fault 6: does-nothing library
 
         expected, got = pool.map(lambda module: run(module, args.cases, maps), (c, rust))
         found = differences(expected, got)
@@ -105,7 +131,7 @@ def main() -> int:
 
         if args.negative_test:
             reference = run(c, FAULT_CASES, [])
-            nothing = run(stub, FAULT_CASES, [])
+            nothing = run(stub, FAULT_CASES, [], 6)
             caught = bool(differences(reference, nothing))
             ok &= caught
             print("negative test, library that does nothing:", "caught" if caught else "MISSED")

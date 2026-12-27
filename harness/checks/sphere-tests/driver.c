@@ -1,11 +1,13 @@
-/*
- * SpheresIntersect and BoundingSphereOfSpheres of renderergl2/tr_extramath.c.
- * Linked once with the C code and once with the product's (IDT3_RUST_SPHERES,
- * asking rust/render); every line printed has to be equal, floats as bits.
- *
- * usage: driver FAULT CASES
- * One line per case: the answer of each. Then what was seen and "done".
- */
+/* Spheres, C arm: the C SpheresIntersect and BoundingSphereOfSpheres
+   of renderergl2/tr_extramath.c (kept unless IDT3_RUST_SPHERES). The
+   Rust arm is drive.rs, calling rust/render natively with the same
+   case generation.
+
+   argv: fault cases (fault is for the Rust arm; the C arm ignores it).
+   Prints one line per case (the answer of each, floats as bits, NaN
+   as "nan" whatever its payload), then what was seen and "done". The
+   holding ball starts from a sentinel, which a library that writes
+   nothing would leave standing. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +31,15 @@ static float odd( void ) {
 	static const float v[] = { 0.0f, -0.0f, 1.0f / 0.0f, -1.0f / 0.0f, 0.0f / 0.0f, 1e30f, -1e30f, 1e-30f };
 	return v[ next32() % 8 ];
 }
-static unsigned bits( float f ) { unsigned u; memcpy( &u, &f, 4 ); return u; }
+static void printFloat( float f ) {
+	unsigned bits;
+	if ( f != f ) {
+		printf( " nan" );
+		return;
+	}
+	memcpy( &bits, &f, sizeof( bits ) );
+	printf( " %08x", bits );
+}
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 100000;
@@ -54,11 +64,15 @@ int main( int argc, char **argv ) {
 		if ( k % 29 == 0 ) { if ( next32() & 1 ) a[ next32() % 3 ] = odd(); else r1 = odd(); seenOdd++; }
 		if ( k % 31 == 0 ) { if ( next32() & 1 ) b[ next32() % 3 ] = odd(); else r2 = odd(); seenOdd++; }
 
+		memset( mid, 0x11, sizeof( mid ) );
 		touch = SpheresIntersect( a, r1, b, r2 );
 		BoundingSphereOfSpheres( a, r1, b, r2, mid, &radius );
 		if ( touch ) seenTouch++; else seenApart++;
 		if ( radius >= r1 && radius >= r2 ) seenInside++;
-		printf( "%d %d %08x %08x %08x %08x\n", c, touch, bits( mid[0] ), bits( mid[1] ), bits( mid[2] ), bits( radius ) );
+		printf( "%d %d", c, touch );
+		for ( j = 0; j < 3; j++ ) printFloat( mid[j] );
+		printFloat( radius );
+		printf( "\n" );
 	}
 	printf( "seen: touch, apart, exact edge, holds both, not a number, negative reach: %d %d %d %d %d %d\n",
 		seenTouch, seenApart, seenEdge, seenInside, seenOdd, seenNegative );

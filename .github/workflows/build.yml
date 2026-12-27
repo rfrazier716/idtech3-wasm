@@ -36,7 +36,9 @@ jobs:
       # builds the default distribution configuration.
       - name: Rust cbot host tests (profiling feature)
         working-directory: rust
-        run: cargo test --locked -p idt3-runtime --features cbot
+        run: |
+          cargo test --locked -p idt3-runtime --features cbot
+          cargo test --locked -p idt3-host-web --features cbot
       - name: Guardrails, source checks (docs/fix-plan.md 3.4)
         run: python3 tools/check-rust-guardrails.py source
       - name: Guardrails reject seeded violations
@@ -88,10 +90,11 @@ jobs:
           if python3 tools/check-rust-guardrails.py needs-reference; then
             ./tools/build-reference-map.sh
           fi
-      - name: Guardrails, artifact checks (docs/fix-plan.md 3.4)
+      - name: Guardrails, product and harness checks (docs/fix-plan.md 3.4)
         run: |
-          python3 tools/check-rust-guardrails.py artifact
-          python3 -m unittest discover tools/tests -v -k RealArtifacts
+          python3 tools/check-rust-guardrails.py product
+          python3 tools/check-rust-guardrails.py harness
+          python3 -m unittest discover tools/tests -v -k Real
       - name: Check no assets committed
         run: ./tools/check-no-assets.sh
       - name: Fetch OpenArena assets
@@ -108,6 +111,9 @@ jobs:
           .venv/bin/python harness/smoke.py --dist dist-harness --map aggressor --wait-frames 1200
           .venv/bin/python harness/smoke.py --dist dist-harness --timedemo --wait-frames 600
           .venv/bin/python harness/smoke.py --dist dist-harness --seeded-playback --seed 1337 --samples 10
+          .venv/bin/python harness/raw-page-smoke.py
+          .venv/bin/python harness/raw-seeded.py
+          .venv/bin/python harness/raw-scenes.py
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:

@@ -1,10 +1,14 @@
-/* Fog holding: which fog volume a sprite, an MD3/MDR/IQM frame or a polygon is in, the C of
-   renderergl2 (IDT3_C_FOGNUM) against the product's, which asks rust/render (idt3_rs_fog_holding_*).
-   check.py cuts R_SpriteFogNum (tr_main.c), R_ComputeFogNum (tr_mesh.c), R_MDRComputeFogNum
-   (tr_animation.c), R_ComputeIQMFogNum (tr_model_iqm.c) and RE_AddPolyToScene (tr_scene.c) out twice
-   into holding.inc (c_ with IDT3_C_FOGNUM, rust_ without).
+/* Fog holding, C arm: which fog volume a sprite, an MD3/MDR/IQM frame
+   or a polygon is in, the C of renderergl2 (IDT3_C_FOGNUM). check.py
+   cuts R_SpriteFogNum (tr_main.c), R_ComputeFogNum (tr_mesh.c),
+   R_MDRComputeFogNum (tr_animation.c), R_ComputeIQMFogNum
+   (tr_model_iqm.c) and RE_AddPolyToScene (tr_scene.c) out into
+   holding.inc. The Rust arm is drive.rs, calling rust/render natively
+   with the same case generation.
 
-   argv: fault cases. Prints differences, counts and "done". */
+   argv: fault cases (fault is for the Rust arm; the C arm ignores it).
+   Prints one line per case (kind and fog number, polygons packed),
+   then counts and "done". */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
@@ -65,7 +69,7 @@ static void Spoil( float *f, int n ) {
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, inside = 0;
+	int c, i, inside = 0;
 	static byte mdr[ 4096 ];
 	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 	ri.Printf = Nothing;
@@ -76,7 +80,7 @@ int main( int argc, char **argv ) {
 
 	for ( c = 0; c < cases; c++ ) {
 		unsigned k = next32();
-		int a, b, kind = k % 5;
+		int a, kind = k % 5;
 		trRefEntity_t ent;
 		memset( &ent, 0, sizeof( ent ) );
 		MakeWorld( ( k >> 3 ) & 1 );
@@ -89,7 +93,6 @@ int main( int argc, char **argv ) {
 			Spoil( &ent.e.radius, 1 );
 			ent.e.renderfx = ( k >> 8 ) % 16 == 0 ? RF_CROSSHAIR : 0;
 			a = c_R_SpriteFogNum( &ent );
-			b = rust_R_SpriteFogNum( &ent );
 			break;
 		}
 		case 1: {	/* MD3 */
@@ -103,7 +106,6 @@ int main( int argc, char **argv ) {
 			Spoil( frames[ ent.e.frame ].localOrigin, 3 );
 			Spoil( &frames[ ent.e.frame ].radius, 1 );
 			a = c_R_ComputeFogNum( &model, &ent );
-			b = rust_R_ComputeFogNum( &model, &ent );
 			break;
 		}
 		case 2: {	/* MDR */
@@ -121,7 +123,6 @@ int main( int argc, char **argv ) {
 			Spoil( frame->localOrigin, 3 );
 			Spoil( &frame->radius, 1 );
 			a = c_R_MDRComputeFogNum( header, &ent );
-			b = rust_R_MDRComputeFogNum( header, &ent );
 			break;
 		}
 		case 3: {	/* IQM: its frame bounds, or none (the default box) */
@@ -137,7 +138,6 @@ int main( int argc, char **argv ) {
 			Spoil( bounds + ent.e.frame * 6, 6 );
 			iqm.bounds = ( k >> 9 ) % 8 ? bounds : NULL;
 			a = c_R_ComputeIQMFogNum( &iqm, &ent );
-			b = rust_R_ComputeIQMFogNum( &iqm, &ent );
 			break;
 		}
 		default: {	/* polygons: one to three at a time, 1 to 8 corners */
@@ -150,23 +150,17 @@ int main( int argc, char **argv ) {
 				Spoil( verts[i].xyz, 3 );
 			}
 			if ( ( k >> 8 ) % 32 == 0 ) tr.world = NULL;
-			a = b = 0;
+			a = 0;
 			memset( polys, 0x33, sizeof( polys ) );
 			r_numpolys = r_numpolyverts = 0;
 			c_RE_AddPolyToScene( 1, n, verts, count );
 			for ( p = 0; p < count; p++ ) a = a * 8 + polys[p].fogIndex;
-			memset( polys, 0x44, sizeof( polys ) );
-			r_numpolys = r_numpolyverts = 0;
-			rust_RE_AddPolyToScene( 1, n, verts, count );
-			for ( p = 0; p < count; p++ ) b = b * 8 + polys[p].fogIndex;
 			break;
 		}
 		}
 		if ( a ) inside++;
-		if ( a != b && ++differences <= 10 )
-			printf( "case %d (kind %d, %d fogs) differs: %d against %d\n", c, kind, world.numfogs, a, b );
+		printf( "%d %d %d\n", c, kind, a );
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "inside a fog: %d\n", inside );
 	printf( "odd values: %d\n", odds );
 	printf( "done\n" );

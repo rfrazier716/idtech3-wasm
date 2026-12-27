@@ -1356,7 +1356,7 @@ impl Engine for CEngine {
         let fault = unsafe { idt3_c_sv_harness_tick(&c, &mut fault_value) };
         (fault, fault_value)
     }
-    fn transcript_load(&mut self, guest: &[u8], restart: bool) {
+    fn transcript_load(&mut self, guest: &[u8], restart: bool, _code_len: i32, _stack: i32) {
         unsafe {
             idt3_c_sv_transcript(
                 0,

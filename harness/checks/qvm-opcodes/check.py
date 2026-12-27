@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Phase 2.4 QVM opcode semantics check.
 
-Builds a synthetic ui.qvm in memory (no committed binaries), injects it into
-MEMFS at /baseoa/vm/ui.qvm on the candidate Wasm build (dist/ioquake3.wasm),
-and executes it inside headless Firefox/llvmpipe to verify:
+Builds a synthetic ui.qvm in memory (no committed binaries), injects it as
+vm/ui.qvm in the harness overlay pack (last free pak slot, mounted before
+boot by the raw page gate) on the candidate raw build
+(dist/host_web.wasm + raw.html), and executes it inside headless
+Firefox/llvmpipe to verify:
 
 1. OP_CVFI on positive, negative, halfway (ties-to-even), exact boundary,
    out-of-range, +/-Inf, and NaN inputs — matching the C Wasm build's
@@ -25,7 +27,6 @@ and executes it inside headless Firefox/llvmpipe to verify:
 from __future__ import annotations
 
 import argparse
-import functools
 import hashlib
 import json
 import os
@@ -33,15 +34,14 @@ import re
 import shutil
 import subprocess
 import sys
-import threading
-import time
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import tempfile
 from pathlib import Path
-
-from playwright.sync_api import sync_playwright
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
+sys.path.insert(0, str(ROOT / "harness"))
+import smoke  # noqa: E402
 
 from qvm_asm import (  # noqa: E402
     OPCODE_NAMES,
@@ -359,79 +359,29 @@ def build_opcode_test_qvm() -> bytes:
 
 def run_browser_qvm(dist: Path, qvm_bytes: bytes, cmds: list[str],
                     stop_marker: str, timeout: int = 90) -> list[str]:
-    """Serve dist/ on an ephemeral port, inject /baseoa/vm/ui.qvm, collect console."""
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(dist))
-
-    class QuietHandler(SimpleHTTPRequestHandler):
-        def __init__(self, *a, **kw):
-            super().__init__(*a, directory=str(dist), **kw)
-
-        def log_message(self, _fmt, *_args):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-
-    url_args = "%20".join(
-        c.replace("+", "%2b").replace(" ", "%20").replace(";", "%3b")
-        for c in cmds
-    )
-    harness_config = json.dumps({
-        "baseoa": {
-            "files": [
-                {"src": "baseoa/harness.pk3", "dst": "/baseoa"},
-                {"src": "baseoa/vm/ui.qvm", "dst": "/baseoa/vm"},
-            ]
-        }
-    })
-    console: list[str] = []
+    """Boot the raw artifact with the synthetic ui.qvm in
+    the overlay pack (sv_pure 0 in cmds, so it overrides
+    the harness pack guest) and collect console lines.
+    Fault cases print ERROR: lines and recover, so polling
+    ends on the stop marker or a page-level fatal only,
+    exactly as the own runner did."""
+    tmp_root = ROOT / "harness" / "out" / "tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="qvm-opcodes-", dir=tmp_root))
     try:
-        with sync_playwright() as p:
-            browser = p.firefox.launch(
-                headless=False,
-                env={**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1"},
-                firefox_user_prefs={
-                    "webgl.force-enabled": True,
-                    "webgl.disabled": False,
-                    "gfx.webrender.software": True,
-                    "layers.acceleration.disabled": True,
-                },
-            )
-            page = browser.new_page(viewport={"width": 800, "height": 600})
-            page.on("console", lambda m: console.append(m.text))
-            page.on("pageerror", lambda e: console.append(f"PAGEERROR: {e}"))
-
-            def route(r):
-                url = r.request.url
-                if url.endswith("/baseoa/vm/ui.qvm"):
-                    r.fulfill(body=qvm_bytes,
-                              content_type="application/octet-stream")
-                elif url.endswith("ioquake3-config.json"):
-                    r.fulfill(body=harness_config,
-                              content_type="application/json")
-                else:
-                    r.continue_()
-
-            page.route("**/*", route)
-            page.goto(
-                f"http://127.0.0.1:{port}/ioquake3.html"
-                f"?com_basegame=baseoa&args={url_args}"
-            )
-            deadline = time.time() + timeout
-            while time.time() < deadline:
-                page.wait_for_timeout(250)
-                if any(stop_marker in l for l in console):
-                    break
-                if any("PAGEERROR:" in l or "CONTEXT_LOST" in l or
-                       "Sys_Error" in l for l in console):
-                    break
-            browser.close()
+        qvm_path = tmp / "ui.qvm"
+        qvm_path.write_bytes(qvm_bytes)
+        args = SimpleNamespace(
+            browser="firefox", full=False, timeout=timeout, poll_ms=250,
+            fatal_markers=("PAGEERROR:", "CONTEXT_LOST", "Sys_Error"))
+        console, _shots = smoke.run_engine(
+            args, cmds, dist,
+            extra_files=[("baseoa/vm/ui.qvm", "/baseoa/vm", str(qvm_path))],
+            stop_when=lambda con, _names: any(
+                stop_marker in line for line in con))
+        return console
     finally:
-        server.shutdown()
-        server.server_close()
-    return console
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def verify_console(console: list[str]) -> tuple[list[str], dict]:
@@ -638,8 +588,10 @@ def main() -> int:
     dist = Path(args.dist)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    if not (dist / "ioquake3.wasm").is_file():
-        print(f"missing {dist / 'ioquake3.wasm'}", file=sys.stderr)
+    if not smoke.is_raw_dist(dist) \
+            and not (dist / "ioquake3.html").is_file():
+        print(f"missing raw artifact (host_web.wasm + raw.html) "
+              f"in {dist}", file=sys.stderr)
         return 2
 
     verify_opcode_enum_against_header()

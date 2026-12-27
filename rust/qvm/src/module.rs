@@ -188,6 +188,7 @@ impl Header {
 pub struct Module {
     program: Program,
     data: Vec<u8>,
+    code_length: i32,
 }
 
 impl Module {
@@ -198,6 +199,7 @@ impl Module {
         Module {
             program: Program::empty(),
             data: alloc::vec![0; GuestMemory::allocation(0)],
+            code_length: 0,
         }
     }
 
@@ -213,6 +215,7 @@ impl Module {
         Ok(Module {
             program: header.program(image)?,
             data: header.allocation(image, size)?,
+            code_length: header.code_length,
         })
     }
 
@@ -237,11 +240,17 @@ impl Module {
         let data = header.allocation(image, size)?;
         self.program = program;
         self.data = data;
+        self.code_length = header.code_length;
         Ok(())
     }
 
     pub fn program(&self) -> &Program {
         &self.program
+    }
+
+    /// Header codeLength, the transcript load line field.
+    pub fn code_length(&self) -> i32 {
+        self.code_length
     }
 
     /// The guest allocation, guard included. The harness guest

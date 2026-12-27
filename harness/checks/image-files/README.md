@@ -2,13 +2,15 @@
 
 Fix-plan 6.5. Decodes PNG, TGA, PCX, and BMP picture files to 32-bit RGBA
 (`R_LoadPNG`, `R_LoadTGA`, `R_LoadPCX`, `R_LoadBMP`) in `rust/formats`
-(`formats::image`). JPEG (`tr_image_jpg.c`) and PVR (`tr_image_pvr.c`) stay C.
+(`formats::image::Picture`). JPEG and PVR have their own checks.
 
-Builds two programs from the same `driver.c` (plus `q_shared.c` and
-`q_math.c`): one with the C readers (`tr_image_png.c`, `tr_image_tga.c`,
-`tr_image_pcx.c`, `tr_image_bmp.c`, and `puff.c`), and one with what the
-product links (`tr_image_rust.c` and the Rust library `libidt3_binder.a`).
-Both are Wasm, run in node, and load the same pack pictures, generated whole
+Builds the C reference from `driver.c` (plus `q_shared.c` and
+`q_math.c`) with the C readers (`tr_image_png.c`, `tr_image_tga.c`,
+`tr_image_pcx.c`, `tr_image_bmp.c`, and `puff.c`) as Wasm for node, and
+the Rust arm as a native binary from `drive.rs`, calling
+`formats::image::Picture` directly and mirroring the reporting of
+`tr_image_rust.c` and the lines of `driver.c` (E5 re-root; no binder).
+Both load the same pack pictures, generated whole
 and damaged files, and missing-file probes. For each file they print one line
 with every engine message (`ri.Printf`), any `ERR_DROP` error text, the
 decoded size and a 64-bit FNV-1a hash of the RGBA pixels (or `no picture`),
@@ -40,12 +42,11 @@ decoded and refused files for every format (`png`, `tga`, `pcx`, `bmp`).
 `--negative-test` runs against the generated and missing files (`made.txt`) to
 show that the comparison has teeth:
 
-- `stub.c`, a do-nothing library (`idt3_rs_image_open` zeroes `found` and
-  returns 0; `idt3_rs_image_decode` returns 0 without writing pixels), has to
-  be noticed.
-- `faults.c` sits between `tr_image_rust.c` and the Rust library via linker
-  wrappers (`-Wl,--wrap=idt3_rs_image_open`, `-Wl,--wrap=idt3_rs_image_decode`)
-  and spoils one thing at a time (21 faults). Each has to be caught:
+- A do-nothing library (fault 22 in `drive.rs`, `stub.c` semantics: open
+  zeroes `found` and returns 0; decode returns 0 without writing pixels)
+  has to be noticed, against a fresh C run on the same generated files.
+- Faults 1-21 in `drive.rs` (`faults.c` semantics at the open/decode
+  boundary) spoil one thing at a time. Each has to be caught:
   - **Refusing supported variants (1–2):** refusing RLE TGA (type 10) as
     `IDT3_VARIANT` (1); refusing interlaced PNG as `IDT3_DAMAGED` (2).
   - **Top-down TGA warning flag (3–4):** clearing `found->top_down` (3);
@@ -83,7 +84,7 @@ memory-safety bugs on them:
   frees once. `driver.c` stops recording prints and skips `free` once
   `"PCX file truncated"` is seen so both compare equally up to the bug.
 - **Refused PCX file leak:** `tr_image_pcx.c` returns without calling
-  `ri.FS_FreeFile` on `"Bad or unsupported pcx file"`. `tr_image_rust.c`
+  `ri.FS_FreeFile` on `"Bad or unsupported pcx file"`. the Rust arm
   always frees the file buffer. `driver.c` reports leaked blocks only when a
   picture was returned.
 - **PCX shorter than 769 bytes:** `tr_image_pcx.c` checks `end[-769]` without
@@ -98,6 +99,6 @@ memory-safety bugs on them:
   than 6 bytes, and caps the inflated size at 1032x the compressed bytes
   before allocating.
 - **TGA allocation order:** `tr_image_tga.c` allocates `targa_rgba` before
-  checking `id_length` and truncation; `tr_image_rust.c` validates header and
+  checking `id_length` and truncation; the Rust arm validates header and
   minimum length in `open` before `ri.Malloc` and frees `rgba` if `decode`
   fails.

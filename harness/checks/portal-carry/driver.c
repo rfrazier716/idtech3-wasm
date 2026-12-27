@@ -1,9 +1,14 @@
-/* Portal carry: the C R_CarryView of renderergl2/tr_main.c against the product's, which
-   asks rust/render (idt3_rs_portal_carry). check.py cuts the function out of tr_main.c twice
-   into carry.inc (c_ with IDT3_C_MIRROR, rust_ without).
+/* Portal carry: the C R_CarryView of renderergl2/tr_main.c, cut out by
+   check.py into carry.inc (c_R_CarryView with IDT3_C_MIRROR). This arm
+   prints one line per case; drive.rs prints the same lines from
+   rust/render, and check.py compares them.
 
-   argv: fault cases. Prints differences, counts, and "done". The new eye, axes and portal plane compare bit for bit (NaN equal to NaN). */
+   argv: fault cases (the fault is the Rust arm's; ignored here).
+   The new eye, axes and portal plane print bit for bit, with every
+   not-a-number as one token, plus the plane type and sign bits and
+   whether nothing else in the view was touched. */
 #include "renderergl2/tr_local.h"
+#include <stddef.h>
 
 trGlobals_t	tr;
 refimport_t	ri;
@@ -25,11 +30,11 @@ static float odd( void ) {
 	return v[ next32() % 8 ];
 }
 
-static int same( const float *a, const float *b, int n ) {
-	int i;
-	for ( i = 0; i < n; i++ )
-		if ( !( a[i] != a[i] && b[i] != b[i] ) && memcmp( a + i, b + i, sizeof( float ) ) ) return 0;
-	return 1;
+static void printFloat( float v ) {
+	unsigned bits;
+	memcpy( &bits, &v, sizeof( bits ) );
+	if ( v != v ) printf( " nan" );
+	else printf( " %08x", bits );
 }
 
 static void stance( float *f ) {
@@ -37,14 +42,28 @@ static void stance( float *f ) {
 	for ( i = 0; i < 12; i++ ) f[i] = i < 3 ? range( -4000, 4000 ) : range( -1, 1 );
 }
 
+/* Everything outside the eye, axes and portal plane still holds the marker. */
+static int restUntouched( const viewParms_t *a ) {
+	const unsigned char *bytes = (const unsigned char *)a;
+	size_t i;
+	for ( i = 0; i < sizeof( *a ); i++ ) {
+		if ( i >= offsetof( viewParms_t, or.origin )
+			&& i < offsetof( viewParms_t, or.axis ) + sizeof( a->or.axis ) ) continue;
+		if ( i >= offsetof( viewParms_t, portalPlane.normal )
+			&& i < offsetof( viewParms_t, portalPlane.dist ) + sizeof( a->portalPlane.dist ) ) continue;
+		if ( bytes[i] != 0x77 ) return 0;
+	}
+	return 1;
+}
+
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, odds = 0;
+	int c, i, odds = 0;
 	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 
 	for ( c = 0; c < cases; c++ ) {
 		unsigned k = next32();
-		viewParms_t a, b, old;
+		viewParms_t a, old;
 		orientation_t surface, camera;
 		float *sf = (float *)&surface, *cf = (float *)&camera, *of = (float *)&old.or;
 
@@ -60,24 +79,15 @@ int main( int argc, char **argv ) {
 			}
 		}
 		memset( &a, 0x77, sizeof( a ) );
-		b = a;
 
 		c_R_CarryView( &a, &old, &surface, &camera );
-		rust_R_CarryView( &b, &old, &surface, &camera );
-		/* compares everything: eye, axes, plane, and that nothing else was touched */
-		if ( memcmp( &a, &b, sizeof( a ) ) ) {
-			int same_value = same( a.or.origin, b.or.origin, 3 ) && same( &a.or.axis[0][0], &b.or.axis[0][0], 9 )
-				&& same( a.portalPlane.normal, b.portalPlane.normal, 3 ) && same( &a.portalPlane.dist, &b.portalPlane.dist, 1 );
-			/* NaN with different payload bits or the sign of a NaN is not a difference */
-			if ( !same_value || a.portalPlane.type != b.portalPlane.type || a.portalPlane.signbits != b.portalPlane.signbits ) {
-				if ( ++differences <= 10 )
-					printf( "case %d differs (x %g against %g, dist %g against %g)\n", c,
-						a.or.origin[0], b.or.origin[0], a.portalPlane.dist, b.portalPlane.dist );
-			}
-		}
+		printf( "%d", c );
+		for ( i = 0; i < 3; i++ ) printFloat( a.or.origin[i] );
+		for ( i = 0; i < 9; i++ ) printFloat( a.or.axis[i / 3][i % 3] );
+		for ( i = 0; i < 3; i++ ) printFloat( a.portalPlane.normal[i] );
+		printFloat( a.portalPlane.dist );
+		printf( " %d %d %d\n", a.portalPlane.type, a.portalPlane.signbits, restUntouched( &a ) );
 	}
-	(void)i;
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "odd values: %d\n", odds );
 	printf( "done\n" );
 	return 0;

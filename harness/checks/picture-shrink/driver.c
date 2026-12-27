@@ -1,11 +1,15 @@
-/* Picture shrinking: ResampleTexture, R_MipMapsRGB and R_MipMapNormalHeight of
-   renderergl2/tr_image.c against the product's, which ask rust/render (idt3_rs_halver_*,
-   idt3_rs_picture_stretch). check.py cuts them out of tr_image.c twice into shrink.inc
-   (c_* with IDT3_C_SHRINK, rust_* without).
+/* Picture shrinking: ResampleTexture, R_MipMapsRGB and
+   R_MipMapNormalHeight of renderergl2/tr_image.c, cut out by
+   check.py into shrink.inc (c_* with IDT3_C_SHRINK). This arm
+   prints one line per case; drive.rs prints the same lines from
+   rust/render, and check.py compares them.
 
-   argv: fault, extra random cases. Colour and normal-map halving over even, odd, thin and
-   single-pixel sizes, with patterned and random pixels; stretching between many sizes, up and
-   down. Every byte of the buffer is compared, including what lies past the halved picture. */
+   argv: fault, extra random cases (the fault is the Rust arm's;
+   ignored here). Colour and normal-map halving over even, odd,
+   thin and single-pixel sizes, with patterned and random pixels;
+   stretching between many sizes, up and down. Every byte of the
+   buffer prints (base64), including what lies past the halved
+   picture. */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
@@ -25,7 +29,8 @@ static Q_NO_RETURN void QDECL Error( int level, const char *fmt, ... ) {
 #define MAXSIDE 72
 #define MAXBYTES ( MAXSIDE * MAXSIDE * 4 )
 
-static int	cases, differences;
+static int	cases;
+static int	seenColour, seenNormal, seenSwizzled, seenStretch;
 static unsigned	seed = 1;
 
 static int Next( void ) {
@@ -47,40 +52,55 @@ static void Fill( byte *rgba, int bytes, int pattern ) {
 	}
 }
 
-static void Differs( int same, const char *what, int w, int h, int pattern ) {
-	cases++;
-	if ( !same && ++differences <= 10 ) {
-		printf( "%s differs at %dx%d, pattern %d\n", what, w, h, pattern );
+static void PrintBuffer( const byte *rgba, int bytes ) {
+	static const char table[] =
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	static char encoded[( MAXBYTES + 2 ) / 3 * 4 + 1];
+	int i, n = 0;
+	for ( i = 0; i < bytes; i += 3 ) {
+		int left = bytes - i;
+		unsigned v = rgba[i] << 16;
+		if ( left > 1 ) v |= rgba[i + 1] << 8;
+		if ( left > 2 ) v |= rgba[i + 2];
+		encoded[n++] = table[( v >> 18 ) & 63];
+		encoded[n++] = table[( v >> 12 ) & 63];
+		encoded[n++] = left > 1 ? table[( v >> 6 ) & 63] : '=';
+		encoded[n++] = left > 2 ? table[v & 63] : '=';
 	}
+	encoded[n] = '\0';
+	printf( " %s\n", encoded );
 }
 
 static void Halving( int w, int h, int pattern ) {
-	static byte src[MAXBYTES], a[MAXBYTES], b[MAXBYTES];
+	static byte src[MAXBYTES], a[MAXBYTES];
 	int bytes = w * h * 4, swizzle;
 
 	Fill( src, bytes, pattern );
-	memcpy( a, src, bytes ); memcpy( b, src, bytes );
+	memcpy( a, src, bytes );
 	c_R_MipMapsRGB( a, w, h );
-	rust_R_MipMapsRGB( b, w, h );
-	Differs( !memcmp( a, b, bytes ), "colour halving", w, h, pattern );
+	printf( "%d colour %d %d %d", cases++, w, h, pattern );
+	seenColour++;
+	PrintBuffer( a, bytes );
 
 	for ( swizzle = 0; swizzle < 2; swizzle++ ) {
-		memcpy( a, src, bytes ); memcpy( b, src, bytes );
+		memcpy( a, src, bytes );
 		c_R_MipMapNormalHeight( a, a, w, h, swizzle );
-		rust_R_MipMapNormalHeight( b, b, w, h, swizzle );
-		Differs( !memcmp( a, b, bytes ), swizzle ? "swizzled normal halving" : "normal halving", w, h, pattern );
+		printf( "%d %s %d %d %d", cases++, swizzle ? "swizzled" : "normal", w, h, pattern );
+		if ( swizzle ) seenSwizzled++; else seenNormal++;
+		PrintBuffer( a, bytes );
 	}
 }
 
 static void Stretching( int fw, int fh, int tw, int th, int pattern ) {
-	static byte src[MAXBYTES], a[MAXBYTES], b[MAXBYTES];
+	static byte src[MAXBYTES], a[MAXBYTES];
 	int bytes = tw * th * 4;
 
 	Fill( src, fw * fh * 4, pattern );
-	memset( a, 7, bytes ); memset( b, 7, bytes );
+	memset( a, 7, bytes );
 	c_ResampleTexture( src, fw, fh, a, tw, th );
-	rust_ResampleTexture( src, fw, fh, b, tw, th );
-	Differs( !memcmp( a, b, bytes ), "stretch", fw * 1000 + fh, tw * 1000 + th, pattern );
+	printf( "%d stretch %d %d %d %d %d", cases++, fw, fh, tw, th, pattern );
+	seenStretch++;
+	PrintBuffer( a, bytes );
 }
 
 int main( int argc, char **argv ) {
@@ -113,7 +133,8 @@ int main( int argc, char **argv ) {
 		Stretching( w, h, 1 + Next() % MAXSIDE, 1 + Next() % MAXSIDE, 0 );
 	}
 
-	printf( "%d cases, %d differences\n", cases, differences );
+	printf( "seen: colour, normal, swizzled, stretch: %d %d %d %d\n",
+		seenColour, seenNormal, seenSwizzled, seenStretch );
 	printf( "done\n" );
 	return 0;
 }

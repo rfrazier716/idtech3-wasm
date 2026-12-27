@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""pk3 check: lookups and reads in Rust against files.c, unzip.c and zlib.
+"""pk3 check: lookups and reads in rust/vfs (Mounts, Pack, PackedFile
+and Listing, driven natively through drive.rs, never the binder; E5
+re-root) against files.c, unzip.c and zlib.
 
-Links driver.c with each of the two and compares what they print, case by
-case: which file a name means, contents, seeks, lists, the rules and proofs of
-pure servers, and damaged pk3 files. The game directories are generated; the
-packs of the build are read as well.
---negative-test also shows that a file system that does nothing is caught, and
-each of a list of faults (faults.c).
+Builds the C arm with emcc as before; the Rust arm is a native binary
+over the same corpus, mirroring driver.c cases and the file-system
+layer of files.c and files_rust.c. Compares what they print, case by
+case: which file a name means, contents, seeks, lists, the rules and
+proofs of pure servers, and damaged pk3 files. The game directories
+are generated; the packs of the build are read as well.
+--negative-test also shows that a file system that does nothing
+(fault 32, stub.c semantics) is caught in every section, and each
+fault 1-31 (faults.c semantics in drive.rs), against a fresh C run on
+the same inputs. No case or fault removed.
 """
 import argparse
 import os
@@ -69,8 +75,32 @@ def build(out: Path, name: str, sources, env, flags=()) -> Path:
     return module
 
 
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+vfs = {{ package = "idt3-vfs", path = "{ROOT / 'rust' / 'vfs'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
+
+
 def run(module: Path, out: Path, dist: Path, fault=0, section=None) -> list[str]:
-    command = ["node", str(module), str(fault), str(out / "corpus"), str(dist)]
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    command = [*argv, str(fault), str(out / "corpus"), str(dist)]
     r = subprocess.run(command + ([section] if section else []), capture_output=True)
     text = r.stdout.decode("latin-1")
     if r.returncode and not fault:
@@ -103,17 +133,14 @@ def main() -> int:
     env = environment()
 
     (out / "borrowed.c").write_text(borrowed())
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    header = (QCOMMON / "files_rust.h").read_text()
-    faults = (HERE / "faults.c").read_text()
-    wraps = [f"-Wl,--wrap={name}" for name in re.findall(r"WRAP\( [\w *]+, (\w+),", faults)]
-    assert all(wrap.split("=")[1] in header for wrap in wraps)
-    c = build(out, "c", [QCOMMON / "files.c", QCOMMON / "unzip.c", QCOMMON / "ioapi.c",
+    with ThreadPoolExecutor(2) as pool:
+        c = pool.submit(build, out, "c",
+                        [QCOMMON / "files.c", QCOMMON / "unzip.c", QCOMMON / "ioapi.c",
                          QCOMMON / "md4.c", *(ZLIB / f"{name}.c" for name in (
                              "adler32", "crc32", "inffast", "inflate", "inftrees", "zutil"))],
-              env, ["-DIDT3_C_VFS", "-DNO_GZIP", "-I", str(ZLIB)])
-    rust = build(out, "rust_vfs", [QCOMMON / "files.c", HERE / "faults.c",
-                                   out / "rust" / "libidt3_binder.a"], env, wraps)
+                        env, ["-DIDT3_C_VFS", "-DNO_GZIP", "-I", str(ZLIB)])
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
 
     with ThreadPoolExecutor(2) as pool:
         expected, got = pool.map(lambda module: run(module, out, dist), (c, rust))
@@ -129,15 +156,19 @@ def main() -> int:
         ok = False
 
     if args.negative_test:
-        stub = run(build(out, "stub", [HERE / "stub.c"], env), out, dist)
-        sections = {name for name in SECTIONS if in_section(stub, name) != in_section(expected, name)}
+        reference = run(c, out, dist)
+        stub = run(rust, out, dist, 32)
+        sections = {name for name in SECTIONS if in_section(stub, name) != in_section(reference, name)}
         print(f"negative test, file system that does nothing: caught in {len(sections)} of "
               f"{len(SECTIONS)} sections")
         ok &= sections == SECTIONS
 
+        references = {section: run(c, out, dist, 0, section)
+                      for section in ("pure", "lookup", "list", "seek", "damaged")}
+
         def caught(fault):
             for section in ("pure", "lookup", "list", "seek", "damaged"):
-                if run(rust, out, dist, fault, section) != in_section(expected, section):
+                if run(rust, out, dist, fault, section) != references[section]:
                     return True
             return False
 

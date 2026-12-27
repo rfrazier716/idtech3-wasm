@@ -244,7 +244,13 @@ void Harness_NetUsercmd( int client, qboolean loopback, usercmd_t *cmd ) {
 	 * names the seat's peer kind; C never sees the seat. */
 	if ( hn.on && loopback && hn.fault == FAULT_PREDICT && hn.tick >= hn.until
 		) {
-		cmd->angles[YAW] += 1820;	// server turns the player 10 degrees further during settle
+		/* Server turns and drives the player during settle.
+		 * Forward is part of the fault: scripted movement is
+		 * exhausted by settle, so yaw alone rotates a
+		 * stationary player and cannot create the prediction
+		 * miss this fault must prove. */
+		cmd->angles[YAW] += 1820;
+		cmd->forwardmove = 127;
 	}
 }
 

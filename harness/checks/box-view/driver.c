@@ -1,18 +1,24 @@
-/* Box view: the C R_SetupProjectionOrtho of renderergl2/tr_main.c against the product's, which
-   asks rust/render (idt3_rs_projection_box). check.py cuts the function out of tr_main.c twice
-   into ortho.inc (c_ with IDT3_C_ORTHO, rust_ without).
+/* Box view, C arm: the C R_SetupProjectionOrtho of renderergl2/tr_main.c. check.py
+   cuts the function out of tr_main.c into ortho.inc (c_R_SetupProjectionOrtho with
+   IDT3_C_ORTHO). The Rust arm is drive.rs, calling render::through_box natively and
+   applying the C shim's plane type, sign bits and flag (E5 re-root);
+   check.py compares the lines bit for bit. Case generation is unchanged.
 
-   argv: fault cases. Prints differences, counts, and "done". The matrix, the five planes
-   (normal, distance, type, signbits) and the flags compare bit for bit (NaN equal to NaN). */
+   argv: fault (unused here) cases. Prints one line per case (matrix, flags, the five
+   planes, and the bytes after the frustum, which must stay as filled), counts, "done". */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
 refimport_t	ri;
 backEndState_t	backEnd;
 shaderCommands_t	tess;
-int	hostFault;
 
 #include "ortho.inc"
+
+/* Answers go to the file named by argv[3] when check.py gives one: node
+   queues stdout writes while the wasm runs, and 200,000 long lines
+   would fill its heap before any of them drain. */
+static FILE *answerOut;
 
 static unsigned long long state = 0x9E3779B97F4A7C15ULL;
 static unsigned next32( void ) {
@@ -26,11 +32,41 @@ static float odd( void ) {
 	return v[ next32() % 8 ];
 }
 
-static int same( const float *a, const float *b, int n ) {
+/* One case per line: the answer as concatenated hex float bits, with any NaN
+   written as the same token, as the old in-module comparison treated NaN as
+   equal to NaN of any payload. drive.rs prints the same line. */
+static void append_word( char *buf, int *pos, unsigned word ) {
+	static const char hex[] = "0123456789abcdef";
 	int i;
-	for ( i = 0; i < n; i++ )
-		if ( !( a[i] != a[i] && b[i] != b[i] ) && memcmp( a + i, b + i, sizeof( float ) ) ) return 0;
-	return 1;
+	for ( i = 7; i >= 0; i-- ) buf[(*pos)++] = hex[( word >> ( i * 4 ) ) & 15];
+}
+static void append_float( char *buf, int *pos, float x ) {
+	unsigned word;
+	if ( x != x ) word = 0x7fc00000u;
+	else memcpy( &word, &x, sizeof( word ) );
+	append_word( buf, pos, word );
+}
+
+static void print_case( int c, const viewParms_t *a ) {
+	char buf[1024];
+	int pos = 0, i;
+	unsigned words[5];
+	pos += sprintf( buf, "%d ", c );
+	for ( i = 0; i < 16; i++ ) append_float( buf, &pos, a->projectionMatrix[i] );
+	append_word( buf, &pos, (unsigned)a->flags );
+	for ( i = 0; i < 5; i++ ) {
+		append_float( buf, &pos, a->frustum[i].normal[0] );
+		append_float( buf, &pos, a->frustum[i].normal[1] );
+		append_float( buf, &pos, a->frustum[i].normal[2] );
+		append_float( buf, &pos, a->frustum[i].dist );
+		append_word( buf, &pos, a->frustum[i].type );
+		append_word( buf, &pos, a->frustum[i].signbits );
+	}
+	memcpy( words, &a->frustum[5], sizeof( words ) );	/* the sixth plane slot: untouched */
+	for ( i = 0; i < 5; i++ ) append_word( buf, &pos, words[i] );
+	buf[pos++] = '\n';
+	buf[pos] = 0;
+	fputs( buf, answerOut );
 }
 
 static void fill( viewParms_t *v ) {
@@ -40,15 +76,14 @@ static void fill( viewParms_t *v ) {
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, odds = 0;
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
+	answerOut = argc > 3 ? fopen( argv[3], "w" ) : stdout;
+	int c, i, odds = 0;
 
 	for ( c = 0; c < cases; c++ ) {
 		unsigned k = next32();
 		vec3_t bounds[2];
-		viewParms_t a, b;
+		viewParms_t a;
 		float *flat = &bounds[0][0];
-		int same_all;
 
 		fill( &a );
 		for ( i = 0; i < 3; i++ ) {
@@ -66,24 +101,11 @@ int main( int argc, char **argv ) {
 			default: a.or.origin[ next32() % 3 ] = odd(); break;
 			}
 		}
-		b = a;
-
 		c_R_SetupProjectionOrtho( &a, bounds );
-		rust_R_SetupProjectionOrtho( &b, bounds );
-		same_all = same( a.projectionMatrix, b.projectionMatrix, 16 ) && a.flags == b.flags;
-		for ( i = 0; i < 5; i++ ) {
-			same_all = same_all && same( a.frustum[i].normal, b.frustum[i].normal, 3 )
-				&& same( &a.frustum[i].dist, &b.frustum[i].dist, 1 )
-				&& a.frustum[i].type == b.frustum[i].type && a.frustum[i].signbits == b.frustum[i].signbits;
-		}
-		/* the sixth plane and the rest of the view stay as they were */
-		same_all = same_all && !memcmp( &a.frustum[5], &b.frustum[5], sizeof( cplane_t ) );
-		if ( !same_all && ++differences <= 10 )
-			printf( "case %d differs (m0 %g against %g, d0 %g against %g)\n", c,
-				a.projectionMatrix[0], b.projectionMatrix[0], a.frustum[0].dist, b.frustum[0].dist );
+		print_case( c, &a );
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
-	printf( "odd values: %d\n", odds );
-	printf( "done\n" );
+	fprintf( answerOut, "odd values: %d\n", odds );
+	fprintf( answerOut, "done\n" );
+	if ( answerOut != stdout ) fclose( answerOut );
 	return 0;
 }

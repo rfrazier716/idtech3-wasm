@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""World visibility check: rust/render (tr_world_rust.c) against tr_world.c.
+"""World visibility check: rust/render against tr_world.c.
 
 Links driver.c and the renderer's map loader with each of the two, renders many
 views of the maps of the harness pack without drawing, and compares what each
 view put on the draw list, with its light and shadow bits, bounds, counters and
-r_showcluster lines. --negative-test also shows that a library that sees
-nothing is caught, and each of a list of faults (faults.c).
+r_showcluster lines. The Rust arm is tr_world_rust.c (reference) over the
+check-local shim in shim/, which calls the rust/render world API directly:
+the E5 re-root keeps case volume and fault count unchanged, and this
+check never links the binder. --negative-test also shows that a library
+that sees nothing is caught, and each of a list of faults (faults.c).
 """
 import argparse
 import os
@@ -75,6 +78,25 @@ def build(out: Path, name: str, sources, env, flags=()) -> Path:
         env=env, check=True)
     return module
 
+def build_shim(out: Path, env) -> Path:
+    """The check-local domain shim (shim/), wasm32 staticlib."""
+    target_dir = out / "shim-target"
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked",
+         "--target", "wasm32-unknown-emscripten",
+         "--target-dir", str(target_dir),
+         "--manifest-path", str(HERE / "shim" / "Cargo.toml")],
+        env=env, check=True)
+    lib = target_dir / "wasm32-unknown-emscripten" / "release" / "libidt3_world_visibility_shim.a"
+    # Same compiler_builtins strip as the snapshot-codec shim: both
+    # languages use Emscripten's memcpy and friends.
+    members = subprocess.run(["emar", "t", str(lib)], env=env,
+                             capture_output=True, text=True, check=True).stdout.split()
+    builtins = [m for m in members if m.startswith("compiler_builtins-")]
+    if builtins:
+        subprocess.run(["emar", "d", str(lib), *builtins], env=env, check=True)
+    return lib
+
 
 def run(module: Path, maps: list[Path], views: int, fault=0) -> list[str]:
     r = subprocess.run(["node", str(module), str(fault), str(views), *map(str, maps)],
@@ -98,19 +120,19 @@ def main() -> int:
     (out / "maps").mkdir(parents=True)
     maps = extract_maps(args.dist.resolve(), out / "maps", args.all_maps)
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
+    shim = build_shim(out, env)
     wraps = [f"-Wl,--wrap={name}" for name in
              re.findall(r"WRAP\( .*?, (idt3_\w+),", (HERE / "faults.c").read_text())]
     assert len(wraps) == 2
     with ThreadPoolExecutor(3) as pool:
         c = pool.submit(build, out, "c", [], env, ["-DIDT3_C_WORLD"])
         rust = pool.submit(build, out, "rust_world",
-                           [HERE / "faults.c", out / "rust" / "libidt3_binder.a"], env, wraps)
+                           [HERE / "faults.c", shim], env, wraps)
         # The stub replaces only the sight library; culling is not under
-        # test here, so build it from the C bodies. Without this the stub
-        # link has no binder and any future driver path that reaches
-        # R_CullLocalBox would abort on the undefined idt3_rs_cull_local_box
-        # (the door-visibility stub failed exactly that way).
+        # test here, so build it from the C bodies. Without this any
+        # future driver path that reaches R_CullLocalBox would abort on
+        # the undefined idt3_rs_cull_local_box (the door-visibility stub
+        # failed exactly that way).
         stub = pool.submit(build, out, "stub", [HERE / "stub.c"], env, ["-DIDT3_C_CULL"])
         c, rust, stub = c.result(), rust.result(), stub.result()
 

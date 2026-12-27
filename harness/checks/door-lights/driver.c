@@ -1,16 +1,16 @@
-/*
- * Dynamic lights seen from a moved body: R_TransformDlights and R_DlightBmodel
- * of renderergl2/tr_light.c. Linked once with the C code (IDT3_C_LIGHTING) and
- * once with the product's (tr_light_rust.c, asking rust/render); every line
- * printed has to be equal.
- *
- * usage: driver FAULT CASES
- * One line per case: a hash of everything the case wrote (light places bit for
- * bit, the light bits of each surface, the entity's flag). Then what was seen
- * and "done".
- */
+/* Door lights, C arm: the C R_TransformDlights and R_DlightBmodel
+   of renderergl2/tr_light.c (IDT3_C_LIGHTING), dynamic lights seen
+   from a moved body. The Rust arm is drive.rs, calling rust/render
+   natively with the same case generation.
+
+   argv: fault cases (fault is for the Rust arm; the C arm ignores it).
+   Prints one line per case: everything the case wrote (the entity's
+   flag, each surface's kind and light bits, every light place as
+   float bits, NaN as "nan" whatever its payload, the sentinels
+   included). Then what was seen and "done". */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "renderergl2/tr_local.h"
 
@@ -36,10 +36,34 @@ static float odd( void ) {
 	return v[ next32() % 8 ];
 }
 
-static unsigned long long hash;
-static void Mix( const void *data, int bytes ) {
-	const unsigned char *p = data;
-	for ( int i = 0; i < bytes; i++ ) hash = ( hash ^ p[i] ) * 0x100000001B3ULL;
+/* One wide line per case, built in a buffer and written at once. */
+static char lineBuf[8192];
+static char *linePtr;
+
+static void putInt( int v ) {
+	char tmp[16];
+	int n = 0;
+	unsigned u = v < 0 ? -(unsigned)v : (unsigned)v;
+	if ( v < 0 ) *linePtr++ = '-';
+	do { tmp[n++] = (char)( '0' + u % 10 ); u /= 10; } while ( u );
+	while ( n ) *linePtr++ = tmp[--n];
+}
+
+static void putHex( unsigned v ) {
+	static const char hex[] = "0123456789abcdef";
+	int i;
+	for ( i = 7; i >= 0; i-- ) *linePtr++ = hex[( v >> ( i * 4 ) ) & 15];
+}
+
+static void printFloat( float f ) {
+	unsigned bits;
+	*linePtr++ = ' ';
+	if ( f != f ) {
+		*linePtr++ = 'n'; *linePtr++ = 'a'; *linePtr++ = 'n';
+		return;
+	}
+	memcpy( &bits, &f, sizeof( bits ) );
+	putHex( bits );
 }
 
 #define SURFACES	24
@@ -80,7 +104,6 @@ int main( int argc, char **argv ) {
 		int count = k % 9 == 0 ? MAX_DLIGHTS : (int)( next32() % 12 );
 		int i, j;
 
-		hash = 0xCBF29CE484222325ULL;
 		memset( lights, 0x5a, sizeof( lights ) );
 		memset( faces, 0x6b, sizeof( faces ) );
 		RandomPlace( &tr.or, k >> 8 );
@@ -123,11 +146,6 @@ int main( int argc, char **argv ) {
 			seenBackEnd++;
 		} else {
 			R_DlightBmodel( &bmodel );
-			Mix( &entity.needDlights, sizeof( entity.needDlights ) );
-			for ( i = 0; i < SURFACES; i++ ) {
-				Mix( &faces[i].surfaceType, sizeof( faces[i].surfaceType ) );
-				Mix( &faces[i].dlightBits, sizeof( faces[i].dlightBits ) );
-			}
 			{
 				int mask = 0, any = 0;
 				for ( i = 0; i < SURFACES; i++ ) {
@@ -142,14 +160,25 @@ int main( int argc, char **argv ) {
 				}
 			}
 		}
+		linePtr = lineBuf;
+		putInt( c );
+		*linePtr++ = ' ';
+		putInt( entity.needDlights );
+		for ( i = 0; i < SURFACES; i++ ) {
+			*linePtr++ = ' ';
+			putInt( faces[i].surfaceType );
+			*linePtr++ = ' ';
+			putHex( (unsigned)faces[i].dlightBits );
+		}
 		for ( i = 0; i < MAX_DLIGHTS + 4; i++ ) {
 			for ( j = 0; j < 3; j++ ) {
 				float t = lights[i].transformed[j];
-				if ( t != t ) { seenOdd++; t = 0.0f / 0.0f; }	// every not-a-number is one
-				Mix( &t, sizeof( t ) );
+				if ( t != t ) seenOdd++;	// every not-a-number is one
+				printFloat( t );
 			}
 		}
-		printf( "%d %016llx\n", c, hash );
+		*linePtr++ = '\n';
+		fwrite( lineBuf, 1, (size_t)( linePtr - lineBuf ), stdout );
 	}
 	printf( "seen: none, some, all, all 32, not a number, back end: %d %d %d %d %d %d\n",
 		seenNone, seenSome, seenAll, seenFull, seenOdd, seenBackEnd );

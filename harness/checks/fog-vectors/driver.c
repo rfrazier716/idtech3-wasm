@@ -1,10 +1,12 @@
-/* Fog vectors: the C ComputeFogValues of renderergl2/tr_shade.c against the product's,
-   which asks rust/render (idt3_rs_fog_values). check.py cuts the function out of
-   tr_shade.c twice into fog.inc (c_ComputeFogValues with IDT3_C_FOG, rust_ComputeFogValues
-   without).
+/* Fog vectors, C arm: the C ComputeFogValues of renderergl2/tr_shade.c
+   (IDT3_C_FOG). check.py cuts the function out of tr_shade.c into
+   fog.inc. The Rust arm is drive.rs, calling rust/render natively
+   with the same case generation.
 
-   argv: fault cases. Prints differences, counts, and "done". Vectors compare bit for bit
-   (NaN equal to NaN of any payload). */
+   argv: fault cases (fault is for the Rust arm; the C arm ignores it).
+   Prints one line per case (distance, depth and eye depth as float
+   bits, NaN as "nan" whatever its payload, sentinels where nothing
+   is written), then counts and "done". */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
@@ -27,18 +29,19 @@ static float odd( void ) {
 	return v[ next32() % 8 ];
 }
 
-static int same( const float *a, const float *b, int n ) {
-	int i;
-	for ( i = 0; i < n; i++ ) {
-		if ( a[i] != a[i] && b[i] != b[i] ) continue;
-		if ( memcmp( &a[i], &b[i], sizeof( float ) ) ) return 0;
+static void printFloat( float f ) {
+	unsigned bits;
+	if ( f != f ) {
+		printf( " nan" );
+		return;
 	}
-	return 1;
+	memcpy( &bits, &f, sizeof( bits ) );
+	printf( " %08x", bits );
 }
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, odds = 0, surfaces = 0;
+	int c, i, odds = 0, surfaces = 0;
 	static fog_t fogs[3];
 	static world_t world;
 	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
@@ -47,8 +50,8 @@ int main( int argc, char **argv ) {
 
 	for ( c = 0; c < cases; c++ ) {
 		unsigned k = next32();
-		vec4_t d1, p1, d2, p2;
-		float e1 = -7, e2 = -7;
+		vec4_t d1, p1;
+		float e1 = -7;
 		fog_t *fog = &fogs[1];
 
 		fog->tcScale = range( 0.0001f, 0.01f );
@@ -77,15 +80,14 @@ int main( int argc, char **argv ) {
 		tess.fogNum = ( ( k >> 8 ) % 16 == 0 ) ? 0 : 1;
 
 		/* the destination holds a sentinel; what is not written must stay */
-		for ( i = 0; i < 4; i++ ) { d1[i] = d2[i] = 111 + i; p1[i] = p2[i] = 222 + i; }
+		for ( i = 0; i < 4; i++ ) { d1[i] = 111 + i; p1[i] = 222 + i; }
 		c_ComputeFogValues( d1, p1, &e1 );
-		rust_ComputeFogValues( d2, p2, &e2 );
-		if ( !same( d1, d2, 4 ) || !same( p1, p2, 4 ) || !same( &e1, &e2, 1 ) ) {
-			if ( ++differences <= 10 )
-				printf( "case %d: vectors differ\n", c );
-		}
+		printf( "%d", c );
+		for ( i = 0; i < 4; i++ ) printFloat( d1[i] );
+		for ( i = 0; i < 4; i++ ) printFloat( p1[i] );
+		printFloat( e1 );
+		printf( "\n" );
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "odd values: %d\n", odds );
 	printf( "with surface: %d\n", surfaces );
 	printf( "done\n" );

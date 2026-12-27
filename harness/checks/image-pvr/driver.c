@@ -1,7 +1,8 @@
 /*
  * Loads PVR files and prints one line for each: messages, errors, size and a
- * hash of the pixels. Linked once with tr_image_pvr.c and once with
- * tr_image_rust.c; the lines have to be equal.
+ * hash of the pixels. This is the C reference arm, linked with
+ * tr_image_pvr.c; drive.rs mirrors its lines from rust/formats
+ * natively. The lines have to be equal.
  *
  * usage: driver FAULT LIST     (LIST is a file with one path per line)
  *

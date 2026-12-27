@@ -128,10 +128,15 @@ def c_rewrite_stats(ctx):
     The generated seam table, C name header, and per-seam guards are
     committed source derived from binder/seams.toml. Adding a seam
     without regenerating would leave it silently uncounted, so this
-    fails until the generator is re-run. A tree without stats.rs
-    predates the instrumentation and is judged by its era's rules.
+    fails until the generator is re-run. A tree with neither
+    stats.rs nor seams.toml predates the instrumentation, or
+    postdates binder deletion, and is judged by its era's rules.
+    Seams without stats would silently uncount every crossing.
     """
     if not (ctx.root / "binder" / "src" / "stats.rs").is_file():
+        if (ctx.root / "binder" / "seams.toml").is_file():
+            return ["rewrite-stats: binder/seams.toml exists but "
+                    "binder/src/stats.rs is missing"]
         return []
     code, out = _run([sys.executable,
                       str(SCRIPT_DIR / "gen-rewrite-stats.py"),

@@ -427,13 +427,13 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         if not script.is_file() or \
                 "unlinked_until" not in script.read_text():
             # Baseline predates the unlinked-seam allowlist; its
-            # artifact check would fail on seams the candidate
+            # harness check would fail on seams the candidate
             # branched before the allowlist existed.
-            return 0, "trusted checkout predates artifact guardrails"
+            return 0, "trusted checkout predates harness guardrails"
         emsdk = next((q for q in (Path.home() / "workspace" / "emsdk",
                                   Path.home() / ".emsdk")
                       if (q / "emsdk_env.sh").exists()), None)
-        cmd = ([_python(root), str(script), "artifact",
+        cmd = ([_python(root), str(script), "harness",
                 "--root", str(root)])
         if emsdk:  # emnm lives in emsdk
             import shlex

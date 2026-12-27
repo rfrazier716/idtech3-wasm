@@ -2,7 +2,10 @@
 """QVM runtime check: the Rust runtime against the C interpreter.
 
 Builds one test module from the engine's vm_interpreted.c (no longer in the
-product) and the Rust runtime, then
+product) and the Rust runtime. The Rust arm is vm_rust.c (reference) over
+the check-local shim in shim/, which calls the rust/qvm API directly: the
+E5 re-root keeps the differential cases, replay, mutants, and negatives
+unchanged, and this check never links the binder. Then
   1. compares both on synthetic guests (differential.mjs);
   2. records game, cgame and ui transcripts from the given build and replays
      each into the C interpreter and into the Rust runtime (replay.mjs).
@@ -41,10 +44,28 @@ def function(source: str, name: str) -> str:
         raise SystemExit(f"{name} not found in {source}")
     return m[0] + "\n"
 
+def build_shim(out: Path, env) -> Path:
+    """The check-local domain shim (shim/), wasm32 staticlib."""
+    target_dir = out / "shim-target"
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked",
+         "--target", "wasm32-unknown-emscripten",
+         "--target-dir", str(target_dir),
+         "--manifest-path", str(HERE / "shim" / "Cargo.toml")],
+        env=env, check=True)
+    lib = target_dir / "wasm32-unknown-emscripten" / "release" / "libidt3_qvm_runtime_shim.a"
+    # Same compiler_builtins strip as the snapshot-codec shim: both
+    # languages use Emscripten's memcpy and friends.
+    members = subprocess.run(["emar", "t", str(lib)], env=env,
+                             capture_output=True, text=True, check=True).stdout.split()
+    builtins = [m for m in members if m.startswith("compiler_builtins-")]
+    if builtins:
+        subprocess.run(["emar", "d", str(lib), *builtins], env=env, check=True)
+    return lib
+
 
 def build(out: Path, env) -> Path:
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")],
-                   env=env, check=True)
+    shim = build_shim(out, env)
     (out / "from_engine.inc").write_text(
         function("qcommon/vm.c", "VM_BlockCopy")
         + function("qcommon/vm.c", "VM_Forced_Unload_Done")
@@ -55,7 +76,7 @@ def build(out: Path, env) -> Path:
     subprocess.run(
         ["emcc", "-O2", "-DNDEBUG", "-w", "-I", str(CODE), "-I", str(out), str(HERE / "host.c"),
          str(CODE / "qcommon/vm_interpreted.c"), str(CODE / "qcommon/vm_rust.c"),
-         str(out / "rust" / "libidt3_binder.a"), "-o", str(module),
+         str(shim), "-o", str(module),
          "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node",
          "-sEXPORTED_FUNCTIONS=_malloc,_free",
          "-sEXPORTED_RUNTIME_METHODS=UTF8ToString,HEAP32,HEAPU8,stackSave,stackRestore"],

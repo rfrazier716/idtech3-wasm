@@ -1,8 +1,11 @@
 # World visibility check (fix-plan 6.9)
 
 Which surfaces of the map a view draws: `rust/render/src/world.rs` through
-`tr_world_rust.c`, against `R_MarkLeaves`, `R_RecursiveWorldNode` and the world
-part of `R_AddWorldSurfaces` in `tr_world.c` (`IDT3_C_WORLD`).
+`tr_world_rust.c` (reference) over the check-local shim in `shim/`, which
+calls the render world API directly (E5 re-root; this check never links
+the binder), against `R_MarkLeaves`, `R_RecursiveWorldNode` and the world
+part of `R_AddWorldSurfaces` in `tr_world.c` (`IDT3_C_WORLD`). Case
+volume, the 26 faults, and the stub are unchanged.
 
 `driver.c` loads each map of the harness pack with the renderer's own
 `RE_LoadWorldMap`, then runs 20,000 views per map through `R_AddWorldSurfaces`

@@ -1,12 +1,14 @@
-/*
- * Loads a map with the renderer's own RE_LoadWorldMap, projects many polygons
- * onto it, and prints one line for each: the number of fragments and a hash of
- * everything in the guest's two buffers. Linked once with tr_marks.c
- * (IDT3_C_MARKS) and once with tr_marks_rust.c; the lines have to be equal.
- *
- * usage: driver FAULT MAP QUERIES
- * The map is loaded as it is, and then in changed versions (Vary).
- */
+/* Impact marks, C arm: the C code of renderergl2/tr_marks.c
+   (IDT3_C_MARKS), projecting many polygons onto a map loaded
+   by the renderer's own RE_LoadWorldMap. The Rust arm is
+   drive.rs, calling rust/render natively with the same case
+   generation.
+
+   argv: fault map queries (fault is for the Rust arm; the
+   C arm ignores it). The map is loaded as it is, and then in
+   changed versions (Vary). Prints one line for each
+   projection: the number of fragments and a hash of
+   everything in the guest's two buffers. Then "done". */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

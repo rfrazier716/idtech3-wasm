@@ -1,11 +1,13 @@
 """Product-level evidence for packet-external pak facts.
 
-The remote-clients drive models intake facts crates-natively; it does
-not execute the C shim. This test observes the shim source that the
-product build compiles: SV_PacketEvent must supply BASEGAME/NUM_ID_PAKS
-and BASETA/NUM_TA_PAKS (NULL/0 only under STANDALONE), matching
-sv_client.c SV_WriteDownloadToClient, and the binder must map those
-fields through without substituting the current game directory.
+The remote-clients drive models intake facts crates-natively. This
+test observes the sources that supply packet-external pak facts:
+the retained C shim (SV_PacketEvent, reference build) and the raw
+product composition plus the runtime queued-packet entry. All must
+supply BASEGAME/NUM_ID_PAKS and BASETA/NUM_TA_PAKS (NULL/0 only
+under STANDALONE in C), matching sv_client.c
+SV_WriteDownloadToClient, without substituting the current game
+directory.
 
     python3 -m unittest tools.tests.test_packet_external_shim -v
 """
@@ -42,20 +44,18 @@ def shim_facts_ok(text: str) -> bool:
     return all(not re.search(pattern, body) for pattern in forbidden)
 
 
-def binder_mapping_ok(text: str) -> bool:
-    """Binder maps shim pak facts through: counts verbatim, mission
-    presence from the pointer, and game-dir identity as itself
-    (baseq3/missionpack), never the content pack directory."""
+def raw_facts_ok(text: str) -> bool:
+    """Raw composition and runtime queued entry supply pak
+    identity as itself (baseq3/missionpack with the id/TA pak
+    counts), never the content pack directory."""
     required = [
-        "game_paks: ext.game_paks.max(0) as usize",
-        "ext.mission_paks.max(0) as usize",
-        "ext.mission_dir.is_null()",
-        'b"missionpack" => b"missionpack",',
-        '_ => b"baseq3",',
+        'game_dir: b"baseq3",',
+        "game_paks: 9,",
+        'mission_paks: Some((b"missionpack", 4)),',
     ]
     if any(item not in text for item in required):
         return False
-    return 'b"baseoa"' not in text
+    return '\n            game_dir: b"baseoa"' not in text
 
 
 class PacketExternalShimTest(unittest.TestCase):
@@ -63,18 +63,21 @@ class PacketExternalShimTest(unittest.TestCase):
         text = (ROOT / "engine/code/server/sv_rust.c").read_text()
         self.assertTrue(shim_facts_ok(text))
 
-    def test_binder_maps_shim_fields_through(self):
-        text = (ROOT / "binder/src/server_host.rs").read_text()
-        self.assertTrue(binder_mapping_ok(text))
+    def test_raw_composition_supplies_pak_identity(self):
+        for rel in ("rust/host-web/src/composition.rs",
+                    "rust/runtime/src/server_host/mod.rs"):
+            text = (ROOT / rel).read_text()
+            self.assertTrue(raw_facts_ok(text), rel)
 
-    def test_binder_game_dir_mutations_are_caught(self):
-        text = (ROOT / "binder/src/server_host.rs").read_text()
+    def test_raw_game_dir_mutations_are_caught(self):
+        text = (ROOT / "rust/host-web/src/composition.rs").read_text()
         for mutated in (
-            text.replace('_ => b"baseq3",', '_ => b"baseoa",'),
-            text.replace('b"missionpack" => b"missionpack",',
-                         'b"missionpack" => b"baseq3",'),
+            text.replace('game_dir: b"baseq3",', 'game_dir: b"baseoa",'),
+            text.replace("game_paks: 9,", "game_paks: 0,"),
+            text.replace('mission_paks: Some((b"missionpack", 4)),',
+                         "mission_paks: None,"),
         ):
-            self.assertFalse(binder_mapping_ok(mutated))
+            self.assertFalse(raw_facts_ok(mutated))
 
     def test_negative_mutations_are_caught(self):
         text = (ROOT / "engine/code/server/sv_rust.c").read_text()

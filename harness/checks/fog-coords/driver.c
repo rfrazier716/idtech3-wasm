@@ -1,10 +1,12 @@
-/* Fog coordinates: the C RB_CalcFogTexCoords of renderergl2/tr_shade_calc.c against the product's,
-   which asks rust/render (idt3_rs_fog_coords). check.py cuts the function out of
-   tr_shade_calc.c twice into fog.inc (c_RB_CalcFogTexCoords with IDT3_C_FOG, rust_RB_CalcFogTexCoords
-   without).
+/* Fog coordinates, C arm: the C RB_CalcFogTexCoords of
+   renderergl2/tr_shade_calc.c (IDT3_C_FOG). check.py cuts the function
+   out of tr_shade_calc.c into fog.inc. The Rust arm is drive.rs,
+   calling rust/render natively with the same case generation.
 
-   argv: fault cases. Prints differences, counts, and "done". Vectors compare bit for bit
-   (NaN equal to NaN of any payload). */
+   argv: fault cases (fault is for the Rust arm; the C arm ignores it).
+   Prints one line per case (the coordinates and the sentinel past the
+   batch, as float bits, NaN as "nan" whatever its payload), then
+   counts and "done". */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
@@ -27,21 +29,22 @@ static float odd( void ) {
 	return v[ next32() % 8 ];
 }
 
-static int same( const float *a, const float *b, int n ) {
-	int i;
-	for ( i = 0; i < n; i++ ) {
-		if ( a[i] != a[i] && b[i] != b[i] ) continue;
-		if ( memcmp( &a[i], &b[i], sizeof( float ) ) ) return 0;
+static void printFloat( float f ) {
+	unsigned bits;
+	if ( f != f ) {
+		printf( " nan" );
+		return;
 	}
-	return 1;
+	memcpy( &bits, &f, sizeof( bits ) );
+	printf( " %08x", bits );
 }
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, odds = 0, surfaces = 0;
+	int c, i, odds = 0, surfaces = 0;
 	static fog_t fogs[3];
 	static world_t world;
-	static float st1[SHADER_MAX_VERTEXES * 2 + 8], st2[SHADER_MAX_VERTEXES * 2 + 8];
+	static float st1[SHADER_MAX_VERTEXES * 2 + 8];
 	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 	world.fogs = fogs;
 	tr.world = &world;
@@ -86,15 +89,12 @@ int main( int argc, char **argv ) {
 		tess.fogNum = 1;
 
 		/* the destination holds a sentinel; past the batch it must stay */
-		for ( i = 0; i < n * 2 + 8; i++ ) st1[i] = st2[i] = 333 + i;
+		for ( i = 0; i < n * 2 + 8; i++ ) st1[i] = 333 + i;
 		c_RB_CalcFogTexCoords( st1 );
-		rust_RB_CalcFogTexCoords( st2 );
-		if ( !same( st1, st2, n * 2 + 8 ) ) {
-			if ( ++differences <= 10 )
-				printf( "case %d: coordinates differ\n", c );
-		}
+		printf( "%d %d", c, n );
+		for ( i = 0; i < n * 2 + 8; i++ ) printFloat( st1[i] );
+		printf( "\n" );
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "odd values: %d\n", odds );
 	printf( "with surface: %d\n", surfaces );
 	printf( "done\n" );

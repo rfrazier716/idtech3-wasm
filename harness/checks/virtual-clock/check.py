@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Phase 2.1 virtual clock check.
 
-Verifies all acceptance criteria for Phase 2.1 on the candidate Wasm build:
+Verifies all acceptance criteria for Phase 2.1 on the candidate raw build:
 
 1. One virtual clock under Sys_Milliseconds serves CG_MILLISECONDS,
    G_MILLISECONDS, UI_MILLISECONDS, and GAME_INIT's Com_Milliseconds()
@@ -28,15 +28,14 @@ import re
 import shutil
 import subprocess
 import sys
-import threading
-import time
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import tempfile
 from pathlib import Path
-
-from playwright.sync_api import sync_playwright
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
+sys.path.insert(0, str(ROOT / "harness"))
+import smoke  # noqa: E402
 
 from qvm_asm import (  # noqa: E402
     OP_ADD,
@@ -94,14 +93,19 @@ RENDER_CMDS = [
     "+set r_shadows 0", "+set r_picmip 2",
 ]
 
-# Injects a 180ms synchronous wall-clock stall on the 5th animation frame.
+# Injects a 180ms synchronous wall-clock stall on the 5th
+# engine frame. The raw page gate holds stepping while the
+# pack set fetches, so animation frames during the hold do
+# not count: the stall lands on the frame where
+# __rawHost.frames() reaches 4, the same engine-frame
+# position the rAF count named on the legacy page.
 STALL_INIT_SCRIPT = """
 (() => {
   const origRAF = window.requestAnimationFrame.bind(window);
-  let rafCount = 0;
+  let stalled = false;
   window.requestAnimationFrame = (cb) => origRAF((ts) => {
-    rafCount++;
-    if (rafCount === 5) {
+    if (!stalled && (window.__rawHost?.frames() ?? 0) >= 4) {
+      stalled = true;
       const t0 = performance.now();
       while (performance.now() - t0 < 180) {}
     }
@@ -524,79 +528,33 @@ def build_ui_clock_probe_qvm() -> bytes:
 def run_browser(dist: Path, injected_qvms: dict[str, bytes], cmds: list[str],
                 stop_marker: str, stall: bool = False,
                 timeout: int = 90) -> list[str]:
-    """Run candidate Wasm build with injected MEMFS QVMs and optional rAF stall."""
-    class QuietHandler(SimpleHTTPRequestHandler):
-        def __init__(self, *a, **kw):
-            super().__init__(*a, directory=str(dist), **kw)
-
-        def log_message(self, _fmt, *_args):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-
-    files = [{"src": "baseoa/harness.pk3", "dst": "/baseoa"}]
-    for rel_path in injected_qvms:
-        dst_dir = "/" + str(Path(rel_path).parent)
-        files.append({"src": rel_path, "dst": dst_dir})
-    harness_config = json.dumps({"baseoa": {"files": files}})
-    url_args = "%20".join(
-        c.replace("+", "%2b").replace(" ", "%20").replace(";", "%3b")
-        for c in cmds
-    )
-
-    console: list[str] = []
+    """Boot the raw artifact with the synthetic guests in
+    the overlay pack (sv_pure 0 in cmds, so they override
+    the harness pack guests) and an optional rAF stall.
+    Polling ends on the stop marker or a fatal line,
+    exactly as the own runner did."""
+    tmp_root = ROOT / "harness" / "out" / "tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="virtual-clock-", dir=tmp_root))
     try:
-        with sync_playwright() as p:
-            browser = p.firefox.launch(
-                headless=False,
-                env={**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1"},
-                firefox_user_prefs={
-                    "webgl.force-enabled": True,
-                    "webgl.disabled": False,
-                    "gfx.webrender.software": True,
-                    "layers.acceleration.disabled": True,
-                },
-            )
-            page = browser.new_page(viewport={"width": 800, "height": 600})
-            if stall:
-                page.add_init_script(STALL_INIT_SCRIPT)
-            page.on("console", lambda m: console.append(m.text))
-            page.on("pageerror", lambda e: console.append(f"PAGEERROR: {e}"))
-
-            def route(r):
-                url = r.request.url
-                for rel_path, blob in injected_qvms.items():
-                    if url.endswith("/" + rel_path):
-                        r.fulfill(body=blob,
-                                  content_type="application/octet-stream")
-                        return
-                if url.endswith("ioquake3-config.json"):
-                    r.fulfill(body=harness_config,
-                              content_type="application/json")
-                else:
-                    r.continue_()
-
-            page.route("**/*", route)
-            page.goto(
-                f"http://127.0.0.1:{port}/ioquake3.html"
-                f"?com_basegame=baseoa&args={url_args}"
-            )
-            deadline = time.time() + timeout
-            while time.time() < deadline:
-                page.wait_for_timeout(250)
-                if any(stop_marker in l for l in console):
-                    break
-                if any("PAGEERROR:" in l or "CONTEXT_LOST" in l or
-                       "Sys_Error" in l or "ERROR:" in l for l in console):
-                    break
-            browser.close()
+        extra_files = []
+        for rel_path, blob in injected_qvms.items():
+            local = tmp / Path(rel_path).name
+            local.write_bytes(blob)
+            extra_files.append(
+                (rel_path, "/" + str(Path(rel_path).parent), str(local)))
+        args = SimpleNamespace(
+            browser="firefox", full=False, timeout=timeout, poll_ms=250,
+            stall_script=STALL_INIT_SCRIPT if stall else None,
+            fatal_markers=("PAGEERROR:", "CONTEXT_LOST", "Sys_Error",
+                           "ERROR:"))
+        console, _shots = smoke.run_engine(
+            args, cmds, dist, extra_files=extra_files,
+            stop_when=lambda con, _names: any(
+                stop_marker in line for line in con))
+        return console
     finally:
-        server.shutdown()
-        server.server_close()
-    return console
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def extract_lines(console: list[str], prefix: str) -> list[str]:
@@ -789,8 +747,10 @@ def main() -> int:
     dist = Path(args.dist)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    if not (dist / "ioquake3.wasm").is_file():
-        print(f"missing {dist / 'ioquake3.wasm'}", file=sys.stderr)
+    if not smoke.is_raw_dist(dist) \
+            and not (dist / "ioquake3.html").is_file():
+        print(f"missing raw artifact (host_web.wasm + raw.html) "
+              f"in {dist}", file=sys.stderr)
         return 2
 
     g_qvm = build_game_probe_qvm()

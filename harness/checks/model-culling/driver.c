@@ -1,10 +1,11 @@
 /*
- * Asks the renderer's R_CullModel (tr_mesh.c) about many random views, poses,
- * and pairs of frames, and prints a line per hundred answers with the r_speeds
- * counters. Linked once with the C code (IDT3_C_CULL) and once with the Rust
- * one; the lines have to be equal.
+ * Model culling, C arm: asks the renderer's R_CullModel (tr_mesh.c, the C
+ * code under IDT3_C_CULL) about many random views, poses, and pairs of
+ * frames, and prints every answer with the twelve r_speeds counters. The
+ * Rust arm is drive.rs, calling rust/render natively (E5 re-root) with the
+ * same case generation; check.py compares the lines.
  *
- * usage: driver FAULT QUERIES
+ * usage: driver FAULT QUERIES (fault is for the Rust arm; ignored here)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +17,6 @@ trGlobals_t		tr;
 glconfig_t		glConfig;
 glRefConfig_t	glRefConfig;
 refimport_t		ri;
-int				hostFault;
 int				qglesMajorVersion = 3;
 cvar_t			*r_nocull;
 
@@ -89,14 +89,12 @@ static float Radius2( vec3_t b[2] ) {
 	return VectorLength( d );
 }
 
-static uint64_t	hash;
 static int		counts[3];
 
 int main( int argc, char **argv ) {
 	static cvar_t	noCull;
-	int				queries = argc > 2 ? atoi( argv[2] ) : 100000;
+	int				queries = argc > 2 ? atoi( argv[2] ) : 200000;
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 	r_nocull = &noCull;
 	for ( int q = 0; q < queries; q++ ) {
 		cplane_t		planes[5];
@@ -130,9 +128,9 @@ int main( int argc, char **argv ) {
 		memset( &tr.pc, 0, sizeof( tr.pc ) );
 		answer = R_CullModel( &model, &ent );
 		counts[answer]++;
-		hash = ( hash ^ ( answer + 1 ) ) * 1099511628211ull;
-		for ( int i = 0; i < 12; i++ ) hash = ( hash ^ ( ( (int *)&tr.pc )[i] + 7 ) ) * 1099511628211ull;
-		if ( q % 100 == 99 ) printf( "%d %016llx\n", q + 1, (unsigned long long)hash );
+		printf( "%d %d", q, answer );
+		for ( int i = 0; i < 12; i++ ) printf( " %d", ( (int *)&tr.pc )[i] );
+		printf( "\n" );
 	}
 	printf( "models in %d clip %d out %d\n", counts[0], counts[1], counts[2] );
 	printf( "done\n" );

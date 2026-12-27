@@ -15,7 +15,24 @@ if ! command -v node >/dev/null; then
 fi
 
 export PATH="$HOME/.cargo/bin:$PATH"
-(cd rust && cargo build -p idt3-host-web --target wasm32-unknown-unknown --release)
+# Cbot, the client-side bot test instrument, is excluded from
+# distribution builds: a shipped client must not be able to
+# turn it on. IDT3_CBOT=1 opts in for local profiling and
+# harness runs only; even then cl_cbot defaults off. Never
+# set it for a build anyone else receives.
+features=""
+case "${IDT3_CBOT:-}" in
+    ""|0) ;;
+    1)
+        features="--features cbot"
+        echo "IDT3_CBOT=1: profiling build with the cbot instrument; do not distribute" >&2
+        ;;
+    *)
+        echo "IDT3_CBOT must be unset, 0, or 1 (got '${IDT3_CBOT}')" >&2
+        exit 1
+        ;;
+esac
+(cd rust && cargo build -p idt3-host-web --target wasm32-unknown-unknown --release $features)
 
 mkdir -p dist-host
 cp rust/target/wasm32-unknown-unknown/release/host_web.wasm dist-host/host_web.wasm

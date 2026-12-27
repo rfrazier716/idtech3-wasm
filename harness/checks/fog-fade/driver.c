@@ -1,9 +1,13 @@
-/* Fog fade: the C RB_CalcModulateColorsByFog of renderergl2/tr_shade_calc.c against the product's,
-   which asks rust/render (idt3_rs_fog_fade). check.py cuts the function out of tr_shade_calc.c
-   twice into fade.inc (c_ with IDT3_C_FOGFADE, rust_ without) and R_FogFactor out of tr_image.c.
-   RB_CalcFogTexCoords is replaced here by a list of (s, t) the case chose.
+/* Fog fade, C arm: the C RB_CalcModulateColorsByFog of
+   renderergl2/tr_shade_calc.c (IDT3_C_FOGFADE, with R_FogFactor from
+   tr_image.c). check.py cuts both out into fade.inc.
+   RB_CalcFogTexCoords is replaced here by a list of (s, t) the case
+   chose. The Rust arm is drive.rs, calling rust/render natively with
+   the same case generation.
 
-   argv: fault cases. Prints differences, counts, and "done". */
+   argv: fault cases (fault is for the Rust arm; the C arm ignores it).
+   Prints one line per case (the colors and the sentinel past the
+   batch, as hex bytes), then counts and "done". */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
@@ -32,8 +36,8 @@ static float odd( void ) {
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, odds = 0, faded = 0;
-	static unsigned char c1[SHADER_MAX_VERTEXES * 4 + 8], c2[SHADER_MAX_VERTEXES * 4 + 8], c3[SHADER_MAX_VERTEXES * 4 + 8];
+	int c, i, odds = 0, faded = 0;
+	static unsigned char c1[SHADER_MAX_VERTEXES * 4 + 8], c3[SHADER_MAX_VERTEXES * 4 + 8];
 	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 
 	for ( i = 0; i < FOG_TABLE_SIZE; i++ ) {
@@ -56,17 +60,14 @@ int main( int argc, char **argv ) {
 			chosen[ next32() % n ][ next32() & 1 ] = odd();
 		}
 		/* the colors hold random bytes; past the batch they hold a sentinel and must stay */
-		for ( i = 0; i < n * 4 + 8; i++ ) c1[i] = c2[i] = i < n * 4 ? (unsigned char)next32() : 77 + i;
+		for ( i = 0; i < n * 4 + 8; i++ ) c1[i] = i < n * 4 ? (unsigned char)next32() : 77 + i;
 		memcpy( c3, c1, n * 4 );
 		c_RB_CalcModulateColorsByFog( c1 );
-		rust_RB_CalcModulateColorsByFog( c2 );
-		if ( memcmp( c1, c2, n * 4 + 8 ) ) {
-			if ( ++differences <= 10 )
-				printf( "case %d: colors differ\n", c );
-		}
 		faded += memcmp( c1, c3, n * 4 ) != 0;
+		printf( "%d %d ", c, n );
+		for ( i = 0; i < n * 4 + 8; i++ ) printf( "%02x", c1[i] );
+		printf( "\n" );
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "odd values: %d\n", odds );
 	printf( "faded: %d\n", faded );
 	printf( "done\n" );

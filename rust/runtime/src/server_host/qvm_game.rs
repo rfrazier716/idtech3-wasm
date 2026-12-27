@@ -317,6 +317,9 @@ impl Game for QvmGame {
     fn guest_mut(&mut self) -> Option<&mut dyn GuestAccess> {
         if self.loaded { Some(self) } else { None }
     }
+    fn code_length(&self) -> i32 {
+        self.module.code_length()
+    }
 
     fn load(&mut self, image: &[u8]) -> Result<(), Fault> {
         // `VM_Create` failure is ERR_FATAL with this

@@ -1,7 +1,8 @@
 # QVM Opcode Semantics Check (Phase 2.4)
 
 Assembles a synthetic `ui.qvm` bytecode module in memory (zero committed
-binaries) and executes it inside the candidate Wasm build (`dist/ioquake3.wasm`)
+binaries) and executes it inside the candidate raw build (`dist/host_web.wasm` +
+`raw.html`), injected as `vm/ui.qvm` in the harness overlay pack
 to test QVM opcode edge cases:
 
 - `OP_CVFI` across positive, negative, halfway (ties-to-even), exact boundary,

@@ -59,7 +59,7 @@ def require_cbot_build(dist: Path) -> None:
     this, an OFF dist runs a whole match, prints no CBOT line, and
     fails as if the instrument were broken.
     """
-    wasm = dist / "ioquake3.wasm"
+    wasm = dist / "host_web.wasm"
     if not wasm.is_file():
         raise SystemExit(f"no {wasm}; build first: "
                          "IDT3_CBOT=1 ./tools/build.sh")

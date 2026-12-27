@@ -1,9 +1,12 @@
 # pk3 files: Rust against files.c, unzip.c and zlib
 
-Fix-plan 5.1. Builds two programs from the same `driver.c`: one with the C
+Fix-plan 5.1. Builds the C reference from `driver.c` with the C
 file system as it was (`files.c` with `IDT3_C_VFS`, `unzip.c`, `ioapi.c`,
-zlib), one with what the product links (`files.c` with `files_rust.c`, and the
-Rust library). Both are Wasm, run in node on real files, and print one line
+zlib) as Wasm for node, and the Rust arm as a native binary from
+`drive.rs`, calling `rust/vfs` (`Mounts`, `Pack`, `PackedFile`,
+`Listing`) directly and mirroring the file-system layer of `files.c`
+and `files_rust.c`, host.c, and the cases of `driver.c` (E5 re-root;
+no binder). Both run on real files, and print one line
 per case with everything a caller can see: return values, handles, positions,
 hashes of contents, and what the engine printed. The lines must be equal.
 
@@ -12,7 +15,8 @@ hashes of contents, and what the engine printed. The lines must be equal.
 ```
 
 `VERBOSE=1 node harness/out/pk3-files/c.js 0 harness/out/pk3-files/corpus dist lookup`
-shows the printed text of one section. `expected.txt` and `got.txt` in the
+shows the printed text of one section of the C arm, and the same with
+`harness/out/pk3-files/drive/target/release/drive` for the Rust arm. `expected.txt` and `got.txt` in the
 same directory hold all lines.
 
 | Section | What |
@@ -26,17 +30,21 @@ same directory hold all lines.
 | `build` | Every file in the packs of the build under test |
 
 `corpus.py` generates the game directories from a seed; nothing is committed.
-`host.c` has the few engine functions `files.c` calls. Wildcards and directory
-lists of the host are taken from `common.c` and `sys_unix.c` as they are.
+`host.c` has the few engine functions `files.c` calls, for the C arm;
+`drive.rs` mirrors it. Wildcards and directory
+lists of the host are taken from `common.c` and `sys_unix.c` as they are
+for the C arm, and mirrored in `drive.rs` for the Rust arm.
 
 ## Negative test
 
 `--negative-test` shows that the comparison has teeth:
 
-- `stub.c`, a file system that does nothing, has to differ in every section.
-- `faults.c` sits between the C shim and the Rust library and spoils one thing
-  at a time (31 faults: a rule ignored, an order reversed, a byte or a checksum
-  changed). Each has to be caught.
+- A file system that does nothing (fault 32 in `drive.rs`, `stub.c`
+  semantics) has to differ in every section, against a fresh C run.
+- Faults 1-31 in `drive.rs` (`faults.c` semantics at the boundary the
+  binder wrapper showed) spoil one thing at a time (a rule ignored, an
+  order reversed, a byte or a checksum changed). Each has to be
+  caught, against a fresh C run of the same section.
 
 ## Where Rust differs on purpose
 

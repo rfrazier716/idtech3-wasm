@@ -1,13 +1,14 @@
-/*
- * Asks the renderer for the size of models and the place of their tags, and
- * prints one line for each: a hash of every value that comes back. Linked once
- * with the C code of tr_model.c (IDT3_C_TAGS) and once with the Rust one; the
- * lines have to be equal.
- *
- * usage: driver FAULT QUERIES DIRECTORY MODEL...
- * Everything is loaded by the renderer's own RE_RegisterModel: the files named,
- * then generated MD3 and MDR files.
- */
+/* Model tags, C arm: the C R_LerpTag and R_ModelBounds of
+   renderergl2/tr_model.c (IDT3_C_TAGS), asked for the size of
+   models and the place of their tags. The Rust arm is drive.rs,
+   calling rust/render natively with the same case generation.
+
+   argv: fault queries directory model... (fault is for the Rust
+   arm; the C arm ignores it). Everything is loaded by the
+   renderer's own RE_RegisterModel: the files named, then
+   generated MD3 and MDR files. Prints one line for each
+   question: a hash of every value that comes back. Then
+   "done". */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

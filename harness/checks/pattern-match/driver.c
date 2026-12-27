@@ -1,9 +1,9 @@
 /*
  * Name patterns: what Com_Filter (cvarlist, cmdlist) and Com_FilterPath
- * (directory listings) answer. Built once with the reference bodies of
- * common.c (IDT3_C_PATTERN) and once with the product's, which ask rust/vfs
- * through idt3_rs_pattern_matches. check.py extracts the region and chooses
- * the side. Every answer has to be equal.
+ * (directory listings) answer. This is the C reference arm, built with the
+ * reference bodies of common.c (IDT3_C_PATTERN) that check.py extracts;
+ * drive.rs mirrors its case generation and answers from rust/vfs natively.
+ * Every answer has to be equal.
  *
  * usage: driver FAULT CASES
  */
@@ -58,9 +58,8 @@ static char filter[2048], name[2048];
 /* Com_FilterPath copies both texts into buffers it leaves unterminated beyond the copy,
    so a pattern with an unclosed set reads whatever the stack holds. The reference is
    therefore the same two steps with buffers cleared first: copy as FilterPath does, then
-   Com_Filter. The product asks rust/vfs for the path itself. */
+   Com_Filter. The Rust arm asks rust/vfs for the path itself. */
 static int path( char *f, char *n ) {
-#ifdef IDT3_C_PATTERN
 	char nf[MAX_QPATH + 1], nn[MAX_QPATH + 1];
 	int i;
 
@@ -69,9 +68,6 @@ static int path( char *f, char *n ) {
 	for ( i = 0; i < MAX_QPATH - 1 && f[i]; i++ ) nf[i] = ( f[i] == '\\' || f[i] == ':' ) ? '/' : f[i];
 	for ( i = 0; i < MAX_QPATH - 1 && n[i]; i++ ) nn[i] = ( n[i] == '\\' || n[i] == ':' ) ? '/' : n[i];
 	return Com_Filter( nf, nn, qfalse );
-#else
-	return Com_FilterPath( f, n, qfalse );
-#endif
 }
 
 static void show( int i ) {

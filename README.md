@@ -178,8 +178,9 @@ frames are byte-identical. Menu and map comparisons:
   platform sockets/DNS, loopback, packet dispatch and routing of
   composed datagrams). Channel sequencing and message parsing are
   Rust (`rust/netcode`), including the server seat channels.
-  Crossings: 320 seams in `binder/seams.toml` (15 feature-gated),
-  108 retired C sources in `binder/retired.toml`. `cl_cin.c` and
+  Crossings in the harness/reference build: 316 seams in
+  `binder/seams.toml` (16 feature-gated), 155 retired C sources
+  in `binder/retired.toml`. `cl_cin.c` and
   `cl_console.c` left the build at the E2 deletion verdict; the
   Rust cinematic player and ConsoleUi answer through the shim.
   `cl_ui.c` stays until the UI guest lifecycle lands.
@@ -193,8 +194,15 @@ frames are byte-identical. Menu and map comparisons:
 *Menu and live play on `aggressor`, Rust client and Rust renderer,
 in-engine screenshots from the smoke harness after the M7.3
 deletion.*
-- Rust is a static library linked into the C engine's Wasm module, behind a
-  thin binder (`binder/`).
+- **The shipped product is the raw Rust module** (2026-12-26 entry
+  flip, E5 corpus re-rooting in progress). `tools/build.sh` builds
+  `dist/host_web.wasm` plus the hand-written `dist/host.js` shell;
+  no Emscripten, SDL, or binder code is in that artifact. The
+  binder (`binder/`) links only the harness/reference build
+  (`tools/build-harness.sh` -> `dist-harness/`) until corpus
+  equivalence and the remaining retirement shape let it delete
+  whole. Corpus checks now drive the raw artifact through
+  runtime cvar-gated ledger taps in the composition.
 - CI checks the architecture rules for Rust code: dependency direction, no
   globals or unsafe code outside the boundary, declared C/Rust crossings,
   approved and banned crates, host imports
@@ -203,12 +211,12 @@ deletion.*
   `tools/check-review-triggers.py` flags symptoms of a 1:1 port for
   review.
 
-Botlib (8.2) flipped to Rust default-on 2026-12-25 with the C kept
-for mixed-lib comparison (docs/botlib-m5-flip.md). Next:
-UI/console/cinematics (8.1), VoIP/Mumble (8.3),
-AVI (8.4), then binder deletion and Emscripten removal (Phase 9),
-which also takes `Com_Frame` frame order, packet routing, and the
-twenty crossings retagged there at M7.3. See
+Botlib flipped to Rust default-on 2026-12-25 and C botlib was
+deleted from the product build 2026-12-26. Next is finishing E5:
+corpus equivalence on the raw artifact, then binder and
+harness/reference retirement. Emscripten remains only for
+differential check C arms and the frozen reference until those
+re-root or the corpus is re-recorded by operator decision. See
 [docs/plan.md](docs/plan.md). Phased work with acceptance criteria and
 the decisions behind it: [docs/fix-plan.md](docs/fix-plan.md), based on
 [an architecture proposal](docs/architecture-proposal-claude-opus.md).

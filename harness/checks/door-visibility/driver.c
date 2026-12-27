@@ -1,19 +1,18 @@
-/*
- * Asks the renderer which surfaces of a map many views draw, and prints one
- * line per view: what went to the draw list (surface, sort key, cubemap), the
- * light and shadow bits left on the surfaces, the visible bounds, the counters,
- * the lights no seen leaf reaches, which surfaces brush models will skip, and
- * the r_showcluster lines. Linked once with tr_world.c's own code
- * (IDT3_C_WORLD) and once with tr_world_rust.c and rust/render; the lines have
- * to be equal.
- *
- * usage: driver FAULT VIEWS MAP...
- * Views come in runs that go back to earlier places, so the five remembered
- * cluster sets are hit, missed, replaced and thrown away (area mask changed,
- * r_showcluster changed), with r_lockpvs, r_nocull, r_nocurves,
- * r_facePlaneCull, shadow and orthographic views, far planes, up to more than
- * MAX_DLIGHTS lights and more than MAX_DRAWN_PSHADOWS player shadows.
- */
+/* Door visibility, C arm: the C code of renderergl2/tr_world.c
+   (IDT3_C_WORLD), asked which surfaces of a map many views
+   draw. The Rust arm is drive.rs, calling rust/render
+   natively with the same view generation.
+
+   argv: fault views map... (fault is for the Rust arm; the
+   C arm ignores it). Views come in runs that go back to
+   earlier places, so the five remembered cluster sets are
+   hit, missed, replaced and thrown away (area mask changed,
+   r_showcluster changed), with r_lockpvs, r_nocull,
+   r_nocurves, r_facePlaneCull, shadow and orthographic
+   views, far planes, up to more than MAX_DLIGHTS lights and
+   more than MAX_DRAWN_PSHADOWS player shadows. Prints one
+   line per view: a hash of what went to the draw list, the
+   counters, and the r_showcluster lines. Then "done". */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
