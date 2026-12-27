@@ -27,6 +27,10 @@ extern crate alloc;
 /// only its API crate to reach the shared implementation.
 pub use math;
 
+/// Shared contract types, re-exported so a module crate
+/// needs only its API crate.
+pub use sdk_types;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -360,6 +364,38 @@ pub trait GameModule {
     ) -> Result<GameAnswer, ModuleFault>;
 
     fn world_entities_mut(&mut self) -> &mut dyn WorldEntities;
+}
+
+/// Drive one re-entrant host step to completion: dispatch each
+/// nested call against the module with the same host, resume
+/// the host with the answer, and repeat until the host answers
+/// done. This is the canonical loop module code writes around
+/// `send_server_command` and `drop_client`; the borrow checker
+/// sees disjoint module and host borrows throughout, which is
+/// the whole point of the protocol. Nesting past
+/// [`sdk_types::MAX_NESTED_DEPTH`] in one resume chain faults
+/// instead of looping. Module-driven recursion, where a nested
+/// dispatch itself drives another step, is the host's to bound:
+/// only the host sees every re-entry.
+pub fn drive_game_step(
+    module: &mut dyn GameModule,
+    host: &mut dyn GameHost,
+    mut step: GameStep,
+) -> Result<(), ModuleFault> {
+    let mut depth = 0usize;
+    loop {
+        match step {
+            HostStep::Done(()) => return Ok(()),
+            HostStep::Nested(call) => {
+                depth += 1;
+                if depth > sdk_types::MAX_NESTED_DEPTH {
+                    return Err(ModuleFault::fatal("nested game call depth exceeded"));
+                }
+                let answer = module.dispatch(host, call)?;
+                step = host.resume(call, answer)?;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

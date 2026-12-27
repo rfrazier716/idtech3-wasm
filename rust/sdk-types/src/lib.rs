@@ -172,6 +172,13 @@ impl<G: ?Sized, C: ?Sized, U: ?Sized> ModuleSpec<G, C, U> {
     }
 }
 
+/// How deep nested module calls may stack before the driver
+/// faults instead of recursing. The C screen update faults on
+/// recursion past two; console execution nesting is legitimately
+/// deeper. Sixteen bounds the Rust stack a hostile or buggy
+/// command chain can spend while staying clear of both.
+pub const MAX_NESTED_DEPTH: usize = 16;
+
 /// A client seat on the server, by number. Seats are reused
 /// as clients come and go; the reuse is observable and no
 /// generation counter hides it.

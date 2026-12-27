@@ -78,6 +78,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "idt3-game-api"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-math",
+ "idt3-sdk-types",
+]
+
+[[package]]
 name = "idt3-math"
 version = "0.0.0"
 
@@ -119,6 +128,7 @@ dependencies = [
  "idt3-qvm",
  "idt3-render",
  "idt3-script",
+ "idt3-sdk-types",
  "idt3-server",
  "idt3-vfs",
 ]
@@ -128,12 +138,20 @@ name = "idt3-script"
 version = "0.0.0"
 
 [[package]]
+name = "idt3-sdk-types"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+]
+
+[[package]]
 name = "idt3-server"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
  "idt3-collision",
  "idt3-formats",
+ "idt3-game-api",
  "idt3-netcode",
 ]
 

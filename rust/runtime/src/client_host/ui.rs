@@ -21,9 +21,20 @@
 //! Beside the product until the 7.2 `cl_rust.c` collision
 //! clears; wiring deletes `cl_ui.c` and the shim LAN
 //! adapter from the build.
+//!
+//! `UI_UPDATESCREEN` (28) is a domain trap, not a service
+//! trap: `SCR_UpdateScreen` reaches a nested UI refresh, so
+//! dispatch answers with the Tier 0 nested-step protocol
+//! (`sdk_types::HostStep`) and the guest drive loop enters
+//! the refresh below the suspended trap, exactly as the
+//! cgame update-screen path does. Screen calls before and
+//! after the refresh settle through `RetainedServices` in
+//! order; a cgame draw in that order settles through the
+//! same service leg, because the cgame guest is a sibling
+//! borrow this dispatch does not hold.
 
 use alloc::{format, string::String, vec::Vec};
-use client::{ClientCore, Effect};
+use client::{ClientCore, Effect, ScreenCall, ScreenFacts};
 use qvm::{Activation, Exit, GuestMemory, Module, ModuleError};
 use script::{FileLoader, SourceSet};
 
@@ -92,10 +103,24 @@ pub enum UiEvent {
         call: UiCall,
         value: i32,
     },
+    Screen(ScreenCall),
 }
 
+/// How dispatch settles one trap. `Nested` is
+/// `UI_UPDATESCREEN`: run this nested UI call, then finish
+/// the suspended trap through `nested_done`. The step type
+/// is the SDK contract's, so the QVM adapter and a native UI
+/// drive re-entrancy the same way.
+pub type UiTrapStep = sdk_types::HostStep<i32, UiCall>;
+
 pub trait UiTrapSink {
-    fn dispatch(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault>;
+    fn dispatch(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<UiTrapStep, Fault>;
+    fn nested_done(
+        &mut self,
+        call: UiCall,
+        answer: Result<i32, Fault>,
+        guest: &mut dyn GuestAccess,
+    ) -> Result<UiTrapStep, Fault>;
     fn enter(&mut self, _call: UiCall, _guest: &dyn GuestAccess) {}
     fn exit(&mut self, _call: UiCall, _value: i32, _guest: &dyn GuestAccess) {}
 }
@@ -124,11 +149,16 @@ pub struct QvmUi {
     module: Module,
     image: Vec<u8>,
     loaded: bool,
-    /// Program stack top of the suspended outer activation,
-    /// set while a trap dispatch runs so a reentrant guest
-    /// call (UI_UPDATESCREEN refresh) enters below it, as
-    /// VM_Call nesting does through vm->programStack.
-    stack_top: Option<u32>,
+}
+
+struct Frame {
+    activation: Activation,
+    call: UiCall,
+    trap: Option<(Trap, u32)>,
+}
+
+fn vm_fault(fault: impl core::fmt::Debug) -> Fault {
+    Fault::Drop(format!("VM fault in UI guest: {fault:?}"))
 }
 
 impl QvmUi {
@@ -137,7 +167,6 @@ impl QvmUi {
             module: Module::empty(),
             image: Vec::new(),
             loaded: false,
-            stack_top: None,
         }
     }
     pub fn load_image(image: &[u8]) -> Result<Self, ModuleError> {
@@ -145,51 +174,58 @@ impl QvmUi {
             module: Module::load(image)?,
             image: image.to_vec(),
             loaded: true,
-            stack_top: None,
         })
     }
 }
 
-impl UiGuest for QvmUi {
-    fn call(&mut self, sink: &mut dyn UiTrapSink, call: UiCall) -> Result<i32, Fault> {
-        if !self.loaded {
-            return Err(Fault::Drop(String::from("VM_Create on UI failed")));
-        }
-        let outer_top = self.stack_top;
-        let stack_top = outer_top.unwrap_or_else(|| self.module.memory_size());
-        // Enter hook before Activation writes the frame
-        // header, so the transcript recorder snapshots guest
-        // memory before host stack writes (VM_Call order).
-        {
-            let memory = GuestMemory::new(self.module.data_mut())
-                .expect("module allocation is a power of two plus guard");
-            sink.enter(call, &memory);
-        }
-        let mut activation = {
-            let mut memory = GuestMemory::new(self.module.data_mut())
-                .expect("module allocation is a power of two plus guard");
-            Activation::enter(&mut memory, stack_top, &call.words())
-                .map_err(|_| Fault::Drop(String::from("VM program stack out of range")))?
-        };
+impl QvmUi {
+    fn enter(&mut self, call: UiCall, stack_top: u32) -> Result<Frame, Fault> {
+        let mut memory = GuestMemory::new(self.module.data_mut())
+            .expect("module allocation is a power of two plus guard");
+        let activation =
+            Activation::enter(&mut memory, stack_top, &call.words()).map_err(vm_fault)?;
+        Ok(Frame {
+            activation,
+            call,
+            trap: None,
+        })
+    }
+    fn drive(&mut self, sink: &mut dyn UiTrapSink, first: Frame) -> Result<i32, Fault> {
+        let mut stack = alloc::vec![first];
         loop {
+            let frame = stack.last_mut().expect("stack never empties mid-drive");
             let exit = {
                 let (program, data) = self.module.program_and_data_mut();
                 let mut memory =
                     GuestMemory::new(data).expect("module allocation is a power of two plus guard");
-                activation
+                frame
+                    .activation
                     .run(program, &mut memory)
-                    .map_err(|fault| Fault::Drop(format!("VM fault in UI guest: {fault:?}")))?
+                    .map_err(vm_fault)?
             };
             match exit {
                 Exit::Return(value) => {
-                    self.stack_top = outer_top;
-                    let memory = GuestMemory::new(self.module.data_mut())
-                        .expect("module allocation is a power of two plus guard");
-                    sink.exit(call, value.as_i32(), &memory);
-                    return Ok(value.as_i32());
+                    let done = stack.pop().expect("the returning frame");
+                    {
+                        let memory = GuestMemory::new(self.module.data_mut())
+                            .expect("module allocation is a power of two plus guard");
+                        sink.exit(done.call, value.as_i32(), &memory);
+                    }
+                    let Some(parent) = stack.last_mut() else {
+                        return Ok(value.as_i32());
+                    };
+                    let (trap, stack_top) = parent
+                        .trap
+                        .take()
+                        .expect("a frame below the top is suspended on a trap");
+                    let step = {
+                        let mut memory = GuestMemory::new(self.module.data_mut())
+                            .expect("module allocation is a power of two plus guard");
+                        sink.nested_done(done.call, Ok(value.as_i32()), &mut memory)?
+                    };
+                    self.settle(sink, &mut stack, trap, stack_top, step)?;
                 }
                 Exit::Trap { args, stack_top } => {
-                    self.stack_top = Some(stack_top);
                     let trap = {
                         let memory = GuestMemory::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
@@ -199,19 +235,67 @@ impl UiGuest for QvmUi {
                         }
                         Trap::new(words[0], &words[1..])
                     };
-                    let answer = {
+                    let step = {
                         let mut memory = GuestMemory::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         sink.dispatch(&trap, &mut memory)?
                     };
-                    let memory = GuestMemory::new(self.module.data_mut())
-                        .expect("module allocation is a power of two plus guard");
-                    activation
-                        .answer(&memory, abi::Word::from_i32(answer))
-                        .map_err(|_| Fault::Drop(String::from("VM program stack out of range")))?;
+                    self.settle(sink, &mut stack, trap, stack_top, step)?;
                 }
             }
         }
+    }
+    fn settle(
+        &mut self,
+        sink: &mut dyn UiTrapSink,
+        stack: &mut Vec<Frame>,
+        trap: Trap,
+        stack_top: u32,
+        step: UiTrapStep,
+    ) -> Result<(), Fault> {
+        match step {
+            sdk_types::HostStep::Done(value) => {
+                let frame = stack.last_mut().expect("the suspended frame");
+                let memory = GuestMemory::new(self.module.data_mut())
+                    .expect("module allocation is a power of two plus guard");
+                frame
+                    .activation
+                    .answer(&memory, abi::Word::from_i32(value))
+                    .map_err(vm_fault)
+            }
+            sdk_types::HostStep::Nested(call) => {
+                // The nested call enters below the suspended
+                // trap's stack top, as VM_Call nesting does
+                // through vm->programStack.
+                stack.last_mut().expect("the suspended frame").trap = Some((trap, stack_top));
+                {
+                    let memory = GuestMemory::new(self.module.data_mut())
+                        .expect("module allocation is a power of two plus guard");
+                    sink.enter(call, &memory);
+                }
+                let nested = self.enter(call, stack_top)?;
+                stack.push(nested);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl UiGuest for QvmUi {
+    fn call(&mut self, sink: &mut dyn UiTrapSink, call: UiCall) -> Result<i32, Fault> {
+        if !self.loaded {
+            return Err(Fault::Drop(String::from("VM_Create on UI failed")));
+        }
+        // Enter hook before Activation writes the frame
+        // header, so the transcript recorder snapshots guest
+        // memory before host stack writes (VM_Call order).
+        {
+            let memory = GuestMemory::new(self.module.data_mut())
+                .expect("module allocation is a power of two plus guard");
+            sink.enter(call, &memory);
+        }
+        let first = self.enter(call, self.module.memory_size())?;
+        self.drive(sink, first)
     }
     fn load(&mut self, image: &[u8]) -> Result<(), Fault> {
         self.module =
@@ -284,7 +368,9 @@ pub fn classify(number: i32) -> Option<(UiTrapGroup, UiTrapRoute)> {
         10 | 11 => (G::Command, R::Domain),
         12 => (G::Command, R::Domain),
         13..=17 | 86 => (G::Filesystem, R::Service),
-        18..=29 | 55 | 56 | 80 => (G::Renderer, R::Service),
+        18..=27 | 29 | 55 | 56 | 80 => (G::Renderer, R::Service),
+        // UI_UPDATESCREEN: SCR_UpdateScreen nests a refresh.
+        28 => (G::Renderer, R::Domain),
         31 | 32 | 62 | 63 => (G::Sound, R::Service),
         33..=41 => (G::KeyInput, R::Domain),
         42 => (G::Misc, R::Service),
@@ -454,16 +540,63 @@ pub struct UiDispatch<'a, S: RetainedServices, T: netcode::transport::Transport>
     pub cin_draws: &'a mut Vec<i32>,
     pub script: &'a mut SourceSet,
     pub loader: &'a mut dyn UiFileLoader,
+    pub screen_facts: ScreenFacts,
+    /// Screen calls after the nested refresh (UI_UPDATESCREEN).
+    pub pending_screen: Vec<ScreenCall>,
+    pub pending_trap: Option<Trap>,
 }
 
 impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T> {
-    fn answer(&mut self, trap: &Trap, ret: i32) -> Result<i32, Fault> {
+    fn answer(&mut self, trap: &Trap, ret: i32) -> Result<UiTrapStep, Fault> {
         self.transcript.push(UiEvent::Trap {
             number: trap.number,
             args: trap.args,
             ret,
         });
-        Ok(ret)
+        Ok(sdk_types::HostStep::Done(ret))
+    }
+    fn perform_screen(&mut self, calls: &[ScreenCall]) {
+        for call in calls {
+            self.transcript.push(UiEvent::Screen(*call));
+            if *call == ScreenCall::UiIsFullscreen {
+                self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
+            }
+            // A cgame draw in this order settles through the
+            // service leg: the cgame guest is a sibling borrow
+            // this dispatch does not hold, so it cannot nest
+            // here the way the refresh does.
+            self.services.screen_call(*call, self.frame);
+        }
+    }
+    /// Perform screen calls up to the first UI refresh.
+    /// Returns the nested refresh call when the order reaches
+    /// one, with the remaining calls pending for nested_done.
+    /// A second refresh in the pending order nests again from
+    /// nested_done, so order is preserved however many
+    /// refreshes one screen update carries.
+    fn settle_screen(&mut self, calls: Vec<ScreenCall>) -> Option<UiCall> {
+        let refresh = calls.iter().position(|c| *c == ScreenCall::UiRefresh);
+        match refresh {
+            Some(index) => {
+                self.perform_screen(&calls[..index]);
+                self.transcript.push(UiEvent::Screen(ScreenCall::UiRefresh));
+                self.pending_screen = calls[index + 1..].to_vec();
+                Some(UiCall::Refresh {
+                    time_ms: self.frame.now_ms,
+                })
+            }
+            None => {
+                self.perform_screen(&calls);
+                None
+            }
+        }
+    }
+    /// SCR_UpdateScreen performance (cl_scrn.c), as values
+    /// from the client core plus the nested refresh.
+    fn update_screen(&mut self) -> Option<UiCall> {
+        let (calls, effects) = self.core.update_screen(&self.screen_facts);
+        self.effects.extend(effects.effects);
+        self.settle_screen(calls)
     }
     fn print(&mut self, line: Vec<u8>) {
         self.effects.push(Effect::Console {
@@ -487,18 +620,37 @@ impl<S: RetainedServices, T: netcode::transport::Transport> UiTrapSink for UiDis
         self.transcript.push(UiEvent::Ret { call, value });
         self.services.ui_call_hook(true, call, guest, value);
     }
-    fn dispatch(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+    fn dispatch(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<UiTrapStep, Fault> {
         self.services.ui_trap_hook(false, trap, guest, 0);
         let result = self.dispatch_inner(trap, guest);
-        if let Ok(value) = result {
+        if let Ok(sdk_types::HostStep::Done(value)) = result {
             self.services.ui_trap_hook(true, trap, guest, value);
         }
         result
     }
+    fn nested_done(
+        &mut self,
+        _call: UiCall,
+        answer: Result<i32, Fault>,
+        guest: &mut dyn GuestAccess,
+    ) -> Result<UiTrapStep, Fault> {
+        answer?;
+        let pending = core::mem::take(&mut self.pending_screen);
+        if let Some(call) = self.settle_screen(pending) {
+            return Ok(sdk_types::HostStep::Nested(call));
+        }
+        let trap = self.pending_trap.take().expect("updatescreen trap pending");
+        self.services.ui_trap_hook(true, &trap, guest, 0);
+        self.answer(&trap, 0)
+    }
 }
 
 impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T> {
-    fn dispatch_inner(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+    fn dispatch_inner(
+        &mut self,
+        trap: &Trap,
+        guest: &mut dyn GuestAccess,
+    ) -> Result<UiTrapStep, Fault> {
         let arg = |n: usize| trap.arg(n);
         let text = |guest: &dyn GuestAccess, n: usize| guest.string(arg(n) as u32);
         let Some((_, route)) = classify(trap.number) else {
@@ -568,6 +720,17 @@ impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T>
                     });
                     self.answer(trap, 0)
                 }
+                28 => match self.update_screen() {
+                    // UI_UPDATESCREEN (cl_ui.c): the screen
+                    // order reaches a nested refresh; the trap
+                    // settles in nested_done after the rest of
+                    // the screen calls perform.
+                    Some(call) => {
+                        self.pending_trap = Some(*trap);
+                        Ok(sdk_types::HostStep::Nested(call))
+                    }
+                    None => self.answer(trap, 0),
+                },
                 33 => {
                     let name = keynum_to_string(arg(1));
                     guest.write_buffer(arg(2) as u32, arg(3), &name, BufferFill::Strncpyz);
@@ -805,7 +968,7 @@ impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T>
 }
 
 impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T> {
-    fn pc_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+    fn pc_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<UiTrapStep, Fault> {
         let arg = |n: usize| trap.arg(n);
         match trap.number {
             57 => {
@@ -865,7 +1028,7 @@ impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T>
         }
     }
 
-    fn cin_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+    fn cin_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<UiTrapStep, Fault> {
         let arg = |n: usize| trap.arg(n);
         match trap.number {
             75 => {
@@ -1207,6 +1370,7 @@ mod tests {
     #[derive(Default)]
     struct Services {
         ui_traps: Vec<i32>,
+        screen_calls: Vec<ScreenCall>,
     }
     impl RetainedServices for Services {
         fn render_frame(&mut self, _args: FrameArgs) -> Step {
@@ -1234,6 +1398,10 @@ mod tests {
             self.ui_traps.push(trap.number);
             Ok(1000 + trap.number)
         }
+        fn screen_call(&mut self, call: ScreenCall, _args: FrameArgs) -> Step {
+            self.screen_calls.push(call);
+            Step::Done
+        }
     }
 
     struct Loader(Vec<(&'static str, Vec<u8>)>);
@@ -1260,6 +1428,8 @@ mod tests {
         script: SourceSet,
         loader: Loader,
         guest: GuestBytes,
+        pending_screen: Vec<ScreenCall>,
+        pending_trap: Option<Trap>,
     }
     impl Harness {
         fn new() -> Self {
@@ -1288,6 +1458,8 @@ mod tests {
                 script: SourceSet::new(),
                 loader: Loader(Vec::new()),
                 guest: GuestBytes::new(1 << 16),
+                pending_screen: Vec::new(),
+                pending_trap: None,
             }
         }
         fn trap(&mut self, number: i32, args: &[i32]) -> Result<i32, Fault> {
@@ -1308,8 +1480,73 @@ mod tests {
                 cin_draws: &mut self.cin_draws,
                 script: &mut self.script,
                 loader: &mut self.loader,
+                screen_facts: ScreenFacts::default(),
+                pending_screen: core::mem::take(&mut self.pending_screen),
+                pending_trap: self.pending_trap.take(),
             };
-            dispatch.dispatch(&Trap::new(number, args), &mut self.guest)
+            let step = dispatch.dispatch(&Trap::new(number, args), &mut self.guest);
+            self.pending_screen = dispatch.pending_screen;
+            self.pending_trap = dispatch.pending_trap;
+            match step? {
+                sdk_types::HostStep::Done(value) => Ok(value),
+                sdk_types::HostStep::Nested(call) => {
+                    panic!("trap {number} nested {call:?} in a settled harness")
+                }
+            }
+        }
+        fn trap_step(&mut self, number: i32, args: &[i32]) -> Result<UiTrapStep, Fault> {
+            let mut dispatch = UiDispatch {
+                core: &mut self.core,
+                transport: &mut self.transport,
+                services: &mut self.services,
+                effects: &mut self.effects,
+                requests: &mut self.requests,
+                transcript: &mut self.transcript,
+                frame: FrameArgs {
+                    now_ms: 1000,
+                    ..FrameArgs::default()
+                },
+                console: &mut self.console,
+                cinematics: &mut self.cinematics,
+                cin_requests: &mut self.cin_requests,
+                cin_draws: &mut self.cin_draws,
+                script: &mut self.script,
+                loader: &mut self.loader,
+                screen_facts: ScreenFacts::default(),
+                pending_screen: core::mem::take(&mut self.pending_screen),
+                pending_trap: self.pending_trap.take(),
+            };
+            let step = dispatch.dispatch(&Trap::new(number, args), &mut self.guest);
+            self.pending_screen = dispatch.pending_screen;
+            self.pending_trap = dispatch.pending_trap;
+            step
+        }
+        fn nested_done(&mut self, call: UiCall) -> Result<UiTrapStep, Fault> {
+            let mut dispatch = UiDispatch {
+                core: &mut self.core,
+                transport: &mut self.transport,
+                services: &mut self.services,
+                effects: &mut self.effects,
+                requests: &mut self.requests,
+                transcript: &mut self.transcript,
+                frame: FrameArgs {
+                    now_ms: 1000,
+                    ..FrameArgs::default()
+                },
+                console: &mut self.console,
+                cinematics: &mut self.cinematics,
+                cin_requests: &mut self.cin_requests,
+                cin_draws: &mut self.cin_draws,
+                script: &mut self.script,
+                loader: &mut self.loader,
+                screen_facts: ScreenFacts::default(),
+                pending_screen: core::mem::take(&mut self.pending_screen),
+                pending_trap: self.pending_trap.take(),
+            };
+            let step = dispatch.nested_done(call, Ok(0), &mut self.guest);
+            self.pending_screen = dispatch.pending_screen;
+            self.pending_trap = dispatch.pending_trap;
+            step
         }
         fn put_str(&mut self, at: u32, text: &str) {
             self.guest.write_bytes(at, text.as_bytes());
@@ -1367,6 +1604,11 @@ mod tests {
         // Ledger groups: misc 22, cvar 9, command 3, fs 6,
         // renderer 15, sound 4, key 9, PC 5, cin 5, LAN 18.
         assert_eq!(counts, [22, 9, 3, 6, 15, 4, 9, 5, 5, 18]);
+        assert_eq!(
+            classify(28),
+            Some((UiTrapGroup::Renderer, UiTrapRoute::Domain)),
+            "UI_UPDATESCREEN nests a refresh, never a service trap"
+        );
         assert_eq!(classify(88), None);
         assert_eq!(classify(109), None);
         assert_eq!(classify(-1), None);
@@ -1586,5 +1828,146 @@ mod tests {
         info.extend_from_slice(&8u16.to_le_bytes());
         chunk(&mut bytes, 0x1001, &info, 0);
         bytes
+    }
+    #[test]
+    fn updatescreen_trap_nests_refresh_and_settles_in_order() {
+        // UI_UPDATESCREEN (28) while connecting: dispatch
+        // performs the screen calls before the refresh, answers
+        // with a nested refresh call, and settles the remaining
+        // calls in nested_done. The trap never reaches the
+        // service leg, where it used to drop as a bad trap.
+        let mut h = Harness::new();
+        h.core.cgame.screen_initialized = true;
+        h.core.state = client::SessionState::Connecting;
+        let step = h.trap_step(28, &[]).unwrap();
+        let sdk_types::HostStep::Nested(call) = step else {
+            panic!("trap 28 nested a refresh, got {step:?}");
+        };
+        assert_eq!(call, UiCall::Refresh { time_ms: 1000 });
+        assert!(h.services.ui_traps.is_empty(), "never a service trap");
+        let before = h.services.screen_calls.clone();
+        assert!(
+            before.contains(&ScreenCall::BeginFrame(client::StereoFrame::Center)),
+            "calls before the refresh performed: {before:?}"
+        );
+        assert!(
+            !before.contains(&ScreenCall::ConsoleDraw),
+            "calls after the refresh still pending: {before:?}"
+        );
+        assert!(
+            !before.contains(&ScreenCall::EndFrame),
+            "frame not ended before the refresh: {before:?}"
+        );
+        let settled = h.nested_done(call).unwrap();
+        assert_eq!(settled, sdk_types::HostStep::Done(0));
+        let all = &h.services.screen_calls;
+        let console_at = all
+            .iter()
+            .position(|c| *c == ScreenCall::ConsoleDraw)
+            .expect("console draw settled after the refresh");
+        assert_eq!(all.last(), Some(&ScreenCall::EndFrame));
+        assert!(console_at < all.len() - 1);
+        // Transcript records the trap once, answered 0, after
+        // the screen order.
+        let traps: Vec<_> = h
+            .transcript
+            .iter()
+            .filter(|e| matches!(e, UiEvent::Trap { number: 28, .. }))
+            .collect();
+        assert_eq!(traps.len(), 1);
+        assert!(matches!(
+            traps[0],
+            UiEvent::Trap {
+                number: 28,
+                ret: 0,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn updatescreen_without_a_screen_answers_done() {
+        // No screen initialized: SCR_UpdateScreen returns at
+        // once in C, and the trap answers 0 without nesting.
+        let mut h = Harness::new();
+        assert_eq!(h.trap(28, &[]), Ok(0));
+        assert!(h.services.ui_traps.is_empty());
+        assert!(h.services.screen_calls.is_empty());
+    }
+
+    #[test]
+    fn qvm_ui_nested_updatescreen_activation() {
+        use alloc::vec;
+        use qvm::Opcode::*;
+        // vmMain: trap UI_UPDATESCREEN (28), return answer + 7.
+        // The nested refresh re-enters vmMain, traps again, and
+        // returns 42; nested_done settles the outer trap at 35,
+        // so the outer call returns 42.
+        let code: [(qvm::Opcode, i32); 8] = [
+            (Enter, 64),
+            (Const, 0),
+            (Arg, 8),
+            (Const, -29),
+            (Call, 0),
+            (Const, 7),
+            (Add, 0),
+            (Leave, 64),
+        ];
+        let mut bytes = Vec::new();
+        for &(op, operand) in &code {
+            bytes.push(op as u8);
+            bytes.extend(&operand.to_le_bytes()[..op.operand().encoded_len()]);
+        }
+        let mut image = vec![0u8; 64];
+        let put = |image: &mut Vec<u8>, index: usize, value: i32| {
+            image[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        put(&mut image, 0, 0x1272_1444);
+        put(&mut image, 1, code.len() as i32);
+        put(&mut image, 2, 64);
+        put(&mut image, 3, bytes.len() as i32);
+        put(&mut image, 4, 64 + bytes.len() as i32);
+        put(&mut image, 7, 1 << 16);
+        image.extend_from_slice(&bytes);
+
+        #[derive(Default)]
+        struct Sink {
+            traps: Vec<i32>,
+            nested: usize,
+        }
+        impl UiTrapSink for Sink {
+            fn dispatch(
+                &mut self,
+                trap: &Trap,
+                _guest: &mut dyn GuestAccess,
+            ) -> Result<UiTrapStep, Fault> {
+                self.traps.push(trap.number);
+                if self.traps.len() == 1 {
+                    Ok(sdk_types::HostStep::Nested(UiCall::Refresh {
+                        time_ms: 100,
+                    }))
+                } else {
+                    Ok(sdk_types::HostStep::Done(35))
+                }
+            }
+            fn nested_done(
+                &mut self,
+                _call: UiCall,
+                answer: Result<i32, Fault>,
+                _guest: &mut dyn GuestAccess,
+            ) -> Result<UiTrapStep, Fault> {
+                self.nested += 1;
+                assert_eq!(answer, Ok(42));
+                Ok(sdk_types::HostStep::Done(35))
+            }
+        }
+        let mut guest = QvmUi::load_image(&image).expect("loads");
+        let mut sink = Sink::default();
+        let value = guest
+            .call(&mut sink, UiCall::Refresh { time_ms: 100 })
+            .expect("refresh");
+        assert_eq!(value, 42);
+        assert_eq!(sink.traps, vec![28, 28]);
+        assert_eq!(sink.nested, 1);
     }
 }

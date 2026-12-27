@@ -132,6 +132,7 @@ dependencies = [
  "idt3-qvm",
  "idt3-render",
  "idt3-script",
+ "idt3-sdk-types",
  "idt3-server",
  "idt3-vfs",
 ]
@@ -154,6 +155,7 @@ dependencies = [
  "idt3-abi",
  "idt3-collision",
  "idt3-formats",
+ "idt3-game-api",
  "idt3-netcode",
 ]
 

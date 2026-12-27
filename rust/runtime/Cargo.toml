@@ -32,3 +32,4 @@ audio = { package = "idt3-audio", path = "../audio" }
 render = { package = "idt3-render", path = "../render" }
 bots = { package = "idt3-bots", path = "../bots" }
 math = { package = "idt3-math", path = "../math" }
+sdk-types = { package = "idt3-sdk-types", path = "../sdk-types" }

@@ -30,7 +30,7 @@ pub use cgame::{
 use netcode::transport::{EndpointFacts, EndpointId, Inbound, SendOutcome, Transport};
 pub use ui::{
     QvmUi, UiCall, UiDispatch, UiEvent, UiFileLoader, UiGuest, UiTrapGroup, UiTrapRoute,
-    UiTrapSink, classify as classify_ui_trap, keynum_to_string, ui_trap_name,
+    UiTrapSink, UiTrapStep, classify as classify_ui_trap, keynum_to_string, ui_trap_name,
 };
 
 /// Operations that may raise or re-enter at the top level. The shim
@@ -362,10 +362,25 @@ where
                 cin_draws: &mut cin_draws,
                 script: &mut self.script,
                 loader,
+                screen_facts: self.screen_facts,
+                pending_screen: Vec::new(),
+                pending_trap: None,
             };
             dispatch.dispatch(trap, guest)
         };
-        result.map(|value| (value, effects, requests, cin_requests, cin_draws))
+        // UI_UPDATESCREEN through the external path would need
+        // a nested refresh on a guest this host does not own.
+        // Fault loudly rather than answering a silent zero;
+        // the owned-guest path (call_ui) drives the nesting.
+        let value = match result? {
+            sdk_types::HostStep::Done(value) => value,
+            sdk_types::HostStep::Nested(_) => {
+                return Err(crate::output::Fault::Drop(alloc::string::String::from(
+                    "UI_UPDATESCREEN through external UI trap dispatch needs the owned UI guest",
+                )));
+            }
+        };
+        Ok((value, effects, requests, cin_requests, cin_draws))
     }
 
     /// Load the UI guest image (`vm/ui.qvm` bytes, read by
@@ -462,6 +477,7 @@ where
         let mut requests = Vec::new();
         let mut cin_requests = Vec::new();
         let mut cin_draws = Vec::new();
+        let screen_facts = self.screen_facts;
         let Self {
             core,
             transport,
@@ -487,6 +503,9 @@ where
             cin_draws: &mut cin_draws,
             script,
             loader,
+            screen_facts,
+            pending_screen: Vec::new(),
+            pending_trap: None,
         };
         let value = ui_guest.call(&mut dispatch, call);
         (value, effects, requests, cin_requests, cin_draws)

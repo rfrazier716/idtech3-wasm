@@ -198,6 +198,10 @@ pub use world::{
     PlayerLayout, Probe, SVF_CAPSULE, WorldError,
 };
 
+/// The world split server queries borrow, re-exported so the
+/// host names the native and QVM forms without a new crate edge.
+pub use game_api::{NativeWorld, SharedEntity, WorldEntities};
+
 /// The collision world snapshot choice borrows, re-exported
 /// so the host names it without a new crate edge.
 pub use collision::Space;

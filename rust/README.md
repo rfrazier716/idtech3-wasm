@@ -67,19 +67,22 @@ because it has its own target and build profile. A crate is created
 ## Dependency direction
 
 ```
-host-web, host-native -> runtime -> every system
-audio, server -> abi, formats
-collision, render -> formats
-client, netcode, qvm -> abi
+host-web, host-native -> runtime -> every system, sdk-types
+audio -> abi, formats, math
+server -> abi, formats, math, game-api
+collision, render -> formats, math
+client -> abi, math
+netcode, qvm -> abi
 bots, runtime -> script (depends on nothing)
 cbot -> nothing (runtime names cbot; no cbot -> collision edge)
 ```
 
 - `abi` depends on nothing.
-- A system may depend on `abi` and `formats`. Only three edges go from one
-  system to another: `server -> collision`, `server -> netcode`, and
-  `client -> netcode`. A fourth is an architecture change, not a detail of
-  a slice.
+- A system may depend on `abi`, `formats`, and the Tier 0 contract
+  crates (`math`, and `game-api` for the server world split). Only three
+  edges go from one system to another: `server -> collision`,
+  `server -> netcode`, and `client -> netcode`. A fourth is an
+  architecture change, not a detail of a slice.
 - Everything else goes through `runtime`. For example, `vfs` reads a file
   and `runtime` passes the bytes to `collision`, which never learns what a
   filesystem is.

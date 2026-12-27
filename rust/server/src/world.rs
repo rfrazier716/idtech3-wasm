@@ -2,29 +2,33 @@
 //! area queries, traces, point contents, and PVS (M3.3, against
 //! `sv_world.c` and `SV_inPVS` in `sv_game.c`).
 //!
-//! Guest entities stay in guest memory. [`GuestEntities`] is a view
-//! over the guest byte slice `LocateGameData` described (base,
-//! stride, count: `SV_LocateGameData`, sv_game.c:264) plus the byte
-//! offset of each `sharedEntity_t` field the world reads or writes.
-//! Nothing here copies entity state into host structs; what C kept
-//! outside the guest (`svEntity_t`, server.h:51) is
-//! [`EntityData`](crate::EntityData) in `Server`, indexed by entity
-//! number. The decision modules do the work: `sectors` files and
-//! finds, `link` places and homes, `clip` probes, `sight`/`vantage`
-//! answer PVS. This module is the composition those pieces were
-//! waiting for, plus the guest field access they read through.
+//! The shared world is split from private game state behind
+//! [`WorldEntities`]: server queries borrow it disjointly from
+//! the module, so a native game and the QVM adapter answer the
+//! same link, area, trace, and contents questions. A native game
+//! holds dense vectors (`game_api::NativeWorld`). [`GuestEntities`]
+//! is the QVM form: a view over the guest byte slice
+//! `LocateGameData` described (base, stride, count:
+//! `SV_LocateGameData`, sv_game.c:264) plus the byte offset of
+//! each `sharedEntity_t` field the world reads or writes. Reads
+//! copy the shared fields out per query; no host mirror is kept,
+//! so a game that moves an entity without relinking is read
+//! where it stands. What C kept outside the guest (`svEntity_t`,
+//! server.h:51) is [`EntityData`](crate::EntityData) in
+//! `Server`, indexed by entity number. The decision modules do
+//! the work: `sectors` files and finds, `link` places and homes,
+//! `clip` probes, `sight`/`vantage` answer PVS.
 //!
 //! The collision world is borrowed, never owned: methods take
 //! `&Space` (link, clear, PVS) or a [`Collision`] bundle (probes,
 //! which mutate the temporary shape and the scratch). There is no
-//! trait: `collision::Space` is already the abstraction, the dry
-//! run and the unit tests supply a real `Space` loaded with a
-//! synthetic map (the pattern `clip` and `vantage` tests use), and
-//! M3.7/M3.11 wire the product's world, which `cm_rust.c` owns and
-//! the host borrows through the binder accessor (architecture.md,
-//! Ownership). A trait would only duplicate the `Space` API.
+//! trait over the collision world: `collision::Space` is already
+//! the abstraction. Snapshot and lifecycle internals still read
+//! the guest view directly; the trait split is only the disjoint
+//! borrow the queries need.
 
 use collision::{Rules, Scratch, Space, Sweep, Trace, Vec3};
+use game_api::{SharedEntity, WorldEntities};
 
 use crate::clip::{ClipError, Scene, Shape, Solid, Tally};
 use crate::link::{Body, home, place};
@@ -142,11 +146,24 @@ pub struct GuestLayout {
 pub struct GuestEntities<'a> {
     memory: &'a mut [u8],
     layout: GuestLayout,
+    players: Option<PlayerLayout>,
 }
 
 impl<'a> GuestEntities<'a> {
     pub fn new(memory: &'a mut [u8], layout: GuestLayout) -> Self {
-        Self { memory, layout }
+        Self {
+            memory,
+            layout,
+            players: None,
+        }
+    }
+
+    /// Name where the player states live in the same guest
+    /// slice, so the [`WorldEntities`] player reads answer
+    /// from the guest instead of reading as an empty world.
+    pub fn with_players(mut self, players: PlayerLayout) -> Self {
+        self.players = Some(players);
+        self
     }
 
     pub fn layout(&self) -> GuestLayout {
@@ -285,46 +302,41 @@ impl GuestEntity<'_> {
         core::array::from_fn(|i| abi::Word::from_u32(u32::from_le_bytes(word(self.bytes, i * 4))))
     }
 
-    pub fn body(&self) -> Body {
-        Body {
-            brush: self.bmodel(),
-            contents: self.contents(),
+    /// The shared fields as one value: what a native game's
+    /// `NativeWorld` holds directly and the QVM adapter reads
+    /// out of guest memory.
+    pub fn shared(&self) -> SharedEntity {
+        SharedEntity {
+            state: self.state(),
+            linked: self.linked(),
+            linkcount: self.linkcount(),
+            sv_flags: self.sv_flags(),
+            single_client: self.single_client(),
+            bmodel: self.bmodel(),
             mins: self.mins(),
             maxs: self.maxs(),
+            contents: self.contents(),
+            absmin: self.absmin(),
+            absmax: self.absmax(),
             origin: self.origin(),
             angles: self.angles(),
+            owner: self.owner(),
         }
+    }
+
+    pub fn body(&self) -> Body {
+        body_of(&self.shared())
     }
 
     /// The fields a probe decides from (`clip::Solid`, shape by
     /// `SV_ClipHandleForEntity`, sv_world.c:36).
     pub fn solid_shape(&self) -> Solid {
-        let bounds = collision::Bounds {
-            mins: Vec3(self.mins()),
-            maxs: Vec3(self.maxs()),
-        };
-        Solid {
-            number: self.number(),
-            owner: self.owner(),
-            contents: self.contents(),
-            shape: if self.bmodel() {
-                Shape::Model(self.modelindex())
-            } else if self.sv_flags() & SVF_CAPSULE != 0 {
-                Shape::Capsule(bounds)
-            } else {
-                Shape::Box(bounds)
-            },
-            origin: self.origin(),
-            angles: self.angles(),
-        }
+        solid_of(&self.shared())
     }
 
     /// The abs box an area query tests (sv_world.c:521).
     pub fn reach(&self) -> Bounds {
-        Bounds {
-            mins: self.absmin(),
-            maxs: self.absmax(),
-        }
+        reach_of(&self.shared())
     }
 }
 
@@ -378,6 +390,50 @@ impl GuestEntityMut<'_> {
     pub fn bump_linkcount(&mut self) {
         let next = self.read().linkcount().wrapping_add(1);
         self.set_int(self.fields.linkcount, next);
+    }
+}
+
+/// The fields linking decides from (`link::Body`, sv_world.c:443),
+/// read from the shared entity whichever world holds it.
+fn body_of(entity: &SharedEntity) -> Body {
+    Body {
+        brush: entity.bmodel,
+        contents: entity.contents,
+        mins: entity.mins,
+        maxs: entity.maxs,
+        origin: entity.origin,
+        angles: entity.angles,
+    }
+}
+
+/// The fields a probe decides from (`clip::Solid`, shape by
+/// `SV_ClipHandleForEntity`, sv_world.c:36).
+fn solid_of(entity: &SharedEntity) -> Solid {
+    let bounds = collision::Bounds {
+        mins: Vec3(entity.mins),
+        maxs: Vec3(entity.maxs),
+    };
+    Solid {
+        number: entity.number(),
+        owner: entity.owner,
+        contents: entity.contents,
+        shape: if entity.bmodel {
+            Shape::Model(entity.modelindex())
+        } else if entity.sv_flags & SVF_CAPSULE != 0 {
+            Shape::Capsule(bounds)
+        } else {
+            Shape::Box(bounds)
+        },
+        origin: entity.origin,
+        angles: entity.angles,
+    }
+}
+
+/// The abs box an area query tests (sv_world.c:521).
+fn reach_of(entity: &SharedEntity) -> Bounds {
+    Bounds {
+        mins: entity.absmin,
+        maxs: entity.absmax,
     }
 }
 
@@ -472,7 +528,7 @@ impl Server {
     /// clusters recorded (see [`LinkReport::linked`]).
     pub fn link_entity(
         &mut self,
-        guest: &mut GuestEntities<'_>,
+        world: &mut dyn WorldEntities,
         space: &Space,
         number: usize,
     ) -> LinkReport {
@@ -484,7 +540,7 @@ impl Server {
         if let Some(filed_as) = filed_as
             && self.sectors.unfile(filed_as)
         {
-            guest.entity_mut(number).set_linked(false);
+            world.set_linked(number, false);
         }
         if number >= self.entities.len() {
             self.entities
@@ -492,12 +548,11 @@ impl Server {
         }
         self.entities[number].linked = false;
 
-        let placement = place(&guest.entity(number).body());
+        let placement = place(&body_of(&world.entity(number)));
         let home = home(space, &placement);
 
-        let mut entity = guest.entity_mut(number);
-        entity.set_solid(placement.solid);
-        entity.set_abs_box(placement.absmin, placement.absmax);
+        world.set_solid(number, placement.solid);
+        world.set_abs_box(number, placement.absmin, placement.absmax);
 
         let data = &mut self.entities[number];
         data.areas = home.areas;
@@ -516,7 +571,7 @@ impl Server {
             };
         }
 
-        guest.entity_mut(number).bump_linkcount();
+        world.bump_linkcount(number);
         if let Some(filed_as) = filed_as {
             self.sectors.file(
                 filed_as,
@@ -526,7 +581,7 @@ impl Server {
                 },
             );
         }
-        guest.entity_mut(number).set_linked(true);
+        world.set_linked(number, true);
         self.entities[number].linked = filed_as.is_some();
         LinkReport {
             linked: filed_as.is_some(),
@@ -537,8 +592,8 @@ impl Server {
     /// `SV_UnlinkEntity` (sv_world.c:231): `r.linked` cleared
     /// whether or not the entity was filed, then unfiled. Areas
     /// and clusters are left as linking recorded them.
-    pub fn unlink_entity(&mut self, guest: &mut GuestEntities<'_>, number: usize) {
-        guest.entity_mut(number).set_linked(false);
+    pub fn unlink_entity(&mut self, world: &mut dyn WorldEntities, number: usize) {
+        world.set_linked(number, false);
         if let Ok(filed_as) = u16::try_from(number) {
             self.sectors.unfile(filed_as);
         }
@@ -554,7 +609,7 @@ impl Server {
     /// is the caller's buffer, as C's `entityList` was.
     pub fn area_entities(
         &self,
-        guest: &GuestEntities<'_>,
+        world: &dyn WorldEntities,
         query: &Bounds,
         limit: usize,
         found: &mut Found,
@@ -562,7 +617,7 @@ impl Server {
         self.sectors.find(
             query,
             limit,
-            |n| guest.entity(usize::from(n)).reach(),
+            |n| reach_of(&world.entity(usize::from(n))),
             found,
         );
     }
@@ -575,18 +630,14 @@ impl Server {
     /// scratch, so nested probes cannot clobber each other.
     pub fn trace(
         &self,
-        guest: &GuestEntities<'_>,
+        world: &dyn WorldEntities,
         collision: &mut Collision<'_>,
         sweep: Sweep,
         pass: i32,
         found: &mut Found,
     ) -> Result<Probe<Trace>, WorldError> {
-        let solid = |n: i32| {
-            guest
-                .entity(usize::try_from(n).unwrap_or(usize::MAX))
-                .solid_shape()
-        };
-        let reach = |n: u16| guest.entity(usize::from(n)).reach();
+        let solid = |n: i32| solid_of(&world.entity(usize::try_from(n).unwrap_or(usize::MAX)));
+        let reach = |n: u16| reach_of(&world.entity(usize::from(n)));
         let mut scene = Scene {
             space: collision.space,
             scratch: collision.scratch,
@@ -609,17 +660,13 @@ impl Server {
     /// sweep's mask excludes is not looked at.
     pub fn clip_to_entity(
         &self,
-        guest: &GuestEntities<'_>,
+        world: &dyn WorldEntities,
         collision: &mut Collision<'_>,
         sweep: Sweep,
         number: i32,
     ) -> Result<Probe<Trace>, WorldError> {
-        let solid = |n: i32| {
-            guest
-                .entity(usize::try_from(n).unwrap_or(usize::MAX))
-                .solid_shape()
-        };
-        let reach = |n: u16| guest.entity(usize::from(n)).reach();
+        let solid = |n: i32| solid_of(&world.entity(usize::try_from(n).unwrap_or(usize::MAX)));
+        let reach = |n: u16| reach_of(&world.entity(usize::from(n)));
         let mut scene = Scene {
             space: collision.space,
             scratch: collision.scratch,
@@ -641,18 +688,14 @@ impl Server {
     /// except `pass` (`clip::Scene::contents`).
     pub fn point_contents(
         &self,
-        guest: &GuestEntities<'_>,
+        world: &dyn WorldEntities,
         collision: &mut Collision<'_>,
         point: Vec3,
         pass: i32,
         found: &mut Found,
     ) -> Result<Probe<i32>, WorldError> {
-        let solid = |n: i32| {
-            guest
-                .entity(usize::try_from(n).unwrap_or(usize::MAX))
-                .solid_shape()
-        };
-        let reach = |n: u16| guest.entity(usize::from(n)).reach();
+        let solid = |n: i32| solid_of(&world.entity(usize::try_from(n).unwrap_or(usize::MAX)));
+        let reach = |n: u16| reach_of(&world.entity(usize::from(n)));
         let mut scene = Scene {
             space: collision.space,
             scratch: collision.scratch,
@@ -1506,6 +1549,120 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn native_world_answers_the_same_queries_as_the_guest_view() {
+        // The WorldEntities split: a native game's dense vectors
+        // and the QVM guest view sit behind one trait, and the
+        // server link, area, trace, and contents queries answer
+        // the same for both. Linking writes solid, abs box,
+        // linked, and linkcount back into whichever world it was
+        // handed; nothing is mirrored host-side.
+        use game_api::NativeWorld;
+        let space = map();
+        let mut server = server(&space);
+        let mut world = NativeWorld::new(COUNT, 2);
+        for (number, origin) in [(0, [64.0, 0.0, 0.0]), (1, [320.0, 100.0, 0.0])] {
+            let entity = &mut world.entities[number];
+            entity.set_number(number as i32);
+            entity.mins = [-15.0, -15.0, -24.0];
+            entity.maxs = [15.0, 15.0, 32.0];
+            entity.contents = BODY;
+            entity.origin = origin;
+            entity.owner = NONE;
+            assert!(server.link_entity(&mut world, &space, number).linked);
+        }
+        assert_eq!(filed(&server), 2);
+        let e0 = WorldEntities::entity(&world, 0);
+        assert!(e0.linked);
+        assert_eq!(e0.linkcount, 1);
+        assert_eq!(e0.solid(), (64 << 16) | (24 << 8) | 15);
+        assert_eq!(e0.absmin, [48.0, -16.0, -25.0]);
+        assert_eq!(e0.absmax, [80.0, 16.0, 33.0]);
+
+        let whole = Bounds {
+            mins: [-256.0, -256.0, -256.0],
+            maxs: [512.0, 256.0, 256.0],
+        };
+        let mut found = Found::default();
+        server.area_entities(&world, &whole, 16, &mut found);
+        assert_eq!(found.numbers, vec![1, 0]);
+
+        let mut space = space;
+        let mut scratch = Scratch::default();
+        let mut collision = Collision {
+            space: &mut space,
+            scratch: &mut scratch,
+            rules: Rules::default(),
+            trig: &trig,
+        };
+        // Along y = 100 the sweep meets entity 1's box.
+        let hit = server
+            .trace(
+                &world,
+                &mut collision,
+                shot([-100.0, 100.0, 0.0], [500.0, 100.0, 0.0], SOLID | BODY),
+                NONE,
+                &mut found,
+            )
+            .unwrap();
+        assert_eq!(hit.value.entity_num, 1);
+        assert!((hit.value.end_pos.0[0] - 305.0).abs() < 0.5, "{hit:?}");
+        let contents = server
+            .point_contents(
+                &world,
+                &mut collision,
+                Vec3([64.0, 0.0, 0.0]),
+                NONE,
+                &mut found,
+            )
+            .unwrap()
+            .value;
+        assert_eq!(contents, BODY);
+
+        server.unlink_entity(&mut world, 0);
+        assert_eq!(filed(&server), 1);
+        assert!(!WorldEntities::entity(&world, 0).linked);
+
+        // Player state rides the same split.
+        WorldEntities::write_player_ping(&mut world, 1, 33);
+        assert_eq!(WorldEntities::player_state(&world, 1)[113].as_i32(), 33);
+        assert_eq!(WorldEntities::player_count(&world), 2);
+    }
+
+    #[test]
+    fn guest_view_trait_reads_match_the_inherent_view() {
+        // The QVM adapter form of WorldEntities reads and writes
+        // the same guest fields the inherent view does, and the
+        // player reads answer once the layout is named.
+        let mut memory = memory();
+        spawn(&mut memory, 2, [64.0, 0.0, 0.0]);
+        let players = PlayerLayout {
+            base: BASE,
+            stride: STRIDE,
+            count: 2,
+        };
+        let mut view = guest(&mut memory).with_players(players);
+        assert_eq!(WorldEntities::count(&view), COUNT);
+        let shared = WorldEntities::entity(&view, 2);
+        assert_eq!(shared.number(), 2);
+        assert_eq!(shared.origin, [64.0, 0.0, 0.0]);
+        assert_eq!(shared.contents, BODY);
+        assert_eq!(shared.owner, NONE);
+        WorldEntities::set_linked(&mut view, 2, true);
+        WorldEntities::bump_linkcount(&mut view, 2);
+        WorldEntities::set_number(&mut view, 2, 9);
+        assert!(view.entity(2).linked());
+        assert_eq!(view.entity(2).linkcount(), 1);
+        assert_eq!(view.entity(2).number(), 9);
+        assert_eq!(WorldEntities::player_count(&view), 2);
+        WorldEntities::write_player_ping(&mut view, 0, 44);
+        assert_eq!(WorldEntities::player_state(&view, 0)[113].as_i32(), 44);
+        // Without a named layout, player reads are an empty world.
+        let bare = guest(&mut memory);
+        assert_eq!(WorldEntities::player_count(&bare), 0);
+        assert_eq!(WorldEntities::player_state(&bare, 0)[113].as_i32(), 0);
+    }
+
+    #[test]
     fn guest_view_reads_guest_memory_only() {
         // Field reads and writes land at base + number * stride
         // + offset and nowhere else (sentinel bytes around the
@@ -1598,6 +1755,61 @@ impl GuestEntities<'_> {
         };
         if let Some(word) = self.memory.get_mut(at..at + 4) {
             word.copy_from_slice(&ping.to_le_bytes());
+        }
+    }
+}
+
+/// The QVM form of the world split: shared fields read and
+/// written in guest memory, player states read from the same
+/// slice when the layout was named with
+/// [`GuestEntities::with_players`]. Without a player layout the
+/// player reads answer as an empty world, which is the honest
+/// answer for a view that was never told where they live.
+impl WorldEntities for GuestEntities<'_> {
+    fn count(&self) -> usize {
+        self.layout.count
+    }
+
+    fn entity(&self, number: usize) -> SharedEntity {
+        // The inherent view read, spelled through the type so
+        // this does not recurse into the trait method.
+        GuestEntities::entity(self, number).shared()
+    }
+
+    fn set_linked(&mut self, number: usize, linked: bool) {
+        self.entity_mut(number).set_linked(linked);
+    }
+
+    fn bump_linkcount(&mut self, number: usize) {
+        self.entity_mut(number).bump_linkcount();
+    }
+
+    fn set_solid(&mut self, number: usize, solid: i32) {
+        self.entity_mut(number).set_solid(solid);
+    }
+
+    fn set_abs_box(&mut self, number: usize, absmin: [f32; 3], absmax: [f32; 3]) {
+        self.entity_mut(number).set_abs_box(absmin, absmax);
+    }
+
+    fn set_number(&mut self, number: usize, number_value: i32) {
+        self.entity_mut(number).set_number(number_value);
+    }
+
+    fn player_count(&self) -> usize {
+        self.players.map_or(0, |layout| layout.count)
+    }
+
+    fn player_state(&self, seat: usize) -> abi::PlayerState {
+        match self.players {
+            Some(layout) => GuestEntities::player_state(self, layout, seat),
+            None => [abi::Word::default(); 117],
+        }
+    }
+
+    fn write_player_ping(&mut self, seat: usize, ping: i32) {
+        if let Some(layout) = self.players {
+            GuestEntities::write_player_ping(self, layout, seat, ping);
         }
     }
 }

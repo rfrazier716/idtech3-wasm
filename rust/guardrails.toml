@@ -124,7 +124,7 @@ tier = 2
 
 [crate.server]
 path = "rust/server"
-deps = ["abi", "formats", "collision", "netcode"]
+deps = ["abi", "formats", "collision", "netcode", "game-api"]
 tier = 2
 
 [crate.client]
@@ -134,7 +134,7 @@ tier = 2
 
 [crate.runtime]
 path = "rust/runtime"
-deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script", "math"]
+deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script", "math", "sdk-types"]
 tier = 2
 std = true
 
