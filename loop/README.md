@@ -252,8 +252,7 @@ python3 -m loop resume --attempt <id> --abort        # abort mid-agent with no w
 
 ## The gate (loop/evaluate.py)
 
-Redesign: `loop/gate-redesign-plan.md`; what is implemented and the
-measured replays: `loop/gate-redesign-report.md`. "Check" below means
+"Check" below means
 a deterministic check (`harness/checks/<slice>/`, still called checks
 in paths and step names).
 

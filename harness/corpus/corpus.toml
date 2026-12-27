@@ -1,35 +1,20 @@
-# Fixed corpus of the evaluation gate (loop/gate-redesign-plan.md,
-# sections 2 and 4). Every candidate is judged against goldens recorded
-# ONCE and locked by hash in goldens.lock, never re-recorded per
-# attempt. The goldens themselves live in the gate cache
-# (loop/.gate-cache/, gitignored), like harness/out/.
+# Fixed corpus of the evaluation gate. Every candidate is judged
+# against goldens recorded ONCE and locked by hash in goldens.lock,
+# never re-recorded per attempt. The goldens themselves live in the
+# gate cache (loop/.gate-cache/, gitignored), like harness/out/.
 #
-# Golden source, honestly: S1 was recorded from the frozen all-C
-# reference (loop/reference.json, 2026-12-19). The S2-S8 harness taps
-# (match ledger, trap transcript, net schedule, synthetic QVM hooks)
-# were added 2026-12-20/21, after that reference was frozen, so those
-# sessions cannot run on it at all ("match did not finish": no
-# harness_match tap). Their v2 goldens were recorded once from main
-# HEAD at corpus_version 2 and locked; candidates are judged against
-# that fixed point, not against moving main. corpus_version 3
-# (2026-12-24, Ryan approved): S7's v2 golden was the pre-expansion
-# 55-scene set against the stale pack; the pack expanded to 1478
-# files (56 scenes) on main via PR #8, so v3 re-records every
-# session whole-corpus from m4-closeout 6241a19 with pack
-# sha256 be71a6f9... pinned in goldens.lock. Moving them to a true t0
-# needs an operator decision: backport the taps onto the reference
-# commit, or move the reference pin. Until then golden_source says
-# which is which, per session.
+# Golden source: S1 is recorded from the frozen all-C reference
+# (loop/reference.json). The S2-S8 harness taps were added after
+# that reference was frozen, so those sessions cannot run on it;
+# their goldens are recorded whole-corpus from a main tree and
+# locked (golden_source = "main-v4" per session, recorded commit
+# pinned in goldens.lock). Candidates are judged against that
+# fixed point, not against moving main.
 #
-# corpus_version 4 (2026-12-25, Ryan approved): botlib+PC parser flipped
-# default-on (Rust bots), S4 CTF map oa_ctf2 -> ps37ctf2 (hazard-dominated,
-# captures seed-luck), pack rebuilt with ps37ctf2. Whole-corpus re-record
-# from the M5 flip tree, twice-recorded identical.
-#
-# Changing anything here is an operator decision: bump corpus_version,
-# run `python3 -m loop corpus record`, and commit goldens.lock with it.
-# v4 is the first corpus recorded from the Rust-botlib product default
-# (Ryan flip verdict 2026-12-25, C kept for comparison).
+# Changing anything here is an operator decision: bump
+# corpus_version, re-record through ./tools/corpus.py record
+# (which fronts the loop corpus machinery), and commit
+# goldens.lock with it.
 
 corpus_version = 4
 
