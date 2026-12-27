@@ -103,7 +103,7 @@ imperfection is manufactured.
 | Movement execution along a reachability | Engine | `be_ai_move.c` |
 | Character, item, weapon, chat file parsing and storage | Engine | `be_ai_char.c`, `be_ai_goal.c`, `be_ai_weap.c`, `be_ai_chat.c` |
 | Elementary-action input accumulation | Engine | `be_ea.c` |
-| Script and preprocessor parsing | Engine, shared | `l_precomp.c`, `l_script.c` (see the PC parser exception) |
+| Script and preprocessor parsing | Engine, shared | `rust/script` (see the PC parser exception) |
 | Entity state botlib reasons about | Guest pushes, engine stores | `BOTLIB_UPDATENTITY` into `aasworld.entities` |
 | World geometry queries | Engine host answers | six read-only callbacks in `binder/seams.toml` |
 
@@ -278,20 +278,17 @@ not botlib's to begin with.
 
 ## The PC parser exception
 
-One part of botlib is not bot code at all. The `l_precomp.c` and
-`l_script.c` files (3,236 and 1,445 lines) implement a C-like script
-parser with a preprocessor, and botlib uses it to read character,
-weight, and chat files. But cgame and ui use it too: the client host
-answers their `PC_*` traps by calling straight into
-`botlib_export->PC_LoadSourceHandle` and its siblings
-(`engine/code/client/cl_cgame.c:738`, `cl_ui.c:1032`), with no seam
-ledger entries because today it is C calling C. The parser is clean
-engine work in the sense of the earlier section — tokenizing and
-preprocessing are generic — but it is shared infrastructure that
-happens to live in the bot subsystem, and deleting botlib C stalls
-on it unless the parser is ported or split out first. The behavior
-split is the one place botlib deletion touches the client, so it
-must be decided explicitly.
+One part of botlib is not bot code at all. The script parser with a
+preprocessor that botlib uses to read character, weight, and chat
+files is shared infrastructure: cgame and ui guests call it through
+the `PC_*` host traps to parse menu scripts. It lives in
+`rust/script`, which depends on nothing; `rust/bots` and
+`rust/runtime` consume it, and the C originals (`l_precomp.c`,
+`l_script.c`) are retired from the product build
+(`binder/retired.toml`). The parser is clean engine work in the
+sense of the earlier section — tokenizing and preprocessing are
+generic — and it is not bot behavior, which is why it is its own
+crate rather than part of `rust/bots`.
 
 ## Contrast with cbot
 
@@ -326,11 +323,9 @@ others by Rust botlib isolates exactly the mechanism this document
 describes, and a frag split is attributable to navigation, goal
 choice, and movement quality rather than to aim.
 
-For the longer term, a generic botlib — one where a game declares
-its travel types, its movement physics, and its item vocabulary
-instead of inheriting Quake 3's — is a real and interesting design,
-tracked as a design note in issue #2. It is not this campaign. The
-faithful port comes first, with the coupling preserved and named;
-genericizing a subsystem whose contract nobody has written down is
-how the coupling survives anyway, undocumented, in the new code.
-This document is the writing-down.
+A generic botlib — one where a game declares its travel types, its
+movement physics, and its item vocabulary instead of inheriting
+Quake 3's — is tracked as a design note in issue #2. Genericizing a
+subsystem whose contract nobody has written down is how the coupling
+survives anyway, undocumented, in the new code. This document is
+the writing-down.

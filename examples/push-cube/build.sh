@@ -54,7 +54,10 @@ cat <<EOF
 
 Run it (after ./tools/build.sh and ./tools/fetch-assets.sh at repo root):
   python3 -m http.server -d dist 8000
-  open http://localhost:8000/ioquake3.html?com_basegame=baseoa&fs_game=pushcube&args=%2bmap%20pushcube
+  open http://localhost:8000/ for the engine; the pushcube pk3 is a
+  game-directory overlay (fs_game=pushcube over the OpenArena assets).
+  The raw host takes no fs_game URL parameter, so there is no direct
+  link into the example.
 EOF
 
 if [ "${1:-}" = "--serve" ]; then

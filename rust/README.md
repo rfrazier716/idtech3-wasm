@@ -36,47 +36,38 @@ guardrail allows that name, in that file, once, and counts it in every run.
 
 ## Crates
 
-| Crate | Contents | State |
-|---|---|---|
-| `abi` | Types and constants shared with guest modules. No behavior, no dependencies | Linked into the engine through `binder` |
-| `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap | Runs all three guests in the product, through `binder` |
-| `netcode` | The stock wire format: messages, state deltas, connect packet compression. The channel follows with its slice | Reads and writes every message in the product, through `binder` |
-| `render` | The renderer. So far which definition a material name means, and what guests ask for: impact marks, the light at a point, tags and size of models | In the product, through `binder`; parsing and drawing are C |
-| `render`, `Definition` | What a definition means: the material, what it requests, its messages | Compared with C, **not in the product** until the renderer cutover |
-| `render`, `material::{compile, catalog}` | Stage collapsing (`lightall`, `_nh`/`_n`/`_s`), vertex lighting, atlas texcoords, vertex attributes, fog pass, implicit raw-image/font materials, built-ins, handle catalog, draw sorting, remapping, `shaderlist` | Compared with C, **not in the product** until the renderer cutover |
-
-The binder is a separate package in `binder/`, outside this workspace,
-because it has its own target and build profile.
-
-A crate is created **with its first slice, not before**. Planned:
-
 | Crate | Contents |
 |---|---|
-| `formats` | BSP, MD3, shader script, image and sound parsing |
+| `abi` | QVM ABI types and constants shared with guest modules. No behavior, no dependencies |
+| `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap |
+| `netcode` | The stock wire format: messages, state deltas, connect packet compression |
+| `formats` | Readers for content-pack file formats: BSP, MD3, shader script, image and sound parsing |
 | `vfs` | pk3 mounting, search order, pure checks |
 | `collision` | Traces, contents, visibility, area portals |
 | `audio` | Channel allocation, spatialization, mixing to PCM |
-| `render`, the rest | Scene, materials, batching, GPU backend |
+| `render` | Materials, scenes, batching, and drawing through the GPU backend |
 | `server` | Client slots, linking, tick, snapshot selection |
 | `client` | Connection state, usercmds, snapshot history, demos |
 | `bots` | AAS, routing, movement and goal services |
-| `script` | Preprocessor script tokenizer behind the `PC_*` host traps; historically in botlib, consumed by bots, client, and runtime, depends on nothing |
+| `script` | Preprocessor script tokenizer behind the `PC_*` host traps; consumed by bots and runtime, depends on nothing |
 | `cbot` | Client-side bot test instrument: snapshot-only decisions, usercmd intent (default off; see `docs/architecture.md`, Cbot instrument) |
 | `runtime` | Composition root: frame order, trap routing, cvars, console |
-| `host-web` | Wasm imports and exports; the only product target |
-| `host-native` | Headless runner for tests |
+| `host-web` | Browser host adapters: datagram callback transport and embedding surface |
+| `host-native` | Native host adapters: standalone UDP transport and headless running |
 
-`tools/check`, the differential test runner, is never shipped and no
-product crate depends on it.
+The binder is a separate package in `binder/`, outside this workspace,
+because it has its own target and build profile. A crate is created
+**with its first slice, not before**.
 
 ## Dependency direction
 
 ```
 host-web, host-native -> runtime -> every system
-collision, render, audio, bots -> formats -> abi
-bots, client, runtime -> script (depends on nothing)
-cbot -> abi, formats (runtime names cbot; no cbot -> collision edge)
-qvm, netcode -> abi
+audio, server -> abi, formats
+collision, render -> formats
+client, netcode, qvm -> abi
+bots, runtime -> script (depends on nothing)
+cbot -> nothing (runtime names cbot; no cbot -> collision edge)
 ```
 
 - `abi` depends on nothing.
@@ -88,8 +79,8 @@ qvm, netcode -> abi
   and `runtime` passes the bytes to `collision`, which never learns what a
   filesystem is.
 - Every crate is `#![no_std]` plus `alloc`, except `runtime`, the hosts,
-  `binder`, and `tools/check`. Clocks, files, and threads are then
-  unavailable rather than merely discouraged.
+  and `binder`. Clocks, files, and threads are then unavailable rather
+  than merely discouraged.
 - Every crate is `#![forbid(unsafe_code)]` except the exemptions
   declared in `guardrails.toml` (`unsafe = true`: binder, host-web,
   guest crates, and check shims).
