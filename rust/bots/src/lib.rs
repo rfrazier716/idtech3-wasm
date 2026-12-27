@@ -15,7 +15,7 @@
 //! types/flags in `.aas`, Q3 movement constants as `phys_*` libvars,
 //! `rs_*` travel costs, rocket-jump splash reimplementation, Q3
 //! item/weapon indices, gametype/grapple libvars. See
-//! `docs/botlib-m2-exact-layer.md`.
+//! `docs/botlib-architecture.md`.
 #![no_std]
 #![forbid(unsafe_code)]
 

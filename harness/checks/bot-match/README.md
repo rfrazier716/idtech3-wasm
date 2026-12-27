@@ -103,4 +103,4 @@ host and botlib were all C, so for those it is the C behavior. The frozen all-C
 build cannot play this match, because it does not have the ledger.
 
 The golden match does not judge whether bots play *well*. For a botlib that is
-meant to differ, that takes statistics over many seeds (fix-plan 8.2).
+meant to differ, that takes statistics over many seeds.

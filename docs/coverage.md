@@ -150,38 +150,11 @@ driver has not been tried.
 | Server entities and players | Fields once a second, hash of all fields every tick | |
 | Guest memory, game and cgame | Hash once a second | Holds everything the guests know, cooldowns and AI nodes included, but does not say which value differs. The cgame hash also covers the name of the graphics driver, so compare it on one machine only |
 | Usercmds, bots included | Every one, all fields | |
-| Bot goals, travel type, weapon choice | Each choice, at the trap where the game receives it | Botlib's own memory (fuzzy weights, avoid lists, routing caches) is C heap with no stable layout; it is only seen through its choices |
+| Bot goals, travel type, weapon choice | Each choice, at the trap where the game receives it | Botlib's own memory (fuzzy weights, avoid lists, routing caches) has no stable layout; it is only seen through its choices |
 | AAS routes | Travel type and goal area | The chosen reachability is internal to `be_ai_move.c` |
 | Trap calls | Count and hash per tick, game and cgame | A match makes about 4.6 million calls, too many to write out. `qvm-traps` writes full transcripts of short runs |
 | Packets | Count, bytes and hash per tick, both directions; with `harness_net` (`sv_net_harness.c`), per-packet fate (`pkt`) and per-tick `net` state/sequence/reliable/queue totals under a seeded loopback schedule | Corpus scheduling is loopback only; fragments during impairment, reliable overflow, timeouts, and rate limits are exercised crates-native by `remote-clients` (M5.3), not in the corpus |
 | Client prediction | The view the cgame renders each frame; with `cg_showmiss 1` and `harness_net`, prediction-miss count and worst magnitude from `CG_PRINT` | The predicted player state itself is inside the cgame at no known address |
 | Sounds and scenes | Sound starts by name; number and hash of submitted models; view | Pixels are the demo's job |
-
-## Next corpus slices, in order
-
-1. ~~**Network schedule.**~~ Done for loopback loss, delay, reorder, duplicate,
-   and prediction misses (`harness/checks/network-schedule/`, using
-   `sv_net_harness.c`). Fragments during impairment, reliable command overflow,
-   timeouts, and rate limits are exercised crates-native by
-   `remote-clients` (M5.3); corpus coverage of them remains open.
-2. **More matches.** ~~`oa_shouse`, another seed, skills 1 and 5~~ done
-   (`harness/checks/bot-match-maps/`); ~~CTF on `ps37ctf2` in the default
-   harness pack~~ done (`harness/checks/ctf-match/`). Open: other team modes
-   (TDM, tournament, OpenArena modes), Red-team capture / `capturelimit`, and
-   bots on platforms or in lava. Before 7.1.
-3. **Server lifecycle.** ~~Map change, mid-match restart, kick, vote,
-   intermission, spectator follow, `sv_fps 30` multi-tick frames~~ done
-   (`harness/checks/server-lifecycle/`). Open: real-client `reconnect`
-   against a separate server process, multi-human/failed votes, time wrap,
-   dedicated executable. Several remote clients, dedicated-mode host
-   behavior, and scripted reconnect are exercised crates-native by
-   `remote-clients` (M5.3). Before 7.1.
-4. **Weapons, items, movement.** Scripted: each weapon, powerup and holdable
-   with cheats on, and maps with pads, water, ladders and doors.
-5. **Menus and settings.** All menus with keyboard and mouse, and a
-   configuration written, read and compared. Before 8.1.
-6. **Cinematics**, from a generated `.roq`. Before 8.1.
-7. **Bot statistics.** Many seeds, so that a redesigned botlib can be judged by
-   how well it plays. Needed for 8.2, where no single match can be the same.
 
 An attempt that adds a check updates this file in the same commit.

@@ -1,9 +1,10 @@
-# Policy for tools/check-rust-guardrails.py (fix-plan 3.4). Loosening it is
+# Policy for tools/check-rust-guardrails.py. Loosening it is
 # an architecture decision: say why in the commit message.
 
 # Every crate that may exist, and the local crates it may depend on (build
 # and dev dependencies included). Source: rust/README.md, "Dependency
-# direction". A listed crate need not exist yet; an unlisted one is rejected.
+# direction". A listed crate must exist (policy paths check);
+# add the entry in the commit that lands the crate. An unlisted one is rejected.
 #   std = true     may use std. All others are no_std and must build for
 #                  wasm32-unknown-unknown.
 #   unsafe = true  may use unsafe code and FFI.
@@ -82,18 +83,12 @@ deps = ["runtime"]
 std = true
 
 # Harness/reference only since the raw entry flip: links retained
-# C to Rust subsystems for comparison. Deleted at E5 completion.
+# C to Rust subsystems for comparison. Not in the product artifact.
 [crate.binder]
 path = "binder"
 deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "runtime", "script"]
 std = true
 unsafe = true
-
-# Differential test runner, never shipped: nothing may depend on it.
-[crate.check]
-path = "tools/check"
-deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "runtime", "script"]
-std = true
 
 # M3.8 bot dry run, never shipped: host-links real botlib and the
 # adapter against the server host; nothing may depend on it.

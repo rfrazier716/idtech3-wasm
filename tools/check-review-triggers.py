@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Review triggers for Rust slices (docs/fix-plan.md 3.5). Stdlib only.
+"""Review triggers for Rust slices. Stdlib only.
 
   check-review-triggers.py                     all Rust code in rust/, binder/
   check-review-triggers.py --range main...HEAD what the range adds

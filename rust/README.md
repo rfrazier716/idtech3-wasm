@@ -1,9 +1,9 @@
 # rust
 
-The Rust engine. It replaces the C engine slice by slice, in the order
-given by [behavior-tree.md](../docs/behavior-tree.md). The rules below come
-from [fix-plan 3.1 and 3.2](../docs/fix-plan.md); rules for crossing into C
-are in [binder/README.md](../binder/README.md).
+The Rust engine. It replaces the C engine subsystem by subsystem;
+steering rules are in [AGENTS.md](../AGENTS.md), subsystem contracts
+in [docs/architecture.md](../docs/architecture.md), and rules for
+crossing into C in [binder/README.md](../binder/README.md).
 
 ```bash
 cd rust
@@ -15,13 +15,14 @@ cargo build --release --target wasm32-unknown-unknown
 pin. The tests compare constants and tables with the C sources under
 `engine/`.
 
-`tools/check-rust-guardrails.py source` checks the rules below that can be
-checked mechanically ([fix-plan 3.4](../docs/fix-plan.md)). Policy:
+`tools/check-rust-guardrails.py` checks the rules below that can be
+checked mechanically; its docstring is the complete mode and policy
+list. Policy files:
 
-- `guardrails.toml`: crates, allowed dependencies, banned crates, exemptions,
-  size budget.
+- `guardrails.toml`: crates, allowed dependencies, banned crates, exemptions.
 - `DEPENDENCIES.md`: approved third-party crates and how one is accepted.
-- `wasm-imports.txt`: host functions the product may import.
+- `wasm-imports.txt`: host functions the harness build may import.
+- `host-imports-target.txt`: host functions the product may import.
 
 `tools/check-review-triggers.py` flags symptoms of a 1:1 port: C function
 and file names, integer status returns, output parameters, `MAX_*` arrays.
@@ -35,47 +36,38 @@ guardrail allows that name, in that file, once, and counts it in every run.
 
 ## Crates
 
-| Crate | Contents | State |
-|---|---|---|
-| `abi` | Types and constants shared with guest modules. No behavior, no dependencies | Linked into the engine through `binder` |
-| `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap | Runs all three guests in the product, through `binder` |
-| `netcode` | The stock wire format: messages, state deltas, connect packet compression. The channel follows with its slice | Reads and writes every message in the product, through `binder` |
-| `render` | The renderer. So far which definition a material name means, and what guests ask for: impact marks, the light at a point, tags and size of models | In the product, through `binder`; parsing and drawing are C |
-| `render`, `Definition` | What a definition means: the material, what it requests, its messages | Compared with C, **not in the product** until the renderer cutover |
-| `render`, `material::{compile, catalog}` | Stage collapsing (`lightall`, `_nh`/`_n`/`_s`), vertex lighting, atlas texcoords, vertex attributes, fog pass, implicit raw-image/font materials, built-ins, handle catalog, draw sorting, remapping, `shaderlist` | Compared with C, **not in the product** until the renderer cutover |
-
-The binder is a separate package in `binder/`, outside this workspace,
-because it has its own target and build profile.
-
-A crate is created **with its first slice, not before**. Planned:
-
 | Crate | Contents |
 |---|---|
-| `formats` | BSP, MD3, shader script, image and sound parsing |
+| `abi` | QVM ABI types and constants shared with guest modules. No behavior, no dependencies |
+| `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap |
+| `netcode` | The stock wire format: messages, state deltas, connect packet compression |
+| `formats` | Readers for content-pack file formats: BSP, MD3, shader script, image and sound parsing |
 | `vfs` | pk3 mounting, search order, pure checks |
 | `collision` | Traces, contents, visibility, area portals |
 | `audio` | Channel allocation, spatialization, mixing to PCM |
-| `render`, the rest | Scene, materials, batching, GPU backend |
+| `render` | Materials, scenes, batching, and drawing through the GPU backend |
 | `server` | Client slots, linking, tick, snapshot selection |
 | `client` | Connection state, usercmds, snapshot history, demos |
 | `bots` | AAS, routing, movement and goal services |
-| `script` | Preprocessor script tokenizer behind the `PC_*` host traps; historically in botlib, consumed by bots, client, and runtime, depends on nothing |
-| `cbot` | Client-side bot test instrument: snapshot-only decisions, usercmd intent (default off; see `docs/cbot-campaign-plan.md`) |
+| `script` | Preprocessor script tokenizer behind the `PC_*` host traps; consumed by bots and runtime, depends on nothing |
+| `cbot` | Client-side bot test instrument: snapshot-only decisions, usercmd intent (default off; see `docs/architecture.md`, Cbot instrument) |
 | `runtime` | Composition root: frame order, trap routing, cvars, console |
-| `host-web` | Wasm imports and exports; the only product target |
-| `host-native` | Headless runner for tests |
+| `host-web` | Browser host adapters: datagram callback transport and embedding surface |
+| `host-native` | Native host adapters: standalone UDP transport and headless running |
 
-`tools/check`, the differential test runner, is never shipped and no
-product crate depends on it.
+The binder is a separate package in `binder/`, outside this workspace,
+because it has its own target and build profile. A crate is created
+**with its first slice, not before**.
 
 ## Dependency direction
 
 ```
 host-web, host-native -> runtime -> every system
-collision, render, audio, bots -> formats -> abi
-bots, client, runtime -> script (depends on nothing)
-cbot -> abi, formats (runtime names cbot; no cbot -> collision edge)
-qvm, netcode -> abi
+audio, server -> abi, formats
+collision, render -> formats
+client, netcode, qvm -> abi
+bots, runtime -> script (depends on nothing)
+cbot -> nothing (runtime names cbot; no cbot -> collision edge)
 ```
 
 - `abi` depends on nothing.
@@ -87,9 +79,11 @@ qvm, netcode -> abi
   and `runtime` passes the bytes to `collision`, which never learns what a
   filesystem is.
 - Every crate is `#![no_std]` plus `alloc`, except `runtime`, the hosts,
-  `binder`, and `tools/check`. Clocks, files, and threads are then
-  unavailable rather than merely discouraged.
-- Every crate is `#![forbid(unsafe_code)]`, except `binder` and `host-web`.
+  and `binder`. Clocks, files, and threads are then unavailable rather
+  than merely discouraged.
+- Every crate is `#![forbid(unsafe_code)]` except the exemptions
+  declared in `guardrails.toml` (`unsafe = true`: binder, host-web,
+  guest crates, and check shims).
 
 ## Interfaces
 
@@ -117,7 +111,7 @@ Checked in review of each slice.
   trap number and reports unknown names as unsupported. Its number, and
   those it returns, are outside the stock ranges. Before defining it, check
   Quake3e's `trap_GetValue` convention and share that if it fits. No
-  extension ships before Phase 3 of [plan.md](../docs/plan.md).
+  extension ships before that check is done.
 
 ## Storage
 

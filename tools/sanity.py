@@ -11,9 +11,10 @@ a fix hint; exit 1 if any failed, 0 if clean. Failing sanity at the gate is
 an admission rejection: the candidate bounces back to the agent with this
 list and never consumes an evaluation.
 
-Checks: forbidden-paths, check-no-assets, rust-guardrails (includes the
-check negative-test documentation rule), rewrite-stats, cargo-fmt,
-cargo-check, cargo-clippy, cargo-test, python-syntax, check-specs.
+Checks: forbidden-paths, check-no-assets, doc-images, generated-docs,
+rust-guardrails (includes the check negative-test documentation rule),
+rewrite-stats, cargo-fmt, cargo-check, cargo-clippy, cargo-test,
+python-syntax, check-specs.
 
 Needs no emsdk. Tools must not import loop/, so the forbidden-path
 constants below duplicate loop/evaluate.py's.
@@ -112,13 +113,97 @@ def c_no_assets(ctx):
                                  "(remove the files; see AGENTS.md rules)"]
 
 
+# Project-state docs do not count as image references: status,
+# progress, campaign, plan, and milestone records are not repo
+# content, so a screenshot only they embed is PR evidence, not a
+# canonical doc image. Patterns are docs/-relative.
+STATE_DOC_PATTERNS = ("*-progress.md", "*-campaign*.md", "campaign-*.md",
+                      "plan.md", "fix-plan.md", "behavior-tree.md",
+                      "architecture-proposal*.md", "botlib-m[0-9]*.md",
+                      "*-evaluation.md", "*-flip.md", "*-rca.md",
+                      "*-design.md")
+# Images kept without a doc reference, by basename, with the reason
+# recorded beside the entry. Empty is the healthy state.
+IMAGE_ALLOWLIST = frozenset()
+
+
+def c_doc_images(ctx):
+    """Every docs/images/ file is referenced from a kept doc.
+
+    check-no-assets caps each screenshot at 256KB and confines it to
+    docs/images/, but had no reference requirement, which is how 95
+    accumulated. Canonical screenshots a kept doc embeds stay; PR
+    evidence belongs in the PR. Scans the filesystem, not git, so
+    an untracked image is caught before it is committed.
+    """
+    import fnmatch
+    images_dir = ctx.root / "docs" / "images"
+    if not images_dir.is_dir():
+        return []
+    images = sorted(p for p in images_dir.iterdir() if p.is_file())
+    if not images:
+        return []
+    referenced = set()
+    for doc in sorted(ctx.root.rglob("*.md")):
+        rel = doc.relative_to(ctx.root).as_posix()
+        if rel.startswith(("engine/", "loop/attempts/", "harness/out/",
+                           "node_modules/")) or "/.worktrees/" in rel:
+            continue
+        if rel.startswith("docs/") and "/" not in rel[5:] and any(
+                fnmatch.fnmatch(rel[5:], pat)
+                for pat in STATE_DOC_PATTERNS):
+            continue
+        try:
+            text = doc.read_text(errors="replace")
+        except OSError:
+            continue
+        for img in images:
+            if img.name not in referenced and img.name in text:
+                referenced.add(img.name)
+    return [f"docs/images/{img.name}: not referenced from any kept "
+            "doc; embed it in one, allowlist it in tools/sanity.py "
+            "with a reason, or keep it in the PR instead"
+            for img in images
+            if img.name not in referenced
+            and img.name not in IMAGE_ALLOWLIST]
+
+
+def c_generated_docs(ctx):
+    """Generated docs match their sources.
+
+    docs/tools/checks.md is generated from harness/checks/*/check.json
+    and docs/tutorials/reader.html from the tutorial Markdown; both
+    drifted or could drift silently because nothing ran the
+    generators' --check. Trusted generator scripts judge ctx.root,
+    as with check-no-assets.
+    """
+    bad = []
+    for label, script, fix in (
+            ("check-catalog", SCRIPT_DIR / "gen-check-catalog.py",
+             "python3 tools/gen-check-catalog.py"),
+            ("tutorial-reader",
+             SCRIPT_DIR.parent / "docs" / "tutorials" /
+             "build-reader.py",
+             "python3 docs/tutorials/build-reader.py")):
+        if not script.is_file():
+            bad.append(f"{label}: generator script missing: {script}; "
+                       "a missing generator cannot prove the doc fresh")
+            continue
+        code, out = _run([sys.executable, str(script), "--check",
+                          "--root", str(ctx.root)], ctx.root, 120)
+        if code != 0:
+            bad.append(f"{label}: {out[-500:]}\n    fix: {fix}, "
+                       "then commit the result")
+    return bad
+
+
 def c_guardrails(ctx):
     code, out = _run([sys.executable,
                       str(SCRIPT_DIR / "check-rust-guardrails.py"),
                       "source", "--root", str(ctx.root)], ctx.root, 300)
     return [] if code == 0 else [
-        f"rust-guardrails: {out[-1500:]}\n    fix: see rust/README.md and "
-        "docs/fix-plan.md 3.4; a check's README.md must document its "
+        f"rust-guardrails: {out[-1500:]}\n    fix: see rust/README.md; "
+        "a check's README.md must document its "
         "--negative-test"]
 
 
@@ -386,6 +471,8 @@ def c_checks(ctx):
 CHECKS = [
     ("forbidden-paths", c_forbidden, True),
     ("check-no-assets", c_no_assets, True),
+    ("doc-images", c_doc_images, True),
+    ("generated-docs", c_generated_docs, True),
     ("rust-guardrails", c_guardrails, True),
     ("rewrite-stats", c_rewrite_stats, True),
     ("cargo-fmt", c_fmt, True),

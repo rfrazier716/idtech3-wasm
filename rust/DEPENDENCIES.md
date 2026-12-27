@@ -16,7 +16,7 @@ for the review of the commit that adds it.
 
 ## Accepting a crate
 
-All of these, from [fix-plan 3.6](../docs/fix-plan.md):
+All of these:
 
 - **Hard to write correctly, not merely tedious.** A correctly rounded
   `pow` or a hardened inflate is hard. A bit reader, a small vector or an
@@ -26,7 +26,7 @@ All of these, from [fix-plan 3.6](../docs/fix-plan.md):
   only use a `no_std` crate.
 - **Measured size.** Bytes of `dist/ioquake3.wasm` with the crate and the
   code that uses it, minus the same build without them. Use only the
-  features needed. The size budget in `guardrails.toml` still applies.
+  features needed. Size is reported, never gated.
 - **Transitive dependencies** are named in the row, and each has its own.
 - **Dependency audit in the PR (Ryan, 2026-12-25).** Every PR that
   brings in or relies on a third-party library states: (1) what
@@ -126,14 +126,9 @@ Ryan approved 2026-12-25. Audit per the standing rule above.
 ## Candidates
 
 None of the remaining candidates is approved yet. Each still needs its
-measurements and its row (`miniz_oxide` moved to the approved table above in
-Phase 5.1, and is also reused by `rust/formats` for PNG inflate in Phase 6.5).
+measurements and its row.
 
-- Likely accepted: `itertools` if it turns out useful. `libm`
-  moved to the approved table above in E3.3.
-- Decided by measurement, when their slice comes: decoders for JPEG (PNG, TGA,
-  PCX, and BMP are decoded in `rust/formats` using `miniz_oxide`) and for
-  Vorbis / Opus.
+- Likely accepted: `itertools` if it turns out useful.
 
 ## Not in the product
 

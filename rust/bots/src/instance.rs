@@ -19,8 +19,7 @@
 //! bounds, client commands — come through [`BotHost`], supplied
 //! per call so the instance itself holds no host reference.
 //!
-//! Named divergences from C, all recorded in
-//! `docs/botlib-m3-decision-layer.md`: forced reachability/cluster
+//! Named divergences from C: forced reachability/cluster
 //! derivation is not ported (precompiled `.aas` trusted, M2);
 //! `Test` is the debug entry and answers 0; debug polygons are a
 //! host concern and not modeled; entity area/BSP-leaf links are
